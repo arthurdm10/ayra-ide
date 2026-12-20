@@ -1,0 +1,444 @@
+// Package workspace manages folder workspaces, .asmide.json project configuration,
+// path-traversal guards, and bounded recursive directory tree scanning.
+//
+// It intentionally contains zero UI or rendering imports so workspace logic
+// remains pure Go and unit-testable without a display server.
+package workspace
+
+import (
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+const (
+	// ProjectFileName is the workspace-local JSON configuration filename.
+	ProjectFileName = ".asmide.json"
+
+	maxProjectConfigBytes = 1 << 20 // 1 MiB cap for .asmide.json files
+	maxSymlinkHops        = 40
+)
+
+var (
+	// ErrPathOutsideRoot reports that a relative path or symlink escapes the
+	// workspace root directory.
+	ErrPathOutsideRoot = errors.New("path escapes workspace root")
+
+	// ErrFileTooLarge reports that a workspace file exceeds the configured safety limit.
+	ErrFileTooLarge = errors.New("file exceeds size limit")
+)
+
+// ProjectConfig holds per-workspace toolchain and execution overrides persisted
+// in .asmide.json at the workspace root.
+type ProjectConfig struct {
+	Assembler      string   `json:"assembler,omitempty"`
+	EntryFile      string   `json:"entry_file,omitempty"`
+	IncludePaths   []string `json:"include_paths,omitempty"`
+	Args           []string `json:"args,omitempty"`
+	ExtraAsmFlags  []string `json:"extra_asm_flags,omitempty"`
+	ExtraLinkFlags []string `json:"extra_link_flags,omitempty"`
+	LinkLibc       bool     `json:"link_libc,omitzero"`
+}
+
+// Clone returns a deep copy of p so callers can modify slice fields without
+// mutating shared workspace snapshots.
+func (p ProjectConfig) Clone() ProjectConfig {
+	out := p
+	out.IncludePaths = slices.Clone(p.IncludePaths)
+	out.Args = slices.Clone(p.Args)
+	out.ExtraAsmFlags = slices.Clone(p.ExtraAsmFlags)
+	out.ExtraLinkFlags = slices.Clone(p.ExtraLinkFlags)
+	return out
+}
+
+// SafeJoin joins rel onto root while preventing lexical and symlink-based
+// traversal outside root.
+//
+// It rejects empty roots, empty/whitespace relative paths, NUL bytes, absolute
+// or rooted paths, paths cleaning to "." or escaping via "..", and any existing
+// or broken symlink component whose target resolves outside root.
+//
+// On success, SafeJoin returns the resolved absolute path and the cleaned
+// forward-slash relative path.
+func SafeJoin(root, rel string) (absPath, cleanRel string, err error) {
+	if strings.TrimSpace(root) == "" || strings.ContainsRune(root, 0) {
+		return "", "", fmt.Errorf("%w: invalid workspace root", ErrPathOutsideRoot)
+	}
+	if err := validateRawRelative(rel); err != nil {
+		return "", "", err
+	}
+
+	absRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return "", "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+
+	joined := filepath.Join(absRoot, rel)
+	relCheck, err := filepath.Rel(absRoot, joined)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrPathOutsideRoot, err)
+	}
+	if relCheck == "." || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("%w: %q", ErrPathOutsideRoot, rel)
+	}
+
+	evalRoot, err := evalSymlinksDeepest(absRoot)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve workspace root symlinks: %w", err)
+	}
+
+	if err := verifyPathWithinRoot(absRoot, evalRoot, relCheck); err != nil {
+		return "", "", err
+	}
+
+	return filepath.Join(evalRoot, relCheck), filepath.ToSlash(relCheck), nil
+}
+
+// NormalizeProjectConfig validates and normalizes cfg relative to root.
+//
+// Unsupported assembler names, escaping entry files, and escaping or absolute
+// include paths are dropped with human-readable warnings rather than failing.
+// IncludePaths permits "." for the workspace root and deduplicates entries in
+// order. ExtraAsmFlags and ExtraLinkFlags drop blank elements while Args is
+// preserved verbatim because empty arguments can be intentional.
+func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []string) {
+	out := cfg.Clone()
+	var warnings []string
+	hasRoot := strings.TrimSpace(root) != ""
+
+	asm := strings.ToLower(strings.TrimSpace(out.Assembler))
+	if asm != "" && asm != "gas" && asm != "nasm" {
+		warnings = append(warnings, fmt.Sprintf("unsupported assembler %q in %s; ignoring", out.Assembler, ProjectFileName))
+		asm = ""
+	}
+	out.Assembler = asm
+
+	entry := strings.TrimSpace(out.EntryFile)
+	if entry != "" {
+		cleanEntry, err := normalizeRelativePath(root, hasRoot, entry)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("invalid entry_file %q in %s: %v", out.EntryFile, ProjectFileName, err))
+			entry = ""
+		} else {
+			entry = cleanEntry
+		}
+	}
+	out.EntryFile = entry
+
+	var cleanIncludes []string
+	for _, raw := range out.IncludePaths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if err := validateRawRelative(trimmed); err != nil {
+			warnings = append(warnings, fmt.Sprintf("invalid include_path %q in %s: %v", raw, ProjectFileName, err))
+			continue
+		}
+
+		var norm string
+		if filepath.Clean(trimmed) == "." {
+			norm = "."
+		} else {
+			cleanInc, err := normalizeRelativePath(root, hasRoot, trimmed)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("invalid include_path %q in %s: %v", raw, ProjectFileName, err))
+				continue
+			}
+			norm = cleanInc
+		}
+
+		if !slices.Contains(cleanIncludes, norm) {
+			cleanIncludes = append(cleanIncludes, norm)
+		}
+	}
+	out.IncludePaths = cleanIncludes
+
+	if len(out.Args) == 0 {
+		out.Args = nil
+	}
+	out.ExtraAsmFlags = compactNonBlank(out.ExtraAsmFlags)
+	out.ExtraLinkFlags = compactNonBlank(out.ExtraLinkFlags)
+
+	return out, warnings
+}
+
+// LoadProjectConfig reads and normalizes .asmide.json from root using an
+// os.Root handle so symlinks cannot escape the workspace root.
+//
+// A missing .asmide.json returns a zero ProjectConfig with no warnings or error.
+// Malformed JSON returns a zero ProjectConfig with a warning and nil error so
+// opening a workspace folder is never blocked. Oversized files fail with
+// ErrFileTooLarge, and other I/O errors are returned wrapped.
+func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
+	if strings.TrimSpace(root) == "" {
+		return ProjectConfig{}, nil, fmt.Errorf("empty workspace root")
+	}
+
+	dirRoot, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return ProjectConfig{}, nil, fmt.Errorf("open workspace root %q: %w", root, err)
+	}
+	defer dirRoot.Close()
+
+	// Stat via os.Root before Open so escaping symlinks and special files (such
+	// as FIFOs or directories) are rejected without blocking on Open.
+	preInfo, err := dirRoot.Stat(ProjectFileName)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ProjectConfig{}, nil, nil
+		}
+		return ProjectConfig{}, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
+	}
+	if !preInfo.Mode().IsRegular() {
+		return ProjectConfig{}, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
+	}
+
+	f, err := dirRoot.Open(ProjectFileName)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ProjectConfig{}, nil, nil
+		}
+		return ProjectConfig{}, nil, fmt.Errorf("open %s: %w", ProjectFileName, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return ProjectConfig{}, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
+	}
+	if !info.Mode().IsRegular() {
+		return ProjectConfig{}, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
+	if err != nil {
+		return ProjectConfig{}, nil, fmt.Errorf("read %s: %w", ProjectFileName, err)
+	}
+	if len(raw) > maxProjectConfigBytes {
+		return ProjectConfig{}, nil, fmt.Errorf("%s exceeds %d bytes: %w", ProjectFileName, maxProjectConfigBytes, ErrFileTooLarge)
+	}
+
+	var cfg ProjectConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		warn := fmt.Sprintf("failed to parse %s (%v); ignoring project config", ProjectFileName, err)
+		return ProjectConfig{}, []string{warn}, nil
+	}
+
+	norm, warnings := NormalizeProjectConfig(root, cfg)
+	return norm, warnings, nil
+}
+
+// SaveProjectConfig normalizes cfg and writes .asmide.json atomically into root
+// using deterministic, indented JSON terminated with a trailing newline.
+func SaveProjectConfig(root string, cfg ProjectConfig) error {
+	if strings.TrimSpace(root) == "" {
+		return fmt.Errorf("empty workspace root")
+	}
+	cleanRoot := filepath.Clean(root)
+	info, err := os.Stat(cleanRoot)
+	if err != nil {
+		return fmt.Errorf("stat workspace root %q: %w", cleanRoot, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("workspace root %q is not a directory", cleanRoot)
+	}
+
+	norm, _ := NormalizeProjectConfig(cleanRoot, cfg)
+	data, err := json.Marshal(&norm, jsontext.WithIndent("  "), json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", ProjectFileName, err)
+	}
+	data = append(data, '\n')
+
+	return atomicWriteFile(filepath.Join(cleanRoot, ProjectFileName), data)
+}
+
+func validateRawRelative(rel string) error {
+	if strings.TrimSpace(rel) == "" {
+		return fmt.Errorf("%w: empty relative path", ErrPathOutsideRoot)
+	}
+	if strings.ContainsRune(rel, 0) {
+		return fmt.Errorf("%w: path contains NUL byte", ErrPathOutsideRoot)
+	}
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") || filepath.VolumeName(rel) != "" {
+		return fmt.Errorf("%w: absolute path %q", ErrPathOutsideRoot, rel)
+	}
+	return nil
+}
+
+func normalizeRelativePath(root string, hasRoot bool, rel string) (string, error) {
+	if hasRoot {
+		_, cleanRel, err := SafeJoin(root, rel)
+		return cleanRel, err
+	}
+	if err := validateRawRelative(rel); err != nil {
+		return "", err
+	}
+	cleaned := filepath.Clean(rel)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q", ErrPathOutsideRoot, rel)
+	}
+	return filepath.ToSlash(cleaned), nil
+}
+
+func compactNonBlank(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func isWithinRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func evalSymlinksDeepest(path string) (string, error) {
+	clean := filepath.Clean(path)
+	var tail []string
+	cur := clean
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			slices.Reverse(tail)
+			return filepath.Join(append([]string{resolved}, tail...)...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func verifyPathWithinRoot(absRoot, evalRoot, cleanRel string) error {
+	queue := strings.Split(cleanRel, string(filepath.Separator))
+	cur := evalRoot
+	hops := 0
+
+	for len(queue) > 0 {
+		part := queue[0]
+		queue = queue[1:]
+		if part == "" || part == "." {
+			continue
+		}
+
+		candidate := filepath.Join(cur, part)
+		if !isWithinRoot(evalRoot, candidate) {
+			return fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
+		}
+
+		info, err := os.Lstat(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				rem := filepath.Join(append([]string{candidate}, queue...)...)
+				if !isWithinRoot(evalRoot, rem) {
+					return fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
+				}
+				return nil
+			}
+			return fmt.Errorf("stat workspace path %q: %w", cleanRel, err)
+		}
+
+		if info.Mode()&fs.ModeSymlink == 0 {
+			cur = candidate
+			continue
+		}
+
+		hops++
+		if hops > maxSymlinkHops {
+			return fmt.Errorf("%w: too many symlink hops in %q", ErrPathOutsideRoot, cleanRel)
+		}
+
+		target, err := os.Readlink(candidate)
+		if err != nil {
+			return fmt.Errorf("readlink %q: %w", cleanRel, err)
+		}
+
+		var resolvedTarget string
+		if filepath.IsAbs(target) {
+			resolvedTarget = filepath.Clean(target)
+			if !isWithinRoot(evalRoot, resolvedTarget) {
+				if absRoot != evalRoot && isWithinRoot(absRoot, resolvedTarget) {
+					if r, relErr := filepath.Rel(absRoot, resolvedTarget); relErr == nil {
+						resolvedTarget = filepath.Join(evalRoot, r)
+					}
+				} else if deep, deepErr := evalSymlinksDeepest(resolvedTarget); deepErr == nil && isWithinRoot(evalRoot, deep) {
+					resolvedTarget = deep
+				}
+			}
+		} else {
+			resolvedTarget = filepath.Join(cur, target)
+		}
+
+		if !isWithinRoot(evalRoot, resolvedTarget) {
+			return fmt.Errorf("%w: symlink %q escapes workspace root", ErrPathOutsideRoot, cleanRel)
+		}
+
+		relTarget, err := filepath.Rel(evalRoot, resolvedTarget)
+		if err != nil || relTarget == ".." || strings.HasPrefix(relTarget, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: symlink %q escapes workspace root", ErrPathOutsideRoot, cleanRel)
+		}
+
+		cur = evalRoot
+		if relTarget != "." {
+			targetParts := strings.Split(relTarget, string(filepath.Separator))
+			queue = append(targetParts, queue...)
+		}
+	}
+
+	return nil
+}
+
+func atomicWriteFile(path string, data []byte) error {
+	cleanPath := filepath.Clean(path)
+	dir := filepath.Dir(cleanPath)
+
+	tmp, err := os.CreateTemp(dir, ".asmide-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		return fmt.Errorf("replace %q: %w", cleanPath, err)
+	}
+	renamed = true
+	return nil
+}
