@@ -1,0 +1,216 @@
+package debug
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+// miMaxLine bounds one MI line; GDB can emit very long register or memory
+// payloads, so the scanner's 64 KiB default is too small.
+const miMaxLine = 1 << 20
+
+// miRecord is one parsed GDB/MI output record.
+type miRecord struct {
+	Token int    // 0 when absent
+	Kind  byte   // '^' result, '*' exec-async, '=' notify, '~' console, '@' target, '&' log
+	Class string // "done", "running", "error", "stopped", ...; "" for stream records
+	Line  string // the full raw line (without the line terminator), for extractField
+	Text  string // unquoted payload of stream records
+}
+
+// MIError is a GDB `^error` result. It is exported so callers can show GDB's
+// own message to the user via errors.AsType[*MIError].
+type MIError struct{ Msg string }
+
+func (e *MIError) Error() string { return e.Msg }
+
+// parseMILine parses one MI output line. It reports false for the "(gdb)"
+// prompt, blank lines, and anything that is not a recognised record.
+func parseMILine(line string) (miRecord, bool) {
+	line = strings.TrimRight(line, "\r\n")
+	if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "(gdb)") {
+		return miRecord{}, false
+	}
+	rec := miRecord{Line: line}
+	digits := 0
+	for digits < len(line) && line[digits] >= '0' && line[digits] <= '9' {
+		digits++
+	}
+	if digits > 0 {
+		tok, err := strconv.Atoi(line[:digits])
+		if err != nil {
+			return miRecord{}, false
+		}
+		rec.Token = tok
+	}
+	if digits >= len(line) {
+		return miRecord{}, false
+	}
+	rec.Kind = line[digits]
+	rest := line[digits+1:]
+	switch rec.Kind {
+	case '^', '*', '=':
+		rec.Class, _, _ = strings.Cut(rest, ",")
+	case '~', '@', '&':
+		rec.Text = unquoteMI(rest)
+	default:
+		return miRecord{}, false
+	}
+	return rec, true
+}
+
+// miConn multiplexes one GDB/MI stream: result records are routed to the
+// command that owns their token, asynchronous records go to an unbounded
+// queue. A single reader goroutine never blocks on either, so a slow consumer
+// cannot stall GDB's output pipe.
+type miConn struct {
+	w       io.Writer
+	nextTok atomic.Int64
+	cmdSem  chan struct{} // 1-slot semaphore: GDB sees one command at a time
+
+	mu      sync.Mutex
+	pending map[int]chan miRecord // closed (not sent on) when the stream ends
+	queue   []miRecord
+	eof     bool
+
+	sig    chan struct{} // 1-buffered wakeup for next()
+	doneCh chan struct{}
+}
+
+// newMIConn starts the reader goroutine on r and sends commands to w.
+func newMIConn(r io.Reader, w io.Writer) *miConn {
+	c := &miConn{
+		w:       w,
+		cmdSem:  make(chan struct{}, 1),
+		pending: make(map[int]chan miRecord),
+		sig:     make(chan struct{}, 1),
+		doneCh:  make(chan struct{}),
+	}
+	go c.readLoop(r)
+	return c
+}
+
+func (c *miConn) readLoop(r io.Reader) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), miMaxLine)
+	for sc.Scan() {
+		rec, ok := parseMILine(sc.Text())
+		if !ok {
+			continue
+		}
+		switch rec.Kind {
+		case '^':
+			c.mu.Lock()
+			ch := c.pending[rec.Token]
+			delete(c.pending, rec.Token)
+			c.mu.Unlock()
+			if ch != nil {
+				ch <- rec // 1-buffered and removed from pending: sent at most once
+			}
+		case '=':
+		default:
+			c.mu.Lock()
+			c.queue = append(c.queue, rec)
+			c.mu.Unlock()
+			c.wake()
+		}
+	}
+	// EOF or scanner error (including an over-long line): fail all waiters.
+	c.mu.Lock()
+	c.eof = true
+	for tok, ch := range c.pending {
+		close(ch)
+		delete(c.pending, tok)
+	}
+	c.mu.Unlock()
+	close(c.doneCh)
+	c.wake()
+}
+
+func (c *miConn) wake() {
+	select {
+	case c.sig <- struct{}{}:
+	default:
+	}
+}
+
+// done is closed once the stream ends.
+func (c *miConn) done() <-chan struct{} { return c.doneCh }
+
+// command sends mi (without token) and waits for its result record. It
+// returns *MIError for `^error`, ErrNotActive once the stream has ended, and
+// ctx.Err() if ctx finishes first; a late result for an abandoned command is
+// dropped.
+func (c *miConn) command(ctx context.Context, mi string) (miRecord, error) {
+	select {
+	case c.cmdSem <- struct{}{}:
+		defer func() { <-c.cmdSem }()
+	case <-ctx.Done():
+		return miRecord{}, ctx.Err()
+	case <-c.doneCh:
+		return miRecord{}, ErrNotActive
+	}
+
+	tok := int(c.nextTok.Add(1))
+	ch := make(chan miRecord, 1)
+	c.mu.Lock()
+	if c.eof {
+		c.mu.Unlock()
+		return miRecord{}, ErrNotActive
+	}
+	c.pending[tok] = ch
+	c.mu.Unlock()
+
+	if _, err := fmt.Fprintf(c.w, "%d%s\n", tok, mi); err != nil {
+		c.forget(tok)
+		return miRecord{}, fmt.Errorf("%w: %v", ErrNotActive, err)
+	}
+
+	select {
+	case rec, ok := <-ch:
+		if !ok {
+			return miRecord{}, ErrNotActive
+		}
+		if rec.Class == "error" {
+			return rec, &MIError{Msg: extractField(rec.Line, "msg")}
+		}
+		return rec, nil
+	case <-ctx.Done():
+		c.forget(tok)
+		return miRecord{}, ctx.Err()
+	}
+}
+
+func (c *miConn) forget(tok int) {
+	c.mu.Lock()
+	delete(c.pending, tok)
+	c.mu.Unlock()
+}
+
+// next blocks for the next asynchronous record ('*', '~', '@', '&'). It
+// returns false after the stream ends and the queue has drained. It is meant
+// for a single consumer goroutine.
+func (c *miConn) next() (miRecord, bool) {
+	for {
+		c.mu.Lock()
+		if len(c.queue) > 0 {
+			rec := c.queue[0]
+			c.queue[0] = miRecord{}
+			c.queue = c.queue[1:]
+			c.mu.Unlock()
+			return rec, true
+		}
+		eof := c.eof
+		c.mu.Unlock()
+		if eof {
+			return miRecord{}, false
+		}
+		<-c.sig
+	}
+}
