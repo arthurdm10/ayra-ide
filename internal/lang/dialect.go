@@ -16,14 +16,15 @@ const (
 )
 
 // DetectSyntaxFlavor infers whether src uses Intel or AT&T syntax for the
-// active assembler ("gas" or "nasm", case-insensitive, surrounding space
-// ignored).
+// active assembler (typically "gas" or "nasm"; case-insensitive, surrounding
+// space ignored).
 //
 // NASM only accepts Intel syntax, so it always yields SyntaxIntel. Otherwise
 // the last ".intel_syntax" or ".att_syntax" directive wins, mirroring how GAS
 // switches modes mid-file. Without a directive, GAS falls back to its AT&T
 // default; for unknown assemblers the presence of '%' registers or '$'
-// immediates selects SyntaxATT. Comments and string literals are skipped by
+// immediates selects SyntaxATT. Only numeric immediates ($1, $0x10) count as
+// markers; symbolic ones such as $msg are not tokenized and are ignored. Comments and string literals are skipped by
 // the tokenizer, so text inside them never influences the result.
 func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
 	asm := strings.ToLower(strings.TrimSpace(assembler))
@@ -43,11 +44,16 @@ func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
 	for _, tok := range tokens {
 		switch tok.Kind {
 		case TokenDirective:
-			switch strings.ToLower(string(runes[tok.Start:tok.End])) {
-			case ".intel_syntax":
-				directive = SyntaxIntel
-			case ".att_syntax":
-				directive = SyntaxATT
+			// Length pre-checks avoid building a string for every directive.
+			switch tok.End - tok.Start {
+			case len(".intel_syntax"):
+				if strings.EqualFold(string(runes[tok.Start:tok.End]), ".intel_syntax") {
+					directive = SyntaxIntel
+				}
+			case len(".att_syntax"):
+				if strings.EqualFold(string(runes[tok.Start:tok.End]), ".att_syntax") {
+					directive = SyntaxATT
+				}
 			}
 		case TokenRegister:
 			if runes[tok.Start] == '%' {
