@@ -37,6 +37,8 @@ import (
 
 const nativePickerTimeout = 5 * time.Minute
 
+var errPickerCanceled = errors.New("folder selection canceled")
+
 type explorerMode uint8
 
 const (
@@ -201,6 +203,9 @@ func (e *ExplorerPanel) Layout(
 
 	if snap.WorkspaceRoot != e.lastRoot {
 		clear(e.collapsed)
+		if e.mode == explorerModeNewFile || e.mode == explorerModeRename {
+			e.ClosePrompt()
+		}
 		e.lastRoot = snap.WorkspaceRoot
 	}
 
@@ -287,7 +292,7 @@ func (e *ExplorerPanel) ensureInit() {
 		e.pickFolder = pickFolderNative
 	}
 	e.asyncMu.Lock()
-	if e.baseCtx == nil {
+	if e.baseCtx == nil && !e.asyncClosed {
 		e.baseCtx, e.cancel = context.WithCancel(context.Background())
 	}
 	e.asyncMu.Unlock()
@@ -309,6 +314,10 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 		return
 	}
 	if res.err != nil {
+		if errors.Is(res.err, errPickerCanceled) {
+			e.inlineErr = ""
+			return
+		}
 		e.inlineErr = res.err.Error()
 		return
 	}
@@ -446,7 +455,14 @@ func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
 	}
 	baseCtx := e.baseCtx
 	e.wg.Go(func() {
-		defer e.pickerBusy.Store(false)
+		released := false
+		releaseBusy := func() {
+			if !released {
+				released = true
+				e.pickerBusy.Store(false)
+			}
+		}
+		defer releaseBusy()
 
 		ctx, cancel := context.WithTimeout(baseCtx, nativePickerTimeout)
 		defer cancel()
@@ -458,9 +474,9 @@ func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
 		case err != nil:
 			res.err = err
 		case strings.TrimSpace(dir) == "":
-			res.err = errors.New("folder selection canceled")
+			res.err = errPickerCanceled
 		default:
-			res.dir = strings.TrimSpace(dir)
+			res.dir = dir
 		}
 
 		e.asyncMu.Lock()
@@ -470,11 +486,15 @@ func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
 		}
 		e.asyncMu.Unlock()
 
+		releaseBusy()
+
 		if closed || ctrl == nil {
 			return
 		}
 		if res.err != nil {
-			ctrl.AppendLog(fmt.Sprintf("[workspace] folder picker: %v", res.err))
+			if !errors.Is(res.err, errPickerCanceled) && !errors.Is(res.err, context.Canceled) {
+				ctrl.AppendLog(fmt.Sprintf("[workspace] folder picker: %v", res.err))
+			}
 			return
 		}
 		ctrl.OpenFolder(res.dir)
@@ -556,8 +576,7 @@ func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedThe
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			components.FillRect(gtx, p.HeaderBg)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
@@ -591,8 +610,7 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			components.FillRect(gtx, p.HeaderBg)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
@@ -633,7 +651,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 		hint = "src/helper.s"
 		submitLabel = "Create"
 	case explorerModeRename:
-		heading = "Rename File"
+		heading = "Rename " + e.renameFrom
 		hint = "new/path.s"
 		submitLabel = "Rename"
 	default:
@@ -642,8 +660,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			components.FillRect(gtx, p.HeaderBg)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
@@ -887,16 +904,27 @@ func pickFolderNative(ctx context.Context) (string, error) {
 			return "", ctxErr
 		}
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-			return "", errors.New("folder selection canceled")
+			return "", errPickerCanceled
 		}
 		return "", fmt.Errorf("folder picker failed: %w", err)
 	}
 
-	dir := strings.TrimSpace(string(out))
-	if dir == "" {
-		return "", errors.New("folder selection canceled")
+	dir := strings.TrimRight(string(out), "\r\n")
+	if strings.TrimSpace(dir) == "" {
+		return "", errPickerCanceled
 	}
 	return dir, nil
+}
+
+func fillMinRect(gtx layout.Context, c color.NRGBA) layout.Dimensions {
+	sz := gtx.Constraints.Min
+	if sz.X <= 0 || sz.Y <= 0 {
+		return layout.Dimensions{Size: sz}
+	}
+	defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+	paint.ColorOp{Color: c}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	return layout.Dimensions{Size: sz}
 }
 
 func strokeInsetRect(ops *op.Ops, sz image.Point, strokePx int, border color.NRGBA) {

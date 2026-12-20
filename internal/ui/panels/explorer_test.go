@@ -363,7 +363,7 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "renamed.s")); err != nil {
 		t.Fatalf("expected renamed.s on disk: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "demo.s")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "demo.s")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected demo.s to no longer exist after rename, stat err = %v", err)
 	}
 	if got := ctrl.Snapshot().ActiveRelPath; got != "renamed.s" {
@@ -401,6 +401,44 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 		render()
 		return hasVisibleRelPath(exp.visibleRows, "external.asm")
 	})
+
+	// 6. Switching workspace root dismisses open workspace-scoped prompts (Rename / NewFile).
+	secondRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secondRoot, "other.s"), []byte(".global _start\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evalSecond, err := filepath.EvalSymlinks(secondRoot)
+	if err != nil {
+		evalSecond = secondRoot
+	}
+
+	exp.OpenRenamePrompt("renamed.s")
+	render()
+	if exp.mode != explorerModeRename {
+		t.Fatalf("expected explorerModeRename before workspace switch, got %v", exp.mode)
+	}
+	ctrl.OpenFolder(secondRoot)
+	waitForCondition(t, 3*time.Second, "switch to secondRoot", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot == evalSecond
+	})
+	render()
+	if exp.mode != explorerModeNone {
+		t.Fatalf("expected workspace switch to close Rename prompt, got mode %v", exp.mode)
+	}
+
+	exp.OpenNewFilePrompt()
+	render()
+	if exp.mode != explorerModeNewFile {
+		t.Fatalf("expected explorerModeNewFile before switching back, got %v", exp.mode)
+	}
+	ctrl.OpenFolder(root)
+	waitForCondition(t, 3*time.Second, "switch back to root", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot == evalRoot
+	})
+	render()
+	if exp.mode != explorerModeNone {
+		t.Fatalf("expected workspace switch to close New File prompt, got mode %v", exp.mode)
+	}
 }
 
 func TestExplorerAsyncBrowsePicker(t *testing.T) {
@@ -520,6 +558,49 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 			return strings.Contains(l, "no native folder picker found")
 		}) {
 			t.Fatalf("expected picker error in controller logs, got %v", ctrl.Snapshot().Logs)
+		}
+	})
+
+	t.Run("cancel stays quiet without inline error", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := config.DefaultConfig()
+		ctrl := app.NewController(cfg, "", "", nil, nil, nil)
+		defer ctrl.Close()
+
+		th := uitheme.Resolve(cfg, "", uitheme.NewFontRegistry())
+		exp := NewExplorerPanel()
+		defer exp.Close()
+
+		exp.pickFolder = func(context.Context) (string, error) {
+			return "", errPickerCanceled
+		}
+
+		var router input.Router
+		var ops op.Ops
+		render := func() {
+			ops.Reset()
+			_ = exp.Layout(newTestLayoutContext(&ops, &router, 240, 600), ctrl, th, ctrl.Snapshot())
+			router.Frame(&ops)
+		}
+
+		beforeLogs := len(ctrl.Snapshot().Logs)
+		exp.OpenFolderPrompt("")
+		exp.inlineErr = "stale error"
+		render()
+		exp.btnBrowse.Click()
+		render()
+
+		waitForCondition(t, 3*time.Second, "picker cancel completion", func() bool {
+			return !exp.pickerBusy.Load()
+		})
+		render()
+
+		if exp.inlineErr != "" {
+			t.Fatalf("expected errPickerCanceled to clear inlineErr silently, got %q", exp.inlineErr)
+		}
+		if got := len(ctrl.Snapshot().Logs); got != beforeLogs {
+			t.Fatalf("expected errPickerCanceled not to log errors, logs grew from %d to %d: %v", beforeLogs, got, ctrl.Snapshot().Logs)
 		}
 	})
 
