@@ -19,6 +19,7 @@ import (
 	"asm-ide/internal/workspace"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -175,6 +176,31 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
+	wasModalOpen := s.settings.Open()
+
+	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
+	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the active tab
+	// before saving, building, or switching tabs.
+	if !wasModalOpen {
+		edChanged := false
+		for {
+			evt, ok := s.editor.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, changed := evt.(gvcode.ChangeEvent); changed {
+				text := s.editor.Text()
+				s.ctrl.UpdateActiveContent(text)
+				s.rehighlight()
+				s.refreshSyntaxFlavor(snap.Assembler)
+				edChanged = true
+			}
+		}
+		if edChanged {
+			snap, _ = s.refreshState()
+		}
+	}
+
 	if s.handleShortcuts(gtx, snap) {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
@@ -189,7 +215,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	}
 
 	bgGtx := gtx
-	if s.settings.Open() {
+	if wasModalOpen || s.settings.Open() {
 		bgGtx = gtx.Disabled()
 	}
 
@@ -197,33 +223,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
-	if s.settings.Open() {
-		bgGtx = gtx.Disabled()
-	}
-
-	// Re-tokenize and sync the active tab buffer whenever editor text changes.
-	edChanged := false
-	for {
-		evt, ok := s.editor.Update(bgGtx)
-		if !ok {
-			break
-		}
-		if _, changed := evt.(gvcode.ChangeEvent); changed {
-			text := s.editor.Text()
-			s.ctrl.UpdateActiveContent(text)
-			s.rehighlight()
-			s.refreshSyntaxFlavor(snap.Assembler)
-			edChanged = true
-		}
-	}
-	if edChanged {
-		snap, _ = s.refreshState()
-	}
 
 	modalOpen := s.settings.Open()
+	disableBg := wasModalOpen || modalOpen
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			if modalOpen {
+			if disableBg {
 				gtx = gtx.Disabled()
 			}
 			if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
@@ -245,7 +250,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.verticalSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
-							return s.layoutWorkspace(gtx, snap)
+							dims := s.layoutWorkspace(gtx, snap)
+							snap, _ = s.refreshState()
+							return dims
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							return s.layoutConsole(gtx, snap)
@@ -261,7 +268,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			)
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			if !s.settings.Open() {
+			if !modalOpen {
 				return layout.Dimensions{}
 			}
 			return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
@@ -338,15 +345,23 @@ func (s *Shell) rehighlight() {
 }
 
 func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool {
-	changed := false
-	for {
-		ev, ok := gtx.Event(
-			key.Filter{Name: ",", Required: key.ModCtrl},
-			key.Filter{Name: key.NameEscape},
-			key.Filter{Name: "S", Required: key.ModCtrl},
+	promptOpen := s.explorer != nil && s.explorer.mode != explorerModeNone
+	filters := make([]event.Filter, 0, 5)
+	filters = append(filters,
+		key.Filter{Name: ",", Required: key.ModCtrl},
+		key.Filter{Name: key.NameEscape},
+		key.Filter{Name: "S", Required: key.ModCtrl},
+	)
+	if !promptOpen {
+		filters = append(filters,
 			key.Filter{Name: "W", Required: key.ModCtrl},
 			key.Filter{Name: "N", Required: key.ModCtrl},
 		)
+	}
+
+	changed := false
+	for {
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
 		}
@@ -370,7 +385,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			s.saveActiveTab()
 			changed = true
 		case "W":
-			if s.settings.Open() {
+			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
 				continue
 			}
 			if s.ctrl.CloseTab(snap.ActiveTabID) {
@@ -378,7 +393,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				changed = true
 			}
 		case "N":
-			if s.settings.Open() {
+			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
 				continue
 			}
 			s.ctrl.NewScratchTab("")

@@ -96,6 +96,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 
 			fonts := uitheme.NewFontRegistry()
 			shell := NewShell(ctrl, fonts)
+			defer shell.Close()
 
 			var router input.Router
 			var ops op.Ops
@@ -144,6 +145,7 @@ func TestShellKeyboardShortcutsToggleSettings(t *testing.T) {
 	defer ctrl.Close()
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
 
 	var router input.Router
 	var ops op.Ops
@@ -185,6 +187,7 @@ func TestSettingsModalBlocksClicksToToolbar(t *testing.T) {
 	defer ctrl.Close()
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
 	shell.SetSettingsOpen(true)
 
 	var router input.Router
@@ -267,6 +270,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	nasmCtrl := app.NewController(nasmCfg, "", "", nil, nil, nil)
 	defer nasmCtrl.Close()
 	nasmShell := NewShell(nasmCtrl, uitheme.NewFontRegistry())
+	defer nasmShell.Close()
 	ops.Reset()
 	if got := nasmShell.Layout(newTestLayoutContext(&ops, &router, 1280, 800)); got.Size != image.Pt(1280, 800) {
 		t.Errorf("NASM shell dims = %v, want (1280,800)", got.Size)
@@ -284,6 +288,7 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	defer ctrl.Close()
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
 	if len(shell.th.Warnings) == 0 {
 		t.Fatal("expected theme/font resolution warnings for invalid override and missing font")
 	}
@@ -445,6 +450,7 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	defer ctrl.Close()
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
 	m := shell.settings
 
 	var router input.Router
@@ -765,17 +771,206 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		t.Fatalf("expected friendly scratch save hint in logs, got %v", ctrl.Snapshot().Logs)
 	}
 
-	// Escape closes an active Explorer inline prompt when Settings modal is closed.
+	// While an Explorer inline prompt is open, Ctrl+W and Ctrl+N must not
+	// close or open editor tabs behind the prompt.
 	shell.explorer.OpenNewFilePrompt()
 	render()
 	if shell.explorer.mode != explorerModeNewFile {
 		t.Fatalf("expected explorer new-file prompt open, got mode=%v", shell.explorer.mode)
 	}
+	tabsBeforePrompt := ctrl.Snapshot().Tabs
+	activeBeforePrompt := ctrl.Snapshot().ActiveTabID
+	router.Queue(
+		key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press},
+		key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press},
+	)
+	render()
+	if got := ctrl.Snapshot(); len(got.Tabs) != len(tabsBeforePrompt) || got.ActiveTabID != activeBeforePrompt {
+		t.Fatalf("Ctrl+W/Ctrl+N fired while Explorer prompt was open: before=%+v after=%+v", tabsBeforePrompt, got.Tabs)
+	}
+
+	// Escape closes an active Explorer inline prompt when Settings modal is closed.
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 	render()
 	if shell.explorer.mode != explorerModeNone {
 		t.Fatalf("expected Escape to close explorer prompt, got mode=%v", shell.explorer.mode)
 	}
+
+	// Exercise TabBar click interactions inside Shell (TabNew, TabSelect, TabClose).
+	// Compute TabBar vertical center from measured toolbar height + 1px divider,
+	// and horizontal bounds from explorerSplit (20% of 1280 + 5px bar = 260) and
+	// editorSplit (65% of 1015 = 660 -> editor right edge = 920).
+	var measureOps op.Ops
+	var measureRouter input.Router
+	toolbarH := shell.layoutToolbar(newTestLayoutContext(&measureOps, &measureRouter, 1280, 800), ctrl.Snapshot()).Size.Y
+	tabY := float32(toolbarH + 1 + 14)
+
+	click := func(pt f32.Point) {
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pt},
+		)
+		render()
+	}
+
+	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,920]).
+	tabsBeforeNew := len(ctrl.Snapshot().Tabs)
+	click(f32.Pt(904, tabY))
+	if got := len(ctrl.Snapshot().Tabs); got != tabsBeforeNew+1 {
+		t.Fatalf("expected TabBar '+' click to open new tab: got %d tabs, want %d", got, tabsBeforeNew+1)
+	}
+
+	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.
+	click(f32.Pt(280, tabY))
+	if got := ctrl.Snapshot().ActiveTabID; got != "b.s" {
+		t.Fatalf("expected TabBar click on first tab to select b.s, got %q", got)
+	}
+	if got := shell.editor.Text(); got != editedB {
+		t.Fatalf("expected same-frame editor sync on TabSelect to load b.s, got %q", got)
+	}
+
+	// 3. TabClose: click the "×" close button on the first tab ("b.s").
+	// Scan across the first tab's trailing edge (using exact rendered layout) or
+	// measure its right edge via a click just right of "b.s" text.
+	tabsBeforeClose := len(ctrl.Snapshot().Tabs)
+	closedFirst := false
+	for x := float32(298); x <= 340; x += 6 {
+		click(f32.Pt(x, tabY))
+		if len(ctrl.Snapshot().Tabs) == tabsBeforeClose-1 {
+			closedFirst = true
+			break
+		}
+	}
+	if !closedFirst {
+		t.Fatalf("expected TabBar '×' click to close b.s tab, tabs remained %+v", ctrl.Snapshot().Tabs)
+	}
+	if slices.ContainsFunc(ctrl.Snapshot().Tabs, func(tb app.TabSummary) bool { return tb.ID == "b.s" }) {
+		t.Fatalf("expected b.s to be removed after TabClose, tabs=%+v", ctrl.Snapshot().Tabs)
+	}
+}
+
+func TestShellSameFrameEditAndShortcuts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EditAndCtrlS", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		const src = ".intel_syntax noprefix\nmov rax, 1\n"
+		filePath := filepath.Join(dir, "main.s")
+		if err := os.WriteFile(filePath, []byte(src), 0o600); err != nil {
+			t.Fatalf("WriteFile(main.s): %v", err)
+		}
+
+		ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+		defer ctrl.Close()
+
+		ctrl.OpenFolder(dir)
+		waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+			return ctrl.Snapshot().ActiveRelPath == "main.s"
+		})
+
+		shell := NewShell(ctrl, uitheme.NewFontRegistry())
+		defer shell.Close()
+
+		var router input.Router
+		var ops op.Ops
+		render := func() {
+			ops.Reset()
+			_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+			router.Frame(&ops)
+		}
+
+		render()
+		edPos := f32.Pt(450, 160)
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: edPos},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: edPos},
+		)
+		render()
+
+		// Queue typing AND Ctrl+S on the exact same frame.
+		router.Queue(
+			key.EditEvent{Range: key.Range{Start: len(src), End: len(src)}, Text: ";tail\n"},
+			key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press},
+		)
+		render()
+
+		want := src + ";tail\n"
+		diskBytes, err := os.ReadFile(filePath)
+		if err != nil {
+			t.Fatalf("ReadFile(main.s): %v", err)
+		}
+		if string(diskBytes) != want {
+			t.Fatalf("same-frame Edit+Ctrl+S wrote %q, want %q", string(diskBytes), want)
+		}
+		snap := ctrl.Snapshot()
+		if len(snap.Tabs) != 1 || snap.Tabs[0].Dirty {
+			t.Fatalf("expected Dirty == false after same-frame Edit+Ctrl+S, tabs=%+v", snap.Tabs)
+		}
+	})
+
+	t.Run("EditAndCtrlN", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		const src = ".intel_syntax noprefix\nmov rax, 1\n"
+		if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600); err != nil {
+			t.Fatalf("WriteFile(main.s): %v", err)
+		}
+
+		ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+		defer ctrl.Close()
+
+		ctrl.OpenFolder(dir)
+		waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+			return ctrl.Snapshot().ActiveRelPath == "main.s"
+		})
+
+		shell := NewShell(ctrl, uitheme.NewFontRegistry())
+		defer shell.Close()
+
+		var router input.Router
+		var ops op.Ops
+		render := func() {
+			ops.Reset()
+			_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+			router.Frame(&ops)
+		}
+
+		render()
+		edPos := f32.Pt(450, 160)
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: edPos},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: edPos},
+		)
+		render()
+
+		// Queue typing AND Ctrl+N on the exact same frame.
+		router.Queue(
+			key.EditEvent{Range: key.Range{Start: len(src), End: len(src)}, Text: ";old\n"},
+			key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press},
+		)
+		render()
+
+		// New scratch tab must be active and must NOT contain ";old".
+		snap := ctrl.Snapshot()
+		if len(snap.Tabs) != 2 {
+			t.Fatalf("expected 2 tabs after same-frame Edit+Ctrl+N, got %d", len(snap.Tabs))
+		}
+		if strings.Contains(shell.editor.Text(), ";old") {
+			t.Fatalf("old tab keystroke leaked into new scratch tab: %q", shell.editor.Text())
+		}
+
+		// Switching back to main.s must preserve ";old".
+		if !ctrl.SelectTab("main.s") {
+			t.Fatal("SelectTab(main.s) returned false")
+		}
+		render()
+		if want := src + ";old\n"; shell.editor.Text() != want {
+			t.Fatalf("old tab main.s text = %q, want %q", shell.editor.Text(), want)
+		}
+	})
 }
 
 func TestShellSyntaxFlavorIndicator(t *testing.T) {
