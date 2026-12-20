@@ -152,3 +152,81 @@ Changes apply on the same frame and save atomically to `config.json`:
 | --- | --- | --- | --- | --- |
 | `tab_width` | `int` | `4` | `[1, 16]` | Visual width (and space count when `soft_tabs` is `true`) of an indentation level. |
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
+
+## Project Configuration (`.asmide.json`)
+
+An optional `.asmide.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
+
+* **Optional by default:** If `.asmide.json` is absent, ASM-IDE uses built-in defaults and logs no warning.
+* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON logs a non-fatal warning to the Console panel and falls back to defaults so opening a folder is never blocked.
+
+### Example `.asmide.json`
+
+This matches `workspace.ProjectConfig` verbatim (all fields are optional):
+
+```json
+{
+  "assembler": "nasm",
+  "entry_file": "src/main.asm",
+  "include_paths": [".", "include"],
+  "args": ["--verbose", "input.txt"],
+  "extra_asm_flags": ["-w+all"],
+  "extra_link_flags": ["-z", "noexecstack"],
+  "link_libc": false
+}
+```
+
+### Fields
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `assembler` | `string` | `""` (inherit) | `"gas"` or `"nasm"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
+| `entry_file` | `string` | `""` | Workspace-relative path to the main source file. Opened on folder load (when no specific file is targeted) and built automatically when an `.inc` header tab is active (using its open buffer if dirty). |
+| `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as` or `nasm` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
+| `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run` and GDB `-exec-arguments` (preserved verbatim, including empty strings). |
+| `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
+| `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
+| `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
+
+### Path Containment
+
+`entry_file` and every entry in `include_paths` must remain inside the workspace root. Absolute or rooted paths, `..` traversal, NUL bytes, and symlinks resolving outside the workspace root are rejected with a warning and ignored.
+
+### IDE-Owned Build Defaults & Starter Templates
+
+* **GAS (`gas`):** `as --64 -g`
+* **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
+* **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
+* **Starter templates:** 4 built-in Linux x86-64 templates are available from the toolbar:
+  * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
+  * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
+  * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
+  * `nasm-main` (**NASM `main` (libc)**) — `nasm` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.asm`).
+
+## Session Persistence & CLI Startup
+
+### Session File (`session.json`)
+
+* **Path:** `$XDG_CONFIG_HOME/asm-ide/session.json` (fallback: `~/.config/asm-ide/session.json`, resolved via `os.UserConfigDir()`).
+* **Persistence & safety:** Saved atomically with `0600` permissions (parent directories created with `0700`); loaded with a regular-file check and a `1 MiB` size cap. Malformed JSON logs a warning and starts cleanly.
+* **Stored fields:** `last_folder` (`string`), `open_tabs` (`[]string`), and `active_tab` (`string`).
+
+### CLI Startup
+
+```bash
+asm-ide [folder|file]
+```
+
+* **`asm-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.asmide.json` if configured.
+* **`asm-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
+* **`asm-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
+
+### Workspace & Editor Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+S` | Save the active workspace file atomically. |
+| `Ctrl+W` | Close the active tab (inactive while an Explorer prompt or Settings modal is open). |
+| `Ctrl+N` | Open a new scratch tab (inactive while an Explorer prompt or Settings modal is open). |
+| `Ctrl+,` | Toggle the live Settings modal. |
+| `Escape` | Dismiss the Settings modal or an open inline Explorer prompt. |

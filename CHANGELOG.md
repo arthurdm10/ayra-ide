@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Folder workspaces with recursive assembly file tree (`.s`, `.S`, `.asm`, `.inc`), Explorer sidebar (`SectionWorkspace` typography), inline Open Folder / New File / Rename prompts, optional native folder picker (`zenity`/`kdialog`), and CLI `asm-ide [folder|file]` startup.
+- Multi-tab editor with dirty tracking, atomic file saves (`Ctrl+S`), tab switching/closing (`Ctrl+W`, `Ctrl+N`), and session restore (`session.json`).
+- Per-project `.asmide.json` configuration (`assembler`, `entry_file`, `include_paths`, `args`, `extra_asm_flags`, `extra_link_flags`, `link_libc`) and 4 x86-64 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`) with static non-PIE debug defaults.
+- Draggable horizontal and vertical resizable split panes across Explorer, Editor, Inspector, and Console.
+- Persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 - 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom JSON theme loading from `~/.config/asm-ide/themes/<id>.json`, and partial per-token `theme_overrides` in `config.json`.
 - Live Settings modal (`Ctrl+,` to toggle, `Escape` to close) with same-frame preview, per-token hex color editing, reset-to-defaults, and atomic persistence to `$XDG_CONFIG_HOME/asm-ide/config.json`.
 - Independent typography settings (`family`, `size`, `line_height`) for all 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), asynchronous Linux `fc-list` font discovery, and bundled `Go` / `Go Mono` fallbacks.
