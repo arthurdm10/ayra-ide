@@ -1152,3 +1152,88 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for _, name := range []string{"a.s", "b.s"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("; saved\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile(%s): %v", name, err)
+		}
+	}
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.OpenFolder(dir)
+	waitForCondition(t, 2*time.Second, "workspace a.s opened", func() bool {
+		return ctrl.Snapshot().ActiveRelPath == "a.s"
+	})
+	if err := ctrl.OpenFile("b.s"); err != nil {
+		t.Fatalf("OpenFile(b.s): %v", err)
+	}
+	ctrl.UpdateActiveContent("; edited b\n")
+
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+	quits := 0
+	shell.OnQuit = func() { quits++ }
+
+	var router input.Router
+	var ops op.Ops
+	render := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	render()
+
+	// Ctrl+W on the dirty tab opens the prompt instead of closing it.
+	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	snap := ctrl.Snapshot()
+	if snap.Unsaved == nil || len(snap.Tabs) != 2 {
+		t.Fatalf("after Ctrl+W on dirty tab: unsaved=%+v tabs=%d, want prompt and both tabs", snap.Unsaved, len(snap.Tabs))
+	}
+
+	// While the prompt is open other shortcuts are ignored; Escape cancels.
+	router.Queue(key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	if got := len(ctrl.Snapshot().Tabs); got != 2 {
+		t.Fatalf("Ctrl+N ran behind the prompt: %d tabs", got)
+	}
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	snap = ctrl.Snapshot()
+	if snap.Unsaved != nil || snap.ActiveContent != "; edited b\n" {
+		t.Fatalf("after Escape: unsaved=%+v content=%q, want prompt gone and edits kept", snap.Unsaved, snap.ActiveContent)
+	}
+
+	// Discard closes the tab without writing it.
+	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	shell.unsaved.btnDiscard.Click()
+	render()
+	snap = ctrl.Snapshot()
+	if snap.Unsaved != nil || len(snap.Tabs) != 1 || snap.ActiveTabID != "a.s" {
+		t.Fatalf("after Discard: unsaved=%+v tabs=%+v", snap.Unsaved, snap.Tabs)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "b.s")); err != nil || string(data) != "; saved\n" {
+		t.Fatalf("b.s on disk = %q, %v; want it untouched", data, err)
+	}
+
+	// A window close with unsaved edits is held until Save, then quits.
+	ctrl.UpdateActiveContent("; edited a\n")
+	if ctrl.RequestQuit() {
+		t.Fatal("RequestQuit() = true with unsaved edits")
+	}
+	render()
+	shell.unsaved.btnSave.Click()
+	render()
+	if quits != 1 {
+		t.Fatalf("OnQuit calls = %d, want 1 after Save", quits)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "a.s")); err != nil || string(data) != "; edited a\n" {
+		t.Fatalf("a.s on disk = %q, %v; want the saved edit", data, err)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"asm-ide/internal/workspace"
 
 	gioapp "gioui.org/app"
+	"gioui.org/io/system"
 	"gioui.org/op"
 	"gioui.org/unit"
 )
@@ -83,10 +84,17 @@ func run(win *gioapp.Window) error {
 	fonts.DiscoverAsync(win.Invalidate)
 	shell := panels.NewShell(ctrl, fonts)
 	defer shell.Close()
+	shell.OnQuit = func() { win.Perform(system.ActionClose) }
 
 	var ops op.Ops
 	for {
 		switch e := win.Event().(type) {
+		case *gioapp.ClosingEvent:
+			// Keep the window open while tabs have unsaved edits; the shell
+			// asks Save / Discard / Cancel and calls OnQuit once confirmed.
+			if !ctrl.RequestQuit() {
+				e.Abort()
+			}
 		case gioapp.DestroyEvent:
 			return e.Err
 		case gioapp.FrameEvent:

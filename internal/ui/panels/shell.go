@@ -55,6 +55,10 @@ var (
 // Call Close when the host window is destroyed so any background UI worker
 // (such as a native folder picker) exits cleanly.
 type Shell struct {
+	// OnQuit, when set, closes the window after the user confirms quitting
+	// from the unsaved-changes prompt.
+	OnQuit func()
+
 	ctrl       *app.Controller
 	fonts      *uitheme.FontRegistry
 	th         *uitheme.ResolvedTheme
@@ -70,6 +74,7 @@ type Shell struct {
 	editor           *gvcode.Editor
 	bpGutter         *BreakpointGutter
 	settings         *SettingsModal
+	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
 	syntaxFlavor     lang.SyntaxFlavor
@@ -176,7 +181,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
-	wasModalOpen := s.settings.Open()
+	wasModalOpen := s.settings.Open() || snap.Unsaved != nil
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the active tab
@@ -213,9 +218,16 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
+	if snap.Unsaved == nil {
+		s.unsaved.focused = false
+	} else if choice, ok := s.unsaved.choice(gtx, *snap.Unsaved); ok {
+		s.resolveUnsaved(choice)
+		snap, _ = s.refreshState()
+		s.bpGutter.SetActiveLine(snap.ActiveLine)
+	}
 
 	bgGtx := gtx
-	if wasModalOpen || s.settings.Open() {
+	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil {
 		bgGtx = gtx.Disabled()
 	}
 
@@ -224,7 +236,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
 
-	modalOpen := s.settings.Open()
+	modalOpen := s.settings.Open() || snap.Unsaved != nil
 	disableBg := wasModalOpen || modalOpen
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -270,6 +282,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			if !modalOpen {
 				return layout.Dimensions{}
+			}
+			if snap.Unsaved != nil {
+				return s.unsaved.Layout(gtx, s.th, *snap.Unsaved)
 			}
 			return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
 		}),
@@ -369,6 +384,15 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		if !ok || ke.State != key.Press {
 			continue
 		}
+		if snap.Unsaved != nil {
+			// Only Escape acts while the unsaved-changes prompt is open.
+			if ke.Name == key.NameEscape {
+				s.resolveUnsaved(app.UnsavedCancel)
+				snap = s.ctrl.Snapshot()
+				changed = true
+			}
+			continue
+		}
 		switch ke.Name {
 		case ",":
 			s.settings.Toggle()
@@ -388,10 +412,11 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
 				continue
 			}
-			if s.ctrl.CloseTab(snap.ActiveTabID) {
-				snap = s.ctrl.Snapshot()
-				changed = true
-			}
+			// Refresh even when the close is held back, so the
+			// unsaved-changes prompt opens on this frame.
+			s.ctrl.CloseTab(snap.ActiveTabID)
+			snap = s.ctrl.Snapshot()
+			changed = true
 		case "N":
 			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
 				continue
@@ -402,6 +427,18 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		}
 	}
 	return changed
+}
+
+// resolveUnsaved answers the unsaved-changes prompt, reporting a failed save
+// in the Console and closing the window when a held quit was confirmed.
+func (s *Shell) resolveUnsaved(choice app.UnsavedChoice) {
+	quit, err := s.ctrl.ResolveUnsaved(choice)
+	if err != nil {
+		s.ctrl.AppendLog(fmt.Sprintf("[workspace] %v", err))
+	}
+	if quit && s.OnQuit != nil {
+		s.OnQuit()
+	}
 }
 
 func (s *Shell) saveActiveTab() {

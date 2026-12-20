@@ -942,6 +942,13 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	// Open workspace folder asynchronously and verify project/tree/entry state.
 	ctrl.SetSessionPath(sessionPath)
 	ctrl.OpenFolder(wsDir)
+	// The dirty scratch tab holds the folder switch back until it is discarded.
+	if ctrl.Snapshot().Unsaved == nil {
+		t.Fatal("OpenFolder with a dirty scratch tab was not held back")
+	}
+	if _, err := ctrl.ResolveUnsaved(UnsavedDiscard); err != nil {
+		t.Fatalf("ResolveUnsaved(Discard): %v", err)
+	}
 	waitUntil(t, 2*time.Second, "OpenFolder completion", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot == evalWsDir
 	})

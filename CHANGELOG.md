@@ -21,3 +21,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Initial Go + Gio x86-64 Assembly IDE proof-of-concept (`as`/`nasm` + `ld` ELF64 builder, GDB/MI2 instruction stepper, live registers, decoded `RFLAGS`, live stack view, and `gvcode` syntax-highlighted editor with breakpoint/`RIP` gutter).
 - V1 architecture & customization design specification (`docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
+
+### Fixed
+- Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

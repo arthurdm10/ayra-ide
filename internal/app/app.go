@@ -78,6 +78,10 @@ type StateSnapshot struct {
 	ActiveRelPath string
 	ActiveContent string
 	DocVersion    uint64
+
+	// Unsaved is non-nil while an action is held back because it would
+	// discard unsaved edits; resolve it with Controller.ResolveUnsaved.
+	Unsaved *UnsavedPrompt
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -131,6 +135,9 @@ type Controller struct {
 	wsGen       uint64
 	treeGen     uint64
 	scratchLibc map[string]bool
+
+	pending *pendingAction // action held back by unsaved edits
+	quitOK  bool           // the user already confirmed quitting
 
 	wg sync.WaitGroup
 }
@@ -275,6 +282,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ActiveRelPath: activeRel,
 		ActiveContent: activeContent,
 		DocVersion:    c.docVersion,
+		Unsaved:       c.unsavedPromptLocked(),
 	}
 }
 
@@ -429,7 +437,15 @@ func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 // first assembly file, falling back to a starter scratch tab), persists the
 // session, and triggers a UI redraw. Blank paths or calls after Close are
 // ignored.
+//
+// Opening a folder replaces every open tab, so when any tab has unsaved edits
+// the folder is not opened; the request is held as Snapshot().Unsaved until
+// ResolveUnsaved decides it.
 func (c *Controller) OpenFolder(dir string) {
+	c.openFolder(dir, false)
+}
+
+func (c *Controller) openFolder(dir string, force bool) {
 	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
 		return
@@ -440,13 +456,18 @@ func (c *Controller) OpenFolder(dir string) {
 		c.mu.Unlock()
 		return
 	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: trimmed}) {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
 	c.wsGen++
 	gen := c.wsGen
 	curAsm := c.currentAssemblerLocked()
 	asmList := slices.Clone(c.assemblerList)
 
 	c.wg.Go(func() {
-		c.loadFolderAsync(gen, trimmed, "", curAsm, asmList)
+		c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, force)
 	})
 	c.mu.Unlock()
 }
@@ -482,7 +503,7 @@ func (c *Controller) OpenPath(path string) {
 			return
 		}
 		if info.IsDir() {
-			c.loadFolderAsync(gen, trimmed, "", curAsm, asmList)
+			c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, false)
 			return
 		}
 		if !info.Mode().IsRegular() {
@@ -501,7 +522,7 @@ func (c *Controller) OpenPath(path string) {
 		if resolved, evalErr := filepath.EvalSymlinks(absPath); evalErr == nil {
 			absPath = resolved
 		}
-		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList)
+		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList, false)
 	})
 	c.mu.Unlock()
 }
@@ -560,6 +581,12 @@ func (c *Controller) RestoreSession() {
 		c.mu.Lock()
 		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 			c.mu.Unlock()
+			return
+		}
+		// Edits typed while the session was loading must not be dropped.
+		if c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: state.LastFolder}) {
+			c.mu.Unlock()
+			c.notify()
 			return
 		}
 		wasDebugging, dbg, br := c.stopDebugLocked()
@@ -693,13 +720,25 @@ func (c *Controller) SelectTab(id string) bool {
 	return true
 }
 
-// CloseTab closes tab id and reports whether it was open. If closing removes
+// CloseTab closes tab id and reports whether it was closed. If closing removes
 // the last open tab, a fresh default scratch tab is created so the editor
 // always has an active buffer.
+//
+// A tab with unsaved edits is not closed: CloseTab returns false and the
+// request is held as Snapshot().Unsaved until ResolveUnsaved decides it.
 func (c *Controller) CloseTab(id string) bool {
+	return c.closeTab(id, false)
+}
+
+func (c *Controller) closeTab(id string, force bool) bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
+		return false
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingCloseTab, arg: id}) {
+		c.mu.Unlock()
+		c.notify()
 		return false
 	}
 	prevActive := c.ws.ActiveID()
@@ -1296,7 +1335,10 @@ func (c *Controller) Close() {
 	}
 }
 
-func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm toolchain.Kind, asmList []toolchain.Kind) {
+// loadFolderAsync scans dir and swaps it in as the workspace. Unless force is
+// set, the swap is held as an UnsavedPrompt when a tab became dirty while the
+// scan was running, since replacing the workspace drops every open tab.
+func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm toolchain.Kind, asmList []toolchain.Kind, force bool) {
 	scan, warnings, err := workspace.ScanFolder(dir)
 	if err != nil {
 		if c.setStatusIfWSGen(gen, statusErr, "Failed to open folder") {
@@ -1317,6 +1359,11 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	c.mu.Lock()
 	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 		c.mu.Unlock()
+		return
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: dir}) {
+		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	wasDebugging, dbg, br := c.stopDebugLocked()
