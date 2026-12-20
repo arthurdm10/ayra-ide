@@ -27,8 +27,7 @@ Milestones 1 and 2 deliver the modular architecture, theming/typography engine, 
 
 ### Planned Next (V1 Roadmap)
 
-* **Language Navigation & Hover Docs:** Section/label outline, go-to-definition, and inline x86-64 ISA hover reference.
-* **Memory Inspector & Diagnostics:** Interactive hex/memory viewer and clickable build error diagnostics.
+Next is a hardened debugger core (interrupt, an interactive program console, debug shortcuts, clickable build diagnostics), followed by the inspector views, language intelligence, and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 
@@ -85,4 +84,4 @@ make vet                  # runs go vet
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.
 * [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
-* [Milestone Roadmap (Milestones 2–11)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — research-informed V1, V1.x, and V2 milestones.
+* [Milestone Roadmap (Milestones 3–12)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — the canonical V1, V1.x, and V2 milestone list.

@@ -1,146 +1,207 @@
-# ASM-IDE — Research-Informed Milestone Roadmap (Milestones 2–11)
+# ASM-IDE — Milestone Roadmap (Milestones 3–12)
 
-**Date:** 2026-12-20  
-**Baseline:** Milestone 1 committed (`8e0e951` — Go 1.27.5 + Gio modular foundation, headless `config`/`lang`/`toolchain`/`debug`/`app`, 5 built-in themes + custom JSON themes + 29 token overrides, 7 per-section fonts + `fc-list` discovery, live Settings modal).  
-**Sources:** Synthesized from `reports/Assembly IDE feature landscape.md`, `reports/Assembly IDE feature landscape 2.md`, and all 9 deep-dive notes in `research_notes/` (including empirical verification against GNU GDB 18.1, `gioui.org v0.10.3`, and `gvcode v0.8.2`).
+**Date:** 2026-12-20 (restructured after Milestone 2)  
+**Baseline:** Milestones 1–2 complete (`7720d73`): modular Go 1.27.5 + Gio foundation, config/themes/per-section fonts, live Settings modal, folder workspaces, multi-tab editing, `.asmide.json`, starter templates, resizable splits, Intel/AT&T indicator.  
+**Sources:** `reports/` (2 feature-landscape reports) and `research_notes/` (9 deep-dive notes). Both directories are gitignored, so the facts this roadmap depends on are restated here.  
+**Canonical:** This file is the only milestone list. The architecture spec and `README.md` link here instead of repeating it. Milestones 3 and up were renumbered in this restructure; see the map below.
 
----
-
-## Key Research Constraints Shaping Every Milestone
-
-1. **GDB/MI2 Reality (Verified Live on GDB 18.1 + GDB 12–18 Source):**
-   * **Never scrape GDB CLI text.** Pin `-i=mi2` (`mi4` arrived in GDB 13.1, absent in GDB 12).
-   * Mandatory startup commands before running: `-gdb-set style enabled off` (prevents GDB 17+ UTF-8 emoji/ANSI escapes in `^error`), `debuginfod enabled off`, `confirm off`, `pagination off`, `disassembly-flavor intel|att`, and **`-inferior-tty-set <pty>`** (isolates program stdin/stdout including NUL bytes from MI2).
-   * **Five corrected MI2 mappings:**
-     * *Entry stop:* Use `starti` (treat `signal-name="0"` as entry reached); never `-exec-run --start` (skips `_start`-only binaries).
-     * *Run to Cursor:* Use `-break-insert -t` + `-exec-continue`; never `-exec-until`/`advance` (crashes unwinding `argc` in `_start` or frameless code).
-     * *Step Out:* Use an IDE **shadow call stack** (`call`/`ret` tracking → `-break-insert -t *RET_ADDR` + `-exec-continue`), falling back to `-exec-finish` only when valid (NASM emits zero `.debug_frame` CFI; `-exec-finish` breaks on frameless hand-written asm).
-     * *Set Next Instruction:* Use `-gdb-set var $pc=0xADDR` + manual state refresh; never `-exec-jump` (resumes execution immediately).
-     * *Register Writes:* Use documented `-data-evaluate-expression "$rax=..."` / `-gdb-set var`; do not rely on undocumented `-data-write-register-values`.
-   * **Critical safety hazard:** GDB silently accepts mid-instruction address breakpoints and patches `0xCC` into immediate operands, corrupting execution. Address breakpoints MUST be constrained strictly to instruction start addresses from disassembly (`-data-disassemble -- 2|5` numeric modes for GDB 12+ compatibility).
-2. **Visual & Keyboard Accessibility Scope (Gio v0.10.3 & `gvcode v0.8.2`):**
-   * Accessibility in ASM-IDE focuses on **low-vision, color-vision (CVD), visual ergonomics, and full keyboard-only operation**: automated WCAG 2.2 AA/AAA contrast tests, CVD-safe themes, non-color-only state encodings (glyphs + shapes + `old → new` text), per-section typography & `ui_scale`, `reduce_motion` (disabling `gvcode`'s default caret blink), `dim_unfocused`, and remappable keyboard presets.
-   * **Explicitly out of scope:** Screen-reader integration (AT-SPI/UIA/NSAccessibility/AccessKit), text-to-speech / self-voicing (`speech-dispatcher`), and audio cues.
-3. **Clean Licensing Boundaries for ISA & Performance Data:**
-   * **Bundle/Codegen (Permissive):** `golang.org/x/arch` `x86.csv` (**BSD-3-Clause**), Intel XED offline codegen (**Apache-2.0**), `llvm-mca` subprocess (**Apache-2.0**), original concise hover prose + external SDM link-outs.
-   * **Never bundle / link:** `uops.info` XML (no stated license — opt-in runtime fetch or user path only), `uiCA` / `OSACA` (**AGPL-3.0** — opt-in user-installed subprocess only), raw Intel SDM / `felixcloutier.com` prose.
+**Tags:** `[new]` was not in the previous roadmap. `[changed]` alters how a carried-over item is done. `[research]` was recommended by the research and previously omitted. Untagged items carry over unchanged in scope.
 
 ---
 
-## V1 — Core Authoring, Hardened Debugging & Accessibility Baseline
+## Scope Decisions
 
-### Milestone 2: Workspace, Multi-Tab Editor, Templates & Resizable Splits
-*Addresses top learner setup friction and SASM's multi-file/include/argument gaps.*
+* **Audience:** learners and teachers, systems/performance engineers, and reverse engineers are weighted equally. Milestones are ordered by dependency and research demand, not cut by audience.
+* **Release:** private for now. No LICENSE, packaging, or hosted CI work is scheduled; verification runs locally (Milestone 3a).
+* **Target:** Linux x86-64 first, Windows and macOS last (Milestone 12). 32-bit x86, ARM64, and RISC-V are non-goals `[new]`.
+* **Accessibility scope (unchanged):** low-vision, color-vision (CVD), visual ergonomics, and full keyboard-only operation. Screen-reader integration (AT-SPI/UIA/NSAccessibility/AccessKit), text-to-speech, and audio cues stay out of scope. Gio v0.10.3 forwards its semantic tree only on Android, so a desktop screen reader sees the window as one opaque surface; `README.md` must say so plainly `[new]`.
 
-* **`internal/workspace` (pure Go, zero UI imports):**
-  * Open folder via CLI arg or picker; recursive file tree highlighting `.s`, `.S`, `.asm`, `.inc`.
-  * Multi-tab `Document` management (open, switch, dirty tracking, create, rename, atomic save via temp → sync → rename, session restore).
-  * Per-project `.asmide.json`: assembler (`gas`/`nasm`), entry file, include paths (`%include`/`.include`), runtime CLI arguments, and extra assembler/linker flags.
-* **IDE-Owned Build Defaults & Templates (`internal/toolchain`):**
-  * Always inject static non-PIE debug flags by default (`as --64 -g`, `nasm -f elf64 -g -F dwarf`, `ld`) so users never hit `[No Source Available]` or PIE relocation errors.
-  * Starter templates for GAS & NASM (`_start` raw syscall and `main` libc-linked).
-* **UI Components & Panels (`internal/ui`):**
-  * Draggable horizontal/vertical resizable split panes (`components/split.go`) and multi-tab bar with dirty indicator & close button (`components/tabs.go`).
-  * Explorer sidebar (`panels/explorer.go`) styled with `config.SectionWorkspace`.
-  * Persistent, visible **Intel / AT&T syntax-flavor indicator** in toolbar/status bar (prevents the #1 dialect confusion).
-* **Docs:** Add `.asmide.json` project configuration section to `docs/configuration.md`; update `CHANGELOG.md`.
+## Old → New Milestone Map
 
-### Milestone 3: x86-64 Language Intelligence & Structured Diagnostics
-*Unifies instruction-centric (`asm-lsp`/AsmDude2) and label-centric (`ASM Code Lens`) features in one engine.*
-
-* **Code-Generated ISA Table (`internal/lang`):**
-  * Generate pure-Go tables from `golang.org/x/arch` (`x86.csv`, BSD-3) covering SSE → AVX-512, AES-NI/SHA, VMX, and APX mnemonics, operand forms, and `CPUID` extension tags.
-  * Add **unusual-instruction highlighting** (`SYSCALL`, `CPUID`, `RDTSC`, `UD2`, privileged/I/O) and **click-a-register highlights all occurrences** in the editor.
-* **Editor Intelligence (`internal/lang` + `panels/editor.go`):**
-  * Context-aware **Completion** (mnemonics, registers, directives, workspace labels, macros).
-  * **Section & Label Outline** (`.text`, `.data`, `.bss`), **Go-to-Definition** (`F12`), and **Find References**.
-  * **Inline ISA Hover Reference:** Original concise descriptions + generated operand signatures + affected `RFLAGS` + link-out URL (plus live register value on hover when paused in debugger).
-* **Structured Build Diagnostics (`internal/toolchain/diagnostics.go`):**
-  * Parse NASM (`-Xgnu` `file:line: error:`), GAS (`file:line: Error:`/`Warning:`/`FATAL:`), and `ld` stderr into typed `Diagnostic{File, Line, Col, Severity, Message}`.
-  * Render clickable Console diagnostic rows and shaped gutter error markers + underlines in the editor.
-
-### Milestone 4: Hardened GDB/MI2 Debugger, Disassembly & Memory Inspector
-*Delivers the reliable Linux x86-64 GUI debugger that SASM/GDB TUI fail to provide.*
-
-* **Hardened GDB/MI2 Engine (`internal/debug/gdb_mi.go`):**
-  * Enforce GDB 12–18+ startup sequence (`-i=mi2`, `style enabled off`, `debuginfod enabled off`, `confirm/pagination off`, `disassembly-flavor`).
-  * Attach a dedicated inferior PTY (`-inferior-tty-set`, e.g., `creack/pty`) with interactive stdin/stdout pane so binary/NUL output never corrupts MI2.
-  * Dynamic `name → regno` lookup per session from `-data-list-register-names`, querying only visible registers (`--skip-unavailable`), discarding the initial `-data-list-changed-registers` snapshot, and decoding `RFLAGS` strictly from hex (`x`) in Go.
-  * Tolerant `*stopped` state machine (optional `reason`, `frame.addr` authoritative, re-query `$pc` on `^error`).
-* **Frameless-Safe Execution Controls (`internal/debug` + `internal/app`):**
-  * Entry launch via `starti` (`signal-name="0"` = entry reached).
-  * **Run to Cursor (`Ctrl+F10`)** via `-break-insert -t` + `-exec-continue`.
-  * **Step Out (`Shift+F11`)** via an `internal/app` **shadow call stack** (`call`/`ret` tracking → `-break-insert -t *RET_ADDR`), falling back to `-exec-finish` only when frame unwinding is valid and disabling Step Out in `_start`.
-  * Multi-file `file:line` breakpoints + instruction-boundary-validated `AddressBreakpoints []uint64` (re-resolved after first stop, auto-cleared on session end).
-* **New & Upgraded Inspector Views (`internal/ui/panels`):**
-  * **Disassembly View** (`-data-disassemble -- 2` / `-- 5`) synced with Intel/AT&T toggle; source ↔ disassembly breakpoints stay unified; only valid instruction start addresses accept address breakpoints.
-  * **Memory / Hex Inspector** (`config.SectionMemory`): jump to hex address or register (`rsp`, `rsi`, clickable hex addresses anywhere), `1/2/4/8`-byte grouping, ASCII column toggle, and explicit rendering for unreadable memory gaps.
-  * **`rbp`-Independent Stack View:** Anchored strictly to `$rsp` + ELF symbol labels.
-  * **Registers Multi-Base & Non-Color Change Cues:** HEX / Signed / Unsigned / Binary; changed registers pair color with glyph (`*`/`Δ`), bold weight, and retained `old → new` value; `RFLAGS` pills display explicit text (`ZF=1` / `ZF=0`); every step appends a concise plain-text *"what changed"* summary to Console.
-  * **Raw GDB Console Escape Hatch** (`-interpreter-exec console "..."`).
-
-### Milestone 5: Accessibility (Low-Vision, CVD & Keyboard-Only) & Keymap Presets
-*Meets WCAG 2.2 AA/AAA visual & keyboard standards natively in Gio.*
-
-* **Config & Automated Contrast Verification (`internal/config`):**
-  * Add `accessibility.reduce_motion` (disables `gvcode` caret blink and animated scrolling, WCAG 2.3.3), `accessibility.dim_unfocused` (dims inactive panes), and `keymap_preset` (`"vscode" | "jetbrains" | "gdb"`).
-  * Add a **CVD-safe built-in theme** verified for protanopia, deuteranopia, and tritanopia.
-  * Add pure-Go **WCAG 2.2 contrast unit tests** asserting ≥ 4.5:1 standard text, ≥ 7:1 on `high-contrast-dark`/`high-contrast-light`, and ≥ 3:1 for focus rings and gutter markers across every built-in theme.
-* **Non-Color Visual Encoding (WCAG 1.4.1):**
-  * Distinct gutter marker shapes (`●` enabled BP, `◆` disabled BP, `▶` active PC, shaped diagnostic icon + underline) and tabular-aligned data columns with optional contrast-safe zebra striping.
-* **Full Keyboard Navigation & Presets (`internal/ui/panels`):**
-  * Default (VS Code / Visual Studio) map: `F5` Continue, `Shift+F5` Stop, `Ctrl+Shift+F5` Restart, `F9` Toggle BP, `F10` Step Over (`ni`), `F11` Step Into (`si`), `Shift+F11` Step Out, `Ctrl+F10` Run to Cursor, `F6`/`Shift+F6` panel cycle, direct panel focus (`Ctrl+Alt+G` Registers, `Ctrl+Alt+M` Memory, `Ctrl+Alt+D` Disassembly), `F8`/`Shift+F8` next/prev diagnostic, `Esc` return to editor, Command Palette, and `Ctrl+=`/`Ctrl+-`/`Ctrl+0` persisted `ui_scale` zoom.
-  * Ship **JetBrains** and **GDB TUI SingleKey** (`i`, `o`, `c`, `f`) keymap presets.
-* **Docs:** Write `docs/shortcuts.md`; update `docs/configuration.md`, `README.md`, and `CHANGELOG.md`.
+| New | Title | Comes from |
+| --- | --- | --- |
+| M3a | Debug Engine Core & Debug Keys | old M4 (engine), old M5 (debug keys), old M11 (compatibility matrix) |
+| M3b | Daily Loop: Diagnostics & Data Safety | old M3 (diagnostics), old M5 (contrast tests) |
+| M4 | Inspectors & Frameless-Safe Execution Controls | old M4 (views and controls) |
+| M5 | Language Intelligence & Search | old M3 (minus diagnostics) |
+| M6 | Accessibility Completion & Keymap Presets | old M5 (remainder) |
+| M7 | Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes | old M6 |
+| M8 | History, Reverse Stepping & Deep Inspection | old M7 (history) + old M9 (`record full`, telescoping stack, `vmmap`) |
+| M9 | Correctness, Workflow & Headless Tools | old M7 (ABI checker, breakpoint dialog, refactoring) + old M8 (headless snapshots) + old M10 (testcase runner, grader, linker map) |
+| M10 | Deterministic Replay & Decoders | old M9 (`rr`, bitfield decoders, source annotations) |
+| M11 | Opt-In Grounded AI "Explain" | old M10 |
+| M12 | Windows & macOS Backends | old M11 (minus matrix) |
+| Parked | MCP server; microarchitecture analysis | old M8, old M10 |
 
 ---
 
-## V1.x — High-ROI Differentiators & MCP Automation
+## Research Constraints
 
-### Milestone 6: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes
-*High-demand features with low marginal cost over Milestone 4's verified MI2 engine.*
+### 1. GDB/MI (what was actually verified)
 
-* **Inline Live Editing:** Edit GPRs (`-data-evaluate-expression "$rax=..."`), click `RFLAGS` pills to toggle individual bits, edit Memory bytes (`-data-write-memory-bytes`), and **Set Next Instruction** (`-gdb-set var $pc=0xADDR` + manual state refresh).
-* **Lane-Typed SIMD Panel (`XMM`/`YMM`/`ZMM`):** Fetch raw vector hex / typed lane slices directly in Go (`f32`, `f64`, `i8`/`i16`/`i32`/`i64`, `hex`) without parsing GDB's `<repeats N times>` output; support live lane edits.
-* **Typed Watchpoints & Hardware Limit Awareness:** Auto-wrap untyped assembly symbols with width casts (`-break-watch [-a|-r] *(char|short|int|long*)&sym`), surfacing x86's 4 hardware debug register (`DR0–DR3`) limit clearly.
-* **Syscall Catchpoints (`catch syscall`):** Annotate `syscall` stops on entry (syscall name + `rdi, rsi, rdx, r10, r8, r9`) and exit (`rax` return / `-errno`), plus "Continue until Syscall / Call".
-* **Plain-Language Crash / SIGSEGV Explainer:** After `reason="signal-received"`, inspect `$_siginfo` (`si_signo`, `si_code` `SEGV_MAPERR` vs `SEGV_ACCERR`, `si_addr`), `/proc/<pid>/maps` permissions/sections, and the faulting instruction (e.g., write to non-writable `.text`, NULL deref, unaligned `movaps`).
-* **Bundled Dual-Syntax I/O Helper Includes:** Original-license `io64.inc` (NASM) and `io64.s` (GAS) macros (`PRINT_DEC`, `PRINT_HEX`, `PRINT_STRING`, `GET_DEC`, `NEWLINE`) to make migrating from SASM effortless.
+Observed on **GNU GDB 18.1 only**, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Behaviour on GDB 12–17 is taken from NEWS, the manual, and tagged source, not executed. **NASM-built binaries were never tested.** Each open item is a gate below.
 
-### Milestone 7: Execution History, Runtime ABI Verification & Editor Ergonomics
-*Combines the best ideas from DeZog, CPUlator, and x64dbg on a real Linux x86-64 CPU.*
+* **Never scrape GDB CLI text.** Launch with `-i=mi3` (or `mi2` plus `-fix-multi-location-breakpoint-output`); avoid `mi4`, which GDB 12 lacks. The engine currently launches `mi2` without the fix.
+* **Startup commands before running:** `-gdb-set style enabled off` (GDB 17+ puts emoji/ANSI in `^error`), `debuginfod enabled off` (`starti` otherwise triggers a prompt), `confirm off`, `pagination off` (these two are standard but were not tested), `disassembly-flavor intel|att`, and `-inferior-tty-set <pty>` (keeps program stdin/stdout, including NUL bytes, out of the MI stream). Probe `-list-features` rather than assuming `[research]`.
+* **Corrected MI mappings:**
+  * *Entry stop:* `starti` through `-interpreter-exec console`; treat `signal-name="0"` as entry reached. `-exec-run --start` targets `main` and skips `_start`-only binaries.
+  * *Run to Cursor:* `-break-insert -t` + `-exec-continue`. `-exec-until`/`advance` return `^error` inside `_start`.
+  * *Step Out:* `-exec-finish` returned correctly from a function with a simple prologue and no CFI, and failed in a function that pushes mid-body. NASM emits no CFI at all. See the shadow-call-stack gate.
+  * *Set Next Instruction:* `-gdb-set var $pc=0xADDR` plus a manual state refresh. `-exec-jump` resumes execution.
+  * *Register writes:* `-data-evaluate-expression "$rax=..."` / `-gdb-set var`. `-data-write-register-values` works but is undocumented.
+  * *After any `^error` from `-exec-*`:* assume still stopped and re-query `$pc`. `*stopped` may arrive without a `reason`; `frame.addr` is authoritative.
+* **Safety hazard:** GDB accepts mid-instruction address breakpoints and patches `0xCC` into operands. Address breakpoints must be limited to instruction starts from `-data-disassemble -- 2|5`.
 
-* **Stop-Snapshot Ring Buffer & "History Spot" Inlays:** Retain bounded `(pc, reg-diff, flag-diff)` snapshots in `internal/app`; render compact end-of-line history inlays (`-1, -2: rax=…`) and per-instruction **"Why Flag Changed"** explanations.
-* **Executed-Line Coverage Overlay + Clear:** Track every stopped `pc`, highlight executed lines (paired with a non-color gutter tick), with one-click Clear.
-* **Register-Pointer Memory Coloring:** Highlight bytes pointed to by `rsp`, `rbp`, `rsi`, `rdi` in the Memory/Hex view using theme tokens.
-* **Runtime SysV x86-64 ABI Checker:** Reuse the Milestone 4 shadow call stack to snapshot callee-saved registers (`rbx`, `rbp`, `r12–r15`) and `rsp` at `call`, flagging callee-saved clobbers or 16-byte stack misalignment on `ret`.
-* **x64dbg-Style Breakpoint Pipeline Dialog:** Conditional expressions, hit counts, and logging actions (`dprintf`) with live syntax validation.
-* **Assembly Refactoring & Listings:** Label rename across workspace, dead/unreferenced-label warnings, column-aligning formatter, and inline machine-code bytes/lengths parsed from `nasm -l` / `as -a`.
+### 2. Toolkit limits (checked in the module source)
 
-### Milestone 8: Local MCP Server (`asm-ide --mcp`) & Headless Snapshots
-*Exposes live debug and build context cleanly to external AI tools and scripts without coupling to the UI.*
+* **gvcode v0.8.2 provides:** a completion API with a popup add-on, `HoverEvent` (pixel offset plus text position), text decorations (background, underline, squiggle, border), gutter providers with click/hover, markers, `ReplaceAll`, and `PaintOverlay`.
+* **gvcode v0.8.2 lacks:** end-of-line inlays (the `InlayText` decoration is commented out), folding, and any switch for caret blink (unexported constants in `editor.go`).
+* **`golang.org/x/arch` `x86.csv` (v0.28.0)** has 2,316 instruction rows. Its feature column tops out at AVX, AVX2, FMA, BMI, AES, and SHA; no row carries an AVX-512, VMX, or APX feature. The same module ships `x86/xeddata`, a reader for Intel XED datafiles.
 
-* **Text-Serializable Snapshots & `--headless` Output:** Expose clean JSON and plain-text serialization of `internal/app` state snapshots (registers, stack, memory range, diagnostics, console).
-* **Local MCP Server (`asm-ide --mcp`) via `github.com/modelcontextprotocol/go-sdk`:**
-  * Default **read-only** tools over `internal/app` snapshots (`get_registers`, `read_memory`, `disassemble`, `get_stack`, `get_diagnostics`, `get_crash_info`, `last_changed`).
-  * Execution and register/memory write tools strictly gated behind an explicit per-session opt-in toggle.
+### 3. Licensing boundaries for ISA and performance data
+
+* **Bundle/codegen (permissive):** `x86.csv` (BSD-3-Clause), Intel XED offline codegen (Apache-2.0), original hover prose with external SDM link-outs.
+* **Never bundle or link:** `uops.info` XML (no stated license), `uiCA`/`OSACA` (AGPL-3.0), raw Intel SDM or `felixcloutier.com` prose. The license of the data behind `asm-lsp`'s instruction docs is not confirmed (the research found it reported as `NOASSERTION`), which is one reason Milestone 5 generates its own table.
 
 ---
 
-## V2 — Time-Travel, Microarchitecture Analysis, Classroom Workflows & Cross-Platform
+## Gates
 
-### Milestone 9: Reverse Execution (`record full` → `rr`) & Deep Inspection
-* **Tier 1 Reverse Stepping:** GDB `record full` + `--reverse` stepping (handling the 200k-instruction cap, GDB 12–13 `no-history` fallback, and AVX integration verification).
-* **Tier 2 Deterministic Replay:** `rr replay` over GDB Remote Serial Protocol (`target extended-remote`) — simultaneously unlocking `gdbserver` and `qemu-user`.
-* **Telescoping Stack & `vmmap`:** Classify stack/register pointers against `/proc/<pid>/maps` permissions and ELF symbols with 1–2 level pointer dereferencing.
-* **Control/FPU Bitfield Decoders & Source Annotations:** Static bitfield views for `MXCSR` and `x87` FCW/FSW; DeZog-style source-comment annotations (`; WATCH`, `; ASSERT`, `; LOG`).
+A feature does not ship while its gate is open. A gate closes when its check has run and either passed, or failed with the fallback recorded here and the dependent claim dropped (for example, documenting NASM debugging as unsupported rather than blocking Milestone 3a).
 
-### Milestone 10: Microarchitecture Analysis, Linker Analytics & Classroom Tools
-* **Static Throughput & Port Pressure:** Default **`llvm-mca`** region analyzer (Apache-2.0 subprocess, `-mcpu`, `-timeline`, `-bottleneck-analysis`), plus opt-in user-installed **`uiCA` / `OSACA`** subprocesses (AGPL-3.0, never embedded) and opt-in runtime-fetched **`uops.info`** inline latency hints (never bundled). Always tag outputs `[tool + microarchitecture]`.
-* **Build / Linker Map Analyzer:** Parse `ld -Map`, `size -A`, and `nm -S` to display `.text`/`.rodata`/`.data`/`.bss` and per-symbol byte budgets.
-* **Local Testcase Runner & CLI Batch Grader:** Execute ELF binaries against fixture `stdin` → diff `stdout`/exit code, plus a headless CLI batch mode for instructors dumping final registers/memory.
-* **Opt-In Grounded AI "Explain":** Strictly opt-in and instructor-lockable via config/env, supporting local models (Ollama/LM Studio), grounded in live register/flag/dialect state, with mechanical mnemonic cross-checking against `x86.csv` to flag hallucinations.
+| Gate | Blocks | Why it is open |
+| --- | --- | --- |
+| NASM `-g -F dwarf` line tables and `%include` resolve under GDB | Any NASM debugging claim (M3a) | Never tested. A user in the research hit `[No Source Available]` with exactly these flags. |
+| Startup sequence executed on GDB 12–17 (`make gdb-matrix`) | M3a engine | Only 18.1 was run. |
+| Shadow-call-stack spike | Step Out (M4), ABI checker (M9) | The research note says it holds only while single-stepping; a `continue` invalidates it. |
+| gvcode inlay spike | History inlays (M8) | Inlay decorations are not available in v0.8.2. |
+| Caret-blink switch (upstream option or fork) | `reduce_motion` (M6) | Blink is hard-coded. |
+| Hardware watchpoint limit observed | Watchpoints (M7) | Not verified. |
+| AVX instructions under `record full` | Reverse stepping (M8) | Not verified; 200k-instruction cap is known. |
+| `rr replay` over the remote protocol | Deterministic replay (M10) | Not tested. |
 
-### Milestone 11: Cross-Platform Backends & Compatibility Matrix
-* **Cross-Platform Backends:** Windows x64 (`PE64`, `MASM` + `NASM`, `GDB`/`LLDB`) and macOS backends behind the `internal/toolchain` and `internal/debug` interfaces.
-* **GDB/NASM Integration Matrix:** Verify GDB 12–18 compatibility, real `nasm -f elf64 -g -F dwarf` `%include` line tables, 4-watchpoint exhaustion handling, and `record full` with AVX instructions.
+---
+
+## V1 — Dependable Debugging, Language Intelligence & Accessibility
+
+### Milestone 3a: Debug Engine Core & Debug Keys
+*Makes build → run → step dependable before anything is built on top. Covers the research's third demand (a reliable GDB front-end) and is what the first (Milestone 4) stands on. The verification run ships here, not in 3b, because the engine's two gates cannot close without it.*
+
+* **Prerequisite refactor `[new]`:** split `panels/shell.go` and `app/app.go` (about 1,000 and 1,600 lines) into the per-panel and per-concern files the architecture spec already names, before adding to them.
+* **Event-driven engine (`internal/debug`) `[new]`:** replace the blocking `StepInstruction`/`NextInstruction`/`Continue` calls with commands plus an event stream (`Running`, `Stopped`, `Exited`, `Output`), and add **`Interrupt`**. Today the only way out of a running `Continue` is killing the session.
+* **MI startup and state machine:** the launch and startup sequence from Constraint 1, `starti` entry, tolerant `*stopped` handling, per-session `name → regno` lookup (`--skip-unavailable`), discarding the initial `-data-list-changed-registers` snapshot, and `RFLAGS` decoded from hex in Go.
+* **Inferior terminal:** a dedicated PTY (`-inferior-tty-set`, e.g. `creack/pty`) with an interactive stdin/stdout console pane. **Run uses the same console** `[new]`: today Run has no stdin and buffers output until exit.
+* **Command table and debug keys `[new]`:** one registry of `{ID, title, default key, action}` that shortcuts, the Milestone 6 palette, keymap presets, and `docs/shortcuts.md` all read. Bind `F5` Continue, `Shift+F5` Stop, `Ctrl+Shift+F5` Restart, `F9` Toggle Breakpoint, `F10` Step Over, `F11` Step Into, and a key for Interrupt. Start `docs/shortcuts.md` from the table.
+* **Multi-file `file:line` breakpoints** across the workspace, including include files `[changed]` (moved ahead of the inspector views because Milestone 2 already made workspaces multi-file).
+* **Verification run (local) `[changed]`** (replaces the old final-milestone compatibility matrix):
+  * `make ci`: vet, lint, race tests, and a mode that **fails instead of skipping** when `as`, `ld`, `gcc`, `gdb`, or `nasm` is missing.
+  * `make gdb-matrix`: the debug integration tests inside containers covering GDB 12 through 18.
+  * `asm-ide --doctor` `[new]`: reports which toolchain binaries and versions were found.
+* **Exit check:** starting at `_start`, debug a program that reads stdin and interrupt an infinite loop without losing the session, using only the debug keys; `make ci` passes with zero skipped tests; the NASM and GDB 12–17 gates are closed.
+
+### Milestone 3b: Daily Loop — Diagnostics & Data Safety
+*Everything a session needs around the engine. Covers the research's second demand (zero-friction build, run, and debug).*
+
+* **Structured build diagnostics (`internal/toolchain/diagnostics.go`):** parse NASM (`-Xgnu`), GAS (`Error:`/`Warning:`/`FATAL:`), and `ld` stderr into `Diagnostic{File, Line, Col, Severity, Message}`; render clickable Console rows (`F8`/`Shift+F8` next/previous diagnostic, added to the command table), squiggle underlines, and shaped gutter markers (`●` enabled breakpoint, `◆` disabled, `▶` active PC, a distinct diagnostic icon).
+* **Data safety `[new]`:** detect files changed or deleted on disk, back up a corrupt `config.json` before the next save overwrites it, and add **Save As** so a scratch buffer can be kept (today the unsaved-changes prompt can only discard one). The prompt itself, on tab close, folder switch, and quit, already shipped after Milestone 2.
+* **WCAG 2.2 contrast tests** (pure Go) over every built-in theme, run by `make ci`: ≥ 4.5:1 text, ≥ 7:1 on the high-contrast themes, ≥ 3:1 focus rings and gutter markers.
+* **Exit check:** build, jump to an error's line, fix it, run, and step, all from the keyboard; a scratch buffer can be saved to a file; the contrast tests pass.
+
+### Milestone 4: Inspectors & Frameless-Safe Execution Controls
+*The register, flag, stack, and memory dashboard that is the research's single strongest demand.*
+
+* **Disassembly view** (`-data-disassemble -- 2` / `-- 5`) synced with the Intel/AT&T toggle; source and disassembly breakpoints stay unified; `AddressBreakpoints []uint64` accepted only on instruction starts, re-resolved after the first stop, cleared on session end.
+* **Memory / hex inspector** (`config.SectionMemory`): jump to an address or register (`rsp`, `rsi`, clickable hex addresses anywhere), `1/2/4/8`-byte grouping, ASCII column toggle, explicit rendering of unreadable gaps.
+* **`rbp`-independent stack view** anchored to `$rsp` with ELF symbol labels.
+* **Registers in HEX / signed / unsigned / binary** with non-color change cues: glyph (`*`/`Δ`), bold weight, retained `old → new` value; `RFLAGS` pills with explicit text (`ZF=1`); tabular columns with optional contrast-safe zebra striping; a plain-text "what changed" line appended to Console on every step.
+* **Branch explainer `[new]`:** when stopped on a conditional jump, show the flags it tests, their current values, and whether it will be taken. The research found learner errors are mostly logical, led by wrong branch conditions.
+* **Run to Cursor (`Ctrl+F10`)** via `-break-insert -t` + `-exec-continue`.
+* **Step Out (`Shift+F11`) `[changed]`** (the old order was shadow stack first): `-exec-finish` when the frame unwinds; otherwise the shadow call stack if its spike succeeds, else disabled with an explanation. Always disabled in `_start`.
+* **Raw GDB console** (`-interpreter-exec console "..."`).
+* **Copy panel as text `[new]`:** registers, stack, and memory as plain text. Also the first step toward Milestone 9's snapshots.
+* **Exit check:** step a GAS and a NASM program with nested `call`s using only the keyboard; the memory view follows `rsp`; a mid-instruction address breakpoint is refused; the shadow-call-stack gate is decided and recorded here.
+
+### Milestone 5: Language Intelligence & Search
+*Instruction-centric and label-centric features in one in-house engine.*
+
+* **Why in-house, not an `asm-lsp` subprocess `[new]`:** a single binary with no extra install matches the zero-setup demand, the engine is already dialect-aware, and the license of `asm-lsp`'s instruction data is not confirmed.
+* **Generated ISA table (`internal/lang`):** mnemonics, operand forms, and `CPUID` tags from `x86.csv` (through AVX2, including AES-NI and SHA); AVX-512, VMX, and APX from Intel XED data through offline codegen, reusing `x/arch`'s `xeddata` reader `[changed]`. Generation must be reproducible from pinned inputs.
+* **Highlighting:** unusual instructions (`SYSCALL`, `CPUID`, `RDTSC`, `UD2`, privileged and I/O) and all occurrences of a clicked register.
+* **Completion** for mnemonics, registers, directives, workspace labels, and macros, on gvcode's completion API.
+* **Outline** (`.text`/`.data`/`.bss` and labels), **Go-to-Definition** (`F12`), **Find References**, and **include navigation** `[research]`.
+* **Hover** (on gvcode's `HoverEvent` and `PaintOverlay`): original concise description, generated operand signature, affected `RFLAGS`, link-out URL, plus the live register value when paused. **Signature help** while typing operands `[research]`.
+* **Static syscall hints `[new]`:** annotate `mov eax, 60` before `syscall` as `exit(rdi)`; Milestone 7 adds the runtime side.
+* **Find/replace in file** (on gvcode's `ReplaceAll`) **and workspace search `[new]`.**
+* **Folding `[research]`:** only if a gvcode spike shows it is feasible; v0.8.2 has no folding support.
+* **Exit check:** completion, hover, and go-to-definition work in Intel and AT&T files and across includes; the ISA table regenerates byte-identically; replace-all is one undo step.
+
+### Milestone 6: Accessibility Completion & Keymap Presets
+*Finishes what Milestones 3a–5 started: non-color cues and contrast tests already shipped with their features.*
+
+* **Config:** `accessibility.reduce_motion` (caret blink and animated scrolling, WCAG 2.3.3), `accessibility.dim_unfocused`, `keymap_preset` (`"vscode" | "jetbrains" | "gdb"`).
+* **`ui_scale` scales layout `[new]`:** apply it once to Gio's metric so all spacing and hit targets grow with the text. Today it scales font sizes, plus a few dimensions multiplied by hand in the gutter and Settings modal.
+* **CVD-safe built-in theme** verified for protanopia, deuteranopia, and tritanopia, added to the contrast tests.
+* **Keyboard navigation over the command table:** Command Palette, `F6`/`Shift+F6` panel cycle, direct focus (`Ctrl+Alt+G` Registers, `Ctrl+Alt+M` Memory, `Ctrl+Alt+D` Disassembly), `Esc` back to the editor, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` persisted zoom.
+* **JetBrains** and **GDB TUI SingleKey** (`i`, `o`, `c`, `f`) presets.
+* **Docs:** complete `docs/shortcuts.md`; state the accessibility scope in `README.md`.
+* **Exit check:** every command is reachable without a pointer; each preset passes a no-conflict test; `docs/shortcuts.md` matches the command table.
+
+---
+
+## V1.x — Live State, History & Workflow Tools
+
+### Milestone 7: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes
+* **Inline live editing:** general-purpose registers, clickable `RFLAGS` bits, memory bytes (`-data-write-memory-bytes`), and **Set Next Instruction**.
+* **Lane-typed SIMD panel (`XMM`/`YMM`/`ZMM`):** raw vector hex decoded in Go as `f32`, `f64`, `i8`–`i64`, or `hex`, without parsing GDB's `<repeats N times>`; live lane edits.
+* **Typed watchpoints:** auto-wrap untyped symbols in width casts (`-break-watch [-a|-r] *(long*)&sym`; GDB rejects them otherwise) and surface the hardware debug-register limit.
+* **Syscall catchpoints** (`catch syscall` through the console; there is no MI command): annotate entry (name plus `rdi, rsi, rdx, r10, r8, r9`) and exit (`rax` / `-errno`); "Continue until Syscall / Call".
+* **Plain-language crash explainer:** from `$_siginfo` (`si_code` `SEGV_MAPERR` vs `SEGV_ACCERR`, `si_addr`), `/proc/<pid>/maps`, and the faulting instruction.
+* **Bundled dual-syntax I/O includes:** original-license `io64.inc` (NASM) and `io64.s` (GAS) with `PRINT_DEC`, `PRINT_HEX`, `PRINT_STRING`, `GET_DEC`, `NEWLINE`.
+* **Exit check:** edit a register, a flag, and a memory byte and see the program act on them; exhausting hardware watchpoints produces a clear message, not a raw GDB error.
+
+### Milestone 8: History, Reverse Stepping & Deep Inspection
+*Step-back is the research's fifth demand and needs no extra dependency, so it moves ahead of the V2 tier.*
+
+* **Stop-snapshot ring buffer:** bounded `(pc, reg-diff, flag-diff)` history in `internal/app`, end-of-line history inlays, and per-instruction **"Why Flag Changed"**.
+* **Reverse stepping, tier 1:** GDB `record full` with `--reverse` stepping, handling the 200k-instruction cap and the GDB 12–13 `no-history` fallback.
+* **Executed-line coverage overlay** with a non-color gutter tick and one-click Clear.
+* **Telescoping stack and `vmmap`:** classify pointers against `/proc/<pid>/maps` and ELF symbols with 1–2 levels of dereference.
+* **Register-pointer memory coloring** for `rsp`, `rbp`, `rsi`, `rdi` in the hex view.
+* **Exit check:** step backward across a `call`/`ret` pair and see registers restored; hitting the record cap degrades to read-only history with a message.
+
+### Milestone 9: Correctness, Workflow & Headless Tools
+* **Runtime SysV ABI checker:** snapshot callee-saved registers and `rsp` at `call`; flag clobbers and 16-byte misalignment at `ret`. Depends on the shadow-call-stack gate.
+* **Breakpoint pipeline dialog:** conditions, hit counts, and logging actions (`dprintf`) with live validation.
+* **Refactoring and listings:** workspace label rename, unreferenced-label warnings, column-aligning formatter, inline machine-code bytes from `nasm -l` / `as -a`.
+* **Headless snapshots (`--headless`):** JSON and plain-text serialization of `internal/app` state (registers, stack, memory range, diagnostics, console).
+* **Local testcase runner and batch grader:** run a binary against fixture stdin, diff stdout and exit code; a CLI batch mode that dumps final registers and memory.
+* **Linker map analyzer:** `ld -Map`, `size -A`, `nm -S` as per-section and per-symbol byte budgets.
+* **Exit check:** the batch runner grades a folder of programs with no display server; the same snapshot JSON round-trips in a test.
+
+---
+
+## V2 — Replay, AI Assistance & Cross-Platform
+
+### Milestone 10: Deterministic Replay & Decoders
+* **Reverse stepping, tier 2:** `rr replay` over the GDB remote protocol (`target extended-remote`), which also unlocks `gdbserver` and `qemu-user`.
+* **Bitfield decoders** for `MXCSR` and x87 FCW/FSW.
+* **Source-comment annotations** (`; WATCH`, `; ASSERT`, `; LOG`).
+
+### Milestone 11: Opt-In Grounded AI "Explain"
+* Strictly opt-in and instructor-lockable through config or environment; local models (Ollama, LM Studio) supported.
+* Grounded in Milestone 9's snapshots (registers, flags, dialect) and cross-checked mechanically against Milestone 5's ISA table to flag invented mnemonics.
+
+### Milestone 12: Windows & macOS Backends
+* Windows x64 (`PE64`, MASM and NASM) and macOS backends behind the existing `internal/toolchain` and `internal/debug` interfaces.
+* **Decide first `[new]`:** which debugger each platform uses, and how x86-64 programs are run and debugged on Apple-silicon Macs. Windows goes first; it is where the research found setup pain.
+
+---
+
+## Parked
+
+Not scheduled. Each can return without reshaping the milestones above.
+
+* **Local MCP server (`asm-ide --mcp`):** no user-demand evidence in the research, and open GDB/MI MCP servers already exist. Milestone 9's snapshots are its only prerequisite. If revived: read-only tools by default, execution and write tools behind a per-session opt-in.
+* **Microarchitecture analysis:** `llvm-mca` throughput and port pressure, opt-in `uiCA`/`OSACA` subprocesses, opt-in `uops.info` hints. Note this is the main feature aimed at performance engineers, one of the three equal audiences.
+* **Public-release work:** LICENSE, packaging, hosted CI.
+* **Embedded CPU emulator backend** (already out of scope in the architecture spec; listed here so the roadmap is complete).

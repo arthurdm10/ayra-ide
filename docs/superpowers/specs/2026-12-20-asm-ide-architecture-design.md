@@ -19,11 +19,12 @@
 4. **Folder Workspace + Multi-Tab Editing:** Open folders, browse/create/rename/save `.s`/`.asm`/`.inc` files, track dirty state per tab, and support optional per-project `.asmide.json` overrides.
 5. **Pragmatic Modular Architecture:** Clean domain packages in `internal/` with zero Gio imports in headless engines, small interfaces at OS/backend boundaries, and manual constructor wiring in `cmd/asm-ide/main.go`.
 
-### Explicitly Out of Scope for V1 (Deferred to V2)
-* Windows PE64/MASM and macOS Mach-O/LLDB implementations (interfaces are ready; Linux implementations ship in V1).
-* SIMD (`XMM`/`YMM`/`ZMM`) lane formatting, hardware data breakpoints (`DR0–DR3`), inline register/memory editing, reverse/time-travel debugging.
-* Control Flow Graph (CFG) visualization, static ABI/stack-alignment linting, and `llvm-mca` microarchitecture annotations.
-* Multi-cursor editing, Git/VCS diff integration, and embedded CPU emulator.
+### Explicitly Out of Scope for V1
+Where each item lands is recorded in the [roadmap](2026-12-20-roadmap-milestones.md).
+
+* **Scheduled after V1:** SIMD (`XMM`/`YMM`/`ZMM`) lane formatting, hardware watchpoints (`DR0–DR3`), and inline register/memory editing (Milestone 7); reverse stepping (Milestone 8, deterministic replay in Milestone 10); Windows PE64/MASM and macOS Mach-O/LLDB implementations (Milestone 12; the interfaces are ready and Linux ships in V1).
+* **Parked:** `llvm-mca` microarchitecture annotations and an embedded CPU emulator.
+* **Not on the roadmap:** Control Flow Graph (CFG) visualization, static ABI/stack-alignment linting (Milestone 9 checks the ABI at runtime instead), multi-cursor editing, and Git/VCS diff integration.
 * Screen-reader bridges (AT-SPI/UIA/NSAccessibility), text-to-speech / self-voicing, and audio cues (accessibility focuses on visual contrast, CVD safety, per-section typography, reduced motion, and full keyboard-only workflows).
 
 ---
@@ -227,35 +228,13 @@ type HoverDoc struct { Title, Signature, Summary, Flags string }
 
 ---
 
-## 5. V1 Milestones
+## 5. Milestones
 
-> **Research Update (2026-12-20):** Milestones 2–5 and the post-V1 roadmap (Milestones 6–11) have been expanded with empirical GDB 18.1 MI2 verification, `gioui.org v0.10.3` accessibility findings, and clean ISA data licensing in [2026-12-20-roadmap-milestones.md](2026-12-20-roadmap-milestones.md).
+The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-12-20-roadmap-milestones.md).
 
-### Milestone 1 — Foundation, Config & Live Theme/Font Engine *(Completed)*
-* Initialize git repository, add `.gitignore` (ignoring `./asm-ide` binary and temp artifacts) and `.golangci.yml`.
-* Restructure PoC into `cmd/asm-ide/` and `internal/{config,workspace,lang,toolchain,debug,app,ui}`.
-* Implement `internal/config` (5 built-in presets including high-contrast, custom theme JSON loading, `theme_overrides`, 7 per-section font configs, `accessibility.ui_scale`, atomic JSON save).
-* Implement `internal/ui/theme` (`FontRegistry` + `ResolvedTheme`) and the live **Settings modal** (`Ctrl+,`) for changing theme, color overrides, and per-section font family/size with immediate live preview.
-
-### Milestone 2 — Workspace, Multi-Tab Editor, Templates & Resizable Splits
-* Implement `internal/workspace` (open folder via CLI arg or picker, recursive tree for `.s`/`.S`/`.asm`/`.inc`, create/rename/atomic save, dirty indicators, session restore, `.asmide.json` with include paths & runtime CLI args).
-* Enforce IDE-owned static non-PIE debug build defaults (`as --64 -g`, `nasm -f elf64 -g -F dwarf`, `ld`), starter GAS/NASM templates (`_start` and `main`), and a persistent **Intel / AT&T syntax-flavor indicator**.
-* Build `internal/ui/components/split.go` (draggable resizable horizontal & vertical splitters) and `tabs.go`; wire Explorer panel + Multi-Tab Editor into `panels/shell.go`.
-
-### Milestone 3 — x86-64 Language Intelligence & Diagnostics
-* Generate pure-Go ISA tables in `internal/lang` from `golang.org/x/arch` (`x86.csv`, BSD-3) covering SSE → AVX-512/APX + `CPUID` tags; add unusual-instruction highlighting (`SYSCALL`/`CPUID`/`RDTSC`/`UD2`) and click-a-register occurrence highlighting.
-* Add context-aware **Completion**, section/label **Outline**, **Go-to-Definition** (`F12`), **Find References**, and original concise **ISA Hover Reference** (operands, affected `RFLAGS`, SDM link-out).
-* Implement `internal/toolchain/diagnostics.go` to parse `as`, `nasm` (`-Xgnu`), and `ld` stderr into structured `Diagnostic` entries rendered as shaped gutter markers and clickable Console rows.
-
-### Milestone 4 — Hardened GDB/MI2 Debugger, Disassembly & Memory Inspector
-* Enforce verified GDB 12–18+ MI2 startup (`-i=mi2`, `style enabled off`, `debuginfod enabled off`, `confirm/pagination off`, `disassembly-flavor`, and dedicated inferior PTY via `-inferior-tty-set`).
-* Use `starti` for `_start` entry stops, `-break-insert -t` + `-exec-continue` for **Run to Cursor** (`Ctrl+F10`), and an `internal/app` **shadow call stack** for frameless **Step Out** (`Shift+F11`), with dynamic `name → regno` mapping and hex `RFLAGS` decoding.
-* Add **Disassembly pane** (`-data-disassemble -- 2|5`) synced with Intel/AT&T toggle and instruction-boundary-only address breakpoints, **Memory / Hex Viewer** (register/clickable-address jump, 1/2/4/8-byte grouping, ASCII, gap handling), `rbp`-independent Stack view, **HEX/DEC/UINT/BIN** registers with non-color change cues (`*`/`Δ` + `old → new` + `ZF=1` pills + linear console step summary), and raw GDB console (`-interpreter-exec console`).
-
-### Milestone 5 — Accessibility (Low-Vision, CVD & Keyboard-Only) & Keymap Presets
-* Extend `internal/config` with `accessibility.reduce_motion`, `accessibility.dim_unfocused`, `keymap_preset` (`vscode` / `jetbrains` / `gdb`), a **CVD-safe built-in theme**, and automated **WCAG 2.2 contrast unit tests** across all built-in themes.
-* Wire full keyboard navigation (`F5`, `Shift+F5`, `Ctrl+Shift+F5`, `F9`, `F10`, `F11`, `Shift+F11`, `Ctrl+F10`, `F6`/`Shift+F6`, `Ctrl+Alt+G`/`M`/`D`, `F8`/`Shift+F8`, `Esc`, Command Palette, `Ctrl+=`/`-`/`0`) plus JetBrains & GDB SingleKey presets.
-* Enforce distinct gutter marker shapes (`●`/`◆`/`▶`) and verify readability across all themes.
+* **Milestone 1 — Foundation, Config & Live Theme/Font Engine:** complete.
+* **Milestone 2 — Workspace, Multi-Tab Editor, Templates & Resizable Splits:** complete.
+* **Milestones 3a–12:** see the roadmap, which also records the research constraints, verification gates, and parked items.
 
 ---
 
@@ -286,5 +265,5 @@ Documentation ships alongside each milestone (single source of truth; no separat
 * **Every milestone:** GoDoc package comments (`// Package ...`) and intent-focused comments on all exported symbols, plus user-visible updates in `CHANGELOG.md`.
 * **Milestone 1:** `docs/configuration.md` (`config.json`, 7 per-section font settings, `ui_scale`, high-contrast) and `docs/theming.md` (custom theme JSON format and all color token keys).
 * **Milestone 2:** Add `.asmide.json` workspace configuration section to `docs/configuration.md`.
-* **Milestone 5:** `docs/shortcuts.md` (complete keyboard shortcut and accessibility reference) and updated `README.md` links.
+* **Milestones 3a and 6:** `docs/shortcuts.md`, started with the debug keys in Milestone 3a and completed with the full keyboard and accessibility reference in Milestone 6, plus updated `README.md` links.
 
