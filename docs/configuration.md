@@ -197,11 +197,12 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 * **GAS (`gas`):** `as --64 -g`
 * **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
-* **Starter templates:** 4 built-in Linux x86-64 templates are available from the toolbar:
+* **Starter templates:** 4 built-in Linux x86-64 templates are available from the Explorer sidebar's **+File** prompt (`Tpl:` selector):
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
   * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
   * `nasm-main` (**NASM `main` (libc)**) — `nasm` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.asm`).
+  * *Note:* When creating a libc (`main`) file inside a workspace folder, set `"link_libc": true` in `.asmide.json` so workspace builds link with `gcc -no-pie -g`.
 
 ## Session Persistence & CLI Startup
 
