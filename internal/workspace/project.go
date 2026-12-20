@@ -1,5 +1,6 @@
-// Package workspace manages folder workspaces, .asmide.json project configuration,
-// path-traversal guards, and bounded recursive directory tree scanning.
+// Package workspace manages folder workspaces, .asmide.json project
+// configuration, path-traversal guards, bounded directory tree scanning,
+// multi-tab editor documents, and session persistence.
 //
 // It intentionally contains zero UI or rendering imports so workspace logic
 // remains pure Go and unit-testable without a display server.
@@ -447,12 +448,18 @@ func verifyPathWithinRoot(absRoot, evalRoot, rawRel string) error {
 }
 
 func atomicWriteFile(path string, data []byte) error {
+	return atomicWriteFileMode(path, data, 0o644, true)
+}
+
+func atomicWriteFileMode(path string, data []byte, defaultMode fs.FileMode, preserveExisting bool) error {
 	cleanPath := filepath.Clean(path)
 	dir := filepath.Dir(cleanPath)
 
-	mode := fs.FileMode(0o644)
-	if st, err := os.Lstat(cleanPath); err == nil && st.Mode().IsRegular() {
-		mode = st.Mode().Perm()
+	mode := defaultMode
+	if preserveExisting {
+		if st, err := os.Lstat(cleanPath); err == nil && st.Mode().IsRegular() {
+			mode = st.Mode().Perm()
+		}
 	}
 
 	tmp, err := os.CreateTemp(dir, ".asmide-*.tmp")

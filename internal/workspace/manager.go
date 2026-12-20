@@ -1,0 +1,569 @@
+package workspace
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+const maxDocumentBytes = 4 << 20 // 4 MiB safety cap for opened editor documents
+
+var (
+	// ErrScratchDocument reports an attempt to save an in-memory scratch tab
+	// that is not backed by a workspace file path.
+	ErrScratchDocument = errors.New("cannot save scratch document without a file path")
+
+	// ErrNoWorkspace reports an operation that requires an open workspace folder.
+	ErrNoWorkspace = errors.New("no workspace folder is open")
+
+	// ErrDocumentNotFound reports that no open document tab matches the requested ID.
+	ErrDocumentNotFound = errors.New("document tab not found")
+)
+
+// Document represents an open editor tab backed either by a workspace file
+// or an in-memory scratch buffer.
+type Document struct {
+	ID           string // normalized forward-slash RelPath for workspace files, or "scratch:<n>"
+	Title        string // display filename (e.g. "main.s")
+	RelPath      string // workspace-relative forward-slash path (empty for scratch)
+	AbsPath      string // absolute on-disk path (empty for scratch)
+	Content      string
+	SavedContent string
+	Dirty        bool
+	Scratch      bool
+}
+
+// Clone returns a copy of d. Document contains only value fields, so returning
+// a value copy isolates callers from manager-owned tab state.
+func (d Document) Clone() Document {
+	return d
+}
+
+// Manager holds the open workspace folder, project configuration, cached
+// directory tree, and open editor document tabs.
+//
+// Manager is not concurrently safe on its own; external synchronization is
+// owned by the application coordinator.
+type Manager struct {
+	root        string
+	project     ProjectConfig
+	tree        *FileNode
+	tabs        []Document
+	activeID    string
+	nextScratch int
+}
+
+// NewManager returns an empty workspace Manager with no open folder or tabs.
+func NewManager() *Manager {
+	return &Manager{}
+}
+
+// Root returns the canonical path of the open workspace folder, or "" when no
+// workspace is open.
+func (m *Manager) Root() string {
+	return m.root
+}
+
+// Name returns the display basename of the open workspace folder, or "" when
+// no workspace is open.
+func (m *Manager) Name() string {
+	if m.root == "" {
+		return ""
+	}
+	return filepath.Base(m.root)
+}
+
+// Project returns a deep copy of the active workspace project configuration.
+func (m *Manager) Project() ProjectConfig {
+	return m.project.Clone()
+}
+
+// SetProject replaces the workspace project configuration with a copy of cfg.
+func (m *Manager) SetProject(cfg ProjectConfig) {
+	m.project = cfg.Clone()
+}
+
+// Tree returns a deep copy of the cached workspace directory tree, or nil when
+// no workspace has been scanned.
+func (m *Manager) Tree() *FileNode {
+	return m.tree.Clone()
+}
+
+// SetTree replaces the cached workspace directory tree with a deep copy of tree.
+func (m *Manager) SetTree(tree *FileNode) {
+	m.tree = tree.Clone()
+}
+
+// Tabs returns a fresh slice containing copies of all open document tabs in
+// display order.
+func (m *Manager) Tabs() []Document {
+	if len(m.tabs) == 0 {
+		return nil
+	}
+	out := make([]Document, len(m.tabs))
+	for i, tab := range m.tabs {
+		out[i] = tab.Clone()
+	}
+	return out
+}
+
+// Active returns a copy of the currently active document tab, or false when no
+// tab is active.
+func (m *Manager) Active() (Document, bool) {
+	if m.activeID == "" {
+		return Document{}, false
+	}
+	return m.DocumentByID(m.activeID)
+}
+
+// ActiveID returns the ID of the currently active document tab, or "" when no
+// tab is active.
+func (m *Manager) ActiveID() string {
+	return m.activeID
+}
+
+// DocumentByID returns a copy of the open document tab with the given ID, or
+// false when no such tab is open.
+func (m *Manager) DocumentByID(id string) (Document, bool) {
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return Document{}, false
+	}
+	return m.tabs[idx].Clone(), true
+}
+
+// OpenFolder resolves root, loads its .asmide.json project configuration,
+// scans its directory tree, and replaces any previously open workspace state
+// and tabs. Non-fatal project configuration issues are returned as warnings.
+func (m *Manager) OpenFolder(root string) ([]string, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, fmt.Errorf("empty workspace root")
+	}
+
+	absRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace root: %w", err)
+	}
+
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		return nil, fmt.Errorf("stat workspace root %q: %w", absRoot, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("workspace root %q is not a directory", absRoot)
+	}
+
+	evalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace root symlinks %q: %w", absRoot, err)
+	}
+
+	project, warnings, err := LoadProjectConfig(evalRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	tree, err := ScanTree(evalRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	m.ApplyFolderScan(evalRoot, project, tree)
+	return warnings, nil
+}
+
+// ApplyFolderScan commits an externally loaded workspace root, project config,
+// and directory tree into m, clearing any previous workspace tabs and active
+// tab selection. It is intended for async coordinators that perform disk I/O
+// off-lock before swapping state atomically.
+func (m *Manager) ApplyFolderScan(root string, project ProjectConfig, tree *FileNode) {
+	if strings.TrimSpace(root) == "" {
+		m.root = ""
+	} else {
+		m.root = filepath.Clean(root)
+	}
+	m.project = project.Clone()
+	m.tree = tree.Clone()
+	m.tabs = nil
+	m.activeID = ""
+}
+
+// RefreshTree rescans the open workspace folder and updates the cached tree.
+// It returns ErrNoWorkspace when no folder is open.
+func (m *Manager) RefreshTree() error {
+	if m.root == "" {
+		return ErrNoWorkspace
+	}
+	tree, err := ScanTree(m.root)
+	if err != nil {
+		return err
+	}
+	m.tree = tree
+	return nil
+}
+
+// OpenFile opens relPath within the active workspace and activates its tab.
+//
+// If the file is already open, OpenFile focuses the existing tab and returns
+// its current state without overwriting unsaved edits. Otherwise it validates
+// relPath with SafeJoin, reads the file through os.OpenRoot with a 4 MiB cap
+// (returning ErrFileTooLarge when exceeded), and rejects non-regular files.
+func (m *Manager) OpenFile(relPath string) (Document, error) {
+	if m.root == "" {
+		return Document{}, ErrNoWorkspace
+	}
+
+	absPath, cleanRel, err := SafeJoin(m.root, relPath)
+	if err != nil {
+		return Document{}, err
+	}
+
+	if idx := m.indexByID(cleanRel); idx >= 0 {
+		m.activeID = m.tabs[idx].ID
+		return m.tabs[idx].Clone(), nil
+	}
+
+	content, err := readWorkspaceFile(m.root, cleanRel)
+	if err != nil {
+		return Document{}, err
+	}
+
+	doc := Document{
+		ID:           cleanRel,
+		Title:        filepath.Base(absPath),
+		RelPath:      cleanRel,
+		AbsPath:      absPath,
+		Content:      content,
+		SavedContent: content,
+		Dirty:        false,
+		Scratch:      false,
+	}
+	m.tabs = append(m.tabs, doc)
+	m.activeID = doc.ID
+	return doc.Clone(), nil
+}
+
+// NewScratch creates and activates an in-memory scratch document tab. If title
+// is blank, a sequential "untitled-<n>.s" title is assigned.
+func (m *Manager) NewScratch(title, content string) Document {
+	m.nextScratch++
+	id := fmt.Sprintf("scratch:%d", m.nextScratch)
+	resolvedTitle := cmp.Or(strings.TrimSpace(title), fmt.Sprintf("untitled-%d.s", m.nextScratch))
+	doc := Document{
+		ID:           id,
+		Title:        resolvedTitle,
+		Content:      content,
+		SavedContent: content,
+		Dirty:        false,
+		Scratch:      true,
+	}
+	m.tabs = append(m.tabs, doc)
+	m.activeID = doc.ID
+	return doc.Clone()
+}
+
+// CreateFile creates a new file at relPath inside the open workspace, writing
+// content atomically, refreshing the cached tree, and opening/activating its
+// tab. It fails with ErrNoWorkspace when no folder is open, ErrPathOutsideRoot
+// on traversal, and os.ErrExist if the target path already exists.
+func (m *Manager) CreateFile(relPath, content string) (Document, error) {
+	if m.root == "" {
+		return Document{}, ErrNoWorkspace
+	}
+
+	absPath, cleanRel, err := SafeJoin(m.root, relPath)
+	if err != nil {
+		return Document{}, err
+	}
+
+	if _, err := os.Lstat(absPath); err == nil {
+		return Document{}, fmt.Errorf("create file %q: %w", cleanRel, os.ErrExist)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Document{}, fmt.Errorf("stat %q: %w", cleanRel, err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return Document{}, fmt.Errorf("create parent directories for %q: %w", cleanRel, err)
+	}
+	if err := atomicWriteFile(absPath, []byte(content)); err != nil {
+		return Document{}, fmt.Errorf("write file %q: %w", cleanRel, err)
+	}
+
+	if tree, err := ScanTree(m.root); err == nil {
+		m.tree = tree
+	}
+
+	doc := Document{
+		ID:           cleanRel,
+		Title:        filepath.Base(absPath),
+		RelPath:      cleanRel,
+		AbsPath:      absPath,
+		Content:      content,
+		SavedContent: content,
+		Dirty:        false,
+		Scratch:      false,
+	}
+	if idx := m.indexByID(cleanRel); idx >= 0 {
+		m.tabs[idx] = doc
+	} else {
+		m.tabs = append(m.tabs, doc)
+	}
+	m.activeID = doc.ID
+	return doc.Clone(), nil
+}
+
+// RenameFile renames a regular workspace file from oldRel to newRel within the
+// open workspace and refreshes the cached tree.
+//
+// If oldRel is currently open in a tab, that tab's path metadata is updated in
+// place while preserving unsaved edits and its Dirty state. If oldRel was not
+// open, RenameFile opens the file at its new path. It refuses to overwrite an
+// existing destination (os.ErrExist) or cross outside the workspace root
+// (ErrPathOutsideRoot).
+func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
+	if m.root == "" {
+		return Document{}, ErrNoWorkspace
+	}
+
+	oldAbs, oldClean, err := SafeJoin(m.root, oldRel)
+	if err != nil {
+		return Document{}, err
+	}
+	newAbs, newClean, err := SafeJoin(m.root, newRel)
+	if err != nil {
+		return Document{}, err
+	}
+
+	if oldClean == newClean {
+		if idx := m.indexByID(oldClean); idx >= 0 {
+			m.activeID = m.tabs[idx].ID
+			return m.tabs[idx].Clone(), nil
+		}
+		return m.OpenFile(oldClean)
+	}
+
+	srcInfo, err := os.Lstat(oldAbs)
+	if err != nil {
+		return Document{}, fmt.Errorf("stat %q: %w", oldClean, err)
+	}
+	if !srcInfo.Mode().IsRegular() {
+		return Document{}, fmt.Errorf("rename %q: not a regular file", oldClean)
+	}
+
+	if _, err := os.Lstat(newAbs); err == nil {
+		return Document{}, fmt.Errorf("rename %q to %q: %w", oldClean, newClean, os.ErrExist)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Document{}, fmt.Errorf("stat %q: %w", newClean, err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(newAbs), 0o755); err != nil {
+		return Document{}, fmt.Errorf("create parent directories for %q: %w", newClean, err)
+	}
+	if err := os.Rename(oldAbs, newAbs); err != nil {
+		return Document{}, fmt.Errorf("rename %q to %q: %w", oldClean, newClean, err)
+	}
+
+	if tree, err := ScanTree(m.root); err == nil {
+		m.tree = tree
+	}
+
+	if oldIdx := m.indexByID(oldClean); oldIdx >= 0 {
+		if staleIdx := m.indexByID(newClean); staleIdx >= 0 && staleIdx != oldIdx {
+			m.tabs = slices.Delete(m.tabs, staleIdx, staleIdx+1)
+			if staleIdx < oldIdx {
+				oldIdx--
+			}
+		}
+		tab := &m.tabs[oldIdx]
+		tab.ID = newClean
+		tab.Title = filepath.Base(newAbs)
+		tab.RelPath = newClean
+		tab.AbsPath = newAbs
+		if m.activeID == oldClean {
+			m.activeID = newClean
+		}
+		return tab.Clone(), nil
+	}
+
+	return m.OpenFile(newClean)
+}
+
+// UpdateContent replaces the in-memory text of tab id and recomputes its Dirty
+// flag against SavedContent. It reports whether the tab existed and its
+// content or dirty state changed.
+func (m *Manager) UpdateContent(id, content string) bool {
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return false
+	}
+	doc := &m.tabs[idx]
+	dirty := content != doc.SavedContent
+	changed := doc.Content != content || doc.Dirty != dirty
+	doc.Content = content
+	doc.Dirty = dirty
+	return changed
+}
+
+// SaveDocument writes the open tab id atomically to its workspace path and
+// clears its Dirty flag. It returns ErrDocumentNotFound if id is not open,
+// ErrScratchDocument for scratch tabs, ErrNoWorkspace if no folder is open, or
+// ErrPathOutsideRoot if the path can no longer resolve inside the workspace.
+func (m *Manager) SaveDocument(id string) error {
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return fmt.Errorf("save %q: %w", id, ErrDocumentNotFound)
+	}
+	doc := &m.tabs[idx]
+	if doc.Scratch {
+		return ErrScratchDocument
+	}
+	if m.root == "" {
+		return ErrNoWorkspace
+	}
+
+	absPath, _, err := SafeJoin(m.root, doc.RelPath)
+	if err != nil {
+		return err
+	}
+	if err := atomicWriteFile(absPath, []byte(doc.Content)); err != nil {
+		return fmt.Errorf("save %q: %w", doc.RelPath, err)
+	}
+
+	doc.AbsPath = absPath
+	doc.SavedContent = doc.Content
+	doc.Dirty = false
+	return nil
+}
+
+// SetActive switches the active tab to id and reports whether id exists.
+func (m *Manager) SetActive(id string) bool {
+	if m.indexByID(id) < 0 {
+		return false
+	}
+	m.activeID = id
+	return true
+}
+
+// CloseTab removes tab id and reports whether it was open. If the closed tab
+// was active, the neighboring tab is activated (or "" if no tabs remain).
+func (m *Manager) CloseTab(id string) bool {
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return false
+	}
+	wasActive := m.activeID == id
+	m.tabs = slices.Delete(m.tabs, idx, idx+1)
+	if wasActive {
+		if len(m.tabs) == 0 {
+			m.activeID = ""
+		} else {
+			m.activeID = m.tabs[min(idx, len(m.tabs)-1)].ID
+		}
+	}
+	return true
+}
+
+// SessionState captures the current workspace root, non-scratch open tab paths
+// in order, and active workspace tab path for session persistence.
+func (m *Manager) SessionState() SessionState {
+	var openTabs []string
+	for _, tab := range m.tabs {
+		if tab.Scratch || tab.RelPath == "" {
+			continue
+		}
+		openTabs = append(openTabs, tab.RelPath)
+	}
+
+	activeTab := ""
+	if active, ok := m.Active(); ok && !active.Scratch {
+		activeTab = active.RelPath
+	}
+
+	return SessionState{
+		LastFolder: m.root,
+		OpenTabs:   openTabs,
+		ActiveTab:  activeTab,
+	}
+}
+
+// RestoreTabs reopens each valid relative path in relPaths, skipping missing
+// or invalid files with human-readable warnings, and activates activeRel if it
+// was opened.
+func (m *Manager) RestoreTabs(relPaths []string, activeRel string) []string {
+	if len(relPaths) == 0 {
+		return nil
+	}
+	if m.root == "" {
+		return []string{ErrNoWorkspace.Error()}
+	}
+
+	var warnings []string
+	for _, raw := range relPaths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if _, err := m.OpenFile(trimmed); err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not restore tab %q: %v", raw, err))
+		}
+	}
+
+	if active := strings.TrimSpace(activeRel); active != "" {
+		if _, cleanActive, err := SafeJoin(m.root, active); err == nil {
+			m.SetActive(cleanActive)
+		}
+	}
+
+	return warnings
+}
+
+func (m *Manager) indexByID(id string) int {
+	return slices.IndexFunc(m.tabs, func(d Document) bool {
+		return d.ID == id
+	})
+}
+
+func readWorkspaceFile(root, cleanRel string) (string, error) {
+	dirRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return "", fmt.Errorf("open workspace root %q: %w", root, err)
+	}
+	defer dirRoot.Close()
+
+	localRel := filepath.FromSlash(cleanRel)
+	preInfo, err := dirRoot.Stat(localRel)
+	if err != nil {
+		return "", fmt.Errorf("stat %q: %w", cleanRel, err)
+	}
+	if !preInfo.Mode().IsRegular() {
+		return "", fmt.Errorf("open %q: not a regular file", cleanRel)
+	}
+
+	f, err := dirRoot.Open(localRel)
+	if err != nil {
+		return "", fmt.Errorf("open %q: %w", cleanRel, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat %q: %w", cleanRel, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("open %q: not a regular file", cleanRel)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxDocumentBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", cleanRel, err)
+	}
+	if len(raw) > maxDocumentBytes {
+		return "", fmt.Errorf("open %q exceeds %d bytes: %w", cleanRel, maxDocumentBytes, ErrFileTooLarge)
+	}
+	return string(raw), nil
+}
