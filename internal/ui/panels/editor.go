@@ -1,0 +1,165 @@
+package panels
+
+import (
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/lang"
+	"asm-ide/internal/toolchain"
+	"asm-ide/internal/ui/components"
+	uitheme "asm-ide/internal/ui/theme"
+	"fmt"
+	"slices"
+
+	"github.com/oligo/gvcode"
+	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/unit"
+)
+
+func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
+	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
+	s.syntaxAsm = asm
+}
+
+func (s *Shell) applyEditorStyle(cfg config.Config) {
+	edStyle := s.th.Section(config.SectionEditor)
+	s.editor.WithOptions(
+		gvcode.WithFont(edStyle.Font),
+		gvcode.WithTextSize(edStyle.Size),
+		gvcode.WithLineHeight(edStyle.LineHeight, 1.0),
+		gvcode.WithTabWidth(cfg.Editor.TabWidth),
+		gvcode.WithSoftTab(cfg.Editor.SoftTabs),
+		gvcode.WithColorScheme(s.th.EditorColorScheme()),
+	)
+}
+
+func (s *Shell) rehighlight() {
+	raw := lang.TokenizeX86(s.editor.Text())
+	tokens := make([]gvsyntax.Token, 0, len(raw))
+	for _, t := range raw {
+		scope := uitheme.ScopeForToken(t.Kind)
+		if scope == "" {
+			continue
+		}
+		tokens = append(tokens, gvsyntax.Token{
+			Start: t.Start,
+			End:   t.End,
+			Scope: scope,
+		})
+	}
+	s.editor.SetSyntaxTokens(tokens...)
+}
+
+func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	tabItems := make([]components.TabItem, len(snap.Tabs))
+	for i, tab := range snap.Tabs {
+		tabItems[i] = components.TabItem{
+			ID:      tab.ID,
+			Title:   tab.Title,
+			Dirty:   tab.Dirty,
+			Active:  tab.ID == snap.ActiveTabID,
+			IsEntry: tab.IsEntry,
+		}
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims, act := s.tabBar.Layout(gtx, s.th, tabItems)
+			switch act.Kind {
+			case components.TabSelect:
+				if s.ctrl.SelectTab(act.ID) {
+					snap, _ = s.refreshState()
+				}
+			case components.TabClose:
+				if s.ctrl.CloseTab(act.ID) {
+					snap, _ = s.refreshState()
+				}
+			case components.TabNew:
+				s.ctrl.NewScratchTab("")
+				snap, _ = s.refreshState()
+			}
+			return dims
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutEditorInfoBar(gtx, snap)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					components.FillRect(gtx, p.EditorBg)
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.editor.Layout(gtx, s.th.Shaper)
+					})
+				},
+			)
+		}),
+	)
+}
+
+func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+
+	var activeTab app.TabSummary
+	hasActive := false
+	if idx := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID }); idx >= 0 {
+		activeTab = snap.Tabs[idx]
+		hasActive = true
+	}
+
+	pathLabel := snap.ActiveRelPath
+	if pathLabel == "" {
+		if hasActive && activeTab.Title != "" {
+			pathLabel = activeTab.Title + " (scratch)"
+		} else {
+			pathLabel = "scratch"
+		}
+	}
+	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
+	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionWorkspace, font.SemiBold, pathLabel)
+						l.Color = p.Text
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}),
+				}
+				if showSave {
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
+						}),
+					)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			})
+		},
+	)
+}

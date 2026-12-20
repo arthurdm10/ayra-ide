@@ -1,0 +1,717 @@
+package app
+
+import (
+	"asm-ide/internal/debug"
+	"asm-ide/internal/toolchain"
+	"asm-ide/internal/workspace"
+	"cmp"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// CycleAssembler advances to the next available assembler backend, stopping
+// any active debug session first. When the active tab is an unmodified scratch
+// buffer, its title and content are updated to the new assembler's starter
+// template and DocVersion is incremented; dirty scratch tabs and workspace
+// files are left untouched. It returns the newly active assembler kind and
+// true if the assembler changed, or the current kind and false when fewer than
+// two assemblers are available or a background task is busy.
+func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
+	c.mu.Lock()
+	if c.closed || c.busy || len(c.assemblerList) <= 1 {
+		cur := c.currentAssemblerLocked()
+		c.mu.Unlock()
+		return cur, false
+	}
+	wasDebugging, dbg, br := c.stopDebugLocked()
+	c.assemblerIdx = (c.assemblerIdx + 1) % len(c.assemblerList)
+	next := c.assemblerList[c.assemblerIdx]
+	if active, ok := c.ws.Active(); ok && active.Scratch && !active.Dirty {
+		c.ws.CloseTab(active.ID)
+		delete(c.scratchLibc, active.ID)
+		c.ws.NewScratch(defaultScratchTitle(next), toolchain.DefaultSource(next))
+		c.docVersion++
+	}
+	c.mu.Unlock()
+
+	if wasDebugging && dbg != nil {
+		dbg.Stop()
+	}
+	if br != nil {
+		_ = br.Cleanup()
+	}
+
+	c.AppendLog(fmt.Sprintf("Switched assembler to %s", strings.ToUpper(string(next))))
+	return next, true
+}
+
+// OpenFolder asynchronously scans dir, loads any .asmide.json project config,
+// switches to the project's assembler when available, opens the entry file (or
+// first assembly file, falling back to a starter scratch tab), persists the
+// session, and triggers a UI redraw. Blank paths or calls after Close are
+// ignored.
+//
+// Opening a folder replaces every open tab, so when any tab has unsaved edits
+// the folder is not opened; the request is held as Snapshot().Unsaved until
+// ResolveUnsaved decides it.
+func (c *Controller) OpenFolder(dir string) {
+	c.openFolder(dir, false)
+}
+
+func (c *Controller) openFolder(dir string, force bool) {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return
+	}
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: trimmed}) {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	c.wsGen++
+	gen := c.wsGen
+	curAsm := c.currentAssemblerLocked()
+	asmList := slices.Clone(c.assemblerList)
+
+	c.wg.Go(func() {
+		c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, force)
+	})
+	c.mu.Unlock()
+}
+
+// OpenPath asynchronously inspects path: directories are opened via folder
+// scan, and regular files open their parent directory as the workspace while
+// opening and focusing that file. Blank paths or calls after Close are ignored.
+func (c *Controller) OpenPath(path string) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return
+	}
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.wsGen++
+	gen := c.wsGen
+	curAsm := c.currentAssemblerLocked()
+	asmList := slices.Clone(c.assemblerList)
+
+	c.wg.Go(func() {
+		info, err := os.Stat(trimmed)
+		if err != nil {
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] failed to open path: %v", err))
+			}
+			return
+		}
+		if c.isWSGenStale(gen) {
+			return
+		}
+		if info.IsDir() {
+			c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, false)
+			return
+		}
+		if !info.Mode().IsRegular() {
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] path %q is not a regular file or directory", trimmed))
+			}
+			return
+		}
+		absPath, err := filepath.Abs(filepath.Clean(trimmed))
+		if err != nil {
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] failed to resolve path: %v", err))
+			}
+			return
+		}
+		if resolved, evalErr := filepath.EvalSymlinks(absPath); evalErr == nil {
+			absPath = resolved
+		}
+		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList, false)
+	})
+	c.mu.Unlock()
+}
+
+// RestoreSession asynchronously reads the configured session file and reopens
+// the previously active workspace folder and tabs. When no session path is set
+// or the saved folder no longer exists, the initial scratch tab is left intact.
+func (c *Controller) RestoreSession() {
+	c.mu.Lock()
+	if c.closed || c.sessionPath == "" {
+		c.mu.Unlock()
+		return
+	}
+	c.wsGen++
+	gen := c.wsGen
+	sessionPath := c.sessionPath
+	curAsm := c.currentAssemblerLocked()
+	asmList := slices.Clone(c.assemblerList)
+
+	c.wg.Go(func() {
+		state, loadWarnings, err := workspace.LoadSession(sessionPath)
+		if c.isWSGenStale(gen) {
+			return
+		}
+		for _, w := range loadWarnings {
+			c.AppendLog("[workspace] " + w)
+		}
+		if err != nil {
+			c.AppendLog(fmt.Sprintf("[workspace] failed to load session: %v", err))
+			return
+		}
+		if state.LastFolder == "" {
+			return
+		}
+
+		scan, scanWarnings, err := workspace.ScanFolder(state.LastFolder)
+		if c.isWSGenStale(gen) {
+			return
+		}
+		if err != nil {
+			c.AppendLog(fmt.Sprintf("[workspace] previous folder unavailable (%s): %v", state.LastFolder, err))
+			return
+		}
+
+		targetAsm := resolveTargetAssembler(curAsm, asmList, scan.Project.Assembler)
+		mgr := workspace.NewManager()
+		mgr.ApplyFolderScan(scan)
+
+		tabWarnings := mgr.RestoreTabs(state.OpenTabs, state.ActiveTab)
+		warnings := append(scanWarnings, tabWarnings...)
+		if len(mgr.Tabs()) == 0 {
+			warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, "", targetAsm)...)
+		}
+
+		wsName := mgr.Name()
+		c.mu.Lock()
+		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
+			c.mu.Unlock()
+			return
+		}
+		// Edits typed while the session was loading must not be dropped.
+		if c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: state.LastFolder}) {
+			c.mu.Unlock()
+			c.notify()
+			return
+		}
+		wasDebugging, dbg, br := c.stopDebugLocked()
+		c.ws = mgr
+		clear(c.scratchLibc)
+		if scan.Project.Assembler != "" {
+			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
+				c.assemblerIdx = idx
+			}
+		}
+		c.treeGen++
+		c.docVersion++
+		c.mu.Unlock()
+
+		if wasDebugging && dbg != nil {
+			dbg.Stop()
+		}
+		if br != nil {
+			_ = br.Cleanup()
+		}
+
+		logLines := make([]string, 0, 1+len(warnings))
+		logLines = append(logLines, fmt.Sprintf("[workspace] restored %s", wsName))
+		for _, w := range warnings {
+			logLines = append(logLines, "[workspace] "+w)
+		}
+		c.AppendLog(logLines...)
+	})
+	c.mu.Unlock()
+}
+
+// RefreshWorkspace asynchronously rescans the currently open workspace tree
+// and reloads .asmide.json without replacing open tabs or bumping DocVersion.
+// Calls made when no folder is open or after Close are ignored.
+func (c *Controller) RefreshWorkspace() {
+	c.mu.Lock()
+	root := c.ws.Root()
+	if c.closed || root == "" {
+		c.mu.Unlock()
+		return
+	}
+	gen := c.wsGen
+	c.treeGen++
+	treeGen := c.treeGen
+
+	c.wg.Go(func() {
+		tree, treeErr := workspace.ScanTree(root)
+		proj, projWarnings, projErr := workspace.LoadProjectConfig(root)
+
+		c.mu.Lock()
+		if c.closed || c.wsGen != gen || c.treeGen != treeGen || c.ws.Root() != root || c.baseCtx.Err() != nil {
+			c.mu.Unlock()
+			return
+		}
+		if treeErr == nil {
+			c.ws.SetTree(tree)
+		}
+		if projErr == nil {
+			c.ws.SetProject(proj)
+		}
+		c.mu.Unlock()
+
+		var logLines []string
+		if treeErr != nil {
+			logLines = append(logLines, fmt.Sprintf("[workspace] refresh tree failed: %v", treeErr))
+		}
+		if projErr != nil {
+			logLines = append(logLines, fmt.Sprintf("[workspace] reload project config failed: %v", projErr))
+		}
+		for _, w := range projWarnings {
+			logLines = append(logLines, "[workspace] "+w)
+		}
+		if len(logLines) > 0 {
+			c.AppendLog(logLines...)
+			return
+		}
+		c.notify()
+	})
+	c.mu.Unlock()
+}
+
+// OpenFile opens or focuses a workspace-relative file tab, increments
+// DocVersion when the active tab changes, persists the session, and notifies
+// the UI.
+func (c *Controller) OpenFile(relPath string) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	prevActive := c.ws.ActiveID()
+	doc, err := c.ws.OpenFile(relPath)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	if doc.ID != prevActive {
+		c.docVersion++
+	}
+	c.mu.Unlock()
+
+	c.persistSession()
+	c.notify()
+	return nil
+}
+
+// SelectTab switches the active editor tab to id and reports whether the tab
+// exists. When the active tab changes, DocVersion is incremented, session
+// state is persisted, and a redraw is triggered.
+func (c *Controller) SelectTab(id string) bool {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return false
+	}
+	prevActive := c.ws.ActiveID()
+	if !c.ws.SetActive(id) {
+		c.mu.Unlock()
+		return false
+	}
+	changed := prevActive != id
+	if changed {
+		c.docVersion++
+	}
+	c.mu.Unlock()
+
+	if changed {
+		c.persistSession()
+		c.notify()
+	}
+	return true
+}
+
+// CloseTab closes tab id and reports whether it was closed. If closing removes
+// the last open tab, a fresh default scratch tab is created so the editor
+// always has an active buffer.
+//
+// A tab with unsaved edits is not closed: CloseTab returns false and the
+// request is held as Snapshot().Unsaved until ResolveUnsaved decides it.
+func (c *Controller) CloseTab(id string) bool {
+	return c.closeTab(id, false)
+}
+
+func (c *Controller) closeTab(id string, force bool) bool {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return false
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingCloseTab, arg: id}) {
+		c.mu.Unlock()
+		c.notify()
+		return false
+	}
+	prevActive := c.ws.ActiveID()
+	if !c.ws.CloseTab(id) {
+		c.mu.Unlock()
+		return false
+	}
+	delete(c.scratchLibc, id)
+	if len(c.ws.Tabs()) == 0 {
+		kind := c.currentAssemblerLocked()
+		c.ws.NewScratch(defaultScratchTitle(kind), toolchain.DefaultSource(kind))
+	}
+	if c.ws.ActiveID() != prevActive {
+		c.docVersion++
+	}
+	c.mu.Unlock()
+
+	c.persistSession()
+	c.notify()
+	return true
+}
+
+// NewScratchTab creates and activates a new in-memory scratch tab initialized
+// from templateID (falling back to the active assembler's starter program when
+// templateID is empty or unrecognized). When the selected template targets an
+// available assembler different from the active one, the active assembler is
+// switched accordingly.
+func (c *Controller) NewScratchTab(templateID string) workspace.Document {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return workspace.Document{}
+	}
+
+	var (
+		title        string
+		src          string
+		linkLibc     bool
+		wasDebugging bool
+		dbg          debug.Engine
+		br           *toolchain.BuildResult
+	)
+	if tpl, ok := toolchain.TemplateByID(strings.TrimSpace(templateID)); ok {
+		title = cmp.Or(tpl.DefaultFile, defaultScratchTitle(tpl.Kind))
+		src = tpl.Source
+		linkLibc = tpl.LinkLibc
+		if tpl.Kind != "" {
+			_, wasDebugging, dbg, br = c.switchAssemblerLocked(tpl.Kind)
+		}
+	} else {
+		kind := c.currentAssemblerLocked()
+		title = defaultScratchTitle(kind)
+		src = toolchain.DefaultSource(kind)
+	}
+
+	doc := c.ws.NewScratch(title, src)
+	if linkLibc {
+		c.scratchLibc[doc.ID] = true
+	}
+	c.docVersion++
+	c.mu.Unlock()
+
+	if wasDebugging && dbg != nil {
+		dbg.Stop()
+	}
+	if br != nil {
+		_ = br.Cleanup()
+	}
+
+	c.notify()
+	return doc
+}
+
+// CreateFile creates a new workspace file at relPath, optionally seeded with
+// the built-in template matching templateID, activates its tab, bumps
+// DocVersion, persists session state, and logs the creation.
+func (c *Controller) CreateFile(relPath, templateID string) error {
+	content := ""
+	if id := strings.TrimSpace(templateID); id != "" {
+		if tpl, ok := toolchain.TemplateByID(id); ok {
+			content = tpl.Source
+		}
+	}
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	doc, err := c.ws.CreateFile(relPath, content)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.treeGen++
+	c.docVersion++
+	c.mu.Unlock()
+
+	c.persistSession()
+	c.AppendLog(fmt.Sprintf("[workspace] created %s", doc.RelPath))
+	return nil
+}
+
+// RenameFile renames a regular workspace file from oldRel to newRel, updates
+// open tab metadata in place, bumps DocVersion, persists session state, and
+// logs the rename.
+func (c *Controller) RenameFile(oldRel, newRel string) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	doc, err := c.ws.RenameFile(oldRel, newRel)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.treeGen++
+	c.docVersion++
+	c.mu.Unlock()
+
+	c.persistSession()
+	c.AppendLog(fmt.Sprintf("[workspace] renamed %s -> %s", strings.TrimSpace(oldRel), doc.RelPath))
+	return nil
+}
+
+// SaveActiveTab atomically writes the active workspace tab to disk, clears its
+// Dirty flag, and logs the save. Scratch tabs fail with
+// workspace.ErrScratchDocument.
+func (c *Controller) SaveActiveTab() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	active, ok := c.ws.Active()
+	if !ok {
+		c.mu.Unlock()
+		return workspace.ErrDocumentNotFound
+	}
+	if err := c.ws.SaveDocument(active.ID); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	relPath := active.RelPath
+	c.mu.Unlock()
+
+	c.AppendLog(fmt.Sprintf("[workspace] saved %s", relPath))
+	return nil
+}
+
+// UpdateActiveContent records live editor edits for the active tab without
+// incrementing DocVersion (so the editor does not reload or lose cursor
+// position). A UI redraw is signaled only when the tab's Dirty state flips.
+func (c *Controller) UpdateActiveContent(content string) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	active, ok := c.ws.Active()
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	wasDirty := active.Dirty
+	c.ws.UpdateContent(active.ID, content)
+	updated, _ := c.ws.Active()
+	dirtyFlipped := updated.Dirty != wasDirty
+	c.mu.Unlock()
+
+	if dirtyFlipped {
+		c.notify()
+	}
+}
+
+// loadFolderAsync scans dir and swaps it in as the workspace. Unless force is
+// set, the swap is held as an UnsavedPrompt when a tab became dirty while the
+// scan was running, since replacing the workspace drops every open tab.
+func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm toolchain.Kind, asmList []toolchain.Kind, force bool) {
+	scan, warnings, err := workspace.ScanFolder(dir)
+	if err != nil {
+		if c.setStatusIfWSGen(gen, statusErr, "Failed to open folder") {
+			c.AppendLog(fmt.Sprintf("[workspace] failed to open folder: %v", err))
+		}
+		return
+	}
+	if c.isWSGenStale(gen) {
+		return
+	}
+
+	targetAsm := resolveTargetAssembler(curAsm, asmList, scan.Project.Assembler)
+	mgr := workspace.NewManager()
+	mgr.ApplyFolderScan(scan)
+	warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, focusRel, targetAsm)...)
+
+	wsName := mgr.Name()
+	c.mu.Lock()
+	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
+		c.mu.Unlock()
+		return
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: dir}) {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	wasDebugging, dbg, br := c.stopDebugLocked()
+	c.ws = mgr
+	clear(c.scratchLibc)
+	if scan.Project.Assembler != "" {
+		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
+			c.assemblerIdx = idx
+		}
+	}
+	if !c.busy && !c.debugging && c.statusKind == statusErr {
+		c.statusKind = statusIdle
+		c.statusText = "Ready"
+	}
+	c.treeGen++
+	c.docVersion++
+	c.mu.Unlock()
+
+	if wasDebugging && dbg != nil {
+		dbg.Stop()
+	}
+	if br != nil {
+		_ = br.Cleanup()
+	}
+
+	c.persistSession()
+
+	logLines := make([]string, 0, 1+len(warnings))
+	logLines = append(logLines, fmt.Sprintf("[workspace] opened %s", wsName))
+	for _, w := range warnings {
+		logLines = append(logLines, "[workspace] "+w)
+	}
+	c.AppendLog(logLines...)
+}
+
+func (c *Controller) persistSession() {
+	c.sessionMu.Lock()
+
+	c.mu.Lock()
+	if c.closed || c.sessionPath == "" {
+		c.mu.Unlock()
+		c.sessionMu.Unlock()
+		return
+	}
+	path := c.sessionPath
+	state := c.ws.SessionState()
+	c.mu.Unlock()
+
+	err := workspace.SaveSession(path, state)
+	c.sessionMu.Unlock()
+
+	if err != nil {
+		c.AppendLog(fmt.Sprintf("[workspace] failed to save session: %v", err))
+	}
+}
+
+func (c *Controller) switchAssemblerLocked(kind toolchain.Kind) (bool, bool, debug.Engine, *toolchain.BuildResult) {
+	idx := slices.Index(c.assemblerList, kind)
+	if idx < 0 || idx == c.assemblerIdx {
+		return false, false, nil, nil
+	}
+	wasDebugging, dbg, br := c.stopDebugLocked()
+	c.assemblerIdx = idx
+	return true, wasDebugging, dbg, br
+}
+
+func (c *Controller) setStatusIfWSGen(gen uint64, kind, msg string) bool {
+	c.mu.Lock()
+	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
+		c.mu.Unlock()
+		return false
+	}
+	c.statusKind = kind
+	c.statusText = msg
+	c.mu.Unlock()
+	c.notify()
+	return true
+}
+
+func (c *Controller) isWSGenStale(gen uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed || c.wsGen != gen || c.baseCtx.Err() != nil
+}
+
+func defaultScratchTitle(kind toolchain.Kind) string {
+	if kind == toolchain.KindNASM {
+		return "main.asm"
+	}
+	return "main.s"
+}
+
+func resolveTargetAssembler(cur toolchain.Kind, asmList []toolchain.Kind, projectAsm string) toolchain.Kind {
+	if projectAsm != "" {
+		candidate := toolchain.Kind(projectAsm)
+		if slices.Contains(asmList, candidate) {
+			return candidate
+		}
+	}
+	return cur
+}
+
+func openInitialWorkspaceTab(mgr *workspace.Manager, scan workspace.FolderScan, focusRel string, targetAsm toolchain.Kind) []string {
+	var warnings []string
+	if focusRel != "" {
+		if _, err := mgr.OpenFile(focusRel); err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not open %q: %v", focusRel, err))
+		}
+	} else if scan.Project.EntryFile != "" {
+		if _, err := mgr.OpenFile(scan.Project.EntryFile); err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not open entry_file %q: %v", scan.Project.EntryFile, err))
+		}
+	}
+
+	if len(mgr.Tabs()) == 0 {
+		if first := firstAssemblyFile(scan.Tree); first != "" {
+			if _, err := mgr.OpenFile(first); err != nil {
+				warnings = append(warnings, fmt.Sprintf("could not open %q: %v", first, err))
+			}
+		}
+	}
+
+	if len(mgr.Tabs()) == 0 {
+		mgr.NewScratch(defaultScratchTitle(targetAsm), toolchain.DefaultSource(targetAsm))
+	}
+	return warnings
+}
+
+func firstAssemblyFile(root *workspace.FileNode) string {
+	if found := findAssemblyFile(root, false); found != "" {
+		return found
+	}
+	return findAssemblyFile(root, true)
+}
+
+func findAssemblyFile(node *workspace.FileNode, allowInclude bool) string {
+	if node == nil {
+		return ""
+	}
+	if !node.IsDir {
+		if !node.IsAsm {
+			return ""
+		}
+		if !allowInclude && strings.EqualFold(filepath.Ext(node.RelPath), ".inc") {
+			return ""
+		}
+		return node.RelPath
+	}
+	for _, child := range node.Children {
+		if found := findAssemblyFile(child, allowInclude); found != "" {
+			return found
+		}
+	}
+	return ""
+}
