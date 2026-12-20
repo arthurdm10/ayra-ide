@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,58 +138,84 @@ func (m *Manager) DocumentByID(id string) (Document, bool) {
 	return m.tabs[idx].Clone(), true
 }
 
-// OpenFolder resolves root, loads its .asmide.json project configuration,
-// scans its directory tree, and replaces any previously open workspace state
-// and tabs. Non-fatal project configuration issues are returned as warnings.
-func (m *Manager) OpenFolder(root string) ([]string, error) {
+// FolderScan holds the result of canonicalizing and scanning a workspace
+// directory off-lock so callers can commit it atomically via ApplyFolderScan.
+type FolderScan struct {
+	Root    string
+	Project ProjectConfig
+	Tree    *FileNode
+}
+
+// ScanFolder canonicalizes root, verifies it is a directory, loads its
+// .asmide.json project configuration, and scans its directory tree.
+//
+// Non-fatal project configuration issues are returned as warnings alongside a
+// valid FolderScan so opening a workspace is never blocked.
+func ScanFolder(root string) (FolderScan, []string, error) {
 	if strings.TrimSpace(root) == "" {
-		return nil, fmt.Errorf("empty workspace root")
+		return FolderScan{}, nil, fmt.Errorf("empty workspace root")
 	}
 
 	absRoot, err := filepath.Abs(filepath.Clean(root))
 	if err != nil {
-		return nil, fmt.Errorf("resolve workspace root: %w", err)
+		return FolderScan{}, nil, fmt.Errorf("resolve workspace root: %w", err)
 	}
 
 	info, err := os.Stat(absRoot)
 	if err != nil {
-		return nil, fmt.Errorf("stat workspace root %q: %w", absRoot, err)
+		return FolderScan{}, nil, fmt.Errorf("stat workspace root %q: %w", absRoot, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("workspace root %q is not a directory", absRoot)
+		return FolderScan{}, nil, fmt.Errorf("workspace root %q is not a directory", absRoot)
 	}
 
 	evalRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
-		return nil, fmt.Errorf("resolve workspace root symlinks %q: %w", absRoot, err)
+		return FolderScan{}, nil, fmt.Errorf("resolve workspace root symlinks %q: %w", absRoot, err)
 	}
 
 	project, warnings, err := LoadProjectConfig(evalRoot)
 	if err != nil {
-		return nil, err
+		return FolderScan{}, nil, err
 	}
 
 	tree, err := ScanTree(evalRoot)
 	if err != nil {
-		return nil, err
+		return FolderScan{}, nil, err
 	}
 
-	m.ApplyFolderScan(evalRoot, project, tree)
+	return FolderScan{
+		Root:    evalRoot,
+		Project: project,
+		Tree:    tree,
+	}, warnings, nil
+}
+
+// OpenFolder resolves root via ScanFolder and commits the resulting workspace
+// state into m, replacing any previously open workspace state and tabs.
+// Non-fatal project configuration issues are returned as warnings.
+func (m *Manager) OpenFolder(root string) ([]string, error) {
+	scan, warnings, err := ScanFolder(root)
+	if err != nil {
+		return nil, err
+	}
+	m.ApplyFolderScan(scan)
 	return warnings, nil
 }
 
-// ApplyFolderScan commits an externally loaded workspace root, project config,
-// and directory tree into m, clearing any previous workspace tabs and active
-// tab selection. It is intended for async coordinators that perform disk I/O
-// off-lock before swapping state atomically.
-func (m *Manager) ApplyFolderScan(root string, project ProjectConfig, tree *FileNode) {
-	if strings.TrimSpace(root) == "" {
+// ApplyFolderScan commits an externally loaded FolderScan into m, clearing any
+// previous workspace tabs and active tab selection.
+//
+// Callers must pass a FolderScan produced by ScanFolder so scan.Root is a
+// canonical, symlink-resolved absolute directory path.
+func (m *Manager) ApplyFolderScan(scan FolderScan) {
+	if trimmed := strings.TrimSpace(scan.Root); trimmed == "" {
 		m.root = ""
 	} else {
-		m.root = filepath.Clean(root)
+		m.root = filepath.Clean(trimmed)
 	}
-	m.project = project.Clone()
-	m.tree = tree.Clone()
+	m.project = scan.Project.Clone()
+	m.tree = scan.Tree.Clone()
 	m.tabs = nil
 	m.activeID = ""
 }
@@ -228,7 +255,7 @@ func (m *Manager) OpenFile(relPath string) (Document, error) {
 		return m.tabs[idx].Clone(), nil
 	}
 
-	content, err := readWorkspaceFile(m.root, cleanRel)
+	content, err := readWorkspaceFile(m.root, absPath, cleanRel)
 	if err != nil {
 		return Document{}, err
 	}
@@ -268,9 +295,10 @@ func (m *Manager) NewScratch(title, content string) Document {
 }
 
 // CreateFile creates a new file at relPath inside the open workspace, writing
-// content atomically, refreshing the cached tree, and opening/activating its
-// tab. It fails with ErrNoWorkspace when no folder is open, ErrPathOutsideRoot
-// on traversal, and os.ErrExist if the target path already exists.
+// content atomically, performing a best-effort refresh of the cached tree, and
+// opening/activating its tab. It fails with ErrNoWorkspace when no folder is
+// open, ErrPathOutsideRoot on traversal, and os.ErrExist if the target path
+// already exists.
 func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
@@ -318,13 +346,15 @@ func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 }
 
 // RenameFile renames a regular workspace file from oldRel to newRel within the
-// open workspace and refreshes the cached tree.
+// open workspace and performs a best-effort refresh of the cached tree.
 //
-// If oldRel is currently open in a tab, that tab's path metadata is updated in
-// place while preserving unsaved edits and its Dirty state. If oldRel was not
-// open, RenameFile opens the file at its new path. It refuses to overwrite an
-// existing destination (os.ErrExist) or cross outside the workspace root
-// (ErrPathOutsideRoot).
+// If oldRel is currently open in a tab, any stale tab occupying newRel is
+// closed and the renamed tab's path metadata is updated in place while
+// preserving unsaved edits and its Dirty state (and keeping it active if it
+// was active). If oldRel was not open, RenameFile closes any stale tab
+// occupying newRel and returns metadata for the renamed file without opening
+// a new tab. It refuses to overwrite an existing destination (os.ErrExist) or
+// cross outside the workspace root (ErrPathOutsideRoot).
 func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
@@ -339,20 +369,24 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 		return Document{}, err
 	}
 
-	if oldClean == newClean {
-		if idx := m.indexByID(oldClean); idx >= 0 {
-			m.activeID = m.tabs[idx].ID
-			return m.tabs[idx].Clone(), nil
-		}
-		return m.OpenFile(oldClean)
-	}
-
 	srcInfo, err := os.Lstat(oldAbs)
 	if err != nil {
 		return Document{}, fmt.Errorf("stat %q: %w", oldClean, err)
 	}
 	if !srcInfo.Mode().IsRegular() {
 		return Document{}, fmt.Errorf("rename %q: not a regular file", oldClean)
+	}
+
+	if oldClean == newClean {
+		if idx := m.indexByID(oldClean); idx >= 0 {
+			return m.tabs[idx].Clone(), nil
+		}
+		return Document{
+			ID:      oldClean,
+			Title:   filepath.Base(oldAbs),
+			RelPath: oldClean,
+			AbsPath: oldAbs,
+		}, nil
 	}
 
 	if _, err := os.Lstat(newAbs); err == nil {
@@ -372,13 +406,11 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 		m.tree = tree
 	}
 
-	if oldIdx := m.indexByID(oldClean); oldIdx >= 0 {
-		if staleIdx := m.indexByID(newClean); staleIdx >= 0 && staleIdx != oldIdx {
-			m.tabs = slices.Delete(m.tabs, staleIdx, staleIdx+1)
-			if staleIdx < oldIdx {
-				oldIdx--
-			}
+	if m.indexByID(oldClean) >= 0 {
+		if staleIdx := m.indexByID(newClean); staleIdx >= 0 {
+			m.CloseTab(newClean)
 		}
+		oldIdx := m.indexByID(oldClean)
 		tab := &m.tabs[oldIdx]
 		tab.ID = newClean
 		tab.Title = filepath.Base(newAbs)
@@ -390,7 +422,15 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 		return tab.Clone(), nil
 	}
 
-	return m.OpenFile(newClean)
+	if m.indexByID(newClean) >= 0 {
+		m.CloseTab(newClean)
+	}
+	return Document{
+		ID:      newClean,
+		Title:   filepath.Base(newAbs),
+		RelPath: newClean,
+		AbsPath: newAbs,
+	}, nil
 }
 
 // UpdateContent replaces the in-memory text of tab id and recomputes its Dirty
@@ -429,6 +469,13 @@ func (m *Manager) SaveDocument(id string) error {
 	absPath, _, err := SafeJoin(m.root, doc.RelPath)
 	if err != nil {
 		return err
+	}
+	if st, err := os.Lstat(absPath); err == nil {
+		if !st.Mode().IsRegular() && st.Mode()&fs.ModeSymlink == 0 {
+			return fmt.Errorf("save %q: target is not a regular file", doc.RelPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat %q: %w", doc.RelPath, err)
 	}
 	if err := atomicWriteFile(absPath, []byte(doc.Content)); err != nil {
 		return fmt.Errorf("save %q: %w", doc.RelPath, err)
@@ -528,15 +575,36 @@ func (m *Manager) indexByID(id string) int {
 	})
 }
 
-func readWorkspaceFile(root, cleanRel string) (string, error) {
-	dirRoot, err := os.OpenRoot(root)
+func readWorkspaceFile(root, absPath, cleanRel string) (string, error) {
+	evalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("open workspace root %q: %w", root, err)
+		return "", fmt.Errorf("resolve workspace root %q: %w", root, err)
+	}
+
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q: %w", cleanRel, err)
+	}
+	if !isWithinRoot(evalRoot, resolved) {
+		return "", fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
+	}
+	if resolved == evalRoot {
+		return "", fmt.Errorf("open %q: not a regular file", cleanRel)
+	}
+
+	resolvedRel, err := filepath.Rel(evalRoot, resolved)
+	if err != nil || resolvedRel == "." || resolvedRel == ".." || strings.HasPrefix(resolvedRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
+	}
+
+	dirRoot, err := os.OpenRoot(evalRoot)
+	if err != nil {
+		return "", fmt.Errorf("open workspace root %q: %w", evalRoot, err)
 	}
 	defer dirRoot.Close()
 
-	localRel := filepath.FromSlash(cleanRel)
-	preInfo, err := dirRoot.Stat(localRel)
+	slashRel := filepath.ToSlash(resolvedRel)
+	preInfo, err := dirRoot.Stat(slashRel)
 	if err != nil {
 		return "", fmt.Errorf("stat %q: %w", cleanRel, err)
 	}
@@ -544,7 +612,7 @@ func readWorkspaceFile(root, cleanRel string) (string, error) {
 		return "", fmt.Errorf("open %q: not a regular file", cleanRel)
 	}
 
-	f, err := dirRoot.Open(localRel)
+	f, err := dirRoot.Open(slashRel)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", cleanRel, err)
 	}

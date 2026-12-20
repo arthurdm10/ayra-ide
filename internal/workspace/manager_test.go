@@ -272,7 +272,8 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 		t.Fatalf("tree was not updated after RenameFile")
 	}
 
-	// Same-path rename is a clean no-op.
+	// Same-path rename is a clean no-op without forcing active tab focus.
+	m.SetActive("src/existing.s")
 	sameDoc, err := m.RenameFile("src/math.s", "./src/math.s")
 	if err != nil {
 		t.Fatalf("same-path RenameFile: %v", err)
@@ -280,18 +281,49 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	if sameDoc.ID != "src/math.s" || !sameDoc.Dirty {
 		t.Fatalf("unexpected same-path rename result: %+v", sameDoc)
 	}
+	if m.ActiveID() != "src/existing.s" {
+		t.Fatalf("same-path RenameFile changed activeID to %q, want src/existing.s", m.ActiveID())
+	}
+	if _, err := m.RenameFile("does-not-exist.s", "./does-not-exist.s"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("same-path RenameFile on missing file: got %v, want os.ErrNotExist", err)
+	}
 
-	// Rename an unopened file opens it at the new path.
+	// Rename an unopened file moves it on disk and returns metadata without auto-opening a tab.
 	unopenedPath := filepath.Join(root, "notes.s")
 	if err := os.WriteFile(unopenedPath, []byte("; notes\n"), 0o644); err != nil {
 		t.Fatalf("write notes.s: %v", err)
 	}
+	tabsBefore := len(m.Tabs())
 	movedUnopened, err := m.RenameFile("notes.s", "docs/notes.s")
 	if err != nil {
 		t.Fatalf("RenameFile unopened: %v", err)
 	}
-	if movedUnopened.ID != "docs/notes.s" || movedUnopened.Content != "; notes\n" || movedUnopened.Dirty {
-		t.Fatalf("unexpected unopened rename doc: %+v", movedUnopened)
+	wantMovedAbs := filepath.Join(evalRoot, "docs", "notes.s")
+	if movedUnopened.ID != "docs/notes.s" || movedUnopened.Title != "notes.s" || movedUnopened.RelPath != "docs/notes.s" || movedUnopened.AbsPath != wantMovedAbs {
+		t.Fatalf("unexpected unopened rename metadata: %+v", movedUnopened)
+	}
+	if len(m.Tabs()) != tabsBefore {
+		t.Fatalf("RenameFile on unopened file should not auto-open a tab: before=%d after=%d", tabsBefore, len(m.Tabs()))
+	}
+	if _, ok := m.DocumentByID("docs/notes.s"); ok {
+		t.Fatalf("unopened renamed file should not appear in open tabs")
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "notes.s")); err != nil {
+		t.Fatalf("expected renamed unopened file on disk: %v", err)
+	}
+
+	// If a stale tab already occupies the destination ID, renaming closes the stale tab.
+	if _, err := m.CreateFile("stale.s", "old\n"); err != nil {
+		t.Fatalf("CreateFile stale.s: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, "stale.s")); err != nil {
+		t.Fatalf("remove stale.s externally: %v", err)
+	}
+	if _, err := m.RenameFile("docs/notes.s", "stale.s"); err != nil {
+		t.Fatalf("RenameFile onto stale tab ID: %v", err)
+	}
+	if _, ok := m.DocumentByID("stale.s"); ok {
+		t.Fatalf("expected stale destination tab to be closed on unopened rename")
 	}
 }
 
@@ -305,13 +337,20 @@ func TestManagerOpenFileRejectsOversizedAndDirectories(t *testing.T) {
 	if err := os.WriteFile(bigFile, bytes.Repeat([]byte("a"), (4<<20)+1), 0o644); err != nil {
 		t.Fatalf("write huge.s: %v", err)
 	}
-	// Also create a valid in-root relative symlink to confirm os.OpenRoot permits it.
+	// Also create both relative and absolute in-root symlinks to confirm OpenFile supports both.
 	realFile := filepath.Join(root, "subdir", "real.s")
 	if err := os.WriteFile(realFile, []byte("nop\n"), 0o644); err != nil {
 		t.Fatalf("write real.s: %v", err)
 	}
 	if err := os.Symlink(filepath.Join("subdir", "real.s"), filepath.Join(root, "link.s")); err != nil {
 		t.Fatalf("symlink link.s: %v", err)
+	}
+	evalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatalf("eval root: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(evalRoot, "subdir", "real.s"), filepath.Join(root, "abs_link.s")); err != nil {
+		t.Fatalf("symlink abs_link.s: %v", err)
 	}
 
 	m := workspace.NewManager()
@@ -330,10 +369,17 @@ func TestManagerOpenFileRejectsOversizedAndDirectories(t *testing.T) {
 	}
 	doc, err := m.OpenFile("link.s")
 	if err != nil {
-		t.Fatalf("OpenFile in-root symlink: %v", err)
+		t.Fatalf("OpenFile in-root relative symlink: %v", err)
 	}
 	if doc.Content != "nop\n" {
-		t.Fatalf("in-root symlink content = %q, want %q", doc.Content, "nop\n")
+		t.Fatalf("in-root relative symlink content = %q, want %q", doc.Content, "nop\n")
+	}
+	absDoc, err := m.OpenFile("abs_link.s")
+	if err != nil {
+		t.Fatalf("OpenFile in-root absolute symlink: %v", err)
+	}
+	if absDoc.Content != "nop\n" {
+		t.Fatalf("in-root absolute symlink content = %q, want %q", absDoc.Content, "nop\n")
 	}
 }
 
@@ -516,16 +562,20 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	}
 
 	m := workspace.NewManager()
-	proj := workspace.ProjectConfig{
+	scan, warns, err := workspace.ScanFolder(root)
+	if err != nil || len(warns) != 0 {
+		t.Fatalf("ScanFolder: err=%v warns=%v", err, warns)
+	}
+	scan.Project = workspace.ProjectConfig{
 		Assembler:    "nasm",
 		IncludePaths: []string{"inc"},
 	}
-	tree := &workspace.FileNode{Name: "root", IsDir: true}
-	m.ApplyFolderScan(root, proj, tree)
+	scan.Tree = &workspace.FileNode{Name: "root", IsDir: true}
+	m.ApplyFolderScan(scan)
 
 	// Mutating inputs after ApplyFolderScan/SetProject/SetTree must not affect Manager.
-	proj.IncludePaths[0] = "mutated"
-	tree.Name = "mutated"
+	scan.Project.IncludePaths[0] = "mutated"
+	scan.Tree.Name = "mutated"
 	if got := m.Project(); !slices.Equal(got.IncludePaths, []string{"inc"}) {
 		t.Fatalf("Project() was mutated through caller input: %+v", got)
 	}
@@ -591,6 +641,17 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	m.UpdateContent("main.s", "evil\n")
 	if err := m.SaveDocument("main.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
 		t.Fatalf("SaveDocument through escaping symlink: got %v, want ErrPathOutsideRoot", err)
+	}
+
+	// If main.s is replaced externally by a directory, SaveDocument fails fast without creating a temp file.
+	if err := os.Remove(filePath); err != nil {
+		t.Fatalf("remove symlink main.s: %v", err)
+	}
+	if err := os.Mkdir(filePath, 0o755); err != nil {
+		t.Fatalf("mkdir main.s: %v", err)
+	}
+	if err := m.SaveDocument("main.s"); err == nil {
+		t.Fatalf("SaveDocument onto directory target should fail")
 	}
 }
 
