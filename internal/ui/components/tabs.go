@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -123,16 +124,30 @@ func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []
 			if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
+
+			// Measure the trailing "+" button first so every tab fills the full
+			// bar height seamlessly with no HeaderBg gaps above or below tabs.
+			newMacro := op.Record(gtx.Ops)
+			newGtx := gtx
+			newGtx.Constraints.Min = image.Point{}
+			newDims := layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(newGtx, func(gtx layout.Context) layout.Dimensions {
+				return CompactButton(gtx, th, config.SectionWorkspace, &tb.newBtn, "+", p.Accent, false)
+			})
+			newCall := newMacro.Stop()
+
+			rowH := newDims.Size.Y
+
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, rowH)
 					return tb.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+						gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, rowH)
 						return tb.layoutTab(gtx, th, items[i], tb.btns[items[i].ID])
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return CompactButton(gtx, th, config.SectionWorkspace, &tb.newBtn, "+", p.Accent, false)
-					})
+					newCall.Add(gtx.Ops)
+					return newDims
 				}),
 			)
 		},
@@ -154,6 +169,7 @@ func (tb *TabBar) layoutTab(gtx layout.Context, th *uitheme.ResolvedTheme, item 
 		tabBg = adjustHover(p.HeaderBg, p.Dark, hoverContrastDelta)
 	}
 
+	tabMinY := gtx.Constraints.Min.Y
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			sz := gtx.Constraints.Min
@@ -189,37 +205,42 @@ func (tb *TabBar) layoutTab(gtx layout.Context, th *uitheme.ResolvedTheme, item 
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, tabMinY)
 					return b.selectBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !item.Dirty {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										l := th.Label(config.SectionWorkspace, font.Bold, "●")
-										l.Color = p.Warning
+						return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.Y = 0
+							return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if !item.Dirty {
+											return layout.Dimensions{}
+										}
+										return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											l := th.Label(config.SectionWorkspace, font.Bold, "●")
+											l.Color = p.Warning
+											return l.Layout(gtx)
+										})
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										l := th.Label(config.SectionWorkspace, titleWeight, item.Title)
+										l.Color = titleColor
 										return l.Layout(gtx)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									l := th.Label(config.SectionWorkspace, titleWeight, item.Title)
-									l.Color = titleColor
-									return l.Layout(gtx)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !item.IsEntry {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return Pill(gtx, th, config.SectionWorkspace, "ENTRY", p.Accent, p.Bg)
-									})
-								}),
-							)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if !item.IsEntry {
+											return layout.Dimensions{}
+										}
+										return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return Pill(gtx, th, config.SectionWorkspace, "ENTRY", p.Accent, p.Bg)
+										})
+									}),
+								)
+							})
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = 0
 					return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layoutTabCloseButton(gtx, th, &b.closeBtn, tabBg)
 					})

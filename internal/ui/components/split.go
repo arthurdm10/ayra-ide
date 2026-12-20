@@ -7,7 +7,6 @@ import (
 	uitheme "asm-ide/internal/ui/theme"
 
 	"gioui.org/gesture"
-	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -36,6 +35,7 @@ type SplitPane struct {
 	BarWidth unit.Dp
 
 	drag       gesture.Drag
+	hover      gesture.Hover
 	dragging   bool
 	hovered    bool
 	startRatio float32
@@ -43,9 +43,10 @@ type SplitPane struct {
 }
 
 // Layout splits gtx.Constraints.Max along Axis between first and second with an
-// interactive divider bar styled from th. Drag input is registered in the outer
-// SplitPane coordinate space so Ratio tracks pointer motion accurately without
-// feedback jitter, including when clamped against MinRatio or MaxRatio.
+// interactive divider bar styled from th. Unbounded Max axes fall back to Min
+// and negative dimensions are clamped to zero. Drag input is registered in the
+// outer SplitPane coordinate space so Ratio tracks pointer motion accurately
+// without feedback jitter, including when clamped against MinRatio or MaxRatio.
 func (s *SplitPane) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, first, second layout.Widget) layout.Dimensions {
 	minR := s.MinRatio
 	if minR <= 0 || minR >= 1 {
@@ -66,6 +67,15 @@ func (s *SplitPane) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, first,
 	}
 
 	size := gtx.Constraints.Max
+	if size.X >= math.MaxInt/2 {
+		size.X = gtx.Constraints.Min.X
+	}
+	if size.Y >= math.MaxInt/2 {
+		size.Y = gtx.Constraints.Min.Y
+	}
+	size.X = max(size.X, 0)
+	size.Y = max(size.Y, 0)
+
 	total := size.X
 	dragAxis := gesture.Horizontal
 	cursor := pointer.CursorColResize
@@ -78,24 +88,7 @@ func (s *SplitPane) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, first,
 	barPx := min(max(gtx.Dp(barDp), 1), max(total, 0))
 	avail := max(total-barPx, 0)
 
-	// Drain hover state updates for the divider hit area.
-	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: &s.hovered,
-			Kinds:  pointer.Enter | pointer.Leave | pointer.Cancel,
-		})
-		if !ok {
-			break
-		}
-		if pe, ok := ev.(pointer.Event); ok {
-			switch pe.Kind {
-			case pointer.Enter:
-				s.hovered = true
-			case pointer.Leave, pointer.Cancel:
-				s.hovered = false
-			}
-		}
-	}
+	s.hovered = s.hover.Update(gtx.Source)
 
 	// Drain drag gesture updates in the outer SplitPane coordinate space so the
 	// moving divider cannot introduce feedback oscillation.
@@ -183,7 +176,7 @@ func (s *SplitPane) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, first,
 
 		// Register drag, hover, and resize cursor inside the outer-space barRect.
 		s.drag.Add(gtx.Ops)
-		event.Op(gtx.Ops, &s.hovered)
+		s.hover.Add(gtx.Ops)
 		cursor.Add(gtx.Ops)
 		barStack.Pop()
 	}
@@ -196,6 +189,14 @@ func (s *SplitPane) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, first,
 		second(sgtx)
 		secondStack.Pop()
 		offStack.Pop()
+	}
+
+	// Keep the resize cursor steady across the entire SplitPane while dragging,
+	// including when the pointer moves past MinRatio/MaxRatio over child panes.
+	if s.dragging && size.X > 0 && size.Y > 0 {
+		cursorStack := clip.Rect{Max: size}.Push(gtx.Ops)
+		cursor.Add(gtx.Ops)
+		cursorStack.Pop()
 	}
 
 	return layout.Dimensions{Size: size}

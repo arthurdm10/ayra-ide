@@ -100,7 +100,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		t.Errorf("after drag: firstW(%d) + bar(%d) + secondW(%d) = %d, want %d", firstSize.X, barPx, secondSize.X, got, totalW)
 	}
 
-	// Drag to (995, 300) -> clamps to MaxRatio (0.88).
+	// Drag to (995, 300) -> clamps to MaxRatio (0.88) and keeps resize cursor steady.
 	router.Queue(pointer.Event{
 		Kind:     pointer.Move,
 		Source:   pointer.Mouse,
@@ -110,6 +110,9 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 	render()
 	if math.Abs(float64(sp.Ratio-0.88)) > 0.001 {
 		t.Errorf("Ratio after drag to x=995 = %.4f, want 0.88", sp.Ratio)
+	}
+	if got := router.Cursor(); got != pointer.CursorColResize {
+		t.Errorf("cursor while dragging past MaxRatio = %v, want %v", got, pointer.CursorColResize)
 	}
 
 	// Drag back to (500, 300) after clamping -> must cleanly return to ~0.50 without drift.
@@ -300,6 +303,43 @@ func TestSplitPaneDefaultsAndNilChildren(t *testing.T) {
 			}
 		}
 	}
+
+	// Unbounded Max axes fall back to Min, and negative dimensions clamp to zero.
+	unboundedCases := []struct {
+		name string
+		axis layout.Axis
+		cs   layout.Constraints
+		want image.Point
+	}{
+		{
+			name: "unbounded_max_x",
+			axis: layout.Horizontal,
+			cs:   layout.Constraints{Min: image.Pt(200, 400), Max: image.Pt(math.MaxInt, 400)},
+			want: image.Pt(200, 400),
+		},
+		{
+			name: "unbounded_max_y",
+			axis: layout.Vertical,
+			cs:   layout.Constraints{Min: image.Pt(300, 150), Max: image.Pt(300, math.MaxInt)},
+			want: image.Pt(300, 150),
+		},
+		{
+			name: "negative_constraints",
+			axis: layout.Horizontal,
+			cs:   layout.Constraints{Min: image.Pt(-10, -20), Max: image.Pt(-5, -15)},
+			want: image.Pt(0, 0),
+		},
+	}
+	for _, tc := range unboundedCases {
+		ops.Reset()
+		gtx := newTestContext(&ops, &router, 0, 0, 1.0)
+		gtx.Constraints = tc.cs
+		spCase := SplitPane{Axis: tc.axis}
+		d := spCase.Layout(gtx, th, nil, nil)
+		if d.Size != tc.want {
+			t.Errorf("SplitPane(%s) dims = %v, want %v", tc.name, d.Size, tc.want)
+		}
+	}
 }
 
 func TestTabBarSelectCloseNewAndPrune(t *testing.T) {
@@ -415,7 +455,8 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 		t.Errorf("len(tb.btns) after prune = %d, want 1", len(tb.btns))
 	}
 
-	// Zero-value TabBar with empty items must work safely without panicking.
+	// Zero-value TabBar with empty items must work safely without panicking
+	// and match the uniform row height of a populated TabBar.
 	var zeroTB TabBar
 	ops.Reset()
 	gtx := newTestContext(&ops, &router, viewportW, viewportH, 1.0)
@@ -424,7 +465,101 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 	if zDims.Size.X != viewportW || zDims.Size.Y <= 0 {
 		t.Errorf("zero-value empty TabBar dims = %v, want (%d, >0)", zDims.Size, viewportW)
 	}
+	if zDims.Size.Y != dims.Size.Y {
+		t.Errorf("empty TabBar height = %d, want uniform height %d", zDims.Size.Y, dims.Size.Y)
+	}
 	if zAct.Kind != TabNone {
 		t.Errorf("zero-value empty TabBar action = %+v, want TabNone", zAct)
+	}
+
+	// Tabs without ENTRY badge must have the exact same row height as tabs with ENTRY.
+	plainDims, _ := render([]TabItem{
+		{ID: "plain.s", Title: "plain.s", Active: true},
+	})
+	if plainDims.Size.Y != dims.Size.Y {
+		t.Errorf("plain TabBar height = %d, want %d (matching ENTRY tab bar)", plainDims.Size.Y, dims.Size.Y)
+	}
+}
+
+func TestTabBarPointerHitRouting(t *testing.T) {
+	t.Parallel()
+
+	th := resolveTestTheme("tokyo-night", 1.0)
+	var router input.Router
+	var ops op.Ops
+
+	tb := NewTabBar()
+	items := []TabItem{
+		{ID: "a.s", Title: "a.s", Dirty: true, Active: true, IsEntry: true},
+		{ID: "b.s", Title: "b.s", Dirty: false, Active: false, IsEntry: false},
+	}
+
+	const (
+		viewportW = 800
+		viewportH = 400
+	)
+
+	render := func() (layout.Dimensions, TabAction) {
+		ops.Reset()
+		gtx := newTestContext(&ops, &router, viewportW, viewportH, 1.0)
+		dims, act := tb.Layout(gtx, th, items)
+		router.Frame(&ops)
+		return dims, act
+	}
+
+	dims, _ := render()
+	rowH := dims.Size.Y
+
+	// Measure tab "a.s" width so pointer targets stay exact across font metrics.
+	var measureOps op.Ops
+	var measureRouter input.Router
+	mGtx := newTestContext(&measureOps, &measureRouter, viewportW, viewportH, 1.0)
+	mGtx.Constraints.Min.Y = rowH
+	tabADims := tb.layoutTab(mGtx, th, items[0], &tabButtons{})
+	mGtx = newTestContext(&measureOps, &measureRouter, viewportW, viewportH, 1.0)
+	mGtx.Constraints.Min.Y = rowH
+	tabBDims := tb.layoutTab(mGtx, th, items[1], &tabButtons{})
+
+	if tabADims.Size.Y != rowH || tabBDims.Size.Y != rowH {
+		t.Fatalf("tab heights = (%d, %d), want both equal to TabBar height %d", tabADims.Size.Y, tabBDims.Size.Y, rowH)
+	}
+
+	clickAt := func(x, y float32) TabAction {
+		pt := f32.Pt(x, y)
+		router.Queue(
+			pointer.Event{
+				Kind:     pointer.Press,
+				Source:   pointer.Mouse,
+				Buttons:  pointer.ButtonPrimary,
+				Position: pt,
+			},
+			pointer.Event{
+				Kind:     pointer.Release,
+				Source:   pointer.Mouse,
+				Position: pt,
+			},
+		)
+		_, act := render()
+		return act
+	}
+
+	midY := float32(rowH) / 2
+
+	// Click tab b.s title area -> TabSelect("b.s").
+	selectX := float32(tabADims.Size.X) + float32(tabBDims.Size.X)/3
+	if got := clickAt(selectX, midY); got != (TabAction{Kind: TabSelect, ID: "b.s"}) {
+		t.Errorf("pointer click on b.s title at (%.1f, %.1f) = %+v, want {TabSelect b.s}", selectX, midY, got)
+	}
+
+	// Click tab a.s close button ("×") near its right edge -> TabClose("a.s").
+	closeX := float32(tabADims.Size.X) - 12
+	if got := clickAt(closeX, midY); got != (TabAction{Kind: TabClose, ID: "a.s"}) {
+		t.Errorf("pointer click on a.s close button at (%.1f, %.1f) = %+v, want {TabClose a.s}", closeX, midY, got)
+	}
+
+	// Click trailing "+" button near the right edge of the TabBar -> TabNew.
+	newX := float32(viewportW) - 16
+	if got := clickAt(newX, midY); got != (TabAction{Kind: TabNew}) {
+		t.Errorf("pointer click on + button at (%.1f, %.1f) = %+v, want {TabNew}", newX, midY, got)
 	}
 }
