@@ -1,9 +1,12 @@
 package panels
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 
 	"asm-ide/internal/app"
@@ -13,6 +16,7 @@ import (
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
 	uitheme "asm-ide/internal/ui/theme"
+	"asm-ide/internal/workspace"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -40,10 +44,15 @@ var (
 	}
 )
 
-// Shell is the top-level Gio UI view for ASM-IDE. It renders the toolbar,
-// assembly editor with breakpoint gutter, register/RFLAGS/stack inspector,
-// console diagnostics panel, status bar, and settings modal overlay, delegating
-// all stateful operations and background tasks to app.Controller.
+// Shell is the top-level Gio UI view for ASM-IDE. It renders the toolbar with
+// a persistent syntax-flavor indicator, resizable split panes hosting the
+// workspace Explorer sidebar, multi-tab assembly editor with breakpoint gutter,
+// register/RFLAGS/stack inspector, console diagnostics panel, status bar, and
+// settings modal overlay, delegating all stateful operations and background
+// tasks to app.Controller.
+//
+// Call Close when the host window is destroyed so any background UI worker
+// (such as a native folder picker) exits cleanly.
 type Shell struct {
 	ctrl       *app.Controller
 	fonts      *uitheme.FontRegistry
@@ -51,11 +60,21 @@ type Shell struct {
 	cfgVersion uint64
 	knownFonts int
 
-	editor   *gvcode.Editor
-	bpGutter *BreakpointGutter
-	settings *SettingsModal
+	explorer      *ExplorerPanel
+	tabBar        *components.TabBar
+	verticalSplit *components.SplitPane
+	explorerSplit *components.SplitPane
+	editorSplit   *components.SplitPane
 
-	// Toolbar & console controls
+	editor           *gvcode.Editor
+	bpGutter         *BreakpointGutter
+	settings         *SettingsModal
+	loadedDocVersion uint64
+	loadedTabID      string
+	syntaxFlavor     lang.SyntaxFlavor
+	syntaxAsm        toolchain.Kind
+
+	// Toolbar, editor & console controls
 	btnRun       widget.Clickable
 	btnDebug     widget.Clickable
 	btnStep      widget.Clickable
@@ -65,6 +84,7 @@ type Shell struct {
 	btnAsm       widget.Clickable
 	btnFormat    widget.Clickable
 	btnSettings  widget.Clickable
+	btnSave      widget.Clickable
 	btnClearLogs widget.Clickable
 
 	// Scrollable panel lists
@@ -74,8 +94,9 @@ type Shell struct {
 }
 
 // NewShell constructs a Shell connected to ctrl and fonts, initializing the
-// syntax-highlighted editor with the starter program for the active assembler.
-// If fonts is nil, a default FontRegistry backed by bundled Go fonts is created.
+// Explorer sidebar, resizable splits, tab bar, and syntax-highlighted editor
+// from ctrl's active document. If fonts is nil, a default FontRegistry backed
+// by bundled Go fonts is created.
 func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	if fonts == nil {
 		fonts = uitheme.NewFontRegistry()
@@ -98,18 +119,49 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		th:         th,
 		cfgVersion: snap.ConfigVersion,
 		knownFonts: len(fonts.Families()),
-		editor:     ed,
-		bpGutter:   bpGutter,
-		settings:   NewSettingsModal(),
+		explorer:   NewExplorerPanel(),
+		tabBar:     components.NewTabBar(),
+		verticalSplit: &components.SplitPane{
+			Axis:     layout.Vertical,
+			Ratio:    0.74,
+			MinRatio: 0.25,
+			MaxRatio: 0.88,
+		},
+		explorerSplit: &components.SplitPane{
+			Axis:     layout.Horizontal,
+			Ratio:    0.20,
+			MinRatio: 0.12,
+			MaxRatio: 0.45,
+		},
+		editorSplit: &components.SplitPane{
+			Axis:     layout.Horizontal,
+			Ratio:    0.65,
+			MinRatio: 0.25,
+			MaxRatio: 0.85,
+		},
+		editor:   ed,
+		bpGutter: bpGutter,
+		settings: NewSettingsModal(),
 	}
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 
 	s.applyEditorStyle(snap.Config)
-	s.editor.SetText(toolchain.DefaultSource(snap.Assembler))
+	s.editor.SetText(snap.ActiveContent)
+	s.loadedDocVersion = snap.DocVersion
+	s.loadedTabID = snap.ActiveTabID
 	s.rehighlight()
+	s.refreshSyntaxFlavor(snap.Assembler)
 	return s
+}
+
+// Close releases background resources owned by Shell, canceling any in-flight
+// native folder picker goroutine spawned by the Explorer panel.
+func (s *Shell) Close() {
+	if s.explorer != nil {
+		s.explorer.Close()
+	}
 }
 
 // SetSettingsOpen explicitly opens or closes the Settings modal overlay.
@@ -123,7 +175,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
-	s.handleShortcuts(gtx)
+	if s.handleShortcuts(gtx, snap) {
+		snap, _ = s.refreshState()
+		s.bpGutter.SetActiveLine(snap.ActiveLine)
+	}
 
 	// Process active modal actions before rendering the workspace so theme,
 	// scale, and close transitions reflect across the entire window on the
@@ -146,15 +201,23 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		bgGtx = gtx.Disabled()
 	}
 
-	// Re-tokenize the editor buffer whenever text changes.
+	// Re-tokenize and sync the active tab buffer whenever editor text changes.
+	edChanged := false
 	for {
 		evt, ok := s.editor.Update(bgGtx)
 		if !ok {
 			break
 		}
 		if _, changed := evt.(gvcode.ChangeEvent); changed {
+			text := s.editor.Text()
+			s.ctrl.UpdateActiveContent(text)
 			s.rehighlight()
+			s.refreshSyntaxFlavor(snap.Assembler)
+			edChanged = true
 		}
+	}
+	if edChanged {
+		snap, _ = s.refreshState()
 	}
 
 	modalOpen := s.settings.Open()
@@ -179,14 +242,15 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
 				}),
-				layout.Flexed(0.74, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutWorkspace(gtx, snap)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Flexed(0.26, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutConsole(gtx, snap)
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return s.verticalSplit.Layout(gtx, s.th,
+						func(gtx layout.Context) layout.Dimensions {
+							return s.layoutWorkspace(gtx, snap)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return s.layoutConsole(gtx, snap)
+						},
+					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
@@ -208,7 +272,27 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	snap := s.ctrl.Snapshot()
 	s.syncTheme(snap)
+	s.syncDocument(snap)
 	return snap, s.th
+}
+
+func (s *Shell) syncDocument(snap app.StateSnapshot) {
+	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
+		s.editor.SetText(snap.ActiveContent)
+		s.loadedDocVersion = snap.DocVersion
+		s.loadedTabID = snap.ActiveTabID
+		s.rehighlight()
+		s.refreshSyntaxFlavor(snap.Assembler)
+		return
+	}
+	if snap.Assembler != s.syntaxAsm {
+		s.refreshSyntaxFlavor(snap.Assembler)
+	}
+}
+
+func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
+	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
+	s.syntaxAsm = asm
 }
 
 func (s *Shell) syncTheme(snap app.StateSnapshot) {
@@ -253,11 +337,15 @@ func (s *Shell) rehighlight() {
 	s.editor.SetSyntaxTokens(tokens...)
 }
 
-func (s *Shell) handleShortcuts(gtx layout.Context) {
+func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool {
+	changed := false
 	for {
 		ev, ok := gtx.Event(
 			key.Filter{Name: ",", Required: key.ModCtrl},
 			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: "S", Required: key.ModCtrl},
+			key.Filter{Name: "W", Required: key.ModCtrl},
+			key.Filter{Name: "N", Required: key.ModCtrl},
 		)
 		if !ok {
 			break
@@ -272,8 +360,42 @@ func (s *Shell) handleShortcuts(gtx layout.Context) {
 		case key.NameEscape:
 			if s.settings.Open() {
 				s.settings.SetOpen(false)
+			} else if s.explorer != nil {
+				s.explorer.ClosePrompt()
 			}
+		case "S":
+			if s.settings.Open() {
+				continue
+			}
+			s.saveActiveTab()
+			changed = true
+		case "W":
+			if s.settings.Open() {
+				continue
+			}
+			if s.ctrl.CloseTab(snap.ActiveTabID) {
+				snap = s.ctrl.Snapshot()
+				changed = true
+			}
+		case "N":
+			if s.settings.Open() {
+				continue
+			}
+			s.ctrl.NewScratchTab("")
+			snap = s.ctrl.Snapshot()
+			changed = true
 		}
+	}
+	return changed
+}
+
+func (s *Shell) saveActiveTab() {
+	if err := s.ctrl.SaveActiveTab(); err != nil {
+		if errors.Is(err, workspace.ErrScratchDocument) {
+			s.ctrl.AppendLog("[workspace] open a folder and create a file to save scratch buffers")
+			return
+		}
+		s.ctrl.AppendLog(fmt.Sprintf("[workspace] save failed: %v", err))
 	}
 }
 
@@ -305,9 +427,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		changed = true
 	}
 	if s.btnAsm.Clicked(gtx) {
-		if next, ok := s.ctrl.CycleAssembler(); ok {
-			s.editor.SetText(toolchain.DefaultSource(next))
-			s.rehighlight()
+		if _, ok := s.ctrl.CycleAssembler(); ok {
 			changed = true
 		}
 	}
@@ -317,6 +437,10 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnSettings.Clicked(gtx) {
 		s.settings.Toggle()
+	}
+	if s.btnSave.Clicked(gtx) {
+		s.saveActiveTab()
+		changed = true
 	}
 	if s.btnClearLogs.Clicked(gtx) {
 		s.ctrl.ClearLogs()
@@ -332,8 +456,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			components.FillRect(gtx, p.HeaderBg)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
@@ -386,6 +509,15 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						flavor := cmp.Or(s.syntaxFlavor, lang.SyntaxATT)
+						fg := p.Warning
+						if flavor == lang.SyntaxIntel {
+							fg = p.Accent
+						}
+						return components.Pill(gtx, s.th, config.SectionMenu, "Syntax: "+string(flavor), p.PanelBg, fg)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						fmtLabel := "View: HEX"
 						if snap.ShowDecimal {
 							fmtLabel = "View: DEC"
@@ -403,31 +535,60 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
-	p := s.th.Palette
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		layout.Flexed(0.64, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutEditorPane(gtx, snap)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.VDivider(gtx, p.Border)
-		}),
-		layout.Flexed(0.36, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutInspectorPane(gtx, snap)
-		}),
+	return s.explorerSplit.Layout(gtx, s.th,
+		func(gtx layout.Context) layout.Dimensions {
+			return s.explorer.Layout(gtx, s.ctrl, s.th, snap)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			curSnap, _ := s.refreshState()
+			return s.editorSplit.Layout(gtx, s.th,
+				func(gtx layout.Context) layout.Dimensions {
+					return s.layoutEditorPane(gtx, curSnap)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return s.layoutInspectorPane(gtx, curSnap)
+				},
+			)
+		},
 	)
 }
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	fileName := "main.s"
-	if snap.Assembler == toolchain.KindNASM {
-		fileName = "main.asm"
+	tabItems := make([]components.TabItem, len(snap.Tabs))
+	for i, tab := range snap.Tabs {
+		tabItems[i] = components.TabItem{
+			ID:      tab.ID,
+			Title:   tab.Title,
+			Dirty:   tab.Dirty,
+			Active:  tab.ID == snap.ActiveTabID,
+			IsEntry: tab.IsEntry,
+		}
 	}
-	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PanelHeader(gtx, s.th, config.SectionWorkspace, fileName, bpLabel)
+			dims, act := s.tabBar.Layout(gtx, s.th, tabItems)
+			switch act.Kind {
+			case components.TabSelect:
+				if s.ctrl.SelectTab(act.ID) {
+					snap, _ = s.refreshState()
+				}
+			case components.TabClose:
+				if s.ctrl.CloseTab(act.ID) {
+					snap, _ = s.refreshState()
+				}
+			case components.TabNew:
+				s.ctrl.NewScratchTab("")
+				snap, _ = s.refreshState()
+			}
+			return dims
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutEditorInfoBar(gtx, snap)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
@@ -445,6 +606,62 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 				},
 			)
 		}),
+	)
+}
+
+func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+
+	var activeTab app.TabSummary
+	hasActive := false
+	if idx := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID }); idx >= 0 {
+		activeTab = snap.Tabs[idx]
+		hasActive = true
+	}
+
+	pathLabel := snap.ActiveRelPath
+	if pathLabel == "" {
+		if hasActive && activeTab.Title != "" {
+			pathLabel = activeTab.Title + " (scratch)"
+		} else {
+			pathLabel = "scratch"
+		}
+	}
+	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
+	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionWorkspace, font.SemiBold, pathLabel)
+						l.Color = p.Text
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}),
+				}
+				if showSave {
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnSave, "Save", p.Success, true)
+						}),
+					)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			})
+		},
 	)
 }
 
@@ -631,8 +848,7 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
-							components.FillRect(gtx, p.HeaderBg)
-							return layout.Dimensions{Size: gtx.Constraints.Min}
+							return fillMinRect(gtx, p.HeaderBg)
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
@@ -692,13 +908,13 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, snap app.StateSnapshot) layo
 		binInfo = fmt.Sprintf("ELF64: %d B", snap.BinarySize)
 	}
 
-	left := fmt.Sprintf("Ln %d, Col %d  │  %s  │  %s", line+1, col+1, strings.ToUpper(string(snap.Assembler)), binInfo)
+	flavor := cmp.Or(s.syntaxFlavor, lang.SyntaxATT)
+	left := fmt.Sprintf("Ln %d, Col %d  │  %s (%s)  │  %s", line+1, col+1, strings.ToUpper(string(snap.Assembler)), flavor, binInfo)
 	right := fmt.Sprintf("Scale %.0f%%  │  %s", s.th.UIScale*100, p.Name)
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			components.FillRect(gtx, p.HeaderBg)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			return fillMinRect(gtx, p.HeaderBg)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)

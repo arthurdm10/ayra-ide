@@ -1,12 +1,19 @@
 package panels
 
 import (
+	"context"
 	"image"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	uitheme "asm-ide/internal/ui/theme"
 
@@ -20,6 +27,16 @@ import (
 	"github.com/oligo/gvcode/gutter"
 	"golang.org/x/image/math/fixed"
 )
+
+type stubToolchainBackend struct {
+	kind toolchain.Kind
+}
+
+func (b stubToolchainBackend) Kind() toolchain.Kind { return b.kind }
+func (b stubToolchainBackend) Available() bool      { return true }
+func (b stubToolchainBackend) Build(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+	return &toolchain.BuildResult{Assembler: b.kind}, nil
+}
 
 func newTestLayoutContext(ops *op.Ops, router *input.Router, w, h int) layout.Context {
 	return layout.Context{
@@ -337,11 +354,23 @@ func debugStack(offset int, addr, val uint64) debug.StackSlot {
 func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 	t.Parallel()
 
+	dir := t.TempDir()
+	const initialSrc = "mov rax, 1\n"
+	mainPath := filepath.Join(dir, "main.s")
+	if err := os.WriteFile(mainPath, []byte(initialSrc), 0o600); err != nil {
+		t.Fatalf("WriteFile(main.s): %v", err)
+	}
+
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
 
+	ctrl.OpenFolder(dir)
+	waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+		return ctrl.Snapshot().ActiveRelPath == "main.s"
+	})
+
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
-	shell.editor.SetText("mov rax, 1\n")
+	defer shell.Close()
 
 	var router input.Router
 	var ops op.Ops
@@ -352,24 +381,31 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 		router.Frame(&ops)
 	}
 
-	// Render closed frame, then click inside the editor area to give it keyboard focus.
+	// Render closed frame, then click inside the editor area (right of the
+	// Explorer sidebar) to give it keyboard focus.
 	render()
-	edPos := f32.Pt(200, 140)
+	edPos := f32.Pt(450, 160)
 	router.Queue(
 		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: edPos},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: edPos},
 	)
 	render()
 
-	// Sanity check: while modal is closed, typing reaches the focused editor.
+	// Sanity check: while modal is closed, typing reaches the focused editor
+	// and marks the workspace tab dirty.
 	router.Queue(key.EditEvent{Text: ";ok"})
 	render()
 	beforeModal := shell.editor.Text()
-	if beforeModal == "mov rax, 1\n" {
+	if beforeModal == initialSrc {
 		t.Fatalf("expected focused editor to accept input while modal is closed, text stayed %q", beforeModal)
 	}
+	snapBefore := ctrl.Snapshot()
+	if len(snapBefore.Tabs) != 1 || !snapBefore.Tabs[0].Dirty {
+		t.Fatalf("expected active workspace tab to be dirty before modal opens, tabs=%+v", snapBefore.Tabs)
+	}
 
-	// Open Settings modal and send typing, Backspace, and Tab events.
+	// Open Settings modal and send typing, Backspace, Tab, and workspace
+	// shortcuts (Ctrl+S, Ctrl+W, Ctrl+N).
 	shell.SetSettingsOpen(true)
 	render()
 
@@ -377,11 +413,28 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 		key.EditEvent{Text: "BLOCKED"},
 		key.Event{Name: key.NameDeleteBackward, State: key.Press},
 		key.Event{Name: key.NameTab, State: key.Press},
+		key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press},
+		key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press},
+		key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press},
 	)
 	render()
 
 	if got := shell.editor.Text(); got != beforeModal {
 		t.Fatalf("editor text changed while Settings modal was open: got %q, want %q", got, beforeModal)
+	}
+	snapAfter := ctrl.Snapshot()
+	if len(snapAfter.Tabs) != 1 || snapAfter.ActiveTabID != snapBefore.ActiveTabID {
+		t.Fatalf("Ctrl+W/Ctrl+N leaked through Settings modal: before=%+v after=%+v", snapBefore.Tabs, snapAfter.Tabs)
+	}
+	if !snapAfter.Tabs[0].Dirty {
+		t.Fatal("Ctrl+S leaked through Settings modal and cleared dirty flag")
+	}
+	rawDisk, err := os.ReadFile(mainPath)
+	if err != nil {
+		t.Fatalf("ReadFile(main.s): %v", err)
+	}
+	if string(rawDisk) != initialSrc {
+		t.Fatalf("Ctrl+S wrote to disk while Settings modal was open: got %q, want %q", string(rawDisk), initialSrc)
 	}
 }
 
@@ -558,5 +611,349 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	}
 	if m.hexErr != "" || m.lastSyncKey != "" {
 		t.Fatalf("expected Close to clear transient state, got hexErr=%q lastSyncKey=%q", m.hexErr, m.lastSyncKey)
+	}
+}
+
+func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const (
+		srcA = ".intel_syntax noprefix\nmov rax, 1\n"
+		srcB = ".intel_syntax noprefix\nmov rbx, 2\n"
+	)
+	pathA := filepath.Join(dir, "a.s")
+	pathB := filepath.Join(dir, "b.s")
+	if err := os.WriteFile(pathA, []byte(srcA), 0o600); err != nil {
+		t.Fatalf("WriteFile(a.s): %v", err)
+	}
+	if err := os.WriteFile(pathB, []byte(srcB), 0o600); err != nil {
+		t.Fatalf("WriteFile(b.s): %v", err)
+	}
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+
+	ctrl.OpenFolder(dir)
+	waitForCondition(t, 2*time.Second, "workspace a.s opened", func() bool {
+		return ctrl.Snapshot().ActiveRelPath == "a.s"
+	})
+
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+
+	render := func() {
+		ops.Reset()
+		dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("Layout dims = %v, want (1280,800)", dims.Size)
+		}
+		router.Frame(&ops)
+	}
+
+	render()
+	if got := shell.editor.Text(); got != srcA {
+		t.Fatalf("initial editor text = %q, want %q", got, srcA)
+	}
+
+	// Focus editor and type to make a.s dirty.
+	edPos := f32.Pt(450, 160)
+	router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: edPos},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: edPos},
+	)
+	render()
+
+	router.Queue(key.EditEvent{Text: "; edited\n"})
+	render()
+
+	editedA := shell.editor.Text()
+	if editedA == srcA || !strings.Contains(editedA, "; edited") {
+		t.Fatalf("expected editor edit to update buffer, got %q", editedA)
+	}
+	snap := ctrl.Snapshot()
+	if len(snap.Tabs) != 1 || !snap.Tabs[0].Dirty {
+		t.Fatalf("expected a.s tab to be dirty after edit, tabs=%+v", snap.Tabs)
+	}
+
+	// Ctrl+S saves active file to disk and clears dirty flag.
+	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+
+	diskA, err := os.ReadFile(pathA)
+	if err != nil {
+		t.Fatalf("ReadFile(a.s): %v", err)
+	}
+	if string(diskA) != editedA {
+		t.Fatalf("a.s on disk = %q, want %q", string(diskA), editedA)
+	}
+	snap = ctrl.Snapshot()
+	if len(snap.Tabs) != 1 || snap.Tabs[0].Dirty {
+		t.Fatalf("expected a.s dirty flag cleared after Ctrl+S, tabs=%+v", snap.Tabs)
+	}
+
+	// Open b.s, edit it, and save via the editor info bar Save button.
+	if err := ctrl.OpenFile("b.s"); err != nil {
+		t.Fatalf("OpenFile(b.s): %v", err)
+	}
+	render()
+	if got := shell.editor.Text(); got != srcB {
+		t.Fatalf("editor text after opening b.s = %q, want %q", got, srcB)
+	}
+	if len(ctrl.Snapshot().Tabs) != 2 {
+		t.Fatalf("expected 2 open tabs, got %d", len(ctrl.Snapshot().Tabs))
+	}
+
+	router.Queue(key.EditEvent{Text: "; saved-via-btn\n"})
+	render()
+	editedB := shell.editor.Text()
+	if !strings.Contains(editedB, "; saved-via-btn") {
+		t.Fatalf("expected b.s edit to apply, got %q", editedB)
+	}
+	shell.btnSave.Click()
+	render()
+	diskB, err := os.ReadFile(pathB)
+	if err != nil {
+		t.Fatalf("ReadFile(b.s): %v", err)
+	}
+	if string(diskB) != editedB {
+		t.Fatalf("b.s on disk after btnSave = %q, want %q", string(diskB), editedB)
+	}
+
+	// Switch back to a.s and verify editor restores editedA.
+	if !ctrl.SelectTab("a.s") {
+		t.Fatal("SelectTab(a.s) returned false")
+	}
+	render()
+	if got := shell.editor.Text(); got != editedA {
+		t.Fatalf("editor text after switching back to a.s = %q, want %q", got, editedA)
+	}
+
+	// Ctrl+W closes active tab (a.s) and activates b.s.
+	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	snap = ctrl.Snapshot()
+	if len(snap.Tabs) != 1 || snap.ActiveTabID != "b.s" {
+		t.Fatalf("expected Ctrl+W to close a.s and leave b.s active, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
+	}
+	if got := shell.editor.Text(); got != editedB {
+		t.Fatalf("editor text after Ctrl+W = %q, want %q", got, editedB)
+	}
+
+	// Ctrl+N opens a new scratch tab.
+	router.Queue(key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	snap = ctrl.Snapshot()
+	if len(snap.Tabs) != 2 {
+		t.Fatalf("expected Ctrl+N to open a new scratch tab, got %d tabs", len(snap.Tabs))
+	}
+	activeIdx := slices.IndexFunc(snap.Tabs, func(tb app.TabSummary) bool { return tb.ID == snap.ActiveTabID })
+	if activeIdx < 0 || !snap.Tabs[activeIdx].Scratch {
+		t.Fatalf("expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
+	}
+
+	// Ctrl+S on a scratch tab logs a friendly message instead of failing silently or panicking.
+	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
+	render()
+	foundHint := slices.ContainsFunc(ctrl.Snapshot().Logs, func(line string) bool {
+		return strings.Contains(line, "open a folder and create a file to save scratch buffers")
+	})
+	if !foundHint {
+		t.Fatalf("expected friendly scratch save hint in logs, got %v", ctrl.Snapshot().Logs)
+	}
+
+	// Escape closes an active Explorer inline prompt when Settings modal is closed.
+	shell.explorer.OpenNewFilePrompt()
+	render()
+	if shell.explorer.mode != explorerModeNewFile {
+		t.Fatalf("expected explorer new-file prompt open, got mode=%v", shell.explorer.mode)
+	}
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if shell.explorer.mode != explorerModeNone {
+		t.Fatalf("expected Escape to close explorer prompt, got mode=%v", shell.explorer.mode)
+	}
+}
+
+func TestShellSyntaxFlavorIndicator(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const (
+		intelGAS = ".intel_syntax noprefix\n.global _start\n_start:\n    mov rax, 60\n    syscall\n"
+		attGAS   = ".global _start\n_start:\n    movq $1, %rax\n    syscall\n"
+	)
+	if err := os.WriteFile(filepath.Join(dir, "intel.s"), []byte(intelGAS), 0o600); err != nil {
+		t.Fatalf("WriteFile(intel.s): %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "att.s"), []byte(attGAS), 0o600); err != nil {
+		t.Fatalf("WriteFile(att.s): %v", err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Toolchain.DefaultAssembler = string(toolchain.KindGAS)
+	backends := []toolchain.Backend{
+		stubToolchainBackend{kind: toolchain.KindGAS},
+		stubToolchainBackend{kind: toolchain.KindNASM},
+	}
+	ctrl := app.NewController(cfg, "", "", backends, nil, nil)
+	defer ctrl.Close()
+
+	ctrl.OpenFolder(dir)
+	waitForCondition(t, 2*time.Second, "workspace opened", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot != ""
+	})
+	if err := ctrl.OpenFile("intel.s"); err != nil {
+		t.Fatalf("OpenFile(intel.s): %v", err)
+	}
+
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+	render := func() {
+		ops.Reset()
+		dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		if dims.Size != image.Pt(1280, 800) {
+			t.Fatalf("Layout dims = %v, want (1280,800)", dims.Size)
+		}
+		router.Frame(&ops)
+	}
+
+	// 1. GAS with .intel_syntax noprefix -> Intel.
+	render()
+	if shell.syntaxFlavor != lang.SyntaxIntel {
+		t.Fatalf("GAS .intel_syntax flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxIntel)
+	}
+
+	// 1b. Live edit replacing buffer with AT&T source flips cached flavor via ChangeEvent.
+	edPos := f32.Pt(450, 160)
+	router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: edPos},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: edPos},
+	)
+	render()
+	router.Queue(key.EditEvent{
+		Range: key.Range{Start: 0, End: len(intelGAS)},
+		Text:  "movq $1, %rax\n",
+	})
+	render()
+	if shell.syntaxFlavor != lang.SyntaxATT {
+		t.Fatalf("GAS flavor after live AT&T edit = %q, want %q (editor text=%q)", shell.syntaxFlavor, lang.SyntaxATT, shell.editor.Text())
+	}
+
+	// 2. Switching to GAS AT&T source -> AT&T.
+	if err := ctrl.OpenFile("att.s"); err != nil {
+		t.Fatalf("OpenFile(att.s): %v", err)
+	}
+	render()
+	if shell.syntaxFlavor != lang.SyntaxATT {
+		t.Fatalf("GAS AT&T flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxATT)
+	}
+
+	// 3. Cycling assembler via toolbar button to NASM -> Intel while preserving workspace file text.
+	shell.btnAsm.Click()
+	render()
+	if got := ctrl.Snapshot().Assembler; got != toolchain.KindNASM {
+		t.Fatalf("Assembler after btnAsm click = %q, want %q", got, toolchain.KindNASM)
+	}
+	if shell.syntaxFlavor != lang.SyntaxIntel {
+		t.Fatalf("NASM flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxIntel)
+	}
+	if got := shell.editor.Text(); got != attGAS {
+		t.Fatalf("btnAsm click should preserve workspace file text, got %q want %q", got, attGAS)
+	}
+
+	// 4. Toolbar & status bar render cleanly with active flavor.
+	snap := ctrl.Snapshot()
+	ops.Reset()
+	if dims := shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
+		t.Errorf("toolbar dims = %v, want (1280, >0)", dims.Size)
+	}
+	ops.Reset()
+	if dims := shell.layoutStatusBar(newTestLayoutContext(&ops, &router, 1280, 40), snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
+		t.Errorf("status bar dims = %v, want (1280, >0)", dims.Size)
+	}
+}
+
+func TestShellResizableSplitsLayout(t *testing.T) {
+	t.Parallel()
+
+	themes := []string{
+		"tokyo-night",
+		"gruvbox-dark",
+		"paper-light",
+		"high-contrast-dark",
+		"high-contrast-light",
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(".intel_syntax noprefix\nmov rax, 1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile(main.s): %v", err)
+	}
+
+	for _, themeID := range themes {
+		t.Run(themeID, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := customFontTestConfig(themeID)
+			ctrl := app.NewController(cfg, "", "", nil, nil, nil)
+			defer ctrl.Close()
+
+			ctrl.OpenFolder(dir)
+			waitForCondition(t, 2*time.Second, "workspace opened", func() bool {
+				return ctrl.Snapshot().ActiveRelPath == "main.s"
+			})
+
+			shell := NewShell(ctrl, uitheme.NewFontRegistry())
+			defer shell.Close()
+
+			var router input.Router
+			var ops op.Ops
+
+			// Initial split ratios render cleanly.
+			ops.Reset()
+			dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+			if dims.Size != image.Pt(1280, 800) {
+				t.Fatalf("initial split layout dims = %v, want (1280,800)", dims.Size)
+			}
+			router.Frame(&ops)
+
+			// Adjust all three split ratios (including extreme values clamped by MinRatio/MaxRatio).
+			shell.verticalSplit.Ratio = 0.60
+			shell.explorerSplit.Ratio = 0.30
+			shell.editorSplit.Ratio = 0.55
+			ops.Reset()
+			dims = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+			if dims.Size != image.Pt(1280, 800) {
+				t.Fatalf("adjusted split layout dims = %v, want (1280,800)", dims.Size)
+			}
+			router.Frame(&ops)
+
+			// Out-of-range ratios clamp safely without panicking.
+			shell.verticalSplit.Ratio = 0.99
+			shell.explorerSplit.Ratio = 0.01
+			shell.editorSplit.Ratio = 0.99
+			ops.Reset()
+			dims = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+			if dims.Size != image.Pt(1280, 800) {
+				t.Fatalf("clamped split layout dims = %v, want (1280,800)", dims.Size)
+			}
+			router.Frame(&ops)
+
+			if shell.verticalSplit.Ratio != 0.88 {
+				t.Errorf("verticalSplit.Ratio = %v, want clamped 0.88", shell.verticalSplit.Ratio)
+			}
+			if shell.explorerSplit.Ratio != 0.12 {
+				t.Errorf("explorerSplit.Ratio = %v, want clamped 0.12", shell.explorerSplit.Ratio)
+			}
+			if shell.editorSplit.Ratio != 0.85 {
+				t.Errorf("editorSplit.Ratio = %v, want clamped 0.85", shell.editorSplit.Ratio)
+			}
+		})
 	}
 }

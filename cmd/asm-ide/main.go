@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	ideapp "asm-ide/internal/app"
 	"asm-ide/internal/config"
@@ -12,6 +13,7 @@ import (
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/panels"
 	uitheme "asm-ide/internal/ui/theme"
+	"asm-ide/internal/workspace"
 
 	gioapp "gioui.org/app"
 	"gioui.org/op"
@@ -67,8 +69,20 @@ func run(win *gioapp.Window) error {
 		ctrl.AppendLog(startupLogs...)
 	}
 
+	if sessionPath, sessErr := workspace.DefaultSessionPath(); sessErr != nil {
+		ctrl.AppendLog(fmt.Sprintf("[workspace] could not resolve session path: %v", sessErr))
+	} else {
+		ctrl.SetSessionPath(sessionPath)
+	}
+	if len(os.Args) > 1 && strings.TrimSpace(os.Args[1]) != "" {
+		ctrl.OpenPath(os.Args[1])
+	} else {
+		ctrl.RestoreSession()
+	}
+
 	fonts.DiscoverAsync(win.Invalidate)
 	shell := panels.NewShell(ctrl, fonts)
+	defer shell.Close()
 
 	var ops op.Ops
 	for {
