@@ -1,0 +1,155 @@
+# Theming
+
+ASM-IDE resolves all chrome, debugger, accessibility, and x86-64 syntax colors from a 29-token palette. You can pick a built-in theme, override individual tokens in `config.json`, or install custom JSON theme files.
+
+For configuration file paths, font settings, and accessibility bounds, see [configuration.md](configuration.md).
+
+## Built-In Themes
+
+| Theme ID | Display Name | Polarity (`dark`) | Notes |
+| --- | --- | --- | --- |
+| `tokyo-night` | Tokyo Night | `true` | Default theme. |
+| `gruvbox-dark` | Gruvbox Dark | `true` | Warm dark palette. |
+| `paper-light` | Paper Light | `false` | Light background palette. |
+| `high-contrast-dark` | High Contrast Dark | `true` | Pure black background, elevated contrast, high-visibility focus ring. |
+| `high-contrast-light` | High Contrast Light | `false` | White surface, pure black text, elevated contrast borders and focus ring. |
+
+### Interaction with `accessibility.high_contrast`
+
+When `accessibility.high_contrast` is `true` in `config.json`:
+
+1. If the resolved theme ID already starts with `high-contrast-`, it is used as-is.
+2. Otherwise, ASM-IDE substitutes `high-contrast-dark` when the selected theme has `dark: true`, or `high-contrast-light` when `dark: false`.
+3. Any `theme_overrides` in `config.json` are still applied after substitution, so explicit per-token overrides remain in effect.
+
+## Partial `theme_overrides` in `config.json`
+
+Use `theme_overrides` to tweak specific tokens without creating a separate theme file:
+
+```json
+{
+  "theme": "tokyo-night",
+  "theme_overrides": {
+    "accent": "#2ac3de",
+    "active_rip_bg": "#e0af6848",
+    "comment": "#737aa2"
+  }
+}
+```
+
+* **Color formats:** `#RRGGBB` (opaque, alpha `ff`) or `#RRGGBBAA` (explicit alpha). The leading `#` is optional when parsed; saved/formatted values use lowercase `#rrggbb` or `#rrggbbaa`.
+* **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—ASM-IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
+* **Live editing:** Open the Settings modal (`Ctrl+,`), cycle to any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
+
+## Custom JSON Theme Files
+
+Place custom theme files at:
+
+```text
+$XDG_CONFIG_HOME/asm-ide/themes/<id>.json
+```
+
+(Fallback: `~/.config/asm-ide/themes/<id>.json`.)
+
+Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list alphabetically after the 5 built-in presets.
+
+### Schema
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | No | Human-readable display name. Defaults to `<id>` if omitted or blank. |
+| `dark` | `bool` | Yes | Polarity (`true` for dark, `false` for light). Controls default inheritance and `high_contrast` substitution. |
+| `base` | `string` | No | Built-in theme ID to inherit unset tokens from. When omitted or unrecognized, inherits from `tokyo-night` (`dark: true`) or `paper-light` (`dark: false`). |
+| `colors` | `map[string]string` | No | Token overrides in `#RRGGBB` or `#RRGGBBAA` format. Unspecified tokens inherit from `base`. |
+
+### Validation & Safety Rules
+
+* **Theme IDs:** `<id>` must match `[A-Za-z0-9_-]+`. Empty IDs, dots, slashes, and path traversal sequences are rejected.
+* **Built-in precedence:** A custom file cannot override a built-in theme ID (built-in IDs are resolved first and skipped during custom theme discovery).
+* **File restrictions:** Theme files are opened confined to the themes directory and must be regular files no larger than `1 MiB` (`1,048,576` bytes). Directories, FIFOs, and symlinks escaping the themes directory are rejected (and theme discovery ignores symlinks and non-regular entries).
+* **Fallback:** Missing, unreadable, oversized, or invalid custom themes fall back to `tokyo-night` with a warning.
+
+### Example Custom Theme
+
+Save as `~/.config/asm-ide/themes/nord-asm.json`:
+
+```json
+{
+  "name": "Nord ASM",
+  "dark": true,
+  "base": "tokyo-night",
+  "colors": {
+    "bg": "#242933",
+    "panel_bg": "#2e3440",
+    "header_bg": "#3b4252",
+    "editor_bg": "#2e3440",
+    "selection_bg": "#4c566ac0",
+    "active_line_bg": "#3b425290",
+    "border": "#434c5e",
+    "text": "#eceff4",
+    "text_muted": "#81a1c1",
+    "accent": "#88c0d0",
+    "focus_ring": "#88c0d0",
+    "mnemonic": "#81a1c1",
+    "register": "#bf616a",
+    "directive": "#b48ead",
+    "label": "#ebcb8b",
+    "number": "#d08770",
+    "string": "#a3be8c",
+    "comment": "#616e88"
+  }
+}
+```
+
+## Color Token Reference (29 Keys)
+
+All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(supports alpha)* commonly use `#RRGGBBAA` translucency.
+
+### Chrome & Surfaces
+
+| Token Key | Purpose |
+| --- | --- |
+| `bg` | Root window background and outer gutters. |
+| `panel_bg` | Background for side panels, console, and modal surfaces. |
+| `header_bg` | Toolbar, panel header strips, and status bar background. |
+| `editor_bg` | Assembly code editor canvas background. |
+| `selection_bg` | Selected text highlight in the editor *(supports alpha)*. |
+| `active_line_bg` | Current caret line highlight in the editor *(supports alpha)*. |
+| `border` | Panel dividers, input borders, and control outlines. |
+
+### Text
+
+| Token Key | Purpose |
+| --- | --- |
+| `text` | Primary foreground text across editor and panels. |
+| `text_muted` | Secondary labels, inactive metadata, and subtle chrome text. |
+| `line_num` | Editor gutter line numbers. |
+
+### Semantic & Accessibility
+
+| Token Key | Purpose |
+| --- | --- |
+| `accent` | Primary interactive highlight and active control emphasis. |
+| `success` | Passing build/run status and positive indicators. |
+| `warning` | Non-fatal warnings and caution indicators. |
+| `danger` | Build/runtime errors and destructive actions. |
+| `reg_changed` | Highlight color for CPU registers whose value changed on the last step. |
+| `flag_on_bg` | Background of set (`1`) `RFLAGS` pills *(supports alpha)*. |
+| `flag_on_fg` | Foreground text of set (`1`) `RFLAGS` pills. |
+| `flag_off_bg` | Background of cleared (`0`) `RFLAGS` pills. |
+| `flag_off_fg` | Foreground text of cleared (`0`) `RFLAGS` pills. |
+| `active_rip_bg` | Highlight behind the currently executing `RIP` line *(supports alpha)*. |
+| `breakpoint_dot` | Breakpoint marker rendered in the editor gutter. |
+| `focus_ring` | Keyboard focus indicator drawn at `accessibility.focus_ring_width_dp`. |
+
+### Syntax (`x86-64`)
+
+| Token Key | Purpose |
+| --- | --- |
+| `mnemonic` | x86-64 instructions (e.g. `mov`, `lea`, `syscall`), rendered bold. |
+| `register` | CPU registers (e.g. `rax`, `rsp`, `xmm0`, `%rdi`). |
+| `directive` | Assembler directives (e.g. `.text`, `.global`, `section`, `db`). |
+| `label` | Symbol and jump labels (e.g. `_start:`, `.loop:`), rendered bold. |
+| `number` | Decimal, hex (`0x...`), and immediate numeric literals. |
+| `string` | Quoted string and character literals. |
+| `comment` | Line comments (`;`, `#`, `//`), rendered italic. |

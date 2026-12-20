@@ -1,0 +1,18 @@
+# Compiled binaries
+/asm-ide
+*.exe
+*.out
+*.test
+
+# Coverage & profiles
+coverage.txt
+*.prof
+
+# Local IDE / OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+reports/
+research_notes/

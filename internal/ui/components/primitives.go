@@ -1,0 +1,262 @@
+// Package components provides reusable, accessible Gio UI primitives styled
+// exclusively from ResolvedTheme (flat buttons with focus rings, status pills,
+// hairline dividers, panel headers, and single-line text inputs).
+package components
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"asm-ide/internal/config"
+	uitheme "asm-ide/internal/ui/theme"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+const hoverContrastDelta uint8 = 14
+
+// FillRect paints a solid rectangle filling gtx.Constraints.Max.
+func FillRect(gtx layout.Context, c color.NRGBA) {
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	paint.ColorOp{Color: c}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+}
+
+// HDivider draws a 1dp horizontal hairline divider constrained by gtx.Constraints.
+func HDivider(gtx layout.Context, c color.NRGBA) layout.Dimensions {
+	h := max(gtx.Dp(unit.Dp(1)), 1)
+	sz := gtx.Constraints.Constrain(image.Pt(gtx.Constraints.Max.X, h))
+	defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+	paint.ColorOp{Color: c}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	return layout.Dimensions{Size: sz}
+}
+
+// VDivider draws a 1dp vertical hairline divider constrained by gtx.Constraints.
+func VDivider(gtx layout.Context, c color.NRGBA) layout.Dimensions {
+	w := max(gtx.Dp(unit.Dp(1)), 1)
+	sz := gtx.Constraints.Constrain(image.Pt(w, gtx.Constraints.Max.Y))
+	defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+	paint.ColorOp{Color: c}.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	return layout.Dimensions{Size: sz}
+}
+
+// CompactButton renders a flat, rounded IDE button styled from th and sec's
+// typography. Filled buttons use accent as the background with Palette.Bg text;
+// outlined buttons use Palette.HeaderBg with accent text. Hovering shifts
+// background lightness according to Palette.Dark so hover feedback stays
+// legible on both dark and light themes, and keyboard focus draws a ring using
+// Palette.FocusRing at th.FocusRingWidth fully inside the button bounds.
+func CompactButton(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	sec config.FontSection,
+	btn *widget.Clickable,
+	label string,
+	accent color.NRGBA,
+	filled bool,
+) layout.Dimensions {
+	p := th.Palette
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg := p.HeaderBg
+		fg := accent
+		border := p.Border
+		if filled {
+			bg = accent
+			fg = p.Bg
+			border = accent
+		}
+		if btn.Hovered() {
+			bg = adjustHover(bg, p.Dark, hoverContrastDelta)
+			if !filled {
+				border = accent
+			}
+		}
+		strokePx := max(gtx.Dp(unit.Dp(1)), 1)
+		if gtx.Focused(btn) {
+			border = p.FocusRing
+			strokePx = max(gtx.Dp(th.FocusRingWidth), 1)
+		}
+
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				r := gtx.Dp(unit.Dp(5))
+				fillRoundedBox(gtx.Ops, sz, r, bg)
+				strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, border)
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.SemiBold, label)
+					l.Color = fg
+					return l.Layout(gtx)
+				})
+			},
+		)
+	})
+}
+
+// Pill renders a compact rounded badge for status tags and RFLAGS indicators
+// using sec's bold font metrics and the supplied background and foreground colors.
+func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, txt string, bg, fg color.NRGBA) layout.Dimensions {
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			r := gtx.Dp(unit.Dp(4))
+			fillRoundedBox(gtx.Ops, sz, r, bg)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(sec, font.Bold, txt)
+				l.Color = fg
+				return l.Layout(gtx)
+			})
+		},
+	)
+}
+
+// PanelHeader renders a full-width panel header bar styled with Palette.HeaderBg
+// and sec's typography, pinning title to the left and an optional muted subtitle
+// to the right.
+func PanelHeader(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, title, subtitle string) layout.Dimensions {
+	p := th.Palette
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+			paint.ColorOp{Color: p.HeaderBg}.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return panelHeaderContent(gtx, th, sec, title, subtitle)
+		},
+	)
+}
+
+func panelHeaderContent(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, title, subtitle string) layout.Dimensions {
+	p := th.Palette
+	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	}
+	return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(sec, font.Bold, title)
+				l.Color = p.Text
+				return l.Layout(gtx)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if subtitle == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.Normal, subtitle)
+					l.Color = p.TextMuted
+					return l.Layout(gtx)
+				})
+			}),
+		)
+	})
+}
+
+// TextField renders a compact bordered single-line text input styled from th
+// and sec's typography. It enforces ed.SingleLine = true and draws an inset
+// focus ring using Palette.FocusRing at th.FocusRingWidth when ed is focused.
+func TextField(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, ed *widget.Editor, hint string) layout.Dimensions {
+	ed.SingleLine = true
+	p := th.Palette
+	st := th.Section(sec)
+	border := p.Border
+	strokePx := max(gtx.Dp(unit.Dp(1)), 1)
+	if gtx.Focused(ed) {
+		border = p.FocusRing
+		strokePx = max(gtx.Dp(th.FocusRingWidth), 1)
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			r := gtx.Dp(unit.Dp(4))
+			fillRoundedBox(gtx.Ops, sz, r, p.EditorBg)
+			strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, border)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				m := material.Editor(th.Material, ed, hint)
+				m.Font = st.Font
+				m.TextSize = st.Size
+				m.LineHeight = st.LineHeight
+				m.Color = p.Text
+				m.HintColor = p.TextMuted
+				m.SelectionColor = p.SelectionBg
+				return m.Layout(gtx)
+			})
+		},
+	)
+}
+
+func fillRoundedBox(ops *op.Ops, sz image.Point, radius int, fill color.NRGBA) {
+	if sz.X <= 0 || sz.Y <= 0 {
+		return
+	}
+	r := max(min(radius, min(sz.X, sz.Y)/2), 0)
+	rr := clip.UniformRRect(image.Rectangle{Max: sz}, r)
+	paint.FillShape(ops, fill, rr.Op(ops))
+}
+
+// strokeInsetRoundedBox strokes a rounded rectangle inset by half the stroke
+// width so the entire stroke stays inside sz and is never clipped by callers.
+func strokeInsetRoundedBox(ops *op.Ops, sz image.Point, radius int, strokePx int, border color.NRGBA) {
+	if sz.X <= 0 || sz.Y <= 0 || strokePx <= 0 {
+		return
+	}
+	whalf := (strokePx + 1) / 2
+	maxR := min(sz.X, sz.Y) / 2
+	if sz.X <= 2*whalf || sz.Y <= 2*whalf {
+		rr := clip.UniformRRect(image.Rectangle{Max: sz}, max(min(radius, maxR), 0))
+		paint.FillShape(ops, border, clip.Stroke{Path: rr.Path(ops), Width: float32(strokePx)}.Op())
+		return
+	}
+	r := max(min(radius, maxR)-whalf, 0)
+	insetRect := image.Rect(whalf, whalf, sz.X-whalf, sz.Y-whalf)
+	rr := clip.UniformRRect(insetRect, r)
+	paint.FillShape(ops, border, clip.Stroke{Path: rr.Path(ops), Width: float32(strokePx)}.Op())
+}
+
+// adjustHover shifts c toward higher contrast for hover feedback: lighter on
+// dark themes and darker on light themes, preserving alpha.
+func adjustHover(c color.NRGBA, dark bool, delta uint8) color.NRGBA {
+	if dark {
+		return lighten(c, delta)
+	}
+	return darken(c, delta)
+}
+
+func lighten(c color.NRGBA, delta uint8) color.NRGBA {
+	add := func(v uint8) uint8 {
+		return uint8(min(int(v)+int(delta), 255))
+	}
+	return color.NRGBA{R: add(c.R), G: add(c.G), B: add(c.B), A: c.A}
+}
+
+func darken(c color.NRGBA, delta uint8) color.NRGBA {
+	sub := func(v uint8) uint8 {
+		return uint8(max(int(v)-int(delta), 0))
+	}
+	return color.NRGBA{R: sub(c.R), G: sub(c.G), B: sub(c.B), A: c.A}
+}

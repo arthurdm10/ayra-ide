@@ -1,0 +1,379 @@
+// Package config manages headless user configuration, accessibility bounds,
+// per-section typography settings, and atomic JSON persistence.
+//
+// It intentionally contains zero UI or rendering imports so settings logic
+// remains pure Go and unit-testable without a display server.
+package config
+
+import (
+	"cmp"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	currentSchemaVersion = 1
+	defaultThemeName     = "tokyo-night"
+	defaultAssembler     = "gas"
+
+	minUIScale       float32 = 0.75
+	maxUIScale       float32 = 2.5
+	defaultUIScale   float32 = 1.0
+	minFocusRingDp   float32 = 1.0
+	maxFocusRingDp   float32 = 4.0
+	minFontSize      float32 = 8.0
+	maxFontSize      float32 = 48.0
+	minLineHeight    float32 = 1.0
+	maxLineHeight    float32 = 2.5
+	minRunTimeoutSec         = 1
+	maxRunTimeoutSec         = 120
+	minTabWidth              = 1
+	maxTabWidth              = 16
+	configAppDirName         = "asm-ide"
+	configFileName           = "config.json"
+	themesSubdirName         = "themes"
+)
+
+// FontSection identifies one of the fixed IDE regions with independent
+// typography settings so UI panels resolve fonts with compile-time safety.
+type FontSection string
+
+// Supported IDE typography sections.
+const (
+	SectionMenu      FontSection = "menu"
+	SectionWorkspace FontSection = "workspace"
+	SectionEditor    FontSection = "editor"
+	SectionRegisters FontSection = "registers"
+	SectionStack     FontSection = "stack"
+	SectionMemory    FontSection = "memory"
+	SectionConsole   FontSection = "console"
+)
+
+// AllFontSections returns all 7 supported typography sections in display order.
+// A fresh slice is returned on each call so callers cannot mutate package state.
+func AllFontSections() []FontSection {
+	return []FontSection{
+		SectionMenu,
+		SectionWorkspace,
+		SectionEditor,
+		SectionRegisters,
+		SectionStack,
+		SectionMemory,
+		SectionConsole,
+	}
+}
+
+// Label returns the human-readable section title shown in Settings.
+func (s FontSection) Label() string {
+	switch s {
+	case SectionMenu:
+		return "Menu & Toolbar"
+	case SectionWorkspace:
+		return "Workspace Tree"
+	case SectionEditor:
+		return "Code Editor"
+	case SectionRegisters:
+		return "Registers & Flags"
+	case SectionStack:
+		return "Stack Panel"
+	case SectionMemory:
+		return "Memory / Hex"
+	case SectionConsole:
+		return "Console & Logs"
+	default:
+		return string(s)
+	}
+}
+
+// IsMonospaceDefault reports whether this section defaults to a monospace
+// fallback typeface when a configured font is missing or unset.
+func (s FontSection) IsMonospaceDefault() bool {
+	return s != SectionMenu && s != SectionWorkspace
+}
+
+// FontConfig defines typography preferences for a single IDE section.
+type FontConfig struct {
+	Family     string  `json:"family"`
+	Size       float32 `json:"size"`
+	LineHeight float32 `json:"line_height"`
+}
+
+// FontsConfig groups independent typography settings for all 7 IDE regions.
+type FontsConfig struct {
+	Menu      FontConfig `json:"menu"`
+	Workspace FontConfig `json:"workspace"`
+	Editor    FontConfig `json:"editor"`
+	Registers FontConfig `json:"registers"`
+	Stack     FontConfig `json:"stack"`
+	Memory    FontConfig `json:"memory"`
+	Console   FontConfig `json:"console"`
+}
+
+// AccessibilityConfig holds global scaling, focus-indicator, and contrast preferences.
+type AccessibilityConfig struct {
+	UIScale          float32 `json:"ui_scale"`
+	FocusRingWidthDp float32 `json:"focus_ring_width_dp"`
+	HighContrast     bool    `json:"high_contrast"`
+}
+
+// ToolchainConfig holds default assembler selection and program execution limits.
+type ToolchainConfig struct {
+	DefaultAssembler string `json:"default_assembler"`
+	RunTimeoutSec    int    `json:"run_timeout_sec"`
+}
+
+// EditorConfig controls indentation behavior in the assembly code editor.
+type EditorConfig struct {
+	TabWidth int  `json:"tab_width"`
+	SoftTabs bool `json:"soft_tabs"`
+}
+
+// Config is the root persisted user configuration schema for ASM-IDE.
+type Config struct {
+	Version        int                 `json:"version"`
+	Theme          string              `json:"theme"`
+	ThemeOverrides map[string]string   `json:"theme_overrides,omitempty"`
+	Accessibility  AccessibilityConfig `json:"accessibility"`
+	Fonts          FontsConfig         `json:"fonts"`
+	Toolchain      ToolchainConfig     `json:"toolchain"`
+	Editor         EditorConfig        `json:"editor"`
+}
+
+// DefaultConfig returns a valid baseline configuration using bundled Go fonts
+// and the tokyo-night theme.
+func DefaultConfig() Config {
+	return Config{
+		Version: currentSchemaVersion,
+		Theme:   defaultThemeName,
+		Accessibility: AccessibilityConfig{
+			UIScale:          defaultUIScale,
+			FocusRingWidthDp: 2.0,
+			HighContrast:     false,
+		},
+		Fonts: FontsConfig{
+			Menu:      FontConfig{Family: "Go", Size: 12.0, LineHeight: 1.30},
+			Workspace: FontConfig{Family: "Go", Size: 12.5, LineHeight: 1.35},
+			Editor:    FontConfig{Family: "Go Mono", Size: 14.0, LineHeight: 1.45},
+			Registers: FontConfig{Family: "Go Mono", Size: 12.5, LineHeight: 1.30},
+			Stack:     FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
+			Memory:    FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
+			Console:   FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.35},
+		},
+		Toolchain: ToolchainConfig{
+			DefaultAssembler: defaultAssembler,
+			RunTimeoutSec:    5,
+		},
+		Editor: EditorConfig{
+			TabWidth: 4,
+			SoftTabs: true,
+		},
+	}
+}
+
+// Clone returns a deep copy of c so callers can modify ThemeOverrides without
+// mutating shared configuration snapshots.
+func (c Config) Clone() Config {
+	out := c
+	out.ThemeOverrides = maps.Clone(c.ThemeOverrides)
+	return out
+}
+
+// FontFor returns the typography configuration for sec, falling back to the
+// editor section if sec is unrecognized.
+func (c Config) FontFor(sec FontSection) FontConfig {
+	switch sec {
+	case SectionMenu:
+		return c.Fonts.Menu
+	case SectionWorkspace:
+		return c.Fonts.Workspace
+	case SectionEditor:
+		return c.Fonts.Editor
+	case SectionRegisters:
+		return c.Fonts.Registers
+	case SectionStack:
+		return c.Fonts.Stack
+	case SectionMemory:
+		return c.Fonts.Memory
+	case SectionConsole:
+		return c.Fonts.Console
+	default:
+		return c.Fonts.Editor
+	}
+}
+
+// SetFont updates the typography configuration for sec. Unknown sections are ignored.
+func (c *Config) SetFont(sec FontSection, fc FontConfig) {
+	switch sec {
+	case SectionMenu:
+		c.Fonts.Menu = fc
+	case SectionWorkspace:
+		c.Fonts.Workspace = fc
+	case SectionEditor:
+		c.Fonts.Editor = fc
+	case SectionRegisters:
+		c.Fonts.Registers = fc
+	case SectionStack:
+		c.Fonts.Stack = fc
+	case SectionMemory:
+		c.Fonts.Memory = fc
+	case SectionConsole:
+		c.Fonts.Console = fc
+	}
+}
+
+// EffectiveFontSize returns the scaled font size for sec clamped to [8.0, 48.0].
+func (c Config) EffectiveFontSize(sec FontSection) float32 {
+	scale := normalizeUIScale(c.Accessibility.UIScale)
+	size := c.FontFor(sec).Size
+	if isNonFinite(size) {
+		size = DefaultConfig().FontFor(sec).Size
+	}
+	return min(max(size*scale, minFontSize), maxFontSize)
+}
+
+// Normalize validates and clamps all fields of cfg onto safe bounds, filling
+// empty strings and invalid values from DefaultConfig.
+func Normalize(cfg Config) Config {
+	def := DefaultConfig()
+	out := cfg.Clone()
+
+	if out.Version <= 0 {
+		out.Version = def.Version
+	}
+	out.Theme = cmp.Or(strings.TrimSpace(out.Theme), def.Theme)
+
+	out.Accessibility.UIScale = normalizeUIScale(out.Accessibility.UIScale)
+	if isNonFinite(out.Accessibility.FocusRingWidthDp) {
+		out.Accessibility.FocusRingWidthDp = def.Accessibility.FocusRingWidthDp
+	} else {
+		out.Accessibility.FocusRingWidthDp = min(max(out.Accessibility.FocusRingWidthDp, minFocusRingDp), maxFocusRingDp)
+	}
+
+	for _, sec := range AllFontSections() {
+		fc := out.FontFor(sec)
+		defFC := def.FontFor(sec)
+
+		fc.Family = cmp.Or(strings.TrimSpace(fc.Family), defFC.Family)
+		if isNonFinite(fc.Size) {
+			fc.Size = defFC.Size
+		} else {
+			fc.Size = min(max(fc.Size, minFontSize), maxFontSize)
+		}
+		if isNonFinite(fc.LineHeight) {
+			fc.LineHeight = defFC.LineHeight
+		} else {
+			fc.LineHeight = min(max(fc.LineHeight, minLineHeight), maxLineHeight)
+		}
+		out.SetFont(sec, fc)
+	}
+
+	asm := strings.ToLower(strings.TrimSpace(out.Toolchain.DefaultAssembler))
+	if asm != "gas" && asm != "nasm" {
+		asm = def.Toolchain.DefaultAssembler
+	}
+	out.Toolchain.DefaultAssembler = asm
+	out.Toolchain.RunTimeoutSec = min(max(out.Toolchain.RunTimeoutSec, minRunTimeoutSec), maxRunTimeoutSec)
+	out.Editor.TabWidth = min(max(out.Editor.TabWidth, minTabWidth), maxTabWidth)
+
+	return out
+}
+
+// DefaultPaths resolves the standard per-user config.json path and custom
+// themes directory under os.UserConfigDir()/asm-ide.
+func DefaultPaths() (configPath, themesDir string, err error) {
+	baseDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", "", fmt.Errorf("resolve user config directory: %w", err)
+	}
+	appDir := filepath.Join(baseDir, configAppDirName)
+	return filepath.Join(appDir, configFileName), filepath.Join(appDir, themesSubdirName), nil
+}
+
+// Load reads and normalizes a JSON configuration file from path.
+//
+// If path does not exist, Load returns DefaultConfig with no warnings or error.
+// If the file contains invalid JSON, Load returns DefaultConfig alongside a
+// non-empty warnings slice and a nil error so startup is never blocked.
+// Other I/O errors are returned wrapped to the caller.
+func Load(path string) (Config, []string, error) {
+	cleanPath := filepath.Clean(path)
+	data, err := os.ReadFile(cleanPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return DefaultConfig(), nil, nil
+		}
+		return DefaultConfig(), nil, fmt.Errorf("read config %q: %w", cleanPath, err)
+	}
+
+	cfg := DefaultConfig()
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		warn := fmt.Sprintf("failed to parse config %q (%v); falling back to defaults", cleanPath, err)
+		return DefaultConfig(), []string{warn}, nil
+	}
+	return Normalize(cfg), nil, nil
+}
+
+// Save normalizes cfg and writes it atomically to path using deterministic,
+// indented JSON terminated with a newline. Parent directories are created as needed.
+func Save(path string, cfg Config) error {
+	cleanPath := filepath.Clean(path)
+	dir := filepath.Dir(cleanPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create config directory %q: %w", dir, err)
+	}
+
+	normalized := Normalize(cfg)
+	data, err := json.Marshal(&normalized, jsontext.WithIndent("  "), json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data = append(data, '\n')
+
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config file in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp config file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp config file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp config file: %w", err)
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		return fmt.Errorf("replace config file %q: %w", cleanPath, err)
+	}
+	renamed = true
+	return nil
+}
+
+func normalizeUIScale(scale float32) float32 {
+	if scale <= 0 || isNonFinite(scale) {
+		return defaultUIScale
+	}
+	return min(max(scale, minUIScale), maxUIScale)
+}
+
+func isNonFinite(v float32) bool {
+	f := float64(v)
+	return math.IsNaN(f) || math.IsInf(f, 0)
+}

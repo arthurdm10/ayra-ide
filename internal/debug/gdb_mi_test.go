@@ -1,0 +1,99 @@
+package debug
+
+import (
+	"errors"
+	"slices"
+	"testing"
+)
+
+func TestParseQuotedList(t *testing.T) {
+	line := `^done,register-names=["rax","rbx","","rcx","rip"]`
+	got := parseQuotedList(line)
+	want := []string{"rax", "rbx", "", "rcx", "rip"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("parseQuotedList: got %#v, want %#v", got, want)
+	}
+}
+
+func TestParseRegisterValues(t *testing.T) {
+	names := []string{"rax", "rbx", "", "rcx", "eflags"}
+	line := `^done,register-values=[{number="0",value="0x0"},{number="1",value="0x1234abcd"},{number="2",value="0xff"},{number="3",value="0x5"},{number="4",value="0x246"},{number="99",value="0x1"}]`
+	got := parseRegisterValues(line, names)
+
+	if got["rax"] != 0 {
+		t.Fatalf("expected rax=0, got 0x%x", got["rax"])
+	}
+	if got["rbx"] != 0x1234abcd {
+		t.Fatalf("expected rbx=0x1234abcd, got 0x%x", got["rbx"])
+	}
+	if got["rcx"] != 5 {
+		t.Fatalf("expected rcx=5, got 0x%x", got["rcx"])
+	}
+	if got["eflags"] != 0x246 {
+		t.Fatalf("expected eflags=0x246, got 0x%x", got["eflags"])
+	}
+	if _, exists := got[""]; exists {
+		t.Fatalf("empty register name should be skipped")
+	}
+}
+
+func TestExtractField(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		key  string
+		want string
+	}{
+		{
+			name: "stopped reason and line",
+			line: `*stopped,reason="breakpoint-hit",frame={addr="0x401000",file="main.s",fullname="/tmp/main.s",line="13"}`,
+			key:  "reason",
+			want: "breakpoint-hit",
+		},
+		{
+			name: "avoids suffix collision on key name",
+			line: `*stopped,frame={fullname="/tmp/main.s",name="_start",line="13"}`,
+			key:  "name",
+			want: "_start",
+		},
+		{
+			name: "unescapes quotes and newlines",
+			line: `^error,msg="bad \"symbol\"\nline 2"`,
+			key:  "msg",
+			want: "bad \"symbol\"\nline 2",
+		},
+		{
+			name: "missing key",
+			line: `^done,value="42"`,
+			key:  "exit-code",
+			want: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractField(tc.line, tc.key); got != tc.want {
+				t.Fatalf("extractField(%q): got %q, want %q", tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGDBEngineInactiveAndReadMemoryBounds(t *testing.T) {
+	eng := NewGDBEngine()
+	// Stop on an idle engine must be a safe no-op.
+	eng.Stop()
+
+	if _, err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive on StepInstruction, got %v", err)
+	}
+	if _, err := eng.NextInstruction(); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive on NextInstruction, got %v", err)
+	}
+	if _, err := eng.Continue(); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive on Continue, got %v", err)
+	}
+	if _, err := eng.ReadMemory(0x1000, 16); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive on ReadMemory, got %v", err)
+	}
+}
