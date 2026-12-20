@@ -182,6 +182,17 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 	if spec.BinaryPath == "" {
 		return Snapshot{}, errors.New("binary path is empty")
 	}
+	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
+		return Snapshot{}, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
+	}
+	var execArgsCmd string
+	if len(spec.Args) > 0 {
+		var err error
+		execArgsCmd, err = formatExecArguments(spec.Args)
+		if err != nil {
+			return Snapshot{}, err
+		}
+	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
@@ -296,14 +307,11 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 			return fail(fmt.Errorf("set working directory: %w", err))
 		}
 	}
-	if len(spec.Args) > 0 {
-		// Disable shell expansion when supported so arguments are passed verbatim.
-		_, _, _ = s.command("-gdb-set startup-with-shell off")
-		quoted := make([]string, len(spec.Args))
-		for i, arg := range spec.Args {
-			quoted[i] = miQuote(arg)
+	if execArgsCmd != "" {
+		if _, _, err := s.command("-gdb-set startup-with-shell off"); err != nil {
+			return fail(fmt.Errorf("disable startup-with-shell: %w", err))
 		}
-		if _, _, err := s.command("-exec-arguments " + strings.Join(quoted, " ")); err != nil {
+		if _, _, err := s.command(execArgsCmd); err != nil {
 			return fail(fmt.Errorf("set inferior arguments: %w", err))
 		}
 	}
@@ -693,4 +701,44 @@ func miQuote(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// miExecArg formats a single argument for GDB's `-exec-arguments` command.
+// Unlike MI2 C-string arguments such as `-environment-cd`, `-exec-arguments`
+// delegates parsing to CLI `set args` / `gdb::buildargv`, where only `\\` and
+// `\"` are unescaped inside double quotes (while `\t` stays literal). Control
+// characters NUL, CR, and LF are rejected to prevent MI2 line injection and
+// silent truncation.
+func miExecArg(s string) (string, error) {
+	if strings.ContainsAny(s, "\x00\n\r") {
+		return "", errors.New("inferior argument contains unsupported control character (NUL/CR/LF)")
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for i := range len(s) {
+		switch s[i] {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	b.WriteByte('"')
+	return b.String(), nil
+}
+
+// formatExecArguments builds a `-exec-arguments` MI2 command string for args.
+func formatExecArguments(args []string) (string, error) {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		q, err := miExecArg(arg)
+		if err != nil {
+			return "", fmt.Errorf("arg %d: %w", i, err)
+		}
+		quoted[i] = q
+	}
+	return "-exec-arguments " + strings.Join(quoted, " "), nil
 }

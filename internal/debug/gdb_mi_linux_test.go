@@ -3,6 +3,7 @@ package debug
 import (
 	"encoding/binary"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -308,5 +309,42 @@ _start:
 	}
 	if !endSnap2.Exited || endSnap2.ExitCode != 3 {
 		t.Fatalf("expected clean exit with code 3 for spaced arg, got exited=%v code=%d reason=%q", endSnap2.Exited, endSnap2.ExitCode, endSnap2.StopReason)
+	}
+}
+
+func TestGDBStartInvalidWorkDirFailsCleanly(t *testing.T) {
+	backend := toolchain.GASBackend{}
+	if !backend.Available() {
+		t.Skip("GNU as/ld not available on PATH")
+	}
+
+	eng := NewGDBEngine()
+	if !eng.Available() {
+		t.Skip("gdb not available on PATH")
+	}
+
+	br, err := backend.Build(t.Context(), toolchain.BuildRequest{
+		Source: toolchain.DefaultSource(toolchain.KindGAS),
+	})
+	if br != nil {
+		t.Cleanup(func() { _ = br.Cleanup() })
+	}
+	if err != nil {
+		t.Fatalf("GASBackend.Build failed: %v", err)
+	}
+
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := eng.Start(t.Context(), LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		SourcePath: br.SourcePath,
+		WorkDir:    missingDir,
+	}); err == nil {
+		eng.Stop()
+		t.Fatalf("expected Start to fail for non-existent WorkDir %q", missingDir)
+	}
+
+	// Verify session was cleaned up and GDB process reaped.
+	if _, err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive after failed Start, got %v", err)
 	}
 }

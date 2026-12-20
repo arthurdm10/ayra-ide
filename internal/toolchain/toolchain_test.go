@@ -187,6 +187,33 @@ func TestFormatIncludeArgs(t *testing.T) {
 	}
 }
 
+func TestTempSourceName(t *testing.T) {
+	tests := []struct {
+		name       string
+		sourcePath string
+		ext        string
+		want       string
+	}{
+		{name: "empty", sourcePath: "", ext: ".s", want: "main.s"},
+		{name: "whitespace", sourcePath: "   ", ext: ".s", want: "main.s"},
+		{name: "dot", sourcePath: ".", ext: ".s", want: "main.s"},
+		{name: "dotdot", sourcePath: "..", ext: ".s", want: "main.s"},
+		{name: "collides with binary main", sourcePath: "main", ext: ".s", want: "main.s"},
+		{name: "collides with object main.o", sourcePath: "main.o", ext: ".s", want: "main.s"},
+		{name: "path ending in main.o", sourcePath: filepath.Join("dir", "main.o"), ext: ".asm", want: "main.asm"},
+		{name: "valid nested path", sourcePath: "foo/bar.s", ext: ".s", want: "bar.s"},
+		{name: "valid path with surrounding spaces", sourcePath: "  foo/bar.s  ", ext: ".s", want: "bar.s"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tempSourceName(tc.sourcePath, tc.ext); got != tc.want {
+				t.Fatalf("tempSourceName(%q, %q): got %q, want %q", tc.sourcePath, tc.ext, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunEmptyBinaryPath(t *testing.T) {
 	if _, err := Run(t.Context(), "", time.Second); err == nil {
 		t.Fatalf("expected error for empty binary path")

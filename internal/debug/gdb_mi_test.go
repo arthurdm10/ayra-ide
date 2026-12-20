@@ -139,3 +139,78 @@ func TestMIQuote(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatExecArguments(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "empty arg",
+			args: []string{""},
+			want: `-exec-arguments ""`,
+		},
+		{
+			name: "spaces preserved",
+			args: []string{"hello world", "two"},
+			want: `-exec-arguments "hello world" "two"`,
+		},
+		{
+			name: "quotes and backslashes escaped",
+			args: []string{`a"b\c`},
+			want: `-exec-arguments "a\"b\\c"`,
+		},
+		{
+			name: "literal tab preserved",
+			args: []string{"col1\tcol2"},
+			want: "-exec-arguments \"col1\tcol2\"",
+		},
+		{
+			name:    "rejects newline",
+			args:    []string{"ok", "bad\nline"},
+			wantErr: true,
+		},
+		{
+			name:    "rejects carriage return",
+			args:    []string{"bad\rline"},
+			wantErr: true,
+		},
+		{
+			name:    "rejects NUL byte",
+			args:    []string{"bad\x00byte"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := formatExecArguments(tc.args)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("formatExecArguments(%#v): expected error, got %q", tc.args, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("formatExecArguments(%#v) unexpected error: %v", tc.args, err)
+			}
+			if got != tc.want {
+				t.Fatalf("formatExecArguments(%#v): got %q, want %q", tc.args, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
+	eng := NewGDBEngine()
+	for _, wd := range []string{"/tmp/a\nb", "/tmp/a\rb", "/tmp/a\x00b"} {
+		if _, err := eng.Start(t.Context(), LaunchSpec{
+			BinaryPath: "/nonexistent/bin",
+			WorkDir:    wd,
+		}); err == nil {
+			t.Fatalf("expected error for WorkDir %q", wd)
+		}
+	}
+}

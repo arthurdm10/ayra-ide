@@ -65,7 +65,8 @@ func buildELF64(
 	baseAsmArgs []string,
 	req BuildRequest,
 ) (*BuildResult, error) {
-	if req.Source == "" && strings.TrimSpace(req.SourcePath) == "" {
+	req.SourcePath = strings.TrimSpace(req.SourcePath)
+	if req.Source == "" && req.SourcePath == "" {
 		return nil, errors.New("build source and source path are both empty")
 	}
 

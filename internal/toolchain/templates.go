@@ -148,6 +148,8 @@ _start:
 		Source: `; Linux x86-64 (NASM Intel syntax, linked with libc)
 ; Calls puts from libc with SysV 16-byte stack alignment and returns 0.
 
+default rel
+
 section .rodata
     msg db "Hello from x86-64 Assembly!", 0
 
