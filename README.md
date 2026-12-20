@@ -83,4 +83,5 @@ make vet        # runs go vet
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.
-* [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) — full V1 architecture, interfaces, and milestone roadmap.
+* [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
+* [Milestone Roadmap (Milestones 2–11)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — research-informed V1, V1.x, and V2 milestones.
