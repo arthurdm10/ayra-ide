@@ -1,0 +1,915 @@
+package panels
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"maps"
+	"math"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
+	"asm-ide/internal/ui/components"
+	uitheme "asm-ide/internal/ui/theme"
+	"asm-ide/internal/workspace"
+
+	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+const nativePickerTimeout = 5 * time.Minute
+
+type explorerMode uint8
+
+const (
+	explorerModeNone explorerMode = iota
+	explorerModeOpenFolder
+	explorerModeNewFile
+	explorerModeRename
+)
+
+type explorerRow struct {
+	node  *workspace.FileNode
+	depth int
+}
+
+type explorerTemplateOption struct {
+	id    string
+	label string
+}
+
+type explorerPickerResult struct {
+	dir string
+	err error
+}
+
+// ExplorerPanel renders the workspace file-tree sidebar, inline folder/file
+// prompts (open folder, new file with starter templates, rename active file),
+// and asynchronous native directory picker integration.
+//
+// All colors and typography are resolved strictly from ResolvedTheme and
+// config.SectionWorkspace. Call Close during shutdown so any in-flight native
+// folder picker subprocess is canceled cleanly without leaking goroutines.
+type ExplorerPanel struct {
+	list        widget.List
+	collapsed   map[string]bool
+	rowBtns     map[string]*widget.Clickable
+	visibleRows []explorerRow
+	lastRoot    string
+
+	mode        explorerMode
+	input       widget.Editor
+	focusInput  bool
+	templateIdx int
+	renameFrom  string
+	inlineErr   string
+
+	btnOpen      widget.Clickable
+	btnEmptyOpen widget.Clickable
+	btnNewFile   widget.Clickable
+	btnRename    widget.Clickable
+	btnRefresh   widget.Clickable
+	btnSubmit    widget.Clickable
+	btnBrowse    widget.Clickable
+	btnTemplate  widget.Clickable
+	btnCancel    widget.Clickable
+
+	pickFolder func(ctx context.Context) (string, error)
+	pickerBusy atomic.Bool
+
+	asyncMu     sync.Mutex
+	asyncClosed bool
+	baseCtx     context.Context
+	cancel      context.CancelFunc
+	asyncResult *explorerPickerResult
+	wg          sync.WaitGroup
+}
+
+// NewExplorerPanel returns an initialized ExplorerPanel ready for layout,
+// configured with vertical tree scrolling, single-line submit input, and the
+// native Linux folder picker (zenity/kdialog).
+func NewExplorerPanel() *ExplorerPanel {
+	baseCtx, cancel := context.WithCancel(context.Background())
+	return &ExplorerPanel{
+		list:       widget.List{Axis: layout.Vertical},
+		collapsed:  make(map[string]bool),
+		rowBtns:    make(map[string]*widget.Clickable),
+		input:      widget.Editor{SingleLine: true, Submit: true},
+		pickFolder: pickFolderNative,
+		baseCtx:    baseCtx,
+		cancel:     cancel,
+	}
+}
+
+// OpenFolderPrompt opens the inline Open Folder prompt prefilled with
+// currentRoot and clears any prior inline error.
+func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
+	e.ensureInit()
+	e.mode = explorerModeOpenFolder
+	e.focusInput = true
+	e.renameFrom = ""
+	e.inlineErr = ""
+	e.setInputText(strings.TrimSpace(currentRoot))
+}
+
+// OpenNewFilePrompt opens the inline New File prompt with an empty relative
+// path input and the Empty template selected.
+func (e *ExplorerPanel) OpenNewFilePrompt() {
+	e.ensureInit()
+	e.mode = explorerModeNewFile
+	e.focusInput = true
+	e.renameFrom = ""
+	e.templateIdx = 0
+	e.inlineErr = ""
+	e.setInputText("")
+}
+
+// OpenRenamePrompt opens the inline Rename prompt prefilled with relPath.
+// Passing an empty path leaves the prompt closed and sets an inline error.
+func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
+	e.ensureInit()
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		e.mode = explorerModeNone
+		e.focusInput = false
+		e.renameFrom = ""
+		e.inlineErr = "Open a workspace file to rename."
+		return
+	}
+	e.mode = explorerModeRename
+	e.focusInput = true
+	e.renameFrom = trimmed
+	e.inlineErr = ""
+	e.setInputText(trimmed)
+}
+
+// ClosePrompt dismisses any active inline action bar and clears transient
+// prompt error state.
+func (e *ExplorerPanel) ClosePrompt() {
+	e.mode = explorerModeNone
+	e.focusInput = false
+	e.renameFrom = ""
+	e.inlineErr = ""
+}
+
+// Close cancels any in-flight native folder picker goroutine and waits for it
+// to exit. Close is idempotent and safe to call on shutdown or in tests.
+func (e *ExplorerPanel) Close() {
+	e.asyncMu.Lock()
+	e.asyncClosed = true
+	e.asyncResult = nil
+	cancel := e.cancel
+	e.asyncMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	e.wg.Wait()
+}
+
+// Layout handles Explorer button/input interactions, drains any asynchronous
+// folder picker result, prunes stale tree-row clickables, and renders the
+// full-height workspace sidebar panel.
+func (e *ExplorerPanel) Layout(
+	gtx layout.Context,
+	ctrl *app.Controller,
+	th *uitheme.ResolvedTheme,
+	snap app.StateSnapshot,
+) layout.Dimensions {
+	if th == nil {
+		return layout.Dimensions{}
+	}
+	e.ensureInit()
+
+	if snap.WorkspaceRoot != e.lastRoot {
+		clear(e.collapsed)
+		e.lastRoot = snap.WorkspaceRoot
+	}
+
+	e.drainAsyncPicker()
+	e.handleToolbarAndPrompt(gtx, ctrl, snap)
+	e.syncAndHandleRows(gtx, ctrl, snap)
+
+	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	}
+	if gtx.Constraints.Max.Y > 0 && gtx.Constraints.Max.Y < math.MaxInt/2 {
+		gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+	}
+
+	p := th.Palette
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			components.FillRect(gtx, p.PanelBg)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			children := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return e.layoutHeader(gtx, th, snap)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.HDivider(gtx, p.Border)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return e.layoutActionBar(gtx, th, snap)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.HDivider(gtx, p.Border)
+				}),
+			}
+
+			if e.mode != explorerModeNone {
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return e.layoutInlinePrompt(gtx, th)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				)
+			}
+
+			if e.inlineErr != "" {
+				errMsg := e.inlineErr
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, errMsg)
+							l.Color = p.Danger
+							return l.Layout(gtx)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.HDivider(gtx, p.Border)
+					}),
+				)
+			}
+
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return e.layoutTreeBody(gtx, th, snap)
+			}))
+
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		},
+	)
+}
+
+func (e *ExplorerPanel) ensureInit() {
+	e.list.Axis = layout.Vertical
+	e.input.SingleLine = true
+	e.input.Submit = true
+	if e.collapsed == nil {
+		e.collapsed = make(map[string]bool)
+	}
+	if e.rowBtns == nil {
+		e.rowBtns = make(map[string]*widget.Clickable)
+	}
+	if e.pickFolder == nil {
+		e.pickFolder = pickFolderNative
+	}
+	e.asyncMu.Lock()
+	if e.baseCtx == nil {
+		e.baseCtx, e.cancel = context.WithCancel(context.Background())
+	}
+	e.asyncMu.Unlock()
+}
+
+func (e *ExplorerPanel) setInputText(txt string) {
+	e.input.SetText(txt)
+	n := utf8.RuneCountInString(txt)
+	e.input.SetCaret(n, n)
+}
+
+func (e *ExplorerPanel) drainAsyncPicker() {
+	e.asyncMu.Lock()
+	res := e.asyncResult
+	e.asyncResult = nil
+	e.asyncMu.Unlock()
+
+	if res == nil {
+		return
+	}
+	if res.err != nil {
+		e.inlineErr = res.err.Error()
+		return
+	}
+	if res.dir != "" {
+		e.inlineErr = ""
+		if e.mode == explorerModeOpenFolder {
+			e.mode = explorerModeNone
+		}
+	}
+}
+
+func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
+	if e.btnOpen.Clicked(gtx) || e.btnEmptyOpen.Clicked(gtx) {
+		e.OpenFolderPrompt(snap.WorkspaceRoot)
+	}
+	if e.btnNewFile.Clicked(gtx) {
+		if snap.WorkspaceRoot == "" {
+			e.inlineErr = "Open a folder first to create a file."
+		} else {
+			e.OpenNewFilePrompt()
+		}
+	}
+	if e.btnRename.Clicked(gtx) {
+		if snap.ActiveRelPath == "" {
+			e.inlineErr = "Open a workspace file to rename."
+		} else {
+			e.OpenRenamePrompt(snap.ActiveRelPath)
+		}
+	}
+	if e.btnRefresh.Clicked(gtx) {
+		if snap.WorkspaceRoot == "" {
+			e.inlineErr = "Open a folder first to refresh."
+		} else {
+			e.inlineErr = ""
+			if ctrl != nil {
+				ctrl.RefreshWorkspace()
+			}
+		}
+	}
+
+	if e.mode == explorerModeNone {
+		return
+	}
+
+	submitted := false
+	var submittedText string
+	for {
+		ev, ok := e.input.Update(gtx)
+		if !ok {
+			break
+		}
+		if se, ok := ev.(widget.SubmitEvent); ok {
+			submitted = true
+			submittedText = se.Text
+		}
+	}
+
+	if e.btnCancel.Clicked(gtx) {
+		e.ClosePrompt()
+		return
+	}
+
+	if e.mode == explorerModeNewFile && e.btnTemplate.Clicked(gtx) {
+		opts := templateOptions()
+		if len(opts) > 0 {
+			e.templateIdx = (e.templateIdx + 1) % len(opts)
+		}
+	}
+
+	if e.mode == explorerModeOpenFolder && e.btnBrowse.Clicked(gtx) {
+		e.startAsyncBrowse(ctrl)
+		return
+	}
+
+	if e.btnSubmit.Clicked(gtx) || submitted {
+		val := cmp.Or(strings.TrimSpace(e.input.Text()), strings.TrimSpace(submittedText))
+		e.submitPrompt(ctrl, val)
+	}
+}
+
+func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
+	switch e.mode {
+	case explorerModeOpenFolder:
+		if value == "" {
+			e.inlineErr = "Enter a folder path."
+			return
+		}
+		e.ClosePrompt()
+		if ctrl != nil {
+			ctrl.OpenFolder(value)
+		}
+	case explorerModeNewFile:
+		if value == "" {
+			e.inlineErr = "Enter a relative file path."
+			return
+		}
+		if ctrl == nil {
+			return
+		}
+		if err := ctrl.CreateFile(value, e.selectedTemplateID()); err != nil {
+			e.inlineErr = err.Error()
+			return
+		}
+		e.ClosePrompt()
+	case explorerModeRename:
+		if value == "" {
+			e.inlineErr = "Enter a new relative file path."
+			return
+		}
+		if ctrl == nil {
+			return
+		}
+		if err := ctrl.RenameFile(e.renameFrom, value); err != nil {
+			e.inlineErr = err.Error()
+			return
+		}
+		e.ClosePrompt()
+	}
+}
+
+func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
+	if !e.pickerBusy.CompareAndSwap(false, true) {
+		return
+	}
+	picker := e.pickFolder
+	if picker == nil {
+		picker = pickFolderNative
+	}
+
+	e.asyncMu.Lock()
+	if e.asyncClosed {
+		e.asyncMu.Unlock()
+		e.pickerBusy.Store(false)
+		return
+	}
+	baseCtx := e.baseCtx
+	e.wg.Go(func() {
+		defer e.pickerBusy.Store(false)
+
+		ctx, cancel := context.WithTimeout(baseCtx, nativePickerTimeout)
+		defer cancel()
+
+		dir, err := picker(ctx)
+
+		var res explorerPickerResult
+		switch {
+		case err != nil:
+			res.err = err
+		case strings.TrimSpace(dir) == "":
+			res.err = errors.New("folder selection canceled")
+		default:
+			res.dir = strings.TrimSpace(dir)
+		}
+
+		e.asyncMu.Lock()
+		closed := e.asyncClosed
+		if !closed {
+			e.asyncResult = &res
+		}
+		e.asyncMu.Unlock()
+
+		if closed || ctrl == nil {
+			return
+		}
+		if res.err != nil {
+			ctrl.AppendLog(fmt.Sprintf("[workspace] folder picker: %v", res.err))
+			return
+		}
+		ctrl.OpenFolder(res.dir)
+	})
+	e.asyncMu.Unlock()
+}
+
+func (e *ExplorerPanel) syncAndHandleRows(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
+	rows := e.flattenTree(snap.FileTree)
+	e.syncRowButtons(rows)
+
+	toggledDir := false
+	for _, row := range rows {
+		btn := e.rowBtns[row.node.RelPath]
+		if !btn.Clicked(gtx) {
+			continue
+		}
+		if row.node.IsDir {
+			e.collapsed[row.node.RelPath] = !e.collapsed[row.node.RelPath]
+			toggledDir = true
+			continue
+		}
+		if ctrl != nil {
+			if err := ctrl.OpenFile(row.node.RelPath); err != nil {
+				e.inlineErr = err.Error()
+			} else {
+				e.inlineErr = ""
+			}
+		}
+	}
+
+	if toggledDir {
+		rows = e.flattenTree(snap.FileTree)
+		e.syncRowButtons(rows)
+	}
+	e.visibleRows = rows
+}
+
+func (e *ExplorerPanel) syncRowButtons(rows []explorerRow) {
+	present := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		rel := row.node.RelPath
+		present[rel] = struct{}{}
+		if _, ok := e.rowBtns[rel]; !ok {
+			e.rowBtns[rel] = &widget.Clickable{}
+		}
+	}
+	maps.DeleteFunc(e.rowBtns, func(rel string, _ *widget.Clickable) bool {
+		_, ok := present[rel]
+		return !ok
+	})
+}
+
+func (e *ExplorerPanel) flattenTree(root *workspace.FileNode) []explorerRow {
+	if root == nil || len(root.Children) == 0 {
+		return nil
+	}
+	var out []explorerRow
+	var walk func(nodes []*workspace.FileNode, depth int)
+	walk = func(nodes []*workspace.FileNode, depth int) {
+		for _, n := range nodes {
+			if n == nil {
+				continue
+			}
+			out = append(out, explorerRow{node: n, depth: depth})
+			if n.IsDir && !e.collapsed[n.RelPath] && len(n.Children) > 0 {
+				walk(n.Children, depth+1)
+			}
+		}
+	}
+	walk(root.Children, 0)
+	return out
+}
+
+func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	title := strings.ToUpper(strings.TrimSpace(snap.WorkspaceName))
+	title = cmp.Or(title, "WORKSPACE")
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			components.FillRect(gtx, p.HeaderBg)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Bold, title)
+				l.Color = p.Text
+				l.MaxLines = 1
+				return l.Layout(gtx)
+			})
+		},
+	)
+}
+
+func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	hasWorkspace := snap.WorkspaceRoot != ""
+	hasActiveFile := snap.ActiveRelPath != ""
+
+	newFileAccent := p.TextMuted
+	if hasWorkspace {
+		newFileAccent = p.Success
+	}
+	renameAccent := p.TextMuted
+	if hasActiveFile {
+		renameAccent = p.Accent
+	}
+	refreshAccent := p.TextMuted
+	if hasWorkspace {
+		refreshAccent = p.Text
+	}
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			components.FillRect(gtx, p.HeaderBg)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnOpen, "Open", p.Accent, e.mode == explorerModeOpenFolder)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnNewFile, "+File", newFileAccent, e.mode == explorerModeNewFile)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnRename, "Ren", renameAccent, e.mode == explorerModeRename)
+					}),
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, "↻", refreshAccent, false)
+					}),
+				)
+			})
+		},
+	)
+}
+
+func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
+	p := th.Palette
+
+	var heading, hint, submitLabel string
+	switch e.mode {
+	case explorerModeOpenFolder:
+		heading = "Open Folder"
+		hint = "/path/to/folder"
+		submitLabel = "Go"
+	case explorerModeNewFile:
+		heading = "New File"
+		hint = "src/helper.s"
+		submitLabel = "Create"
+	case explorerModeRename:
+		heading = "Rename File"
+		hint = "new/path.s"
+		submitLabel = "Rename"
+	default:
+		return layout.Dimensions{}
+	}
+
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			components.FillRect(gtx, p.HeaderBg)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				rows := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionWorkspace, font.SemiBold, heading)
+						l.Color = p.TextMuted
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx = fullWidth(gtx)
+						dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, hint)
+						if e.focusInput {
+							e.focusInput = false
+							gtx.Execute(key.FocusCmd{Tag: &e.input})
+						}
+						return dims
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
+				}
+
+				if e.mode == explorerModeNewFile {
+					tpl := e.selectedTemplate()
+					rows = append(rows,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTemplate, "Tpl: "+tpl.label, p.Directive, false)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
+					)
+				}
+
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					btnChildren := []layout.FlexChild{
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, p.Success, true)
+						}),
+					}
+					if e.mode == explorerModeOpenFolder {
+						browseLabel := "Browse"
+						if e.pickerBusy.Load() {
+							browseLabel = "Browse…"
+						}
+						btnChildren = append(btnChildren,
+							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnBrowse, browseLabel, p.Accent, false)
+							}),
+						)
+					}
+					btnChildren = append(btnChildren,
+						layout.Flexed(1, flexSpacer),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnCancel, "×", p.TextMuted, false)
+						}),
+					)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)
+				}))
+
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			})
+		},
+	)
+}
+
+func (e *ExplorerPanel) layoutTreeBody(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	if snap.FileTree == nil {
+		return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(config.SectionWorkspace, font.Normal, "No folder open. Click Open or launch with asm-ide <folder>.")
+					l.Color = p.TextMuted
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnEmptyOpen, "Open Folder", p.Accent, true)
+				}),
+			)
+		})
+	}
+
+	if len(e.visibleRows) == 0 {
+		return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(config.SectionWorkspace, font.Normal, "Folder is empty. Click +File to create a file.")
+			l.Color = p.TextMuted
+			return l.Layout(gtx)
+		})
+	}
+
+	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return material.List(th.Material, &e.list).Layout(gtx, len(e.visibleRows), func(gtx layout.Context, i int) layout.Dimensions {
+			return e.layoutTreeRow(gtx, th, snap, e.visibleRows[i])
+		})
+	})
+}
+
+func (e *ExplorerPanel) layoutTreeRow(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	snap app.StateSnapshot,
+	row explorerRow,
+) layout.Dimensions {
+	p := th.Palette
+	node := row.node
+	btn := e.rowBtns[node.RelPath]
+	if btn == nil {
+		return layout.Dimensions{}
+	}
+
+	active := !node.IsDir && node.RelPath == snap.ActiveRelPath
+	bg := p.PanelBg
+	switch {
+	case active:
+		bg = p.SelectionBg
+	case btn.Hovered():
+		bg = p.HeaderBg
+	}
+
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				if sz.X <= 0 || sz.Y <= 0 {
+					return layout.Dimensions{Size: sz}
+				}
+				bgStack := clip.Rect{Max: sz}.Push(gtx.Ops)
+				paint.ColorOp{Color: bg}.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+				bgStack.Pop()
+
+				if gtx.Focused(btn) {
+					strokeInsetRect(gtx.Ops, sz, max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+				}
+				return layout.Dimensions{Size: sz}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				leftPad := unit.Dp(8) + unit.Dp(float32(row.depth)*12)
+				return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: leftPad, Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if node.IsDir {
+						prefix := "▾ "
+						if e.collapsed[node.RelPath] {
+							prefix = "▸ "
+						}
+						l := th.Label(config.SectionWorkspace, font.SemiBold, prefix+node.Name)
+						l.Color = p.Text
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}
+
+					nameWeight := font.Normal
+					if active {
+						nameWeight = font.SemiBold
+					}
+					nameColor := p.TextMuted
+					if node.IsAsm || active {
+						nameColor = p.Text
+					}
+
+					badgeText, badgeBg, badgeFg := fileRowBadge(node, snap, p)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, nameWeight, node.Name)
+							l.Color = nameColor
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if badgeText == "" {
+								return layout.Dimensions{}
+							}
+							return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.Pill(gtx, th, config.SectionWorkspace, badgeText, badgeBg, badgeFg)
+							})
+						}),
+					)
+				})
+			},
+		)
+	})
+}
+
+func fileRowBadge(node *workspace.FileNode, snap app.StateSnapshot, p config.Palette) (text string, bg, fg color.NRGBA) {
+	if node == nil || node.IsDir || !node.IsAsm {
+		return "", color.NRGBA{}, color.NRGBA{}
+	}
+	if snap.Project.EntryFile != "" && node.RelPath == snap.Project.EntryFile {
+		return "ENTRY", p.Accent, p.Bg
+	}
+	if strings.EqualFold(filepath.Ext(node.Name), ".inc") {
+		return "INC", p.HeaderBg, p.Directive
+	}
+	return "ASM", p.HeaderBg, p.Accent
+}
+
+func (e *ExplorerPanel) selectedTemplate() explorerTemplateOption {
+	opts := templateOptions()
+	if len(opts) == 0 {
+		return explorerTemplateOption{label: "Empty"}
+	}
+	idx := ((e.templateIdx % len(opts)) + len(opts)) % len(opts)
+	return opts[idx]
+}
+
+func (e *ExplorerPanel) selectedTemplateID() string {
+	return e.selectedTemplate().id
+}
+
+func templateOptions() []explorerTemplateOption {
+	tpls := toolchain.Templates()
+	opts := make([]explorerTemplateOption, 0, 1+len(tpls))
+	opts = append(opts, explorerTemplateOption{id: "", label: "Empty"})
+	for _, tpl := range tpls {
+		opts = append(opts, explorerTemplateOption{
+			id:    tpl.ID,
+			label: tpl.Name,
+		})
+	}
+	return opts
+}
+
+// pickFolderNative invokes zenity or kdialog directly via exec.CommandContext
+// to select a workspace directory on Linux without spawning a shell.
+func pickFolderNative(ctx context.Context) (string, error) {
+	var cmd *exec.Cmd
+	if bin, err := exec.LookPath("zenity"); err == nil {
+		cmd = exec.CommandContext(ctx, bin, "--file-selection", "--directory", "--title=Open Workspace Folder")
+	} else if bin, err := exec.LookPath("kdialog"); err == nil {
+		cmd = exec.CommandContext(ctx, bin, "--getexistingdirectory", ".")
+	} else {
+		return "", errors.New("no native folder picker found (install zenity or kdialog, or enter a folder path)")
+	}
+
+	out, err := cmd.Output()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+			return "", errors.New("folder selection canceled")
+		}
+		return "", fmt.Errorf("folder picker failed: %w", err)
+	}
+
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", errors.New("folder selection canceled")
+	}
+	return dir, nil
+}
+
+func strokeInsetRect(ops *op.Ops, sz image.Point, strokePx int, border color.NRGBA) {
+	if sz.X <= 0 || sz.Y <= 0 || strokePx <= 0 {
+		return
+	}
+	whalf := (strokePx + 1) / 2
+	var rect image.Rectangle
+	if sz.X <= 2*whalf || sz.Y <= 2*whalf {
+		rect = image.Rectangle{Max: sz}
+	} else {
+		rect = image.Rect(whalf, whalf, sz.X-whalf, sz.Y-whalf)
+	}
+	rr := clip.UniformRRect(rect, 0)
+	paint.FillShape(ops, border, clip.Stroke{Path: rr.Path(ops), Width: float32(strokePx)}.Op())
+}
