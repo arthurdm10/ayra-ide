@@ -65,8 +65,10 @@ func (p ProjectConfig) Clone() ProjectConfig {
 // or rooted paths, paths cleaning to "." or escaping via "..", and any existing
 // or broken symlink component whose target resolves outside root.
 //
-// On success, SafeJoin returns the resolved absolute path and the cleaned
-// forward-slash relative path.
+// On success, SafeJoin returns filepath.Join(evalRoot, cleanRel) (with
+// workspace root symlinks resolved and the relative path preserved and verified
+// to remain strictly inside root) along with the cleaned forward-slash relative
+// path.
 func SafeJoin(root, rel string) (absPath, cleanRel string, err error) {
 	if strings.TrimSpace(root) == "" || strings.ContainsRune(root, 0) {
 		return "", "", fmt.Errorf("%w: invalid workspace root", ErrPathOutsideRoot)
@@ -94,7 +96,7 @@ func SafeJoin(root, rel string) (absPath, cleanRel string, err error) {
 		return "", "", fmt.Errorf("resolve workspace root symlinks: %w", err)
 	}
 
-	if err := verifyPathWithinRoot(absRoot, evalRoot, relCheck); err != nil {
+	if err := verifyPathWithinRoot(absRoot, evalRoot, rel); err != nil {
 		return "", "", err
 	}
 
@@ -261,6 +263,13 @@ func SaveProjectConfig(root string, cfg ProjectConfig) error {
 	return atomicWriteFile(filepath.Join(cleanRoot, ProjectFileName), data)
 }
 
+func isAbsoluteOrRooted(p string) bool {
+	return filepath.IsAbs(p) ||
+		strings.HasPrefix(p, "/") ||
+		strings.HasPrefix(p, "\\") ||
+		filepath.VolumeName(p) != ""
+}
+
 func validateRawRelative(rel string) error {
 	if strings.TrimSpace(rel) == "" {
 		return fmt.Errorf("%w: empty relative path", ErrPathOutsideRoot)
@@ -268,7 +277,7 @@ func validateRawRelative(rel string) error {
 	if strings.ContainsRune(rel, 0) {
 		return fmt.Errorf("%w: path contains NUL byte", ErrPathOutsideRoot)
 	}
-	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") || filepath.VolumeName(rel) != "" {
+	if isAbsoluteOrRooted(rel) {
 		return fmt.Errorf("%w: absolute path %q", ErrPathOutsideRoot, rel)
 	}
 	return nil
@@ -330,33 +339,65 @@ func evalSymlinksDeepest(path string) (string, error) {
 	}
 }
 
-func verifyPathWithinRoot(absRoot, evalRoot, cleanRel string) error {
-	queue := strings.Split(cleanRel, string(filepath.Separator))
+func splitRawPathSegments(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool {
+		return r == '/' || r == filepath.Separator
+	})
+}
+
+func stripRootPrefix(root, target string) (string, bool) {
+	if target == root {
+		return "", true
+	}
+	if !strings.HasPrefix(target, root) {
+		return "", false
+	}
+	if strings.HasSuffix(root, "/") || strings.HasSuffix(root, string(filepath.Separator)) {
+		return target[len(root):], true
+	}
+	rest := target[len(root):]
+	if rest[0] == '/' || rest[0] == byte(filepath.Separator) {
+		return rest[1:], true
+	}
+	return "", false
+}
+
+func verifyPathWithinRoot(absRoot, evalRoot, rawRel string) error {
+	queue := splitRawPathSegments(rawRel)
 	cur := evalRoot
 	hops := 0
 
 	for len(queue) > 0 {
-		part := queue[0]
+		seg := queue[0]
 		queue = queue[1:]
-		if part == "" || part == "." {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if cur == evalRoot {
+				return fmt.Errorf("%w: %q", ErrPathOutsideRoot, rawRel)
+			}
+			cur = filepath.Dir(cur)
+			if !isWithinRoot(evalRoot, cur) {
+				return fmt.Errorf("%w: %q", ErrPathOutsideRoot, rawRel)
+			}
 			continue
 		}
 
-		candidate := filepath.Join(cur, part)
+		candidate := filepath.Join(cur, seg)
 		if !isWithinRoot(evalRoot, candidate) {
-			return fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
+			return fmt.Errorf("%w: %q", ErrPathOutsideRoot, rawRel)
 		}
 
 		info, err := os.Lstat(candidate)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				rem := filepath.Join(append([]string{candidate}, queue...)...)
-				if !isWithinRoot(evalRoot, rem) {
-					return fmt.Errorf("%w: %q", ErrPathOutsideRoot, cleanRel)
-				}
-				return nil
+				// Step into the non-existent segment and keep processing remaining
+				// segments one by one so trailing ".." cannot bypass checks.
+				cur = candidate
+				continue
 			}
-			return fmt.Errorf("stat workspace path %q: %w", cleanRel, err)
+			return fmt.Errorf("stat workspace path %q: %w", rawRel, err)
 		}
 
 		if info.Mode()&fs.ModeSymlink == 0 {
@@ -366,52 +407,53 @@ func verifyPathWithinRoot(absRoot, evalRoot, cleanRel string) error {
 
 		hops++
 		if hops > maxSymlinkHops {
-			return fmt.Errorf("%w: too many symlink hops in %q", ErrPathOutsideRoot, cleanRel)
+			return fmt.Errorf("%w: too many symlink hops in %q", ErrPathOutsideRoot, rawRel)
 		}
 
 		target, err := os.Readlink(candidate)
 		if err != nil {
-			return fmt.Errorf("readlink %q: %w", cleanRel, err)
+			return fmt.Errorf("readlink %q: %w", rawRel, err)
+		}
+		if strings.ContainsRune(target, 0) {
+			return fmt.Errorf("%w: symlink %q contains NUL byte", ErrPathOutsideRoot, rawRel)
 		}
 
-		var resolvedTarget string
-		if filepath.IsAbs(target) {
-			resolvedTarget = filepath.Clean(target)
-			if !isWithinRoot(evalRoot, resolvedTarget) {
-				if absRoot != evalRoot && isWithinRoot(absRoot, resolvedTarget) {
-					if r, relErr := filepath.Rel(absRoot, resolvedTarget); relErr == nil {
-						resolvedTarget = filepath.Join(evalRoot, r)
-					}
-				} else if deep, deepErr := evalSymlinksDeepest(resolvedTarget); deepErr == nil && isWithinRoot(evalRoot, deep) {
-					resolvedTarget = deep
-				}
+		if isAbsoluteOrRooted(target) {
+			rest, ok := stripRootPrefix(evalRoot, target)
+			if !ok && absRoot != evalRoot {
+				rest, ok = stripRootPrefix(absRoot, target)
 			}
-		} else {
-			resolvedTarget = filepath.Join(cur, target)
+			if !ok {
+				return fmt.Errorf("%w: symlink %q escapes workspace root", ErrPathOutsideRoot, rawRel)
+			}
+			cur = evalRoot
+			if targetParts := splitRawPathSegments(rest); len(targetParts) > 0 {
+				queue = append(targetParts, queue...)
+			}
+			continue
 		}
 
-		if !isWithinRoot(evalRoot, resolvedTarget) {
-			return fmt.Errorf("%w: symlink %q escapes workspace root", ErrPathOutsideRoot, cleanRel)
-		}
-
-		relTarget, err := filepath.Rel(evalRoot, resolvedTarget)
-		if err != nil || relTarget == ".." || strings.HasPrefix(relTarget, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("%w: symlink %q escapes workspace root", ErrPathOutsideRoot, cleanRel)
-		}
-
-		cur = evalRoot
-		if relTarget != "." {
-			targetParts := strings.Split(relTarget, string(filepath.Separator))
+		// Relative symlink: resolve raw segments from cur (parent directory of candidate)
+		// without lexically collapsing "<symlink>/..".
+		if targetParts := splitRawPathSegments(target); len(targetParts) > 0 {
 			queue = append(targetParts, queue...)
 		}
 	}
 
+	if !isWithinRoot(evalRoot, cur) || cur == evalRoot {
+		return fmt.Errorf("%w: %q", ErrPathOutsideRoot, rawRel)
+	}
 	return nil
 }
 
 func atomicWriteFile(path string, data []byte) error {
 	cleanPath := filepath.Clean(path)
 	dir := filepath.Dir(cleanPath)
+
+	mode := fs.FileMode(0o644)
+	if st, err := os.Lstat(cleanPath); err == nil && st.Mode().IsRegular() {
+		mode = st.Mode().Perm()
+	}
 
 	tmp, err := os.CreateTemp(dir, ".asmide-*.tmp")
 	if err != nil {
@@ -428,6 +470,10 @@ func atomicWriteFile(path string, data []byte) error {
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()

@@ -29,21 +29,47 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o644); err != nil {
 		t.Fatalf("write outsideFile: %v", err)
 	}
+	outsideSub := filepath.Join(outside, "sub")
+	if err := os.MkdirAll(outsideSub, 0o755); err != nil {
+		t.Fatalf("mkdir outsideSub: %v", err)
+	}
 
 	// Symlink inside root pointing inside root.
 	goodLink := filepath.Join(root, "entry.s")
 	if err := os.Symlink(filepath.Join("src", "arch", "main.s"), goodLink); err != nil {
 		t.Fatalf("symlink goodLink: %v", err)
 	}
+	// Multi-level in-root symlink chain (chain_a -> chain_b -> src/arch/main.s).
+	if err := os.Symlink(filepath.Join("src", "arch", "main.s"), filepath.Join(root, "chain_b")); err != nil {
+		t.Fatalf("symlink chain_b: %v", err)
+	}
+	if err := os.Symlink("chain_b", filepath.Join(root, "chain_a")); err != nil {
+		t.Fatalf("symlink chain_a: %v", err)
+	}
 	// Symlink pointing outside root (existing target).
 	escapeLink := filepath.Join(root, "escape.s")
 	if err := os.Symlink(outsideFile, escapeLink); err != nil {
 		t.Fatalf("symlink escapeLink: %v", err)
 	}
-	// Symlink directory pointing outside root.
+	// Symlink directory pointing outside root (<outside>/sub).
 	escapeDirLink := filepath.Join(root, "escape_dir")
-	if err := os.Symlink(outside, escapeDirLink); err != nil {
+	if err := os.Symlink(outsideSub, escapeDirLink); err != nil {
 		t.Fatalf("symlink escapeDirLink: %v", err)
+	}
+	// Relative <symlink>/.. escape: pwn -> escape_dir/../secret.txt.
+	if err := os.Symlink("escape_dir/../secret.txt", filepath.Join(root, "pwn")); err != nil {
+		t.Fatalf("symlink pwn: %v", err)
+	}
+	// Absolute <root>/<symlink>/.. escape: pwn2 -> <root>/escape_dir/../secret.txt.
+	if err := os.Symlink(filepath.Join(root, "escape_dir")+"/../secret.txt", filepath.Join(root, "pwn2")); err != nil {
+		t.Fatalf("symlink pwn2: %v", err)
+	}
+	// Self-referencing symlink + escape via ..: self -> ., pwn3 -> self/../outside.txt.
+	if err := os.Symlink(".", filepath.Join(root, "self")); err != nil {
+		t.Fatalf("symlink self: %v", err)
+	}
+	if err := os.Symlink("self/../outside.txt", filepath.Join(root, "pwn3")); err != nil {
+		t.Fatalf("symlink pwn3: %v", err)
 	}
 	// Broken symlink pointing outside root (absolute).
 	brokenAbsEscape := filepath.Join(root, "broken_abs.s")
@@ -54,6 +80,10 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 	brokenRelEscape := filepath.Join(root, "broken_rel.s")
 	if err := os.Symlink(filepath.Join("..", "does-not-exist.s"), brokenRelEscape); err != nil {
 		t.Fatalf("symlink brokenRelEscape: %v", err)
+	}
+	// Broken symlink using non-existent dir followed by escaping ..
+	if err := os.Symlink("nonexistent/../../outside.txt", filepath.Join(root, "broken_dotdot.s")); err != nil {
+		t.Fatalf("symlink broken_dotdot.s: %v", err)
 	}
 	// Broken symlink pointing inside root (allowed since target stays within root).
 	brokenInside := filepath.Join(root, "broken_inside.s")
@@ -107,6 +137,12 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 				wantPath: filepath.Join(evalRoot, "entry.s"),
 			},
 			{
+				name:     "multi-level in-root symlink chain",
+				rel:      "chain_a",
+				wantRel:  "chain_a",
+				wantPath: filepath.Join(evalRoot, "chain_a"),
+			},
+			{
 				name:     "broken symlink pointing inside root",
 				rel:      "broken_inside.s",
 				wantRel:  "broken_inside.s",
@@ -150,8 +186,14 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 			{name: "nul byte in rel", root: root, rel: "src/main\x00.s"},
 			{name: "symlink escaping root", root: root, rel: "escape.s"},
 			{name: "file under escaping dir symlink", root: root, rel: "escape_dir/new.s"},
+			{name: "direct rel through escaping dir symlink with dotdot", root: root, rel: "escape_dir/../secret.txt"},
+			{name: "relative symlink-dotdot bypass", root: root, rel: "pwn"},
+			{name: "absolute root symlink-dotdot bypass", root: root, rel: "pwn2"},
+			{name: "self symlink resolving to root itself", root: root, rel: "self"},
+			{name: "self symlink-dotdot escape", root: root, rel: "pwn3"},
 			{name: "broken absolute escaping symlink", root: root, rel: "broken_abs.s"},
 			{name: "broken relative escaping symlink", root: root, rel: "broken_rel.s"},
+			{name: "broken symlink with nonexistent dir and escaping dotdot", root: root, rel: "broken_dotdot.s"},
 			{name: "child under broken escaping symlink", root: root, rel: "broken_abs.s/child.s"},
 			{name: "symlink loop", root: root, rel: "loop_a"},
 		}
@@ -164,6 +206,79 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 						tc.root, tc.rel, gotAbs, gotRel, err)
 				}
 			})
+		}
+	})
+
+	t.Run("symlinked workspace root and non-existent root", func(t *testing.T) {
+		parent := t.TempDir()
+		realRoot := filepath.Join(parent, "real_ws")
+		if err := os.MkdirAll(filepath.Join(realRoot, "sub"), 0o755); err != nil {
+			t.Fatalf("mkdir realRoot/sub: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(realRoot, "main.s"), []byte("nop\n"), 0o644); err != nil {
+			t.Fatalf("write main.s: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(realRoot, "sub", "a.s"), []byte("ret\n"), 0o644); err != nil {
+			t.Fatalf("write sub/a.s: %v", err)
+		}
+
+		linkRoot := filepath.Join(parent, "link_ws")
+		if err := os.Symlink(realRoot, linkRoot); err != nil {
+			t.Fatalf("symlink linkRoot: %v", err)
+		}
+		// Absolute symlink pointing through linkRoot into sub/a.s.
+		if err := os.Symlink(filepath.Join(linkRoot, "sub", "a.s"), filepath.Join(realRoot, "abs_via_link.s")); err != nil {
+			t.Fatalf("symlink abs_via_link.s: %v", err)
+		}
+
+		evalRealRoot, err := filepath.EvalSymlinks(realRoot)
+		if err != nil {
+			t.Fatalf("eval realRoot: %v", err)
+		}
+
+		gotAbs, gotRel, err := workspace.SafeJoin(linkRoot, "main.s")
+		if err != nil {
+			t.Fatalf("SafeJoin(linkRoot, main.s): %v", err)
+		}
+		if gotAbs != filepath.Join(evalRealRoot, "main.s") || gotRel != "main.s" {
+			t.Errorf("SafeJoin(linkRoot, main.s) = (%q, %q), want (%q, %q)",
+				gotAbs, gotRel, filepath.Join(evalRealRoot, "main.s"), "main.s")
+		}
+
+		gotAbs, gotRel, err = workspace.SafeJoin(linkRoot, "abs_via_link.s")
+		if err != nil {
+			t.Fatalf("SafeJoin(linkRoot, abs_via_link.s): %v", err)
+		}
+		if gotAbs != filepath.Join(evalRealRoot, "abs_via_link.s") || gotRel != "abs_via_link.s" {
+			t.Errorf("SafeJoin(linkRoot, abs_via_link.s) = (%q, %q), want (%q, %q)",
+				gotAbs, gotRel, filepath.Join(evalRealRoot, "abs_via_link.s"), "abs_via_link.s")
+		}
+
+		tree, err := workspace.ScanTree(linkRoot)
+		if err != nil {
+			t.Fatalf("ScanTree(linkRoot): %v", err)
+		}
+		if tree.Name != "link_ws" || !containsFile(tree, "main.s") || !containsFile(tree, "a.s") || !containsFile(tree, "abs_via_link.s") {
+			t.Errorf("ScanTree(linkRoot) missing expected entries: %+v", tree)
+		}
+
+		// Non-existent root directory should still allow valid relative paths and reject traversal.
+		missingRoot := filepath.Join(parent, "does-not-exist-yet")
+		evalParent, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			t.Fatalf("eval parent: %v", err)
+		}
+		gotAbs, gotRel, err = workspace.SafeJoin(missingRoot, "src/main.s")
+		if err != nil {
+			t.Fatalf("SafeJoin(missingRoot, src/main.s): %v", err)
+		}
+		wantMissingAbs := filepath.Join(evalParent, "does-not-exist-yet", "src", "main.s")
+		if gotAbs != wantMissingAbs || gotRel != "src/main.s" {
+			t.Errorf("SafeJoin(missingRoot, src/main.s) = (%q, %q), want (%q, %q)",
+				gotAbs, gotRel, wantMissingAbs, "src/main.s")
+		}
+		if _, _, err := workspace.SafeJoin(missingRoot, "../escape.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
+			t.Errorf("SafeJoin(missingRoot, ../escape.s) err = %v, want ErrPathOutsideRoot", err)
 		}
 	})
 }
@@ -351,6 +466,36 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		_, _, err := workspace.LoadProjectConfig(root)
 		if !errors.Is(err, workspace.ErrFileTooLarge) {
 			t.Fatalf("LoadProjectConfig oversized err = %v, want ErrFileTooLarge", err)
+		}
+	})
+
+	t.Run("save preserves existing regular file permissions and defaults to 0644", func(t *testing.T) {
+		root := t.TempDir()
+		cfgPath := filepath.Join(root, workspace.ProjectFileName)
+
+		if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas"}); err != nil {
+			t.Fatalf("SaveProjectConfig initial: %v", err)
+		}
+		st, err := os.Stat(cfgPath)
+		if err != nil {
+			t.Fatalf("stat initial .asmide.json: %v", err)
+		}
+		if st.Mode().Perm() != 0o644 {
+			t.Errorf("initial mode = %o, want 0644", st.Mode().Perm())
+		}
+
+		if err := os.Chmod(cfgPath, 0o600); err != nil {
+			t.Fatalf("chmod 0600: %v", err)
+		}
+		if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "nasm"}); err != nil {
+			t.Fatalf("SaveProjectConfig overwrite: %v", err)
+		}
+		st, err = os.Stat(cfgPath)
+		if err != nil {
+			t.Fatalf("stat overwritten .asmide.json: %v", err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Errorf("overwritten mode = %o, want 0600", st.Mode().Perm())
 		}
 	})
 
