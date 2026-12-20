@@ -16,6 +16,7 @@ import (
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
+	"asm-ide/internal/workspace"
 )
 
 type fakeBackend struct {
@@ -27,14 +28,38 @@ type fakeBackend struct {
 	buildFn      func(ctx context.Context, req toolchain.BuildRequest) (*toolchain.BuildResult, error)
 	createdDirs  []string
 	buildCounter int
+	lastReq      toolchain.BuildRequest
 }
 
 func (b *fakeBackend) Kind() toolchain.Kind { return b.kind }
 func (b *fakeBackend) Available() bool      { return b.available }
 
+func (b *fakeBackend) getLastReq() toolchain.BuildRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return toolchain.BuildRequest{
+		Source:       b.lastReq.Source,
+		SourcePath:   b.lastReq.SourcePath,
+		WorkDir:      b.lastReq.WorkDir,
+		IncludePaths: slices.Clone(b.lastReq.IncludePaths),
+		ExtraAsm:     slices.Clone(b.lastReq.ExtraAsm),
+		ExtraLink:    slices.Clone(b.lastReq.ExtraLink),
+		LinkLibc:     b.lastReq.LinkLibc,
+	}
+}
+
 func (b *fakeBackend) Build(ctx context.Context, req toolchain.BuildRequest) (*toolchain.BuildResult, error) {
 	b.mu.Lock()
 	b.buildCounter++
+	b.lastReq = toolchain.BuildRequest{
+		Source:       req.Source,
+		SourcePath:   req.SourcePath,
+		WorkDir:      req.WorkDir,
+		IncludePaths: slices.Clone(req.IncludePaths),
+		ExtraAsm:     slices.Clone(req.ExtraAsm),
+		ExtraLink:    slices.Clone(req.ExtraLink),
+		LinkLibc:     req.LinkLibc,
+	}
 	fn := b.buildFn
 	baseDir := b.baseDir
 	b.mu.Unlock()
@@ -105,6 +130,8 @@ func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
 		BinaryPath:  e.lastSpec.BinaryPath,
 		SourcePath:  e.lastSpec.SourcePath,
 		Breakpoints: slices.Clone(e.lastSpec.Breakpoints),
+		Args:        slices.Clone(e.lastSpec.Args),
+		WorkDir:     e.lastSpec.WorkDir,
 	}
 }
 
@@ -118,6 +145,8 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (debug
 		BinaryPath:  spec.BinaryPath,
 		SourcePath:  spec.SourcePath,
 		Breakpoints: slices.Clone(spec.Breakpoints),
+		Args:        slices.Clone(spec.Args),
+		WorkDir:     spec.WorkDir,
 	}
 	return e.startSnap, e.startErr
 }
@@ -827,5 +856,600 @@ func TestControllerConcurrentUpdateConfigSnapshotAndClose(t *testing.T) {
 	}
 	if got := ctrl.Snapshot().Config.Theme; got == "should-not-apply" {
 		t.Fatal("UpdateConfig mutated state after Close")
+	}
+}
+
+func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "demo-proj")
+	if err := os.MkdirAll(filepath.Join(wsDir, "inc"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "main.asm"), []byte("; main entry\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile main.asm: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "inc", "defs.inc"), []byte("%define CODE 7\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile defs.inc: %v", err)
+	}
+	if err := workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
+		Assembler:    "nasm",
+		EntryFile:    "main.asm",
+		IncludePaths: []string{"inc"},
+		Args:         []string{"--flag", "1"},
+	}); err != nil {
+		t.Fatalf("SaveProjectConfig: %v", err)
+	}
+	evalWsDir, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+
+	sessionPath := filepath.Join(tmp, "state", "session.json")
+	var invalidations atomic.Int32
+	ctrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{
+			&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp},
+			&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: tmp},
+		},
+		nil,
+		func() { invalidations.Add(1) },
+	)
+	defer ctrl.Close()
+
+	// Initial state: single unmodified GAS scratch tab with DocVersion 1.
+	initSnap := ctrl.Snapshot()
+	if initSnap.DocVersion != 1 {
+		t.Fatalf("initial DocVersion = %d, want 1", initSnap.DocVersion)
+	}
+	if len(initSnap.Tabs) != 1 || !initSnap.Tabs[0].Scratch || initSnap.Tabs[0].Title != "main.s" {
+		t.Fatalf("initial Tabs = %+v, want single GAS scratch main.s", initSnap.Tabs)
+	}
+	if initSnap.ActiveContent != toolchain.DefaultSource(toolchain.KindGAS) {
+		t.Fatal("initial ActiveContent does not match GAS default source")
+	}
+
+	// CycleAssembler on unmodified scratch tab replaces template & bumps DocVersion.
+	if next, ok := ctrl.CycleAssembler(); !ok || next != toolchain.KindNASM {
+		t.Fatalf("CycleAssembler() = (%q, %v), want (nasm, true)", next, ok)
+	}
+	afterCycle := ctrl.Snapshot()
+	if afterCycle.DocVersion != 2 {
+		t.Fatalf("DocVersion after unmodified scratch cycle = %d, want 2", afterCycle.DocVersion)
+	}
+	if len(afterCycle.Tabs) != 1 || afterCycle.Tabs[0].Title != "main.asm" || afterCycle.Tabs[0].Dirty {
+		t.Fatalf("Tabs after cycle = %+v, want clean main.asm", afterCycle.Tabs)
+	}
+
+	// Dirty scratch tab must NOT be overwritten by CycleAssembler.
+	ctrl.UpdateActiveContent("; custom unsaved scratch\n")
+	dirtySnap := ctrl.Snapshot()
+	if dirtySnap.DocVersion != 2 {
+		t.Fatalf("UpdateActiveContent bumped DocVersion to %d, want 2", dirtySnap.DocVersion)
+	}
+	if !dirtySnap.Tabs[0].Dirty {
+		t.Fatal("expected scratch tab Dirty = true after UpdateActiveContent")
+	}
+	if next, ok := ctrl.CycleAssembler(); !ok || next != toolchain.KindGAS {
+		t.Fatalf("second CycleAssembler() = (%q, %v), want (gas, true)", next, ok)
+	}
+	if got := ctrl.Snapshot().ActiveContent; got != "; custom unsaved scratch\n" {
+		t.Fatalf("CycleAssembler overwrote dirty scratch content: got %q", got)
+	}
+
+	// Open workspace folder asynchronously and verify project/tree/entry state.
+	ctrl.SetSessionPath(sessionPath)
+	ctrl.OpenFolder(wsDir)
+	waitUntil(t, 2*time.Second, "OpenFolder completion", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot == evalWsDir
+	})
+
+	snap := ctrl.Snapshot()
+	if snap.WorkspaceName != filepath.Base(evalWsDir) {
+		t.Fatalf("WorkspaceName = %q, want %q", snap.WorkspaceName, filepath.Base(evalWsDir))
+	}
+	if snap.FileTree == nil || len(snap.FileTree.Children) == 0 {
+		t.Fatalf("expected non-empty FileTree, got %+v", snap.FileTree)
+	}
+	if snap.Project.EntryFile != "main.asm" || snap.Project.Assembler != "nasm" || !slices.Equal(snap.Project.IncludePaths, []string{"inc"}) {
+		t.Fatalf("unexpected Project = %+v", snap.Project)
+	}
+	if snap.Assembler != toolchain.KindNASM {
+		t.Fatalf("Assembler = %q, want nasm from .asmide.json", snap.Assembler)
+	}
+	if snap.ActiveTabID != "main.asm" || snap.ActiveRelPath != "main.asm" || snap.ActiveContent != "; main entry\n" {
+		t.Fatalf("active tab = (%q, %q, %q), want main.asm", snap.ActiveTabID, snap.ActiveRelPath, snap.ActiveContent)
+	}
+	if len(snap.Tabs) != 1 || !snap.Tabs[0].IsEntry || snap.Tabs[0].Dirty || snap.Tabs[0].Scratch {
+		t.Fatalf("Tabs after OpenFolder = %+v, want single clean IsEntry main.asm", snap.Tabs)
+	}
+	// Mutating deep-copied snapshot fields must not affect live controller state.
+	snap.Project.IncludePaths[0] = "mutated"
+	snap.FileTree.Name = "mutated"
+	if ctrl.Snapshot().Project.IncludePaths[0] != "inc" || ctrl.Snapshot().FileTree.Name == "mutated" {
+		t.Fatal("Snapshot().Project or FileTree was not deep-copied")
+	}
+
+	// UpdateActiveContent marks Dirty without changing DocVersion; invalidation fires only when Dirty flips.
+	docVerBeforeEdit := snap.DocVersion
+	invBeforeEdit := invalidations.Load()
+	ctrl.UpdateActiveContent("; edited entry\n")
+	editedSnap := ctrl.Snapshot()
+	if editedSnap.DocVersion != docVerBeforeEdit {
+		t.Fatalf("UpdateActiveContent changed DocVersion from %d to %d", docVerBeforeEdit, editedSnap.DocVersion)
+	}
+	if !editedSnap.Tabs[0].Dirty || editedSnap.ActiveContent != "; edited entry\n" {
+		t.Fatalf("edited state = (dirty=%v, content=%q)", editedSnap.Tabs[0].Dirty, editedSnap.ActiveContent)
+	}
+	if invalidations.Load() <= invBeforeEdit {
+		t.Fatal("expected notify when Dirty flipped false -> true")
+	}
+	invWhileDirty := invalidations.Load()
+	ctrl.UpdateActiveContent("; edited entry 2\n")
+	if invalidations.Load() != invWhileDirty {
+		t.Fatal("expected no redraw notification when Dirty stayed true")
+	}
+
+	// SaveActiveTab writes atomically to disk and clears Dirty.
+	if err := ctrl.SaveActiveTab(); err != nil {
+		t.Fatalf("SaveActiveTab() error = %v", err)
+	}
+	diskBytes, err := os.ReadFile(filepath.Join(wsDir, "main.asm"))
+	if err != nil {
+		t.Fatalf("ReadFile main.asm: %v", err)
+	}
+	if string(diskBytes) != "; edited entry 2\n" {
+		t.Fatalf("saved main.asm = %q, want %q", string(diskBytes), "; edited entry 2\n")
+	}
+	if ctrl.Snapshot().Tabs[0].Dirty {
+		t.Fatal("expected Dirty = false after SaveActiveTab")
+	}
+
+	// CreateFile with templateID creates file, opens tab, and bumps DocVersion.
+	docVerBeforeCreate := ctrl.Snapshot().DocVersion
+	if err := ctrl.CreateFile("sub/util.s", "gas-start"); err != nil {
+		t.Fatalf("CreateFile() error = %v", err)
+	}
+	afterCreate := ctrl.Snapshot()
+	if afterCreate.ActiveTabID != "sub/util.s" || afterCreate.DocVersion <= docVerBeforeCreate {
+		t.Fatalf("after CreateFile: ActiveTabID=%q DocVersion=%d (prev %d)", afterCreate.ActiveTabID, afterCreate.DocVersion, docVerBeforeCreate)
+	}
+	gasTpl, _ := toolchain.TemplateByID("gas-start")
+	if afterCreate.ActiveContent != gasTpl.Source {
+		t.Fatal("CreateFile did not populate gas-start template source")
+	}
+
+	// RenameFile moves on disk, updates open tab in place, and bumps DocVersion.
+	docVerBeforeRename := afterCreate.DocVersion
+	if err := ctrl.RenameFile("sub/util.s", "sub/math.s"); err != nil {
+		t.Fatalf("RenameFile() error = %v", err)
+	}
+	afterRename := ctrl.Snapshot()
+	if afterRename.ActiveTabID != "sub/math.s" || afterRename.DocVersion <= docVerBeforeRename {
+		t.Fatalf("after RenameFile: ActiveTabID=%q DocVersion=%d (prev %d)", afterRename.ActiveTabID, afterRename.DocVersion, docVerBeforeRename)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "sub", "math.s")); err != nil {
+		t.Fatalf("expected renamed file on disk: %v", err)
+	}
+
+	// OpenFile, SelectTab, CloseTab, and verify session.json persistence.
+	if err := ctrl.OpenFile("inc/defs.inc"); err != nil {
+		t.Fatalf("OpenFile(inc/defs.inc) error = %v", err)
+	}
+	if got := ctrl.Snapshot().ActiveTabID; got != "inc/defs.inc" {
+		t.Fatalf("ActiveTabID = %q, want inc/defs.inc", got)
+	}
+
+	docVerBeforeSelect := ctrl.Snapshot().DocVersion
+	if !ctrl.SelectTab("main.asm") {
+		t.Fatal("SelectTab(main.asm) = false, want true")
+	}
+	if got := ctrl.Snapshot().DocVersion; got != docVerBeforeSelect+1 {
+		t.Fatalf("DocVersion after SelectTab = %d, want %d", got, docVerBeforeSelect+1)
+	}
+	// Selecting already-active tab must not bump DocVersion.
+	if !ctrl.SelectTab("main.asm") {
+		t.Fatal("SelectTab(main.asm) second call = false, want true")
+	}
+	if got := ctrl.Snapshot().DocVersion; got != docVerBeforeSelect+1 {
+		t.Fatalf("DocVersion bumped on same-tab SelectTab: got %d, want %d", got, docVerBeforeSelect+1)
+	}
+
+	if !ctrl.CloseTab("sub/math.s") {
+		t.Fatal("CloseTab(sub/math.s) = false, want true")
+	}
+
+	sess, warns, err := workspace.LoadSession(sessionPath)
+	if err != nil {
+		t.Fatalf("LoadSession error = %v", err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("LoadSession warnings = %v, want none", warns)
+	}
+	if sess.LastFolder != evalWsDir {
+		t.Fatalf("session.LastFolder = %q, want %q", sess.LastFolder, evalWsDir)
+	}
+	if !slices.Equal(sess.OpenTabs, []string{"main.asm", "inc/defs.inc"}) {
+		t.Fatalf("session.OpenTabs = %v, want [main.asm inc/defs.inc]", sess.OpenTabs)
+	}
+	if sess.ActiveTab != "main.asm" {
+		t.Fatalf("session.ActiveTab = %q, want main.asm", sess.ActiveTab)
+	}
+
+	// RefreshWorkspace picks up files added externally on disk.
+	if err := os.WriteFile(filepath.Join(wsDir, "extra.s"), []byte("nop\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile extra.s: %v", err)
+	}
+	ctrl.RefreshWorkspace()
+	waitUntil(t, 2*time.Second, "RefreshWorkspace sees extra.s", func() bool {
+		tree := ctrl.Snapshot().FileTree
+		if tree == nil {
+			return false
+		}
+		return slices.ContainsFunc(tree.Children, func(n *workspace.FileNode) bool {
+			return n.RelPath == "extra.s"
+		})
+	})
+
+	// Closing all remaining tabs creates a fallback scratch tab.
+	ctrl.CloseTab("main.asm")
+	ctrl.CloseTab("inc/defs.inc")
+	fallbackSnap := ctrl.Snapshot()
+	if len(fallbackSnap.Tabs) != 1 || !fallbackSnap.Tabs[0].Scratch {
+		t.Fatalf("Tabs after closing all = %+v, want fallback scratch tab", fallbackSnap.Tabs)
+	}
+}
+
+func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "proj-build")
+	if err := os.MkdirAll(filepath.Join(wsDir, "src"), 0o755); err != nil {
+		t.Fatalf("MkdirAll src: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(wsDir, "inc"), 0o755); err != nil {
+		t.Fatalf("MkdirAll inc: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "src", "main.s"), []byte("# entry source\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile main.s: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "inc", "defs.inc"), []byte("# header\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile defs.inc: %v", err)
+	}
+	if err := workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
+		Assembler:      "gas",
+		EntryFile:      "src/main.s",
+		IncludePaths:   []string{"inc", "common"},
+		Args:           []string{"alpha", "beta"},
+		ExtraAsmFlags:  []string{"--warn"},
+		ExtraLinkFlags: []string{"-z", "noexecstack"},
+		LinkLibc:       true,
+	}); err != nil {
+		t.Fatalf("SaveProjectConfig: %v", err)
+	}
+	evalWsDir, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+
+	backend := &fakeBackend{
+		kind:      toolchain.KindGAS,
+		available: true,
+		baseDir:   tmp,
+		buildFn: func(_ context.Context, req toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+			dir, err := os.MkdirTemp(tmp, "proj-run-*")
+			if err != nil {
+				return nil, err
+			}
+			binPath := filepath.Join(dir, "prog")
+			script := "#!/bin/sh\nprintf 'args=%s|%s pwd=%s\\n' \"$1\" \"$2\" \"$PWD\"\n"
+			if err := os.WriteFile(binPath, []byte(script), 0o700); err != nil {
+				_ = os.RemoveAll(dir)
+				return nil, err
+			}
+			return &toolchain.BuildResult{
+				Assembler:  toolchain.KindGAS,
+				WorkDir:    dir,
+				SourcePath: req.SourcePath,
+				BinaryPath: binPath,
+				BinarySize: 2048,
+				BuildTime:  3 * time.Millisecond,
+			}, nil
+		},
+	}
+	dbg := &fakeDebugEngine{
+		available: true,
+		startSnap: debug.Snapshot{
+			Running: true,
+			Line:    1,
+			RIP:     0x401000,
+		},
+	}
+
+	ctrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{backend},
+		dbg,
+		nil,
+	)
+	defer ctrl.Close()
+
+	ctrl.OpenFolder(wsDir)
+	waitUntil(t, 2*time.Second, "OpenFolder ready", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "src/main.s"
+	})
+
+	// 1. Clean workspace file builds directly from SourcePath with project config flags and runs with Args/WorkDir.
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	waitUntil(t, 2*time.Second, "RunBuildAndExec workspace project", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+
+	req := backend.getLastReq()
+	wantEntryAbs := filepath.Join(evalWsDir, "src", "main.s")
+	if req.Source != "" {
+		t.Fatalf("clean workspace file req.Source = %q, want empty (direct disk path)", req.Source)
+	}
+	if req.SourcePath != wantEntryAbs {
+		t.Fatalf("req.SourcePath = %q, want %q", req.SourcePath, wantEntryAbs)
+	}
+	if req.WorkDir != evalWsDir {
+		t.Fatalf("req.WorkDir = %q, want %q", req.WorkDir, evalWsDir)
+	}
+	if !slices.Equal(req.IncludePaths, []string{"inc", "common"}) {
+		t.Fatalf("req.IncludePaths = %v, want [inc common]", req.IncludePaths)
+	}
+	if !slices.Equal(req.ExtraAsm, []string{"--warn"}) {
+		t.Fatalf("req.ExtraAsm = %v, want [--warn]", req.ExtraAsm)
+	}
+	if !slices.Equal(req.ExtraLink, []string{"-z", "noexecstack"}) {
+		t.Fatalf("req.ExtraLink = %v, want [-z noexecstack]", req.ExtraLink)
+	}
+	if !req.LinkLibc {
+		t.Fatal("req.LinkLibc = false, want true")
+	}
+
+	wantOutLine := fmt.Sprintf("stdout │ args=alpha|beta pwd=%s", evalWsDir)
+	if !slices.Contains(ctrl.Snapshot().Logs, wantOutLine) {
+		t.Fatalf("expected stdout %q in logs, got %v", wantOutLine, ctrl.Snapshot().Logs)
+	}
+
+	// 2. StartDebug forwards Args and WorkDir in LaunchSpec.
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "StartDebug project", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.Debugging
+	})
+	spec := dbg.getLastSpec()
+	if !slices.Equal(spec.Args, []string{"alpha", "beta"}) {
+		t.Fatalf("LaunchSpec.Args = %v, want [alpha beta]", spec.Args)
+	}
+	if spec.WorkDir != evalWsDir {
+		t.Fatalf("LaunchSpec.WorkDir = %q, want %q", spec.WorkDir, evalWsDir)
+	}
+	ctrl.StopDebug()
+
+	// 3. Active .inc header falls back to project EntryFile (clean on disk).
+	if err := ctrl.OpenFile("inc/defs.inc"); err != nil {
+		t.Fatalf("OpenFile(inc/defs.inc) error = %v", err)
+	}
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	waitUntil(t, 2*time.Second, "RunBuildAndExec from .inc tab", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+	incReq := backend.getLastReq()
+	if incReq.SourcePath != wantEntryAbs || incReq.Source != "" {
+		t.Fatalf(".inc fallback BuildRequest = (SourcePath=%q, Source=%q), want (%q, \"\")", incReq.SourcePath, incReq.Source, wantEntryAbs)
+	}
+
+	// 4. Active .inc header uses open dirty EntryFile buffer if EntryFile has unsaved edits.
+	ctrl.SelectTab("src/main.s")
+	ctrl.UpdateActiveContent("# dirty entry buffer\n")
+	ctrl.SelectTab("inc/defs.inc")
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	waitUntil(t, 2*time.Second, "RunBuildAndExec from .inc with dirty entry", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+	dirtyIncReq := backend.getLastReq()
+	if dirtyIncReq.SourcePath != wantEntryAbs || dirtyIncReq.Source != "# dirty entry buffer\n" {
+		t.Fatalf("dirty entry .inc fallback = (SourcePath=%q, Source=%q), want (%q, dirty)", dirtyIncReq.SourcePath, dirtyIncReq.Source, wantEntryAbs)
+	}
+
+	// 5. NewScratchTab("gas-main") sets LinkLibc: true even without a workspace/.asmide.json,
+	//    and NewScratchTab("nasm-main") switches active assembler to NASM when available.
+	scratchBackend := &fakeBackend{
+		kind:      toolchain.KindGAS,
+		available: true,
+		baseDir:   tmp,
+		buildFn:   backend.buildFn,
+	}
+	scratchNasm := &fakeBackend{
+		kind:      toolchain.KindNASM,
+		available: true,
+		baseDir:   tmp,
+		buildFn:   backend.buildFn,
+	}
+	scratchCtrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{scratchBackend, scratchNasm},
+		nil,
+		nil,
+	)
+	defer scratchCtrl.Close()
+
+	doc := scratchCtrl.NewScratchTab("gas-main")
+	if !doc.Scratch || doc.Title != "main.s" {
+		t.Fatalf("NewScratchTab(gas-main) = %+v", doc)
+	}
+	scratchCtrl.RunBuildAndExec("")
+	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-main scratch", func() bool {
+		s := scratchCtrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+	scratchReq := scratchBackend.getLastReq()
+	if !scratchReq.LinkLibc {
+		t.Fatal("NewScratchTab(gas-main) did not set BuildRequest.LinkLibc = true")
+	}
+	if scratchReq.Source != doc.Content {
+		t.Fatal("NewScratchTab(gas-main) did not build scratch tab source")
+	}
+
+	nasmDoc := scratchCtrl.NewScratchTab("nasm-main")
+	if !nasmDoc.Scratch || nasmDoc.Title != "main.asm" {
+		t.Fatalf("NewScratchTab(nasm-main) = %+v", nasmDoc)
+	}
+	if got := scratchCtrl.Snapshot().Assembler; got != toolchain.KindNASM {
+		t.Fatalf("Assembler after NewScratchTab(nasm-main) = %q, want nasm", got)
+	}
+}
+
+func TestControllerStartupSessionRestore(t *testing.T) {
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "restored-ws")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "main.s"), []byte("# main\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile main.s: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "helper.s"), []byte("# helper\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile helper.s: %v", err)
+	}
+	evalWsDir, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+
+	sessionPath := filepath.Join(tmp, "session.json")
+	if err := workspace.SaveSession(sessionPath, workspace.SessionState{
+		LastFolder: wsDir,
+		OpenTabs:   []string{"main.s", "helper.s"},
+		ActiveTab:  "helper.s",
+	}); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+
+	ctrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}},
+		nil,
+		nil,
+	)
+	defer ctrl.Close()
+
+	ctrl.SetSessionPath(sessionPath)
+	ctrl.RestoreSession()
+
+	waitUntil(t, 2*time.Second, "RestoreSession completion", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot == evalWsDir
+	})
+
+	snap := ctrl.Snapshot()
+	if snap.ActiveTabID != "helper.s" || snap.ActiveContent != "# helper\n" {
+		t.Fatalf("restored active tab = (%q, %q), want helper.s", snap.ActiveTabID, snap.ActiveContent)
+	}
+	var tabIDs []string
+	for _, tab := range snap.Tabs {
+		tabIDs = append(tabIDs, tab.ID)
+	}
+	if !slices.Equal(tabIDs, []string{"main.s", "helper.s"}) {
+		t.Fatalf("restored Tabs = %v, want [main.s helper.s]", tabIDs)
+	}
+
+	// Missing folder in session must leave default scratch tab untouched.
+	missingSession := filepath.Join(tmp, "missing-session.json")
+	if err := workspace.SaveSession(missingSession, workspace.SessionState{
+		LastFolder: filepath.Join(tmp, "does-not-exist"),
+		OpenTabs:   []string{"main.s"},
+		ActiveTab:  "main.s",
+	}); err != nil {
+		t.Fatalf("SaveSession missing: %v", err)
+	}
+	ctrl2 := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}},
+		nil,
+		nil,
+	)
+	defer ctrl2.Close()
+
+	ctrl2.SetSessionPath(missingSession)
+	ctrl2.RestoreSession()
+	waitUntil(t, 2*time.Second, "missing session warning logged", func() bool {
+		return slices.ContainsFunc(ctrl2.Snapshot().Logs, func(ln string) bool {
+			return strings.Contains(ln, "[workspace]")
+		})
+	})
+	snap2 := ctrl2.Snapshot()
+	if snap2.WorkspaceRoot != "" {
+		t.Fatalf("WorkspaceRoot = %q, want empty when restored folder missing", snap2.WorkspaceRoot)
+	}
+	if len(snap2.Tabs) != 1 || !snap2.Tabs[0].Scratch {
+		t.Fatalf("Tabs = %+v, want initial scratch tab untouched", snap2.Tabs)
+	}
+}
+
+func TestControllerOpenPathFileAndDir(t *testing.T) {
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "open-path")
+	subDir := filepath.Join(wsDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "a.s"), []byte("# a\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile a.s: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "b.s"), []byte("# b\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile b.s: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "other.s"), []byte("# other\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile other.s: %v", err)
+	}
+	evalWsDir, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	evalSubDir := filepath.Join(evalWsDir, "sub")
+
+	ctrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}},
+		nil,
+		nil,
+	)
+	defer ctrl.Close()
+
+	// OpenPath with a regular file opens its parent folder and focuses that file.
+	ctrl.OpenPath(filepath.Join(wsDir, "b.s"))
+	waitUntil(t, 2*time.Second, "OpenPath file completion", func() bool {
+		s := ctrl.Snapshot()
+		return s.WorkspaceRoot == evalWsDir && s.ActiveTabID == "b.s"
+	})
+	if got := ctrl.Snapshot().ActiveContent; got != "# b\n" {
+		t.Fatalf("ActiveContent = %q, want %q", got, "# b\n")
+	}
+
+	// OpenPath with a directory opens that directory and its first assembly file.
+	ctrl.OpenPath(subDir)
+	waitUntil(t, 2*time.Second, "OpenPath dir completion", func() bool {
+		s := ctrl.Snapshot()
+		return s.WorkspaceRoot == evalSubDir && s.ActiveTabID == "other.s"
+	})
+	if got := ctrl.Snapshot().ActiveContent; got != "# other\n" {
+		t.Fatalf("ActiveContent = %q, want %q", got, "# other\n")
 	}
 }
