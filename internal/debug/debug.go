@@ -1,5 +1,5 @@
 // Package debug defines the headless debugger engine interface and provides
-// the Linux GDB/MI2 implementation for stepping, register/RFLAGS inspection,
+// the Linux GDB/MI3 implementation for stepping, register/RFLAGS inspection,
 // stack reads, and target memory inspection.
 //
 // It intentionally contains zero UI or rendering imports so debugging logic
@@ -46,7 +46,8 @@ type Snapshot struct {
 	Running    bool
 	Exited     bool
 	ExitCode   int
-	Line       int // 1-based source line (0 if unavailable)
+	Line       int    // 1-based source line (0 if unavailable)
+	File       string // frame fullname; "" when the stop has no source
 	RIP        uint64
 	RSP        uint64
 	RBP        uint64
@@ -57,19 +58,26 @@ type Snapshot struct {
 	TargetOut  string
 }
 
-// LaunchSpec specifies the compiled binary, primary source file, initial
-// 1-based breakpoint line numbers, and optional inferior runtime arguments
-// and working directory used to start a debug session.
+// Breakpoint is one source-line breakpoint requested at launch.
+type Breakpoint struct {
+	File string // absolute path as compiled into the debug info
+	Line int    // 1-based source line
+}
+
+// LaunchSpec specifies the compiled binary, initial file:line breakpoints, and
+// the optional runtime environment used to start a debug session.
 type LaunchSpec struct {
 	BinaryPath  string
-	SourcePath  string
-	Breakpoints []int
+	Breakpoints []Breakpoint
 	Args        []string // optional command-line arguments passed to the debugged binary
 	WorkDir     string   // optional working directory for the debugged binary
+	TTY         string   // inferior terminal path for -inferior-tty-set; "" = GDB's own
+	Syntax      string   // "intel" or "att" for disassembly-flavor; "" = "att"
+	StopAtMain  bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
 }
 
 // Engine controls an interactive native debugger session. Platform-specific
-// backends (such as Linux GDB/MI2 or future LLDB/WinDbg drivers) implement
+// backends (such as Linux GDB/MI3 or future LLDB/WinDbg drivers) implement
 // this interface without exposing debugger protocol details to callers.
 type Engine interface {
 	Available() bool

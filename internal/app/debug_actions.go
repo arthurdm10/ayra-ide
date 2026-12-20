@@ -2,10 +2,12 @@ package app
 
 import (
 	"asm-ide/internal/debug"
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 )
@@ -137,12 +139,22 @@ func (c *Controller) StartDebug(src string) {
 		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
 		defer cancelStart()
 
+		launchBPs := make([]debug.Breakpoint, len(bps))
+		for i, l := range bps {
+			launchBPs[i] = debug.Breakpoint{File: br.SourcePath, Line: l}
+		}
+		syntax := ""
+		if lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
+			syntax = "intel"
+		}
+
 		snap, err := dbg.Start(startCtx, debug.LaunchSpec{
 			BinaryPath:  br.BinaryPath,
-			SourcePath:  br.SourcePath,
-			Breakpoints: bps,
+			Breakpoints: launchBPs,
 			Args:        runArgs,
 			WorkDir:     workDir,
+			Syntax:      syntax,
+			StopAtMain:  req.LinkLibc,
 		})
 		if err != nil {
 			_ = br.Cleanup()
@@ -335,4 +347,15 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	out.Flags = slices.Clone(in.Flags)
 	out.Stack = slices.Clone(in.Stack)
 	return out
+}
+
+// debugSyntaxSource returns the text used to detect the assembly syntax flavor:
+// the in-memory build source when there is one, otherwise the saved file the
+// build compiled. Read failures yield "", which detects as the default flavor.
+func debugSyntaxSource(buildSrc, path string) string {
+	if buildSrc != "" {
+		return buildSrc
+	}
+	b, _ := os.ReadFile(path)
+	return string(b)
 }

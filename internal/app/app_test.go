@@ -128,10 +128,12 @@ func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
 	defer e.mu.Unlock()
 	return debug.LaunchSpec{
 		BinaryPath:  e.lastSpec.BinaryPath,
-		SourcePath:  e.lastSpec.SourcePath,
 		Breakpoints: slices.Clone(e.lastSpec.Breakpoints),
 		Args:        slices.Clone(e.lastSpec.Args),
 		WorkDir:     e.lastSpec.WorkDir,
+		TTY:         e.lastSpec.TTY,
+		Syntax:      e.lastSpec.Syntax,
+		StopAtMain:  e.lastSpec.StopAtMain,
 	}
 }
 
@@ -143,10 +145,12 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (debug
 	defer e.mu.Unlock()
 	e.lastSpec = debug.LaunchSpec{
 		BinaryPath:  spec.BinaryPath,
-		SourcePath:  spec.SourcePath,
 		Breakpoints: slices.Clone(spec.Breakpoints),
 		Args:        slices.Clone(spec.Args),
 		WorkDir:     spec.WorkDir,
+		TTY:         spec.TTY,
+		Syntax:      spec.Syntax,
+		StopAtMain:  spec.StopAtMain,
 	}
 	return e.startSnap, e.startErr
 }
@@ -357,6 +361,21 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 	}
 }
 
+func TestControllerStartDebugIntelSyntax(t *testing.T) {
+	backend := &fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: t.TempDir()}
+	dbg := &fakeDebugEngine{available: true, startSnap: debug.Snapshot{Running: true, Line: 1}}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, func() {})
+
+	ctrl.StartDebug("mov rax, 1\n")
+	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.Debugging
+	})
+	if got := dbg.getLastSpec().Syntax; got != "intel" {
+		t.Fatalf("LaunchSpec.Syntax = %q, want intel", got)
+	}
+}
+
 func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	tmp := t.TempDir()
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
@@ -440,8 +459,13 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	if snap.Debug.RIP != 0x401000 {
 		t.Fatalf("Debug.RIP = 0x%x, want 0x401000", snap.Debug.RIP)
 	}
-	if gotBPs := dbg.getLastSpec().Breakpoints; !slices.Equal(gotBPs, []int{12}) {
-		t.Fatalf("LaunchSpec.Breakpoints = %v, want [12]", gotBPs)
+	wantBPs := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 12}}
+	spec := dbg.getLastSpec()
+	if !slices.Equal(spec.Breakpoints, wantBPs) {
+		t.Fatalf("LaunchSpec.Breakpoints = %v, want %v", spec.Breakpoints, wantBPs)
+	}
+	if spec.Syntax != "" || spec.StopAtMain {
+		t.Fatalf("LaunchSpec Syntax/StopAtMain = %q/%v, want \"\"/false", spec.Syntax, spec.StopAtMain)
 	}
 	if got := dbg.startCalls.Load(); got != 1 {
 		t.Fatalf("startCalls = %d, want 1", got)

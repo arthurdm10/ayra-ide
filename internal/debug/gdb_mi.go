@@ -135,7 +135,7 @@ func (s *gdbSession) close() {
 	s.opMu.Unlock()
 }
 
-// GDBEngine implements Engine by driving GNU GDB over its MI2 machine
+// GDBEngine implements Engine by driving GNU GDB over its MI3 machine
 // interface. All exported methods are safe for concurrent use, and Stop can
 // interrupt an in-flight Start, StepInstruction, NextInstruction, Continue,
 // or ReadMemory call without deadlocking.
@@ -172,9 +172,9 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 	e.sessMu.Unlock()
 }
 
-// Start launches gdb in MI2 mode for spec.BinaryPath, sets an entry breakpoint
-// at _start (falling back to main) plus any requested line breakpoints, runs
-// until the first stop, and returns the initial CPU snapshot.
+// Start launches gdb in MI3 mode for spec.BinaryPath, applies the startup
+// settings and spec.Breakpoints, runs to the first stop (the first instruction
+// via starti, or main for libc builds), and returns the initial CPU snapshot.
 //
 // The provided ctx bounds session startup; canceling ctx after Start returns
 // does not terminate the running session (call Stop to end it).
@@ -202,7 +202,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 	// Terminate any previous session before spawning a fresh GDB process.
 	e.Stop()
 
-	cmd := exec.Command("gdb", "--interpreter=mi2", "--quiet", "--nx", "--", spec.BinaryPath)
+	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
 	configureProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()
@@ -290,15 +290,16 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 	}
 	s.regNames = parseQuotedList(regRes)
 
-	// Always break at entry so callers can inspect and single-step immediately.
-	if _, _, err := s.command("-break-insert _start"); err != nil {
-		_, _, _ = s.command("-break-insert main")
+	for _, mi := range startupCommands(spec) {
+		if _, _, err := s.command(mi); err != nil && !optionalStartup(mi) {
+			return fail(fmt.Errorf("gdb setup %q: %w", mi, err))
+		}
 	}
-	if spec.SourcePath != "" {
-		for _, line := range spec.Breakpoints {
-			if line > 0 {
-				_, _, _ = s.command(fmt.Sprintf("-break-insert --source %s --line %d", strconv.Quote(spec.SourcePath), line))
-			}
+
+	// A failed insert is skipped; breakpoint error reporting is a later task.
+	for _, bp := range spec.Breakpoints {
+		if bp.File != "" && bp.Line > 0 {
+			_, _, _ = s.command(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
 		}
 	}
 
@@ -316,7 +317,13 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 		}
 	}
 
-	snap, exited, err := s.execAndWait("-exec-run")
+	entry := entryCommands(spec)
+	for _, mi := range entry[:len(entry)-1] {
+		if _, _, err := s.command(mi); err != nil {
+			return fail(fmt.Errorf("gdb entry %q: %w", mi, err))
+		}
+	}
+	snap, exited, err := s.execAndWait(entry[len(entry)-1])
 	if err != nil {
 		return fail(err)
 	}
@@ -485,9 +492,10 @@ func (s *gdbSession) execAndWait(mi string) (snap Snapshot, exited bool, err err
 		return Snapshot{Exited: true, StopReason: "eof"}, true, nil
 	}
 
-	reason := extractField(stoppedLine, "reason")
+	reason := stopReason(stoppedLine)
 	snap = Snapshot{
 		Running:    true,
+		File:       extractField(stoppedLine, "fullname"),
 		StopReason: reason,
 		TargetOut:  targetBuf.String(),
 	}
@@ -511,7 +519,7 @@ func (s *gdbSession) execAndWait(mi string) (snap Snapshot, exited bool, err err
 	}
 
 	// Read live GPRs, RIP, and RFLAGS.
-	regLine, _, err := s.command("-data-list-register-values x")
+	regLine, _, err := s.command("-data-list-register-values --skip-unavailable x")
 	if err != nil {
 		return Snapshot{}, false, fmt.Errorf("read registers: %w", err)
 	}
@@ -566,6 +574,52 @@ func (s *gdbSession) execAndWait(mi string) (snap Snapshot, exited bool, err err
 	}
 
 	return snap, false, nil
+}
+
+// startupCommands returns the MI commands that configure GDB before the
+// inferior runs. Failures of the style and debuginfod settings are tolerated
+// (see optionalStartup) because older GDB releases lack them.
+func startupCommands(spec LaunchSpec) []string {
+	flavor := "att"
+	if spec.Syntax == "intel" {
+		flavor = "intel"
+	}
+	cmds := []string{
+		"-gdb-set style enabled off",
+		"-gdb-set debuginfod enabled off",
+		"-gdb-set confirm off",
+		"-gdb-set pagination off",
+		"-gdb-set disassembly-flavor " + flavor,
+	}
+	if spec.TTY != "" {
+		cmds = append(cmds, "-inferior-tty-set "+miQuote(spec.TTY))
+	}
+	return cmds
+}
+
+// optionalStartup reports whether a failing startup command may be ignored.
+func optionalStartup(mi string) bool {
+	return strings.HasPrefix(mi, "-gdb-set style ") || strings.HasPrefix(mi, "-gdb-set debuginfod ")
+}
+
+// entryCommands returns the commands that start the inferior. All but the last
+// only configure; the last resumes the inferior and is the one that produces
+// the first *stopped record.
+func entryCommands(spec LaunchSpec) []string {
+	if spec.StopAtMain {
+		return []string{"-break-insert -t main", "-exec-run"}
+	}
+	return []string{`-interpreter-exec console "starti"`}
+}
+
+// stopReason extracts the stop reason from a *stopped record. The initial
+// starti stop is reported by GDB as a "signal 0" stop, which is mapped to
+// "entry"; a record without a reason yields "".
+func stopReason(line string) string {
+	if extractField(line, "signal-name") == "0" {
+		return "entry"
+	}
+	return extractField(line, "reason")
 }
 
 func (s *gdbSession) drainPrompt() {

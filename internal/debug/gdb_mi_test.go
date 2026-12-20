@@ -214,3 +214,43 @@ func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupCommands(t *testing.T) {
+	got := startupCommands(LaunchSpec{BinaryPath: "/b", TTY: "/dev/pts/7", Syntax: "intel"})
+	want := []string{
+		"-gdb-set style enabled off",
+		"-gdb-set debuginfod enabled off",
+		"-gdb-set confirm off",
+		"-gdb-set pagination off",
+		"-gdb-set disassembly-flavor intel",
+		`-inferior-tty-set "/dev/pts/7"`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if got := startupCommands(LaunchSpec{BinaryPath: "/b"}); slices.Contains(got, `-inferior-tty-set ""`) || !slices.Contains(got, "-gdb-set disassembly-flavor att") {
+		t.Fatalf("defaults wrong: %q", got)
+	}
+}
+
+func TestEntryCommands(t *testing.T) {
+	if got := entryCommands(LaunchSpec{}); !slices.Equal(got, []string{`-interpreter-exec console "starti"`}) {
+		t.Fatal(got)
+	}
+	if got := entryCommands(LaunchSpec{StopAtMain: true}); !slices.Equal(got, []string{"-break-insert -t main", "-exec-run"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestStopReasonEntryAndFile(t *testing.T) {
+	line := `*stopped,reason="signal-received",signal-name="0",signal-meaning="Signal 0",frame={addr="0x401000",func="_start",file="loop.s",fullname="/w/loop.s",line="4"}`
+	if r := stopReason(line); r != "entry" {
+		t.Fatalf("reason %q", r)
+	}
+	if f := extractField(line, "fullname"); f != "/w/loop.s" {
+		t.Fatalf("fullname %q", f)
+	}
+	if r := stopReason(`*stopped,frame={addr="0x401007"}`); r != "" {
+		t.Fatalf("missing reason must be empty, got %q", r)
+	}
+}

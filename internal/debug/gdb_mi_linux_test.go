@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"path/filepath"
@@ -33,7 +34,6 @@ func TestGDBEngineStepAndReadMemory(t *testing.T) {
 
 	snap, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath: br.BinaryPath,
-		SourcePath: br.SourcePath,
 	})
 	if err != nil {
 		t.Fatalf("GDBEngine.Start failed: %v", err)
@@ -42,6 +42,15 @@ func TestGDBEngineStepAndReadMemory(t *testing.T) {
 
 	if !snap.Running || snap.RIP == 0 || snap.RSP == 0 {
 		t.Fatalf("expected running initial snapshot with non-zero RIP/RSP, got %+v", snap)
+	}
+	ef, err := elf.Open(br.BinaryPath)
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	entry := ef.Entry
+	_ = ef.Close()
+	if snap.StopReason != "entry" || snap.File != br.SourcePath || snap.RIP != entry {
+		t.Fatalf("initial stop = reason %q file %q rip 0x%x, want entry %q 0x%x", snap.StopReason, snap.File, snap.RIP, br.SourcePath, entry)
 	}
 	if len(snap.Registers) != len(displayRegOrder) {
 		t.Fatalf("expected %d registers, got %d", len(displayRegOrder), len(snap.Registers))
@@ -144,8 +153,7 @@ func TestGDBEngineLineBreakpoint(t *testing.T) {
 	const bpLine = 24
 	if _, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath:  br.BinaryPath,
-		SourcePath:  br.SourcePath,
-		Breakpoints: []int{bpLine},
+		Breakpoints: []Breakpoint{{File: br.SourcePath, Line: bpLine}},
 	}); err != nil {
 		t.Fatalf("GDBEngine.Start failed: %v", err)
 	}
@@ -202,7 +210,6 @@ func TestGDBEngineConcurrentStopDuringContinue(t *testing.T) {
 
 	if _, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath: br.BinaryPath,
-		SourcePath: br.SourcePath,
 	}); err != nil {
 		t.Fatalf("GDBEngine.Start failed: %v", err)
 	}
@@ -274,7 +281,6 @@ _start:
 
 	snap, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath: br.BinaryPath,
-		SourcePath: br.SourcePath,
 		Args:       []string{"arg1", "arg2"},
 		WorkDir:    t.TempDir(),
 	})
@@ -298,7 +304,6 @@ _start:
 	// Verify an argument containing spaces stays a single argv element (argc == 3).
 	if _, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath: br.BinaryPath,
-		SourcePath: br.SourcePath,
 		Args:       []string{"arg with space", "arg2"},
 	}); err != nil {
 		t.Fatalf("GDBEngine.Start with spaced arg failed: %v", err)
@@ -336,7 +341,6 @@ func TestGDBStartInvalidWorkDirFailsCleanly(t *testing.T) {
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
 	if _, err := eng.Start(t.Context(), LaunchSpec{
 		BinaryPath: br.BinaryPath,
-		SourcePath: br.SourcePath,
 		WorkDir:    missingDir,
 	}); err == nil {
 		eng.Stop()
