@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -31,12 +33,16 @@ const (
 	KindNASM Kind = "nasm"
 )
 
-// BuildRequest describes the source code and optional extra assembler/linker
-// flags passed to a Backend.
+// BuildRequest describes the assembly source, include search directories,
+// linker mode, and optional extra assembler/linker flags passed to a Backend.
 type BuildRequest struct {
-	Source    string
-	ExtraAsm  []string
-	ExtraLink []string
+	Source       string   // source text; when empty and SourcePath set, SourcePath is assembled directly from disk
+	SourcePath   string   // optional on-disk file path (absolute) of the document being built
+	WorkDir      string   // optional workspace root used to resolve relative IncludePaths
+	IncludePaths []string // extra include search dirs (-I); relative entries resolved against WorkDir
+	ExtraAsm     []string
+	ExtraLink    []string
+	LinkLibc     bool // link with `gcc -no-pie -g` (libc main) instead of `ld`
 }
 
 // BuildResult holds the paths, metadata, and combined tool output produced by
@@ -108,12 +114,20 @@ func (b *limitedBuffer) String() string {
 	return b.buf.String()
 }
 
-// Run executes binaryPath directly without a shell, enforcing timeout when
-// positive, and captures up to 1 MiB each of stdout and stderr along with the
-// process exit code. Non-zero exit codes and execution timeouts are reported
-// in RunResult rather than as Go errors; errors indicate parent cancellation
-// or failure to start or wait on the binary.
+// Run executes binaryPath directly without a shell using no extra arguments
+// and the current working directory. It delegates to RunArgs.
 func Run(parent context.Context, binaryPath string, timeout time.Duration) (*RunResult, error) {
+	return RunArgs(parent, binaryPath, nil, "", timeout)
+}
+
+// RunArgs executes binaryPath directly without a shell, passing args as command
+// line arguments and setting the child process working directory to workDir
+// when non-empty. It enforces timeout when positive and captures up to 1 MiB
+// each of stdout and stderr along with the process exit code. Non-zero exit
+// codes and execution timeouts are reported in RunResult rather than as Go
+// errors; errors indicate parent cancellation or failure to start or wait on
+// the binary.
+func RunArgs(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration) (*RunResult, error) {
 	if binaryPath == "" {
 		return nil, errors.New("binary path is empty")
 	}
@@ -126,7 +140,10 @@ func Run(parent context.Context, binaryPath string, timeout time.Duration) (*Run
 	}
 
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, binaryPath)
+	cmd := exec.CommandContext(ctx, binaryPath, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
 	cmd.WaitDelay = runWaitDelay
 
 	stdout := &limitedBuffer{limit: maxRunOutputBytes}
@@ -160,79 +177,73 @@ func Run(parent context.Context, binaryPath string, timeout time.Duration) (*Run
 	return res, nil
 }
 
-// DefaultSource returns a working Linux x86-64 starter program for kind that
-// sums 1..5 into RAX, prints a greeting, and exits with code 15.
-func DefaultSource(kind Kind) string {
-	if kind == KindNASM {
-		return `; Linux x86-64 (NASM Intel syntax)
-; Click Run to execute, or Debug + Step to inspect registers & RFLAGS!
-
-section .data
-    msg db "Hello from x86-64 Assembly!", 10
-    len equ $ - msg
-
-section .text
-    global _start
-
-_start:
-    ; Sum 1..5 into RAX (result = 15 = 0x0F)
-    xor rax, rax
-    mov rcx, 5
-.sum_loop:
-    add rax, rcx
-    dec rcx
-    jnz .sum_loop
-
-    ; Push result on stack so you can see it in the Stack panel
-    push rax
-
-    ; write(1, msg, len)
-    mov rax, 1
-    mov rdi, 1
-    lea rsi, [rel msg]
-    mov rdx, len
-    syscall
-
-    pop rdi                 ; exit code = 15 (0x0F)
-    mov rax, 60             ; sys_exit
-    syscall
-`
+// resolveIncludeDirs returns a deduplicated, cleaned, ordered list of include
+// search directories derived from req.SourcePath, req.WorkDir, and
+// req.IncludePaths (resolving relative entries against req.WorkDir when set).
+func resolveIncludeDirs(req BuildRequest) []string {
+	var dirs []string
+	seen := make(map[string]struct{})
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		cleaned := filepath.Clean(dir)
+		if _, dup := seen[cleaned]; dup {
+			return
+		}
+		seen[cleaned] = struct{}{}
+		dirs = append(dirs, cleaned)
 	}
 
-	return `# Linux x86-64 (GNU Assembler — Intel syntax)
-# Click Run to execute, or Debug + Step to inspect live registers & RFLAGS!
+	if srcPath := strings.TrimSpace(req.SourcePath); srcPath != "" {
+		add(filepath.Dir(srcPath))
+	}
+	workDir := strings.TrimSpace(req.WorkDir)
+	if workDir != "" {
+		add(workDir)
+	}
+	for _, raw := range req.IncludePaths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) && workDir != "" {
+			p = filepath.Join(workDir, p)
+		}
+		add(p)
+	}
+	return dirs
+}
 
-.intel_syntax noprefix
+// formatIncludeArgs formats include search directories as assembler -I flags.
+// NASM requires a trailing path separator on -I paths to join filenames reliably.
+func formatIncludeArgs(kind Kind, dirs []string) []string {
+	if len(dirs) == 0 {
+		return nil
+	}
+	args := make([]string, 0, len(dirs)*2)
+	sep := string(os.PathSeparator)
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		if kind == KindNASM && !os.IsPathSeparator(dir[len(dir)-1]) {
+			dir += sep
+		}
+		args = append(args, "-I", dir)
+	}
+	return args
+}
 
-.section .data
-msg:
-    .ascii "Hello from x86-64 Assembly!\n"
-    len = . - msg
-
-.section .text
-.global _start
-
-_start:
-    # Sum 1..5 into RAX (result = 15 = 0x0F)
-    xor rax, rax
-    mov rcx, 5
-sum_loop:
-    add rax, rcx
-    dec rcx
-    jnz sum_loop
-
-    # Push result on stack so you can inspect it in the Stack panel
-    push rax
-
-    # write(1, msg, len)
-    mov rax, 1
-    mov rdi, 1
-    lea rsi, [rip + msg]
-    mov rdx, len
-    syscall
-
-    pop rdi                 # exit code = 15 (0x0F)
-    mov rax, 60             # sys_exit
-    syscall
-`
+// tempSourceName sanitizes sourcePath into a safe base filename for staging
+// unsaved source inside a temporary build directory, falling back to "main"+ext.
+func tempSourceName(sourcePath, ext string) string {
+	if sourcePath != "" {
+		base := filepath.Base(sourcePath)
+		if base != "" && base != "." && base != ".." && !strings.ContainsAny(base, `/\`) {
+			return base
+		}
+	}
+	return "main" + ext
 }

@@ -97,3 +97,45 @@ func TestGDBEngineInactiveAndReadMemoryBounds(t *testing.T) {
 		t.Fatalf("expected ErrNotActive on ReadMemory, got %v", err)
 	}
 }
+
+func TestMIQuote(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "empty",
+			in:   "",
+			want: `""`,
+		},
+		{
+			name: "plain",
+			in:   "hello",
+			want: `"hello"`,
+		},
+		{
+			name: "spaces",
+			in:   "hello world",
+			want: `"hello world"`,
+		},
+		{
+			name: "quotes and backslashes",
+			in:   `a"b\c`,
+			want: `"a\"b\\c"`,
+		},
+		{
+			name: "control escapes",
+			in:   "line1\nline2\r\tend",
+			want: `"line1\nline2\r\tend"`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := miQuote(tc.in); got != tc.want {
+				t.Fatalf("miQuote(%q): got %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

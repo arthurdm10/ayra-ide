@@ -291,6 +291,23 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 		}
 	}
 
+	if spec.WorkDir != "" {
+		if _, _, err := s.command("-environment-cd " + miQuote(spec.WorkDir)); err != nil {
+			return fail(fmt.Errorf("set working directory: %w", err))
+		}
+	}
+	if len(spec.Args) > 0 {
+		// Disable shell expansion when supported so arguments are passed verbatim.
+		_, _, _ = s.command("-gdb-set startup-with-shell off")
+		quoted := make([]string, len(spec.Args))
+		for i, arg := range spec.Args {
+			quoted[i] = miQuote(arg)
+		}
+		if _, _, err := s.command("-exec-arguments " + strings.Join(quoted, " ")); err != nil {
+			return fail(fmt.Errorf("set inferior arguments: %w", err))
+		}
+	}
+
 	snap, exited, err := s.execAndWait("-exec-run")
 	if err != nil {
 		return fail(err)
@@ -651,4 +668,29 @@ func unquoteMI(s string) string {
 		return u
 	}
 	return strings.Trim(s, `"`)
+}
+
+// miQuote formats s as a C-style double-quoted GDB/MI2 string argument.
+func miQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for i := range len(s) {
+		switch s[i] {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

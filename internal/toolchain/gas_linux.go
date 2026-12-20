@@ -3,10 +3,12 @@ package toolchain
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -27,7 +29,8 @@ func (GASBackend) Available() bool {
 	return err == nil
 }
 
-// Build assembles req.Source with GNU as (--64 -g) and links an ELF64 binary with ld.
+// Build assembles the requested source with GNU as (--64 -g) and links a
+// non-PIE ELF64 binary with ld (or gcc -no-pie -g when req.LinkLibc is true).
 func (GASBackend) Build(ctx context.Context, req BuildRequest) (*BuildResult, error) {
 	return buildELF64(ctx, KindGAS, ".s", "as", []string{"--64", "-g"}, req)
 }
@@ -48,10 +51,12 @@ func NewLinuxBackends() []Backend {
 	return available
 }
 
-// buildELF64 writes req.Source into a fresh temporary directory, invokes asmBin
-// directly without a shell to emit an ELF64 object file, and links it with ld.
-// The temporary directory is kept intact on BuildResult so debuggers can read
-// the binary and DWARF-referenced source file.
+// buildELF64 prepares the assembly source (assembling req.SourcePath directly
+// when req.Source is empty, or staging req.Source inside a fresh temporary
+// directory), invokes asmBin directly without a shell to emit an ELF64 object
+// file with include paths, and links it with ld or gcc -no-pie -g (LinkLibc).
+// The temporary directory is removed on any error and kept intact on success
+// so debuggers can read the binary and DWARF-referenced source file.
 func buildELF64(
 	ctx context.Context,
 	kind Kind,
@@ -60,23 +65,38 @@ func buildELF64(
 	baseAsmArgs []string,
 	req BuildRequest,
 ) (*BuildResult, error) {
+	if req.Source == "" && strings.TrimSpace(req.SourcePath) == "" {
+		return nil, errors.New("build source and source path are both empty")
+	}
+
 	start := time.Now()
 	workDir, err := os.MkdirTemp("", "asm-ide-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
+	succeeded := false
+	defer func() {
+		if !succeeded {
+			_ = os.RemoveAll(workDir)
+		}
+	}()
 
-	srcPath := filepath.Join(workDir, "main"+ext)
+	var srcPath string
+	if req.Source == "" && req.SourcePath != "" {
+		srcPath = req.SourcePath
+	} else {
+		srcPath = filepath.Join(workDir, tempSourceName(req.SourcePath, ext))
+		if err := os.WriteFile(srcPath, []byte(req.Source), 0o600); err != nil {
+			return nil, fmt.Errorf("write source: %w", err)
+		}
+	}
 	objPath := filepath.Join(workDir, "main.o")
 	binPath := filepath.Join(workDir, "main")
 
-	if err := os.WriteFile(srcPath, []byte(req.Source), 0o600); err != nil {
-		_ = os.RemoveAll(workDir)
-		return nil, fmt.Errorf("write source: %w", err)
-	}
-
-	asmArgs := make([]string, 0, len(baseAsmArgs)+len(req.ExtraAsm)+3)
+	includeArgs := formatIncludeArgs(kind, resolveIncludeDirs(req))
+	asmArgs := make([]string, 0, len(baseAsmArgs)+len(includeArgs)+len(req.ExtraAsm)+3)
 	asmArgs = append(asmArgs, baseAsmArgs...)
+	asmArgs = append(asmArgs, includeArgs...)
 	asmArgs = append(asmArgs, req.ExtraAsm...)
 	asmArgs = append(asmArgs, "-o", objPath, srcPath)
 
@@ -85,7 +105,6 @@ func buildELF64(
 	asmCmd.Stdout = &asmOut
 	asmCmd.Stderr = &asmOut
 	if err := asmCmd.Run(); err != nil {
-		_ = os.RemoveAll(workDir)
 		return &BuildResult{
 			Assembler: kind,
 			BuildLog:  asmOut.String(),
@@ -93,16 +112,34 @@ func buildELF64(
 		}, fmt.Errorf("assemble failed: %w", err)
 	}
 
-	ldArgs := make([]string, 0, len(req.ExtraLink)+3)
-	ldArgs = append(ldArgs, req.ExtraLink...)
-	ldArgs = append(ldArgs, "-o", binPath, objPath)
+	var linkBin string
+	var linkArgs []string
+	if req.LinkLibc {
+		gccPath, err := exec.LookPath("gcc")
+		if err != nil {
+			return &BuildResult{
+				Assembler: kind,
+				BuildLog:  asmOut.String(),
+				BuildTime: time.Since(start),
+			}, fmt.Errorf("link with libc requires gcc on PATH: %w", err)
+		}
+		linkBin = gccPath
+		linkArgs = make([]string, 0, len(req.ExtraLink)+5)
+		linkArgs = append(linkArgs, "-no-pie", "-g")
+		linkArgs = append(linkArgs, req.ExtraLink...)
+		linkArgs = append(linkArgs, "-o", binPath, objPath)
+	} else {
+		linkBin = "ld"
+		linkArgs = make([]string, 0, len(req.ExtraLink)+3)
+		linkArgs = append(linkArgs, req.ExtraLink...)
+		linkArgs = append(linkArgs, "-o", binPath, objPath)
+	}
 
-	ldCmd := exec.CommandContext(ctx, "ld", ldArgs...)
+	ldCmd := exec.CommandContext(ctx, linkBin, linkArgs...)
 	var ldOut bytes.Buffer
 	ldCmd.Stdout = &ldOut
 	ldCmd.Stderr = &ldOut
 	if err := ldCmd.Run(); err != nil {
-		_ = os.RemoveAll(workDir)
 		return &BuildResult{
 			Assembler: kind,
 			BuildLog:  asmOut.String() + ldOut.String(),
@@ -115,6 +152,7 @@ func buildELF64(
 		size = st.Size()
 	}
 
+	succeeded = true
 	return &BuildResult{
 		Assembler:  kind,
 		WorkDir:    workDir,

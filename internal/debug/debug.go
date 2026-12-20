@@ -57,12 +57,15 @@ type Snapshot struct {
 	TargetOut  string
 }
 
-// LaunchSpec specifies the compiled binary, primary source file, and initial
-// 1-based breakpoint line numbers used to start a debug session.
+// LaunchSpec specifies the compiled binary, primary source file, initial
+// 1-based breakpoint line numbers, and optional inferior runtime arguments
+// and working directory used to start a debug session.
 type LaunchSpec struct {
 	BinaryPath  string
 	SourcePath  string
 	Breakpoints []int
+	Args        []string // optional command-line arguments passed to the debugged binary
+	WorkDir     string   // optional working directory for the debugged binary
 }
 
 // Engine controls an interactive native debugger session. Platform-specific

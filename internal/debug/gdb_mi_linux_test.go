@@ -241,3 +241,72 @@ func TestGDBEngineConcurrentStopDuringContinue(t *testing.T) {
 		t.Fatalf("expected ErrNotActive after Stop, got %v", err)
 	}
 }
+
+func TestGDBStartWithArgs(t *testing.T) {
+	backend := toolchain.GASBackend{}
+	if !backend.Available() {
+		t.Skip("GNU as/ld not available on PATH")
+	}
+
+	eng := NewGDBEngine()
+	if !eng.Available() {
+		t.Skip("gdb not available on PATH")
+	}
+
+	const argcExitSrc = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    mov rdi, [rsp]
+    mov rax, 60
+    syscall
+`
+	br, err := backend.Build(t.Context(), toolchain.BuildRequest{
+		Source: argcExitSrc,
+	})
+	if br != nil {
+		t.Cleanup(func() { _ = br.Cleanup() })
+	}
+	if err != nil {
+		t.Fatalf("GASBackend.Build failed: %v", err)
+	}
+
+	snap, err := eng.Start(t.Context(), LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		SourcePath: br.SourcePath,
+		Args:       []string{"arg1", "arg2"},
+		WorkDir:    t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("GDBEngine.Start with args failed: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+
+	if !snap.Running {
+		t.Fatalf("expected running initial snapshot, got %+v", snap)
+	}
+
+	endSnap, err := eng.Continue()
+	if err != nil {
+		t.Fatalf("Continue failed: %v", err)
+	}
+	if !endSnap.Exited || endSnap.ExitCode != 3 {
+		t.Fatalf("expected clean exit with code 3 (argv[0] + 2 args), got exited=%v code=%d reason=%q", endSnap.Exited, endSnap.ExitCode, endSnap.StopReason)
+	}
+
+	// Verify an argument containing spaces stays a single argv element (argc == 3).
+	if _, err := eng.Start(t.Context(), LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		SourcePath: br.SourcePath,
+		Args:       []string{"arg with space", "arg2"},
+	}); err != nil {
+		t.Fatalf("GDBEngine.Start with spaced arg failed: %v", err)
+	}
+	endSnap2, err := eng.Continue()
+	if err != nil {
+		t.Fatalf("Continue (spaced arg) failed: %v", err)
+	}
+	if !endSnap2.Exited || endSnap2.ExitCode != 3 {
+		t.Fatalf("expected clean exit with code 3 for spaced arg, got exited=%v code=%d reason=%q", endSnap2.Exited, endSnap2.ExitCode, endSnap2.StopReason)
+	}
+}

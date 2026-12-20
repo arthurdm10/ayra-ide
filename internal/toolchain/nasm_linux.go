@@ -22,7 +22,8 @@ func (NASMBackend) Available() bool {
 	return err == nil
 }
 
-// Build assembles req.Source with nasm (-f elf64 -g -F dwarf) and links an ELF64 binary with ld.
+// Build assembles the requested source with nasm (-f elf64 -g -F dwarf) and
+// links a non-PIE ELF64 binary with ld (or gcc -no-pie -g when req.LinkLibc is true).
 func (NASMBackend) Build(ctx context.Context, req BuildRequest) (*BuildResult, error) {
 	return buildELF64(ctx, KindNASM, ".asm", "nasm", []string{"-f", "elf64", "-g", "-F", "dwarf"}, req)
 }
