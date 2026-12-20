@@ -129,6 +129,7 @@ type Controller struct {
 	sessionPath string
 	docVersion  uint64
 	wsGen       uint64
+	treeGen     uint64
 	scratchLibc map[string]bool
 
 	wg sync.WaitGroup
@@ -401,14 +402,7 @@ func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 		c.mu.Unlock()
 		return cur, false
 	}
-	wasDebugging := c.debugging
-	dbg := c.dbg
-	br := c.debugBuild
-	c.debugGen++
-	c.debugging = false
-	c.activeLine = 0
-	c.debugSnap = debug.Snapshot{}
-	c.debugBuild = nil
+	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.assemblerIdx = (c.assemblerIdx + 1) % len(c.assemblerList)
 	next := c.assemblerList[c.assemblerIdx]
 	if active, ok := c.ws.Active(); ok && active.Scratch && !active.Dirty {
@@ -478,12 +472,13 @@ func (c *Controller) OpenPath(path string) {
 
 	c.wg.Go(func() {
 		info, err := os.Stat(trimmed)
-		if c.isWSGenStale(gen) {
+		if err != nil {
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] failed to open path: %v", err))
+			}
 			return
 		}
-		if err != nil {
-			c.setStatus(statusErr, "Failed to open path")
-			c.AppendLog(fmt.Sprintf("[workspace] failed to open path: %v", err))
+		if c.isWSGenStale(gen) {
 			return
 		}
 		if info.IsDir() {
@@ -491,18 +486,20 @@ func (c *Controller) OpenPath(path string) {
 			return
 		}
 		if !info.Mode().IsRegular() {
-			c.setStatus(statusErr, "Failed to open path")
-			c.AppendLog(fmt.Sprintf("[workspace] path %q is not a regular file or directory", trimmed))
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] path %q is not a regular file or directory", trimmed))
+			}
 			return
 		}
 		absPath, err := filepath.Abs(filepath.Clean(trimmed))
 		if err != nil {
-			if c.isWSGenStale(gen) {
-				return
+			if c.setStatusIfWSGen(gen, statusErr, "Failed to open path") {
+				c.AppendLog(fmt.Sprintf("[workspace] failed to resolve path: %v", err))
 			}
-			c.setStatus(statusErr, "Failed to open path")
-			c.AppendLog(fmt.Sprintf("[workspace] failed to resolve path: %v", err))
 			return
+		}
+		if resolved, evalErr := filepath.EvalSymlinks(absPath); evalErr == nil {
+			absPath = resolved
 		}
 		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList)
 	})
@@ -560,24 +557,24 @@ func (c *Controller) RestoreSession() {
 		}
 
 		wsName := mgr.Name()
-		var (
-			dbg debug.Engine
-			br  *toolchain.BuildResult
-		)
 		c.mu.Lock()
 		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 			c.mu.Unlock()
 			return
 		}
+		wasDebugging, dbg, br := c.stopDebugLocked()
 		c.ws = mgr
 		clear(c.scratchLibc)
 		if scan.Project.Assembler != "" {
-			_, dbg, br = c.switchAssemblerLocked(toolchain.Kind(scan.Project.Assembler))
+			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
+				c.assemblerIdx = idx
+			}
 		}
+		c.treeGen++
 		c.docVersion++
 		c.mu.Unlock()
 
-		if dbg != nil {
+		if wasDebugging && dbg != nil {
 			dbg.Stop()
 		}
 		if br != nil {
@@ -605,13 +602,15 @@ func (c *Controller) RefreshWorkspace() {
 		return
 	}
 	gen := c.wsGen
+	c.treeGen++
+	treeGen := c.treeGen
 
 	c.wg.Go(func() {
 		tree, treeErr := workspace.ScanTree(root)
 		proj, projWarnings, projErr := workspace.LoadProjectConfig(root)
 
 		c.mu.Lock()
-		if c.closed || c.wsGen != gen || c.ws.Root() != root || c.baseCtx.Err() != nil {
+		if c.closed || c.wsGen != gen || c.treeGen != treeGen || c.ws.Root() != root || c.baseCtx.Err() != nil {
 			c.mu.Unlock()
 			return
 		}
@@ -736,18 +735,19 @@ func (c *Controller) NewScratchTab(templateID string) workspace.Document {
 	}
 
 	var (
-		title    string
-		src      string
-		linkLibc bool
-		dbg      debug.Engine
-		br       *toolchain.BuildResult
+		title        string
+		src          string
+		linkLibc     bool
+		wasDebugging bool
+		dbg          debug.Engine
+		br           *toolchain.BuildResult
 	)
 	if tpl, ok := toolchain.TemplateByID(strings.TrimSpace(templateID)); ok {
 		title = cmp.Or(tpl.DefaultFile, defaultScratchTitle(tpl.Kind))
 		src = tpl.Source
 		linkLibc = tpl.LinkLibc
 		if tpl.Kind != "" {
-			_, dbg, br = c.switchAssemblerLocked(tpl.Kind)
+			_, wasDebugging, dbg, br = c.switchAssemblerLocked(tpl.Kind)
 		}
 	} else {
 		kind := c.currentAssemblerLocked()
@@ -762,7 +762,7 @@ func (c *Controller) NewScratchTab(templateID string) workspace.Document {
 	c.docVersion++
 	c.mu.Unlock()
 
-	if dbg != nil {
+	if wasDebugging && dbg != nil {
 		dbg.Stop()
 	}
 	if br != nil {
@@ -794,6 +794,7 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
 
@@ -816,6 +817,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
 
@@ -875,10 +877,14 @@ func (c *Controller) UpdateActiveContent(content string) {
 }
 
 // RunBuildAndExec asynchronously assembles, links, and executes src using the
-// active assembler backend. Any active debug session is stopped first, and the
-// temporary BuildResult directory is always cleaned up when execution finishes.
-// Calls made while another background operation is in progress or after Close
-// are ignored.
+// active assembler backend. When src is empty, the active editor tab's content
+// is used. Active workspace .asmide.json settings (include_paths, extra flags,
+// link_libc, args, and workspace working directory) are forwarded to the build
+// and execution; when the active tab is an .inc header and entry_file is
+// configured, entry_file is built instead (using its open buffer if dirty).
+// Any active debug session is stopped first, and the temporary BuildResult
+// directory is always cleaned up when execution finishes. Calls made while
+// another background operation is in progress or after Close are ignored.
 func (c *Controller) RunBuildAndExec(src string) {
 	c.mu.Lock()
 	if c.closed || c.busy {
@@ -996,9 +1002,14 @@ func (c *Controller) RunBuildAndExec(src string) {
 }
 
 // StartDebug asynchronously builds src and launches the configured debugger
-// engine with the current breakpoint set. The compiled BuildResult directory
-// is retained while debugging and cleaned up when the target exits, on a
-// subsequent build/debug start, on StopDebug, or on Close.
+// engine with the current breakpoint set. When src is empty, the active editor
+// tab's content is used. Active workspace .asmide.json settings (include_paths,
+// extra flags, link_libc, args, and workspace working directory) are forwarded
+// to the build and debug LaunchSpec; when the active tab is an .inc header and
+// entry_file is configured, entry_file is built instead (using its open buffer
+// if dirty). The compiled BuildResult directory is retained while debugging
+// and cleaned up when the target exits, on a subsequent build/debug start, on
+// workspace/assembler switch, on StopDebug, or on Close.
 func (c *Controller) StartDebug(src string) {
 	c.mu.Lock()
 	if c.closed || c.busy {
@@ -1287,12 +1298,13 @@ func (c *Controller) Close() {
 
 func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm toolchain.Kind, asmList []toolchain.Kind) {
 	scan, warnings, err := workspace.ScanFolder(dir)
-	if c.isWSGenStale(gen) {
+	if err != nil {
+		if c.setStatusIfWSGen(gen, statusErr, "Failed to open folder") {
+			c.AppendLog(fmt.Sprintf("[workspace] failed to open folder: %v", err))
+		}
 		return
 	}
-	if err != nil {
-		c.setStatus(statusErr, "Failed to open folder")
-		c.AppendLog(fmt.Sprintf("[workspace] failed to open folder: %v", err))
+	if c.isWSGenStale(gen) {
 		return
 	}
 
@@ -1302,24 +1314,28 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, focusRel, targetAsm)...)
 
 	wsName := mgr.Name()
-	var (
-		dbg debug.Engine
-		br  *toolchain.BuildResult
-	)
 	c.mu.Lock()
 	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 		c.mu.Unlock()
 		return
 	}
+	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.ws = mgr
 	clear(c.scratchLibc)
 	if scan.Project.Assembler != "" {
-		_, dbg, br = c.switchAssemblerLocked(toolchain.Kind(scan.Project.Assembler))
+		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
+			c.assemblerIdx = idx
+		}
 	}
+	if !c.busy && !c.debugging && c.statusKind == statusErr {
+		c.statusKind = statusIdle
+		c.statusText = "Ready"
+	}
+	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
 
-	if dbg != nil {
+	if wasDebugging && dbg != nil {
 		dbg.Stop()
 	}
 	if br != nil {
@@ -1401,34 +1417,49 @@ func (c *Controller) prepareBuildLocked(src string) (toolchain.BuildRequest, []s
 		}
 	} else {
 		req.Source = effectiveSrc
-		if hasActive && c.scratchLibc[active.ID] {
-			req.LinkLibc = true
-		}
+		req.LinkLibc = hasActive && c.scratchLibc[active.ID]
 	}
 
 	return req, slices.Clone(proj.Args), root
 }
 
-func (c *Controller) switchAssemblerLocked(kind toolchain.Kind) (bool, debug.Engine, *toolchain.BuildResult) {
+func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br *toolchain.BuildResult) {
+	wasDebugging = c.debugging
+	dbg = c.dbg
+	br = c.debugBuild
+	c.debugGen++
+	c.debugging = false
+	c.activeLine = 0
+	c.debugSnap = debug.Snapshot{}
+	c.debugBuild = nil
+	if wasDebugging {
+		c.statusKind = statusIdle
+		c.statusText = "Ready"
+	}
+	return wasDebugging, dbg, br
+}
+
+func (c *Controller) switchAssemblerLocked(kind toolchain.Kind) (bool, bool, debug.Engine, *toolchain.BuildResult) {
 	idx := slices.Index(c.assemblerList, kind)
 	if idx < 0 || idx == c.assemblerIdx {
-		return false, nil, nil
+		return false, false, nil, nil
 	}
-	var (
-		dbg debug.Engine
-		br  *toolchain.BuildResult
-	)
-	if c.debugging {
-		dbg = c.dbg
-		br = c.debugBuild
-		c.debugGen++
-		c.debugging = false
-		c.activeLine = 0
-		c.debugSnap = debug.Snapshot{}
-		c.debugBuild = nil
-	}
+	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.assemblerIdx = idx
-	return true, dbg, br
+	return true, wasDebugging, dbg, br
+}
+
+func (c *Controller) setStatusIfWSGen(gen uint64, kind, msg string) bool {
+	c.mu.Lock()
+	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
+		c.mu.Unlock()
+		return false
+	}
+	c.statusKind = kind
+	c.statusText = msg
+	c.mu.Unlock()
+	c.notify()
+	return true
 }
 
 func (c *Controller) isWSGenStale(gen uint64) bool {

@@ -1261,6 +1261,33 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 		t.Fatalf("dirty entry .inc fallback = (SourcePath=%q, Source=%q), want (%q, dirty)", dirtyIncReq.SourcePath, dirtyIncReq.Source, wantEntryAbs)
 	}
 
+	// 4b. Scratch tabs inside a link_libc:true workspace must isolate LinkLibc to the scratch template.
+	startScratch := ctrl.NewScratchTab("gas-start")
+	if !startScratch.Scratch {
+		t.Fatalf("expected scratch tab for gas-start, got %+v", startScratch)
+	}
+	ctrl.RunBuildAndExec("")
+	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-start scratch inside libc workspace", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+	if got := backend.getLastReq(); got.LinkLibc {
+		t.Fatal("gas-start scratch tab inside link_libc:true workspace built with LinkLibc = true, want false")
+	}
+
+	mainScratch := ctrl.NewScratchTab("gas-main")
+	if !mainScratch.Scratch {
+		t.Fatalf("expected scratch tab for gas-main, got %+v", mainScratch)
+	}
+	ctrl.RunBuildAndExec("")
+	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-main scratch inside libc workspace", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.StatusKind == "ok"
+	})
+	if got := backend.getLastReq(); !got.LinkLibc {
+		t.Fatal("gas-main scratch tab inside link_libc:true workspace built with LinkLibc = false, want true")
+	}
+
 	// 5. NewScratchTab("gas-main") sets LinkLibc: true even without a workspace/.asmide.json,
 	//    and NewScratchTab("nasm-main") switches active assembler to NASM when available.
 	scratchBackend := &fakeBackend{
@@ -1452,4 +1479,105 @@ func TestControllerOpenPathFileAndDir(t *testing.T) {
 	if got := ctrl.Snapshot().ActiveContent; got != "# other\n" {
 		t.Fatalf("ActiveContent = %q, want %q", got, "# other\n")
 	}
+
+	// OpenPath with a symlink pointing to a regular file in another directory resolves and focuses the target.
+	linkDir := filepath.Join(tmp, "links")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll links: %v", err)
+	}
+	linkPath := filepath.Join(linkDir, "alias.s")
+	if err := os.Symlink(filepath.Join(wsDir, "a.s"), linkPath); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	ctrl.OpenPath(linkPath)
+	waitUntil(t, 2*time.Second, "OpenPath symlink completion", func() bool {
+		s := ctrl.Snapshot()
+		return s.WorkspaceRoot == evalWsDir && s.ActiveTabID == "a.s"
+	})
+	if got := ctrl.Snapshot().ActiveContent; got != "# a\n" {
+		t.Fatalf("ActiveContent via symlink = %q, want %q", got, "# a\n")
+	}
+}
+
+func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
+	tmp := t.TempDir()
+	ws1 := filepath.Join(tmp, "ws1")
+	ws2 := filepath.Join(tmp, "ws2")
+	for _, dir := range []string{ws1, ws2} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("MkdirAll %q: %v", dir, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws1, "first.s"), []byte("nop\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile first.s: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(ws2, "second.s"), []byte("nop\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile second.s: %v", err)
+	}
+	evalWS1, err := filepath.EvalSymlinks(ws1)
+	if err != nil {
+		t.Fatalf("EvalSymlinks ws1: %v", err)
+	}
+	evalWS2, err := filepath.EvalSymlinks(ws2)
+	if err != nil {
+		t.Fatalf("EvalSymlinks ws2: %v", err)
+	}
+
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
+	dbg := &fakeDebugEngine{
+		available: true,
+		startSnap: debug.Snapshot{
+			Running: true,
+			Line:    1,
+			RIP:     0x401000,
+		},
+	}
+
+	ctrl := NewController(
+		config.DefaultConfig(),
+		"",
+		"",
+		[]toolchain.Backend{backend},
+		dbg,
+		nil,
+	)
+	defer ctrl.Close()
+
+	ctrl.OpenFolder(ws1)
+	waitUntil(t, 2*time.Second, "ws1 opened", func() bool {
+		return ctrl.Snapshot().WorkspaceRoot == evalWS1
+	})
+
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "debug active in ws1", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.Debugging
+	})
+	buildDir := backend.lastWorkDir()
+	if buildDir == "" {
+		t.Fatal("expected build WorkDir while debugging")
+	}
+	if _, err := os.Stat(buildDir); err != nil {
+		t.Fatalf("expected build WorkDir %q to exist while debugging: %v", buildDir, err)
+	}
+
+	stopsBefore := dbg.stopCalls.Load()
+	// Opening ws2 (same GAS assembler) must stop the active debug session and clean up its build dir.
+	ctrl.OpenFolder(ws2)
+	waitUntil(t, 2*time.Second, "ws2 opened and debug stopped", func() bool {
+		s := ctrl.Snapshot()
+		return s.WorkspaceRoot == evalWS2 && !s.Debugging
+	})
+
+	snap := ctrl.Snapshot()
+	if snap.Debugging || snap.ActiveLine != 0 || snap.Debug.RIP != 0 {
+		t.Fatalf("debug state not cleared after OpenFolder: debugging=%v line=%d rip=0x%x", snap.Debugging, snap.ActiveLine, snap.Debug.RIP)
+	}
+	if snap.StatusKind != statusIdle || snap.StatusText != "Ready" {
+		t.Fatalf("status after stopping debug on OpenFolder = (%q, %q), want (idle, Ready)", snap.StatusKind, snap.StatusText)
+	}
+	waitUntil(t, 2*time.Second, "dbg.Stop and buildDir cleanup", func() bool {
+		_, err := os.Stat(buildDir)
+		return dbg.stopCalls.Load() > stopsBefore && errors.Is(err, os.ErrNotExist)
+	})
 }
