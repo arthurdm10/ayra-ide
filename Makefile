@@ -1,9 +1,10 @@
+SHELL := bash
 GO   ?= go
 TAGS := novulkan
 BIN  := asm-ide
 PKG  := ./cmd/asm-ide
 
-.PHONY: build run test test-race vet lint clean
+.PHONY: build run test test-race vet lint ci clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -22,6 +23,13 @@ vet:
 
 lint:
 	golangci-lint run
+
+# ci is the full gate: any skipped test fails it, so a missing tool cannot
+# silently pass.
+ci: build vet lint
+	./$(BIN) --doctor
+	set -o pipefail; $(GO) test -race -count=1 -tags $(TAGS) -v ./... 2>&1 | tee .ci-test.log
+	@if grep -E -- '--- SKIP' .ci-test.log; then echo "make ci: skipped tests count as failures (see above)"; exit 1; fi
 
 clean:
 	rm -f $(BIN)

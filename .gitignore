@@ -16,3 +16,5 @@ coverage.txt
 *~
 reports/
 research_notes/
+# make ci output
+.ci-test.log
