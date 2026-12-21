@@ -222,3 +222,88 @@ func TestReferencesTabOpensOnShiftF12(t *testing.T) {
 		t.Fatalf("expected 2 references, got %+v", ctrl.Snapshot().References)
 	}
 }
+
+func TestFindBarEnterSelectsFirstMatchThenSecond(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	src := "mov rax, foo\nadd rbx, foo\n"
+	firstStart := strings.Index(src, "foo")
+	secondStart := strings.LastIndex(src, "foo")
+	s.editor.SetText(src)
+	layoutShellFrame(s)
+
+	s.findBar.OpenFind("foo")
+	var ops op.Ops
+	var r input.Router
+	newGtx := func() layout.Context {
+		return layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+	}
+	ops.Reset()
+	s.findBar.Layout(newGtx(), s.th, s.editor, nil)
+	r.Frame(&ops)
+
+	// First Enter selects match 0 instead of skipping it.
+	r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	ops.Reset()
+	s.findBar.Layout(newGtx(), s.th, s.editor, nil)
+	r.Frame(&ops)
+	if s.findBar.activeIdx != 0 {
+		t.Fatalf("after first Enter activeIdx = %d, want 0", s.findBar.activeIdx)
+	}
+	if start, end := s.editor.Selection(); start != firstStart || end != firstStart+3 {
+		t.Fatalf("after first Enter selection = (%d, %d), want (%d, %d)", start, end, firstStart, firstStart+3)
+	}
+
+	// Second Enter advances to match 1.
+	r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	ops.Reset()
+	s.findBar.Layout(newGtx(), s.th, s.editor, nil)
+	r.Frame(&ops)
+	if s.findBar.activeIdx != 1 {
+		t.Fatalf("after second Enter activeIdx = %d, want 1", s.findBar.activeIdx)
+	}
+	if start, end := s.editor.Selection(); start != secondStart || end != secondStart+3 {
+		t.Fatalf("after second Enter selection = (%d, %d), want (%d, %d)", start, end, secondStart, secondStart+3)
+	}
+}
+
+func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
+	t.Parallel()
+
+	e := NewExplorerPanel()
+	t.Cleanup(e.Close)
+
+	e.activeTab = explorerTabOutline
+	e.OpenFolderPrompt("/tmp")
+	if e.activeTab != explorerTabFiles {
+		t.Fatalf("OpenFolderPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+
+	e.activeTab = explorerTabSearch
+	e.OpenNewFilePrompt()
+	if e.activeTab != explorerTabFiles {
+		t.Fatalf("OpenNewFilePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+
+	e.activeTab = explorerTabOutline
+	e.OpenRenamePrompt("main.s")
+	if e.activeTab != explorerTabFiles {
+		t.Fatalf("OpenRenamePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+
+	e.activeTab = explorerTabSearch
+	e.OpenSaveAsPrompt("scratch-1", "main.s")
+	if e.activeTab != explorerTabFiles {
+		t.Fatalf("OpenSaveAsPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+}

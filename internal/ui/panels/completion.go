@@ -37,7 +37,29 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 	if inAsmComment(src, ctx.Position.Runes) {
 		return false
 	}
-	if ctx.Input == "." || ctx.Input == "%" || ctx.Input == `"` || ctx.Input == "/" || ctx.Input == "_" {
+	runes := []rune(src)
+	pos := min(max(ctx.Position.Runes, 0), len(runes))
+	lineStart := pos
+	for lineStart > 0 && runes[lineStart-1] != '\n' {
+		lineStart--
+	}
+	before := string(runes[lineStart:pos])
+	beforeLower := strings.ToLower(before)
+	isIncludeLine := strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")
+	if isIncludeLine {
+		if ctx.Input == `"` || ctx.Input == "/" {
+			return hasUnclosedQuote(before)
+		}
+		if !hasUnclosedQuote(before) {
+			return false
+		}
+		r := []rune(ctx.Input)
+		return len(r) == 1 && (isAsmIdentStart(r[0]) || r[0] == '.' || r[0] == '_' || r[0] == '-')
+	}
+	if hasUnclosedQuote(before) || ctx.Input == `"` {
+		return false
+	}
+	if ctx.Input == "." || ctx.Input == "%" || ctx.Input == "/" || ctx.Input == "_" {
 		return true
 	}
 	r := []rune(ctx.Input)
@@ -54,16 +76,22 @@ func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTrig
 	for lineStart > 0 && runes[lineStart-1] != '\n' {
 		lineStart--
 	}
+	line0 := 0
+	for _, r := range runes[:lineStart] {
+		if r == '\n' {
+			line0++
+		}
+	}
 	before := string(runes[lineStart:pos])
 	beforeLower := strings.ToLower(before)
-	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && (strings.Contains(before, `"`) || strings.Contains(before, `'`)) {
+	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && hasUnclosedQuote(before) {
 		start := pos
 		for start > lineStart && runes[start-1] != '"' && runes[start-1] != '\'' {
 			start--
 		}
 		return gvcode.EditRange{
-			Start: gvcode.Position{Runes: start},
-			End:   gvcode.Position{Runes: pos},
+			Start: gvcode.Position{Line: line0, Column: start - lineStart, Runes: start},
+			End:   gvcode.Position{Line: line0, Column: pos - lineStart, Runes: pos},
 		}
 	}
 
@@ -80,8 +108,8 @@ func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTrig
 		break
 	}
 	return gvcode.EditRange{
-		Start: gvcode.Position{Runes: start},
-		End:   gvcode.Position{Runes: pos},
+		Start: gvcode.Position{Line: line0, Column: start - lineStart, Runes: start},
+		End:   gvcode.Position{Line: line0, Column: pos - lineStart, Runes: pos},
 	}
 }
 
@@ -121,7 +149,7 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	for i, it := range items {
 		out[i] = gvcode.CompletionCandidate{
 			Label:       it.Label,
-			TextEdit:    gvcode.NewTextEditWithRuneOffset(it.InsertText, start, end),
+			TextEdit:    gvcode.NewTextEditWithPos(it.InsertText, rng.Start, rng.End),
 			Description: it.Detail,
 			Kind:        string(it.Kind),
 			FilterText:  it.FilterText,
@@ -190,8 +218,7 @@ func (p *asmCompletionPopup) registerCommands() {
 	})
 	confirm := func(gtx layout.Context, _ key.Event) gvcode.EditorEvent {
 		if p.count > 0 {
-			p.cmp.OnConfirm(p.focused)
-			p.reset()
+			p.onConfirm(p.focused)
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		return nil
@@ -217,6 +244,15 @@ func (p *asmCompletionPopup) reset() {
 	p.shell.editor.RemoveCommands(p)
 }
 
+func (p *asmCompletionPopup) onConfirm(idx int) {
+	p.cmp.OnConfirm(idx)
+	p.reset()
+	s := p.shell
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	s.rehighlight()
+	s.refreshSyntaxFlavor(s.syntaxAsm)
+}
+
 func (p *asmCompletionPopup) Layout(gtx layout.Context, items []gvcode.CompletionCandidate) layout.Dimensions {
 	if len(items) == 0 {
 		p.reset()
@@ -232,8 +268,7 @@ func (p *asmCompletionPopup) Layout(gtx layout.Context, items []gvcode.Completio
 	}
 	for i := range items {
 		if p.rows[i].Clicked(gtx) {
-			p.cmp.OnConfirm(i)
-			p.reset()
+			p.onConfirm(i)
 			gtx.Execute(op.InvalidateCmd{})
 			return layout.Dimensions{}
 		}
@@ -246,6 +281,7 @@ func (p *asmCompletionPopup) Layout(gtx layout.Context, items []gvcode.Completio
 	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, maxW)
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, maxH)
 	gtx.Constraints.Min.X = min(gtx.Dp(unit.Dp(240)), gtx.Constraints.Max.X)
+	gtx.Constraints.Min.Y = 0
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -377,6 +413,22 @@ func inAsmComment(src string, runeOff int) bool {
 		}
 	}
 	return false
+}
+
+func hasUnclosedQuote(s string) bool {
+	var inQuote rune
+	for _, r := range s {
+		if inQuote != 0 {
+			if r == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if r == '"' || r == '\'' {
+			inQuote = r
+		}
+	}
+	return inQuote != 0
 }
 
 func isAsmIdentStart(r rune) bool {

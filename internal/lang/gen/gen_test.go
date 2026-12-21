@@ -214,4 +214,53 @@ func TestISATableReproducible(t *testing.T) {
 			t.Errorf("isa_table_gen.go missing mnemonic %s", mnem)
 		}
 	}
+
+	if strings.Contains(src, "reg0") || strings.Contains(src, "reg1") {
+		t.Error("isa_table_gen.go contains raw XED placeholder reg0/reg1")
+	}
+
+	entryBlock := func(mnem string) string {
+		marker := "\t" + mnem + ": {"
+		idx := strings.Index(src, marker)
+		if idx < 0 {
+			t.Fatalf("missing entry block for %s", mnem)
+		}
+		rest := src[idx:]
+		end := strings.Index(rest, "\n\t},")
+		if end < 0 {
+			return rest
+		}
+		return rest[:end]
+	}
+
+	for _, base := range []string{`"add"`, `"xor"`} {
+		blk := entryBlock(base)
+		if !strings.Contains(blk, `Category:   "BASE"`) {
+			t.Errorf("%s should have Category BASE, got:\n%s", base, blk)
+		}
+		if strings.Contains(blk, "APX_F") || strings.Contains(blk, "APXEVEX") {
+			t.Errorf("%s should not carry APX CPUID tags, got:\n%s", base, blk)
+		}
+	}
+	if push2 := entryBlock(`"push2"`); !strings.Contains(push2, `"PUSH2 r64, r64"`) {
+		t.Errorf("push2 should format as PUSH2 r64, r64, got:\n%s", push2)
+	}
+	if vaddps := entryBlock(`"vaddps"`); !strings.Contains(vaddps, `"zmm`) && !strings.Contains(vaddps, ` zmm`) {
+		t.Errorf("vaddps XED forms should contain zmm, got:\n%s", vaddps)
+	}
+	movBlk := entryBlock(`"mov"`)
+	intelPrefix := `IntelForms: []string{`
+	iStart := strings.Index(movBlk, intelPrefix)
+	if iStart < 0 {
+		t.Fatalf("mov missing IntelForms:\n%s", movBlk)
+	}
+	firstForm := movBlk[iStart+len(intelPrefix):]
+	if comma := strings.Index(firstForm, `,`); comma >= 0 {
+		firstForm = firstForm[:comma]
+	}
+	for _, bad := range []string{"CR0", "DR0", "TR0", "Sreg", "moffs"} {
+		if strings.Contains(firstForm, bad) {
+			t.Errorf("mov IntelForms[0] should be a standard GPR form, got %s", firstForm)
+		}
+	}
 }

@@ -75,6 +75,7 @@ type Shell struct {
 	hoverDoc           lang.HoverDoc
 	hoverPos           image.Point
 	sigHelpActive      bool
+	sigHelpDismissed   bool
 	sigHelp            lang.SigHelp
 	regHighlightFamily string
 	regHighlightCount  int
@@ -86,6 +87,8 @@ type Shell struct {
 	syscallHints       []lang.SyscallHint
 	activeSyscallLabel string
 	findBar            *FindBar
+	appliedFindVer     uint64
+	appliedFindCfgVer  uint64
 	activeConsoleTab   consoleTab
 	btnConsoleTabLogs  widget.Clickable
 	btnConsoleTabRefs  widget.Clickable
@@ -412,7 +415,12 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 
 func (s *Shell) applyFindDecorations() {
 	s.editor.ClearDecorations(findDecorationSource)
-	if s.findBar == nil || !s.findBar.Open() {
+	s.appliedFindCfgVer = s.cfgVersion
+	if s.findBar == nil {
+		return
+	}
+	s.appliedFindVer = s.findBar.version
+	if !s.findBar.Open() {
 		return
 	}
 	if decs := s.findBar.Decorations(s.th.Palette); len(decs) > 0 {
@@ -494,11 +502,12 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.settings.SetOpen(false)
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
-				s.editor.ClearDecorations(findDecorationSource)
+				s.applyFindDecorations()
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.hoverActive || s.sigHelpActive:
 				s.clearHover()
 				s.sigHelpActive = false
+				s.sigHelpDismissed = true
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.explorer != nil:

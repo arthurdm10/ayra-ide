@@ -208,6 +208,8 @@ type Controller struct {
 	quitOK  bool           // the user already confirmed quitting
 
 	// Language intelligence & workspace search state.
+	diskAsmFiles    map[string]string
+	diskRelPaths    []string
 	refSymbol       string
 	references      []lang.Reference
 	refVersion      uint64

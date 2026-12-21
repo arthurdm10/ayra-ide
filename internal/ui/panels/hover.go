@@ -45,8 +45,11 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 		}
 	}
 
-	idx := s.ctrl.WorkspaceIndex()
+	var idx *lang.WorkspaceIndex
 	symLookup := func(name string) (kind, location, comment, lineText string, ok bool) {
+		if idx == nil {
+			idx = s.ctrl.WorkspaceIndex()
+		}
 		sym, found := idx.LookupSymbol(s.loadedTabID, name)
 		if !found {
 			return "", "", "", "", false
@@ -88,10 +91,11 @@ func (s *Shell) updateCaretIntelligence() {
 		s.lastCaretStart = caretStart
 		s.lastCaretEnd = caretEnd
 		s.lastCaretText = text
+		s.sigHelpDismissed = false
 		s.applyRegisterHighlights(text, caretStart, caretEnd)
 	}
 
-	if s.completion != nil && s.completion.IsActive() {
+	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
 		s.sigHelpActive = false
 		return
 	}
@@ -143,7 +147,9 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 	pos := s.hoverPos.Add(image.Point{X: gtx.Dp(unit.Dp(8)), Y: gtx.Dp(unit.Dp(20))})
 
 	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(460)))
+		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(320)))
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				r := clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(unit.Dp(4)))
@@ -251,6 +257,7 @@ func (s *Shell) layoutSigHelpOverlay(gtx layout.Context) {
 	}
 
 	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(520)))
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {

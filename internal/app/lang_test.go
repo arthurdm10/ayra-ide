@@ -156,3 +156,94 @@ func TestControllerSearchWorkspaceAsyncAndCancel(t *testing.T) {
 		t.Fatalf("stale search result overwrite: %+v", snap.SearchResults)
 	}
 }
+
+func TestControllerSearchDeterministicAndClearedOnFolderSwitch(t *testing.T) {
+	t.Parallel()
+
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	for _, name := range []string{"z.s", "a.s", "m.s"} {
+		body := "call common_tok\n"
+		if name == "m.s" {
+			body = "common_tok:\n    ret\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir1, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir2, "other.s"), []byte("nop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	waitForWorkspaceOpen(t, ctrl, dir1)
+	if err := ctrl.OpenFile("a.s"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Search ordering must be deterministic across repeated runs.
+	var firstOrder []string
+	for i := range 5 {
+		ctrl.SearchWorkspace("common_tok", lang.SearchOptions{})
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if !ctrl.Snapshot().SearchBusy {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		snap := ctrl.Snapshot()
+		if len(snap.SearchResults) != 3 {
+			t.Fatalf("run %d: got %d results, want 3", i, len(snap.SearchResults))
+		}
+		got := []string{snap.SearchResults[0].DocID, snap.SearchResults[1].DocID, snap.SearchResults[2].DocID}
+		if i == 0 {
+			firstOrder = got
+			if got[0] != "a.s" || got[1] != "m.s" || got[2] != "z.s" {
+				t.Fatalf("got unsorted order %v, want [a.s m.s z.s]", got)
+			}
+		} else if got[0] != firstOrder[0] || got[1] != firstOrder[1] || got[2] != firstOrder[2] {
+			t.Fatalf("run %d: non-deterministic order %v != %v", i, got, firstOrder)
+		}
+	}
+
+	// Populate references too, then switch folders: both must be cleared.
+	if got := ctrl.FindReferences("a.s", strings.Index("call common_tok\n", "common_tok")+1); got == 0 {
+		t.Fatal("expected references before folder switch")
+	}
+	ctrl.OpenFolder(dir2)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := ctrl.Snapshot()
+		if snap.WorkspaceRoot == dir2 && snap.FileTree != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap := ctrl.Snapshot()
+	if snap.RefSymbol != "" || len(snap.References) != 0 {
+		t.Fatalf("references not cleared on folder switch: sym=%q refs=%+v", snap.RefSymbol, snap.References)
+	}
+	if snap.SearchQuery != "" || len(snap.SearchResults) != 0 || snap.SearchBusy {
+		t.Fatalf("search state not cleared on folder switch: query=%q busy=%v results=%+v", snap.SearchQuery, snap.SearchBusy, snap.SearchResults)
+	}
+
+	// Also ensure an in-flight search from dir1 cannot commit after wsGen advances.
+	waitForWorkspaceOpen(t, ctrl, dir1)
+	ctrl.SearchWorkspace("common_tok", lang.SearchOptions{})
+	ctrl.OpenFolder(dir2)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap = ctrl.Snapshot()
+		if snap.WorkspaceRoot == dir2 && snap.FileTree != nil && !snap.SearchBusy {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	snap = ctrl.Snapshot()
+	if len(snap.SearchResults) != 0 || snap.SearchQuery != "" {
+		t.Fatalf("stale search committed after folder switch: query=%q results=%+v", snap.SearchQuery, snap.SearchResults)
+	}
+}

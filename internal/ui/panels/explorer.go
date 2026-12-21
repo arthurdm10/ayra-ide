@@ -159,6 +159,7 @@ func NewExplorerPanel() *ExplorerPanel {
 // currentRoot and clears any prior inline error.
 func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
 	e.ensureInit()
+	e.activeTab = explorerTabFiles
 	e.mode = explorerModeOpenFolder
 	e.focusInput = true
 	e.renameFrom = ""
@@ -170,6 +171,7 @@ func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
 // path input and the Empty template selected.
 func (e *ExplorerPanel) OpenNewFilePrompt() {
 	e.ensureInit()
+	e.activeTab = explorerTabFiles
 	e.mode = explorerModeNewFile
 	e.focusInput = true
 	e.renameFrom = ""
@@ -182,6 +184,7 @@ func (e *ExplorerPanel) OpenNewFilePrompt() {
 // Passing an empty path leaves the prompt closed and sets an inline error.
 func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 	e.ensureInit()
+	e.activeTab = explorerTabFiles
 	trimmed := strings.TrimSpace(relPath)
 	if trimmed == "" {
 		e.mode = explorerModeNone
@@ -202,6 +205,7 @@ func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 // suggested (its relative path or scratch title).
 func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
 	e.ensureInit()
+	e.activeTab = explorerTabFiles
 	e.mode = explorerModeSaveAs
 	e.focusInput = true
 	e.renameFrom = ""

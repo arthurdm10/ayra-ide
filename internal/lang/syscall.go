@@ -150,6 +150,13 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
 			continue
 		}
 
+		// Zero-operand instructions that modify rax invalidate tracking.
+		switch opLower {
+		case "cpuid", "rdtsc", "rdtscp":
+			hasRAX = false
+			continue
+		}
+
 		args := splitTopLevelOperands(rest)
 		if len(args) == 0 {
 			continue

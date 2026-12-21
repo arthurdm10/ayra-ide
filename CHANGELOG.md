@@ -59,6 +59,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Accepting a completion on any line after the first no longer inserts the text at the start of the file, and accepting one now updates syntax colors and the tab's unsaved marker at once.
+- Completion no longer opens inside string literals such as `db "hello"` or after a closed `%include "lib.inc"`; typing `mov r` lists `rax`–`rsp` before `r8`–`r15`.
+- Hover cards, Signature Help, and the completion popup size to their content instead of covering the editor.
+- `Escape` dismisses Signature Help until the caret or text changes, instead of the help reappearing on the next frame and swallowing later `Escape` presses.
+- Pressing `Enter` in the Find bar selects the first match before moving to the next one; the Find bar's close button shows `×` instead of a missing-glyph box, and match highlights are no longer rebuilt on every frame.
+- Open Folder, New File, Rename, and Save As prompts switch the Explorer back to Files, so they are visible when opened from Outline or Search.
+- Hover docs and Signature Help show correct operand forms: AVX-512 and APX instructions list `zmm`/`k`/`r64` operands instead of `reg0`/`reg1`, common instructions such as `add` and `xor` are no longer tagged as APX, and `mov` leads with everyday forms like `MOV r/m64, imm32` instead of control-register forms.
+- The static syscall hint no longer labels a `syscall` after `cpuid`, `rdtsc`, or `rdtscp`, which overwrite `rax`.
+- Hovering and completion no longer read every workspace file from disk on each use; the file list is cached and refreshed when the workspace changes.
+- Workspace Search returns results in a stable file order, and opening another folder clears search results, References, and a stale "Debug stopped" status instead of showing results from the previous folder.
+
+### Fixed
 - A `config.json` that fails to parse is kept as `config.json.corrupt-<time>` instead of being overwritten by the next settings change.
 - The **Console** now follows new output while it is scrolled to the bottom. Before, once the log filled the pane, new lines (including program prompts) landed below the visible area. Scrolling up to read older output still keeps your place.
 - Tabs in GDB and program output show as spaces (8-column stops) instead of a missing-glyph box.

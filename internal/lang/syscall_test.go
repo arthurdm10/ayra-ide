@@ -45,6 +45,13 @@ syscall
 		t.Errorf("expected no hint after call clobber, got %+v", got)
 	}
 
+	for _, instr := range []string{"cpuid", "rdtsc", "rdtscp"} {
+		src := "mov eax, 60\n" + instr + "\nsyscall\n"
+		if got := lang.AnalyzeSyscalls(src, lang.SyntaxIntel); len(got) != 0 {
+			t.Errorf("expected no hint after %s clobber, got %+v", instr, got)
+		}
+	}
+
 	labelSrc := "mov eax, 60\nlabel:\nsyscall\n"
 	if got := lang.AnalyzeSyscalls(labelSrc, lang.SyntaxIntel); len(got) != 0 {
 		t.Errorf("expected no hint across label boundary, got %+v", got)

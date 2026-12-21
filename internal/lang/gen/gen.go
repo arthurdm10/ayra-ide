@@ -241,12 +241,15 @@ func readXEDExtensions(xedDir string, entries map[string]*accumEntry) error {
 		if mnem == "" {
 			continue
 		}
+		existed := entries[mnem] != nil
 		e := getOrCreate(entries, mnem)
-		if obj.ISASet != "" {
-			e.addCPUID(obj.ISASet)
-		}
-		if obj.Extension != "" {
-			e.addCPUID(obj.Extension)
+		if !existed || len(e.cpuidSet) > 0 {
+			if obj.ISASet != "" {
+				e.addCPUID(obj.ISASet)
+			}
+			if obj.Extension != "" {
+				e.addCPUID(obj.Extension)
+			}
 		}
 		if obj.CPL != "" {
 			if cpl, err := strconv.Atoi(strings.TrimSpace(obj.CPL)); err == nil && cpl >= 0 && cpl <= 3 {
@@ -289,23 +292,29 @@ func xedInstToIntelForm(db *xeddata.Database, mnem string, inst *xeddata.Inst) s
 
 func formatXEDOperand(op *xeddata.Operand) string {
 	lhs := op.NameLHS()
+	name := lhs
+	if op.NonterminalName() {
+		name = op.NameRHS()
+	}
 	switch {
-	case strings.Contains(lhs, "ZMM"):
+	case strings.Contains(name, "ZMM"):
 		return "zmm"
-	case strings.Contains(lhs, "YMM"):
+	case strings.Contains(name, "YMM"):
 		return "ymm"
-	case strings.Contains(lhs, "XMM"):
+	case strings.Contains(name, "XMM"):
 		return "xmm"
-	case strings.Contains(lhs, "MASK"):
+	case strings.Contains(name, "MASK"):
 		return "k"
-	case strings.Contains(lhs, "GPR64"):
+	case strings.Contains(name, "GPR64"):
 		return "r64"
-	case strings.Contains(lhs, "GPR32"):
+	case strings.Contains(name, "GPR32"):
 		return "r32"
-	case strings.Contains(lhs, "GPR16"):
+	case strings.Contains(name, "GPR16"):
 		return "r16"
-	case strings.Contains(lhs, "GPR8"):
+	case strings.Contains(name, "GPR8"):
 		return "r8"
+	case strings.Contains(name, "GPR"):
+		return "r"
 	case strings.Contains(lhs, "MEM"):
 		switch op.Width {
 		case "z", "zu32", "zu64", "zf32", "zf64", "zf16", "zi32", "zi64", "zbf16":
@@ -342,7 +351,7 @@ func formatXEDOperand(op *xeddata.Operand) string {
 	case strings.HasPrefix(lhs, "RELBR"):
 		return "rel"
 	default:
-		return strings.ToLower(strings.TrimSuffix(lhs, "()"))
+		return strings.ToLower(strings.TrimSuffix(name, "()"))
 	}
 }
 
@@ -442,8 +451,23 @@ func selectTopForms(forms []string, limit int) []string {
 	if len(forms) == 0 {
 		return nil
 	}
+	isSpecial := func(f string) bool {
+		return strings.Contains(f, "CR0") ||
+			strings.Contains(f, "DR0") ||
+			strings.Contains(f, "TR0") ||
+			strings.Contains(f, "Sreg") ||
+			strings.Contains(f, "moffs")
+	}
 	out := slices.Clone(forms)
 	slices.SortFunc(out, func(a, b string) int {
+		aSpec := isSpecial(a)
+		bSpec := isSpecial(b)
+		if aSpec != bSpec {
+			if aSpec {
+				return 1
+			}
+			return -1
+		}
 		a64 := strings.Contains(a, "64") || strings.Contains(a, "zmm")
 		b64 := strings.Contains(b, "64") || strings.Contains(b, "zmm")
 		if a64 != b64 {

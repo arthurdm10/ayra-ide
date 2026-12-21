@@ -50,6 +50,8 @@ type FindBar struct {
 	lastText  string
 	matches   []lang.TextMatch
 	activeIdx int
+	navigated bool
+	version   uint64
 	errMsg    string
 }
 
@@ -65,6 +67,7 @@ func (f *FindBar) OpenFind(seed string) {
 	f.open = true
 	f.replaceMode = false
 	f.focusFind = true
+	f.version++
 	if seed != "" {
 		f.findInput.SetText(seed)
 	}
@@ -75,6 +78,7 @@ func (f *FindBar) OpenReplace(seed string) {
 	f.open = true
 	f.replaceMode = true
 	f.focusFind = true
+	f.version++
 	if seed != "" {
 		f.findInput.SetText(seed)
 	}
@@ -86,7 +90,9 @@ func (f *FindBar) Close() {
 	f.focusFind = false
 	f.matches = nil
 	f.activeIdx = 0
+	f.navigated = false
 	f.errMsg = ""
+	f.version++
 }
 
 // Open reports whether the Find/Replace bar is currently visible.
@@ -112,6 +118,8 @@ func (f *FindBar) Refresh(text string) {
 	f.lastQuery = query
 	f.lastOpts = opts
 	f.lastText = text
+	f.navigated = false
+	f.version++
 	if query == "" {
 		f.matches = nil
 		f.activeIdx = 0
@@ -169,6 +177,8 @@ func (f *FindBar) NextMatch(ed *gvcode.Editor) {
 		return
 	}
 	f.activeIdx = (f.activeIdx + 1) % len(f.matches)
+	f.navigated = true
+	f.version++
 	m := f.matches[f.activeIdx]
 	ed.SetCaret(m.Start, m.End)
 }
@@ -179,6 +189,8 @@ func (f *FindBar) PrevMatch(ed *gvcode.Editor) {
 		return
 	}
 	f.activeIdx = (f.activeIdx - 1 + len(f.matches)) % len(f.matches)
+	f.navigated = true
+	f.version++
 	m := f.matches[f.activeIdx]
 	ed.SetCaret(m.Start, m.End)
 }
@@ -191,6 +203,7 @@ func (f *FindBar) ReplaceActive(ed *gvcode.Editor, onEdit func()) {
 	m := f.matches[f.activeIdx]
 	ed.ReplaceAll([]gvcode.TextRange{{Start: m.Start, End: m.End}}, f.replaceInput.Text())
 	f.lastText = ""
+	f.version++
 	if onEdit != nil {
 		onEdit()
 	}
@@ -207,6 +220,7 @@ func (f *FindBar) ReplaceAllMatches(ed *gvcode.Editor, onEdit func()) {
 	}
 	ed.ReplaceAll(ranges, f.replaceInput.Text())
 	f.lastText = ""
+	f.version++
 	if onEdit != nil {
 		onEdit()
 	}
@@ -230,7 +244,14 @@ func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvco
 		}
 		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
 			f.Refresh(ed.Text())
-			f.NextMatch(ed)
+			if !f.navigated && len(f.matches) > 0 {
+				m := f.matches[f.activeIdx]
+				ed.SetCaret(m.Start, m.End)
+				f.navigated = true
+				f.version++
+			} else {
+				f.NextMatch(ed)
+			}
 		}
 	}
 	for {
@@ -334,7 +355,7 @@ func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvco
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, th, config.SectionWorkspace, &f.btnClose, "✕", p.TextMuted, false)
+								return components.CompactButton(gtx, th, config.SectionWorkspace, &f.btnClose, "×", p.TextMuted, false)
 							}),
 						)
 					}),

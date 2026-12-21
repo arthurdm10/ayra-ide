@@ -195,6 +195,7 @@ func (c *Controller) RestoreSession() {
 			warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, "", targetAsm)...)
 		}
 
+		diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 		wsName := mgr.Name()
 		c.mu.Lock()
 		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
@@ -209,6 +210,9 @@ func (c *Controller) RestoreSession() {
 		}
 		wasDebugging, dbg, br := c.stopDebugLocked()
 		c.ws = mgr
+		c.diskAsmFiles = diskFiles
+		c.diskRelPaths = diskPaths
+		c.resetLangStateLocked()
 		clear(c.scratchLibc)
 		clear(c.breakpoints) // IDs name documents of the replaced workspace
 		c.diags = nil
@@ -218,6 +222,10 @@ func (c *Controller) RestoreSession() {
 			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 				c.assemblerIdx = idx
 			}
+		}
+		if !c.busy && c.debugState == DebugIdle {
+			c.statusKind = statusIdle
+			c.statusText = "Ready"
 		}
 		c.treeGen++
 		c.docVersion++
@@ -257,6 +265,13 @@ func (c *Controller) RefreshWorkspace() {
 	c.wg.Go(func() {
 		tree, treeErr := workspace.ScanTree(root)
 		proj, projWarnings, projErr := workspace.LoadProjectConfig(root)
+		var (
+			diskFiles map[string]string
+			diskPaths []string
+		)
+		if treeErr == nil {
+			diskFiles, diskPaths = collectDiskAsmFiles(root, tree)
+		}
 
 		c.mu.Lock()
 		if c.closed || c.wsGen != gen || c.treeGen != treeGen || c.ws.Root() != root || c.baseCtx.Err() != nil {
@@ -265,6 +280,8 @@ func (c *Controller) RefreshWorkspace() {
 		}
 		if treeErr == nil {
 			c.ws.SetTree(tree)
+			c.diskAsmFiles = diskFiles
+			c.diskRelPaths = diskPaths
 		}
 		if projErr == nil {
 			c.ws.SetProject(proj)
@@ -455,6 +472,7 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.setDiskCacheOnCreateLocked(doc, content)
 	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
@@ -512,6 +530,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 		return err
 	}
 	c.retargetDocLocked(oldID, doc.ID)
+	c.setDiskCacheOnRenameLocked(oldID, doc)
 	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
@@ -540,6 +559,7 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		return err
 	}
 	c.retargetDocLocked(id, doc.ID)
+	c.setDiskCacheOnSaveAsLocked(id, doc)
 	delete(c.scratchLibc, id)
 	c.treeGen++
 	c.docVersion++
@@ -714,6 +734,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	mgr.ApplyFolderScan(scan)
 	warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, focusRel, targetAsm)...)
 
+	diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 	wsName := mgr.Name()
 	c.mu.Lock()
 	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
@@ -727,6 +748,9 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	}
 	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.ws = mgr
+	c.diskAsmFiles = diskFiles
+	c.diskRelPaths = diskPaths
+	c.resetLangStateLocked()
 	clear(c.scratchLibc)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
 	c.diags = nil
@@ -737,7 +761,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 			c.assemblerIdx = idx
 		}
 	}
-	if !c.busy && c.debugState == DebugIdle && c.statusKind == statusErr {
+	if !c.busy && c.debugState == DebugIdle {
 		c.statusKind = statusIdle
 		c.statusText = "Ready"
 	}

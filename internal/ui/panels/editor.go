@@ -105,7 +105,9 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 				s.applyFindDecorations()
 				gtx.Execute(op.InvalidateCmd{})
 			})
-			s.applyFindDecorations()
+			if s.findBar.version != s.appliedFindVer || s.cfgVersion != s.appliedFindCfgVer {
+				s.applyFindDecorations()
+			}
 			return dims
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

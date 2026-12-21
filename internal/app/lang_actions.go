@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"asm-ide/internal/lang"
@@ -20,16 +22,119 @@ const (
 )
 
 // WorkspaceIndex builds an immutable symbol and include index across open tabs
-// and readable on-disk assembly files in the active workspace.
+// and cached on-disk assembly files in the active workspace without performing
+// per-call disk walks on the UI thread.
 func (c *Controller) WorkspaceIndex() *lang.WorkspaceIndex {
 	c.mu.Lock()
 	root := c.ws.Root()
 	tree := c.ws.Tree()
 	openTabs := c.ws.Tabs()
+	wsGen := c.wsGen
+	diskFiles := c.diskAsmFiles
+	diskPaths := c.diskRelPaths
 	c.mu.Unlock()
 
-	files, allRelPaths := collectWorkspaceFiles(root, tree, openTabs, true)
-	return lang.BuildWorkspaceIndex(files, allRelPaths)
+	if diskFiles == nil && root != "" && tree != nil {
+		diskFiles, diskPaths = collectDiskAsmFiles(root, tree)
+		c.mu.Lock()
+		if !c.closed && c.wsGen == wsGen && c.diskAsmFiles == nil {
+			c.diskAsmFiles = diskFiles
+			c.diskRelPaths = diskPaths
+		} else if c.diskAsmFiles != nil {
+			diskFiles = c.diskAsmFiles
+			diskPaths = c.diskRelPaths
+		}
+		c.mu.Unlock()
+	}
+
+	merged := make(map[string]string, len(diskFiles)+len(openTabs))
+	maps.Copy(merged, diskFiles)
+	allRelPaths := make([]string, 0, len(diskPaths)+len(openTabs))
+	allRelPaths = append(allRelPaths, diskPaths...)
+	for _, tab := range openTabs {
+		if tab.ID != "" {
+			merged[tab.ID] = tab.Content
+		}
+		if tab.RelPath != "" {
+			allRelPaths = append(allRelPaths, tab.RelPath)
+		}
+	}
+	return lang.BuildWorkspaceIndex(merged, allRelPaths)
+}
+
+func (c *Controller) resetLangStateLocked() {
+	if c.searchCancel != nil {
+		c.searchCancel()
+		c.searchCancel = nil
+	}
+	c.searchGen++
+	c.refSymbol = ""
+	c.references = nil
+	c.searchQuery = ""
+	c.searchResults = nil
+	c.searchTruncated = false
+	c.searchBusy = false
+	c.searchErr = ""
+}
+
+func (c *Controller) setDiskCacheOnCreateLocked(doc workspace.Document, content string) {
+	if c.diskAsmFiles == nil {
+		return
+	}
+	if isAsmSourcePath(doc.RelPath) {
+		next := maps.Clone(c.diskAsmFiles)
+		next[doc.ID] = content
+		c.diskAsmFiles = next
+	}
+	if doc.RelPath != "" && !slices.Contains(c.diskRelPaths, doc.RelPath) {
+		c.diskRelPaths = append(slices.Clone(c.diskRelPaths), doc.RelPath)
+	}
+}
+
+func (c *Controller) setDiskCacheOnRenameLocked(oldID string, doc workspace.Document) {
+	if c.diskAsmFiles == nil {
+		return
+	}
+	next := maps.Clone(c.diskAsmFiles)
+	content, had := next[oldID]
+	delete(next, oldID)
+	if isAsmSourcePath(doc.RelPath) {
+		if had {
+			next[doc.ID] = content
+		} else {
+			next[doc.ID] = doc.Content
+		}
+	}
+	c.diskAsmFiles = next
+	paths := slices.Clone(c.diskRelPaths)
+	found := false
+	for i, p := range paths {
+		if p == oldID {
+			paths[i] = doc.RelPath
+			found = true
+		}
+	}
+	if !found && doc.RelPath != "" {
+		paths = append(paths, doc.RelPath)
+	}
+	c.diskRelPaths = paths
+}
+
+func (c *Controller) setDiskCacheOnSaveAsLocked(oldID string, doc workspace.Document) {
+	if c.diskAsmFiles == nil {
+		return
+	}
+	next := maps.Clone(c.diskAsmFiles)
+	if oldID != doc.ID {
+		delete(next, oldID)
+	}
+	if isAsmSourcePath(doc.RelPath) {
+		next[doc.ID] = doc.Content
+	}
+	c.diskAsmFiles = next
+	if doc.RelPath != "" && !slices.Contains(c.diskRelPaths, doc.RelPath) {
+		c.diskRelPaths = append(slices.Clone(c.diskRelPaths), doc.RelPath)
+	}
 }
 
 // RevealLocation opens docID if needed, moves the editor reveal cursor to the
@@ -109,6 +214,7 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 	}
 	c.searchGen++
 	gen := c.searchGen
+	wsGen := c.wsGen
 	c.searchQuery = query
 	c.searchErr = ""
 	c.searchTruncated = false
@@ -137,7 +243,8 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 			truncated bool
 			searchErr string
 		)
-		for docID, content := range files {
+		for _, docID := range slices.Sorted(maps.Keys(files)) {
+			content := files[docID]
 			if ctx.Err() != nil {
 				return
 			}
@@ -166,7 +273,7 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 		}
 
 		c.mu.Lock()
-		if !c.closed && c.searchGen == gen {
+		if !c.closed && c.searchGen == gen && c.wsGen == wsGen {
 			c.searchResults = results
 			c.searchTruncated = truncated
 			c.searchErr = searchErr
@@ -195,8 +302,8 @@ func (c *Controller) ClearWorkspaceSearch() {
 	c.notify()
 }
 
-func collectWorkspaceFiles(root string, tree *workspace.FileNode, openTabs []workspace.Document, asmOnly bool) (files map[string]string, allRelPaths []string) {
-	return collectWorkspaceFilesCtx(context.Background(), root, tree, openTabs, asmOnly)
+func collectDiskAsmFiles(root string, tree *workspace.FileNode) (map[string]string, []string) {
+	return collectWorkspaceFilesCtx(context.Background(), root, tree, nil, true)
 }
 
 func collectWorkspaceFilesCtx(ctx context.Context, root string, tree *workspace.FileNode, openTabs []workspace.Document, asmOnly bool) (files map[string]string, allRelPaths []string) {

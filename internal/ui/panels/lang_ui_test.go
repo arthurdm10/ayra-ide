@@ -243,3 +243,213 @@ func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
 		t.Fatalf("after F12 active tab = %q, want lib.s", got)
 	}
 }
+
+func TestCompletionOnConfirmMultiLineIntelAndATT(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	// Intel: replace on line 2, never at buffer offset 0.
+	intelSrc := "section .text\nmov r"
+	s.editor.SetText(intelSrc)
+	s.syntaxFlavor = lang.SyntaxIntel
+	s.editor.SetCaret(len(intelSrc), len(intelSrc))
+	layoutShellFrame(s)
+	s.completion.OnText(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 1, Column: 5, Runes: len(intelSrc)},
+	})
+	comp := &asmCompletor{shell: s, policy: &asmTriggerPolicy{shell: s}}
+	cands := comp.Suggest(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 1, Column: 5, Runes: len(intelSrc)},
+	})
+	raxIdx := -1
+	for i, c := range cands {
+		if c.Label == "rax" {
+			raxIdx = i
+			break
+		}
+	}
+	if raxIdx < 0 {
+		t.Fatalf("Intel candidates missing rax (%d total)", len(cands))
+	}
+	s.completion.OnConfirm(raxIdx)
+	if got, want := s.editor.Text(), "section .text\nmov rax"; got != want {
+		t.Fatalf("Intel OnConfirm text = %q, want %q", got, want)
+	}
+	s.completion.Cancel()
+
+	// AT&T: replace "%r" on line 2 without doubling '%' or jumping to offset 0.
+	attSrc := ".text\nmovq %r"
+	s.editor.SetText(attSrc)
+	s.syntaxFlavor = lang.SyntaxATT
+	s.editor.SetCaret(len(attSrc), len(attSrc))
+	layoutShellFrame(s)
+	s.completion.OnText(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 1, Column: 7, Runes: len(attSrc)},
+	})
+	cands = comp.Suggest(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 1, Column: 7, Runes: len(attSrc)},
+	})
+	attIdx := -1
+	for i, c := range cands {
+		if c.Label == "%rax" {
+			attIdx = i
+			break
+		}
+	}
+	if attIdx < 0 {
+		t.Fatalf("AT&T candidates missing %%rax (%d total)", len(cands))
+	}
+	s.completion.OnConfirm(attIdx)
+	if got, want := s.editor.Text(), ".text\nmovq %rax"; got != want {
+		t.Fatalf("AT&T OnConfirm text = %q, want %q", got, want)
+	}
+	s.completion.Cancel()
+}
+
+func TestCompletionCanStartIgnoresStringsAndClosedIncludes(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	policy := &asmTriggerPolicy{shell: s}
+	cases := []struct {
+		name  string
+		src   string
+		input string
+		want  bool
+	}{
+		{"inside db string", `db "hello`, "o", false},
+		{"opening db quote", `db "`, `"`, false},
+		{"after closed include", `%include "lib.inc" `, "x", false},
+		{"opening include quote", `%include "`, `"`, true},
+		{"inside include quote", `%include "lib`, "b", true},
+		{"normal operand", `mov r`, "r", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s.editor.SetText(tc.src)
+			got := policy.CanStart(gvcode.Trigger{}, gvcode.CompletionContext{
+				Input:    tc.input,
+				Position: gvcode.Position{Runes: len([]rune(tc.src))},
+			})
+			if got != tc.want {
+				t.Errorf("CanStart(%q, %q) = %v, want %v", tc.src, tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEscapeDismissesSignatureHelpAcrossFrames(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	src := "mov rax, "
+	s.editor.SetText(src)
+	s.syntaxFlavor = lang.SyntaxIntel
+
+	var ops op.Ops
+	var r input.Router
+	newGtx := func() layout.Context {
+		return layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+	}
+	ops.Reset()
+	s.Layout(newGtx())
+	r.Frame(&ops)
+	s.editor.SetCaret(len(src), len(src))
+	ops.Reset()
+	s.Layout(newGtx())
+	r.Frame(&ops)
+	if !s.sigHelpActive {
+		sel0, sel1 := s.editor.Selection()
+		t.Fatalf("expected signature help active before Escape (flavor=%v sel=%d..%d text=%q)", s.syntaxFlavor, sel0, sel1, s.editor.Text())
+	}
+
+	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	ops.Reset()
+	s.Layout(newGtx())
+	r.Frame(&ops)
+	if s.sigHelpActive || !s.sigHelpDismissed {
+		t.Fatalf("after Escape: active=%v dismissed=%v, want (false, true)", s.sigHelpActive, s.sigHelpDismissed)
+	}
+
+	// Must remain dismissed across subsequent frames while caret/text are unchanged.
+	ops.Reset()
+	s.Layout(newGtx())
+	if s.sigHelpActive {
+		t.Fatal("signature help reappeared after Escape without caret/text change")
+	}
+
+	// Editing text clears dismissal and allows signature help again.
+	nextSrc := "add rax, "
+	s.editor.SetText(nextSrc)
+	s.editor.SetCaret(len(nextSrc), len(nextSrc))
+	s.updateCaretIntelligence()
+	if !s.sigHelpActive || s.sigHelpDismissed {
+		t.Fatalf("after edit: active=%v dismissed=%v, want (true, false)", s.sigHelpActive, s.sigHelpDismissed)
+	}
+}
+
+func TestCompletionRanksGPRsBeforeR8AndFlushesOnConfirm(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	src := "mov r"
+	s.editor.SetText(src)
+	s.syntaxFlavor = lang.SyntaxIntel
+	s.editor.SetCaret(len(src), len(src))
+	layoutShellFrame(s)
+
+	comp := &asmCompletor{shell: s, policy: &asmTriggerPolicy{shell: s}}
+	cands := comp.Suggest(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 0, Column: 5, Runes: len(src)},
+	})
+	raxIdx, r8Idx := -1, -1
+	for i, c := range cands {
+		if c.Label == "rax" && raxIdx < 0 {
+			raxIdx = i
+		}
+		if c.Label == "r8" && r8Idx < 0 {
+			r8Idx = i
+		}
+	}
+	if raxIdx < 0 || r8Idx < 0 || raxIdx >= r8Idx {
+		t.Fatalf("expected rax before r8; got raxIdx=%d r8Idx=%d", raxIdx, r8Idx)
+	}
+
+	// Confirm via asmCompletionPopup.onConfirm and verify tab content is flushed.
+	s.completion.OnText(gvcode.CompletionContext{
+		Input:    "r",
+		Position: gvcode.Position{Line: 0, Column: 5, Runes: len(src)},
+	})
+	popup := newAsmCompletionPopup(s, s.completion)
+	popup.active = true
+	popup.onConfirm(raxIdx)
+	if got := ctrl.Snapshot().ActiveContent; got != "mov rax" {
+		t.Fatalf("after onConfirm ActiveContent = %q, want %q", got, "mov rax")
+	}
+}

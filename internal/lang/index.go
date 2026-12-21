@@ -332,7 +332,7 @@ func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, fl
 
 	// 1. Inside an include directive quote: suggest workspace files.
 	if strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include") {
-		if strings.Contains(before, `"`) || strings.Contains(before, `'`) {
+		if hasUnclosedQuote(before) {
 			q := prefix
 			if q == "" {
 				if idxQ := strings.LastIndexAny(before, `"'`); idxQ >= 0 {
@@ -394,7 +394,8 @@ func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, fl
 		if info, ok := LookupRegister(r); ok && info.Bits > 0 {
 			detail = info.ABIRole
 		}
-		add(label, label, "register", detail, regBase)
+		score := regBase + regPriorityBoost(r)
+		add(label, label, "register", detail, score)
 	}
 
 	// Directives
@@ -501,6 +502,19 @@ func (idx *WorkspaceIndex) enclosingGlobalLabel(docID string, line1 int) string 
 	return parent
 }
 
+func regPriorityBoost(r string) int {
+	switch r {
+	case "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp":
+		return 4
+	case "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15":
+		return 2
+	case "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func matchScore(candidate, query string, base int) int {
 	if query == "" {
 		return base
@@ -534,6 +548,22 @@ func clampIdentRune(runes []rune, off int) int {
 		return off - 1
 	}
 	return off
+}
+
+func hasUnclosedQuote(s string) bool {
+	var inQuote rune
+	for _, r := range s {
+		if inQuote != 0 {
+			if r == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if r == '"' || r == '\'' {
+			inQuote = r
+		}
+	}
+	return inQuote != 0
 }
 
 func isInsideCommentOrString(src string, runeOff int) bool {
