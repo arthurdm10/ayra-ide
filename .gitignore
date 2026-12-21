@@ -18,3 +18,5 @@ reports/
 research_notes/
 # make ci output
 .ci-test.log
+# gdb-matrix output
+build/

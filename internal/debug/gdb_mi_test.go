@@ -153,22 +153,27 @@ func TestFormatExecArguments(t *testing.T) {
 		{
 			name: "empty arg",
 			args: []string{""},
-			want: `-exec-arguments ""`,
+			want: `-exec-arguments ''`,
 		},
 		{
 			name: "spaces preserved",
 			args: []string{"hello world", "two"},
-			want: `-exec-arguments "hello world" "two"`,
+			want: `-exec-arguments 'hello world' 'two'`,
 		},
 		{
-			name: "quotes and backslashes escaped",
-			args: []string{`a"b\c`},
-			want: `-exec-arguments "a\"b\\c"`,
+			name: "shell metacharacters stay literal",
+			args: []string{`a"b\c$HOME*`},
+			want: `-exec-arguments 'a"b\c$HOME*'`,
+		},
+		{
+			name: "single quote closed and escaped",
+			args: []string{"it's"},
+			want: `-exec-arguments 'it'\''s'`,
 		},
 		{
 			name: "literal tab preserved",
 			args: []string{"col1\tcol2"},
-			want: "-exec-arguments \"col1\tcol2\"",
+			want: "-exec-arguments 'col1\tcol2'",
 		},
 		{
 			name:    "rejects newline",

@@ -337,6 +337,38 @@ _start:
 	}
 }
 
+// TestGDBStartArgsSurviveShell checks that shell metacharacters in an argument
+// reach the program verbatim: argv[1] must keep its exact length.
+func TestGDBStartArgsSurviveShell(t *testing.T) {
+	const arg = `a b"c\d$HOME*;'e`
+	const argvLenExitSrc = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    mov rsi, [rsp+16]
+    xor rdi, rdi
+1:  cmp byte ptr [rsi+rdi], 0
+    je 2f
+    inc rdi
+    jmp 1b
+2:  mov rax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, argvLenExitSrc)
+
+	ch, _ := startSession(t, eng, LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		Args:       []string{arg},
+		WorkDir:    t.TempDir(),
+	})
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue failed: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != len(arg) {
+		t.Fatalf("len(argv[1]) = %d, want %d", ev.ExitCode, len(arg))
+	}
+}
+
 func TestGDBStartInvalidWorkDirFailsCleanly(t *testing.T) {
 	eng, br := gdbFixture(t, "")
 

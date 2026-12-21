@@ -196,6 +196,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 
 * **GAS (`gas`):** `as --64 -g`
 * **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
+  * Breakpoints inside `%include` files need NASM 2.16 or newer. NASM 2.15 (for example Ubuntu 22.04's package) writes no line table for included files, so the debugger cannot resolve them; breakpoints in the main `.asm` file work either way.
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
 * **Starter templates:** 4 built-in Linux x86-64 templates are available from the Explorer sidebar's **+File** prompt (`Tpl:` selector):
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).

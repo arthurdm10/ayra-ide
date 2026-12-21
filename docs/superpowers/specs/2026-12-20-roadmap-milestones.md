@@ -41,7 +41,7 @@
 
 Observed on **GNU GDB 18.1 only**, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Behaviour on GDB 12–17 is taken from NEWS, the manual, and tagged source, not executed. **NASM-built binaries were never tested.** Each open item is a gate below.
 
-* **Never scrape GDB CLI text.** Launch with `-i=mi3` (or `mi2` plus `-fix-multi-location-breakpoint-output`); avoid `mi4`, which GDB 12 lacks. The engine currently launches `mi2` without the fix.
+* **Never scrape GDB CLI text.** Launch with `-i=mi3` (or `mi2` plus `-fix-multi-location-breakpoint-output`); avoid `mi4`, which GDB 12 lacks. The engine launches `mi3` and sets `mi-async on`, so no `mi2` fix is needed.
 * **Startup commands before running:** `-gdb-set style enabled off` (GDB 17+ puts emoji/ANSI in `^error`), `debuginfod enabled off` (`starti` otherwise triggers a prompt), `confirm off`, `pagination off` (these two are standard but were not tested), `disassembly-flavor intel|att`, and `-inferior-tty-set <pty>` (keeps program stdin/stdout, including NUL bytes, out of the MI stream). Probe `-list-features` rather than assuming `[research]`.
 * **Corrected MI mappings:**
   * *Entry stop:* `starti` through `-interpreter-exec console`; treat `signal-name="0"` as entry reached. `-exec-run --start` targets `main` and skips `_start`-only binaries.
@@ -71,8 +71,8 @@ A feature does not ship while its gate is open. A gate closes when its check has
 
 | Gate | Blocks | Why it is open |
 | --- | --- | --- |
-| NASM `-g -F dwarf` line tables and `%include` resolve under GDB | Any NASM debugging claim (M3a) | Never tested. A user in the research hit `[No Source Available]` with exactly these flags. |
-| Startup sequence executed on GDB 12–17 (`make gdb-matrix`) | M3a engine | Only 18.1 was run. |
+| ~~NASM `-g -F dwarf` line tables and `%include` resolve under GDB~~ | Any NASM debugging claim (M3a) | **Closed 2026-12-21.** Source-line breakpoints in `%include` files verified on GDB 12–18 (`TestGDBEngineBreakpointInIncludeFile`, clean and dirty builds), with NASM 2.16.01 or newer. NASM 2.15.05 (Ubuntu 22.04's package) emits no line table for `%include` files, so breakpoints there fail with `No source file named lib.inc`; NASM debugging needs 2.16 or newer for include files. |
+| ~~Startup sequence executed on GDB 12–17 (`make gdb-matrix`)~~ | M3a engine | **Closed 2026-12-21.** All GDB integration tests pass with no skips on 12.1 (`ubuntu:22.04`), 13.1 (`debian:bookworm`), 14.1 (`alpine:3.19`), 15.1 (`ubuntu:24.04`), 16.3 (`debian:trixie`), 17.1 (`fedora:42`) and 18.1 (`archlinux:latest`). No gap majors. |
 | Shadow-call-stack spike | Step Out (M4), ABI checker (M9) | The research note says it holds only while single-stepping; a `continue` invalidates it. |
 | gvcode inlay spike | History inlays (M8) | Inlay decorations are not available in v0.8.2. |
 | Caret-blink switch (upstream option or fork) | `reduce_motion` (M6) | Blink is hard-coded. |

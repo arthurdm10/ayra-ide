@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `make gdb-matrix` runs the GDB integration tests in containers for GDB 12 through 18 and fails if any version fails, skips a test, or the image ships a different GDB major (`CONTAINER=docker` selects the engine; default is podman).
 - `asm-ide --doctor` lists the toolchain binaries (`as`, `ld`, `gcc`, `gdb`, `nasm`) with their versions and exits with status 1 if any is missing, without opening a window. It warns when GDB is older than 12.
 - Debug keys that work while the code editor has focus: `F5` starts debugging or continues, `Shift+F5` stops, `Ctrl+Shift+F5` restarts, `F6` interrupts, `F9` toggles a breakpoint, `F10` steps over and `F11` steps into, `Ctrl+F5` runs, and `` Ctrl+` `` focuses Program Input. Toolbar buttons now show their key. All shortcuts are listed in `docs/shortcuts.md`.
 - **Program Input** row under the Console: Run and Debug give the program a real terminal, so it can prompt for and read keyboard input. Type a line and press `Enter` to send it, `Ctrl+D` sends end-of-file, and `Escape` returns to the code editor. Interrupt sends `Ctrl+C` to a running program and Stop ends it.
@@ -32,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
 
 ### Fixed
+- Program arguments containing spaces or shell characters (such as `$` or `*`) reach the program unchanged on GDB 12 to 16, where they were split at spaces.
 - Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while starting` instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

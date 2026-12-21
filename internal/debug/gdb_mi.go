@@ -284,8 +284,11 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		}
 	}
 	if execArgsCmd != "" {
-		if err := run("-gdb-set startup-with-shell off"); err != nil {
-			return fail(fmt.Errorf("disable startup-with-shell: %w", err))
+		// Start through the shell: with startup-with-shell off, GDB 12-16 split
+		// the argument string on whitespace and ignore quotes. miExecArg quotes
+		// for the shell.
+		if err := run("-gdb-set startup-with-shell on"); err != nil {
+			return fail(fmt.Errorf("enable startup-with-shell: %w", err))
 		}
 		if err := run(execArgsCmd); err != nil {
 			return fail(fmt.Errorf("set inferior arguments: %w", err))
@@ -803,31 +806,17 @@ func miQuote(s string) string {
 	return b.String()
 }
 
-// miExecArg formats a single argument for GDB's `-exec-arguments` command.
-// Unlike MI C-string arguments such as `-environment-cd`, `-exec-arguments`
-// delegates parsing to CLI `set args` / `gdb::buildargv`, where only `\\` and
-// `\"` are unescaped inside double quotes (while `\t` stays literal). Control
-// characters NUL, CR, and LF are rejected to prevent MI line injection and
-// silent truncation.
+// miExecArg quotes one argument for GDB's `-exec-arguments`, which stores its
+// text verbatim as the inferior's argument string. The program is started
+// through the shell (older GDBs cannot split quoted arguments any other way),
+// so the argument is wrapped in POSIX single quotes, inside which nothing
+// expands. Control characters NUL, CR, and LF are rejected to prevent MI line
+// injection and silent truncation.
 func miExecArg(s string) (string, error) {
 	if strings.ContainsAny(s, "\x00\n\r") {
 		return "", errors.New("inferior argument contains unsupported control character (NUL/CR/LF)")
 	}
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('"')
-	for i := range len(s) {
-		switch s[i] {
-		case '\\':
-			b.WriteString(`\\`)
-		case '"':
-			b.WriteString(`\"`)
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-	b.WriteByte('"')
-	return b.String(), nil
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 }
 
 // formatExecArguments builds a `-exec-arguments` MI command string for args.
