@@ -189,7 +189,7 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 	if err != nil {
 		return ProjectConfig{}, nil, fmt.Errorf("open workspace root %q: %w", root, err)
 	}
-	defer dirRoot.Close()
+	defer func() { _ = dirRoot.Close() }()
 
 	// Stat via os.Root before Open so escaping symlinks and special files (such
 	// as FIFOs or directories) are rejected without blocking on Open.
@@ -211,7 +211,7 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 		}
 		return ProjectConfig{}, nil, fmt.Errorf("open %s: %w", ProjectFileName, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {

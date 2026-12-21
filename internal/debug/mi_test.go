@@ -21,7 +21,7 @@ func newTestMIConn(t *testing.T) (*miConn, *miServer) {
 	t.Helper()
 	outR, outW := io.Pipe() // gdb stdout -> conn
 	inR, inW := io.Pipe()   // conn -> gdb stdin
-	t.Cleanup(func() { outW.Close(); inR.Close(); inW.Close() })
+	t.Cleanup(func() { _ = outW.Close(); _ = inR.Close(); _ = inW.Close() })
 	return newMIConn(outR, inW), &miServer{cmds: bufio.NewReader(inR), out: outW, in: inR}
 }
 
@@ -115,7 +115,7 @@ func TestMIConnEOF(t *testing.T) {
 	c, srv := newTestMIConn(t)
 	go func() {
 		srv.readCmd(t)
-		srv.out.Close()
+		_ = srv.out.Close()
 	}()
 	_, err := c.command(t.Context(), "-exec-continue")
 	if !errors.Is(err, ErrNotActive) {
@@ -133,7 +133,7 @@ func TestMIConnEOF(t *testing.T) {
 
 func TestMIConnCommandAfterEOF(t *testing.T) {
 	c, srv := newTestMIConn(t)
-	srv.out.Close()
+	_ = srv.out.Close()
 	<-c.done()
 	_, err := c.command(t.Context(), "-exec-continue")
 	if !errors.Is(err, ErrNotActive) {
@@ -143,7 +143,7 @@ func TestMIConnCommandAfterEOF(t *testing.T) {
 
 func TestMIConnWriteFailure(t *testing.T) {
 	c, srv := newTestMIConn(t)
-	srv.in.Close() // gdb stdin gone: writes fail
+	_ = srv.in.Close() // gdb stdin gone: writes fail
 	_, err := c.command(t.Context(), "-exec-continue")
 	if !errors.Is(err, ErrNotActive) {
 		t.Fatalf("err = %v, want ErrNotActive", err)
@@ -153,7 +153,7 @@ func TestMIConnWriteFailure(t *testing.T) {
 func TestMIConnNextDrainsQueueAfterEOF(t *testing.T) {
 	c, srv := newTestMIConn(t)
 	srv.send(t, `~"a"`, `~"b"`)
-	srv.out.Close()
+	_ = srv.out.Close()
 	<-c.done()
 	for _, want := range []string{"a", "b"} {
 		rec, ok := c.next()

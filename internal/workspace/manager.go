@@ -601,7 +601,7 @@ func readWorkspaceFile(root, absPath, cleanRel string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open workspace root %q: %w", evalRoot, err)
 	}
-	defer dirRoot.Close()
+	defer func() { _ = dirRoot.Close() }()
 
 	slashRel := filepath.ToSlash(resolvedRel)
 	preInfo, err := dirRoot.Stat(slashRel)
@@ -616,7 +616,7 @@ func readWorkspaceFile(root, absPath, cleanRel string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", cleanRel, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {

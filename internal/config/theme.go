@@ -316,7 +316,7 @@ func readCustomThemeFile(themesDir, themeID string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open themes directory: %w", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	fileName := themeID + ".json"
 	// Stat via Root before Open so escaping symlinks and special files (such as
@@ -333,7 +333,7 @@ func readCustomThemeFile(themesDir, themeID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {

@@ -2188,7 +2188,7 @@ func openFDs(t *testing.T) int {
 	t.Helper()
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
-		t.Skipf("cannot list /proc/self/fd: %v", err)
+		t.Fatalf("cannot list /proc/self/fd: %v", err)
 	}
 	return len(ents)
 }

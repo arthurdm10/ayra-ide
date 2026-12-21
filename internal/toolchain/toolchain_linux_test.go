@@ -329,7 +329,7 @@ func TestRunArgsPassesArgumentsAndWorkDir(t *testing.T) {
 	t.Run("arguments", func(t *testing.T) {
 		echoBin, err := exec.LookPath("echo")
 		if err != nil {
-			t.Skip("echo not available on PATH")
+			t.Fatalf("echo not available on PATH: %v", err)
 		}
 		rr, err := toolchain.RunArgs(t.Context(), echoBin, []string{"alpha", "beta gamma"}, "", 5*time.Second)
 		if err != nil {
@@ -343,7 +343,7 @@ func TestRunArgsPassesArgumentsAndWorkDir(t *testing.T) {
 	t.Run("workdir", func(t *testing.T) {
 		pwdBin, err := exec.LookPath("pwd")
 		if err != nil {
-			t.Skip("pwd not available on PATH")
+			t.Fatalf("pwd not available on PATH: %v", err)
 		}
 		dir := t.TempDir()
 		resolvedDir, err := filepath.EvalSymlinks(dir)

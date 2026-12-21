@@ -188,7 +188,7 @@ func (c *Controller) RestoreSession() {
 		mgr.ApplyFolderScan(scan)
 
 		tabWarnings := mgr.RestoreTabs(state.OpenTabs, state.ActiveTab)
-		warnings := append(scanWarnings, tabWarnings...)
+		warnings := slices.Concat(scanWarnings, tabWarnings)
 		if len(mgr.Tabs()) == 0 {
 			warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, "", targetAsm)...)
 		}

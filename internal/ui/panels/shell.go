@@ -344,11 +344,12 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		}
 		if ke.Name == key.NameEscape {
 			// Escape is a contextual dismiss, not a command.
-			if s.settings.Open() {
+			switch {
+			case s.settings.Open():
 				s.settings.SetOpen(false)
-			} else if gtx.Focused(&s.consoleInput) {
+			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
-			} else if s.explorer != nil {
+			case s.explorer != nil:
 				s.explorer.ClosePrompt()
 			}
 			continue

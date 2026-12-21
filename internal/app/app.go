@@ -415,7 +415,7 @@ func (c *Controller) Close() {
 
 	// Drain any in-flight UpdateConfig disk save before returning.
 	c.saveMu.Lock()
-	c.saveMu.Unlock()
+	c.saveMu.Unlock() //nolint:staticcheck // SA2001: the empty section is the point; Lock blocks until the in-flight save releases saveMu.
 
 	if !wasClosed {
 		c.cancel()
@@ -428,7 +428,7 @@ func (c *Controller) Close() {
 
 	// Drain any in-flight session disk save after workers finish.
 	c.sessionMu.Lock()
-	c.sessionMu.Unlock()
+	c.sessionMu.Unlock() //nolint:staticcheck // SA2001: the empty section is the point; Lock blocks until the in-flight session save releases sessionMu.
 
 	c.mu.Lock()
 	br := c.debugBuild

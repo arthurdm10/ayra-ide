@@ -73,7 +73,7 @@ func LoadSession(path string) (SessionState, []string, error) {
 		}
 		return SessionState{}, nil, fmt.Errorf("open session %q: %w", cleanPath, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {

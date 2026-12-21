@@ -188,15 +188,15 @@ func TestFontRegistryParseFontconfig(t *testing.T) {
 		"JetBrains Mono\t/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf", // duplicate path
 		"Fira Code\t/usr/share/fonts/OTF/FiraCode-Regular.OTF",
 		"Noto Sans CJK\t/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
-		"BitmapFont\t/usr/share/fonts/misc/fixed.pcf.gz",    // unsupported extension
-		"WebFont\t/usr/share/fonts/web/font.woff2",          // unsupported extension
-		"RelativeFont\trelative/path/font.ttf",              // relative path rejected
-		"NullByteFont\t/usr/share/fonts/bad\x00font.ttf",    // invalid path rejected
-		"MalformedLineWithoutTab",                           // missing tab
-		"\t/usr/share/fonts/NoFamily.ttf",                   // empty family
-		"EmptyPath\t   ",                                    // empty path
-		"Go, Go Mono\t/usr/share/fonts/go/Go-Regular.ttf",   // built-in names
-		"  , Iosevka ,  \t/usr/share/fonts/Iosevka.ttf",     // whitespace + empty comma segments
+		"BitmapFont\t/usr/share/fonts/misc/fixed.pcf.gz",  // unsupported extension
+		"WebFont\t/usr/share/fonts/web/font.woff2",        // unsupported extension
+		"RelativeFont\trelative/path/font.ttf",            // relative path rejected
+		"NullByteFont\t/usr/share/fonts/bad\x00font.ttf",  // invalid path rejected
+		"MalformedLineWithoutTab",                         // missing tab
+		"\t/usr/share/fonts/NoFamily.ttf",                 // empty family
+		"EmptyPath\t   ",                                  // empty path
+		"Go, Go Mono\t/usr/share/fonts/go/Go-Regular.ttf", // built-in names
+		"  , Iosevka ,  \t/usr/share/fonts/Iosevka.ttf",   // whitespace + empty comma segments
 	}, "\n")
 
 	parsed := parseFontconfigOutput(sample)

@@ -54,10 +54,10 @@ func runDoctor(w io.Writer) int {
 	for _, st := range toolchain.Doctor(context.Background()) {
 		if st.Err != nil {
 			code = 1
-			fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, st.Name)
+			_, _ = fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, st.Name)
 			continue
 		}
-		fmt.Fprintf(w, "%-4s %-5s %s  %s\n", toolchain.StatusWord(st), st.Name, st.Path, st.Version)
+		_, _ = fmt.Fprintf(w, "%-4s %-5s %s  %s\n", toolchain.StatusWord(st), st.Name, st.Path, st.Version)
 	}
 	return code
 }
