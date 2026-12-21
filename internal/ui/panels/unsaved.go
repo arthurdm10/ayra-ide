@@ -24,6 +24,7 @@ import (
 // Controller holds back an action that would lose unsaved edits.
 type unsavedPrompt struct {
 	btnSave    widget.Clickable
+	btnSaveAs  widget.Clickable
 	btnDiscard widget.Clickable
 	btnCancel  widget.Clickable
 
@@ -37,6 +38,8 @@ func (u *unsavedPrompt) choice(gtx layout.Context, p app.UnsavedPrompt) (app.Uns
 	switch {
 	case p.CanSave && u.btnSave.Clicked(gtx):
 		return app.UnsavedSave, true
+	case p.SaveAsTab != "" && u.btnSaveAs.Clicked(gtx):
+		return app.UnsavedSaveAs, true
 	case u.btnDiscard.Clicked(gtx):
 		return app.UnsavedDiscard, true
 	case u.btnCancel.Clicked(gtx):
@@ -48,7 +51,11 @@ func (u *unsavedPrompt) choice(gtx layout.Context, p app.UnsavedPrompt) (app.Uns
 func (u *unsavedPrompt) message(p app.UnsavedPrompt) string {
 	msg := fmt.Sprintf("%s will lose the unsaved edits in: %s.", p.Action, strings.Join(p.Tabs, ", "))
 	if !p.CanSave {
-		msg += " Scratch buffers have no file to save to."
+		if p.SaveAsTab != "" {
+			msg += " Use Save As to keep a scratch buffer."
+		} else {
+			msg += " Scratch buffers have no file to save to."
+		}
 	}
 	return msg
 }
@@ -122,6 +129,14 @@ func (u *unsavedPrompt) layoutDialog(gtx layout.Context, th *uitheme.ResolvedThe
 							layout.Flexed(1, flexSpacer),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return components.CompactButton(gtx, th, config.SectionMenu, &u.btnCancel, "Cancel", pal.Accent, false)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if p.SaveAsTab == "" {
+									return layout.Dimensions{}
+								}
+								return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, th, config.SectionMenu, &u.btnSaveAs, "Save As…", pal.Accent, false)
+								})
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {

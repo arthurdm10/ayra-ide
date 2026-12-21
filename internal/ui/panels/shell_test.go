@@ -859,15 +859,13 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		t.Fatalf("expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
 	}
 
-	// Ctrl+S on a scratch tab logs a friendly message instead of failing silently or panicking.
+	// Ctrl+S on a scratch tab inside an open folder opens the Save As prompt.
 	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
 	render()
-	foundHint := slices.ContainsFunc(ctrl.Snapshot().Logs, func(line string) bool {
-		return strings.Contains(line, "open a folder and create a file to save scratch buffers")
-	})
-	if !foundHint {
-		t.Fatalf("expected friendly scratch save hint in logs, got %v", ctrl.Snapshot().Logs)
+	if shell.explorer.mode != explorerModeSaveAs {
+		t.Fatalf("expected Ctrl+S on scratch tab to open Save As prompt, got mode %v", shell.explorer.mode)
 	}
+	shell.explorer.ClosePrompt()
 
 	// While an Explorer inline prompt is open, Ctrl+W and Ctrl+N must not
 	// close or open editor tabs behind the prompt.

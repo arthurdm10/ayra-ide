@@ -46,6 +46,7 @@ const (
 	explorerModeOpenFolder
 	explorerModeNewFile
 	explorerModeRename
+	explorerModeSaveAs
 )
 
 type explorerRow struct {
@@ -82,6 +83,7 @@ type ExplorerPanel struct {
 	focusInput  bool
 	templateIdx int
 	renameFrom  string
+	saveAsID    string
 	inlineErr   string
 
 	btnOpen      widget.Clickable
@@ -159,8 +161,21 @@ func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 	e.mode = explorerModeRename
 	e.focusInput = true
 	e.renameFrom = trimmed
+	e.saveAsID = ""
 	e.inlineErr = ""
 	e.setInputText(trimmed)
+}
+
+// OpenSaveAsPrompt opens the inline Save As prompt for tab id, prefilled with
+// suggested (its relative path or scratch title).
+func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
+	e.ensureInit()
+	e.mode = explorerModeSaveAs
+	e.focusInput = true
+	e.renameFrom = ""
+	e.saveAsID = id
+	e.inlineErr = ""
+	e.setInputText(strings.TrimSpace(suggested))
 }
 
 // ClosePrompt dismisses any active inline action bar and clears transient
@@ -169,6 +184,7 @@ func (e *ExplorerPanel) ClosePrompt() {
 	e.mode = explorerModeNone
 	e.focusInput = false
 	e.renameFrom = ""
+	e.saveAsID = ""
 	e.inlineErr = ""
 }
 
@@ -203,7 +219,7 @@ func (e *ExplorerPanel) Layout(
 
 	if snap.WorkspaceRoot != e.lastRoot {
 		clear(e.collapsed)
-		if e.mode == explorerModeNewFile || e.mode == explorerModeRename {
+		if e.mode == explorerModeNewFile || e.mode == explorerModeRename || e.mode == explorerModeSaveAs {
 			e.ClosePrompt()
 		}
 		e.lastRoot = snap.WorkspaceRoot
@@ -435,6 +451,19 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 			return
 		}
 		e.ClosePrompt()
+	case explorerModeSaveAs:
+		if value == "" {
+			e.inlineErr = "Enter a relative file path."
+			return
+		}
+		if ctrl == nil {
+			return
+		}
+		if err := ctrl.SaveAs(e.saveAsID, value); err != nil {
+			e.inlineErr = err.Error()
+			return
+		}
+		e.ClosePrompt()
 	}
 }
 
@@ -654,6 +683,10 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 		heading = "Rename " + e.renameFrom
 		hint = "new/path.s"
 		submitLabel = "Rename"
+	case explorerModeSaveAs:
+		heading = "Save as"
+		hint = "new/path.s"
+		submitLabel = "Save"
 	default:
 		return layout.Dimensions{}
 	}

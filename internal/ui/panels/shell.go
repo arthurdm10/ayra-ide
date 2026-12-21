@@ -1,10 +1,12 @@
 package panels
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"image"
 	"math"
+	"slices"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/lang"
@@ -223,9 +225,14 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if snap.Unsaved == nil {
 		s.unsaved.focused = false
 	} else if choice, ok := s.unsaved.choice(gtx, *snap.Unsaved); ok {
+		saveAsID := snap.Unsaved.SaveAsTab
+		saveAsTitle := tabTitleByID(snap, saveAsID)
 		s.resolveUnsaved(choice)
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
+		if choice == app.UnsavedSaveAs && saveAsID != "" {
+			s.openSaveAs(snap, saveAsID, saveAsTitle)
+		}
 	}
 
 	bgGtx := gtx
@@ -434,7 +441,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false
 	case app.CmdFileSave:
-		s.saveActiveTab()
+		s.saveActiveTab(snap)
+	case app.CmdFileSaveAs:
+		suggested := cmp.Or(snap.ActiveRelPath, tabTitleByID(snap, snap.ActiveTabID))
+		s.openSaveAs(snap, snap.ActiveTabID, suggested)
 	case app.CmdTabClose:
 		if s.explorerPromptOpen() {
 			return false
@@ -465,10 +475,27 @@ func (s *Shell) resolveUnsaved(choice app.UnsavedChoice) {
 	}
 }
 
-func (s *Shell) saveActiveTab() {
+func tabTitleByID(snap app.StateSnapshot, id string) string {
+	if idx := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == id }); idx >= 0 {
+		return snap.Tabs[idx].Title
+	}
+	return ""
+}
+
+func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {
+	if snap.WorkspaceRoot == "" {
+		s.ctrl.AppendLog("[workspace] open a folder first to save a file")
+		return
+	}
+	if s.explorer != nil {
+		s.explorer.OpenSaveAsPrompt(id, suggested)
+	}
+}
+
+func (s *Shell) saveActiveTab(snap app.StateSnapshot) {
 	if err := s.ctrl.SaveActiveTab(); err != nil {
 		if errors.Is(err, workspace.ErrScratchDocument) {
-			s.ctrl.AppendLog("[workspace] open a folder and create a file to save scratch buffers")
+			s.openSaveAs(snap, snap.ActiveTabID, tabTitleByID(snap, snap.ActiveTabID))
 			return
 		}
 		s.ctrl.AppendLog(fmt.Sprintf("[workspace] save failed: %v", err))
@@ -519,7 +546,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		s.settings.Toggle()
 	}
 	if s.btnSave.Clicked(gtx) {
-		s.saveActiveTab()
+		s.saveActiveTab(s.ctrl.Snapshot())
 		changed = true
 	}
 	if s.btnClearLogs.Clicked(gtx) {

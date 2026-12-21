@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Save As (Ctrl+Shift+S) saves any tab, including scratch buffers, to a new workspace file; Ctrl+S on a scratch buffer opens it, and so does the unsaved-changes prompt.
 - Build errors and warnings are underlined in the editor, marked in the gutter (✕ error, ▲ warning), clickable in the Console, and reachable with F8 / Shift+F8.
 - `make gdb-matrix` runs the GDB integration tests in containers for GDB 12 through 18 and fails if any version fails, skips a test, or the image ships a different GDB major (`CONTAINER=docker` selects the engine; default is podman).
 - `asm-ide --doctor` lists the toolchain binaries (`as`, `ld`, `gcc`, `gdb`, `nasm`) with their versions and exits with status 1 if any is missing or fails to run (shown as `BROKEN` with the error), without opening a window. It warns when GDB is older than 12.

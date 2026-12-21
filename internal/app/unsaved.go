@@ -16,6 +16,9 @@ const (
 	UnsavedSave
 	// UnsavedDiscard runs the held action and loses the unsaved edits.
 	UnsavedDiscard
+	// UnsavedSaveAs cancels the held action and activates SaveAsTab so the user
+	// can save a scratch buffer to a workspace file.
+	UnsavedSaveAs
 )
 
 // UnsavedPrompt describes an action the Controller is holding back because
@@ -29,6 +32,9 @@ type UnsavedPrompt struct {
 	// CanSave is false when only scratch buffers are affected: they have no
 	// file to save to, so the only choices are discard or cancel.
 	CanSave bool
+	// SaveAsTab names the first affected scratch tab that Save As can persist
+	// to a workspace file, or "" when none exists or no folder is open.
+	SaveAsTab string
 }
 
 type pendingKind uint8
@@ -80,9 +86,13 @@ func (c *Controller) unsavedPromptLocked() *UnsavedPrompt {
 	case pendingQuit:
 		prompt.Action = "Quitting"
 	}
+	hasWorkspace := c.ws.Root() != ""
 	for _, doc := range c.dirtyForLocked(*c.pending) {
 		prompt.Tabs = append(prompt.Tabs, doc.Title)
 		prompt.CanSave = prompt.CanSave || !doc.Scratch
+		if hasWorkspace && doc.Scratch && prompt.SaveAsTab == "" {
+			prompt.SaveAsTab = doc.ID
+		}
 	}
 	return prompt
 }
@@ -115,6 +125,18 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 		return false, nil
 	}
 	p := *c.pending
+	if choice == UnsavedSaveAs {
+		prompt := c.unsavedPromptLocked()
+		c.pending = nil
+		if prompt != nil && prompt.SaveAsTab != "" && c.ws.ActiveID() != prompt.SaveAsTab {
+			if c.ws.SetActive(prompt.SaveAsTab) {
+				c.docVersion++
+			}
+		}
+		c.mu.Unlock()
+		c.notify()
+		return false, nil
+	}
 
 	var saved []string
 	if choice == UnsavedSave {

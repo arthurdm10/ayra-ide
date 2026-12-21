@@ -655,6 +655,64 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	}
 }
 
+func TestManagerSaveAs(t *testing.T) {
+	m := workspace.NewManager()
+	scratch := m.NewScratch("untitled-1.s", "x\n")
+	if _, err := m.SaveAs(scratch.ID, "new.s"); !errors.Is(err, workspace.ErrNoWorkspace) {
+		t.Fatalf("SaveAs without folder = %v, want ErrNoWorkspace", err)
+	}
+
+	root := t.TempDir()
+	if _, err := m.OpenFolder(root); err != nil {
+		t.Fatalf("OpenFolder: %v", err)
+	}
+	scratch = m.NewScratch("untitled-1.s", "x\n")
+	if _, err := m.SaveAs(scratch.ID, "../x.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
+		t.Fatalf("SaveAs outside root = %v, want ErrPathOutsideRoot", err)
+	}
+	if _, err := m.SaveAs("missing", "x.s"); !errors.Is(err, workspace.ErrDocumentNotFound) {
+		t.Fatalf("SaveAs missing = %v, want ErrDocumentNotFound", err)
+	}
+
+	doc, err := m.SaveAs(scratch.ID, "sub/new.s")
+	if err != nil {
+		t.Fatalf("SaveAs scratch: %v", err)
+	}
+	if doc.ID != "sub/new.s" || doc.Scratch || doc.Dirty || doc.SavedContent != "x\n" {
+		t.Fatalf("SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
+	}
+	data, err := os.ReadFile(filepath.Join(m.Root(), "sub", "new.s"))
+	if err != nil || string(data) != "x\n" {
+		t.Fatalf("saved file = %q (err=%v), want %q", string(data), err, "x\n")
+	}
+	if m.ActiveID() != "sub/new.s" {
+		t.Fatalf("ActiveID = %q, want sub/new.s", m.ActiveID())
+	}
+	if _, ok := m.DocumentByID(scratch.ID); ok {
+		t.Fatalf("old scratch ID %q still open", scratch.ID)
+	}
+	if _, err := m.SaveAs("sub/new.s", "sub/new.s"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("SaveAs onto existing file = %v, want ErrExist", err)
+	}
+
+	// Saving a file tab as a new path leaves the original untouched.
+	if _, err := m.CreateFile("a.s", "orig\n"); err != nil {
+		t.Fatalf("CreateFile(a.s): %v", err)
+	}
+	m.UpdateContent("a.s", "edited\n")
+	docB, err := m.SaveAs("a.s", "b.s")
+	if err != nil {
+		t.Fatalf("SaveAs(a.s -> b.s): %v", err)
+	}
+	if docB.ID != "b.s" || docB.Dirty || docB.Content != "edited\n" {
+		t.Fatalf("SaveAs b.s = %+v", docB)
+	}
+	origData, err := os.ReadFile(filepath.Join(m.Root(), "a.s"))
+	if err != nil || string(origData) != "orig\n" {
+		t.Fatalf("original a.s = %q (err=%v), want unchanged %q", string(origData), err, "orig\n")
+	}
+}
+
 func treeContainsRel(node *workspace.FileNode, target string) bool {
 	if node == nil {
 		return false

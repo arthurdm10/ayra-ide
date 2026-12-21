@@ -18,6 +18,7 @@ const (
 	CmdDiagPrev         CommandID = "diag.prev"
 	CmdConsoleFocus     CommandID = "console.focus"
 	CmdFileSave         CommandID = "file.save"
+	CmdFileSaveAs       CommandID = "file.saveAs"
 	CmdTabClose         CommandID = "tab.close"
 	CmdTabNew           CommandID = "tab.new"
 	CmdSettingsToggle   CommandID = "settings.toggle"
@@ -45,6 +46,7 @@ var commands = []Command{
 	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},
 	{CmdFileSave, "Save", "Ctrl+S"},
+	{CmdFileSaveAs, "Save As…", "Ctrl+Shift+S"},
 	{CmdTabClose, "Close Tab", "Ctrl+W"},
 	{CmdTabNew, "New Scratch Tab", "Ctrl+N"},
 	{CmdSettingsToggle, "Settings", "Ctrl+,"},

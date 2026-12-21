@@ -449,6 +449,56 @@ func (m *Manager) UpdateContent(id, content string) bool {
 	return changed
 }
 
+// SaveAs writes open tab id atomically to a new workspace-relative file relPath
+// and turns that tab into a file-backed document at the new path, keeping its
+// position and active state. For file tabs, the original file on disk is left
+// untouched. It returns ErrNoWorkspace when no folder is open,
+// ErrDocumentNotFound when id is not open, ErrPathOutsideRoot on traversal, and
+// os.ErrExist when relPath already exists on disk or as an open tab.
+func (m *Manager) SaveAs(id, relPath string) (Document, error) {
+	if m.root == "" {
+		return Document{}, ErrNoWorkspace
+	}
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return Document{}, fmt.Errorf("save as %q: %w", id, ErrDocumentNotFound)
+	}
+	absPath, cleanRel, err := SafeJoin(m.root, relPath)
+	if err != nil {
+		return Document{}, err
+	}
+	if _, err := os.Lstat(absPath); err == nil {
+		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, os.ErrExist)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Document{}, fmt.Errorf("stat %q: %w", cleanRel, err)
+	}
+	if m.indexByID(cleanRel) >= 0 {
+		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, os.ErrExist)
+	}
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return Document{}, fmt.Errorf("create parent directories for %q: %w", cleanRel, err)
+	}
+	tab := &m.tabs[idx]
+	if err := atomicWriteFile(absPath, []byte(tab.Content)); err != nil {
+		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, err)
+	}
+	oldID := tab.ID
+	tab.ID = cleanRel
+	tab.Title = filepath.Base(absPath)
+	tab.RelPath = cleanRel
+	tab.AbsPath = absPath
+	tab.SavedContent = tab.Content
+	tab.Dirty = false
+	tab.Scratch = false
+	if m.activeID == oldID {
+		m.activeID = cleanRel
+	}
+	if tree, err := ScanTree(m.root); err == nil {
+		m.tree = tree
+	}
+	return tab.Clone(), nil
+}
+
 // SaveDocument writes the open tab id atomically to its workspace path and
 // clears its Dirty flag. It returns ErrDocumentNotFound if id is not open,
 // ErrScratchDocument for scratch tabs, ErrNoWorkspace if no folder is open, or

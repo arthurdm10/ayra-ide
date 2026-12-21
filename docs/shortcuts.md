@@ -16,6 +16,7 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `Shift+F8` | Previous Diagnostic | `diag.prev` |
 | `` Ctrl+` `` | Focus Program Input | `console.focus` |
 | `Ctrl+S` | Save | `file.save` |
+| `Ctrl+Shift+S` | Save As… | `file.saveAs` |
 | `Ctrl+W` | Close Tab | `tab.close` |
 | `Ctrl+N` | New Scratch Tab | `tab.new` |
 | `Ctrl+,` | Settings | `settings.toggle` |

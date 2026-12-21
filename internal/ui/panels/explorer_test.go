@@ -645,3 +645,56 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		}
 	})
 }
+
+func TestSaveAsPromptSavesScratch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "main.s opened", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "main.s"
+	})
+	ctrl.NewScratchTab("")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "kept content\n")
+
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	frame()
+	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
+	frame()
+
+	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl | key.ModShift, State: key.Press})
+	frame()
+	if shell.explorer.mode != explorerModeSaveAs {
+		t.Fatalf("explorer mode = %v, want explorerModeSaveAs", shell.explorer.mode)
+	}
+	if got := shell.explorer.input.Text(); got != "main.s" {
+		t.Fatalf("prefilled Save As text = %q, want %q", got, "main.s")
+	}
+
+	shell.explorer.setInputText("kept.s")
+	shell.explorer.btnSubmit.Click()
+	frame()
+
+	if shell.explorer.mode != explorerModeNone {
+		t.Fatalf("expected Save As prompt closed, got mode %v (err=%q)", shell.explorer.mode, shell.explorer.inlineErr)
+	}
+	if ctrl.Snapshot().ActiveTabID != "kept.s" {
+		t.Fatalf("ActiveTabID = %q, want kept.s", ctrl.Snapshot().ActiveTabID)
+	}
+	data, err := os.ReadFile(filepath.Join(ctrl.Snapshot().WorkspaceRoot, "kept.s"))
+	if err != nil || string(data) != "kept content\n" {
+		t.Fatalf("kept.s = %q (err=%v), want %q", string(data), err, "kept content\n")
+	}
+}

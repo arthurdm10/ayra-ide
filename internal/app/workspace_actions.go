@@ -462,10 +462,41 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 	return nil
 }
 
+// retargetDocLocked moves per-document coordinator references (breakpoints,
+// debug session paths, diagnostics, and any pending reveal) from oldID to newID.
+func (c *Controller) retargetDocLocked(oldID, newID string) {
+	if oldID == "" || oldID == newID {
+		return
+	}
+	if set, ok := c.breakpoints[oldID]; ok {
+		delete(c.breakpoints, oldID)
+		c.breakpoints[newID] = set
+	}
+	if c.debugBuiltID == oldID {
+		c.debugBuiltID = newID
+	}
+	if c.stopDocID == oldID {
+		c.stopDocID = newID
+	}
+	diagsChanged := false
+	for i := range c.diags {
+		if c.diags[i].DocID == oldID {
+			c.diags[i].DocID = newID
+			diagsChanged = true
+		}
+	}
+	if diagsChanged {
+		c.diagVersion++
+	}
+	if c.reveal.DocID == oldID {
+		c.reveal.DocID = newID
+	}
+}
+
 // RenameFile renames a regular workspace file from oldRel to newRel, updates
-// open tab metadata in place, moves the file's breakpoints and debug-session
-// references to the new name, bumps DocVersion, persists session state, and
-// logs the rename.
+// open tab metadata in place, moves the file's breakpoints, debug-session, and
+// diagnostic references to the new name, bumps DocVersion, persists session
+// state, and logs the rename.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
 	c.mu.Lock()
 	if c.closed {
@@ -478,23 +509,42 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 		c.mu.Unlock()
 		return err
 	}
-	if set, ok := c.breakpoints[oldID]; ok && oldID != doc.ID {
-		delete(c.breakpoints, oldID)
-		c.breakpoints[doc.ID] = set
-	}
-	// The debug session keeps naming the file it built and stopped in.
-	if c.debugBuiltID == oldID {
-		c.debugBuiltID = doc.ID
-	}
-	if c.stopDocID == oldID {
-		c.stopDocID = doc.ID
-	}
+	c.retargetDocLocked(oldID, doc.ID)
 	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
 
 	c.persistSession()
 	c.AppendLog(fmt.Sprintf("[workspace] renamed %s -> %s", strings.TrimSpace(oldRel), doc.RelPath))
+	return nil
+}
+
+// SaveAs writes open tab id atomically to a new workspace-relative file at
+// relPath, retargets breakpoints, debug-session state, and diagnostics to the
+// new document ID, persists the session, and logs the save.
+func (c *Controller) SaveAs(id, relPath string) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	oldTitle := id
+	if prev, ok := c.ws.DocumentByID(id); ok && prev.Title != "" {
+		oldTitle = prev.Title
+	}
+	doc, err := c.ws.SaveAs(id, relPath)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.retargetDocLocked(id, doc.ID)
+	delete(c.scratchLibc, id)
+	c.treeGen++
+	c.docVersion++
+	c.mu.Unlock()
+
+	c.persistSession()
+	c.AppendLog(fmt.Sprintf("[workspace] saved %s as %s", oldTitle, doc.RelPath))
 	return nil
 }
 

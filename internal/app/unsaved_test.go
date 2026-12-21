@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 )
 
@@ -143,5 +147,118 @@ func TestControllerFolderSwapNeverDropsEditsMadeBeforeItLands(t *testing.T) {
 			}
 			waitUntil(t, 2*time.Second, "folder opened after Discard", func() bool { return ctrl.Snapshot().ActiveRelPath == "a.s" })
 		})
+	}
+}
+
+func TestSaveAsRetargetsDocumentState(t *testing.T) {
+	staged := filepath.Join(t.TempDir(), "untitled-1.s")
+	backend := &fakeBackend{
+		kind:      toolchain.KindGAS,
+		available: true,
+		buildFn: func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+			return &toolchain.BuildResult{
+				Assembler:  toolchain.KindGAS,
+				SourcePath: staged,
+				BuildLog:   staged + ":1: Error: bad op\n",
+			}, errors.New("assemble failed")
+		},
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, nil, nil)
+	defer ctrl.Close()
+	ctrl.OpenFolder(dir)
+	waitUntil(t, 2*time.Second, "main.s opened", func() bool { return ctrl.Snapshot().ActiveTabID == "main.s" })
+
+	scratch := ctrl.ws.NewScratch("untitled-1.s", "foo\n")
+	ctrl.ToggleBreakpoint(scratch.ID, 0)
+	runBuildAndWait(t, ctrl)
+
+	if err := ctrl.SaveAs(scratch.ID, "kept.s"); err != nil {
+		t.Fatalf("SaveAs: %v", err)
+	}
+	snap := ctrl.Snapshot()
+	if snap.ActiveTabID != "kept.s" {
+		t.Fatalf("ActiveTabID = %q, want kept.s", snap.ActiveTabID)
+	}
+	if !slices.Equal(snap.Breakpoints, []int{1}) {
+		t.Fatalf("Breakpoints = %v, want [1]", snap.Breakpoints)
+	}
+	if len(snap.Diagnostics) != 1 || snap.Diagnostics[0].DocID != "kept.s" {
+		t.Fatalf("Diagnostics = %+v, want DocID kept.s", snap.Diagnostics)
+	}
+	if !slices.Contains(snap.Logs, "[workspace] saved untitled-1.s as kept.s") {
+		t.Fatalf("Logs missing save-as line: %v", snap.Logs)
+	}
+	for _, tab := range snap.Tabs {
+		if tab.ID == "kept.s" && tab.Scratch {
+			t.Fatalf("kept.s tab should no longer be marked Scratch")
+		}
+	}
+}
+
+func TestRenameFileStillRetargets(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	mainPath := filepath.Join(root, "main.s")
+	backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+		return &toolchain.BuildResult{
+			Assembler:  toolchain.KindGAS,
+			SourcePath: mainPath,
+			BuildLog:   mainPath + ":1: Error: err\n",
+		}, errors.New("assemble failed")
+	}
+	ctrl.ToggleBreakpoint("main.s", 0)
+	runBuildAndWait(t, ctrl)
+
+	if err := ctrl.RenameFile("main.s", "entry.s"); err != nil {
+		t.Fatalf("RenameFile: %v", err)
+	}
+	snap := ctrl.Snapshot()
+	if snap.ActiveTabID != "entry.s" || !slices.Equal(snap.Breakpoints, []int{1}) {
+		t.Fatalf("after rename: active=%q bps=%v", snap.ActiveTabID, snap.Breakpoints)
+	}
+	if len(snap.Diagnostics) != 1 || snap.Diagnostics[0].DocID != "entry.s" {
+		t.Fatalf("Diagnostics after rename = %+v, want entry.s", snap.Diagnostics)
+	}
+}
+
+func TestUnsavedPromptOffersSaveAsForScratch(t *testing.T) {
+	// Without a folder open, SaveAsTab is empty.
+	ctrlNoWS := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrlNoWS.Close()
+	id0 := ctrlNoWS.Snapshot().ActiveTabID
+	ctrlNoWS.UpdateTabContent(id0, "dirty\n")
+	ctrlNoWS.CloseTab(id0)
+	if p := ctrlNoWS.Snapshot().Unsaved; p == nil || p.SaveAsTab != "" {
+		t.Fatalf("prompt without folder = %+v, want SaveAsTab empty", p)
+	}
+
+	// With a folder open, SaveAsTab names the scratch tab and SaveAs resolves the prompt.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.OpenFolder(dir)
+	waitUntil(t, 2*time.Second, "main.s opened", func() bool { return ctrl.Snapshot().ActiveTabID == "main.s" })
+
+	scratch := ctrl.NewScratchTab("")
+	ctrl.UpdateTabContent(scratch.ID, "keep me\n")
+	if ctrl.CloseTab(scratch.ID) {
+		t.Fatal("CloseTab(dirty scratch) = true, want held back")
+	}
+	p := ctrl.Snapshot().Unsaved
+	if p == nil || p.SaveAsTab != scratch.ID {
+		t.Fatalf("Unsaved = %+v, want SaveAsTab=%q", p, scratch.ID)
+	}
+	if quit, err := ctrl.ResolveUnsaved(UnsavedSaveAs); quit || err != nil {
+		t.Fatalf("ResolveUnsaved(UnsavedSaveAs) = (%v, %v)", quit, err)
+	}
+	snap := ctrl.Snapshot()
+	if snap.Unsaved != nil || snap.ActiveTabID != scratch.ID {
+		t.Fatalf("after UnsavedSaveAs: unsaved=%+v active=%q, want cleared and scratch active", snap.Unsaved, snap.ActiveTabID)
 	}
 }
