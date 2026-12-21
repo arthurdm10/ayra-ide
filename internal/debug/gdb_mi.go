@@ -1606,6 +1606,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	if single && !strings.HasPrefix(strings.ToLower(s.lastInsnText), "call") {
 		snap.PreviousInsn = s.lastInsnText
 	}
+	if !preserveDelta && snap.StopReason != "entry" && snap.PreviousInsn != "" {
+		snap.FlagReasons = ExplainFlagChanges(snap.PreviousInsn, snap.Flags)
+	}
 	if !preserveDelta {
 		s.lastInsnText = currentInsn
 	}

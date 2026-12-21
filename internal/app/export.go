@@ -247,3 +247,22 @@ func formatStepDelta(snap debug.Snapshot) string {
 	}
 	return fmt.Sprintf("[step] 0x%x  %s", snap.RIP, strings.Join(parts, "  "))
 }
+
+// FormatHistoryText renders recorded stop-history entries as plain text.
+func FormatHistoryText(entries []StopHistoryEntry) string {
+	var b strings.Builder
+	for _, e := range entries {
+		fmt.Fprintf(&b, "#%d 0x%016X", e.Seq, e.RIP)
+		if e.Line > 0 {
+			fmt.Fprintf(&b, " (line %d)", e.Line)
+		}
+		if e.Insn != "" {
+			fmt.Fprintf(&b, "  %s", e.Insn)
+		}
+		if s := e.Summary(); s != "" {
+			fmt.Fprintf(&b, "  %s", s)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}

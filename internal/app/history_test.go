@@ -1,0 +1,109 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"asm-ide/internal/debug"
+)
+
+func TestStopHistoryRingBufferAndInlays(t *testing.T) {
+	var h stopHistory
+	for i := 1; i <= maxStopHistory+10; i++ {
+		h.push(StopHistoryEntry{
+			Seq:   uint64(i),
+			DocID: "main.s",
+			Line:  i,
+			RIP:   uint64(0x401000 + i),
+			RegDiffs: []RegDiff{{
+				Name: "RAX", PrevValue: uint64(i - 1), Value: uint64(i),
+			}},
+		})
+	}
+	entries := h.entries()
+	if len(entries) != maxStopHistory {
+		t.Fatalf("len(entries) = %d, want %d", len(entries), maxStopHistory)
+	}
+	if entries[0].Seq != 11 {
+		t.Fatalf("oldest Seq = %d, want 11 after ring wrap", entries[0].Seq)
+	}
+
+	inlays := h.inlaysForDoc("main.s")
+	if got := inlays[maxStopHistory+10]; !strings.Contains(got, "RAX") {
+		t.Fatalf("inlay for latest line = %q, want RAX diff", got)
+	}
+	if _, ok := inlays[1]; ok {
+		t.Fatal("evicted entry must not appear in inlays")
+	}
+
+	text := FormatHistoryText(entries[len(entries)-2:])
+	if !strings.Contains(text, fmt.Sprintf("#%d", maxStopHistory+10)) {
+		t.Fatalf("FormatHistoryText missing latest seq:\n%s", text)
+	}
+}
+
+func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: []debug.Event{{
+		Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1, RIP: 0x401000, StopReason: "entry"},
+	}}}
+	ctrl, _ := startStoppedSession(t, dbg)
+	base := len(ctrl.Snapshot().History)
+	if base != 1 {
+		t.Fatalf("entry stop recorded %d history entries, want 1", base)
+	}
+
+	stop := func(line int, rip uint64, rax uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+			Line: line, RIP: rip,
+			Registers: []debug.RegisterEntry{{Name: "RAX", Value: rax, Changed: true}},
+		}})
+	}
+	stop(3, 0x401003, 3)
+	stop(4, 0x401004, 4)
+	waitUntil(t, 2*time.Second, "two stops recorded", func() bool { return len(ctrl.Snapshot().History) == base+2 })
+	if s := ctrl.Snapshot(); s.HistoryCursor != -1 || s.Debug.RIP != 0x401004 || !s.ShowInlays {
+		t.Fatalf("live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
+	}
+
+	ctrl.HistoryStepBack()
+	if s := ctrl.Snapshot(); s.HistoryCursor != base+1 || s.Debug.RIP != 0x401004 {
+		t.Fatalf("first back = cursor %d rip 0x%x, want the newest entry", s.HistoryCursor, s.Debug.RIP)
+	}
+	ctrl.HistoryStepBack()
+	if s := ctrl.Snapshot(); s.HistoryCursor != base || s.Debug.RIP != 0x401003 || s.ActiveLine != 3 {
+		t.Fatalf("second back = cursor %d rip 0x%x active line %d, want entry %d at 0x401003 line 3", s.HistoryCursor, s.Debug.RIP, s.ActiveLine, base)
+	}
+	if got := ctrl.Snapshot().History[base].Snapshot.RIP; got != 0x401003 {
+		t.Fatalf("history entry snapshot RIP = 0x%x, want 0x401003", got)
+	}
+	ctrl.HistoryStepForward()
+	if got := ctrl.Snapshot().HistoryCursor; got != base+1 {
+		t.Fatalf("forward from %d = cursor %d, want %d", base, got, base+1)
+	}
+	ctrl.HistoryStepForward() // past the newest entry returns to live
+	if s := ctrl.Snapshot(); s.HistoryCursor != -1 || s.Debug.RIP != 0x401004 {
+		t.Fatalf("forward past end = cursor %d rip 0x%x, want live", s.HistoryCursor, s.Debug.RIP)
+	}
+
+	ctrl.HistorySelect(base)
+	if got := ctrl.Snapshot().HistoryCursor; got != base {
+		t.Fatalf("HistorySelect cursor = %d, want %d", got, base)
+	}
+	stop(5, 0x401005, 5) // a new stop leaves history browsing
+	waitUntil(t, 2*time.Second, "cursor reset by new stop", func() bool { return ctrl.Snapshot().HistoryCursor == -1 })
+
+	// A refresh (register edit) updates the live state but is not a new stop.
+	n := len(ctrl.Snapshot().History)
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "refresh", RIP: 0x401005}})
+	waitUntil(t, 2*time.Second, "refresh applied", func() bool { return ctrl.Snapshot().Debug.StopReason == "refresh" })
+	if got := len(ctrl.Snapshot().History); got != n {
+		t.Fatalf("refresh grew history from %d to %d", n, got)
+	}
+
+	ctrl.ToggleHistoryInlays()
+	if ctrl.Snapshot().ShowInlays {
+		t.Fatal("ToggleHistoryInlays left inlays on")
+	}
+}

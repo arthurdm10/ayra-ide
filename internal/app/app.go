@@ -103,7 +103,14 @@ type StateSnapshot struct {
 	Diagnostics        []Diagnostic // last build's parsed diagnostics in tool order
 	DiagVersion        uint64       // increments whenever Diagnostics is replaced
 	Reveal             Reveal
-	Debug              debug.Snapshot
+	Debug              debug.Snapshot // the historical stop while HistoryCursor >= 0
+
+	// Execution history (Milestone 8).
+	RecordStatus  debug.RecordStatus // live recording state, even while browsing history
+	History       []StopHistoryEntry // bounded stop ring, oldest first; entries are immutable
+	HistoryCursor int                // index into History being inspected read-only; -1 = live state
+	HistoryInlays map[int]string     // 1-based line -> inlay summary for the active tab
+	ShowInlays    bool
 
 	// ProgramRunning is true while a Run's binary executes; console input
 	// and Interrupt then go to it.
@@ -199,6 +206,9 @@ type Controller struct {
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
+	history       stopHistory
+	historyCursor int // -1 = live state, else the History index shown read-only
+	showInlays    bool
 
 	// The launched session's source mapping (see launchBreakpoints and
 	// docForFile). Valid while debugBuild is non-nil.
@@ -310,6 +320,8 @@ func NewController(
 		breakpoints:   make(map[string]map[int]struct{}),
 		addrBPs:       make(map[uint64]struct{}),
 		diagCursor:    -1,
+		historyCursor: -1,
+		showInlays:    true,
 		ws:            ws,
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
@@ -381,6 +393,21 @@ func (c *Controller) Snapshot() StateSnapshot {
 	}
 	debugSnap := cloneDebugSnapshot(c.debugSnap)
 	debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
+	historyCursor := -1
+	if c.historyCursor >= 0 && c.historyCursor < len(c.history.buf) {
+		e := c.history.buf[c.historyCursor]
+		debugSnap = cloneDebugSnapshot(e.Snapshot)
+		debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
+		historyCursor = c.historyCursor
+		activeLine = 0
+		if c.debugState == DebugStopped && activeID != "" && activeID == e.DocID {
+			activeLine = e.Line
+		}
+	}
+	var historyInlays map[int]string
+	if c.showInlays {
+		historyInlays = c.history.inlaysForDoc(activeID)
+	}
 	var lastSyscall *SyscallInfo
 	if c.lastSyscall != nil {
 		cp := *c.lastSyscall
@@ -419,6 +446,11 @@ func (c *Controller) Snapshot() StateSnapshot {
 		DiagVersion:        c.diagVersion,
 		Reveal:             c.reveal,
 		Debug:              debugSnap,
+		RecordStatus:       c.debugSnap.Record,
+		History:            c.history.entries(),
+		HistoryCursor:      historyCursor,
+		HistoryInlays:      historyInlays,
+		ShowInlays:         c.showInlays,
 		WorkspaceRoot:      c.ws.Root(),
 		WorkspaceName:      c.ws.Name(),
 		Project:            project,

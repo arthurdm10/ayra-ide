@@ -319,6 +319,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		switch ev.Kind {
 		case debug.EventRunning:
 			c.debugState = DebugRunning
+			c.historyCursor = -1
 			c.statusKind = statusWarn
 			c.statusText = "Running…"
 		case debug.EventStopped:
@@ -355,6 +356,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			doMemRefresh = true
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
+			if snap.StopReason != "refresh" {
+				c.history.push(makeHistoryEntry(docID, snap))
+				c.historyCursor = -1
+			}
 			if mapped && docID != c.ws.ActiveID() {
 				showDoc = docID
 			}
@@ -437,6 +442,8 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
+	c.history.reset()
+	c.historyCursor = -1
 	c.disasmFlavor = ""
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
@@ -941,6 +948,8 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
+	c.history.reset()
+	c.historyCursor = -1
 	if wasDebugging {
 		c.disasmFlavor = ""
 	}
@@ -983,6 +992,11 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 		}
 	}
 	out.Stack = slices.Clone(in.Stack)
+	for i := range out.Stack {
+		out.Stack[i].Chain = slices.Clone(out.Stack[i].Chain)
+	}
+	out.FlagReasons = slices.Clone(in.FlagReasons)
+	out.VMMap = slices.Clone(in.VMMap)
 	out.Disasm = make([]debug.DisasmLine, len(in.Disasm))
 	for i, dl := range in.Disasm {
 		dl.Bytes = slices.Clone(dl.Bytes)

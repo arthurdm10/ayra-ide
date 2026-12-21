@@ -1894,12 +1894,25 @@ _start:
 		}
 		waitEvent(t, ch, EventStopped, 5*time.Second)
 
+		// GDB 12–15 cannot log any VEX instruction and degrade at the first one;
+		// GDB 16+ record the basic AVX/AVX2 subset. Either way the engine must end
+		// in a coherent state: full recording that reverses, or read-only history
+		// with GDB's reason.
 		var snap Snapshot
 		for range 3 { // mov, vmovq, vpbroadcastq
 			snap = stepWait(t, ch, eng.StepInstruction)
+			if snap.Record.Mode != RecordFull {
+				break
+			}
+		}
+		if snap.Record.Mode == RecordReadOnly {
+			if !strings.Contains(strings.ToLower(snap.Record.Message), "does not support") {
+				t.Fatalf("read-only without GDB's reason: %q", snap.Record.Message)
+			}
+			return
 		}
 		if snap.Record.Mode != RecordFull {
-			t.Fatalf("Record.Mode after supported AVX = %v (%s), want full", snap.Record.Mode, snap.Record.Message)
+			t.Fatalf("Record.Mode after AVX = %v (%q), want full or readonly", snap.Record.Mode, snap.Record.Message)
 		}
 		if !nonZero(ymm1(t, snap)) {
 			t.Fatal("YMM1 still zero after vpbroadcastq")
@@ -1940,13 +1953,22 @@ _start:
 		if stuck.RIP != before.RIP {
 			t.Fatalf("RIP after refused FMA = 0x%x, want unchanged 0x%x", stuck.RIP, before.RIP)
 		}
-		// GDB 18.1 leaves the thread flagged running after the refusal, so the
-		// session cannot resume; the engine says so instead of surfacing a raw error.
-		if err := eng.StepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
-			t.Fatalf("StepInstruction after refused FMA = %v, want ErrRecordUnsupported", err)
+		// GDB 16–18 leave the thread flagged running after the refusal, so the
+		// session cannot resume and the engine says so; GDB 12–15 stay usable and
+		// the forward step executes the FMA unrecorded.
+		err := eng.StepInstruction()
+		if errors.Is(err, ErrRecordUnsupported) {
+			if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
+				t.Fatalf("ReverseStepInstruction on wedged session = %v, want ErrRecordUnsupported", err)
+			}
+			return
 		}
-		if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
-			t.Fatalf("ReverseStepInstruction after refused FMA = %v, want ErrRecordUnsupported", err)
+		if err != nil {
+			t.Fatalf("StepInstruction after refused FMA: %v", err)
+		}
+		after := waitEvent(t, ch, EventStopped, 10*time.Second).Snapshot
+		if after.RIP == stuck.RIP {
+			t.Fatalf("forward step stayed at RIP 0x%x after downgrade", after.RIP)
 		}
 	})
 }
