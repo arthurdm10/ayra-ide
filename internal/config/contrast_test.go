@@ -77,6 +77,7 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"Text on HeaderBg", p.Text, p.HeaderBg, textMin},
 				{"Text on EditorBg", p.Text, ed, textMin},
 				{"Text on SelectionBg", p.Text, selOnEd, textMin},
+				{"Text on SelectionBg (PanelBg)", p.Text, over(p.SelectionBg, p.PanelBg), textMin},
 				{"Text on ActiveLineBg", p.Text, al, textMin},
 				{"Text on ActiveRIPBg", p.Text, ripOnEd, textMin},
 				{"TextMuted on Bg", p.TextMuted, p.Bg, textMin},
@@ -135,8 +136,8 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"BreakpointDot on ActiveRIPBg", p.BreakpointDot, ripOnEd, uiMin},
 				{"BreakpointDot on ActiveRIPBg+ActiveLineBg", p.BreakpointDot, ripOnAl, uiMin},
 
-				{"Warning on EditorBg", p.Warning, ed, uiMin},
-				{"Warning on ActiveLineBg", p.Warning, al, uiMin},
+				{"Warning on EditorBg", p.Warning, ed, textMin},
+				{"Warning on ActiveLineBg", p.Warning, al, textMin},
 				{"Warning on ActiveRIPBg", p.Warning, ripOnEd, uiMin},
 				{"Warning on ActiveRIPBg+ActiveLineBg", p.Warning, ripOnAl, uiMin},
 

@@ -123,7 +123,7 @@ _start:
 		{"mov", lang.TokenMnemonic},
 		{"sil", lang.TokenRegister},
 		{"'A'", lang.TokenString},
-		{"syscall", lang.TokenMnemonic},
+		{"syscall", lang.TokenUnusualMnemonic},
 	}
 
 	assertTokens(t, src, want)
@@ -334,6 +334,7 @@ func TestTokenizeX86_EdgeCases(t *testing.T) {
 			src:  "%rax: .:\n%fs:0x28",
 			want: []expectedToken{
 				{"%rax", lang.TokenRegister},
+				{"%fs", lang.TokenRegister},
 				{"0x28", lang.TokenNumber},
 			},
 		},
@@ -386,4 +387,35 @@ func TestTokenizeX86_EdgeCases(t *testing.T) {
 			assertTokens(t, tc.src, tc.want)
 		})
 	}
+}
+
+func TestTokenizeX86_UnusualAndModernISA(t *testing.T) {
+	t.Parallel()
+
+	src := "syscall cpuid rdtsc ud2 hlt\nin al, dx\nout dx, al\nvmcall\naesenc sha1msg1 vpternlogd push2 kmovw\nk0 k7 r16 r31d %r20"
+	want := []expectedToken{
+		{"syscall", lang.TokenUnusualMnemonic},
+		{"cpuid", lang.TokenUnusualMnemonic},
+		{"rdtsc", lang.TokenUnusualMnemonic},
+		{"ud2", lang.TokenUnusualMnemonic},
+		{"hlt", lang.TokenUnusualMnemonic},
+		{"in", lang.TokenUnusualMnemonic},
+		{"al", lang.TokenRegister},
+		{"dx", lang.TokenRegister},
+		{"out", lang.TokenUnusualMnemonic},
+		{"dx", lang.TokenRegister},
+		{"al", lang.TokenRegister},
+		{"vmcall", lang.TokenUnusualMnemonic},
+		{"aesenc", lang.TokenMnemonic},
+		{"sha1msg1", lang.TokenMnemonic},
+		{"vpternlogd", lang.TokenMnemonic},
+		{"push2", lang.TokenMnemonic},
+		{"kmovw", lang.TokenMnemonic},
+		{"k0", lang.TokenRegister},
+		{"k7", lang.TokenRegister},
+		{"r16", lang.TokenRegister},
+		{"r31d", lang.TokenRegister},
+		{"%r20", lang.TokenRegister},
+	}
+	assertTokens(t, src, want)
 }

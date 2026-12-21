@@ -127,6 +127,7 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 		scope gvsyntax.StyleScope
 	}{
 		{lang.TokenMnemonic, ScopeMnemonic},
+		{lang.TokenUnusualMnemonic, ScopeUnusualMnemonic},
 		{lang.TokenRegister, ScopeRegister},
 		{lang.TokenDirective, ScopeDirective},
 		{lang.TokenLabel, ScopeLabel},

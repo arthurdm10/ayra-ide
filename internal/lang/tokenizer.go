@@ -27,6 +27,9 @@ const (
 	TokenString
 	// TokenComment identifies a line comment starting with ';', '#', or '//'.
 	TokenComment
+	// TokenUnusualMnemonic identifies system, privileged, I/O, or trap instructions
+	// (such as SYSCALL, CPUID, RDTSC, UD2, HLT, IN/OUT, and VMX instructions).
+	TokenUnusualMnemonic
 )
 
 // Token represents a single lexical token using a half-open rune offset range
@@ -35,35 +38,6 @@ type Token struct {
 	Start int
 	End   int
 	Kind  TokenKind
-}
-
-var registers = map[string]struct{}{
-	// 64-bit GPR and instruction pointer
-	"rax": {}, "rbx": {}, "rcx": {}, "rdx": {}, "rsi": {}, "rdi": {}, "rbp": {}, "rsp": {},
-	"r8": {}, "r9": {}, "r10": {}, "r11": {}, "r12": {}, "r13": {}, "r14": {}, "r15": {}, "rip": {},
-	// 32-bit GPR and instruction pointer
-	"eax": {}, "ebx": {}, "ecx": {}, "edx": {}, "esi": {}, "edi": {}, "ebp": {}, "esp": {},
-	"r8d": {}, "r9d": {}, "r10d": {}, "r11d": {}, "r12d": {}, "r13d": {}, "r14d": {}, "r15d": {}, "eip": {},
-	// 16-bit GPR
-	"ax": {}, "bx": {}, "cx": {}, "dx": {}, "si": {}, "di": {}, "bp": {}, "sp": {},
-	"r8w": {}, "r9w": {}, "r10w": {}, "r11w": {}, "r12w": {}, "r13w": {}, "r14w": {}, "r15w": {},
-	// 8-bit GPR
-	"al": {}, "ah": {}, "bl": {}, "bh": {}, "cl": {}, "ch": {}, "dl": {}, "dh": {},
-	"sil": {}, "dil": {}, "bpl": {}, "spl": {},
-	"r8b": {}, "r9b": {}, "r10b": {}, "r11b": {}, "r12b": {}, "r13b": {}, "r14b": {}, "r15b": {},
-	// SIMD (SSE/AVX/AVX-512)
-	"xmm0": {}, "xmm1": {}, "xmm2": {}, "xmm3": {}, "xmm4": {}, "xmm5": {}, "xmm6": {}, "xmm7": {},
-	"xmm8": {}, "xmm9": {}, "xmm10": {}, "xmm11": {}, "xmm12": {}, "xmm13": {}, "xmm14": {}, "xmm15": {},
-	"xmm16": {}, "xmm17": {}, "xmm18": {}, "xmm19": {}, "xmm20": {}, "xmm21": {}, "xmm22": {}, "xmm23": {},
-	"xmm24": {}, "xmm25": {}, "xmm26": {}, "xmm27": {}, "xmm28": {}, "xmm29": {}, "xmm30": {}, "xmm31": {},
-	"ymm0": {}, "ymm1": {}, "ymm2": {}, "ymm3": {}, "ymm4": {}, "ymm5": {}, "ymm6": {}, "ymm7": {},
-	"ymm8": {}, "ymm9": {}, "ymm10": {}, "ymm11": {}, "ymm12": {}, "ymm13": {}, "ymm14": {}, "ymm15": {},
-	"ymm16": {}, "ymm17": {}, "ymm18": {}, "ymm19": {}, "ymm20": {}, "ymm21": {}, "ymm22": {}, "ymm23": {},
-	"ymm24": {}, "ymm25": {}, "ymm26": {}, "ymm27": {}, "ymm28": {}, "ymm29": {}, "ymm30": {}, "ymm31": {},
-	"zmm0": {}, "zmm1": {}, "zmm2": {}, "zmm3": {}, "zmm4": {}, "zmm5": {}, "zmm6": {}, "zmm7": {},
-	"zmm8": {}, "zmm9": {}, "zmm10": {}, "zmm11": {}, "zmm12": {}, "zmm13": {}, "zmm14": {}, "zmm15": {},
-	"zmm16": {}, "zmm17": {}, "zmm18": {}, "zmm19": {}, "zmm20": {}, "zmm21": {}, "zmm22": {}, "zmm23": {},
-	"zmm24": {}, "zmm25": {}, "zmm26": {}, "zmm27": {}, "zmm28": {}, "zmm29": {}, "zmm30": {}, "zmm31": {},
 }
 
 var mnemonics = map[string]struct{}{
@@ -303,7 +277,7 @@ func classifyWord(word string) (TokenKind, bool) {
 	lower := strings.ToLower(word)
 
 	if reg, ok := strings.CutPrefix(lower, "%"); ok {
-		if _, known := registers[reg]; known {
+		if _, known := LookupRegister(reg); known {
 			return TokenRegister, true
 		}
 		return 0, false
@@ -316,10 +290,13 @@ func classifyWord(word string) (TokenKind, bool) {
 		return 0, false
 	}
 
-	if _, ok := registers[lower]; ok {
+	if _, ok := LookupRegister(lower); ok {
 		return TokenRegister, true
 	}
 	if isMnemonic(lower) {
+		if IsUnusualMnemonic(lower) {
+			return TokenUnusualMnemonic, true
+		}
 		return TokenMnemonic, true
 	}
 	if _, ok := directives[lower]; ok {
@@ -329,24 +306,11 @@ func classifyWord(word string) (TokenKind, bool) {
 }
 
 func isMnemonic(lower string) bool {
+	if _, ok := CanonicalMnemonic(lower); ok {
+		return true
+	}
 	if _, ok := mnemonics[lower]; ok {
 		return true
 	}
-	if len(lower) < 2 {
-		return false
-	}
-	var bit attSuffixMask
-	switch lower[len(lower)-1] {
-	case 'b':
-		bit = attSuffixB
-	case 'w':
-		bit = attSuffixW
-	case 'l':
-		bit = attSuffixL
-	case 'q':
-		bit = attSuffixQ
-	default:
-		return false
-	}
-	return attSuffixableMnemonics[lower[:len(lower)-1]]&bit != 0
+	return false
 }

@@ -16,8 +16,9 @@ import (
 
 // Token scope names shared between the x86-64 syntax mapper and gvcode color schemes.
 const (
-	ScopeMnemonic  gvsyntax.StyleScope = "asm.mnemonic"
-	ScopeRegister  gvsyntax.StyleScope = "asm.register"
+	ScopeMnemonic        gvsyntax.StyleScope = "asm.mnemonic"
+	ScopeUnusualMnemonic gvsyntax.StyleScope = "asm.unusual"
+	ScopeRegister        gvsyntax.StyleScope = "asm.register"
 	ScopeDirective gvsyntax.StyleScope = "asm.directive"
 	ScopeLabel     gvsyntax.StyleScope = "asm.label"
 	ScopeNumber    gvsyntax.StyleScope = "asm.number"
@@ -164,6 +165,7 @@ func (r *ResolvedTheme) EditorColorScheme() gvsyntax.ColorScheme {
 
 	transparent := gvcolor.Color{}
 	cs.AddStyle(ScopeMnemonic, gvsyntax.Bold, gvcolor.MakeColor(p.Mnemonic), transparent)
+	cs.AddStyle(ScopeUnusualMnemonic, gvsyntax.Bold|gvsyntax.Underline, gvcolor.MakeColor(p.Warning), transparent)
 	cs.AddStyle(ScopeRegister, 0, gvcolor.MakeColor(p.Register), transparent)
 	cs.AddStyle(ScopeDirective, 0, gvcolor.MakeColor(p.Directive), transparent)
 	cs.AddStyle(ScopeLabel, gvsyntax.Bold, gvcolor.MakeColor(p.Label), transparent)
@@ -179,6 +181,8 @@ func ScopeForToken(k lang.TokenKind) gvsyntax.StyleScope {
 	switch k {
 	case lang.TokenMnemonic:
 		return ScopeMnemonic
+	case lang.TokenUnusualMnemonic:
+		return ScopeUnusualMnemonic
 	case lang.TokenRegister:
 		return ScopeRegister
 	case lang.TokenDirective:
