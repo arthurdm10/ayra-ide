@@ -15,6 +15,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	gvcolor "github.com/oligo/gvcode/color"
 )
 
 type failingBuildBackend struct {
@@ -206,5 +207,72 @@ func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
 	}
 	if _, ok := idxMap[occurrences[0]]; ok {
 		t.Fatalf("diagRowIndex should not map earlier occurrence %d: %v", occurrences[0], idxMap)
+	}
+}
+
+func TestDiagnosticDecorations(t *testing.T) {
+	t.Parallel()
+	p, _ := config.BuiltinPalette("tokyo-night")
+	text := "a\n  mov x\n"
+
+	diags := []app.Diagnostic{
+		{DocID: "main.s", Line: 2, Col: 0, Severity: toolchain.SeverityError, Message: "e"},
+		{DocID: "main.s", Line: 2, Col: 5, Severity: toolchain.SeverityWarning, Message: "w"},
+		{DocID: "other.s", Line: 1, Col: 0, Severity: toolchain.SeverityError, Message: "ignored"},
+	}
+
+	got := diagnosticDecorations(text, diags, "main.s", p)
+	if len(got) != 2 {
+		t.Fatalf("diagnosticDecorations len = %d, want 2 (%+v)", len(got), got)
+	}
+	if got[0].Source != diagDecorationSource || got[0].Start != 4 || got[0].End != 9 {
+		t.Fatalf("error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
+	}
+	if got[0].Squiggle == nil || got[0].Squiggle.Color != gvcolor.MakeColor(p.Danger) {
+		t.Fatalf("error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
+	}
+	if got[1].Start != 6 || got[1].End != 9 {
+		t.Fatalf("warning decoration range = %d..%d, want 6..9", got[1].Start, got[1].End)
+	}
+	if got[1].Squiggle == nil || got[1].Squiggle.Color != gvcolor.MakeColor(p.Warning) {
+		t.Fatalf("warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
+	}
+}
+
+func TestDiagnosticDecorationsSkipLinesPastEnd(t *testing.T) {
+	t.Parallel()
+	p, _ := config.BuiltinPalette("tokyo-night")
+	text := "first\n"
+	diags := []app.Diagnostic{
+		{DocID: "main.s", Line: 9, Col: 0, Severity: toolchain.SeverityError, Message: "past end"},
+		{DocID: "main.s", Line: 2, Col: 0, Severity: toolchain.SeverityError, Message: "empty line"},
+	}
+	if got := diagnosticDecorations(text, diags, "main.s", p); len(got) != 0 {
+		t.Fatalf("diagnosticDecorations = %+v, want empty", got)
+	}
+}
+
+func TestDiagnosticGutterMarks(t *testing.T) {
+	t.Parallel()
+	th := uitheme.Resolve(config.DefaultConfig(), "", uitheme.NewFontRegistry())
+	g := NewDiagnosticGutter(th)
+	g.SetDiagnostics([]app.Diagnostic{
+		{DocID: "main.s", Line: 3, Severity: toolchain.SeverityWarning, Message: "warn on 3"},
+		{DocID: "main.s", Line: 3, Severity: toolchain.SeverityError, Message: "err on 3"},
+		{DocID: "main.s", Line: 5, Severity: toolchain.SeverityWarning, Message: "warn on 5"},
+		{DocID: "other.s", Line: 1, Severity: toolchain.SeverityError, Message: "other"},
+	}, "main.s")
+
+	if h := g.HandleHover(0); h != nil {
+		t.Fatalf("HandleHover(0) = %+v, want nil", h)
+	}
+	if h := g.HandleHover(2); h == nil || h.Text != "warn on 3\nerr on 3" {
+		t.Fatalf("HandleHover(2) = %+v, want both messages joined by newline", h)
+	}
+	if m := g.marks[2]; m.severity != toolchain.SeverityError {
+		t.Fatalf("line 3 mark severity = %v, want error", m.severity)
+	}
+	if h := g.HandleHover(4); h == nil || h.Text != "warn on 5" {
+		t.Fatalf("HandleHover(4) = %+v, want warn on 5", h)
 	}
 }

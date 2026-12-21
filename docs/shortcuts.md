@@ -25,3 +25,9 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 - `Escape` closes Settings and the explorer or unsaved-changes prompts. In Program Input it returns focus to the editor.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
+
+## Gutter markers
+
+- `●` Breakpoint (click the breakpoint gutter or press `F9` to toggle).
+- `▶` Active instruction pointer while paused in the debugger.
+- `✕` Build error; `▲` Build warning (hover for the full message).

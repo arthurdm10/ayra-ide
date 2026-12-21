@@ -51,10 +51,12 @@ type Shell struct {
 
 	editor           *gvcode.Editor
 	bpGutter         *BreakpointGutter
+	diagGutter       *DiagnosticGutter
 	settings         *SettingsModal
 	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
+	diagVersion      uint64
 	revealSeq        uint64
 	syntaxFlavor     lang.SyntaxFlavor
 	syntaxAsm        toolchain.Kind
@@ -102,11 +104,13 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	snap := ctrl.Snapshot()
 	th := uitheme.Resolve(snap.Config, ctrl.ThemesDir(), fonts)
 	bpGutter := NewBreakpointGutter(ctrl, th)
+	diagGutter := NewDiagnosticGutter(th)
 
 	ed := gvwidget.NewEditor(th.Material)
 	ed.WithOptions(
 		gvcode.WithGutter(providers.NewLineNumberProviderWithMinDigits(3)),
 		gvcode.WithGutter(bpGutter),
+		gvcode.WithGutter(diagGutter),
 		gvcode.WithGutterGap(unit.Dp(8)),
 	)
 
@@ -136,9 +140,10 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 			MinRatio: 0.25,
 			MaxRatio: 0.85,
 		},
-		editor:   ed,
-		bpGutter: bpGutter,
-		settings: NewSettingsModal(),
+		editor:     ed,
+		bpGutter:   bpGutter,
+		diagGutter: diagGutter,
+		settings:   NewSettingsModal(),
 	}
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
@@ -152,6 +157,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.loadedDocVersion = snap.DocVersion
 	s.loadedTabID = snap.ActiveTabID
 	s.bpGutter.SetTabID(s.loadedTabID)
+	s.applyDiagnostics(snap)
 	s.rehighlight()
 	s.refreshSyntaxFlavor(snap.Assembler)
 	return s
@@ -289,12 +295,24 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	snap := s.ctrl.Snapshot()
-	s.syncTheme(snap)
-	s.syncDocument(snap)
+	themeChanged := s.syncTheme(snap)
+	docReloaded := s.syncDocument(snap)
+	if themeChanged || docReloaded || snap.DiagVersion != s.diagVersion {
+		s.applyDiagnostics(snap)
+	}
 	return snap, s.th
 }
 
-func (s *Shell) syncDocument(snap app.StateSnapshot) {
+func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
+	s.editor.ClearDecorations(diagDecorationSource)
+	if decs := diagnosticDecorations(s.editor.Text(), snap.Diagnostics, s.loadedTabID, s.th.Palette); len(decs) > 0 {
+		_ = s.editor.AddDecorations(decs...)
+	}
+	s.diagGutter.SetDiagnostics(snap.Diagnostics, s.loadedTabID)
+	s.diagVersion = snap.DiagVersion
+}
+
+func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.editor.SetText(snap.ActiveContent)
 		s.loadedDocVersion = snap.DocVersion
@@ -302,24 +320,27 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) {
 		s.bpGutter.SetTabID(s.loadedTabID)
 		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
-		return
+		return true
 	}
 	if snap.Assembler != s.syntaxAsm {
 		s.refreshSyntaxFlavor(snap.Assembler)
 	}
+	return false
 }
 
-func (s *Shell) syncTheme(snap app.StateSnapshot) {
+func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	fontCount := len(s.fonts.Families())
 	if snap.ConfigVersion == s.cfgVersion && fontCount == s.knownFonts {
-		return
+		return false
 	}
 	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
 	s.cfgVersion = snap.ConfigVersion
 	s.knownFonts = fontCount
 	s.bpGutter.SetTheme(s.th)
+	s.diagGutter.SetTheme(s.th)
 	s.applyEditorStyle(snap.Config)
 	s.rehighlight()
+	return true
 }
 
 func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool {

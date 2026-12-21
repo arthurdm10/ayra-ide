@@ -5,10 +5,16 @@ import (
 	"unicode/utf8"
 
 	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	gvcolor "github.com/oligo/gvcode/color"
+	"github.com/oligo/gvcode/textstyle/decoration"
 )
+
+const diagDecorationSource = "asm-diagnostics"
 
 // lineSpan returns the 0-based rune start offset and exclusive rune end offset
 // (excluding the line's trailing '\n' / '\r') of 1-based line, clamped to
@@ -76,6 +82,42 @@ func diagRowIndex(snap app.StateSnapshot) map[int]int {
 		if len(byRow) == 0 {
 			break
 		}
+	}
+	return out
+}
+
+// diagnosticDecorations converts diagnostics belonging to docID into gvcode
+// squiggle underlines spanning from the diagnostic's column (or first
+// non-blank rune) to the end of its line. Diagnostics past the end of text or
+// starting at/after the line end (such as empty lines) are skipped without
+// panicking.
+func diagnosticDecorations(text string, diags []app.Diagnostic, docID string, p config.Palette) []decoration.Decoration {
+	if docID == "" || len(diags) == 0 {
+		return nil
+	}
+	var out []decoration.Decoration
+	for _, d := range diags {
+		if d.DocID != docID || d.Line < 1 {
+			continue
+		}
+		_, end, lineCount := lineSpan(text, d.Line)
+		if d.Line > lineCount {
+			continue
+		}
+		start := lineColOffset(text, d.Line, d.Col)
+		if start >= end {
+			continue
+		}
+		col := p.Danger
+		if d.Severity == toolchain.SeverityWarning {
+			col = p.Warning
+		}
+		out = append(out, decoration.Decoration{
+			Source:   diagDecorationSource,
+			Start:    start,
+			End:      end,
+			Squiggle: &decoration.Squiggle{Color: gvcolor.MakeColor(col)},
+		})
 	}
 	return out
 }

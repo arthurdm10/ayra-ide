@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Build errors and warnings are underlined in the editor, marked in the gutter (✕ error, ▲ warning), clickable in the Console, and reachable with F8 / Shift+F8.
 - `make gdb-matrix` runs the GDB integration tests in containers for GDB 12 through 18 and fails if any version fails, skips a test, or the image ships a different GDB major (`CONTAINER=docker` selects the engine; default is podman).
 - `asm-ide --doctor` lists the toolchain binaries (`as`, `ld`, `gcc`, `gdb`, `nasm`) with their versions and exits with status 1 if any is missing or fails to run (shown as `BROKEN` with the error), without opening a window. It warns when GDB is older than 12.
 - Debug keys that work while the code editor has focus: `F5` starts debugging or continues, `Shift+F5` stops, `Ctrl+Shift+F5` restarts, `F6` interrupts, `F9` toggles a breakpoint, `F10` steps over and `F11` steps into, `Ctrl+F5` runs, and `` Ctrl+` `` focuses Program Input. Toolbar buttons now show their key; the **Debug** button shows only while no session is active, since `F5` then continues. All shortcuts are listed in `docs/shortcuts.md`.
