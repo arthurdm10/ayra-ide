@@ -208,6 +208,7 @@ func (c *Controller) RestoreSession() {
 		wasDebugging, dbg, br := c.stopDebugLocked()
 		c.ws = mgr
 		clear(c.scratchLibc)
+		clear(c.breakpoints) // IDs name documents of the replaced workspace
 		if scan.Project.Assembler != "" {
 			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 				c.assemblerIdx = idx
@@ -459,18 +460,23 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 }
 
 // RenameFile renames a regular workspace file from oldRel to newRel, updates
-// open tab metadata in place, bumps DocVersion, persists session state, and
-// logs the rename.
+// open tab metadata in place, moves the file's breakpoints to the new name,
+// bumps DocVersion, persists session state, and logs the rename.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return errControllerClosed
 	}
+	_, oldID, _ := workspace.SafeJoin(c.ws.Root(), oldRel)
 	doc, err := c.ws.RenameFile(oldRel, newRel)
 	if err != nil {
 		c.mu.Unlock()
 		return err
+	}
+	if set, ok := c.breakpoints[oldID]; ok && oldID != doc.ID {
+		delete(c.breakpoints, oldID)
+		c.breakpoints[doc.ID] = set
 	}
 	c.treeGen++
 	c.docVersion++
@@ -565,6 +571,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.ws = mgr
 	clear(c.scratchLibc)
+	clear(c.breakpoints) // IDs name documents of the replaced workspace
 	if scan.Project.Assembler != "" {
 		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 			c.assemblerIdx = idx

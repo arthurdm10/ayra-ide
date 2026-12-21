@@ -37,7 +37,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
 	baseCtx := c.baseCtx
-	req, runArgs, workDir := c.prepareBuildLocked(src)
+	plan := c.prepareBuildLocked(src)
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
@@ -58,7 +58,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 		buildCtx, cancel := context.WithTimeout(baseCtx, defaultBuildTimeout)
 		defer cancel()
 
-		br, err := backend.Build(buildCtx, req)
+		br, err := backend.Build(buildCtx, plan.Req)
 		defer func() {
 			if br != nil {
 				_ = br.Cleanup()
@@ -109,7 +109,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 		c.mu.Unlock()
 		c.notify()
 
-		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, runArgs, workDir, cs.slave, runTimeout)
+		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, plan.Args, plan.WorkDir, cs.slave, runTimeout)
 		stopped := runCtx.Err() != nil
 		c.mu.Lock()
 		c.console = nil
@@ -152,7 +152,15 @@ func (c *Controller) RunBuildAndExec(src string) {
 	c.notify()
 }
 
-func (c *Controller) prepareBuildLocked(src string) (toolchain.BuildRequest, []string, string) {
+// buildPlan is what a Run or Debug builds and how the program is launched.
+type buildPlan struct {
+	Req     toolchain.BuildRequest
+	Args    []string
+	WorkDir string
+	DocID   string // ID of the document actually built (entry_file when building from an .inc tab)
+}
+
+func (c *Controller) prepareBuildLocked(src string) buildPlan {
 	root := c.ws.Root()
 	proj := c.ws.Project()
 	active, hasActive := c.ws.Active()
@@ -164,6 +172,11 @@ func (c *Controller) prepareBuildLocked(src string) (toolchain.BuildRequest, []s
 		req.ExtraAsm = slices.Clone(proj.ExtraAsmFlags)
 		req.ExtraLink = slices.Clone(proj.ExtraLinkFlags)
 		req.LinkLibc = proj.LinkLibc
+	}
+
+	var docID string
+	if hasActive {
+		docID = active.ID
 	}
 
 	effectiveSrc := src
@@ -183,6 +196,7 @@ func (c *Controller) prepareBuildLocked(src string) (toolchain.BuildRequest, []s
 					req.SourcePath = entryAbs
 				}
 				usedEntry = true
+				docID = cleanEntry
 			}
 		}
 		if !usedEntry {
@@ -199,5 +213,5 @@ func (c *Controller) prepareBuildLocked(src string) (toolchain.BuildRequest, []s
 		req.LinkLibc = hasActive && c.scratchLibc[active.ID]
 	}
 
-	return req, slices.Clone(proj.Args), root
+	return buildPlan{Req: req, Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}
 }

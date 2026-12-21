@@ -115,10 +115,13 @@ type fakeDebugEngine struct {
 	held       []chan debug.Event
 	execErr    error        // returned by StepInstruction/NextInstruction/Continue
 	contFn     func() error // when non-nil, replaces Continue's behavior
+	setBPErr   error        // returned by SetBreakpoints
 
 	mu         sync.Mutex
 	lastSpec   debug.LaunchSpec
 	calls      []string // ordered: "start-returned", "stop", "si", "ni", "continue", "interrupt"
+	bpSets     [][]debug.Breakpoint
+	srcFile    string // the default fakeBackend's source path for the current session
 	ch         chan debug.Event
 	startCalls atomic.Int32
 	stopCalls  atomic.Int32
@@ -164,13 +167,34 @@ func (e *fakeDebugEngine) countCalls(call string) int {
 	return n
 }
 
+// lastBreakpoints returns the set passed to the latest SetBreakpoints call
+// and how many calls were made.
+func (e *fakeDebugEngine) lastBreakpoints() ([]debug.Breakpoint, int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.bpSets) == 0 {
+		return nil, 0
+	}
+	return slices.Clone(e.bpSets[len(e.bpSets)-1]), len(e.bpSets)
+}
+
+// withSource gives a stop that has a line but no file the session's source
+// file, as GDB would. Tests can then write stops as {Line: N} even though the
+// build directory is only known once the session started.
+func (e *fakeDebugEngine) withSource(ev debug.Event) debug.Event {
+	if ev.Kind == debug.EventStopped && ev.Snapshot.File == "" && ev.Snapshot.Line > 0 {
+		ev.Snapshot.File = e.srcFile
+	}
+	return ev
+}
+
 // send delivers ev on the current session channel; it is a no-op once the
 // session ended, like a real engine whose worker has gone.
 func (e *fakeDebugEngine) send(ev debug.Event) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ch != nil {
-		e.ch <- ev
+		e.ch <- e.withSource(ev)
 	}
 }
 
@@ -209,9 +233,10 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (<-cha
 	if e.ch != nil {
 		close(e.ch) // a real engine stops the previous session
 	}
+	e.srcFile = filepath.Join(filepath.Dir(spec.BinaryPath), "main.s")
 	ch := make(chan debug.Event, 64)
 	for _, ev := range e.startEvents {
-		ch <- ev
+		ch <- e.withSource(ev)
 	}
 	e.ch = ch
 	return ch, nil
@@ -242,6 +267,13 @@ func (e *fakeDebugEngine) Interrupt() error {
 
 func (e *fakeDebugEngine) ReadMemory(_ uint64, _ int) ([]byte, error) {
 	return nil, nil
+}
+
+func (e *fakeDebugEngine) SetBreakpoints(bps []debug.Breakpoint) error {
+	e.mu.Lock()
+	e.bpSets = append(e.bpSets, slices.Clone(bps))
+	e.mu.Unlock()
+	return e.setBPErr
 }
 
 func (e *fakeDebugEngine) Stop() {
@@ -2256,4 +2288,189 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 		waitUntil(t, 2*time.Second, "aborted launch released busy", func() bool { return !ctrl.Snapshot().Busy })
 		released(t, ctrl, base)
 	})
+}
+
+// newBreakpointWorkspace opens a folder holding main.s and lib.inc with the
+// default fake backend and dbg, and returns the controller once main.s is the
+// active tab, plus the workspace root as the controller reports it.
+func newBreakpointWorkspace(t *testing.T, dbg *fakeDebugEngine) (*Controller, *fakeBackend, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	wsDir := filepath.Join(tmp, "ws")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	for name, body := range map[string]string{
+		"main.s":  ".include \"lib.inc\"\n_start:\n    call add_one\n",
+		"lib.inc": "add_one:\n    inc %rax\n    ret\n",
+	} {
+		if err := os.WriteFile(filepath.Join(wsDir, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("WriteFile %s: %v", name, err)
+		}
+	}
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(wsDir)
+	waitUntil(t, 2*time.Second, "OpenFolder ready", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "main.s"
+	})
+	return ctrl, backend, ctrl.Snapshot().WorkspaceRoot
+}
+
+func TestBreakpointsPerDocument(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
+
+	ctrl.ToggleBreakpoint(2) // main.s line 3
+	if err := ctrl.OpenFile("lib.inc"); err != nil {
+		t.Fatalf("OpenFile(lib.inc): %v", err)
+	}
+	if ctrl.HasBreakpoint(2) {
+		t.Fatal("lib.inc shows main.s's breakpoint on line 3")
+	}
+	ctrl.ToggleBreakpoint(1) // lib.inc line 2
+	if !ctrl.HasBreakpoint(1) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{2}) {
+		t.Fatalf("lib.inc breakpoints = %v, want [2]", ctrl.Snapshot().Breakpoints)
+	}
+	if !ctrl.SelectTab("main.s") {
+		t.Fatal("SelectTab(main.s) failed")
+	}
+	if ctrl.HasBreakpoint(1) || !ctrl.HasBreakpoint(2) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{3}) {
+		t.Fatalf("main.s breakpoints = %v, want [3]", ctrl.Snapshot().Breakpoints)
+	}
+
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	want := []debug.Breakpoint{
+		{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 3},
+		{File: filepath.Join(root, "lib.inc"), Line: 2},
+	}
+	slices.SortFunc(want, compareBreakpoints)
+	if got := dbg.getLastSpec().Breakpoints; !slices.Equal(got, want) {
+		t.Fatalf("LaunchSpec.Breakpoints = %v, want %v", got, want)
+	}
+}
+
+func TestBreakpointToggleWhileDebuggingUpdatesEngine(t *testing.T) {
+	tmp := t.TempDir()
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	_, before := dbg.lastBreakpoints()
+
+	ctrl.ToggleBreakpoint(4)
+	want := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 5}}
+	waitUntil(t, 2*time.Second, "SetBreakpoints with the new set", func() bool {
+		got, n := dbg.lastBreakpoints()
+		return n > before && slices.Equal(got, want)
+	})
+
+	ctrl.ToggleBreakpoint(4)
+	waitUntil(t, 2*time.Second, "SetBreakpoints with the empty set", func() bool {
+		got, n := dbg.lastBreakpoints()
+		return n > before+1 && len(got) == 0
+	})
+}
+
+func TestBreakpointSetErrorLogged(t *testing.T) {
+	tmp := t.TempDir()
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
+	dbg := &fakeDebugEngine{
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1}),
+		setBPErr:    errors.Join(errors.New("/a.s:1: No line 1"), errors.New("/b.s:2: No line 2")),
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	ctrl.ToggleBreakpoint(0)
+	waitUntil(t, 2*time.Second, "breakpoint errors logged", func() bool {
+		logs := ctrl.Snapshot().Logs
+		return slices.Contains(logs, "[debug] breakpoint /a.s:1: No line 1") &&
+			slices.Contains(logs, "[debug] breakpoint /b.s:2: No line 2")
+	})
+}
+
+func TestStopInOtherFileSwitchesTab(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, _, root := newBreakpointWorkspace(t, dbg)
+
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "entry stop in main.s", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped && s.ActiveTabID == "main.s" && s.ActiveLine == 1
+	})
+
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: root + "/lib.inc", Line: 2, RIP: 0x401000}})
+	waitUntil(t, 2*time.Second, "tab switched to lib.inc", func() bool {
+		s := ctrl.Snapshot()
+		return s.ActiveTabID == "lib.inc" && s.ActiveLine == 2
+	})
+	if st := ctrl.Snapshot().StatusText; st != "Paused @ line 2 (RIP 0x401000)" {
+		t.Fatalf("StatusText = %q, want %q", st, "Paused @ line 2 (RIP 0x401000)")
+	}
+
+	// The stop line belongs to lib.inc only.
+	ctrl.SelectTab("main.s")
+	if got := ctrl.Snapshot().ActiveLine; got != 0 {
+		t.Fatalf("ActiveLine on main.s = %d, want 0", got)
+	}
+
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: 0x7ffff7fe3290}})
+	waitUntil(t, 2*time.Second, "unmapped stop status", func() bool {
+		return ctrl.Snapshot().StatusText == "Paused @ 0x7ffff7fe3290 (no source)"
+	})
+	if s := ctrl.Snapshot(); s.ActiveTabID != "main.s" || s.ActiveLine != 0 {
+		t.Fatalf("after unmapped stop: tab %q line %d, want main.s/0", s.ActiveTabID, s.ActiveLine)
+	}
+}
+
+func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, _, _ := newBreakpointWorkspace(t, dbg)
+
+	ctrl.ToggleBreakpoint(2)
+	if err := ctrl.RenameFile("main.s", "start.s"); err != nil {
+		t.Fatalf("RenameFile: %v", err)
+	}
+	if s := ctrl.Snapshot(); s.ActiveTabID != "start.s" || !slices.Equal(s.Breakpoints, []int{3}) {
+		t.Fatalf("after rename: tab %q breakpoints %v, want start.s [3]", s.ActiveTabID, s.Breakpoints)
+	}
+
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "start.s"), []byte("nop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.OpenFolder(other)
+	waitUntil(t, 2*time.Second, "second folder open", func() bool {
+		s := ctrl.Snapshot()
+		return s.WorkspaceName == filepath.Base(other) && s.ActiveTabID == "start.s"
+	})
+	if bps := ctrl.Snapshot().Breakpoints; len(bps) != 0 {
+		t.Fatalf("breakpoints after folder switch = %v, want none", bps)
+	}
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	if bps := dbg.getLastSpec().Breakpoints; len(bps) != 0 {
+		t.Fatalf("LaunchSpec.Breakpoints after folder switch = %v, want none", bps)
+	}
 }

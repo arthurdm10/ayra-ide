@@ -11,8 +11,8 @@ import (
 	"errors"
 )
 
-// ErrNotActive is returned when a stepping, continue, or memory read operation
-// is attempted while no debug session is running.
+// ErrNotActive is returned when a stepping, continue, memory read, or
+// breakpoint operation is attempted while no debug session is running.
 var ErrNotActive = errors.New("debug session not active")
 
 // ErrRunning is returned when a step, continue, or memory read is requested
@@ -81,7 +81,8 @@ type Snapshot struct {
 	Signal     string // e.g. "SIGINT" when reason is signal-received; "" otherwise
 }
 
-// Breakpoint is one source-line breakpoint requested at launch.
+// Breakpoint is one source-line breakpoint, set at launch or through
+// Engine.SetBreakpoints. It is comparable so engines can key state by it.
 type Breakpoint struct {
 	File string // absolute path as compiled into the debug info
 	Line int    // 1-based source line
@@ -117,5 +118,10 @@ type Engine interface {
 	Continue() error
 	Interrupt() error // nil no-op when already stopped
 	ReadMemory(addr uint64, length int) ([]byte, error)
+	// SetBreakpoints makes the session's breakpoints equal bps, so the editor
+	// can change them mid-session; it is allowed while the target runs. A
+	// breakpoint that cannot be set or removed does not stop the others: the
+	// failures come back joined, one "file:line: reason" per breakpoint.
+	SetBreakpoints(bps []Breakpoint) error
 	Stop() // idempotent; kills the debugger and closes the channel
 }

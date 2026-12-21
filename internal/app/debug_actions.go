@@ -6,8 +6,8 @@ import (
 	"asm-ide/internal/toolchain"
 	"context"
 	"fmt"
-	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,38 +21,6 @@ func (c *Controller) ToggleRegisterDecimal() {
 	c.mu.Unlock()
 
 	c.notify()
-}
-
-// ToggleBreakpoint toggles a breakpoint on 0-based editor line line0, storing
-// it as a 1-based source line number for the debugger. Negative line numbers
-// are ignored.
-func (c *Controller) ToggleBreakpoint(line0 int) {
-	if line0 < 0 {
-		return
-	}
-	line1 := line0 + 1
-
-	c.mu.Lock()
-	if _, ok := c.breakpoints[line1]; ok {
-		delete(c.breakpoints, line1)
-	} else {
-		c.breakpoints[line1] = struct{}{}
-	}
-	c.mu.Unlock()
-
-	c.notify()
-}
-
-// HasBreakpoint reports whether a breakpoint is set on 0-based editor line line0.
-func (c *Controller) HasBreakpoint(line0 int) bool {
-	if line0 < 0 {
-		return false
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, ok := c.breakpoints[line0+1]
-	return ok
 }
 
 // StartDebug asynchronously builds src and launches the configured debugger
@@ -81,14 +49,14 @@ func (c *Controller) StartDebug(src string) {
 	c.busy = true
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
-	bps := slices.Sorted(maps.Keys(c.breakpoints))
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	gen := c.debugGen
 	c.debugState = DebugStarting
 	c.statusKind = statusWarn
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
-	req, runArgs, workDir := c.prepareBuildLocked(src)
+	plan := c.prepareBuildLocked(src)
+	req := plan.Req
 
 	c.wg.Go(func() {
 		launched := false
@@ -152,10 +120,17 @@ func (c *Controller) StartDebug(src string) {
 			return
 		}
 
-		launchBPs := make([]debug.Breakpoint, len(bps))
-		for i, l := range bps {
-			launchBPs[i] = debug.Breakpoint{File: br.SourcePath, Line: l}
+		// GDB reports resolved paths; resolve root once so stops map back.
+		root := plan.WorkDir
+		if root != "" {
+			if r, err := filepath.EvalSymlinks(root); err == nil {
+				root = r
+			}
 		}
+		// Read after the build so toggles made during it are included.
+		c.mu.Lock()
+		launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
+		c.mu.Unlock()
 		syntax := ""
 		if lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 			syntax = "intel"
@@ -164,8 +139,8 @@ func (c *Controller) StartDebug(src string) {
 		events, err := dbg.Start(startCtx, debug.LaunchSpec{
 			BinaryPath:  br.BinaryPath,
 			Breakpoints: launchBPs,
-			Args:        runArgs,
-			WorkDir:     workDir,
+			Args:        plan.Args,
+			WorkDir:     plan.WorkDir,
 			TTY:         cs.slave.Name(),
 			Syntax:      syntax,
 			StopAtMain:  req.LinkLibc,
@@ -194,8 +169,13 @@ func (c *Controller) StartDebug(src string) {
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
 		c.console = cs
+		c.debugBuiltID = plan.DocID
+		c.debugBuiltPath = br.SourcePath
+		c.debugRoot = root
 		launched = true
 		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
+		// Toggles made since launchBPs was read reach no session otherwise.
+		c.wg.Go(func() { c.syncBreakpoints(gen) })
 		c.mu.Unlock()
 	})
 	c.mu.Unlock()
@@ -250,6 +230,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			continue
 		}
 		var cleanup *toolchain.BuildResult
+		var showDoc string // document to bring to front for this stop
 		switch ev.Kind {
 		case debug.EventRunning:
 			c.debugState = DebugRunning
@@ -260,11 +241,20 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			c.debugState = DebugStopped
 			c.debugSnap = cloneDebugSnapshot(snap)
 			c.activeLine = snap.Line
-			c.statusKind = statusWarn
+			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+			c.stopDocID = docID
+			if mapped && docID != c.ws.ActiveID() {
+				showDoc = docID
+			}
+			verb := "Paused"
 			if snap.Signal == "SIGINT" {
-				c.statusText = fmt.Sprintf("Interrupted @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
+				verb = "Interrupted"
+			}
+			c.statusKind = statusWarn
+			if mapped {
+				c.statusText = fmt.Sprintf("%s @ line %d (RIP 0x%x)", verb, snap.Line, snap.RIP)
 			} else {
-				c.statusText = fmt.Sprintf("Paused @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
+				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
 			}
 		case debug.EventExited:
 			exited = true
@@ -276,6 +266,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 
 		if cleanup != nil {
 			_ = cleanup.Cleanup()
+		}
+		if showDoc != "" && !c.isDebugGenStale(gen) {
+			c.showDocument(showDoc)
 		}
 		if ev.Kind == debug.EventExited {
 			// The program's last output must be logged before its exit line.
@@ -321,12 +314,25 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	}
 	c.debugState = DebugIdle
 	c.activeLine = 0
+	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
 	if c.debugBuild != br {
 		return nil
 	}
 	c.debugBuild = nil
 	return br
+}
+
+// showDocument brings the document id to the front: a scratch tab is
+// selected, a workspace file is opened (or focused) as a tab.
+func (c *Controller) showDocument(id string) {
+	if isScratchID(id) {
+		c.SelectTab(id)
+		return
+	}
+	if err := c.OpenFile(id); err != nil {
+		c.AppendLog("[debug] cannot open " + id + ": " + err.Error())
+	}
 }
 
 func gdbLogLines(text string) []string {
@@ -448,6 +454,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.debugGen++
 	c.debugState = DebugIdle
 	c.activeLine = 0
+	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
 	c.debugBuild = nil
 	if c.runCancel == nil {

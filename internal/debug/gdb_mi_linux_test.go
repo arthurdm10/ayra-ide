@@ -4,6 +4,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -478,4 +479,144 @@ func TestGDBEngineStdinAndInterruptOnPTY(t *testing.T) {
 
 	eng.Stop()
 	waitClosed(t, ch, 3*time.Second)
+}
+
+// TestGDBEngineBreakpointInIncludeFile checks source-line breakpoints in an
+// included file, for a build from disk (clean) and from a buffer staged in a
+// temp directory (dirty), and live SetBreakpoints updates.
+func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
+	const (
+		libLine  = 2 // `inc rax` in add_one
+		mainLine = 7 // the instruction after `call add_one`
+		timeout  = 30 * time.Second
+	)
+	flavors := []struct {
+		name    string
+		backend toolchain.Backend
+		main    string
+		src     string
+		lib     string
+	}{
+		{
+			name:    "GAS",
+			backend: toolchain.GASBackend{},
+			main:    "main.s",
+			src:     ".section .text\n.global _start\n.include \"lib.inc\"\n_start:\n    mov $41, %rax\n    call add_one\n    mov %rax, %rdi\n    mov $60, %rax\n    syscall\n",
+			lib:     "add_one:\n    inc %rax\n    ret\n",
+		},
+		{
+			name:    "NASM",
+			backend: toolchain.NASMBackend{},
+			main:    "main.asm",
+			src:     "section .text\nglobal _start\n%include \"lib.inc\"\n_start:\n    mov rax, 41\n    call add_one\n    mov rdi, rax\n    mov rax, 60\n    syscall\n",
+			lib:     "add_one:\n    inc rax\n    ret\n",
+		},
+	}
+	for _, fl := range flavors {
+		for _, dirty := range []bool{false, true} {
+			name := fl.name + "/clean"
+			if dirty {
+				name = fl.name + "/dirty"
+			}
+			t.Run(name, func(t *testing.T) {
+				if !fl.backend.Available() {
+					t.Skipf("%s toolchain not available on PATH", fl.name)
+				}
+				eng := NewGDBEngine()
+				if !eng.Available() {
+					t.Skip("gdb not available on PATH")
+				}
+				t.Cleanup(eng.Stop)
+				if err := eng.SetBreakpoints(nil); !errors.Is(err, ErrNotActive) {
+					t.Fatalf("SetBreakpoints with no session = %v, want ErrNotActive", err)
+				}
+
+				dir, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatalf("EvalSymlinks: %v", err)
+				}
+				mainPath := filepath.Join(dir, fl.main)
+				libPath := filepath.Join(dir, "lib.inc")
+				if err := os.WriteFile(mainPath, []byte(fl.src), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(libPath, []byte(fl.lib), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				req := toolchain.BuildRequest{SourcePath: mainPath}
+				if dirty {
+					req.Source = fl.src
+				}
+				br, err := fl.backend.Build(t.Context(), req)
+				if br != nil {
+					t.Cleanup(func() { _ = br.Cleanup() })
+				}
+				if err != nil {
+					t.Fatalf("Build: %v", err)
+				}
+				if dirty && br.SourcePath == mainPath {
+					t.Fatalf("dirty build was not staged: SourcePath = %q", br.SourcePath)
+				}
+
+				ch, err := eng.Start(t.Context(), LaunchSpec{
+					BinaryPath:  br.BinaryPath,
+					Breakpoints: []Breakpoint{{File: "/nope.s", Line: 1}, {File: libPath, Line: libLine}},
+				})
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				// A bad launch breakpoint is reported as output, not a failed start.
+				var out strings.Builder
+				deadline := time.After(timeout)
+				for entry := false; !entry; {
+					select {
+					case ev, ok := <-ch:
+						if !ok {
+							t.Fatal("event channel closed before the entry stop")
+						}
+						out.WriteString(ev.Text)
+						entry = ev.Kind == EventStopped
+					case <-deadline:
+						t.Fatal("timed out waiting for the entry stop")
+					}
+				}
+				if !strings.Contains(out.String(), "breakpoint /nope.s:1: ") {
+					t.Fatalf("startup output %q does not report the /nope.s:1 breakpoint", out.String())
+				}
+
+				// 1. The breakpoint in the include file hits.
+				if err := eng.Continue(); err != nil {
+					t.Fatalf("Continue: %v", err)
+				}
+				snap := waitEvent(t, ch, EventStopped, timeout).Snapshot
+				if snap.File != libPath || snap.Line != libLine {
+					t.Fatalf("stop = %s:%d, want %s:%d", snap.File, snap.Line, libPath, libLine)
+				}
+
+				// 2. A bad breakpoint is reported; the valid one still applies.
+				err = eng.SetBreakpoints([]Breakpoint{{File: "/nope.s", Line: 1}, {File: br.SourcePath, Line: mainLine}})
+				if err == nil || !strings.Contains(err.Error(), "/nope.s:1") {
+					t.Fatalf("SetBreakpoints error = %v, want one mentioning /nope.s:1", err)
+				}
+				if err := eng.Continue(); err != nil {
+					t.Fatalf("Continue: %v", err)
+				}
+				snap = waitEvent(t, ch, EventStopped, timeout).Snapshot
+				if snap.File != br.SourcePath || snap.Line != mainLine {
+					t.Fatalf("stop = %s:%d, want %s:%d", snap.File, snap.Line, br.SourcePath, mainLine)
+				}
+
+				// 3. Clearing every breakpoint lets the program run to its exit.
+				if err := eng.SetBreakpoints(nil); err != nil {
+					t.Fatalf("SetBreakpoints(nil): %v", err)
+				}
+				if err := eng.Continue(); err != nil {
+					t.Fatalf("Continue: %v", err)
+				}
+				if ev := waitEvent(t, ch, EventExited, timeout); ev.ExitCode != 42 {
+					t.Fatalf("exit code = %d, want 42", ev.ExitCode)
+				}
+			})
+		}
+	}
 }

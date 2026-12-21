@@ -82,6 +82,11 @@ type gdbSession struct {
 	prevFlag uint64
 	hasPrev  bool
 	lastStop string // the last *stopped record, reused to re-gather after a rejected command
+
+	// bpMu serializes breakpoint updates; bpNums maps each breakpoint set in
+	// GDB to its GDB number, for -break-delete.
+	bpMu   sync.Mutex
+	bpNums map[Breakpoint]string
 }
 
 func (s *gdbSession) isDead() bool {
@@ -226,6 +231,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		dead:     make(chan struct{}),
 		finished: make(chan struct{}),
 		prevRegs: make(map[string]uint64),
+		bpNums:   make(map[Breakpoint]string),
 	}
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
@@ -267,11 +273,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		}
 	}
 
-	// A failed insert is skipped; breakpoint error reporting is a later task.
-	for _, bp := range spec.Breakpoints {
-		if bp.File != "" && bp.Line > 0 {
-			_ = run(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
-		}
+	// A bad breakpoint must not keep the program from starting.
+	if err := s.setBreakpoints(ctx, spec.Breakpoints); err != nil {
+		s.emit(Event{Kind: EventOutput, Text: "breakpoint " + err.Error() + "\n"})
 	}
 
 	if spec.WorkDir != "" {
@@ -472,6 +476,66 @@ func (e *GDBEngine) ReadMemory(addr uint64, length int) ([]byte, error) {
 		return nil, fmt.Errorf("read memory at 0x%x: %w", addr, err)
 	}
 	return data, nil
+}
+
+// SetBreakpoints makes the session's breakpoints equal bps: it inserts the
+// missing ones (-break-insert --source F --line N) and deletes the removed
+// ones (-break-delete). It works while the target runs, as mi-async is on.
+// Breakpoints with an empty File or a Line below 1 are ignored. Failures are
+// returned joined, one "F:N: <gdb message>" each; the other changes still
+// apply. It returns ErrNotActive with no session.
+func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	return s.setBreakpoints(context.Background(), bps)
+}
+
+// setBreakpoints applies bps as SetBreakpoints describes, each command
+// bounded by commandTimeout within ctx.
+func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+
+	run := func(mi string) (miRecord, error) {
+		cctx, cancel := context.WithTimeout(ctx, commandTimeout)
+		defer cancel()
+		return s.conn.command(cctx, mi)
+	}
+	var errs []error
+	fail := func(bp Breakpoint, err error) {
+		errs = append(errs, fmt.Errorf("%s:%d: %w", bp.File, bp.Line, err))
+	}
+
+	want := make(map[Breakpoint]bool, len(bps))
+	for _, bp := range bps {
+		if bp.File != "" && bp.Line > 0 {
+			want[bp] = true
+		}
+	}
+	for bp, num := range s.bpNums {
+		if want[bp] {
+			continue
+		}
+		if _, err := run("-break-delete " + num); err != nil {
+			fail(bp, err)
+			continue
+		}
+		delete(s.bpNums, bp)
+	}
+	for _, bp := range bps {
+		if _, set := s.bpNums[bp]; set || !want[bp] {
+			continue
+		}
+		rec, err := run(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
+		if err != nil {
+			fail(bp, err)
+			continue
+		}
+		s.bpNums[bp] = extractField(rec.Line, "number")
+	}
+	return errors.Join(errs...)
 }
 
 // Stop ends the active session: it kills GDB and its target and waits up to

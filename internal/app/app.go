@@ -74,8 +74,8 @@ type StateSnapshot struct {
 	StatusKind    string // "idle", "ok", "warn", "err"
 	StatusText    string
 	BinarySize    int64
-	ActiveLine    int
-	Breakpoints   []int // sorted 1-based line numbers
+	ActiveLine    int   // the stop line when the active tab holds the stop, else 0
+	Breakpoints   []int // the active document's sorted 1-based line numbers
 	Logs          []string
 	Debug         debug.Snapshot
 
@@ -137,11 +137,19 @@ type Controller struct {
 	statusText    string
 	binarySize    int64
 	activeLine    int
-	breakpoints   map[int]struct{}
+	stopDocID     string                      // document holding the last stop; "" when unmapped
+	breakpoints   map[string]map[int]struct{} // document ID -> 1-based lines
 	logs          []string
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
+
+	// The launched session's source mapping (see launchBreakpoints and
+	// docForFile). Valid while debugState is DebugStopped or DebugRunning.
+	debugBuiltID   string
+	debugBuiltPath string
+	debugRoot      string
+	bpSyncMu       sync.Mutex // orders breakpoint updates sent to the engine
 
 	// console is the terminal of the live Run or Debug session, where
 	// console input goes. While runCancel is non-nil it belongs to the Run
@@ -223,7 +231,7 @@ func NewController(
 		assemblerIdx:  asmIdx,
 		statusKind:    statusIdle,
 		statusText:    "Ready",
-		breakpoints:   make(map[int]struct{}),
+		breakpoints:   make(map[string]map[int]struct{}),
 		ws:            ws,
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
@@ -277,6 +285,10 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeRel = active.RelPath
 		activeContent = active.Content
 	}
+	activeLine := 0
+	if activeID != "" && activeID == c.stopDocID {
+		activeLine = c.activeLine
+	}
 
 	return StateSnapshot{
 		Config:        c.cfg.Clone(),
@@ -290,8 +302,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		StatusKind:    c.statusKind,
 		StatusText:    c.statusText,
 		BinarySize:    c.binarySize,
-		ActiveLine:    c.activeLine,
-		Breakpoints:   slices.Sorted(maps.Keys(c.breakpoints)),
+		ActiveLine:    activeLine,
+		Breakpoints:   slices.Sorted(maps.Keys(c.breakpoints[activeID])),
 		Logs:          slices.Clone(c.logs),
 		Debug:         cloneDebugSnapshot(c.debugSnap),
 		WorkspaceRoot: c.ws.Root(),
@@ -397,6 +409,7 @@ func (c *Controller) Close() {
 	wasActive := c.debugState != DebugIdle || c.busy
 	c.debugState = DebugIdle
 	c.activeLine = 0
+	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
 	c.mu.Unlock()
 
