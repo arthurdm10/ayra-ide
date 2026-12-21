@@ -107,8 +107,13 @@ type fakeDebugEngine struct {
 	startErr    error
 	startEvents []debug.Event // queued on every new session channel
 	startGate   chan struct{} // when non-nil, Start blocks until it is closed
-	execErr     error         // returned by StepInstruction/NextInstruction/Continue
-	contFn      func() error  // when non-nil, replaces Continue's behavior
+	// holdOnStop makes Stop detach the session channel without closing it, so
+	// a test can still deliver events from the old session (events GDB had
+	// already queued) after the controller moved on.
+	holdOnStop bool
+	held       []chan debug.Event
+	execErr    error        // returned by StepInstruction/NextInstruction/Continue
+	contFn     func() error // when non-nil, replaces Continue's behavior
 
 	mu         sync.Mutex
 	lastSpec   debug.LaunchSpec
@@ -241,7 +246,52 @@ func (e *fakeDebugEngine) ReadMemory(_ uint64, _ int) ([]byte, error) {
 func (e *fakeDebugEngine) Stop() {
 	e.stopCalls.Add(1)
 	e.record("stop")
-	e.closeEvents()
+	e.mu.Lock()
+	hold := e.holdOnStop && e.ch != nil
+	if hold {
+		e.held = append(e.held, e.ch)
+		e.ch = nil
+	}
+	e.mu.Unlock()
+	if !hold {
+		e.closeEvents()
+	}
+}
+
+// heldSession returns the i-th session channel detached by Stop.
+func (e *fakeDebugEngine) heldSession(t *testing.T, i int) chan debug.Event {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if i >= len(e.held) {
+		t.Fatalf("held sessions = %d, want > %d", len(e.held), i)
+	}
+	return e.held[i]
+}
+
+// deliverStale sends evs on an old session channel and returns once the
+// controller has fully processed them: a trailing sentinel is sent last and
+// the consumer handles events in order, so an empty buffer means everything
+// before the sentinel is done.
+func deliverStale(t *testing.T, ch chan debug.Event, evs ...debug.Event) {
+	t.Helper()
+	for _, ev := range append(evs, debug.Event{Kind: debug.EventOutput, Text: "stale sentinel\n"}) {
+		ch <- ev
+	}
+	waitUntil(t, 2*time.Second, "stale events consumed", func() bool { return len(ch) == 0 })
+}
+
+// staleEvents ends with a stop so that, if one leaked through, the state
+// visibly changes rather than being reset by the exit.
+var staleEvents = []debug.Event{
+	{Kind: debug.EventOutput, Text: "stale output\n"},
+	{Kind: debug.EventRunning},
+	{Kind: debug.EventExited, ExitCode: 7},
+	{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 99, RIP: 0x409999}},
+}
+
+func hasLogContaining(logs []string, sub string) bool {
+	return slices.ContainsFunc(logs, func(ln string) bool { return strings.Contains(ln, sub) })
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -538,7 +588,7 @@ func TestDebugChannelClosedWithoutExit(t *testing.T) {
 func TestStopDuringStarting(t *testing.T) {
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
 	gate := make(chan struct{})
-	dbg := &fakeDebugEngine{available: true, startGate: gate}
+	dbg := &fakeDebugEngine{available: true, startGate: gate, holdOnStop: true}
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
@@ -551,17 +601,67 @@ func TestStopDuringStarting(t *testing.T) {
 	ctrl.StopDebug()
 	close(gate)
 	waitUntil(t, 2*time.Second, "start goroutine finished", func() bool { return !ctrl.Snapshot().Busy })
-	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 9}})
 
 	calls := dbg.getCalls()
 	ret := slices.Index(calls, "start-returned")
 	if ret < 0 || !slices.Contains(calls[ret+1:], "stop") {
 		t.Fatalf("calls = %v, want a stop after start-returned (no leaked session)", calls)
 	}
-	time.Sleep(50 * time.Millisecond)
+
+	// The superseded session's channel must have no consumer: an event sent
+	// on it stays unread and changes nothing.
+	stale := dbg.heldSession(t, 0)
+	stale <- debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 9}}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(stale); n != 1 {
+		t.Fatalf("stale session channel has %d queued events, want 1 (no consumer may read it)", n)
+	}
 	snap := ctrl.Snapshot()
 	if snap.DebugState != DebugIdle || snap.ActiveLine != 0 {
 		t.Fatalf("after stop during start: state %v line %d, want DebugIdle line 0", snap.DebugState, snap.ActiveLine)
+	}
+}
+
+func TestStaleSessionEventsIgnored(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, holdOnStop: true, startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000})}
+	ctrl, backend := startStoppedSession(t, dbg)
+
+	// Phase 1: after StopDebug, events still queued by the old session are dropped.
+	ctrl.StopDebug()
+	old := dbg.heldSession(t, 0)
+	deliverStale(t, old, staleEvents...)
+	snap := ctrl.Snapshot()
+	if snap.DebugState != DebugIdle || snap.ActiveLine != 0 || snap.Debug.RIP != 0 {
+		t.Errorf("after stale events: state %v line %d rip 0x%x, want DebugIdle/0/0", snap.DebugState, snap.ActiveLine, snap.Debug.RIP)
+	}
+	if snap.StatusKind != statusIdle || snap.StatusText != "Debug stopped" {
+		t.Errorf("status = (%q, %q), want (idle, Debug stopped)", snap.StatusKind, snap.StatusText)
+	}
+	if hasLogContaining(snap.Logs, "stale") || hasLogContaining(snap.Logs, "exited with code 7") {
+		t.Errorf("stale session events were logged: %v", snap.Logs)
+	}
+
+	// Phase 2: a new session is running; the old session's events must not touch it.
+	dbg.startEvents = stoppedAt(debug.Snapshot{Line: 5, RIP: 0x401010})
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "new session stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped && s.ActiveLine == 5
+	})
+	newDir := backend.lastWorkDir()
+	deliverStale(t, old, staleEvents...)
+	snap = ctrl.Snapshot()
+	if snap.DebugState != DebugStopped || snap.ActiveLine != 5 || snap.Debug.RIP != 0x401010 {
+		t.Errorf("new session after stale events: state %v line %d rip 0x%x, want DebugStopped/5/0x401010", snap.DebugState, snap.ActiveLine, snap.Debug.RIP)
+	}
+	if snap.StatusText != "Paused @ line 5 (RIP 0x401010)" {
+		t.Errorf("StatusText = %q, want the new session's pause", snap.StatusText)
+	}
+	if hasLogContaining(snap.Logs, "stale") || hasLogContaining(snap.Logs, "exited with code 7") {
+		t.Errorf("stale session events were logged: %v", snap.Logs)
+	}
+	if _, err := os.Stat(newDir); err != nil {
+		t.Errorf("new session build dir %q removed by a stale exit: %v", newDir, err)
 	}
 }
 
