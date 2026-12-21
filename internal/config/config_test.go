@@ -476,12 +476,13 @@ func TestConfigJSONRoundTripReduceMotion(t *testing.T) {
 func TestNormalizeKeymapPreset(t *testing.T) {
 	t.Parallel()
 
-	for in, want := range map[string]string{
-		"":            KeymapVSCode,
-		" JetBrains ": KeymapJetBrains,
-		"gdb":         KeymapGDB,
-		"emacs":       KeymapVSCode,
+	for _, tc := range []struct{ in, want string }{
+		{"", KeymapVSCode},
+		{" JetBrains ", KeymapJetBrains},
+		{"gdb", KeymapGDB},
+		{"emacs", KeymapVSCode},
 	} {
+		in, want := tc.in, tc.want
 		cfg := DefaultConfig()
 		cfg.KeymapPreset = in
 		if got := Normalize(cfg).KeymapPreset; got != want {

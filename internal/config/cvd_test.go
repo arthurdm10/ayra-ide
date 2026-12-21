@@ -45,7 +45,8 @@ func simulateCVD(c color.NRGBA, m [3][3]float64) color.NRGBA {
 // deltaE76 is the CIE76 color difference between two sRGB colors (D65).
 func deltaE76(a, b color.NRGBA) float64 {
 	la, lb := toLab(a), toLab(b)
-	return math.Sqrt(math.Pow(la[0]-lb[0], 2) + math.Pow(la[1]-lb[1], 2) + math.Pow(la[2]-lb[2], 2))
+	dl, da, db := la[0]-lb[0], la[1]-lb[1], la[2]-lb[2]
+	return math.Sqrt(dl*dl + da*da + db*db)
 }
 
 func toLab(c color.NRGBA) [3]float64 {

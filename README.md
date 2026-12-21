@@ -15,7 +15,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 3b Complete)
+## Current Status (Milestone 6 Complete)
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
@@ -27,9 +27,15 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **Debugger Core (Milestone 3a):** Continue never blocks the UI and a running program can be interrupted. Run and Debug share one interactive terminal console with a Program Input row. Breakpoints work in every workspace file, including `.include`/`%include` files. Debug keys (`F5`, `Shift+F5`, `F6`, `F9`, `F10`, `F11`) are listed in [Keyboard Shortcuts](docs/shortcuts.md). The GDB integration tests pass on GDB 12.1 through 18.1.
 * **Diagnostics, Data Safety & Contrast (Milestone 3b):** Build errors and warnings from GAS, NASM (`-Xgnu`), and `ld` are parsed into clickable Console rows, editor squiggles, and shaped gutter markers (`✕` error, `▲` warning), navigable with `F8` / `Shift+F8`. Open files are watched for outside edits and deletion (silent reload when clean; Overwrite/Reload/Cancel prompt when dirty; recreate on Save when deleted), corrupt `config.json` files are backed up before overwrite, **Save As** (`Ctrl+Shift+S`) persists any tab including scratch buffers, and all built-in themes pass automated WCAG 2.2 contrast tests.
 
+* **Accessibility & Keymaps (Milestone 6):** `ui_scale` scales the whole layout and persists with `Ctrl+=` / `Ctrl+-` / `Ctrl+0`; `reduce_motion` keeps carets steady; `dim_unfocused` recedes unfocused panel headers; every panel is reachable by keyboard (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`, `Escape` back to the editor); a Command Palette (`Ctrl+Shift+P`) reaches every command; and `vscode`, `jetbrains` and `gdb` keymap presets are selectable in Settings. See [Keyboard Shortcuts](docs/shortcuts.md).
+
+### Accessibility Scope
+
+Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-*` themes), color-vision deficiency (`cvd-safe-dark` plus non-color cues such as gutter shapes), visual ergonomics (`reduce_motion`, `dim_unfocused`), and keyboard-only operation (Command Palette, panel focus, keymap presets). Screen readers, text-to-speech and audio cues are out of scope: Gio v0.10.3 forwards its semantic tree only on Android, so a desktop screen reader sees the window as one opaque surface. Details are in [docs/shortcuts.md](docs/shortcuts.md) and [docs/configuration.md](docs/configuration.md).
+
 ### Planned Next (V1 Roadmap)
 
-Next are the inspector views (disassembly, memory/hex, `$rsp`-anchored stack, branch explainer), followed by language intelligence and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Next are the remaining debugger-depth milestones in the roadmap. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 

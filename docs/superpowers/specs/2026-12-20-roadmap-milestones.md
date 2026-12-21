@@ -75,7 +75,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 | ~~Startup sequence executed on GDB 12–17 (`make gdb-matrix`)~~ | M3a engine | **Closed 2026-12-21.** All GDB integration tests pass with no skips on 12.1 (`ubuntu:22.04`), 13.1 (`debian:bookworm`), 14.1 (`alpine:3.19`), 15.1 (`ubuntu:24.04`), 16.3 (`debian:trixie`), 17.1 (`fedora:42`) and 18.1 (`archlinux:latest`). No gap majors. |
 | ~~Shadow-call-stack spike~~ | Step Out (M4), ABI checker (M9) | **Closed 2026-12-21.** Verified across GAS and NASM nested calls with mid-body `push` (no CFI) in `TestGDBEngineStepOutGASAndNASM`. `-exec-finish` is primary when unwinding succeeds; the single-step shadow call stack handles frameless callees; `Continue` and `Run to Cursor` invalidate the shadow stack cleanly and fall back to disabled-with-reason. |
 | gvcode inlay spike | History inlays (M8) | Inlay decorations are not available in v0.8.2. |
-| Caret-blink switch (upstream option or fork) | `reduce_motion` (M6) | Blink is hard-coded. |
+| ~~Caret-blink switch (upstream option or fork)~~ | `reduce_motion` (M6) | **Closed 2026-12-21.** Blink is hard-coded in gvcode and Gio, so `reduce_motion` paints a steady caret overlay on top of the blinking one (editor: the same rectangle gvcode draws; single-line fields: a slightly taller rectangle, see `docs/tech-debt.md`). Desktop scrolling never animates (fling is touch-only), so there is no scroll animation to disable. |
 | Hardware watchpoint limit observed | Watchpoints (M7) | Not verified. |
 | AVX instructions under `record full` | Reverse stepping (M8) | Not verified; 200k-instruction cap is known. |
 | `rr replay` over the remote protocol | Deterministic replay (M10) | Not tested. |
@@ -135,13 +135,13 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Folding `[research]`:** *Decision (2026-12-21):* gvcode v0.8.2 lays out paragraphs linearly from the piece-table buffer with no hidden-line map, fold-range abstraction, or line-skip hook. Code folding is deferred rather than forking gvcode.
 * **Exit check:** completion, hover, and go-to-definition work in Intel and AT&T files and across includes; the ISA table regenerates byte-identically; replace-all is one undo step.
 
-### Milestone 6: Accessibility Completion & Keymap Presets
+### Milestone 6: Accessibility Completion & Keymap Presets — **Complete (2026-12-21)**
 *Finishes what Milestones 3a–5 started: non-color cues and contrast tests already shipped with their features.*
 
 * **Config:** `accessibility.reduce_motion` (caret blink and animated scrolling, WCAG 2.3.3), `accessibility.dim_unfocused`, `keymap_preset` (`"vscode" | "jetbrains" | "gdb"`).
 * **`ui_scale` scales layout `[new]`:** apply it once to Gio's metric so all spacing and hit targets grow with the text. Today it scales font sizes, plus a few dimensions multiplied by hand in the gutter and Settings modal.
 * **CVD-safe built-in theme** verified for protanopia, deuteranopia, and tritanopia, added to the contrast tests.
-* **Keyboard navigation over the command table:** Command Palette, `F6`/`Shift+F6` panel cycle, direct focus (`Ctrl+Alt+G` Registers, `Ctrl+Alt+M` Memory, `Ctrl+Alt+D` Disassembly), `Esc` back to the editor, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` persisted zoom.
+* **Keyboard navigation over the command table:** Command Palette, `Ctrl+F6`/`Ctrl+Shift+F6` panel cycle (`F6` stays Interrupt), direct focus (`Ctrl+Alt+G` Registers, `Ctrl+Alt+K` Stack, `Ctrl+Alt+M` Memory, `Ctrl+Alt+D` Disassembly), `Esc` back to the editor, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` persisted zoom.
 * **JetBrains** and **GDB TUI SingleKey** (`i`, `o`, `c`, `f`) presets.
 * **Docs:** complete `docs/shortcuts.md`; state the accessibility scope in `README.md`.
 * **Exit check:** every command is reachable without a pointer; each preset passes a no-conflict test; `docs/shortcuts.md` matches the command table.

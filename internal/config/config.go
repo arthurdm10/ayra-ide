@@ -25,10 +25,12 @@ const (
 	defaultThemeName     = "tokyo-night"
 	defaultAssembler     = "gas"
 
-	// Keymap preset IDs accepted by Config.KeymapPreset.
-	KeymapVSCode    = "vscode"
+	// KeymapVSCode is the default keymap preset.
+	KeymapVSCode = "vscode"
+	// KeymapJetBrains swaps the debug keys for the IntelliJ ones.
 	KeymapJetBrains = "jetbrains"
-	KeymapGDB       = "gdb"
+	// KeymapGDB keeps the VS Code keys and adds panel-only GDB TUI letters.
+	KeymapGDB = "gdb"
 
 	minUIScale       float32 = 0.75
 	maxUIScale       float32 = 2.5

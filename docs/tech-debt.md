@@ -26,3 +26,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 6, Task 3):** neither gvcode nor Gio's `widget.Editor` can turn caret blinking off, because the blink runs on an unexported start time. With `accessibility.reduce_motion` on, a steady caret is painted on top of the blinking one.
 - **Ceiling:** the code editor overlay draws the same rectangle gvcode draws, so it looks identical. Single-line fields draw a rectangle that spans from one text height above the baseline to 0.3 below it and is 2 dp wide, so the steady caret is slightly taller than Gio's. The blinking caret is still painted underneath.
 - **Upgrade path:** a blink option in gvcode and Gio, or a fork through a `replace` directive.
+
+## `Ctrl+Shift+=` does not zoom in
+
+- **Where:** `internal/app/commands.go` (`CmdZoomIn`), `internal/app/keymaps.go` (`Binding`).
+- **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing.
+- **Upgrade path:** allow a second chord per command in `Binding`, then bind `Ctrl+Shift+=` (reported as `Ctrl+Shift++`) to the same command.
