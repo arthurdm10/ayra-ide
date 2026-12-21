@@ -221,6 +221,23 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
   * `nasm-main` (**NASM `main` (libc)**) — `nasm` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.asm`).
   * *Note:* When creating a libc (`main`) file inside a workspace folder, set `"link_libc": true` in `.asmide.json` so workspace builds link with `gcc -no-pie -g`.
 
+### Bundled I/O Includes (`io64.inc` / `io64.s`)
+
+ASM-IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through a trailing `-I` directory (so any file with the same name in your workspace always takes precedence):
+
+* **NASM:** `%include "io64.inc"`
+* **GAS:** `.include "io64.s"` (expects `.intel_syntax noprefix`)
+
+Both files define the same 5 macros (guarded to emit helpers once per assembly unit, restoring the caller's section):
+
+| Macro | Behavior | Register / Flag Preservation |
+| --- | --- | --- |
+| `PRINT_DEC reg` | Writes signed 64-bit decimal value of `reg` to stdout (no newline). | Preserves all GPRs and `RFLAGS`. |
+| `PRINT_HEX reg` | Writes `0x`-prefixed 16-digit uppercase hex value of `reg`. | Preserves all GPRs and `RFLAGS`. |
+| `PRINT_STRING label` | Writes NUL-terminated string at `label` to stdout. | Preserves all GPRs and `RFLAGS`. |
+| `GET_DEC reg` | Reads optional whitespace, optional `+`/`-`, and decimal digits from stdin (1 byte per `read` syscall) into `reg`. | Preserves all other GPRs and `RFLAGS`. |
+| `NEWLINE` | Writes `\n` to stdout. | Preserves all GPRs and `RFLAGS`. |
+
 ## Session Persistence & CLI Startup
 
 ### Session File (`session.json`)

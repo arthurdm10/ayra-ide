@@ -94,7 +94,13 @@ func buildELF64(
 	objPath := filepath.Join(workDir, "main.o")
 	binPath := filepath.Join(workDir, "main")
 
-	includeArgs := formatIncludeArgs(kind, resolveIncludeDirs(req))
+	incDirs := resolveIncludeDirs(req)
+	if bundledDir, err := materializeBundledIncludes(workDir); err == nil {
+		incDirs = append(incDirs, bundledDir)
+	} else {
+		return nil, err
+	}
+	includeArgs := formatIncludeArgs(kind, incDirs)
 	asmArgs := make([]string, 0, len(baseAsmArgs)+len(includeArgs)+len(req.ExtraAsm)+3)
 	asmArgs = append(asmArgs, baseAsmArgs...)
 	asmArgs = append(asmArgs, includeArgs...)

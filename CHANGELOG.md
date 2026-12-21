@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Bundled zero-libc dual-syntax Linux x86-64 I/O includes (`io64.inc` for NASM and `io64.s` for GAS `.intel_syntax noprefix`) providing `PRINT_DEC`, `PRINT_HEX`, `PRINT_STRING`, `GET_DEC`, and `NEWLINE` via a trailing `-I` directory that user workspace files can shadow.
 - Plain-language crash explainer banner and `[crash]` Console logs built from `$_siginfo` (`si_code` / `si_addr`), `/proc/<pid>/maps`, and the faulting instruction (covering `SIGSEGV` null/stack/permission faults, `SIGFPE`, `SIGILL`, `SIGBUS`, and `SIGABRT`).
 - Syscall catchpoints (`Syscall` toolbar toggle via `catch syscall`) with entry/return banners annotated using Linux x86-64 ABI parameter names and `-errno` decoding, plus `→Sys` (Continue until Syscall) and `→Call` (Continue until Call) controls.
 - Typed hardware watchpoints tab (`Watch`, `1B`/`2B`/`4B`/`8B`, `W`/`R`/`RW`) with automatic C width-cast wrapping for assembly symbols, `N / 4 DR` register usage badge, and clear `ErrWatchpointLimit` reporting when all 4 x86-64 debug registers (`DR0`–`DR3`) are in use.
