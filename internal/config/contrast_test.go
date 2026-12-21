@@ -125,6 +125,19 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"Comment on EditorBg", p.Comment, ed, textMin},
 				{"Comment on ActiveLineBg", p.Comment, al, textMin},
 
+				// dim_unfocused recedes headers into Bg, so every header text
+				// color must stay readable there.
+				{"Text on Bg (dimmed header)", p.Text, p.Bg, textMin},
+				{"TextMuted on Bg (dimmed header)", p.TextMuted, p.Bg, textMin},
+				{"Accent on Bg (dimmed header)", p.Accent, p.Bg, textMin},
+				{"Success on Bg (dimmed header)", p.Success, p.Bg, textMin},
+				{"Warning on Bg (dimmed header)", p.Warning, p.Bg, textMin},
+				{"Danger on Bg (dimmed header)", p.Danger, p.Bg, textMin},
+				{"RegChanged on Bg (dimmed header)", p.RegChanged, p.Bg, textMin},
+				{"Register on Bg (dimmed header)", p.Register, p.Bg, textMin},
+				{"Mnemonic on Bg (dimmed header)", p.Mnemonic, p.Bg, textMin},
+				{"Label on Bg (dimmed header)", p.Label, p.Bg, textMin},
+
 				// UI pairs (focus rings, gutter markers, squiggles)
 				{"FocusRing on Bg", p.FocusRing, p.Bg, uiMin},
 				{"FocusRing on PanelBg", p.FocusRing, p.PanelBg, uiMin},

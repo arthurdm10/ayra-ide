@@ -11,12 +11,17 @@ For configuration file paths, font settings, and accessibility bounds, see [conf
 | `tokyo-night` | Tokyo Night | `true` | Default theme. |
 | `gruvbox-dark` | Gruvbox Dark | `true` | Warm dark palette. |
 | `paper-light` | Paper Light | `false` | Light background palette. |
+| `cvd-safe-dark` | CVD Safe Dark | `true` | Okabe–Ito hues; verified distinguishable under protanopia, deuteranopia and tritanopia simulation. |
 | `high-contrast-dark` | High Contrast Dark | `true` | Pure black background, elevated contrast, high-visibility focus ring. |
 | `high-contrast-light` | High Contrast Light | `false` | White surface, pure black text, elevated contrast borders and focus ring. |
 
 ### Contrast Requirements
 
 Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:1** for text, **7:1** on the high-contrast themes, and **3:1** for focus rings, gutter markers, and diagnostic squiggles. Custom themes and `theme_overrides` are not checked automatically. See `internal/config/contrast_test.go` for the full pair list.
+
+### Color-vision-deficiency verification
+
+`cvd-safe-dark` is checked in `internal/config/cvd_test.go` with the Machado et al. 2009 matrices (severity 1.0, linear RGB) for protanopia, deuteranopia and tritanopia. These pairs must keep a CIE76 ΔE of at least 20 under every simulation: Success/Danger, Warning/Danger, Success/Warning, `breakpoint_dot` against `active_rip_bg`, `flag_on_bg` against `flag_off_bg`, and `reg_changed` against `text`. It is held to the 4.5:1 text threshold, not 7:1.
 
 ### Interaction with `accessibility.high_contrast`
 
@@ -55,7 +60,7 @@ $XDG_CONFIG_HOME/asm-ide/themes/<id>.json
 
 (Fallback: `~/.config/asm-ide/themes/<id>.json`.)
 
-Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list alphabetically after the 5 built-in presets.
+Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list alphabetically after the 6 built-in presets.
 
 ### Schema
 

@@ -155,6 +155,7 @@ func TestCustomThemeFileAndPathTraversalGuard(t *testing.T) {
 		"tokyo-night",
 		"gruvbox-dark",
 		"paper-light",
+		"cvd-safe-dark",
 		"high-contrast-dark",
 		"high-contrast-light",
 		"amber",
@@ -233,6 +234,7 @@ func TestBuiltinPalettesAndCustomEdgeCases(t *testing.T) {
 		"tokyo-night",
 		"gruvbox-dark",
 		"paper-light",
+		"cvd-safe-dark",
 		"high-contrast-dark",
 		"high-contrast-light",
 	}
@@ -356,11 +358,12 @@ func TestCustomThemeSecurityAndSizeCaps(t *testing.T) {
 }
 
 func TestCustomThemeFallbacksHighContrastAndListThemes(t *testing.T) {
-	// ListThemes on empty or nonexistent directory returns only the 5 built-ins.
+	// ListThemes on empty or nonexistent directory returns only the 6 built-ins.
 	wantBuiltins := []string{
 		"tokyo-night",
 		"gruvbox-dark",
 		"paper-light",
+		"cvd-safe-dark",
 		"high-contrast-dark",
 		"high-contrast-light",
 	}

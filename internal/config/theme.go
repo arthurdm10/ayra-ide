@@ -19,6 +19,7 @@ const (
 	themePaperLight        = "paper-light"
 	themeHighContrastDark  = "high-contrast-dark"
 	themeHighContrastLight = "high-contrast-light"
+	themeCVDSafeDark       = "cvd-safe-dark"
 	highContrastPrefix     = "high-contrast-"
 
 	maxCustomThemeBytes = 1 << 20 // 1 MiB cap for custom theme JSON files
@@ -28,6 +29,7 @@ var builtinThemeIDs = []string{
 	themeTokyoNight,
 	themeGruvboxDark,
 	themePaperLight,
+	themeCVDSafeDark,
 	themeHighContrastDark,
 	themeHighContrastLight,
 }
@@ -123,7 +125,7 @@ type CustomThemeFile struct {
 	Colors map[string]string `json:"colors"`
 }
 
-// BuiltinPalette looks up one of the 5 built-in IDE theme presets by canonical ID.
+// BuiltinPalette looks up one of the 6 built-in IDE theme presets by canonical ID.
 // It returns false when id does not match a built-in preset.
 func BuiltinPalette(id string) (Palette, bool) {
 	switch id {
@@ -133,6 +135,8 @@ func BuiltinPalette(id string) (Palette, bool) {
 		return gruvboxDarkPalette(), true
 	case themePaperLight:
 		return paperLightPalette(), true
+	case themeCVDSafeDark:
+		return cvdSafeDarkPalette(), true
 	case themeHighContrastDark:
 		return highContrastDarkPalette(), true
 	case themeHighContrastLight:
@@ -142,7 +146,7 @@ func BuiltinPalette(id string) (Palette, bool) {
 	}
 }
 
-// ListThemes returns the 5 built-in theme IDs in canonical display order
+// ListThemes returns the 6 built-in theme IDs in canonical display order
 // followed by sorted, deduplicated custom theme IDs discovered from *.json
 // files in themesDir. Missing or unreadable directories are silently ignored.
 func ListThemes(themesDir string) []string {
@@ -670,5 +674,46 @@ func highContrastLightPalette() Palette {
 		Number:        rgb(0x8c, 0x2d, 0x00),
 		String:        rgb(0x00, 0x5e, 0x1f),
 		Comment:       rgb(0x33, 0x4d, 0x33),
+	}
+}
+
+// cvdSafeDarkPalette is a dark theme built from the Okabe-Ito hues. Success is
+// blue and Warning/Danger sit on separate lightness steps, so the
+// meaning-bearing pairs stay distinguishable under protanopia, deuteranopia
+// and tritanopia (verified by TestCVDSafeThemeDistinguishable).
+func cvdSafeDarkPalette() Palette {
+	return Palette{
+		ID:            themeCVDSafeDark,
+		Name:          "CVD Safe Dark",
+		Dark:          true,
+		Bg:            rgb(0x0a, 0x0c, 0x10),
+		PanelBg:       rgb(0x10, 0x13, 0x1a),
+		HeaderBg:      rgb(0x18, 0x1c, 0x26),
+		EditorBg:      rgb(0x0e, 0x11, 0x17),
+		SelectionBg:   rgba(0x2b, 0x4a, 0x7a, 0xc0),
+		ActiveLineBg:  rgba(0x1e, 0x24, 0x30, 0x90),
+		Border:        rgb(0x2e, 0x35, 0x44),
+		Text:          rgb(0xe8, 0xec, 0xf2),
+		TextMuted:     rgb(0xa3, 0xac, 0xba),
+		LineNum:       rgb(0x98, 0xa1, 0xb0),
+		Accent:        rgb(0x8e, 0xc5, 0xff),
+		Success:       rgb(0x56, 0xb4, 0xe9),
+		Warning:       rgb(0xf0, 0xe4, 0x42),
+		Danger:        rgb(0xff, 0x6f, 0x3c),
+		RegChanged:    rgb(0xff, 0xb0, 0x00),
+		FlagOnBg:      rgba(0x56, 0xb4, 0xe9, 0x60),
+		FlagOnFg:      rgb(0xf0, 0xf6, 0xfb),
+		FlagOffBg:     rgb(0x1a, 0x1e, 0x28),
+		FlagOffFg:     rgb(0xa3, 0xac, 0xba),
+		ActiveRIPBg:   rgba(0xf0, 0xe4, 0x42, 0x38),
+		BreakpointDot: rgb(0xff, 0x6f, 0x3c),
+		FocusRing:     rgb(0xf0, 0xe4, 0x42),
+		Mnemonic:      rgb(0x56, 0xb4, 0xe9),
+		Register:      rgb(0xff, 0x8a, 0x5c),
+		Directive:     rgb(0xe3, 0x9a, 0xc4),
+		Label:         rgb(0xf0, 0xe4, 0x42),
+		Number:        rgb(0xff, 0xb0, 0x00),
+		String:        rgb(0x7f, 0xd1, 0xb9),
+		Comment:       rgb(0x8d, 0x97, 0xa8),
 	}
 }
