@@ -1723,3 +1723,230 @@ _start:
 		}
 	})
 }
+
+// stepWait runs one exec command and returns the stop it produces.
+func stepWait(t *testing.T, ch <-chan Event, exec func() error) Snapshot {
+	t.Helper()
+	if err := exec(); err != nil {
+		t.Fatalf("exec command: %v", err)
+	}
+	return waitEvent(t, ch, EventStopped, 10*time.Second).Snapshot
+}
+
+func raxOf(t *testing.T, snap Snapshot) uint64 {
+	t.Helper()
+	r, ok := regValue(snap, "RAX")
+	if !ok {
+		t.Fatal("RAX missing from snapshot")
+	}
+	return r.Value
+}
+
+func TestGDBEngineReverseStepCallRet(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov rax, 1
+    call helper
+    xor edi, edi
+    mov eax, 60
+    syscall
+helper:
+    add rax, 40
+    ret
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
+		t.Fatalf("ReverseStepInstruction before recording = %v, want ErrNoHistory", err)
+	}
+	if err := eng.SetRecording(true); err != nil {
+		t.Fatalf("SetRecording(true): %v", err)
+	}
+	if st := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot; st.Record.Mode != RecordFull {
+		t.Fatalf("Record.Mode after SetRecording = %v, want full", st.Record.Mode)
+	}
+
+	var afterRet Snapshot
+	for range 4 { // mov, call, add, ret
+		afterRet = stepWait(t, ch, eng.StepInstruction)
+	}
+	if got := raxOf(t, afterRet); got != 41 {
+		t.Fatalf("RAX after ret = %d, want 41", got)
+	}
+	if afterRet.Record.Mode != RecordFull || afterRet.Record.Logged < 4 {
+		t.Fatalf("Record after 4 steps = %+v, want full with >=4 logged", afterRet.Record)
+	}
+
+	stepWait(t, ch, eng.ReverseStepInstruction) // undo ret
+	atAdd := stepWait(t, ch, eng.ReverseStepInstruction)
+	if got := raxOf(t, atAdd); got != 1 {
+		t.Fatalf("RAX after reversing add = %d, want 1", got)
+	}
+
+	atStart := stepWait(t, ch, eng.ReverseContinue)
+	if atStart.StopReason != "no-history" || !atStart.Record.AtHistoryStart {
+		t.Fatalf("ReverseContinue stop = reason %q record %+v, want no-history at history start", atStart.StopReason, atStart.Record)
+	}
+	if got := raxOf(t, atStart); got != 0 {
+		t.Fatalf("RAX at history start = %d, want 0", got)
+	}
+
+	// GDB 18.1 steps forward when asked to reverse again at no-history.
+	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
+		t.Fatalf("ReverseStepInstruction at history start = %v, want ErrNoHistory", err)
+	}
+	if eng.currentSession().running.Load() {
+		t.Fatal("refused reverse step left the session running")
+	}
+
+	// A forward exec lifts the guard. GDB 18.1 replays the first step after the
+	// history start unevenly (it can skip ahead), so only the state machine is
+	// asserted here: the session left the start and reverse stepping is allowed.
+	forward := stepWait(t, ch, eng.StepInstruction)
+	if forward.Record.AtHistoryStart || forward.RIP == atStart.RIP {
+		t.Fatalf("forward step stayed at history start: rip 0x%x record %+v", forward.RIP, forward.Record)
+	}
+	stepWait(t, ch, eng.ReverseStepInstruction)
+}
+
+func TestGDBEngineRecordCapDegradesToReadOnly(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov ecx, 20
+spin:
+    dec ecx
+    jnz spin
+    xor edi, edi
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel", RecordMaxInsns: 6})
+
+	if err := eng.SetRecording(true); err != nil {
+		t.Fatalf("SetRecording(true): %v", err)
+	}
+	if st := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot; st.Record.Mode != RecordFull || st.Record.Max != 6 {
+		t.Fatalf("Record after enabling = %+v, want full with Max=6", st.Record)
+	}
+
+	var degraded Snapshot
+	for range 12 {
+		snap := stepWait(t, ch, eng.StepInstruction)
+		if snap.Record.Mode == RecordReadOnly {
+			degraded = snap
+			break
+		}
+	}
+	if degraded.Record.Mode != RecordReadOnly {
+		t.Fatal("recording never degraded to read-only after exceeding the 6-instruction cap")
+	}
+	if !strings.Contains(degraded.Record.Message, "Record cap reached (6 instructions)") {
+		t.Fatalf("Record.Message = %q, want cap-reached text", degraded.Record.Message)
+	}
+	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
+		t.Fatalf("ReverseStepInstruction in read-only mode = %v, want ErrNoHistory", err)
+	}
+	next := stepWait(t, ch, eng.StepInstruction) // forward stepping must keep working
+	if next.Record.Mode != RecordReadOnly {
+		t.Fatalf("Record.Mode after forward step = %v, want readonly", next.Record.Mode)
+	}
+}
+
+func TestGDBEngineRecordAVXAndUnsupported(t *testing.T) {
+	cpu, _ := os.ReadFile("/proc/cpuinfo")
+	if !strings.Contains(string(cpu), " avx2") || !strings.Contains(string(cpu), " fma") {
+		t.Skip("host CPU lacks AVX2/FMA; VEX instructions would raise SIGILL")
+	}
+	ymm1 := func(t *testing.T, snap Snapshot) []byte {
+		t.Helper()
+		for _, r := range snap.SIMD {
+			if strings.HasSuffix(r.Name, "MM1") {
+				return r.Bytes
+			}
+		}
+		t.Fatal("YMM1 missing from snapshot")
+		return nil
+	}
+	nonZero := func(b []byte) bool { return slices.ContainsFunc(b, func(v byte) bool { return v != 0 }) }
+
+	t.Run("supported_avx_reverses", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov rax, 0x1122334455667788
+    vmovq xmm1, rax
+    vpbroadcastq ymm1, xmm1
+    vpaddq ymm1, ymm1, ymm1
+    vzeroupper
+    nop
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.SetRecording(true); err != nil {
+			t.Fatalf("SetRecording(true): %v", err)
+		}
+		waitEvent(t, ch, EventStopped, 5*time.Second)
+
+		var snap Snapshot
+		for range 3 { // mov, vmovq, vpbroadcastq
+			snap = stepWait(t, ch, eng.StepInstruction)
+		}
+		if snap.Record.Mode != RecordFull {
+			t.Fatalf("Record.Mode after supported AVX = %v (%s), want full", snap.Record.Mode, snap.Record.Message)
+		}
+		if !nonZero(ymm1(t, snap)) {
+			t.Fatal("YMM1 still zero after vpbroadcastq")
+		}
+		stepWait(t, ch, eng.ReverseStepInstruction)        // undo vpbroadcastq
+		snap = stepWait(t, ch, eng.ReverseStepInstruction) // undo vmovq
+		if nonZero(ymm1(t, snap)) {
+			t.Fatalf("YMM1 = %x after reversing vmovq, want all zero", ymm1(t, snap))
+		}
+	})
+
+	t.Run("unsupported_fma_degrades", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    nop
+    vfmadd213ps ymm0, ymm1, ymm2
+    nop
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.SetRecording(true); err != nil {
+			t.Fatalf("SetRecording(true): %v", err)
+		}
+		waitEvent(t, ch, EventStopped, 5*time.Second)
+		before := stepWait(t, ch, eng.StepInstruction) // nop
+
+		// GDB refuses to log the FMA after ^running; the engine must downgrade
+		// recording and re-publish the unchanged stop instead of hanging.
+		stuck := stepWait(t, ch, eng.StepInstruction)
+		if stuck.Record.Mode != RecordReadOnly {
+			t.Fatalf("Record.Mode after unsupported insn = %v (%q), want readonly", stuck.Record.Mode, stuck.Record.Message)
+		}
+		if !strings.Contains(strings.ToLower(stuck.Record.Message), "does not support") {
+			t.Fatalf("Record.Message = %q, want unsupported-instruction text", stuck.Record.Message)
+		}
+		if stuck.RIP != before.RIP {
+			t.Fatalf("RIP after refused FMA = 0x%x, want unchanged 0x%x", stuck.RIP, before.RIP)
+		}
+		// GDB 18.1 leaves the thread flagged running after the refusal, so the
+		// session cannot resume; the engine says so instead of surfacing a raw error.
+		if err := eng.StepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
+			t.Fatalf("StepInstruction after refused FMA = %v, want ErrRecordUnsupported", err)
+		}
+		if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
+			t.Fatalf("ReverseStepInstruction after refused FMA = %v, want ErrRecordUnsupported", err)
+		}
+	})
+}

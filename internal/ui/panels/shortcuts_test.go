@@ -134,6 +134,21 @@ func (e *stubDebugEngine) ContinueUntilCall() error {
 	e.stopped()
 	return nil
 }
+func (e *stubDebugEngine) SetRecording(bool) error { return nil }
+func (e *stubDebugEngine) ReverseStepInstruction() error {
+	e.steps.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) ReverseNextInstruction() error {
+	e.nexts.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) ReverseContinue() error {
+	e.continues.Add(1)
+	return nil
+}
 func (e *stubDebugEngine) StepOut() error {
 	e.stepOuts.Add(1)
 	e.stopped()

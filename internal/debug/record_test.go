@@ -1,0 +1,89 @@
+package debug
+
+import "testing"
+
+func TestParseInfoRecord(t *testing.T) {
+	raw := `Active record target: record-full
+Record mode:
+Lowest recorded instruction number is 3.
+Highest recorded instruction number is 7.
+Log contains 5 instructions.
+Max logged instructions is 6.
+`
+	info := parseInfoRecord(raw)
+	if !info.active {
+		t.Fatal("active = false, want true")
+	}
+	if info.lowest != 3 || info.highest != 7 || info.logged != 5 || info.max != 6 {
+		t.Fatalf("got %+v, want lowest=3 highest=7 logged=5 max=6", info)
+	}
+	if !info.atCap() {
+		t.Fatal("atCap() = false, want true when lowest > 1")
+	}
+
+	okInfo := parseInfoRecord(`Active record target: record-full
+Lowest recorded instruction number is 1.
+Highest recorded instruction number is 4.
+Log contains 4 instructions.
+Max logged instructions is 200000.
+`)
+	if okInfo.atCap() {
+		t.Fatal("atCap() = true, want false below cap")
+	}
+
+	hitMax := parseInfoRecord(`Active record target: record-full
+Lowest recorded instruction number is 1.
+Highest recorded instruction number is 6.
+Log contains 6 instructions.
+Max logged instructions is 6.
+`)
+	if !hitMax.atCap() {
+		t.Fatal("atCap() = false, want true when logged >= max")
+	}
+
+	inactive := parseInfoRecord("No active record target.\n")
+	if inactive.active || inactive.atCap() {
+		t.Fatalf("unexpected inactive info: %+v", inactive)
+	}
+}
+
+func TestRecordStreamMatchers(t *testing.T) {
+	noHistCases := []string{
+		"Reached end of recorded history; stopping.\n",
+		"Backward execution from here not possible.\n",
+		"No more reverse-execution history.\n",
+	}
+	for _, s := range noHistCases {
+		if !isNoHistoryMsg(s) {
+			t.Errorf("isNoHistoryMsg(%q) = false, want true", s)
+		}
+	}
+	if isNoHistoryMsg("Following forward execution will be added to history.\n") {
+		t.Error("forward replay boundary must not match isNoHistoryMsg")
+	}
+
+	unsupCases := []string{
+		"Process record does not support VEX instruction 0xa8 at address 0x401007.\n",
+		"Process record: failed to record execution log.",
+	}
+	for _, s := range unsupCases {
+		if !isRecordUnsupportedMsg(s) {
+			t.Errorf("isRecordUnsupportedMsg(%q) = false, want true", s)
+		}
+	}
+	if isRecordUnsupportedMsg("Continuing.\n") {
+		t.Error("ordinary text matched isRecordUnsupportedMsg")
+	}
+}
+
+func TestRecordModeString(t *testing.T) {
+	if got := RecordOff.String(); got != "off" {
+		t.Errorf("RecordOff.String() = %q, want off", got)
+	}
+	if got := RecordFull.String(); got != "full" {
+		t.Errorf("RecordFull.String() = %q, want full", got)
+	}
+	if got := RecordReadOnly.String(); got != "readonly" {
+		t.Errorf("RecordReadOnly.String() = %q, want readonly", got)
+	}
+}

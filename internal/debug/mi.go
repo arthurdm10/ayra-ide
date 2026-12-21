@@ -79,7 +79,7 @@ type miConn struct {
 	pending  map[int]chan miRecord // closed (not sent on) when the stream ends
 	queue    []miRecord
 	eof      bool
-	onRecord func(miRecord) // optional synchronous hook run before waking waiters
+	onRecord func(miRecord) bool // optional synchronous hook run before waking waiters; true consumes the record
 
 	sig    chan struct{} // 1-buffered wakeup for next()
 	doneCh chan struct{}
@@ -99,9 +99,10 @@ func newMIConn(r io.Reader, w io.Writer) *miConn {
 }
 
 // setOnRecord registers a synchronous hook invoked on every parsed MI record
-// before result waiters are woken or async records are queued. Call before
-// starting commands.
-func (c *miConn) setOnRecord(fn func(miRecord)) {
+// before result waiters are woken or async records are queued. A hook that
+// returns true consumes the record: it is neither routed nor queued. Call
+// before starting commands.
+func (c *miConn) setOnRecord(fn func(miRecord) bool) {
 	c.mu.Lock()
 	c.onRecord = fn
 	c.mu.Unlock()
@@ -118,8 +119,8 @@ func (c *miConn) readLoop(r io.Reader) {
 		c.mu.Lock()
 		hook := c.onRecord
 		c.mu.Unlock()
-		if hook != nil {
-			hook(rec)
+		if hook != nil && hook(rec) {
+			continue
 		}
 		switch rec.Kind {
 		case '^':

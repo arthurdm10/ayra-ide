@@ -1,0 +1,234 @@
+package debug
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+const readOnlySuffix = "live reverse stepping stopped — browsing read-only stop history"
+
+// SetRecording enables or disables GDB `record full` execution recording.
+// Enabling clears any previous log; disabling discards it.
+func (e *GDBEngine) SetRecording(enabled bool) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	if enabled {
+		maxInsns := s.recordMaxInsns
+		if maxInsns <= 0 {
+			maxInsns = defaultRecordMaxInsns
+		}
+		if _, err := s.conn.command(ctx, fmt.Sprintf("-gdb-set record full insn-number-max %d", maxInsns)); err != nil {
+			return fmt.Errorf("set record limit: %w", err)
+		}
+		s.recordMu.Lock()
+		s.recordMax = maxInsns
+		s.recordLogged = 0
+		s.recordMsg = ""
+		s.atHistoryStart = false
+		s.recordMu.Unlock()
+		if _, err := s.conn.command(ctx, `-interpreter-exec console "record full"`); err != nil {
+			return fmt.Errorf("start recording: %w", err)
+		}
+		s.recordMu.Lock()
+		s.recordMode = RecordFull
+		s.recordMu.Unlock()
+		s.republishEdit(true)
+		return nil
+	}
+	if _, err := s.conn.command(ctx, `-interpreter-exec console "record stop"`); err != nil {
+		return fmt.Errorf("stop recording: %w", err)
+	}
+	s.recordMu.Lock()
+	s.recordMode = RecordOff
+	s.recordLogged = 0
+	s.recordMsg = ""
+	s.atHistoryStart = false
+	s.recordMu.Unlock()
+	s.republishEdit(true)
+	return nil
+}
+
+// runReverseExec issues a --reverse execution command. GDB 18.1 steps
+// *forward* when asked to go backward again after reporting no-history, so a
+// parked session refuses with ErrNoHistory until a forward exec clears it.
+func (e *GDBEngine) runReverseExec(mi string) error {
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		s.recordMu.Lock()
+		mode := s.recordMode
+		atStart := s.atHistoryStart
+		s.recordMu.Unlock()
+		if mode != RecordFull {
+			return "", "", fmt.Errorf("%w: recording is not active", ErrNoHistory)
+		}
+		if atStart {
+			return "", "", fmt.Errorf("%w: already at the start of recorded history", ErrNoHistory)
+		}
+		s.sawNoHistoryText.Store(false)
+		s.recordMu.Lock()
+		s.lastExecReverse = true
+		s.recordMu.Unlock()
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by reverse execution")
+		s.gatherMu.Unlock()
+		return mi, "", nil
+	})
+}
+
+// ReverseStepInstruction steps backward by one executed machine instruction.
+func (e *GDBEngine) ReverseStepInstruction() error {
+	return e.runReverseExec("-exec-step-instruction --reverse")
+}
+
+// ReverseNextInstruction steps backward over a call instruction.
+func (e *GDBEngine) ReverseNextInstruction() error {
+	return e.runReverseExec("-exec-next-instruction --reverse")
+}
+
+// ReverseContinue continues execution backward toward the start of recorded history.
+func (e *GDBEngine) ReverseContinue() error {
+	return e.runReverseExec("-exec-continue --reverse")
+}
+
+// queryInfoRecord runs `info record` (a local GDB query, no ptrace) and parses
+// the console text handleRecord captured while the command was in flight.
+func (s *gdbSession) queryInfoRecord(ctx context.Context) (recordInfo, error) {
+	s.recordMu.Lock()
+	s.capturingInfo = true
+	s.infoRecordText.Reset()
+	s.recordMu.Unlock()
+
+	_, err := s.conn.command(ctx, `-interpreter-exec console "info record"`)
+
+	s.recordMu.Lock()
+	s.capturingInfo = false
+	text := s.infoRecordText.String()
+	s.infoRecordText.Reset()
+	s.recordMu.Unlock()
+	if err != nil {
+		return recordInfo{}, err
+	}
+	return parseInfoRecord(text), nil
+}
+
+// degradeRecording stops GDB's `record full` (best effort) and keeps the stop
+// history browsable read-only with msg as the user-facing reason. Callers must
+// not hold recordMu.
+func (s *gdbSession) degradeRecording(ctx context.Context, msg string) {
+	_, _ = s.conn.command(ctx, `-interpreter-exec console "record stop"`)
+	s.recordMu.Lock()
+	s.recordMode = RecordReadOnly
+	s.recordMsg = msg
+	s.atHistoryStart = false
+	s.recordMu.Unlock()
+}
+
+// degradeUnsupported downgrades recording after GDB refused to log an
+// instruction and returns the message shown to the user. fallback is used when
+// GDB's own text was not captured.
+func (s *gdbSession) degradeUnsupported(fallback string) string {
+	s.recordMu.Lock()
+	detail := s.recordUnsupMsg
+	s.recordUnsupMsg = ""
+	s.recordMu.Unlock()
+	s.sawRecordUnsup.Store(false)
+	if detail == "" {
+		detail = strings.TrimSpace(fallback)
+	}
+	msg := fmt.Sprintf("%s; %s", strings.TrimSuffix(detail, "."), readOnlySuffix)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	s.degradeRecording(ctx, msg)
+	return msg
+}
+
+// currentRecordStatus snapshots the recording state for a published stop.
+func (s *gdbSession) currentRecordStatus() RecordStatus {
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	return RecordStatus{
+		Mode:           s.recordMode,
+		Logged:         s.recordLogged,
+		Max:            s.recordMax,
+		AtHistoryStart: s.atHistoryStart,
+		Message:        s.recordMsg,
+	}
+}
+
+// noteReverseStop normalizes how GDB 12–18 report reaching the start of the
+// log. Only a backward exec parks the session: the same reason="no-history" on
+// a forward exec is the replay/live boundary and must not block reverse steps.
+// Callers hold gatherMu (it guards lastRIP).
+func (s *gdbSession) noteReverseStop(snap *Snapshot) {
+	sawNoHist := s.sawNoHistoryText.Swap(false)
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	switch {
+	case s.lastExecReverse && (snap.StopReason == "no-history" || sawNoHist ||
+		(snap.StopReason == "" && s.lastRIP != 0 && snap.RIP == s.lastRIP)):
+		snap.StopReason = "no-history"
+		s.atHistoryStart = true
+		s.recordMsg = "Reached start of recorded history"
+	case !s.lastExecReverse && snap.StopReason == "no-history":
+		s.atHistoryStart = false
+	}
+}
+
+// checkRecordCap polls `info record` after a live stop. Under `confirm off`
+// GDB wraps silently at the cap, so reaching it degrades to read-only history.
+// Callers must not hold recordMu.
+func (s *gdbSession) checkRecordCap(ctx context.Context) {
+	s.recordMu.Lock()
+	active := s.recordMode == RecordFull
+	s.recordMu.Unlock()
+	if !active {
+		return
+	}
+	info, err := s.queryInfoRecord(ctx)
+	if err != nil {
+		return
+	}
+	s.recordMu.Lock()
+	s.recordLogged = info.logged
+	if info.max > 0 {
+		s.recordMax = info.max
+	}
+	maxInsns := s.recordMax
+	s.recordMu.Unlock()
+	if info.atCap() {
+		s.degradeRecording(ctx, fmt.Sprintf("Record cap reached (%d instructions); %s", maxInsns, readOnlySuffix))
+	}
+}
+
+// republishAfterRecordFailure re-publishes the stop after GDB refused to
+// record an instruction. GDB 18.1 can leave the thread flagged running under
+// mi-async even though the target never moved; every register read and exec
+// command then fails. That state is detected with -thread-info, and the last
+// good snapshot is replayed with the read-only record status instead of a
+// zeroed one. The session is flagged wedged so later exec commands fail with a
+// clear restart message instead of a raw GDB error.
+func (s *gdbSession) republishAfterRecordFailure() {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	rec, err := s.conn.command(ctx, "-thread-info")
+	cancel()
+	s.gatherMu.Lock()
+	last, cached := s.lastStop, s.lastSnap
+	s.gatherMu.Unlock()
+	if err != nil || !strings.Contains(rec.Line, `state="running"`) || last == "" {
+		s.publishStop(last, true)
+		return
+	}
+	s.wedged.Store(true)
+	cached.StopReason = "refresh"
+	cached.Record = s.currentRecordStatus()
+	s.running.Store(false)
+	s.emit(Event{Kind: EventOutput, Text: "GDB cannot resume this process after the unrecordable instruction; stop and restart the debug session to continue.\n"})
+	s.emit(Event{Kind: EventStopped, Snapshot: cached})
+}

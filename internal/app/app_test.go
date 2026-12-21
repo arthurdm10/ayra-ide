@@ -376,6 +376,22 @@ func (e *fakeDebugEngine) ContinueUntilCall() error {
 	e.record("continue-to-call")
 	return nil
 }
+func (e *fakeDebugEngine) SetRecording(enabled bool) error {
+	e.record(fmt.Sprintf("record:%v", enabled))
+	return e.execErr
+}
+func (e *fakeDebugEngine) ReverseStepInstruction() error {
+	e.record("rsi")
+	return e.execErr
+}
+func (e *fakeDebugEngine) ReverseNextInstruction() error {
+	e.record("rni")
+	return e.execErr
+}
+func (e *fakeDebugEngine) ReverseContinue() error {
+	e.record("rcontinue")
+	return e.execErr
+}
 func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
 	return e.execErr

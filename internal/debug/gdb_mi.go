@@ -120,11 +120,34 @@ type gdbSession struct {
 	tempCallBPs     []string
 
 	// recordMu guards synchronous MI notify fields captured by onRecord before
-	// command result waiters wake up.
+	// command result waiters wake up, and the execution-recording state below.
+	// Every critical section is a short field access that takes no other lock.
 	recordMu      sync.Mutex
 	lastCreatedBP string
 	inferiorPID   atomic.Int64
 	sawWatchLimit atomic.Bool
+
+	recordMaxInsns  int // LaunchSpec.RecordMaxInsns; 0 selects GDB's default
+	recordMode      RecordMode
+	recordLogged    int
+	recordMax       int
+	recordMsg       string
+	atHistoryStart  bool // reverse execution is parked at the oldest recorded instruction
+	lastExecReverse bool // the in-flight or last exec command ran with --reverse
+	capturingInfo   bool // handleRecord is collecting `info record` console output
+	infoRecordText  strings.Builder
+	recordUnsupMsg  string // GDB's text for the last unrecordable instruction
+
+	sawNoHistoryText atomic.Bool // start-of-history stream text seen (GDB 12–13 lack reason="no-history")
+	sawRecordUnsup   atomic.Bool
+
+	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
+	lastSnap     Snapshot // last gathered snapshot, replayed when GDB cannot be read; guarded by gatherMu
+
+	// wedged is set when GDB refused to record an instruction and left the thread
+	// flagged running (GDB 18.1 under mi-async), so no register read or exec
+	// command can succeed until the session is restarted.
+	wedged atomic.Bool
 }
 
 func (s *gdbSession) isDead() bool {
@@ -283,6 +306,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		bpNums:         make(map[Breakpoint]string),
 		bpAddrs:        make(map[Breakpoint]uint64),
 		addrBPNums:     make(map[uint64]string),
+
+		recordMaxInsns: spec.RecordMaxInsns,
+		recordMax:      defaultRecordMaxInsns,
+	}
+	if spec.RecordMaxInsns > 0 {
+		s.recordMax = spec.RecordMaxInsns
 	}
 	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
@@ -380,17 +409,27 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			s.emit(Event{Kind: EventOutput, Text: rec.Text})
 		case '^':
 			if rec.Class == "error" {
-				if msg := extractField(rec.Line, "msg"); msg != "" {
+				msg := extractField(rec.Line, "msg")
+				if msg != "" {
 					s.emit(Event{Kind: EventOutput, Text: msg + "\n"})
+				}
+				// mi-async reports an unrecordable instruction (VEX/FMA) after
+				// ^running; stop recording so forward stepping is never wedged.
+				unsupported := s.sawRecordUnsup.Load() || isRecordUnsupportedMsg(msg)
+				if unsupported {
+					s.emit(Event{Kind: EventOutput, Text: s.degradeUnsupported(msg) + "\n"})
 				}
 				if s.running.Load() && !s.ended.Load() {
 					s.gatherMu.Lock()
 					last := s.lastStop
 					s.gatherMu.Unlock()
-					if last != "" {
-						s.publishStop(last, true)
-					} else {
+					switch {
+					case last == "":
 						s.running.Store(false)
+					case unsupported:
+						s.republishAfterRecordFailure()
+					default:
+						s.publishStop(last, true)
 					}
 				}
 			}
@@ -680,6 +719,9 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
+	if s.wedged.Load() {
+		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
+	}
 	if !s.running.CompareAndSwap(false, true) {
 		return ErrRunning
 	}
@@ -697,6 +739,14 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	}
 
 	s.sawWatchLimit.Store(false)
+	s.sawRecordUnsup.Store(false)
+	s.recordMu.Lock()
+	s.recordUnsupMsg = ""
+	if !strings.Contains(mi, "--reverse") {
+		s.lastExecReverse = false
+		s.atHistoryStart = false
+	}
+	s.recordMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
 	cancel()
@@ -710,6 +760,10 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 		s.bpMu.Unlock()
 		err = watchpointLimitError(used)
 	}
+	unsupported := s.sawRecordUnsup.Load() || isRecordUnsupportedMsg(err.Error())
+	if unsupported {
+		err = fmt.Errorf("%w: %s", ErrRecordUnsupported, s.degradeUnsupported(err.Error()))
+	}
 	if tempBPNum != "" {
 		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
 		_, _ = s.conn.command(dctx, "-break-delete "+tempBPNum)
@@ -721,7 +775,11 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	last := s.lastStop
 	s.gatherMu.Unlock()
 	if isMI && !s.ended.Load() && last != "" {
-		s.publishStop(last, true)
+		if unsupported {
+			s.republishAfterRecordFailure()
+		} else {
+			s.publishStop(last, true)
+		}
 		return err
 	}
 	s.running.Store(false)
@@ -1039,14 +1097,35 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 
 // handleRecord runs synchronously on miConn's reader goroutine before command
 // waiters wake, capturing notify fields needed immediately after a command
-// returns.
-func (s *gdbSession) handleRecord(rec miRecord) {
+// returns. It reports true when it consumed the record (captured `info record`
+// console text) so the console does not echo it.
+func (s *gdbSession) handleRecord(rec miRecord) bool {
+	if rec.Kind == '~' || rec.Kind == '&' {
+		if isNoHistoryMsg(rec.Text) {
+			s.sawNoHistoryText.Store(true)
+		}
+		if isRecordUnsupportedMsg(rec.Text) {
+			s.recordMu.Lock()
+			s.recordUnsupMsg = strings.TrimSpace(rec.Text)
+			s.recordMu.Unlock()
+			s.sawRecordUnsup.Store(true)
+		}
+	}
+	if rec.Kind == '~' {
+		s.recordMu.Lock()
+		defer s.recordMu.Unlock()
+		if s.capturingInfo {
+			s.infoRecordText.WriteString(rec.Text)
+			return true
+		}
+		return false
+	}
 	if rec.Kind == '&' && isWatchpointLimitMsg(rec.Text) {
 		s.sawWatchLimit.Store(true)
-		return
+		return false
 	}
 	if rec.Kind != '=' {
-		return
+		return false
 	}
 	switch rec.Class {
 	case "breakpoint-created":
@@ -1061,7 +1140,20 @@ func (s *gdbSession) handleRecord(rec miRecord) {
 				s.inferiorPID.Store(pid)
 			}
 		}
+	case "record-started":
+		s.recordMu.Lock()
+		s.recordMode = RecordFull
+		s.recordMsg = ""
+		s.atHistoryStart = false
+		s.recordMu.Unlock()
+	case "record-stopped":
+		s.recordMu.Lock()
+		if s.recordMode == RecordFull {
+			s.recordMode = RecordOff
+		}
+		s.recordMu.Unlock()
 	}
+	return false
 }
 
 // SetDisassemblyFlavor switches GDB's disassembly-flavor between "intel" and
@@ -1499,6 +1591,16 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 			break
 		}
 	}
+	snap.CurrentInsn = currentInsn
+	snap.PreviousInsn = s.lastInsnText
+	if !preserveDelta {
+		s.lastInsnText = currentInsn
+	}
+	s.noteReverseStop(&snap)
+	if !preserveDelta {
+		s.checkRecordCap(ctx)
+	}
+	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) {
 		pid := int(s.inferiorPID.Load())
 		if pid == 0 {
@@ -1552,6 +1654,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	s.lastRIP = snap.RIP
 	s.lastRSP = snap.RSP
 	s.lastStepOut = snap.StepOut
+	s.lastSnap = snap
 	return snap, nil
 }
 

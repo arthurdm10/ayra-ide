@@ -28,6 +28,15 @@ var ErrMidInstruction = errors.New("address is not an instruction start")
 // watchpoint exceeds the x86-64 DR0–DR3 debug-register limit.
 var ErrWatchpointLimit = errors.New("hardware watchpoint limit reached")
 
+// ErrNoHistory is returned when a reverse execution command is issued while
+// recording is disabled or already parked at the start of recorded history.
+var ErrNoHistory = errors.New("no recorded reverse-execution history")
+
+// ErrRecordUnsupported is returned when GDB process recording encounters an
+// instruction it cannot log (such as certain VEX/FMA/AVX-512 opcodes) and
+// degrades to read-only stop history.
+var ErrRecordUnsupported = errors.New("process record does not support instruction")
+
 // WatchKind selects which memory access triggers a hardware watchpoint.
 type WatchKind uint8
 
@@ -92,13 +101,32 @@ type FlagEntry struct {
 	Changed bool
 }
 
+// FlagReason explains how the just-executed instruction modified a status flag.
+type FlagReason struct {
+	Flag    string
+	Changed bool
+	Set     bool
+	Insn    string
+	Reason  string
+}
+
+// TelescopeHop is one dereferenced step in a telescoping stack slot chain.
+type TelescopeHop struct {
+	Address uint64
+	Class   string // "code", "stack", "heap", "rodata", "data", "vdso", "mapped", ""
+	Symbol  string
+	ASCII   string
+}
+
 // StackSlot captures one 8-byte little-endian qword on the stack at a byte
 // offset relative to RSP.
 type StackSlot struct {
 	Offset  int
 	Address uint64
 	Value   uint64
-	Symbol  string // nearest ELF symbol (e.g. "_start+0x12" or "helper"), "" if none
+	Symbol  string         // nearest ELF symbol (e.g. "_start+0x12" or "helper"), "" if none
+	Class   string         // pointer classification from VMMap
+	Chain   []TelescopeHop // 1–2 dereference hops when Value points to readable memory
 }
 
 // SIMDRegister captures one vector register's raw little-endian bytes and
@@ -203,6 +231,11 @@ type Snapshot struct {
 	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
 	StopReason      string        // "entry" for the initial stop, otherwise GDB's reason
 	Signal          string        // e.g. "SIGINT" when reason is signal-received; "" otherwise
+	CurrentInsn     string        // disassembled instruction text at RIP
+	PreviousInsn    string        // instruction executed prior to this stop (when available)
+	FlagReasons     []FlagReason  // plain-language explanations for changed flags
+	Record          RecordStatus
+	VMMap           []ProcMap
 }
 
 // Breakpoint is one source-line breakpoint, set at launch or through
@@ -223,6 +256,7 @@ type LaunchSpec struct {
 	TTY                string   // inferior terminal path for -inferior-tty-set; "" = GDB's own
 	Syntax             string   // "intel" or "att" for disassembly-flavor; "" = "att"
 	StopAtMain         bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
+	RecordMaxInsns     int      // optional override for GDB `record full insn-number-max`; 0 = GDB default (200000)
 }
 
 // Engine controls an interactive native debugger session. Platform-specific
@@ -307,5 +341,17 @@ type Engine interface {
 	// ContinueUntilCall sets temporary breakpoints at call instructions in the
 	// current function and resumes execution.
 	ContinueUntilCall() error
+	// SetRecording enables or disables GDB `record full` execution logging for
+	// live reverse stepping.
+	SetRecording(enabled bool) error
+	// ReverseStepInstruction steps backward by one executed machine instruction
+	// (-exec-step-instruction --reverse). Returns ErrNoHistory at history start.
+	ReverseStepInstruction() error
+	// ReverseNextInstruction steps backward over a call instruction
+	// (-exec-next-instruction --reverse). Returns ErrNoHistory at history start.
+	ReverseNextInstruction() error
+	// ReverseContinue resumes execution backward until a breakpoint, signal, or
+	// the start of recorded history (-exec-continue --reverse).
+	ReverseContinue() error
 	Stop() // idempotent; kills the debugger and closes the channel
 }
