@@ -207,18 +207,43 @@ type Backend interface {
 
 ```go
 // internal/debug
-type LaunchSpec struct {
-    BinaryPath  string
-    WorkDir     string
-    Breakpoints map[string][]int // filePath -> 1-based line numbers
+type Breakpoint struct {
+    File string // absolute path as compiled into the debug info
+    Line int    // 1-based
 }
 
+type LaunchSpec struct {
+    BinaryPath  string
+    Breakpoints []Breakpoint
+    Args        []string // arguments for the debugged binary
+    WorkDir     string
+    TTY         string // inferior terminal for -inferior-tty-set; "" = GDB's own
+    Syntax      string // "intel" or "att" disassembly flavor
+    StopAtMain  bool   // libc builds: break at main + -exec-run instead of starti
+}
+
+type EventKind uint8 // EventRunning, EventStopped, EventExited, EventOutput
+
+// Event is one asynchronous notification; Snapshot is set on EventStopped.
+type Event struct {
+    Kind     EventKind
+    Snapshot Snapshot
+    ExitCode int
+    Text     string
+}
+
+// Execution is event-driven: commands only start the target moving and the
+// outcome arrives on the channel returned by Start, which closes when the
+// session ends. See internal/debug/debug.go for the full contract.
 type Engine interface {
-    Start(ctx context.Context, spec LaunchSpec) (Snapshot, error)
-    StepInstruction() (Snapshot, error)
-    NextInstruction() (Snapshot, error)
-    Continue() (Snapshot, error)
+    Available() bool
+    Start(ctx context.Context, spec LaunchSpec) (<-chan Event, error)
+    StepInstruction() error
+    NextInstruction() error
+    Continue() error
+    Interrupt() error
     ReadMemory(addr uint64, length int) ([]byte, error)
+    SetBreakpoints(bps []Breakpoint) error // mid-session, even while running
     Stop()
 }
 ```

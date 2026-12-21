@@ -19,7 +19,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 Milestones 1, 2, and 3a deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, and an event-driven debugger core:
 
-* **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,app}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
+* **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.asmide.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
 * **Resizable Splits & Syntax-Flavor Indicator:** Draggable horizontal and vertical split panes across Explorer, Editor, Inspector, and Console, plus a persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 * **Themes, Typography & Accessibility:** 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
