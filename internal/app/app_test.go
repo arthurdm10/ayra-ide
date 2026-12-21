@@ -2620,3 +2620,34 @@ func TestConsoleExpandsTabs(t *testing.T) {
 		t.Fatalf("program tabs: logs = %q, want %q", got, want)
 	}
 }
+
+func TestRenameDuringDebugKeepsSessionTarget(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, _ := newBreakpointWorkspace(t, dbg)
+	stopped := func(what string) {
+		t.Helper()
+		waitUntil(t, 2*time.Second, what, func() bool {
+			s := ctrl.Snapshot()
+			return !s.Busy && s.DebugState == DebugStopped
+		})
+	}
+
+	ctrl.StartDebug("")
+	stopped("entry stop in main.s")
+	if got := ctrl.Snapshot().ActiveLine; got != 1 {
+		t.Fatalf("ActiveLine before rename = %d, want 1", got)
+	}
+	if err := ctrl.RenameFile("main.s", "start.s"); err != nil {
+		t.Fatalf("RenameFile: %v", err)
+	}
+	if got := ctrl.Snapshot().ActiveLine; got != 1 {
+		t.Fatalf("ActiveLine after rename = %d, want 1 (the stop marker follows the file)", got)
+	}
+
+	ctrl.SelectTab("lib.inc")
+	ctrl.RestartDebug("")
+	stopped("restarted session")
+	if got := filepath.Base(backend.getLastReq().SourcePath); got != "start.s" {
+		t.Fatalf("restart after rename built %q, want start.s", got)
+	}
+}

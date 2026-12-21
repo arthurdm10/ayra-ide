@@ -460,8 +460,9 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 }
 
 // RenameFile renames a regular workspace file from oldRel to newRel, updates
-// open tab metadata in place, moves the file's breakpoints to the new name,
-// bumps DocVersion, persists session state, and logs the rename.
+// open tab metadata in place, moves the file's breakpoints and debug-session
+// references to the new name, bumps DocVersion, persists session state, and
+// logs the rename.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
 	c.mu.Lock()
 	if c.closed {
@@ -477,6 +478,13 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	if set, ok := c.breakpoints[oldID]; ok && oldID != doc.ID {
 		delete(c.breakpoints, oldID)
 		c.breakpoints[doc.ID] = set
+	}
+	// The debug session keeps naming the file it built and stopped in.
+	if c.debugBuiltID == oldID {
+		c.debugBuiltID = doc.ID
+	}
+	if c.stopDocID == oldID {
+		c.stopDocID = doc.ID
 	}
 	c.treeGen++
 	c.docVersion++
