@@ -71,12 +71,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 
 		if err != nil {
 			c.setStatus(statusErr, "Build failed")
-			c.AppendLog("── BUILD ERROR ──")
-			if br != nil && strings.TrimSpace(br.BuildLog) != "" {
-				c.AppendLog(splitPrefixedLines(strings.TrimSpace(br.BuildLog), "")...)
-			} else {
-				c.AppendLog(err.Error())
-			}
+			c.reportBuild(plan, br, err, "")
 			return
 		}
 
@@ -88,7 +83,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 		c.binarySize = br.BinarySize
 		c.mu.Unlock()
 
-		c.AppendLog(fmt.Sprintf(
+		c.reportBuild(plan, br, nil, fmt.Sprintf(
 			"── Built %s (%d bytes) in %v ──",
 			strings.ToUpper(string(kind)),
 			br.BinarySize,

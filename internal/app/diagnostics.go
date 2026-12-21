@@ -1,0 +1,192 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"asm-ide/internal/toolchain"
+)
+
+// Diagnostic is a parsed build error or warning mapped onto an open or
+// workspace document so the console, editor squiggles, gutter, and F8 cursor
+// share one canonical view.
+type Diagnostic struct {
+	DocID    string // document to open; "" when the file is outside the workspace
+	Line     int    // 1-based
+	Col      int    // 1-based; 0 when unknown
+	Severity toolchain.Severity
+	Message  string
+	Row      string // the Console line that shows it
+}
+
+// Reveal is a one-shot request asking the editor UI to move the caret to a
+// diagnostic location in DocID. The UI applies each Seq value once.
+type Reveal struct {
+	DocID     string
+	Line, Col int
+	Seq       uint64
+}
+
+// displayNameForDocLocked returns the human-readable filename shown in console
+// diagnostic rows: the tab title for a scratch buffer, the document ID for a
+// workspace file, or fallback when unmapped.
+func (c *Controller) displayNameForDocLocked(docID, fallback string) string {
+	if docID == "" {
+		return fallback
+	}
+	if isScratchID(docID) {
+		if doc, ok := c.ws.DocumentByID(docID); ok && doc.Title != "" {
+			return doc.Title
+		}
+	}
+	return docID
+}
+
+// reportBuild parses build diagnostics from br.BuildLog, maps their file paths
+// back to workspace/scratch documents, replaces Controller's diagnostic list,
+// and appends the formatted build output to the Console log in a single locked
+// update. When buildErr is non-nil, okLine is ignored and the BUILD ERROR
+// banner is logged; otherwise okLine (if non-empty) is logged before any
+// parsed warning rows.
+func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buildErr error, okLine string) {
+	var rawLog, srcPath string
+	if br != nil {
+		rawLog = br.BuildLog
+		srcPath = br.SourcePath
+	}
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+
+	builtDisplay := c.displayNameForDocLocked(plan.DocID, "")
+
+	var diags []Diagnostic
+	var logLines []string
+	if buildErr != nil {
+		logLines = append(logLines, "── BUILD ERROR ──")
+	} else if okLine != "" {
+		logLines = append(logLines, okLine)
+	}
+
+	trimmed := strings.TrimRight(rawLog, "\r\n")
+	if trimmed != "" {
+		for rawLine := range strings.SplitSeq(trimmed, "\n") {
+			line := strings.TrimSuffix(rawLine, "\r")
+			td, ok := toolchain.ParseDiagnostic(line)
+			if !ok {
+				if buildErr != nil {
+					if srcPath != "" && builtDisplay != "" {
+						line = strings.ReplaceAll(line, srcPath, builtDisplay)
+					}
+					logLines = append(logLines, line)
+				}
+				continue
+			}
+
+			docID, mapped := docForFile(td.File, plan.DocID, srcPath, plan.WorkDir)
+			if !mapped {
+				docID = ""
+			}
+			name := c.displayNameForDocLocked(docID, td.File)
+			var row string
+			if td.Col > 0 {
+				row = fmt.Sprintf("%s:%d:%d: %s: %s", name, td.Line, td.Col, td.Severity, td.Message)
+			} else {
+				row = fmt.Sprintf("%s:%d: %s: %s", name, td.Line, td.Severity, td.Message)
+			}
+			diags = append(diags, Diagnostic{
+				DocID:    docID,
+				Line:     td.Line,
+				Col:      td.Col,
+				Severity: td.Severity,
+				Message:  td.Message,
+				Row:      row,
+			})
+			logLines = append(logLines, row)
+		}
+	} else if buildErr != nil {
+		logLines = append(logLines, buildErr.Error())
+	}
+
+	c.diags = diags
+	c.diagCursor = -1
+	c.diagVersion++
+	if len(logLines) > 0 {
+		c.logs = append(c.logs, logLines...)
+		c.progLineOpen = false
+		c.trimLogsLocked()
+	}
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// GotoDiagnostic opens the document of diagnostic i and issues a one-shot
+// Reveal so the editor moves the caret to its line and column. Out-of-range
+// indices and diagnostics outside the workspace (DocID == "") are ignored.
+func (c *Controller) GotoDiagnostic(i int) {
+	c.mu.Lock()
+	if c.closed || i < 0 || i >= len(c.diags) || c.diags[i].DocID == "" {
+		c.mu.Unlock()
+		return
+	}
+	d := c.diags[i]
+	c.diagCursor = i
+	c.mu.Unlock()
+
+	c.showDocument(d.DocID)
+
+	c.mu.Lock()
+	if !c.closed {
+		c.reveal = Reveal{
+			DocID: d.DocID,
+			Line:  d.Line,
+			Col:   d.Col,
+			Seq:   c.reveal.Seq + 1,
+		}
+	}
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// NextDiagnostic advances the diagnostic cursor forward (step >= 0) or
+// backward (step < 0), wrapping around the list and skipping diagnostics with
+// no mapped DocID. When no mapped diagnostic exists, Reveal.Seq is untouched.
+func (c *Controller) NextDiagnostic(step int) {
+	dir := 1
+	if step < 0 {
+		dir = -1
+	}
+
+	c.mu.Lock()
+	n := len(c.diags)
+	if c.closed || n == 0 {
+		c.mu.Unlock()
+		return
+	}
+	start := 0
+	if c.diagCursor < 0 {
+		if dir < 0 {
+			start = n - 1
+		}
+	} else {
+		start = (c.diagCursor + dir + n) % n
+	}
+	found := -1
+	for offset := range n {
+		idx := (start + offset*dir + n*n) % n
+		if c.diags[idx].DocID != "" {
+			found = idx
+			break
+		}
+	}
+	c.mu.Unlock()
+
+	if found >= 0 {
+		c.GotoDiagnostic(found)
+	}
+}

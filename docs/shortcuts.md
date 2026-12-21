@@ -12,6 +12,8 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `F9` | Toggle Breakpoint | `debug.toggleBreakpoint` |
 | `F10` | Step Over (ni) | `debug.stepOver` |
 | `F11` | Step Into (si) | `debug.stepInto` |
+| `F8` | Next Diagnostic | `diag.next` |
+| `Shift+F8` | Previous Diagnostic | `diag.prev` |
 | `` Ctrl+` `` | Focus Program Input | `console.focus` |
 | `Ctrl+S` | Save | `file.save` |
 | `Ctrl+W` | Close Tab | `tab.close` |

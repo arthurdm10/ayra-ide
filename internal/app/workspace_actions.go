@@ -209,6 +209,9 @@ func (c *Controller) RestoreSession() {
 		c.ws = mgr
 		clear(c.scratchLibc)
 		clear(c.breakpoints) // IDs name documents of the replaced workspace
+		c.diags = nil
+		c.diagCursor = -1
+		c.diagVersion++
 		if scan.Project.Assembler != "" {
 			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 				c.assemblerIdx = idx
@@ -583,6 +586,9 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	c.ws = mgr
 	clear(c.scratchLibc)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
+	c.diags = nil
+	c.diagCursor = -1
+	c.diagVersion++
 	if scan.Project.Assembler != "" {
 		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 			c.assemblerIdx = idx

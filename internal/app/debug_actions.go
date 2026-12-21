@@ -102,18 +102,14 @@ func (c *Controller) startDebug(src, targetID string) {
 				return
 			}
 			c.setStatus(statusErr, "Build failed")
-			c.AppendLog("── BUILD ERROR ──")
-			if br != nil && strings.TrimSpace(br.BuildLog) != "" {
-				c.AppendLog(splitPrefixedLines(strings.TrimSpace(br.BuildLog), "")...)
-			} else {
-				c.AppendLog(err.Error())
-			}
+			c.reportBuild(plan, br, err, "")
 			return
 		}
 		if c.isDebugGenStale(gen) {
 			_ = br.Cleanup()
 			return
 		}
+		c.reportBuild(plan, br, nil, "")
 
 		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
 		defer cancelStart()

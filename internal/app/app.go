@@ -77,6 +77,9 @@ type StateSnapshot struct {
 	ActiveLine    int   // the stop line while paused and the active tab holds the stop, else 0
 	Breakpoints   []int // the active document's sorted 1-based line numbers
 	Logs          []string
+	Diagnostics   []Diagnostic // last build's parsed diagnostics in tool order
+	DiagVersion   uint64       // increments whenever Diagnostics is replaced
+	Reveal        Reveal
 	Debug         debug.Snapshot
 
 	// ProgramRunning is true while a Run's binary executes; console input
@@ -140,6 +143,10 @@ type Controller struct {
 	stopDocID     string                      // document holding the last stop; "" when unmapped
 	breakpoints   map[string]map[int]struct{} // document ID -> 1-based lines
 	logs          []string
+	diags         []Diagnostic
+	diagVersion   uint64
+	diagCursor    int // -1 when no diagnostic is selected
+	reveal        Reveal
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
@@ -232,6 +239,7 @@ func NewController(
 		statusKind:    statusIdle,
 		statusText:    "Ready",
 		breakpoints:   make(map[string]map[int]struct{}),
+		diagCursor:    -1,
 		ws:            ws,
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
@@ -305,6 +313,9 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ActiveLine:    activeLine,
 		Breakpoints:   slices.Sorted(maps.Keys(c.breakpoints[activeID])),
 		Logs:          slices.Clone(c.logs),
+		Diagnostics:   slices.Clone(c.diags),
+		DiagVersion:   c.diagVersion,
+		Reveal:        c.reveal,
 		Debug:         cloneDebugSnapshot(c.debugSnap),
 		WorkspaceRoot: c.ws.Root(),
 		WorkspaceName: c.ws.Name(),

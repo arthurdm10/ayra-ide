@@ -14,6 +14,8 @@ const (
 	CmdToggleBreakpoint CommandID = "debug.toggleBreakpoint"
 	CmdStepOver         CommandID = "debug.stepOver"
 	CmdStepInto         CommandID = "debug.stepInto"
+	CmdDiagNext         CommandID = "diag.next"
+	CmdDiagPrev         CommandID = "diag.prev"
 	CmdConsoleFocus     CommandID = "console.focus"
 	CmdFileSave         CommandID = "file.save"
 	CmdTabClose         CommandID = "tab.close"
@@ -39,6 +41,8 @@ var commands = []Command{
 	{CmdToggleBreakpoint, "Toggle Breakpoint", "F9"},
 	{CmdStepOver, "Step Over (ni)", "F10"},
 	{CmdStepInto, "Step Into (si)", "F11"},
+	{CmdDiagNext, "Next Diagnostic", "F8"},
+	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},
 	{CmdFileSave, "Save", "Ctrl+S"},
 	{CmdTabClose, "Close Tab", "Ctrl+W"},
