@@ -354,11 +354,12 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 
 	// laidOut probes whether the toolbar lays out btn in state: the router
 	// keeps focus on a tag across a frame only if that frame registered it.
-	laidOut := func(state app.DebugState, btn *widget.Clickable) bool {
+	laidOut := func(state app.DebugState, running bool, btn *widget.Clickable) bool {
 		var router input.Router
 		var ops op.Ops
 		snap := ctrl.Snapshot()
 		snap.DebugState = state
+		snap.ProgramRunning = running
 		frame := func() {
 			ops.Reset()
 			shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
@@ -372,22 +373,24 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 
 	tests := []struct {
 		state                     app.DebugState
+		running                   bool // a Run's program executes
 		step, interrupt, stopShow bool
 	}{
-		{app.DebugIdle, false, false, false},
-		{app.DebugStarting, false, false, true},
-		{app.DebugStopped, true, false, true},
-		{app.DebugRunning, false, true, true},
+		{app.DebugIdle, false, false, false, false},
+		{app.DebugStarting, false, false, false, true},
+		{app.DebugStopped, false, true, false, true},
+		{app.DebugRunning, false, false, true, true},
+		{app.DebugIdle, true, false, true, true},
 	}
 	for _, tt := range tests {
-		if got := laidOut(tt.state, &shell.btnStep); got != tt.step {
-			t.Errorf("state %d: Step laid out = %v, want %v", tt.state, got, tt.step)
+		if got := laidOut(tt.state, tt.running, &shell.btnStep); got != tt.step {
+			t.Errorf("state %d running %v: Step laid out = %v, want %v", tt.state, tt.running, got, tt.step)
 		}
-		if got := laidOut(tt.state, &shell.btnInterrupt); got != tt.interrupt {
-			t.Errorf("state %d: Interrupt laid out = %v, want %v", tt.state, got, tt.interrupt)
+		if got := laidOut(tt.state, tt.running, &shell.btnInterrupt); got != tt.interrupt {
+			t.Errorf("state %d running %v: Interrupt laid out = %v, want %v", tt.state, tt.running, got, tt.interrupt)
 		}
-		if got := laidOut(tt.state, &shell.btnStop); got != tt.stopShow {
-			t.Errorf("state %d: Stop laid out = %v, want %v", tt.state, got, tt.stopShow)
+		if got := laidOut(tt.state, tt.running, &shell.btnStop); got != tt.stopShow {
+			t.Errorf("state %d running %v: Stop laid out = %v, want %v", tt.state, tt.running, got, tt.stopShow)
 		}
 	}
 }

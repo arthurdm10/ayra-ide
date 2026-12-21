@@ -45,7 +45,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.layoutDebugControls(gtx, snap.DebugState)
+						return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning)
 					}),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -80,9 +80,11 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 }
 
 // layoutDebugControls shows only the debug actions valid in state: stepping
-// while stopped, Interrupt while running, and Stop in any active state.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState) layout.Dimensions {
-	if state == app.DebugIdle {
+// while stopped, Interrupt while running, and Stop in any active state. A
+// Run's executing program (programRunning, DebugState idle) gets Interrupt
+// (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it.
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning bool) layout.Dimensions {
+	if state == app.DebugIdle && !programRunning {
 		return layout.Dimensions{}
 	}
 	p := s.th.Palette
@@ -99,7 +101,7 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState) la
 			button(&s.btnStep, "Step (si)", p.Warning), gap,
 			button(&s.btnNext, "Next (ni)", p.Warning), gap,
 			button(&s.btnContinue, "Continue", p.Success), gap)
-	case app.DebugRunning:
+	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
 		children = append(children, button(&s.btnInterrupt, "Interrupt", p.Warning), gap)
 	}
 	children = append(children, button(&s.btnStop, "■ Stop", p.Danger))
