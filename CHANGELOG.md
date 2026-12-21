@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Built-in theme colors adjusted to meet WCAG 2.2 contrast; a test now enforces it.
 - The debugger stops at the program entry point (`_start`) with GDB `starti`, so programs without a `main` start at their first instruction. GDB now runs over MI3 with asynchronous execution (`mi-async on`) instead of MI2.
 - The GDB integration tests pass on GDB 12.1 through 18.1 (Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and on programs built with NASM. Breakpoints inside `%include` files need NASM 2.16 or newer; NASM 2.15 writes no line table for them.
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.

@@ -14,6 +14,10 @@ For configuration file paths, font settings, and accessibility bounds, see [conf
 | `high-contrast-dark` | High Contrast Dark | `true` | Pure black background, elevated contrast, high-visibility focus ring. |
 | `high-contrast-light` | High Contrast Light | `false` | White surface, pure black text, elevated contrast borders and focus ring. |
 
+### Contrast Requirements
+
+Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:1** for text, **7:1** on the high-contrast themes, and **3:1** for focus rings, gutter markers, and diagnostic squiggles. Custom themes and `theme_overrides` are not checked automatically. See `internal/config/contrast_test.go` for the full pair list.
+
 ### Interaction with `accessibility.high_contrast`
 
 When `accessibility.high_contrast` is `true` in `config.json`:
