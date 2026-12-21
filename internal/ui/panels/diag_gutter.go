@@ -80,9 +80,9 @@ func (g *DiagnosticGutter) ID() string { return "asm-diagnostics" }
 // (higher priority sits further from the editor text).
 func (g *DiagnosticGutter) Priority() int { return 250 }
 
-// Width returns the horizontal gutter width scaled by the active UI scale.
+// Width returns the horizontal gutter width; the Gio metric applies the UI scale.
 func (g *DiagnosticGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(14 * g.scale())
+	return unit.Dp(14)
 }
 
 // HandleClick always returns false because diagnostic markers are informational.
@@ -113,10 +113,9 @@ func (g *DiagnosticGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 	}
 
 	cx := float32(w) * 0.5
-	scale := g.scale()
 	p := g.th.Palette
-	half := float32(gtx.Dp(unit.Dp(3.8 * scale)))
-	strokeW := max(float32(gtx.Dp(unit.Dp(1.5*scale))), 1.5)
+	half := float32(gtx.Dp(unit.Dp(3.8)))
+	strokeW := max(float32(gtx.Dp(unit.Dp(1.5))), 1.5)
 
 	for _, para := range ctx.Paragraphs {
 		m, ok := g.marks[para.Index]
@@ -149,11 +148,4 @@ func (g *DiagnosticGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 	}
 
 	return layout.Dimensions{Size: image.Pt(w, h)}
-}
-
-func (g *DiagnosticGutter) scale() float32 {
-	if g.th != nil && g.th.UIScale > 0 {
-		return g.th.UIScale
-	}
-	return 1.0
 }

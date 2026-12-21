@@ -102,12 +102,12 @@ Each of the 7 IDE regions has independent typography settings under `fonts.<sect
 | `size` | `float32` | `[8.0, 48.0]` sp | Clamped to `[8.0, 48.0]`; non-finite values reset to section default. |
 | `line_height` | `float32` | `[1.0, 2.5]` | Multiplier applied to effective font size; clamped to `[1.0, 2.5]`. |
 
-### Effective Font Size Scaling
+### Effective Font Size
 
-At render time, `EffectiveFontSize` scales each section's `size` by `accessibility.ui_scale` and clamps the result to `[8.0, 48.0]` sp:
+`EffectiveFontSize` clamps each section's `size` to `[8.0, 48.0]` sp. It does not apply `accessibility.ui_scale`: the UI scales the whole layout once, through the Gio metric (see below), so scaling the size here too would scale text twice.
 
 ```text
-effective_size = clamp(section.size * clamp(ui_scale, 0.75, 2.5), 8.0, 48.0)
+effective_size = clamp(section.size, 8.0, 48.0)
 line_height_sp = effective_size * section.line_height
 ```
 
@@ -122,7 +122,7 @@ line_height_sp = effective_size * section.line_height
 
 | Key | Type | Default | Bounds | Description |
 | --- | --- | --- | --- | --- |
-| `ui_scale` | `float32` | `1.0` | `[0.75, 2.5]` | Global multiplier for all section font sizes. Values `<= 0` or non-finite reset to `1.0`. |
+| `ui_scale` | `float32` | `1.0` | `[0.75, 2.5]` | Scales the whole layout: text, spacing, gutters, hit targets and dialogs. `Ctrl+=` / `Ctrl+-` step it by `0.1` and `Ctrl+0` resets it; each change is saved to `config.json`. Values `<= 0` or non-finite reset to `1.0`. |
 | `focus_ring_width_dp` | `float32` | `2.0` | `[1.0, 4.0]` | Focus outline stroke width in `dp` for keyboard-focused controls. |
 | `high_contrast` | `bool` | `false` | `true` / `false` | Substitutes `high-contrast-dark` or `high-contrast-light` matching the active theme's polarity unless a `high-contrast-*` theme is already selected. See [theming.md](theming.md). |
 

@@ -163,8 +163,8 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 		t.Errorf("Normalize menu LineHeight(5.0) = %v, want 2.5", menuFont.LineHeight)
 	}
 
-	if got := norm.EffectiveFontSize(SectionEditor); got != 20.0 {
-		t.Errorf("EffectiveFontSize(SectionEditor) = %v, want 20.0 (8.0 * 2.5)", got)
+	if got := norm.EffectiveFontSize(SectionEditor); got != 8.0 {
+		t.Errorf("EffectiveFontSize(SectionEditor) = %v, want 8.0 (UIScale is not applied)", got)
 	}
 	if got := norm.EffectiveFontSize(SectionMenu); got != 48.0 {
 		t.Errorf("EffectiveFontSize(SectionMenu) = %v, want 48.0 (clamped)", got)
@@ -411,5 +411,46 @@ func TestLoadBacksUpCorruptConfig(t *testing.T) {
 	backupBytesAfter, err := os.ReadFile(matches[0])
 	if err != nil || string(backupBytesAfter) != string(raw) {
 		t.Fatalf("backup modified after Save: %q (err=%v)", string(backupBytesAfter), err)
+	}
+}
+
+func TestStepUIScale(t *testing.T) {
+	t.Parallel()
+
+	nan := float32(math.NaN())
+	tests := []struct {
+		name  string
+		scale float32
+		steps int
+		want  float32
+	}{
+		{"up", 1.0, 1, 1.1},
+		{"down", 1.0, -1, 0.9},
+		{"clamp max", 2.5, 1, 2.5},
+		{"clamp min", 0.8, -1, 0.75},
+		{"nan", nan, 1, 1.1},
+		{"zero steps", 1.2, 0, 1.2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := StepUIScale(tc.scale, tc.steps)
+			if math.Abs(float64(got-tc.want)) > 1e-6 {
+				t.Errorf("StepUIScale(%v, %d) = %v, want %v", tc.scale, tc.steps, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEffectiveFontSizeIgnoresUIScale(t *testing.T) {
+	t.Parallel()
+
+	cfg := DefaultConfig()
+	cfg.Accessibility.UIScale = 2
+	for _, tc := range []struct{ size, want float32 }{{14, 14}, {60, 48}, {4, 8}} {
+		cfg.Fonts.Editor.Size = tc.size
+		if got := cfg.EffectiveFontSize(SectionEditor); got != tc.want {
+			t.Errorf("EffectiveFontSize(size %v) = %v, want %v", tc.size, got, tc.want)
+		}
 	}
 }

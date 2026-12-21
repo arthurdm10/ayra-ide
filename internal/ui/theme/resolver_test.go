@@ -56,15 +56,15 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 		t.Fatalf("FocusRingWidth = %v, want 2dp", res.FocusRingWidth)
 	}
 
-	// Verify scaled metrics on SectionRegisters: 12 * 1.5 = 18sp, line height = 18 * 1.4.
+	// Verify unscaled metrics on SectionRegisters: 12sp, line height = 12 * 1.4 (UIScale lives in the Gio metric).
 	regStyle := res.Section(config.SectionRegisters)
 	if regStyle.Font.Typeface != "Go Mono" {
 		t.Errorf("SectionRegisters typeface = %q, want %q", regStyle.Font.Typeface, "Go Mono")
 	}
-	if regStyle.Size != unit.Sp(18) {
-		t.Errorf("SectionRegisters size = %v, want %v", regStyle.Size, unit.Sp(18))
+	if regStyle.Size != unit.Sp(12) {
+		t.Errorf("SectionRegisters size = %v, want %v", regStyle.Size, unit.Sp(12))
 	}
-	wantLH := unit.Sp(18 * 1.4)
+	wantLH := unit.Sp(12 * 1.4)
 	if math.Abs(float64(regStyle.LineHeight-wantLH)) > 1e-4 {
 		t.Errorf("SectionRegisters line height = %v, want %v", regStyle.LineHeight, wantLH)
 	}
@@ -343,5 +343,19 @@ func TestFontRegistryDiscoverAsync(t *testing.T) {
 	fams := reg.Families()
 	if len(fams) < 2 || fams[0] != "Go" || fams[1] != "Go Mono" {
 		t.Fatalf("Families() after DiscoverAsync = %v, want prefix [Go, Go Mono]", fams)
+	}
+}
+
+func TestScaleMetric(t *testing.T) {
+	t.Parallel()
+
+	base := unit.Metric{PxPerDp: 1.5, PxPerSp: 1.5}
+	if got := ScaleMetric(base, 2); got != (unit.Metric{PxPerDp: 3, PxPerSp: 3}) {
+		t.Errorf("ScaleMetric(base, 2) = %+v, want {3 3}", got)
+	}
+	for _, bad := range []float32{0, -1, float32(math.NaN()), float32(math.Inf(1))} {
+		if got := ScaleMetric(base, bad); got != base {
+			t.Errorf("ScaleMetric(base, %v) = %+v, want unchanged", bad, got)
+		}
 	}
 }

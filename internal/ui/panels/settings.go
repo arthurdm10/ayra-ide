@@ -220,13 +220,13 @@ func (m *SettingsModal) handleActions(
 	// Global UI scale (±0.1).
 	if m.btnDecScale.Clicked(gtx) {
 		ctrl.UpdateConfig(func(c *config.Config) {
-			c.Accessibility.UIScale = roundStep(c.Accessibility.UIScale-0.1, 0.1)
+			c.Accessibility.UIScale = config.StepUIScale(c.Accessibility.UIScale, -1)
 		})
 		updated = true
 	}
 	if m.btnIncScale.Clicked(gtx) {
 		ctrl.UpdateConfig(func(c *config.Config) {
-			c.Accessibility.UIScale = roundStep(c.Accessibility.UIScale+0.1, 0.1)
+			c.Accessibility.UIScale = config.StepUIScale(c.Accessibility.UIScale, 1)
 		})
 		updated = true
 	}
@@ -351,12 +351,11 @@ func (m *SettingsModal) layoutDialog(
 	snap app.StateSnapshot,
 ) layout.Dimensions {
 	p := th.Palette
-	scale := max(th.UIScale, 1.0)
 	margin := gtx.Dp(unit.Dp(32))
 	maxW := max(gtx.Constraints.Max.X-margin, 0)
 	maxH := max(gtx.Constraints.Max.Y-margin, 0)
-	dialogW := min(gtx.Dp(unit.Dp(760*scale)), maxW)
-	dialogH := min(gtx.Dp(unit.Dp(640*scale)), maxH)
+	dialogW := min(gtx.Dp(unit.Dp(760)), maxW)
+	dialogH := min(gtx.Dp(unit.Dp(640)), maxH)
 	sz := image.Pt(dialogW, dialogH)
 	if sz.X <= 0 || sz.Y <= 0 {
 		return layout.Dimensions{}
@@ -525,7 +524,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Hex Value (#rrggbb[aa])", func(gtx layout.Context) layout.Dimensions {
-				fieldW := gtx.Dp(unit.Dp(124 * max(th.UIScale, 1.0)))
+				fieldW := gtx.Dp(unit.Dp(124))
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = min(fieldW, gtx.Constraints.Max.X)
@@ -685,7 +684,7 @@ func (m *SettingsModal) stepperControl(
 }
 
 func colorSwatch(gtx layout.Context, th *uitheme.ResolvedTheme, tokenKey string) layout.Dimensions {
-	side := max(gtx.Dp(unit.Dp(16*max(th.UIScale, 1.0))), 12)
+	side := max(gtx.Dp(unit.Dp(16)), 12)
 	sz := image.Pt(side, side)
 	fill, err := config.ParseHexColor(th.Palette.TokenHex(tokenKey))
 	if err != nil {

@@ -2,6 +2,7 @@ package theme
 
 import (
 	"fmt"
+	"math"
 
 	"gioui.org/font"
 	"gioui.org/text"
@@ -198,4 +199,17 @@ func ScopeForToken(k lang.TokenKind) gvsyntax.StyleScope {
 	default:
 		return ""
 	}
+}
+
+// ScaleMetric returns m with both pixel densities multiplied by scale, so every
+// unit.Dp and unit.Sp laid out under it grows together. UI scaling happens only
+// here; callers must not scale sizes by hand as well. A non-finite or
+// non-positive scale returns m unchanged.
+func ScaleMetric(m unit.Metric, scale float32) unit.Metric {
+	if scale <= 0 || math.IsNaN(float64(scale)) || math.IsInf(float64(scale), 0) {
+		return m
+	}
+	m.PxPerDp *= scale
+	m.PxPerSp *= scale
+	return m
 }

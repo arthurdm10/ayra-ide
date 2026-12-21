@@ -78,10 +78,10 @@ func (g *BreakpointGutter) ID() string { return "asm-breakpoints" }
 // Priority places the breakpoint gutter to the left of line numbers.
 func (g *BreakpointGutter) Priority() int { return 200 }
 
-// Width returns the horizontal width reserved for breakpoint and RIP markers,
-// scaled by the active UI scale.
+// Width returns the horizontal width reserved for breakpoint and RIP markers;
+// the Gio metric applies the UI scale.
 func (g *BreakpointGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parameters, _ int) unit.Dp {
-	return unit.Dp(18 * g.scale())
+	return unit.Dp(18)
 }
 
 // HandleClick toggles the breakpoint on the clicked 0-based editor line via
@@ -133,7 +133,6 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 	}
 
 	cx := float32(w) * 0.5
-	scale := g.scale()
 	p := g.th.Palette
 
 	for _, para := range ctx.Paragraphs {
@@ -146,13 +145,13 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
 
 		if isBP {
-			r := float32(gtx.Dp(unit.Dp(4.5 * scale)))
+			r := float32(gtx.Dp(unit.Dp(4.5)))
 			rect := image.Rect(int(cx-r), int(cy-r), int(cx+r), int(cy+r))
 			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Ellipse(rect).Op(gtx.Ops))
 		}
 
 		if isActive {
-			s := float32(gtx.Dp(unit.Dp(5 * scale)))
+			s := float32(gtx.Dp(unit.Dp(5)))
 			var path clip.Path
 			path.Begin(gtx.Ops)
 			path.MoveTo(f32.Pt(cx-s*0.7, cy-s))
@@ -164,11 +163,4 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 	}
 
 	return layout.Dimensions{Size: image.Pt(w, h)}
-}
-
-func (g *BreakpointGutter) scale() float32 {
-	if g.th != nil && g.th.UIScale > 0 {
-		return g.th.UIScale
-	}
-	return 1.0
 }

@@ -1,0 +1,75 @@
+package panels
+
+import (
+	"path/filepath"
+	"testing"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
+	uitheme "asm-ide/internal/ui/theme"
+
+	"gioui.org/io/event"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/op"
+)
+
+// testShell drives a Shell through a real input router, the way the window
+// does, so key and focus behavior is tested end to end.
+type testShell struct {
+	t       *testing.T
+	ctrl    *app.Controller
+	shell   *Shell
+	dbg     *stubDebugEngine
+	router  input.Router
+	ops     op.Ops
+	cfgPath string
+	w, h    int
+}
+
+// newTestShell builds a Shell on a controller that persists to a temp
+// config.json. mutate may adjust the starting config.
+func newTestShell(t *testing.T, mutate func(*config.Config)) *testShell {
+	t.Helper()
+	cfg := config.DefaultConfig()
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	ts := &testShell{t: t, dbg: newStubDebugEngine(), cfgPath: filepath.Join(t.TempDir(), "config.json"), w: 1280, h: 800}
+	ts.ctrl = app.NewController(cfg, ts.cfgPath, "",
+		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, nil)
+	t.Cleanup(ts.ctrl.Close)
+	ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(ts.shell.Close)
+	ts.frame()
+	return ts
+}
+
+func (ts *testShell) frame() {
+	ts.ops.Reset()
+	ts.shell.Layout(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h))
+	ts.router.Frame(&ts.ops)
+}
+
+// press delivers one key press and runs a frame.
+func (ts *testShell) press(name key.Name, mods key.Modifiers) {
+	ts.router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press})
+	ts.frame()
+}
+
+// focus moves focus to tag and settles it over two frames.
+func (ts *testShell) focus(tag event.Tag) {
+	ts.t.Helper()
+	ts.router.Source().Execute(key.FocusCmd{Tag: tag})
+	ts.frame()
+	ts.frame()
+}
+
+func (ts *testShell) focused(tag event.Tag) bool {
+	return ts.router.Source().Focused(tag)
+}
+
+func (ts *testShell) scale() float32 {
+	return ts.ctrl.Snapshot().Config.Accessibility.UIScale
+}

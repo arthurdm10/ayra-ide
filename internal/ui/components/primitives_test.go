@@ -359,8 +359,7 @@ func TestAdjustHoverDarkAndLightContrast(t *testing.T) {
 func TestPrimitivesRespondToUIScale(t *testing.T) {
 	t.Parallel()
 
-	normal := resolveTestTheme("tokyo-night", 1.0)
-	scaled := resolveTestTheme("tokyo-night", 1.5)
+	th := resolveTestTheme("tokyo-night", 1.0)
 
 	var router input.Router
 	var ops op.Ops
@@ -368,20 +367,27 @@ func TestPrimitivesRespondToUIScale(t *testing.T) {
 	var ed widget.Editor
 	ed.SetText("#7aa2f7")
 
-	measure := func(th *uitheme.ResolvedTheme) (btnH, pillH, hdrH, tfH int) {
+	// UI scale lives in the Gio metric, so scaling the metric must grow the
+	// primitives while the theme stays at its unscaled sizes.
+	ctx := func(w, h int, scale float32) layout.Context {
+		gtx := newTestContext(&ops, &router, w, h, 1.0)
+		gtx.Metric = uitheme.ScaleMetric(gtx.Metric, scale)
+		return gtx
+	}
+	measure := func(scale float32) (btnH, pillH, hdrH, tfH int) {
 		ops.Reset()
-		btnH = CompactButton(newTestContext(&ops, &router, 400, 200, 1.0), th, config.SectionMenu, &btn, "Build", th.Palette.Accent, true).Size.Y
+		btnH = CompactButton(ctx(400, 200, scale), th, config.SectionMenu, &btn, "Build", th.Palette.Accent, true).Size.Y
 		ops.Reset()
-		pillH = Pill(newTestContext(&ops, &router, 400, 200, 1.0), th, config.SectionRegisters, "CF", th.Palette.FlagOnBg, th.Palette.FlagOnFg).Size.Y
+		pillH = Pill(ctx(400, 200, scale), th, config.SectionRegisters, "CF", th.Palette.FlagOnBg, th.Palette.FlagOnFg).Size.Y
 		ops.Reset()
-		hdrH = PanelHeader(newTestContext(&ops, &router, 400, 200, 1.0), th, config.SectionRegisters, "REGISTERS", "64-bit").Size.Y
+		hdrH = PanelHeader(ctx(400, 200, scale), th, config.SectionRegisters, "REGISTERS", "64-bit").Size.Y
 		ops.Reset()
-		tfH = TextField(newTestContext(&ops, &router, 200, 200, 1.0), th, config.SectionConsole, &ed, "#000000").Size.Y
+		tfH = TextField(ctx(200, 200, scale), th, config.SectionConsole, &ed, "#000000").Size.Y
 		return btnH, pillH, hdrH, tfH
 	}
 
-	b1, p1, h1, t1 := measure(normal)
-	b2, p2, h2, t2 := measure(scaled)
+	b1, p1, h1, t1 := measure(1.0)
+	b2, p2, h2, t2 := measure(1.5)
 
 	if b2 <= b1 {
 		t.Errorf("CompactButton height did not scale with UIScale: 1.0=%d, 1.5=%d", b1, b2)

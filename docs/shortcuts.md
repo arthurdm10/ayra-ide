@@ -27,6 +27,9 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `Ctrl+F` | Find in File | `edit.find` |
 | `Ctrl+H` | Replace in File | `edit.replace` |
 | `Ctrl+Shift+F` | Search in Workspace | `search.workspace` |
+| `Ctrl+=` | Zoom In | `view.zoomIn` |
+| `Ctrl+-` | Zoom Out | `view.zoomOut` |
+| `Ctrl+0` | Reset Zoom | `view.zoomReset` |
 
 ## Contextual keys
 

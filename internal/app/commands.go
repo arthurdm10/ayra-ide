@@ -29,6 +29,9 @@ const (
 	CmdFind             CommandID = "edit.find"
 	CmdReplace          CommandID = "edit.replace"
 	CmdWorkspaceSearch  CommandID = "search.workspace"
+	CmdZoomIn           CommandID = "view.zoomIn"
+	CmdZoomOut          CommandID = "view.zoomOut"
+	CmdZoomReset        CommandID = "view.zoomReset"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -64,6 +67,9 @@ var commands = []Command{
 	{CmdFind, "Find in File", "Ctrl+F"},
 	{CmdReplace, "Replace in File", "Ctrl+H"},
 	{CmdWorkspaceSearch, "Search in Workspace", "Ctrl+Shift+F"},
+	{CmdZoomIn, "Zoom In", "Ctrl+="},
+	{CmdZoomOut, "Zoom Out", "Ctrl+-"},
+	{CmdZoomReset, "Reset Zoom", "Ctrl+0"},
 }
 
 // Commands returns a copy of the command table in display order.

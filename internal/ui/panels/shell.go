@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"asm-ide/internal/app"
+	"asm-ide/internal/config"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
@@ -268,6 +269,8 @@ func (s *Shell) SetSettingsOpen(v bool) {
 // theme/font snapshots whenever configuration or discovered system fonts change.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
+	baseMetric := gtx.Metric
+	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
 	wasModalOpen := s.settings.Open() || snap.Unsaved != nil
@@ -338,6 +341,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
 
+	// A zoom or Settings change above may have installed a new scale.
+	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	modalOpen := s.settings.Open() || snap.Unsaved != nil
 	disableBg := wasModalOpen || modalOpen
 	return layout.Stack{}.Layout(gtx,
@@ -570,6 +575,17 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
 		s.ctrl.NextDiagnostic(-1)
+	case app.CmdZoomIn, app.CmdZoomOut, app.CmdZoomReset:
+		s.ctrl.UpdateConfig(func(c *config.Config) {
+			switch id {
+			case app.CmdZoomIn:
+				c.Accessibility.UIScale = config.StepUIScale(c.Accessibility.UIScale, 1)
+			case app.CmdZoomOut:
+				c.Accessibility.UIScale = config.StepUIScale(c.Accessibility.UIScale, -1)
+			default:
+				c.Accessibility.UIScale = config.DefaultConfig().Accessibility.UIScale
+			}
+		})
 	case app.CmdConsoleFocus:
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false

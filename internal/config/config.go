@@ -229,14 +229,26 @@ func (c *Config) SetFont(sec FontSection, fc FontConfig) {
 	}
 }
 
-// EffectiveFontSize returns the scaled font size for sec clamped to [8.0, 48.0].
+// EffectiveFontSize returns the font size for sec in scale-independent sp,
+// clamped to [8.0, 48.0]. It does not apply Accessibility.UIScale: the UI
+// scales the Gio metric once, so multiplying here would scale text twice.
 func (c Config) EffectiveFontSize(sec FontSection) float32 {
-	scale := normalizeUIScale(c.Accessibility.UIScale)
 	size := c.FontFor(sec).Size
 	if isNonFinite(size) {
 		size = DefaultConfig().FontFor(sec).Size
 	}
-	return min(max(size*scale, minFontSize), maxFontSize)
+	return min(max(size, minFontSize), maxFontSize)
+}
+
+// StepUIScale moves scale by steps zoom increments of 0.1, rounds to the 0.1
+// grid and clamps to the supported range. A non-finite or non-positive scale
+// counts as the default, so a corrupt value cannot wedge the zoom keys.
+func StepUIScale(scale float32, steps int) float32 {
+	if isNonFinite(scale) || scale <= 0 {
+		scale = defaultUIScale
+	}
+	stepped := float32(math.Round(float64(scale)*10)+float64(steps)) / 10
+	return min(max(stepped, minUIScale), maxUIScale)
 }
 
 // Normalize validates and clamps all fields of cfg onto safe bounds, filling

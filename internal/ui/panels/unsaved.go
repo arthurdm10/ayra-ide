@@ -107,8 +107,7 @@ func (u *unsavedPrompt) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p 
 
 func (u *unsavedPrompt) layoutDialog(gtx layout.Context, th *uitheme.ResolvedTheme, p app.UnsavedPrompt) layout.Dimensions {
 	pal := th.Palette
-	scale := max(th.UIScale, 1.0)
-	width := min(gtx.Dp(unit.Dp(460*scale)), max(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), 0))
+	width := min(gtx.Dp(unit.Dp(460)), max(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), 0))
 	gtx.Constraints.Min = image.Pt(width, 0)
 	gtx.Constraints.Max.X = width
 
