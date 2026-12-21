@@ -279,6 +279,25 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	}
 }
 
+// TestBreakpointGutterClickUsesLoadedTab: a click lands on the tab the editor
+// holds even after a debugger stop made another tab active.
+func TestBreakpointGutterClickUsesLoadedTab(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	ctrl := app.NewController(cfg, "", "", nil, nil, nil)
+	defer ctrl.Close()
+	g := NewBreakpointGutter(ctrl, uitheme.Resolve(cfg, "", nil))
+
+	loaded := ctrl.Snapshot().ActiveTabID
+	g.SetTabID(loaded)
+	other := ctrl.NewScratchTab("").ID // becomes the active tab
+	g.HandleClick(2, pointer.Mouse, 1, 0)
+	if !ctrl.HasBreakpoint(loaded, 2) || ctrl.HasBreakpoint(other, 2) {
+		t.Fatalf("breakpoint on loaded %v / active %v, want true / false", ctrl.HasBreakpoint(loaded, 2), ctrl.HasBreakpoint(other, 2))
+	}
+}
+
 func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	t.Parallel()
 
