@@ -40,7 +40,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, keyLabel("Run", app.CmdRun), p.Success, true)
+								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, true)
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -49,7 +49,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 								if snap.DebugState != app.DebugIdle {
 									return layout.Dimensions{}
 								}
-								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
+								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, s.keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
 							}),
 							layout.Flexed(1, flexSpacer),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -131,16 +131,16 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			outColor = p.TextMuted
 		}
 		children = append(children,
-			button(&s.btnStep, keyLabel("Step", app.CmdStepInto), p.Warning), gap,
-			button(&s.btnNext, keyLabel("Next", app.CmdStepOver), p.Warning), gap,
-			button(&s.btnStepOut, keyLabel("Out", app.CmdStepOut), outColor), gap,
-			button(&s.btnRunToCursor, keyLabel("To Cursor", app.CmdRunToCursor), p.Accent), gap,
-			button(&s.btnContinue, keyLabel("Continue", app.CmdDebugContinue), p.Success), gap)
+			button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning), gap,
+			button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning), gap,
+			button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor), gap,
+			button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent), gap,
+			button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success), gap)
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
-		children = append(children, button(&s.btnInterrupt, keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
+		children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
+		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
 	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }

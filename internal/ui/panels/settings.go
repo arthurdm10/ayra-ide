@@ -55,6 +55,8 @@ type SettingsModal struct {
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
 	btnDimUnfocused widget.Clickable
+	btnPrevKeymap   widget.Clickable
+	btnNextKeymap   widget.Clickable
 	btnDecScale     widget.Clickable
 	btnIncScale     widget.Clickable
 	btnDecFocusRing widget.Clickable
@@ -230,6 +232,15 @@ func (m *SettingsModal) handleActions(
 		ctrl.UpdateConfig(func(c *config.Config) {
 			c.Accessibility.DimUnfocused = !c.Accessibility.DimUnfocused
 		})
+		updated = true
+	}
+
+	if m.btnPrevKeymap.Clicked(gtx) {
+		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = cycleKeymap(c.KeymapPreset, -1) })
+		updated = true
+	}
+	if m.btnNextKeymap.Clicked(gtx) {
+		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = cycleKeymap(c.KeymapPreset, 1) })
 		updated = true
 	}
 
@@ -510,6 +521,25 @@ func (m *SettingsModal) layoutBody(
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
+			return m.settingRow(gtx, th, "Keymap Preset", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevKeymap, components.IconChevronLeft, p.Accent, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionMenu, font.SemiBold, snap.Config.KeymapPreset)
+						l.Color = p.Text
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextKeymap, components.IconChevronRight, p.Accent, false)
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Global UI Scale", func(gtx layout.Context) layout.Dimensions {
 				scaleText := fmt.Sprintf("%.0f%%", snap.Config.Accessibility.UIScale*100)
 				return m.stepperControl(gtx, th, &m.btnDecScale, scaleText, &m.btnIncScale)
@@ -750,6 +780,14 @@ func availableFontFamilies(fonts *uitheme.FontRegistry) []string {
 		}
 	}
 	return []string{"Go", "Go Mono"}
+}
+
+// cycleKeymap returns the preset dir steps from cur in config.KeymapPresets,
+// wrapping at both ends.
+func cycleKeymap(cur string, dir int) string {
+	presets := config.KeymapPresets()
+	i := slices.Index(presets, cur)
+	return presets[((i+dir)%len(presets)+len(presets))%len(presets)]
 }
 
 func roundStep(v, step float32) float32 {

@@ -472,3 +472,41 @@ func TestConfigJSONRoundTripReduceMotion(t *testing.T) {
 		t.Error("ReduceMotion = false after Save/Load, want true")
 	}
 }
+
+func TestNormalizeKeymapPreset(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"":            KeymapVSCode,
+		" JetBrains ": KeymapJetBrains,
+		"gdb":         KeymapGDB,
+		"emacs":       KeymapVSCode,
+	} {
+		cfg := DefaultConfig()
+		cfg.KeymapPreset = in
+		if got := Normalize(cfg).KeymapPreset; got != want {
+			t.Errorf("Normalize(%q).KeymapPreset = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLoadLegacyConfigDefaultsM6Fields(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	legacy := `{"version":1,"theme":"tokyo-night","accessibility":{"ui_scale":1.2,"focus_ring_width_dp":2,"high_contrast":false}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, warnings, err := Load(path)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("Load = %v, %v", warnings, err)
+	}
+	if cfg.KeymapPreset != KeymapVSCode || cfg.Accessibility.ReduceMotion || cfg.Accessibility.DimUnfocused {
+		t.Errorf("legacy defaults = %q reduce=%v dim=%v, want vscode false false",
+			cfg.KeymapPreset, cfg.Accessibility.ReduceMotion, cfg.Accessibility.DimUnfocused)
+	}
+	if cfg.Accessibility.UIScale != 1.2 {
+		t.Errorf("UIScale = %v, want 1.2 kept", cfg.Accessibility.UIScale)
+	}
+}

@@ -13,10 +13,14 @@ func TestCommandsUnique(t *testing.T) {
 		if ids[c.ID] {
 			t.Errorf("duplicate command ID %q", c.ID)
 		}
+		ids[c.ID] = true
+		if c.Key == "" {
+			continue // palette-only command
+		}
 		if keys[c.Key] {
 			t.Errorf("duplicate key %q", c.Key)
 		}
-		ids[c.ID], keys[c.Key] = true, true
+		keys[c.Key] = true
 	}
 }
 
@@ -37,25 +41,51 @@ func codeSpan(s string) string {
 	return "`" + s + "`"
 }
 
+// keyCell renders a chord for docs/shortcuts.md, with a dash for no key.
+func keyCell(key string) string {
+	if key == "" {
+		return "—"
+	}
+	return codeSpan(key)
+}
+
 func TestShortcutsDocMatchesTable(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/shortcuts.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := string(raw)
+	if !strings.Contains(doc, "| VS Code (default) | JetBrains | Command | ID |") {
+		t.Error("docs/shortcuts.md lacks the preset table header")
+	}
 	for _, c := range Commands() {
-		row := "| " + codeSpan(c.Key) + " | " + c.Title + " | `" + string(c.ID) + "` |"
+		row := "| " + keyCell(KeyFor("vscode", c.ID)) + " | " + keyCell(KeyFor("jetbrains", c.ID)) + " | " + c.Title + " | `" + string(c.ID) + "` |"
 		if !strings.Contains(doc, row) {
 			t.Errorf("docs/shortcuts.md lacks row %q", row)
 		}
 	}
+	if !strings.Contains(doc, "## GDB preset") {
+		t.Error("docs/shortcuts.md lacks the GDB preset section")
+	}
+	for _, b := range GDBPanelBindings() {
+		title := ""
+		for _, c := range Commands() {
+			if c.ID == b.ID {
+				title = c.Title
+			}
+		}
+		row := "| " + codeSpan(b.Key) + " | " + title + " | `" + string(b.ID) + "` |"
+		if !strings.Contains(doc, row) {
+			t.Errorf("docs/shortcuts.md lacks GDB row %q", row)
+		}
+	}
 	rows := 0
 	for line := range strings.SplitSeq(doc, "\n") {
-		if strings.HasPrefix(line, "| `") {
+		if strings.HasPrefix(line, "| `") || strings.HasPrefix(line, "| —") {
 			rows++
 		}
 	}
-	if rows != len(Commands()) {
-		t.Errorf("docs/shortcuts.md has %d command rows, want %d", rows, len(Commands()))
+	if want := len(Commands()) + len(GDBPanelBindings()); rows != want {
+		t.Errorf("docs/shortcuts.md has %d command rows, want %d", rows, want)
 	}
 }

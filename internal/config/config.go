@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,6 +24,11 @@ const (
 	currentSchemaVersion = 1
 	defaultThemeName     = "tokyo-night"
 	defaultAssembler     = "gas"
+
+	// Keymap preset IDs accepted by Config.KeymapPreset.
+	KeymapVSCode    = "vscode"
+	KeymapJetBrains = "jetbrains"
+	KeymapGDB       = "gdb"
 
 	minUIScale       float32 = 0.75
 	maxUIScale       float32 = 2.5
@@ -144,8 +150,11 @@ type EditorConfig struct {
 
 // Config is the root persisted user configuration schema for ASM-IDE.
 type Config struct {
-	Version        int                 `json:"version"`
-	Theme          string              `json:"theme"`
+	Version int    `json:"version"`
+	Theme   string `json:"theme"`
+	// KeymapPreset selects the shortcut table: KeymapVSCode (default),
+	// KeymapJetBrains or KeymapGDB. Unknown values normalize to KeymapVSCode.
+	KeymapPreset   string              `json:"keymap_preset"`
 	ThemeOverrides map[string]string   `json:"theme_overrides,omitempty"`
 	Accessibility  AccessibilityConfig `json:"accessibility"`
 	Fonts          FontsConfig         `json:"fonts"`
@@ -157,8 +166,9 @@ type Config struct {
 // and the tokyo-night theme.
 func DefaultConfig() Config {
 	return Config{
-		Version: currentSchemaVersion,
-		Theme:   defaultThemeName,
+		Version:      currentSchemaVersion,
+		Theme:        defaultThemeName,
+		KeymapPreset: KeymapVSCode,
 		Accessibility: AccessibilityConfig{
 			UIScale:          defaultUIScale,
 			FocusRingWidthDp: 2.0,
@@ -190,6 +200,21 @@ func (c Config) Clone() Config {
 	out := c
 	out.ThemeOverrides = maps.Clone(c.ThemeOverrides)
 	return out
+}
+
+// KeymapPresets returns the built-in keymap preset IDs in display order.
+func KeymapPresets() []string {
+	return []string{KeymapVSCode, KeymapJetBrains, KeymapGDB}
+}
+
+// normalizeKeymapPreset trims and lower-cases p and falls back to KeymapVSCode
+// for an empty or unknown value, so a hand-edited config never breaks key setup.
+func normalizeKeymapPreset(p string) string {
+	p = strings.ToLower(strings.TrimSpace(p))
+	if slices.Contains(KeymapPresets(), p) {
+		return p
+	}
+	return KeymapVSCode
 }
 
 // FontFor returns the typography configuration for sec, falling back to the
@@ -267,6 +292,7 @@ func Normalize(cfg Config) Config {
 		out.Version = def.Version
 	}
 	out.Theme = cmp.Or(strings.TrimSpace(out.Theme), def.Theme)
+	out.KeymapPreset = normalizeKeymapPreset(out.KeymapPreset)
 
 	out.Accessibility.UIScale = normalizeUIScale(out.Accessibility.UIScale)
 	if isNonFinite(out.Accessibility.FocusRingWidthDp) {

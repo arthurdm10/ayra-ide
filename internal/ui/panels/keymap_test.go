@@ -4,14 +4,17 @@ import (
 	"testing"
 
 	"asm-ide/internal/app"
+	"asm-ide/internal/config"
 
 	"gioui.org/io/key"
 )
 
-func TestParseKeyAllCommands(t *testing.T) {
-	for _, c := range app.Commands() {
-		if _, _, err := parseKey(c.Key); err != nil {
-			t.Errorf("%s: %v", c.ID, err)
+func TestEveryPresetKeyParses(t *testing.T) {
+	for _, preset := range config.KeymapPresets() {
+		for _, b := range app.Bindings(preset) {
+			if _, _, err := parseKey(b.Key); err != nil {
+				t.Errorf("%s %s: %v", preset, b.ID, err)
+			}
 		}
 	}
 }

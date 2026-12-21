@@ -87,14 +87,3 @@ var commands = []Command{
 
 // Commands returns a copy of the command table in display order.
 func Commands() []Command { return append([]Command(nil), commands...) }
-
-// CommandKey returns the shortcut for id, or "" for an unknown command.
-// UI labels read keys through it so a key is never written down twice.
-func CommandKey(id CommandID) string {
-	for _, c := range commands {
-		if c.ID == id {
-			return c.Key
-		}
-	}
-	return ""
-}

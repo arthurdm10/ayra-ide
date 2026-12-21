@@ -118,6 +118,16 @@ line_height_sp = effective_size * section.line_height
 * **Lazy loading & limits:** External font families are parsed from disk only when selected by at least one section. Non-regular files and files larger than `32 MiB` are skipped.
 * **Fallback behavior:** If a configured family is unavailable or fails to parse (or before `fc-list` finishes), the section renders with its built-in fallback (`Go` for `menu` and `workspace`; `Go Mono` for `editor`, `registers`, `stack`, `memory`, and `console`) and records a non-fatal warning.
 
+## Keymap (`keymap_preset`)
+
+`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`); the new keys apply on the next frame.
+
+| Value | Keys |
+| --- | --- |
+| `vscode` (default) | The table in [shortcuts.md](shortcuts.md). |
+| `jetbrains` | Debug keys follow IntelliJ (`F8` step over, `F7` step into, `F9` resume, `Ctrl+F8` breakpoint, `Shift+F10` run). Every command not listed under JetBrains in shortcuts.md keeps its VS Code key. |
+| `gdb` | VS Code keys plus the letters `I` (step into), `O` (step over), `C` (continue) and `F` (step out), active only while the Registers or Stack/Memory/Disassembly panel has focus. |
+
 ## Accessibility (`accessibility`)
 
 | Key | Type | Default | Bounds | Description |

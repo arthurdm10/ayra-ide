@@ -43,22 +43,32 @@ func parseKey(s string) (key.Name, key.Modifiers, error) {
 	}
 }
 
-// commandKeymap parses every command's key. Filters match exact modifiers
-// (Required only), so F5 does not also fire on Shift+F5. The tab commands
-// are left out of promptFilters because an open explorer prompt owns
-// Ctrl+W and Ctrl+N as text-editing keys. A malformed key in the built-in
-// table is a programming error and panics at startup.
-func commandKeymap() (byKey map[shortcut]app.CommandID, filters, promptFilters []event.Filter) {
+// commandKeymap parses every binding of preset. Filters match exact modifiers
+// (Required only), so F5 does not also fire on Shift+F5. A PanelOnly binding
+// gets one filter per tag in panelTags, so its bare letter reaches the
+// dispatcher only while one of those panels holds focus and never while a text
+// field does. The tab commands are left out of promptFilters because an open
+// explorer prompt owns Ctrl+W and Ctrl+N as text-editing keys. A malformed key
+// in the built-in tables is a programming error and panics at startup.
+func commandKeymap(preset string, panelTags []event.Tag) (byKey map[shortcut]app.CommandID, filters, promptFilters []event.Filter) {
 	byKey = map[shortcut]app.CommandID{}
-	for _, c := range app.Commands() {
-		name, mods, err := parseKey(c.Key)
+	for _, b := range app.Bindings(preset) {
+		name, mods, err := parseKey(b.Key)
 		if err != nil {
-			panic(fmt.Sprintf("command %s: %v", c.ID, err))
+			panic(fmt.Sprintf("command %s: %v", b.ID, err))
 		}
-		byKey[shortcut{name, mods}] = c.ID
+		byKey[shortcut{name, mods}] = b.ID
+		if b.PanelOnly {
+			for _, tag := range panelTags {
+				f := key.Filter{Focus: tag, Name: name, Required: mods}
+				filters = append(filters, f)
+				promptFilters = append(promptFilters, f)
+			}
+			continue
+		}
 		f := key.Filter{Name: name, Required: mods}
 		filters = append(filters, f)
-		if c.ID != app.CmdTabClose && c.ID != app.CmdTabNew {
+		if b.ID != app.CmdTabClose && b.ID != app.CmdTabNew {
 			promptFilters = append(promptFilters, f)
 		}
 	}
@@ -66,8 +76,18 @@ func commandKeymap() (byKey map[shortcut]app.CommandID, filters, promptFilters [
 	return byKey, append(filters, esc), append(promptFilters, esc)
 }
 
-// keyLabel returns "label (key)" for toolbar buttons, reading the key from
-// the command table.
-func keyLabel(label string, id app.CommandID) string {
-	return label + " (" + app.CommandKey(id) + ")"
+// keyLabel returns "label (key)" for toolbar buttons under the active keymap
+// preset, or just label when the command has no key.
+func (s *Shell) keyLabel(label string, id app.CommandID) string {
+	if k := app.KeyFor(s.keymapPreset, id); k != "" {
+		return label + " (" + k + ")"
+	}
+	return label
+}
+
+// applyKeymap rebuilds the shortcut tables for preset. It runs at startup and
+// whenever the preset changes, so a switch takes effect on the next frame.
+func (s *Shell) applyKeymap(preset string) {
+	s.keymapPreset = preset
+	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap(preset, []event.Tag{&s.regFocus, &s.subFocus})
 }

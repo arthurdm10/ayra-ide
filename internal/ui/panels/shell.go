@@ -155,6 +155,10 @@ type Shell struct {
 	// Shortcut table built once from app.Commands: the chord to command
 	// lookup, the key filters, and the subset used while an explorer prompt
 	// owns Ctrl+W and Ctrl+N as text keys.
+	keymapPreset string
+	// dispatchHook, when set by a test, receives each command a key routes to
+	// instead of dispatch running it.
+	dispatchHook  func(app.CommandID) bool
 	cmdByKey      map[shortcut]app.CommandID
 	cmdFilters    []event.Filter
 	promptFilters []event.Filter
@@ -248,7 +252,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
-	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap()
+	s.applyKeymap(snap.Config.KeymapPreset)
 
 	s.applyEditorStyle(snap.Config)
 	s.findBar = newFindBar()
@@ -489,6 +493,9 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	}
 	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
 	s.dimTh = dimmedTheme(s.th)
+	if snap.Config.KeymapPreset != s.keymapPreset {
+		s.applyKeymap(snap.Config.KeymapPreset)
+	}
 	s.cfgVersion = snap.ConfigVersion
 	s.knownFonts = fontCount
 	s.bpGutter.SetTheme(s.th)
@@ -545,7 +552,13 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			}
 			continue
 		}
-		if id, ok := s.cmdByKey[shortcut{ke.Name, ke.Modifiers}]; ok && s.dispatch(gtx, id, snap) {
+		id, ok := s.cmdByKey[shortcut{ke.Name, ke.Modifiers}]
+		if ok && s.dispatchHook != nil {
+			// Test seam: record the routed command without running it.
+			s.dispatchHook(id)
+			continue
+		}
+		if ok && s.dispatch(gtx, id, snap) {
 			snap = s.ctrl.Snapshot()
 			changed = true
 		}
