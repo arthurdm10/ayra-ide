@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Program Input** row under the Console: Run and Debug give the program a real terminal, so it can prompt for and read keyboard input. Type a line and press `Enter` to send it, `Ctrl+D` sends end-of-file, and `Escape` returns to the code editor. Interrupt sends `Ctrl+C` to a running program and Stop ends it.
 - Event-driven debugging: Continue no longer blocks the UI, a running program can be paused with the new **Interrupt** toolbar button, and the toolbar only offers the debug actions valid in the current state (Step/Next/Continue while paused, Interrupt while running, Stop while a session is active). GDB console messages appear in the console with a `[gdb]` prefix.
 - Folder workspaces with recursive assembly file tree (`.s`, `.S`, `.asm`, `.inc`), Explorer sidebar (`SectionWorkspace` typography), inline Open Folder / New File / Rename prompts, optional native folder picker (`zenity`/`kdialog`), and CLI `asm-ide [folder|file]` startup.
 - Multi-tab editor with dirty tracking, atomic file saves (`Ctrl+S`), tab switching/closing (`Ctrl+W`, `Ctrl+N`), and session restore (`session.json`).
@@ -23,5 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - V1 architecture & customization design specification (`docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
+### Changed
+- Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
+- `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
+
 ### Fixed
+- Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

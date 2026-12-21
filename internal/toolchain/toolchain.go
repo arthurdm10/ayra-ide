@@ -128,6 +128,41 @@ func Run(parent context.Context, binaryPath string, timeout time.Duration) (*Run
 // errors; errors indicate parent cancellation or failure to start or wait on
 // the binary.
 func RunArgs(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration) (*RunResult, error) {
+	stdout := &limitedBuffer{limit: maxRunOutputBytes}
+	stderr := &limitedBuffer{limit: maxRunOutputBytes}
+	res, err := run(parent, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return nil
+	})
+	if res != nil {
+		res.Stdout = stdout.String()
+		res.Stderr = stderr.String()
+	}
+	return res, err
+}
+
+// RunConsole runs binaryPath with stdin, stdout, and stderr on tty (a pty
+// slave), so the program can prompt for and read interactive input. The
+// child becomes a session leader with tty as its controlling terminal, so
+// 0x03 written to the master interrupts it with SIGINT (reported as
+// ExitCode -1). timeout <= 0 means no limit. RunResult.Stdout and Stderr stay
+// empty: the output is on the terminal. Errors follow RunArgs.
+func RunConsole(ctx context.Context, binaryPath string, args []string, workDir string, tty *os.File, timeout time.Duration) (*RunResult, error) {
+	if tty == nil {
+		return nil, errors.New("console terminal is nil")
+	}
+	return run(ctx, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+		cmd.Stdin = tty
+		cmd.Stdout = tty
+		cmd.Stderr = tty
+		return attachTTY(cmd)
+	})
+}
+
+// run executes binaryPath after setup wires its stdio, mapping timeouts and
+// exit statuses into RunResult as documented on RunArgs.
+func run(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration, setup func(*exec.Cmd) error) (*RunResult, error) {
 	if binaryPath == "" {
 		return nil, errors.New("binary path is empty")
 	}
@@ -145,18 +180,12 @@ func RunArgs(parent context.Context, binaryPath string, args []string, workDir s
 		cmd.Dir = workDir
 	}
 	cmd.WaitDelay = runWaitDelay
-
-	stdout := &limitedBuffer{limit: maxRunOutputBytes}
-	stderr := &limitedBuffer{limit: maxRunOutputBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	if err := setup(cmd); err != nil {
+		return nil, fmt.Errorf("exec binary: %w", err)
+	}
 
 	err := cmd.Run()
-	res := &RunResult{
-		Stdout:   stdout.String(),
-		Stderr:   stderr.String(),
-		Duration: time.Since(start),
-	}
+	res := &RunResult{Duration: time.Since(start)}
 
 	if err != nil {
 		if errors.Is(context.Cause(ctx), errRunTimeout) {

@@ -18,7 +18,10 @@ import (
 // and execution; when the active tab is an .inc header and entry_file is
 // configured, entry_file is built instead (using its open buffer if dirty).
 // Any active debug session is stopped first, and the temporary BuildResult
-// directory is always cleaned up when execution finishes. Calls made while
+// directory is always cleaned up when execution finishes. The program runs on
+// a pseudo-terminal: its output streams into the Console log as "│ " lines,
+// SendConsoleInput feeds its stdin, InterruptDebug sends it ^C, and StopDebug
+// ends it. toolchain.run_timeout_sec 0 means no time limit. Calls made while
 // another background operation is in progress or after Close are ignored.
 func (c *Controller) RunBuildAndExec(src string) {
 	c.mu.Lock()
@@ -93,21 +96,41 @@ func (c *Controller) RunBuildAndExec(src string) {
 		))
 		c.setStatus(statusWarn, "Running...")
 
-		rr, err := toolchain.RunArgs(baseCtx, br.BinaryPath, runArgs, workDir, runTimeout)
+		cs, err := c.openConsole()
+		if err != nil {
+			c.setStatus(statusErr, "Run error")
+			c.AppendLog("[run] cannot open console: " + err.Error())
+			return
+		}
+		runCtx, cancelRun := context.WithCancel(baseCtx)
+		c.mu.Lock()
+		c.console = cs
+		c.runCancel = cancelRun
+		c.mu.Unlock()
+		c.notify()
+
+		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, runArgs, workDir, cs.slave, runTimeout)
+		stopped := runCtx.Err() != nil
+		c.mu.Lock()
+		c.console = nil
+		c.runCancel = nil
+		c.mu.Unlock()
+		cancelRun()
+		// The program's last output must be logged before its exit line.
+		c.endConsole(cs)
+
 		if c.isClosed() {
 			return
 		}
 		if err != nil {
+			if stopped {
+				c.setStatus(statusIdle, "Run stopped")
+				c.AppendLog("[run] stopped")
+				return
+			}
 			c.setStatus(statusErr, "Run error")
 			c.AppendLog("exec error: " + err.Error())
 			return
-		}
-
-		if outLines := splitPrefixedLines(rr.Stdout, "stdout │ "); len(outLines) > 0 {
-			c.AppendLog(outLines...)
-		}
-		if errLines := splitPrefixedLines(rr.Stderr, "stderr │ "); len(errLines) > 0 {
-			c.AppendLog(errLines...)
 		}
 
 		if rr.TimedOut {

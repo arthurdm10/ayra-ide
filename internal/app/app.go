@@ -79,6 +79,10 @@ type StateSnapshot struct {
 	Logs          []string
 	Debug         debug.Snapshot
 
+	// ProgramRunning is true while a Run's binary executes; console input
+	// and Interrupt then go to it.
+	ProgramRunning bool
+
 	WorkspaceRoot string
 	WorkspaceName string
 	Project       workspace.ProjectConfig
@@ -138,6 +142,13 @@ type Controller struct {
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
+
+	// console is the terminal of the live Run or Debug session, where
+	// console input goes. While runCancel is non-nil it belongs to the Run
+	// (which ends it); otherwise to the debug session.
+	console      *consoleSession
+	runCancel    context.CancelFunc // cancels the executing Run; nil otherwise
+	progLineOpen bool               // the last log line is an unfinished program line
 
 	ws          *workspace.Manager
 	sessionPath string
@@ -293,6 +304,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ActiveContent: activeContent,
 		DocVersion:    c.docVersion,
 		Unsaved:       c.unsavedPromptLocked(),
+
+		ProgramRunning: c.runCancel != nil,
 	}
 }
 
@@ -344,21 +357,28 @@ func (c *Controller) AppendLog(lines ...string) {
 
 	c.mu.Lock()
 	c.logs = append(c.logs, lines...)
+	c.progLineOpen = false
+	c.trimLogsLocked()
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// trimLogsLocked caps the log at maxLogLines, dropping the oldest lines.
+func (c *Controller) trimLogsLocked() {
 	if len(c.logs) > maxLogLines {
 		keep := c.logs[len(c.logs)-maxLogLines:]
 		trimmed := make([]string, maxLogLines)
 		copy(trimmed, keep)
 		c.logs = trimmed
 	}
-	c.mu.Unlock()
-
-	c.notify()
 }
 
 // ClearLogs empties the console log buffer and triggers a redraw.
 func (c *Controller) ClearLogs() {
 	c.mu.Lock()
 	c.logs = nil
+	c.progLineOpen = false
 	c.mu.Unlock()
 
 	c.notify()

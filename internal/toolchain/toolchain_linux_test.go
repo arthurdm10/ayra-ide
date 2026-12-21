@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"asm-ide/internal/pty"
 	"asm-ide/internal/toolchain"
 )
 
@@ -364,4 +366,147 @@ func buildLog(br *toolchain.BuildResult) string {
 		return ""
 	}
 	return br.BuildLog
+}
+
+// buildGAS assembles src with the GAS backend, skipping when as/ld are missing.
+func buildGAS(t *testing.T, src string) *toolchain.BuildResult {
+	t.Helper()
+	backend := toolchain.GASBackend{}
+	if !backend.Available() {
+		t.Skip("GNU as/ld not available on PATH")
+	}
+	br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: src})
+	if br != nil {
+		t.Cleanup(func() { _ = br.Cleanup() })
+	}
+	if err != nil {
+		t.Fatalf("build fixture failed: %v\nlog:\n%s", err, buildLog(br))
+	}
+	return br
+}
+
+// openConsole opens a pty and copies everything the master reads into a
+// buffer whose snapshot the returned func reports.
+func openConsole(t *testing.T) (master, slave *os.File, output func() string) {
+	t.Helper()
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatalf("pty.Open: %v", err)
+	}
+	var mu sync.Mutex
+	var out strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			mu.Lock()
+			out.Write(buf[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = slave.Close()
+		_ = master.Close()
+		<-done
+	})
+	return master, slave, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.String()
+	}
+}
+
+const echoStdinSrc = `.intel_syntax noprefix
+.section .bss
+buf: .skip 64
+.section .text
+.global _start
+_start:
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + buf]
+    mov edx, 64
+    syscall
+    mov rdx, rax
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + buf]
+    syscall
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+func TestRunConsoleInteractive(t *testing.T) {
+	br := buildGAS(t, echoStdinSrc)
+	master, slave, output := openConsole(t)
+
+	type result struct {
+		rr  *toolchain.RunResult
+		err error
+	}
+	res := make(chan result, 1)
+	go func() {
+		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, 5*time.Second)
+		res <- result{rr, err}
+	}()
+	if _, err := master.WriteString("abc\n"); err != nil {
+		t.Fatalf("master write: %v", err)
+	}
+
+	var r result
+	select {
+	case r = <-res:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunConsole did not return")
+	}
+	if r.err != nil || r.rr.ExitCode != 0 || r.rr.TimedOut {
+		t.Fatalf("RunConsole = %+v, %v; want exit 0", r.rr, r.err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for strings.Count(output(), "abc") < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := output(); strings.Count(got, "abc") != 2 {
+		t.Fatalf("master output %q, want \"abc\" twice (echo + program)", got)
+	}
+}
+
+func TestRunConsoleCtrlC(t *testing.T) {
+	br := buildGAS(t, ".section .text\n.global _start\n_start:\n    jmp _start\n")
+	master, slave, _ := openConsole(t)
+
+	type result struct {
+		rr  *toolchain.RunResult
+		err error
+	}
+	res := make(chan result, 1)
+	go func() {
+		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, 0)
+		res <- result{rr, err}
+	}()
+
+	// The foreground process group exists only once the child has taken the
+	// terminal, so resend ^C until the run ends.
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case r := <-res:
+			if r.err != nil || r.rr.ExitCode != -1 || r.rr.TimedOut {
+				t.Fatalf("RunConsole after ^C = %+v, %v; want ExitCode -1", r.rr, r.err)
+			}
+			return
+		case <-tick.C:
+			_, _ = master.WriteString("\x03")
+		case <-deadline:
+			t.Fatal("^C did not end the run within 2s")
+		}
+	}
 }

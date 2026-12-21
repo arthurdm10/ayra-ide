@@ -93,7 +93,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 			defer ctrl.Close()
 
 			ctrl.ToggleBreakpoint(3)
-			ctrl.AppendLog("stdout │ Hello from x86-64 Assembly!", "stderr │ sample warning", "[debug] paused at _start")
+			ctrl.AppendLog("│ Hello from x86-64 Assembly!", "│ sample warning", "[debug] paused at _start")
 
 			fonts := uitheme.NewFontRegistry()
 			shell := NewShell(ctrl, fonts)

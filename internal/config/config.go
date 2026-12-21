@@ -32,7 +32,7 @@ const (
 	maxFontSize      float32 = 48.0
 	minLineHeight    float32 = 1.0
 	maxLineHeight    float32 = 2.5
-	minRunTimeoutSec         = 1
+	minRunTimeoutSec         = 0 // 0 means no limit
 	maxRunTimeoutSec         = 120
 	minTabWidth              = 1
 	maxTabWidth              = 16
@@ -126,7 +126,7 @@ type AccessibilityConfig struct {
 // ToolchainConfig holds default assembler selection and program execution limits.
 type ToolchainConfig struct {
 	DefaultAssembler string `json:"default_assembler"`
-	RunTimeoutSec    int    `json:"run_timeout_sec"`
+	RunTimeoutSec    int    `json:"run_timeout_sec"` // seconds a Run may execute; 0 = no limit
 }
 
 // EditorConfig controls indentation behavior in the assembly code editor.

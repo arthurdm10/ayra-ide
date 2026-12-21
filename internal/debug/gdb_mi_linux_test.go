@@ -5,10 +5,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"asm-ide/internal/pty"
 	"asm-ide/internal/toolchain"
 )
 
@@ -347,4 +351,131 @@ func TestGDBStartInvalidWorkDirFailsCleanly(t *testing.T) {
 	if err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
 		t.Fatalf("expected ErrNotActive after failed Start, got %v", err)
 	}
+}
+
+// ptyStdinSrc prompts without a newline, echoes one stdin line as
+// "got:<line>", then spins so the test can interrupt it.
+const ptyStdinSrc = `.intel_syntax noprefix
+.section .data
+prompt: .ascii "Enter:"
+gotmsg: .ascii "got:"
+.section .bss
+buf: .skip 64
+.section .text
+.global _start
+_start:
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + prompt]
+    mov edx, 6
+    syscall
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + buf]
+    mov edx, 64
+    syscall
+    mov r12, rax
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + gotmsg]
+    mov edx, 4
+    syscall
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + buf]
+    mov rdx, r12
+    syscall
+1:  jmp 1b
+`
+
+// TestGDBEngineStdinAndInterruptOnPTY proves the inferior's stdio runs on the
+// pty given as LaunchSpec.TTY: its output (even a partial line written right
+// before a stop) reaches the master, stdin typed there reaches it, and MI stop
+// records still parse because inferior output no longer shares GDB's pipe.
+func TestGDBEngineStdinAndInterruptOnPTY(t *testing.T) {
+	eng, br := gdbFixture(t, ptyStdinSrc)
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatalf("pty.Open: %v", err)
+	}
+	var mu sync.Mutex
+	var out strings.Builder
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			mu.Lock()
+			out.Write(buf[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		eng.Stop()
+		_ = slave.Close()
+		_ = master.Close()
+		<-pumpDone
+	})
+	waitOutput := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			got := out.String()
+			mu.Unlock()
+			if strings.Contains(got, want) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("master output %q does not contain %q within 2s", out.String(), want)
+	}
+
+	// The line right after the prompt write: the stop lands just after the
+	// inferior wrote "Enter:" with no trailing newline.
+	readLine := slices.Index(strings.Split(ptyStdinSrc, "\n"), "    xor eax, eax") + 1
+	ch, snap := startSession(t, eng, LaunchSpec{
+		BinaryPath:  br.BinaryPath,
+		Breakpoints: []Breakpoint{{File: br.SourcePath, Line: readLine}},
+		TTY:         slave.Name(),
+	})
+	if !strings.HasSuffix(snap.File, filepath.Base(br.SourcePath)) {
+		t.Fatalf("entry stop File = %q, want suffix %q", snap.File, filepath.Base(br.SourcePath))
+	}
+
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue to breakpoint failed: %v", err)
+	}
+	if bp := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot; bp.Line != readLine {
+		t.Fatalf("stop after partial-line write at line %d, want %d", bp.Line, readLine)
+	}
+	waitOutput("Enter:")
+
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue failed: %v", err)
+	}
+	if _, err := master.WriteString("ping\n"); err != nil {
+		t.Fatalf("master write: %v", err)
+	}
+	waitOutput("got:ping")
+
+	if err := eng.Interrupt(); err != nil {
+		t.Fatalf("Interrupt failed: %v", err)
+	}
+	if intr := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot; intr.Signal != "SIGINT" {
+		t.Fatalf("interrupt stop Signal = %q, want SIGINT", intr.Signal)
+	}
+	if err := eng.StepInstruction(); err != nil {
+		t.Fatalf("StepInstruction failed: %v", err)
+	}
+	waitEvent(t, ch, EventStopped, 5*time.Second)
+
+	eng.Stop()
+	waitClosed(t, ch, 3*time.Second)
 }

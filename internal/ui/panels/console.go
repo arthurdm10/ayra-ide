@@ -4,11 +4,14 @@ import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/ui/components"
+	"errors"
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
 )
 
@@ -67,9 +70,9 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 							line := snap.Logs[i]
 							l := s.th.Label(config.SectionConsole, font.Normal, line)
 							switch {
-							case strings.HasPrefix(line, "stdout │"):
+							case strings.HasPrefix(line, "│ "):
 								l.Color = p.Success
-							case strings.HasPrefix(line, "stderr │"), strings.Contains(line, "ERROR"):
+							case strings.Contains(line, "ERROR"):
 								l.Color = p.Danger
 							case strings.HasPrefix(line, "[debug]"), strings.HasPrefix(line, "[config]"):
 								l.Color = p.Warning
@@ -80,7 +83,55 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 						})
 					})
 				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.HDivider(gtx, p.Border)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutConsoleInput(gtx, snap)
+				}),
 			)
 		},
 	)
+}
+
+// layoutConsoleInput draws the stdin row of the running program. Enter sends
+// the line, Ctrl+D sends EOF, and Escape (see handleShortcuts) returns focus
+// to the code editor. The pty echoes typed input, so nothing is echoed here.
+func (s *Shell) layoutConsoleInput(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	enabled := snap.ProgramRunning || snap.DebugState != app.DebugIdle
+	hint := "stdin — Enter sends, Ctrl+D sends EOF"
+	if !enabled {
+		hint = "Run or Debug a program to type input"
+		gtx = gtx.Disabled()
+	}
+	for {
+		ev, ok := s.consoleInput.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			s.sendConsole(s.ctrl.SendConsoleInput(s.consoleInput.Text()))
+			s.consoleInput.SetText("")
+		}
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Focus: &s.consoleInput, Name: "D", Required: key.ModCtrl})
+		if !ok {
+			break
+		}
+		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+			s.sendConsole(s.ctrl.SendConsoleEOF())
+		}
+	}
+	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return components.TextField(gtx, s.th, config.SectionConsole, &s.consoleInput, hint)
+	})
+}
+
+// sendConsole logs a failed console write; a program that ended in the
+// meantime is not an error worth reporting.
+func (s *Shell) sendConsole(err error) {
+	if err != nil && !errors.Is(err, app.ErrNoProgram) {
+		s.ctrl.AppendLog("[console] " + err.Error())
+	}
 }

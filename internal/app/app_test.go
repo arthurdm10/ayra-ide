@@ -15,6 +15,7 @@ import (
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
+	"asm-ide/internal/pty"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 )
@@ -984,7 +985,7 @@ func TestControllerRunBuildAndExecSuccess(t *testing.T) {
 	if !strings.Contains(snap.StatusText, "Exited 7") {
 		t.Fatalf("StatusText = %q, want substring %q", snap.StatusText, "Exited 7")
 	}
-	if !slices.Contains(snap.Logs, "stdout │ hello from bin") {
+	if !slices.Contains(snap.Logs, "│ hello from bin") {
 		t.Fatalf("expected stdout log line, logs = %v", snap.Logs)
 	}
 	if !slices.ContainsFunc(snap.Logs, func(ln string) bool { return strings.Contains(ln, "exit code = 7") }) {
@@ -1503,7 +1504,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 		t.Fatal("req.LinkLibc = false, want true")
 	}
 
-	wantOutLine := fmt.Sprintf("stdout │ args=alpha|beta pwd=%s", evalWsDir)
+	wantOutLine := fmt.Sprintf("│ args=alpha|beta pwd=%s", evalWsDir)
 	if !slices.Contains(ctrl.Snapshot().Logs, wantOutLine) {
 		t.Fatalf("expected stdout %q in logs, got %v", wantOutLine, ctrl.Snapshot().Logs)
 	}
@@ -1865,5 +1866,394 @@ func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
 	waitUntil(t, 2*time.Second, "dbg.Stop and buildDir cleanup", func() bool {
 		_, err := os.Stat(buildDir)
 		return dbg.stopCalls.Load() > stopsBefore && errors.Is(err, os.ErrNotExist)
+	})
+}
+
+// runGAS starts a Run of the GAS program src with the real backend and
+// returns its controller; it skips when as/ld are missing.
+func runGAS(t *testing.T, src string, timeoutSec int) *Controller {
+	t.Helper()
+	backend := toolchain.GASBackend{}
+	if !backend.Available() {
+		t.Skip("GNU as/ld not available on PATH")
+	}
+	cfg := config.DefaultConfig()
+	cfg.Toolchain.RunTimeoutSec = timeoutSec
+	ctrl := NewController(cfg, "", "", []toolchain.Backend{backend}, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.RunBuildAndExec(src)
+	return ctrl
+}
+
+func lastLog(c *Controller) string {
+	logs := c.Snapshot().Logs
+	if len(logs) == 0 {
+		return ""
+	}
+	return logs[len(logs)-1]
+}
+
+func logIndex(logs []string, match func(string) bool) int {
+	return slices.IndexFunc(logs, match)
+}
+
+const (
+	gasPromptSrc = `.intel_syntax noprefix
+.section .data
+msg: .ascii "Enter: "
+.section .bss
+buf: .skip 64
+.section .text
+.global _start
+_start:
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + msg]
+    mov edx, 7
+    syscall
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + buf]
+    mov edx, 64
+    syscall
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	gasByeSrc = `.intel_syntax noprefix
+.section .data
+msg: .ascii "bye\n"
+.section .text
+.global _start
+_start:
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + msg]
+    mov edx, 4
+    syscall
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	gasFloodSrc = `.intel_syntax noprefix
+.section .data
+msg: .ascii "x\n"
+.section .text
+.global _start
+_start:
+    mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + msg]
+    mov edx, 2
+    syscall
+    jmp _start
+`
+	// gasReadExitSrc reads stdin once and exits with the byte count.
+	gasReadExitSrc = `.intel_syntax noprefix
+.section .bss
+buf: .skip 64
+.section .text
+.global _start
+_start:
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + buf]
+    mov edx, 64
+    syscall
+    mov rdi, rax
+    mov eax, 60
+    syscall
+`
+	gasSpinSrc = ".section .text\n.global _start\n_start:\n    jmp _start\n"
+)
+
+func TestRunPromptWithoutNewline(t *testing.T) {
+	ctrl := runGAS(t, gasPromptSrc, 5)
+	waitUntil(t, 5*time.Second, `prompt "│ Enter: " shown before input`, func() bool {
+		return lastLog(ctrl) == "│ Enter: "
+	})
+	if !ctrl.Snapshot().ProgramRunning {
+		t.Fatal("ProgramRunning = false while the program waits for input")
+	}
+	if err := ctrl.SendConsoleInput("x"); err != nil {
+		t.Fatalf("SendConsoleInput: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "run completes", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && !s.ProgramRunning && hasLogContaining(s.Logs, "[run] exit code = 0")
+	})
+	if logs := ctrl.Snapshot().Logs; !slices.Contains(logs, "│ Enter: x") {
+		t.Fatalf("expected the echoed input on the prompt line, logs = %q", logs)
+	}
+}
+
+func TestRunLastOutputBeforeExit(t *testing.T) {
+	ctrl := runGAS(t, gasByeSrc, 5)
+	waitUntil(t, 5*time.Second, "run completes", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && hasLogContaining(s.Logs, "[run] exit code")
+	})
+	logs := ctrl.Snapshot().Logs
+	bye := logIndex(logs, func(l string) bool { return l == "│ bye" })
+	exit := logIndex(logs, func(l string) bool { return strings.HasPrefix(l, "[run] exit code = 0") })
+	if bye < 0 || exit < 0 || bye > exit {
+		t.Fatalf(`"│ bye" at %d, exit line at %d; want output before exit, logs = %q`, bye, exit, logs)
+	}
+}
+
+func TestRunOutputFloodBounded(t *testing.T) {
+	ctrl := runGAS(t, gasFloodSrc, 0)
+	waitUntil(t, 5*time.Second, "flood program running", func() bool { return ctrl.Snapshot().ProgramRunning })
+	time.Sleep(time.Second)
+
+	if n := len(ctrl.Snapshot().Logs); n > maxLogLines {
+		t.Fatalf("len(Logs) = %d, want <= %d", n, maxLogLines)
+	}
+	start := time.Now()
+	for range 100 {
+		_ = ctrl.Snapshot()
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("100 Snapshot calls took %v under output flood, want <= 1s", d)
+	}
+
+	ctrl.StopDebug()
+	waitUntil(t, 2*time.Second, "StopDebug ends the run", func() bool {
+		s := ctrl.Snapshot()
+		return !s.ProgramRunning && !s.Busy
+	})
+	if !hasLogContaining(ctrl.Snapshot().Logs, "[run] stopped") {
+		t.Fatalf("expected [run] stopped, logs tail = %q", lastLog(ctrl))
+	}
+}
+
+func TestRunInterruptAndEOF(t *testing.T) {
+	t.Run("interrupt", func(t *testing.T) {
+		ctrl := runGAS(t, gasSpinSrc, 0)
+		waitUntil(t, 5*time.Second, "spin program running", func() bool { return ctrl.Snapshot().ProgramRunning })
+		// ^C reaches the program only once it owns the terminal; repeat it.
+		waitUntil(t, 3*time.Second, "^C ends the run", func() bool {
+			ctrl.InterruptDebug()
+			return !ctrl.Snapshot().ProgramRunning
+		})
+		waitUntil(t, 2*time.Second, "exit logged", func() bool {
+			return hasLogContaining(ctrl.Snapshot().Logs, "[run] exit code = -1")
+		})
+	})
+	t.Run("eof", func(t *testing.T) {
+		ctrl := runGAS(t, gasReadExitSrc, 5)
+		waitUntil(t, 5*time.Second, "reader running", func() bool { return ctrl.Snapshot().ProgramRunning })
+		if err := ctrl.SendConsoleEOF(); err != nil {
+			t.Fatalf("SendConsoleEOF: %v", err)
+		}
+		waitUntil(t, 5*time.Second, "read(0) returns 0 at EOF", func() bool {
+			return hasLogContaining(ctrl.Snapshot().Logs, "[run] exit code = 0")
+		})
+	})
+}
+
+func TestConsoleInputWithoutProgram(t *testing.T) {
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	if err := ctrl.SendConsoleInput("x"); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SendConsoleInput without a program = %v, want ErrNoProgram", err)
+	}
+	if err := ctrl.SendConsoleEOF(); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SendConsoleEOF without a program = %v, want ErrNoProgram", err)
+	}
+
+	ran := runGAS(t, gasByeSrc, 5)
+	waitUntil(t, 5*time.Second, "run completes", func() bool {
+		s := ran.Snapshot()
+		return !s.Busy && hasLogContaining(s.Logs, "[run] exit code")
+	})
+	if err := ran.SendConsoleInput("x"); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("SendConsoleInput after the run = %v, want ErrNoProgram", err)
+	}
+}
+
+func TestAppendProgramOutputPartialLines(t *testing.T) {
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.ClearLogs()
+
+	for _, chunk := range []string{"a", "b\nc", "\n"} {
+		ctrl.appendProgramOutput(chunk)
+	}
+	if got, want := ctrl.Snapshot().Logs, []string{"│ ab", "│ c"}; !slices.Equal(got, want) {
+		t.Fatalf("logs = %q, want %q", got, want)
+	}
+
+	ctrl.ClearLogs()
+	ctrl.appendProgramOutput("p")
+	ctrl.AppendLog("[x]")
+	ctrl.appendProgramOutput("q")
+	if got, want := ctrl.Snapshot().Logs, []string{"│ p", "[x]", "│ q"}; !slices.Equal(got, want) {
+		t.Fatalf("AppendLog must close the open program line: logs = %q, want %q", got, want)
+	}
+
+	ctrl.ClearLogs()
+	ctrl.appendProgramOutput(strings.Repeat("é", 5000))
+	want := []string{"│ " + strings.Repeat("é", maxProgramLineRunes), "│ " + strings.Repeat("é", 5000-maxProgramLineRunes)}
+	if got := ctrl.Snapshot().Logs; !slices.Equal(got, want) {
+		t.Fatalf("5000-rune chunk split into %d lines, want 4096 + 904 runes", len(got))
+	}
+	ctrl.appendProgramOutput("é")
+	if got := ctrl.Snapshot().Logs; len(got) != 2 || got[1] != want[1]+"é" {
+		t.Fatal("the remainder line must stay open")
+	}
+
+	// A line of exactly 4,096 runes whose newline arrives in the next read
+	// must not leave an empty program line behind.
+	ctrl.ClearLogs()
+	ctrl.appendProgramOutput(strings.Repeat("y", maxProgramLineRunes))
+	ctrl.appendProgramOutput("\nz")
+	if got, want := ctrl.Snapshot().Logs, []string{"│ " + strings.Repeat("y", maxProgramLineRunes), "│ z"}; !slices.Equal(got, want) {
+		t.Fatalf("4096-rune line + newline gave %d lines %q..., want 2", len(got), got[len(got)-1])
+	}
+}
+
+func TestCompleteRunePrefix(t *testing.T) {
+	e := []byte("é") // 0xC3 0xA9
+	cases := []struct {
+		in   []byte
+		want int
+	}{
+		{[]byte("ab"), 2},
+		{append([]byte("a"), e[0]), 1},
+		{append([]byte("a"), e...), 3},
+		{[]byte{0xA9}, 1}, // a stray continuation byte is emitted, not carried
+	}
+	for _, tc := range cases {
+		if got := completeRunePrefix(tc.in); got != tc.want {
+			t.Errorf("completeRunePrefix(%x) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+// openFDs counts this process's open file descriptors.
+func openFDs(t *testing.T) int {
+	t.Helper()
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skipf("cannot list /proc/self/fd: %v", err)
+	}
+	return len(ents)
+}
+
+// TestDebugConsoleLifecycle checks that every way a debug session ends
+// closes its console exactly once: no fd stays open and input is refused.
+func TestDebugConsoleLifecycle(t *testing.T) {
+	newCtrl := func(t *testing.T, dbg *fakeDebugEngine) (*Controller, int) {
+		t.Helper()
+		ctrl := NewController(config.DefaultConfig(), "", "",
+			[]toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg, nil)
+		t.Cleanup(ctrl.Close)
+		return ctrl, openFDs(t)
+	}
+	started := func(t *testing.T, ctrl *Controller) {
+		t.Helper()
+		waitUntil(t, 2*time.Second, "debug session stopped at entry", func() bool {
+			return ctrl.Snapshot().DebugState == DebugStopped
+		})
+	}
+	released := func(t *testing.T, ctrl *Controller, base int) {
+		t.Helper()
+		waitUntil(t, 3*time.Second, "console fds closed", func() bool { return openFDs(t) == base })
+		if err := ctrl.SendConsoleInput("x"); !errors.Is(err, ErrNoProgram) {
+			t.Fatalf("SendConsoleInput after the session = %v, want ErrNoProgram", err)
+		}
+	}
+	entry := stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000})
+
+	// Warm up: the first pollable file creates the netpoller's own fds.
+	if m, s, err := pty.Open(); err == nil {
+		_ = s.Close()
+		_ = m.Close()
+	}
+
+	t.Run("exit", func(t *testing.T) {
+		dbg := &fakeDebugEngine{available: true, startEvents: entry}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		started(t, ctrl)
+		tty := dbg.getLastSpec().TTY
+		if !strings.HasPrefix(tty, "/dev/pts/") {
+			t.Fatalf("LaunchSpec.TTY = %q, want /dev/pts/N", tty)
+		}
+		if err := ctrl.SendConsoleInput("x"); err != nil {
+			t.Fatalf("SendConsoleInput during the session: %v", err)
+		}
+		// Play the inferior: write a last line, then exit.
+		inferior, err := os.OpenFile(tty, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatalf("open %s: %v", tty, err)
+		}
+		_, _ = inferior.WriteString("bye\n")
+		_ = inferior.Close()
+		dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 3})
+		waitUntil(t, 3*time.Second, "exit logged", func() bool {
+			return hasLogContaining(ctrl.Snapshot().Logs, "[debug] exited with code 3")
+		})
+		logs := ctrl.Snapshot().Logs
+		bye := logIndex(logs, func(l string) bool { return l == "│ bye" })
+		exit := logIndex(logs, func(l string) bool { return strings.HasPrefix(l, "[debug] exited") })
+		if bye < 0 || bye > exit {
+			t.Fatalf(`"│ bye" at %d, exit line at %d; want output first, logs = %q`, bye, exit, logs)
+		}
+		released(t, ctrl, base)
+	})
+
+	t.Run("channel closed", func(t *testing.T) {
+		dbg := &fakeDebugEngine{available: true, startEvents: entry}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		started(t, ctrl)
+		dbg.closeEvents()
+		released(t, ctrl, base)
+	})
+
+	t.Run("stop", func(t *testing.T) {
+		dbg := &fakeDebugEngine{available: true, startEvents: entry}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		started(t, ctrl)
+		ctrl.StopDebug()
+		released(t, ctrl, base)
+	})
+
+	t.Run("restart", func(t *testing.T) {
+		dbg := &fakeDebugEngine{available: true, startEvents: entry}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		started(t, ctrl)
+		ctrl.RestartDebug("nop\n")
+		waitUntil(t, 2*time.Second, "restarted session", func() bool { return dbg.startCalls.Load() == 2 })
+		started(t, ctrl)
+		waitUntil(t, 3*time.Second, "only the new console stays open", func() bool { return openFDs(t) == base+2 })
+		ctrl.StopDebug()
+		released(t, ctrl, base)
+	})
+
+	t.Run("start failure", func(t *testing.T) {
+		dbg := &fakeDebugEngine{available: true, startErr: errors.New("boom")}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		waitUntil(t, 2*time.Second, "start failure reported", func() bool {
+			return hasLogContaining(ctrl.Snapshot().Logs, "[debug] boom")
+		})
+		released(t, ctrl, base)
+	})
+
+	t.Run("stale start", func(t *testing.T) {
+		gate := make(chan struct{})
+		dbg := &fakeDebugEngine{available: true, startGate: gate, startEvents: entry}
+		ctrl, base := newCtrl(t, dbg)
+		ctrl.StartDebug("nop\n")
+		waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
+		ctrl.StopDebug()
+		close(gate)
+		waitUntil(t, 2*time.Second, "aborted launch released busy", func() bool { return !ctrl.Snapshot().Busy })
+		released(t, ctrl, base)
 	})
 }

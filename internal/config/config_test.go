@@ -87,8 +87,13 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 	if normZero.Toolchain.DefaultAssembler != "gas" {
 		t.Errorf("Normalize DefaultAssembler(unknown) = %q, want %q", normZero.Toolchain.DefaultAssembler, "gas")
 	}
-	if normZero.Toolchain.RunTimeoutSec != 1 {
-		t.Errorf("Normalize RunTimeoutSec(0) = %d, want 1", normZero.Toolchain.RunTimeoutSec)
+	if normZero.Toolchain.RunTimeoutSec != 0 {
+		t.Errorf("Normalize RunTimeoutSec(0) = %d, want 0 (no limit)", normZero.Toolchain.RunTimeoutSec)
+	}
+	negTimeout := def.Clone()
+	negTimeout.Toolchain.RunTimeoutSec = -1
+	if got := Normalize(negTimeout).Toolchain.RunTimeoutSec; got != 0 {
+		t.Errorf("Normalize RunTimeoutSec(-1) = %d, want 0", got)
 	}
 	if normZero.Editor.TabWidth != 1 {
 		t.Errorf("Normalize TabWidth(0) = %d, want 1", normZero.Editor.TabWidth)

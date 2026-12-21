@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ToggleRegisterDecimal switches register formatting between hexadecimal and
@@ -143,6 +144,14 @@ func (c *Controller) StartDebug(src string) {
 		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
 		defer cancelStart()
 
+		cs, err := c.openConsole()
+		if err != nil {
+			_ = br.Cleanup()
+			c.setStatus(statusErr, "Debug start failed")
+			c.AppendLog("[debug] cannot open console: " + err.Error())
+			return
+		}
+
 		launchBPs := make([]debug.Breakpoint, len(bps))
 		for i, l := range bps {
 			launchBPs[i] = debug.Breakpoint{File: br.SourcePath, Line: l}
@@ -157,10 +166,12 @@ func (c *Controller) StartDebug(src string) {
 			Breakpoints: launchBPs,
 			Args:        runArgs,
 			WorkDir:     workDir,
+			TTY:         cs.slave.Name(),
 			Syntax:      syntax,
 			StopAtMain:  req.LinkLibc,
 		})
 		if err != nil {
+			c.endConsole(cs)
 			_ = br.Cleanup()
 			if c.isDebugGenStale(gen) {
 				return
@@ -176,13 +187,15 @@ func (c *Controller) StartDebug(src string) {
 			// StopDebug (or a newer action) raced the launch: end the session
 			// it could not see. busy is still held, so no newer session exists.
 			dbg.Stop()
+			c.endConsole(cs)
 			_ = br.Cleanup()
 			return
 		}
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
+		c.console = cs
 		launched = true
-		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br) })
+		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
 		c.mu.Unlock()
 	})
 	c.mu.Unlock()
@@ -194,7 +207,12 @@ func (c *Controller) StartDebug(src string) {
 // until the channel closes. Events from a superseded session (stale gen) are
 // drained and ignored. It never calls dbg.Stop: the engine has one session
 // slot, so a late Stop here could end a newer session.
-func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult) {
+//
+// It owns the session's console cs and ends it exactly once: at exit before
+// the exit line is logged, or when the channel closes (every Stop path) or
+// the controller shuts down.
+func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult, cs *consoleSession) {
+	defer func() { c.endConsole(cs) }()
 	var partial strings.Builder // GDB splits console text across records
 	exited := false
 	for {
@@ -250,7 +268,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 		case debug.EventExited:
 			exited = true
-			cleanup = c.endDebugLocked(br)
+			cleanup = c.endDebugLocked(br, cs)
 			c.statusKind = statusOk
 			c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
 		}
@@ -260,6 +278,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			_ = cleanup.Cleanup()
 		}
 		if ev.Kind == debug.EventExited {
+			// The program's last output must be logged before its exit line.
+			c.endConsole(cs)
+			cs = nil
 			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
 			if ev.Text != "" {
 				msg += " (" + ev.Text + ")"
@@ -281,7 +302,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		c.mu.Unlock()
 		return
 	}
-	cleanup := c.endDebugLocked(br)
+	cleanup := c.endDebugLocked(br, cs)
 	c.statusKind = statusErr
 	c.statusText = "Debugger terminated"
 	c.mu.Unlock()
@@ -292,8 +313,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 }
 
 // endDebugLocked returns the controller to DebugIdle after the session behind
-// br ended on its own, and returns br for cleanup if it is still tracked.
-func (c *Controller) endDebugLocked(br *toolchain.BuildResult) *toolchain.BuildResult {
+// br and cs ended on its own, and returns br for cleanup if it is still
+// tracked. It stops routing input to cs; the caller ends cs.
+func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSession) *toolchain.BuildResult {
+	if c.console == cs {
+		c.console = nil
+	}
 	c.debugState = DebugIdle
 	c.activeLine = 0
 	c.debugSnap = debug.Snapshot{}
@@ -359,10 +384,18 @@ func (c *Controller) StepDebug(action string) {
 	c.notify()
 }
 
-// InterruptDebug asynchronously pauses a running target; the pause arrives as
-// a stop event. It is ignored unless the state is DebugRunning.
+// InterruptDebug asynchronously pauses a running debug target; the pause
+// arrives as a stop event. While a Run executes it sends ^C to the program's
+// terminal instead. It is ignored otherwise.
 func (c *Controller) InterruptDebug() {
 	c.mu.Lock()
+	if c.runCancel != nil {
+		cs := c.console
+		c.mu.Unlock()
+		_ = cs.master.SetWriteDeadline(time.Now().Add(consoleWriteTimeout))
+		_, _ = cs.master.WriteString("\x03")
+		return
+	}
 	if c.closed || c.debugState != DebugRunning || c.dbg == nil {
 		c.mu.Unlock()
 		return
@@ -383,10 +416,13 @@ func (c *Controller) RestartDebug(src string) {
 	c.StartDebug(src)
 }
 
-// StopDebug terminates any active debug session, clears debugger state,
-// removes its tracked build directory, and signals a redraw.
+// StopDebug terminates any active debug session or executing Run, clears
+// debugger state, removes its tracked build directory, and signals a redraw.
 func (c *Controller) StopDebug() {
 	c.mu.Lock()
+	if c.runCancel != nil {
+		c.runCancel()
+	}
 	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.statusKind = statusIdle
 	c.statusText = "Debug stopped"
@@ -414,6 +450,11 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.activeLine = 0
 	c.debugSnap = debug.Snapshot{}
 	c.debugBuild = nil
+	if c.runCancel == nil {
+		// Input stops going to the debug console; its consumer ends it once
+		// the stopped session's channel closes.
+		c.console = nil
+	}
 	if wasDebugging {
 		c.statusKind = statusIdle
 		c.statusText = "Ready"

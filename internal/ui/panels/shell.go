@@ -72,6 +72,9 @@ type Shell struct {
 	btnSave      widget.Clickable
 	btnClearLogs widget.Clickable
 
+	// consoleInput is the Console's stdin row for the running program.
+	consoleInput widget.Editor
+
 	// Scrollable panel lists
 	regList     widget.List
 	stackList   widget.List
@@ -131,6 +134,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
+	s.consoleInput.SingleLine = true
+	s.consoleInput.Submit = true
 
 	s.applyEditorStyle(snap.Config)
 	s.editor.SetText(snap.ActiveContent)
@@ -344,6 +349,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		case key.NameEscape:
 			if s.settings.Open() {
 				s.settings.SetOpen(false)
+			} else if gtx.Focused(&s.consoleInput) {
+				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			} else if s.explorer != nil {
 				s.explorer.ClosePrompt()
 			}
