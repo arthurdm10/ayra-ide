@@ -33,7 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
 
 ### Fixed
-- Program arguments containing spaces or shell characters (such as `$` or `*`) reach the program unchanged on GDB 12 to 16, where they were split at spaces.
+- Program arguments containing spaces or shell characters (such as `$` or `*`) reach the program unchanged on GDB 12 to 16, where they were split at spaces. Launching no longer depends on your login shell: GDB starts the program through `/bin/sh`, and the program still sees your own `SHELL` value.
 - Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while starting` instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

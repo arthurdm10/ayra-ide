@@ -242,6 +242,53 @@ func TestStartupCommands(t *testing.T) {
 	}
 }
 
+func TestPinShell(t *testing.T) {
+	tests := []struct {
+		name        string
+		environ     []string
+		wantEnv     []string
+		wantRestore string
+	}{
+		{
+			name:        "unset",
+			environ:     []string{"A=1"},
+			wantEnv:     []string{"A=1", "SHELL=/bin/sh"},
+			wantRestore: `-interpreter-exec console "unset environment SHELL"`,
+		},
+		{
+			name:        "replaced and restored",
+			environ:     []string{"SHELL=/usr/bin/fish", "A=1"},
+			wantEnv:     []string{"A=1", "SHELL=/bin/sh"},
+			wantRestore: `-interpreter-exec console "set environment SHELL=/usr/bin/fish"`,
+		},
+		{
+			name:        "every duplicate dropped, last one restored",
+			environ:     []string{"SHELL=/a", "SHELL=/b c"},
+			wantEnv:     []string{"SHELL=/bin/sh"},
+			wantRestore: `-interpreter-exec console "set environment SHELL=/b c"`,
+		},
+		{
+			name:        "value with quote and backslash is escaped",
+			environ:     []string{`SHELL=/x"y\z`},
+			wantEnv:     []string{"SHELL=/bin/sh"},
+			wantRestore: `-interpreter-exec console "set environment SHELL=/x\"y\\z"`,
+		},
+		{
+			name:    "value with a newline cannot be restored",
+			environ: []string{"SHELL=/a\nb"},
+			wantEnv: []string{"SHELL=/bin/sh"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env, restore := pinShell(tc.environ)
+			if !slices.Equal(env, tc.wantEnv) || restore != tc.wantRestore {
+				t.Fatalf("pinShell(%q) = %q, %q\nwant %q, %q", tc.environ, env, restore, tc.wantEnv, tc.wantRestore)
+			}
+		})
+	}
+}
+
 func TestEntryCommands(t *testing.T) {
 	if got := entryCommands(LaunchSpec{}); !slices.Equal(got, []string{`-interpreter-exec console "starti"`}) {
 		t.Fatal(got)

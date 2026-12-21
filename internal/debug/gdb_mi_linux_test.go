@@ -337,11 +337,18 @@ _start:
 	}
 }
 
-// TestGDBStartArgsSurviveShell checks that shell metacharacters in an argument
-// reach the program verbatim: argv[1] must keep its exact length.
-func TestGDBStartArgsSurviveShell(t *testing.T) {
-	const arg = `a b"c\d$HOME*;'e`
-	const argvLenExitSrc = `.intel_syntax noprefix
+// TestGDBStartIgnoresLoginShell checks that launching does not depend on the
+// user's SHELL: with a SHELL that cannot run anything, the program still stops
+// at its entry point, argv[1] arrives byte for byte (shell metacharacters
+// included), and the program still sees the original SHELL value.
+func TestGDBStartIgnoresLoginShell(t *testing.T) {
+	const (
+		shell = "/bin/false"
+		arg   = `a b"c\d$HOME*;'e`
+	)
+	t.Setenv("SHELL", shell)
+	// Exit code: len(argv[1]) plus 64 when envp contains "SHELL=/bin/false".
+	const src = `.intel_syntax noprefix
 .section .text
 .global _start
 _start:
@@ -351,21 +358,52 @@ _start:
     je 2f
     inc rdi
     jmp 1b
-2:  mov rax, 60
+2:  mov rax, [rsp]
+    lea rbx, [rsp+rax*8+16]
+3:  mov rsi, [rbx]
+    test rsi, rsi
+    jz 5f
+    lea rdx, [rip+want]
+    mov ecx, 17
+    mov r8, rsi
+    mov r9, rdx
+4:  mov al, [r8]
+    cmp al, [r9]
+    jne 6f
+    inc r8
+    inc r9
+    dec ecx
+    jnz 4b
+    add rdi, 64
+    jmp 5f
+6:  add rbx, 8
+    jmp 3b
+5:  mov rax, 60
     syscall
+.section .rodata
+want: .asciz "SHELL=/bin/false"
 `
-	eng, br := gdbFixture(t, argvLenExitSrc)
+	eng, br := gdbFixture(t, src)
 
-	ch, _ := startSession(t, eng, LaunchSpec{
+	ch, snap := startSession(t, eng, LaunchSpec{
 		BinaryPath: br.BinaryPath,
 		Args:       []string{arg},
 		WorkDir:    t.TempDir(),
 	})
+	ef, err := elf.Open(br.BinaryPath)
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	entry := ef.Entry
+	_ = ef.Close()
+	if snap.StopReason != "entry" || snap.RIP != entry {
+		t.Fatalf("initial stop = reason %q rip 0x%x, want entry 0x%x", snap.StopReason, snap.RIP, entry)
+	}
 	if err := eng.Continue(); err != nil {
 		t.Fatalf("Continue failed: %v", err)
 	}
-	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != len(arg) {
-		t.Fatalf("len(argv[1]) = %d, want %d", ev.ExitCode, len(arg))
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != len(arg)+64 {
+		t.Fatalf("exit code = %d, want %d (len(argv[1]) + 64 for the original SHELL)", ev.ExitCode, len(arg)+64)
 	}
 }
 

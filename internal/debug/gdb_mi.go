@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const (
@@ -199,6 +200,8 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
 	configureProcessGroup(cmd)
+	var restoreShell string
+	cmd.Env, restoreShell = pinShell(os.Environ())
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -270,6 +273,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	for _, mi := range startupCommands(spec) {
 		if err := run(mi); err != nil && !optionalStartup(mi) {
 			return fail(fmt.Errorf("gdb setup %q: %w", mi, err))
+		}
+	}
+
+	if restoreShell != "" {
+		if err := run(restoreShell); err != nil {
+			return fail(fmt.Errorf("restore SHELL for the program: %w", err))
 		}
 	}
 
@@ -671,6 +680,35 @@ func startupCommands(spec LaunchSpec) []string {
 		cmds = append(cmds, "-inferior-tty-set "+miQuote(spec.TTY))
 	}
 	return cmds
+}
+
+// pinShell returns environ with SHELL forced to /bin/sh, plus the console
+// command that gives the debugged program its original SHELL back (empty when
+// the original cannot be passed on a single CLI line).
+//
+// GDB starts the program through the SHELL of its own process, and miExecArg
+// quotes arguments for POSIX sh only. Pinning keeps launches independent of
+// the login shell (fish, nushell, or a wrapper that execs twice would break
+// them). GDB copies its environment for the program at startup, so the program
+// would otherwise see /bin/sh; the restore command undoes that.
+func pinShell(environ []string) (env []string, restore string) {
+	env = make([]string, 0, len(environ)+1)
+	orig, found := "", false
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "SHELL="); ok {
+			orig, found = v, true
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "SHELL=/bin/sh")
+	switch {
+	case !found:
+		restore = `-interpreter-exec console "unset environment SHELL"`
+	case !strings.ContainsFunc(orig, unicode.IsControl):
+		restore = "-interpreter-exec console " + miQuote("set environment SHELL="+orig)
+	}
+	return env, restore
 }
 
 // optionalStartup reports whether a failing startup command may be ignored.
