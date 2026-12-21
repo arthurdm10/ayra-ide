@@ -20,6 +20,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Ctrl+S`, `Ctrl+F5`, and `F5` still use the active tab. A key press handled in the same frame as a stop that switched tabs saves or runs the newly active file, not the one on screen. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
 - **Upgrade path:** pass the shown tab ID through these commands, like `UpdateTabContent` and `ToggleBreakpoint` take one now.
 
+## EOL history inlays are drawn as overlays
+
+- **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).
+- **What was done (Milestone 8, Task 3):** gvcode v0.8.2 has no inlay or virtual-text decoration, so the register and flag delta after each stepped line (`← RAX=0x1 ZF=1`) is painted over the editor after `Editor.Layout`. Each inlay starts 16 dp right of the line's last character, found with `TextView.RuneCoords`, and is clipped to the text area.
+- **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay and never one cut mid-word. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
+- **Upgrade path:** a native `InlayText` decoration in gvcode, or a fork through a `replace` directive.
+
 ## Steady caret is an overlay
 
 - **Where:** `internal/ui/panels/editor.go` (`paintSteadyCaret`), `internal/ui/components/primitives.go` (`TextField`, `SteadyCaretRect`).

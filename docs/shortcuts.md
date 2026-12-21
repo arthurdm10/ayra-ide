@@ -101,3 +101,4 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - `●` Breakpoint (click the breakpoint gutter or press `F9` to toggle).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).
+- `✓` Executed line: the debugger has stopped on it this session (click Clear Cov in the editor info bar to reset).

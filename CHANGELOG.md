@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Reverse stepping on top of GDB `record full`: `Rec` toggles recording, and `←Step`, `←Next` and `←Cont` (`Alt+F11`, `Alt+F10`, `Alt+F5`) run `rsi`, `rni` and reverse-continue. A 200,000-instruction cap, the start of the log, and instructions GDB cannot record (some AVX/VEX and FMA forms) end live reverse stepping with a plain message and leave the stop history browsable read-only. GDB 16–18 cannot resume after an unrecordable instruction, so restart the session there.
+- Stop-snapshot history: a 256-stop ring buffer behind a `History` inspector tab, `◀ Older` / `Newer ▶` / `Live` navigation with a `HISTORY` banner while a past stop is shown, and end-of-line inlays in the editor listing the registers and flags each stop changed (`Inlays` toggle).
+- "Why Flag Changed" banner: after a single forward step it explains each changed flag in plain language (for example `ZF=1` after `cmp rax, 0`).
+- Executed-line coverage: a `✓` gutter mark on every line the debugger has stopped on, and a `Clear Cov` button.
+- Telescoping stack: each stack slot shows its pointer class (`[code]`, `[stack]`, `[heap]`, `[data]`, `[rodata]`, `[vdso]`) and up to two dereference hops with symbols and a text preview, plus a `VMMap` inspector tab listing `/proc/<pid>/maps`.
+- Register-pointer coloring in the Memory tab: byte groups that `RSP`, `RBP`, `RSI` or `RDI` point into are bold on a highlight fill with a `[RSP,RDI]` row tag, and `RSI` / `RDI` join the jump buttons.
+- The inspector tab strip scrolls when its tabs do not fit a narrow inspector.
 - Bundled zero-libc dual-syntax Linux x86-64 I/O includes (`io64.inc` for NASM and `io64.s` for GAS `.intel_syntax noprefix`) providing `PRINT_DEC`, `PRINT_HEX`, `PRINT_STRING`, `GET_DEC`, and `NEWLINE` via a trailing `-I` directory that user workspace files can shadow.
 - Plain-language crash explainer banner and `[crash]` Console logs built from `$_siginfo` (`si_code` / `si_addr`), `/proc/<pid>/maps`, and the faulting instruction (covering `SIGSEGV` null/stack/permission faults, `SIGFPE`, `SIGILL`, `SIGBUS`, and `SIGABRT`).
 - Syscall catchpoints (`Syscall` toolbar toggle via `catch syscall`) with entry/return banners annotated using Linux x86-64 ABI parameter names and `-errno` decoding, plus `→Sys` (Continue until Syscall) and `→Call` (Continue until Call) controls.
