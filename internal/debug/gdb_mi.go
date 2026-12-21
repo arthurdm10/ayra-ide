@@ -134,6 +134,7 @@ type gdbSession struct {
 	recordMsg       string
 	atHistoryStart  bool // reverse execution is parked at the oldest recorded instruction
 	lastExecReverse bool // the in-flight or last exec command ran with --reverse
+	lastExecSingle  bool // the last exec was one forward instruction, so the stop's flag delta is that instruction's
 	capturingInfo   bool // handleRecord is collecting `info record` console output
 	infoRecordText  strings.Builder
 	recordUnsupMsg  string // GDB's text for the last unrecordable instruction
@@ -683,6 +684,9 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		return err
 	}
 	if rec.Class == "running" {
+		s.recordMu.Lock()
+		s.lastExecReverse, s.atHistoryStart, s.lastExecSingle = false, false, false
+		s.recordMu.Unlock()
 		s.running.Store(true)
 		s.gatherMu.Lock()
 		s.shadow.invalidate("shadow stack cleared by GDB console")
@@ -742,10 +746,12 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	s.sawRecordUnsup.Store(false)
 	s.recordMu.Lock()
 	s.recordUnsupMsg = ""
-	if !strings.Contains(mi, "--reverse") {
+	reverse := strings.Contains(mi, "--reverse")
+	if !reverse {
 		s.lastExecReverse = false
 		s.atHistoryStart = false
 	}
+	s.lastExecSingle = !reverse && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
 	s.recordMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
@@ -1592,7 +1598,14 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 	snap.CurrentInsn = currentInsn
-	snap.PreviousInsn = s.lastInsnText
+	s.recordMu.Lock()
+	single := s.lastExecSingle
+	s.recordMu.Unlock()
+	// Only a lone forward instruction owns the flag delta; after a reverse step,
+	// Continue, Step Out, or a `next` over a call the delta spans other code.
+	if single && !strings.HasPrefix(strings.ToLower(s.lastInsnText), "call") {
+		snap.PreviousInsn = s.lastInsnText
+	}
 	if !preserveDelta {
 		s.lastInsnText = currentInsn
 	}

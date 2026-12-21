@@ -1950,3 +1950,46 @@ _start:
 		}
 	})
 }
+
+// PreviousInsn feeds "Why Flag Changed", so it may only name an instruction
+// when the stop was exactly one forward instruction away from the last one.
+func TestGDBEngineExecKindAttribution(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov rax, 1
+    add rax, 2
+    sub rax, 3
+    nop
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	if err := eng.SetRecording(true); err != nil {
+		t.Fatalf("SetRecording(true): %v", err)
+	}
+	waitEvent(t, ch, EventStopped, 5*time.Second)
+
+	fwd := stepWait(t, ch, eng.StepInstruction)
+	if !strings.Contains(fwd.PreviousInsn, "mov") || !strings.Contains(fwd.CurrentInsn, "add") {
+		t.Fatalf("forward step Previous/Current = %q / %q, want mov / add", fwd.PreviousInsn, fwd.CurrentInsn)
+	}
+	stepWait(t, ch, eng.StepInstruction)
+
+	back := stepWait(t, ch, eng.ReverseStepInstruction)
+	if back.PreviousInsn != "" {
+		t.Fatalf("reverse step PreviousInsn = %q, want empty (the delta runs backward)", back.PreviousInsn)
+	}
+	atStart := stepWait(t, ch, eng.ReverseContinue)
+	if atStart.PreviousInsn != "" || !atStart.Record.AtHistoryStart {
+		t.Fatalf("reverse continue = previous %q record %+v, want empty previous at history start", atStart.PreviousInsn, atStart.Record)
+	}
+
+	// A console-driven forward step is not a tracked exec, yet it must still
+	// lift the history-start guard and must not be attributed to one insn.
+	console := stepWait(t, ch, func() error { return eng.EvalConsole("stepi") })
+	if console.PreviousInsn != "" || console.Record.AtHistoryStart {
+		t.Fatalf("console stepi = previous %q record %+v, want empty previous and a lifted history-start guard", console.PreviousInsn, console.Record)
+	}
+	stepWait(t, ch, eng.ReverseStepInstruction) // fails with ErrNoHistory while the guard is stale
+}
