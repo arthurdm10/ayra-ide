@@ -4,8 +4,10 @@ import (
 	"asm-ide/internal/debug"
 	"cmp"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -61,6 +63,178 @@ func (c *Controller) HasBreakpoint(id string, line0 int) bool {
 	defer c.mu.Unlock()
 	_, ok := c.breakpoints[id][line0+1]
 	return ok
+}
+
+// ToggleAddressBreakpoint toggles an instruction-address breakpoint for the
+// active debug session. If GDB rejects the address (e.g. ErrMidInstruction),
+// the toggle is rolled back and the error is logged.
+func (c *Controller) ToggleAddressBreakpoint(addr uint64) {
+	if addr == 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugState == DebugIdle || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	_, wasSet := c.addrBPs[addr]
+	if wasSet {
+		delete(c.addrBPs, addr)
+	} else {
+		c.addrBPs[addr] = struct{}{}
+	}
+	gen := c.debugGen
+	c.wg.Go(func() { c.syncAddressBreakpoints(gen, addr, wasSet) })
+	c.mu.Unlock()
+	c.notify()
+}
+
+// syncAddressBreakpoints serializes address-breakpoint updates on bpSyncMu and
+// re-reads c.addrBPs under c.mu so rapid toggles cannot overwrite GDB with a
+// stale set. On failure it rolls back addr only if no later toggle flipped it.
+func (c *Controller) syncAddressBreakpoints(gen, addr uint64, wasSet bool) {
+	c.bpSyncMu.Lock()
+	defer c.bpSyncMu.Unlock()
+
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	dbg := c.dbg
+	addrs := slices.Sorted(maps.Keys(c.addrBPs))
+	c.mu.Unlock()
+
+	err := dbg.SetAddressBreakpoints(addrs)
+	if err == nil || errors.Is(err, debug.ErrNotActive) || c.isDebugGenStale(gen) {
+		return
+	}
+	failed := parseFailedAddrBPs(err)
+	c.mu.Lock()
+	if !c.closed && c.debugGen == gen {
+		if len(failed) > 0 {
+			for _, fa := range failed {
+				if slices.Contains(addrs, fa) {
+					delete(c.addrBPs, fa)
+				} else {
+					c.addrBPs[fa] = struct{}{}
+				}
+			}
+		} else {
+			_, currentlySet := c.addrBPs[addr]
+			if currentlySet == !wasSet {
+				if wasSet {
+					c.addrBPs[addr] = struct{}{}
+				} else {
+					delete(c.addrBPs, addr)
+				}
+			}
+		}
+	}
+	c.mu.Unlock()
+	c.AppendLog(splitPrefixedLines(err.Error(), "[debug] address breakpoint ")...)
+}
+
+func parseFailedAddrBPs(err error) []uint64 {
+	var out []uint64
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		line = strings.TrimSpace(line)
+		hexPart, _, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(hexPart, "0x") || strings.HasPrefix(hexPart, "0X") {
+			if v, pErr := strconv.ParseUint(hexPart[2:], 16, 64); pErr == nil && v != 0 {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+// ToggleDisasmBreakpoint toggles a breakpoint on a disassembled instruction:
+// if the line maps to an open source document, it toggles the unified source
+// breakpoint; otherwise it toggles an instruction-address breakpoint.
+func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
+	if line.File != "" && line.Line > 0 {
+		c.mu.Lock()
+		docID, mapped := docForFile(line.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+		if mapped {
+			_, mapped = c.ws.DocumentByID(docID)
+		}
+		c.mu.Unlock()
+		if mapped {
+			c.ToggleBreakpoint(docID, line.Line-1)
+			return
+		}
+	}
+	c.ToggleAddressBreakpoint(line.Address)
+}
+
+// effectiveBreakpointAddrsLocked reconciles the last stop snapshot's resolved
+// breakpoint addresses with live source and address breakpoint toggles so the
+// Disasm panel updates immediately while paused.
+func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
+	if c.debugState == DebugIdle {
+		return nil
+	}
+	type srcLoc struct {
+		docID string
+		line  int
+	}
+	addrToLoc := make(map[uint64]srcLoc)
+	firstAddrForLoc := make(map[srcLoc]uint64)
+	for _, dl := range c.debugSnap.Disasm {
+		if dl.Address == 0 || dl.File == "" || dl.Line <= 0 {
+			continue
+		}
+		if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok {
+			loc := srcLoc{docID: docID, line: dl.Line}
+			addrToLoc[dl.Address] = loc
+			if _, exists := firstAddrForLoc[loc]; !exists {
+				firstAddrForLoc[loc] = dl.Address
+			}
+		}
+	}
+
+	seen := make(map[uint64]struct{}, len(c.debugSnap.BreakpointAddrs)+len(c.addrBPs))
+	seenLoc := make(map[srcLoc]struct{})
+	for _, addr := range c.debugSnap.BreakpointAddrs {
+		if addr == 0 {
+			continue
+		}
+		if loc, ok := addrToLoc[addr]; ok {
+			if _, set := c.breakpoints[loc.docID][loc.line]; set {
+				seen[addr] = struct{}{}
+				seenLoc[loc] = struct{}{}
+			}
+			continue
+		}
+		if _, wasAddrBP := c.stopAddrBPs[addr]; wasAddrBP {
+			continue
+		}
+		seen[addr] = struct{}{}
+	}
+	for addr := range c.addrBPs {
+		if addr != 0 {
+			seen[addr] = struct{}{}
+			if loc, ok := addrToLoc[addr]; ok {
+				seenLoc[loc] = struct{}{}
+			}
+		}
+	}
+	for loc, firstAddr := range firstAddrForLoc {
+		if _, already := seenLoc[loc]; already {
+			continue
+		}
+		if _, set := c.breakpoints[loc.docID][loc.line]; set {
+			seen[firstAddr] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // syncBreakpoints sends the current breakpoint set to the debug session gen.

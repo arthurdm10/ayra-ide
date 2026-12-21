@@ -105,7 +105,7 @@ func CompactButtonWithIcon(
 	accent color.NRGBA,
 	filled bool,
 ) layout.Dimensions {
-	iconSz := unit.Dp(float32(th.Section(sec).Size) * 1.15)
+	iconSz := th.Section(sec).Size * 1.15
 	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -191,7 +191,7 @@ func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection,
 // IconPill renders a compact rounded badge containing a single vector icon
 // sized to sec's text size.
 func IconPill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, id IconID, bg, fg color.NRGBA) layout.Dimensions {
-	iconSz := unit.Dp(float32(th.Section(sec).Size))
+	iconSz := th.Section(sec).Size
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			sz := gtx.Constraints.Min

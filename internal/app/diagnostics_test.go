@@ -250,3 +250,35 @@ func TestOpenFolderClearsDiagnostics(t *testing.T) {
 		t.Fatalf("DiagVersion did not advance (%d -> %d)", s1.DiagVersion, s2.DiagVersion)
 	}
 }
+
+func TestGotoDiagnosticMissingTabDoesNotArmReveal(t *testing.T) {
+	staged := filepath.Join(t.TempDir(), "main.s")
+	backend := &fakeBackend{
+		kind:      toolchain.KindGAS,
+		available: true,
+		buildFn: func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+			return &toolchain.BuildResult{
+				Assembler:  toolchain.KindGAS,
+				SourcePath: staged,
+				BuildLog:   staged + ":2: Error: bad op\n",
+			}, errors.New("assemble failed")
+		},
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, nil, nil)
+	defer ctrl.Close()
+
+	scratch := ctrl.NewScratchTab("")
+	before := runBuildAndWait(t, ctrl)
+	if len(before.Diagnostics) != 1 || before.Diagnostics[0].DocID != scratch.ID {
+		t.Fatalf("expected scratch diagnostic, got %+v", before.Diagnostics)
+	}
+	if !ctrl.CloseTab(scratch.ID) {
+		t.Fatalf("CloseTab(%s) returned false", scratch.ID)
+	}
+
+	ctrl.GotoDiagnostic(0)
+	after := ctrl.Snapshot()
+	if after.Reveal.Seq != before.Reveal.Seq {
+		t.Fatalf("Reveal.Seq advanced %d -> %d for closed scratch tab", before.Reveal.Seq, after.Reveal.Seq)
+	}
+}

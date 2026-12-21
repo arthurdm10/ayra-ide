@@ -296,3 +296,45 @@ func TestConflictPromptLabels(t *testing.T) {
 		t.Fatalf("defaultFocus on conflict = %p, want btnCancel %p", got, &u.btnCancel)
 	}
 }
+
+func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "main.s opened", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "main.s"
+	})
+	scratch := ctrl.NewScratchTab("")
+	ctrl.UpdateTabContent(scratch.ID, "keep me\n")
+	if ctrl.CloseTab(scratch.ID) {
+		t.Fatal("CloseTab on dirty scratch tab returned true, want held prompt")
+	}
+
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(shell.Close)
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+
+	// Render prompt once, click Save As…, then let the next enabled frame claim focus.
+	frame()
+	shell.unsaved.btnSaveAs.Click()
+	frame()
+	frame()
+
+	if !shell.explorerPromptOpen() {
+		t.Fatal("expected Save As prompt to be open in explorer")
+	}
+	if !router.Source().Focused(&shell.explorer.input) {
+		t.Fatal("expected explorer Save As input to hold keyboard focus after modal dismissal")
+	}
+}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 
 	"asm-ide/internal/workspace"
@@ -198,21 +199,27 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 	}
 
 	var saved []string
+	conflictHeld := false
 	if choice == UnsavedSave {
 		for _, doc := range c.dirtyForLocked(p) {
 			if doc.Scratch {
 				continue
 			}
-			if err = c.ws.SaveDocument(doc.ID); err != nil {
-				err = fmt.Errorf("save %s: %w", doc.Title, err)
+			if saveErr := c.ws.SaveDocument(doc.ID); saveErr != nil {
+				if errors.Is(saveErr, workspace.ErrDiskConflict) {
+					c.pending = &pendingAction{kind: pendingDiskConflict, arg: doc.ID}
+					conflictHeld = true
+					break
+				}
+				err = fmt.Errorf("save %s: %w", doc.Title, saveErr)
 				break
 			}
 			saved = append(saved, fmt.Sprintf("[workspace] saved %s", doc.RelPath))
 		}
 	}
-	done := err == nil && choice != UnsavedCancel &&
+	done := !conflictHeld && err == nil && choice != UnsavedCancel &&
 		(choice == UnsavedDiscard || len(c.dirtyForLocked(p)) == 0)
-	if done || choice == UnsavedCancel {
+	if !conflictHeld && (done || choice == UnsavedCancel) {
 		c.pending = nil
 	}
 	if done && p.kind == pendingQuit {

@@ -1,0 +1,212 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"asm-ide/internal/debug"
+)
+
+// RegisterFormat selects how general-purpose register values are formatted.
+type RegisterFormat uint8
+
+// Register display modes cycled by CycleRegisterFormat.
+const (
+	RegFmtHex  RegisterFormat = iota // 0x000000000000000F
+	RegFmtDec                        // signed int64
+	RegFmtUint                       // unsigned uint64
+	RegFmtBin                        // 64-bit grouped binary
+)
+
+// String returns the short uppercase badge label for f.
+func (f RegisterFormat) String() string {
+	switch f {
+	case RegFmtDec:
+		return "DEC"
+	case RegFmtUint:
+		return "UINT"
+	case RegFmtBin:
+		return "BIN"
+	default:
+		return "HEX"
+	}
+}
+
+// Next returns the next RegisterFormat in the cycle HEX -> DEC -> UINT -> BIN -> HEX.
+func (f RegisterFormat) Next() RegisterFormat {
+	switch f {
+	case RegFmtHex:
+		return RegFmtDec
+	case RegFmtDec:
+		return RegFmtUint
+	case RegFmtUint:
+		return RegFmtBin
+	default:
+		return RegFmtHex
+	}
+}
+
+// FormatRegisterValue formats a 64-bit register value in the selected mode.
+func FormatRegisterValue(v uint64, fmtMode RegisterFormat) string {
+	switch fmtMode {
+	case RegFmtDec:
+		return strconv.FormatInt(int64(v), 10)
+	case RegFmtUint:
+		return strconv.FormatUint(v, 10)
+	case RegFmtBin:
+		bits := fmt.Sprintf("%064b", v)
+		var b strings.Builder
+		b.Grow(71)
+		for i := 0; i < 64; i += 8 {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString(bits[i : i+8])
+		}
+		return b.String()
+	default:
+		return fmt.Sprintf("0x%016X", v)
+	}
+}
+
+// FormatRegistersText renders RFLAGS, any active Branch Explainer, and all
+// registers as deterministic plain text suitable for clipboard export or
+// headless snapshots.
+func FormatRegistersText(snap debug.Snapshot, fmtMode RegisterFormat) string {
+	var b strings.Builder
+	if len(snap.Flags) > 0 {
+		b.WriteString("RFLAGS: ")
+		for i, f := range snap.Flags {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			if f.Changed {
+				b.WriteByte('*')
+			}
+			bit := 0
+			if f.Set {
+				bit = 1
+			}
+			fmt.Fprintf(&b, "%s=%d", f.Name, bit)
+		}
+		b.WriteByte('\n')
+	}
+	if br := snap.Branch; br != nil {
+		verdict := "NOT TAKEN"
+		if br.Taken {
+			verdict = "TAKEN"
+		}
+		fmt.Fprintf(&b, "BRANCH: %s %s [%s | %s] %s\n", br.Mnemonic, br.Target, br.Condition, br.FlagState, verdict)
+	}
+	for _, r := range snap.Registers {
+		mark := " "
+		if r.Changed {
+			mark = "*"
+		}
+		fmt.Fprintf(&b, "%s %-4s %s", mark, r.Name, FormatRegisterValue(r.Value, fmtMode))
+		if r.Changed {
+			fmt.Fprintf(&b, " <- %s", FormatRegisterValue(r.PrevValue, fmtMode))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols.
+func FormatStackText(snap debug.Snapshot) string {
+	var b strings.Builder
+	for _, slot := range snap.Stack {
+		fmt.Fprintf(&b, "[rsp+0x%02x] 0x%016X  0x%016X", slot.Offset, slot.Address, slot.Value)
+		if slot.Symbol != "" {
+			fmt.Fprintf(&b, "  <%s>", slot.Symbol)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// FormatMemoryText renders mem with the given byte grouping (1, 2, 4, or 8),
+// optional ASCII column, and explicit `??` placeholders for unreadable gaps.
+func FormatMemoryText(mem debug.MemoryRegion, group int, showASCII bool) string {
+	if len(mem.Data) == 0 {
+		return ""
+	}
+	if group != 1 && group != 2 && group != 4 && group != 8 {
+		group = 1
+	}
+	const bytesPerRow = 16
+	var b strings.Builder
+	for row := 0; row < len(mem.Data); row += bytesPerRow {
+		end := min(row+bytesPerRow, len(mem.Data))
+		fmt.Fprintf(&b, "0x%016X  ", mem.Address+uint64(row))
+		for i := row; i < end; i += group {
+			gEnd := min(i+group, end)
+			for j := i; j < gEnd; j++ {
+				if j < len(mem.Valid) && mem.Valid[j] {
+					fmt.Fprintf(&b, "%02X", mem.Data[j])
+				} else {
+					b.WriteString("??")
+				}
+			}
+			b.WriteByte(' ')
+		}
+		if showASCII {
+			b.WriteByte(' ')
+			for i := row; i < end; i++ {
+				if i >= len(mem.Valid) || !mem.Valid[i] {
+					b.WriteByte('?')
+				} else if c := mem.Data[i]; c >= 0x20 && c <= 0x7e {
+					b.WriteByte(c)
+				} else {
+					b.WriteByte('.')
+				}
+			}
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// FormatDisassemblyText renders disassembled instructions with unified breakpoint
+// (`●`) and active instruction pointer (`▶`) markers.
+func FormatDisassemblyText(lines []debug.DisasmLine, rip uint64, bpAddrs []uint64) string {
+	var b strings.Builder
+	for _, dl := range lines {
+		bp := " "
+		if slices.Contains(bpAddrs, dl.Address) {
+			bp = "●"
+		}
+		pc := " "
+		if dl.Address == rip {
+			pc = "▶"
+		}
+		fmt.Fprintf(&b, "%s%s 0x%016X  %-24s  %s\n", bp, pc, dl.Address, dl.Opcodes, dl.Text)
+	}
+	return b.String()
+}
+
+// formatStepDelta builds a concise single-line `[step]` summary of registers
+// and flags that changed on snap. Returns "" if nothing changed.
+func formatStepDelta(snap debug.Snapshot) string {
+	var parts []string
+	for _, r := range snap.Registers {
+		if r.Changed && r.Name != "RIP" {
+			parts = append(parts, fmt.Sprintf("%s: 0x%x→0x%x", r.Name, r.PrevValue, r.Value))
+		}
+	}
+	for _, f := range snap.Flags {
+		if f.Changed {
+			bit := 0
+			if f.Set {
+				bit = 1
+			}
+			parts = append(parts, fmt.Sprintf("%s: %d→%d", f.Name, 1-bit, bit))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[step] 0x%x  %s", snap.RIP, strings.Join(parts, "  "))
+}

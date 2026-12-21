@@ -21,7 +21,7 @@ import (
 // stubDebugEngine counts the debugger calls the shortcuts trigger. Steps and
 // the entry stop answer with EventStopped; Continue leaves the target running.
 type stubDebugEngine struct {
-	starts, steps, nexts, continues, interrupts, stops atomic.Int32
+	starts, steps, nexts, stepOuts, runToLocs, continues, interrupts, stops atomic.Int32
 
 	mu     sync.Mutex
 	events chan debug.Event // the current session's channel; nil when none
@@ -54,7 +54,27 @@ func (e *stubDebugEngine) Interrupt() error       { e.interrupts.Add(1); return 
 func (e *stubDebugEngine) ReadMemory(uint64, int) ([]byte, error) {
 	return nil, nil
 }
+func (e *stubDebugEngine) ReadMemoryRange(addr uint64, length int) (debug.MemoryRegion, error) {
+	return debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: make([]bool, length)}, nil
+}
+func (e *stubDebugEngine) EvalAddress(string) (uint64, error) {
+	return 0, nil
+}
 func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }
+func (e *stubDebugEngine) SetAddressBreakpoints([]uint64) error    { return nil }
+func (e *stubDebugEngine) SetDisassemblyFlavor(string) error       { return nil }
+func (e *stubDebugEngine) StepOut() error {
+	e.stepOuts.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) RunToLocation(debug.Breakpoint) error {
+	e.runToLocs.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) RunToAddress(uint64) error               { return nil }
+func (e *stubDebugEngine) EvalConsole(string) error                { return nil }
 func (e *stubDebugEngine) Stop() {
 	e.stops.Add(1)
 	e.mu.Lock()
@@ -119,6 +139,24 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 	if dbg.starts.Load() != 1 {
 		t.Fatalf("starts = %d, want 1", dbg.starts.Load())
 	}
+
+	// Shift+F11 when StepOut is Disabled logs the reason and does not call StepOut.
+	press("F11", key.ModShift)
+	waitFor("Shift+F11 disabled reason logged", func() bool {
+		for _, ln := range ctrl.Snapshot().Logs {
+			if ln == "[debug] step out unavailable: no caller frame available" {
+				return true
+			}
+		}
+		return false
+	})
+	if dbg.stepOuts.Load() != 0 {
+		t.Fatalf("stepOuts = %d when disabled, want 0", dbg.stepOuts.Load())
+	}
+
+	// Ctrl+F10 triggers RunToLocation.
+	press("F10", key.ModCtrl)
+	waitFor("Ctrl+F10 RunToLocation", func() bool { return dbg.runToLocs.Load() == 1 })
 
 	press("F11", 0)
 	waitFor("F11 step", func() bool { return dbg.steps.Load() == 1 && inState(app.DebugStopped)() })

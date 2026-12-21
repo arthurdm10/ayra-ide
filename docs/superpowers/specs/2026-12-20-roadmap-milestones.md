@@ -73,7 +73,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 | --- | --- | --- |
 | ~~NASM `-g -F dwarf` line tables and `%include` resolve under GDB~~ | Any NASM debugging claim (M3a) | **Closed 2026-12-21.** Source-line breakpoints in `%include` files verified on GDB 12–18 (`TestGDBEngineBreakpointInIncludeFile`, clean and dirty builds), with NASM 2.16.01 or newer. NASM 2.15.05 (Ubuntu 22.04's package) emits no line table for `%include` files, so breakpoints there fail with `No source file named lib.inc`; NASM debugging needs 2.16 or newer for include files. |
 | ~~Startup sequence executed on GDB 12–17 (`make gdb-matrix`)~~ | M3a engine | **Closed 2026-12-21.** All GDB integration tests pass with no skips on 12.1 (`ubuntu:22.04`), 13.1 (`debian:bookworm`), 14.1 (`alpine:3.19`), 15.1 (`ubuntu:24.04`), 16.3 (`debian:trixie`), 17.1 (`fedora:42`) and 18.1 (`archlinux:latest`). No gap majors. |
-| Shadow-call-stack spike | Step Out (M4), ABI checker (M9) | The research note says it holds only while single-stepping; a `continue` invalidates it. |
+| ~~Shadow-call-stack spike~~ | Step Out (M4), ABI checker (M9) | **Closed 2026-12-21.** Verified across GAS and NASM nested calls with mid-body `push` (no CFI) in `TestGDBEngineStepOutGASAndNASM`. `-exec-finish` is primary when unwinding succeeds; the single-step shadow call stack handles frameless callees; `Continue` and `Run to Cursor` invalidate the shadow stack cleanly and fall back to disabled-with-reason. |
 | gvcode inlay spike | History inlays (M8) | Inlay decorations are not available in v0.8.2. |
 | Caret-blink switch (upstream option or fork) | `reduce_motion` (M6) | Blink is hard-coded. |
 | Hardware watchpoint limit observed | Watchpoints (M7) | Not verified. |
@@ -108,7 +108,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Exit check:** build, jump to an error's line, fix it, run, and step, all from the keyboard; a scratch buffer can be saved to a file; the contrast tests pass.
 
 ### Milestone 4: Inspectors & Frameless-Safe Execution Controls
-*The register, flag, stack, and memory dashboard that is the research's single strongest demand.*
+**Complete (2026-12-21).** *The register, flag, stack, and memory dashboard that is the research's single strongest demand.*
 
 * **Disassembly view** (`-data-disassemble -- 2` / `-- 5`) synced with the Intel/AT&T toggle; source and disassembly breakpoints stay unified; `AddressBreakpoints []uint64` accepted only on instruction starts, re-resolved after the first stop, cleared on session end.
 * **Memory / hex inspector** (`config.SectionMemory`): jump to an address or register (`rsp`, `rsi`, clickable hex addresses anywhere), `1/2/4/8`-byte grouping, ASCII column toggle, explicit rendering of unreadable gaps.

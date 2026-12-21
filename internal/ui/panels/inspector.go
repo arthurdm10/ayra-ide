@@ -10,7 +10,16 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
+)
+
+type inspectorTab uint8
+
+const (
+	inspectorTabStack inspectorTab = iota
+	inspectorTabMemory
+	inspectorTabDisasm
 )
 
 var (
@@ -52,37 +61,57 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 
-				// Registers section
+				// Branch Explainer banner (shown only when stopped on a conditional jump)
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sub := "Idle — click Debug"
-					if snap.DebugState != app.DebugIdle {
-						sub = fmt.Sprintf("RIP 0x%x", dbg.RIP)
+					if dbg.Branch == nil {
+						return layout.Dimensions{}
 					}
-					return components.PanelHeader(gtx, s.th, config.SectionRegisters, "REGISTERS", sub)
+					return s.layoutBranchBanner(gtx, dbg.Branch)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Flexed(0.62, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutRegisters(gtx, dbg.Registers, snap.ShowDecimal)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if dbg.Branch == nil {
+						return layout.Dimensions{}
+					}
 					return components.HDivider(gtx, p.Border)
 				}),
 
-				// Stack section
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sub := "RSP"
-					if dbg.RSP != 0 {
-						sub = fmt.Sprintf("RSP 0x%x", dbg.RSP)
-					}
-					return components.PanelHeader(gtx, s.th, config.SectionStack, "STACK", sub)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Flexed(0.38, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutStack(gtx, dbg.Stack)
+				// Resizable Registers (top) / Stack|Memory|Disasm tabs (bottom)
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return s.inspectorSplit.Layout(gtx, s.th,
+						func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutRegistersHeader(gtx, snap)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.HDivider(gtx, p.Border)
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows)
+								}),
+							)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutInspectorTabBar(gtx, snap)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.HDivider(gtx, p.Border)
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									switch s.activeInspectorTab {
+									case inspectorTabMemory:
+										return s.layoutMemory(gtx, snap)
+									case inspectorTabDisasm:
+										return s.layoutDisasm(gtx, snap)
+									default:
+										return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
+									}
+								}),
+							)
+						},
+					)
 				}),
 			)
 		},
@@ -95,9 +124,17 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry) la
 		flags = placeholderFlagEntries
 	}
 
-	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, len(flags)*2)
 		for i, f := range flags {
+			bit := 0
+			if f.Set {
+				bit = 1
+			}
+			label := fmt.Sprintf("%s=%d", f.Name, bit)
+			if f.Changed {
+				label = "*" + label
+			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				bg, fg := p.FlagOffBg, p.FlagOffFg
 				if f.Set {
@@ -106,62 +143,194 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry) la
 				if f.Changed {
 					fg = p.RegChanged
 				}
-				return components.Pill(gtx, s.th, config.SectionRegisters, f.Name, bg, fg)
+				return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
 			}))
 			if i < len(flags)-1 {
-				children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(5)}.Layout))
+				children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(3)}.Layout))
 			}
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})
 }
 
-func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, showDecimal bool) layout.Dimensions {
+func (s *Shell) layoutBranchBanner(gtx layout.Context, br *debug.BranchInfo) layout.Dimensions {
+	p := s.th.Palette
+	verdict := "NOT TAKEN"
+	vFg := p.Warning
+	if br.Taken {
+		verdict = "TAKEN"
+		vFg = p.Success
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Pill(gtx, s.th, config.SectionRegisters, "BRANCH", p.PanelBg, p.Accent)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						txt := fmt.Sprintf("%s %s  [%s | %s]", br.Mnemonic, br.Target, br.Condition, br.FlagState)
+						l := s.th.Label(config.SectionRegisters, font.Normal, txt)
+						l.Color = p.Text
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Pill(gtx, s.th, config.SectionRegisters, verdict, p.PanelBg, vFg)
+					}),
+				)
+			})
+		},
+	)
+}
+
+func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Bold, "REGISTERS")
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}),
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegFormat, snap.RegisterFormat.String(), p.Accent, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegZebra, "Zebra", p.Text, snap.ZebraRows)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
+					}),
+				)
+			})
+		},
+	)
+}
+
+func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	tabBtn := func(btn *widget.Clickable, label string, tab inspectorTab) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionStack, btn, label, p.Accent, s.activeInspectorTab == tab)
+		})
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					tabBtn(&s.btnTabStack, "Stack", inspectorTabStack),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					tabBtn(&s.btnTabMemory, "Memory", inspectorTabMemory),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					tabBtn(&s.btnTabDisasm, "Disasm", inspectorTabDisasm),
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)
+					}),
+				)
+			})
+		},
+	)
+}
+
+func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, fmtMode app.RegisterFormat, zebra bool) layout.Dimensions {
 	p := s.th.Palette
 	if len(regs) == 0 {
 		regs = placeholderRegEntries
 	}
+	for len(s.regValRows) < len(regs) {
+		s.regValRows = append(s.regValRows, widget.Clickable{})
+	}
 
-	regNameMinW := gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.8))
+	regNameMinW := gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6))
 
-	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
-			r := regs[i]
-			valStr := fmt.Sprintf("0x%016X", r.Value)
-			if showDecimal {
-				valStr = fmt.Sprintf("%d", int64(r.Value))
-			}
-			valColor := p.Text
-			if r.Changed {
-				valColor = p.RegChanged
-			}
+	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+		r := regs[i]
+		valStr := app.FormatRegisterValue(r.Value, fmtMode)
+		valColor := p.Text
+		valWeight := font.Normal
+		if r.Changed {
+			valColor = p.RegChanged
+			valWeight = font.Bold
+		}
 
-			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = min(regNameMinW, gtx.Constraints.Max.X)
-						l := s.th.Label(config.SectionRegisters, font.Bold, r.Name)
-						l.Color = p.Register
-						return l.Layout(gtx)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionRegisters, font.Normal, valStr)
-						l.Color = valColor
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !r.Changed {
-							return layout.Dimensions{}
-						}
-						return components.IconPill(gtx, s.th, config.SectionRegisters, components.IconDelta, p.HeaderBg, p.RegChanged)
-					}),
-				)
-			})
-		})
+		bg := p.PanelBg
+		if zebra && i%2 == 1 {
+			bg = p.HeaderBg
+		}
+
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				return fillMinRect(gtx, bg)
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					row := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						// Non-color change cue
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							mark := " "
+							if r.Changed {
+								mark = "*"
+							}
+							gtx.Constraints.Min.X = gtx.Dp(unit.Dp(12))
+							l := s.th.Label(config.SectionRegisters, font.Bold, mark)
+							l.Color = p.RegChanged
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = min(regNameMinW, gtx.Constraints.Max.X)
+							l := s.th.Label(config.SectionRegisters, font.Bold, r.Name)
+							l.Color = p.Register
+							return l.Layout(gtx)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return s.regValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, valWeight, valStr)
+								l.Color = valColor
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							})
+						}),
+					)
+					if r.Changed {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return row }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Normal, "   ← "+app.FormatRegisterValue(r.PrevValue, fmtMode))
+								l.Color = p.TextMuted
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
+					}
+					return row
+				})
+			},
+		)
 	})
 }
 
-func (s *Shell) layoutStack(gtx layout.Context, slots []debug.StackSlot) layout.Dimensions {
+func (s *Shell) layoutStack(gtx layout.Context, slots []debug.StackSlot, zebra bool) layout.Dimensions {
 	p := s.th.Palette
 	if len(slots) == 0 {
 		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -170,20 +339,56 @@ func (s *Shell) layoutStack(gtx layout.Context, slots []debug.StackSlot) layout.
 			return l.Layout(gtx)
 		})
 	}
+	for len(s.stackValRows) < len(slots) {
+		s.stackValRows = append(s.stackValRows, widget.Clickable{})
+	}
 
-	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return material.List(s.th.Material, &s.stackList).Layout(gtx, len(slots), func(gtx layout.Context, i int) layout.Dimensions {
-			slot := slots[i]
-			row := fmt.Sprintf("[rsp+0x%02x]  0x%016X", slot.Offset, slot.Value)
-			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := s.th.Label(config.SectionStack, font.Normal, row)
-				if i == 0 {
-					l.Color = p.Accent
-				} else {
-					l.Color = p.Text
-				}
-				return l.Layout(gtx)
-			})
-		})
+	return material.List(s.th.Material, &s.stackList).Layout(gtx, len(slots), func(gtx layout.Context, i int) layout.Dimensions {
+		slot := slots[i]
+		bg := p.PanelBg
+		if zebra && i%2 == 1 {
+			bg = p.HeaderBg
+		}
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				return fillMinRect(gtx, bg)
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionStack, font.Normal, fmt.Sprintf("[rsp+0x%02x]  ", slot.Offset))
+							if i == 0 {
+								l.Color = p.Accent
+							} else {
+								l.Color = p.LineNum
+							}
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.stackValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionStack, font.Normal, fmt.Sprintf("0x%016X", slot.Value))
+								if i == 0 {
+									l.Color = p.Accent
+								} else {
+									l.Color = p.Text
+								}
+								return l.Layout(gtx)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if slot.Symbol == "" {
+								return layout.Dimensions{}
+							}
+							l := s.th.Label(config.SectionStack, font.Normal, "  <"+slot.Symbol+">")
+							l.Color = p.Label
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+					)
+				})
+			},
+		)
 	})
 }

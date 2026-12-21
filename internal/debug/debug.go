@@ -20,6 +20,10 @@ var ErrNotActive = errors.New("debug session not active")
 // Interrupt first.
 var ErrRunning = errors.New("target is running")
 
+// ErrMidInstruction is returned when an address breakpoint or RunToAddress
+// targets an address that does not begin a disassembled machine instruction.
+var ErrMidInstruction = errors.New("address is not an instruction start")
+
 // EventKind identifies what an Event reports.
 type EventKind uint8
 
@@ -44,9 +48,10 @@ type Event struct {
 // RegisterEntry captures one x86-64 register's current value and whether it
 // changed relative to the previous stopped snapshot.
 type RegisterEntry struct {
-	Name    string
-	Value   uint64
-	Changed bool
+	Name      string
+	Value     uint64
+	PrevValue uint64 // previous stop's value when Changed is true
+	Changed   bool
 }
 
 // FlagEntry captures one decoded architectural status flag bit from RFLAGS
@@ -64,21 +69,75 @@ type StackSlot struct {
 	Offset  int
 	Address uint64
 	Value   uint64
+	Symbol  string // nearest ELF symbol (e.g. "_start+0x12" or "helper"), "" if none
+}
+
+// MemoryRegion holds a contiguous address read with per-byte validity so
+// unreadable holes between mapped pages render explicitly.
+type MemoryRegion struct {
+	Address uint64
+	Data    []byte // length == requested byte count
+	Valid   []bool // Valid[i] is true iff Address+i was readable
+}
+
+// BranchInfo describes a conditional jump at RIP and whether it will be taken
+// under the current RFLAGS / RCX state.
+type BranchInfo struct {
+	Mnemonic  string // lowercase mnemonic (e.g. "jne", "jge")
+	Target    string // operand text from disassembly
+	Condition string // architectural predicate (e.g. "ZF == 0", "SF == OF")
+	FlagState string // current flag/register values (e.g. "ZF=1", "SF=0, OF=0")
+	Taken     bool
+}
+
+// DisasmLine captures one disassembled machine instruction at Address.
+type DisasmLine struct {
+	Address uint64
+	Bytes   []byte // raw instruction bytes decoded from GDB opcodes
+	Opcodes string // space-separated hex bytes (e.g. "48 31 c0")
+	Func    string // enclosing ELF symbol/label name, if known
+	Offset  uint64 // byte offset from Func
+	Text    string // instruction text in active disassembly flavor
+	File    string // source fullname when available (mode 5)
+	Line    int    // 1-based source line when available (mode 5)
+}
+
+// StepOutMethod identifies how StepOut will return to the caller from the
+// current stop, or why StepOut is disabled.
+type StepOutMethod uint8
+
+// StepOutMethod values describe how StepOut returns to the caller.
+const (
+	StepOutDisabled StepOutMethod = iota
+	StepOutFinish                 // GDB -exec-finish (frame unwinds cleanly)
+	StepOutShadow                 // shadow call stack temp breakpoint at ReturnAddr
+)
+
+// StepOutState reports StepOut availability and rationale for the current stop.
+type StepOutState struct {
+	Method     StepOutMethod
+	Reason     string // explanation when Disabled, or short label ("unwind" / "shadow stack")
+	ReturnAddr uint64 // expected caller return address when enabled
 }
 
 // Snapshot is an immutable view of the CPU state captured whenever the target
 // stops.
 type Snapshot struct {
-	Line       int    // 1-based source line (0 if unavailable)
-	File       string // frame fullname; "" when the stop has no source
-	RIP        uint64
-	RSP        uint64
-	RBP        uint64
-	Registers  []RegisterEntry
-	Flags      []FlagEntry
-	Stack      []StackSlot
-	StopReason string // "entry" for the initial stop, otherwise GDB's reason
-	Signal     string // e.g. "SIGINT" when reason is signal-received; "" otherwise
+	Line            int    // 1-based source line (0 if unavailable)
+	File            string // frame fullname; "" when the stop has no source
+	RIP             uint64
+	RSP             uint64
+	RBP             uint64
+	Registers       []RegisterEntry
+	Flags           []FlagEntry
+	Stack           []StackSlot
+	Disasm          []DisasmLine // instruction window around RIP
+	DisasmFlavor    string       // "intel" or "att"
+	BreakpointAddrs []uint64     // sorted active breakpoint addresses (source + address BPs)
+	StepOut         StepOutState
+	Branch          *BranchInfo // non-nil when stopped on a conditional jump
+	StopReason      string      // "entry" for the initial stop, otherwise GDB's reason
+	Signal          string      // e.g. "SIGINT" when reason is signal-received; "" otherwise
 }
 
 // Breakpoint is one source-line breakpoint, set at launch or through
@@ -91,13 +150,14 @@ type Breakpoint struct {
 // LaunchSpec specifies the compiled binary, initial file:line breakpoints, and
 // the optional runtime environment used to start a debug session.
 type LaunchSpec struct {
-	BinaryPath  string
-	Breakpoints []Breakpoint
-	Args        []string // optional command-line arguments passed to the debugged binary
-	WorkDir     string   // optional working directory for the debugged binary
-	TTY         string   // inferior terminal path for -inferior-tty-set; "" = GDB's own
-	Syntax      string   // "intel" or "att" for disassembly-flavor; "" = "att"
-	StopAtMain  bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
+	BinaryPath         string
+	Breakpoints        []Breakpoint
+	AddressBreakpoints []uint64 // optional initial address breakpoints, applied after entry stop
+	Args               []string // optional command-line arguments passed to the debugged binary
+	WorkDir            string   // optional working directory for the debugged binary
+	TTY                string   // inferior terminal path for -inferior-tty-set; "" = GDB's own
+	Syntax             string   // "intel" or "att" for disassembly-flavor; "" = "att"
+	StopAtMain         bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
 }
 
 // Engine controls an interactive native debugger session. Platform-specific
@@ -115,13 +175,39 @@ type Engine interface {
 	Start(ctx context.Context, spec LaunchSpec) (<-chan Event, error)
 	StepInstruction() error // ErrRunning while running, ErrNotActive with no session
 	NextInstruction() error
+	// StepOut returns to the current frame's caller via -exec-finish when frame
+	// unwinding works, or via the single-step shadow call stack when unwinding
+	// fails on frameless code. Returns an error when StepOut is unavailable.
+	StepOut() error
+	// RunToLocation sets a temporary breakpoint at bp and continues.
+	RunToLocation(bp Breakpoint) error
+	// RunToAddress validates addr is an instruction start, sets a temporary
+	// breakpoint at *addr, and continues. Returns ErrMidInstruction otherwise.
+	RunToAddress(addr uint64) error
 	Continue() error
 	Interrupt() error // nil no-op when already stopped
+	// EvalConsole executes a raw GDB console command via -interpreter-exec
+	// console and refreshes the current stop snapshot when paused.
+	EvalConsole(cmd string) error
 	ReadMemory(addr uint64, length int) ([]byte, error)
+	// ReadMemoryRange reads length bytes starting at addr, preserving per-byte
+	// Valid flags across unmapped gaps instead of failing the whole read.
+	ReadMemoryRange(addr uint64, length int) (MemoryRegion, error)
+	// EvalAddress evaluates a symbol or GDB address expression against the
+	// stopped target.
+	EvalAddress(expr string) (uint64, error)
 	// SetBreakpoints makes the session's breakpoints equal bps, so the editor
 	// can change them mid-session; it is allowed while the target runs. A
 	// breakpoint that cannot be set or removed does not stop the others: the
 	// failures come back joined, one "file:line: reason" per breakpoint.
 	SetBreakpoints(bps []Breakpoint) error
+	// SetAddressBreakpoints makes the session's instruction-address breakpoints
+	// equal addrs. Every new address is validated against disassembled
+	// instruction starts; mid-instruction addresses are refused with
+	// ErrMidInstruction and never patched into the target.
+	SetAddressBreakpoints(addrs []uint64) error
+	// SetDisassemblyFlavor switches GDB's disassembly-flavor between "intel"
+	// and "att" and re-publishes the current stop snapshot when paused.
+	SetDisassemblyFlavor(syntax string) error
 	Stop() // idempotent; kills the debugger and closes the channel
 }

@@ -41,12 +41,37 @@ func (s diskStamp) matches(st os.FileInfo) bool {
 	return s.valid && st.Size() == s.size && st.ModTime().Equal(s.mod)
 }
 
+func (s diskStamp) equal(other diskStamp) bool {
+	return s.valid == other.valid && s.size == other.size && s.mod.Equal(other.mod)
+}
+
 func statDiskStamp(absPath string) diskStamp {
 	st, err := os.Stat(absPath)
 	if err != nil {
 		return diskStamp{}
 	}
 	return diskStamp{mod: st.ModTime(), size: st.Size(), valid: true}
+}
+
+// DiskTarget captures the metadata needed to probe one open file tab on disk
+// without holding the coordinator lock.
+type DiskTarget struct {
+	ID      string
+	RelPath string
+	Deleted bool
+	stamp   diskStamp
+}
+
+// DiskProbe holds the result of probing one open file tab on disk via ProbeDisk.
+type DiskProbe struct {
+	ID          string
+	prevStamp   diskStamp
+	prevDeleted bool
+	missing     bool
+	tooLarge    bool
+	content     string
+	stamp       diskStamp
+	checked     bool
 }
 
 // DiskChangeKind classifies an external filesystem change detected by CheckDisk.
@@ -592,12 +617,19 @@ func (m *Manager) saveDocument(id string, force bool) error {
 		}
 		if !doc.Deleted {
 			if st, statErr := os.Stat(absPath); statErr == nil && st.Mode().IsRegular() && !doc.stamp.matches(st) {
-				if diskContent, readErr := readWorkspaceFile(m.root, absPath, cleanRel); readErr == nil {
-					doc.stamp = statDiskStamp(absPath)
-					if diskContent != doc.SavedContent {
+				diskContent, readErr := readWorkspaceFile(m.root, absPath, cleanRel)
+				if readErr != nil {
+					if errors.Is(readErr, ErrFileTooLarge) {
+						doc.stamp = statDiskStamp(absPath)
 						doc.Conflict = true
 						return fmt.Errorf("save %q: %w", doc.RelPath, ErrDiskConflict)
 					}
+					return fmt.Errorf("check %q before save: %w", doc.RelPath, readErr)
+				}
+				doc.stamp = statDiskStamp(absPath)
+				if diskContent != doc.SavedContent {
+					doc.Conflict = true
+					return fmt.Errorf("save %q: %w", doc.RelPath, ErrDiskConflict)
 				}
 			}
 		}
@@ -658,30 +690,112 @@ func (m *Manager) ReloadDocument(id string) error {
 	return nil
 }
 
-// CheckDisk checks every non-scratch open tab against its file on disk,
-// reading file contents (up to maxDocumentBytes) only when size or mtime
-// differs from the last recorded stamp. Clean tabs reload silently
-// (DiskReloaded); dirty tabs keep their edits and are marked Conflict
-// (DiskConflict, reported once); removed files are marked Deleted and Dirty
-// (DiskDeleted, reported once); a deleted file that reappears with its saved
-// text emits DiskRestored. Scratch tabs are ignored.
-func (m *Manager) CheckDisk() []DiskChange {
+// DiskTargets returns the workspace root and a snapshot of metadata for every
+// non-scratch open tab so callers can run ProbeDisk without holding locks.
+func (m *Manager) DiskTargets() (root string, targets []DiskTarget) {
 	if m.root == "" {
-		return nil
+		return "", nil
 	}
-	var changes []DiskChange
-	for i := range m.tabs {
-		tab := &m.tabs[i]
+	for _, tab := range m.tabs {
 		if tab.Scratch {
 			continue
 		}
-		absPath, cleanRel, err := SafeJoin(m.root, tab.RelPath)
+		targets = append(targets, DiskTarget{
+			ID:      tab.ID,
+			RelPath: tab.RelPath,
+			Deleted: tab.Deleted,
+			stamp:   tab.stamp,
+		})
+	}
+	return m.root, targets
+}
+
+// ProbeDisk checks targets against the filesystem rooted at root, reading file
+// contents (up to maxDocumentBytes) only when size or mtime differs from each
+// target's last recorded stamp. It performs no Manager access and is safe to
+// run without holding locks.
+func ProbeDisk(root string, targets []DiskTarget) []DiskProbe {
+	if root == "" || len(targets) == 0 {
+		return nil
+	}
+	var probes []DiskProbe
+	for _, t := range targets {
+		absPath, cleanRel, err := SafeJoin(root, t.RelPath)
 		if err != nil {
 			continue
 		}
 		st, err := os.Stat(absPath)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && !tab.Deleted {
+			if errors.Is(err, os.ErrNotExist) {
+				probes = append(probes, DiskProbe{
+					ID:          t.ID,
+					prevStamp:   t.stamp,
+					prevDeleted: t.Deleted,
+					missing:     true,
+					checked:     true,
+				})
+			}
+			continue
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		if !t.Deleted && t.stamp.matches(st) {
+			continue
+		}
+
+		diskContent, err := readWorkspaceFile(root, absPath, cleanRel)
+		if err != nil {
+			if errors.Is(err, ErrFileTooLarge) {
+				probes = append(probes, DiskProbe{
+					ID:          t.ID,
+					prevStamp:   t.stamp,
+					prevDeleted: t.Deleted,
+					tooLarge:    true,
+					stamp:       statDiskStamp(absPath),
+					checked:     true,
+				})
+			}
+			continue
+		}
+		probes = append(probes, DiskProbe{
+			ID:          t.ID,
+			prevStamp:   t.stamp,
+			prevDeleted: t.Deleted,
+			content:     diskContent,
+			stamp:       statDiskStamp(absPath),
+			checked:     true,
+		})
+	}
+	return probes
+}
+
+// ApplyDiskProbes applies probes collected by ProbeDisk to matching open tabs,
+// skipping stale results whose recorded stamp or Deleted state changed since
+// DiskTargets was called.
+func (m *Manager) ApplyDiskProbes(probes []DiskProbe) []DiskChange {
+	if m.root == "" || len(probes) == 0 {
+		return nil
+	}
+	var changes []DiskChange
+	for _, p := range probes {
+		if !p.checked {
+			continue
+		}
+		idx := m.indexByID(p.ID)
+		if idx < 0 {
+			continue
+		}
+		tab := &m.tabs[idx]
+		if tab.Scratch {
+			continue
+		}
+		if !tab.stamp.equal(p.prevStamp) || tab.Deleted != p.prevDeleted {
+			continue
+		}
+
+		if p.missing {
+			if !tab.Deleted {
 				tab.Deleted = true
 				tab.Dirty = true
 				tab.Conflict = false
@@ -690,28 +804,28 @@ func (m *Manager) CheckDisk() []DiskChange {
 			}
 			continue
 		}
-		if !st.Mode().IsRegular() {
-			continue
-		}
-		if !tab.Deleted && tab.stamp.matches(st) {
+
+		if p.tooLarge {
+			tab.stamp = p.stamp
+			tab.Deleted = false
+			if !tab.Conflict {
+				tab.Conflict = true
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskConflict})
+			}
 			continue
 		}
 
-		diskContent, err := readWorkspaceFile(m.root, absPath, cleanRel)
-		if err != nil {
-			continue
-		}
-		tab.stamp = statDiskStamp(absPath)
-
+		tab.stamp = p.stamp
 		if tab.Deleted {
 			tab.Deleted = false
 			switch {
-			case diskContent == tab.SavedContent:
+			case p.content == tab.SavedContent:
 				tab.Dirty = tab.Content != tab.SavedContent
+				tab.Conflict = false
 				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskRestored})
 			case tab.Content == tab.SavedContent:
-				tab.Content = diskContent
-				tab.SavedContent = diskContent
+				tab.Content = p.content
+				tab.SavedContent = p.content
 				tab.Dirty = false
 				tab.Conflict = false
 				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskReloaded})
@@ -723,12 +837,16 @@ func (m *Manager) CheckDisk() []DiskChange {
 			continue
 		}
 
-		if diskContent == tab.SavedContent {
+		if p.content == tab.SavedContent {
+			if tab.Conflict {
+				tab.Conflict = false
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskRestored})
+			}
 			continue
 		}
 		if !tab.Dirty {
-			tab.Content = diskContent
-			tab.SavedContent = diskContent
+			tab.Content = p.content
+			tab.SavedContent = p.content
 			tab.Dirty = false
 			tab.Conflict = false
 			changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskReloaded})
@@ -740,6 +858,21 @@ func (m *Manager) CheckDisk() []DiskChange {
 		}
 	}
 	return changes
+}
+
+// CheckDisk checks every non-scratch open tab against its file on disk,
+// reading file contents (up to maxDocumentBytes) only when size or mtime
+// differs from the last recorded stamp. Clean tabs reload silently
+// (DiskReloaded); dirty tabs keep their edits and are marked Conflict
+// (DiskConflict, reported once); removed files are marked Deleted and Dirty
+// (DiskDeleted, reported once); a deleted or conflicted file that matches its
+// saved text again emits DiskRestored. Scratch tabs are ignored.
+func (m *Manager) CheckDisk() []DiskChange {
+	root, targets := m.DiskTargets()
+	if root == "" || len(targets) == 0 {
+		return nil
+	}
+	return m.ApplyDiskProbes(ProbeDisk(root, targets))
 }
 
 // SetActive switches the active tab to id and reports whether id exists.

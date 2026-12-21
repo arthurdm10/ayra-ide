@@ -36,7 +36,7 @@ type stubToolchainBackend struct {
 func (b stubToolchainBackend) Kind() toolchain.Kind { return b.kind }
 func (b stubToolchainBackend) Available() bool      { return true }
 func (b stubToolchainBackend) Build(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
-	return &toolchain.BuildResult{Assembler: b.kind}, nil
+	return &toolchain.BuildResult{Assembler: b.kind, SourcePath: "/tmp/stub-main.s"}, nil
 }
 
 func newTestLayoutContext(ops *op.Ops, router *input.Router, w, h int) layout.Context {
@@ -212,8 +212,8 @@ func TestSettingsModalBlocksClicksToToolbar(t *testing.T) {
 	if !shell.settings.Open() {
 		t.Fatal("scrim click should not leak through to underlying Settings button")
 	}
-	if ctrl.Snapshot().ShowDecimal {
-		t.Fatal("scrim click should not leak through to underlying View:HEX/DEC button")
+	if ctrl.Snapshot().RegisterFormat != app.RegFmtHex {
+		t.Fatal("scrim click should not leak through to underlying View:HEX button")
 	}
 }
 
@@ -325,8 +325,8 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	}
 	router.Frame(&ops)
 
-	// Toggle decimal mode and render populated inspector & toolbar directly.
-	ctrl.ToggleRegisterDecimal()
+	// Cycle register mode and render populated inspector & toolbar directly.
+	ctrl.CycleRegisterFormat()
 	snap := ctrl.Snapshot()
 	snap.DebugState = app.DebugStopped
 	snap.BinarySize = 4896

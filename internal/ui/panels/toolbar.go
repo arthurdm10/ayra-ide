@@ -3,6 +3,7 @@ package panels
 import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/ui/components"
 	"cmp"
@@ -18,70 +19,92 @@ import (
 func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, p.HeaderBg)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionMenu, font.Bold, "ASM-IDE")
-						l.Color = p.Text
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.Accent)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, keyLabel("Run", app.CmdRun), p.Success, true)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						// In a session F5 continues and Restart has its own key;
-						// a Debug button there would start over from the active tab.
-						if snap.DebugState != app.DebugIdle {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning)
-					}),
-					layout.Flexed(1, flexSpacer),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						label := "ASM: " + strings.ToUpper(string(snap.Assembler))
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnAsm, label, p.Directive, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						flavor := cmp.Or(s.syntaxFlavor, lang.SyntaxATT)
-						fg := p.Warning
-						if flavor == lang.SyntaxIntel {
-							fg = p.Accent
-						}
-						return components.Pill(gtx, s.th, config.SectionMenu, "Syntax: "+string(flavor), p.PanelBg, fg)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						fmtLabel := "View: HEX"
-						if snap.ShowDecimal {
-							fmtLabel = "View: DEC"
-						}
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnFormat, fmtLabel, p.Text, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSettings, "Settings", p.Accent, s.settings.Open())
-					}),
-				)
-			})
-		},
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return fillMinRect(gtx, p.HeaderBg)
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					gtx = fullWidth(gtx)
+					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionMenu, font.Bold, "ASM-IDE")
+								l.Color = p.Text
+								return l.Layout(gtx)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.Accent)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, keyLabel("Run", app.CmdRun), p.Success, true)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								// In a session F5 continues and Restart has its own key;
+								// a Debug button there would start over from the active tab.
+								if snap.DebugState != app.DebugIdle {
+									return layout.Dimensions{}
+								}
+								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
+							}),
+							layout.Flexed(1, flexSpacer),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								label := "ASM: " + strings.ToUpper(string(snap.Assembler))
+								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnAsm, label, p.Directive, false)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								flavor := string(cmp.Or(s.syntaxFlavor, lang.SyntaxATT))
+								if snap.DisasmFlavor != "" {
+									flavor = snap.DisasmFlavor
+								}
+								fg := p.Warning
+								if flavor == string(lang.SyntaxIntel) {
+									fg = p.Accent
+								}
+								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyntax, "Syntax: "+flavor, fg, false)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								fmtLabel := "View: " + snap.RegisterFormat.String()
+								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnFormat, fmtLabel, p.Text, false)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSettings, "Settings", p.Accent, s.settings.Open())
+							}),
+						)
+					})
+				},
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if snap.DebugState == app.DebugIdle && !snap.ProgramRunning {
+				return layout.Dimensions{}
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.HDivider(gtx, p.Border)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							return fillMinRect(gtx, p.PanelBg)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							gtx = fullWidth(gtx)
+							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.Debug.StepOut)
+							})
+						},
+					)
+				}),
+			)
+		}),
 	)
 }
 
@@ -89,7 +112,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 // while stopped, Interrupt while running, and Stop in any active state. A
 // Run's executing program (programRunning, DebugState idle) gets Interrupt
 // (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning bool) layout.Dimensions {
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning bool, stepOut debug.StepOutState) layout.Dimensions {
 	if state == app.DebugIdle && !programRunning {
 		return layout.Dimensions{}
 	}
@@ -103,9 +126,15 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	var children []layout.FlexChild
 	switch state {
 	case app.DebugStopped:
+		outColor := p.Warning
+		if stepOut.Method == debug.StepOutDisabled {
+			outColor = p.TextMuted
+		}
 		children = append(children,
 			button(&s.btnStep, keyLabel("Step", app.CmdStepInto), p.Warning), gap,
 			button(&s.btnNext, keyLabel("Next", app.CmdStepOver), p.Warning), gap,
+			button(&s.btnStepOut, keyLabel("Out", app.CmdStepOut), outColor), gap,
+			button(&s.btnRunToCursor, keyLabel("To Cursor", app.CmdRunToCursor), p.Accent), gap,
 			button(&s.btnContinue, keyLabel("Continue", app.CmdDebugContinue), p.Success), gap)
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
 		children = append(children, button(&s.btnInterrupt, keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)

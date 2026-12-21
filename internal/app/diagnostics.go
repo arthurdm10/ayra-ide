@@ -140,7 +140,7 @@ func (c *Controller) GotoDiagnostic(i int) {
 	c.showDocument(d.DocID)
 
 	c.mu.Lock()
-	if !c.closed {
+	if !c.closed && c.ws.ActiveID() == d.DocID {
 		c.reveal = Reveal{
 			DocID: d.DocID,
 			Line:  d.Line,

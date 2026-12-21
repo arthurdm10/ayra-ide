@@ -898,6 +898,67 @@ func TestCheckDiskDeletedFile(t *testing.T) {
 	}
 }
 
+func TestSaveDocumentRefusesOverwriteWhenExternalFileExceedsLimit(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	m.UpdateContent("a.s", "mine\n")
+
+	huge := strings.Repeat("x", (4<<20)+1)
+	writeWithFutureMtime(t, p, huge)
+
+	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
+		t.Fatalf("SaveDocument on oversized external file = %v, want ErrDiskConflict", err)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if !doc.Conflict {
+		t.Fatalf("expected Conflict set on oversized external file")
+	}
+	if st, err := os.Stat(p); err != nil || st.Size() != int64(len(huge)) {
+		t.Fatalf("external file was overwritten: size=%d err=%v, want %d", st.Size(), err, len(huge))
+	}
+
+	// Fresh tab sees DiskConflict once from CheckDisk and updates its stamp so
+	// subsequent polls do not re-read the oversized file.
+	m2, p2 := openTestManagerWithFile(t, "b.s", "orig\n")
+	writeWithFutureMtime(t, p2, huge)
+	ch := m2.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
+		t.Fatalf("CheckDisk on oversized file = %+v, want DiskConflict", ch)
+	}
+	if ch := m2.CheckDisk(); ch != nil {
+		t.Fatalf("second CheckDisk on unchanged oversized file = %+v, want nil", ch)
+	}
+}
+
+func TestCheckDiskClearsConflictWhenRevertedToSavedContent(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	m.UpdateContent("a.s", "mine\n")
+
+	writeWithFutureMtime(t, p, "theirs\n")
+	ch := m.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
+		t.Fatalf("CheckDisk = %+v, want DiskConflict", ch)
+	}
+
+	writeWithFutureMtime(t, p, "orig\n")
+	ch = m.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskRestored {
+		t.Fatalf("CheckDisk after revert = %+v, want DiskRestored", ch)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if doc.Conflict {
+		t.Fatalf("expected Conflict cleared after disk reverted to SavedContent")
+	}
+	if !doc.Dirty {
+		t.Fatalf("expected tab to remain Dirty because local edits are unsaved")
+	}
+	if err := m.SaveDocument("a.s"); err != nil {
+		t.Fatalf("SaveDocument after revert failed: %v", err)
+	}
+	if raw, _ := os.ReadFile(p); string(raw) != "mine\n" {
+		t.Fatalf("disk after save = %q, want mine", string(raw))
+	}
+}
+
 func treeContainsRel(node *workspace.FileNode, target string) bool {
 	if node == nil {
 		return false

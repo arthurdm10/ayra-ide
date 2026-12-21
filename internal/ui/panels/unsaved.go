@@ -28,9 +28,11 @@ type unsavedPrompt struct {
 	btnDiscard widget.Clickable
 	btnCancel  widget.Clickable
 
-	scrimTag bool
-	panelTag bool
-	focused  bool // the default button already took keyboard focus for this prompt
+	scrimTag     bool
+	panelTag     bool
+	focused      bool // the default button already took keyboard focus for this prompt
+	lastConflict bool
+	lastCanSave  bool
 }
 
 // choice drains this frame's button clicks.
@@ -81,8 +83,10 @@ func (u *unsavedPrompt) defaultFocus(p app.UnsavedPrompt) *widget.Clickable {
 // each prompt moves keyboard focus to the safe default (Save, or Cancel when
 // nothing can be saved or on a disk conflict) so Enter never discards or overwrites.
 func (u *unsavedPrompt) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p app.UnsavedPrompt) layout.Dimensions {
-	if !u.focused {
+	if !u.focused || u.lastConflict != p.Conflict || u.lastCanSave != p.CanSave {
 		u.focused = true
+		u.lastConflict = p.Conflict
+		u.lastCanSave = p.CanSave
 		gtx.Execute(key.FocusCmd{Tag: u.defaultFocus(p)})
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,

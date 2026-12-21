@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"math"
 	"slices"
+	"strings"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/lang"
@@ -15,9 +17,11 @@ import (
 	uitheme "asm-ide/internal/ui/theme"
 	"asm-ide/internal/workspace"
 
+	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode"
@@ -48,8 +52,9 @@ type Shell struct {
 	explorer      *ExplorerPanel
 	tabBar        *components.TabBar
 	verticalSplit *components.SplitPane
-	explorerSplit *components.SplitPane
-	editorSplit   *components.SplitPane
+	explorerSplit  *components.SplitPane
+	editorSplit    *components.SplitPane
+	inspectorSplit *components.SplitPane
 
 	editor           *gvcode.Editor
 	bpGutter         *BreakpointGutter
@@ -64,18 +69,56 @@ type Shell struct {
 	syntaxAsm        toolchain.Kind
 
 	// Toolbar, editor & console controls
-	btnRun       widget.Clickable
-	btnDebug     widget.Clickable
-	btnStep      widget.Clickable
-	btnNext      widget.Clickable
-	btnContinue  widget.Clickable
-	btnInterrupt widget.Clickable
-	btnStop      widget.Clickable
-	btnAsm       widget.Clickable
-	btnFormat    widget.Clickable
-	btnSettings  widget.Clickable
-	btnSave      widget.Clickable
-	btnClearLogs widget.Clickable
+	btnRun          widget.Clickable
+	btnDebug        widget.Clickable
+	btnStep         widget.Clickable
+	btnNext         widget.Clickable
+	btnStepOut      widget.Clickable
+	btnRunToCursor  widget.Clickable
+	btnContinue     widget.Clickable
+	btnInterrupt    widget.Clickable
+	btnStop         widget.Clickable
+	btnAsm          widget.Clickable
+	btnSyntax       widget.Clickable
+	btnFormat       widget.Clickable
+	btnSettings     widget.Clickable
+	btnSave         widget.Clickable
+	btnClearLogs    widget.Clickable
+	btnConsoleMode  widget.Clickable
+	gdbConsoleMode  bool
+
+	// Inspector controls
+	activeInspectorTab inspectorTab
+	btnRegFormat       widget.Clickable
+	btnRegZebra        widget.Clickable
+	btnRegCopy         widget.Clickable
+	btnTabStack        widget.Clickable
+	btnTabMemory       widget.Clickable
+	btnTabDisasm       widget.Clickable
+	btnSubCopy         widget.Clickable
+	regValRows         []widget.Clickable
+	stackValRows       []widget.Clickable
+
+	// Memory/Hex inspector controls
+	memInput     widget.Editor
+	memInputInit bool
+	btnMemRSP    widget.Clickable
+	btnMemRBP    widget.Clickable
+	btnMemRIP    widget.Clickable
+	btnMemG1     widget.Clickable
+	btnMemG2     widget.Clickable
+	btnMemG4     widget.Clickable
+	btnMemG8     widget.Clickable
+	btnMemASCII  widget.Clickable
+	memList      widget.List
+
+	// Disassembly inspector controls
+	btnDisasmSyntax widget.Clickable
+	disasmList      widget.List
+	lastDisasmRIP   uint64
+	disasmBPRows    []widget.Clickable
+	disasmAddrRows  []widget.Clickable
+	disasmRunRows   []widget.Clickable
 
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
@@ -142,6 +185,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 			MinRatio: 0.25,
 			MaxRatio: 0.85,
 		},
+		inspectorSplit: &components.SplitPane{
+			Axis:     layout.Vertical,
+			Ratio:    0.52,
+			MinRatio: 0.25,
+			MaxRatio: 0.78,
+		},
 		editor:     ed,
 		bpGutter:   bpGutter,
 		diagGutter: diagGutter,
@@ -149,6 +198,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	}
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
+	s.memList.Axis = layout.Vertical
+	s.disasmList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
@@ -232,6 +283,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 		if choice == app.UnsavedSaveAs && saveAsID != "" {
 			s.openSaveAs(snap, saveAsID, saveAsTitle)
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
 
@@ -433,6 +485,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.StepDebug("ni")
 	case app.CmdStepInto:
 		s.ctrl.StepDebug("si")
+	case app.CmdStepOut:
+		s.ctrl.StepOutDebug()
+	case app.CmdRunToCursor:
+		line, _ := s.editor.CaretPos()
+		s.ctrl.RunToCursor(s.loadedTabID, line)
 	case app.CmdDiagNext:
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
@@ -521,6 +578,15 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		s.ctrl.StepDebug("ni")
 		changed = true
 	}
+	if s.btnStepOut.Clicked(gtx) {
+		s.ctrl.StepOutDebug()
+		changed = true
+	}
+	if s.btnRunToCursor.Clicked(gtx) {
+		line, _ := s.editor.CaretPos()
+		s.ctrl.RunToCursor(s.loadedTabID, line)
+		changed = true
+	}
 	if s.btnContinue.Clicked(gtx) {
 		s.ctrl.StepDebug("continue")
 		changed = true
@@ -538,9 +604,111 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			changed = true
 		}
 	}
-	if s.btnFormat.Clicked(gtx) {
-		s.ctrl.ToggleRegisterDecimal()
+	if s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx) {
+		s.ctrl.ToggleDisassemblyFlavor()
 		changed = true
+	}
+	if s.btnFormat.Clicked(gtx) || s.btnRegFormat.Clicked(gtx) {
+		s.ctrl.CycleRegisterFormat()
+		changed = true
+	}
+	if s.btnRegZebra.Clicked(gtx) {
+		s.ctrl.ToggleInspectorZebra()
+		changed = true
+	}
+	if s.btnRegCopy.Clicked(gtx) {
+		snap := s.ctrl.Snapshot()
+		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
+	}
+	if s.btnTabStack.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabStack
+	}
+	if s.btnTabMemory.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabMemory
+	}
+	if s.btnTabDisasm.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabDisasm
+	}
+	if s.btnSubCopy.Clicked(gtx) {
+		snap := s.ctrl.Snapshot()
+		switch s.activeInspectorTab {
+		case inspectorTabMemory:
+			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
+		case inspectorTabDisasm:
+			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
+		default:
+			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
+		}
+	}
+	if s.btnMemRSP.Clicked(gtx) {
+		s.memInput.SetText("rsp")
+		s.ctrl.JumpMemory("rsp")
+	}
+	if s.btnMemRBP.Clicked(gtx) {
+		s.memInput.SetText("rbp")
+		s.ctrl.JumpMemory("rbp")
+	}
+	if s.btnMemRIP.Clicked(gtx) {
+		s.memInput.SetText("rip")
+		s.ctrl.JumpMemory("rip")
+	}
+	if s.btnMemG1.Clicked(gtx) {
+		s.ctrl.SetMemoryGroup(1)
+	}
+	if s.btnMemG2.Clicked(gtx) {
+		s.ctrl.SetMemoryGroup(2)
+	}
+	if s.btnMemG4.Clicked(gtx) {
+		s.ctrl.SetMemoryGroup(4)
+	}
+	if s.btnMemG8.Clicked(gtx) {
+		s.ctrl.SetMemoryGroup(8)
+	}
+	if s.btnMemASCII.Clicked(gtx) {
+		s.ctrl.ToggleMemoryASCII()
+	}
+	if s.btnConsoleMode.Clicked(gtx) {
+		s.gdbConsoleMode = !s.gdbConsoleMode
+	}
+	snap := s.ctrl.Snapshot()
+	for i := range s.regValRows {
+		if s.regValRows[i].Clicked(gtx) && i < len(snap.Debug.Registers) {
+			expr := fmt.Sprintf("0x%x", snap.Debug.Registers[i].Value)
+			s.memInput.SetText(expr)
+			s.ctrl.JumpMemory(expr)
+			s.activeInspectorTab = inspectorTabMemory
+			changed = true
+		}
+	}
+	for i := range s.stackValRows {
+		if s.stackValRows[i].Clicked(gtx) && i < len(snap.Debug.Stack) {
+			expr := fmt.Sprintf("0x%x", snap.Debug.Stack[i].Value)
+			s.memInput.SetText(expr)
+			s.ctrl.JumpMemory(expr)
+			s.activeInspectorTab = inspectorTabMemory
+			changed = true
+		}
+	}
+	for i := range s.disasmBPRows {
+		if s.disasmBPRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.ctrl.ToggleDisasmBreakpoint(snap.Debug.Disasm[i])
+			changed = true
+		}
+	}
+	for i := range s.disasmAddrRows {
+		if s.disasmAddrRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			expr := fmt.Sprintf("0x%x", snap.Debug.Disasm[i].Address)
+			s.memInput.SetText(expr)
+			s.ctrl.JumpMemory(expr)
+			s.activeInspectorTab = inspectorTabMemory
+			changed = true
+		}
+	}
+	for i := range s.disasmRunRows {
+		if s.disasmRunRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.ctrl.RunToAddress(snap.Debug.Disasm[i].Address)
+			changed = true
+		}
 	}
 	if s.btnSettings.Clicked(gtx) {
 		s.settings.Toggle()
@@ -561,6 +729,17 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 
 	return changed
+}
+
+func (s *Shell) copyText(gtx layout.Context, label, text string) {
+	if text == "" {
+		return
+	}
+	gtx.Execute(clipboard.WriteCmd{
+		Type: "application/text",
+		Data: io.NopCloser(strings.NewReader(text)),
+	})
+	s.ctrl.AppendLog("[copy] copied " + label + " to clipboard")
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {

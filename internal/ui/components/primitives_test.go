@@ -446,3 +446,37 @@ func TestVectorIconsDecodeAndRender(t *testing.T) {
 		t.Errorf("IconPill dims = %v, want positive size", d.Size)
 	}
 }
+
+func TestDrawIconUsesSpScalingAndRespectsZeroBounds(t *testing.T) {
+	t.Parallel()
+
+	th := resolveTestTheme("tokyo-night", 1.0)
+	var router input.Router
+	var ops op.Ops
+
+	makeGtx := func(maxW, maxH int, pxPerDp, pxPerSp float32) layout.Context {
+		return layout.Context{
+			Ops:    &ops,
+			Source: router.Source(),
+			Metric: unit.Metric{PxPerDp: pxPerDp, PxPerSp: pxPerSp},
+			Constraints: layout.Constraints{
+				Max: image.Pt(maxW, maxH),
+			},
+		}
+	}
+
+	ops.Reset()
+	d1 := DrawIcon(makeGtx(200, 100, 1.0, 1.0), IconPlay, unit.Sp(16), th.Palette.Accent)
+	ops.Reset()
+	d2 := DrawIcon(makeGtx(200, 100, 1.0, 2.0), IconPlay, unit.Sp(16), th.Palette.Accent)
+	if d1.Size != image.Pt(16, 16) || d2.Size != image.Pt(32, 32) {
+		t.Fatalf("DrawIcon Sp scaling = %v and %v, want (16,16) and (32,32)", d1.Size, d2.Size)
+	}
+
+	for _, maxSz := range []image.Point{{0, 100}, {100, 0}, {0, 0}} {
+		ops.Reset()
+		if d := DrawIcon(makeGtx(maxSz.X, maxSz.Y, 1.0, 1.0), IconPlay, unit.Sp(16), th.Palette.Accent); d.Size != (image.Point{}) {
+			t.Errorf("DrawIcon with max=%v returned %v, want (0,0)", maxSz, d.Size)
+		}
+	}
+}

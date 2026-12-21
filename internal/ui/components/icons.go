@@ -82,22 +82,19 @@ func iconBytes(id IconID) []byte {
 	}
 }
 
-func sectionIconSize(th *uitheme.ResolvedTheme, sec config.FontSection) unit.Dp {
-	return unit.Dp(float32(th.Section(sec).LineHeight))
+func sectionIconSize(th *uitheme.ResolvedTheme, sec config.FontSection) unit.Sp {
+	return th.Section(sec).LineHeight
 }
 
 // DrawIcon renders the vector icon id at size tinted with col. Access to the
 // underlying widget.Icon instances is synchronized and keyed by (id, px, col)
 // because widget.Icon caches rasterized ops without internal locking.
-func DrawIcon(gtx layout.Context, id IconID, size unit.Dp, col color.NRGBA) layout.Dimensions {
-	px := max(gtx.Dp(size), 1)
-	if gtx.Constraints.Max.X > 0 {
-		px = min(px, gtx.Constraints.Max.X)
+func DrawIcon(gtx layout.Context, id IconID, size unit.Sp, col color.NRGBA) layout.Dimensions {
+	if gtx.Constraints.Max.X <= 0 || gtx.Constraints.Max.Y <= 0 {
+		return layout.Dimensions{}
 	}
-	if gtx.Constraints.Max.Y > 0 {
-		px = min(px, gtx.Constraints.Max.Y)
-	}
-	px = max(px, 1)
+	px := max(gtx.Sp(size), 1)
+	px = max(min(px, min(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)), 1)
 
 	key := iconCacheKey{id: id, px: px, col: col}
 	iconCacheMu.Lock()

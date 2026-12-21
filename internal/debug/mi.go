@@ -113,8 +113,21 @@ func (c *miConn) readLoop(r io.Reader) {
 			c.mu.Unlock()
 			if ch != nil {
 				ch <- rec // 1-buffered and removed from pending: sent at most once
+			} else if rec.Class == "error" {
+				// Forward unmatched async exec errors (e.g. mi-async abort after ^running)
+				// so the worker can log the error and re-publish the stop instead of wedging.
+				c.mu.Lock()
+				c.queue = append(c.queue, rec)
+				c.mu.Unlock()
+				c.wake()
 			}
 		case '=':
+			if rec.Class == "breakpoint-modified" {
+				c.mu.Lock()
+				c.queue = append(c.queue, rec)
+				c.mu.Unlock()
+				c.wake()
+			}
 		default:
 			c.mu.Lock()
 			c.queue = append(c.queue, rec)

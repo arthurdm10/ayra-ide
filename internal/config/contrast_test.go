@@ -99,6 +99,13 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"Bg on Danger", p.Bg, p.Danger, textMin},
 
 				{"RegChanged on PanelBg", p.RegChanged, p.PanelBg, textMin},
+				{"RegChanged on HeaderBg", p.RegChanged, p.HeaderBg, textMin},
+				{"Register on PanelBg", p.Register, p.PanelBg, textMin},
+				{"Register on HeaderBg", p.Register, p.HeaderBg, textMin},
+				{"Mnemonic on PanelBg", p.Mnemonic, p.PanelBg, textMin},
+				{"Mnemonic on HeaderBg", p.Mnemonic, p.HeaderBg, textMin},
+				{"Label on PanelBg", p.Label, p.PanelBg, textMin},
+				{"Label on HeaderBg", p.Label, p.HeaderBg, textMin},
 				{"FlagOnFg on FlagOnBg", p.FlagOnFg, over(p.FlagOnBg, p.PanelBg), textMin},
 				{"FlagOffFg on FlagOffBg", p.FlagOffFg, over(p.FlagOffBg, p.PanelBg), textMin},
 

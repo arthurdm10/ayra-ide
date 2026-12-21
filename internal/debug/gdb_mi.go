@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ import (
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
-	stackPreviewSize = 80 // top 10 qwords (10 * 8 bytes)
+	stackPreviewSize = 128 // top 16 qwords (16 * 8 bytes)
 
 	eventBuffer    = 64
 	commandTimeout = 5 * time.Second // every MI command issued after startup
@@ -75,19 +76,35 @@ type gdbSession struct {
 	killMu  sync.Mutex
 	reaping bool // set before Wait so no later kill can hit a reused pid
 
-	// gatherMu guards the register state: both the worker and an exec
-	// command that GDB rejected gather snapshots.
-	gatherMu sync.Mutex
-	regNames []string
-	prevRegs map[string]uint64
-	prevFlag uint64
-	hasPrev  bool
-	lastStop string // the last *stopped record, reused to re-gather after a rejected command
+	// gatherMu guards the register state and disassembly cache: both the worker
+	// and an exec command that GDB rejected gather snapshots.
+	gatherMu        sync.Mutex
+	regNames        []string
+	prevRegs        map[string]uint64
+	prevFlag        uint64
+	hasPrev         bool
+	lastBaseRegs    map[string]uint64
+	lastBaseFlag    uint64
+	lastBaseHasPrev bool
+	lastStop        string // the last *stopped record, reused to re-gather after a rejected command
+	flavor         string // "intel" or "att"
+	knownInsns     map[uint64]DisasmLine
+	lastDisasm     []DisasmLine
+	lastRIP        uint64
+	lastRSP        uint64
+	shadow         shadowStack
+	lastStepOut    StepOutState
+	syms           *elfSymbols
+	pendingAddrBPs []uint64
+	addrBPsApplied bool
 
-	// bpMu serializes breakpoint updates; bpNums maps each breakpoint set in
-	// GDB to its GDB number, for -break-delete.
-	bpMu   sync.Mutex
-	bpNums map[Breakpoint]string
+	// bpMu serializes breakpoint updates; bpNums maps each source breakpoint set
+	// in GDB to its GDB number, bpAddrs to its resolved address, and addrBPNums
+	// maps each validated instruction-address breakpoint to its GDB number.
+	bpMu       sync.Mutex
+	bpNums     map[Breakpoint]string
+	bpAddrs    map[Breakpoint]uint64
+	addrBPNums map[uint64]string
 }
 
 func (s *gdbSession) isDead() bool {
@@ -225,16 +242,27 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	// soon as GDB (and its tracee) exits.
 	_ = pw.Close()
 
+	flavor := "att"
+	if spec.Syntax == "intel" {
+		flavor = "intel"
+	}
 	s := &gdbSession{
-		cmd:      cmd,
-		stdin:    stdin,
-		stdout:   pr,
-		conn:     newMIConn(pr, stdin),
-		events:   make(chan Event, eventBuffer),
-		dead:     make(chan struct{}),
-		finished: make(chan struct{}),
-		prevRegs: make(map[string]uint64),
-		bpNums:   make(map[Breakpoint]string),
+		cmd:            cmd,
+		stdin:          stdin,
+		stdout:         pr,
+		conn:           newMIConn(pr, stdin),
+		events:         make(chan Event, eventBuffer),
+		dead:           make(chan struct{}),
+		finished:       make(chan struct{}),
+		prevRegs:       make(map[string]uint64),
+		flavor:         flavor,
+		knownInsns:     make(map[uint64]DisasmLine),
+		shadow:         shadowStack{valid: true},
+		syms:           loadELFSymbols(spec.BinaryPath),
+		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
+		bpNums:         make(map[Breakpoint]string),
+		bpAddrs:        make(map[Breakpoint]uint64),
+		addrBPNums:     make(map[uint64]string),
 	}
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
@@ -329,6 +357,26 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 		switch rec.Kind {
 		case '~', '@', '&':
 			s.emit(Event{Kind: EventOutput, Text: rec.Text})
+		case '^':
+			if rec.Class == "error" {
+				if msg := extractField(rec.Line, "msg"); msg != "" {
+					s.emit(Event{Kind: EventOutput, Text: msg + "\n"})
+				}
+				if s.running.Load() && !s.ended.Load() {
+					s.gatherMu.Lock()
+					last := s.lastStop
+					s.gatherMu.Unlock()
+					if last != "" {
+						s.publishStop(last, true)
+					} else {
+						s.running.Store(false)
+					}
+				}
+			}
+		case '=':
+			if rec.Class == "breakpoint-modified" {
+				s.handleBreakpointModified(rec.Line)
+			}
 		case '*':
 			switch rec.Class {
 			case "running":
@@ -344,7 +392,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					cancel()
 					return
 				}
-				s.publishStop(rec.Line)
+				s.publishStop(rec.Line, false)
 			}
 		}
 	}
@@ -372,9 +420,32 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 
 // publishStop gathers the CPU state for a *stopped record, marks the target
 // stopped, and emits EventStopped. running is cleared only after the gather
-// so a new exec command cannot resume the target mid-read.
-func (s *gdbSession) publishStop(stoppedLine string) {
-	snap, err := s.snapshot(stoppedLine)
+// so a new exec command cannot resume the target mid-read. When preserveDelta
+// is true (e.g. disassembly flavor switch or read-only console command),
+// unchanged registers retain the previous step's Changed/PrevValue markers.
+func (s *gdbSession) publishStop(stoppedLine string, preserveDelta bool) {
+	snap, err := s.snapshot(stoppedLine, preserveDelta)
+
+	// Apply initial address breakpoints after the entry stop's disassembly so
+	// PIE addresses are relocated and validated against instruction starts.
+	s.gatherMu.Lock()
+	var pending []uint64
+	if !s.addrBPsApplied {
+		s.addrBPsApplied = true
+		pending = s.pendingAddrBPs
+		s.pendingAddrBPs = nil
+	}
+	s.gatherMu.Unlock()
+	if len(pending) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		bpErr := s.setAddressBreakpoints(ctx, pending)
+		cancel()
+		if bpErr != nil {
+			s.emit(Event{Kind: EventOutput, Text: breakpointWarning(bpErr)})
+		}
+		snap.BreakpointAddrs = s.breakpointAddrs()
+	}
+
 	s.running.Store(false)
 	if err != nil {
 		if s.isDead() {
@@ -408,7 +479,12 @@ func exitEvent(stoppedLine string) (Event, bool) {
 // StepInstruction advances the target by a single machine instruction, stepping
 // into function calls (-exec-step-instruction).
 func (e *GDBEngine) StepInstruction() error {
-	return e.runExec("-exec-step-instruction")
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		s.gatherMu.Lock()
+		s.shadow.armBeforeStepInto(s.lastDisasm, s.lastRIP, s.lastRSP)
+		s.gatherMu.Unlock()
+		return "-exec-step-instruction", "", nil
+	})
 }
 
 // NextInstruction advances the target by a single machine instruction, stepping
@@ -417,9 +493,125 @@ func (e *GDBEngine) NextInstruction() error {
 	return e.runExec("-exec-next-instruction")
 }
 
+// StepOut returns to the current frame's caller using -exec-finish when GDB
+// can unwind, or a temporary breakpoint at the shadow call stack's verified
+// return address for frameless callees.
+func (e *GDBEngine) StepOut() error {
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		s.gatherMu.Lock()
+		st := s.lastStepOut
+		s.gatherMu.Unlock()
+
+		switch st.Method {
+		case StepOutFinish:
+			return "-exec-finish", "", nil
+		case StepOutShadow:
+			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+			rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", st.ReturnAddr))
+			cancel()
+			if err != nil {
+				return "", "", fmt.Errorf("step out temp breakpoint at 0x%x: %w", st.ReturnAddr, err)
+			}
+			return "-exec-continue", extractField(rec.Line, "number"), nil
+		default:
+			reason := st.Reason
+			if reason == "" {
+				reason = "no caller frame available"
+			}
+			return "", "", fmt.Errorf("step out unavailable: %s", reason)
+		}
+	})
+}
+
+// RunToLocation sets a temporary breakpoint at bp and resumes execution.
+func (e *GDBEngine) RunToLocation(bp Breakpoint) error {
+	if bp.File == "" || bp.Line < 1 {
+		return errors.New("invalid run-to-cursor location")
+	}
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -t --source %s --line %d", miQuote(bp.File), bp.Line))
+		cancel()
+		if err != nil {
+			return "", "", fmt.Errorf("run to %s:%d: %w", bp.File, bp.Line, err)
+		}
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by Run to Cursor")
+		s.gatherMu.Unlock()
+		return "-exec-continue", extractField(rec.Line, "number"), nil
+	})
+}
+
+// RunToAddress validates addr is an instruction start, sets a temporary
+// breakpoint there, and resumes execution.
+func (e *GDBEngine) RunToAddress(addr uint64) error {
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		ok, err := s.isInstructionStart(context.Background(), addr)
+		if err != nil {
+			return "", "", fmt.Errorf("0x%x: %w", addr, err)
+		}
+		if !ok {
+			return "", "", fmt.Errorf("0x%x: %w", addr, ErrMidInstruction)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", addr))
+		cancel()
+		if err != nil {
+			return "", "", fmt.Errorf("run to 0x%x: %w", addr, err)
+		}
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by Run to Cursor")
+		s.gatherMu.Unlock()
+		return "-exec-continue", extractField(rec.Line, "number"), nil
+	})
+}
+
 // Continue resumes target execution until the next breakpoint, signal, or exit.
 func (e *GDBEngine) Continue() error {
-	return e.runExec("-exec-continue")
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by Continue")
+		s.gatherMu.Unlock()
+		return "-exec-continue", "", nil
+	})
+}
+
+// EvalConsole executes a raw GDB console command via -interpreter-exec console
+// and refreshes the current stop snapshot when paused.
+func (e *GDBEngine) EvalConsole(cmd string) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return errors.New("empty gdb command")
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") {
+		return errors.New("gdb command contains unsupported control character")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(trimmed))
+	cancel()
+	if err != nil {
+		return err
+	}
+	if rec.Class == "running" {
+		s.running.Store(true)
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by GDB console")
+		s.gatherMu.Unlock()
+		return nil
+	}
+	if !s.running.Load() && !s.ended.Load() {
+		s.gatherMu.Lock()
+		last := s.lastStop
+		s.gatherMu.Unlock()
+		if last != "" {
+			s.publishStop(last, true)
+		}
+	}
+	return nil
 }
 
 // runExec sends an execution command and returns once GDB accepted it; the
@@ -427,6 +619,16 @@ func (e *GDBEngine) Continue() error {
 // did not move, so its state is re-published as EventStopped for callers that
 // already assumed it was running.
 func (e *GDBEngine) runExec(mi string) error {
+	return e.runExecWithPrep(func(*gdbSession) (string, string, error) {
+		return mi, "", nil
+	})
+}
+
+// runExecWithPrep atomically claims the running state before invoking prep
+// (which may insert temporary breakpoints or update shadow stack state). If
+// prep or the execution command fails, shadow state is restored and any
+// inserted temporary breakpoint is deleted.
+func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum string, err error)) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
@@ -434,17 +636,36 @@ func (e *GDBEngine) runExec(mi string) error {
 	if !s.running.CompareAndSwap(false, true) {
 		return ErrRunning
 	}
+	s.gatherMu.Lock()
+	savedShadow := s.shadow.clone()
+	s.gatherMu.Unlock()
+
+	mi, tempBPNum, err := prep(s)
+	if err != nil {
+		s.gatherMu.Lock()
+		s.shadow = savedShadow
+		s.gatherMu.Unlock()
+		s.running.Store(false)
+		return err
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	_, err := s.conn.command(ctx, mi)
+	_, err = s.conn.command(ctx, mi)
+	cancel()
 	if err == nil {
 		return nil
 	}
-	if _, ok := errors.AsType[*MIError](err); ok && !s.ended.Load() {
-		s.gatherMu.Lock()
-		last := s.lastStop
-		s.gatherMu.Unlock()
-		s.publishStop(last)
+	if tempBPNum != "" {
+		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, _ = s.conn.command(dctx, "-break-delete "+tempBPNum)
+		dcancel()
+	}
+	s.gatherMu.Lock()
+	s.shadow = savedShadow
+	last := s.lastStop
+	s.gatherMu.Unlock()
+	if _, ok := errors.AsType[*MIError](err); ok && !s.ended.Load() && last != "" {
+		s.publishStop(last, true)
 		return err
 	}
 	s.running.Store(false)
@@ -488,6 +709,75 @@ func (e *GDBEngine) ReadMemory(addr uint64, length int) ([]byte, error) {
 		return nil, fmt.Errorf("read memory at 0x%x: %w", addr, err)
 	}
 	return data, nil
+}
+
+// ReadMemoryRange reads length bytes starting at addr, preserving per-byte
+// Valid flags across unmapped gaps. Unreadable addresses return an all-invalid
+// MemoryRegion with nil error so hex inspectors can render `??` cleanly.
+func (e *GDBEngine) ReadMemoryRange(addr uint64, length int) (MemoryRegion, error) {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return MemoryRegion{}, ErrNotActive
+	}
+	if s.running.Load() {
+		return MemoryRegion{}, ErrRunning
+	}
+	if length < minReadMemoryLen || length > maxReadMemoryLen {
+		return MemoryRegion{}, fmt.Errorf("read memory length %d out of range [%d, %d]", length, minReadMemoryLen, maxReadMemoryLen)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, fmt.Sprintf("-data-read-memory-bytes 0x%x %d", addr, length))
+	if err != nil {
+		if miErr, ok := errors.AsType[*MIError](err); ok && isUnreadableMemoryMsg(miErr.Msg) {
+			return MemoryRegion{
+				Address: addr,
+				Data:    make([]byte, length),
+				Valid:   make([]bool, length),
+			}, nil
+		}
+		return MemoryRegion{}, fmt.Errorf("read memory range at 0x%x: %w", addr, err)
+	}
+	return parseMemoryRegion(rec.Line, addr, length)
+}
+
+func isUnreadableMemoryMsg(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "unable to read memory") || strings.Contains(low, "cannot access memory")
+}
+
+// EvalAddress evaluates a symbol name or GDB address expression against the
+// stopped target.
+func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return 0, ErrNotActive
+	}
+	if s.running.Load() {
+		return 0, ErrRunning
+	}
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return 0, errors.New("empty address expression")
+	}
+	if strings.ContainsAny(expr, "\x00\r\n") {
+		return 0, errors.New("address expression contains unsupported control character")
+	}
+	if addr, ok := s.syms.lookup(expr); ok {
+		return addr, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote("(unsigned long)("+expr+")"))
+	if err != nil {
+		return 0, err
+	}
+	valStr := strings.TrimSpace(extractField(rec.Line, "value"))
+	v, err := strconv.ParseUint(valStr, 0, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse address %q: %w", valStr, err)
+	}
+	return v, nil
 }
 
 // SetBreakpoints makes the session's breakpoints equal bps: it inserts the
@@ -541,6 +831,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 			continue
 		}
 		delete(s.bpNums, bp)
+		delete(s.bpAddrs, bp)
 	}
 	for _, bp := range bps {
 		if _, set := s.bpNums[bp]; set || !want[bp] {
@@ -552,8 +843,170 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 			continue
 		}
 		s.bpNums[bp] = extractField(rec.Line, "number")
+		if addr, ok := parseHexUint64(extractField(rec.Line, "addr")); ok && addr != 0 {
+			s.bpAddrs[bp] = addr
+		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *gdbSession) handleBreakpointModified(line string) {
+	num := extractField(line, "number")
+	addr, ok := parseHexUint64(extractField(line, "addr"))
+	if num == "" || !ok || addr == 0 {
+		return
+	}
+	s.bpMu.Lock()
+	for bp, n := range s.bpNums {
+		if n == num {
+			s.bpAddrs[bp] = addr
+			break
+		}
+	}
+	s.bpMu.Unlock()
+}
+
+func (s *gdbSession) breakpointAddrs() []uint64 {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	if len(s.bpAddrs) == 0 && len(s.addrBPNums) == 0 {
+		return nil
+	}
+	seen := make(map[uint64]struct{}, len(s.bpAddrs)+len(s.addrBPNums))
+	for _, addr := range s.bpAddrs {
+		if addr != 0 {
+			seen[addr] = struct{}{}
+		}
+	}
+	for addr := range s.addrBPNums {
+		if addr != 0 {
+			seen[addr] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]uint64, 0, len(seen))
+	for addr := range seen {
+		out = append(out, addr)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// SetAddressBreakpoints makes the session's instruction-address breakpoints
+// equal addrs. Every new address is validated against disassembled instruction
+// starts; mid-instruction addresses are rejected with ErrMidInstruction and
+// never patched into the binary.
+func (e *GDBEngine) SetAddressBreakpoints(addrs []uint64) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	return s.setAddressBreakpoints(context.Background(), addrs)
+}
+
+func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) error {
+	run := func(mi string) (miRecord, error) {
+		cctx, cancel := context.WithTimeout(ctx, commandTimeout)
+		defer cancel()
+		return s.conn.command(cctx, mi)
+	}
+
+	want := make(map[uint64]bool, len(addrs))
+	for _, addr := range addrs {
+		if addr != 0 {
+			want[addr] = true
+		}
+	}
+
+	var errs []error
+	// Collect new addresses to validate before holding bpMu so isInstructionStart
+	// can safely query s.gatherMu without nesting locks.
+	var toAdd []uint64
+	s.bpMu.Lock()
+	for _, addr := range addrs {
+		if addr == 0 {
+			continue
+		}
+		if _, set := s.addrBPNums[addr]; !set {
+			toAdd = append(toAdd, addr)
+		}
+	}
+	s.bpMu.Unlock()
+
+	validAdd := make([]uint64, 0, len(toAdd))
+	seenNew := make(map[uint64]bool, len(toAdd))
+	for _, addr := range toAdd {
+		if seenNew[addr] {
+			continue
+		}
+		seenNew[addr] = true
+		ok, err := s.isInstructionStart(ctx, addr)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("0x%x: %w", addr, err))
+			continue
+		}
+		if !ok {
+			errs = append(errs, fmt.Errorf("0x%x: %w", addr, ErrMidInstruction))
+			continue
+		}
+		validAdd = append(validAdd, addr)
+	}
+
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+
+	for addr, num := range s.addrBPNums {
+		if want[addr] {
+			continue
+		}
+		if _, err := run("-break-delete " + num); err != nil {
+			errs = append(errs, fmt.Errorf("0x%x: %w", addr, err))
+			continue
+		}
+		delete(s.addrBPNums, addr)
+	}
+	for _, addr := range validAdd {
+		if _, set := s.addrBPNums[addr]; set {
+			continue
+		}
+		rec, err := run(fmt.Sprintf("-break-insert *0x%x", addr))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("0x%x: %w", addr, err))
+			continue
+		}
+		s.addrBPNums[addr] = extractField(rec.Line, "number")
+	}
+	return errors.Join(errs...)
+}
+
+// SetDisassemblyFlavor switches GDB's disassembly-flavor between "intel" and
+// "att". When the target is stopped, the current snapshot is re-published so
+// callers immediately receive refreshed disassembly.
+func (e *GDBEngine) SetDisassemblyFlavor(syntax string) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	flavor := "att"
+	if strings.EqualFold(syntax, "intel") {
+		flavor = "intel"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	_, err := s.conn.command(ctx, "-gdb-set disassembly-flavor "+flavor)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("set disassembly-flavor %s: %w", flavor, err)
+	}
+	s.gatherMu.Lock()
+	s.flavor = flavor
+	last := s.lastStop
+	s.gatherMu.Unlock()
+	if !s.running.Load() && !s.ended.Load() && last != "" {
+		s.publishStop(last, true)
+	}
+	return nil
 }
 
 // Stop ends the active session: it kills GDB and its target and waits up to
@@ -587,14 +1040,18 @@ func (s *gdbSession) readMemory(ctx context.Context, addrExpr string, length int
 
 // snapshot reads registers, flags, and the top of the stack for the stop
 // described by stoppedLine. On error the partial snapshot is still returned.
-func (s *gdbSession) snapshot(stoppedLine string) (Snapshot, error) {
+// When preserveDelta is true and registers/flags match the previous stop, the
+// prior step's Changed/PrevValue highlights are kept and StopReason is set to
+// "refresh".
+func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot, error) {
 	s.gatherMu.Lock()
 	defer s.gatherMu.Unlock()
 	s.lastStop = stoppedLine
 
 	snap := Snapshot{
-		File:       extractField(stoppedLine, "fullname"),
-		StopReason: stopReason(stoppedLine),
+		File:         extractField(stoppedLine, "fullname"),
+		StopReason:   stopReason(stoppedLine),
+		DisasmFlavor: s.flavor,
 	}
 	if snap.StopReason == "signal-received" {
 		snap.Signal = extractField(stoppedLine, "signal-name")
@@ -612,49 +1069,119 @@ func (s *gdbSession) snapshot(stoppedLine string) (Snapshot, error) {
 		return snap, fmt.Errorf("read registers: %w", err)
 	}
 	raw := parseRegisterValues(regRec.Line, s.regNames)
+	eflags := raw["eflags"]
+
+	baseRegs, baseFlag, baseHasPrev := s.prevRegs, s.prevFlag, s.hasPrev
+	updatePrev := true
+	if preserveDelta && s.hasPrev {
+		stateChanged := eflags != s.prevFlag
+		if !stateChanged {
+			for _, name := range displayRegOrder {
+				if raw[name] != s.prevRegs[name] {
+					stateChanged = true
+					break
+				}
+			}
+		}
+		if !stateChanged {
+			baseRegs, baseFlag, baseHasPrev = s.lastBaseRegs, s.lastBaseFlag, s.lastBaseHasPrev
+			updatePrev = false
+			snap.StopReason = "refresh"
+		}
+	}
+
 	snap.Registers = make([]RegisterEntry, 0, len(displayRegOrder))
 	for _, name := range displayRegOrder {
 		val := raw[name]
+		prev := baseRegs[name]
 		snap.Registers = append(snap.Registers, RegisterEntry{
-			Name:    strings.ToUpper(name),
-			Value:   val,
-			Changed: s.hasPrev && s.prevRegs[name] != val,
+			Name:      strings.ToUpper(name),
+			Value:     val,
+			PrevValue: prev,
+			Changed:   baseHasPrev && prev != val,
 		})
 	}
 	snap.RIP = raw["rip"]
 	snap.RSP = raw["rsp"]
 	snap.RBP = raw["rbp"]
 
-	eflags := raw["eflags"]
+	if s.syms != nil && s.syms.isPIE && !s.syms.biasApplied() {
+		if snap.StopReason == "entry" && !s.syms.hasInterp {
+			s.syms.applyBias(snap.RIP)
+		} else if rec, eErr := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)&_start"`); eErr == nil {
+			if entry, pErr := strconv.ParseUint(strings.TrimSpace(extractField(rec.Line, "value")), 0, 64); pErr == nil && entry != 0 {
+				s.syms.applyBias(entry)
+			}
+		}
+	}
+
 	snap.Flags = make([]FlagEntry, 0, len(flagDefs))
 	for _, fd := range flagDefs {
 		isSet := ((eflags >> fd.bit) & 1) == 1
-		wasSet := ((s.prevFlag >> fd.bit) & 1) == 1
+		wasSet := ((baseFlag >> fd.bit) & 1) == 1
 		snap.Flags = append(snap.Flags, FlagEntry{
 			Name:    fd.name,
 			Bit:     fd.bit,
 			Set:     isSet,
-			Changed: s.hasPrev && isSet != wasSet,
+			Changed: baseHasPrev && isSet != wasSet,
 		})
 	}
 
-	s.prevRegs = raw
-	s.prevFlag = eflags
-	s.hasPrev = true
+	if updatePrev {
+		s.lastBaseRegs = s.prevRegs
+		s.lastBaseFlag = s.prevFlag
+		s.lastBaseHasPrev = s.hasPrev
+		s.prevRegs = raw
+		s.prevFlag = eflags
+		s.hasPrev = true
+	}
 
-	// Read top 10 stack qwords (80 bytes) at $rsp; a failure leaves Stack empty.
+	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
 	if snap.RSP != 0 {
 		if rawBytes, err := s.readMemory(ctx, "$rsp", stackPreviewSize); err == nil {
 			snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
 			for off := 0; off+8 <= len(rawBytes); off += 8 {
+				val := binary.LittleEndian.Uint64(rawBytes[off : off+8])
 				snap.Stack = append(snap.Stack, StackSlot{
 					Offset:  off,
 					Address: snap.RSP + uint64(off),
-					Value:   binary.LittleEndian.Uint64(rawBytes[off : off+8]),
+					Value:   val,
+					Symbol:  s.syms.resolve(val),
 				})
 			}
 		}
 	}
+	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	snap.BreakpointAddrs = s.breakpointAddrs()
+	for _, dl := range snap.Disasm {
+		if dl.Address == snap.RIP {
+			if br, ok := ExplainBranch(dl.Text, snap.Flags, snap.Registers); ok {
+				snap.Branch = br
+			}
+			break
+		}
+	}
+
+	var frames []stackFrame
+	if frRec, frErr := s.conn.command(ctx, "-stack-list-frames 0 1"); frErr == nil {
+		frames = parseStackFrames(frRec.Line)
+	}
+	readQword := func(addr uint64) (uint64, bool) {
+		rawBytes, rErr := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), 8)
+		if rErr != nil || len(rawBytes) < 8 {
+			return 0, false
+		}
+		return binary.LittleEndian.Uint64(rawBytes[:8]), true
+	}
+	if !preserveDelta {
+		s.shadow.onStop(snap.RIP, snap.RSP, readQword, isOutermostFrame(frames))
+	}
+	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
+
+	s.lastDisasm = snap.Disasm
+	s.lastRIP = snap.RIP
+	s.lastRSP = snap.RSP
+	s.lastStepOut = snap.StepOut
 	return snap, nil
 }
 

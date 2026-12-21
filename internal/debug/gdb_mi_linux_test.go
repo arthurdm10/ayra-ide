@@ -764,3 +764,542 @@ main:
 		t.Fatalf("exit code = %d, want 0 (argc 2: the spaced argument is one element)", ev.ExitCode)
 	}
 }
+
+func TestGDBEngineDisassemblyAndFlavor(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	if len(snap.Disasm) == 0 {
+		t.Fatal("expected non-empty disassembly snapshot at entry")
+	}
+	foundRIP := false
+	for _, dl := range snap.Disasm {
+		if dl.Address == snap.RIP {
+			foundRIP = true
+			if dl.Opcodes == "" || len(dl.Bytes) == 0 || dl.Text == "" {
+				t.Fatalf("incomplete RIP disasm line: %+v", dl)
+			}
+			if dl.File == "" || dl.Line == 0 {
+				t.Fatalf("expected mode-5 source info on RIP line, got %+v", dl)
+			}
+		}
+	}
+	if !foundRIP {
+		t.Fatalf("RIP 0x%x not found in snap.Disasm", snap.RIP)
+	}
+
+	if err := eng.SetDisassemblyFlavor("intel"); err != nil {
+		t.Fatalf("SetDisassemblyFlavor(intel): %v", err)
+	}
+	intelSnap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if intelSnap.DisasmFlavor != "intel" {
+		t.Fatalf("DisasmFlavor = %q, want intel", intelSnap.DisasmFlavor)
+	}
+	for _, dl := range intelSnap.Disasm {
+		if dl.Address == intelSnap.RIP && strings.Contains(dl.Text, "%") {
+			t.Fatalf("intel disassembly unexpectedly contains '%%': %q", dl.Text)
+		}
+	}
+
+	if err := eng.SetDisassemblyFlavor("att"); err != nil {
+		t.Fatalf("SetDisassemblyFlavor(att): %v", err)
+	}
+	attSnap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if attSnap.DisasmFlavor != "att" {
+		t.Fatalf("DisasmFlavor = %q, want att", attSnap.DisasmFlavor)
+	}
+	for _, dl := range attSnap.Disasm {
+		if dl.Address == attSnap.RIP && !strings.Contains(dl.Text, "%") {
+			t.Fatalf("att disassembly missing '%%' register prefix: %q", dl.Text)
+		}
+	}
+}
+
+func TestGDBEngineRefusesMidInstructionBreakpoint(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    mov rax, 1
+    mov rdi, rax
+    mov rax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	var movLine DisasmLine
+	for _, dl := range snap.Disasm {
+		if dl.Address == snap.RIP {
+			movLine = dl
+			break
+		}
+	}
+	if len(movLine.Bytes) < 4 {
+		t.Fatalf("expected multi-byte mov instruction at RIP, got %+v", movLine)
+	}
+	midAddr := movLine.Address + 3
+	if err := eng.SetAddressBreakpoints([]uint64{midAddr}); !errors.Is(err, ErrMidInstruction) {
+		t.Fatalf("SetAddressBreakpoints(0x%x) = %v, want ErrMidInstruction", midAddr, err)
+	}
+
+	if err := eng.StepInstruction(); err != nil {
+		t.Fatalf("StepInstruction: %v", err)
+	}
+	after := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if rax, _ := regValue(after, "RAX"); rax.Value != 1 {
+		t.Fatalf("RAX after stepping mov rax,1 = %d, want 1 (instruction corrupted?)", rax.Value)
+	}
+}
+
+func TestGDBEngineUnifiedAndAddressBreakpoints(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    xor rax, rax
+    mov rbx, 7
+    mov rdi, rbx
+    mov rax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, snap := startSession(t, eng, LaunchSpec{
+		BinaryPath:  br.BinaryPath,
+		Breakpoints: []Breakpoint{{File: br.SourcePath, Line: 6}},
+		Syntax:      "intel",
+	})
+
+	if len(snap.BreakpointAddrs) == 0 {
+		t.Fatalf("expected source breakpoint address in snap.BreakpointAddrs, got empty")
+	}
+
+	// Pick the 3rd instruction (`mov rdi, rbx`) from Disasm for an address BP.
+	var targetAddr uint64
+	for _, dl := range snap.Disasm {
+		if dl.Address > snap.RIP && strings.Contains(dl.Text, "rdi") {
+			targetAddr = dl.Address
+			break
+		}
+	}
+	if targetAddr == 0 {
+		t.Fatalf("could not find `mov rdi, rbx` in Disasm: %+v", snap.Disasm)
+	}
+	if err := eng.SetAddressBreakpoints([]uint64{targetAddr}); err != nil {
+		t.Fatalf("SetAddressBreakpoints(0x%x): %v", targetAddr, err)
+	}
+
+	// First Continue hits source BP at line 6.
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue 1: %v", err)
+	}
+	s1 := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if s1.Line != 6 {
+		t.Fatalf("stop 1 line = %d, want 6", s1.Line)
+	}
+	if !slices.Contains(s1.BreakpointAddrs, targetAddr) {
+		t.Fatalf("expected targetAddr 0x%x in BreakpointAddrs %v", targetAddr, s1.BreakpointAddrs)
+	}
+
+	// Second Continue hits address BP at targetAddr.
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue 2: %v", err)
+	}
+	s2 := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if s2.RIP != targetAddr {
+		t.Fatalf("stop 2 RIP = 0x%x, want 0x%x", s2.RIP, targetAddr)
+	}
+
+	// Clearing address BPs lets the target exit with 7.
+	if err := eng.SetAddressBreakpoints(nil); err != nil {
+		t.Fatalf("SetAddressBreakpoints(nil): %v", err)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue 3: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 7 {
+		t.Fatalf("exit code = %d, want 7", ev.ExitCode)
+	}
+}
+
+func TestGDBEngineStepOutGASAndNASM(t *testing.T) {
+	const gasSrc = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    call outer
+    call framed
+    mov rdi, 0
+    mov rax, 60
+    syscall
+outer:
+    call midpush
+    nop
+    ret
+midpush:
+    mov rax, 1
+    push rax
+    nop
+    pop rax
+    ret
+framed:
+    push rbp
+    mov rbp, rsp
+    nop
+    pop rbp
+    ret
+`
+	const nasmSrc = `section .text
+global _start
+_start:
+    call outer
+    call framed
+    mov rdi, 0
+    mov rax, 60
+    syscall
+outer:
+    call midpush
+    nop
+    ret
+midpush:
+    mov rax, 1
+    push rax
+    nop
+    pop rax
+    ret
+framed:
+    push rbp
+    mov rbp, rsp
+    nop
+    pop rbp
+    ret
+`
+	cases := []struct {
+		name    string
+		backend toolchain.Backend
+		src     string
+	}{
+		{"GAS", toolchain.GASBackend{}, gasSrc},
+		{"NASM", toolchain.NASMBackend{}, nasmSrc},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.backend.Available() {
+				t.Skipf("%s toolchain not available", tc.name)
+			}
+			eng := NewGDBEngine()
+			if !eng.Available() {
+				t.Skip("gdb not available")
+			}
+			br, err := tc.backend.Build(t.Context(), toolchain.BuildRequest{Source: tc.src})
+			if br != nil {
+				t.Cleanup(func() { _ = br.Cleanup() })
+			}
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			t.Cleanup(eng.Stop)
+
+			ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			if snap.StepOut.Method != StepOutDisabled {
+				t.Fatalf("at _start StepOut = %+v, want Disabled", snap.StepOut)
+			}
+
+			// Single-step into outer -> midpush -> past push rax onto nop.
+			step := func() Snapshot {
+				t.Helper()
+				if err := eng.StepInstruction(); err != nil {
+					t.Fatalf("StepInstruction: %v", err)
+				}
+				return waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+			}
+			step() // into outer (`call midpush`)
+			step() // into midpush (`mov rax, 1`)
+			step() // `push rax`
+			s := step() // `nop` inside midpush with modified RSP
+			if s.StepOut.Method == StepOutDisabled {
+				t.Fatalf("inside single-stepped midpush StepOut = %+v, want enabled (shadow or finish)", s.StepOut)
+			}
+			if err := eng.StepOut(); err != nil {
+				t.Fatalf("StepOut from midpush: %v", err)
+			}
+			inOuter := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+			if inOuter.StepOut.Method == StepOutDisabled {
+				t.Fatalf("back in outer StepOut = %+v, want enabled", inOuter.StepOut)
+			}
+			if err := eng.StepOut(); err != nil {
+				t.Fatalf("StepOut from outer: %v", err)
+			}
+			backStart := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+			if backStart.StepOut.Method != StepOutDisabled {
+				t.Fatalf("back at _start StepOut = %+v, want Disabled", backStart.StepOut)
+			}
+
+			// Restart and Continue directly to midpush's nop (line 17 in GAS / 16 in NASM):
+			// shadow stack is invalidated by Continue.
+			midpushNopLine := 17
+			framedNopLine := 23
+			if tc.name == "NASM" {
+				midpushNopLine = 16
+				framedNopLine = 22
+			}
+			ch2, _ := startSession(t, eng, LaunchSpec{
+				BinaryPath:  br.BinaryPath,
+				Breakpoints: []Breakpoint{{File: br.SourcePath, Line: midpushNopLine}, {File: br.SourcePath, Line: framedNopLine}},
+				Syntax:      "intel",
+			})
+			if err := eng.Continue(); err != nil {
+				t.Fatalf("Continue to midpush nop: %v", err)
+			}
+			atMid := waitEvent(t, ch2, EventStopped, 5*time.Second).Snapshot
+			if atMid.StepOut.Method == StepOutShadow {
+				t.Fatalf("after Continue, shadow stack should be invalidated: %+v", atMid.StepOut)
+			}
+			if atMid.StepOut.Method == StepOutDisabled {
+				if err := eng.StepOut(); err == nil {
+					t.Fatal("expected StepOut error when Disabled")
+				}
+			}
+			// Session must still be responsive.
+			if err := eng.StepInstruction(); err != nil {
+				t.Fatalf("StepInstruction after disabled StepOut: %v", err)
+			}
+			waitEvent(t, ch2, EventStopped, 5*time.Second)
+
+			// Continue to framed nop: -exec-finish should succeed.
+			if err := eng.Continue(); err != nil {
+				t.Fatalf("Continue to framed nop: %v", err)
+			}
+			atFramed := waitEvent(t, ch2, EventStopped, 5*time.Second).Snapshot
+			if atFramed.StepOut.Method != StepOutFinish {
+				t.Fatalf("inside framed callee StepOut = %+v, want StepOutFinish", atFramed.StepOut)
+			}
+			if err := eng.StepOut(); err != nil {
+				t.Fatalf("StepOut from framed: %v", err)
+			}
+			waitEvent(t, ch2, EventStopped, 5*time.Second)
+		})
+	}
+}
+
+func TestGDBEngineRunToLocationAndAddress(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    xor rax, rax
+    mov rbx, 3
+    mov rdi, rbx
+    mov rax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	if err := eng.RunToLocation(Breakpoint{File: br.SourcePath, Line: 7}); err != nil {
+		t.Fatalf("RunToLocation: %v", err)
+	}
+	s1 := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if s1.Line != 7 {
+		t.Fatalf("RunToLocation stopped at line %d, want 7", s1.Line)
+	}
+
+	// Refuse mid-instruction address.
+	if err := eng.RunToAddress(snap.RIP + 1); !errors.Is(err, ErrMidInstruction) {
+		t.Fatalf("RunToAddress mid-insn = %v, want ErrMidInstruction", err)
+	}
+
+	// Run to `syscall`.
+	var sysAddr uint64
+	for _, dl := range s1.Disasm {
+		if strings.Contains(dl.Text, "syscall") {
+			sysAddr = dl.Address
+			break
+		}
+	}
+	if sysAddr == 0 {
+		t.Fatalf("could not find syscall in Disasm: %+v", s1.Disasm)
+	}
+	if err := eng.RunToAddress(sysAddr); err != nil {
+		t.Fatalf("RunToAddress(0x%x): %v", sysAddr, err)
+	}
+	s2 := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if s2.RIP != sysAddr {
+		t.Fatalf("RunToAddress stopped at 0x%x, want 0x%x", s2.RIP, sysAddr)
+	}
+}
+
+func TestGDBEngineEvalConsole(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	if err := eng.EvalConsole("p 1\np 2"); err == nil {
+		t.Fatal("expected newline injection error from EvalConsole")
+	}
+
+	if err := eng.EvalConsole("info registers rax"); err != nil {
+		t.Fatalf("EvalConsole(info registers rax): %v", err)
+	}
+	outEv := waitEvent(t, ch, EventOutput, 5*time.Second)
+	if !strings.Contains(strings.ToLower(outEv.Text), "rax") {
+		t.Fatalf("expected rax in EvalConsole output, got %q", outEv.Text)
+	}
+	// Wait for the snapshot refresh triggered by the first EvalConsole.
+	waitEvent(t, ch, EventStopped, 5*time.Second)
+
+	if err := eng.EvalConsole("set $rax = 0x1234"); err != nil {
+		t.Fatalf("EvalConsole(set $rax = 0x1234): %v", err)
+	}
+	snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if rax, _ := regValue(snap, "RAX"); rax.Value != 0x1234 {
+		t.Fatalf("RAX after set = 0x%x, want 0x1234", rax.Value)
+	}
+}
+
+func TestGDBEngineReadMemoryRangeGaps(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	_, _ = startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	ef, err := elf.Open(br.BinaryPath)
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	var base uint64
+	for _, p := range ef.Progs {
+		if p.Type == elf.PT_LOAD && p.Off == 0 {
+			base = p.Vaddr
+			break
+		}
+	}
+	_ = ef.Close()
+	if base == 0 {
+		t.Fatal("could not determine ELF load base")
+	}
+
+	reg, err := eng.ReadMemoryRange(base-16, 32)
+	if err != nil {
+		t.Fatalf("ReadMemoryRange(base-16, 32): %v", err)
+	}
+	for i := range 16 {
+		if reg.Valid[i] {
+			t.Fatalf("expected unmapped byte at offset %d to be invalid", i)
+		}
+	}
+	for i := 16; i < 32; i++ {
+		if !reg.Valid[i] {
+			t.Fatalf("expected mapped byte at offset %d to be valid", i)
+		}
+	}
+	if string(reg.Data[16:20]) != "\x7fELF" {
+		t.Fatalf("mapped header = %x, want 7f454c46", reg.Data[16:20])
+	}
+
+	zeroReg, err := eng.ReadMemoryRange(0, 16)
+	if err != nil {
+		t.Fatalf("ReadMemoryRange(0, 16) returned error: %v", err)
+	}
+	for i, v := range zeroReg.Valid {
+		if v {
+			t.Fatalf("zero page byte %d unexpectedly valid", i)
+		}
+	}
+}
+
+func TestGDBEngineStackELFSymbolsAndBranchExplainer(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    xor rax, rax
+    cmp rax, 0
+    je target
+    nop
+target:
+    call helper
+    mov rdi, 0
+    mov rax, 60
+    syscall
+helper:
+    nop
+    ret
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	step := func() Snapshot {
+		t.Helper()
+		if err := eng.StepInstruction(); err != nil {
+			t.Fatalf("StepInstruction: %v", err)
+		}
+		return waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	}
+	step()            // after xor -> cmp
+	atJe := step()    // after cmp -> je target
+	if atJe.Branch == nil || atJe.Branch.Mnemonic != "je" || !atJe.Branch.Taken || atJe.Branch.FlagState != "ZF=1" {
+		t.Fatalf("at je target Branch = %+v, want je Taken ZF=1", atJe.Branch)
+	}
+	atCall := step() // after je -> call helper
+	preCallRSP := atCall.RSP
+	inHelper := step() // after call -> helper
+	if len(inHelper.Stack) == 0 || !strings.HasPrefix(inHelper.Stack[0].Symbol, "target+") {
+		t.Fatalf("expected stack[0].Symbol starting with target+, got %+v", inHelper.Stack)
+	}
+	rspEntry, ok := regValue(inHelper, "RSP")
+	if !ok || !rspEntry.Changed || rspEntry.PrevValue != preCallRSP {
+		t.Fatalf("RSP PrevValue = 0x%x (Changed=%v), want 0x%x (true)", rspEntry.PrevValue, rspEntry.Changed, preCallRSP)
+	}
+}
+
+func TestGDBEngineSetDisassemblyFlavorPreservesDelta(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	// Step twice: first is xor rax,rax (already 0), second is mov rcx,5.
+	if err := eng.StepInstruction(); err != nil {
+		t.Fatalf("StepInstruction 1: %v", err)
+	}
+	waitEvent(t, ch, EventStopped, 5*time.Second)
+	if err := eng.StepInstruction(); err != nil {
+		t.Fatalf("StepInstruction 2: %v", err)
+	}
+	afterStep := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	var changedName string
+	var prevVal, curVal uint64
+	for _, r := range afterStep.Registers {
+		if r.Changed && r.Name != "RIP" {
+			changedName = r.Name
+			prevVal = r.PrevValue
+			curVal = r.Value
+			break
+		}
+	}
+	if changedName == "" {
+		t.Fatalf("expected at least one changed non-RIP register after step, got %+v", afterStep.Registers)
+	}
+
+	if err := eng.SetDisassemblyFlavor("intel"); err != nil {
+		t.Fatalf("SetDisassemblyFlavor(intel): %v", err)
+	}
+	refreshed := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if refreshed.StopReason != "refresh" {
+		t.Fatalf("StopReason = %q, want refresh", refreshed.StopReason)
+	}
+	got, ok := regValue(refreshed, changedName)
+	if !ok || !got.Changed || got.PrevValue != prevVal || got.Value != curVal {
+		t.Fatalf("after flavor toggle %s = %+v, want Value=0x%x PrevValue=0x%x Changed=true", changedName, got, curVal, prevVal)
+	}
+}
+
+func TestGDBEngineEvalConsoleContinue(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	if err := eng.EvalConsole("continue"); err != nil {
+		t.Fatalf("EvalConsole(continue): %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 15 {
+		t.Fatalf("exit code = %d, want 15", ev.ExitCode)
+	}
+	waitClosed(t, ch, 5*time.Second)
+}

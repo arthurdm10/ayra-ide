@@ -584,24 +584,45 @@ func (c *Controller) SaveActiveTab() error {
 }
 
 // CheckDisk polls every open workspace tab for external changes or deletion,
+// running filesystem I/O outside c.mu so slow mounts cannot stall UI frames,
 // reloading clean tabs, marking conflicted/deleted tabs, bumping DocVersion
-// when editor text changed, and logging each event to the Console.
+// only when the active tab reloaded, and logging each event to the Console.
 func (c *Controller) CheckDisk() {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return
 	}
-	changes := c.ws.CheckDisk()
+	gen := c.wsGen
+	root, targets := c.ws.DiskTargets()
+	c.mu.Unlock()
+
+	if root == "" || len(targets) == 0 {
+		return
+	}
+	probes := workspace.ProbeDisk(root, targets)
+	if len(probes) == 0 {
+		return
+	}
+
+	c.mu.Lock()
+	if c.closed || c.wsGen != gen || c.ws.Root() != root {
+		c.mu.Unlock()
+		return
+	}
+	changes := c.ws.ApplyDiskProbes(probes)
 	if len(changes) == 0 {
 		c.mu.Unlock()
 		return
 	}
+	activeID := c.ws.ActiveID()
 	lines := make([]string, 0, len(changes))
 	for _, ch := range changes {
 		switch ch.Kind {
 		case workspace.DiskReloaded:
-			c.docVersion++
+			if ch.ID == activeID {
+				c.docVersion++
+			}
 			lines = append(lines, fmt.Sprintf("[workspace] reloaded %s (changed on disk)", ch.RelPath))
 		case workspace.DiskConflict:
 			lines = append(lines, fmt.Sprintf("[workspace] %s changed on disk; your unsaved edits are kept", ch.RelPath))

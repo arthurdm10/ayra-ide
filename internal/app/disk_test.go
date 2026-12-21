@@ -161,3 +161,59 @@ func TestWatchDiskStopsOnClose(t *testing.T) {
 		t.Fatal("Close did not finish within 2s after WatchDisk")
 	}
 }
+
+func TestCheckDiskInactiveTabReloadDoesNotBumpDocVersion(t *testing.T) {
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "a.s")
+	pathB := filepath.Join(dir, "b.s")
+	for p, body := range map[string]string{pathA: "oldA\n", pathB: "oldB\n"} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatalf("WriteFile(%s): %v", p, err)
+		}
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	waitUntil(t, 2*time.Second, "a.s opened", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "a.s"
+	})
+	if err := ctrl.OpenFile("b.s"); err != nil {
+		t.Fatalf("OpenFile(b.s): %v", err)
+	}
+	v0 := ctrl.Snapshot().DocVersion
+
+	rewriteFuture(t, filepath.Join(ctrl.Snapshot().WorkspaceRoot, "a.s"), "newA\n")
+	ctrl.CheckDisk()
+
+	snap := ctrl.Snapshot()
+	if snap.DocVersion != v0 {
+		t.Fatalf("inactive tab reload bumped DocVersion %d -> %d", v0, snap.DocVersion)
+	}
+	if !ctrl.SelectTab("a.s") {
+		t.Fatal("SelectTab(a.s) returned false")
+	}
+	if got := ctrl.Snapshot().ActiveContent; got != "newA\n" {
+		t.Fatalf("a.s content after reload = %q, want newA", got)
+	}
+}
+
+func TestResolveUnsavedSaveTransitionsToConflictPrompt(t *testing.T) {
+	ctrl, p := openDiskTestWorkspace(t, "orig\n")
+	ctrl.UpdateTabContent("main.s", "mine\n")
+	rewriteFuture(t, p, "theirs\n")
+
+	if ctrl.CloseTab("main.s") {
+		t.Fatal("CloseTab on dirty main.s returned true, want held prompt")
+	}
+	if pr := ctrl.Snapshot().Unsaved; pr == nil || pr.Conflict {
+		t.Fatalf("initial Unsaved = %+v, want normal unsaved prompt", pr)
+	}
+	quit, err := ctrl.ResolveUnsaved(UnsavedSave)
+	if quit || err != nil {
+		t.Fatalf("ResolveUnsaved(UnsavedSave) = (%v, %v), want (false, nil)", quit, err)
+	}
+	pr := ctrl.Snapshot().Unsaved
+	if pr == nil || !pr.Conflict || !pr.CanSave || !slices.Equal(pr.Tabs, []string{"main.s"}) {
+		t.Fatalf("Unsaved after conflict = %+v, want conflict prompt for main.s", pr)
+	}
+}

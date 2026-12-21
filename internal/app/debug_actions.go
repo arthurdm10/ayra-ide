@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/toolchain"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,13 +14,54 @@ import (
 	"time"
 )
 
-// ToggleRegisterDecimal switches register formatting between hexadecimal and
-// decimal display modes and triggers a redraw.
-func (c *Controller) ToggleRegisterDecimal() {
+// CycleRegisterFormat cycles register display formatting through
+// HEX -> DEC -> UINT -> BIN -> HEX and triggers a redraw.
+func (c *Controller) CycleRegisterFormat() {
 	c.mu.Lock()
-	c.showDecimal = !c.showDecimal
+	c.regFormat = c.regFormat.Next()
 	c.mu.Unlock()
+	c.notify()
+}
 
+// SetRegisterFormat selects the register display formatting mode.
+func (c *Controller) SetRegisterFormat(f RegisterFormat) {
+	c.mu.Lock()
+	c.regFormat = f
+	c.mu.Unlock()
+	c.notify()
+}
+
+// ToggleInspectorZebra toggles alternating row striping in inspector tables.
+func (c *Controller) ToggleInspectorZebra() {
+	c.mu.Lock()
+	c.zebraRows = !c.zebraRows
+	c.mu.Unlock()
+	c.notify()
+}
+
+// ToggleDisassemblyFlavor flips the active disassembly syntax between "intel"
+// and "att". When a debug session is active, it asks the engine to switch live.
+func (c *Controller) ToggleDisassemblyFlavor() {
+	c.mu.Lock()
+	cur := c.disasmFlavor
+	if cur == "" {
+		cur = c.debugSnap.DisasmFlavor
+	}
+	next := "intel"
+	if cur == "intel" {
+		next = "att"
+	}
+	c.disasmFlavor = next
+	dbg := c.dbg
+	active := !c.closed && c.debugState != DebugIdle && dbg != nil
+	if active {
+		c.wg.Go(func() {
+			if err := dbg.SetDisassemblyFlavor(next); err != nil {
+				c.AppendLog("[debug] " + err.Error())
+			}
+		})
+	}
+	c.mu.Unlock()
 	c.notify()
 }
 
@@ -132,9 +174,9 @@ func (c *Controller) startDebug(src, targetID string) {
 		// Read after the build so toggles made during it are included.
 		c.mu.Lock()
 		launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
+		syntax := c.disasmFlavor
 		c.mu.Unlock()
-		syntax := ""
-		if lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
+		if syntax == "" && lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 			syntax = "intel"
 		}
 
@@ -232,7 +274,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			continue
 		}
 		var cleanup *toolchain.BuildResult
-		var showDoc string // document to bring to front for this stop
+		var showDoc string  // document to bring to front for this stop
+		var stepDelta string
+		var doMemRefresh bool
 		switch ev.Kind {
 		case debug.EventRunning:
 			c.debugState = DebugRunning
@@ -242,7 +286,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			snap := ev.Snapshot
 			c.debugState = DebugStopped
 			c.debugSnap = cloneDebugSnapshot(snap)
+			c.stopAddrBPs = maps.Clone(c.addrBPs)
 			c.activeLine = snap.Line
+			if snap.StopReason != "entry" && snap.StopReason != "refresh" {
+				stepDelta = formatStepDelta(snap)
+			}
+			doMemRefresh = true
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
 			if mapped && docID != c.ws.ActiveID() {
@@ -264,7 +313,16 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			c.statusKind = statusOk
 			c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
 		}
+		if doMemRefresh && !c.closed && c.debugGen == gen {
+			c.memSeq++
+			seq := c.memSeq
+			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+		}
 		c.mu.Unlock()
+
+		if stepDelta != "" && !c.isDebugGenStale(gen) {
+			c.AppendLog(stepDelta)
+		}
 
 		if cleanup != nil {
 			_ = cleanup.Cleanup()
@@ -318,6 +376,12 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
+	c.disasmFlavor = ""
+	c.stopAddrBPs = nil
+	clear(c.addrBPs)
+	c.memRegion = debug.MemoryRegion{}
+	c.memErr = ""
+	c.memSeq++
 	if c.debugBuild != br {
 		return nil
 	}
@@ -390,6 +454,137 @@ func (c *Controller) StepDebug(action string) {
 	c.mu.Unlock()
 
 	c.notify()
+}
+
+// StepOutDebug returns to the caller frame when StepOut is enabled, or logs
+// the plain-language reason when it is disabled.
+func (c *Controller) StepOutDebug() {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	st := c.debugSnap.StepOut
+	if st.Method == debug.StepOutDisabled {
+		reason := st.Reason
+		if reason == "" {
+			reason = "no caller frame available"
+		}
+		c.mu.Unlock()
+		c.AppendLog("[debug] step out unavailable: " + reason)
+		return
+	}
+	c.debugState = DebugRunning
+	dbg := c.dbg
+	gen := c.debugGen
+	c.wg.Go(func() {
+		err := dbg.StepOut()
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
+			c.debugState = DebugStopped
+		}
+		c.mu.Unlock()
+		c.AppendLog("[debug] " + err.Error())
+	})
+	c.mu.Unlock()
+	c.notify()
+}
+
+// RunToCursor runs the paused target to 0-based editor line0 of docID using a
+// temporary breakpoint.
+func (c *Controller) RunToCursor(docID string, line0 int) {
+	if line0 < 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	var file string
+	switch {
+	case docID == c.debugBuiltID && c.debugBuiltPath != "":
+		file = c.debugBuiltPath
+	case !isScratchID(docID) && c.debugRoot != "":
+		file = filepath.Join(c.debugRoot, filepath.FromSlash(docID))
+	default:
+		c.mu.Unlock()
+		c.AppendLog("[debug] run to cursor: file is not part of the running build")
+		return
+	}
+	c.debugState = DebugRunning
+	dbg := c.dbg
+	gen := c.debugGen
+	bp := debug.Breakpoint{File: file, Line: line0 + 1}
+	c.wg.Go(func() {
+		err := dbg.RunToLocation(bp)
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
+			c.debugState = DebugStopped
+		}
+		c.mu.Unlock()
+		c.AppendLog("[debug] " + err.Error())
+	})
+	c.mu.Unlock()
+	c.notify()
+}
+
+// RunToAddress runs the paused target to the instruction at addr using a
+// validated temporary breakpoint.
+func (c *Controller) RunToAddress(addr uint64) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	c.debugState = DebugRunning
+	dbg := c.dbg
+	gen := c.debugGen
+	c.wg.Go(func() {
+		err := dbg.RunToAddress(addr)
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
+			c.debugState = DebugStopped
+		}
+		c.mu.Unlock()
+		c.AppendLog("[debug] " + err.Error())
+	})
+	c.mu.Unlock()
+	c.notify()
+}
+
+// SendGDBCommand echoes cmd to the Console and dispatches it asynchronously to
+// the active debug session via EvalConsole. Returns debug.ErrNotActive when no
+// debug session is active.
+func (c *Controller) SendGDBCommand(cmd string) error {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return nil
+	}
+	c.mu.Lock()
+	if c.closed || (c.debugState != DebugStopped && c.debugState != DebugRunning) || c.dbg == nil {
+		c.mu.Unlock()
+		return debug.ErrNotActive
+	}
+	dbg := c.dbg
+	c.mu.Unlock()
+
+	c.AppendLog("(gdb) " + cmd)
+	c.wg.Go(func() {
+		if err := dbg.EvalConsole(cmd); err != nil {
+			c.AppendLog("[gdb] error: " + err.Error())
+		}
+	})
+	return nil
 }
 
 // InterruptDebug asynchronously pauses a running debug target; the pause
@@ -477,6 +672,14 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
+	if wasDebugging {
+		c.disasmFlavor = ""
+	}
+	c.stopAddrBPs = nil
+	clear(c.addrBPs)
+	c.memRegion = debug.MemoryRegion{}
+	c.memErr = ""
+	c.memSeq++
 	c.debugBuild = nil
 	if c.runCancel == nil {
 		// Input stops going to the debug console; its consumer ends it once
@@ -501,6 +704,16 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	out.Registers = slices.Clone(in.Registers)
 	out.Flags = slices.Clone(in.Flags)
 	out.Stack = slices.Clone(in.Stack)
+	out.Disasm = make([]debug.DisasmLine, len(in.Disasm))
+	for i, dl := range in.Disasm {
+		dl.Bytes = slices.Clone(dl.Bytes)
+		out.Disasm[i] = dl
+	}
+	out.BreakpointAddrs = slices.Clone(in.BreakpointAddrs)
+	if in.Branch != nil {
+		br := *in.Branch
+		out.Branch = &br
+	}
 	return out
 }
 

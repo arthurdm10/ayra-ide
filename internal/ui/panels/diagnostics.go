@@ -16,20 +16,32 @@ import (
 
 const diagDecorationSource = "asm-diagnostics"
 
-// lineSpan returns the 0-based rune start offset and exclusive rune end offset
-// (excluding the line's trailing '\n' / '\r') of 1-based line, clamped to
-// [1, lineCount]. It also returns the total number of lines in text.
-func lineSpan(text string, line int) (start, end, lineCount int) {
-	lines := strings.Split(text, "\n")
-	lineCount = len(lines)
-	target := min(max(line, 1), lineCount) - 1
-
+// lineStarts returns the 0-based rune start offset of each line in lines.
+func lineStarts(lines []string) []int {
+	starts := make([]int, len(lines))
 	offset := 0
-	for i := range target {
-		offset += utf8.RuneCountInString(lines[i]) + 1
+	for i, ln := range lines {
+		starts[i] = offset
+		offset += utf8.RuneCountInString(ln) + 1
 	}
-	body := strings.TrimSuffix(lines[target], "\r")
-	return offset, offset + utf8.RuneCountInString(body), lineCount
+	return starts
+}
+
+// lineColInLine resolves a 1-based col (or first non-blank rune when col <= 0)
+// within body starting at rune offset lineStart, returning the start and
+// exclusive end rune offsets (excluding any trailing '\r').
+func lineColInLine(body string, lineStart, col int) (start, end int) {
+	body = strings.TrimSuffix(body, "\r")
+	end = lineStart + utf8.RuneCountInString(body)
+	if col > 0 {
+		return min(lineStart+col-1, end), end
+	}
+	trimmed := strings.TrimLeft(body, " \t")
+	if trimmed == "" {
+		return lineStart, end
+	}
+	lead := utf8.RuneCountInString(body) - utf8.RuneCountInString(trimmed)
+	return lineStart + lead, end
 }
 
 // lineColOffset returns the 0-based rune offset corresponding to 1-based line
@@ -37,19 +49,14 @@ func lineSpan(text string, line int) (start, end, lineCount int) {
 // length. When col <= 0, the offset points at the first non-blank rune of the
 // line (falling back to the line start if the line is all blanks).
 func lineColOffset(text string, line, col int) int {
-	start, end, _ := lineSpan(text, line)
-	if col > 0 {
-		return min(start+col-1, end)
-	}
 	lines := strings.Split(text, "\n")
 	target := min(max(line, 1), len(lines)) - 1
-	body := strings.TrimSuffix(lines[target], "\r")
-	trimmed := strings.TrimLeft(body, " \t")
-	if trimmed == "" {
-		return start
+	offset := 0
+	for i := range target {
+		offset += utf8.RuneCountInString(lines[i]) + 1
 	}
-	lead := utf8.RuneCountInString(body) - utf8.RuneCountInString(trimmed)
-	return start + lead
+	start, _ := lineColInLine(lines[target], offset, col)
+	return start
 }
 
 // diagRowIndex maps Console log indices to diagnostic indices. It scans
@@ -95,16 +102,15 @@ func diagnosticDecorations(text string, diags []app.Diagnostic, docID string, p 
 	if docID == "" || len(diags) == 0 {
 		return nil
 	}
+	lines := strings.Split(text, "\n")
+	starts := lineStarts(lines)
 	var out []decoration.Decoration
 	for _, d := range diags {
-		if d.DocID != docID || d.Line < 1 {
+		if d.DocID != docID || d.Line < 1 || d.Line > len(lines) {
 			continue
 		}
-		_, end, lineCount := lineSpan(text, d.Line)
-		if d.Line > lineCount {
-			continue
-		}
-		start := lineColOffset(text, d.Line, d.Col)
+		idx := d.Line - 1
+		start, end := lineColInLine(lines[idx], starts[idx], d.Col)
 		if start >= end {
 			continue
 		}

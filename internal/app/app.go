@@ -68,9 +68,17 @@ type StateSnapshot struct {
 	Config        config.Config
 	ConfigVersion uint64
 	Assembler     toolchain.Kind
-	AssemblerList []toolchain.Kind
-	ShowDecimal   bool
-	Busy          bool
+	AssemblerList      []toolchain.Kind
+	RegisterFormat     RegisterFormat
+	ZebraRows          bool
+	DisasmFlavor       string // "intel" or "att" (active override or session flavor)
+	AddressBreakpoints []uint64
+	MemoryExpr         string             // default "rsp" (follows RSP on every stop)
+	MemoryRegion       debug.MemoryRegion // latest bytes + per-byte Valid mask
+	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
+	MemoryASCII        bool               // show ASCII column
+	MemoryError        string             // non-empty when MemoryExpr failed to resolve
+	Busy               bool
 	DebugState    DebugState
 	DebugAvail    bool
 	StatusKind    string // "idle", "ok", "warn", "err"
@@ -135,7 +143,15 @@ type Controller struct {
 	cfgVersion    uint64
 	assemblerList []toolchain.Kind
 	assemblerIdx  int
-	showDecimal   bool
+	regFormat     RegisterFormat
+	zebraRows     bool
+	disasmFlavor  string
+	memExpr       string
+	memRegion     debug.MemoryRegion
+	memGroup      int
+	memASCII      bool
+	memErr        string
+	memSeq        uint64
 	busy          bool
 	debugState    DebugState
 	statusKind    string
@@ -144,6 +160,8 @@ type Controller struct {
 	activeLine    int
 	stopDocID     string                      // document holding the last stop; "" when unmapped
 	breakpoints   map[string]map[int]struct{} // document ID -> 1-based lines
+	addrBPs       map[uint64]struct{}         // validated instruction-address breakpoints
+	stopAddrBPs   map[uint64]struct{}         // addrBPs snapshot at last EventStopped
 	logs          []string
 	diags         []Diagnostic
 	diagVersion   uint64
@@ -239,9 +257,14 @@ func NewController(
 		cfg:           normCfg,
 		assemblerList: asmList,
 		assemblerIdx:  asmIdx,
+		zebraRows:     true,
+		memExpr:       "rsp",
+		memGroup:      1,
+		memASCII:      true,
 		statusKind:    statusIdle,
 		statusText:    "Ready",
 		breakpoints:   make(map[string]map[int]struct{}),
+		addrBPs:       make(map[uint64]struct{}),
 		diagCursor:    -1,
 		ws:            ws,
 		docVersion:    1,
@@ -303,13 +326,32 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeLine = c.activeLine
 	}
 
+	disasmFlavor := c.disasmFlavor
+	if disasmFlavor == "" {
+		disasmFlavor = c.debugSnap.DisasmFlavor
+	}
+	memRegion := debug.MemoryRegion{
+		Address: c.memRegion.Address,
+		Data:    slices.Clone(c.memRegion.Data),
+		Valid:   slices.Clone(c.memRegion.Valid),
+	}
+	debugSnap := cloneDebugSnapshot(c.debugSnap)
+	debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
 	return StateSnapshot{
-		Config:        c.cfg.Clone(),
-		ConfigVersion: c.cfgVersion,
-		Assembler:     c.currentAssemblerLocked(),
-		AssemblerList: slices.Clone(c.assemblerList),
-		ShowDecimal:   c.showDecimal,
-		Busy:          c.busy,
+		Config:             c.cfg.Clone(),
+		ConfigVersion:      c.cfgVersion,
+		Assembler:          c.currentAssemblerLocked(),
+		AssemblerList:      slices.Clone(c.assemblerList),
+		RegisterFormat:     c.regFormat,
+		ZebraRows:          c.zebraRows,
+		DisasmFlavor:       disasmFlavor,
+		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),
+		MemoryExpr:         c.memExpr,
+		MemoryRegion:       memRegion,
+		MemoryGroup:        c.memGroup,
+		MemoryASCII:        c.memASCII,
+		MemoryError:        c.memErr,
+		Busy:               c.busy,
 		DebugState:    c.debugState,
 		DebugAvail:    c.debugAvail,
 		StatusKind:    c.statusKind,
@@ -321,7 +363,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Diagnostics:   slices.Clone(c.diags),
 		DiagVersion:   c.diagVersion,
 		Reveal:        c.reveal,
-		Debug:         cloneDebugSnapshot(c.debugSnap),
+		Debug:         debugSnap,
 		WorkspaceRoot: c.ws.Root(),
 		WorkspaceName: c.ws.Name(),
 		Project:       project,

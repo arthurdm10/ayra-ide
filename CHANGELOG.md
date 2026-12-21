@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Disassembly inspector tab (`-data-disassemble -- 2` / `-- 5`) synced with a live Intel/AT&T syntax toggle, unified source/disassembly breakpoints, and validated instruction-start `AddressBreakpoints` (refuses mid-instruction addresses).
+- Memory/Hex inspector tab (`SectionMemory`) with register/address/symbol jump bar, `RSP`/`RBP`/`RIP` quick presets, `1B`/`2B`/`4B`/`8B` grouping, ASCII column toggle, automatic `$rsp` follow on every stop, and explicit `??` gap rendering.
+- `$rsp`-anchored Stack view with ELF symbol labels (PIE-aware) and clickable hex values that jump the Memory inspector.
+- 4-way Register formatting (`HEX` / `DEC` / `UINT` / `BIN`) with non-color change cues (`*`, bold weight, retained `← old` value), explicit `RFLAGS` pills (`ZF=1`, `*` on changed), optional WCAG-verified zebra striping, and `[step]` delta lines logged to the Console on every step.
+- Branch Explainer banner when stopped on a conditional jump, showing the tested predicate, current flag/register values, and `TAKEN` / `NOT TAKEN`.
+- Frameless-safe execution controls: Run to Cursor (`Ctrl+F10` via `-break-insert -t` + `-exec-continue`) and Step Out (`Shift+F11` via `-exec-finish` with single-step shadow-call-stack fallback on frameless callees, always disabled with explanation in `_start`).
+- Raw GDB console mode (`stdin` / `(gdb)` toggle in the Console input bar) dispatching `-interpreter-exec console` with snapshot refresh while paused.
+- Copy-panel-as-text buttons for Registers, Stack, Memory, and Disassembly (`internal/app/export.go`).
 - Open files are watched: a clean tab reloads when the file changes on disk; a tab with unsaved edits is marked and Save asks to overwrite or reload; a deleted file's tab keeps its text and Save recreates it.
 - Save As (Ctrl+Shift+S) saves any tab, including scratch buffers, to a new workspace file; Ctrl+S on a scratch buffer opens it, and so does the unsaved-changes prompt.
 - Build errors and warnings are underlined in the editor, marked in the gutter (✕ error, ▲ warning), clickable in the Console, and reachable with F8 / Shift+F8.

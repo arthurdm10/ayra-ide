@@ -1,0 +1,162 @@
+package panels
+
+import (
+	"fmt"
+	"slices"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/ui/components"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	lines := snap.Debug.Disasm
+	if len(lines) == 0 {
+		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionEditor, font.Normal, "Start Debug to view live disassembly.")
+			l.Color = p.TextMuted
+			return l.Layout(gtx)
+		})
+	}
+
+	// Ensure per-row clickable slices match line count.
+	for len(s.disasmBPRows) < len(lines) {
+		s.disasmBPRows = append(s.disasmBPRows, widget.Clickable{})
+		s.disasmAddrRows = append(s.disasmAddrRows, widget.Clickable{})
+		s.disasmRunRows = append(s.disasmRunRows, widget.Clickable{})
+	}
+
+	// Auto-scroll to RIP when it changes.
+	if snap.Debug.RIP != 0 && snap.Debug.RIP != s.lastDisasmRIP {
+		s.lastDisasmRIP = snap.Debug.RIP
+		for i, dl := range lines {
+			if dl.Address == snap.Debug.RIP {
+				s.disasmList.ScrollTo(max(0, i-3))
+				break
+			}
+		}
+	}
+
+	flavorLabel := "AT&T"
+	if snap.DisasmFlavor == "intel" {
+		flavorLabel = "Intel"
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionEditor, font.Normal, fmt.Sprintf("%d insns", len(lines)))
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}),
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, "Flavor: "+flavorLabel, p.Accent, false)
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return material.List(s.th.Material, &s.disasmList).Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
+				dl := lines[i]
+				hasBP := slices.Contains(snap.Debug.BreakpointAddrs, dl.Address)
+				isRIP := dl.Address == snap.Debug.RIP
+
+				bg := p.PanelBg
+				if snap.ZebraRows && i%2 == 1 {
+					bg = p.HeaderBg
+				}
+				if isRIP {
+					bg = p.ActiveRIPBg
+				}
+
+				weight := font.Normal
+				if isRIP {
+					weight = font.Bold
+				}
+
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return fillMinRect(gtx, bg)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						gtx = fullWidth(gtx)
+						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								// BP gutter toggle
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									mark := " "
+									fg := p.TextMuted
+									if hasBP {
+										mark = "●"
+										fg = p.BreakpointDot
+									}
+									return s.disasmBPRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
+										l := s.th.Label(config.SectionEditor, font.Bold, mark)
+										l.Color = fg
+										return l.Layout(gtx)
+									})
+								}),
+								// RIP marker
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									mark := " "
+									if isRIP {
+										mark = "▶"
+									}
+									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
+									l := s.th.Label(config.SectionEditor, font.Bold, mark)
+									l.Color = p.Warning
+									return l.Layout(gtx)
+								}),
+								// Clickable hex address
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.disasmAddrRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										l := s.th.Label(config.SectionEditor, font.Normal, fmt.Sprintf("0x%x  ", dl.Address))
+										l.Color = p.LineNum
+										return l.Layout(gtx)
+									})
+								}),
+								// Instruction text
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									l := s.th.Label(config.SectionEditor, weight, dl.Text)
+									l.Color = p.Text
+									return l.Layout(gtx)
+								}),
+								// Opcodes (subtle)
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									l := s.th.Label(config.SectionEditor, font.Normal, dl.Opcodes+" ")
+									l.Color = p.TextMuted
+									return l.Layout(gtx)
+								}),
+								// Run to address button when paused
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if snap.DebugState != app.DebugStopped {
+										return layout.Dimensions{}
+									}
+									return s.disasmRunRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										l := s.th.Label(config.SectionEditor, font.Bold, "→")
+										l.Color = p.Accent
+										return l.Layout(gtx)
+									})
+								}),
+							)
+						})
+					},
+				)
+			})
+		}),
+	)
+}

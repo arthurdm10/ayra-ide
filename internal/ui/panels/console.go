@@ -114,6 +114,10 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 							switch {
 							case strings.HasPrefix(line, "│ "):
 								l.Color = p.Success
+							case strings.HasPrefix(line, "[step]"):
+								l.Color = p.Accent
+							case strings.HasPrefix(line, "(gdb) "):
+								l.Color = p.Directive
 							case strings.Contains(line, "ERROR"):
 								l.Color = p.Danger
 							case strings.HasPrefix(line, "[debug]"), strings.HasPrefix(line, "[config]"):
@@ -147,33 +151,69 @@ func consoleInputEnabled(snap app.StateSnapshot) bool {
 // the line, Ctrl+D sends EOF, and Escape (see handleShortcuts) returns focus
 // to the code editor. The pty echoes typed input, so nothing is echoed here.
 func (s *Shell) layoutConsoleInput(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	gdbActive := snap.DebugState == app.DebugStopped || snap.DebugState == app.DebugRunning
 	enabled := consoleInputEnabled(snap)
 	hint := "stdin — Enter sends, Ctrl+D sends EOF"
-	if !enabled {
+	if s.gdbConsoleMode {
+		enabled = gdbActive
+		hint = "(gdb) command — Enter sends"
+		if !enabled {
+			hint = "Start Debug to run GDB commands"
+		}
+	} else if !enabled {
 		hint = "Run or Debug a program to type input"
-		gtx = gtx.Disabled()
+	}
+
+	inputGtx := gtx
+	if !enabled {
+		inputGtx = gtx.Disabled()
 	}
 	for {
-		ev, ok := s.consoleInput.Update(gtx)
+		ev, ok := s.consoleInput.Update(inputGtx)
 		if !ok {
 			break
 		}
 		if _, ok := ev.(widget.SubmitEvent); ok {
-			s.sendConsole(s.ctrl.SendConsoleInput(s.consoleInput.Text()))
+			text := s.consoleInput.Text()
+			if s.gdbConsoleMode {
+				if err := s.ctrl.SendGDBCommand(text); err != nil {
+					s.ctrl.AppendLog("[gdb] " + err.Error())
+				}
+			} else {
+				s.sendConsole(s.ctrl.SendConsoleInput(text))
+			}
 			s.consoleInput.SetText("")
 		}
 	}
-	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &s.consoleInput, Name: "D", Required: key.ModCtrl})
-		if !ok {
-			break
-		}
-		if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-			s.sendConsole(s.ctrl.SendConsoleEOF())
+	if !s.gdbConsoleMode {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: &s.consoleInput, Name: "D", Required: key.ModCtrl})
+			if !ok {
+				break
+			}
+			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+				s.sendConsole(s.ctrl.SendConsoleEOF())
+			}
 		}
 	}
+
+	modeLabel := "stdin"
+	modeColor := p.TextMuted
+	if s.gdbConsoleMode {
+		modeLabel = "(gdb)"
+		modeColor = p.Accent
+	}
 	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.TextField(gtx, s.th, config.SectionConsole, &s.consoleInput, hint)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleMode, modeLabel, modeColor, s.gdbConsoleMode)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return components.TextField(inputGtx, s.th, config.SectionConsole, &s.consoleInput, hint)
+			}),
+		)
 	})
 }
 

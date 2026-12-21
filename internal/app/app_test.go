@@ -113,9 +113,11 @@ type fakeDebugEngine struct {
 	// already queued) after the controller moved on.
 	holdOnStop bool
 	held       []chan debug.Event
-	execErr    error        // returned by StepInstruction/NextInstruction/Continue
-	contFn     func() error // when non-nil, replaces Continue's behavior
-	setBPErr   error        // returned by SetBreakpoints
+	execErr        error        // returned by StepInstruction/NextInstruction/Continue
+	contFn         func() error // when non-nil, replaces Continue's behavior
+	setBPErr       error        // returned by SetBreakpoints
+	setAddrBPErr   error        // returned by SetAddressBreakpoints
+	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
 
 	mu         sync.Mutex
 	lastSpec   debug.LaunchSpec
@@ -269,11 +271,51 @@ func (e *fakeDebugEngine) ReadMemory(_ uint64, _ int) ([]byte, error) {
 	return nil, nil
 }
 
+func (e *fakeDebugEngine) ReadMemoryRange(addr uint64, length int) (debug.MemoryRegion, error) {
+	e.mu.Lock()
+	fn := e.readMemRangeFn
+	e.mu.Unlock()
+	if fn != nil {
+		return fn(addr, length)
+	}
+	return debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: make([]bool, length)}, nil
+}
+
+func (e *fakeDebugEngine) EvalAddress(string) (uint64, error) {
+	return 0, nil
+}
+
 func (e *fakeDebugEngine) SetBreakpoints(bps []debug.Breakpoint) error {
 	e.mu.Lock()
 	e.bpSets = append(e.bpSets, slices.Clone(bps))
 	e.mu.Unlock()
 	return e.setBPErr
+}
+
+func (e *fakeDebugEngine) SetAddressBreakpoints(addrs []uint64) error {
+	e.mu.Lock()
+	err := e.setAddrBPErr
+	e.setAddrBPErr = nil
+	e.calls = append(e.calls, "set-addr-bp")
+	e.mu.Unlock()
+	return err
+}
+func (e *fakeDebugEngine) SetDisassemblyFlavor(string) error { return nil }
+func (e *fakeDebugEngine) StepOut() error {
+	e.record("stepout")
+	return e.execErr
+}
+func (e *fakeDebugEngine) RunToLocation(debug.Breakpoint) error {
+	e.record("run-to-loc")
+	return e.execErr
+}
+func (e *fakeDebugEngine) RunToAddress(uint64) error {
+	e.record("run-to-addr")
+	return e.execErr
+}
+func (e *fakeDebugEngine) EvalConsole(string) error {
+	e.record("eval-console")
+	return nil
 }
 
 func (e *fakeDebugEngine) Stop() {
@@ -455,16 +497,16 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 	}
 
 	// Register decimal toggle.
-	if ctrl.Snapshot().ShowDecimal {
-		t.Fatal("initial ShowDecimal = true, want false")
+	if ctrl.Snapshot().RegisterFormat != RegFmtHex {
+		t.Fatalf("initial RegisterFormat = %v, want RegFmtHex", ctrl.Snapshot().RegisterFormat)
 	}
-	ctrl.ToggleRegisterDecimal()
-	if !ctrl.Snapshot().ShowDecimal {
-		t.Fatal("ShowDecimal = false after toggle, want true")
+	ctrl.CycleRegisterFormat()
+	if ctrl.Snapshot().RegisterFormat != RegFmtDec {
+		t.Fatalf("RegisterFormat = %v after cycle, want RegFmtDec", ctrl.Snapshot().RegisterFormat)
 	}
-	ctrl.ToggleRegisterDecimal()
-	if ctrl.Snapshot().ShowDecimal {
-		t.Fatal("ShowDecimal = true after second toggle, want false")
+	ctrl.SetRegisterFormat(RegFmtHex)
+	if ctrl.Snapshot().RegisterFormat != RegFmtHex {
+		t.Fatalf("RegisterFormat = %v after reset, want RegFmtHex", ctrl.Snapshot().RegisterFormat)
 	}
 
 	// Logs cap at 400 lines and ClearLogs empties them.

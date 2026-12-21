@@ -709,7 +709,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx = fullWidth(gtx)
 						dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, hint)
-						if e.focusInput {
+						if e.focusInput && gtx.Enabled() {
 							e.focusInput = false
 							gtx.Execute(key.FocusCmd{Tag: &e.input})
 						}
@@ -842,7 +842,7 @@ func (e *ExplorerPanel) layoutTreeRow(
 						if e.collapsed[node.RelPath] {
 							chevron = components.IconTreeCollapsed
 						}
-						iconSz := unit.Dp(float32(th.Section(config.SectionWorkspace).Size) * 1.15)
+						iconSz := th.Section(config.SectionWorkspace).Size * 1.15
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return components.DrawIcon(gtx, chevron, iconSz, p.TextMuted)
