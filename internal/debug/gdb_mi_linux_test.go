@@ -2049,6 +2049,9 @@ _start:
 			if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrRecordUnsupported) {
 				t.Fatalf("ReverseStepInstruction on wedged session = %v, want ErrRecordUnsupported", err)
 			}
+			if err := eng.SetRecording(true); !errors.Is(err, ErrRecordUnsupported) {
+				t.Fatalf("SetRecording(true) on wedged session = %v, want ErrRecordUnsupported", err)
+			}
 			return
 		}
 		if err != nil {
@@ -2102,4 +2105,15 @@ _start:
 		t.Fatalf("console stepi = previous %q record %+v, want empty previous and a lifted history-start guard", console.PreviousInsn, console.Record)
 	}
 	stepWait(t, ch, eng.ReverseStepInstruction) // fails with ErrNoHistory while the guard is stale
+
+	// A manual flag edit after a single step must not blame the unexecuted
+	// instruction currently at RIP for the flag change.
+	stepWait(t, ch, eng.StepInstruction)
+	if err := eng.ToggleFlag("ZF"); err != nil {
+		t.Fatalf("ToggleFlag(ZF): %v", err)
+	}
+	edited := waitEvent(t, ch, EventStopped, 10*time.Second).Snapshot
+	if edited.PreviousInsn != "" || len(edited.FlagReasons) != 0 {
+		t.Fatalf("ToggleFlag after StepInstruction = PreviousInsn %q FlagReasons %+v, want both empty", edited.PreviousInsn, edited.FlagReasons)
+	}
 }

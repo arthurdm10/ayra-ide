@@ -38,6 +38,24 @@ func TestExplainFlagChanges(t *testing.T) {
 	}
 }
 
+func TestExplainFlagChangesCmpCarrySyntaxNeutral(t *testing.T) {
+	for _, tc := range []struct {
+		insn string
+		set  bool
+		want string
+	}{
+		{"cmp rax, rbx", true, "destination < source"},
+		{"cmpq %rbx, %rax", true, "destination < source"},
+		{"cmp rax, rbx", false, "destination >= source"},
+		{"cmpq %rbx, %rax", false, "destination >= source"},
+	} {
+		got := ExplainFlagChanges(tc.insn, []FlagEntry{{Name: "CF", Set: tc.set, Changed: true}})
+		if len(got) != 1 || !strings.Contains(got[0].Reason, tc.want) {
+			t.Errorf("ExplainFlagChanges(%q, set=%v) = %+v, want %q", tc.insn, tc.set, got, tc.want)
+		}
+	}
+}
+
 // GDB pads the mnemonic with spaces or tabs and may prefix it (lock, rep).
 func TestExplainFlagChangesMnemonicParsing(t *testing.T) {
 	zf := []FlagEntry{{Name: "ZF", Set: true, Changed: true}}

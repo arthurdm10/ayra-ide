@@ -18,6 +18,11 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 	if s.running.Load() {
 		return ErrRunning
 	}
+	if s.wedged.Load() {
+		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	if enabled {
@@ -28,17 +33,15 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 		if _, err := s.conn.command(ctx, fmt.Sprintf("-gdb-set record full insn-number-max %d", maxInsns)); err != nil {
 			return fmt.Errorf("set record limit: %w", err)
 		}
-		s.recordMu.Lock()
-		s.recordMax = maxInsns
-		s.recordLogged = 0
-		s.recordMsg = ""
-		s.atHistoryStart = false
-		s.recordMu.Unlock()
 		if _, err := s.conn.command(ctx, `-interpreter-exec console "record full"`); err != nil {
 			return fmt.Errorf("start recording: %w", err)
 		}
 		s.recordMu.Lock()
 		s.recordMode = RecordFull
+		s.recordMax = maxInsns
+		s.recordLogged = 0
+		s.recordMsg = ""
+		s.atHistoryStart = false
 		s.recordMu.Unlock()
 		s.republishEdit(true)
 		return nil

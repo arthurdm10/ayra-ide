@@ -77,6 +77,9 @@ func TelescopePointer(
 	if class == "" || class == "code" || read == nil {
 		return class, nil
 	}
+	if resolve == nil {
+		resolve = func(uint64) string { return "" }
+	}
 	readAt := func(a uint64) ([]byte, bool) {
 		n := telescopeReadBytes
 		if m, ok := findMapping(maps, a); ok {

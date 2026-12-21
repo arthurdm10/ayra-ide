@@ -215,3 +215,47 @@ func TestSnapshotHistoryIsSharedAndRaceFree(t *testing.T) {
 		t.Fatalf("ring holds %d entries, want %d", got, maxStopHistory)
 	}
 }
+
+func TestHistoryBrowsingProjectsHistoricalSyscall(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: []debug.Event{{
+		Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+			Line: 1, RIP: 0x401000, StopReason: "entry",
+			Syscall: &debug.SyscallEvent{Phase: "entry", Number: 1, Name: "write", Args: [6]uint64{1, 0x402000, 5}},
+		},
+	}}}
+	ctrl, _ := startStoppedSession(t, dbg)
+
+	// Live stop is a different syscall (read, 0).
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		Line: 2, RIP: 0x401002,
+		Syscall: &debug.SyscallEvent{Phase: "entry", Number: 0, Name: "read", Args: [6]uint64{0, 0x403000, 8}},
+	}})
+	waitUntil(t, 2*time.Second, "second syscall stop", func() bool { return len(ctrl.Snapshot().History) == 2 })
+
+	ctrl.HistoryStepBack()
+	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "write" || sc.Number != 1 {
+		t.Fatalf("browsing write stop with live read stop: LastSyscall = %+v, want write (1)", sc)
+	}
+	ctrl.HistoryReturnToLive()
+	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "read" || sc.Number != 0 {
+		t.Fatalf("live stop: LastSyscall = %+v, want read (0)", sc)
+	}
+
+	// Live stop is not a syscall: browsing back to stop 0 must still enrich write.
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 3, RIP: 0x401004}})
+	waitUntil(t, 2*time.Second, "non-syscall stop", func() bool { return len(ctrl.Snapshot().History) == 3 })
+	ctrl.HistorySelect(0)
+	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "write" || len(sc.ArgNames) == 0 {
+		t.Fatalf("browsing write stop with non-syscall live stop: LastSyscall = %+v, want enriched write", sc)
+	}
+	// Browsing a non-syscall stop while live is unchanged must project nil LastSyscall.
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		Line: 4, RIP: 0x401006,
+		Syscall: &debug.SyscallEvent{Phase: "entry", Number: 0, Name: "read"},
+	}})
+	waitUntil(t, 2*time.Second, "live syscall stop", func() bool { return len(ctrl.Snapshot().History) == 4 })
+	ctrl.HistorySelect(2)
+	if sc := ctrl.Snapshot().LastSyscall; sc != nil {
+		t.Fatalf("browsing non-syscall stop with live syscall stop: LastSyscall = %+v, want nil", sc)
+	}
+}

@@ -102,6 +102,14 @@ func TestTelescopePointerEdgeCases(t *testing.T) {
 	if class, chain := TelescopePointer(0x1234, testMaps, read, none); class != "" || chain != nil {
 		t.Fatalf("unmapped = %q %+v, want empty", class, chain)
 	}
+
+	// nil resolve is accepted without panicking for direct-string and multi-hop pointers.
+	if class, chain := TelescopePointer(0x402100, testMaps, read, nil); class != "rodata" || len(chain) != 1 || chain[0].ASCII != "Hello, world!" {
+		t.Fatalf("direct string with nil resolve = %q %+v", class, chain)
+	}
+	if class, chain := TelescopePointer(0x403000, testMaps, read, nil); class != "data" || len(chain) != 1 || chain[0].Address != 0x402041 {
+		t.Fatalf("multi-hop with nil resolve = %q %+v", class, chain)
+	}
 }
 
 func TestStackSlotTelescopeText(t *testing.T) {

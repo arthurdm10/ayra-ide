@@ -153,12 +153,12 @@ func (c *Controller) ToggleRecording() {
 	}
 	enable := c.debugSnap.Record.Mode != debug.RecordFull
 	dbg := c.dbg
-	c.mu.Unlock()
 	c.wg.Go(func() {
 		if err := dbg.SetRecording(enable); err != nil {
 			c.AppendLog("[record] " + err.Error())
 		}
 	})
+	c.mu.Unlock()
 }
 
 // ReverseStepDebug issues a reverse execution step ("rsi", "rni", "rcontinue").
@@ -200,7 +200,6 @@ func (c *Controller) ReverseStepDebug(action string) {
 	c.debugState = DebugRunning
 	dbg := c.dbg
 	gen := c.debugGen
-	c.mu.Unlock()
 
 	c.wg.Go(func() {
 		err := call(dbg)
@@ -214,6 +213,7 @@ func (c *Controller) ReverseStepDebug(action string) {
 		c.mu.Unlock()
 		c.AppendLog("[record] " + err.Error())
 	})
+	c.mu.Unlock()
 	c.notify()
 }
 

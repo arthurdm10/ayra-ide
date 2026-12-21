@@ -400,6 +400,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 	debugSnap := cloneDebugSnapshot(c.debugSnap)
 	debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
 	historyCursor := -1
+	var lastSyscall *SyscallInfo
 	if c.historyCursor >= 0 && c.historyCursor < len(c.history.buf) {
 		e := c.history.buf[c.historyCursor]
 		debugSnap = cloneDebugSnapshot(e.Snapshot)
@@ -409,16 +410,18 @@ func (c *Controller) Snapshot() StateSnapshot {
 		if c.debugState == DebugStopped && activeID != "" && activeID == e.DocID {
 			activeLine = e.Line
 		}
+		if debugSnap.Syscall != nil {
+			info := enrichSyscall(*debugSnap.Syscall)
+			lastSyscall = &info
+		}
+	} else if c.lastSyscall != nil {
+		cp := *c.lastSyscall
+		cp.ArgNames = slices.Clone(c.lastSyscall.ArgNames)
+		lastSyscall = &cp
 	}
 	var historyInlays map[int]string
 	if c.showInlays {
 		historyInlays = c.history.inlaysForDoc(activeID)
-	}
-	var lastSyscall *SyscallInfo
-	if c.lastSyscall != nil {
-		cp := *c.lastSyscall
-		cp.ArgNames = slices.Clone(c.lastSyscall.ArgNames)
-		lastSyscall = &cp
 	}
 	return StateSnapshot{
 		Config:             c.cfg.Clone(),

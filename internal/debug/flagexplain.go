@@ -59,9 +59,9 @@ func describeFlagEffect(mnem, flag string, set bool) string {
 			return "operands differed (difference is non-zero)"
 		case "CF":
 			if set {
-				return "unsigned borrow occurred (left < right)"
+				return "unsigned borrow occurred (destination < source)"
 			}
-			return "no unsigned borrow (left >= right)"
+			return "no unsigned borrow (destination >= source)"
 		case "SF":
 			if set {
 				return "signed difference is negative"

@@ -780,6 +780,9 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 		dcancel()
 	}
 	s.clearTempCallBPs(context.Background())
+	s.recordMu.Lock()
+	s.lastExecSingle = false
+	s.recordMu.Unlock()
 	s.gatherMu.Lock()
 	s.shadow = savedShadow
 	last := s.lastStop
@@ -1641,10 +1644,13 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.CurrentInsn = currentInsn
 	s.recordMu.Lock()
 	single := s.lastExecSingle
+	if !preserveDelta {
+		s.lastExecSingle = false
+	}
 	s.recordMu.Unlock()
 	// Only a lone forward instruction owns the flag delta; after a reverse step,
 	// Continue, Step Out, or a `next` over a call the delta spans other code.
-	if single && !strings.HasPrefix(strings.ToLower(s.lastInsnText), "call") {
+	if !preserveDelta && single && !strings.HasPrefix(strings.ToLower(s.lastInsnText), "call") {
 		snap.PreviousInsn = s.lastInsnText
 	}
 	if !preserveDelta && snap.StopReason != "entry" && snap.PreviousInsn != "" {
