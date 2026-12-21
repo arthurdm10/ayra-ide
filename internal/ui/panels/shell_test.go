@@ -1335,3 +1335,59 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 		t.Fatalf("a.s on disk = %q, %v; want the saved edit", data, err)
 	}
 }
+
+func TestConsoleFollowsNewOutputOnlyAtEnd(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	lastVisible := func() int {
+		p := shell.consoleList.Position
+		return p.First + p.Count - 1
+	}
+	appendLines := func(n int) {
+		for i := range n {
+			ctrl.AppendLog(strings.Repeat("x", i%7))
+		}
+	}
+
+	ctrl.ClearLogs()
+	frame()
+	appendLines(200)
+	frame()
+	if got, want := lastVisible(), len(ctrl.Snapshot().Logs)-1; got != want {
+		t.Fatalf("at end: last visible line = %d, want %d", got, want)
+	}
+	appendLines(50)
+	frame()
+	if got, want := lastVisible(), len(ctrl.Snapshot().Logs)-1; got != want {
+		t.Fatalf("after new output: last visible line = %d, want %d", got, want)
+	}
+
+	// Scrolled up to read history: new output must not yank the view.
+	shell.consoleList.ScrollTo(10)
+	frame()
+	appendLines(20)
+	frame()
+	if got := shell.consoleList.Position.First; got != 10 {
+		t.Fatalf("scrolled up: first visible line = %d, want 10", got)
+	}
+
+	// A short log stays top-aligned.
+	ctrl.ClearLogs()
+	ctrl.AppendLog("one", "two")
+	frame()
+	if p := shell.consoleList.Position; p.First != 0 || p.Offset != 0 {
+		t.Fatalf("short log position = %+v, want top-aligned", p)
+	}
+}

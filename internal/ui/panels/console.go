@@ -66,6 +66,12 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						// Follow new output while the last frame ended at the bottom;
+						// a reader scrolled up keeps their place. Not ScrollToEnd:
+						// it bottom-aligns a log shorter than the pane.
+						if n := len(snap.Logs); n > 0 && !s.consoleList.Position.BeforeEnd {
+							s.consoleList.ScrollTo(n - 1)
+						}
 						return material.List(s.th.Material, &s.consoleList).Layout(gtx, len(snap.Logs), func(gtx layout.Context, i int) layout.Dimensions {
 							line := snap.Logs[i]
 							l := s.th.Label(config.SectionConsole, font.Normal, line)
