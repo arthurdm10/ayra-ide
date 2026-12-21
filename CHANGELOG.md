@@ -70,7 +70,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hovering and completion no longer read every workspace file from disk on each use; the file list is cached and refreshed when the workspace changes.
 - Workspace Search returns results in a stable file order, and opening another folder clears search results, References, and a stale "Debug stopped" status instead of showing results from the previous folder.
 
-### Fixed
 - A `config.json` that fails to parse is kept as `config.json.corrupt-<time>` instead of being overwritten by the next settings change.
 - The **Console** now follows new output while it is scrolled to the bottom. Before, once the log filled the pane, new lines (including program prompts) landed below the visible area. Scrolling up to read older output still keeps your place.
 - Tabs in GDB and program output show as spaces (8-column stops) instead of a missing-glyph box.
