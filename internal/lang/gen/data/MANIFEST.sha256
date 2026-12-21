@@ -1,0 +1,22 @@
+# Pinned offline ISA data inputs for internal/lang/gen
+#
+# x86.csv, x86.v0.2.csv, LICENSE.x86csv:
+#   Upstream: https://go.googlesource.com/arch (golang.org/x/arch v0.28.0)
+#   License:  BSD-3-Clause
+#
+# xed/*:
+#   Upstream: https://github.com/intelxed/xed
+#   Tag:      v2026.11.29
+#   Commit:   65b44abb914477fa25fbe78f0dcc6abd4d6586f1
+#   License:  Apache-2.0
+#
+# SHA-256 digests:
+c06a8e8363554948308d1b5f6087865f7f01e83b35d6d9f20a92aad508350b69  x86.csv
+f31e8944cbdc84d2c7baf266ee0e82cee83f8c5327c86926a0475a49482ebfb8  x86.v0.2.csv
+8cda009bd927676a95ee7ce2dae921442ac4d9584d041b56ecfcba6839032f0b  LICENSE.x86csv
+e2125c4d86968a4ed880b9dfa24f641ff87c096f4beaa8530141404826ce6457  xed/all-element-types.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  xed/all-extra-widths.txt
+fced5de48c7dc23355e420ee1b87800a81efd59c089839685c0f18b14de8d193  xed/all-state.txt
+f30afa0d6a553d358415bf3ddb17dd9c2d854da2e5f6f31544bf716d86525e5b  xed/all-widths.txt
+7330526e510d83ee5da23f9653b67024fefab6d0a56bfa76dfdf2497aef647c6  xed/LICENSE.xed
+a91e90af112d390866fca61c7a477faa445018eb13926162a1f67320b8439f42  xed/xed-extensions.txt
