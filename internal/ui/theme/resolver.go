@@ -47,6 +47,8 @@ type ResolvedTheme struct {
 	// ReduceMotion mirrors accessibility.reduce_motion: carets are painted
 	// steady instead of blinking.
 	ReduceMotion bool
+	// DimUnfocused mirrors accessibility.dim_unfocused.
+	DimUnfocused bool
 	sections       map[config.FontSection]SectionTextStyle
 	Warnings       []string
 }
@@ -119,6 +121,7 @@ func Resolve(cfg config.Config, themesDir string, reg *FontRegistry) *ResolvedTh
 		UIScale:        cfg.Accessibility.UIScale,
 		FocusRingWidth: unit.Dp(cfg.Accessibility.FocusRingWidthDp),
 		ReduceMotion:   cfg.Accessibility.ReduceMotion,
+		DimUnfocused:   cfg.Accessibility.DimUnfocused,
 		sections:       sections,
 		Warnings:       warnings,
 	}

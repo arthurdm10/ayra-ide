@@ -124,6 +124,10 @@ type AccessibilityConfig struct {
 	HighContrast     bool    `json:"high_contrast"`
 	// ReduceMotion keeps text carets steady instead of blinking.
 	ReduceMotion bool `json:"reduce_motion"`
+	// DimUnfocused recedes the header strips of panels that do not hold focus
+	// and keeps a focus ring on the one that does. Content text is never
+	// dimmed, so it keeps its contrast.
+	DimUnfocused bool `json:"dim_unfocused"`
 }
 
 // ToolchainConfig holds default assembler selection and program execution limits.

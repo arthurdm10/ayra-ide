@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Shortcuts work while the code editor has focus. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
+Shortcuts work wherever focus is, except that the `gdb` preset's letters act only in panels. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
 
 | Key | Command | ID |
 | --- | --- | --- |
@@ -30,11 +30,18 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `Ctrl+=` | Zoom In | `view.zoomIn` |
 | `Ctrl+-` | Zoom Out | `view.zoomOut` |
 | `Ctrl+0` | Reset Zoom | `view.zoomReset` |
+| `Ctrl+F6` | Focus Next Panel | `focus.nextPanel` |
+| `Ctrl+Shift+F6` | Focus Previous Panel | `focus.prevPanel` |
+| `Ctrl+Alt+G` | Focus Registers | `focus.registers` |
+| `Ctrl+Alt+K` | Focus Stack | `focus.stack` |
+| `Ctrl+Alt+M` | Focus Memory | `focus.memory` |
+| `Ctrl+Alt+D` | Focus Disassembly | `focus.disassembly` |
 
 ## Contextual keys
 
+- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`.
 - `Ctrl+Space` triggers code completion manually at the caret.
-- `Escape` closes Completion popup, Settings, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
+- `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
 

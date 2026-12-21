@@ -139,6 +139,19 @@ type ExplorerPanel struct {
 	wg          sync.WaitGroup
 }
 
+// activeList returns the scroll list of the sidebar tab on screen, so panel
+// focus keys scroll what the user sees.
+func (e *ExplorerPanel) activeList() *widget.List {
+	switch e.activeTab {
+	case explorerTabOutline:
+		return &e.outlineList
+	case explorerTabSearch:
+		return &e.searchList
+	default:
+		return &e.list
+	}
+}
+
 // NewExplorerPanel returns an initialized ExplorerPanel ready for layout,
 // configured with vertical tree scrolling, single-line submit input, and the
 // native Linux folder picker (zenity/kdialog).

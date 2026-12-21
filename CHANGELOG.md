@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Keyboard panel focus: `Ctrl+F6` / `Ctrl+Shift+F6` cycle Explorer, Editor, Registers, Inspector and Console; `Ctrl+Alt+G/K/M/D` focus Registers, Stack, Memory and Disassembly directly; `Escape` returns to the editor. A focused panel shows a focus ring and scrolls with the arrow, page and home/end keys.
+- `accessibility.dim_unfocused` recedes the header strips of unfocused panels without dimming text.
 - `accessibility.reduce_motion` keeps the text caret steady in the editor and single-line fields (Settings toggle). Closes the caret-blink gate; desktop scrolling already never animates.
 - `accessibility.ui_scale` now scales the whole layout (text, spacing, gutters, hit targets) through the Gio metric. `Ctrl+=` / `Ctrl+-` / `Ctrl+0` zoom in, out and reset, and persist the scale.
 - `cvd-safe-dark` theme verified under protanopia, deuteranopia and tritanopia simulation.

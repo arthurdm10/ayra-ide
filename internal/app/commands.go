@@ -32,6 +32,13 @@ const (
 	CmdZoomIn           CommandID = "view.zoomIn"
 	CmdZoomOut          CommandID = "view.zoomOut"
 	CmdZoomReset        CommandID = "view.zoomReset"
+
+	CmdFocusNextPanel   CommandID = "focus.nextPanel"
+	CmdFocusPrevPanel   CommandID = "focus.prevPanel"
+	CmdFocusRegisters   CommandID = "focus.registers"
+	CmdFocusStack       CommandID = "focus.stack"
+	CmdFocusMemory      CommandID = "focus.memory"
+	CmdFocusDisassembly CommandID = "focus.disassembly"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -70,6 +77,12 @@ var commands = []Command{
 	{CmdZoomIn, "Zoom In", "Ctrl+="},
 	{CmdZoomOut, "Zoom Out", "Ctrl+-"},
 	{CmdZoomReset, "Reset Zoom", "Ctrl+0"},
+	{CmdFocusNextPanel, "Focus Next Panel", "Ctrl+F6"},
+	{CmdFocusPrevPanel, "Focus Previous Panel", "Ctrl+Shift+F6"},
+	{CmdFocusRegisters, "Focus Registers", "Ctrl+Alt+G"},
+	{CmdFocusStack, "Focus Stack", "Ctrl+Alt+K"},
+	{CmdFocusMemory, "Focus Memory", "Ctrl+Alt+M"},
+	{CmdFocusDisassembly, "Focus Disassembly", "Ctrl+Alt+D"},
 }
 
 // Commands returns a copy of the command table in display order.

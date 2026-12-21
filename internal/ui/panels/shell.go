@@ -51,9 +51,9 @@ type Shell struct {
 	cfgVersion uint64
 	knownFonts int
 
-	explorer      *ExplorerPanel
-	tabBar        *components.TabBar
-	verticalSplit *components.SplitPane
+	explorer       *ExplorerPanel
+	tabBar         *components.TabBar
+	verticalSplit  *components.SplitPane
 	explorerSplit  *components.SplitPane
 	editorSplit    *components.SplitPane
 	inspectorSplit *components.SplitPane
@@ -98,23 +98,23 @@ type Shell struct {
 	lastRefVersion     uint64
 
 	// Toolbar, editor & console controls
-	btnRun          widget.Clickable
-	btnDebug        widget.Clickable
-	btnStep         widget.Clickable
-	btnNext         widget.Clickable
-	btnStepOut      widget.Clickable
-	btnRunToCursor  widget.Clickable
-	btnContinue     widget.Clickable
-	btnInterrupt    widget.Clickable
-	btnStop         widget.Clickable
-	btnAsm          widget.Clickable
-	btnSyntax       widget.Clickable
-	btnFormat       widget.Clickable
-	btnSettings     widget.Clickable
-	btnSave         widget.Clickable
-	btnClearLogs    widget.Clickable
-	btnConsoleMode  widget.Clickable
-	gdbConsoleMode  bool
+	btnRun         widget.Clickable
+	btnDebug       widget.Clickable
+	btnStep        widget.Clickable
+	btnNext        widget.Clickable
+	btnStepOut     widget.Clickable
+	btnRunToCursor widget.Clickable
+	btnContinue    widget.Clickable
+	btnInterrupt   widget.Clickable
+	btnStop        widget.Clickable
+	btnAsm         widget.Clickable
+	btnSyntax      widget.Clickable
+	btnFormat      widget.Clickable
+	btnSettings    widget.Clickable
+	btnSave        widget.Clickable
+	btnClearLogs   widget.Clickable
+	btnConsoleMode widget.Clickable
+	gdbConsoleMode bool
 
 	// Inspector controls
 	activeInspectorTab inspectorTab
@@ -158,6 +158,20 @@ type Shell struct {
 	cmdByKey      map[shortcut]app.CommandID
 	cmdFilters    []event.Filter
 	promptFilters []event.Filter
+
+	// Panel focus (Milestone 6): region tags that take keyboard focus for the
+	// Explorer, Registers, Stack/Memory/Disassembly and Console panels, and the
+	// last panel known to hold focus.
+	explorerFocus panelTag
+	regFocus      panelTag
+	subFocus      panelTag
+	consoleFocus  panelTag
+	lastPanel     panelID
+
+	// dimTh is th with header strips receded into the window background; panels
+	// that do not hold focus lay out with it under dim_unfocused. Rebuilt in
+	// syncTheme, never per frame.
+	dimTh *uitheme.ResolvedTheme
 
 	// Scrollable panel lists
 	regList     widget.List
@@ -225,6 +239,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		diagGutter: diagGutter,
 		settings:   NewSettingsModal(),
 	}
+	s.lastPanel = panelEditor
+	s.dimTh = dimmedTheme(th)
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
 	s.memList.Axis = layout.Vertical
@@ -374,7 +390,13 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 							return dims
 						},
 						func(gtx layout.Context) layout.Dimensions {
-							return s.layoutConsole(gtx, snap)
+							list := &s.consoleList
+							if s.activeConsoleTab == consoleTabRefs {
+								list = &s.refList
+							}
+							return s.panelFrame(gtx, panelConsole, list, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutConsole(gtx, snap)
+							})
 						},
 					)
 				}),
@@ -466,6 +488,7 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 		return false
 	}
 	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
+	s.dimTh = dimmedTheme(s.th)
 	s.cfgVersion = snap.ConfigVersion
 	s.knownFonts = fontCount
 	s.bpGutter.SetTheme(s.th)
@@ -515,8 +538,10 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.sigHelpDismissed = true
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
-			case s.explorer != nil:
+			case s.explorerPromptOpen():
 				s.explorer.ClosePrompt()
+			default:
+				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			}
 			continue
 		}
@@ -526,6 +551,15 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		}
 	}
 	return changed
+}
+
+// dimmedTheme returns a copy of th whose header strips use the window
+// background, so panels without focus recede while their text keeps the
+// contrast the built-in themes are tested for.
+func dimmedTheme(th *uitheme.ResolvedTheme) *uitheme.ResolvedTheme {
+	dim := *th
+	dim.Palette.HeaderBg = dim.Palette.Bg
+	return &dim
 }
 
 func (s *Shell) explorerPromptOpen() bool {
@@ -586,6 +620,27 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 				c.Accessibility.UIScale = config.DefaultConfig().Accessibility.UIScale
 			}
 		})
+	case app.CmdFocusNextPanel:
+		s.focusPanel(gtx, cyclePanel(s.focusedPanel(gtx), 1))
+		return false
+	case app.CmdFocusPrevPanel:
+		s.focusPanel(gtx, cyclePanel(s.focusedPanel(gtx), -1))
+		return false
+	case app.CmdFocusRegisters:
+		s.focusPanel(gtx, panelRegisters)
+		return false
+	case app.CmdFocusStack:
+		s.activeInspectorTab = inspectorTabStack
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusMemory:
+		s.activeInspectorTab = inspectorTabMemory
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusDisassembly:
+		s.activeInspectorTab = inspectorTabDisasm
+		s.focusPanel(gtx, panelInspector)
+		return false
 	case app.CmdConsoleFocus:
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false
@@ -872,13 +927,17 @@ func (s *Shell) copyText(gtx layout.Context, label, text string) {
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	return s.explorerSplit.Layout(gtx, s.th,
 		func(gtx layout.Context) layout.Dimensions {
-			return s.explorer.Layout(gtx, s.ctrl, s.th, snap)
+			return s.panelFrame(gtx, panelExplorer, s.explorer.activeList(), func(gtx layout.Context) layout.Dimensions {
+				return s.explorer.Layout(gtx, s.ctrl, s.th, snap)
+			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			curSnap, _ := s.refreshState()
 			return s.editorSplit.Layout(gtx, s.th,
 				func(gtx layout.Context) layout.Dimensions {
-					return s.layoutEditorPane(gtx, curSnap)
+					return s.panelFrame(gtx, panelEditor, nil, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutEditorPane(gtx, curSnap)
+					})
 				},
 				func(gtx layout.Context) layout.Dimensions {
 					return s.layoutInspectorPane(gtx, curSnap)

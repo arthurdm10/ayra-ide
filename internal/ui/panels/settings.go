@@ -54,6 +54,7 @@ type SettingsModal struct {
 	btnNextTheme    widget.Clickable
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
+	btnDimUnfocused widget.Clickable
 	btnDecScale     widget.Clickable
 	btnIncScale     widget.Clickable
 	btnDecFocusRing widget.Clickable
@@ -221,6 +222,13 @@ func (m *SettingsModal) handleActions(
 	if m.btnReduceMotion.Clicked(gtx) {
 		ctrl.UpdateConfig(func(c *config.Config) {
 			c.Accessibility.ReduceMotion = !c.Accessibility.ReduceMotion
+		})
+		updated = true
+	}
+
+	if m.btnDimUnfocused.Clicked(gtx) {
+		ctrl.UpdateConfig(func(c *config.Config) {
+			c.Accessibility.DimUnfocused = !c.Accessibility.DimUnfocused
 		})
 		updated = true
 	}
@@ -490,6 +498,15 @@ func (m *SettingsModal) layoutBody(
 					label, accent, filled = "ON", p.Success, true
 				}
 				return components.CompactButton(gtx, th, config.SectionMenu, &m.btnReduceMotion, label, accent, filled)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return m.settingRow(gtx, th, "Dim Unfocused Panels", func(gtx layout.Context) layout.Dimensions {
+				label, accent, filled := "OFF", p.TextMuted, false
+				if snap.Config.Accessibility.DimUnfocused {
+					label, accent, filled = "ON", p.Success, true
+				}
+				return components.CompactButton(gtx, th, config.SectionMenu, &m.btnDimUnfocused, label, accent, filled)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {

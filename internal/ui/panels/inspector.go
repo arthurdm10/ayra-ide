@@ -79,37 +79,48 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutRegistersHeader(gtx, snap)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.HDivider(gtx, p.Border)
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows)
-								}),
-							)
+							return s.panelFrame(gtx, panelRegisters, &s.regList, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.layoutRegistersHeader(gtx, snap)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return components.HDivider(gtx, p.Border)
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows)
+									}),
+								)
+							})
 						},
 						func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutInspectorTabBar(gtx, snap)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.HDivider(gtx, p.Border)
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									switch s.activeInspectorTab {
-									case inspectorTabMemory:
-										return s.layoutMemory(gtx, snap)
-									case inspectorTabDisasm:
-										return s.layoutDisasm(gtx, snap)
-									default:
-										return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
-									}
-								}),
-							)
+							list := &s.stackList
+							switch s.activeInspectorTab {
+							case inspectorTabMemory:
+								list = &s.memList
+							case inspectorTabDisasm:
+								list = &s.disasmList
+							}
+							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.layoutInspectorTabBar(gtx, snap)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return components.HDivider(gtx, p.Border)
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										switch s.activeInspectorTab {
+										case inspectorTabMemory:
+											return s.layoutMemory(gtx, snap)
+										case inspectorTabDisasm:
+											return s.layoutDisasm(gtx, snap)
+										default:
+											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
+										}
+									}),
+								)
+							})
 						},
 					)
 				}),
