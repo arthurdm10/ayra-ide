@@ -2586,3 +2586,34 @@ func TestBreakpointToggleDuringStartingUpdatesEngine(t *testing.T) {
 		return n == 2 && slices.Equal(got, want)
 	})
 }
+
+func TestConsoleExpandsTabs(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		col  int
+		want string
+	}{
+		{"10\tmov", 0, "10      mov"},
+		{"\tx", 0, "        x"},
+		{"a\tb", 3, "a    b"},
+		{"é\t|", 0, "é       |"},
+		{"no tabs", 0, "no tabs"},
+	} {
+		if got := expandTabs(tc.in, tc.col); got != tc.want {
+			t.Errorf("expandTabs(%q, %d) = %q, want %q", tc.in, tc.col, got, tc.want)
+		}
+	}
+
+	if got, want := gdbLogLines("10\tmov $1, %rax\n"), []string{"[gdb] 10      mov $1, %rax"}; !slices.Equal(got, want) {
+		t.Errorf("gdbLogLines = %q, want %q", got, want)
+	}
+
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.ClearLogs()
+	ctrl.appendProgramOutput("ab")
+	ctrl.appendProgramOutput("\tc\n\td\n")
+	if got, want := ctrl.Snapshot().Logs, []string{"│ ab      c", "│         d"}; !slices.Equal(got, want) {
+		t.Fatalf("program tabs: logs = %q, want %q", got, want)
+	}
+}

@@ -18,6 +18,7 @@ const (
 	// consoleWriteTimeout bounds a write to a program that stopped reading
 	// stdin once the pty buffer is full, so the UI thread never stalls.
 	consoleWriteTimeout = 250 * time.Millisecond
+	tabWidth            = 8
 )
 
 // ErrNoProgram reports console input sent while no Run or Debug session has
@@ -130,6 +131,11 @@ func (c *Controller) appendProgramOutput(chunk string) {
 }
 
 func (c *Controller) appendProgramSegmentLocked(seg string) {
+	col := 0
+	if c.progLineOpen {
+		col = utf8.RuneCountInString(c.logs[len(c.logs)-1][len(programPrefix):])
+	}
+	seg = expandTabs(seg, col)
 	for {
 		if !c.progLineOpen {
 			c.logs = append(c.logs, programPrefix)
@@ -186,4 +192,24 @@ func (c *Controller) writeConsole(s string) error {
 		return err
 	}
 	return nil
+}
+
+// expandTabs replaces each tab with spaces up to the next 8-column stop,
+// counting from col, because console fonts have no tab glyph.
+func expandTabs(s string, col int) string {
+	if !strings.Contains(s, "\t") {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\t' {
+			n := tabWidth - col%tabWidth
+			b.WriteString(strings.Repeat(" ", n))
+			col += n
+			continue
+		}
+		b.WriteRune(r)
+		col++
+	}
+	return b.String()
 }

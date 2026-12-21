@@ -345,7 +345,7 @@ func gdbLogLines(text string) []string {
 	var out []string
 	for ln := range strings.SplitSeq(text, "\n") {
 		if ln = strings.TrimRight(ln, "\r"); ln != "" {
-			out = append(out, "[gdb] "+ln)
+			out = append(out, "[gdb] "+expandTabs(ln, 0))
 		}
 	}
 	return out
