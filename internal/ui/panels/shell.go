@@ -108,9 +108,12 @@ type Shell struct {
 	btnStep        widget.Clickable
 	btnNext        widget.Clickable
 	btnStepOut     widget.Clickable
-	btnRunToCursor widget.Clickable
-	btnContinue    widget.Clickable
-	btnInterrupt   widget.Clickable
+	btnRunToCursor  widget.Clickable
+	btnContinue     widget.Clickable
+	btnSyscallCatch widget.Clickable
+	btnToSyscall    widget.Clickable
+	btnToCall       widget.Clickable
+	btnInterrupt    widget.Clickable
 	btnStop        widget.Clickable
 	btnAsm         widget.Clickable
 	btnSyntax      widget.Clickable
@@ -786,6 +789,12 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		}
 		s.ctrl.AppendLog("[debug] no disassembled instruction for cursor line; use ↦ in the Disasm tab")
 		return false
+	case app.CmdToggleSyscallCatch:
+		s.ctrl.ToggleSyscallCatch()
+	case app.CmdContinueToSyscall:
+		s.ctrl.ContinueUntilSyscall()
+	case app.CmdContinueToCall:
+		s.ctrl.ContinueUntilCall()
 	case app.CmdDiagNext:
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
@@ -976,6 +985,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnNext.Clicked(gtx), app.CmdStepOver},
 		{s.btnStepOut.Clicked(gtx), app.CmdStepOut},
 		{s.btnRunToCursor.Clicked(gtx), app.CmdRunToCursor},
+		{s.btnSyscallCatch.Clicked(gtx), app.CmdToggleSyscallCatch},
+		{s.btnToSyscall.Clicked(gtx), app.CmdContinueToSyscall},
+		{s.btnToCall.Clicked(gtx), app.CmdContinueToCall},
 		{s.btnInterrupt.Clicked(gtx), app.CmdDebugInterrupt},
 		{s.btnStop.Clicked(gtx), app.CmdDebugStop},
 		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},

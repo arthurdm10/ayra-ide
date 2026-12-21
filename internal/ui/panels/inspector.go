@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/ui/components"
 	"fmt"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -72,6 +73,20 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if dbg.Branch == nil {
+						return layout.Dimensions{}
+					}
+					return components.HDivider(gtx, p.Border)
+				}),
+
+				// Syscall banner (shown on syscall-entry / syscall-return stops)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if dbg.Syscall == nil {
+						return layout.Dimensions{}
+					}
+					return s.layoutSyscallBanner(gtx, snap.LastSyscall, dbg.Syscall)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if dbg.Syscall == nil {
 						return layout.Dimensions{}
 					}
 					return components.HDivider(gtx, p.Border)
@@ -208,6 +223,72 @@ func (s *Shell) layoutBranchBanner(gtx layout.Context, br *debug.BranchInfo) lay
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Pill(gtx, s.th, config.SectionRegisters, verdict, p.PanelBg, vFg)
+					}),
+				)
+			})
+		},
+	)
+}
+
+func (s *Shell) layoutSyscallBanner(gtx layout.Context, info *app.SyscallInfo, raw *debug.SyscallEvent) layout.Dimensions {
+	p := s.th.Palette
+	ev := *raw
+	var argNames []string
+	if info != nil {
+		ev = info.SyscallEvent
+		argNames = info.ArgNames
+	}
+	phase := "ENTRY"
+	phaseFg := p.Accent
+	if ev.Phase == "return" {
+		phase = "RETURN"
+		phaseFg = p.Success
+		if ev.Errno != "" {
+			phaseFg = p.Danger
+		}
+	}
+	name := ev.Name
+	if name == "" {
+		name = fmt.Sprintf("#%d", ev.Number)
+	}
+	var detail string
+	if ev.Phase == "return" {
+		if ev.Errno != "" {
+			detail = fmt.Sprintf("%s (%d) -> %d (-%s)", name, ev.Number, ev.RetVal, ev.Errno)
+		} else {
+			detail = fmt.Sprintf("%s (%d) -> %d (0x%x)", name, ev.Number, ev.RetVal, uint64(ev.RetVal))
+		}
+	} else {
+		var parts []string
+		for i, an := range argNames {
+			if i >= len(ev.Args) {
+				break
+			}
+			parts = append(parts, fmt.Sprintf("%s=0x%x", an, ev.Args[i]))
+		}
+		if len(parts) > 0 {
+			detail = fmt.Sprintf("%s (%d)  %s", name, ev.Number, strings.Join(parts, " "))
+		} else {
+			detail = fmt.Sprintf("%s (%d)", name, ev.Number)
+		}
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.Pill(gtx, s.th, config.SectionRegisters, "SYS "+phase, p.PanelBg, phaseFg)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Normal, detail)
+						l.Color = p.Text
+						l.MaxLines = 1
+						return l.Layout(gtx)
 					}),
 				)
 			})

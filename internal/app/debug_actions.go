@@ -330,6 +330,20 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			if snap.StopReason != "entry" && snap.StopReason != "refresh" {
 				stepDelta = formatStepDelta(snap)
 			}
+			if snap.Syscall != nil {
+				info := enrichSyscall(*snap.Syscall)
+				c.lastSyscall = &info
+				if snap.StopReason != "refresh" {
+					line := formatSyscallLog(info)
+					if stepDelta != "" {
+						stepDelta += "\n" + line
+					} else {
+						stepDelta = line
+					}
+				}
+			} else {
+				c.lastSyscall = nil
+			}
 			doMemRefresh = true
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
@@ -360,7 +374,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		c.mu.Unlock()
 
 		if stepDelta != "" && !c.isDebugGenStale(gen) {
-			c.AppendLog(stepDelta)
+			c.AppendLog(strings.Split(stepDelta, "\n")...)
 		}
 
 		if cleanup != nil {
@@ -419,6 +433,8 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
 	c.watchpoints = nil
+	c.syscallCatch = false
+	c.lastSyscall = nil
 	c.memRegion = debug.MemoryRegion{}
 	c.memErr = ""
 	c.memSeq++
@@ -656,6 +672,109 @@ func (c *Controller) SetNextInstruction(addr uint64) {
 	c.mu.Unlock()
 }
 
+// ToggleSyscallCatch enables or disables persistent syscall catchpoints on
+// the active debug session.
+func (c *Controller) ToggleSyscallCatch() {
+	c.mu.Lock()
+	if c.closed || c.dbg == nil || c.debugState == DebugIdle {
+		c.mu.Unlock()
+		c.AppendLog("[syscall] start a debug session before toggling syscall catchpoints")
+		return
+	}
+	next := !c.syscallCatch
+	dbg := c.dbg
+	gen := c.debugGen
+	c.wg.Go(func() {
+		if err := dbg.SetSyscallCatch(next); err != nil {
+			c.AppendLog("[syscall] " + err.Error())
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen {
+			c.syscallCatch = next
+		}
+		c.mu.Unlock()
+		state := "disabled"
+		if next {
+			state = "enabled"
+		}
+		c.AppendLog("[syscall] catchpoints " + state)
+		c.notify()
+	})
+	c.mu.Unlock()
+}
+
+// ContinueUntilSyscall resumes execution until the next syscall entry/return.
+func (c *Controller) ContinueUntilSyscall() {
+	c.runExecHelper(debug.Engine.ContinueUntilSyscall)
+}
+
+// ContinueUntilCall resumes execution until a call instruction in the current
+// function.
+func (c *Controller) ContinueUntilCall() {
+	c.runExecHelper(debug.Engine.ContinueUntilCall)
+}
+
+func (c *Controller) runExecHelper(call func(debug.Engine) error) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	c.debugState = DebugRunning
+	dbg := c.dbg
+	gen := c.debugGen
+	c.wg.Go(func() {
+		err := call(dbg)
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
+			c.debugState = DebugStopped
+		}
+		c.mu.Unlock()
+		c.AppendLog("[debug] " + err.Error())
+	})
+	c.mu.Unlock()
+	c.notify()
+}
+
+func enrichSyscall(ev debug.SyscallEvent) SyscallInfo {
+	info := SyscallInfo{SyscallEvent: ev}
+	if spec, ok := lang.LookupSyscall(ev.Number); ok {
+		if info.Name == "" {
+			info.Name = spec.Name
+		}
+		info.ArgNames = slices.Clone(spec.Args)
+	}
+	return info
+}
+
+func formatSyscallLog(info SyscallInfo) string {
+	name := info.Name
+	if name == "" {
+		name = fmt.Sprintf("#%d", info.Number)
+	}
+	if info.Phase == "return" {
+		if info.Errno != "" {
+			return fmt.Sprintf("[syscall] return %s (%d) -> %d (-%s)", name, info.Number, info.RetVal, info.Errno)
+		}
+		return fmt.Sprintf("[syscall] return %s (%d) -> %d (0x%x)", name, info.Number, info.RetVal, uint64(info.RetVal))
+	}
+	var args []string
+	for i, an := range info.ArgNames {
+		if i >= len(info.Args) {
+			break
+		}
+		args = append(args, fmt.Sprintf("%s=0x%x", an, info.Args[i]))
+	}
+	if len(args) > 0 {
+		return fmt.Sprintf("[syscall] entry %s (%d)  %s", name, info.Number, strings.Join(args, " "))
+	}
+	return fmt.Sprintf("[syscall] entry %s (%d)", name, info.Number)
+}
+
 // SendGDBCommand echoes cmd to the Console and dispatches it asynchronously to
 // the active debug session via EvalConsole. Returns debug.ErrNotActive when no
 // debug session is active.
@@ -772,6 +891,8 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
 	c.watchpoints = nil
+	c.syscallCatch = false
+	c.lastSyscall = nil
 	c.memRegion = debug.MemoryRegion{}
 	c.memErr = ""
 	c.memSeq++
@@ -815,6 +936,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	if in.Branch != nil {
 		br := *in.Branch
 		out.Branch = &br
+	}
+	if in.Syscall != nil {
+		sc := *in.Syscall
+		out.Syscall = &sc
 	}
 	return out
 }

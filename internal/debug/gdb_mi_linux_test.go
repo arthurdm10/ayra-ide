@@ -1503,3 +1503,100 @@ _start:
 		t.Fatalf("len(Watchpoints) = %d, want 4", got)
 	}
 }
+
+func TestGDBEngineSyscallCatchAndContinueUntil(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov eax, 39
+    syscall
+    xor edi, edi
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	// Persistent syscall catchpoint stops on getpid entry and return.
+	if err := eng.SetSyscallCatch(true); err != nil {
+		t.Fatalf("SetSyscallCatch(true): %v", err)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue 1: %v", err)
+	}
+	entryStop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if entryStop.Syscall == nil || entryStop.Syscall.Phase != "entry" || entryStop.Syscall.Number != 39 {
+		t.Fatalf("entry syscall = %+v, want entry 39 (getpid)", entryStop.Syscall)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue 2: %v", err)
+	}
+	retStop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if retStop.Syscall == nil || retStop.Syscall.Phase != "return" || retStop.Syscall.Number != 39 || retStop.Syscall.RetVal <= 0 || retStop.Syscall.Errno != "" {
+		t.Fatalf("return syscall = %+v, want return 39 RetVal>0 Errno=\"\"", retStop.Syscall)
+	}
+	if err := eng.SetSyscallCatch(false); err != nil {
+		t.Fatalf("SetSyscallCatch(false): %v", err)
+	}
+
+	// One-shot ContinueUntilSyscall stops on next syscall (exit=60) without staying armed.
+	if err := eng.ContinueUntilSyscall(); err != nil {
+		t.Fatalf("ContinueUntilSyscall: %v", err)
+	}
+	exitSys := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if exitSys.Syscall == nil || exitSys.Syscall.Number != 60 {
+		t.Fatalf("one-shot syscall = %+v, want 60 (exit)", exitSys.Syscall)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue to exit: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 0 {
+		t.Fatalf("exit code = %d, want 0", ev.ExitCode)
+	}
+	waitClosed(t, ch, 5*time.Second)
+}
+
+func TestGDBEngineContinueUntilCall(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    nop
+    nop
+    call helper
+    xor edi, edi
+    mov eax, 60
+    syscall
+helper:
+    ret
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	callAddr, err := eng.EvalAddress("_start")
+	if err != nil {
+		t.Fatalf("EvalAddress(_start): %v", err)
+	}
+	if err := eng.ContinueUntilCall(); err != nil {
+		t.Fatalf("ContinueUntilCall: %v", err)
+	}
+	stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if stop.RIP != callAddr+2 { // after two 1-byte NOPs
+		t.Fatalf("stopped RIP = 0x%x, want 0x%x (call helper)", stop.RIP, callAddr+2)
+	}
+	sess := eng.currentSession()
+	sess.bpMu.Lock()
+	remaining := len(sess.tempCallBPs)
+	sess.bpMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("remaining tempCallBPs = %d, want 0", remaining)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 0 {
+		t.Fatalf("exit code = %d, want 0", ev.ExitCode)
+	}
+	waitClosed(t, ch, 5*time.Second)
+}

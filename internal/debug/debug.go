@@ -128,6 +128,17 @@ type BranchInfo struct {
 	Taken     bool
 }
 
+// SyscallEvent captures a runtime syscall-entry or syscall-return stop reported
+// by GDB catchpoints.
+type SyscallEvent struct {
+	Phase  string    // "entry" or "return"
+	Number int       // Linux x86-64 syscall number
+	Name   string    // GDB-supplied syscall name (may be empty)
+	Args   [6]uint64 // rdi, rsi, rdx, r10, r8, r9
+	RetVal int64     // signed rax
+	Errno  string    // Linux errno name when Phase == "return" and RetVal < 0
+}
+
 // DisasmLine captures one disassembled machine instruction at Address.
 type DisasmLine struct {
 	Address uint64
@@ -174,8 +185,9 @@ type Snapshot struct {
 	DisasmFlavor    string       // "intel" or "att"
 	BreakpointAddrs []uint64     // sorted active breakpoint addresses (source + address BPs)
 	StepOut         StepOutState
-	Branch          *BranchInfo // non-nil when stopped on a conditional jump
-	StopReason      string      // "entry" for the initial stop, otherwise GDB's reason
+	Branch          *BranchInfo   // non-nil when stopped on a conditional jump
+	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
+	StopReason      string        // "entry" for the initial stop, otherwise GDB's reason
 	Signal          string      // e.g. "SIGINT" when reason is signal-received; "" otherwise
 }
 
@@ -274,5 +286,12 @@ type Engine interface {
 	RemoveWatchpoint(id int) error
 	// Watchpoints returns a snapshot of the session's active watchpoints.
 	Watchpoints() []Watchpoint
+	// SetSyscallCatch enables or disables persistent syscall catchpoints.
+	SetSyscallCatch(enabled bool) error
+	// ContinueUntilSyscall resumes execution until the next syscall entry/return.
+	ContinueUntilSyscall() error
+	// ContinueUntilCall sets temporary breakpoints at call instructions in the
+	// current function and resumes execution.
+	ContinueUntilCall() error
 	Stop() // idempotent; kills the debugger and closes the channel
 }

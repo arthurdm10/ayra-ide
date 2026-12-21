@@ -17,6 +17,9 @@ const (
 	CmdStepOut          CommandID = "debug.stepOut"
 	CmdRunToCursor        CommandID = "debug.runToCursor"
 	CmdSetNextInstruction CommandID = "debug.setNextInstruction"
+	CmdToggleSyscallCatch CommandID = "debug.toggleSyscallCatch"
+	CmdContinueToSyscall  CommandID = "debug.continueToSyscall"
+	CmdContinueToCall     CommandID = "debug.continueToCall"
 	CmdDiagNext           CommandID = "diag.next"
 	CmdDiagPrev         CommandID = "diag.prev"
 	CmdConsoleFocus     CommandID = "console.focus"
@@ -86,6 +89,9 @@ var commands = []Command{
 	{CmdStepOut, "Step Out", "Shift+F11"},
 	{CmdRunToCursor, "Run to Cursor", "Ctrl+F10"},
 	{CmdSetNextInstruction, "Set Next Instruction", ""},
+	{CmdToggleSyscallCatch, "Toggle Syscall Catchpoints", ""},
+	{CmdContinueToSyscall, "Continue until Syscall", ""},
+	{CmdContinueToCall, "Continue until Call", ""},
 	{CmdDiagNext, "Next Diagnostic", "F8"},
 	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},

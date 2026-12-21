@@ -63,6 +63,13 @@ const (
 	DebugRunning                    // the target executes; only Interrupt and Stop apply
 )
 
+// SyscallInfo pairs a runtime syscall stop event with parameter names looked
+// up from internal/lang's Linux x86-64 ABI table.
+type SyscallInfo struct {
+	debug.SyscallEvent
+	ArgNames []string
+}
+
 // StateSnapshot is an immutable, deep-copied view of the coordinator's live
 // state intended for race-free consumption by the UI frame loop.
 type StateSnapshot struct {
@@ -77,6 +84,8 @@ type StateSnapshot struct {
 	AddressBreakpoints []uint64
 	Watchpoints        []debug.Watchpoint
 	WatchLimit         int
+	SyscallCatch       bool
+	LastSyscall        *SyscallInfo
 	MemoryExpr         string             // default "rsp" (follows RSP on every stop)
 	MemoryRegion       debug.MemoryRegion // latest bytes + per-byte Valid mask
 	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
@@ -179,6 +188,8 @@ type Controller struct {
 	addrBPs       map[uint64]struct{}         // validated instruction-address breakpoints
 	stopAddrBPs   map[uint64]struct{}         // addrBPs snapshot at last EventStopped
 	watchpoints   []debug.Watchpoint
+	syscallCatch  bool
+	lastSyscall   *SyscallInfo
 	logs          []string
 	diags         []Diagnostic
 	diagVersion   uint64
@@ -369,6 +380,12 @@ func (c *Controller) Snapshot() StateSnapshot {
 	}
 	debugSnap := cloneDebugSnapshot(c.debugSnap)
 	debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
+	var lastSyscall *SyscallInfo
+	if c.lastSyscall != nil {
+		cp := *c.lastSyscall
+		cp.ArgNames = slices.Clone(c.lastSyscall.ArgNames)
+		lastSyscall = &cp
+	}
 	return StateSnapshot{
 		Config:             c.cfg.Clone(),
 		ConfigVersion:      c.cfgVersion,
@@ -381,6 +398,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),
 		Watchpoints:        slices.Clone(c.watchpoints),
 		WatchLimit:         debug.MaxHardwareWatchpoints,
+		SyscallCatch:       c.syscallCatch,
+		LastSyscall:        lastSyscall,
 		MemoryExpr:         c.memExpr,
 		MemoryRegion:       memRegion,
 		MemoryGroup:        c.memGroup,

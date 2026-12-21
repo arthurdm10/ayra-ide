@@ -98,7 +98,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 						func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
 							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.Debug.StepOut)
+								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.SyscallCatch, snap.Debug.StepOut)
 							})
 						},
 					)
@@ -112,7 +112,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 // while stopped, Interrupt while running, and Stop in any active state. A
 // Run's executing program (programRunning, DebugState idle) gets Interrupt
 // (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning bool, stepOut debug.StepOutState) layout.Dimensions {
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, syscallCatch bool, stepOut debug.StepOutState) layout.Dimensions {
 	if state == app.DebugIdle && !programRunning {
 		return layout.Dimensions{}
 	}
@@ -135,7 +135,12 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning), gap,
 			button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor), gap,
 			button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent), gap,
-			button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success), gap)
+			button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success), gap,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyscallCatch, "Syscall", p.Accent, syscallCatch)
+			}), gap,
+			button(&s.btnToSyscall, "→Sys", p.Accent), gap,
+			button(&s.btnToCall, "→Call", p.Accent), gap)
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
 		children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 	}

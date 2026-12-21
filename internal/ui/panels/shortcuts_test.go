@@ -23,6 +23,7 @@ import (
 type stubDebugEngine struct {
 	starts, steps, nexts, stepOuts, runToLocs, continues, interrupts, stops atomic.Int32
 	writeRegs, toggleFlags, writeMems, setPCs, writeSIMDs                   atomic.Int32
+	syscallCatches, contSyscalls, contCalls                                 atomic.Int32
 
 	mu          sync.Mutex
 	events      chan debug.Event // the current session's channel; nil when none
@@ -118,6 +119,20 @@ func (e *stubDebugEngine) Watchpoints() []debug.Watchpoint {
 	out := make([]debug.Watchpoint, len(e.watchpoints))
 	copy(out, e.watchpoints)
 	return out
+}
+func (e *stubDebugEngine) SetSyscallCatch(bool) error {
+	e.syscallCatches.Add(1)
+	return nil
+}
+func (e *stubDebugEngine) ContinueUntilSyscall() error {
+	e.contSyscalls.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) ContinueUntilCall() error {
+	e.contCalls.Add(1)
+	e.stopped()
+	return nil
 }
 func (e *stubDebugEngine) StepOut() error {
 	e.stepOuts.Add(1)

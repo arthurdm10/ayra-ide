@@ -109,8 +109,10 @@ type gdbSession struct {
 	bpNums      map[Breakpoint]string
 	bpAddrs     map[Breakpoint]uint64
 	addrBPNums  map[uint64]string
-	watchpoints []Watchpoint
-	nextWatchID int
+	watchpoints     []Watchpoint
+	nextWatchID     int
+	syscallCatchNum string
+	tempCallBPs     []string
 
 	// recordMu guards synchronous MI notify fields captured by onRecord before
 	// command result waiters wake up.
@@ -438,6 +440,9 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 // is true (e.g. disassembly flavor switch or read-only console command),
 // unchanged registers retain the previous step's Changed/PrevValue markers.
 func (s *gdbSession) publishStop(stoppedLine string, preserveDelta bool) {
+	if !preserveDelta {
+		s.clearTempCallBPs(context.Background())
+	}
 	snap, err := s.snapshot(stoppedLine, preserveDelta)
 
 	// Apply initial address breakpoints after the entry stop's disassembly so
@@ -681,6 +686,7 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 		_, _ = s.conn.command(dctx, "-break-delete "+tempBPNum)
 		dcancel()
 	}
+	s.clearTempCallBPs(context.Background())
 	s.gatherMu.Lock()
 	s.shadow = savedShadow
 	last := s.lastStop
@@ -1381,6 +1387,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.RIP = raw["rip"]
 	snap.RSP = raw["rsp"]
 	snap.RBP = raw["rbp"]
+	snap.Syscall = parseSyscallEvent(stoppedLine, raw)
 
 	if s.syms != nil && s.syms.isPIE && !s.syms.biasApplied() {
 		if snap.StopReason == "entry" && !s.syms.hasInterp {

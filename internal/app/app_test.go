@@ -364,6 +364,18 @@ func (e *fakeDebugEngine) Watchpoints() []debug.Watchpoint {
 	defer e.mu.Unlock()
 	return slices.Clone(e.watchpoints)
 }
+func (e *fakeDebugEngine) SetSyscallCatch(enabled bool) error {
+	e.record(fmt.Sprintf("syscall-catch:%v", enabled))
+	return nil
+}
+func (e *fakeDebugEngine) ContinueUntilSyscall() error {
+	e.record("continue-to-syscall")
+	return nil
+}
+func (e *fakeDebugEngine) ContinueUntilCall() error {
+	e.record("continue-to-call")
+	return nil
+}
 func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
 	return e.execErr
@@ -2958,4 +2970,44 @@ func TestControllerWatchpointsAndLimit(t *testing.T) {
 
 	ctrl.AddWatchpoint("v4", 8, debug.WatchWrite)
 	waitUntil(t, 2*time.Second, "4 watchpoints again", func() bool { return len(ctrl.Snapshot().Watchpoints) == 4 })
+}
+
+func TestControllerSyscallEnrichmentAndActions(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available: true,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line: 1,
+			RIP:  0x401000,
+			Syscall: &debug.SyscallEvent{
+				Phase:  "entry",
+				Number: 1,
+				Args:   [6]uint64{1, 0x402000, 12},
+			},
+		}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "syscall enriched", func() bool {
+		return ctrl.Snapshot().LastSyscall != nil
+	})
+	info := ctrl.Snapshot().LastSyscall
+	if info.Name != "write" || len(info.ArgNames) != 3 {
+		t.Fatalf("LastSyscall = %+v, want write with 3 arg names", info)
+	}
+	if !slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool { return strings.Contains(s, "[syscall] entry write") }) {
+		t.Fatalf("expected [syscall] log line, got %v", ctrl.Snapshot().Logs)
+	}
+
+	ctrl.ToggleSyscallCatch()
+	waitUntil(t, 2*time.Second, "syscall catch enabled", func() bool { return ctrl.Snapshot().SyscallCatch })
+	ctrl.ContinueUntilSyscall()
+	waitUntil(t, 2*time.Second, "continue-to-syscall", func() bool { return slices.Contains(eng.getCalls(), "continue-to-syscall") })
+
+	eng.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: 0x401002}})
+	waitUntil(t, 2*time.Second, "DebugStopped again", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+	ctrl.ContinueUntilCall()
+	waitUntil(t, 2*time.Second, "continue-to-call", func() bool { return slices.Contains(eng.getCalls(), "continue-to-call") })
 }
