@@ -33,6 +33,12 @@ func (c *Controller) ToggleRegisterDecimal() {
 // and cleaned up when the target exits, on a subsequent build/debug start, on
 // workspace/assembler switch, on StopDebug, or on Close.
 func (c *Controller) StartDebug(src string) {
+	c.startDebug(src, "")
+}
+
+// startDebug is StartDebug building document targetID instead of the active
+// tab when targetID is set (see prepareBuildLocked).
+func (c *Controller) startDebug(src, targetID string) {
 	c.mu.Lock()
 	if c.closed || c.busy {
 		c.mu.Unlock()
@@ -55,7 +61,7 @@ func (c *Controller) StartDebug(src string) {
 	c.statusKind = statusWarn
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
-	plan := c.prepareBuildLocked(src)
+	plan := c.prepareBuildLocked(src, targetID)
 	req := plan.Req
 
 	c.wg.Go(func() {
@@ -415,11 +421,21 @@ func (c *Controller) InterruptDebug() {
 	c.mu.Unlock()
 }
 
-// RestartDebug ends any debug session and starts a new one from src, with
-// the same src semantics as StartDebug. While a start or a Run still holds
-// busy the new session cannot begin; the stop still applies and the dropped
+// RestartDebug ends any debug session and starts a new one. While a launched
+// session lives it rebuilds the program being debugged, from that document's
+// own buffer, and ignores src: a stop may have switched the active tab to an
+// included file, which is not the program. Otherwise it starts from src with
+// the same semantics as StartDebug. While a start or a Run still holds busy
+// the new session cannot begin; the stop still applies and the dropped
 // restart is logged rather than silently lost.
 func (c *Controller) RestartDebug(src string) {
+	c.mu.Lock()
+	target := ""
+	if c.debugBuild != nil { // debugBuiltID outlives its session; debugBuild does not
+		target = c.debugBuiltID
+	}
+	c.mu.Unlock()
+
 	c.StopDebug()
 	c.mu.Lock()
 	busy := c.busy && !c.closed
@@ -428,7 +444,7 @@ func (c *Controller) RestartDebug(src string) {
 		c.AppendLog("[debug] restart ignored while busy")
 		return
 	}
-	c.StartDebug(src)
+	c.startDebug(src, target)
 }
 
 // StopDebug terminates any active debug session or executing Run, clears

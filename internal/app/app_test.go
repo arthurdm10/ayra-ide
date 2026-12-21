@@ -2490,6 +2490,47 @@ func TestEditsBindToLoadedTab(t *testing.T) {
 	}
 }
 
+// TestRestartRebuildsDebuggedProgram: after a stop moves the active tab to an
+// included file, Restart rebuilds the program being debugged. Once the
+// session ended, Restart builds the active tab again.
+func TestRestartRebuildsDebuggedProgram(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
+	stopped := func(what string) {
+		t.Helper()
+		waitUntil(t, 2*time.Second, what, func() bool {
+			s := ctrl.Snapshot()
+			return !s.Busy && s.DebugState == DebugStopped
+		})
+	}
+
+	ctrl.StartDebug("")
+	stopped("entry stop in main.s")
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: root + "/lib.inc", Line: 2, RIP: 0x401000}})
+	waitUntil(t, 2*time.Second, "tab switched to lib.inc", func() bool {
+		return ctrl.Snapshot().ActiveTabID == "lib.inc"
+	})
+
+	const edited = ".include \"lib.inc\"\n_start:\n    call add_one\n    nop\n"
+	ctrl.UpdateTabContent("main.s", edited) // unsaved edit in the program's tab
+	ctrl.RestartDebug(ctrl.Snapshot().ActiveContent)
+	stopped("restarted session")
+	if req := backend.getLastReq(); filepath.Base(req.SourcePath) != "main.s" || req.Source != edited {
+		t.Fatalf("restart built %q from %q, want main.s from its buffer", filepath.Base(req.SourcePath), req.Source)
+	}
+
+	dbg.send(debug.Event{Kind: debug.EventExited})
+	waitUntil(t, 2*time.Second, "session ended", func() bool {
+		return ctrl.Snapshot().DebugState == DebugIdle
+	})
+	ctrl.SelectTab("lib.inc")
+	ctrl.RestartDebug("")
+	stopped("idle restart")
+	if got := filepath.Base(backend.getLastReq().SourcePath); got != "lib.inc" {
+		t.Fatalf("idle restart built %q, want lib.inc", got)
+	}
+}
+
 func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _, _ := newBreakpointWorkspace(t, dbg)

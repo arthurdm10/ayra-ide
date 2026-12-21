@@ -37,7 +37,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
 	baseCtx := c.baseCtx
-	plan := c.prepareBuildLocked(src)
+	plan := c.prepareBuildLocked(src, "")
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
@@ -160,10 +160,24 @@ type buildPlan struct {
 	DocID   string // ID of the document actually built (entry_file when building from an .inc tab)
 }
 
-func (c *Controller) prepareBuildLocked(src string) buildPlan {
+// prepareBuildLocked plans a build of src as the active tab. A non-empty
+// targetID builds that document instead, from its open buffer or, when its
+// tab was closed, its file on disk; src is ignored then because it is the
+// active tab's text. A closed scratch target falls back to the active tab.
+func (c *Controller) prepareBuildLocked(src, targetID string) buildPlan {
 	root := c.ws.Root()
 	proj := c.ws.Project()
-	active, hasActive := c.ws.Active()
+	doc, hasDoc := c.ws.Active()
+	if targetID != "" {
+		if t, open := c.ws.DocumentByID(targetID); open {
+			doc, hasDoc, src = t, true, ""
+		} else if root != "" && !isScratchID(targetID) {
+			if abs, clean, err := workspace.SafeJoin(root, targetID); err == nil {
+				// The tab was closed: build the file on disk.
+				doc, hasDoc, src = workspace.Document{ID: clean, RelPath: clean, AbsPath: abs}, true, ""
+			}
+		}
+	}
 
 	var req toolchain.BuildRequest
 	if root != "" {
@@ -175,18 +189,18 @@ func (c *Controller) prepareBuildLocked(src string) buildPlan {
 	}
 
 	var docID string
-	if hasActive {
-		docID = active.ID
+	if hasDoc {
+		docID = doc.ID
 	}
 
 	effectiveSrc := src
-	if effectiveSrc == "" && hasActive {
-		effectiveSrc = active.Content
+	if effectiveSrc == "" && hasDoc {
+		effectiveSrc = doc.Content
 	}
 
-	if hasActive && !active.Scratch {
+	if hasDoc && !doc.Scratch {
 		usedEntry := false
-		if strings.EqualFold(filepath.Ext(active.RelPath), ".inc") && proj.EntryFile != "" && root != "" {
+		if strings.EqualFold(filepath.Ext(doc.RelPath), ".inc") && proj.EntryFile != "" && root != "" {
 			if entryAbs, cleanEntry, err := workspace.SafeJoin(root, proj.EntryFile); err == nil {
 				if entryDoc, open := c.ws.DocumentByID(cleanEntry); open && entryDoc.Dirty {
 					req.Source = entryDoc.Content
@@ -200,17 +214,17 @@ func (c *Controller) prepareBuildLocked(src string) buildPlan {
 			}
 		}
 		if !usedEntry {
-			if !active.Dirty && effectiveSrc == active.Content {
+			if !doc.Dirty && effectiveSrc == doc.Content {
 				req.Source = ""
-				req.SourcePath = active.AbsPath
+				req.SourcePath = doc.AbsPath
 			} else {
 				req.Source = effectiveSrc
-				req.SourcePath = active.AbsPath
+				req.SourcePath = doc.AbsPath
 			}
 		}
 	} else {
 		req.Source = effectiveSrc
-		req.LinkLibc = hasActive && c.scratchLibc[active.ID]
+		req.LinkLibc = hasDoc && c.scratchLibc[doc.ID]
 	}
 
 	return buildPlan{Req: req, Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}
