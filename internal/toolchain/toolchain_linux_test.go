@@ -110,8 +110,11 @@ func TestGASBackendBuildErrorCleansUpWorkDir(t *testing.T) {
 	if br == nil || br.BuildLog == "" {
 		t.Fatalf("expected non-empty BuildLog on assembly error, got %+v", br)
 	}
-	if br.WorkDir != "" || br.SourcePath != "" {
-		t.Fatalf("expected WorkDir and SourcePath cleared after failed build, got WorkDir=%q SourcePath=%q", br.WorkDir, br.SourcePath)
+	if br.WorkDir != "" {
+		t.Fatalf("expected WorkDir cleared after failed build, got WorkDir=%q", br.WorkDir)
+	}
+	if br.SourcePath == "" {
+		t.Fatalf("expected SourcePath retained after failed build so diagnostics can map to the source tab")
 	}
 }
 
@@ -508,5 +511,77 @@ func TestRunConsoleCtrlC(t *testing.T) {
 		case <-deadline:
 			t.Fatal("^C did not end the run within 2s")
 		}
+	}
+}
+
+func TestBuildDiagnosticsFromRealTools(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		backend     toolchain.Backend
+		src         string
+		wantLine    int
+		wantContain string
+	}{
+		{
+			name:     "gas error",
+			backend:  toolchain.GASBackend{},
+			src:      ".globl _start\n_start:\n  foo %rax\n",
+			wantLine: 3,
+		},
+		{
+			name:     "nasm error",
+			backend:  toolchain.NASMBackend{},
+			src:      "section .text\nglobal _start\n_start:\n  foo rax\n",
+			wantLine: 4,
+		},
+		{
+			name:        "ld undefined reference",
+			backend:     toolchain.GASBackend{},
+			src:         ".globl _start\n_start:\n  call nothere\n",
+			wantLine:    3,
+			wantContain: "undefined reference",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !tc.backend.Available() {
+				t.Skip("toolchain backend not available on PATH")
+			}
+
+			res, err := tc.backend.Build(t.Context(), toolchain.BuildRequest{Source: tc.src})
+			if err == nil {
+				if res != nil {
+					_ = res.Cleanup()
+				}
+				t.Fatalf("expected build failure, got nil")
+			}
+			if res == nil || res.SourcePath == "" {
+				t.Fatalf("expected res.SourcePath set on failure, got %+v", res)
+			}
+			if res.WorkDir != "" {
+				t.Fatalf("expected res.WorkDir empty on failure, got %q", res.WorkDir)
+			}
+
+			var matched bool
+			for line := range strings.SplitSeq(res.BuildLog, "\n") {
+				d, ok := toolchain.ParseDiagnostic(line)
+				if !ok {
+					continue
+				}
+				if d.File == res.SourcePath && d.Line == tc.wantLine && d.Severity == toolchain.SeverityError &&
+					(tc.wantContain == "" || strings.Contains(d.Message, tc.wantContain)) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("no diagnostic matched File=%q Line=%d contain=%q in log:\n%s",
+					res.SourcePath, tc.wantLine, tc.wantContain, res.BuildLog)
+			}
+		})
 	}
 }

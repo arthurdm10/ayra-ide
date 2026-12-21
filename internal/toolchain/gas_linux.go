@@ -107,9 +107,10 @@ func buildELF64(
 	asmCmd.Stderr = &asmOut
 	if err := asmCmd.Run(); err != nil {
 		return &BuildResult{
-			Assembler: kind,
-			BuildLog:  asmOut.String(),
-			BuildTime: time.Since(start),
+			Assembler:  kind,
+			SourcePath: srcPath,
+			BuildLog:   asmOut.String(),
+			BuildTime:  time.Since(start),
 		}, fmt.Errorf("assemble failed: %w", err)
 	}
 
@@ -119,9 +120,10 @@ func buildELF64(
 		gccPath, err := exec.LookPath("gcc")
 		if err != nil {
 			return &BuildResult{
-				Assembler: kind,
-				BuildLog:  asmOut.String(),
-				BuildTime: time.Since(start),
+				Assembler:  kind,
+				SourcePath: srcPath,
+				BuildLog:   asmOut.String(),
+				BuildTime:  time.Since(start),
 			}, fmt.Errorf("link with libc requires gcc on PATH: %w", err)
 		}
 		linkBin = gccPath
@@ -142,9 +144,10 @@ func buildELF64(
 	ldCmd.Stderr = &ldOut
 	if err := ldCmd.Run(); err != nil {
 		return &BuildResult{
-			Assembler: kind,
-			BuildLog:  asmOut.String() + ldOut.String(),
-			BuildTime: time.Since(start),
+			Assembler:  kind,
+			SourcePath: srcPath,
+			BuildLog:   asmOut.String() + ldOut.String(),
+			BuildTime:  time.Since(start),
 		}, fmt.Errorf("link failed: %w", err)
 	}
 

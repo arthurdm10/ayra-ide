@@ -48,7 +48,10 @@ type BuildRequest struct {
 // BuildResult holds the paths, metadata, and combined tool output produced by
 // assembling and linking a program. WorkDir is intentionally preserved after a
 // successful Build so debuggers can inspect the binary and source file; callers
-// should invoke Cleanup when the build artifacts are no longer needed.
+// should invoke Cleanup when the build artifacts are no longer needed. On
+// assemble or link failures WorkDir is empty because the temporary directory is
+// removed, while SourcePath remains set to the path the assembler read
+// (possibly a staged copy) so callers can map diagnostics back to the editor tab.
 type BuildResult struct {
 	Assembler  Kind
 	WorkDir    string
