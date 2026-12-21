@@ -39,6 +39,24 @@ const (
 	CmdFocusStack       CommandID = "focus.stack"
 	CmdFocusMemory      CommandID = "focus.memory"
 	CmdFocusDisassembly CommandID = "focus.disassembly"
+
+	CmdPalette          CommandID = "palette.open"
+	CmdCycleAssembler   CommandID = "toolchain.cycleAssembler"
+	CmdToggleSyntax     CommandID = "view.toggleSyntax"
+	CmdCycleRegFormat   CommandID = "inspector.cycleFormat"
+	CmdToggleZebra      CommandID = "inspector.toggleZebra"
+	CmdCopyRegisters    CommandID = "inspector.copyRegisters"
+	CmdCopyPanel        CommandID = "inspector.copyPanel"
+	CmdMemoryGrouping   CommandID = "memory.cycleGrouping"
+	CmdMemoryASCII      CommandID = "memory.toggleAscii"
+	CmdConsoleClear     CommandID = "console.clear"
+	CmdConsoleGDBMode   CommandID = "console.toggleGdb"
+	CmdOpenFolder       CommandID = "workspace.openFolder"
+	CmdNewFile          CommandID = "workspace.newFile"
+	CmdRenameFile       CommandID = "workspace.rename"
+	CmdRefreshWorkspace CommandID = "workspace.refresh"
+	CmdTabNext          CommandID = "tab.next"
+	CmdTabPrev          CommandID = "tab.prev"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -46,7 +64,8 @@ type Command struct {
 	ID    CommandID
 	Title string
 	// Key is the default shortcut in "Ctrl+Shift+F5" form: modifiers Ctrl,
-	// Shift, Alt in that order, then one Gio key name.
+	// Shift, Alt in that order, then one key name. "" means palette-only: the
+	// command has no default key.
 	Key string
 }
 
@@ -83,6 +102,23 @@ var commands = []Command{
 	{CmdFocusStack, "Focus Stack", "Ctrl+Alt+K"},
 	{CmdFocusMemory, "Focus Memory", "Ctrl+Alt+M"},
 	{CmdFocusDisassembly, "Focus Disassembly", "Ctrl+Alt+D"},
+	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},
+	{CmdCycleAssembler, "Switch Assembler (GAS/NASM)", ""},
+	{CmdToggleSyntax, "Toggle Intel/AT&T Syntax", ""},
+	{CmdCycleRegFormat, "Cycle Register Format", ""},
+	{CmdToggleZebra, "Toggle Zebra Striping", ""},
+	{CmdCopyRegisters, "Copy Registers as Text", ""},
+	{CmdCopyPanel, "Copy Inspector Panel as Text", ""},
+	{CmdMemoryGrouping, "Cycle Memory Grouping (1/2/4/8)", ""},
+	{CmdMemoryASCII, "Toggle Memory ASCII Column", ""},
+	{CmdConsoleClear, "Clear Console", ""},
+	{CmdConsoleGDBMode, "Toggle GDB Console Mode", ""},
+	{CmdOpenFolder, "Open Folder…", ""},
+	{CmdNewFile, "New File…", ""},
+	{CmdRenameFile, "Rename File…", ""},
+	{CmdRefreshWorkspace, "Refresh Workspace", ""},
+	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
+	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
 }
 
 // Commands returns a copy of the command table in display order.

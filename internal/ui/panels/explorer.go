@@ -448,28 +448,13 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 		e.OpenFolderPrompt(snap.WorkspaceRoot)
 	}
 	if e.btnNewFile.Clicked(gtx) {
-		if snap.WorkspaceRoot == "" {
-			e.inlineErr = "Open a folder first to create a file."
-		} else {
-			e.OpenNewFilePrompt()
-		}
+		e.RequestNewFile(snap)
 	}
 	if e.btnRename.Clicked(gtx) {
-		if snap.ActiveRelPath == "" {
-			e.inlineErr = "Open a workspace file to rename."
-		} else {
-			e.OpenRenamePrompt(snap.ActiveRelPath)
-		}
+		e.RequestRename(snap)
 	}
 	if e.btnRefresh.Clicked(gtx) {
-		if snap.WorkspaceRoot == "" {
-			e.inlineErr = "Open a folder first to refresh."
-		} else {
-			e.inlineErr = ""
-			if ctrl != nil {
-				ctrl.RefreshWorkspace()
-			}
-		}
+		e.Refresh(ctrl, snap)
 	}
 
 	if e.mode == explorerModeNone {
@@ -509,6 +494,40 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 	if e.btnSubmit.Clicked(gtx) || submitted {
 		val := cmp.Or(strings.TrimSpace(e.input.Text()), strings.TrimSpace(submittedText))
 		e.submitPrompt(ctrl, val)
+	}
+}
+
+// RequestNewFile opens the New File prompt, or explains inline that a folder
+// must be open first. The toolbar button and the workspace.newFile command
+// share it so both give the same answer.
+func (e *ExplorerPanel) RequestNewFile(snap app.StateSnapshot) {
+	if snap.WorkspaceRoot == "" {
+		e.inlineErr = "Open a folder first to create a file."
+		return
+	}
+	e.OpenNewFilePrompt()
+}
+
+// RequestRename opens the Rename prompt for the active file, or explains
+// inline that a workspace file must be open.
+func (e *ExplorerPanel) RequestRename(snap app.StateSnapshot) {
+	if snap.ActiveRelPath == "" {
+		e.inlineErr = "Open a workspace file to rename."
+		return
+	}
+	e.OpenRenamePrompt(snap.ActiveRelPath)
+}
+
+// Refresh rescans the workspace tree, or explains inline that a folder must
+// be open first.
+func (e *ExplorerPanel) Refresh(ctrl *app.Controller, snap app.StateSnapshot) {
+	if snap.WorkspaceRoot == "" {
+		e.inlineErr = "Open a folder first to refresh."
+		return
+	}
+	e.inlineErr = ""
+	if ctrl != nil {
+		ctrl.RefreshWorkspace()
 	}
 }
 

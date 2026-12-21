@@ -62,6 +62,10 @@ type Shell struct {
 	bpGutter         *BreakpointGutter
 	diagGutter       *DiagnosticGutter
 	settings         *SettingsModal
+	palette          *CommandPalette
+	// paletteChosen is the command picked in the palette, run at the start of
+	// the next frame when the background is no longer disabled.
+	paletteChosen app.CommandID
 	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
@@ -242,6 +246,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		bpGutter:   bpGutter,
 		diagGutter: diagGutter,
 		settings:   NewSettingsModal(),
+		palette:    NewCommandPalette(),
 	}
 	s.lastPanel = panelEditor
 	s.dimTh = dimmedTheme(th)
@@ -289,11 +294,16 @@ func (s *Shell) SetSettingsOpen(v bool) {
 // theme/font snapshots whenever configuration or discovered system fonts change.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
+	if id := s.paletteChosen; id != "" {
+		s.paletteChosen = ""
+		s.runPaletteCommand(gtx, id)
+		snap, _ = s.refreshState()
+	}
 	baseMetric := gtx.Metric
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
-	wasModalOpen := s.settings.Open() || snap.Unsaved != nil
+	wasModalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen()
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
@@ -352,7 +362,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	}
 
 	bgGtx := gtx
-	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil {
+	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() {
 		bgGtx = gtx.Disabled()
 	}
 
@@ -363,7 +373,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 	// A zoom or Settings change above may have installed a new scale.
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
-	modalOpen := s.settings.Open() || snap.Unsaved != nil
+	modalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen()
 	disableBg := wasModalOpen || modalOpen
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -419,8 +429,17 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.Unsaved != nil {
 				return s.unsaved.Layout(gtx, s.th, *snap.Unsaved)
 			}
-			return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
-		}),
+				if s.settings.Open() {
+					return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
+				}
+				if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
+					// Run it next frame, once the editor is enabled and can take focus.
+					s.palette.Close()
+					s.paletteChosen = id
+					gtx.Execute(op.InvalidateCmd{})
+				}
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+}),
 	)
 }
 
@@ -533,6 +552,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		if ke.Name == key.NameEscape {
 			// Escape is a contextual dismiss, not a command.
 			switch {
+			case s.palette.IsOpen():
+				s.palette.Close()
+				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.settings.Open():
 				s.settings.SetOpen(false)
 			case s.findBar != nil && s.findBar.Open():
@@ -583,10 +605,72 @@ func (s *Shell) explorerPromptOpen() bool {
 // changed. With Settings open only settings.toggle acts. gtx is needed for
 // console.focus, the one command that moves UI focus.
 func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSnapshot) bool {
-	if s.settings.Open() && id != app.CmdSettingsToggle {
+	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) {
 		return false
 	}
 	switch id {
+	case app.CmdPalette:
+		if s.palette.IsOpen() {
+			s.palette.Close()
+			gtx.Execute(key.FocusCmd{Tag: s.editor})
+		} else {
+			s.palette.Open()
+		}
+		return false
+	case app.CmdCycleAssembler:
+		_, ok := s.ctrl.CycleAssembler()
+		return ok
+	case app.CmdToggleSyntax:
+		s.ctrl.ToggleDisassemblyFlavor()
+	case app.CmdCycleRegFormat:
+		s.ctrl.CycleRegisterFormat()
+	case app.CmdToggleZebra:
+		s.ctrl.ToggleInspectorZebra()
+	case app.CmdCopyRegisters:
+		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
+		return false
+	case app.CmdCopyPanel:
+		switch s.activeInspectorTab {
+		case inspectorTabMemory:
+			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
+		case inspectorTabDisasm:
+			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
+		default:
+			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
+		}
+		return false
+	case app.CmdMemoryGrouping:
+		s.ctrl.SetMemoryGroup(nextMemoryGroup(snap.MemoryGroup))
+	case app.CmdMemoryASCII:
+		s.ctrl.ToggleMemoryASCII()
+	case app.CmdConsoleClear:
+		s.ctrl.ClearLogs()
+	case app.CmdConsoleGDBMode:
+		s.gdbConsoleMode = !s.gdbConsoleMode
+		return false
+	case app.CmdOpenFolder:
+		s.explorer.OpenFolderPrompt(snap.WorkspaceRoot)
+		return false
+	case app.CmdNewFile:
+		s.explorer.RequestNewFile(snap)
+		return false
+	case app.CmdRenameFile:
+		s.explorer.RequestRename(snap)
+		return false
+	case app.CmdRefreshWorkspace:
+		s.explorer.Refresh(s.ctrl, snap)
+		return false
+	case app.CmdTabNext, app.CmdTabPrev:
+		if s.explorerPromptOpen() || len(snap.Tabs) == 0 {
+			return false
+		}
+		step := 1
+		if id == app.CmdTabPrev {
+			step = -1
+		}
+		cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID })
+		next := snap.Tabs[((cur+step)%len(snap.Tabs)+len(snap.Tabs))%len(snap.Tabs)]
+		return s.ctrl.SelectTab(next.ID)
 	case app.CmdSettingsToggle:
 		s.settings.Toggle()
 	case app.CmdRun:
@@ -699,9 +783,35 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.explorer.OpenSearch(seed)
 		return false
 	default:
+		s.ctrl.AppendLog("[ui] no handler for command " + string(id))
 		return false
 	}
 	return id != app.CmdSettingsToggle
+}
+
+// nextMemoryGroup steps the Memory byte grouping through 1, 2, 4, 8 and back.
+func nextMemoryGroup(cur int) int {
+	switch cur {
+	case 1:
+		return 2
+	case 2:
+		return 4
+	case 4:
+		return 8
+	default:
+		return 1
+	}
+}
+
+// runPaletteCommand runs a command the user chose in the palette. Focus goes
+// to the editor first so commands that move focus (focus.*, console.focus,
+// edit.find, search.workspace) win over it.
+func (s *Shell) runPaletteCommand(gtx layout.Context, id app.CommandID) {
+	gtx.Execute(key.FocusCmd{Tag: s.editor})
+	if id != app.CmdPalette {
+		s.dispatch(gtx, id, s.ctrl.Snapshot())
+	}
+	gtx.Execute(op.InvalidateCmd{})
 }
 
 // resolveUnsaved answers the unsaved-changes prompt, reporting a failed save
@@ -757,63 +867,40 @@ func (s *Shell) saveActiveTab(snap app.StateSnapshot) {
 func (s *Shell) handleClicks(gtx layout.Context) bool {
 	changed := false
 
-	if s.btnRun.Clicked(gtx) {
-		s.ctrl.RunBuildAndExec(s.editor.Text())
-		changed = true
-	}
-	if s.btnDebug.Clicked(gtx) {
-		s.ctrl.StartDebug(s.editor.Text())
-		changed = true
-	}
-	if s.btnStep.Clicked(gtx) {
-		s.ctrl.StepDebug("si")
-		changed = true
-	}
-	if s.btnNext.Clicked(gtx) {
-		s.ctrl.StepDebug("ni")
-		changed = true
-	}
-	if s.btnStepOut.Clicked(gtx) {
-		s.ctrl.StepOutDebug()
-		changed = true
-	}
-	if s.btnRunToCursor.Clicked(gtx) {
-		line, _ := s.editor.CaretPos()
-		s.ctrl.RunToCursor(s.loadedTabID, line)
-		changed = true
-	}
-	if s.btnContinue.Clicked(gtx) {
-		s.ctrl.StepDebug("continue")
-		changed = true
-	}
-	if s.btnInterrupt.Clicked(gtx) {
-		s.ctrl.InterruptDebug()
-		changed = true
-	}
-	if s.btnStop.Clicked(gtx) {
-		s.ctrl.StopDebug()
-		changed = true
-	}
-	if s.btnAsm.Clicked(gtx) {
-		if _, ok := s.ctrl.CycleAssembler(); ok {
+	// Every button that has a command runs it through dispatch, so a click
+	// and the palette execute the same code.
+	run := func(id app.CommandID) {
+		if s.dispatch(gtx, id, s.ctrl.Snapshot()) {
 			changed = true
 		}
 	}
-	if s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx) {
-		s.ctrl.ToggleDisassemblyFlavor()
-		changed = true
-	}
-	if s.btnFormat.Clicked(gtx) || s.btnRegFormat.Clicked(gtx) {
-		s.ctrl.CycleRegisterFormat()
-		changed = true
-	}
-	if s.btnRegZebra.Clicked(gtx) {
-		s.ctrl.ToggleInspectorZebra()
-		changed = true
-	}
-	if s.btnRegCopy.Clicked(gtx) {
-		snap := s.ctrl.Snapshot()
-		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
+	for _, c := range []struct {
+		clicked bool
+		id      app.CommandID
+	}{
+		{s.btnRun.Clicked(gtx), app.CmdRun},
+		{s.btnDebug.Clicked(gtx) || s.btnContinue.Clicked(gtx), app.CmdDebugContinue},
+		{s.btnStep.Clicked(gtx), app.CmdStepInto},
+		{s.btnNext.Clicked(gtx), app.CmdStepOver},
+		{s.btnStepOut.Clicked(gtx), app.CmdStepOut},
+		{s.btnRunToCursor.Clicked(gtx), app.CmdRunToCursor},
+		{s.btnInterrupt.Clicked(gtx), app.CmdDebugInterrupt},
+		{s.btnStop.Clicked(gtx), app.CmdDebugStop},
+		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},
+		{s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx), app.CmdToggleSyntax},
+		{s.btnFormat.Clicked(gtx) || s.btnRegFormat.Clicked(gtx), app.CmdCycleRegFormat},
+		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
+		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
+		{s.btnSubCopy.Clicked(gtx), app.CmdCopyPanel},
+		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
+		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
+		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
+		{s.btnSettings.Clicked(gtx), app.CmdSettingsToggle},
+		{s.btnSave.Clicked(gtx), app.CmdFileSave},
+	} {
+		if c.clicked {
+			run(c.id)
+		}
 	}
 	if s.btnTabStack.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabStack
@@ -823,17 +910,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabDisasm.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabDisasm
-	}
-	if s.btnSubCopy.Clicked(gtx) {
-		snap := s.ctrl.Snapshot()
-		switch s.activeInspectorTab {
-		case inspectorTabMemory:
-			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
-		case inspectorTabDisasm:
-			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
-		default:
-			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
-		}
 	}
 	if s.btnMemRSP.Clicked(gtx) {
 		s.memInput.SetText("rsp")
@@ -858,12 +934,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnMemG8.Clicked(gtx) {
 		s.ctrl.SetMemoryGroup(8)
-	}
-	if s.btnMemASCII.Clicked(gtx) {
-		s.ctrl.ToggleMemoryASCII()
-	}
-	if s.btnConsoleMode.Clicked(gtx) {
-		s.gdbConsoleMode = !s.gdbConsoleMode
 	}
 	snap := s.ctrl.Snapshot()
 	for i := range s.regValRows {
@@ -904,17 +974,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			s.ctrl.RunToAddress(snap.Debug.Disasm[i].Address)
 			changed = true
 		}
-	}
-	if s.btnSettings.Clicked(gtx) {
-		s.settings.Toggle()
-	}
-	if s.btnSave.Clicked(gtx) {
-		s.saveActiveTab(s.ctrl.Snapshot())
-		changed = true
-	}
-	if s.btnClearLogs.Clicked(gtx) {
-		s.ctrl.ClearLogs()
-		changed = true
 	}
 	for i := range s.diagRows {
 		if s.diagRows[i].Clicked(gtx) {

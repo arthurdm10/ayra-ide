@@ -31,6 +31,7 @@ var jetbrainsKeys = map[CommandID]string{
 	CmdGotoDefinition:   "Ctrl+B",
 	CmdFindReferences:   "Alt+F7",
 	CmdReplace:          "Ctrl+R",
+	CmdPalette:          "Ctrl+Shift+A",
 }
 
 // gdbExtraBindings are the single letters the gdb preset adds on top of the

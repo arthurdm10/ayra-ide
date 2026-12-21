@@ -36,8 +36,25 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Alt+K` | `Ctrl+Alt+K` | Focus Stack | `focus.stack` |
 | `Ctrl+Alt+M` | `Ctrl+Alt+M` | Focus Memory | `focus.memory` |
 | `Ctrl+Alt+D` | `Ctrl+Alt+D` | Focus Disassembly | `focus.disassembly` |
+| `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |
+| — | — | Switch Assembler (GAS/NASM) | `toolchain.cycleAssembler` |
+| — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |
+| — | — | Cycle Register Format | `inspector.cycleFormat` |
+| — | — | Toggle Zebra Striping | `inspector.toggleZebra` |
+| — | — | Copy Registers as Text | `inspector.copyRegisters` |
+| — | — | Copy Inspector Panel as Text | `inspector.copyPanel` |
+| — | — | Cycle Memory Grouping (1/2/4/8) | `memory.cycleGrouping` |
+| — | — | Toggle Memory ASCII Column | `memory.toggleAscii` |
+| — | — | Clear Console | `console.clear` |
+| — | — | Toggle GDB Console Mode | `console.toggleGdb` |
+| — | — | Open Folder… | `workspace.openFolder` |
+| — | — | New File… | `workspace.newFile` |
+| — | — | Rename File… | `workspace.rename` |
+| — | — | Refresh Workspace | `workspace.refresh` |
+| `Ctrl+Tab` | `Ctrl+Tab` | Next Tab | `tab.next` |
+| `Ctrl+Shift+Tab` | `Ctrl+Shift+Tab` | Previous Tab | `tab.prev` |
 
-The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. Pick the preset in Settings (`Keymap`) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
+A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. Pick the preset in Settings (`Keymap`) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
 
 ## GDB preset
 
@@ -53,6 +70,8 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 ## Contextual keys
 
 - `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`.
+- `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around.
 - `Ctrl+Space` triggers code completion manually at the caret.
 - `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
