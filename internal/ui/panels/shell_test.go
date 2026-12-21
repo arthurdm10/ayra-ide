@@ -92,7 +92,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 			ctrl := app.NewController(cfg, "", "", nil, nil, nil)
 			defer ctrl.Close()
 
-			ctrl.ToggleBreakpoint(3)
+			ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 3)
 			ctrl.AppendLog("│ Hello from x86-64 Assembly!", "│ sample warning", "[debug] paused at _start")
 
 			fonts := uitheme.NewFontRegistry()
@@ -228,6 +228,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	th := uitheme.Resolve(cfg, "", nil)
 	g := NewBreakpointGutter(ctrl, th)
 	g.SetActiveLine(2)
+	g.SetTabID(ctrl.Snapshot().ActiveTabID)
 
 	if g.ID() != "asm-breakpoints" {
 		t.Errorf("ID() = %q, want asm-breakpoints", g.ID())
@@ -241,7 +242,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	if !g.HandleClick(1, pointer.Mouse, 1, 0) {
 		t.Fatal("HandleClick(1) should return true")
 	}
-	if !ctrl.HasBreakpoint(1) {
+	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) {
 		t.Fatal("expected breakpoint on 0-based line 1")
 	}
 	if hover := g.HandleHover(1); hover == nil || hover.Text == "" {
@@ -1223,7 +1224,7 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	if err := ctrl.OpenFile("b.s"); err != nil {
 		t.Fatalf("OpenFile(b.s): %v", err)
 	}
-	ctrl.UpdateActiveContent("; edited b\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited b\n")
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
 	defer shell.Close()
@@ -1274,7 +1275,7 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	}
 
 	// A window close with unsaved edits is held until Save, then quits.
-	ctrl.UpdateActiveContent("; edited a\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited a\n")
 	if ctrl.RequestQuit() {
 		t.Fatal("RequestQuit() = true with unsaved edits")
 	}

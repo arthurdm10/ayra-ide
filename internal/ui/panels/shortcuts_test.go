@@ -110,7 +110,7 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 	}
 
 	press("F9", 0)
-	if !ctrl.HasBreakpoint(0) {
+	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 0) {
 		t.Error("F9 did not toggle a breakpoint on the caret line")
 	}
 

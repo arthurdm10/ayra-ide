@@ -149,6 +149,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.editor.SetText(snap.ActiveContent)
 	s.loadedDocVersion = snap.DocVersion
 	s.loadedTabID = snap.ActiveTabID
+	s.bpGutter.SetTabID(s.loadedTabID)
 	s.rehighlight()
 	s.refreshSyntaxFlavor(snap.Assembler)
 	return s
@@ -176,8 +177,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	wasModalOpen := s.settings.Open() || snap.Unsaved != nil
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
-	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the active tab
-	// before saving, building, or switching tabs.
+	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
+	// before saving, building, or switching tabs. Edits name loadedTabID: a
+	// debugger stop may have switched the active tab since refreshState.
 	if !wasModalOpen {
 		edChanged := false
 		for {
@@ -187,7 +189,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			}
 			if _, changed := evt.(gvcode.ChangeEvent); changed {
 				text := s.editor.Text()
-				s.ctrl.UpdateActiveContent(text)
+				s.ctrl.UpdateTabContent(s.loadedTabID, text)
 				s.rehighlight()
 				s.refreshSyntaxFlavor(snap.Assembler)
 				edChanged = true
@@ -295,6 +297,7 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) {
 		s.editor.SetText(snap.ActiveContent)
 		s.loadedDocVersion = snap.DocVersion
 		s.loadedTabID = snap.ActiveTabID
+		s.bpGutter.SetTabID(s.loadedTabID)
 		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
 		return
@@ -395,7 +398,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.InterruptDebug()
 	case app.CmdToggleBreakpoint:
 		line, _ := s.editor.CaretPos()
-		s.ctrl.ToggleBreakpoint(line)
+		s.ctrl.ToggleBreakpoint(s.loadedTabID, line)
 	case app.CmdStepOver:
 		s.ctrl.StepDebug("ni")
 	case app.CmdStepInto:

@@ -422,8 +422,8 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 	defer ctrl.Close()
 
 	// Negative lines must be ignored.
-	ctrl.ToggleBreakpoint(-1)
-	if ctrl.HasBreakpoint(-1) {
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, -1)
+	if ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, -1) {
 		t.Fatal("HasBreakpoint(-1) = true, want false")
 	}
 	if len(ctrl.Snapshot().Breakpoints) != 0 {
@@ -431,8 +431,8 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 	}
 
 	// Toggle 0-based line 4 -> 1-based line 5.
-	ctrl.ToggleBreakpoint(4)
-	if !ctrl.HasBreakpoint(4) {
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 4)
+	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 4) {
 		t.Fatal("HasBreakpoint(4) = false, want true")
 	}
 	if got := ctrl.Snapshot().Breakpoints; !slices.Equal(got, []int{5}) {
@@ -440,14 +440,14 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 	}
 
 	// Adding 0-based line 1 -> sorted [2, 5].
-	ctrl.ToggleBreakpoint(1)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1)
 	if got := ctrl.Snapshot().Breakpoints; !slices.Equal(got, []int{2, 5}) {
 		t.Fatalf("Breakpoints = %v, want [2 5]", got)
 	}
 
 	// Toggling line 4 again removes 5.
-	ctrl.ToggleBreakpoint(4)
-	if ctrl.HasBreakpoint(4) {
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 4)
+	if ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 4) {
 		t.Fatal("HasBreakpoint(4) = true after second toggle, want false")
 	}
 	if got := ctrl.Snapshot().Breakpoints; !slices.Equal(got, []int{2}) {
@@ -806,7 +806,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 		func() { invalidations.Add(1) },
 	)
 
-	ctrl.ToggleBreakpoint(11) // 1-based line 12
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 11) // 1-based line 12
 	ctrl.StartDebug("nop\n")
 
 	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
@@ -1264,13 +1264,13 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	}
 
 	// Dirty scratch tab must NOT be overwritten by CycleAssembler.
-	ctrl.UpdateActiveContent("; custom unsaved scratch\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; custom unsaved scratch\n")
 	dirtySnap := ctrl.Snapshot()
 	if dirtySnap.DocVersion != 2 {
-		t.Fatalf("UpdateActiveContent bumped DocVersion to %d, want 2", dirtySnap.DocVersion)
+		t.Fatalf("UpdateTabContent bumped DocVersion to %d, want 2", dirtySnap.DocVersion)
 	}
 	if !dirtySnap.Tabs[0].Dirty {
-		t.Fatal("expected scratch tab Dirty = true after UpdateActiveContent")
+		t.Fatal("expected scratch tab Dirty = true after UpdateTabContent")
 	}
 	if next, ok := ctrl.CycleAssembler(); !ok || next != toolchain.KindGAS {
 		t.Fatalf("second CycleAssembler() = (%q, %v), want (gas, true)", next, ok)
@@ -1319,13 +1319,13 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 		t.Fatal("Snapshot().Project or FileTree was not deep-copied")
 	}
 
-	// UpdateActiveContent marks Dirty without changing DocVersion; invalidation fires only when Dirty flips.
+	// UpdateTabContent marks Dirty without changing DocVersion; invalidation fires only when Dirty flips.
 	docVerBeforeEdit := snap.DocVersion
 	invBeforeEdit := invalidations.Load()
-	ctrl.UpdateActiveContent("; edited entry\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited entry\n")
 	editedSnap := ctrl.Snapshot()
 	if editedSnap.DocVersion != docVerBeforeEdit {
-		t.Fatalf("UpdateActiveContent changed DocVersion from %d to %d", docVerBeforeEdit, editedSnap.DocVersion)
+		t.Fatalf("UpdateTabContent changed DocVersion from %d to %d", docVerBeforeEdit, editedSnap.DocVersion)
 	}
 	if !editedSnap.Tabs[0].Dirty || editedSnap.ActiveContent != "; edited entry\n" {
 		t.Fatalf("edited state = (dirty=%v, content=%q)", editedSnap.Tabs[0].Dirty, editedSnap.ActiveContent)
@@ -1334,7 +1334,7 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 		t.Fatal("expected notify when Dirty flipped false -> true")
 	}
 	invWhileDirty := invalidations.Load()
-	ctrl.UpdateActiveContent("; edited entry 2\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited entry 2\n")
 	if invalidations.Load() != invWhileDirty {
 		t.Fatal("expected no redraw notification when Dirty stayed true")
 	}
@@ -1592,7 +1592,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 
 	// 4. Active .inc header uses open dirty EntryFile buffer if EntryFile has unsaved edits.
 	ctrl.SelectTab("src/main.s")
-	ctrl.UpdateActiveContent("# dirty entry buffer\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "# dirty entry buffer\n")
 	ctrl.SelectTab("inc/defs.inc")
 	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
 	waitUntil(t, 2*time.Second, "RunBuildAndExec from .inc with dirty entry", func() bool {
@@ -2342,21 +2342,21 @@ func TestBreakpointsPerDocument(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
 
-	ctrl.ToggleBreakpoint(2) // main.s line 3
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 2) // main.s line 3
 	if err := ctrl.OpenFile("lib.inc"); err != nil {
 		t.Fatalf("OpenFile(lib.inc): %v", err)
 	}
-	if ctrl.HasBreakpoint(2) {
+	if ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2) {
 		t.Fatal("lib.inc shows main.s's breakpoint on line 3")
 	}
-	ctrl.ToggleBreakpoint(1) // lib.inc line 2
-	if !ctrl.HasBreakpoint(1) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{2}) {
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1) // lib.inc line 2
+	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{2}) {
 		t.Fatalf("lib.inc breakpoints = %v, want [2]", ctrl.Snapshot().Breakpoints)
 	}
 	if !ctrl.SelectTab("main.s") {
 		t.Fatal("SelectTab(main.s) failed")
 	}
-	if ctrl.HasBreakpoint(1) || !ctrl.HasBreakpoint(2) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{3}) {
+	if ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) || !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{3}) {
 		t.Fatalf("main.s breakpoints = %v, want [3]", ctrl.Snapshot().Breakpoints)
 	}
 
@@ -2389,14 +2389,14 @@ func TestBreakpointToggleWhileDebuggingUpdatesEngine(t *testing.T) {
 	})
 	_, before := dbg.lastBreakpoints()
 
-	ctrl.ToggleBreakpoint(4)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 4)
 	want := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 5}}
 	waitUntil(t, 2*time.Second, "SetBreakpoints with the new set", func() bool {
 		got, n := dbg.lastBreakpoints()
 		return n > before && slices.Equal(got, want)
 	})
 
-	ctrl.ToggleBreakpoint(4)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 4)
 	waitUntil(t, 2*time.Second, "SetBreakpoints with the empty set", func() bool {
 		got, n := dbg.lastBreakpoints()
 		return n > before+1 && len(got) == 0
@@ -2419,7 +2419,7 @@ func TestBreakpointSetErrorLogged(t *testing.T) {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
 	})
-	ctrl.ToggleBreakpoint(0)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
 	waitUntil(t, 2*time.Second, "breakpoint errors logged", func() bool {
 		logs := ctrl.Snapshot().Logs
 		return slices.Contains(logs, "[debug] breakpoint /a.s:1: No line 1") &&
@@ -2461,11 +2461,40 @@ func TestStopInOtherFileSwitchesTab(t *testing.T) {
 	}
 }
 
+// TestEditsBindToLoadedTab covers a stop switching tabs between the UI's
+// snapshot and its edit/F9: both must land on the tab the editor holds.
+func TestEditsBindToLoadedTab(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{available: true})
+	loaded := ctrl.Snapshot() // the editor holds main.s
+	if err := ctrl.OpenFile("lib.inc"); err != nil {
+		t.Fatalf("OpenFile(lib.inc): %v", err)
+	}
+
+	typed := loaded.ActiveContent + "; typed\n"
+	ctrl.UpdateTabContent(loaded.ActiveTabID, typed)
+	ctrl.ToggleBreakpoint(loaded.ActiveTabID, 2)
+
+	ctrl.mu.Lock()
+	lib, _ := ctrl.ws.DocumentByID("lib.inc")
+	main, _ := ctrl.ws.DocumentByID("main.s")
+	libBPs, mainBPs := len(ctrl.breakpoints["lib.inc"]), len(ctrl.breakpoints["main.s"])
+	ctrl.mu.Unlock()
+	if lib.Dirty || lib.Content != "add_one:\n    inc %rax\n    ret\n" {
+		t.Fatalf("lib.inc = %q (dirty %v), want untouched", lib.Content, lib.Dirty)
+	}
+	if !main.Dirty || main.Content != typed {
+		t.Fatalf("main.s = %q (dirty %v), want the typed text", main.Content, main.Dirty)
+	}
+	if libBPs != 0 || mainBPs != 1 {
+		t.Fatalf("breakpoints lib.inc=%d main.s=%d, want 0 and 1", libBPs, mainBPs)
+	}
+}
+
 func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _, _ := newBreakpointWorkspace(t, dbg)
 
-	ctrl.ToggleBreakpoint(2)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 2)
 	if err := ctrl.RenameFile("main.s", "start.s"); err != nil {
 		t.Fatalf("RenameFile: %v", err)
 	}
@@ -2509,7 +2538,7 @@ func TestBreakpointToggleDuringStartingUpdatesEngine(t *testing.T) {
 		return !s.Busy && s.DebugState == DebugStarting && n == 1
 	})
 
-	ctrl.ToggleBreakpoint(4)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 4)
 	want := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 5}}
 	waitUntil(t, 2*time.Second, "SetBreakpoints with the toggled set", func() bool {
 		got, n := dbg.lastBreakpoints()

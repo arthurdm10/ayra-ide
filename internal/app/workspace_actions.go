@@ -512,23 +512,26 @@ func (c *Controller) SaveActiveTab() error {
 	return nil
 }
 
-// UpdateActiveContent records live editor edits for the active tab without
-// incrementing DocVersion (so the editor does not reload or lose cursor
-// position). A UI redraw is signaled only when the tab's Dirty state flips.
-func (c *Controller) UpdateActiveContent(content string) {
+// UpdateTabContent records live editor edits for tab id without incrementing
+// DocVersion (so the editor does not reload or lose cursor position). The UI
+// passes the tab its editor was loaded with: a debugger stop can switch the
+// active tab between the UI's snapshot and this call, and the text belongs to
+// the loaded tab, not the new one. Tabs that are no longer open are ignored.
+// A UI redraw is signaled only when the tab's Dirty state flips.
+func (c *Controller) UpdateTabContent(id, content string) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return
 	}
-	active, ok := c.ws.Active()
+	doc, ok := c.ws.DocumentByID(id)
 	if !ok {
 		c.mu.Unlock()
 		return
 	}
-	wasDirty := active.Dirty
-	c.ws.UpdateContent(active.ID, content)
-	updated, _ := c.ws.Active()
+	wasDirty := doc.Dirty
+	c.ws.UpdateContent(id, content)
+	updated, _ := c.ws.DocumentByID(id)
 	dirtyFlipped := updated.Dirty != wasDirty
 	c.mu.Unlock()
 

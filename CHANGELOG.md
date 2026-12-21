@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Typing or pressing `F9` right as the debugger stopped in another file could put the edit or breakpoint into that file's tab, and a later save would overwrite it on disk. Edits and breakpoints now always go to the file shown in the editor.
 - Program arguments containing spaces or shell characters (such as `$` or `*`) reach the program unchanged on GDB 12 to 16, where they were split at spaces. Launching no longer depends on your login shell: GDB starts the program through `/bin/sh`, and the program still sees your own `SHELL` value.
 - Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while busy` (also when a Run is still executing) instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.

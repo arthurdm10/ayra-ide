@@ -32,7 +32,8 @@ import (
 type BreakpointGutter struct {
 	ctrl       *app.Controller
 	th         *uitheme.ResolvedTheme
-	activeLine int // 1-based active debug line (0 = none)
+	activeLine int    // 1-based active debug line (0 = none)
+	tabID      string // tab the editor holds; breakpoints belong to it
 }
 
 var (
@@ -64,6 +65,13 @@ func (g *BreakpointGutter) SetActiveLine(line1 int) {
 	g.activeLine = line1
 }
 
+// SetTabID binds the gutter to tab id, the tab whose text the editor holds.
+// Clicks toggle breakpoints there even if a debugger stop has already
+// switched the active tab.
+func (g *BreakpointGutter) SetTabID(id string) {
+	g.tabID = id
+}
+
 // ID returns the unique gvcode gutter provider identifier.
 func (g *BreakpointGutter) ID() string { return "asm-breakpoints" }
 
@@ -82,7 +90,7 @@ func (g *BreakpointGutter) HandleClick(line int, _ pointer.Source, _ int, _ key.
 	if line < 0 || g.ctrl == nil {
 		return false
 	}
-	g.ctrl.ToggleBreakpoint(line)
+	g.ctrl.ToggleBreakpoint(g.tabID, line)
 	return true
 }
 
@@ -95,7 +103,7 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 	if g.activeLine > 0 && line == g.activeLine-1 {
 		return &gutter.HoverInfo{Text: fmt.Sprintf("Active RIP (line %d)", line+1)}
 	}
-	if g.ctrl != nil && g.ctrl.HasBreakpoint(line) {
+	if g.ctrl != nil && g.ctrl.HasBreakpoint(g.tabID, line) {
 		return &gutter.HoverInfo{Text: fmt.Sprintf("Breakpoint on line %d (click to remove)", line+1)}
 	}
 	return nil
@@ -134,7 +142,7 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		baselineY := float32(para.StartY - ctx.Viewport.Min.Y)
 		cy := baselineY - (ascent-descent)*0.45
 
-		isBP := g.ctrl != nil && g.ctrl.HasBreakpoint(para.Index)
+		isBP := g.ctrl != nil && g.ctrl.HasBreakpoint(g.tabID, para.Index)
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
 
 		if isBP {

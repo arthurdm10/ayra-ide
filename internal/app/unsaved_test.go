@@ -45,7 +45,7 @@ func TestControllerHoldsActionsThatWouldLoseUnsavedEdits(t *testing.T) {
 	}
 
 	// Closing a dirty tab is held back, and Cancel keeps the edits.
-	ctrl.UpdateActiveContent("; edited\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited\n")
 	if ctrl.CloseTab("a.s") {
 		t.Fatal("CloseTab(dirty a.s) = true, want it held back")
 	}
@@ -76,7 +76,7 @@ func TestControllerHoldsActionsThatWouldLoseUnsavedEdits(t *testing.T) {
 	if err := ctrl.OpenFile("a.s"); err != nil {
 		t.Fatalf("OpenFile(a.s): %v", err)
 	}
-	ctrl.UpdateActiveContent("; thrown away\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; thrown away\n")
 	root := ctrl.Snapshot().WorkspaceRoot
 	ctrl.OpenFolder(other)
 	if snap := ctrl.Snapshot(); snap.Unsaved == nil || snap.WorkspaceRoot != root {
@@ -92,7 +92,7 @@ func TestControllerHoldsActionsThatWouldLoseUnsavedEdits(t *testing.T) {
 
 	// Quit with a dirty scratch buffer: Save cannot help, Discard confirms.
 	ctrl.NewScratchTab("")
-	ctrl.UpdateActiveContent("; scratch notes\n")
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; scratch notes\n")
 	if ctrl.RequestQuit() {
 		t.Fatal("RequestQuit() = true with a dirty scratch tab")
 	}
@@ -131,7 +131,7 @@ func TestControllerFolderSwapNeverDropsEditsMadeBeforeItLands(t *testing.T) {
 			ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 			defer ctrl.Close()
 			ctrl.SetSessionPath(sessionPath)
-			ctrl.UpdateActiveContent("; typed before the folder landed\n")
+			ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; typed before the folder landed\n")
 
 			load(ctrl)
 			waitUntil(t, 2*time.Second, "folder swap held back", func() bool { return ctrl.Snapshot().Unsaved != nil })
