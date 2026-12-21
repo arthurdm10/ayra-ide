@@ -658,7 +658,7 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 					}),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, "↻", refreshAccent, false)
+						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, refreshAccent, false)
 					}),
 				)
 			})
@@ -749,7 +749,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					btnChildren = append(btnChildren,
 						layout.Flexed(1, flexSpacer),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnCancel, "×", p.TextMuted, false)
+							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, p.TextMuted, false)
 						}),
 					)
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)
@@ -838,14 +838,23 @@ func (e *ExplorerPanel) layoutTreeRow(
 				leftPad := unit.Dp(8) + unit.Dp(float32(row.depth)*12)
 				return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: leftPad, Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if node.IsDir {
-						prefix := "▾ "
+						chevron := components.IconTreeExpanded
 						if e.collapsed[node.RelPath] {
-							prefix = "▸ "
+							chevron = components.IconTreeCollapsed
 						}
-						l := th.Label(config.SectionWorkspace, font.SemiBold, prefix+node.Name)
-						l.Color = p.Text
-						l.MaxLines = 1
-						return l.Layout(gtx)
+						iconSz := unit.Dp(float32(th.Section(config.SectionWorkspace).Size) * 1.15)
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.DrawIcon(gtx, chevron, iconSz, p.TextMuted)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								l := th.Label(config.SectionWorkspace, font.SemiBold, node.Name)
+								l.Color = p.Text
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
 					}
 
 					nameWeight := font.Normal

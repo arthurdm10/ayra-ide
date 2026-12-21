@@ -131,7 +131,7 @@ func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []
 			newGtx := gtx
 			newGtx.Constraints.Min = image.Point{}
 			newDims := layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(newGtx, func(gtx layout.Context) layout.Dimensions {
-				return CompactButton(gtx, th, config.SectionWorkspace, &tb.newBtn, "+", p.Accent, false)
+				return CompactIconButton(gtx, th, config.SectionWorkspace, &tb.newBtn, IconAdd, p.Accent, false)
 			})
 			newCall := newMacro.Stop()
 
@@ -216,9 +216,7 @@ func (tb *TabBar) layoutTab(gtx layout.Context, th *uitheme.ResolvedTheme, item 
 											return layout.Dimensions{}
 										}
 										return layout.Inset{Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											l := th.Label(config.SectionWorkspace, font.Bold, "●")
-											l.Color = p.Warning
-											return l.Layout(gtx)
+											return DrawIcon(gtx, IconDirtyDot, unit.Dp(float32(th.Section(config.SectionWorkspace).Size)*0.65), p.Warning)
 										})
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -271,9 +269,7 @@ func layoutTabCloseButton(gtx layout.Context, th *uitheme.ResolvedTheme, btn *wi
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(config.SectionWorkspace, font.SemiBold, "×")
-					l.Color = fg
-					return l.Layout(gtx)
+					return DrawIcon(gtx, IconClose, unit.Dp(float32(th.Section(config.SectionWorkspace).Size)*0.95), fg)
 				})
 			},
 		)

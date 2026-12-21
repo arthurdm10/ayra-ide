@@ -396,3 +396,53 @@ func TestPrimitivesRespondToUIScale(t *testing.T) {
 		t.Errorf("TextField height did not scale with UIScale: 1.0=%d, 1.5=%d", t1, t2)
 	}
 }
+
+func TestVectorIconsDecodeAndRender(t *testing.T) {
+	t.Parallel()
+
+	allIcons := []IconID{
+		IconPlay,
+		IconDebug,
+		IconStop,
+		IconRefresh,
+		IconClose,
+		IconAdd,
+		IconRemove,
+		IconChevronLeft,
+		IconChevronRight,
+		IconTreeExpanded,
+		IconTreeCollapsed,
+		IconDirtyDot,
+		IconDelta,
+	}
+
+	th := uitheme.Resolve(config.DefaultConfig(), "", uitheme.NewFontRegistry())
+	var router input.Router
+	var ops op.Ops
+
+	for _, id := range allIcons {
+		t.Run("icon", func(t *testing.T) {
+			t.Parallel()
+			var localOps op.Ops
+			var localRouter input.Router
+			gtx := newTestContext(&localOps, &localRouter, 200, 100, 1.0)
+			if dims := DrawIcon(gtx, id, 16, th.Palette.Accent); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+				t.Errorf("DrawIcon(%d) dims = %v, want positive size", id, dims.Size)
+			}
+		})
+	}
+
+	var iconBtn, withIconBtn widget.Clickable
+	ops.Reset()
+	if d := CompactIconButton(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionWorkspace, &iconBtn, IconRefresh, th.Palette.Accent, false); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("CompactIconButton dims = %v, want positive size", d.Size)
+	}
+	ops.Reset()
+	if d := CompactButtonWithIcon(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionMenu, &withIconBtn, IconPlay, "Run", th.Palette.Success, true); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("CompactButtonWithIcon dims = %v, want positive size", d.Size)
+	}
+	ops.Reset()
+	if d := IconPill(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionRegisters, IconDelta, th.Palette.HeaderBg, th.Palette.RegChanged); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("IconPill dims = %v, want positive size", d.Size)
+	}
+}

@@ -153,7 +153,7 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 						if !r.Changed {
 							return layout.Dimensions{}
 						}
-						return components.Pill(gtx, s.th, config.SectionRegisters, "Δ", p.HeaderBg, p.RegChanged)
+						return components.IconPill(gtx, s.th, config.SectionRegisters, components.IconDelta, p.HeaderBg, p.RegChanged)
 					}),
 				)
 			})

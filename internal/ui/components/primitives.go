@@ -66,6 +66,71 @@ func CompactButton(
 	accent color.NRGBA,
 	filled bool,
 ) layout.Dimensions {
+	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(sec, font.SemiBold, label)
+			l.Color = fg
+			return l.Layout(gtx)
+		})
+	})
+}
+
+// CompactIconButton renders a flat icon-only button matching the vertical
+// height and chrome of CompactButton for the same font section.
+func CompactIconButton(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	sec config.FontSection,
+	btn *widget.Clickable,
+	id IconID,
+	accent color.NRGBA,
+	filled bool,
+) layout.Dimensions {
+	sz := sectionIconSize(th, sec)
+	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return DrawIcon(gtx, id, sz, fg)
+		})
+	})
+}
+
+// CompactButtonWithIcon renders a CompactButton with a leading vector icon.
+func CompactButtonWithIcon(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	sec config.FontSection,
+	btn *widget.Clickable,
+	id IconID,
+	label string,
+	accent color.NRGBA,
+	filled bool,
+) layout.Dimensions {
+	iconSz := unit.Dp(float32(th.Section(sec).Size) * 1.15)
+	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return DrawIcon(gtx, id, iconSz, fg)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(sec, font.SemiBold, label)
+					l.Color = fg
+					return l.Layout(gtx)
+				}),
+			)
+		})
+	})
+}
+
+func compactButtonFrame(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	btn *widget.Clickable,
+	accent color.NRGBA,
+	filled bool,
+	content func(gtx layout.Context, fg color.NRGBA) layout.Dimensions,
+) layout.Dimensions {
 	p := th.Palette
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		bg := p.HeaderBg
@@ -97,11 +162,7 @@ func CompactButton(
 				return layout.Dimensions{Size: sz}
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(sec, font.SemiBold, label)
-					l.Color = fg
-					return l.Layout(gtx)
-				})
+				return content(gtx, fg)
 			},
 		)
 	})
@@ -122,6 +183,25 @@ func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection,
 				l := th.Label(sec, font.Bold, txt)
 				l.Color = fg
 				return l.Layout(gtx)
+			})
+		},
+	)
+}
+
+// IconPill renders a compact rounded badge containing a single vector icon
+// sized to sec's text size.
+func IconPill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, id IconID, bg, fg color.NRGBA) layout.Dimensions {
+	iconSz := unit.Dp(float32(th.Section(sec).Size))
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			r := gtx.Dp(unit.Dp(4))
+			fillRoundedBox(gtx.Ops, sz, r, bg)
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(4), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return DrawIcon(gtx, id, iconSz, fg)
 			})
 		},
 	)

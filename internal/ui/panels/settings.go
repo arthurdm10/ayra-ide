@@ -448,7 +448,7 @@ func (m *SettingsModal) layoutBody(
 			return m.settingRow(gtx, th, "Active Theme", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &m.btnPrevTheme, "◀", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevTheme, components.IconChevronLeft, p.Accent, false)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -458,7 +458,7 @@ func (m *SettingsModal) layoutBody(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &m.btnNextTheme, "▶", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextTheme, components.IconChevronRight, p.Accent, false)
 					}),
 				)
 			})
@@ -504,7 +504,7 @@ func (m *SettingsModal) layoutBody(
 			return m.settingRow(gtx, th, "Palette Token", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &m.btnPrevColorKey, "◀", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevColorKey, components.IconChevronLeft, p.Accent, false)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -518,7 +518,7 @@ func (m *SettingsModal) layoutBody(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &m.btnNextColorKey, "▶", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextColorKey, components.IconChevronRight, p.Accent, false)
 					}),
 				)
 			})
@@ -579,7 +579,7 @@ func (m *SettingsModal) layoutBody(
 				sizeText := fmt.Sprintf("%.1f sp", fc.Size)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &sc.prevFont, "◀", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &sc.prevFont, components.IconChevronLeft, p.Accent, false)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -590,7 +590,7 @@ func (m *SettingsModal) layoutBody(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionMenu, &sc.nextFont, "▶", p.Accent, false)
+						return components.CompactIconButton(gtx, th, config.SectionMenu, &sc.nextFont, components.IconChevronRight, p.Accent, false)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -669,7 +669,7 @@ func (m *SettingsModal) stepperControl(
 	p := th.Palette
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, th, config.SectionMenu, decBtn, "−", p.Text, false)
+			return components.CompactIconButton(gtx, th, config.SectionMenu, decBtn, components.IconRemove, p.Text, false)
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -679,7 +679,7 @@ func (m *SettingsModal) stepperControl(
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, th, config.SectionMenu, incBtn, "+", p.Text, false)
+			return components.CompactIconButton(gtx, th, config.SectionMenu, incBtn, components.IconAdd, p.Text, false)
 		}),
 	)
 }

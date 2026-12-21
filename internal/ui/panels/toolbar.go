@@ -37,7 +37,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRun, keyLabel("▶ Run", app.CmdRun), p.Success, true)
+						return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, keyLabel("Run", app.CmdRun), p.Success, true)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -47,7 +47,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnDebug, keyLabel("● Debug", app.CmdDebugContinue), p.Accent, false)
+							return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -110,6 +110,8 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
 		children = append(children, button(&s.btnInterrupt, keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 	}
-	children = append(children, button(&s.btnStop, keyLabel("■ Stop", app.CmdDebugStop), p.Danger))
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
+	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
