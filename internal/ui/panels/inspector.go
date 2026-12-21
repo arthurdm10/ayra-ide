@@ -23,6 +23,7 @@ const (
 	inspectorTabDisasm
 	inspectorTabSIMD
 	inspectorTabWatch
+	inspectorTabVMMap
 )
 
 var (
@@ -135,6 +136,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.simdList
 							case inspectorTabWatch:
 								list = &s.watchList
+							case inspectorTabVMMap:
+								list = &s.vmmapList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -154,6 +157,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutSIMD(gtx, snap)
 										case inspectorTabWatch:
 											return s.layoutWatchpoints(gtx, snap)
+										case inspectorTabVMMap:
+											return s.layoutVMMap(gtx, dbg.VMMap, snap.ZebraRows)
 										default:
 											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
 										}
@@ -417,6 +422,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					tabBtn(&s.btnTabSIMD, "SIMD", inspectorTabSIMD),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					tabBtn(&s.btnTabWatch, "Watch", inspectorTabWatch),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					tabBtn(&s.btnTabVMMap, "VMMap", inspectorTabVMMap),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)
@@ -601,6 +608,16 @@ func (s *Shell) layoutStack(gtx layout.Context, slots []debug.StackSlot, zebra b
 							}
 							l := s.th.Label(config.SectionStack, font.Normal, "  <"+slot.Symbol+">")
 							l.Color = p.Label
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							txt := slot.TelescopeText()
+							if txt == "" {
+								return layout.Dimensions{}
+							}
+							l := s.th.Label(config.SectionStack, font.Normal, txt)
+							l.Color = s.pointerClassColor(slot.Class)
 							l.MaxLines = 1
 							return l.Layout(gtx)
 						}),

@@ -1251,6 +1251,61 @@ helper:
 	}
 }
 
+// A .data pointer to a .rodata string pushed on the stack classifies as data
+// and telescopes to the string; the VMMap lists [stack] and the binary; a plain
+// integer slot stays unclassified and argv[0] near the stack top still previews.
+func TestGDBEngineTelescopeStackAndVMMap(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .rodata
+msg: .asciz "hello"
+.section .data
+ptr: .quad msg
+.section .text
+.global _start
+_start:
+    lea rax, [rip + ptr]
+    push rax
+    nop
+    mov rax, 60
+    xor rdi, rdi
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	var snap Snapshot
+	for range 2 { // lea, then push
+		if err := eng.StepInstruction(); err != nil {
+			t.Fatalf("StepInstruction: %v", err)
+		}
+		snap = waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	}
+
+	var sawStack, sawBinary bool
+	for _, m := range snap.VMMap {
+		sawStack = sawStack || m.Path == "[stack]"
+		sawBinary = sawBinary || strings.HasSuffix(m.Path, filepath.Base(br.BinaryPath))
+	}
+	if !sawStack || !sawBinary {
+		t.Fatalf("VMMap stack=%v binary=%v, want both: %+v", sawStack, sawBinary, snap.VMMap)
+	}
+	if len(snap.Stack) < 3 {
+		t.Fatalf("Stack has %d slots, want at least 3", len(snap.Stack))
+	}
+	top := snap.Stack[0]
+	if top.Class != "data" {
+		t.Fatalf("top slot class = %q, want data: %+v", top.Class, top)
+	}
+	if len(top.Chain) == 0 || top.Chain[len(top.Chain)-1].ASCII != "hello" {
+		t.Fatalf("top slot chain = %+v, want a hop previewing %q", top.Chain, "hello")
+	}
+	if argc := snap.Stack[1]; argc.Value != 1 || argc.Class != "" || len(argc.Chain) != 0 {
+		t.Fatalf("argc slot = %+v, want plain integer 1", argc)
+	}
+	if argv0 := snap.Stack[2]; argv0.Class != "stack" || len(argv0.Chain) == 0 || !strings.HasPrefix(argv0.Chain[0].ASCII, "/") {
+		t.Fatalf("argv[0] slot = %+v, want a stack pointer previewing the program path", argv0)
+	}
+}
+
 func TestGDBEngineSetDisassemblyFlavorPreservesDelta(t *testing.T) {
 	eng, br := gdbFixture(t, "")
 	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})

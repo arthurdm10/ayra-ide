@@ -137,6 +137,7 @@ type Shell struct {
 	btnTabDisasm       widget.Clickable
 	btnTabSIMD         widget.Clickable
 	btnTabWatch        widget.Clickable
+	btnTabVMMap        widget.Clickable
 	btnSubCopy         widget.Clickable
 
 	// Watchpoints inspector controls
@@ -229,6 +230,7 @@ type Shell struct {
 	// Scrollable panel lists
 	regList     widget.List
 	stackList   widget.List
+	vmmapList   widget.List
 	consoleList widget.List
 	diagRows    []widget.Clickable
 }
@@ -307,6 +309,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.disasmList.Axis = layout.Vertical
 	s.simdList.Axis = layout.Vertical
 	s.watchList.Axis = layout.Vertical
+	s.vmmapList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
@@ -718,6 +721,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
 		case inspectorTabWatch:
 			s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
+		case inspectorTabVMMap:
+			s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
 		default:
 			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
 		}
@@ -1023,6 +1028,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabSIMD.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabSIMD
+	}
+	if s.btnTabVMMap.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabVMMap
 	}
 	if s.btnTabWatch.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabWatch

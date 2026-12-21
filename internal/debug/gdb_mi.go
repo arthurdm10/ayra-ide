@@ -1434,6 +1434,23 @@ func (e *GDBEngine) Stop() {
 	}
 }
 
+// ensureInferiorPID returns the debuggee's PID, asking GDB for it the first time
+// the stop events have not already supplied it, or 0 when it is unknown.
+func (s *gdbSession) ensureInferiorPID(ctx context.Context) int {
+	if pid := int(s.inferiorPID.Load()); pid > 0 {
+		return pid
+	}
+	if tgRec, tgErr := s.conn.command(ctx, "-list-thread-groups"); tgErr == nil {
+		if pStr := extractField(tgRec.Line, "pid"); pStr != "" {
+			if p, pErr := strconv.ParseInt(pStr, 10, 64); pErr == nil && p > 0 {
+				s.inferiorPID.Store(p)
+				return int(p)
+			}
+		}
+	}
+	return 0
+}
+
 func (s *gdbSession) readMemory(ctx context.Context, addrExpr string, length int) ([]byte, error) {
 	rec, err := s.conn.command(ctx, fmt.Sprintf("-data-read-memory-bytes %s %d", addrExpr, length))
 	if err != nil {
@@ -1570,18 +1587,38 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		s.hasPrev = true
 	}
 
+	pid := s.ensureInferiorPID(ctx)
+	maps, _ := readProcMaps(pid)
+	snap.VMMap = maps
+
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
+	// Pointer-looking values are classified and dereferenced through a per-stop
+	// memo so slots sharing a target cost one read.
 	if snap.RSP != 0 {
 		if rawBytes, err := s.readMemory(ctx, "$rsp", stackPreviewSize); err == nil {
+			memo := make(map[uint64][]byte)
+			readMemo := func(addr uint64, n int) ([]byte, bool) {
+				if b, seen := memo[addr]; seen {
+					return b, b != nil
+				}
+				b, rErr := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
+				if rErr != nil {
+					b = nil
+				}
+				memo[addr] = b
+				return b, b != nil
+			}
 			snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
 			for off := 0; off+8 <= len(rawBytes); off += 8 {
 				val := binary.LittleEndian.Uint64(rawBytes[off : off+8])
-				snap.Stack = append(snap.Stack, StackSlot{
+				slot := StackSlot{
 					Offset:  off,
 					Address: snap.RSP + uint64(off),
 					Value:   val,
 					Symbol:  s.syms.resolve(val),
-				})
+				}
+				slot.Class, slot.Chain = TelescopePointer(val, maps, readMemo, s.syms.resolve)
+				snap.Stack = append(snap.Stack, slot)
 			}
 		}
 	}
@@ -1618,17 +1655,6 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) {
-		pid := int(s.inferiorPID.Load())
-		if pid == 0 {
-			if tgRec, tgErr := s.conn.command(ctx, "-list-thread-groups"); tgErr == nil {
-				if pStr := extractField(tgRec.Line, "pid"); pStr != "" {
-					if p, pErr := strconv.ParseInt(pStr, 10, 64); pErr == nil && p > 0 {
-						s.inferiorPID.Store(p)
-						pid = int(p)
-					}
-				}
-			}
-		}
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
 			siCode, _ = strconv.Atoi(strings.TrimSpace(extractField(cRec.Line, "value")))
@@ -1637,7 +1663,6 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		if aRec, aErr := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)$_siginfo._sifields._sigfault.si_addr"`); aErr == nil {
 			faultAddr, _ = strconv.ParseUint(strings.TrimSpace(extractField(aRec.Line, "value")), 0, 64)
 		}
-		maps, _ := readProcMaps(pid)
 		snap.Crash = ExplainCrash(snap.Signal, siCode, faultAddr, snap.RIP, currentInsn, maps)
 	}
 

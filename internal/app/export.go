@@ -159,7 +159,21 @@ func FormatStackText(snap debug.Snapshot) string {
 		if slot.Symbol != "" {
 			fmt.Fprintf(&b, "  <%s>", slot.Symbol)
 		}
+		b.WriteString(slot.TelescopeText())
 		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// FormatVMMapText renders /proc/<pid>/maps entries as aligned plain text.
+func FormatVMMapText(maps []debug.ProcMap) string {
+	var b strings.Builder
+	for _, m := range maps {
+		path := m.Path
+		if path == "" {
+			path = "[anonymous]"
+		}
+		fmt.Fprintf(&b, "0x%016X-0x%016X  %-4s  %s\n", m.Start, m.End, m.Perms, path)
 	}
 	return b.String()
 }
