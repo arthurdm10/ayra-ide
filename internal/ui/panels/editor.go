@@ -57,6 +57,7 @@ func (s *Shell) rehighlight() {
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
+	s.covGutter.SetLines(snap.CoverageLines)
 	tabItems := make([]components.TabItem, len(snap.Tabs))
 	for i, tab := range snap.Tabs {
 		tabItems[i] = components.TabItem{
@@ -126,6 +127,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						line, col := s.editor.CaretPos()
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.paintSteadyCaret(gtx)
+						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.applyReveal(gtx, snap)
 						s.updateCaretIntelligence()
 						s.layoutSigHelpOverlay(gtx)
@@ -221,6 +223,26 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 						return l.Layout(gtx)
 					}),
 				)
+				if snap.CoverageCount > 0 {
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, fmt.Sprintf("Clear Cov ✓%d", snap.CoverageCount), p.Accent, false)
+						}),
+					)
+				}
+				if len(snap.History) > 0 {
+					label := "Inlays: off"
+					if snap.ShowInlays {
+						label = "Inlays: on"
+					}
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnToggleInlays, label, p.Accent, snap.ShowInlays)
+						}),
+					)
+				}
 				if showSave {
 					children = append(children,
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),

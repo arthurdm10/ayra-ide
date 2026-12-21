@@ -18,6 +18,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Toggle Syscall Catchpoints | `debug.toggleSyscallCatch` |
 | — | — | Continue until Syscall | `debug.continueToSyscall` |
 | — | — | Continue until Call | `debug.continueToCall` |
+| — | — | Clear Executed-Line Coverage | `debug.clearCoverage` |
+| — | — | Toggle History Inlays | `view.toggleHistoryInlays` |
 | `F8` | `F2` | Next Diagnostic | `diag.next` |
 | `Shift+F8` | `Shift+F2` | Previous Diagnostic | `diag.prev` |
 | `` Ctrl+` `` | `Alt+F12` | Focus Program Input | `console.focus` |

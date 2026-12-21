@@ -62,6 +62,7 @@ type Shell struct {
 	editor     *gvcode.Editor
 	bpGutter   *BreakpointGutter
 	diagGutter *DiagnosticGutter
+	covGutter  *CoverageGutter
 	settings   *SettingsModal
 	palette    *CommandPalette
 	// paletteChosen is the command picked in the palette, run at the start of
@@ -120,6 +121,8 @@ type Shell struct {
 	btnFormat       widget.Clickable
 	btnSettings     widget.Clickable
 	btnSave         widget.Clickable
+	btnClearCov     widget.Clickable
+	btnToggleInlays widget.Clickable
 	btnClearLogs    widget.Clickable
 	btnConsoleMode  widget.Clickable
 	gdbConsoleMode  bool
@@ -243,12 +246,14 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	th := uitheme.Resolve(snap.Config, ctrl.ThemesDir(), fonts)
 	bpGutter := NewBreakpointGutter(ctrl, th)
 	diagGutter := NewDiagnosticGutter(th)
+	covGutter := NewCoverageGutter(th)
 
 	ed := gvwidget.NewEditor(th.Material)
 	ed.WithOptions(
 		gvcode.WithGutter(providers.NewLineNumberProviderWithMinDigits(3)),
 		gvcode.WithGutter(bpGutter),
 		gvcode.WithGutter(diagGutter),
+		gvcode.WithGutter(covGutter),
 		gvcode.WithGutterGap(unit.Dp(8)),
 	)
 
@@ -287,6 +292,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		editor:       ed,
 		bpGutter:     bpGutter,
 		diagGutter:   diagGutter,
+		covGutter:    covGutter,
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		regEditIdx:   -1,
@@ -576,6 +582,7 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	s.knownFonts = fontCount
 	s.bpGutter.SetTheme(s.th)
 	s.diagGutter.SetTheme(s.th)
+	s.covGutter.SetTheme(s.th)
 	s.applyEditorStyle(snap.Config)
 	s.rehighlight()
 	return true
@@ -787,6 +794,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.ContinueUntilSyscall()
 	case app.CmdContinueToCall:
 		s.ctrl.ContinueUntilCall()
+	case app.CmdClearCoverage:
+		s.ctrl.ClearCoverage()
+	case app.CmdToggleInlays:
+		s.ctrl.ToggleHistoryInlays()
 	case app.CmdDiagNext:
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
@@ -994,6 +1005,8 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
 		{s.btnSettings.Clicked(gtx), app.CmdSettingsToggle},
 		{s.btnSave.Clicked(gtx), app.CmdFileSave},
+		{s.btnClearCov.Clicked(gtx), app.CmdClearCoverage},
+		{s.btnToggleInlays.Clicked(gtx), app.CmdToggleInlays},
 	} {
 		if c.clicked {
 			run(c.id)

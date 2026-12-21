@@ -112,6 +112,11 @@ type StateSnapshot struct {
 	HistoryInlays map[int]string     // 1-based line -> inlay summary for the active tab
 	ShowInlays    bool
 
+	// CoverageLines holds the active document's 1-based lines the debugger has
+	// stopped on; CoverageCount is its size.
+	CoverageLines map[int]bool
+	CoverageCount int
+
 	// ProgramRunning is true while a Run's binary executes; console input
 	// and Interrupt then go to it.
 	ProgramRunning bool
@@ -207,6 +212,7 @@ type Controller struct {
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
 	history       stopHistory
+	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only
 	showInlays    bool
 
@@ -451,6 +457,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		HistoryCursor:      historyCursor,
 		HistoryInlays:      historyInlays,
 		ShowInlays:         c.showInlays,
+		CoverageLines:      c.coverage.lines(activeID),
+		CoverageCount:      c.coverage.count(activeID),
 		WorkspaceRoot:      c.ws.Root(),
 		WorkspaceName:      c.ws.Name(),
 		Project:            project,

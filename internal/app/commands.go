@@ -20,6 +20,8 @@ const (
 	CmdToggleSyscallCatch CommandID = "debug.toggleSyscallCatch"
 	CmdContinueToSyscall  CommandID = "debug.continueToSyscall"
 	CmdContinueToCall     CommandID = "debug.continueToCall"
+	CmdClearCoverage      CommandID = "debug.clearCoverage"
+	CmdToggleInlays       CommandID = "view.toggleHistoryInlays"
 	CmdDiagNext           CommandID = "diag.next"
 	CmdDiagPrev           CommandID = "diag.prev"
 	CmdConsoleFocus       CommandID = "console.focus"
@@ -92,6 +94,8 @@ var commands = []Command{
 	{CmdToggleSyscallCatch, "Toggle Syscall Catchpoints", ""},
 	{CmdContinueToSyscall, "Continue until Syscall", ""},
 	{CmdContinueToCall, "Continue until Call", ""},
+	{CmdClearCoverage, "Clear Executed-Line Coverage", ""},
+	{CmdToggleInlays, "Toggle History Inlays", ""},
 	{CmdDiagNext, "Next Diagnostic", "F8"},
 	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},

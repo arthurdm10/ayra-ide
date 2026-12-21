@@ -359,6 +359,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			if snap.StopReason != "refresh" {
 				c.history.push(makeHistoryEntry(docID, snap))
 				c.historyCursor = -1
+				if mapped && snap.Line > 0 {
+					c.coverage.mark(docID, snap.Line)
+				}
 			}
 			if mapped && docID != c.ws.ActiveID() {
 				showDoc = docID
@@ -444,6 +447,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.debugSnap = debug.Snapshot{}
 	c.history.reset()
 	c.historyCursor = -1
+	c.coverage.clear()
 	c.disasmFlavor = ""
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
@@ -950,6 +954,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.debugSnap = debug.Snapshot{}
 	c.history.reset()
 	c.historyCursor = -1
+	c.coverage.clear()
 	if wasDebugging {
 		c.disasmFlavor = ""
 	}
