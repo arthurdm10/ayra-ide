@@ -1,0 +1,371 @@
+package lang
+
+import (
+	"strconv"
+	"strings"
+)
+
+// SyscallSpec defines one Linux x86-64 ABI syscall entry (UAPI unistd_64.h).
+type SyscallSpec struct {
+	Number     int
+	Name       string   // e.g. "exit", "write", "read"
+	Args       []string // ordered register-bound params, e.g. ["rdi=status"]
+	ShortLabel string   // concise annotation, e.g. "exit(rdi)"
+	Signature  string   // full signature, e.g. "exit(int status=rdi) -> noreturn"
+}
+
+// SyscallHint links a static `mov eax, N` (or `xor eax, eax`) load to a
+// following `syscall` within the same basic block.
+type SyscallHint struct {
+	SyscallLine int // 1-based line of `syscall`
+	LoadLine    int // 1-based line setting rax/eax (0 if same line)
+	Spec        SyscallSpec
+}
+
+var linuxSyscalls = map[int]SyscallSpec{
+	0:   {0, "read", []string{"rdi=fd", "rsi=buf", "rdx=count"}, "read(rdi, rsi, rdx)", "read(int fd=rdi, void *buf=rsi, size_t count=rdx) -> ssize_t"},
+	1:   {1, "write", []string{"rdi=fd", "rsi=buf", "rdx=count"}, "write(rdi, rsi, rdx)", "write(int fd=rdi, const void *buf=rsi, size_t count=rdx) -> ssize_t"},
+	2:   {2, "open", []string{"rdi=pathname", "rsi=flags", "rdx=mode"}, "open(rdi, rsi, rdx)", "open(const char *path=rdi, int flags=rsi, mode_t mode=rdx) -> int"},
+	3:   {3, "close", []string{"rdi=fd"}, "close(rdi)", "close(int fd=rdi) -> int"},
+	4:   {4, "stat", []string{"rdi=pathname", "rsi=statbuf"}, "stat(rdi, rsi)", "stat(const char *path=rdi, struct stat *buf=rsi) -> int"},
+	5:   {5, "fstat", []string{"rdi=fd", "rsi=statbuf"}, "fstat(rdi, rsi)", "fstat(int fd=rdi, struct stat *buf=rsi) -> int"},
+	6:   {6, "lstat", []string{"rdi=pathname", "rsi=statbuf"}, "lstat(rdi, rsi)", "lstat(const char *path=rdi, struct stat *buf=rsi) -> int"},
+	7:   {7, "poll", []string{"rdi=fds", "rsi=nfds", "rdx=timeout"}, "poll(rdi, rsi, rdx)", "poll(struct pollfd *fds=rdi, nfds_t nfds=rsi, int timeout=rdx) -> int"},
+	8:   {8, "lseek", []string{"rdi=fd", "rsi=offset", "rdx=whence"}, "lseek(rdi, rsi, rdx)", "lseek(int fd=rdi, off_t offset=rsi, int whence=rdx) -> off_t"},
+	9:   {9, "mmap", []string{"rdi=addr", "rsi=length", "rdx=prot", "r10=flags", "r8=fd", "r9=offset"}, "mmap(rdi, rsi, rdx, r10, r8, r9)", "mmap(void *addr=rdi, size_t len=rsi, int prot=rdx, int flags=r10, int fd=r8, off_t off=r9) -> void*"},
+	10:  {10, "mprotect", []string{"rdi=addr", "rsi=len", "rdx=prot"}, "mprotect(rdi, rsi, rdx)", "mprotect(void *addr=rdi, size_t len=rsi, int prot=rdx) -> int"},
+	11:  {11, "munmap", []string{"rdi=addr", "rsi=length"}, "munmap(rdi, rsi)", "munmap(void *addr=rdi, size_t len=rsi) -> int"},
+	12:  {12, "brk", []string{"rdi=addr"}, "brk(rdi)", "brk(void *addr=rdi) -> void*"},
+	13:  {13, "rt_sigaction", []string{"rdi=sig", "rsi=act", "rdx=oact", "r10=sigsetsize"}, "rt_sigaction(rdi, rsi, rdx, r10)", "rt_sigaction(int sig=rdi, const struct sigaction *act=rsi, struct sigaction *oact=rdx, size_t sz=r10) -> int"},
+	14:  {14, "rt_sigprocmask", []string{"rdi=how", "rsi=set", "rdx=oset", "r10=sigsetsize"}, "rt_sigprocmask(rdi, rsi, rdx, r10)", "rt_sigprocmask(int how=rdi, const sigset_t *set=rsi, sigset_t *oset=rdx, size_t sz=r10) -> int"},
+	15:  {15, "rt_sigreturn", nil, "rt_sigreturn()", "rt_sigreturn() -> noreturn"},
+	16:  {16, "ioctl", []string{"rdi=fd", "rsi=request", "rdx=arg"}, "ioctl(rdi, rsi, rdx)", "ioctl(int fd=rdi, unsigned long req=rsi, void *arg=rdx) -> int"},
+	20:  {20, "writev", []string{"rdi=fd", "rsi=iov", "rdx=iovcnt"}, "writev(rdi, rsi, rdx)", "writev(int fd=rdi, const struct iovec *iov=rsi, int iovcnt=rdx) -> ssize_t"},
+	21:  {21, "access", []string{"rdi=pathname", "rsi=mode"}, "access(rdi, rsi)", "access(const char *path=rdi, int mode=rsi) -> int"},
+	22:  {22, "pipe", []string{"rdi=pipefd"}, "pipe(rdi)", "pipe(int pipefd[2]=rdi) -> int"},
+	24:  {24, "sched_yield", nil, "sched_yield()", "sched_yield() -> int"},
+	32:  {32, "dup", []string{"rdi=oldfd"}, "dup(rdi)", "dup(int oldfd=rdi) -> int"},
+	33:  {33, "dup2", []string{"rdi=oldfd", "rsi=newfd"}, "dup2(rdi, rsi)", "dup2(int oldfd=rdi, int newfd=rsi) -> int"},
+	35:  {35, "nanosleep", []string{"rdi=req", "rsi=rem"}, "nanosleep(rdi, rsi)", "nanosleep(const struct timespec *req=rdi, struct timespec *rem=rsi) -> int"},
+	39:  {39, "getpid", nil, "getpid()", "getpid() -> pid_t"},
+	41:  {41, "socket", []string{"rdi=domain", "rsi=type", "rdx=protocol"}, "socket(rdi, rsi, rdx)", "socket(int domain=rdi, int type=rsi, int protocol=rdx) -> int"},
+	42:  {42, "connect", []string{"rdi=sockfd", "rsi=addr", "rdx=addrlen"}, "connect(rdi, rsi, rdx)", "connect(int fd=rdi, const struct sockaddr *addr=rsi, socklen_t len=rdx) -> int"},
+	43:  {43, "accept", []string{"rdi=sockfd", "rsi=addr", "rdx=addrlen"}, "accept(rdi, rsi, rdx)", "accept(int fd=rdi, struct sockaddr *addr=rsi, socklen_t *len=rdx) -> int"},
+	44:  {44, "sendto", []string{"rdi=fd", "rsi=buf", "rdx=len", "r10=flags", "r8=dest", "r9=addrlen"}, "sendto(rdi, rsi, rdx, r10, r8, r9)", "sendto(int fd=rdi, const void *buf=rsi, size_t len=rdx, int flags=r10, const struct sockaddr *dest=r8, socklen_t len=r9) -> ssize_t"},
+	45:  {45, "recvfrom", []string{"rdi=fd", "rsi=buf", "rdx=len", "r10=flags", "r8=src", "r9=addrlen"}, "recvfrom(rdi, rsi, rdx, r10, r8, r9)", "recvfrom(int fd=rdi, void *buf=rsi, size_t len=rdx, int flags=r10, struct sockaddr *src=r8, socklen_t *len=r9) -> ssize_t"},
+	49:  {49, "bind", []string{"rdi=sockfd", "rsi=addr", "rdx=addrlen"}, "bind(rdi, rsi, rdx)", "bind(int fd=rdi, const struct sockaddr *addr=rsi, socklen_t len=rdx) -> int"},
+	50:  {50, "listen", []string{"rdi=sockfd", "rsi=backlog"}, "listen(rdi, rsi)", "listen(int fd=rdi, int backlog=rsi) -> int"},
+	56:  {56, "clone", []string{"rdi=flags", "rsi=stack", "rdx=ptid", "r10=ctid", "r8=tls"}, "clone(rdi, rsi, rdx, r10, r8)", "clone(unsigned long flags=rdi, void *stack=rsi, int *ptid=rdx, int *ctid=r10, unsigned long tls=r8) -> long"},
+	57:  {57, "fork", nil, "fork()", "fork() -> pid_t"},
+	58:  {58, "vfork", nil, "vfork()", "vfork() -> pid_t"},
+	59:  {59, "execve", []string{"rdi=pathname", "rsi=argv", "rdx=envp"}, "execve(rdi, rsi, rdx)", "execve(const char *path=rdi, char *const argv[]=rsi, char *const envp[]=rdx) -> int"},
+	60:  {60, "exit", []string{"rdi=status"}, "exit(rdi)", "exit(int status=rdi) -> noreturn"},
+	61:  {61, "wait4", []string{"rdi=pid", "rsi=wstatus", "rdx=options", "r10=rusage"}, "wait4(rdi, rsi, rdx, r10)", "wait4(pid_t pid=rdi, int *status=rsi, int opts=rdx, struct rusage *ru=r10) -> pid_t"},
+	62:  {62, "kill", []string{"rdi=pid", "rsi=sig"}, "kill(rdi, rsi)", "kill(pid_t pid=rdi, int sig=rsi) -> int"},
+	63:  {63, "uname", []string{"rdi=buf"}, "uname(rdi)", "uname(struct utsname *buf=rdi) -> int"},
+	72:  {72, "fcntl", []string{"rdi=fd", "rsi=cmd", "rdx=arg"}, "fcntl(rdi, rsi, rdx)", "fcntl(int fd=rdi, int cmd=rsi, long arg=rdx) -> int"},
+	79:  {79, "getcwd", []string{"rdi=buf", "rsi=size"}, "getcwd(rdi, rsi)", "getcwd(char *buf=rdi, size_t size=rsi) -> long"},
+	80:  {80, "chdir", []string{"rdi=path"}, "chdir(rdi)", "chdir(const char *path=rdi) -> int"},
+	83:  {83, "mkdir", []string{"rdi=pathname", "rsi=mode"}, "mkdir(rdi, rsi)", "mkdir(const char *path=rdi, mode_t mode=rsi) -> int"},
+	84:  {84, "rmdir", []string{"rdi=pathname"}, "rmdir(rdi)", "rmdir(const char *path=rdi) -> int"},
+	87:  {87, "unlink", []string{"rdi=pathname"}, "unlink(rdi)", "unlink(const char *path=rdi) -> int"},
+	96:  {96, "gettimeofday", []string{"rdi=tv", "rsi=tz"}, "gettimeofday(rdi, rsi)", "gettimeofday(struct timeval *tv=rdi, struct timezone *tz=rsi) -> int"},
+	102: {102, "getuid", nil, "getuid()", "getuid() -> uid_t"},
+	104: {104, "getgid", nil, "getgid()", "getgid() -> gid_t"},
+	158: {158, "arch_prctl", []string{"rdi=code", "rsi=addr"}, "arch_prctl(rdi, rsi)", "arch_prctl(int code=rdi, unsigned long addr=rsi) -> int"},
+	186: {186, "gettid", nil, "gettid()", "gettid() -> pid_t"},
+	202: {202, "futex", []string{"rdi=uaddr", "rsi=op", "rdx=val", "r10=timeout", "r8=uaddr2", "r9=val3"}, "futex(rdi, rsi, rdx, r10, r8, r9)", "futex(uint32_t *uaddr=rdi, int op=rsi, uint32_t val=rdx, const struct timespec *to=r10, uint32_t *u2=r8, uint32_t v3=r9) -> long"},
+	228: {228, "clock_gettime", []string{"rdi=clockid", "rsi=tp"}, "clock_gettime(rdi, rsi)", "clock_gettime(clockid_t id=rdi, struct timespec *tp=rsi) -> int"},
+	231: {231, "exit_group", []string{"rdi=status"}, "exit_group(rdi)", "exit_group(int status=rdi) -> noreturn"},
+	257: {257, "openat", []string{"rdi=dirfd", "rsi=pathname", "rdx=flags", "r10=mode"}, "openat(rdi, rsi, rdx, r10)", "openat(int dirfd=rdi, const char *path=rsi, int flags=rdx, mode_t mode=r10) -> int"},
+	262: {262, "newfstatat", []string{"rdi=dirfd", "rsi=pathname", "rdx=statbuf", "r10=flags"}, "newfstatat(rdi, rsi, rdx, r10)", "newfstatat(int dirfd=rdi, const char *path=rsi, struct stat *buf=rdx, int flags=r10) -> int"},
+	293: {293, "pipe2", []string{"rdi=pipefd", "rsi=flags"}, "pipe2(rdi, rsi)", "pipe2(int pipefd[2]=rdi, int flags=rsi) -> int"},
+	318: {318, "getrandom", []string{"rdi=buf", "rsi=buflen", "rdx=flags"}, "getrandom(rdi, rsi, rdx)", "getrandom(void *buf=rdi, size_t buflen=rsi, unsigned int flags=rdx) -> ssize_t"},
+	435: {435, "clone3", []string{"rdi=cl_args", "rsi=size"}, "clone3(rdi, rsi)", "clone3(struct clone_args *args=rdi, size_t size=rsi) -> long"},
+}
+
+// LookupSyscall returns the Linux x86-64 ABI spec for syscall number num.
+func LookupSyscall(num int) (SyscallSpec, bool) {
+	spec, ok := linuxSyscalls[num]
+	return spec, ok
+}
+
+// AnalyzeSyscalls performs a lightweight basic-block constant propagation over
+// rax/eax/ax/al to annotate static Linux x86-64 syscall sites in Intel or AT&T
+// syntax. Control-flow instructions, labels, and non-constant writes to rax
+// invalidate the tracked value.
+func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
+	if src == "" {
+		return nil
+	}
+
+	consts := scanNumericConsts(src)
+	var (
+		hints    []SyscallHint
+		hasRAX   bool
+		raxVal   int64
+		loadLine int
+		lineNum  int
+	)
+
+	for rawLine := range strings.SplitSeq(src, "\n") {
+		lineNum++
+		line := strings.TrimSpace(stripAsmComment(rawLine))
+		if line == "" {
+			continue
+		}
+
+		// Any label starts a new basic block, clearing tracked rax state.
+		if colon := findLabelColon(line); colon >= 0 {
+			hasRAX = false
+			line = strings.TrimSpace(line[colon+1:])
+			if line == "" {
+				continue
+			}
+		}
+
+		op, rest := splitFirstWord(line)
+		opLower := strings.ToLower(op)
+		if opLower == "" {
+			continue
+		}
+
+		if opLower == "syscall" {
+			if hasRAX {
+				if spec, ok := LookupSyscall(int(raxVal)); ok {
+					hints = append(hints, SyscallHint{
+						SyscallLine: lineNum,
+						LoadLine:    loadLine,
+						Spec:        spec,
+					})
+				}
+			}
+			hasRAX = false
+			continue
+		}
+
+		// Control flow clobbers or merges rax state.
+		if isControlFlow(opLower) {
+			hasRAX = false
+			continue
+		}
+
+		args := splitTopLevelOperands(rest)
+		if len(args) == 0 {
+			continue
+		}
+
+		switch opLower {
+		case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq":
+			if len(args) == 2 && isRAXFamily(args[0]) && strings.EqualFold(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])) {
+				hasRAX = true
+				raxVal = 0
+				loadLine = lineNum
+				continue
+			}
+		case "mov", "movb", "movw", "movl", "movq", "movabs", "movabsq":
+			if len(args) == 2 {
+				var dst, srcOp string
+				if flavor == SyntaxATT || strings.HasPrefix(args[0], "$") || strings.HasPrefix(args[1], "%") {
+					srcOp, dst = args[0], args[1]
+				} else {
+					dst, srcOp = args[0], args[1]
+				}
+				if isRAXFamily(dst) {
+					if v, ok := parseConstOperand(srcOp, consts, flavor); ok {
+						hasRAX = true
+						raxVal = v
+						loadLine = lineNum
+					} else {
+						hasRAX = false
+					}
+					continue
+				}
+			}
+		}
+
+		// Any other instruction modifying the rax family invalidates tracking.
+		if writesRAX(opLower, args, flavor) {
+			hasRAX = false
+		}
+	}
+
+	return hints
+}
+
+// SyscallHintAtLine returns the SyscallHint whose syscall line or load line
+// matches 1-based line1.
+func SyscallHintAtLine(hints []SyscallHint, line1 int) (SyscallHint, bool) {
+	for _, h := range hints {
+		if h.SyscallLine == line1 || h.LoadLine == line1 {
+			return h, true
+		}
+	}
+	return SyscallHint{}, false
+}
+
+func scanNumericConsts(src string) map[string]int64 {
+	consts := make(map[string]int64)
+	for rawLine := range strings.SplitSeq(src, "\n") {
+		line := strings.TrimSpace(stripAsmComment(rawLine))
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && strings.EqualFold(fields[1], "equ") {
+			if v, ok := parseAsmInt(fields[2]); ok {
+				consts[fields[0]] = v
+			}
+			continue
+		}
+		if len(fields) >= 3 && (strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define")) {
+			name := strings.TrimSuffix(fields[1], ",")
+			valStr := strings.TrimSuffix(fields[2], ",")
+			if v, ok := parseAsmInt(valStr); ok {
+				consts[name] = v
+			}
+		}
+	}
+	return consts
+}
+
+func parseConstOperand(op string, consts map[string]int64, flavor SyntaxFlavor) (int64, bool) {
+	op = strings.TrimSpace(op)
+	if trimmed, ok := strings.CutPrefix(op, "$"); ok {
+		op = trimmed
+	} else if flavor == SyntaxATT {
+		return 0, false
+	}
+	if v, ok := parseAsmInt(op); ok {
+		return v, true
+	}
+	if v, ok := consts[op]; ok {
+		return v, true
+	}
+	return 0, false
+}
+
+func parseAsmInt(s string) (int64, bool) {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "_", ""))
+	if s == "" {
+		return 0, false
+	}
+	if strings.HasSuffix(strings.ToLower(s), "h") && len(s) > 1 {
+		v, err := strconv.ParseInt(s[:len(s)-1], 16, 64)
+		return v, err == nil
+	}
+	v, err := strconv.ParseInt(s, 0, 64)
+	return v, err == nil
+}
+
+func isRAXFamily(op string) bool {
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(op)), "%") {
+	case "rax", "eax", "ax", "al":
+		return true
+	}
+	return false
+}
+
+func isControlFlow(op string) bool {
+	if op == "call" || op == "callq" || op == "ret" || op == "retq" || op == "jmp" || op == "jmpq" {
+		return true
+	}
+	if strings.HasPrefix(op, "loop") {
+		return true
+	}
+	if len(op) >= 2 && op[0] == 'j' {
+		switch op {
+		case "je", "jz", "jne", "jnz", "jg", "jge", "jl", "jle",
+			"ja", "jae", "jb", "jbe", "js", "jns", "jo", "jno",
+			"jp", "jpe", "jnp", "jpo", "jrcxz", "jecxz":
+			return true
+		}
+	}
+	return false
+}
+
+func writesRAX(op string, args []string, flavor SyntaxFlavor) bool {
+	if op == "pop" || op == "popq" || op == "popw" {
+		return len(args) > 0 && isRAXFamily(args[0])
+	}
+	if op == "mul" || op == "imul" || op == "div" || op == "idiv" || op == "rdtsc" || op == "rdtscp" || op == "cpuid" {
+		return true
+	}
+	dst := args[0]
+	if flavor == SyntaxATT && len(args) >= 2 {
+		dst = args[len(args)-1]
+	}
+	return isRAXFamily(dst)
+}
+
+func stripAsmComment(line string) string {
+	var inQuote rune
+	for i, r := range line {
+		if inQuote != 0 {
+			if r == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if r == '"' || r == '\'' {
+			inQuote = r
+			continue
+		}
+		if r == ';' || r == '#' {
+			return line[:i]
+		}
+		if r == '/' && i+1 < len(line) && line[i+1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func findLabelColon(line string) int {
+	for i, r := range line {
+		if r == ' ' || r == '\t' || r == ',' {
+			return -1
+		}
+		if r == ':' {
+			if i == 0 {
+				return -1
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+func splitFirstWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, " \t"); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i+1:])
+	}
+	return s, ""
+}
+
+func splitTopLevelOperands(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	depth := 0
+	start := 0
+	for i, r := range s {
+		switch r {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(s[start:]))
+	return out
+}
