@@ -19,6 +19,7 @@ import (
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
 	uitheme "asm-ide/internal/ui/theme"
@@ -38,6 +39,14 @@ import (
 const nativePickerTimeout = 5 * time.Minute
 
 var errPickerCanceled = errors.New("folder selection canceled")
+
+type explorerTab uint8
+
+const (
+	explorerTabFiles explorerTab = iota
+	explorerTabOutline
+	explorerTabSearch
+)
 
 type explorerMode uint8
 
@@ -95,6 +104,29 @@ type ExplorerPanel struct {
 	btnBrowse    widget.Clickable
 	btnTemplate  widget.Clickable
 	btnCancel    widget.Clickable
+
+	// Sidebar mode switcher (Files | Outline | Search)
+	activeTab       explorerTab
+	btnTabFiles     widget.Clickable
+	btnTabOutline   widget.Clickable
+	btnTabSearch    widget.Clickable
+	outlineList     widget.List
+	outlineDocID    string
+	outlineContent  string
+	outlineSyms     []lang.Symbol
+	outlineRows     []widget.Clickable
+	searchInput     widget.Editor
+	focusSearch     bool
+	searchCase      bool
+	searchWord      bool
+	searchRegex     bool
+	btnSearchCase   widget.Clickable
+	btnSearchWord   widget.Clickable
+	btnSearchRegex  widget.Clickable
+	btnSearchGo     widget.Clickable
+	btnSearchClear  widget.Clickable
+	searchList      widget.List
+	searchMatchRows []widget.Clickable
 
 	pickFolder func(ctx context.Context) (string, error)
 	pickerBusy atomic.Bool
@@ -178,6 +210,17 @@ func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
 	e.setInputText(strings.TrimSpace(suggested))
 }
 
+// OpenSearch switches the Explorer sidebar to the Search tab and focuses the
+// workspace search input, optionally seeding query.
+func (e *ExplorerPanel) OpenSearch(seed string) {
+	e.ensureInit()
+	e.activeTab = explorerTabSearch
+	e.focusSearch = true
+	if seed != "" {
+		e.searchInput.SetText(seed)
+	}
+}
+
 // ClosePrompt dismisses any active inline action bar and clears transient
 // prompt error state.
 func (e *ExplorerPanel) ClosePrompt() {
@@ -226,8 +269,20 @@ func (e *ExplorerPanel) Layout(
 	}
 
 	e.drainAsyncPicker()
-	e.handleToolbarAndPrompt(gtx, ctrl, snap)
-	e.syncAndHandleRows(gtx, ctrl, snap)
+	if e.btnTabFiles.Clicked(gtx) {
+		e.activeTab = explorerTabFiles
+	}
+	if e.btnTabOutline.Clicked(gtx) {
+		e.activeTab = explorerTabOutline
+	}
+	if e.btnTabSearch.Clicked(gtx) {
+		e.activeTab = explorerTabSearch
+		e.focusSearch = true
+	}
+	if e.activeTab == explorerTabFiles {
+		e.handleToolbarAndPrompt(gtx, ctrl, snap)
+		e.syncAndHandleRows(gtx, ctrl, snap)
+	}
 
 	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -251,12 +306,34 @@ func (e *ExplorerPanel) Layout(
 					return components.HDivider(gtx, p.Border)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return e.layoutActionBar(gtx, th, snap)
+					return e.layoutModeTabs(gtx, th)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
 				}),
 			}
+
+			if e.activeTab == explorerTabOutline {
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return e.layoutOutlineBody(gtx, ctrl, th, snap)
+				}))
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			}
+			if e.activeTab == explorerTabSearch {
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return e.layoutSearchBody(gtx, ctrl, th, snap)
+				}))
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			}
+
+			children = append(children,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return e.layoutActionBar(gtx, th, snap)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.HDivider(gtx, p.Border)
+				}),
+			)
 
 			if e.mode != explorerModeNone {
 				children = append(children,
@@ -296,8 +373,12 @@ func (e *ExplorerPanel) Layout(
 
 func (e *ExplorerPanel) ensureInit() {
 	e.list.Axis = layout.Vertical
+	e.outlineList.Axis = layout.Vertical
+	e.searchList.Axis = layout.Vertical
 	e.input.SingleLine = true
 	e.input.Submit = true
+	e.searchInput.SingleLine = true
+	e.searchInput.Submit = true
 	if e.collapsed == nil {
 		e.collapsed = make(map[string]bool)
 	}

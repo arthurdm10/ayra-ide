@@ -93,6 +93,21 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s.findBar == nil || !s.findBar.Open() {
+				return layout.Dimensions{}
+			}
+			dims := s.findBar.Layout(gtx, s.th, s.editor, func() {
+				s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+				s.rehighlight()
+				s.refreshSyntaxFlavor(snap.Assembler)
+				s.findBar.Refresh(s.editor.Text())
+				s.applyFindDecorations()
+				gtx.Execute(op.InvalidateCmd{})
+			})
+			s.applyFindDecorations()
+			return dims
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {

@@ -1,0 +1,224 @@
+package panels
+
+import (
+	"image"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+)
+
+func TestReplaceAllIsSingleUndoStep(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	orig := "mov rax, foo\nadd rbx, foo\nfoo:\n"
+	s.editor.SetText(orig)
+	ctrl.UpdateTabContent(s.loadedTabID, orig)
+	layoutShellFrame(s)
+
+	s.findBar.OpenReplace("foo")
+	s.findBar.replaceInput.SetText("bar")
+	s.findBar.Refresh(s.editor.Text())
+	s.findBar.ReplaceAllMatches(s.editor, func() {
+		s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	})
+
+	want := "mov rax, bar\nadd rbx, bar\nbar:\n"
+	if got := s.editor.Text(); got != want {
+		t.Fatalf("after ReplaceAll editor = %q, want %q", got, want)
+	}
+	if got := ctrl.Snapshot().ActiveContent; got != want {
+		t.Fatalf("after ReplaceAll snapshot = %q, want %q", got, want)
+	}
+
+	// Single Ctrl+Z reverts all 3 replacements in one undo step.
+	var ops op.Ops
+	var r input.Router
+	newGtx := func() layout.Context {
+		return layout.Context{
+			Ops:         &ops,
+			Source:      r.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(1280, 800)),
+		}
+	}
+	ops.Reset()
+	gtx := newGtx()
+	gtx.Execute(key.FocusCmd{Tag: s.editor})
+	s.editor.Layout(gtx, s.th.Shaper)
+	r.Frame(&ops)
+
+	r.Queue(key.Event{Name: "Z", Modifiers: key.ModShortcut, State: key.Press})
+	ops.Reset()
+	gtx = newGtx()
+	s.editor.Layout(gtx, s.th.Shaper)
+	for {
+		if _, ok := s.editor.Update(gtx); !ok {
+			break
+		}
+	}
+	if got := s.editor.Text(); got != orig {
+		t.Fatalf("after single Ctrl+Z got %q, want %q", got, orig)
+	}
+}
+
+func TestFindBarNextPrevRegexErrorAndEscape(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	src := "mov rax, foo\nadd rbx, foo\n"
+	s.editor.SetText(src)
+	layoutShellFrame(s)
+
+	s.findBar.OpenFind("foo")
+	s.findBar.Refresh(src)
+	if len(s.findBar.matches) != 2 {
+		t.Fatalf("matches len = %d, want 2", len(s.findBar.matches))
+	}
+	s.findBar.NextMatch(s.editor)
+	if s.findBar.activeIdx != 1 {
+		t.Fatalf("after Next activeIdx = %d, want 1", s.findBar.activeIdx)
+	}
+	s.findBar.PrevMatch(s.editor)
+	if s.findBar.activeIdx != 0 {
+		t.Fatalf("after Prev activeIdx = %d, want 0", s.findBar.activeIdx)
+	}
+
+	// Invalid regex sets error without panicking.
+	s.findBar.regex = true
+	s.findBar.findInput.SetText("[bad")
+	s.findBar.Refresh(src)
+	if s.findBar.errMsg == "" {
+		t.Fatal("expected error message for invalid regex")
+	}
+	layoutShellFrame(s)
+
+	// Close via Escape behavior.
+	s.findBar.Close()
+	if s.findBar.Open() {
+		t.Fatal("expected find bar closed")
+	}
+}
+
+func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	mainSrc := "section .text\n_start:\n    call helper\n"
+	libSrc := "helper:\n    ret\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if ctrl.Snapshot().FileTree != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ctrl.OpenFile("main.s"); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+
+	// Outline renders sections and labels without panicking.
+	s.explorer.activeTab = explorerTabOutline
+	layoutShellFrame(s)
+	if len(s.explorer.outlineSyms) < 2 {
+		t.Fatalf("expected outline symbols, got %+v", s.explorer.outlineSyms)
+	}
+
+	// Workspace search tab renders results across files.
+	s.explorer.OpenSearch("helper")
+	ctrl.SearchWorkspace("helper", s.findBar.opts())
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if !ctrl.Snapshot().SearchBusy {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	layoutShellFrame(s)
+	if got := len(ctrl.Snapshot().SearchResults); got != 2 {
+		t.Fatalf("search results = %d, want 2", got)
+	}
+}
+
+func TestReferencesTabOpensOnShiftF12(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	mainSrc := "call helper\n"
+	libSrc := "helper:\n    ret\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if ctrl.Snapshot().FileTree != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ctrl.OpenFile("main.s"); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+	layoutShellFrame(s)
+	off := strings.Index(mainSrc, "helper") + 1
+	s.editor.SetCaret(off, off)
+
+	var ops op.Ops
+	var r input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      r.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(1280, 800)),
+	}
+	s.dispatch(gtx, app.CmdFindReferences, ctrl.Snapshot())
+	if s.activeConsoleTab != consoleTabRefs {
+		t.Fatalf("expected consoleTabRefs active, got %d", s.activeConsoleTab)
+	}
+	layoutShellFrame(s)
+	if len(ctrl.Snapshot().References) != 2 {
+		t.Fatalf("expected 2 references, got %+v", ctrl.Snapshot().References)
+	}
+}

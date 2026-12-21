@@ -85,6 +85,13 @@ type Shell struct {
 	syscallCacheFlavor lang.SyntaxFlavor
 	syscallHints       []lang.SyscallHint
 	activeSyscallLabel string
+	findBar            *FindBar
+	activeConsoleTab   consoleTab
+	btnConsoleTabLogs  widget.Clickable
+	btnConsoleTabRefs  widget.Clickable
+	refList            widget.List
+	refRows            []widget.Clickable
+	lastRefVersion     uint64
 
 	// Toolbar, editor & console controls
 	btnRun          widget.Clickable
@@ -224,6 +231,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap()
 
 	s.applyEditorStyle(snap.Config)
+	s.findBar = newFindBar()
 	dc := &completion.DefaultCompletion{Editor: ed}
 	ed.WithOptions(gvcode.WithAutoCompletion(dc))
 	policy := &asmTriggerPolicy{shell: s}
@@ -389,7 +397,27 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	if themeChanged || docReloaded || snap.DiagVersion != s.diagVersion {
 		s.applyDiagnostics(snap)
 	}
+	if snap.RefVersion != s.lastRefVersion {
+		s.lastRefVersion = snap.RefVersion
+		if snap.RefVersion > 0 {
+			s.activeConsoleTab = consoleTabRefs
+		}
+	}
+	if docReloaded && s.findBar != nil && s.findBar.Open() {
+		s.findBar.Refresh(s.editor.Text())
+		s.applyFindDecorations()
+	}
 	return snap, s.th
+}
+
+func (s *Shell) applyFindDecorations() {
+	s.editor.ClearDecorations(findDecorationSource)
+	if s.findBar == nil || !s.findBar.Open() {
+		return
+	}
+	if decs := s.findBar.Decorations(s.th.Palette); len(decs) > 0 {
+		_ = s.editor.AddDecorations(decs...)
+	}
 }
 
 func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
@@ -464,6 +492,10 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			switch {
 			case s.settings.Open():
 				s.settings.SetOpen(false)
+			case s.findBar != nil && s.findBar.Open():
+				s.findBar.Close()
+				s.editor.ClearDecorations(findDecorationSource)
+				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.hoverActive || s.sigHelpActive:
 				s.clearHover()
 				s.sigHelpActive = false
@@ -555,7 +587,24 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdFindReferences:
 		caret, _ := s.editor.Selection()
 		s.ctrl.FindReferences(s.loadedTabID, caret)
+		s.activeConsoleTab = consoleTabRefs
 		return true
+	case app.CmdFind:
+		seed := singleLineSelection(s.editor)
+		s.findBar.OpenFind(seed)
+		s.findBar.Refresh(s.editor.Text())
+		s.applyFindDecorations()
+		return false
+	case app.CmdReplace:
+		seed := singleLineSelection(s.editor)
+		s.findBar.OpenReplace(seed)
+		s.findBar.Refresh(s.editor.Text())
+		s.applyFindDecorations()
+		return false
+	case app.CmdWorkspaceSearch:
+		seed := singleLineSelection(s.editor)
+		s.explorer.OpenSearch(seed)
+		return false
 	default:
 		return false
 	}
@@ -579,6 +628,17 @@ func tabTitleByID(snap app.StateSnapshot, id string) string {
 		return snap.Tabs[idx].Title
 	}
 	return ""
+}
+
+func singleLineSelection(ed *gvcode.Editor) string {
+	if ed.SelectionLen() == 0 {
+		return ""
+	}
+	sel := ed.SelectedText()
+	if len(sel) == 0 || strings.ContainsRune(string(sel), '\n') {
+		return ""
+	}
+	return string(sel)
 }
 
 func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {

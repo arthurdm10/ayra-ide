@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gioui.org/font"
@@ -16,6 +17,13 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+)
+
+type consoleTab uint8
+
+const (
+	consoleTabLogs consoleTab = iota
+	consoleTabRefs
 )
 
 func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -29,6 +37,14 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 	case "err":
 		badgeFg = p.Danger
 	}
+
+	if s.btnConsoleTabLogs.Clicked(gtx) {
+		s.activeConsoleTab = consoleTabLogs
+	}
+	if s.btnConsoleTabRefs.Clicked(gtx) {
+		s.activeConsoleTab = consoleTabRefs
+	}
+	refsLabel := fmt.Sprintf("References (%d)", len(snap.References))
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -47,9 +63,11 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 							return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										l := s.th.Label(config.SectionConsole, font.Bold, "CONSOLE & DIAGNOSTICS")
-										l.Color = p.TextMuted
-										return l.Layout(gtx)
+										return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleTabLogs, "Console", p.Accent, s.activeConsoleTab == consoleTabLogs)
+									}),
+									layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return components.CompactButton(gtx, s.th, config.SectionConsole, &s.btnConsoleTabRefs, refsLabel, p.Accent, s.activeConsoleTab == consoleTabRefs)
 									}),
 									layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -68,6 +86,9 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 					return components.HDivider(gtx, p.Border)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if s.activeConsoleTab == consoleTabRefs {
+						return s.layoutReferencesList(gtx, snap)
+					}
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						// Follow new output while the last frame ended at the bottom;
 						// a reader scrolled up keeps their place. Not ScrollToEnd:
@@ -223,4 +244,71 @@ func (s *Shell) sendConsole(err error) {
 	if err != nil && !errors.Is(err, app.ErrNoProgram) {
 		s.ctrl.AppendLog("[console] " + err.Error())
 	}
+}
+
+func (s *Shell) layoutReferencesList(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if len(snap.References) == 0 {
+			msg := "No references. Place caret on a symbol and press Shift+F12."
+			if snap.RefSymbol != "" {
+				msg = fmt.Sprintf("No references found for %s.", snap.RefSymbol)
+			}
+			l := s.th.Label(config.SectionConsole, font.Normal, msg)
+			l.Color = p.TextMuted
+			return l.Layout(gtx)
+		}
+		for len(s.refRows) < len(snap.References) {
+			s.refRows = append(s.refRows, widget.Clickable{})
+		}
+		for i, ref := range snap.References {
+			if s.refRows[i].Clicked(gtx) {
+				s.ctrl.RevealLocation(ref.DocID, ref.Line, ref.Col)
+			}
+		}
+		s.refList.Axis = layout.Vertical
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				hdr := s.th.Label(config.SectionConsole, font.Bold, fmt.Sprintf("References to %s (%d)", snap.RefSymbol, len(snap.References)))
+				hdr.Color = p.Text
+				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, hdr.Layout)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return material.List(s.th.Material, &s.refList).Layout(gtx, len(snap.References), func(gtx layout.Context, i int) layout.Dimensions {
+					ref := snap.References[i]
+					btn := &s.refRows[i]
+					loc := fmt.Sprintf("%s:%d:%d", ref.DocID, ref.Line, ref.Col)
+					return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							children := []layout.FlexChild{
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									l := s.th.Label(config.SectionConsole, font.SemiBold, loc)
+									l.Color = p.Accent
+									return l.Layout(gtx)
+								}),
+								layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							}
+							if ref.IsDef {
+								children = append(children,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										l := s.th.Label(config.SectionConsole, font.SemiBold, "[def]")
+										l.Color = p.Label
+										return l.Layout(gtx)
+									}),
+									layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+								)
+							}
+							children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionConsole, font.Normal, ref.LineText)
+								l.Color = p.Text
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}))
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+						})
+					})
+				})
+			}),
+		)
+	})
 }
