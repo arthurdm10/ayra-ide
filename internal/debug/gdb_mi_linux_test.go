@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -688,5 +689,78 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestLibcStopAtMain runs the StopAtMain launch path against a real gcc libc
+// build: a temporary breakpoint at main, -exec-run on a pty, and an argument
+// with a space. main returns argc-2, so exit code 0 also proves the argument
+// stayed one argv element. Its name avoids "GDB" on purpose: the GDB version
+// matrix runs -run GDB in containers without gcc.
+func TestLibcStopAtMain(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc not available on PATH")
+	}
+	eng := NewGDBEngine()
+	if !eng.Available() {
+		t.Skip("gdb not available on PATH")
+	}
+	const src = `.text
+.globl main
+.type main, @function
+main:
+    lea -2(%rdi), %eax
+    ret
+.size main, .-main
+.section .note.GNU-stack,"",@progbits
+`
+	br, err := toolchain.GASBackend{}.Build(t.Context(), toolchain.BuildRequest{Source: src, LinkLibc: true})
+	if br != nil {
+		t.Cleanup(func() { _ = br.Cleanup() })
+	}
+	if err != nil {
+		t.Fatalf("libc build failed: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+
+	ef, err := elf.Open(br.BinaryPath)
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	syms, err := ef.Symbols()
+	_ = ef.Close()
+	if err != nil {
+		t.Fatalf("ELF symbols: %v", err)
+	}
+	i := slices.IndexFunc(syms, func(s elf.Symbol) bool { return s.Name == "main" })
+	if i < 0 {
+		t.Fatal("no main symbol")
+	}
+	mainSym := syms[i]
+
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatalf("pty.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		eng.Stop()
+		_ = slave.Close()
+		_ = master.Close()
+	})
+
+	ch, snap := startSession(t, eng, LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		Args:       []string{"arg with space"},
+		TTY:        slave.Name(),
+		StopAtMain: true,
+	})
+	if snap.RIP < mainSym.Value || snap.RIP >= mainSym.Value+mainSym.Size {
+		t.Fatalf("first stop RIP 0x%x, want inside main [0x%x, 0x%x)", snap.RIP, mainSym.Value, mainSym.Value+mainSym.Size)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue failed: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 0 {
+		t.Fatalf("exit code = %d, want 0 (argc 2: the spaced argument is one element)", ev.ExitCode)
 	}
 }

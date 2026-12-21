@@ -372,18 +372,23 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 		return router.Source().Focused(btn)
 	}
 
+	// Debug shows only while idle: in a session F5 continues and the button
+	// would start over from the active tab.
 	tests := []struct {
-		state                     app.DebugState
-		running                   bool // a Run's program executes
-		step, interrupt, stopShow bool
+		state                            app.DebugState
+		running                          bool // a Run's program executes
+		debug, step, interrupt, stopShow bool
 	}{
-		{app.DebugIdle, false, false, false, false},
-		{app.DebugStarting, false, false, false, true},
-		{app.DebugStopped, false, true, false, true},
-		{app.DebugRunning, false, false, true, true},
-		{app.DebugIdle, true, false, true, true},
+		{app.DebugIdle, false, true, false, false, false},
+		{app.DebugStarting, false, false, false, false, true},
+		{app.DebugStopped, false, false, true, false, true},
+		{app.DebugRunning, false, false, false, true, true},
+		{app.DebugIdle, true, true, false, true, true},
 	}
 	for _, tt := range tests {
+		if got := laidOut(tt.state, tt.running, &shell.btnDebug); got != tt.debug {
+			t.Errorf("state %d running %v: Debug laid out = %v, want %v", tt.state, tt.running, got, tt.debug)
+		}
 		if got := laidOut(tt.state, tt.running, &shell.btnStep); got != tt.step {
 			t.Errorf("state %d running %v: Step laid out = %v, want %v", tt.state, tt.running, got, tt.step)
 		}
@@ -392,6 +397,28 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 		}
 		if got := laidOut(tt.state, tt.running, &shell.btnStop); got != tt.stopShow {
 			t.Errorf("state %d running %v: Stop laid out = %v, want %v", tt.state, tt.running, got, tt.stopShow)
+		}
+	}
+}
+
+func TestConsoleInputEnabledOnlyWithProgram(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		state   app.DebugState
+		running bool
+		want    bool
+	}{
+		{app.DebugIdle, false, false},
+		{app.DebugIdle, true, true}, // a Run's program executes
+		{app.DebugStarting, false, false},
+		{app.DebugStopped, false, true},
+		{app.DebugRunning, false, true},
+	}
+	for _, tt := range tests {
+		snap := app.StateSnapshot{DebugState: tt.state, ProgramRunning: tt.running}
+		if got := consoleInputEnabled(snap); got != tt.want {
+			t.Errorf("state %d running %v: enabled = %v, want %v", tt.state, tt.running, got, tt.want)
 		}
 	}
 }

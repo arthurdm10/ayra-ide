@@ -41,9 +41,15 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnDebug, keyLabel("● Debug", app.CmdDebugContinue), p.Accent, false)
+						// In a session F5 continues and Restart has its own key;
+						// a Debug button there would start over from the active tab.
+						if snap.DebugState != app.DebugIdle {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnDebug, keyLabel("● Debug", app.CmdDebugContinue), p.Accent, false)
+						})
 					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning)
 					}),

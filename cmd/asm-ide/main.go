@@ -54,6 +54,10 @@ func runDoctor(w io.Writer) int {
 	for _, st := range toolchain.Doctor(context.Background()) {
 		if st.Err != nil {
 			code = 1
+			if st.Path != "" { // found, but its version command failed
+				_, _ = fmt.Fprintf(w, "BROKEN  %s  %s: %v\n", st.Name, st.Path, st.Err)
+				continue
+			}
 			_, _ = fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, st.Name)
 			continue
 		}

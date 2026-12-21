@@ -94,11 +94,18 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 	)
 }
 
+// consoleInputEnabled reports whether a program's terminal exists to type
+// into: a Run executing or a launched debug session. DebugStarting has none
+// yet, so a typed line would be lost.
+func consoleInputEnabled(snap app.StateSnapshot) bool {
+	return snap.ProgramRunning || snap.DebugState == app.DebugStopped || snap.DebugState == app.DebugRunning
+}
+
 // layoutConsoleInput draws the stdin row of the running program. Enter sends
 // the line, Ctrl+D sends EOF, and Escape (see handleShortcuts) returns focus
 // to the code editor. The pty echoes typed input, so nothing is echoed here.
 func (s *Shell) layoutConsoleInput(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
-	enabled := snap.ProgramRunning || snap.DebugState != app.DebugIdle
+	enabled := consoleInputEnabled(snap)
 	hint := "stdin — Enter sends, Ctrl+D sends EOF"
 	if !enabled {
 		hint = "Run or Debug a program to type input"
