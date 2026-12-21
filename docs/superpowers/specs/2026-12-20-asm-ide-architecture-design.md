@@ -270,7 +270,9 @@ The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-1
 
 * **Milestone 1 — Foundation, Config & Live Theme/Font Engine:** complete.
 * **Milestone 2 — Workspace, Multi-Tab Editor, Templates & Resizable Splits:** complete.
-* **Milestones 3a–12:** see the roadmap, which also records the research constraints, verification gates, and parked items.
+* **Milestone 3a — Debug Engine Core & Debug Keys:** complete.
+* **Milestone 3b — Daily Loop: Diagnostics & Data Safety:** complete (2026-12-21).
+* **Milestones 4–12:** see the roadmap, which also records the research constraints, verification gates, and parked items.
 
 ---
 

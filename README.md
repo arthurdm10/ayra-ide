@@ -15,9 +15,9 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 3a Complete)
+## Current Status (Milestone 3b Complete)
 
-Milestones 1, 2, and 3a deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, and an event-driven debugger core:
+Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
 * **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.asmide.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
@@ -25,10 +25,11 @@ Milestones 1, 2, and 3a deliver the modular architecture, theming/typography eng
 * **Themes, Typography & Accessibility:** 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
 * **x86-64 Build, Run & GDB/MI3 Debugging:** `gvcode` editor with x86-64 syntax highlighting and clickable breakpoint/`RIP` gutter, Linux ELF64 assemble/link/run (`as`/`nasm` + `ld` or `gcc -no-pie -g`), and GDB/MI3 stepping (`si`/`ni`/`continue`/interrupt/`stop`) with live registers (HEX/DEC), decoded `RFLAGS` pills, and stack inspection.
 * **Debugger Core (Milestone 3a):** Continue never blocks the UI and a running program can be interrupted. Run and Debug share one interactive terminal console with a Program Input row. Breakpoints work in every workspace file, including `.include`/`%include` files. Debug keys (`F5`, `Shift+F5`, `F6`, `F9`, `F10`, `F11`) are listed in [Keyboard Shortcuts](docs/shortcuts.md). The GDB integration tests pass on GDB 12.1 through 18.1.
+* **Diagnostics, Data Safety & Contrast (Milestone 3b):** Build errors and warnings from GAS, NASM (`-Xgnu`), and `ld` are parsed into clickable Console rows, editor squiggles, and shaped gutter markers (`✕` error, `▲` warning), navigable with `F8` / `Shift+F8`. Open files are watched for outside edits and deletion (silent reload when clean; Overwrite/Reload/Cancel prompt when dirty; recreate on Save when deleted), corrupt `config.json` files are backed up before overwrite, **Save As** (`Ctrl+Shift+S`) persists any tab including scratch buffers, and all 5 built-in themes pass automated WCAG 2.2 contrast tests.
 
 ### Planned Next (V1 Roadmap)
 
-Next are clickable build diagnostics, followed by the inspector views, language intelligence, and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Next are the inspector views (disassembly, memory/hex, `$rsp`-anchored stack, branch explainer), followed by language intelligence and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 

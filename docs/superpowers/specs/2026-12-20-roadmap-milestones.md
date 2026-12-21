@@ -100,10 +100,10 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Exit check:** starting at `_start`, debug a program that reads stdin and interrupt an infinite loop without losing the session, using only the debug keys; `make ci` passes with zero skipped tests; the NASM and GDB 12–17 gates are closed.
 
 ### Milestone 3b: Daily Loop — Diagnostics & Data Safety
-*Everything a session needs around the engine. Covers the research's second demand (zero-friction build, run, and debug).*
+**Complete (2026-12-21).** *Everything a session needs around the engine. Covers the research's second demand (zero-friction build, run, and debug).*
 
-* **Structured build diagnostics (`internal/toolchain/diagnostics.go`):** parse NASM (`-Xgnu`), GAS (`Error:`/`Warning:`/`FATAL:`), and `ld` stderr into `Diagnostic{File, Line, Col, Severity, Message}`; render clickable Console rows (`F8`/`Shift+F8` next/previous diagnostic, added to the command table), squiggle underlines, and shaped gutter markers (`●` enabled breakpoint, `◆` disabled, `▶` active PC, a distinct diagnostic icon).
-* **Data safety `[new]`:** detect files changed or deleted on disk, back up a corrupt `config.json` before the next save overwrites it, and add **Save As** so a scratch buffer can be kept (today the unsaved-changes prompt can only discard one). The prompt itself, on tab close, folder switch, and quit, already shipped after Milestone 2.
+* **Structured build diagnostics (`internal/toolchain/diagnostics.go`):** parse NASM (`-Xgnu`), GAS (`Error:`/`Warning:`/`FATAL:`), and `ld` stderr into `Diagnostic{File, Line, Col, Severity, Message}`; render clickable Console rows (`F8`/`Shift+F8` next/previous diagnostic, added to the command table), squiggle underlines, and shaped gutter markers (`●` enabled breakpoint, `▶` active PC, `✕` error, `▲` warning). The `◆` disabled-breakpoint marker moved to Milestone 9 with the breakpoint pipeline dialog.
+* **Data safety `[new]`:** detect files changed or deleted on disk (2 s poll; silent reload when clean, conflict prompt on Save when dirty, recreate on Save when deleted), back up a corrupt `config.json` before the next save overwrites it, and add **Save As** (`Ctrl+Shift+S`) so a scratch buffer can be kept (today the unsaved-changes prompt offers Save As when a folder is open). The prompt itself, on tab close, folder switch, and quit, already shipped after Milestone 2.
 * **WCAG 2.2 contrast tests** (pure Go) over every built-in theme, run by `make ci`: ≥ 4.5:1 text, ≥ 7:1 on the high-contrast themes, ≥ 3:1 focus rings and gutter markers.
 * **Exit check:** build, jump to an error's line, fix it, run, and step, all from the keyboard; a scratch buffer can be saved to a file; the contrast tests pass.
 
@@ -171,7 +171,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 
 ### Milestone 9: Correctness, Workflow & Headless Tools
 * **Runtime SysV ABI checker:** snapshot callee-saved registers and `rsp` at `call`; flag clobbers and 16-byte misalignment at `ret`. Depends on the shadow-call-stack gate.
-* **Breakpoint pipeline dialog:** conditions, hit counts, and logging actions (`dprintf`) with live validation.
+* **Breakpoint pipeline dialog:** conditions, hit counts, disabled breakpoints (`◆` gutter marker, moved from Milestone 3b), and logging actions (`dprintf`) with live validation.
 * **Refactoring and listings:** workspace label rename, unreferenced-label warnings, column-aligning formatter, inline machine-code bytes from `nasm -l` / `as -a`.
 * **Headless snapshots (`--headless`):** JSON and plain-text serialization of `internal/app` state (registers, stack, memory range, diagnostics, console).
 * **Local testcase runner and batch grader:** run a binary against fixture stdin, diff stdout and exit code; a CLI batch mode that dumps final registers and memory.
