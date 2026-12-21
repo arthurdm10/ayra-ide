@@ -15,6 +15,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 )
 
@@ -100,7 +101,15 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 				},
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.editor.Layout(gtx, s.th.Shaper)
+						// The status bar is laid out before this pane and gvcode's
+						// Layout can drain key events that arrived late, so redraw
+						// when the caret moves here or the bar shows a stale Ln/Col.
+						line, col := s.editor.CaretPos()
+						dims := s.editor.Layout(gtx, s.th.Shaper)
+						if l, c := s.editor.CaretPos(); l != line || c != col {
+							gtx.Execute(op.InvalidateCmd{})
+						}
+						return dims
 					})
 				},
 			)
