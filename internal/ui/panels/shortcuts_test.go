@@ -24,6 +24,7 @@ type stubDebugEngine struct {
 	starts, steps, nexts, stepOuts, runToLocs, continues, interrupts, stops atomic.Int32
 	writeRegs, toggleFlags, writeMems, setPCs, writeSIMDs                   atomic.Int32
 	syscallCatches, contSyscalls, contCalls                                 atomic.Int32
+	evalAddr                                                                atomic.Uint64 // address every EvalAddress resolves to
 
 	mu          sync.Mutex
 	events      chan debug.Event // the current session's channel; nil when none
@@ -62,7 +63,7 @@ func (e *stubDebugEngine) ReadMemoryRange(addr uint64, length int) (debug.Memory
 	return debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: make([]bool, length)}, nil
 }
 func (e *stubDebugEngine) EvalAddress(string) (uint64, error) {
-	return 0, nil
+	return e.evalAddr.Load(), nil
 }
 func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }
 func (e *stubDebugEngine) SetAddressBreakpoints([]uint64) error    { return nil }

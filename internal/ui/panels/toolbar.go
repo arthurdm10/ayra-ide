@@ -98,7 +98,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 						func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
 							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.SyscallCatch, snap.Debug.StepOut)
+								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.SyscallCatch, snap.Debug.StepOut, snap.RecordStatus)
 							})
 						},
 					)
@@ -112,7 +112,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 // while stopped, Interrupt while running, and Stop in any active state. A
 // Run's executing program (programRunning, DebugState idle) gets Interrupt
 // (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, syscallCatch bool, stepOut debug.StepOutState) layout.Dimensions {
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
 	if state == app.DebugIdle && !programRunning {
 		return layout.Dimensions{}
 	}
@@ -130,6 +130,10 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 		if stepOut.Method == debug.StepOutDisabled {
 			outColor = p.TextMuted
 		}
+		revFg := p.TextMuted
+		if rec.Mode == debug.RecordFull {
+			revFg = p.Accent
+		}
 		children = append(children,
 			button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning), gap,
 			button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning), gap,
@@ -140,7 +144,11 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 				return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyscallCatch, "Syscall", p.Accent, syscallCatch)
 			}), gap,
 			button(&s.btnToSyscall, "→Sys", p.Accent), gap,
-			button(&s.btnToCall, "→Call", p.Accent), gap)
+			button(&s.btnToCall, "→Call", p.Accent), gap,
+			s.recordButton(rec), gap,
+			button(&s.btnRevStep, "←Step", revFg), gap,
+			button(&s.btnRevNext, "←Next", revFg), gap,
+			button(&s.btnRevCont, "←Cont", revFg), gap)
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
 		children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 	}
@@ -148,4 +156,20 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
 	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+// recordButton toggles execution recording. The label spells out the state so
+// the filled style is not the only cue: "Rec ON" while recording, "Rec RO" once
+// the log cap or an unrecordable instruction made history read-only.
+func (s *Shell) recordButton(rec debug.RecordStatus) layout.FlexChild {
+	label := "Rec"
+	switch rec.Mode {
+	case debug.RecordFull:
+		label = "Rec ON"
+	case debug.RecordReadOnly:
+		label = "Rec RO"
+	}
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull)
+	})
 }

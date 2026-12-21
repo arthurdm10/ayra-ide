@@ -129,6 +129,8 @@ type Shell struct {
 
 	// Inspector controls
 	activeInspectorTab inspectorTab
+	tabsShown          inspectorTab // last active tab the strip scrolled to
+	inspectorTabs      layout.List
 	btnRegFormat       widget.Clickable
 	btnRegZebra        widget.Clickable
 	btnRegCopy         widget.Clickable
@@ -138,6 +140,15 @@ type Shell struct {
 	btnTabSIMD         widget.Clickable
 	btnTabWatch        widget.Clickable
 	btnTabVMMap        widget.Clickable
+	btnTabHistory      widget.Clickable
+	btnRecord          widget.Clickable
+	btnRevStep         widget.Clickable
+	btnRevNext         widget.Clickable
+	btnRevCont         widget.Clickable
+	btnHistPrev        widget.Clickable
+	btnHistNext        widget.Clickable
+	btnHistLive        widget.Clickable
+	btnHistBannerLive  widget.Clickable
 	btnSubCopy         widget.Clickable
 
 	// Watchpoints inspector controls
@@ -180,6 +191,8 @@ type Shell struct {
 	btnMemRSP    widget.Clickable
 	btnMemRBP    widget.Clickable
 	btnMemRIP    widget.Clickable
+	btnMemRSI    widget.Clickable
+	btnMemRDI    widget.Clickable
 	btnMemG1     widget.Clickable
 	btnMemG2     widget.Clickable
 	btnMemG4     widget.Clickable
@@ -231,6 +244,8 @@ type Shell struct {
 	regList     widget.List
 	stackList   widget.List
 	vmmapList   widget.List
+	historyList widget.List
+	historyRows []widget.Clickable
 	consoleList widget.List
 	diagRows    []widget.Clickable
 }
@@ -310,6 +325,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.simdList.Axis = layout.Vertical
 	s.watchList.Axis = layout.Vertical
 	s.vmmapList.Axis = layout.Vertical
+	s.historyList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
@@ -723,6 +739,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
 		case inspectorTabVMMap:
 			s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
+		case inspectorTabHistory:
+			s.copyText(gtx, "stop history", app.FormatHistoryText(snap.History))
 		default:
 			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
 		}
@@ -803,6 +821,20 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.ClearCoverage()
 	case app.CmdToggleInlays:
 		s.ctrl.ToggleHistoryInlays()
+	case app.CmdToggleRecord:
+		s.ctrl.ToggleRecording()
+	case app.CmdReverseStepInto:
+		s.ctrl.ReverseStepDebug("rsi")
+	case app.CmdReverseStepOver:
+		s.ctrl.ReverseStepDebug("rni")
+	case app.CmdReverseContinue:
+		s.ctrl.ReverseStepDebug("rcontinue")
+	case app.CmdHistoryBack:
+		s.ctrl.HistoryStepBack()
+	case app.CmdHistoryForward:
+		s.ctrl.HistoryStepForward()
+	case app.CmdHistoryLive:
+		s.ctrl.HistoryReturnToLive()
 	case app.CmdDiagNext:
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
@@ -845,6 +877,14 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusWatchpoints:
 		s.activeInspectorTab = inspectorTabWatch
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusHistory:
+		s.activeInspectorTab = inspectorTabHistory
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusVMMap:
+		s.activeInspectorTab = inspectorTabVMMap
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdConsoleFocus:
@@ -1012,6 +1052,13 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnSave.Clicked(gtx), app.CmdFileSave},
 		{s.btnClearCov.Clicked(gtx), app.CmdClearCoverage},
 		{s.btnToggleInlays.Clicked(gtx), app.CmdToggleInlays},
+		{s.btnRecord.Clicked(gtx), app.CmdToggleRecord},
+		{s.btnRevStep.Clicked(gtx), app.CmdReverseStepInto},
+		{s.btnRevNext.Clicked(gtx), app.CmdReverseStepOver},
+		{s.btnRevCont.Clicked(gtx), app.CmdReverseContinue},
+		{s.btnHistPrev.Clicked(gtx), app.CmdHistoryBack},
+		{s.btnHistNext.Clicked(gtx), app.CmdHistoryForward},
+		{s.btnHistLive.Clicked(gtx) || s.btnHistBannerLive.Clicked(gtx), app.CmdHistoryLive},
 	} {
 		if c.clicked {
 			run(c.id)
@@ -1031,6 +1078,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabVMMap.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabVMMap
+	}
+	if s.btnTabHistory.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabHistory
 	}
 	if s.btnTabWatch.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabWatch
@@ -1074,6 +1124,14 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	if s.btnMemRIP.Clicked(gtx) {
 		s.memInput.SetText("rip")
 		s.ctrl.JumpMemory("rip")
+	}
+	if s.btnMemRSI.Clicked(gtx) {
+		s.memInput.SetText("rsi")
+		s.ctrl.JumpMemory("rsi")
+	}
+	if s.btnMemRDI.Clicked(gtx) {
+		s.memInput.SetText("rdi")
+		s.ctrl.JumpMemory("rdi")
 	}
 	if s.btnMemG1.Clicked(gtx) {
 		s.ctrl.SetMemoryGroup(1)

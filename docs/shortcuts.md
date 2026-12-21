@@ -20,6 +20,13 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Continue until Call | `debug.continueToCall` |
 | — | — | Clear Executed-Line Coverage | `debug.clearCoverage` |
 | — | — | Toggle History Inlays | `view.toggleHistoryInlays` |
+| — | — | Toggle Execution Recording (record full) | `debug.toggleRecord` |
+| `Alt+F11` | `Alt+F11` | Reverse Step Into (rsi) | `debug.reverseStepInto` |
+| `Alt+F10` | `Alt+F10` | Reverse Step Over (rni) | `debug.reverseStepOver` |
+| `Alt+F5` | `Alt+F5` | Reverse Continue | `debug.reverseContinue` |
+| — | — | Inspect Previous Stop Snapshot | `debug.historyBack` |
+| — | — | Inspect Next Stop Snapshot | `debug.historyForward` |
+| — | — | Return to Live Debug State | `debug.historyLive` |
 | `F8` | `F2` | Next Diagnostic | `diag.next` |
 | `Shift+F8` | `Shift+F2` | Previous Diagnostic | `diag.prev` |
 | `` Ctrl+` `` | `Alt+F12` | Focus Program Input | `console.focus` |
@@ -44,6 +51,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Alt+D` | `Ctrl+Alt+D` | Focus Disassembly | `focus.disassembly` |
 | — | — | Focus SIMD | `focus.simd` |
 | — | — | Focus Watchpoints | `focus.watchpoints` |
+| — | — | Focus History | `focus.history` |
+| — | — | Focus Memory Map (vmmap) | `focus.vmmap` |
 | — | — | Cycle SIMD Lane Format | `simd.cycleFormat` |
 | — | — | Copy SIMD Registers as Text | `simd.copy` |
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |

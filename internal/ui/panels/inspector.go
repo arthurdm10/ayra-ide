@@ -24,6 +24,7 @@ const (
 	inspectorTabSIMD
 	inspectorTabWatch
 	inspectorTabVMMap
+	inspectorTabHistory
 )
 
 var (
@@ -107,6 +108,34 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 
+				// History banner (shown while a past stop is inspected read-only)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
+						return layout.Dimensions{}
+					}
+					return s.layoutHistoryBanner(gtx, snap)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
+						return layout.Dimensions{}
+					}
+					return components.HDivider(gtx, p.Border)
+				}),
+
+				// Why-flag-changed banner (shown when the last forward instruction changed flags)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(dbg.FlagReasons) == 0 {
+						return layout.Dimensions{}
+					}
+					return s.layoutFlagReasonsBanner(gtx, dbg.FlagReasons)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(dbg.FlagReasons) == 0 {
+						return layout.Dimensions{}
+					}
+					return components.HDivider(gtx, p.Border)
+				}),
+
 				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.inspectorSplit.Layout(gtx, s.th,
@@ -138,6 +167,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.watchList
 							case inspectorTabVMMap:
 								list = &s.vmmapList
+							case inspectorTabHistory:
+								list = &s.historyList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -159,6 +190,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutWatchpoints(gtx, snap)
 										case inspectorTabVMMap:
 											return s.layoutVMMap(gtx, dbg.VMMap, snap.ZebraRows)
+										case inspectorTabHistory:
+											return s.layoutHistory(gtx, snap)
 										default:
 											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
 										}
@@ -400,10 +433,27 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot
 
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	tabBtn := func(btn *widget.Clickable, label string, tab inspectorTab) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, s.th, config.SectionStack, btn, label, p.Accent, s.activeInspectorTab == tab)
-		})
+	tabs := [...]struct {
+		btn   *widget.Clickable
+		label string
+		tab   inspectorTab
+	}{
+		{&s.btnTabStack, "Stack", inspectorTabStack},
+		{&s.btnTabMemory, "Memory", inspectorTabMemory},
+		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
+		{&s.btnTabSIMD, "SIMD", inspectorTabSIMD},
+		{&s.btnTabWatch, "Watch", inspectorTabWatch},
+		{&s.btnTabVMMap, "VMMap", inspectorTabVMMap},
+		{&s.btnTabHistory, "History", inspectorTabHistory},
+	}
+	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
+	// active tab into view when a command (not a click) selected it.
+	s.inspectorTabs.Axis = layout.Horizontal
+	if pos := s.inspectorTabs.Position; s.activeInspectorTab != s.tabsShown {
+		s.tabsShown = s.activeInspectorTab
+		if i := int(s.activeInspectorTab); i < pos.First || i >= pos.First+pos.Count {
+			s.inspectorTabs.ScrollTo(i)
+		}
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -413,18 +463,14 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					tabBtn(&s.btnTabStack, "Stack", inspectorTabStack),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					tabBtn(&s.btnTabMemory, "Memory", inspectorTabMemory),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					tabBtn(&s.btnTabDisasm, "Disasm", inspectorTabDisasm),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					tabBtn(&s.btnTabSIMD, "SIMD", inspectorTabSIMD),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					tabBtn(&s.btnTabWatch, "Watch", inspectorTabWatch),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					tabBtn(&s.btnTabVMMap, "VMMap", inspectorTabVMMap),
-					layout.Flexed(1, flexSpacer),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
+							t := tabs[i]
+							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
+							})
+						})
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)
 					}),

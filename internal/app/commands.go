@@ -22,6 +22,13 @@ const (
 	CmdContinueToCall     CommandID = "debug.continueToCall"
 	CmdClearCoverage      CommandID = "debug.clearCoverage"
 	CmdToggleInlays       CommandID = "view.toggleHistoryInlays"
+	CmdToggleRecord       CommandID = "debug.toggleRecord"
+	CmdReverseStepInto    CommandID = "debug.reverseStepInto"
+	CmdReverseStepOver    CommandID = "debug.reverseStepOver"
+	CmdReverseContinue    CommandID = "debug.reverseContinue"
+	CmdHistoryBack        CommandID = "debug.historyBack"
+	CmdHistoryForward     CommandID = "debug.historyForward"
+	CmdHistoryLive        CommandID = "debug.historyLive"
 	CmdDiagNext           CommandID = "diag.next"
 	CmdDiagPrev           CommandID = "diag.prev"
 	CmdConsoleFocus       CommandID = "console.focus"
@@ -47,6 +54,8 @@ const (
 	CmdFocusDisassembly CommandID = "focus.disassembly"
 	CmdFocusSIMD        CommandID = "focus.simd"
 	CmdFocusWatchpoints CommandID = "focus.watchpoints"
+	CmdFocusHistory     CommandID = "focus.history"
+	CmdFocusVMMap       CommandID = "focus.vmmap"
 	CmdCycleSIMDFormat  CommandID = "simd.cycleFormat"
 	CmdCopySIMD         CommandID = "simd.copy"
 
@@ -96,6 +105,13 @@ var commands = []Command{
 	{CmdContinueToCall, "Continue until Call", ""},
 	{CmdClearCoverage, "Clear Executed-Line Coverage", ""},
 	{CmdToggleInlays, "Toggle History Inlays", ""},
+	{CmdToggleRecord, "Toggle Execution Recording (record full)", ""},
+	{CmdReverseStepInto, "Reverse Step Into (rsi)", "Alt+F11"},
+	{CmdReverseStepOver, "Reverse Step Over (rni)", "Alt+F10"},
+	{CmdReverseContinue, "Reverse Continue", "Alt+F5"},
+	{CmdHistoryBack, "Inspect Previous Stop Snapshot", ""},
+	{CmdHistoryForward, "Inspect Next Stop Snapshot", ""},
+	{CmdHistoryLive, "Return to Live Debug State", ""},
 	{CmdDiagNext, "Next Diagnostic", "F8"},
 	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},
@@ -120,6 +136,8 @@ var commands = []Command{
 	{CmdFocusDisassembly, "Focus Disassembly", "Ctrl+Alt+D"},
 	{CmdFocusSIMD, "Focus SIMD", ""},
 	{CmdFocusWatchpoints, "Focus Watchpoints", ""},
+	{CmdFocusHistory, "Focus History", ""},
+	{CmdFocusVMMap, "Focus Memory Map (vmmap)", ""},
 	{CmdCycleSIMDFormat, "Cycle SIMD Lane Format", ""},
 	{CmdCopySIMD, "Copy SIMD Registers as Text", ""},
 	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},

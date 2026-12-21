@@ -215,7 +215,8 @@ func (c *Controller) ReverseStepDebug(action string) {
 	c.notify()
 }
 
-// HistoryStepBack moves the read-only history cursor one stop earlier.
+// HistoryStepBack moves the read-only history cursor one stop earlier than the
+// one shown. From the live state that is the stop before the live one.
 func (c *Controller) HistoryStepBack() {
 	c.mu.Lock()
 	n := len(c.history.buf)
@@ -225,7 +226,11 @@ func (c *Controller) HistoryStepBack() {
 	}
 	switch {
 	case c.historyCursor < 0:
-		c.historyCursor = n - 1
+		// The newest entry is the live stop itself, so the first Back lands on
+		// the one before it; a lone stop has nothing older to show.
+		if n >= 2 {
+			c.historyCursor = n - 2
+		}
 	case c.historyCursor > 0:
 		c.historyCursor--
 	}
@@ -233,8 +238,8 @@ func (c *Controller) HistoryStepBack() {
 	c.notify()
 }
 
-// HistoryStepForward moves the read-only history cursor one stop newer, or
-// returns to the live snapshot past the end.
+// HistoryStepForward moves the read-only history cursor one stop newer, and
+// returns to the live snapshot on reaching the newest stop, which is the live one.
 func (c *Controller) HistoryStepForward() {
 	c.mu.Lock()
 	n := len(c.history.buf)
@@ -242,7 +247,7 @@ func (c *Controller) HistoryStepForward() {
 		c.mu.Unlock()
 		return
 	}
-	if c.historyCursor+1 >= n {
+	if c.historyCursor+1 >= n-1 { // the newest entry is the live stop
 		c.historyCursor = -1
 	} else {
 		c.historyCursor++

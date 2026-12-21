@@ -67,24 +67,29 @@ func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
 		t.Fatalf("live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
 	}
 
-	ctrl.HistoryStepBack()
-	if s := ctrl.Snapshot(); s.HistoryCursor != base+1 || s.Debug.RIP != 0x401004 {
-		t.Fatalf("first back = cursor %d rip 0x%x, want the newest entry", s.HistoryCursor, s.Debug.RIP)
-	}
+	// The newest entry is the live stop itself, so the first Back skips it.
 	ctrl.HistoryStepBack()
 	if s := ctrl.Snapshot(); s.HistoryCursor != base || s.Debug.RIP != 0x401003 || s.ActiveLine != 3 {
-		t.Fatalf("second back = cursor %d rip 0x%x active line %d, want entry %d at 0x401003 line 3", s.HistoryCursor, s.Debug.RIP, s.ActiveLine, base)
+		t.Fatalf("first back = cursor %d rip 0x%x active line %d, want entry %d at 0x401003 line 3", s.HistoryCursor, s.Debug.RIP, s.ActiveLine, base)
 	}
 	if got := ctrl.Snapshot().History[base].Snapshot.RIP; got != 0x401003 {
 		t.Fatalf("history entry snapshot RIP = 0x%x, want 0x401003", got)
 	}
-	ctrl.HistoryStepForward()
-	if got := ctrl.Snapshot().HistoryCursor; got != base+1 {
-		t.Fatalf("forward from %d = cursor %d, want %d", base, got, base+1)
+	ctrl.HistoryStepBack()
+	if s := ctrl.Snapshot(); s.HistoryCursor != 0 || s.Debug.RIP != 0x401000 {
+		t.Fatalf("second back = cursor %d rip 0x%x, want the entry stop", s.HistoryCursor, s.Debug.RIP)
 	}
-	ctrl.HistoryStepForward() // past the newest entry returns to live
+	ctrl.HistoryStepBack() // already at the oldest stop
+	if got := ctrl.Snapshot().HistoryCursor; got != 0 {
+		t.Fatalf("back past the oldest = cursor %d, want 0", got)
+	}
+	ctrl.HistoryStepForward()
+	if got := ctrl.Snapshot().HistoryCursor; got != base {
+		t.Fatalf("forward from 0 = cursor %d, want %d", got, base)
+	}
+	ctrl.HistoryStepForward() // the next stop is the live one
 	if s := ctrl.Snapshot(); s.HistoryCursor != -1 || s.Debug.RIP != 0x401004 {
-		t.Fatalf("forward past end = cursor %d rip 0x%x, want live", s.HistoryCursor, s.Debug.RIP)
+		t.Fatalf("forward into the live stop = cursor %d rip 0x%x, want live", s.HistoryCursor, s.Debug.RIP)
 	}
 
 	ctrl.HistorySelect(base)
@@ -105,5 +110,18 @@ func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
 	ctrl.ToggleHistoryInlays()
 	if ctrl.Snapshot().ShowInlays {
 		t.Fatal("ToggleHistoryInlays left inlays on")
+	}
+}
+
+// With a single recorded stop there is nothing older to inspect, so Back must
+// not put the panels into a read-only view of the live stop.
+func TestHistoryBackWithOneStopStaysLive(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: []debug.Event{{
+		Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1, RIP: 0x401000, StopReason: "entry"},
+	}}}
+	ctrl, _ := startStoppedSession(t, dbg)
+	ctrl.HistoryStepBack()
+	if got := ctrl.Snapshot().HistoryCursor; got != -1 {
+		t.Fatalf("Back with one stop = cursor %d, want -1 (live)", got)
 	}
 }
