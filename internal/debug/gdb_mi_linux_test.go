@@ -1979,7 +1979,40 @@ _start:
 		}
 	})
 
-	t.Run("unsupported_fma_degrades", func(t *testing.T) {
+	// Single steps look at the instruction about to run: stopping the recording
+	// first keeps GDB 16–18 from wedging on it, so the session stays usable.
+	t.Run("fma_single_step_is_guarded", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    nop
+    vfmadd213ps ymm0, ymm1, ymm2
+    nop
+    nop
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.SetRecording(true); err != nil {
+			t.Fatalf("SetRecording(true): %v", err)
+		}
+		waitEvent(t, ch, EventStopped, 5*time.Second)
+		atFMA := stepWait(t, ch, eng.StepInstruction) // nop
+		past := stepWait(t, ch, eng.StepInstruction)  // the FMA itself
+		if past.RIP <= atFMA.RIP {
+			t.Fatalf("RIP after stepping the FMA = 0x%x, want past 0x%x", past.RIP, atFMA.RIP)
+		}
+		if past.Record.Mode != RecordReadOnly || !strings.Contains(past.Record.Message, "vfmadd213ps") ||
+			!strings.Contains(past.Record.Message, "before it ran") {
+			t.Fatalf("Record = %v %q, want read-only naming vfmadd213ps and that recording stopped before it ran", past.Record.Mode, past.Record.Message)
+		}
+		if next := stepWait(t, ch, eng.StepInstruction); next.RIP <= past.RIP {
+			t.Fatalf("session did not resume after the FMA: RIP 0x%x", next.RIP)
+		}
+	})
+
+	// Continue cannot look ahead, so it still meets the instruction inside GDB.
+	t.Run("unsupported_fma_via_continue_degrades", func(t *testing.T) {
 		const src = `.intel_syntax noprefix
 .text
 .global _start
@@ -1998,7 +2031,7 @@ _start:
 
 		// GDB refuses to log the FMA after ^running; the engine must downgrade
 		// recording and re-publish the unchanged stop instead of hanging.
-		stuck := stepWait(t, ch, eng.StepInstruction)
+		stuck := stepWait(t, ch, eng.Continue)
 		if stuck.Record.Mode != RecordReadOnly {
 			t.Fatalf("Record.Mode after unsupported insn = %v (%q), want readonly", stuck.Record.Mode, stuck.Record.Message)
 		}

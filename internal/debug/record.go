@@ -9,6 +9,22 @@ import (
 // defaultRecordMaxInsns matches GDB's built-in `record full insn-number-max`.
 const defaultRecordMaxInsns = 200000
 
+// unrecordableInsn reports whether insn is one `record full` is known to refuse
+// on every GDB release this IDE supports (the FMA family). On GDB 16–18 the
+// refusal leaves the thread unable to resume, so a single step looks ahead and
+// stops recording first. It is a deliberate allowlist of observed cases: other
+// refused instructions, and a Continue that reaches one, still end in the
+// post-failure path.
+func unrecordableInsn(insn string) bool {
+	m := mnemonicOf(insn)
+	for _, p := range []string{"vfmadd", "vfmsub", "vfnmadd", "vfnmsub"} {
+		if strings.HasPrefix(m, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // RecordMode tracks the lifecycle of GDB's `record full` execution log.
 type RecordMode uint8
 

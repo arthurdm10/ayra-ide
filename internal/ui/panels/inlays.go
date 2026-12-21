@@ -36,8 +36,8 @@ type inlayPlacement struct {
 // TextView.RuneCoords). The trailing line break is excluded from the anchor so
 // it is the last glyph, not the start of the next line. Lines outside the
 // viewport or without room to the right are skipped rather than clipped
-// mid-word.
-func placeInlays(paras []gutter.Paragraph, runes []rune, inlays map[int]string, runeX func(rune int) int, g inlayGeom) []inlayPlacement {
+// mid-word. runeAt reads single runes so a frame never copies the document.
+func placeInlays(paras []gutter.Paragraph, runeAt func(off int) (rune, bool), inlays map[int]string, runeX func(rune int) int, g inlayGeom) []inlayPlacement {
 	var out []inlayPlacement
 	for _, para := range paras {
 		line1 := para.Index + 1
@@ -45,8 +45,12 @@ func placeInlays(paras []gutter.Paragraph, runes []rune, inlays map[int]string, 
 		if text == "" {
 			continue
 		}
-		endRune := min(para.RuneOff+para.Runes, len(runes))
-		for endRune > para.RuneOff && (runes[endRune-1] == '\n' || runes[endRune-1] == '\r') {
+		endRune := para.RuneOff + para.Runes
+		for endRune > para.RuneOff {
+			r, ok := runeAt(endRune - 1)
+			if ok && r != '\n' && r != '\r' {
+				break
+			}
 			endRune--
 		}
 		x := runeX(endRune) + g.gutterW + g.gap
@@ -74,7 +78,7 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 	if tv == nil || editorSize.X <= gutterW || editorSize.Y <= 0 {
 		return
 	}
-	places := placeInlays(s.covGutter.visible, []rune(s.editor.Text()), snap.HistoryInlays,
+	places := placeInlays(s.covGutter.visible, func(i int) (rune, bool) { r, err := tv.ReadRuneAt(i); return r, err == nil }, snap.HistoryInlays,
 		func(r int) int { return int(tv.RuneCoords(r).X) },
 		inlayGeom{
 			minY:    s.covGutter.viewport.Min.Y,

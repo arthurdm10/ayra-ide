@@ -60,7 +60,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutFlagsStrip(gtx, dbg.Flags, snap.DebugState == app.DebugStopped)
+					return s.layoutFlagsStrip(gtx, dbg.Flags, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
@@ -149,7 +149,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										return components.HDivider(gtx, p.Border)
 									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows, snap.DebugState == app.DebugStopped)
+										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
 									}),
 								)
 							})

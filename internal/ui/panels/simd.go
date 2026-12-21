@@ -20,7 +20,7 @@ import (
 func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	regs := snap.Debug.SIMD
-	canEdit := snap.DebugState == app.DebugStopped
+	canEdit := snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0
 
 	if !canEdit {
 		s.simdEditReg = ""

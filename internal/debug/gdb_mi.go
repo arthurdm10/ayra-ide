@@ -752,7 +752,11 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 		s.atHistoryStart = false
 	}
 	s.lastExecSingle = !reverse && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
+	single := s.lastExecSingle
 	s.recordMu.Unlock()
+	if single {
+		s.stopRecordingBeforeUnrecordable()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
 	cancel()

@@ -83,18 +83,20 @@ func (h *stopHistory) push(e StopHistoryEntry) {
 		h.nextSeq = e.Seq
 	}
 	if len(h.buf) >= maxStopHistory {
-		copy(h.buf, h.buf[1:])
-		h.buf[len(h.buf)-1] = e
+		// A full ring gets a fresh array, never an in-place shift: views handed
+		// out by entries() keep reading the old, unchanged one.
+		h.buf = append(slices.Clone(h.buf[1:]), e)
 		return
 	}
 	h.buf = append(h.buf, e)
 }
 
-// entries returns the buffered stops oldest first. Entries are immutable once
-// pushed (push deep-copies the snapshot), so callers share their slices and
-// the per-frame UI snapshot stays cheap.
+// entries returns the buffered stops oldest first without copying: entries are
+// immutable once pushed (push deep-copies the snapshot), append only writes past
+// the returned length, and a full ring is replaced rather than shifted, so the
+// view stays valid while stops keep arriving. Callers must not modify it.
 func (h *stopHistory) entries() []StopHistoryEntry {
-	return slices.Clone(h.buf)
+	return h.buf[:len(h.buf):len(h.buf)]
 }
 
 func (h *stopHistory) inlaysForDoc(docID string) map[int]string {
@@ -259,7 +261,10 @@ func (c *Controller) HistoryStepForward() {
 // HistorySelect jumps the read-only history view to entry index idx.
 func (c *Controller) HistorySelect(idx int) {
 	c.mu.Lock()
-	if idx >= 0 && idx < len(c.history.buf) {
+	switch {
+	case idx == len(c.history.buf)-1: // the newest stop is the live one
+		c.historyCursor = -1
+	case idx >= 0 && idx < len(c.history.buf):
 		c.historyCursor = idx
 	}
 	c.mu.Unlock()

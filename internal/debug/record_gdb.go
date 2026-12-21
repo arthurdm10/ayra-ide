@@ -133,6 +133,29 @@ func (s *gdbSession) degradeRecording(ctx context.Context, msg string) {
 // degradeUnsupported downgrades recording after GDB refused to log an
 // instruction and returns the message shown to the user. fallback is used when
 // GDB's own text was not captured.
+// stopRecordingBeforeUnrecordable ends recording before a single forward step
+// onto an instruction GDB cannot log, so the step runs unrecorded instead of
+// failing mid-step (which wedges GDB 16–18). Stop history stays browsable.
+func (s *gdbSession) stopRecordingBeforeUnrecordable() {
+	s.recordMu.Lock()
+	active := s.recordMode == RecordFull
+	s.recordMu.Unlock()
+	if !active {
+		return
+	}
+	s.gatherMu.Lock()
+	insn := s.lastInsnText
+	s.gatherMu.Unlock()
+	if !unrecordableInsn(insn) {
+		return
+	}
+	msg := fmt.Sprintf("%s cannot be recorded by GDB; recording stopped before it ran; %s", mnemonicOf(insn), readOnlySuffix)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	s.degradeRecording(ctx, msg)
+	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
+}
+
 func (s *gdbSession) degradeUnsupported(fallback string) string {
 	s.recordMu.Lock()
 	detail := s.recordUnsupMsg

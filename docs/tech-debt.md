@@ -20,6 +20,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Ctrl+S`, `Ctrl+F5`, and `F5` still use the active tab. A key press handled in the same frame as a stop that switched tabs saves or runs the newly active file, not the one on screen. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
 - **Upgrade path:** pass the shown tab ID through these commands, like `UpdateTabContent` and `ToggleBreakpoint` take one now.
 
+## Unrecordable instructions are guarded from a known list
+
+- **Where:** `internal/debug/record.go` (`unrecordableInsn`), `internal/debug/record_gdb.go` (`stopRecordingBeforeUnrecordable`).
+- **What was done (Milestone 8):** GDB's `record full` refuses some instructions, and on GDB 16–18 the refusal leaves the thread unable to resume. A single step now reads the instruction about to run and, for the FMA family (`vfmadd`, `vfmsub`, `vfnmadd`, `vfnmsub`), stops recording before it executes. Stop history stays browsable read-only.
+- **Ceiling:** the list holds only the cases observed. Other refused instructions, and a `Continue`, `Step Out` or `Run to Cursor` that reaches any of them, still fail inside GDB; GDB 16–18 then cannot resume and the engine asks for a session restart. On GDB 12–15 every VEX instruction is refused, so recording ends at the first one (without wedging).
+- **Upgrade path:** ask GDB which opcodes `record full` supports (not exposed today), or single-step through `Continue` while recording and check each instruction.
+
 ## EOL history inlays are drawn as overlays
 
 - **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).

@@ -272,9 +272,9 @@ func (c *Controller) WriteMemoryBytes(addr uint64, data []byte) {
 		return
 	}
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] write memory requires a paused debug session")
+		c.AppendLog("[debug] write memory requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	dbg := c.dbg
@@ -306,9 +306,9 @@ func (c *Controller) WriteMemoryExpr(addrExpr, hexStr string) {
 		return
 	}
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] write memory requires a paused debug session")
+		c.AppendLog("[debug] write memory requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	expr := strings.TrimSpace(addrExpr)

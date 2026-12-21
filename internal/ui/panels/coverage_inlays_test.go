@@ -37,6 +37,7 @@ func TestCoverageGutterAndHistoryInlays(t *testing.T) {
 func TestPlaceInlays(t *testing.T) {
 	// Three source lines: "ab\n", "cd\n", "ef" (no trailing newline).
 	runes := []rune("ab\ncd\nef")
+	runeAt := func(i int) (rune, bool) { return runes[i], i >= 0 && i < len(runes) }
 	asc := fixed.I(10)
 	paras := []gutter.Paragraph{
 		{Index: 0, StartY: 12, Ascent: asc, RuneOff: 0, Runes: 3},
@@ -48,7 +49,7 @@ func TestPlaceInlays(t *testing.T) {
 	inlays := map[int]string{1: "← RAX=0x1", 3: "← RBX=0x2"}
 	size := image.Pt(300, 40) // line 3 (y=42) is below the visible rectangle
 
-	got := placeInlays(paras, runes, inlays, runeX, inlayGeom{gutterW: 20, gap: 16, minRoom: 24, size: size})
+	got := placeInlays(paras, runeAt, inlays, runeX, inlayGeom{gutterW: 20, gap: 16, minRoom: 24, size: size})
 	if len(got) != 1 || got[0].line1 != 1 {
 		t.Fatalf("placements = %+v, want only line 1 (line 3 is below the viewport)", got)
 	}
@@ -61,13 +62,13 @@ func TestPlaceInlays(t *testing.T) {
 	}
 
 	// An anchor with no room for text to the right is skipped, not clipped.
-	narrow := placeInlays(paras[:1], runes, inlays, runeX, inlayGeom{gutterW: 20, gap: 16, minRoom: 24, size: image.Pt(60, 40)})
+	narrow := placeInlays(paras[:1], runeAt, inlays, runeX, inlayGeom{gutterW: 20, gap: 16, minRoom: 24, size: image.Pt(60, 40)})
 	if len(narrow) != 0 {
 		t.Fatalf("narrow editor placements = %+v, want none", narrow)
 	}
 
 	// Scrolled viewport: paragraph y is relative to the viewport top.
-	scrolled := placeInlays(paras[1:2], runes, map[int]string{2: "← x"}, runeX, inlayGeom{minY: 20, gutterW: 20, gap: 16, minRoom: 24, size: size})
+	scrolled := placeInlays(paras[1:2], runeAt, map[int]string{2: "← x"}, runeX, inlayGeom{minY: 20, gutterW: 20, gap: 16, minRoom: 24, size: size})
 	if len(scrolled) != 1 || scrolled[0].pos.Y != 32-20-10 {
 		t.Fatalf("scrolled placement = %+v, want y %d", scrolled, 32-20-10)
 	}
@@ -84,7 +85,7 @@ func TestHistoryInlaysUseRealEditorGeometry(t *testing.T) {
 		t.Fatal("editor text view or visible paragraphs missing after a frame")
 	}
 	gutterW := s.editor.GutterWidth()
-	places := placeInlays(s.covGutter.visible, []rune(s.editor.Text()), map[int]string{1: "← RAX=0x1"},
+	places := placeInlays(s.covGutter.visible, func(i int) (rune, bool) { r, err := tv.ReadRuneAt(i); return r, err == nil }, map[int]string{1: "← RAX=0x1"},
 		func(r int) int { return int(tv.RuneCoords(r).X) },
 		inlayGeom{minY: s.covGutter.viewport.Min.Y, gutterW: gutterW, gap: 16, minRoom: 24, size: image.Pt(ts.w, ts.h)})
 	if len(places) != 1 || places[0].line1 != 1 {
@@ -101,4 +102,27 @@ func TestHistoryInlaysUseRealEditorGeometry(t *testing.T) {
 	ts.ops.Reset()
 	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
 	s.paintHistoryInlays(gtx, snap, image.Pt(ts.w, ts.h))
+}
+
+// Placement runs every frame while inlays show, so it may only touch the
+// visible lines: no copy of the document, whatever its length.
+func TestPlaceInlaysDoesNotScaleWithDocument(t *testing.T) {
+	paras := []gutter.Paragraph{{Index: 0, StartY: 12, Ascent: fixed.I(10), RuneOff: 0, Runes: 3}}
+	inlays := map[int]string{1: "← RAX=0x1"}
+	runeX := func(r int) int { return r * 8 }
+	size := image.Pt(300, 40)
+	measure := func(n int) float64 {
+		doc := make([]rune, n)
+		for i := range doc {
+			doc[i] = 'x'
+		}
+		doc[2] = '\n'
+		runeAt := func(i int) (rune, bool) { return doc[i], i >= 0 && i < len(doc) }
+		return testing.AllocsPerRun(50, func() {
+			placeInlays(paras, runeAt, inlays, runeX, inlayGeom{gutterW: 20, gap: 16, minRoom: 24, size: size})
+		})
+	}
+	if small, large := measure(100), measure(1_000_000); large > small {
+		t.Fatalf("allocations grew with document size: %v -> %v", small, large)
+	}
 }

@@ -55,9 +55,9 @@ func (c *Controller) SetSIMDFormat(f debug.SIMDFormat) {
 // active SIMD format.
 func (c *Controller) WriteSIMDLane(reg string, lane int, value string) {
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] edit SIMD lane requires a paused debug session")
+		c.AppendLog("[debug] edit SIMD lane requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	dbg := c.dbg
@@ -641,9 +641,9 @@ func (c *Controller) RunToAddress(addr uint64) {
 // on the paused debug target.
 func (c *Controller) WriteRegister(name string, value uint64) {
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] write register requires a paused debug session")
+		c.AppendLog("[debug] write register requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	dbg := c.dbg
@@ -659,9 +659,9 @@ func (c *Controller) WriteRegister(name string, value uint64) {
 // paused debug target.
 func (c *Controller) ToggleFlag(name string) {
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] toggle flag requires a paused debug session")
+		c.AppendLog("[debug] toggle flag requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	dbg := c.dbg
@@ -677,9 +677,9 @@ func (c *Controller) ToggleFlag(name string) {
 // execution on the paused debug target.
 func (c *Controller) SetNextInstruction(addr uint64) {
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] set next instruction requires a paused debug session")
+		c.AppendLog("[debug] set next instruction requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	dbg := c.dbg
@@ -699,9 +699,9 @@ func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
 		return
 	}
 	c.mu.Lock()
-	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil || c.historyCursor >= 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] set next instruction requires a paused debug session")
+		c.AppendLog("[debug] set next instruction requires the live paused debug session (return to Live to edit)")
 		return
 	}
 	targetLine := line0 + 1

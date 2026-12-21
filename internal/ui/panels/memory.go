@@ -37,7 +37,7 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 		}
 	}
 
-	if snap.DebugState == app.DebugStopped {
+	if snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0 {
 		if !s.memWriteInit {
 			s.memWriteInit = true
 			s.memWriteAddr.SetText(snap.MemoryExpr)
@@ -118,7 +118,7 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if snap.DebugState != app.DebugStopped {
+			if snap.DebugState != app.DebugStopped || snap.HistoryCursor >= 0 {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
