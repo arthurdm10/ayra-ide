@@ -152,6 +152,7 @@ type Controller struct {
 	closed        bool
 	cfg           config.Config
 	cfgVersion    uint64
+	cfgSaveQueued bool
 	assemblerList []toolchain.Kind
 	assemblerIdx  int
 	regFormat     RegisterFormat
@@ -449,6 +450,58 @@ func (c *Controller) UpdateConfig(fn func(*config.Config)) {
 		c.AppendLog(fmt.Sprintf("[config] failed to save settings: %v", saveErr))
 	}
 	c.notify()
+}
+
+// UpdateConfigDeferred applies fn like UpdateConfig but writes config.json on
+// a background goroutine, so key-repeat zoom never fsyncs on the frame loop.
+// The goroutine saves the newest config, so overlapping calls cannot persist
+// a stale one. The same restrictions on fn and on calls after Close apply.
+func (c *Controller) UpdateConfigDeferred(fn func(*config.Config)) {
+	if fn == nil {
+		return
+	}
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	next := c.cfg.Clone()
+	fn(&next)
+	c.cfg = config.Normalize(next)
+	c.cfgVersion++
+	if c.cfgPath != "" && !c.cfgSaveQueued {
+		c.cfgSaveQueued = true
+		c.wg.Go(c.saveLatestConfig)
+	}
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// saveLatestConfig persists the current configuration under saveMu, coalescing
+// overlapping UpdateConfigDeferred calls until no newer version is pending.
+func (c *Controller) saveLatestConfig() {
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+
+	for {
+		c.mu.Lock()
+		cfg, path, ver := c.cfg, c.cfgPath, c.cfgVersion
+		c.mu.Unlock()
+
+		if err := config.Save(path, cfg); err != nil {
+			c.AppendLog(fmt.Sprintf("[config] failed to save settings: %v", err))
+		}
+
+		c.mu.Lock()
+		if c.cfgVersion == ver {
+			c.cfgSaveQueued = false
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+	}
 }
 
 // AppendLog appends one or more lines to the console log buffer, capping the

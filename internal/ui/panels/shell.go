@@ -58,14 +58,14 @@ type Shell struct {
 	editorSplit    *components.SplitPane
 	inspectorSplit *components.SplitPane
 
-	editor           *gvcode.Editor
-	bpGutter         *BreakpointGutter
-	diagGutter       *DiagnosticGutter
-	settings         *SettingsModal
-	palette          *CommandPalette
+	editor     *gvcode.Editor
+	bpGutter   *BreakpointGutter
+	diagGutter *DiagnosticGutter
+	settings   *SettingsModal
+	palette    *CommandPalette
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
-	paletteChosen app.CommandID
+	paletteChosen    app.CommandID
 	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
@@ -162,7 +162,7 @@ type Shell struct {
 	keymapPreset string
 	// dispatchHook, when set by a test, receives each command a key routes to
 	// instead of dispatch running it.
-	dispatchHook  func(app.CommandID) bool
+	dispatchHook  func(app.CommandID)
 	cmdByKey      map[shortcut]app.CommandID
 	cmdFilters    []event.Filter
 	promptFilters []event.Filter
@@ -171,10 +171,13 @@ type Shell struct {
 	// Explorer, Registers, Stack/Memory/Disassembly and Console panels, and the
 	// last panel known to hold focus.
 	explorerFocus panelTag
-	regFocus      panelTag
-	subFocus      panelTag
-	consoleFocus  panelTag
-	lastPanel     panelID
+	// pressedTag is the panel tag a pointer press last landed on, until
+	// panelFrame hands the panel focus.
+	pressedTag   event.Tag
+	regFocus     panelTag
+	subFocus     panelTag
+	consoleFocus panelTag
+	lastPanel    panelID
 
 	// dimTh is th with header strips receded into the window background; panels
 	// that do not hold focus lay out with it under dim_unfocused. Rebuilt in
@@ -429,17 +432,17 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.Unsaved != nil {
 				return s.unsaved.Layout(gtx, s.th, *snap.Unsaved)
 			}
-				if s.settings.Open() {
-					return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
-				}
-				if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
-					// Run it next frame, once the editor is enabled and can take focus.
-					s.palette.Close()
-					s.paletteChosen = id
-					gtx.Execute(op.InvalidateCmd{})
-				}
-				return layout.Dimensions{Size: gtx.Constraints.Max}
-}),
+			if s.settings.Open() {
+				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
+			}
+			if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
+				// Run it next frame, once the editor is enabled and can take focus.
+				s.palette.Close()
+				s.paletteChosen = id
+				gtx.Execute(op.InvalidateCmd{})
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
 	)
 }
 
@@ -707,7 +710,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdDiagPrev:
 		s.ctrl.NextDiagnostic(-1)
 	case app.CmdZoomIn, app.CmdZoomOut, app.CmdZoomReset:
-		s.ctrl.UpdateConfig(func(c *config.Config) {
+		s.ctrl.UpdateConfigDeferred(func(c *config.Config) {
 			switch id {
 			case app.CmdZoomIn:
 				c.Accessibility.UIScale = config.StepUIScale(c.Accessibility.UIScale, 1)

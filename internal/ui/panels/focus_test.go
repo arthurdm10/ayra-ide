@@ -7,8 +7,12 @@ import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 
+	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/widget"
 )
 
 func TestCyclePanelWraps(t *testing.T) {
@@ -182,5 +186,74 @@ func TestDimThemeFollowsThemeChange(t *testing.T) {
 	}
 	if s.th == s.dimTh {
 		t.Error("s.th was left pointing at the dimmed theme")
+	}
+}
+
+func TestPointerPressFocusesPanel(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.focus(ts.shell.editor)
+
+	// Registers sits in the upper right of the default layout.
+	pos := f32.Pt(float32(ts.w)-60, 150)
+	ts.router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
+	)
+	ts.frame()
+	ts.frame()
+	ts.frame()
+	if ts.focused(ts.shell.editor) {
+		t.Fatal("click on a side panel left focus in the editor")
+	}
+	if got := ts.shell.lastPanel; got == panelEditor {
+		t.Errorf("lastPanel = editor after clicking a side panel")
+	}
+}
+
+func TestPanelFramePassesPointerEventsToChild(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	var btn widget.Clickable
+	clicked := false
+
+	render := func() {
+		ts.ops.Reset()
+		gtx := newTestLayoutContext(&ts.ops, &ts.router, 400, 200)
+		s.panelFrame(gtx, panelConsole, &s.consoleList, func(gtx layout.Context) layout.Dimensions {
+			if btn.Clicked(gtx) {
+				clicked = true
+			}
+			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		})
+		ts.router.Frame(&ts.ops)
+	}
+
+	render()
+	pos := f32.Pt(100, 100)
+	ts.router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
+	)
+	render()
+	if !clicked {
+		t.Fatal("pointer click inside panelFrame did not reach child widget")
+	}
+}
+
+func TestScrollEmptyPanelDoesNotCorruptOffset(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.activeInspectorTab = inspectorTabStack
+	ts.focus(&s.subFocus)
+
+	if s.stackList.Position.Count != 0 {
+		t.Fatalf("expected empty stack list, got Count=%d", s.stackList.Position.Count)
+	}
+	ts.press(key.NameDownArrow, 0)
+	ts.press(key.NamePageDown, 0)
+	if s.stackList.Position.Offset != 0 || s.stackList.Position.First != 0 {
+		t.Fatalf("scrolling empty list corrupted position: %+v", s.stackList.Position)
 	}
 }

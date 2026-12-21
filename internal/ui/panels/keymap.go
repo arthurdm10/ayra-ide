@@ -33,15 +33,15 @@ func parseKey(s string) (key.Name, key.Modifiers, error) {
 		case strings.HasPrefix(rest, "Alt+"):
 			mods |= key.ModAlt
 			rest = strings.TrimPrefix(rest, "Alt+")
-			default:
-				// A bare "+" is the plus key; any other "+" is a bad modifier.
-				if rest == "" || (len(rest) > 1 && strings.Contains(rest, "+")) {
-					return "", 0, fmt.Errorf("invalid key %q", s)
-				}
-				if rest == "Tab" {
-					return key.NameTab, mods, nil
-				}
-				return key.Name(rest), mods, nil
+		default:
+			// A bare "+" is the plus key; any other "+" is a bad modifier.
+			if rest == "" || (len(rest) > 1 && strings.Contains(rest, "+")) {
+				return "", 0, fmt.Errorf("invalid key %q", s)
+			}
+			if rest == "Tab" {
+				return key.NameTab, mods, nil
+			}
+			return key.Name(rest), mods, nil
 		}
 	}
 }

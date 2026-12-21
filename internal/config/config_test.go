@@ -430,6 +430,8 @@ func TestStepUIScale(t *testing.T) {
 		{"clamp min", 0.8, -1, 0.75},
 		{"nan", nan, 1, 1.1},
 		{"zero steps", 1.2, 0, 1.2},
+		{"in from floor", 0.75, 1, 0.8},
+		{"out from above floor", 0.85, -1, 0.8},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

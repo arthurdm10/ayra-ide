@@ -40,6 +40,7 @@ type CommandPalette struct {
 func NewCommandPalette() *CommandPalette {
 	p := &CommandPalette{rows: make([]widget.Clickable, len(app.Commands()))}
 	p.input.SingleLine = true
+	p.input.Submit = true
 	p.list.Axis = layout.Vertical
 	return p
 }
@@ -53,6 +54,7 @@ func (p *CommandPalette) Open() {
 	p.query = ""
 	p.selected = 0
 	p.matches = app.FilterCommands(app.Commands(), "")
+	p.list.ScrollTo(0)
 }
 
 // Close hides the palette without running anything.
@@ -61,7 +63,7 @@ func (p *CommandPalette) Close() { p.open = false }
 // IsOpen reports whether the palette is showing.
 func (p *CommandPalette) IsOpen() bool { return p.open }
 
-var paletteKeys = []key.Name{key.NameUpArrow, key.NameDownArrow, key.NameReturn, key.NameEnter}
+var paletteKeys = []key.Name{key.NameUpArrow, key.NameDownArrow}
 
 // pick returns the highlighted command, if any.
 func (p *CommandPalette) pick() (app.CommandID, bool) {
@@ -106,15 +108,16 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p
 		case key.NameDownArrow:
 			p.selected = min(p.selected+1, max(len(p.matches)-1, 0))
 			p.scrollToSelected()
-		default:
-			if id, ok := p.pick(); ok {
-				chosen, picked = id, true
-			}
 		}
 	}
+	submitted := false
 	for {
-		if _, ok := p.input.Update(gtx); !ok {
+		ev, ok := p.input.Update(gtx)
+		if !ok {
 			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			submitted = true
 		}
 	}
 	if q := p.input.Text(); q != p.query {
@@ -122,6 +125,11 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p
 		p.matches = app.FilterCommands(app.Commands(), q)
 		p.selected = 0
 		p.list.ScrollTo(0)
+	}
+	if submitted {
+		if id, ok := p.pick(); ok {
+			chosen, picked = id, true
+		}
 	}
 	for i := range p.matches {
 		if p.rows[i].Clicked(gtx) {
@@ -153,7 +161,7 @@ func (p *CommandPalette) scrollToSelected() {
 	case p.selected < first:
 		p.list.ScrollTo(p.selected)
 	case count > 0 && p.selected >= first+count-1:
-		p.list.ScrollTo(p.selected - count + 2)
+		p.list.ScrollTo(min(p.selected-count+2, p.selected))
 	}
 }
 

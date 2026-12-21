@@ -3,6 +3,7 @@ package panels
 import (
 	"math"
 	"testing"
+	"time"
 
 	"asm-ide/internal/config"
 	uitheme "asm-ide/internal/ui/theme"
@@ -24,9 +25,14 @@ func TestZoomShortcutsPersist(t *testing.T) {
 	if got := ts.scale(); !near(got, 1.2) {
 		t.Fatalf("UIScale after Ctrl+= x2 = %v, want 1.2", got)
 	}
-	saved, _, err := config.Load(ts.cfgPath)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	// The disk write runs on a background goroutine; wait for it.
+	var saved config.Config
+	for range 200 {
+		saved, _, _ = config.Load(ts.cfgPath)
+		if near(saved.Accessibility.UIScale, 1.2) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if !near(saved.Accessibility.UIScale, 1.2) {
 		t.Errorf("persisted UIScale = %v, want 1.2", saved.Accessibility.UIScale)

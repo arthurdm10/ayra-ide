@@ -189,3 +189,42 @@ func TestToolbarButtonsRouteThroughDispatch(t *testing.T) {
 		t.Errorf("assembler button left the assembler at %v", before)
 	}
 }
+
+func TestPaletteOpenResetsScroll(t *testing.T) {
+	ts := newTestShell(t, nil)
+	p := ts.shell.palette
+	openPalette(ts)
+
+	p.list.ScrollTo(10)
+	ts.frame()
+	if p.list.Position.First == 0 {
+		t.Fatalf("expected scrolled palette list before reopen, got First=0")
+	}
+
+	p.Close()
+	p.Open()
+	ts.frame()
+	if p.selected != 0 || p.list.Position.First != 0 {
+		t.Fatalf("Open() did not reset selection/scroll: selected=%d First=%d", p.selected, p.list.Position.First)
+	}
+}
+
+func TestPaletteSameFrameEditAndEnterPicksNewMatch(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	ts.focus(s.editor)
+	openPalette(ts)
+
+	ts.router.Queue(
+		key.EditEvent{Text: "zoom out"},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	ts.frame()
+	ts.frame()
+	if s.palette.IsOpen() {
+		t.Fatal("palette still open after EditEvent + Return")
+	}
+	if got := ts.scale(); got < 0.89 || got > 0.91 {
+		t.Fatalf("UIScale after same-frame 'zoom out' + Enter = %v, want 0.9", got)
+	}
+}

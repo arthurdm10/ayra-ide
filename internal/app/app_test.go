@@ -1244,6 +1244,54 @@ func TestControllerConcurrentUpdateConfigSnapshotAndClose(t *testing.T) {
 	}
 }
 
+func TestControllerUpdateConfigDeferredCoalescesBurst(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.json")
+
+	ctrl := NewController(
+		config.DefaultConfig(),
+		cfgPath,
+		filepath.Join(tmp, "themes"),
+		nil,
+		nil,
+		nil,
+	)
+
+	for i := range 20 {
+		scale := 1.0 + float32(i%5)*0.1
+		ctrl.UpdateConfigDeferred(func(cfg *config.Config) {
+			cfg.Accessibility.UIScale = scale
+			cfg.Theme = "gruvbox-dark"
+		})
+	}
+	ctrl.UpdateConfigDeferred(func(cfg *config.Config) {
+		cfg.Accessibility.UIScale = 1.7
+		cfg.Theme = "cvd-safe-dark"
+	})
+
+	ctrl.Close()
+
+	saved, _, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if saved.Theme != "cvd-safe-dark" {
+		t.Errorf("persisted theme = %q, want cvd-safe-dark", saved.Theme)
+	}
+	if saved.Accessibility.UIScale < 1.69 || saved.Accessibility.UIScale > 1.71 {
+		t.Errorf("persisted UIScale = %v, want 1.7", saved.Accessibility.UIScale)
+	}
+
+	// UpdateConfigDeferred after Close must be ignored.
+	versionAfterClose := ctrl.Snapshot().ConfigVersion
+	ctrl.UpdateConfigDeferred(func(cfg *config.Config) {
+		cfg.Theme = "should-not-apply"
+	})
+	if got := ctrl.Snapshot().ConfigVersion; got != versionAfterClose {
+		t.Fatalf("ConfigVersion changed after Close: got %d, want %d", got, versionAfterClose)
+	}
+}
+
 func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	tmp := t.TempDir()
 	wsDir := filepath.Join(tmp, "demo-proj")

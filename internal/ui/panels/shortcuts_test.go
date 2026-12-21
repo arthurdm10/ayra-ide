@@ -73,8 +73,8 @@ func (e *stubDebugEngine) RunToLocation(debug.Breakpoint) error {
 	e.stopped()
 	return nil
 }
-func (e *stubDebugEngine) RunToAddress(uint64) error               { return nil }
-func (e *stubDebugEngine) EvalConsole(string) error                { return nil }
+func (e *stubDebugEngine) RunToAddress(uint64) error { return nil }
+func (e *stubDebugEngine) EvalConsole(string) error  { return nil }
 func (e *stubDebugEngine) Stop() {
 	e.stops.Add(1)
 	e.mu.Lock()

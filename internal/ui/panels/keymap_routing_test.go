@@ -35,7 +35,7 @@ func TestEveryBindingRoutesFromEveryFocusTarget(t *testing.T) {
 		ts.startDebugSession()
 
 		var got []app.CommandID
-		s.dispatchHook = func(id app.CommandID) bool { got = append(got, id); return false }
+		s.dispatchHook = func(id app.CommandID) { got = append(got, id) }
 
 		targets := map[string]event.Tag{
 			"editor":       s.editor,

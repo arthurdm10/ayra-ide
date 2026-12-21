@@ -698,3 +698,33 @@ func TestSaveAsPromptSavesScratch(t *testing.T) {
 		t.Fatalf("kept.s = %q (err=%v), want %q", string(data), err, "kept content\n")
 	}
 }
+
+func TestExplorerErrorSwitchesToFilesTab(t *testing.T) {
+	t.Parallel()
+
+	snap := app.StateSnapshot{}
+	for _, tc := range []struct {
+		name  string
+		start explorerTab
+		call  func(e *ExplorerPanel)
+	}{
+		{"RequestNewFile from Outline", explorerTabOutline, func(e *ExplorerPanel) { e.RequestNewFile(snap) }},
+		{"RequestRename from Search", explorerTabSearch, func(e *ExplorerPanel) { e.RequestRename(snap) }},
+		{"Refresh from Outline", explorerTabOutline, func(e *ExplorerPanel) { e.Refresh(nil, snap) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			exp := NewExplorerPanel()
+			defer exp.Close()
+			exp.activeTab = tc.start
+
+			tc.call(exp)
+			if exp.activeTab != explorerTabFiles {
+				t.Errorf("activeTab = %d, want explorerTabFiles (%d)", exp.activeTab, explorerTabFiles)
+			}
+			if exp.inlineErr == "" {
+				t.Error("expected non-empty inlineErr")
+			}
+		})
+	}
+}

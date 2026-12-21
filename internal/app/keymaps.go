@@ -78,9 +78,9 @@ func GDBPanelBindings() []Binding { return append([]Binding(nil), gdbExtraBindin
 // command has none. UI labels read keys through it so a key is never written
 // down twice.
 func KeyFor(preset string, id CommandID) string {
-	for _, b := range Bindings(preset) {
-		if b.ID == id && !b.PanelOnly {
-			return b.Key
+	for _, c := range commands {
+		if c.ID == id {
+			return presetKey(preset, c)
 		}
 	}
 	return ""

@@ -502,6 +502,7 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 // share it so both give the same answer.
 func (e *ExplorerPanel) RequestNewFile(snap app.StateSnapshot) {
 	if snap.WorkspaceRoot == "" {
+		e.activeTab = explorerTabFiles
 		e.inlineErr = "Open a folder first to create a file."
 		return
 	}
@@ -512,6 +513,7 @@ func (e *ExplorerPanel) RequestNewFile(snap app.StateSnapshot) {
 // inline that a workspace file must be open.
 func (e *ExplorerPanel) RequestRename(snap app.StateSnapshot) {
 	if snap.ActiveRelPath == "" {
+		e.activeTab = explorerTabFiles
 		e.inlineErr = "Open a workspace file to rename."
 		return
 	}
@@ -522,6 +524,7 @@ func (e *ExplorerPanel) RequestRename(snap app.StateSnapshot) {
 // be open first.
 func (e *ExplorerPanel) Refresh(ctrl *app.Controller, snap app.StateSnapshot) {
 	if snap.WorkspaceRoot == "" {
+		e.activeTab = explorerTabFiles
 		e.inlineErr = "Open a folder first to refresh."
 		return
 	}

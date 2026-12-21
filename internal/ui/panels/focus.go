@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -93,6 +94,15 @@ var panelScrollKeys = []key.Name{
 // brings its own focus target and keys, so only its dimming and ring apply.
 func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w layout.Widget) layout.Dimensions {
 	focused := s.focusedPanel(gtx)
+	// A press landed in this panel last frame. Widgets in it that take focus
+	// have done so by now; when none did, the panel region takes it.
+	if s.pressedTag != nil && s.pressedTag == s.panelTag(id) {
+		s.pressedTag = nil
+		if focused != id {
+			s.focusPanel(gtx, id)
+			focused = id
+		}
+	}
 	orig := s.th
 	dimmed := orig.DimUnfocused && id != focused
 	if dimmed {
@@ -107,7 +117,9 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	tag := s.panelTag(id)
 	defer clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops).Pop()
 	if id != panelEditor {
+		pass := pointer.PassOp{}.Push(gtx.Ops)
 		event.Op(gtx.Ops, tag)
+		pass.Pop()
 		s.handlePanelKeys(gtx, tag, list)
 	}
 	if gtx.Focused(tag) || (s.th.DimUnfocused && id == s.lastPanel) {
@@ -116,10 +128,11 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	return dims
 }
 
-// handlePanelKeys accepts focus for tag and scrolls list on navigation keys.
+// handlePanelKeys accepts focus for tag, notes pointer presses so a click
+// moves the panel's focus, and scrolls list on navigation keys.
 func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.List) {
-	filters := make([]event.Filter, 0, len(panelScrollKeys)+1)
-	filters = append(filters, key.FocusFilter{Target: tag})
+	filters := make([]event.Filter, 0, len(panelScrollKeys)+2)
+	filters = append(filters, key.FocusFilter{Target: tag}, pointer.Filter{Target: tag, Kinds: pointer.Press})
 	for _, n := range panelScrollKeys {
 		filters = append(filters, key.Filter{Focus: tag, Name: n})
 	}
@@ -128,11 +141,18 @@ func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.
 		if !ok {
 			return
 		}
-		ke, ok := ev.(key.Event)
-		if !ok || ke.State != key.Press || list == nil {
+		if pe, ok := ev.(pointer.Event); ok {
+			if pe.Kind == pointer.Press {
+				s.pressedTag = tag
+				gtx.Execute(op.InvalidateCmd{})
+			}
 			continue
 		}
-		page := float32(max(list.Position.Count, 1))
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press || list == nil || list.Position.Count == 0 {
+			continue
+		}
+		page := float32(list.Position.Count)
 		switch ke.Name {
 		case key.NameUpArrow:
 			list.ScrollBy(-1)
