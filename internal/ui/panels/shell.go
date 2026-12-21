@@ -25,6 +25,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode"
+	"github.com/oligo/gvcode/addons/completion"
 	"github.com/oligo/gvcode/gutter/providers"
 	gvwidget "github.com/oligo/gvcode/widget"
 )
@@ -67,6 +68,23 @@ type Shell struct {
 	revealSeq        uint64
 	syntaxFlavor     lang.SyntaxFlavor
 	syntaxAsm        toolchain.Kind
+
+	// Language intelligence state (Milestone 5)
+	completion         *completion.DefaultCompletion
+	hoverActive        bool
+	hoverDoc           lang.HoverDoc
+	hoverPos           image.Point
+	sigHelpActive      bool
+	sigHelp            lang.SigHelp
+	regHighlightFamily string
+	regHighlightCount  int
+	lastCaretStart     int
+	lastCaretEnd       int
+	lastCaretText      string
+	syscallCacheText   string
+	syscallCacheFlavor lang.SyntaxFlavor
+	syscallHints       []lang.SyscallHint
+	activeSyscallLabel string
 
 	// Toolbar, editor & console controls
 	btnRun          widget.Clickable
@@ -206,6 +224,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap()
 
 	s.applyEditorStyle(snap.Config)
+	dc := &completion.DefaultCompletion{Editor: ed}
+	ed.WithOptions(gvcode.WithAutoCompletion(dc))
+	policy := &asmTriggerPolicy{shell: s}
+	_ = dc.AddCompletor(&asmCompletor{shell: s, policy: policy}, newAsmCompletionPopup(s, dc))
+	s.completion = dc
+
 	s.editor.SetText(snap.ActiveContent)
 	s.loadedDocVersion = snap.DocVersion
 	s.loadedTabID = snap.ActiveTabID
@@ -248,12 +272,18 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if !ok {
 				break
 			}
-			if _, changed := evt.(gvcode.ChangeEvent); changed {
+			switch e := evt.(type) {
+			case gvcode.ChangeEvent:
 				text := s.editor.Text()
 				s.ctrl.UpdateTabContent(s.loadedTabID, text)
 				s.rehighlight()
 				s.refreshSyntaxFlavor(snap.Assembler)
+				s.clearHover()
 				edChanged = true
+			case gvcode.HoverEvent:
+				s.handleHoverEvent(e, snap)
+			case gvcode.SelectEvent:
+				s.clearHover()
 			}
 		}
 		if edChanged {
@@ -379,6 +409,8 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.bpGutter.SetTabID(s.loadedTabID)
 		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
+		s.clearHover()
+		s.lastCaretText = ""
 		return true
 	}
 	if snap.Assembler != s.syntaxAsm {
@@ -432,6 +464,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			switch {
 			case s.settings.Open():
 				s.settings.SetOpen(false)
+			case s.hoverActive || s.sigHelpActive:
+				s.clearHover()
+				s.sigHelpActive = false
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.explorer != nil:
@@ -514,6 +549,13 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			return false
 		}
 		s.ctrl.NewScratchTab("")
+	case app.CmdGotoDefinition:
+		caret, _ := s.editor.Selection()
+		return s.ctrl.GotoDefinition(s.loadedTabID, caret)
+	case app.CmdFindReferences:
+		caret, _ := s.editor.Selection()
+		s.ctrl.FindReferences(s.loadedTabID, caret)
+		return true
 	default:
 		return false
 	}

@@ -1,0 +1,294 @@
+package panels
+
+import (
+	"fmt"
+	"image"
+	"strings"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/lang"
+	"asm-ide/internal/ui/components"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"github.com/oligo/gvcode"
+	gvcolor "github.com/oligo/gvcode/color"
+	"github.com/oligo/gvcode/textstyle/decoration"
+)
+
+const regHighlightSource = "asm-reg-highlight"
+
+func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
+	if ev.IsCancel {
+		s.hoverActive = false
+		return
+	}
+	text := s.editor.Text()
+	runeOff := ev.Pos.Runes
+	if runeOff <= 0 && ev.Pos.Line > 0 {
+		runeOff = lineColToRuneOff(text, ev.Pos.Line+1, ev.Pos.Column+1)
+	}
+
+	var liveRegs map[string]lang.LiveRegister
+	if snap.DebugState == app.DebugStopped && len(snap.Debug.Registers) > 0 {
+		liveRegs = make(map[string]lang.LiveRegister, len(snap.Debug.Registers))
+		for _, r := range snap.Debug.Registers {
+			liveRegs[strings.ToLower(r.Name)] = lang.LiveRegister{
+				Value:     r.Value,
+				PrevValue: r.PrevValue,
+				Changed:   r.Changed,
+			}
+		}
+	}
+
+	idx := s.ctrl.WorkspaceIndex()
+	symLookup := func(name string) (kind, location, comment, lineText string, ok bool) {
+		sym, found := idx.LookupSymbol(s.loadedTabID, name)
+		if !found {
+			return "", "", "", "", false
+		}
+		return sym.Kind.String(), fmt.Sprintf("%s:%d", sym.DocID, sym.Line), sym.Comment, sym.LineText, true
+	}
+
+	doc, ok := lang.HoverAt(text, runeOff, s.syntaxFlavor, liveRegs, symLookup)
+	if !ok {
+		s.hoverActive = false
+		return
+	}
+	s.hoverActive = true
+	s.hoverDoc = doc
+	s.hoverPos = ev.PixelOff
+}
+
+func (s *Shell) clearHover() {
+	s.hoverActive = false
+}
+
+func (s *Shell) updateCaretIntelligence() {
+	text := s.editor.Text()
+	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor {
+		s.syscallCacheText = text
+		s.syscallCacheFlavor = s.syntaxFlavor
+		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor)
+	}
+
+	line0, _ := s.editor.CaretPos()
+	if h, ok := lang.SyscallHintAtLine(s.syscallHints, line0+1); ok {
+		s.activeSyscallLabel = fmt.Sprintf("syscall %d → %s", h.Spec.Number, h.Spec.ShortLabel)
+	} else {
+		s.activeSyscallLabel = ""
+	}
+
+	caretStart, caretEnd := s.editor.Selection()
+	if caretStart != s.lastCaretStart || caretEnd != s.lastCaretEnd || text != s.lastCaretText {
+		s.lastCaretStart = caretStart
+		s.lastCaretEnd = caretEnd
+		s.lastCaretText = text
+		s.applyRegisterHighlights(text, caretStart, caretEnd)
+	}
+
+	if s.completion != nil && s.completion.IsActive() {
+		s.sigHelpActive = false
+		return
+	}
+	sh, ok := lang.SignatureHelp(text, caretStart, s.syntaxFlavor)
+	s.sigHelpActive = ok
+	if ok {
+		s.sigHelp = sh
+	}
+}
+
+func (s *Shell) applyRegisterHighlights(text string, caretStart, caretEnd int) {
+	s.editor.ClearDecorations(regHighlightSource)
+	s.regHighlightFamily = ""
+	s.regHighlightCount = 0
+	if caretStart != caretEnd {
+		return
+	}
+	fam, spans := lang.RegisterOccurrences(text, caretStart)
+	if fam == "" || len(spans) == 0 {
+		return
+	}
+	p := s.th.Palette
+	decs := make([]decoration.Decoration, len(spans))
+	for i, sp := range spans {
+		decs[i] = decoration.Decoration{
+			Source:   regHighlightSource,
+			Priority: 1,
+			Start:    sp.Start,
+			End:      sp.End,
+			Background: &decoration.Background{
+				Color: gvcolor.MakeColor(p.SelectionBg),
+			},
+			Border: &decoration.Border{
+				Color: gvcolor.MakeColor(p.Register),
+			},
+		}
+	}
+	_ = s.editor.AddDecorations(decs...)
+	s.regHighlightFamily = fam
+	s.regHighlightCount = len(spans)
+}
+
+func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
+	if !s.hoverActive {
+		return
+	}
+	p := s.th.Palette
+	doc := s.hoverDoc
+	pos := s.hoverPos.Add(image.Point{X: gtx.Dp(unit.Dp(8)), Y: gtx.Dp(unit.Dp(20))})
+
+	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(460)))
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				r := clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(unit.Dp(4)))
+				paint.FillShape(gtx.Ops, p.PanelBg, r.Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, p.Border, clip.Stroke{Path: r.Path(gtx.Ops), Width: float32(gtx.Dp(unit.Dp(1)))}.Op())
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					var rows []layout.FlexChild
+					header := []layout.FlexChild{
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionEditor, font.Bold, doc.Title)
+							l.Color = p.Mnemonic
+							return l.Layout(gtx)
+						}),
+					}
+					for _, b := range doc.Badges {
+						badge := b
+						bg := p.Accent
+						if badge == "UNUSUAL" || badge == "RING 0" {
+							bg = p.Warning
+						} else if badge == "CHANGED" {
+							bg = p.RegChanged
+						}
+						header = append(header,
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Pill(gtx, s.th, config.SectionWorkspace, badge, p.Bg, bg)
+							}),
+						)
+					}
+					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, header...)
+					}))
+					if doc.Subtitle != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, doc.Subtitle)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}))
+					}
+					if doc.LiveValue != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionEditor, font.SemiBold, "Live: "+doc.LiveValue)
+							l.Color = p.Success
+							return l.Layout(gtx)
+						}))
+					}
+					if doc.SyscallHint != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.SemiBold, "Syscall: "+doc.SyscallHint)
+							l.Color = p.Warning
+							return l.Layout(gtx)
+						}))
+					}
+					if doc.Summary != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, doc.Summary)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}))
+					}
+					if len(doc.Forms) > 0 {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionEditor, font.Normal, strings.Join(doc.Forms[:min(len(doc.Forms), 4)], "\n"))
+							l.Color = p.Register
+							return l.Layout(gtx)
+						}))
+					}
+					if doc.Flags != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, "Flags: "+doc.Flags)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}))
+					}
+					if doc.DocURL != "" {
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.Normal, doc.DocURL)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+				})
+			},
+		)
+	})
+}
+
+func (s *Shell) layoutSigHelpOverlay(gtx layout.Context) {
+	if !s.sigHelpActive || s.hoverActive {
+		return
+	}
+	p := s.th.Palette
+	sh := s.sigHelp
+	cf := s.editor.CaretCoords()
+	pos := image.Pt(int(cf.X), int(cf.Y))
+	if pos.Y > gtx.Dp(unit.Dp(36)) {
+		pos.Y -= gtx.Dp(unit.Dp(32))
+	} else {
+		pos.Y += gtx.Dp(unit.Dp(22))
+	}
+
+	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(520)))
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				r := clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(unit.Dp(4)))
+				paint.FillShape(gtx.Ops, p.PanelBg, r.Op(gtx.Ops))
+				paint.FillShape(gtx.Ops, p.Accent, clip.Stroke{Path: r.Path(gtx.Ops), Width: float32(gtx.Dp(unit.Dp(1)))}.Op())
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					label := fmt.Sprintf("%s  [arg %d]", sh.Forms[0], sh.ActiveParam+1)
+					l := s.th.Label(config.SectionEditor, font.SemiBold, label)
+					l.Color = p.Text
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			},
+		)
+	})
+}
+
+func lineColToRuneOff(src string, line1, col1 int) int {
+	if line1 <= 1 && col1 <= 1 {
+		return 0
+	}
+	curLine := 1
+	curCol := 1
+	runeOff := 0
+	for _, r := range src {
+		if curLine == line1 && curCol == col1 {
+			return runeOff
+		}
+		if r == '\n' {
+			curLine++
+			curCol = 1
+		} else {
+			curCol++
+		}
+		runeOff++
+	}
+	return runeOff
+}

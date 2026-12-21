@@ -107,6 +107,9 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						line, col := s.editor.CaretPos()
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.applyReveal(gtx, snap)
+						s.updateCaretIntelligence()
+						s.layoutSigHelpOverlay(gtx)
+						s.layoutHoverOverlay(gtx)
 						if l, c := s.editor.CaretPos(); l != line || c != col {
 							gtx.Execute(op.InvalidateCmd{})
 						}
@@ -165,6 +168,14 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 							l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
 							l.Color = p.Warning
 							return l.Layout(gtx)
+						}),
+					)
+				}
+				if s.activeSyscallLabel != "" {
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.Pill(gtx, s.th, config.SectionWorkspace, s.activeSyscallLabel, p.PanelBg, p.Accent)
 						}),
 					)
 				}
