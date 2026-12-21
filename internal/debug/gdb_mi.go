@@ -275,7 +275,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 	// A bad breakpoint must not keep the program from starting.
 	if err := s.setBreakpoints(ctx, spec.Breakpoints); err != nil {
-		s.emit(Event{Kind: EventOutput, Text: "breakpoint " + err.Error() + "\n"})
+		s.emit(Event{Kind: EventOutput, Text: breakpointWarning(err)})
 	}
 
 	if spec.WorkDir != "" {
@@ -490,6 +490,12 @@ func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 		return ErrNotActive
 	}
 	return s.setBreakpoints(context.Background(), bps)
+}
+
+// breakpointWarning formats joined breakpoint failures as output text with
+// every line labeled, since each one names a different breakpoint.
+func breakpointWarning(err error) string {
+	return "breakpoint " + strings.ReplaceAll(err.Error(), "\n", "\nbreakpoint ") + "\n"
 }
 
 // setBreakpoints applies bps as SetBreakpoints describes, each command

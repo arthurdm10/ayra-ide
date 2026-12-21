@@ -2474,3 +2474,25 @@ func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
 		t.Fatalf("LaunchSpec.Breakpoints after folder switch = %v, want none", bps)
 	}
 }
+
+func TestBreakpointToggleDuringStartingUpdatesEngine(t *testing.T) {
+	tmp := t.TempDir()
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
+	dbg := &fakeDebugEngine{available: true} // no entry stop: the session stays DebugStarting
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "launched, post-launch sync done", func() bool {
+		_, n := dbg.lastBreakpoints()
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStarting && n == 1
+	})
+
+	ctrl.ToggleBreakpoint(4)
+	want := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 5}}
+	waitUntil(t, 2*time.Second, "SetBreakpoints with the toggled set", func() bool {
+		got, n := dbg.lastBreakpoints()
+		return n == 2 && slices.Equal(got, want)
+	})
+}

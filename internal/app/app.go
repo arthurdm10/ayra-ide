@@ -145,7 +145,7 @@ type Controller struct {
 	debugBuild    *toolchain.BuildResult
 
 	// The launched session's source mapping (see launchBreakpoints and
-	// docForFile). Valid while debugState is DebugStopped or DebugRunning.
+	// docForFile). Valid while debugBuild is non-nil.
 	debugBuiltID   string
 	debugBuiltPath string
 	debugRoot      string

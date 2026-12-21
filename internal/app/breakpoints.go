@@ -10,9 +10,8 @@ import (
 )
 
 // ToggleBreakpoint toggles a breakpoint on 0-based editor line line0 of the
-// active document, stored as a 1-based source line. While a session is
-// stopped or running, the debugger's breakpoints are updated in the
-// background. Negative line numbers are ignored.
+// active document, stored as a 1-based source line. While a launched session
+// lives, the debugger's breakpoints are updated in the background. Negative line numbers are ignored.
 func (c *Controller) ToggleBreakpoint(line0 int) {
 	if line0 < 0 {
 		return
@@ -34,7 +33,9 @@ func (c *Controller) ToggleBreakpoint(line0 int) {
 		}
 		set[line1] = struct{}{}
 	}
-	if !c.closed && (c.debugState == DebugStopped || c.debugState == DebugRunning) {
+	// debugBuild is set exactly while a launched session lives, including
+	// the DebugStarting stretch before its first event.
+	if !c.closed && c.debugBuild != nil {
 		gen := c.debugGen
 		c.wg.Go(func() { c.syncBreakpoints(gen) })
 	}

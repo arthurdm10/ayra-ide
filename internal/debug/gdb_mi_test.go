@@ -276,3 +276,11 @@ func TestExitEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestBreakpointWarningLabelsEveryLine(t *testing.T) {
+	err := errors.Join(errors.New("/a.s:1: No source file named /a.s."), errors.New("/b.s:2: No line 2 in file \"/b.s\"."))
+	want := "breakpoint /a.s:1: No source file named /a.s.\nbreakpoint /b.s:2: No line 2 in file \"/b.s\".\n"
+	if got := breakpointWarning(err); got != want {
+		t.Fatalf("breakpointWarning() = %q, want %q", got, want)
+	}
+}
