@@ -106,6 +106,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// when the caret moves here or the bar shows a stale Ln/Col.
 						line, col := s.editor.CaretPos()
 						dims := s.editor.Layout(gtx, s.th.Shaper)
+						s.applyReveal(gtx, snap)
 						if l, c := s.editor.CaretPos(); l != line || c != col {
 							gtx.Execute(op.InvalidateCmd{})
 						}

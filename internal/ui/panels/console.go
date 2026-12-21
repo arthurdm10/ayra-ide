@@ -3,13 +3,16 @@ package panels
 import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
 	"errors"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -72,8 +75,41 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 						if n := len(snap.Logs); n > 0 && !s.consoleList.Position.BeforeEnd {
 							s.consoleList.ScrollTo(n - 1)
 						}
+						for len(s.diagRows) < len(snap.Diagnostics) {
+							s.diagRows = append(s.diagRows, widget.Clickable{})
+						}
+						diagIdxByLog := diagRowIndex(snap)
 						return material.List(s.th.Material, &s.consoleList).Layout(gtx, len(snap.Logs), func(gtx layout.Context, i int) layout.Dimensions {
 							line := snap.Logs[i]
+							if di, ok := diagIdxByLog[i]; ok {
+								d := snap.Diagnostics[di]
+								fg := p.Danger
+								if d.Severity == toolchain.SeverityWarning {
+									fg = p.Warning
+								}
+								l := s.th.Label(config.SectionConsole, font.Normal, line)
+								l.Color = fg
+								if d.DocID == "" {
+									return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, l.Layout)
+								}
+								btn := &s.diagRows[di]
+								return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return layout.Background{}.Layout(gtx,
+											func(gtx layout.Context) layout.Dimensions {
+												sz := gtx.Constraints.Min
+												if gtx.Focused(btn) {
+													strokeInsetRect(gtx.Ops, sz, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+												}
+												defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
+												pointer.CursorPointer.Add(gtx.Ops)
+												return layout.Dimensions{Size: sz}
+											},
+											l.Layout,
+										)
+									})
+								})
+							}
 							l := s.th.Label(config.SectionConsole, font.Normal, line)
 							switch {
 							case strings.HasPrefix(line, "│ "):

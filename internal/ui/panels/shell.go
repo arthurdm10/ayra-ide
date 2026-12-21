@@ -55,6 +55,7 @@ type Shell struct {
 	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
+	revealSeq        uint64
 	syntaxFlavor     lang.SyntaxFlavor
 	syntaxAsm        toolchain.Kind
 
@@ -86,6 +87,7 @@ type Shell struct {
 	regList     widget.List
 	stackList   widget.List
 	consoleList widget.List
+	diagRows    []widget.Clickable
 }
 
 // NewShell constructs a Shell connected to ctrl and fonts, initializing the
@@ -403,6 +405,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.StepDebug("ni")
 	case app.CmdStepInto:
 		s.ctrl.StepDebug("si")
+	case app.CmdDiagNext:
+		s.ctrl.NextDiagnostic(1)
+	case app.CmdDiagPrev:
+		s.ctrl.NextDiagnostic(-1)
 	case app.CmdConsoleFocus:
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false
@@ -498,6 +504,12 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	if s.btnClearLogs.Clicked(gtx) {
 		s.ctrl.ClearLogs()
 		changed = true
+	}
+	for i := range s.diagRows {
+		if s.diagRows[i].Clicked(gtx) {
+			s.ctrl.GotoDiagnostic(i)
+			changed = true
+		}
 	}
 
 	return changed
