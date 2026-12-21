@@ -79,6 +79,7 @@ make vet                  # runs go vet
 
 ## Documentation
 
+* [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, session persistence, and shortcuts.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Changelog](CHANGELOG.md) — user-visible changes.

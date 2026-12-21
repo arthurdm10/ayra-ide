@@ -1,0 +1,25 @@
+# Keyboard shortcuts
+
+Shortcuts work while the code editor has focus. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
+
+| Key | Command | ID |
+| --- | --- | --- |
+| `Ctrl+F5` | Run | `run.run` |
+| `F5` | Start Debugging / Continue | `debug.continue` |
+| `Shift+F5` | Stop | `debug.stop` |
+| `Ctrl+Shift+F5` | Restart Debugging | `debug.restart` |
+| `F6` | Interrupt | `debug.interrupt` |
+| `F9` | Toggle Breakpoint | `debug.toggleBreakpoint` |
+| `F10` | Step Over (ni) | `debug.stepOver` |
+| `F11` | Step Into (si) | `debug.stepInto` |
+| `Ctrl+`` | Focus Program Input | `console.focus` |
+| `Ctrl+S` | Save | `file.save` |
+| `Ctrl+W` | Close Tab | `tab.close` |
+| `Ctrl+N` | New Scratch Tab | `tab.new` |
+| `Ctrl+,` | Settings | `settings.toggle` |
+
+## Contextual keys
+
+- `Escape` closes Settings and the explorer or unsaved-changes prompts. In Program Input it returns focus to the editor.
+- `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
+- While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.

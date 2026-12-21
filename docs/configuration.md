@@ -222,12 +222,6 @@ asm-ide [folder|file]
 * **`asm-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
 * **`asm-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 
-### Workspace & Editor Shortcuts
+### Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+S` | Save the active workspace file atomically. |
-| `Ctrl+W` | Close the active tab (inactive while an Explorer prompt or Settings modal is open). |
-| `Ctrl+N` | Open a new scratch tab (inactive while an Explorer prompt or Settings modal is open). |
-| `Ctrl+,` | Toggle the live Settings modal. |
-| `Escape` | Dismiss the Settings modal or an open inline Explorer prompt. |
+See [Keyboard Shortcuts](shortcuts.md) for every key and the guards that disable it while a prompt or the Settings modal is open.

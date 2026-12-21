@@ -75,6 +75,13 @@ type Shell struct {
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
 
+	// Shortcut table built once from app.Commands: the chord to command
+	// lookup, the key filters, and the subset used while an explorer prompt
+	// owns Ctrl+W and Ctrl+N as text keys.
+	cmdByKey      map[shortcut]app.CommandID
+	cmdFilters    []event.Filter
+	promptFilters []event.Filter
+
 	// Scrollable panel lists
 	regList     widget.List
 	stackList   widget.List
@@ -136,6 +143,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
+	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap()
 
 	s.applyEditorStyle(snap.Config)
 	s.editor.SetText(snap.ActiveContent)
@@ -310,18 +318,9 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) {
 }
 
 func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool {
-	promptOpen := s.explorer != nil && s.explorer.mode != explorerModeNone
-	filters := make([]event.Filter, 0, 5)
-	filters = append(filters,
-		key.Filter{Name: ",", Required: key.ModCtrl},
-		key.Filter{Name: key.NameEscape},
-		key.Filter{Name: "S", Required: key.ModCtrl},
-	)
-	if !promptOpen {
-		filters = append(filters,
-			key.Filter{Name: "W", Required: key.ModCtrl},
-			key.Filter{Name: "N", Required: key.ModCtrl},
-		)
+	filters := s.cmdFilters
+	if s.explorerPromptOpen() {
+		filters = s.promptFilters
 	}
 
 	changed := false
@@ -343,10 +342,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			}
 			continue
 		}
-		switch ke.Name {
-		case ",":
-			s.settings.Toggle()
-		case key.NameEscape:
+		if ke.Name == key.NameEscape {
+			// Escape is a contextual dismiss, not a command.
 			if s.settings.Open() {
 				s.settings.SetOpen(false)
 			} else if gtx.Focused(&s.consoleInput) {
@@ -354,31 +351,75 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			} else if s.explorer != nil {
 				s.explorer.ClosePrompt()
 			}
-		case "S":
-			if s.settings.Open() {
-				continue
-			}
-			s.saveActiveTab()
-			changed = true
-		case "W":
-			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
-				continue
-			}
-			// Refresh even when the close is held back, so the
-			// unsaved-changes prompt opens on this frame.
-			s.ctrl.CloseTab(snap.ActiveTabID)
-			snap = s.ctrl.Snapshot()
-			changed = true
-		case "N":
-			if s.settings.Open() || (s.explorer != nil && s.explorer.mode != explorerModeNone) {
-				continue
-			}
-			s.ctrl.NewScratchTab("")
+			continue
+		}
+		if id, ok := s.cmdByKey[shortcut{ke.Name, ke.Modifiers}]; ok && s.dispatch(gtx, id, snap) {
 			snap = s.ctrl.Snapshot()
 			changed = true
 		}
 	}
 	return changed
+}
+
+func (s *Shell) explorerPromptOpen() bool {
+	return s.explorer != nil && s.explorer.mode != explorerModeNone
+}
+
+// dispatch runs command id against the controller and reports whether state
+// changed. With Settings open only settings.toggle acts. gtx is needed for
+// console.focus, the one command that moves UI focus.
+func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSnapshot) bool {
+	if s.settings.Open() && id != app.CmdSettingsToggle {
+		return false
+	}
+	switch id {
+	case app.CmdSettingsToggle:
+		s.settings.Toggle()
+	case app.CmdRun:
+		s.ctrl.RunBuildAndExec(s.editor.Text())
+	case app.CmdDebugContinue:
+		switch snap.DebugState {
+		case app.DebugIdle:
+			s.ctrl.StartDebug(s.editor.Text())
+		case app.DebugStopped:
+			s.ctrl.StepDebug("continue")
+		default:
+			return false
+		}
+	case app.CmdDebugStop:
+		s.ctrl.StopDebug()
+	case app.CmdDebugRestart:
+		s.ctrl.RestartDebug(s.editor.Text())
+	case app.CmdDebugInterrupt:
+		s.ctrl.InterruptDebug()
+	case app.CmdToggleBreakpoint:
+		line, _ := s.editor.CaretPos()
+		s.ctrl.ToggleBreakpoint(line)
+	case app.CmdStepOver:
+		s.ctrl.StepDebug("ni")
+	case app.CmdStepInto:
+		s.ctrl.StepDebug("si")
+	case app.CmdConsoleFocus:
+		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
+		return false
+	case app.CmdFileSave:
+		s.saveActiveTab()
+	case app.CmdTabClose:
+		if s.explorerPromptOpen() {
+			return false
+		}
+		// Refresh even when the close is held back, so the
+		// unsaved-changes prompt opens on this frame.
+		s.ctrl.CloseTab(snap.ActiveTabID)
+	case app.CmdTabNew:
+		if s.explorerPromptOpen() {
+			return false
+		}
+		s.ctrl.NewScratchTab("")
+	default:
+		return false
+	}
+	return id != app.CmdSettingsToggle
 }
 
 // resolveUnsaved answers the unsaved-changes prompt, reporting a failed save

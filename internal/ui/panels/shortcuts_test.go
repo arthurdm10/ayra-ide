@@ -1,0 +1,186 @@
+package panels
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
+	"asm-ide/internal/toolchain"
+	uitheme "asm-ide/internal/ui/theme"
+
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/op"
+)
+
+// stubDebugEngine counts the debugger calls the shortcuts trigger. Steps and
+// the entry stop answer with EventStopped; Continue leaves the target running.
+type stubDebugEngine struct {
+	starts, steps, nexts, continues, interrupts, stops atomic.Int32
+
+	mu     sync.Mutex
+	events chan debug.Event // the current session's channel; nil when none
+}
+
+func newStubDebugEngine() *stubDebugEngine { return &stubDebugEngine{} }
+
+func (e *stubDebugEngine) stopped() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.events != nil {
+		e.events <- debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1}}
+	}
+}
+
+func (e *stubDebugEngine) Available() bool { return true }
+func (e *stubDebugEngine) Start(context.Context, debug.LaunchSpec) (<-chan debug.Event, error) {
+	e.starts.Add(1)
+	e.mu.Lock()
+	e.events = make(chan debug.Event, 16)
+	ch := e.events
+	e.mu.Unlock()
+	e.stopped()
+	return ch, nil
+}
+func (e *stubDebugEngine) StepInstruction() error { e.steps.Add(1); e.stopped(); return nil }
+func (e *stubDebugEngine) NextInstruction() error { e.nexts.Add(1); e.stopped(); return nil }
+func (e *stubDebugEngine) Continue() error        { e.continues.Add(1); return nil }
+func (e *stubDebugEngine) Interrupt() error       { e.interrupts.Add(1); return nil }
+func (e *stubDebugEngine) ReadMemory(uint64, int) ([]byte, error) {
+	return nil, nil
+}
+func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }
+func (e *stubDebugEngine) Stop() {
+	e.stops.Add(1)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.events != nil {
+		close(e.events)
+		e.events = nil
+	}
+}
+
+// TestDebugShortcutsFireWithEditorFocused delivers the debug keys through the
+// router while the code editor holds focus, the way a user presses them, and
+// checks each reaches its debugger action.
+func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
+	dbg := newStubDebugEngine()
+	ctrl := app.NewController(config.DefaultConfig(), "", "",
+		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, dbg, nil)
+	defer ctrl.Close()
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	press := func(name key.Name, mods key.Modifiers) {
+		router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press})
+		frame()
+	}
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(5 * time.Millisecond)
+			frame()
+		}
+	}
+	inState := func(s app.DebugState) func() bool {
+		return func() bool { return ctrl.Snapshot().DebugState == s }
+	}
+
+	frame()
+	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
+	frame()
+	if !router.Source().Focused(shell.editor) {
+		t.Fatal("code editor did not take focus")
+	}
+
+	press("F9", 0)
+	if !ctrl.HasBreakpoint(0) {
+		t.Error("F9 did not toggle a breakpoint on the caret line")
+	}
+
+	press("F5", 0)
+	waitFor("F5 to start a session", inState(app.DebugStopped))
+	if dbg.starts.Load() != 1 {
+		t.Fatalf("starts = %d, want 1", dbg.starts.Load())
+	}
+
+	press("F11", 0)
+	waitFor("F11 step", func() bool { return dbg.steps.Load() == 1 && inState(app.DebugStopped)() })
+	press("F10", 0)
+	waitFor("F10 next", func() bool { return dbg.nexts.Load() == 1 && inState(app.DebugStopped)() })
+
+	press("`", key.ModCtrl)
+	if !router.Source().Focused(&shell.consoleInput) {
+		t.Error("Ctrl+` did not focus Program Input")
+	}
+	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
+	frame()
+
+	press("F5", 0)
+	waitFor("F5 to continue", func() bool { return dbg.continues.Load() == 1 && inState(app.DebugRunning)() })
+	press("F6", 0)
+	waitFor("F6 interrupt", func() bool { return dbg.interrupts.Load() == 1 })
+
+	press("F5", key.ModShift)
+	waitFor("Shift+F5 stop", func() bool { return dbg.stops.Load() >= 1 && inState(app.DebugIdle)() })
+}
+
+// TestRestartShortcutRestartsSession checks Ctrl+Shift+F5 stops the live
+// session and starts a new one.
+func TestRestartShortcutRestartsSession(t *testing.T) {
+	dbg := newStubDebugEngine()
+	ctrl := app.NewController(config.DefaultConfig(), "", "",
+		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, dbg, nil)
+	defer ctrl.Close()
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	frame()
+	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
+	frame()
+
+	router.Queue(key.Event{Name: "F5", State: key.Press})
+	frame()
+	waitUntilTrue(t, "session stopped", func() bool {
+		frame()
+		return ctrl.Snapshot().DebugState == app.DebugStopped
+	})
+
+	router.Queue(key.Event{Name: "F5", Modifiers: key.ModCtrl | key.ModShift, State: key.Press})
+	frame()
+	waitUntilTrue(t, "restart", func() bool { return dbg.starts.Load() == 2 && dbg.stops.Load() >= 1 })
+}
+
+func waitUntilTrue(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

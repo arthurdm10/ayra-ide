@@ -37,11 +37,11 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRun, "▶ Run", p.Success, true)
+						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRun, keyLabel("▶ Run", app.CmdRun), p.Success, true)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnDebug, "● Debug", p.Accent, false)
+						return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnDebug, keyLabel("● Debug", app.CmdDebugContinue), p.Accent, false)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -98,12 +98,12 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 	switch state {
 	case app.DebugStopped:
 		children = append(children,
-			button(&s.btnStep, "Step (si)", p.Warning), gap,
-			button(&s.btnNext, "Next (ni)", p.Warning), gap,
-			button(&s.btnContinue, "Continue", p.Success), gap)
+			button(&s.btnStep, keyLabel("Step", app.CmdStepInto), p.Warning), gap,
+			button(&s.btnNext, keyLabel("Next", app.CmdStepOver), p.Warning), gap,
+			button(&s.btnContinue, keyLabel("Continue", app.CmdDebugContinue), p.Success), gap)
 	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
-		children = append(children, button(&s.btnInterrupt, "Interrupt", p.Warning), gap)
+		children = append(children, button(&s.btnInterrupt, keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 	}
-	children = append(children, button(&s.btnStop, "■ Stop", p.Danger))
+	children = append(children, button(&s.btnStop, keyLabel("■ Stop", app.CmdDebugStop), p.Danger))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }

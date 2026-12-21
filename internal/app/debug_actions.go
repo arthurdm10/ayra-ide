@@ -416,9 +416,18 @@ func (c *Controller) InterruptDebug() {
 }
 
 // RestartDebug ends any debug session and starts a new one from src, with
-// the same src semantics as StartDebug.
+// the same src semantics as StartDebug. While a start (or other build) is
+// still in flight under busy the new session cannot begin; the stop still
+// applies and the dropped restart is logged rather than silently lost.
 func (c *Controller) RestartDebug(src string) {
 	c.StopDebug()
+	c.mu.Lock()
+	busy := c.busy && !c.closed
+	c.mu.Unlock()
+	if busy {
+		c.AppendLog("[debug] restart ignored while starting")
+		return
+	}
 	c.StartDebug(src)
 }
 

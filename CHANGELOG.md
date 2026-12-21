@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Debug keys that work while the code editor has focus: `F5` starts debugging or continues, `Shift+F5` stops, `Ctrl+Shift+F5` restarts, `F6` interrupts, `F9` toggles a breakpoint, `F10` steps over and `F11` steps into, `Ctrl+F5` runs, and `` Ctrl+` `` focuses Program Input. Toolbar buttons now show their key. All shortcuts are listed in `docs/shortcuts.md`.
 - **Program Input** row under the Console: Run and Debug give the program a real terminal, so it can prompt for and read keyboard input. Type a line and press `Enter` to send it, `Ctrl+D` sends end-of-file, and `Escape` returns to the code editor. Interrupt sends `Ctrl+C` to a running program and Stop ends it.
 - Event-driven debugging: Continue no longer blocks the UI, a running program can be paused with the new **Interrupt** toolbar button, and the toolbar only offers the debug actions valid in the current state (Step/Next/Continue while paused, Interrupt while running, Stop while a session is active). GDB console messages appear in the console with a `[gdb]` prefix.
 - Breakpoints in any file of the workspace: each tab keeps its own breakpoints, including `.include`/`%include` files, and toggling one while debugging takes effect at once. A breakpoint GDB cannot set is reported in the console with its file, line, and GDB's reason. Breakpoints follow a renamed file and are cleared when another folder is opened. When the program stops in another file, the debugger opens or switches to that file's tab; a stop with no source shows `Paused @ 0x… (no source)`.
@@ -30,5 +31,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
 
 ### Fixed
+- Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while starting` instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

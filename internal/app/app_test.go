@@ -715,6 +715,26 @@ func TestRestartDebug(t *testing.T) {
 	}
 }
 
+func TestRestartDebugWhileStartingLogsIgnored(t *testing.T) {
+	gate := make(chan struct{})
+	dbg := &fakeDebugEngine{available: true, startGate: gate, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	t.Cleanup(ctrl.Close)
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
+	ctrl.RestartDebug("nop\n")
+	if !hasLogContaining(ctrl.Snapshot().Logs, "[debug] restart ignored while starting") {
+		t.Errorf("logs = %v, want the dropped restart reported", ctrl.Snapshot().Logs)
+	}
+	if got := ctrl.Snapshot().DebugState; got != DebugIdle {
+		t.Errorf("DebugState = %v, want idle after the stop", got)
+	}
+	close(gate)
+	waitUntil(t, 2*time.Second, "aborted launch released busy", func() bool { return !ctrl.Snapshot().Busy })
+}
+
 func TestDebugOutputEventLogged(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _ := startStoppedSession(t, dbg)
