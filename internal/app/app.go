@@ -74,7 +74,7 @@ type StateSnapshot struct {
 	StatusKind    string // "idle", "ok", "warn", "err"
 	StatusText    string
 	BinarySize    int64
-	ActiveLine    int   // the stop line when the active tab holds the stop, else 0
+	ActiveLine    int   // the stop line while paused and the active tab holds the stop, else 0
 	Breakpoints   []int // the active document's sorted 1-based line numbers
 	Logs          []string
 	Debug         debug.Snapshot
@@ -286,7 +286,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeContent = active.Content
 	}
 	activeLine := 0
-	if activeID != "" && activeID == c.stopDocID {
+	if c.debugState == DebugStopped && activeID != "" && activeID == c.stopDocID {
 		activeLine = c.activeLine
 	}
 

@@ -561,6 +561,9 @@ func TestDebugStateMachine(t *testing.T) {
 		s := ctrl.Snapshot()
 		return s.DebugState == DebugRunning && s.StatusText == "Running…"
 	})
+	if got := ctrl.Snapshot().ActiveLine; got != 0 {
+		t.Fatalf("ActiveLine while running = %d, want 0 (the old stop line is stale)", got)
+	}
 
 	// 3. Steps are dropped while running.
 	ctrl.StepDebug("si")
