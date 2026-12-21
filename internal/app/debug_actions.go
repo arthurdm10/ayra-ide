@@ -313,7 +313,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			continue
 		}
 		var cleanup *toolchain.BuildResult
-		var showDoc string  // document to bring to front for this stop
+		var showDoc string // document to bring to front for this stop
 		var stepDelta string
 		var doMemRefresh bool
 		switch ev.Kind {
@@ -680,6 +680,47 @@ func (c *Controller) SetNextInstruction(addr uint64) {
 	c.mu.Unlock()
 }
 
+// SetNextInstructionAtLine moves $pc to the disassembled instruction matching
+// 0-based editor line0 of docID so multi-file workspaces never jump to the
+// same line number in another source file.
+func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
+	if line0 < 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] set next instruction requires a paused debug session")
+		return
+	}
+	targetLine := line0 + 1
+	var targetAddr uint64
+	for _, dl := range c.debugSnap.Disasm {
+		if dl.Line != targetLine || dl.Address == 0 {
+			continue
+		}
+		if dl.File == "" {
+			continue
+		}
+		if mappedID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok && mappedID == docID {
+			targetAddr = dl.Address
+			break
+		}
+	}
+	if targetAddr == 0 {
+		c.mu.Unlock()
+		c.AppendLog("[debug] no disassembled instruction for cursor line in this file; use ↦ in the Disasm tab")
+		return
+	}
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if err := dbg.SetNextInstruction(targetAddr); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
 // ToggleSyscallCatch enables or disables persistent syscall catchpoints on
 // the active debug session.
 func (c *Controller) ToggleSyscallCatch() {
@@ -689,19 +730,26 @@ func (c *Controller) ToggleSyscallCatch() {
 		c.AppendLog("[syscall] start a debug session before toggling syscall catchpoints")
 		return
 	}
+	if c.syscallBusy {
+		c.mu.Unlock()
+		return
+	}
+	c.syscallBusy = true
 	next := !c.syscallCatch
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
-		if err := dbg.SetSyscallCatch(next); err != nil {
-			c.AppendLog("[syscall] " + err.Error())
-			return
-		}
+		err := dbg.SetSyscallCatch(next)
 		c.mu.Lock()
-		if !c.closed && c.debugGen == gen {
+		c.syscallBusy = false
+		if err == nil && !c.closed && c.debugGen == gen {
 			c.syscallCatch = next
 		}
 		c.mu.Unlock()
+		if err != nil {
+			c.AppendLog("[syscall] " + err.Error())
+			return
+		}
 		state := "disabled"
 		if next {
 			state = "enabled"

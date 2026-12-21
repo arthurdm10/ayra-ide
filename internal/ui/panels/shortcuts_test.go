@@ -66,7 +66,7 @@ func (e *stubDebugEngine) EvalAddress(string) (uint64, error) {
 }
 func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }
 func (e *stubDebugEngine) SetAddressBreakpoints([]uint64) error    { return nil }
-func (e *stubDebugEngine) SetDisassemblyFlavor(string) error { return nil }
+func (e *stubDebugEngine) SetDisassemblyFlavor(string) error       { return nil }
 func (e *stubDebugEngine) WriteRegister(string, uint64) error {
 	e.writeRegs.Add(1)
 	e.stopped()

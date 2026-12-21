@@ -12,9 +12,11 @@ import (
 // registers (DR0–DR3).
 const MaxHardwareWatchpoints = 4
 
-// wrapWatchExpr validates spec and wraps bare symbols, hex addresses, or
-// register expressions in an explicit C width cast so GDB accepts untyped
-// assembly symbols for hardware watchpoints.
+// wrapWatchExpr validates spec and wraps bare symbols and hex addresses in an
+// explicit C width cast so GDB accepts untyped assembly symbols for hardware
+// watchpoints. Expressions that reference registers or convenience variables
+// ($...) are rejected: GDB re-evaluates them on every step, so it falls back to
+// a software watchpoint that single-steps the inferior.
 func wrapWatchExpr(spec WatchpointSpec) (string, error) {
 	raw := spec.Expr
 	if strings.ContainsAny(raw, "\x00\r\n\";'`") {
@@ -23,6 +25,9 @@ func wrapWatchExpr(spec WatchpointSpec) (string, error) {
 	expr := strings.TrimSpace(raw)
 	if expr == "" {
 		return "", errors.New("watchpoint expression is empty")
+	}
+	if strings.Contains(expr, "$") {
+		return "", errors.New("watchpoint expression cannot use registers or $variables (they force a slow software watchpoint); watch a symbol or a 0x address, e.g. the value of the register")
 	}
 	var cType string
 	switch spec.Width {
@@ -41,7 +46,7 @@ func wrapWatchExpr(spec WatchpointSpec) (string, error) {
 		return expr, nil
 	}
 	low := strings.ToLower(expr)
-	if strings.HasPrefix(low, "0x") || strings.HasPrefix(expr, "$") {
+	if strings.HasPrefix(low, "0x") {
 		return fmt.Sprintf("*(%s*)(%s)", cType, expr), nil
 	}
 	return fmt.Sprintf("*(%s*)&(%s)", cType, expr), nil
@@ -104,6 +109,14 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 		return Watchpoint{}, fmt.Errorf("add watchpoint %q: %w", spec.Expr, err)
 	}
 	num := extractField(rec.Line, "number")
+	if num != "" && !isHardwareWatchpoint(s, num) {
+		// GDB degraded to a software watchpoint: it would single-step the
+		// inferior and bypass the DR0-DR3 accounting, so undo it.
+		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, _ = s.conn.command(dctx, "-break-delete "+num)
+		dcancel()
+		return Watchpoint{}, fmt.Errorf("add watchpoint %q: GDB cannot use a hardware watchpoint for this expression", spec.Expr)
+	}
 	s.nextWatchID++
 	wp := Watchpoint{
 		ID:      s.nextWatchID,
@@ -150,4 +163,19 @@ func (e *GDBEngine) Watchpoints() []Watchpoint {
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()
 	return slices.Clone(s.watchpoints)
+}
+
+// isHardwareWatchpoint reports whether GDB breakpoint num is a hardware
+// watchpoint ("hw watchpoint", "read watchpoint", "acc watchpoint") rather than
+// a software "watchpoint". Treats a failed query as hardware so an unrelated
+// MI hiccup does not reject a valid watchpoint.
+func isHardwareWatchpoint(s *gdbSession, num string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-break-info "+num)
+	if err != nil {
+		return true
+	}
+	typ := extractField(rec.Line, "type")
+	return typ == "" || typ != "watchpoint"
 }

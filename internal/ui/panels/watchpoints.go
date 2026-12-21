@@ -64,7 +64,7 @@ func (s *Shell) layoutWatchpoints(gtx layout.Context, snap app.StateSnapshot) la
 			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.TextField(gtx, s.th, config.SectionMemory, &s.watchExprInput, "sym, 0x402000, $rsp")
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.watchExprInput, "symbol or 0x402000")
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -202,7 +202,7 @@ type Snapshot struct {
 	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
 	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
 	StopReason      string        // "entry" for the initial stop, otherwise GDB's reason
-	Signal          string      // e.g. "SIGINT" when reason is signal-received; "" otherwise
+	Signal          string        // e.g. "SIGINT" when reason is signal-received; "" otherwise
 }
 
 // Breakpoint is one source-line breakpoint, set at launch or through

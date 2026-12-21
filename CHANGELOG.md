@@ -73,6 +73,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Watchpoints on registers or `$` variables (such as `$rsp`) are rejected instead of silently becoming slow software watchpoints; any expression GDB downgrades to a software watchpoint is removed with an error, so the `N / 4 DR` badge counts hardware watchpoints only.
+- Crash explainer now tells execute faults (fault address equals RIP) from data faults: a jump or `ret` into `.rodata` or to address 0 is reported as such, and `---p` guard pages are reported as inaccessible instead of as non-executable.
+- Memory writes, register, flag, SIMD lane edits and Set Next Instruction now refresh Stack and Disassembly, drop stale instruction boundaries, keep the original signal/syscall/crash context, and no longer re-log the stop in the Console.
+- Syscall catch toggle ignores presses while a previous toggle is in flight, and the register edit control appears only for registers the engine can write.
 - Accepting a completion on any line after the first no longer inserts the text at the start of the file, and accepting one now updates syntax colors and the tab's unsaved marker at once.
 - Completion no longer opens inside string literals such as `db "hello"` or after a closed `%include "lib.inc"`; typing `mov r` lists `rax`–`rsp` before `r8`–`r15`.
 - Hover cards, Signature Help, and the completion popup size to their content instead of covering the editor.

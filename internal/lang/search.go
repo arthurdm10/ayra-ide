@@ -64,12 +64,12 @@ func FindMatches(src, query string, opts SearchOptions) ([]TextMatch, error) {
 	}
 
 	var (
-		matches     []TextMatch
-		searchFrom  int
-		cursorByte  int
-		cursorRune  int
-		cursorLine  int // 0-based line index
-		cursorCol0  int // 0-based rune col within current line
+		matches    []TextMatch
+		searchFrom int
+		cursorByte int
+		cursorRune int
+		cursorLine int // 0-based line index
+		cursorCol0 int // 0-based rune col within current line
 	)
 
 	advanceTo := func(targetByte int) {

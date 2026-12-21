@@ -1014,9 +1014,9 @@ framed:
 				}
 				return waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
 			}
-			step() // into outer (`call midpush`)
-			step() // into midpush (`mov rax, 1`)
-			step() // `push rax`
+			step()      // into outer (`call midpush`)
+			step()      // into midpush (`mov rax, 1`)
+			step()      // `push rax`
 			s := step() // `nop` inside midpush with modified RSP
 			if s.StepOut.Method == StepOutDisabled {
 				t.Fatalf("inside single-stepped midpush StepOut = %+v, want enabled (shadow or finish)", s.StepOut)
@@ -1234,8 +1234,8 @@ helper:
 		}
 		return waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
 	}
-	step()            // after xor -> cmp
-	atJe := step()    // after cmp -> je target
+	step()         // after xor -> cmp
+	atJe := step() // after cmp -> je target
 	if atJe.Branch == nil || atJe.Branch.Mnemonic != "je" || !atJe.Branch.Taken || atJe.Branch.FlagState != "ZF=1" {
 		t.Fatalf("at je target Branch = %+v, want je Taken ZF=1", atJe.Branch)
 	}
@@ -1365,9 +1365,58 @@ exit_here:
 	if err := eng.WriteMemory(bufAddr, []byte{0x33}); err != nil {
 		t.Fatalf("WriteMemory: %v", err)
 	}
+	afterMem := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if afterMem.StopReason != "refresh" {
+		t.Fatalf("WriteMemory republish StopReason = %q, want refresh", afterMem.StopReason)
+	}
+	var zfAfterMemChanged bool
+	for _, f := range afterMem.Flags {
+		if f.Name == "ZF" {
+			zfAfterMemChanged = f.Changed
+		}
+	}
+	if !zfAfterMemChanged {
+		t.Fatalf("WriteMemory cleared previous ZF Changed highlight: %+v", afterMem.Flags)
+	}
 	gotMem, err := eng.ReadMemory(bufAddr, 1)
 	if err != nil || len(gotMem) != 1 || gotMem[0] != 0x33 {
 		t.Fatalf("ReadMemory after WriteMemory = %x (err=%v), want [33]", gotMem, err)
+	}
+
+	// Concurrent ToggleFlag calls serialize via editMu and flip both CF and ZF.
+	var cfBefore, zfBefore2 bool
+	for _, f := range afterMem.Flags {
+		switch f.Name {
+		case "CF":
+			cfBefore = f.Set
+		case "ZF":
+			zfBefore2 = f.Set
+		}
+	}
+	var flagWG sync.WaitGroup
+	flagErrs := make(chan error, 2)
+	flagWG.Go(func() { flagErrs <- eng.ToggleFlag("CF") })
+	flagWG.Go(func() { flagErrs <- eng.ToggleFlag("ZF") })
+	flagWG.Wait()
+	close(flagErrs)
+	for fErr := range flagErrs {
+		if fErr != nil {
+			t.Fatalf("concurrent ToggleFlag: %v", fErr)
+		}
+	}
+	_ = waitEvent(t, ch, EventStopped, 5*time.Second)
+	afterBoth := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	var cfAfter, zfAfter2 bool
+	for _, f := range afterBoth.Flags {
+		switch f.Name {
+		case "CF":
+			cfAfter = f.Set
+		case "ZF":
+			zfAfter2 = f.Set
+		}
+	}
+	if cfAfter == cfBefore || zfAfter2 == zfBefore2 {
+		t.Fatalf("concurrent ToggleFlag lost an update: CF %v->%v ZF %v->%v", cfBefore, cfAfter, zfBefore2, zfAfter2)
 	}
 
 	// 4. SetNextInstruction rejects mid-instruction target without moving PC.
@@ -1375,7 +1424,7 @@ exit_here:
 		t.Fatalf("SetNextInstruction(entry+1) err = %v, want ErrMidInstruction", err)
 	}
 
-	// 5. SetNextInstruction to exit_here jumps $pc and exits with patched byte 0x33.
+	// 5. SetNextInstruction to exit_here jumps $pc, refreshes Line, clears stale signal/crash, and exits with patched byte 0x33.
 	exitAddr, err := eng.EvalAddress("exit_here")
 	if err != nil {
 		t.Fatalf("EvalAddress(exit_here): %v", err)
@@ -1386,6 +1435,12 @@ exit_here:
 	afterJump := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
 	if afterJump.RIP != exitAddr {
 		t.Fatalf("after SetNextInstruction RIP = 0x%x, want 0x%x", afterJump.RIP, exitAddr)
+	}
+	if afterJump.Line == entry.Line || afterJump.Line == 0 {
+		t.Fatalf("after SetNextInstruction Line = %d (entry=%d), want exit_here line", afterJump.Line, entry.Line)
+	}
+	if afterJump.Signal != "" || afterJump.Crash != nil || afterJump.Syscall != nil {
+		t.Fatalf("after SetNextInstruction stale context: signal=%q crash=%+v syscall=%+v", afterJump.Signal, afterJump.Crash, afterJump.Syscall)
 	}
 	if err := eng.Continue(); err != nil {
 		t.Fatalf("Continue: %v", err)

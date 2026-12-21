@@ -99,10 +99,10 @@ func TestResolveAddressExpr(t *testing.T) {
 	}
 
 	cases := []struct {
-		expr        string
-		wantAddr    uint64
-		wantEngine  bool
-		wantErr     bool
+		expr       string
+		wantAddr   uint64
+		wantEngine bool
+		wantErr    bool
 	}{
 		{"rsp", 0x7fff1000, false, false},
 		{"$RSP", 0x7fff1000, false, false},

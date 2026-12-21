@@ -103,26 +103,26 @@ type Shell struct {
 	lastRefVersion     uint64
 
 	// Toolbar, editor & console controls
-	btnRun         widget.Clickable
-	btnDebug       widget.Clickable
-	btnStep        widget.Clickable
-	btnNext        widget.Clickable
-	btnStepOut     widget.Clickable
+	btnRun          widget.Clickable
+	btnDebug        widget.Clickable
+	btnStep         widget.Clickable
+	btnNext         widget.Clickable
+	btnStepOut      widget.Clickable
 	btnRunToCursor  widget.Clickable
 	btnContinue     widget.Clickable
 	btnSyscallCatch widget.Clickable
 	btnToSyscall    widget.Clickable
 	btnToCall       widget.Clickable
 	btnInterrupt    widget.Clickable
-	btnStop        widget.Clickable
-	btnAsm         widget.Clickable
-	btnSyntax      widget.Clickable
-	btnFormat      widget.Clickable
-	btnSettings    widget.Clickable
-	btnSave        widget.Clickable
-	btnClearLogs   widget.Clickable
-	btnConsoleMode widget.Clickable
-	gdbConsoleMode bool
+	btnStop         widget.Clickable
+	btnAsm          widget.Clickable
+	btnSyntax       widget.Clickable
+	btnFormat       widget.Clickable
+	btnSettings     widget.Clickable
+	btnSave         widget.Clickable
+	btnClearLogs    widget.Clickable
+	btnConsoleMode  widget.Clickable
+	gdbConsoleMode  bool
 
 	// Inspector controls
 	activeInspectorTab inspectorTab
@@ -158,13 +158,13 @@ type Shell struct {
 	simdEditReg   string
 	simdEditLane  int
 	simdEditInput widget.Editor
-	regValRows         []widget.Clickable
-	regEditBtns        []widget.Clickable
-	regEditIdx         int
-	regEditName        string
-	regEditInput       widget.Editor
-	flagBtns           [7]widget.Clickable
-	stackValRows       []widget.Clickable
+	regValRows    []widget.Clickable
+	regEditBtns   []widget.Clickable
+	regEditIdx    int
+	regEditName   string
+	regEditInput  widget.Editor
+	flagBtns      [7]widget.Clickable
+	stackValRows  []widget.Clickable
 
 	// Memory/Hex inspector controls
 	memInput     widget.Editor
@@ -284,10 +284,10 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 			MinRatio: 0.25,
 			MaxRatio: 0.78,
 		},
-		editor:     ed,
-		bpGutter:   bpGutter,
-		diagGutter: diagGutter,
-		settings:   NewSettingsModal(),
+		editor:       ed,
+		bpGutter:     bpGutter,
+		diagGutter:   diagGutter,
+		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		regEditIdx:   -1,
 		simdEditLane: -1,
@@ -698,6 +698,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
 		return false
 	case app.CmdCycleSIMDFormat:
+		s.simdEditReg = ""
+		s.simdEditLane = -1
 		s.ctrl.CycleSIMDFormat()
 	case app.CmdCopyPanel:
 		switch s.activeInspectorTab {
@@ -707,6 +709,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
 		case inspectorTabSIMD:
 			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
+		case inspectorTabWatch:
+			s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
 		default:
 			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
 		}
@@ -775,20 +779,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		line, _ := s.editor.CaretPos()
 		s.ctrl.RunToCursor(s.loadedTabID, line)
 	case app.CmdSetNextInstruction:
-		if snap.DebugState != app.DebugStopped {
-			s.ctrl.AppendLog("[debug] set next instruction requires a paused debug session")
-			return false
-		}
 		line0, _ := s.editor.CaretPos()
-		targetLine := line0 + 1
-		for _, dl := range snap.Debug.Disasm {
-			if dl.Line == targetLine && dl.Address != 0 {
-				s.ctrl.SetNextInstruction(dl.Address)
-				return true
-			}
-		}
-		s.ctrl.AppendLog("[debug] no disassembled instruction for cursor line; use ↦ in the Disasm tab")
-		return false
+		s.ctrl.SetNextInstructionAtLine(s.loadedTabID, line0)
 	case app.CmdToggleSyscallCatch:
 		s.ctrl.ToggleSyscallCatch()
 	case app.CmdContinueToSyscall:
@@ -1084,7 +1076,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	for i := range s.regEditBtns {
 		if s.regEditBtns[i].Clicked(gtx) && snap.DebugState == app.DebugStopped && i < len(snap.Debug.Registers) {
 			r := snap.Debug.Registers[i]
-			if r.Name != "RIP" {
+			if debug.IsWritableRegister(r.Name) {
 				s.regEditIdx = i
 				s.regEditName = r.Name
 				s.regEditInput.SetText(fmt.Sprintf("0x%x", r.Value))

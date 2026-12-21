@@ -439,6 +439,10 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 		s.regEditBtns = append(s.regEditBtns, widget.Clickable{})
 	}
 
+	if !canEdit {
+		s.regEditIdx = -1
+		s.regEditName = ""
+	}
 	if s.regEditIdx >= 0 {
 		for {
 			ev, ok := s.regEditInput.Update(gtx)
@@ -514,7 +518,7 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !canEdit || r.Name == "RIP" || s.regEditIdx == i {
+							if !canEdit || !debug.IsWritableRegister(r.Name) || s.regEditIdx == i {
 								return layout.Dimensions{}
 							}
 							return s.regEditBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {

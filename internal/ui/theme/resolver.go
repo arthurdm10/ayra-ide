@@ -20,11 +20,11 @@ const (
 	ScopeMnemonic        gvsyntax.StyleScope = "asm.mnemonic"
 	ScopeUnusualMnemonic gvsyntax.StyleScope = "asm.unusual"
 	ScopeRegister        gvsyntax.StyleScope = "asm.register"
-	ScopeDirective gvsyntax.StyleScope = "asm.directive"
-	ScopeLabel     gvsyntax.StyleScope = "asm.label"
-	ScopeNumber    gvsyntax.StyleScope = "asm.number"
-	ScopeString    gvsyntax.StyleScope = "asm.string"
-	ScopeComment   gvsyntax.StyleScope = "asm.comment"
+	ScopeDirective       gvsyntax.StyleScope = "asm.directive"
+	ScopeLabel           gvsyntax.StyleScope = "asm.label"
+	ScopeNumber          gvsyntax.StyleScope = "asm.number"
+	ScopeString          gvsyntax.StyleScope = "asm.string"
+	ScopeComment         gvsyntax.StyleScope = "asm.comment"
 )
 
 // SectionTextStyle holds UI-scaled Gio font metrics resolved for a single IDE section.
@@ -49,8 +49,8 @@ type ResolvedTheme struct {
 	ReduceMotion bool
 	// DimUnfocused mirrors accessibility.dim_unfocused.
 	DimUnfocused bool
-	sections       map[config.FontSection]SectionTextStyle
-	Warnings       []string
+	sections     map[config.FontSection]SectionTextStyle
+	Warnings     []string
 }
 
 // Resolve translates cfg into a Gio-ready ResolvedTheme using custom themes

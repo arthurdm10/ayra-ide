@@ -166,25 +166,28 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.bpMu.Lock()
 		hasPersistent := s.syscallCatchNum != ""
-		s.bpMu.Unlock()
-		tempNum := ""
 		if !hasPersistent {
 			_ = s.takeLastCreatedBP()
 			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 			rec, err := s.conn.command(ctx, `-interpreter-exec console "tcatch syscall"`)
 			cancel()
 			if err != nil {
+				s.bpMu.Unlock()
 				return "", "", fmt.Errorf("continue until syscall: %w", err)
 			}
-			tempNum = s.takeLastCreatedBP()
+			tempNum := s.takeLastCreatedBP()
 			if tempNum == "" {
 				tempNum = extractField(rec.Line, "number")
 			}
+			if tempNum != "" {
+				s.tempCallBPs = append(s.tempCallBPs, tempNum)
+			}
 		}
+		s.bpMu.Unlock()
 		s.gatherMu.Lock()
 		s.shadow.invalidate("shadow stack cleared by Continue until Syscall")
 		s.gatherMu.Unlock()
-		return "-exec-continue", tempNum, nil
+		return "-exec-continue", "", nil
 	})
 }
 

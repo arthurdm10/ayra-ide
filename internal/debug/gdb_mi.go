@@ -77,6 +77,11 @@ type gdbSession struct {
 	killMu  sync.Mutex
 	reaping bool // set before Wait so no later kill can hit a reused pid
 
+	// editMu serializes live target edits (register, flag, SIMD lane, memory, PC)
+	// so concurrent read-modify-write mutations like ToggleFlag cannot clobber
+	// each other.
+	editMu sync.Mutex
+
 	// gatherMu guards the register state and disassembly cache: both the worker
 	// and an exec command that GDB rejected gather snapshots.
 	gatherMu          sync.Mutex
@@ -90,25 +95,25 @@ type gdbSession struct {
 	lastBaseFlag      uint64
 	lastBaseSIMD      map[string][]byte
 	lastBaseHasPrev   bool
-	lastStop        string // the last *stopped record, reused to re-gather after a rejected command
-	flavor         string // "intel" or "att"
-	knownInsns     map[uint64]DisasmLine
-	lastDisasm     []DisasmLine
-	lastRIP        uint64
-	lastRSP        uint64
-	shadow         shadowStack
-	lastStepOut    StepOutState
-	syms           *elfSymbols
-	pendingAddrBPs []uint64
-	addrBPsApplied bool
+	lastStop          string // the last *stopped record, reused to re-gather after a rejected command
+	flavor            string // "intel" or "att"
+	knownInsns        map[uint64]DisasmLine
+	lastDisasm        []DisasmLine
+	lastRIP           uint64
+	lastRSP           uint64
+	shadow            shadowStack
+	lastStepOut       StepOutState
+	syms              *elfSymbols
+	pendingAddrBPs    []uint64
+	addrBPsApplied    bool
 
 	// bpMu serializes breakpoint updates; bpNums maps each source breakpoint set
 	// in GDB to its GDB number, bpAddrs to its resolved address, and addrBPNums
 	// maps each validated instruction-address breakpoint to its GDB number.
-	bpMu        sync.Mutex
-	bpNums      map[Breakpoint]string
-	bpAddrs     map[Breakpoint]uint64
-	addrBPNums  map[uint64]string
+	bpMu            sync.Mutex
+	bpNums          map[Breakpoint]string
+	bpAddrs         map[Breakpoint]uint64
+	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
 	syscallCatchNum string
@@ -440,10 +445,33 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 // is true (e.g. disassembly flavor switch or read-only console command),
 // unchanged registers retain the previous step's Changed/PrevValue markers.
 func (s *gdbSession) publishStop(stoppedLine string, preserveDelta bool) {
+	s.publishStopAs(stoppedLine, preserveDelta, false)
+}
+
+// republishEdit re-gathers the CPU state after a user edit (register, flag,
+// SIMD lane, memory) while the target stays stopped. It reuses the original
+// *stopped record so signal, syscall and crash context survive, and marks the
+// snapshot "refresh" so the app does not log the stop again.
+func (s *gdbSession) republishEdit(preserveDelta bool) {
+	s.gatherMu.Lock()
+	last := s.lastStop
+	s.gatherMu.Unlock()
+	if last == "" || s.running.Load() || s.ended.Load() {
+		return
+	}
+	s.publishStopAs(last, preserveDelta, true)
+}
+
+// publishStopAs is publishStop with an option to report the stop as a
+// "refresh" of the previous one rather than a new stop.
+func (s *gdbSession) publishStopAs(stoppedLine string, preserveDelta, refresh bool) {
 	if !preserveDelta {
 		s.clearTempCallBPs(context.Background())
 	}
 	snap, err := s.snapshot(stoppedLine, preserveDelta)
+	if refresh {
+		snap.StopReason = "refresh"
+	}
 
 	// Apply initial address breakpoints after the entry stop's disassembly so
 	// PIE addresses are relocated and validated against instruction starts.
@@ -675,6 +703,7 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	if err == nil {
 		return nil
 	}
+	_, isMI := errors.AsType[*MIError](err)
 	if s.sawWatchLimit.Load() {
 		s.bpMu.Lock()
 		used := len(s.watchpoints)
@@ -691,7 +720,7 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	s.shadow = savedShadow
 	last := s.lastStop
 	s.gatherMu.Unlock()
-	if _, ok := errors.AsType[*MIError](err); ok && !s.ended.Load() && last != "" {
+	if isMI && !s.ended.Load() && last != "" {
 		s.publishStop(last, true)
 		return err
 	}
@@ -1073,6 +1102,13 @@ var writableRegisters = map[string]bool{
 	"eflags": true,
 }
 
+// IsWritableRegister reports whether WriteRegister accepts name, so UIs offer
+// edit controls only for registers the engine can change.
+func IsWritableRegister(name string) bool {
+	_, err := validateWritableRegister(name)
+	return err == nil
+}
+
 func validateWritableRegister(name string) (string, error) {
 	norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "$"))
 	if norm == "" {
@@ -1122,6 +1158,8 @@ func (e *GDBEngine) WriteRegister(name string, value uint64) error {
 	if s.running.Load() {
 		return ErrRunning
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	expr := fmt.Sprintf("$%s=0x%x", reg, value)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr))
@@ -1129,12 +1167,7 @@ func (e *GDBEngine) WriteRegister(name string, value uint64) error {
 	if err != nil {
 		return fmt.Errorf("write register %s: %w", strings.ToUpper(reg), err)
 	}
-	s.gatherMu.Lock()
-	last := s.lastStop
-	s.gatherMu.Unlock()
-	if !s.running.Load() && !s.ended.Load() && last != "" {
-		s.publishStop(last, false)
-	}
+	s.republishEdit(false)
 	return nil
 }
 
@@ -1152,10 +1185,11 @@ func (e *GDBEngine) ToggleFlag(name string) error {
 	if s.running.Load() {
 		return ErrRunning
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	s.gatherMu.Lock()
 	cur := s.prevFlag
 	hasPrev := s.hasPrev
-	last := s.lastStop
 	s.gatherMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1176,9 +1210,7 @@ func (e *GDBEngine) ToggleFlag(name string) error {
 	if _, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr)); err != nil {
 		return fmt.Errorf("toggle flag %s: %w", strings.ToUpper(strings.TrimSpace(name)), err)
 	}
-	if !s.running.Load() && !s.ended.Load() && last != "" {
-		s.publishStop(last, false)
-	}
+	s.republishEdit(false)
 	return nil
 }
 
@@ -1195,12 +1227,21 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	if s.running.Load() {
 		return ErrRunning
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("write memory at 0x%x: %w", addr, err)
 	}
+	// The write may have changed code bytes or a stack slot: drop cached
+	// instruction boundaries and refresh Stack/Disasm while preserving
+	// register, flag, and SIMD deltas from the previous step.
+	s.gatherMu.Lock()
+	clear(s.knownInsns)
+	s.gatherMu.Unlock()
+	s.republishEdit(true)
 	return nil
 }
 
@@ -1215,6 +1256,8 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	if s.running.Load() {
 		return ErrRunning
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	ok, err := s.isInstructionStart(context.Background(), addr)
 	if err != nil {
 		return fmt.Errorf("0x%x: %w", addr, err)
@@ -1232,7 +1275,7 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	s.shadow.invalidate("shadow stack cleared by Set Next Instruction")
 	s.gatherMu.Unlock()
 	if !s.running.Load() && !s.ended.Load() {
-		s.publishStop(`*stopped,reason="pc-changed"`, false)
+		s.publishStopAs(`*stopped,reason="pc-changed"`, false, true)
 	}
 	return nil
 }
@@ -1247,13 +1290,14 @@ func (e *GDBEngine) WriteSIMDLane(reg, format string, lane int, value string) er
 	if s.running.Load() {
 		return ErrRunning
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	norm := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(reg), "$"))
 	width := 0
 	s.gatherMu.Lock()
 	if b, ok := s.prevSIMD[norm]; ok {
 		width = len(b)
 	}
-	last := s.lastStop
 	s.gatherMu.Unlock()
 	if width == 0 {
 		switch {
@@ -1275,9 +1319,7 @@ func (e *GDBEngine) WriteSIMDLane(reg, format string, lane int, value string) er
 	if err != nil {
 		return fmt.Errorf("write SIMD lane %s: %w", expr, err)
 	}
-	if !s.running.Load() && !s.ended.Load() && last != "" {
-		s.publishStop(last, false)
-	}
+	s.republishEdit(false)
 	return nil
 }
 
@@ -1478,7 +1520,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 			faultAddr, _ = strconv.ParseUint(strings.TrimSpace(extractField(aRec.Line, "value")), 0, 64)
 		}
 		maps, _ := readProcMaps(pid)
-		snap.Crash = ExplainCrash(snap.Signal, siCode, faultAddr, currentInsn, maps)
+		snap.Crash = ExplainCrash(snap.Signal, siCode, faultAddr, snap.RIP, currentInsn, maps)
 	}
 
 	var frames []stackFrame

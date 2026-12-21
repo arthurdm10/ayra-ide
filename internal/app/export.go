@@ -132,6 +132,25 @@ func FormatSIMDText(regs []debug.SIMDRegister, f debug.SIMDFormat) string {
 	return b.String()
 }
 
+// FormatWatchpointsText renders active hardware watchpoints as plain text.
+func FormatWatchpointsText(wps []debug.Watchpoint) string {
+	if len(wps) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, wp := range wps {
+		kind := "W"
+		switch wp.Spec.Kind {
+		case debug.WatchRead:
+			kind = "R"
+		case debug.WatchAccess:
+			kind = "RW"
+		}
+		fmt.Fprintf(&b, "#%d [%s %dB] %s\n", wp.ID, kind, wp.Spec.Width, wp.Wrapped)
+	}
+	return b.String()
+}
+
 // FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols.
 func FormatStackText(snap debug.Snapshot) string {
 	var b strings.Builder

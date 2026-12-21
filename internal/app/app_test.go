@@ -111,8 +111,8 @@ type fakeDebugEngine struct {
 	// holdOnStop makes Stop detach the session channel without closing it, so
 	// a test can still deliver events from the old session (events GDB had
 	// already queued) after the controller moved on.
-	holdOnStop bool
-	held       []chan debug.Event
+	holdOnStop     bool
+	held           []chan debug.Event
 	execErr        error        // returned by StepInstruction/NextInstruction/Continue
 	contFn         func() error // when non-nil, replaces Continue's behavior
 	setBPErr       error        // returned by SetBreakpoints
@@ -3044,5 +3044,40 @@ func TestControllerCrashCloneAndLog(t *testing.T) {
 	}
 	if !slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool { return strings.Contains(s, "[crash] Null pointer") }) {
 		t.Fatalf("expected [crash] log line, got %v", ctrl.Snapshot().Logs)
+	}
+}
+
+func TestControllerSetNextInstructionAtLineFiltersFile(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available: true,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line: 1,
+			RIP:  0x401000,
+			Disasm: []debug.DisasmLine{
+				{Address: 0x402000, File: "/other/inc.s", Line: 5},
+			},
+		}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	activeID := ctrl.Snapshot().ActiveTabID
+	ctrl.SetNextInstructionAtLine(activeID, 4) // 1-based line 5
+	waitUntil(t, 2*time.Second, "no match logged", func() bool {
+		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool {
+			return strings.Contains(s, "no disassembled instruction for cursor line in this file")
+		})
+	})
+	if slices.ContainsFunc(eng.getCalls(), func(c string) bool { return strings.HasPrefix(c, "set-pc:") }) {
+		t.Fatalf("SetNextInstructionAtLine jumped to another file's line: calls=%v", eng.getCalls())
+	}
+
+	txt := FormatWatchpointsText([]debug.Watchpoint{{ID: 1, Spec: debug.WatchpointSpec{Width: 4, Kind: debug.WatchAccess}, Wrapped: "*(unsigned int*)&(x)"}})
+	if !strings.Contains(txt, "#1 [RW 4B] *(unsigned int*)&(x)") {
+		t.Fatalf("FormatWatchpointsText = %q", txt)
 	}
 }

@@ -11,7 +11,6 @@ func TestWrapWatchExpr(t *testing.T) {
 		{WatchpointSpec{Expr: "buf", Width: 1, Kind: WatchRead}, "*(unsigned char*)&(buf)"},
 		{WatchpointSpec{Expr: "w", Width: 2, Kind: WatchWrite}, "*(unsigned short*)&(w)"},
 		{WatchpointSpec{Expr: "0x402000", Width: 4, Kind: WatchAccess}, "*(unsigned int*)(0x402000)"},
-		{WatchpointSpec{Expr: "$rsp", Width: 8, Kind: WatchWrite}, "*(unsigned long*)($rsp)"},
 		{WatchpointSpec{Expr: "*(long*)&x", Width: 8, Kind: WatchWrite}, "*(long*)&x"},
 	}
 	for _, tc := range okCases {
@@ -48,6 +47,8 @@ func TestWrapWatchExpr(t *testing.T) {
 		{Expr: "x;y", Width: 8, Kind: WatchWrite},
 		{Expr: `"x"`, Width: 8, Kind: WatchWrite},
 		{Expr: "`x`", Width: 8, Kind: WatchWrite},
+		{Expr: "$rsp", Width: 8, Kind: WatchWrite},
+		{Expr: "*(long*)$rsp", Width: 8, Kind: WatchWrite},
 	}
 	for _, bad := range badCases {
 		if got, err := wrapWatchExpr(bad); err == nil {

@@ -53,12 +53,14 @@ func TestBundledIO64NASMAndGAS(t *testing.T) {
 		if !b.Available() {
 			t.Skip("nasm/ld not available")
 		}
-		const src = `%include "io64.inc"
-section .data
+		const src = `section .data
+%include "io64.inc"
+mutable_byte db 1
 msg db "ok", 10, 0
 section .text
 global _start
 _start:
+    mov byte [rel mutable_byte], 2 ; fails with SIGSEGV if __SECT__ was clobbered
     mov r15, 0x123456789abcdef0
     mov rax, -1234567890123
     xor edx, edx ; set ZF=1
@@ -73,6 +75,13 @@ _start:
     jnz fail
     PRINT_STRING msg
     jnz fail
+    ; PRINT_HEX rsp must match PRINT_HEX of a copy of rsp.
+    mov r14, rsp
+    PRINT_HEX r14
+    NEWLINE
+    PRINT_HEX rsp
+    jnz fail
+    NEWLINE
     mov rdi, 0x123456789abcdef0
     cmp r15, rdi
     jne fail
@@ -94,7 +103,13 @@ fail:
 		if err != nil {
 			t.Fatalf("NASM build failed: %v\nlog:\n%s", err, br.BuildLog)
 		}
-		if got := runWithStdin(t, br.BinaryPath, "-42\n"); got != wantStdout {
+		got := runWithStdin(t, br.BinaryPath, "-42\n")
+		lines := strings.Split(got, "\n")
+		if len(lines) != 7 || lines[3] != lines[4] {
+			t.Fatalf("NASM PRINT_HEX rsp mismatch: lines = %q", lines)
+		}
+		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
+		if rebuilt != wantStdout {
 			t.Fatalf("NASM stdout = %q, want %q", got, wantStdout)
 		}
 	})
@@ -126,6 +141,12 @@ _start:
     jnz fail
     PRINT_STRING msg
     jnz fail
+    mov r14, rsp
+    PRINT_HEX r14
+    NEWLINE
+    PRINT_HEX rsp
+    jnz fail
+    NEWLINE
     mov rdi, 0x123456789abcdef0
     cmp r15, rdi
     jne fail
@@ -147,7 +168,13 @@ fail:
 		if err != nil {
 			t.Fatalf("GAS build failed: %v\nlog:\n%s", err, br.BuildLog)
 		}
-		if got := runWithStdin(t, br.BinaryPath, "-42\n"); got != wantStdout {
+		got := runWithStdin(t, br.BinaryPath, "-42\n")
+		lines := strings.Split(got, "\n")
+		if len(lines) != 7 || lines[3] != lines[4] {
+			t.Fatalf("GAS PRINT_HEX rsp mismatch: lines = %q", lines)
+		}
+		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
+		if rebuilt != wantStdout {
 			t.Fatalf("GAS stdout = %q, want %q", got, wantStdout)
 		}
 	})

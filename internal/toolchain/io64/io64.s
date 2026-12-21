@@ -63,7 +63,7 @@ __asmide_print_dec:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 80]
+    mov rax, [rsp + 88]
     sub rsp, 32
     lea rsi, [rsp + 32]
     xor r8d, r8d
@@ -111,7 +111,7 @@ __asmide_print_hex:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 80]
+    mov rax, [rsp + 88]
     sub rsp, 32
     mov byte ptr [rsp], '0'
     mov byte ptr [rsp + 1], 'x'
@@ -254,19 +254,19 @@ __asmide_get_dec:
 .popsection
 
 .macro PRINT_DEC reg
-    pushfq
     push \reg
+    pushfq
     call __asmide_print_dec
-    add rsp, 8
     popfq
+    lea rsp, [rsp + 8]
 .endm
 
 .macro PRINT_HEX reg
-    pushfq
     push \reg
+    pushfq
     call __asmide_print_hex
-    add rsp, 8
     popfq
+    lea rsp, [rsp + 8]
 .endm
 
 .macro PRINT_STRING label

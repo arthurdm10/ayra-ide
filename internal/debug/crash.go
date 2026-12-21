@@ -44,8 +44,10 @@ func formatMappingLabel(m ProcMap) string {
 
 // ExplainCrash converts a fatal Linux signal, its siginfo si_code/si_addr, the
 // faulting disassembly line, and /proc/<pid>/maps entries into a plain-language
-// CrashInfo. Returns nil for non-fatal signals.
-func ExplainCrash(sig string, siCode int, faultAddr uint64, insn string, maps []ProcMap) *CrashInfo {
+// CrashInfo. rip is the program counter at the fault: faultAddr == rip means
+// the CPU failed to fetch an instruction rather than touch data. Returns nil
+// for non-fatal signals.
+func ExplainCrash(sig string, siCode int, faultAddr, rip uint64, insn string, maps []ProcMap) *CrashInfo {
 	sig = strings.ToUpper(sig)
 	if !isFatalSignal(sig) {
 		return nil
@@ -61,11 +63,17 @@ func ExplainCrash(sig string, siCode int, faultAddr uint64, insn string, maps []
 		info.Mapping = formatMappingLabel(m)
 	}
 
+	execFault := faultAddr == rip
 	switch sig {
 	case "SIGSEGV":
 		switch siCode {
 		case segvMapErr:
 			info.CodeName = "SEGV_MAPERR"
+			if faultAddr < nullPageEnd && execFault {
+				info.Summary = fmt.Sprintf("Jump or return to null/low address 0x%x", faultAddr)
+				info.Hint = "Check the call/jmp target or the return address on the stack; it is 0 or a small value."
+				return info
+			}
 			if faultAddr < nullPageEnd {
 				info.Summary = fmt.Sprintf("Null pointer dereference at 0x%x", faultAddr)
 				info.Hint = "Check the base/index register holding the address before dereferencing; it is 0 or a small offset from NULL."
@@ -87,13 +95,17 @@ func ExplainCrash(sig string, siCode int, faultAddr uint64, insn string, maps []
 				if label == "" {
 					label = "[anonymous]"
 				}
+				hasR, hasW, hasX := strings.ContainsRune(m.Perms, 'r'), strings.ContainsRune(m.Perms, 'w'), strings.ContainsRune(m.Perms, 'x')
 				switch {
-				case !strings.ContainsRune(m.Perms, 'w') && strings.ContainsRune(m.Perms, 'r'):
-					info.Summary = fmt.Sprintf("Permission fault writing read-only mapping (%s %s) at 0x%x", m.Perms, label, faultAddr)
-					info.Hint = "Move mutable buffers from .rodata/.text to .data or .bss."
-				case !strings.ContainsRune(m.Perms, 'x'):
+				case execFault && !hasX:
 					info.Summary = fmt.Sprintf("Permission fault executing non-executable mapping (%s %s) at 0x%x", m.Perms, label, faultAddr)
 					info.Hint = "Verify jump/call target or return address; the page lacks execute permission."
+				case !hasR && !hasW && !hasX:
+					info.Summary = fmt.Sprintf("Access to inaccessible mapping (%s %s) at 0x%x", m.Perms, label, faultAddr)
+					info.Hint = "The page has no permissions (guard page or PROT_NONE); check pointer bounds."
+				case !hasW && hasR:
+					info.Summary = fmt.Sprintf("Permission fault writing read-only mapping (%s %s) at 0x%x", m.Perms, label, faultAddr)
+					info.Hint = "Move mutable buffers from .rodata/.text to .data or .bss."
 				default:
 					info.Summary = fmt.Sprintf("Permission fault accessing mapping (%s %s) at 0x%x", m.Perms, label, faultAddr)
 					info.Hint = "Check mapping permissions in /proc/<pid>/maps."

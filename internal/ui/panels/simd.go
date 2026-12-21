@@ -22,6 +22,10 @@ func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Di
 	regs := snap.Debug.SIMD
 	canEdit := snap.DebugState == app.DebugStopped
 
+	if !canEdit {
+		s.simdEditReg = ""
+		s.simdEditLane = -1
+	}
 	if s.simdEditReg != "" {
 		for {
 			ev, ok := s.simdEditInput.Update(gtx)

@@ -14,7 +14,7 @@
 %ifndef _ASMIDE_IO64_INC
 %define _ASMIDE_IO64_INC
 
-section .text
+[section .text]
 
 __asmide_write_all:
     ; rsi = buf, rdx = len; clobbers rax, rcx, rdi, rsi, rdx, r11
@@ -63,7 +63,7 @@ __asmide_print_dec:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 80]
+    mov rax, [rsp + 88]
     sub rsp, 32
     lea rsi, [rsp + 32]
     xor r8d, r8d
@@ -111,7 +111,7 @@ __asmide_print_hex:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 80]
+    mov rax, [rsp + 88]
     sub rsp, 32
     mov word [rsp], '0x'
     lea rsi, [rsp + 18]
@@ -253,19 +253,19 @@ __asmide_get_dec:
 __SECT__
 
 %macro PRINT_DEC 1
-    pushfq
     push %1
+    pushfq
     call __asmide_print_dec
-    add rsp, 8
     popfq
+    lea rsp, [rsp + 8]
 %endmacro
 
 %macro PRINT_HEX 1
-    pushfq
     push %1
+    pushfq
     call __asmide_print_hex
-    add rsp, 8
     popfq
+    lea rsp, [rsp + 8]
 %endmacro
 
 %macro PRINT_STRING 1

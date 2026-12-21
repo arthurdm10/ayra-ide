@@ -40,9 +40,9 @@ var errControllerClosed = errors.New("controller is closed")
 
 // TabSummary is an immutable display summary of an open editor tab for UI rendering.
 type TabSummary struct {
-	ID      string
-	Title   string
-	RelPath string
+	ID       string
+	Title    string
+	RelPath  string
 	Dirty    bool
 	Scratch  bool
 	IsEntry  bool
@@ -73,9 +73,9 @@ type SyscallInfo struct {
 // StateSnapshot is an immutable, deep-copied view of the coordinator's live
 // state intended for race-free consumption by the UI frame loop.
 type StateSnapshot struct {
-	Config        config.Config
-	ConfigVersion uint64
-	Assembler     toolchain.Kind
+	Config             config.Config
+	ConfigVersion      uint64
+	Assembler          toolchain.Kind
 	AssemblerList      []toolchain.Kind
 	RegisterFormat     RegisterFormat
 	SIMDFormat         debug.SIMDFormat
@@ -92,18 +92,18 @@ type StateSnapshot struct {
 	MemoryASCII        bool               // show ASCII column
 	MemoryError        string             // non-empty when MemoryExpr failed to resolve
 	Busy               bool
-	DebugState    DebugState
-	DebugAvail    bool
-	StatusKind    string // "idle", "ok", "warn", "err"
-	StatusText    string
-	BinarySize    int64
-	ActiveLine    int   // the stop line while paused and the active tab holds the stop, else 0
-	Breakpoints   []int // the active document's sorted 1-based line numbers
-	Logs          []string
-	Diagnostics   []Diagnostic // last build's parsed diagnostics in tool order
-	DiagVersion   uint64       // increments whenever Diagnostics is replaced
-	Reveal        Reveal
-	Debug         debug.Snapshot
+	DebugState         DebugState
+	DebugAvail         bool
+	StatusKind         string // "idle", "ok", "warn", "err"
+	StatusText         string
+	BinarySize         int64
+	ActiveLine         int   // the stop line while paused and the active tab holds the stop, else 0
+	Breakpoints        []int // the active document's sorted 1-based line numbers
+	Logs               []string
+	Diagnostics        []Diagnostic // last build's parsed diagnostics in tool order
+	DiagVersion        uint64       // increments whenever Diagnostics is replaced
+	Reveal             Reveal
+	Debug              debug.Snapshot
 
 	// ProgramRunning is true while a Run's binary executes; console input
 	// and Interrupt then go to it.
@@ -189,6 +189,7 @@ type Controller struct {
 	stopAddrBPs   map[uint64]struct{}         // addrBPs snapshot at last EventStopped
 	watchpoints   []debug.Watchpoint
 	syscallCatch  bool
+	syscallBusy   bool // a SetSyscallCatch call is in flight; further toggles are ignored
 	lastSyscall   *SyscallInfo
 	logs          []string
 	diags         []Diagnostic
@@ -406,28 +407,28 @@ func (c *Controller) Snapshot() StateSnapshot {
 		MemoryASCII:        c.memASCII,
 		MemoryError:        c.memErr,
 		Busy:               c.busy,
-		DebugState:    c.debugState,
-		DebugAvail:    c.debugAvail,
-		StatusKind:    c.statusKind,
-		StatusText:    c.statusText,
-		BinarySize:    c.binarySize,
-		ActiveLine:    activeLine,
-		Breakpoints:   slices.Sorted(maps.Keys(c.breakpoints[activeID])),
-		Logs:          slices.Clone(c.logs),
-		Diagnostics:   slices.Clone(c.diags),
-		DiagVersion:   c.diagVersion,
-		Reveal:        c.reveal,
-		Debug:         debugSnap,
-		WorkspaceRoot: c.ws.Root(),
-		WorkspaceName: c.ws.Name(),
-		Project:       project,
-		FileTree:      c.ws.Tree(),
-		Tabs:          tabs,
-		ActiveTabID:   activeID,
-		ActiveRelPath: activeRel,
-		ActiveContent: activeContent,
-		DocVersion:    c.docVersion,
-		Unsaved:       c.unsavedPromptLocked(),
+		DebugState:         c.debugState,
+		DebugAvail:         c.debugAvail,
+		StatusKind:         c.statusKind,
+		StatusText:         c.statusText,
+		BinarySize:         c.binarySize,
+		ActiveLine:         activeLine,
+		Breakpoints:        slices.Sorted(maps.Keys(c.breakpoints[activeID])),
+		Logs:               slices.Clone(c.logs),
+		Diagnostics:        slices.Clone(c.diags),
+		DiagVersion:        c.diagVersion,
+		Reveal:             c.reveal,
+		Debug:              debugSnap,
+		WorkspaceRoot:      c.ws.Root(),
+		WorkspaceName:      c.ws.Name(),
+		Project:            project,
+		FileTree:           c.ws.Tree(),
+		Tabs:               tabs,
+		ActiveTabID:        activeID,
+		ActiveRelPath:      activeRel,
+		ActiveContent:      activeContent,
+		DocVersion:         c.docVersion,
+		Unsaved:            c.unsavedPromptLocked(),
 
 		ProgramRunning:  c.runCancel != nil,
 		RefSymbol:       c.refSymbol,
