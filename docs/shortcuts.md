@@ -37,6 +37,9 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Alt+K` | `Ctrl+Alt+K` | Focus Stack | `focus.stack` |
 | `Ctrl+Alt+M` | `Ctrl+Alt+M` | Focus Memory | `focus.memory` |
 | `Ctrl+Alt+D` | `Ctrl+Alt+D` | Focus Disassembly | `focus.disassembly` |
+| — | — | Focus SIMD | `focus.simd` |
+| — | — | Cycle SIMD Lane Format | `simd.cycleFormat` |
+| — | — | Copy SIMD Registers as Text | `simd.copy` |
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |
 | — | — | Switch Assembler (GAS/NASM) | `toolchain.cycleAssembler` |
 | — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |

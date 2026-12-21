@@ -1395,3 +1395,59 @@ exit_here:
 	}
 	waitClosed(t, ch, 5*time.Second)
 }
+
+func TestGDBEngineSIMDReadAndEdit(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+vec:
+    .long 0x3f800000, 0xc0200000, 0x40400000, 0x00000000
+.text
+.global _start
+_start:
+    movdqu xmm0, xmmword ptr [vec]
+    nop
+    xor edi, edi
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	if err := eng.StepInstruction(); err != nil {
+		t.Fatalf("StepInstruction: %v", err)
+	}
+	afterLoad := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	var xmm0 *SIMDRegister
+	for i := range afterLoad.SIMD {
+		if strings.HasSuffix(afterLoad.SIMD[i].Name, "MM0") {
+			xmm0 = &afterLoad.SIMD[i]
+			break
+		}
+	}
+	if xmm0 == nil {
+		t.Fatalf("expected XMM0/YMM0/ZMM0 in snap.SIMD, got %d entries", len(afterLoad.SIMD))
+	}
+	lanes := DecodeSIMDLanes(xmm0.Bytes, SIMDFmtF32)
+	if len(lanes) < 4 || lanes[0] != "1" || lanes[1] != "-2.5" || lanes[2] != "3" {
+		t.Fatalf("decoded %s f32 lanes = %v, want [1 -2.5 3 ...]", xmm0.Name, lanes)
+	}
+
+	if err := eng.WriteSIMDLane(xmm0.Name, string(SIMDFmtF32), 0, "2.5"); err != nil {
+		t.Fatalf("WriteSIMDLane: %v", err)
+	}
+	afterEdit := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	var edited *SIMDRegister
+	for i := range afterEdit.SIMD {
+		if afterEdit.SIMD[i].Name == xmm0.Name {
+			edited = &afterEdit.SIMD[i]
+			break
+		}
+	}
+	if edited == nil || !edited.Changed {
+		t.Fatalf("expected %s Changed=true after WriteSIMDLane, got %+v", xmm0.Name, edited)
+	}
+	editedLanes := DecodeSIMDLanes(edited.Bytes, SIMDFmtF32)
+	if len(editedLanes) == 0 || editedLanes[0] != "2.5" {
+		t.Fatalf("after WriteSIMDLane %s lane 0 = %v, want 2.5", xmm0.Name, editedLanes)
+	}
+}

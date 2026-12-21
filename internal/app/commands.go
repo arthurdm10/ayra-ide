@@ -40,6 +40,9 @@ const (
 	CmdFocusStack       CommandID = "focus.stack"
 	CmdFocusMemory      CommandID = "focus.memory"
 	CmdFocusDisassembly CommandID = "focus.disassembly"
+	CmdFocusSIMD        CommandID = "focus.simd"
+	CmdCycleSIMDFormat  CommandID = "simd.cycleFormat"
+	CmdCopySIMD         CommandID = "simd.copy"
 
 	CmdPalette          CommandID = "palette.open"
 	CmdCycleAssembler   CommandID = "toolchain.cycleAssembler"
@@ -104,6 +107,9 @@ var commands = []Command{
 	{CmdFocusStack, "Focus Stack", "Ctrl+Alt+K"},
 	{CmdFocusMemory, "Focus Memory", "Ctrl+Alt+M"},
 	{CmdFocusDisassembly, "Focus Disassembly", "Ctrl+Alt+D"},
+	{CmdFocusSIMD, "Focus SIMD", ""},
+	{CmdCycleSIMDFormat, "Cycle SIMD Lane Format", ""},
+	{CmdCopySIMD, "Copy SIMD Registers as Text", ""},
 	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},
 	{CmdCycleAssembler, "Switch Assembler (GAS/NASM)", ""},
 	{CmdToggleSyntax, "Toggle Intel/AT&T Syntax", ""},

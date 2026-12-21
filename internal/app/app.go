@@ -71,6 +71,7 @@ type StateSnapshot struct {
 	Assembler     toolchain.Kind
 	AssemblerList      []toolchain.Kind
 	RegisterFormat     RegisterFormat
+	SIMDFormat         debug.SIMDFormat
 	ZebraRows          bool
 	DisasmFlavor       string // "intel" or "att" (active override or session flavor)
 	AddressBreakpoints []uint64
@@ -156,6 +157,7 @@ type Controller struct {
 	assemblerList []toolchain.Kind
 	assemblerIdx  int
 	regFormat     RegisterFormat
+	simdFormat    debug.SIMDFormat
 	zebraRows     bool
 	disasmFlavor  string
 	memExpr       string
@@ -284,6 +286,7 @@ func NewController(
 		assemblerList: asmList,
 		assemblerIdx:  asmIdx,
 		zebraRows:     true,
+		simdFormat:    debug.SIMDFmtF32,
 		memExpr:       "rsp",
 		memGroup:      1,
 		memASCII:      true,
@@ -369,6 +372,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Assembler:          c.currentAssemblerLocked(),
 		AssemblerList:      slices.Clone(c.assemblerList),
 		RegisterFormat:     c.regFormat,
+		SIMDFormat:         c.simdFormat,
 		ZebraRows:          c.zebraRows,
 		DisasmFlavor:       disasmFlavor,
 		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),

@@ -22,7 +22,7 @@ import (
 // the entry stop answer with EventStopped; Continue leaves the target running.
 type stubDebugEngine struct {
 	starts, steps, nexts, stepOuts, runToLocs, continues, interrupts, stops atomic.Int32
-	writeRegs, toggleFlags, writeMems, setPCs                               atomic.Int32
+	writeRegs, toggleFlags, writeMems, setPCs, writeSIMDs                   atomic.Int32
 
 	mu     sync.Mutex
 	events chan debug.Event // the current session's channel; nil when none
@@ -80,6 +80,11 @@ func (e *stubDebugEngine) WriteMemory(uint64, []byte) error {
 }
 func (e *stubDebugEngine) SetNextInstruction(uint64) error {
 	e.setPCs.Add(1)
+	e.stopped()
+	return nil
+}
+func (e *stubDebugEngine) WriteSIMDLane(string, string, int, string) error {
+	e.writeSIMDs.Add(1)
 	e.stopped()
 	return nil
 }

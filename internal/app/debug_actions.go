@@ -31,6 +31,45 @@ func (c *Controller) SetRegisterFormat(f RegisterFormat) {
 	c.notify()
 }
 
+// CycleSIMDFormat cycles SIMD vector lane decoding through
+// f32 -> f64 -> i8 -> i16 -> i32 -> i64 -> hex -> f32.
+func (c *Controller) CycleSIMDFormat() {
+	c.mu.Lock()
+	c.simdFormat = c.simdFormat.Next()
+	c.mu.Unlock()
+	c.notify()
+}
+
+// SetSIMDFormat selects the active SIMD lane display/edit format.
+func (c *Controller) SetSIMDFormat(f debug.SIMDFormat) {
+	c.mu.Lock()
+	if f == "" {
+		f = debug.SIMDFmtF32
+	}
+	c.simdFormat = f
+	c.mu.Unlock()
+	c.notify()
+}
+
+// WriteSIMDLane asynchronously edits one lane of a vector register using the
+// active SIMD format.
+func (c *Controller) WriteSIMDLane(reg string, lane int, value string) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] edit SIMD lane requires a paused debug session")
+		return
+	}
+	dbg := c.dbg
+	format := c.simdFormat.String()
+	c.wg.Go(func() {
+		if err := dbg.WriteSIMDLane(reg, format, lane, value); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
 // ToggleInspectorZebra toggles alternating row striping in inspector tables.
 func (c *Controller) ToggleInspectorZebra() {
 	c.mu.Lock()
@@ -757,6 +796,13 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	out := in
 	out.Registers = slices.Clone(in.Registers)
 	out.Flags = slices.Clone(in.Flags)
+	if len(in.SIMD) > 0 {
+		out.SIMD = make([]debug.SIMDRegister, len(in.SIMD))
+		for i, sr := range in.SIMD {
+			sr.Bytes = slices.Clone(sr.Bytes)
+			out.SIMD[i] = sr
+		}
+	}
 	out.Stack = slices.Clone(in.Stack)
 	out.Disasm = make([]debug.DisasmLine, len(in.Disasm))
 	for i, dl := range in.Disasm {

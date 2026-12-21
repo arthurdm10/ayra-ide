@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -78,14 +79,17 @@ type gdbSession struct {
 
 	// gatherMu guards the register state and disassembly cache: both the worker
 	// and an exec command that GDB rejected gather snapshots.
-	gatherMu        sync.Mutex
-	regNames        []string
-	prevRegs        map[string]uint64
-	prevFlag        uint64
-	hasPrev         bool
-	lastBaseRegs    map[string]uint64
-	lastBaseFlag    uint64
-	lastBaseHasPrev bool
+	gatherMu          sync.Mutex
+	regNames          []string
+	regNamesRefreshed bool
+	prevRegs          map[string]uint64
+	prevFlag          uint64
+	prevSIMD          map[string][]byte
+	hasPrev           bool
+	lastBaseRegs      map[string]uint64
+	lastBaseFlag      uint64
+	lastBaseSIMD      map[string][]byte
+	lastBaseHasPrev   bool
 	lastStop        string // the last *stopped record, reused to re-gather after a rejected command
 	flavor         string // "intel" or "att"
 	knownInsns     map[uint64]DisasmLine
@@ -1213,6 +1217,50 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	return nil
 }
 
+// WriteSIMDLane writes one lane of an XMM/YMM/ZMM register using its integer
+// bit representation and re-publishes the stop snapshot.
+func (e *GDBEngine) WriteSIMDLane(reg, format string, lane int, value string) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	norm := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(reg), "$"))
+	width := 0
+	s.gatherMu.Lock()
+	if b, ok := s.prevSIMD[norm]; ok {
+		width = len(b)
+	}
+	last := s.lastStop
+	s.gatherMu.Unlock()
+	if width == 0 {
+		switch {
+		case strings.HasPrefix(norm, "ZMM"):
+			width = 64
+		case strings.HasPrefix(norm, "YMM"):
+			width = 32
+		default:
+			width = 16
+		}
+	}
+	expr, err := EncodeSIMDLaneExpr(norm, width, SIMDFormat(format), lane, value)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	_, err = s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("write SIMD lane %s: %w", expr, err)
+	}
+	if !s.running.Load() && !s.ended.Load() && last != "" {
+		s.publishStop(last, false)
+	}
+	return nil
+}
+
 // Stop ends the active session: it kills GDB and its target and waits up to
 // two seconds for the event channel to close. Stop is idempotent and safe to
 // call with no session.
@@ -1267,6 +1315,17 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
+	// Refresh register names once after starti so target XML registers
+	// (ymm0h..31h, xmm16..31, zmm0h..31h) become visible on AVX2/AVX-512 hosts.
+	if !s.regNamesRefreshed {
+		if rnRec, rnErr := s.conn.command(ctx, "-data-list-register-names"); rnErr == nil {
+			if names := parseQuotedList(rnRec.Line); len(names) > 0 {
+				s.regNames = names
+				s.regNamesRefreshed = true
+			}
+		}
+	}
+
 	// Read live GPRs, RIP, and RFLAGS.
 	regRec, err := s.conn.command(ctx, "-data-list-register-values --skip-unavailable x")
 	if err != nil {
@@ -1275,7 +1334,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	raw := parseRegisterValues(regRec.Line, s.regNames)
 	eflags := raw["eflags"]
 
-	baseRegs, baseFlag, baseHasPrev := s.prevRegs, s.prevFlag, s.hasPrev
+	baseRegs, baseFlag, baseSIMD, baseHasPrev := s.prevRegs, s.prevFlag, s.prevSIMD, s.hasPrev
 	updatePrev := true
 	if preserveDelta && s.hasPrev {
 		stateChanged := eflags != s.prevFlag
@@ -1288,7 +1347,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 			}
 		}
 		if !stateChanged {
-			baseRegs, baseFlag, baseHasPrev = s.lastBaseRegs, s.lastBaseFlag, s.lastBaseHasPrev
+			baseRegs, baseFlag, baseSIMD, baseHasPrev = s.lastBaseRegs, s.lastBaseFlag, s.lastBaseSIMD, s.lastBaseHasPrev
 			updatePrev = false
 			snap.StopReason = "refresh"
 		}
@@ -1331,12 +1390,22 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		})
 	}
 
+	simdRegs, curSIMD := s.readSIMDRegisters(ctx)
+	for i := range simdRegs {
+		if prevBytes, ok := baseSIMD[simdRegs[i].Name]; ok && baseHasPrev {
+			simdRegs[i].Changed = !bytes.Equal(prevBytes, simdRegs[i].Bytes)
+		}
+	}
+	snap.SIMD = simdRegs
+
 	if updatePrev {
 		s.lastBaseRegs = s.prevRegs
 		s.lastBaseFlag = s.prevFlag
+		s.lastBaseSIMD = s.prevSIMD
 		s.lastBaseHasPrev = s.hasPrev
 		s.prevRegs = raw
 		s.prevFlag = eflags
+		s.prevSIMD = curSIMD
 		s.hasPrev = true
 	}
 
@@ -1412,6 +1481,7 @@ func startupCommands(spec LaunchSpec) []string {
 		"-gdb-set mi-async on",
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
+		"-gdb-set print repeats 0",
 		"-gdb-set confirm off",
 		"-gdb-set pagination off",
 		"-gdb-set disassembly-flavor " + flavor,
@@ -1453,7 +1523,9 @@ func pinShell(environ []string) (env []string, restore string) {
 
 // optionalStartup reports whether a failing startup command may be ignored.
 func optionalStartup(mi string) bool {
-	return strings.HasPrefix(mi, "-gdb-set style ") || strings.HasPrefix(mi, "-gdb-set debuginfod ")
+	return strings.HasPrefix(mi, "-gdb-set style ") ||
+		strings.HasPrefix(mi, "-gdb-set debuginfod ") ||
+		strings.HasPrefix(mi, "-gdb-set print repeats ")
 }
 
 // entryCommands returns the commands that start the inferior. All but the last

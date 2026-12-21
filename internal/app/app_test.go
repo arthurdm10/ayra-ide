@@ -329,6 +329,13 @@ func (e *fakeDebugEngine) SetNextInstruction(addr uint64) error {
 	e.mu.Unlock()
 	return err
 }
+func (e *fakeDebugEngine) WriteSIMDLane(reg, format string, lane int, value string) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, fmt.Sprintf("write-simd:%s.%s[%d]=%s", reg, format, lane, value))
+	err := e.execErr
+	e.mu.Unlock()
+	return err
+}
 func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
 	return e.execErr
@@ -2849,5 +2856,43 @@ func TestControllerLiveEditsDispatch(t *testing.T) {
 		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool {
 			return strings.Contains(s, "rejected")
 		})
+	})
+}
+
+func TestControllerSIMDFormatAndEdit(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available: true,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line: 1,
+			RIP:  0x401000,
+			SIMD: []debug.SIMDRegister{
+				{Name: "XMM0", Width: 16, Bytes: []byte{0x00, 0x00, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, Changed: true},
+			},
+		}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	if ctrl.Snapshot().SIMDFormat != debug.SIMDFmtF32 {
+		t.Fatalf("default SIMDFormat = %q, want f32", ctrl.Snapshot().SIMDFormat)
+	}
+	ctrl.CycleSIMDFormat()
+	if ctrl.Snapshot().SIMDFormat != debug.SIMDFmtF64 {
+		t.Fatalf("cycled SIMDFormat = %q, want f64", ctrl.Snapshot().SIMDFormat)
+	}
+	ctrl.SetSIMDFormat(debug.SIMDFmtF32)
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	txt := FormatSIMDText(ctrl.Snapshot().Debug.SIMD, debug.SIMDFmtF32)
+	if !strings.Contains(txt, "* XMM0") || !strings.Contains(txt, "[f32] 1") {
+		t.Fatalf("FormatSIMDText = %q", txt)
+	}
+
+	ctrl.WriteSIMDLane("XMM0", 0, "2.5")
+	waitUntil(t, 2*time.Second, "write-simd call", func() bool {
+		return slices.Contains(eng.getCalls(), "write-simd:XMM0.f32[0]=2.5")
 	})
 }

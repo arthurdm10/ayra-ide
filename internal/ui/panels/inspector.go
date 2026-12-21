@@ -20,6 +20,7 @@ const (
 	inspectorTabStack inspectorTab = iota
 	inspectorTabMemory
 	inspectorTabDisasm
+	inspectorTabSIMD
 )
 
 var (
@@ -100,6 +101,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.memList
 							case inspectorTabDisasm:
 								list = &s.disasmList
+							case inspectorTabSIMD:
+								list = &s.simdList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -115,6 +118,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutMemory(gtx, snap)
 										case inspectorTabDisasm:
 											return s.layoutDisasm(gtx, snap)
+										case inspectorTabSIMD:
+											return s.layoutSIMD(gtx, snap)
 										default:
 											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
 										}
@@ -258,6 +263,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					tabBtn(&s.btnTabMemory, "Memory", inspectorTabMemory),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					tabBtn(&s.btnTabDisasm, "Disasm", inspectorTabDisasm),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					tabBtn(&s.btnTabSIMD, "SIMD", inspectorTabSIMD),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)

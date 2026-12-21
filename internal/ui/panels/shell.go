@@ -128,7 +128,16 @@ type Shell struct {
 	btnTabStack        widget.Clickable
 	btnTabMemory       widget.Clickable
 	btnTabDisasm       widget.Clickable
+	btnTabSIMD         widget.Clickable
 	btnSubCopy         widget.Clickable
+
+	// SIMD inspector controls
+	btnSIMDFmt    widget.Clickable
+	simdList      widget.List
+	simdLaneBtns  [][]widget.Clickable
+	simdEditReg   string
+	simdEditLane  int
+	simdEditInput widget.Editor
 	regValRows         []widget.Clickable
 	regEditBtns        []widget.Clickable
 	regEditIdx         int
@@ -259,8 +268,9 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		bpGutter:   bpGutter,
 		diagGutter: diagGutter,
 		settings:   NewSettingsModal(),
-		palette:    NewCommandPalette(),
-		regEditIdx: -1,
+		palette:      NewCommandPalette(),
+		regEditIdx:   -1,
+		simdEditLane: -1,
 	}
 	s.lastPanel = panelEditor
 	s.dimTh = dimmedTheme(th)
@@ -268,11 +278,14 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.stackList.Axis = layout.Vertical
 	s.memList.Axis = layout.Vertical
 	s.disasmList.Axis = layout.Vertical
+	s.simdList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
 	s.regEditInput.SingleLine = true
 	s.regEditInput.Submit = true
+	s.simdEditInput.SingleLine = true
+	s.simdEditInput.Submit = true
 	s.memWriteAddr.SingleLine = true
 	s.memWriteAddr.Submit = true
 	s.memWriteHex.SingleLine = true
@@ -589,6 +602,10 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.regEditIdx = -1
 				s.regEditName = ""
 				gtx.Execute(key.FocusCmd{Tag: &s.regFocus})
+			case s.simdEditReg != "":
+				s.simdEditReg = ""
+				s.simdEditLane = -1
+				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.explorerPromptOpen():
@@ -653,12 +670,19 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdCopyRegisters:
 		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
 		return false
+	case app.CmdCopySIMD:
+		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
+		return false
+	case app.CmdCycleSIMDFormat:
+		s.ctrl.CycleSIMDFormat()
 	case app.CmdCopyPanel:
 		switch s.activeInspectorTab {
 		case inspectorTabMemory:
 			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
 		case inspectorTabDisasm:
 			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
+		case inspectorTabSIMD:
+			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
 		default:
 			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
 		}
@@ -775,6 +799,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusDisassembly:
 		s.activeInspectorTab = inspectorTabDisasm
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusSIMD:
+		s.activeInspectorTab = inspectorTabSIMD
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdConsoleFocus:
@@ -927,9 +955,10 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnStop.Clicked(gtx), app.CmdDebugStop},
 		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},
 		{s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx), app.CmdToggleSyntax},
-		{s.btnFormat.Clicked(gtx) || s.btnRegFormat.Clicked(gtx), app.CmdCycleRegFormat},
+		{s.btnRegFormat.Clicked(gtx) || s.btnFormat.Clicked(gtx), app.CmdCycleRegFormat},
 		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
+		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
 		{s.btnSubCopy.Clicked(gtx), app.CmdCopyPanel},
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
@@ -949,6 +978,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabDisasm.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabDisasm
+	}
+	if s.btnTabSIMD.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabSIMD
 	}
 	if s.btnMemRSP.Clicked(gtx) {
 		s.memInput.SetText("rsp")

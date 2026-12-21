@@ -72,6 +72,15 @@ type StackSlot struct {
 	Symbol  string // nearest ELF symbol (e.g. "_start+0x12" or "helper"), "" if none
 }
 
+// SIMDRegister captures one vector register's raw little-endian bytes and
+// whether any byte changed since the previous stopped snapshot.
+type SIMDRegister struct {
+	Name    string
+	Width   int // 16 (XMM), 32 (YMM), or 64 (ZMM)
+	Bytes   []byte
+	Changed bool
+}
+
 // MemoryRegion holds a contiguous address read with per-byte validity so
 // unreadable holes between mapped pages render explicitly.
 type MemoryRegion struct {
@@ -130,6 +139,7 @@ type Snapshot struct {
 	RBP             uint64
 	Registers       []RegisterEntry
 	Flags           []FlagEntry
+	SIMD            []SIMDRegister
 	Stack           []StackSlot
 	Disasm          []DisasmLine // instruction window around RIP
 	DisasmFlavor    string       // "intel" or "att"
@@ -224,5 +234,9 @@ type Engine interface {
 	// validating addr is an instruction start (ErrMidInstruction otherwise),
 	// invalidating the shadow call stack and re-publishing the stop snapshot.
 	SetNextInstruction(addr uint64) error
+	// WriteSIMDLane writes one lane of a vector register (XMM/YMM/ZMM) on the
+	// stopped target using the integer bit pattern for format and re-publishes
+	// the stop snapshot.
+	WriteSIMDLane(reg string, format string, lane int, value string) error
 	Stop() // idempotent; kills the debugger and closes the channel
 }

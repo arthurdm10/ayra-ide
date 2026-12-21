@@ -229,6 +229,7 @@ func TestStartupCommands(t *testing.T) {
 		"-gdb-set mi-async on",
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
+		"-gdb-set print repeats 0",
 		"-gdb-set confirm off",
 		"-gdb-set pagination off",
 		"-gdb-set disassembly-flavor intel",

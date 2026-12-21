@@ -114,6 +114,24 @@ func FormatRegistersText(snap debug.Snapshot, fmtMode RegisterFormat) string {
 	return b.String()
 }
 
+// FormatSIMDText renders SIMD vector registers decoded in format f with `*`
+// change markers matching FormatRegistersText.
+func FormatSIMDText(regs []debug.SIMDRegister, f debug.SIMDFormat) string {
+	if len(regs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range regs {
+		mark := " "
+		if r.Changed {
+			mark = "*"
+		}
+		lanes := debug.DecodeSIMDLanes(r.Bytes, f)
+		fmt.Fprintf(&b, "%s %-6s [%s] %s\n", mark, r.Name, f.String(), strings.Join(lanes, "  "))
+	}
+	return b.String()
+}
+
 // FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols.
 func FormatStackText(snap debug.Snapshot) string {
 	var b strings.Builder
