@@ -3,7 +3,7 @@
 **Date:** 2026-12-20  
 **Status:** Approved for Spec Review  
 **Module:** `asm-ide` (Go 1.27+, Gio `gioui.org`, `gvcode`)  
-**Target OS (V1):** Linux x86-64 (ELF64, GNU `as` + `nasm` + `ld`, GDB/MI2), structured with clean interfaces for future Windows (PE64/MASM) and macOS (Mach-O/LLDB) backends.
+**Target OS (V1):** Linux x86-64 (ELF64, GNU `as` + `nasm` + `ld`, GDB/MI3), structured with clean interfaces for future Windows (PE64/MASM) and macOS (Mach-O/LLDB) backends.
 
 ---
 
@@ -54,15 +54,25 @@ asm-ide/
 │   │   ├── toolchain.go            # Backend interface, BuildRequest/BuildResult, Diagnostic types
 │   │   ├── gas_linux.go            # GNU `as` + `ld` ELF64 backend
 │   │   ├── nasm_linux.go           # `nasm` + `ld` ELF64 backend
+│   │   ├── doctor.go               # `--doctor` toolchain binary and version report
 │   │   ├── diagnostics.go          # Regex/line parsers for `as`, `nasm`, and `ld` stderr
 │   │   └── toolchain_test.go
-│   ├── debug/                      # Debugger engine interface & GDB/MI2 backend
+│   ├── debug/                      # Debugger engine interface & GDB/MI3 backend
 │   │   ├── debug.go                # Engine interface, Snapshot, RegisterEntry, FlagEntry, StackSlot
-│   │   ├── gdb_mi.go               # GDB/MI2 process controller & parser
+│   │   ├── mi.go                   # MI record parser and token dispatcher
+│   │   ├── gdb_mi.go               # GDB/MI3 process controller, event loop & startup sequence
 │   │   └── gdb_mi_test.go
+│   ├── pty/                        # Pseudo-terminal pairs for the program console (Linux)
+│   │   └── pty_linux.go
 │   ├── app/                        # Central IDE coordinator (headless state + async workers)
-│   │   ├── app.go                  # Controller, State snapshots, Invalidator callback, actions
-│   │   └── actions.go              # Build/Run, Debug/Step/Memory, Workspace, Config live updates
+│   │   ├── app.go                  # Controller, State snapshots, Invalidator callback
+│   │   ├── run_actions.go          # Build and Run
+│   │   ├── debug_actions.go        # Debug start/step/continue/interrupt/stop, memory reads
+│   │   ├── workspace_actions.go    # Workspace, tabs, config live updates
+│   │   ├── breakpoints.go          # Per-file breakpoints, live updates, stop-location tab switch
+│   │   ├── commands.go             # Command table: IDs, titles, keys (drives docs/shortcuts.md)
+│   │   ├── console.go              # Program console: PTY input and output
+│   │   └── unsaved.go              # Unsaved-changes prompt state
 │   └── ui/
 │       ├── theme/                  # Gio-specific visual resolution
 │       │   ├── resolver.go         # Converts config.Config -> ResolvedTheme (colors + 7 section styles)
@@ -81,7 +91,8 @@ asm-ide/
 │           ├── explorer.go         # Workspace file tree + section/label outline toggle
 │           ├── editor.go           # gvcode editor, breakpoint/RIP/error gutter, hover ISA tooltip
 │           ├── inspector.go        # RFLAGS pills, Registers (HEX/DEC/UINT/BIN), Stack, Memory Hex
-│           ├── console.go          # Build logs, clickable Diagnostics tab, program stdout/stderr
+│           ├── console.go          # Build logs, clickable Diagnostics tab, program terminal and Program Input
+│           ├── keymap.go           # Key events -> command IDs from the app command table
 │           ├── settings.go         # Live Theme, Color Override, Per-Section Font & Accessibility modal
 │           └── statusbar.go        # Caret pos, assembler, ELF size, active theme, scale indicator
 ├── docs/
@@ -251,7 +262,7 @@ The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-1
   * `internal/workspace`: tree scanning, tab open/switch/dirty/close, atomic file save, `.asmide.json` parsing.
   * `internal/lang`: Intel & AT&T tokenization offsets, outline extraction, go-to-definition, ISA doc lookup.
   * `internal/toolchain`: diagnostic parser unit tests against real `as`/`nasm`/`ld` error outputs + end-to-end ELF64 build & execution test.
-  * `internal/debug`: GDB/MI2 parser unit tests + live integration test verifying breakpoints, `si`/`ni`/`continue`, register diffs, `RFLAGS` decoding, stack slots, and `ReadMemory`.
+  * `internal/debug`: GDB/MI3 parser unit tests + live integration test verifying breakpoints, `si`/`ni`/`continue`, register diffs, `RFLAGS` decoding, stack slots, and `ReadMemory`.
 * **UI & build checks:**
   * `go vet -tags novulkan ./...` and `golangci-lint run` (configured via `.golangci.yml`).
   * Headless `layout.Context` smoke tests for `ui/theme` and `ui/panels` verifying theme swaps and per-section font changes render without panics.

@@ -28,6 +28,15 @@ func TestCommandsReturnsCopy(t *testing.T) {
 	}
 }
 
+// codeSpan renders s as a Markdown code span; text containing a backtick
+// needs a double-backtick fence padded with spaces.
+func codeSpan(s string) string {
+	if strings.Contains(s, "`") {
+		return "`` " + s + " ``"
+	}
+	return "`" + s + "`"
+}
+
 func TestShortcutsDocMatchesTable(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/shortcuts.md")
 	if err != nil {
@@ -35,7 +44,7 @@ func TestShortcutsDocMatchesTable(t *testing.T) {
 	}
 	doc := string(raw)
 	for _, c := range Commands() {
-		row := "| `" + c.Key + "` | " + c.Title + " | `" + string(c.ID) + "` |"
+		row := "| " + codeSpan(c.Key) + " | " + c.Title + " | `" + string(c.ID) + "` |"
 		if !strings.Contains(doc, row) {
 			t.Errorf("docs/shortcuts.md lacks row %q", row)
 		}

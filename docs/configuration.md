@@ -144,7 +144,9 @@ Changes apply on the same frame and save atomically to `config.json`:
 | Key | Type | Default | Valid Values / Bounds | Description |
 | --- | --- | --- | --- | --- |
 | `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). |
-| `run_timeout_sec` | `int` | `5` | `[1, 120]` | Maximum execution time in seconds for assembled programs launched via Run. |
+| `run_timeout_sec` | `int` | `5` | `[0, 120]` | Maximum execution time in seconds for assembled programs launched via Run. `0` means no limit, so a program waiting for input is not killed; Stop or Interrupt still end it. |
+
+Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. Set `run_timeout_sec` to `0` for programs that wait for input.
 
 ### `editor`
 

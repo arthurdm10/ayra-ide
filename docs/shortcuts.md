@@ -12,7 +12,7 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `F9` | Toggle Breakpoint | `debug.toggleBreakpoint` |
 | `F10` | Step Over (ni) | `debug.stepOver` |
 | `F11` | Step Into (si) | `debug.stepInto` |
-| `Ctrl+`` | Focus Program Input | `console.focus` |
+| `` Ctrl+` `` | Focus Program Input | `console.focus` |
 | `Ctrl+S` | Save | `file.save` |
 | `Ctrl+W` | Close Tab | `tab.close` |
 | `Ctrl+N` | New Scratch Tab | `tab.new` |

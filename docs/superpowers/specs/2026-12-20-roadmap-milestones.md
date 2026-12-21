@@ -39,7 +39,7 @@
 
 ### 1. GDB/MI (what was actually verified)
 
-Observed on **GNU GDB 18.1 only**, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Behaviour on GDB 12–17 is taken from NEWS, the manual, and tagged source, not executed. **NASM-built binaries were never tested.** Each open item is a gate below.
+Originally observed on GNU GDB 18.1 only, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Since 2026-12-21 the integration tests also run in containers on GDB 12.1 to 18.1 (`make gdb-matrix`: Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and NASM-built binaries are tested. NASM 2.15 writes no `%include` line table, so breakpoints in include files need NASM 2.16 or newer. Each remaining open item is a gate below.
 
 * **Never scrape GDB CLI text.** Launch with `-i=mi3` (or `mi2` plus `-fix-multi-location-breakpoint-output`); avoid `mi4`, which GDB 12 lacks. The engine launches `mi3` and sets `mi-async on`, so no `mi2` fix is needed.
 * **Startup commands before running:** `-gdb-set style enabled off` (GDB 17+ puts emoji/ANSI in `^error`), `debuginfod enabled off` (`starti` otherwise triggers a prompt), `confirm off`, `pagination off` (these two are standard but were not tested), `disassembly-flavor intel|att`, and `-inferior-tty-set <pty>` (keeps program stdin/stdout, including NUL bytes, out of the MI stream). Probe `-list-features` rather than assuming `[research]`.

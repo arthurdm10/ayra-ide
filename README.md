@@ -11,23 +11,24 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 * **Accessible & Customizable:**
   * Live theme switching across 5 built-in presets (dark, light, and high-contrast), custom JSON themes, and per-token color overrides.
   * Independent font family, size, and line-height settings for all 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), global UI scaling, and configurable focus rings.
-* **Cross-Platform Seams:** Linux x86-64 (ELF64, GAS/NASM + GDB/MI2) first, with backend interfaces in `internal/toolchain` and `internal/debug` decoupled from `internal/ui`.
+* **Cross-Platform Seams:** Linux x86-64 (ELF64, GAS/NASM + GDB/MI3) first, with backend interfaces in `internal/toolchain` and `internal/debug` decoupled from `internal/ui`.
 
 ---
 
-## Current Status (Milestone 2 Complete)
+## Current Status (Milestone 3a Complete)
 
-Milestones 1 and 2 deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, and resizable IDE layout:
+Milestones 1, 2, and 3a deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, and an event-driven debugger core:
 
 * **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,app}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.asmide.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
 * **Resizable Splits & Syntax-Flavor Indicator:** Draggable horizontal and vertical split panes across Explorer, Editor, Inspector, and Console, plus a persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 * **Themes, Typography & Accessibility:** 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
-* **x86-64 Build, Run & GDB/MI2 Debugging:** `gvcode` editor with x86-64 syntax highlighting and clickable breakpoint/`RIP` gutter, Linux ELF64 assemble/link/run (`as`/`nasm` + `ld` or `gcc -no-pie -g`), and GDB/MI2 stepping (`si`/`ni`/`continue`/`stop`) with live registers (HEX/DEC), decoded `RFLAGS` pills, and stack inspection.
+* **x86-64 Build, Run & GDB/MI3 Debugging:** `gvcode` editor with x86-64 syntax highlighting and clickable breakpoint/`RIP` gutter, Linux ELF64 assemble/link/run (`as`/`nasm` + `ld` or `gcc -no-pie -g`), and GDB/MI3 stepping (`si`/`ni`/`continue`/interrupt/`stop`) with live registers (HEX/DEC), decoded `RFLAGS` pills, and stack inspection.
+* **Debugger Core (Milestone 3a):** Continue never blocks the UI and a running program can be interrupted. Run and Debug share one interactive terminal console with a Program Input row. Breakpoints work in every workspace file, including `.include`/`%include` files. Debug keys (`F5`, `Shift+F5`, `F6`, `F9`, `F10`, `F11`) are listed in [Keyboard Shortcuts](docs/shortcuts.md). The GDB integration tests pass on GDB 12.1 through 18.1.
 
 ### Planned Next (V1 Roadmap)
 
-Next is a hardened debugger core (interrupt, an interactive program console, debug shortcuts, clickable build diagnostics), followed by the inspector views, language intelligence, and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Next are clickable build diagnostics, followed by the inspector views, language intelligence, and the remaining accessibility work. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 
@@ -42,8 +43,9 @@ asm-ide/
 │   ├── workspace/        # Folder tree scan, .asmide.json project config, tabs, session state
 │   ├── lang/             # x86-64 tokenizer, syntax scopes, and Intel/AT&T flavor detection
 │   ├── toolchain/        # Assembler/Builder/Runner interfaces, templates, Linux GAS/NASM/ld
-│   ├── debug/            # Debugger Engine interface + Linux GDB/MI2 backend
-│   ├── app/              # Mutex-guarded runtime state & async command coordinator
+│   ├── debug/            # Debugger Engine interface + Linux GDB/MI3 backend
+│   ├── pty/              # Pseudo-terminal pairs for the program console (Linux)
+│   ├── app/              # Mutex-guarded runtime state, async coordinator & command table
 │   └── ui/
 │       ├── theme/        # Config-to-Gio theme resolver & async fc-list font registry
 │       ├── components/   # Reusable flat IDE widgets (buttons, pills, dividers, splits, tabs)
@@ -73,6 +75,10 @@ make run                  # builds and launches the IDE (restores previous sessi
 make test                 # runs unit, build, execution, and GDB stepping tests
 make test-race            # runs the full test suite with -race enabled
 make vet                  # runs go vet
+make lint                 # runs golangci-lint
+make ci                   # build, vet, lint, doctor, race tests; any skipped test fails
+make gdb-matrix           # GDB integration tests in containers for GDB 12-18 (CONTAINER=docker or podman)
+./asm-ide --doctor        # lists as, ld, gcc, gdb, nasm with versions; exit 1 if one is missing
 ```
 
 ---
@@ -80,7 +86,7 @@ make vet                  # runs go vet
 ## Documentation
 
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
-* [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, session persistence, and shortcuts.
+* [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.

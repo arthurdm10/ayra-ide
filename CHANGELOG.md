@@ -11,8 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `asm-ide --doctor` lists the toolchain binaries (`as`, `ld`, `gcc`, `gdb`, `nasm`) with their versions and exits with status 1 if any is missing, without opening a window. It warns when GDB is older than 12.
 - Debug keys that work while the code editor has focus: `F5` starts debugging or continues, `Shift+F5` stops, `Ctrl+Shift+F5` restarts, `F6` interrupts, `F9` toggles a breakpoint, `F10` steps over and `F11` steps into, `Ctrl+F5` runs, and `` Ctrl+` `` focuses Program Input. Toolbar buttons now show their key. All shortcuts are listed in `docs/shortcuts.md`.
 - **Program Input** row under the Console: Run and Debug give the program a real terminal, so it can prompt for and read keyboard input. Type a line and press `Enter` to send it, `Ctrl+D` sends end-of-file, and `Escape` returns to the code editor. Interrupt sends `Ctrl+C` to a running program and Stop ends it.
-- Event-driven debugging: Continue no longer blocks the UI, a running program can be paused with the new **Interrupt** toolbar button, and the toolbar only offers the debug actions valid in the current state (Step/Next/Continue while paused, Interrupt while running, Stop while a session is active). GDB console messages appear in the console with a `[gdb]` prefix.
-- Breakpoints in any file of the workspace: each tab keeps its own breakpoints, including `.include`/`%include` files, and toggling one while debugging takes effect at once. A breakpoint GDB cannot set is reported in the console with its file, line, and GDB's reason. Breakpoints follow a renamed file and are cleared when another folder is opened. When the program stops in another file, the debugger opens or switches to that file's tab; a stop with no source shows `Paused @ 0x… (no source)`.
+- Event-driven debugging: Continue no longer blocks the UI, a running program can be paused with the new **Interrupt** toolbar button (`F6`; the status then shows `Interrupted @ line N`), and the toolbar only offers the debug actions valid in the current state (Step/Next/Continue while paused, Interrupt while running, Stop while a session is active). GDB console messages appear in the console with a `[gdb]` prefix.
+- Breakpoints in any file of the workspace: each tab keeps its own breakpoints, including `.include`/`%include` files, and toggling one while debugging takes effect at once. A breakpoint GDB cannot set is reported in the console with its file, line, and GDB's reason. Breakpoints follow a renamed file and are cleared when another folder is opened. When the program stops in another file, the debugger opens or switches to that file's tab; a stop with no source shows `Paused @ 0x… (no source)`, or `Interrupted @ 0x… (no source)` after Interrupt.
 - Folder workspaces with recursive assembly file tree (`.s`, `.S`, `.asm`, `.inc`), Explorer sidebar (`SectionWorkspace` typography), inline Open Folder / New File / Rename prompts, optional native folder picker (`zenity`/`kdialog`), and CLI `asm-ide [folder|file]` startup.
 - Multi-tab editor with dirty tracking, atomic file saves (`Ctrl+S`), tab switching/closing (`Ctrl+W`, `Ctrl+N`), and session restore (`session.json`).
 - Per-project `.asmide.json` configuration (`assembler`, `entry_file`, `include_paths`, `args`, `extra_asm_flags`, `extra_link_flags`, `link_libc`) and 4 x86-64 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`) with static non-PIE debug defaults.
@@ -24,16 +24,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Accessibility controls: global `ui_scale` (`0.75–2.5`), configurable `focus_ring_width_dp` (`1–4 dp`), and polarity-preserving `high_contrast` mode.
 - Modular `cmd/asm-ide/` entry point and headless `internal/{config,lang,toolchain,debug,app}` packages with a race-checked test suite (`make test-race`).
 - User documentation for configuration (`docs/configuration.md`) and theming (`docs/theming.md`).
-- Initial Go + Gio x86-64 Assembly IDE proof-of-concept (`as`/`nasm` + `ld` ELF64 builder, GDB/MI2 instruction stepper, live registers, decoded `RFLAGS`, live stack view, and `gvcode` syntax-highlighted editor with breakpoint/`RIP` gutter).
+- Initial Go + Gio x86-64 Assembly IDE proof-of-concept (`as`/`nasm` + `ld` ELF64 builder, GDB instruction stepper, live registers, decoded `RFLAGS`, live stack view, and `gvcode` syntax-highlighted editor with breakpoint/`RIP` gutter).
 - V1 architecture & customization design specification (`docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- The debugger stops at the program entry point (`_start`) with GDB `starti`, so programs without a `main` start at their first instruction. GDB now runs over MI3 with asynchronous execution (`mi-async on`) instead of MI2.
+- The GDB integration tests pass on GDB 12.1 through 18.1 (Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and on programs built with NASM. Breakpoints inside `%include` files need NASM 2.16 or newer; NASM 2.15 writes no line table for them.
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
 
+### Removed
+- The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
+
 ### Fixed
 - Program arguments containing spaces or shell characters (such as `$` or `*`) reach the program unchanged on GDB 12 to 16, where they were split at spaces. Launching no longer depends on your login shell: GDB starts the program through `/bin/sh`, and the program still sees your own `SHELL` value.
-- Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while starting` instead of doing nothing silently.
+- Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while busy` (also when a Run is still executing) instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). Scratch buffers have no file, so for them the prompt offers only Discard or Cancel.

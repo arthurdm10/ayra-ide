@@ -725,7 +725,7 @@ func TestRestartDebugWhileStartingLogsIgnored(t *testing.T) {
 	ctrl.StartDebug("nop\n")
 	waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
 	ctrl.RestartDebug("nop\n")
-	if !hasLogContaining(ctrl.Snapshot().Logs, "[debug] restart ignored while starting") {
+	if !hasLogContaining(ctrl.Snapshot().Logs, "[debug] restart ignored while busy") {
 		t.Errorf("logs = %v, want the dropped restart reported", ctrl.Snapshot().Logs)
 	}
 	if got := ctrl.Snapshot().DebugState; got != DebugIdle {

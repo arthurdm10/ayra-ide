@@ -17,7 +17,7 @@ See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/spe
 ## Architecture & Boundary Rules
 
 1. **Headless Core Stays Pure Go (Zero UI Imports):**
-   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, and `internal/debug` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`.
+   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, and `internal/pty` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`.
    - Keep every backend subsystem 100% unit-testable without a display server.
 2. **Thin Coordinator (`internal/app`):**
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
@@ -25,7 +25,7 @@ See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/spe
 3. **Manual Wiring Only:**
    - Wire concrete backends (`toolchain.Backend`, `debug.Engine`, `workspace.Store`) manually in `cmd/asm-ide/main.go`. Do not introduce DI frameworks.
 4. **Cross-Platform Seams:**
-   - V1 targets Linux x86-64 (ELF64, GAS/NASM + GDB/MI2), but OS-specific logic belongs behind interfaces in `internal/toolchain` and `internal/debug` (using `_linux.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
+   - V1 targets Linux x86-64 (ELF64, GAS/NASM + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain` and `internal/debug` (using `_linux.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
 
 ---
 
