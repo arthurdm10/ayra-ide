@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Open files are watched: a clean tab reloads when the file changes on disk; a tab with unsaved edits is marked and Save asks to overwrite or reload; a deleted file's tab keeps its text and Save recreates it.
 - Save As (Ctrl+Shift+S) saves any tab, including scratch buffers, to a new workspace file; Ctrl+S on a scratch buffer opens it, and so does the unsaved-changes prompt.
 - Build errors and warnings are underlined in the editor, marked in the gutter (✕ error, ▲ warning), clickable in the Console, and reachable with F8 / Shift+F8.
 - `make gdb-matrix` runs the GDB integration tests in containers for GDB 12 through 18 and fails if any version fails, skips a test, or the image ships a different GDB major (`CONTAINER=docker` selects the engine; default is podman).

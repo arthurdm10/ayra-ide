@@ -153,13 +153,29 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
+				}
+				if hasActive && (activeTab.Deleted || activeTab.Conflict) {
+					diskLabel := "changed on disk"
+					if activeTab.Deleted {
+						diskLabel = "deleted on disk"
+					}
+					children = append(children,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionWorkspace, font.SemiBold, diskLabel)
+							l.Color = p.Warning
+							return l.Layout(gtx)
+						}),
+					)
+				}
+				children = append(children,
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
 						l.Color = p.TextMuted
 						return l.Layout(gtx)
 					}),
-				}
+				)
 				if showSave {
 					children = append(children,
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),

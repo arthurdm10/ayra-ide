@@ -42,9 +42,11 @@ type TabSummary struct {
 	ID      string
 	Title   string
 	RelPath string
-	Dirty   bool
-	Scratch bool
-	IsEntry bool
+	Dirty    bool
+	Scratch  bool
+	IsEntry  bool
+	Deleted  bool
+	Conflict bool
 }
 
 // DebugState is the debug session lifecycle as the UI sees it. It decides
@@ -165,12 +167,13 @@ type Controller struct {
 	runCancel    context.CancelFunc // cancels the executing Run; nil otherwise
 	progLineOpen bool               // the last log line is an unfinished program line
 
-	ws          *workspace.Manager
-	sessionPath string
-	docVersion  uint64
-	wsGen       uint64
-	treeGen     uint64
-	scratchLibc map[string]bool
+	ws           *workspace.Manager
+	sessionPath  string
+	docVersion   uint64
+	wsGen        uint64
+	treeGen      uint64
+	scratchLibc  map[string]bool
+	watchingDisk bool
 
 	pending *pendingAction // action held back by unsaved edits
 	quitOK  bool           // the user already confirmed quitting
@@ -277,12 +280,14 @@ func (c *Controller) Snapshot() StateSnapshot {
 		tabs = make([]TabSummary, len(docs))
 		for i, doc := range docs {
 			tabs[i] = TabSummary{
-				ID:      doc.ID,
-				Title:   doc.Title,
-				RelPath: doc.RelPath,
-				Dirty:   doc.Dirty,
-				Scratch: doc.Scratch,
-				IsEntry: !doc.Scratch && project.EntryFile != "" && doc.RelPath == project.EntryFile,
+				ID:       doc.ID,
+				Title:    doc.Title,
+				RelPath:  doc.RelPath,
+				Dirty:    doc.Dirty,
+				Scratch:  doc.Scratch,
+				IsEntry:  !doc.Scratch && project.EntryFile != "" && doc.RelPath == project.EntryFile,
+				Deleted:  doc.Deleted,
+				Conflict: doc.Conflict,
 			}
 		}
 	}

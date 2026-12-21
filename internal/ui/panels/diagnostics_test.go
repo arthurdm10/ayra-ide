@@ -276,3 +276,23 @@ func TestDiagnosticGutterMarks(t *testing.T) {
 		t.Fatalf("HandleHover(4) = %+v, want warn on 5", h)
 	}
 }
+
+func TestConflictPromptLabels(t *testing.T) {
+	t.Parallel()
+	var u unsavedPrompt
+	p := app.UnsavedPrompt{
+		Tabs:     []string{"main.s"},
+		CanSave:  true,
+		Conflict: true,
+	}
+	if got := u.title(p); got != "File changed on disk" {
+		t.Fatalf("title = %q, want %q", got, "File changed on disk")
+	}
+	wantMsg := "main.s changed on disk and has unsaved edits here. Overwrite the file with your edits, or reload it and lose them?"
+	if got := u.message(p); got != wantMsg {
+		t.Fatalf("message = %q, want %q", got, wantMsg)
+	}
+	if got := u.defaultFocus(p); got != &u.btnCancel {
+		t.Fatalf("defaultFocus on conflict = %p, want btnCancel %p", got, &u.btnCancel)
+	}
+}

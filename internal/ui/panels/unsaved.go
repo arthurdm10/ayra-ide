@@ -48,7 +48,17 @@ func (u *unsavedPrompt) choice(gtx layout.Context, p app.UnsavedPrompt) (app.Uns
 	return app.UnsavedCancel, false
 }
 
+func (u *unsavedPrompt) title(p app.UnsavedPrompt) string {
+	if p.Conflict {
+		return "File changed on disk"
+	}
+	return "Unsaved changes"
+}
+
 func (u *unsavedPrompt) message(p app.UnsavedPrompt) string {
+	if p.Conflict {
+		return fmt.Sprintf("%s changed on disk and has unsaved edits here. Overwrite the file with your edits, or reload it and lose them?", strings.Join(p.Tabs, ", "))
+	}
 	msg := fmt.Sprintf("%s will lose the unsaved edits in: %s.", p.Action, strings.Join(p.Tabs, ", "))
 	if !p.CanSave {
 		if p.SaveAsTab != "" {
@@ -60,17 +70,20 @@ func (u *unsavedPrompt) message(p app.UnsavedPrompt) string {
 	return msg
 }
 
+func (u *unsavedPrompt) defaultFocus(p app.UnsavedPrompt) *widget.Clickable {
+	if p.Conflict || !p.CanSave {
+		return &u.btnCancel
+	}
+	return &u.btnSave
+}
+
 // Layout paints the scrim and dialog over the whole window. The first frame of
 // each prompt moves keyboard focus to the safe default (Save, or Cancel when
-// nothing can be saved) so Enter never discards.
+// nothing can be saved or on a disk conflict) so Enter never discards or overwrites.
 func (u *unsavedPrompt) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p app.UnsavedPrompt) layout.Dimensions {
 	if !u.focused {
 		u.focused = true
-		def := &u.btnCancel
-		if p.CanSave {
-			def = &u.btnSave
-		}
-		gtx.Execute(key.FocusCmd{Tag: def})
+		gtx.Execute(key.FocusCmd{Tag: u.defaultFocus(p)})
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -113,7 +126,7 @@ func (u *unsavedPrompt) layoutDialog(gtx layout.Context, th *uitheme.ResolvedThe
 			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionMenu, font.Bold, "Unsaved changes")
+						l := th.Label(config.SectionMenu, font.Bold, u.title(p))
 						l.Color = pal.Text
 						return l.Layout(gtx)
 					}),
@@ -140,14 +153,22 @@ func (u *unsavedPrompt) layoutDialog(gtx layout.Context, th *uitheme.ResolvedThe
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, th, config.SectionMenu, &u.btnDiscard, "Discard", pal.Danger, false)
+								label := "Discard"
+								if p.Conflict {
+									label = "Reload"
+								}
+								return components.CompactButton(gtx, th, config.SectionMenu, &u.btnDiscard, label, pal.Danger, false)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if !p.CanSave {
 									return layout.Dimensions{}
 								}
+								label := "Save"
+								if p.Conflict {
+									label = "Overwrite"
+								}
 								return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return components.CompactButton(gtx, th, config.SectionMenu, &u.btnSave, "Save", pal.Accent, true)
+									return components.CompactButton(gtx, th, config.SectionMenu, &u.btnSave, label, pal.Accent, true)
 								})
 							}),
 						)

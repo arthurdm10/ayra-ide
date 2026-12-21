@@ -35,6 +35,9 @@ type UnsavedPrompt struct {
 	// SaveAsTab names the first affected scratch tab that Save As can persist
 	// to a workspace file, or "" when none exists or no folder is open.
 	SaveAsTab string
+	// Conflict is true when Save hit an outside disk modification: Save
+	// overwrites the file on disk and Discard reloads the disk version.
+	Conflict bool
 }
 
 type pendingKind uint8
@@ -43,17 +46,24 @@ const (
 	pendingCloseTab pendingKind = iota + 1
 	pendingOpenFolder
 	pendingQuit
+	pendingDiskConflict
 )
 
-// pendingAction is a tab close, folder switch, or quit awaiting ResolveUnsaved.
+// pendingAction is a tab close, folder switch, quit, or disk conflict awaiting ResolveUnsaved.
 type pendingAction struct {
 	kind pendingKind
 	arg  string // tab ID or folder path
 }
 
 // dirtyForLocked returns the tabs whose unsaved edits p would discard: the one
-// tab for a tab close, every dirty tab for a folder switch or quit.
+// tab for a tab close or disk conflict, every dirty tab for a folder switch or quit.
 func (c *Controller) dirtyForLocked(p pendingAction) []workspace.Document {
+	if p.kind == pendingDiskConflict {
+		if doc, ok := c.ws.DocumentByID(p.arg); ok {
+			return []workspace.Document{doc}
+		}
+		return nil
+	}
 	var dirty []workspace.Document
 	for _, doc := range c.ws.Tabs() {
 		if doc.Dirty && (p.kind != pendingCloseTab || doc.ID == p.arg) {
@@ -76,6 +86,17 @@ func (c *Controller) holdIfDirtyLocked(p pendingAction) bool {
 func (c *Controller) unsavedPromptLocked() *UnsavedPrompt {
 	if c.pending == nil {
 		return nil
+	}
+	if c.pending.kind == pendingDiskConflict {
+		docs := c.dirtyForLocked(*c.pending)
+		if len(docs) == 0 {
+			return nil
+		}
+		return &UnsavedPrompt{
+			Tabs:     []string{docs[0].Title},
+			CanSave:  true,
+			Conflict: true,
+		}
 	}
 	prompt := &UnsavedPrompt{}
 	switch c.pending.kind {
@@ -125,6 +146,44 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 		return false, nil
 	}
 	p := *c.pending
+	if p.kind == pendingDiskConflict {
+		var logLine string
+		switch choice {
+		case UnsavedSave:
+			doc, ok := c.ws.DocumentByID(p.arg)
+			if !ok {
+				c.pending = nil
+				break
+			}
+			if err = c.ws.OverwriteDocument(p.arg); err != nil {
+				err = fmt.Errorf("overwrite %s: %w", doc.Title, err)
+			} else {
+				c.pending = nil
+				logLine = fmt.Sprintf("[workspace] saved %s", doc.RelPath)
+			}
+		case UnsavedDiscard:
+			doc, ok := c.ws.DocumentByID(p.arg)
+			if !ok {
+				c.pending = nil
+				break
+			}
+			if err = c.ws.ReloadDocument(p.arg); err != nil {
+				err = fmt.Errorf("reload %s: %w", doc.Title, err)
+			} else {
+				c.docVersion++
+				c.pending = nil
+				logLine = fmt.Sprintf("[workspace] reloaded %s from disk", doc.RelPath)
+			}
+		default:
+			c.pending = nil
+		}
+		c.mu.Unlock()
+		if logLine != "" {
+			c.AppendLog(logLine)
+		}
+		c.notify()
+		return false, err
+	}
 	if choice == UnsavedSaveAs {
 		prompt := c.unsavedPromptLocked()
 		c.pending = nil

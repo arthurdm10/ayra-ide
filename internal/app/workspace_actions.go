@@ -5,11 +5,13 @@ import (
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // CycleAssembler advances to the next available assembler backend, stopping
@@ -550,7 +552,9 @@ func (c *Controller) SaveAs(id, relPath string) error {
 
 // SaveActiveTab atomically writes the active workspace tab to disk, clears its
 // Dirty flag, and logs the save. Scratch tabs fail with
-// workspace.ErrScratchDocument.
+// workspace.ErrScratchDocument. When the file changed on disk while the tab had
+// unsaved edits, SaveActiveTab holds a disk-conflict prompt (Snapshot().Unsaved
+// with Conflict=true) and returns nil.
 func (c *Controller) SaveActiveTab() error {
 	c.mu.Lock()
 	if c.closed {
@@ -563,6 +567,12 @@ func (c *Controller) SaveActiveTab() error {
 		return workspace.ErrDocumentNotFound
 	}
 	if err := c.ws.SaveDocument(active.ID); err != nil {
+		if errors.Is(err, workspace.ErrDiskConflict) {
+			c.pending = &pendingAction{kind: pendingDiskConflict, arg: active.ID}
+			c.mu.Unlock()
+			c.notify()
+			return nil
+		}
 		c.mu.Unlock()
 		return err
 	}
@@ -571,6 +581,68 @@ func (c *Controller) SaveActiveTab() error {
 
 	c.AppendLog(fmt.Sprintf("[workspace] saved %s", relPath))
 	return nil
+}
+
+// CheckDisk polls every open workspace tab for external changes or deletion,
+// reloading clean tabs, marking conflicted/deleted tabs, bumping DocVersion
+// when editor text changed, and logging each event to the Console.
+func (c *Controller) CheckDisk() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	changes := c.ws.CheckDisk()
+	if len(changes) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	lines := make([]string, 0, len(changes))
+	for _, ch := range changes {
+		switch ch.Kind {
+		case workspace.DiskReloaded:
+			c.docVersion++
+			lines = append(lines, fmt.Sprintf("[workspace] reloaded %s (changed on disk)", ch.RelPath))
+		case workspace.DiskConflict:
+			lines = append(lines, fmt.Sprintf("[workspace] %s changed on disk; your unsaved edits are kept", ch.RelPath))
+		case workspace.DiskDeleted:
+			lines = append(lines, fmt.Sprintf("[workspace] %s was deleted on disk; save to recreate it", ch.RelPath))
+		case workspace.DiskRestored:
+			lines = append(lines, fmt.Sprintf("[workspace] %s is back on disk", ch.RelPath))
+		}
+	}
+	c.mu.Unlock()
+
+	c.AppendLog(lines...)
+}
+
+// WatchDisk starts a background ticker that calls CheckDisk every interval
+// until Close cancels the controller context. Calling it more than once or
+// with a non-positive interval is a no-op.
+func (c *Controller) WatchDisk(interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.watchingDisk {
+		c.mu.Unlock()
+		return
+	}
+	c.watchingDisk = true
+	baseCtx := c.baseCtx
+	c.wg.Go(func() {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-baseCtx.Done():
+				return
+			case <-tick.C:
+				c.CheckDisk()
+			}
+		}
+	})
+	c.mu.Unlock()
 }
 
 // UpdateTabContent records live editor edits for tab id without incrementing

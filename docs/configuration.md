@@ -10,6 +10,7 @@ For theme presets, custom JSON theme files, and color token keys, see [theming.m
 * **Atomic saves:** Every save normalizes values, writes deterministic indented JSON to a temporary file in the same directory, syncs it to disk, and replaces `config.json` via `os.Rename`. Parent directories are created automatically.
 * **Missing file:** If `config.json` does not exist, ASM-IDE starts with built-in defaults and logs no warning.
 * **Corrupted JSON:** If `config.json` cannot be parsed, ASM-IDE renames it to `config.json.corrupt-<YYYYMMDD-HHMMSS>`, logs a warning to the Console panel, and falls back to defaults so startup is never blocked and the next save cannot overwrite the broken file.
+* **Outside file changes:** Open workspace files are polled every 2 seconds. A clean tab reloads silently when changed on disk; a tab with unsaved edits keeps your text, shows a warning in the editor bar, and prompts to **Overwrite**, **Reload**, or **Cancel** on Save (and a deleted file keeps its text until Save recreates it).
 * **Partial or out-of-range values:** Missing or blank strings fall back to their default value; numeric settings outside their allowed range are clamped, and non-finite floats (`NaN`, `±Inf`) reset to defaults.
 
 ## Default `config.json`

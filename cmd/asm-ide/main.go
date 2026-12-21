@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	ideapp "asm-ide/internal/app"
 	"asm-ide/internal/config"
@@ -109,6 +110,7 @@ func run(win *gioapp.Window, initialPath string) error {
 	} else {
 		ctrl.RestoreSession()
 	}
+	ctrl.WatchDisk(2 * time.Second)
 
 	fonts.DiscoverAsync(win.Invalidate)
 	shell := panels.NewShell(ctrl, fonts)
