@@ -171,8 +171,11 @@ func collectXEDISAFiles(datafilesDir string) []string {
 		if _, err := os.Stat(dir); err != nil {
 			continue
 		}
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
 				return nil
 			}
 			name := strings.ToLower(d.Name())

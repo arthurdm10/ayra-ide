@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"go/format"
 	"io"
@@ -56,7 +57,6 @@ type accumEntry struct {
 	intelSeen  map[string]bool
 	attSeen    map[string]bool
 	cpuidSet   map[string]bool
-	category   string
 	cpl        uint8
 	xedFlags   string
 }
@@ -147,7 +147,7 @@ func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[s
 	r := x86csv.NewReader(f)
 	for {
 		inst, err := r.Read()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -188,7 +188,7 @@ func readX86LegacyCSV(path string, entries map[string]*accumEntry, attAliases ma
 	cr.FieldsPerRecord = -1
 	for {
 		rec, err := cr.Read()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

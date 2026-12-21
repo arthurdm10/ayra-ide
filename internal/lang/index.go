@@ -13,7 +13,9 @@ import (
 type TargetKind uint8
 
 const (
+	// TargetSymbol identifies a label, macro, or constant definition.
 	TargetSymbol TargetKind = iota + 1
+	// TargetInclude identifies an included source file.
 	TargetInclude
 )
 

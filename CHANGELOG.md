@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Reproducible offline x86-64 ISA table generator (`internal/lang/gen`) combining pinned BSD-3-Clause `x86.csv`/`x86.v0.2.csv` and Apache-2.0 Intel XED datafiles (AVX-512, VMX/VTX, VMFUNC, and APX) via `golang.org/x/arch/x86/xeddata`.
+- Unusual-instruction highlighting (`TokenUnusualMnemonic` rendered with `Bold + Underline` in `Warning` color, WCAG AA/AAA contrast enforced across all 5 built-in themes) and AVX-512 (`k0`–`k7`) / APX (`r16`–`r31`) register tokenization.
+- Clicked-register family highlighting (`asm-reg-highlight` decoration across aliases such as `rax`/`eax`/`ax`/`al`/`ah` and `xmm`/`ymm`/`zmm`, ignoring comments, strings, and label substrings).
+- Theme-compliant code completion popup (`Ctrl+Space` and auto-trigger on mnemonics, registers, directives, workspace labels, macros, and include paths) supporting both Intel/NASM and AT&T/GAS dialects.
+- Hover documentation overlay with original concise prose, dialect-matched operand forms, RFLAGS, CPUID/privilege badges, external reference link-outs, live paused sub-register values, and static syscall hints.
+- Signature help strip while typing instruction operands (ignoring commas inside `[...]`/`(...)`) and static Linux x86-64 syscall hint pill in the Editor Info Bar (`syscall 60 → exit(rdi)`).
+- Explorer `Files | Outline | Search` mode switcher with cached document Outline (sections, global/local labels, macros, constants) and async Workspace Search (`Ctrl+Shift+F`, `Aa`/`W`/`.*` toggles, NUL-byte binary skipping, `os.OpenRoot` safety).
+- Go-to-Definition (`F12`, including `.include`/`%include` navigation and local label scoping), Find References (`Shift+F12` with `Console | References` tab switcher), and collapsible inline Find/Replace bar (`Ctrl+F` / `Ctrl+H`) with single-undo-step `ReplaceAll`.
 - Disassembly inspector tab (`-data-disassemble -- 2` / `-- 5`) synced with a live Intel/AT&T syntax toggle, unified source/disassembly breakpoints, and validated instruction-start `AddressBreakpoints` (refuses mid-instruction addresses).
 - Memory/Hex inspector tab (`SectionMemory`) with register/address/symbol jump bar, `RSP`/`RBP`/`RIP` quick presets, `1B`/`2B`/`4B`/`8B` grouping, ASCII column toggle, automatic `$rsp` follow on every stop, and explicit `??` gap rendering.
 - `$rsp`-anchored Stack view with ELF symbol labels (PIE-aware) and clickable hex values that jump the Memory inspector.

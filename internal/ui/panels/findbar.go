@@ -279,7 +279,7 @@ func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvco
 	}
 
 	f.Refresh(ed.Text())
-	counter := fmt.Sprintf("0 / 0")
+	counter := "0 / 0"
 	counterColor := p.TextMuted
 	if f.errMsg != "" {
 		counter = f.errMsg

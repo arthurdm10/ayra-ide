@@ -635,10 +635,10 @@ func singleLineSelection(ed *gvcode.Editor) string {
 		return ""
 	}
 	sel := ed.SelectedText()
-	if len(sel) == 0 || strings.ContainsRune(string(sel), '\n') {
+	if sel == "" || strings.ContainsRune(sel, '\n') {
 		return ""
 	}
-	return string(sel)
+	return sel
 }
 
 func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {

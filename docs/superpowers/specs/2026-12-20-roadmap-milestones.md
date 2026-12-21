@@ -121,7 +121,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Copy panel as text `[new]`:** registers, stack, and memory as plain text. Also the first step toward Milestone 9's snapshots.
 * **Exit check:** step a GAS and a NASM program with nested `call`s using only the keyboard; the memory view follows `rsp`; a mid-instruction address breakpoint is refused; the shadow-call-stack gate is decided and recorded here.
 
-### Milestone 5: Language Intelligence & Search
+### Milestone 5: Language Intelligence & Search — **Complete (2026-12-21)**
 *Instruction-centric and label-centric features in one in-house engine.*
 
 * **Why in-house, not an `asm-lsp` subprocess `[new]`:** a single binary with no extra install matches the zero-setup demand, the engine is already dialect-aware, and the license of `asm-lsp`'s instruction data is not confirmed.
@@ -132,7 +132,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Hover** (on gvcode's `HoverEvent` and `PaintOverlay`): original concise description, generated operand signature, affected `RFLAGS`, link-out URL, plus the live register value when paused. **Signature help** while typing operands `[research]`.
 * **Static syscall hints `[new]`:** annotate `mov eax, 60` before `syscall` as `exit(rdi)`; Milestone 7 adds the runtime side.
 * **Find/replace in file** (on gvcode's `ReplaceAll`) **and workspace search `[new]`.**
-* **Folding `[research]`:** only if a gvcode spike shows it is feasible; v0.8.2 has no folding support.
+* **Folding `[research]`:** *Decision (2026-12-21):* gvcode v0.8.2 lays out paragraphs linearly from the piece-table buffer with no hidden-line map, fold-range abstraction, or line-skip hook. Code folding is deferred rather than forking gvcode.
 * **Exit check:** completion, hover, and go-to-definition work in Intel and AT&T files and across includes; the ISA table regenerates byte-identically; replace-all is one undo step.
 
 ### Milestone 6: Accessibility Completion & Keymap Presets

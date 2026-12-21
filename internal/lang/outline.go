@@ -9,10 +9,15 @@ import (
 type SymbolKind uint8
 
 const (
+	// SymbolSection identifies a section or segment declaration.
 	SymbolSection SymbolKind = iota + 1
+	// SymbolLabel identifies a global label definition.
 	SymbolLabel
+	// SymbolLocalLabel identifies a local label scoped to the preceding global label.
 	SymbolLocalLabel
+	// SymbolMacro identifies a macro or preprocessor define declaration.
 	SymbolMacro
+	// SymbolEqu identifies a constant definition (.equ, .set, equ, or =).
 	SymbolEqu
 )
 

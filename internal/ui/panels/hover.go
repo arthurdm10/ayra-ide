@@ -164,9 +164,10 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 					for _, b := range doc.Badges {
 						badge := b
 						bg := p.Accent
-						if badge == "UNUSUAL" || badge == "RING 0" {
+						switch badge {
+						case "UNUSUAL", "RING 0":
 							bg = p.Warning
-						} else if badge == "CHANGED" {
+						case "CHANGED":
 							bg = p.RegChanged
 						}
 						header = append(header,
