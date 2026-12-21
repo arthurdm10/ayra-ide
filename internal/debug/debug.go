@@ -24,6 +24,35 @@ var ErrRunning = errors.New("target is running")
 // targets an address that does not begin a disassembled machine instruction.
 var ErrMidInstruction = errors.New("address is not an instruction start")
 
+// ErrWatchpointLimit is returned when inserting or enabling a hardware
+// watchpoint exceeds the x86-64 DR0–DR3 debug-register limit.
+var ErrWatchpointLimit = errors.New("hardware watchpoint limit reached")
+
+// WatchKind selects which memory access triggers a hardware watchpoint.
+type WatchKind uint8
+
+// Hardware watchpoint trigger modes matching GDB's -break-watch flags.
+const (
+	WatchWrite  WatchKind = iota // write (-break-watch)
+	WatchRead                    // read (-break-watch -r)
+	WatchAccess                  // read or write (-break-watch -a)
+)
+
+// WatchpointSpec describes a user-requested typed hardware watchpoint.
+type WatchpointSpec struct {
+	Expr  string    // symbol, hex address, register, or pre-cast C expression
+	Width int       // 1, 2, 4, or 8 bytes
+	Kind  WatchKind // write, read, or read/write
+}
+
+// Watchpoint represents one active hardware watchpoint installed in the target.
+type Watchpoint struct {
+	ID      int
+	Spec    WatchpointSpec
+	Wrapped string // sanitized C width-cast expression sent to GDB
+	GDBNum  string // GDB breakpoint/watchpoint number
+}
+
 // EventKind identifies what an Event reports.
 type EventKind uint8
 
@@ -238,5 +267,12 @@ type Engine interface {
 	// stopped target using the integer bit pattern for format and re-publishes
 	// the stop snapshot.
 	WriteSIMDLane(reg string, format string, lane int, value string) error
+	// AddWatchpoint installs a typed hardware watchpoint, returning
+	// ErrWatchpointLimit once all 4 x86-64 debug registers (DR0–DR3) are in use.
+	AddWatchpoint(spec WatchpointSpec) (Watchpoint, error)
+	// RemoveWatchpoint removes the active watchpoint with id.
+	RemoveWatchpoint(id int) error
+	// Watchpoints returns a snapshot of the session's active watchpoints.
+	Watchpoints() []Watchpoint
 	Stop() // idempotent; kills the debugger and closes the channel
 }

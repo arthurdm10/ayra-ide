@@ -1451,3 +1451,55 @@ _start:
 		t.Fatalf("after WriteSIMDLane %s lane 0 = %v, want 2.5", xmm0.Name, editedLanes)
 	}
 }
+
+func TestGDBEngineWatchpointLimitAndTrigger(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+.align 8
+v0: .quad 0
+v1: .quad 0
+v2: .quad 0
+v3: .quad 0
+v4: .quad 0
+.text
+.global _start
+_start:
+    mov qword ptr [v0], 1
+    xor edi, edi
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	names := []string{"v0", "v1", "v2", "v3"}
+	wps := make([]Watchpoint, 0, 4)
+	for _, name := range names {
+		wp, err := eng.AddWatchpoint(WatchpointSpec{Expr: name, Width: 8, Kind: WatchWrite})
+		if err != nil {
+			t.Fatalf("AddWatchpoint(%s): %v", name, err)
+		}
+		wps = append(wps, wp)
+	}
+	if _, err := eng.AddWatchpoint(WatchpointSpec{Expr: "v4", Width: 8, Kind: WatchWrite}); !errors.Is(err, ErrWatchpointLimit) {
+		t.Fatalf("5th AddWatchpoint err = %v, want ErrWatchpointLimit", err)
+	}
+
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	hit := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if hit.StopReason != "watchpoint-trigger" {
+		t.Fatalf("StopReason = %q, want watchpoint-trigger", hit.StopReason)
+	}
+
+	if err := eng.RemoveWatchpoint(wps[0].ID); err != nil {
+		t.Fatalf("RemoveWatchpoint(v0): %v", err)
+	}
+	if _, err := eng.AddWatchpoint(WatchpointSpec{Expr: "v4", Width: 8, Kind: WatchWrite}); err != nil {
+		t.Fatalf("AddWatchpoint(v4) after removing v0: %v", err)
+	}
+	if got := len(eng.Watchpoints()); got != 4 {
+		t.Fatalf("len(Watchpoints) = %d, want 4", got)
+	}
+}

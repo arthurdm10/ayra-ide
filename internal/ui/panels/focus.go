@@ -63,7 +63,7 @@ func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 		s.lastPanel = panelExplorer
 	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput):
 		s.lastPanel = panelRegisters
-	case gtx.Focused(&s.subFocus), gtx.Focused(&s.memInput), gtx.Focused(&s.memWriteAddr), gtx.Focused(&s.memWriteHex), gtx.Focused(&s.simdEditInput):
+	case gtx.Focused(&s.subFocus), gtx.Focused(&s.memInput), gtx.Focused(&s.memWriteAddr), gtx.Focused(&s.memWriteHex), gtx.Focused(&s.simdEditInput), gtx.Focused(&s.watchExprInput):
 		s.lastPanel = panelInspector
 	case gtx.Focused(&s.consoleFocus), gtx.Focused(&s.consoleInput):
 		s.lastPanel = panelConsole

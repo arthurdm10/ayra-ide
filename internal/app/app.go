@@ -75,6 +75,8 @@ type StateSnapshot struct {
 	ZebraRows          bool
 	DisasmFlavor       string // "intel" or "att" (active override or session flavor)
 	AddressBreakpoints []uint64
+	Watchpoints        []debug.Watchpoint
+	WatchLimit         int
 	MemoryExpr         string             // default "rsp" (follows RSP on every stop)
 	MemoryRegion       debug.MemoryRegion // latest bytes + per-byte Valid mask
 	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
@@ -176,6 +178,7 @@ type Controller struct {
 	breakpoints   map[string]map[int]struct{} // document ID -> 1-based lines
 	addrBPs       map[uint64]struct{}         // validated instruction-address breakpoints
 	stopAddrBPs   map[uint64]struct{}         // addrBPs snapshot at last EventStopped
+	watchpoints   []debug.Watchpoint
 	logs          []string
 	diags         []Diagnostic
 	diagVersion   uint64
@@ -376,6 +379,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ZebraRows:          c.zebraRows,
 		DisasmFlavor:       disasmFlavor,
 		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),
+		Watchpoints:        slices.Clone(c.watchpoints),
+		WatchLimit:         debug.MaxHardwareWatchpoints,
 		MemoryExpr:         c.memExpr,
 		MemoryRegion:       memRegion,
 		MemoryGroup:        c.memGroup,

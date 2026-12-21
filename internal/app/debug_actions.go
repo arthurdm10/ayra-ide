@@ -418,6 +418,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.disasmFlavor = ""
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
+	c.watchpoints = nil
 	c.memRegion = debug.MemoryRegion{}
 	c.memErr = ""
 	c.memSeq++
@@ -770,6 +771,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	}
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
+	c.watchpoints = nil
 	c.memRegion = debug.MemoryRegion{}
 	c.memErr = ""
 	c.memSeq++

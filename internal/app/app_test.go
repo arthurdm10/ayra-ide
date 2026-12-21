@@ -118,6 +118,8 @@ type fakeDebugEngine struct {
 	setBPErr       error        // returned by SetBreakpoints
 	setAddrBPErr   error        // returned by SetAddressBreakpoints
 	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
+	watchpoints    []debug.Watchpoint
+	nextWatchID    int
 
 	mu         sync.Mutex
 	lastSpec   debug.LaunchSpec
@@ -335,6 +337,32 @@ func (e *fakeDebugEngine) WriteSIMDLane(reg, format string, lane int, value stri
 	err := e.execErr
 	e.mu.Unlock()
 	return err
+}
+func (e *fakeDebugEngine) AddWatchpoint(spec debug.WatchpointSpec) (debug.Watchpoint, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.watchpoints) >= debug.MaxHardwareWatchpoints {
+		return debug.Watchpoint{}, fmt.Errorf("%w (%d/%d)", debug.ErrWatchpointLimit, len(e.watchpoints), debug.MaxHardwareWatchpoints)
+	}
+	e.nextWatchID++
+	wp := debug.Watchpoint{ID: e.nextWatchID, Spec: spec, Wrapped: fmt.Sprintf("*(unsigned long*)&(%s)", spec.Expr)}
+	e.watchpoints = append(e.watchpoints, wp)
+	return wp, nil
+}
+func (e *fakeDebugEngine) RemoveWatchpoint(id int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	idx := slices.IndexFunc(e.watchpoints, func(w debug.Watchpoint) bool { return w.ID == id })
+	if idx < 0 {
+		return errors.New("not found")
+	}
+	e.watchpoints = slices.Delete(e.watchpoints, idx, idx+1)
+	return nil
+}
+func (e *fakeDebugEngine) Watchpoints() []debug.Watchpoint {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.watchpoints)
 }
 func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
@@ -2895,4 +2923,39 @@ func TestControllerSIMDFormatAndEdit(t *testing.T) {
 	waitUntil(t, 2*time.Second, "write-simd call", func() bool {
 		return slices.Contains(eng.getCalls(), "write-simd:XMM0.f32[0]=2.5")
 	})
+}
+
+func TestControllerWatchpointsAndLimit(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	for _, name := range []string{"v0", "v1", "v2", "v3"} {
+		ctrl.AddWatchpoint(name, 8, debug.WatchWrite)
+	}
+	waitUntil(t, 2*time.Second, "4 watchpoints", func() bool { return len(ctrl.Snapshot().Watchpoints) == 4 })
+	if ctrl.Snapshot().WatchLimit != debug.MaxHardwareWatchpoints {
+		t.Fatalf("WatchLimit = %d, want %d", ctrl.Snapshot().WatchLimit, debug.MaxHardwareWatchpoints)
+	}
+
+	ctrl.AddWatchpoint("v4", 8, debug.WatchWrite)
+	waitUntil(t, 2*time.Second, "limit logged", func() bool {
+		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool {
+			return strings.Contains(s, "[watch]") && strings.Contains(s, "limit")
+		})
+	})
+
+	id := ctrl.Snapshot().Watchpoints[0].ID
+	ctrl.RemoveWatchpoint(id)
+	waitUntil(t, 2*time.Second, "3 watchpoints", func() bool { return len(ctrl.Snapshot().Watchpoints) == 3 })
+
+	ctrl.AddWatchpoint("v4", 8, debug.WatchWrite)
+	waitUntil(t, 2*time.Second, "4 watchpoints again", func() bool { return len(ctrl.Snapshot().Watchpoints) == 4 })
 }

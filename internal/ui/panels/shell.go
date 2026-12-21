@@ -12,6 +12,7 @@ import (
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/components"
@@ -129,7 +130,23 @@ type Shell struct {
 	btnTabMemory       widget.Clickable
 	btnTabDisasm       widget.Clickable
 	btnTabSIMD         widget.Clickable
+	btnTabWatch        widget.Clickable
 	btnSubCopy         widget.Clickable
+
+	// Watchpoints inspector controls
+	watchList       widget.List
+	watchExprInput  widget.Editor
+	watchWidth      int
+	watchKind       debug.WatchKind
+	btnWatchAdd     widget.Clickable
+	btnWatchW1      widget.Clickable
+	btnWatchW2      widget.Clickable
+	btnWatchW4      widget.Clickable
+	btnWatchW8      widget.Clickable
+	btnWatchKW      widget.Clickable
+	btnWatchKR      widget.Clickable
+	btnWatchKA      widget.Clickable
+	watchRemoveBtns []widget.Clickable
 
 	// SIMD inspector controls
 	btnSIMDFmt    widget.Clickable
@@ -271,6 +288,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		palette:      NewCommandPalette(),
 		regEditIdx:   -1,
 		simdEditLane: -1,
+		watchWidth:   8,
 	}
 	s.lastPanel = panelEditor
 	s.dimTh = dimmedTheme(th)
@@ -279,6 +297,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.memList.Axis = layout.Vertical
 	s.disasmList.Axis = layout.Vertical
 	s.simdList.Axis = layout.Vertical
+	s.watchList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
@@ -286,6 +305,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.regEditInput.Submit = true
 	s.simdEditInput.SingleLine = true
 	s.simdEditInput.Submit = true
+	s.watchExprInput.SingleLine = true
+	s.watchExprInput.Submit = true
 	s.memWriteAddr.SingleLine = true
 	s.memWriteAddr.Submit = true
 	s.memWriteHex.SingleLine = true
@@ -805,6 +826,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.activeInspectorTab = inspectorTabSIMD
 		s.focusPanel(gtx, panelInspector)
 		return false
+	case app.CmdFocusWatchpoints:
+		s.activeInspectorTab = inspectorTabWatch
+		s.focusPanel(gtx, panelInspector)
+		return false
 	case app.CmdConsoleFocus:
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false
@@ -981,6 +1006,37 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabSIMD.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabSIMD
+	}
+	if s.btnTabWatch.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabWatch
+	}
+	if s.btnWatchW1.Clicked(gtx) {
+		s.watchWidth = 1
+	}
+	if s.btnWatchW2.Clicked(gtx) {
+		s.watchWidth = 2
+	}
+	if s.btnWatchW4.Clicked(gtx) {
+		s.watchWidth = 4
+	}
+	if s.btnWatchW8.Clicked(gtx) {
+		s.watchWidth = 8
+	}
+	if s.btnWatchKW.Clicked(gtx) {
+		s.watchKind = debug.WatchWrite
+	}
+	if s.btnWatchKR.Clicked(gtx) {
+		s.watchKind = debug.WatchRead
+	}
+	if s.btnWatchKA.Clicked(gtx) {
+		s.watchKind = debug.WatchAccess
+	}
+	if s.btnWatchAdd.Clicked(gtx) {
+		if expr := strings.TrimSpace(s.watchExprInput.Text()); expr != "" {
+			s.ctrl.AddWatchpoint(expr, s.watchWidth, s.watchKind)
+			s.watchExprInput.SetText("")
+			changed = true
+		}
 	}
 	if s.btnMemRSP.Clicked(gtx) {
 		s.memInput.SetText("rsp")

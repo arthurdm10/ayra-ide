@@ -105,16 +105,19 @@ type gdbSession struct {
 	// bpMu serializes breakpoint updates; bpNums maps each source breakpoint set
 	// in GDB to its GDB number, bpAddrs to its resolved address, and addrBPNums
 	// maps each validated instruction-address breakpoint to its GDB number.
-	bpMu       sync.Mutex
-	bpNums     map[Breakpoint]string
-	bpAddrs    map[Breakpoint]uint64
-	addrBPNums map[uint64]string
+	bpMu        sync.Mutex
+	bpNums      map[Breakpoint]string
+	bpAddrs     map[Breakpoint]uint64
+	addrBPNums  map[uint64]string
+	watchpoints []Watchpoint
+	nextWatchID int
 
 	// recordMu guards synchronous MI notify fields captured by onRecord before
 	// command result waiters wake up.
 	recordMu      sync.Mutex
 	lastCreatedBP string
 	inferiorPID   atomic.Int64
+	sawWatchLimit atomic.Bool
 }
 
 func (s *gdbSession) isDead() bool {
@@ -660,11 +663,18 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 		return err
 	}
 
+	s.sawWatchLimit.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
 	cancel()
 	if err == nil {
 		return nil
+	}
+	if s.sawWatchLimit.Load() {
+		s.bpMu.Lock()
+		used := len(s.watchpoints)
+		s.bpMu.Unlock()
+		err = watchpointLimitError(used)
 	}
 	if tempBPNum != "" {
 		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -996,6 +1006,10 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 // waiters wake, capturing notify fields needed immediately after a command
 // returns.
 func (s *gdbSession) handleRecord(rec miRecord) {
+	if rec.Kind == '&' && isWatchpointLimitMsg(rec.Text) {
+		s.sawWatchLimit.Store(true)
+		return
+	}
 	if rec.Kind != '=' {
 		return
 	}

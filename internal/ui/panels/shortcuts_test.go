@@ -24,8 +24,10 @@ type stubDebugEngine struct {
 	starts, steps, nexts, stepOuts, runToLocs, continues, interrupts, stops atomic.Int32
 	writeRegs, toggleFlags, writeMems, setPCs, writeSIMDs                   atomic.Int32
 
-	mu     sync.Mutex
-	events chan debug.Event // the current session's channel; nil when none
+	mu          sync.Mutex
+	events      chan debug.Event // the current session's channel; nil when none
+	watchpoints []debug.Watchpoint
+	nextWatchID int
 }
 
 func newStubDebugEngine() *stubDebugEngine { return &stubDebugEngine{} }
@@ -87,6 +89,35 @@ func (e *stubDebugEngine) WriteSIMDLane(string, string, int, string) error {
 	e.writeSIMDs.Add(1)
 	e.stopped()
 	return nil
+}
+func (e *stubDebugEngine) AddWatchpoint(spec debug.WatchpointSpec) (debug.Watchpoint, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.watchpoints) >= debug.MaxHardwareWatchpoints {
+		return debug.Watchpoint{}, debug.ErrWatchpointLimit
+	}
+	e.nextWatchID++
+	wp := debug.Watchpoint{ID: e.nextWatchID, Spec: spec, Wrapped: "*(unsigned long*)&(" + spec.Expr + ")"}
+	e.watchpoints = append(e.watchpoints, wp)
+	return wp, nil
+}
+func (e *stubDebugEngine) RemoveWatchpoint(id int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, w := range e.watchpoints {
+		if w.ID == id {
+			e.watchpoints = append(e.watchpoints[:i], e.watchpoints[i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
+func (e *stubDebugEngine) Watchpoints() []debug.Watchpoint {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]debug.Watchpoint, len(e.watchpoints))
+	copy(out, e.watchpoints)
+	return out
 }
 func (e *stubDebugEngine) StepOut() error {
 	e.stepOuts.Add(1)

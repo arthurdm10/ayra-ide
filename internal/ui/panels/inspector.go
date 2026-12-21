@@ -21,6 +21,7 @@ const (
 	inspectorTabMemory
 	inspectorTabDisasm
 	inspectorTabSIMD
+	inspectorTabWatch
 )
 
 var (
@@ -103,6 +104,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.disasmList
 							case inspectorTabSIMD:
 								list = &s.simdList
+							case inspectorTabWatch:
+								list = &s.watchList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -120,6 +123,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutDisasm(gtx, snap)
 										case inspectorTabSIMD:
 											return s.layoutSIMD(gtx, snap)
+										case inspectorTabWatch:
+											return s.layoutWatchpoints(gtx, snap)
 										default:
 											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
 										}
@@ -265,6 +270,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 					tabBtn(&s.btnTabDisasm, "Disasm", inspectorTabDisasm),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					tabBtn(&s.btnTabSIMD, "SIMD", inspectorTabSIMD),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					tabBtn(&s.btnTabWatch, "Watch", inspectorTabWatch),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnSubCopy, "Copy", p.Text, false)

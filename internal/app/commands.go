@@ -41,6 +41,7 @@ const (
 	CmdFocusMemory      CommandID = "focus.memory"
 	CmdFocusDisassembly CommandID = "focus.disassembly"
 	CmdFocusSIMD        CommandID = "focus.simd"
+	CmdFocusWatchpoints CommandID = "focus.watchpoints"
 	CmdCycleSIMDFormat  CommandID = "simd.cycleFormat"
 	CmdCopySIMD         CommandID = "simd.copy"
 
@@ -108,6 +109,7 @@ var commands = []Command{
 	{CmdFocusMemory, "Focus Memory", "Ctrl+Alt+M"},
 	{CmdFocusDisassembly, "Focus Disassembly", "Ctrl+Alt+D"},
 	{CmdFocusSIMD, "Focus SIMD", ""},
+	{CmdFocusWatchpoints, "Focus Watchpoints", ""},
 	{CmdCycleSIMDFormat, "Cycle SIMD Lane Format", ""},
 	{CmdCopySIMD, "Copy SIMD Registers as Text", ""},
 	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},
