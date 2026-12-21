@@ -570,7 +570,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 			c.assemblerIdx = idx
 		}
 	}
-	if !c.busy && !c.debugging && c.statusKind == statusErr {
+	if !c.busy && c.debugState == DebugIdle && c.statusKind == statusErr {
 		c.statusKind = statusIdle
 		c.statusText = "Ready"
 	}

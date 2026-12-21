@@ -6,16 +6,17 @@ import (
 	"asm-ide/internal/lang"
 	"asm-ide/internal/ui/components"
 	"cmp"
+	"image/color"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"gioui.org/widget"
 )
 
 func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	debugging := snap.Debugging && snap.Debug.Running
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -44,26 +45,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !debugging {
-							return layout.Dimensions{}
-						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnStep, "Step (si)", p.Warning, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnNext, "Next (ni)", p.Warning, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnContinue, "Continue", p.Success, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnStop, "■ Stop", p.Danger, false)
-							}),
-						)
+						return s.layoutDebugControls(gtx, snap.DebugState)
 					}),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -95,4 +77,31 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 			})
 		},
 	)
+}
+
+// layoutDebugControls shows only the debug actions valid in state: stepping
+// while stopped, Interrupt while running, and Stop in any active state.
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState) layout.Dimensions {
+	if state == app.DebugIdle {
+		return layout.Dimensions{}
+	}
+	p := s.th.Palette
+	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout)
+	button := func(btn *widget.Clickable, label string, fg color.NRGBA) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, false)
+		})
+	}
+	var children []layout.FlexChild
+	switch state {
+	case app.DebugStopped:
+		children = append(children,
+			button(&s.btnStep, "Step (si)", p.Warning), gap,
+			button(&s.btnNext, "Next (ni)", p.Warning), gap,
+			button(&s.btnContinue, "Continue", p.Success), gap)
+	case app.DebugRunning:
+		children = append(children, button(&s.btnInterrupt, "Interrupt", p.Warning), gap)
+	}
+	children = append(children, button(&s.btnStop, "■ Stop", p.Danger))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }

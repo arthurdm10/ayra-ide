@@ -47,6 +47,19 @@ type TabSummary struct {
 	IsEntry bool
 }
 
+// DebugState is the debug session lifecycle as the UI sees it. It decides
+// which debug controls are offered, so repeated input in the wrong state is
+// dropped rather than queued.
+type DebugState uint8
+
+// Debug session states.
+const (
+	DebugIdle     DebugState = iota // no session
+	DebugStarting                   // building and launching; no stop yet
+	DebugStopped                    // the target is paused and can be stepped
+	DebugRunning                    // the target executes; only Interrupt and Stop apply
+)
+
 // StateSnapshot is an immutable, deep-copied view of the coordinator's live
 // state intended for race-free consumption by the UI frame loop.
 type StateSnapshot struct {
@@ -56,7 +69,7 @@ type StateSnapshot struct {
 	AssemblerList []toolchain.Kind
 	ShowDecimal   bool
 	Busy          bool
-	Debugging     bool
+	DebugState    DebugState
 	DebugAvail    bool
 	StatusKind    string // "idle", "ok", "warn", "err"
 	StatusText    string
@@ -115,7 +128,7 @@ type Controller struct {
 	assemblerIdx  int
 	showDecimal   bool
 	busy          bool
-	debugging     bool
+	debugState    DebugState
 	statusKind    string
 	statusText    string
 	binarySize    int64
@@ -261,7 +274,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		AssemblerList: slices.Clone(c.assemblerList),
 		ShowDecimal:   c.showDecimal,
 		Busy:          c.busy,
-		Debugging:     c.debugging,
+		DebugState:    c.debugState,
 		DebugAvail:    c.debugAvail,
 		StatusKind:    c.statusKind,
 		StatusText:    c.statusText,
@@ -361,8 +374,8 @@ func (c *Controller) Close() {
 	c.debugGen++
 	c.wsGen++
 	dbg := c.dbg
-	wasActive := c.debugging || c.busy
-	c.debugging = false
+	wasActive := c.debugState != DebugIdle || c.busy
+	c.debugState = DebugIdle
 	c.activeLine = 0
 	c.debugSnap = debug.Snapshot{}
 	c.mu.Unlock()

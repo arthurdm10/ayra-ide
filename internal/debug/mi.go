@@ -28,6 +28,7 @@ type miRecord struct {
 // own message to the user via errors.AsType[*MIError].
 type MIError struct{ Msg string }
 
+// Error returns GDB's own message so it can be shown to the user verbatim.
 func (e *MIError) Error() string { return e.Msg }
 
 // parseMILine parses one MI output line. It reports false for the "(gdb)"
@@ -148,6 +149,9 @@ func (c *miConn) done() <-chan struct{} { return c.doneCh }
 // ctx.Err() if ctx finishes first; a late result for an abandoned command is
 // dropped.
 func (c *miConn) command(ctx context.Context, mi string) (miRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return miRecord{}, err
+	}
 	select {
 	case c.cmdSem <- struct{}{}:
 		defer func() { <-c.cmdSem }()
@@ -169,7 +173,7 @@ func (c *miConn) command(ctx context.Context, mi string) (miRecord, error) {
 
 	if _, err := fmt.Fprintf(c.w, "%d%s\n", tok, mi); err != nil {
 		c.forget(tok)
-		return miRecord{}, fmt.Errorf("%w: %v", ErrNotActive, err)
+		return miRecord{}, fmt.Errorf("%w: %w", ErrNotActive, err)
 	}
 
 	select {

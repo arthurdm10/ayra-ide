@@ -24,6 +24,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"github.com/oligo/gvcode/gutter"
 	"golang.org/x/image/math/fixed"
 )
@@ -307,11 +308,10 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	// Toggle decimal mode and render populated inspector & toolbar directly.
 	ctrl.ToggleRegisterDecimal()
 	snap := ctrl.Snapshot()
-	snap.Debugging = true
+	snap.DebugState = app.DebugStopped
 	snap.BinarySize = 4896
 	snap.StatusKind = "ok"
 	snap.StatusText = "Paused @ line 12"
-	snap.Debug.Running = true
 	snap.Debug.RIP = 0x401000
 	snap.Debug.RSP = 0x7fffffffe000
 	snap.Debug.Flags = append(snap.Debug.Flags,
@@ -341,6 +341,54 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	gtx = newTestLayoutContext(&ops, &router, 1280, 40)
 	if dims := shell.layoutStatusBar(gtx, snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
 		t.Errorf("status bar dims = %v, want (1280, >0)", dims.Size)
+	}
+}
+
+func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
+	t.Parallel()
+
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	defer shell.Close()
+
+	// laidOut probes whether the toolbar lays out btn in state: the router
+	// keeps focus on a tag across a frame only if that frame registered it.
+	laidOut := func(state app.DebugState, btn *widget.Clickable) bool {
+		var router input.Router
+		var ops op.Ops
+		snap := ctrl.Snapshot()
+		snap.DebugState = state
+		frame := func() {
+			ops.Reset()
+			shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
+			router.Frame(&ops)
+		}
+		frame()
+		router.Source().Execute(key.FocusCmd{Tag: btn})
+		frame()
+		return router.Source().Focused(btn)
+	}
+
+	tests := []struct {
+		state                     app.DebugState
+		step, interrupt, stopShow bool
+	}{
+		{app.DebugIdle, false, false, false},
+		{app.DebugStarting, false, false, true},
+		{app.DebugStopped, true, false, true},
+		{app.DebugRunning, false, true, true},
+	}
+	for _, tt := range tests {
+		if got := laidOut(tt.state, &shell.btnStep); got != tt.step {
+			t.Errorf("state %d: Step laid out = %v, want %v", tt.state, got, tt.step)
+		}
+		if got := laidOut(tt.state, &shell.btnInterrupt); got != tt.interrupt {
+			t.Errorf("state %d: Interrupt laid out = %v, want %v", tt.state, got, tt.interrupt)
+		}
+		if got := laidOut(tt.state, &shell.btnStop); got != tt.stopShow {
+			t.Errorf("state %d: Stop laid out = %v, want %v", tt.state, got, tt.stopShow)
+		}
 	}
 }
 

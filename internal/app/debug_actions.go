@@ -81,22 +81,26 @@ func (c *Controller) StartDebug(src string) {
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
 	bps := slices.Sorted(maps.Keys(c.breakpoints))
-	wasDebugging := c.debugging
-	dbg := c.dbg
-	prevBuild := c.debugBuild
-	c.debugGen++
+	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	gen := c.debugGen
-	c.debugging = false
-	c.activeLine = 0
-	c.debugSnap = debug.Snapshot{}
-	c.debugBuild = nil
+	c.debugState = DebugStarting
 	c.statusKind = statusWarn
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
 	req, runArgs, workDir := c.prepareBuildLocked(src)
 
 	c.wg.Go(func() {
-		defer c.finishBusy()
+		launched := false
+		defer func() {
+			if !launched {
+				c.mu.Lock()
+				if c.debugGen == gen && c.debugState == DebugStarting {
+					c.debugState = DebugIdle
+				}
+				c.mu.Unlock()
+			}
+			c.finishBusy()
+		}()
 
 		if wasDebugging {
 			dbg.Stop()
@@ -119,7 +123,7 @@ func (c *Controller) StartDebug(src string) {
 			if br != nil {
 				_ = br.Cleanup()
 			}
-			if c.isDebugGenStale(gen, false) {
+			if c.isDebugGenStale(gen) {
 				return
 			}
 			c.setStatus(statusErr, "Build failed")
@@ -131,7 +135,7 @@ func (c *Controller) StartDebug(src string) {
 			}
 			return
 		}
-		if c.isDebugGenStale(gen, false) {
+		if c.isDebugGenStale(gen) {
 			_ = br.Cleanup()
 			return
 		}
@@ -148,7 +152,7 @@ func (c *Controller) StartDebug(src string) {
 			syntax = "intel"
 		}
 
-		snap, err := dbg.Start(startCtx, debug.LaunchSpec{
+		events, err := dbg.Start(startCtx, debug.LaunchSpec{
 			BinaryPath:  br.BinaryPath,
 			Breakpoints: launchBPs,
 			Args:        runArgs,
@@ -158,7 +162,7 @@ func (c *Controller) StartDebug(src string) {
 		})
 		if err != nil {
 			_ = br.Cleanup()
-			if c.isDebugGenStale(gen, false) {
+			if c.isDebugGenStale(gen) {
 				return
 			}
 			c.setStatus(statusErr, "Debug start failed")
@@ -169,136 +173,221 @@ func (c *Controller) StartDebug(src string) {
 		c.mu.Lock()
 		if c.closed || c.debugGen != gen {
 			c.mu.Unlock()
+			// StopDebug (or a newer action) raced the launch: end the session
+			// it could not see. busy is still held, so no newer session exists.
 			dbg.Stop()
 			_ = br.Cleanup()
 			return
 		}
 		c.binarySize = br.BinarySize
-		c.debugSnap = cloneDebugSnapshot(snap)
-		if snap.Exited {
-			c.debugging = false
-			c.activeLine = 0
-			c.statusKind = statusOk
-			c.statusText = fmt.Sprintf("Process exited (%d)", snap.ExitCode)
-		} else {
-			c.debugging = true
-			c.activeLine = snap.Line
-			c.debugBuild = br
-			c.statusKind = statusWarn
-			c.statusText = fmt.Sprintf("Paused @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
-		}
+		c.debugBuild = br
+		launched = true
+		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br) })
 		c.mu.Unlock()
-
-		if outLines := splitPrefixedLines(snap.TargetOut, "stdout │ "); len(outLines) > 0 {
-			c.AppendLog(outLines...)
-		}
-
-		if snap.Exited {
-			dbg.Stop()
-			_ = br.Cleanup()
-			c.AppendLog(fmt.Sprintf("[debug] exited with code %d (0x%X)", snap.ExitCode, snap.ExitCode))
-			return
-		}
-		c.AppendLog(fmt.Sprintf("[debug] paused at line %d (RIP=0x%016x)", snap.Line, snap.RIP))
 	})
 	c.mu.Unlock()
 
 	c.notify()
 }
 
-// StepDebug asynchronously advances the active debug session according to
-// action: "si" (single instruction), "ni" (next instruction over calls), or
-// "continue" (resume until breakpoint or exit). Unknown actions or calls made
-// when no session is active or another operation is busy are ignored.
+// consumeDebugEvents applies one session's events to the controller state
+// until the channel closes. Events from a superseded session (stale gen) are
+// drained and ignored. It never calls dbg.Stop: the engine has one session
+// slot, so a late Stop here could end a newer session.
+func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult) {
+	var partial strings.Builder // GDB splits console text across records
+	exited := false
+	for {
+		var ev debug.Event
+		var ok bool
+		select {
+		case ev, ok = <-events:
+		case <-c.baseCtx.Done():
+			return
+		}
+		if !ok {
+			break
+		}
+		if ev.Kind == debug.EventOutput {
+			if c.isDebugGenStale(gen) {
+				continue
+			}
+			partial.WriteString(ev.Text)
+			text := partial.String()
+			cut := strings.LastIndexByte(text, '\n')
+			if cut < 0 {
+				continue
+			}
+			partial.Reset()
+			partial.WriteString(text[cut+1:])
+			if lines := gdbLogLines(text[:cut]); len(lines) > 0 {
+				c.AppendLog(lines...)
+			}
+			continue
+		}
+
+		c.mu.Lock()
+		if c.closed || c.debugGen != gen {
+			c.mu.Unlock()
+			continue
+		}
+		var cleanup *toolchain.BuildResult
+		switch ev.Kind {
+		case debug.EventRunning:
+			c.debugState = DebugRunning
+			c.statusKind = statusWarn
+			c.statusText = "Running…"
+		case debug.EventStopped:
+			snap := ev.Snapshot
+			c.debugState = DebugStopped
+			c.debugSnap = cloneDebugSnapshot(snap)
+			c.activeLine = snap.Line
+			c.statusKind = statusWarn
+			if snap.Signal == "SIGINT" {
+				c.statusText = fmt.Sprintf("Interrupted @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
+			} else {
+				c.statusText = fmt.Sprintf("Paused @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
+			}
+		case debug.EventExited:
+			exited = true
+			cleanup = c.endDebugLocked(br)
+			c.statusKind = statusOk
+			c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
+		}
+		c.mu.Unlock()
+
+		if cleanup != nil {
+			_ = cleanup.Cleanup()
+		}
+		if ev.Kind == debug.EventExited {
+			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
+			if ev.Text != "" {
+				msg += " (" + ev.Text + ")"
+			}
+			c.AppendLog(msg)
+			continue
+		}
+		c.notify()
+	}
+
+	if rest := gdbLogLines(partial.String()); len(rest) > 0 && !c.isDebugGenStale(gen) {
+		c.AppendLog(rest...)
+	}
+	if exited {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		return
+	}
+	cleanup := c.endDebugLocked(br)
+	c.statusKind = statusErr
+	c.statusText = "Debugger terminated"
+	c.mu.Unlock()
+	if cleanup != nil {
+		_ = cleanup.Cleanup()
+	}
+	c.AppendLog("[debug] debugger terminated unexpectedly")
+}
+
+// endDebugLocked returns the controller to DebugIdle after the session behind
+// br ended on its own, and returns br for cleanup if it is still tracked.
+func (c *Controller) endDebugLocked(br *toolchain.BuildResult) *toolchain.BuildResult {
+	c.debugState = DebugIdle
+	c.activeLine = 0
+	c.debugSnap = debug.Snapshot{}
+	if c.debugBuild != br {
+		return nil
+	}
+	c.debugBuild = nil
+	return br
+}
+
+func gdbLogLines(text string) []string {
+	var out []string
+	for ln := range strings.SplitSeq(text, "\n") {
+		if ln = strings.TrimRight(ln, "\r"); ln != "" {
+			out = append(out, "[gdb] "+ln)
+		}
+	}
+	return out
+}
+
+// StepDebug asynchronously resumes the stopped target according to action:
+// "si" (single instruction), "ni" (next instruction over calls), or
+// "continue" (until breakpoint, signal, or exit). The resulting stop arrives
+// as an engine event. Calls outside DebugStopped are dropped, so key repeat
+// cannot queue steps.
 func (c *Controller) StepDebug(action string) {
-	if action != "si" && action != "ni" && action != "continue" {
+	var call func(debug.Engine) error
+	switch action {
+	case "si":
+		call = debug.Engine.StepInstruction
+	case "ni":
+		call = debug.Engine.NextInstruction
+	case "continue":
+		call = debug.Engine.Continue
+	default:
 		return
 	}
 
 	c.mu.Lock()
-	if c.closed || c.busy || !c.debugging || c.dbg == nil {
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
 		c.mu.Unlock()
 		return
 	}
-	c.busy = true
+	c.debugState = DebugRunning
 	dbg := c.dbg
 	gen := c.debugGen
-
 	c.wg.Go(func() {
-		defer c.finishBusy()
-
-		var (
-			snap debug.Snapshot
-			err  error
-		)
-		switch action {
-		case "si":
-			snap, err = dbg.StepInstruction()
-		case "ni":
-			snap, err = dbg.NextInstruction()
-		case "continue":
-			snap, err = dbg.Continue()
-		}
-
-		if err != nil {
-			if c.isDebugGenStale(gen, true) {
-				return
-			}
-			c.setStatus(statusErr, "Step error")
-			c.AppendLog("[debug] " + err.Error())
+		err := call(dbg)
+		if err == nil {
 			return
 		}
-
-		var brToClean *toolchain.BuildResult
 		c.mu.Lock()
-		if c.closed || !c.debugging || c.debugGen != gen {
-			c.mu.Unlock()
-			return
-		}
-		c.debugSnap = cloneDebugSnapshot(snap)
-		if snap.Exited {
-			c.debugging = false
-			c.activeLine = 0
-			brToClean = c.debugBuild
-			c.debugBuild = nil
-			c.statusKind = statusOk
-			c.statusText = fmt.Sprintf("Process exited (%d)", snap.ExitCode)
-		} else {
-			c.activeLine = snap.Line
-			c.statusKind = statusWarn
-			c.statusText = fmt.Sprintf("Paused @ line %d (RIP 0x%x)", snap.Line, snap.RIP)
+		// Restore only the DebugRunning set above; a stop or exit that raced
+		// in must win.
+		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
+			c.debugState = DebugStopped
 		}
 		c.mu.Unlock()
-
-		if outLines := splitPrefixedLines(snap.TargetOut, "stdout │ "); len(outLines) > 0 {
-			c.AppendLog(outLines...)
-		}
-
-		if snap.Exited {
-			dbg.Stop()
-			if brToClean != nil {
-				_ = brToClean.Cleanup()
-			}
-			c.AppendLog(fmt.Sprintf("[debug] exited with code %d (0x%X)", snap.ExitCode, snap.ExitCode))
-		}
+		c.AppendLog("[debug] " + err.Error())
 	})
 	c.mu.Unlock()
 
 	c.notify()
+}
+
+// InterruptDebug asynchronously pauses a running target; the pause arrives as
+// a stop event. It is ignored unless the state is DebugRunning.
+func (c *Controller) InterruptDebug() {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugRunning || c.dbg == nil {
+		c.mu.Unlock()
+		return
+	}
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if err := dbg.Interrupt(); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
+// RestartDebug ends any debug session and starts a new one from src, with
+// the same src semantics as StartDebug.
+func (c *Controller) RestartDebug(src string) {
+	c.StopDebug()
+	c.StartDebug(src)
 }
 
 // StopDebug terminates any active debug session, clears debugger state,
 // removes its tracked build directory, and signals a redraw.
 func (c *Controller) StopDebug() {
 	c.mu.Lock()
-	wasDebugging := c.debugging
-	dbg := c.dbg
-	br := c.debugBuild
-	c.debugGen++
-	c.debugging = false
-	c.activeLine = 0
-	c.debugSnap = debug.Snapshot{}
-	c.debugBuild = nil
+	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.statusKind = statusIdle
 	c.statusText = "Debug stopped"
 	c.mu.Unlock()
@@ -317,11 +406,11 @@ func (c *Controller) StopDebug() {
 }
 
 func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br *toolchain.BuildResult) {
-	wasDebugging = c.debugging
+	wasDebugging = c.debugState != DebugIdle
 	dbg = c.dbg
 	br = c.debugBuild
 	c.debugGen++
-	c.debugging = false
+	c.debugState = DebugIdle
 	c.activeLine = 0
 	c.debugSnap = debug.Snapshot{}
 	c.debugBuild = nil
@@ -332,13 +421,10 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	return wasDebugging, dbg, br
 }
 
-func (c *Controller) isDebugGenStale(gen uint64, requireDebugging bool) bool {
+func (c *Controller) isDebugGenStale(gen uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.debugGen != gen {
-		return true
-	}
-	return requireDebugging && !c.debugging
+	return c.closed || c.debugGen != gen
 }
 
 func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {

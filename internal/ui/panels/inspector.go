@@ -55,7 +55,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 				// Registers section
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					sub := "Idle — click Debug"
-					if dbg.Running {
+					if snap.DebugState != app.DebugIdle {
 						sub = fmt.Sprintf("RIP 0x%x", dbg.RIP)
 					}
 					return components.PanelHeader(gtx, s.th, config.SectionRegisters, "REGISTERS", sub)

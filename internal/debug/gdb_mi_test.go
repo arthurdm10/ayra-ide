@@ -84,17 +84,20 @@ func TestGDBEngineInactiveAndReadMemoryBounds(t *testing.T) {
 	// Stop on an idle engine must be a safe no-op.
 	eng.Stop()
 
-	if _, err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
+	if err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
 		t.Fatalf("expected ErrNotActive on StepInstruction, got %v", err)
 	}
-	if _, err := eng.NextInstruction(); !errors.Is(err, ErrNotActive) {
+	if err := eng.NextInstruction(); !errors.Is(err, ErrNotActive) {
 		t.Fatalf("expected ErrNotActive on NextInstruction, got %v", err)
 	}
-	if _, err := eng.Continue(); !errors.Is(err, ErrNotActive) {
+	if err := eng.Continue(); !errors.Is(err, ErrNotActive) {
 		t.Fatalf("expected ErrNotActive on Continue, got %v", err)
 	}
 	if _, err := eng.ReadMemory(0x1000, 16); !errors.Is(err, ErrNotActive) {
 		t.Fatalf("expected ErrNotActive on ReadMemory, got %v", err)
+	}
+	if err := eng.Interrupt(); !errors.Is(err, ErrNotActive) {
+		t.Fatalf("expected ErrNotActive on Interrupt, got %v", err)
 	}
 }
 
@@ -218,6 +221,7 @@ func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
 func TestStartupCommands(t *testing.T) {
 	got := startupCommands(LaunchSpec{BinaryPath: "/b", TTY: "/dev/pts/7", Syntax: "intel"})
 	want := []string{
+		"-gdb-set mi-async on",
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
 		"-gdb-set confirm off",
@@ -252,5 +256,23 @@ func TestStopReasonEntryAndFile(t *testing.T) {
 	}
 	if r := stopReason(`*stopped,frame={addr="0x401007"}`); r != "" {
 		t.Fatalf("missing reason must be empty, got %q", r)
+	}
+}
+
+func TestExitEvent(t *testing.T) {
+	tests := []struct {
+		line string
+		want Event
+		ok   bool
+	}{
+		{`*stopped,reason="exited",exit-code="017"`, Event{Kind: EventExited, ExitCode: 15}, true},
+		{`*stopped,reason="exited-normally"`, Event{Kind: EventExited}, true},
+		{`*stopped,reason="exited-signalled",signal-name="SIGSEGV",signal-meaning="Segmentation fault"`, Event{Kind: EventExited, ExitCode: -1, Text: "SIGSEGV"}, true},
+		{`*stopped,reason="end-stepping-range",frame={line="4"}`, Event{}, false},
+	}
+	for _, tt := range tests {
+		if got, ok := exitEvent(tt.line); ok != tt.ok || got.Kind != tt.want.Kind || got.ExitCode != tt.want.ExitCode || got.Text != tt.want.Text {
+			t.Errorf("exitEvent(%q) = %+v, %v; want %+v, %v", tt.line, got, ok, tt.want, tt.ok)
+		}
 	}
 }

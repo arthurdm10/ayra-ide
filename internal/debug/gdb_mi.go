@@ -1,7 +1,6 @@
 package debug
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -15,12 +14,17 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
 	stackPreviewSize = 80 // top 10 qwords (10 * 8 bytes)
+
+	eventBuffer    = 64
+	commandTimeout = 5 * time.Second // every MI command issued after startup
+	stopWait       = 2 * time.Second // how long Stop waits for a session to wind down
 )
 
 var displayRegOrder = []string{
@@ -44,101 +48,89 @@ var flagDefs = []struct {
 	{"OF", 11},
 }
 
-// gdbSession encapsulates one live GDB subprocess and separates command I/O
-// serialization (opMu) from asynchronous termination (killMu/stdinMu) so
-// Stop can kill a blocked Start/Continue/Step immediately without deadlocking.
+// gdbSession is one live GDB subprocess. Its event worker (runEvents) owns
+// teardown: it is the only goroutine that reaps GDB and closes events, so the
+// channel is closed exactly once and only after GDB has been reaped.
 type gdbSession struct {
-	// opMu serializes MI2 command/response exchange and protects parser state.
-	opMu     sync.Mutex
-	token    int
+	cmd    *exec.Cmd
+	stdin  io.Closer
+	stdout *os.File
+	conn   *miConn
+
+	events   chan Event
+	dead     chan struct{} // closed by kill; unblocks emitters and marks the session as going away
+	deadOnce sync.Once
+	finished chan struct{} // closed right after events
+
+	// running is claimed by an exec command before it is sent, not when GDB
+	// answers ^running: the worker may already have handled the matching
+	// *stopped by then, and a late claim would wedge the flag at true.
+	running atomic.Bool
+	ended   atomic.Bool // the target exited; further commands fail with ErrNotActive
+
+	emitMu       sync.RWMutex // excludes close(events) from in-flight emits
+	eventsClosed bool
+
+	killMu  sync.Mutex
+	reaping bool // set before Wait so no later kill can hit a reused pid
+
+	// gatherMu guards the register state: both the worker and an exec
+	// command that GDB rejected gather snapshots.
+	gatherMu sync.Mutex
 	regNames []string
 	prevRegs map[string]uint64
 	prevFlag uint64
 	hasPrev  bool
-
-	cmd     *exec.Cmd
-	stdout  *os.File
-	scanner *bufio.Scanner
-
-	stdinMu     sync.Mutex
-	stdin       io.WriteCloser
-	stdinClosed bool
-
-	killMu   sync.Mutex
-	reaping  bool
-	stopped  atomic.Bool
-	reapOnce sync.Once
+	lastStop string // the last *stopped record, reused to re-gather after a rejected command
 }
 
-func (s *gdbSession) writeMI(line string) error {
-	s.stdinMu.Lock()
-	defer s.stdinMu.Unlock()
-	if s.stdinClosed || s.stdin == nil {
-		return ErrNotActive
+func (s *gdbSession) isDead() bool {
+	select {
+	case <-s.dead:
+		return true
+	default:
+		return false
 	}
-	_, err := io.WriteString(s.stdin, line)
-	return err
 }
 
-func (s *gdbSession) closeStdin(sendExit bool) {
-	s.stdinMu.Lock()
-	defer s.stdinMu.Unlock()
-	if s.stdinClosed || s.stdin == nil {
-		return
-	}
-	s.stdinClosed = true
-	if sendExit {
-		_, _ = io.WriteString(s.stdin, "-gdb-exit\n")
-	}
-	_ = s.stdin.Close()
-}
-
-// kill terminates the GDB process group without acquiring opMu so any goroutine
-// blocked on scanner.Scan wakes up with EOF immediately.
+// kill terminates GDB without waiting. Closing stdin unblocks a command whose
+// write would otherwise block; the worker then sees EOF and tears down.
 func (s *gdbSession) kill() {
-	s.stopped.Store(true)
+	s.deadOnce.Do(func() { close(s.dead) })
 	s.killMu.Lock()
 	if !s.reaping {
 		killProcessGroup(s.cmd)
 	}
 	s.killMu.Unlock()
-	s.closeStdin(false)
+	_ = s.stdin.Close()
 }
 
-// reapLocked waits for the GDB process exactly once and closes stdout.
-// Callers must hold s.opMu so no scanner.Scan call is active concurrently.
-func (s *gdbSession) reapLocked(graceful bool) {
-	s.reapOnce.Do(func() {
-		s.stopped.Store(true)
-		s.closeStdin(graceful)
-
-		s.killMu.Lock()
-		if !s.reaping {
-			killProcessGroup(s.cmd)
-			s.reaping = true
-		}
-		s.killMu.Unlock()
-
-		_ = s.cmd.Wait()
-		if s.stdout != nil {
-			_ = s.stdout.Close()
-		}
-	})
-}
-
-// close terminates the session immediately and waits until the child process
-// has been reaped. Safe to call concurrently with blocked MI2 operations.
-func (s *gdbSession) close() {
+// shutdown kills the session and waits, bounded, for the worker to reap GDB
+// and close the event channel.
+func (s *gdbSession) shutdown() {
 	s.kill()
-	s.opMu.Lock()
-	s.reapLocked(false)
-	s.opMu.Unlock()
+	select {
+	case <-s.finished:
+	case <-time.After(stopWait):
+	}
+}
+
+// emit delivers ev unless the session is being torn down.
+func (s *gdbSession) emit(ev Event) {
+	s.emitMu.RLock()
+	defer s.emitMu.RUnlock()
+	if s.eventsClosed {
+		return
+	}
+	select {
+	case s.events <- ev:
+	case <-s.dead:
+	}
 }
 
 // GDBEngine implements Engine by driving GNU GDB over its MI3 machine
-// interface. All exported methods are safe for concurrent use, and Stop can
-// interrupt an in-flight Start, StepInstruction, NextInstruction, Continue,
-// or ReadMemory call without deadlocking.
+// interface. All exported methods are safe for concurrent use; Stop ends a
+// session in any state, including during Start.
 type GDBEngine struct {
 	sessMu sync.Mutex
 	sess   *gdbSession
@@ -146,7 +138,7 @@ type GDBEngine struct {
 
 var _ Engine = (*GDBEngine)(nil)
 
-// NewGDBEngine constructs an idle GDB/MI2 engine ready to launch a session.
+// NewGDBEngine constructs an idle GDB/MI3 engine ready to launch a session.
 func NewGDBEngine() *GDBEngine {
 	return &GDBEngine{}
 }
@@ -173,33 +165,31 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 }
 
 // Start launches gdb in MI3 mode for spec.BinaryPath, applies the startup
-// settings and spec.Breakpoints, runs to the first stop (the first instruction
-// via starti, or main for libc builds), and returns the initial CPU snapshot.
+// settings and spec.Breakpoints, and issues the entry command (starti, or a
+// temporary breakpoint at main plus -exec-run for libc builds). The entry stop
+// arrives on the returned channel as EventStopped.
 //
-// The provided ctx bounds session startup; canceling ctx after Start returns
-// does not terminate the running session (call Stop to end it).
-func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error) {
+// ctx bounds startup only; canceling it after Start returns does not end the
+// session (call Stop). A previous session is stopped first.
+func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, error) {
 	if spec.BinaryPath == "" {
-		return Snapshot{}, errors.New("binary path is empty")
+		return nil, errors.New("binary path is empty")
 	}
 	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
-		return Snapshot{}, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
+		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
 	var execArgsCmd string
 	if len(spec.Args) > 0 {
 		var err error
 		execArgsCmd, err = formatExecArguments(spec.Args)
 		if err != nil {
-			return Snapshot{}, err
+			return nil, err
 		}
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return Snapshot{}, err
-		}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
-	// Terminate any previous session before spawning a fresh GDB process.
 	e.Stop()
 
 	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
@@ -207,12 +197,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("gdb stdin pipe: %w", err)
+		return nil, fmt.Errorf("gdb stdin pipe: %w", err)
 	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
-		return Snapshot{}, fmt.Errorf("gdb stdout pipe: %w", err)
+		return nil, fmt.Errorf("gdb stdout pipe: %w", err)
 	}
 	cmd.Stdout = pw
 	cmd.Stderr = io.Discard
@@ -221,77 +211,58 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 		_ = stdin.Close()
 		_ = pr.Close()
 		_ = pw.Close()
-		return Snapshot{}, fmt.Errorf("start gdb: %w", err)
+		return nil, fmt.Errorf("start gdb: %w", err)
 	}
 	// Close the parent's copy of the write end so reading pr observes EOF as
 	// soon as GDB (and its tracee) exits.
 	_ = pw.Close()
 
-	sc := bufio.NewScanner(pr)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
 	s := &gdbSession{
 		cmd:      cmd,
 		stdin:    stdin,
 		stdout:   pr,
-		scanner:  sc,
+		conn:     newMIConn(pr, stdin),
+		events:   make(chan Event, eventBuffer),
+		dead:     make(chan struct{}),
+		finished: make(chan struct{}),
 		prevRegs: make(map[string]uint64),
 	}
-
-	// Hold opMu during startup initialization and publish s so a concurrent
-	// Stop() can interrupt startup without waiting on opMu.
-	s.opMu.Lock()
+	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
 	prev := e.sess
 	e.sess = s
 	e.sessMu.Unlock()
 	if prev != nil {
-		prev.close()
+		prev.shutdown()
 	}
+	go e.runEvents(s)
 
-	var cancelDone chan struct{}
-	var stopCancel func() bool
-	if ctx != nil {
-		cancelDone = make(chan struct{})
-		stopCancel = context.AfterFunc(ctx, func() {
-			defer close(cancelDone)
-			s.kill()
-		})
-	}
-	disarmCancel := func() {
-		if stopCancel != nil && !stopCancel() {
-			<-cancelDone
+	fail := func(err error) (<-chan Event, error) {
+		stopped := s.isDead()
+		s.shutdown()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
 		}
-	}
-
-	fail := func(err error) (Snapshot, error) {
-		disarmCancel()
-		e.clearSession(s)
-		s.reapLocked(false)
-		s.opMu.Unlock()
-		if ctx != nil && ctx.Err() != nil {
-			return Snapshot{}, ctx.Err()
+		if stopped {
+			return nil, ErrNotActive
 		}
-		if s.stopped.Load() {
-			return Snapshot{}, ErrNotActive
-		}
-		return Snapshot{}, err
+		return nil, err
+	}
+	run := func(mi string) error {
+		_, err := s.conn.command(ctx, mi)
+		return err
 	}
 
-	// Drain initial GDB "(gdb)" prompt.
-	if _, _, err := s.readUntilPrompt(); err != nil {
-		return fail(fmt.Errorf("gdb startup: %w", err))
-	}
-
-	// Fetch register index-to-name table.
-	regRes, _, err := s.command("-data-list-register-names")
+	regRec, err := s.conn.command(ctx, "-data-list-register-names")
 	if err != nil {
 		return fail(fmt.Errorf("list register names: %w", err))
 	}
-	s.regNames = parseQuotedList(regRes)
+	s.gatherMu.Lock()
+	s.regNames = parseQuotedList(regRec.Line)
+	s.gatherMu.Unlock()
 
 	for _, mi := range startupCommands(spec) {
-		if _, _, err := s.command(mi); err != nil && !optionalStartup(mi) {
+		if err := run(mi); err != nil && !optionalStartup(mi) {
 			return fail(fmt.Errorf("gdb setup %q: %w", mi, err))
 		}
 	}
@@ -299,231 +270,266 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (Snapshot, error
 	// A failed insert is skipped; breakpoint error reporting is a later task.
 	for _, bp := range spec.Breakpoints {
 		if bp.File != "" && bp.Line > 0 {
-			_, _, _ = s.command(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
+			_ = run(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
 		}
 	}
 
 	if spec.WorkDir != "" {
-		if _, _, err := s.command("-environment-cd " + miQuote(spec.WorkDir)); err != nil {
+		if err := run("-environment-cd " + miQuote(spec.WorkDir)); err != nil {
 			return fail(fmt.Errorf("set working directory: %w", err))
 		}
 	}
 	if execArgsCmd != "" {
-		if _, _, err := s.command("-gdb-set startup-with-shell off"); err != nil {
+		if err := run("-gdb-set startup-with-shell off"); err != nil {
 			return fail(fmt.Errorf("disable startup-with-shell: %w", err))
 		}
-		if _, _, err := s.command(execArgsCmd); err != nil {
+		if err := run(execArgsCmd); err != nil {
 			return fail(fmt.Errorf("set inferior arguments: %w", err))
 		}
 	}
 
 	entry := entryCommands(spec)
 	for _, mi := range entry[:len(entry)-1] {
-		if _, _, err := s.command(mi); err != nil {
+		if err := run(mi); err != nil {
 			return fail(fmt.Errorf("gdb entry %q: %w", mi, err))
 		}
 	}
-	snap, exited, err := s.execAndWait(entry[len(entry)-1])
-	if err != nil {
-		return fail(err)
+	s.running.Store(true)
+	if err := run(entry[len(entry)-1]); err != nil {
+		return fail(fmt.Errorf("gdb entry %q: %w", entry[len(entry)-1], err))
 	}
+	return s.events, nil
+}
 
-	disarmCancel()
-	if ctx != nil && ctx.Err() != nil {
-		e.clearSession(s)
-		s.reapLocked(false)
-		s.opMu.Unlock()
-		return Snapshot{}, ctx.Err()
+// runEvents turns GDB's asynchronous records into Events until the stream
+// ends, then tears the session down.
+func (e *GDBEngine) runEvents(s *gdbSession) {
+	defer e.teardown(s)
+	for {
+		rec, ok := s.conn.next()
+		if !ok {
+			return
+		}
+		switch rec.Kind {
+		case '~', '@', '&':
+			s.emit(Event{Kind: EventOutput, Text: rec.Text})
+		case '*':
+			switch rec.Class {
+			case "running":
+				s.running.Store(true)
+				s.emit(Event{Kind: EventRunning})
+			case "stopped":
+				if ev, ok := exitEvent(rec.Line); ok {
+					s.ended.Store(true)
+					s.running.Store(false)
+					s.emit(ev)
+					ctx, cancel := context.WithTimeout(context.Background(), stopWait)
+					_, _ = s.conn.command(ctx, "-gdb-exit")
+					cancel()
+					return
+				}
+				s.publishStop(rec.Line)
+			}
+		}
 	}
-	if exited {
-		e.clearSession(s)
-		s.reapLocked(true)
+}
+
+// teardown kills and reaps GDB, then closes the event channel. Reaping first
+// means a closed channel guarantees no GDB child is left behind.
+func (e *GDBEngine) teardown(s *gdbSession) {
+	s.deadOnce.Do(func() { close(s.dead) })
+	s.killMu.Lock()
+	killProcessGroup(s.cmd) // the unreaped zombie still holds the pid, so this cannot hit a reused one
+	s.reaping = true
+	s.killMu.Unlock()
+	_ = s.stdin.Close()
+	_ = s.cmd.Wait()
+	_ = s.stdout.Close()
+	e.clearSession(s)
+
+	s.emitMu.Lock()
+	s.eventsClosed = true
+	close(s.events)
+	s.emitMu.Unlock()
+	close(s.finished)
+}
+
+// publishStop gathers the CPU state for a *stopped record, marks the target
+// stopped, and emits EventStopped. running is cleared only after the gather
+// so a new exec command cannot resume the target mid-read.
+func (s *gdbSession) publishStop(stoppedLine string) {
+	snap, err := s.snapshot(stoppedLine)
+	s.running.Store(false)
+	if err != nil {
+		if s.isDead() {
+			return
+		}
+		s.emit(Event{Kind: EventOutput, Text: fmt.Sprintf("read CPU state: %v\n", err)})
 	}
-	s.opMu.Unlock()
-	return snap, nil
+	s.emit(Event{Kind: EventStopped, Snapshot: snap})
+}
+
+// exitEvent reports whether a *stopped record means the target process ended
+// and builds the matching EventExited.
+func exitEvent(stoppedLine string) (Event, bool) {
+	reason := extractField(stoppedLine, "reason")
+	if !strings.HasPrefix(reason, "exited") {
+		return Event{}, false
+	}
+	ev := Event{Kind: EventExited}
+	if reason == "exited-signalled" {
+		ev.ExitCode = -1
+		ev.Text = extractField(stoppedLine, "signal-name")
+		return ev, true
+	}
+	// GDB MI encodes exit-code in octal (e.g. "017" -> 15).
+	if v, err := strconv.ParseInt(extractField(stoppedLine, "exit-code"), 0, 64); err == nil {
+		ev.ExitCode = int(v)
+	}
+	return ev, true
 }
 
 // StepInstruction advances the target by a single machine instruction, stepping
 // into function calls (-exec-step-instruction).
-func (e *GDBEngine) StepInstruction() (Snapshot, error) {
+func (e *GDBEngine) StepInstruction() error {
 	return e.runExec("-exec-step-instruction")
 }
 
 // NextInstruction advances the target by a single machine instruction, stepping
 // over function calls (-exec-next-instruction).
-func (e *GDBEngine) NextInstruction() (Snapshot, error) {
+func (e *GDBEngine) NextInstruction() error {
 	return e.runExec("-exec-next-instruction")
 }
 
 // Continue resumes target execution until the next breakpoint, signal, or exit.
-func (e *GDBEngine) Continue() (Snapshot, error) {
+func (e *GDBEngine) Continue() error {
 	return e.runExec("-exec-continue")
 }
 
-func (e *GDBEngine) runExec(mi string) (Snapshot, error) {
+// runExec sends an execution command and returns once GDB accepted it; the
+// resulting stop arrives as an event. If GDB rejects the command the target
+// did not move, so its state is re-published as EventStopped for callers that
+// already assumed it was running.
+func (e *GDBEngine) runExec(mi string) error {
 	s := e.currentSession()
-	if s == nil {
-		return Snapshot{}, ErrNotActive
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
 	}
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if s.stopped.Load() {
-		return Snapshot{}, ErrNotActive
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err := s.conn.command(ctx, mi)
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*MIError](err); ok && !s.ended.Load() {
+		s.gatherMu.Lock()
+		last := s.lastStop
+		s.gatherMu.Unlock()
+		s.publishStop(last)
+		return err
+	}
+	s.running.Store(false)
+	return err
+}
 
-	snap, exited, err := s.execAndWait(mi)
-	if exited {
-		e.clearSession(s)
-		s.reapLocked(!s.stopped.Load())
+// Interrupt stops a running target (-exec-interrupt); the stop arrives as
+// EventStopped with Signal "SIGINT". It is a no-op when the target is already
+// stopped.
+func (e *GDBEngine) Interrupt() error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
 	}
-	return snap, err
+	if !s.running.Load() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err := s.conn.command(ctx, "-exec-interrupt")
+	return err
 }
 
 // ReadMemory reads length bytes starting at addr from the stopped target's
 // address space. Length must be within [1, 4096].
 func (e *GDBEngine) ReadMemory(addr uint64, length int) ([]byte, error) {
 	s := e.currentSession()
-	if s == nil {
+	if s == nil || s.ended.Load() {
 		return nil, ErrNotActive
 	}
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if s.stopped.Load() {
-		return nil, ErrNotActive
+	if s.running.Load() {
+		return nil, ErrRunning
 	}
 	if length < minReadMemoryLen || length > maxReadMemoryLen {
 		return nil, fmt.Errorf("read memory length %d out of range [%d, %d]", length, minReadMemoryLen, maxReadMemoryLen)
 	}
-
-	memLine, _, err := s.command(fmt.Sprintf("-data-read-memory-bytes 0x%x %d", addr, length))
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	data, err := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), length)
 	if err != nil {
 		return nil, fmt.Errorf("read memory at 0x%x: %w", addr, err)
-	}
-	hexData := extractField(memLine, "contents")
-	if hexData == "" {
-		return nil, fmt.Errorf("read memory at 0x%x: empty response", addr)
-	}
-	data, err := hex.DecodeString(hexData)
-	if err != nil {
-		return nil, fmt.Errorf("decode memory hex at 0x%x: %w", addr, err)
 	}
 	return data, nil
 }
 
-// Stop terminates the active GDB session (interrupting any blocked execution
-// call) and reaps the child process so no zombie processes leak. Stop is
-// idempotent.
+// Stop ends the active session: it kills GDB and its target and waits up to
+// two seconds for the event channel to close. Stop is idempotent and safe to
+// call with no session.
 func (e *GDBEngine) Stop() {
 	e.sessMu.Lock()
 	s := e.sess
 	e.sess = nil
 	e.sessMu.Unlock()
-	if s == nil {
-		return
+	if s != nil {
+		s.shutdown()
 	}
-	s.close()
 }
 
-func (s *gdbSession) command(mi string) (resultLine string, targetOut string, err error) {
-	s.token++
-	tok := strconv.Itoa(s.token)
-	if err := s.writeMI(fmt.Sprintf("%s%s\n", tok, mi)); err != nil {
-		return "", "", err
-	}
-	lines, out, err := s.readUntilPrompt()
+func (s *gdbSession) readMemory(ctx context.Context, addrExpr string, length int) ([]byte, error) {
+	rec, err := s.conn.command(ctx, fmt.Sprintf("-data-read-memory-bytes %s %d", addrExpr, length))
 	if err != nil {
-		return "", out, err
+		return nil, err
 	}
-	prefix := tok + "^"
-	for _, l := range lines {
-		if after, ok := strings.CutPrefix(l, prefix); ok {
-			rest := "^" + after
-			if strings.HasPrefix(after, "error") {
-				msg := extractField(rest, "msg")
-				if msg == "" {
-					msg = fmt.Sprintf("gdb command %s failed: %s", mi, rest)
-				}
-				return rest, out, errors.New(msg)
-			}
-			return rest, out, nil
-		}
+	hexData := extractField(rec.Line, "contents")
+	if hexData == "" {
+		return nil, errors.New("empty response")
 	}
-	return "", out, nil
+	data, err := hex.DecodeString(hexData)
+	if err != nil {
+		return nil, fmt.Errorf("decode memory hex: %w", err)
+	}
+	return data, nil
 }
 
-func (s *gdbSession) execAndWait(mi string) (snap Snapshot, exited bool, err error) {
-	s.token++
-	tok := strconv.Itoa(s.token)
-	if err := s.writeMI(fmt.Sprintf("%s%s\n", tok, mi)); err != nil {
-		return Snapshot{}, false, err
-	}
+// snapshot reads registers, flags, and the top of the stack for the stop
+// described by stoppedLine. On error the partial snapshot is still returned.
+func (s *gdbSession) snapshot(stoppedLine string) (Snapshot, error) {
+	s.gatherMu.Lock()
+	defer s.gatherMu.Unlock()
+	s.lastStop = stoppedLine
 
-	var stoppedLine string
-	var targetBuf strings.Builder
-	errPrefix := tok + "^error"
-
-	for s.scanner.Scan() {
-		line := strings.TrimRight(s.scanner.Text(), "\r\n")
-		if target, ok := strings.CutPrefix(line, "@"); ok {
-			targetBuf.WriteString(unquoteMI(target))
-			continue
-		}
-		if strings.HasPrefix(line, errPrefix) {
-			s.drainPrompt()
-			msg := extractField(line, "msg")
-			if msg == "" {
-				msg = fmt.Sprintf("gdb command %s failed: %s", mi, line)
-			}
-			return Snapshot{}, false, errors.New(msg)
-		}
-		if strings.HasPrefix(line, "*stopped") {
-			stoppedLine = line
-			s.drainPrompt()
-			break
-		}
-	}
-	if err := s.scanner.Err(); err != nil {
-		return Snapshot{}, true, err
-	}
-	if stoppedLine == "" {
-		if s.stopped.Load() {
-			return Snapshot{}, true, ErrNotActive
-		}
-		return Snapshot{Exited: true, StopReason: "eof"}, true, nil
-	}
-
-	reason := stopReason(stoppedLine)
-	snap = Snapshot{
-		Running:    true,
+	snap := Snapshot{
 		File:       extractField(stoppedLine, "fullname"),
-		StopReason: reason,
-		TargetOut:  targetBuf.String(),
+		StopReason: stopReason(stoppedLine),
+	}
+	if snap.StopReason == "signal-received" {
+		snap.Signal = extractField(stoppedLine, "signal-name")
+	}
+	if n, err := strconv.Atoi(extractField(stoppedLine, "line")); err == nil {
+		snap.Line = n
 	}
 
-	if strings.HasPrefix(reason, "exited") {
-		snap.Running = false
-		snap.Exited = true
-		if codeStr := extractField(stoppedLine, "exit-code"); codeStr != "" {
-			// GDB MI encodes exit-code in octal (e.g. "017" -> 15).
-			if v, err := strconv.ParseInt(codeStr, 0, 64); err == nil {
-				snap.ExitCode = int(v)
-			}
-		}
-		return snap, true, nil
-	}
-
-	if lineStr := extractField(stoppedLine, "line"); lineStr != "" {
-		if n, err := strconv.Atoi(lineStr); err == nil {
-			snap.Line = n
-		}
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
 
 	// Read live GPRs, RIP, and RFLAGS.
-	regLine, _, err := s.command("-data-list-register-values --skip-unavailable x")
+	regRec, err := s.conn.command(ctx, "-data-list-register-values --skip-unavailable x")
 	if err != nil {
-		return Snapshot{}, false, fmt.Errorf("read registers: %w", err)
+		return snap, fmt.Errorf("read registers: %w", err)
 	}
-	raw := parseRegisterValues(regLine, s.regNames)
+	raw := parseRegisterValues(regRec.Line, s.regNames)
 	snap.Registers = make([]RegisterEntry, 0, len(displayRegOrder))
 	for _, name := range displayRegOrder {
 		val := raw[name]
@@ -554,37 +560,34 @@ func (s *gdbSession) execAndWait(mi string) (snap Snapshot, exited bool, err err
 	s.prevFlag = eflags
 	s.hasPrev = true
 
-	// Read top 10 stack qwords (80 bytes) at $rsp.
+	// Read top 10 stack qwords (80 bytes) at $rsp; a failure leaves Stack empty.
 	if snap.RSP != 0 {
-		memLine, _, err := s.command(fmt.Sprintf("-data-read-memory-bytes $rsp %d", stackPreviewSize))
-		if err == nil {
-			if hexData := extractField(memLine, "contents"); hexData != "" {
-				if rawBytes, err := hex.DecodeString(hexData); err == nil {
-					snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
-					for off := 0; off+8 <= len(rawBytes); off += 8 {
-						snap.Stack = append(snap.Stack, StackSlot{
-							Offset:  off,
-							Address: snap.RSP + uint64(off),
-							Value:   binary.LittleEndian.Uint64(rawBytes[off : off+8]),
-						})
-					}
-				}
+		if rawBytes, err := s.readMemory(ctx, "$rsp", stackPreviewSize); err == nil {
+			snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
+			for off := 0; off+8 <= len(rawBytes); off += 8 {
+				snap.Stack = append(snap.Stack, StackSlot{
+					Offset:  off,
+					Address: snap.RSP + uint64(off),
+					Value:   binary.LittleEndian.Uint64(rawBytes[off : off+8]),
+				})
 			}
 		}
 	}
-
-	return snap, false, nil
+	return snap, nil
 }
 
 // startupCommands returns the MI commands that configure GDB before the
-// inferior runs. Failures of the style and debuginfod settings are tolerated
-// (see optionalStartup) because older GDB releases lack them.
+// inferior runs. mi-async comes first so execution commands return at once
+// and the target can be interrupted. Failures of the style and debuginfod
+// settings are tolerated (see optionalStartup) because older GDB releases lack
+// them.
 func startupCommands(spec LaunchSpec) []string {
 	flavor := "att"
 	if spec.Syntax == "intel" {
 		flavor = "intel"
 	}
 	cmds := []string{
+		"-gdb-set mi-async on",
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
 		"-gdb-set confirm off",
@@ -620,33 +623,6 @@ func stopReason(line string) string {
 		return "entry"
 	}
 	return extractField(line, "reason")
-}
-
-func (s *gdbSession) drainPrompt() {
-	for s.scanner.Scan() {
-		if strings.TrimSpace(s.scanner.Text()) == "(gdb)" {
-			return
-		}
-	}
-}
-
-func (s *gdbSession) readUntilPrompt() (lines []string, targetOut string, err error) {
-	var out strings.Builder
-	for s.scanner.Scan() {
-		l := strings.TrimRight(s.scanner.Text(), "\r\n")
-		if strings.TrimSpace(l) == "(gdb)" {
-			return lines, out.String(), nil
-		}
-		if target, ok := strings.CutPrefix(l, "@"); ok {
-			out.WriteString(unquoteMI(target))
-			continue
-		}
-		lines = append(lines, l)
-	}
-	if err := s.scanner.Err(); err != nil {
-		return lines, out.String(), err
-	}
-	return lines, out.String(), io.EOF
 }
 
 var (
@@ -732,7 +708,7 @@ func unquoteMI(s string) string {
 	return strings.Trim(s, `"`)
 }
 
-// miQuote formats s as a C-style double-quoted GDB/MI2 string argument.
+// miQuote formats s as a C-style double-quoted GDB/MI3 string argument.
 func miQuote(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
@@ -758,10 +734,10 @@ func miQuote(s string) string {
 }
 
 // miExecArg formats a single argument for GDB's `-exec-arguments` command.
-// Unlike MI2 C-string arguments such as `-environment-cd`, `-exec-arguments`
+// Unlike MI C-string arguments such as `-environment-cd`, `-exec-arguments`
 // delegates parsing to CLI `set args` / `gdb::buildargv`, where only `\\` and
 // `\"` are unescaped inside double quotes (while `\t` stays literal). Control
-// characters NUL, CR, and LF are rejected to prevent MI2 line injection and
+// characters NUL, CR, and LF are rejected to prevent MI line injection and
 // silent truncation.
 func miExecArg(s string) (string, error) {
 	if strings.ContainsAny(s, "\x00\n\r") {
@@ -784,7 +760,7 @@ func miExecArg(s string) (string, error) {
 	return b.String(), nil
 }
 
-// formatExecArguments builds a `-exec-arguments` MI2 command string for args.
+// formatExecArguments builds a `-exec-arguments` MI command string for args.
 func formatExecArguments(args []string) (string, error) {
 	quoted := make([]string, len(args))
 	for i, arg := range args {

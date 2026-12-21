@@ -64,6 +64,7 @@ type Shell struct {
 	btnStep      widget.Clickable
 	btnNext      widget.Clickable
 	btnContinue  widget.Clickable
+	btnInterrupt widget.Clickable
 	btnStop      widget.Clickable
 	btnAsm       widget.Clickable
 	btnFormat    widget.Clickable
@@ -416,6 +417,10 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnContinue.Clicked(gtx) {
 		s.ctrl.StepDebug("continue")
+		changed = true
+	}
+	if s.btnInterrupt.Clicked(gtx) {
+		s.ctrl.InterruptDebug()
 		changed = true
 	}
 	if s.btnStop.Clicked(gtx) {

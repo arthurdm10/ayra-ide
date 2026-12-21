@@ -1,7 +1,6 @@
 package app
 
 import (
-	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 	"context"
@@ -31,14 +30,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
-	wasDebugging := c.debugging
-	dbg := c.dbg
-	prevBuild := c.debugBuild
-	c.debugGen++
-	c.debugging = false
-	c.activeLine = 0
-	c.debugSnap = debug.Snapshot{}
-	c.debugBuild = nil
+	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
 	baseCtx := c.baseCtx

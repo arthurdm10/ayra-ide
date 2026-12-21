@@ -103,24 +103,23 @@ func (b *fakeBackend) lastWorkDir() string {
 }
 
 type fakeDebugEngine struct {
-	available bool
-
-	mu          sync.Mutex
-	startSnap   debug.Snapshot
+	available   bool
 	startErr    error
-	stepSnap    debug.Snapshot
-	stepErr     error
-	nextSnap    debug.Snapshot
-	nextErr     error
-	contSnap    debug.Snapshot
-	contErr     error
-	contFn      func() (debug.Snapshot, error)
-	lastSpec    debug.LaunchSpec
-	startCalls  atomic.Int32
-	stepCalls   atomic.Int32
-	nextCalls   atomic.Int32
-	contCalls   atomic.Int32
-	stopCalls   atomic.Int32
+	startEvents []debug.Event // queued on every new session channel
+	startGate   chan struct{} // when non-nil, Start blocks until it is closed
+	execErr     error         // returned by StepInstruction/NextInstruction/Continue
+	contFn      func() error  // when non-nil, replaces Continue's behavior
+
+	mu         sync.Mutex
+	lastSpec   debug.LaunchSpec
+	calls      []string // ordered: "start-returned", "stop", "si", "ni", "continue", "interrupt"
+	ch         chan debug.Event
+	startCalls atomic.Int32
+	stopCalls  atomic.Int32
+}
+
+func stoppedAt(snap debug.Snapshot) []debug.Event {
+	return []debug.Event{{Kind: debug.EventStopped, Snapshot: snap}}
 }
 
 func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
@@ -137,12 +136,58 @@ func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
 	}
 }
 
-func (e *fakeDebugEngine) Available() bool { return e.available }
+func (e *fakeDebugEngine) record(call string) {
+	e.mu.Lock()
+	e.calls = append(e.calls, call)
+	e.mu.Unlock()
+}
 
-func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (debug.Snapshot, error) {
-	e.startCalls.Add(1)
+func (e *fakeDebugEngine) getCalls() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return slices.Clone(e.calls)
+}
+
+func (e *fakeDebugEngine) countCalls(call string) int {
+	n := 0
+	for _, c := range e.getCalls() {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// send delivers ev on the current session channel; it is a no-op once the
+// session ended, like a real engine whose worker has gone.
+func (e *fakeDebugEngine) send(ev debug.Event) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ch != nil {
+		e.ch <- ev
+	}
+}
+
+// closeEvents ends the current session channel (at most once per session).
+func (e *fakeDebugEngine) closeEvents() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ch != nil {
+		close(e.ch)
+		e.ch = nil
+	}
+}
+
+func (e *fakeDebugEngine) Available() bool { return e.available }
+
+func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (<-chan debug.Event, error) {
+	e.startCalls.Add(1)
+	if e.startGate != nil {
+		<-e.startGate
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls = append(e.calls, "start-returned")
 	e.lastSpec = debug.LaunchSpec{
 		BinaryPath:  spec.BinaryPath,
 		Breakpoints: slices.Clone(spec.Breakpoints),
@@ -152,33 +197,41 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (debug
 		Syntax:      spec.Syntax,
 		StopAtMain:  spec.StopAtMain,
 	}
-	return e.startSnap, e.startErr
-}
-
-func (e *fakeDebugEngine) StepInstruction() (debug.Snapshot, error) {
-	e.stepCalls.Add(1)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.stepSnap, e.stepErr
-}
-
-func (e *fakeDebugEngine) NextInstruction() (debug.Snapshot, error) {
-	e.nextCalls.Add(1)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.nextSnap, e.nextErr
-}
-
-func (e *fakeDebugEngine) Continue() (debug.Snapshot, error) {
-	e.contCalls.Add(1)
-	e.mu.Lock()
-	fn := e.contFn
-	snap, err := e.contSnap, e.contErr
-	e.mu.Unlock()
-	if fn != nil {
-		return fn()
+	if e.startErr != nil {
+		return nil, e.startErr
 	}
-	return snap, err
+	if e.ch != nil {
+		close(e.ch) // a real engine stops the previous session
+	}
+	ch := make(chan debug.Event, 64)
+	for _, ev := range e.startEvents {
+		ch <- ev
+	}
+	e.ch = ch
+	return ch, nil
+}
+
+func (e *fakeDebugEngine) StepInstruction() error {
+	e.record("si")
+	return e.execErr
+}
+
+func (e *fakeDebugEngine) NextInstruction() error {
+	e.record("ni")
+	return e.execErr
+}
+
+func (e *fakeDebugEngine) Continue() error {
+	e.record("continue")
+	if e.contFn != nil {
+		return e.contFn()
+	}
+	return e.execErr
+}
+
+func (e *fakeDebugEngine) Interrupt() error {
+	e.record("interrupt")
+	return nil
 }
 
 func (e *fakeDebugEngine) ReadMemory(_ uint64, _ int) ([]byte, error) {
@@ -187,6 +240,8 @@ func (e *fakeDebugEngine) ReadMemory(_ uint64, _ int) ([]byte, error) {
 
 func (e *fakeDebugEngine) Stop() {
 	e.stopCalls.Add(1)
+	e.record("stop")
+	e.closeEvents()
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -363,17 +418,207 @@ func TestControllerBreakpointsAndRegisterFormat(t *testing.T) {
 
 func TestControllerStartDebugIntelSyntax(t *testing.T) {
 	backend := &fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: t.TempDir()}
-	dbg := &fakeDebugEngine{available: true, startSnap: debug.Snapshot{Running: true, Line: 1}}
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, func() {})
+	defer ctrl.Close()
 
 	ctrl.StartDebug("mov rax, 1\n")
 	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 	if got := dbg.getLastSpec().Syntax; got != "intel" {
 		t.Fatalf("LaunchSpec.Syntax = %q, want intel", got)
 	}
+}
+
+// startStoppedSession starts a debug session on a fresh controller and waits
+// for the initial stop.
+func startStoppedSession(t *testing.T, dbg *fakeDebugEngine) (*Controller, *fakeBackend) {
+	t.Helper()
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "StartDebug ready", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	return ctrl, backend
+}
+
+func TestDebugStateMachine(t *testing.T) {
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "session started", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStarting && dbg.startCalls.Load() == 1
+	})
+	waitUntil(t, 2*time.Second, "events channel ready", func() bool { return dbg.countCalls("start-returned") == 1 })
+
+	// 1. Entry stop.
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 4, RIP: 0x401000}})
+	waitUntil(t, 2*time.Second, "DebugStopped", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugStopped && s.ActiveLine == 4
+	})
+
+	// 2. Continue, then the engine reports running.
+	ctrl.StepDebug("continue")
+	if got := ctrl.Snapshot().DebugState; got != DebugRunning {
+		t.Fatalf("DebugState right after StepDebug(continue) = %v, want DebugRunning", got)
+	}
+	dbg.send(debug.Event{Kind: debug.EventRunning})
+	waitUntil(t, 2*time.Second, "continue reached engine", func() bool { return dbg.countCalls("continue") == 1 })
+	waitUntil(t, 2*time.Second, "Running status", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugRunning && s.StatusText == "Running…"
+	})
+
+	// 3. Steps are dropped while running.
+	ctrl.StepDebug("si")
+
+	// 4. Interrupt reaches the engine.
+	ctrl.InterruptDebug()
+	waitUntil(t, 2*time.Second, "interrupt call", func() bool { return dbg.countCalls("interrupt") == 1 })
+	if n := dbg.countCalls("si"); n != 0 {
+		t.Fatalf("si reached the engine %d times while running, want 0", n)
+	}
+
+	// 5. Interrupt stop.
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 6, RIP: 0x40100a, Signal: "SIGINT"}})
+	waitUntil(t, 2*time.Second, "interrupted stop", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugStopped && s.ActiveLine == 6
+	})
+	if st := ctrl.Snapshot().StatusText; !strings.HasPrefix(st, "Interrupted @ line 6") {
+		t.Fatalf("StatusText = %q, want prefix %q", st, "Interrupted @ line 6")
+	}
+
+	// 6. Exit.
+	buildDir := backend.lastWorkDir()
+	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 3})
+	// The exit is logged after the build is cleaned up.
+	waitUntil(t, 2*time.Second, "exit logged", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugIdle && slices.Contains(s.Logs, "[debug] exited with code 3")
+	})
+	snap := ctrl.Snapshot()
+	if snap.StatusText != "Process exited (3)" || snap.StatusKind != statusOk || snap.ActiveLine != 0 {
+		t.Fatalf("after exit: status (%q, %q) line %d, want (ok, Process exited (3)) line 0", snap.StatusKind, snap.StatusText, snap.ActiveLine)
+	}
+	if _, err := os.Stat(buildDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("build WorkDir %q not removed after exit: %v", buildDir, err)
+	}
+}
+
+func TestDebugChannelClosedWithoutExit(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 2})}
+	ctrl, backend := startStoppedSession(t, dbg)
+	buildDir := backend.lastWorkDir()
+
+	dbg.closeEvents()
+	waitUntil(t, 2*time.Second, "termination logged", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugIdle && slices.Contains(s.Logs, "[debug] debugger terminated unexpectedly")
+	})
+	snap := ctrl.Snapshot()
+	if snap.StatusKind != statusErr || snap.StatusText != "Debugger terminated" {
+		t.Fatalf("status = (%q, %q), want (err, Debugger terminated)", snap.StatusKind, snap.StatusText)
+	}
+	if _, err := os.Stat(buildDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("build WorkDir %q not removed: %v", buildDir, err)
+	}
+}
+
+func TestStopDuringStarting(t *testing.T) {
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	gate := make(chan struct{})
+	dbg := &fakeDebugEngine{available: true, startGate: gate}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
+	if got := ctrl.Snapshot().DebugState; got != DebugStarting {
+		t.Fatalf("DebugState while starting = %v, want DebugStarting", got)
+	}
+
+	ctrl.StopDebug()
+	close(gate)
+	waitUntil(t, 2*time.Second, "start goroutine finished", func() bool { return !ctrl.Snapshot().Busy })
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 9}})
+
+	calls := dbg.getCalls()
+	ret := slices.Index(calls, "start-returned")
+	if ret < 0 || !slices.Contains(calls[ret+1:], "stop") {
+		t.Fatalf("calls = %v, want a stop after start-returned (no leaked session)", calls)
+	}
+	time.Sleep(50 * time.Millisecond)
+	snap := ctrl.Snapshot()
+	if snap.DebugState != DebugIdle || snap.ActiveLine != 0 {
+		t.Fatalf("after stop during start: state %v line %d, want DebugIdle line 0", snap.DebugState, snap.ActiveLine)
+	}
+}
+
+func TestRestartDebug(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, _ := startStoppedSession(t, dbg)
+
+	ctrl.RestartDebug("nop\n")
+	waitUntil(t, 2*time.Second, "restarted session stopped", func() bool {
+		s := ctrl.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped && dbg.startCalls.Load() == 2
+	})
+	calls := dbg.getCalls()
+	first := slices.Index(calls, "start-returned")
+	last := slices.Index(calls[first+1:], "start-returned") + first + 1
+	if !slices.Contains(calls[first:last], "stop") {
+		t.Fatalf("calls = %v, want stop between the two starts", calls)
+	}
+}
+
+func TestDebugOutputEventLogged(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, _ := startStoppedSession(t, dbg)
+
+	dbg.send(debug.Event{Kind: debug.EventOutput, Text: "warning: x\n"})
+	// GDB splits console text across records; lines are joined before logging.
+	dbg.send(debug.Event{Kind: debug.EventOutput, Text: "\nProgram"})
+	dbg.send(debug.Event{Kind: debug.EventOutput, Text: " stopped.\n"})
+	waitUntil(t, 2*time.Second, "gdb output logged", func() bool {
+		logs := ctrl.Snapshot().Logs
+		return slices.Contains(logs, "[gdb] warning: x") && slices.Contains(logs, "[gdb] Program stopped.")
+	})
+}
+
+func TestStepKeyRepeatDropped(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, _ := startStoppedSession(t, dbg)
+
+	ctrl.StepDebug("si")
+	ctrl.StepDebug("si")
+	ctrl.StepDebug("si")
+	waitUntil(t, 2*time.Second, "si reached engine", func() bool { return dbg.countCalls("si") >= 1 })
+	time.Sleep(50 * time.Millisecond)
+	if n := dbg.countCalls("si"); n != 1 {
+		t.Fatalf("si calls = %d, want exactly 1", n)
+	}
+}
+
+func TestStepErrorRestoresStopped(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1}), execErr: errors.New("Cannot find bounds of current function")}
+	ctrl, _ := startStoppedSession(t, dbg)
+
+	ctrl.StepDebug("ni")
+	waitUntil(t, 2*time.Second, "error logged and state restored", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugStopped && slices.Contains(s.Logs, "[debug] Cannot find bounds of current function")
+	})
 }
 
 func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
@@ -381,11 +626,10 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
 	dbg := &fakeDebugEngine{
 		available: true,
-		startSnap: debug.Snapshot{
-			Running: true,
-			Line:    12,
-			RIP:     0x401000,
-			RSP:     0x7fffffffde00,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line: 12,
+			RIP:  0x401000,
+			RSP:  0x7fffffffde00,
 			Registers: []debug.RegisterEntry{
 				{Name: "rax", Value: 0},
 				{Name: "rip", Value: 0x401000},
@@ -396,36 +640,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 			Stack: []debug.StackSlot{
 				{Offset: 0, Address: 0x7fffffffde00, Value: 1},
 			},
-		},
-		stepSnap: debug.Snapshot{
-			Running: true,
-			Line:    13,
-			RIP:     0x401003,
-			RSP:     0x7fffffffde00,
-			Registers: []debug.RegisterEntry{
-				{Name: "rax", Value: 5, Changed: true},
-				{Name: "rip", Value: 0x401003, Changed: true},
-			},
-			Flags: []debug.FlagEntry{
-				{Name: "ZF", Bit: 6, Set: true, Changed: true},
-			},
-		},
-		nextSnap: debug.Snapshot{
-			Running: true,
-			Line:    14,
-			RIP:     0x401008,
-			RSP:     0x7fffffffde00,
-			Registers: []debug.RegisterEntry{
-				{Name: "rax", Value: 5},
-				{Name: "rip", Value: 0x401008, Changed: true},
-			},
-		},
-		contSnap: debug.Snapshot{
-			Running:   false,
-			Exited:    true,
-			ExitCode:  15,
-			TargetOut: "Hello from x86-64!\n",
-		},
+		}),
 	}
 
 	var invalidations atomic.Int32
@@ -443,13 +658,10 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 
 	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 
 	snap := ctrl.Snapshot()
-	if !snap.Debugging {
-		t.Fatal("expected Debugging = true after StartDebug")
-	}
 	if snap.ActiveLine != 12 {
 		t.Fatalf("ActiveLine = %d, want 12", snap.ActiveLine)
 	}
@@ -484,58 +696,39 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 		t.Fatal("Snapshot().Debug.Registers was not deep-copied")
 	}
 
-	// Step instruction ("si").
+	// Step instruction ("si"): the stop arrives as an event.
 	ctrl.StepDebug("si")
-	waitUntil(t, 2*time.Second, "StepDebug(si) completion", func() bool {
+	waitUntil(t, 2*time.Second, "si reached engine", func() bool { return dbg.countCalls("si") == 1 })
+	dbg.send(debug.Event{Kind: debug.EventRunning})
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 13, RIP: 0x401003}})
+	waitUntil(t, 2*time.Second, "si stop", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.ActiveLine == 13
+		return s.DebugState == DebugStopped && s.ActiveLine == 13
 	})
-	snap = ctrl.Snapshot()
-	if snap.Debug.RIP != 0x401003 {
-		t.Fatalf("Debug.RIP after si = 0x%x, want 0x401003", snap.Debug.RIP)
-	}
-	if got := dbg.stepCalls.Load(); got != 1 {
-		t.Fatalf("stepCalls = %d, want 1", got)
+	if got := ctrl.Snapshot().Debug.RIP; got != 0x401003 {
+		t.Fatalf("Debug.RIP after si = 0x%x, want 0x401003", got)
 	}
 
 	// Next instruction ("ni").
 	ctrl.StepDebug("ni")
-	waitUntil(t, 2*time.Second, "StepDebug(ni) completion", func() bool {
+	waitUntil(t, 2*time.Second, "ni reached engine", func() bool { return dbg.countCalls("ni") == 1 })
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 14, RIP: 0x401008}})
+	waitUntil(t, 2*time.Second, "ni stop", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.ActiveLine == 14
+		return s.DebugState == DebugStopped && s.ActiveLine == 14
 	})
-	snap = ctrl.Snapshot()
-	if snap.Debug.RIP != 0x401008 {
-		t.Fatalf("Debug.RIP after ni = 0x%x, want 0x401008", snap.Debug.RIP)
-	}
-	if got := dbg.nextCalls.Load(); got != 1 {
-		t.Fatalf("nextCalls = %d, want 1", got)
-	}
 
 	// Continue to program exit.
 	ctrl.StepDebug("continue")
-	waitUntil(t, 2*time.Second, "StepDebug(continue) exit", func() bool {
+	waitUntil(t, 2*time.Second, "continue reached engine", func() bool { return dbg.countCalls("continue") == 1 })
+	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 15})
+	waitUntil(t, 2*time.Second, "exit", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && !s.Debugging
+		return s.DebugState == DebugIdle && slices.Contains(s.Logs, "[debug] exited with code 15")
 	})
-	if got := dbg.contCalls.Load(); got != 1 {
-		t.Fatalf("contCalls = %d, want 1", got)
-	}
 	snap = ctrl.Snapshot()
-	if snap.Debugging {
-		t.Fatal("expected Debugging = false after target exited")
-	}
-	if snap.ActiveLine != 0 {
-		t.Fatalf("ActiveLine after exit = %d, want 0", snap.ActiveLine)
-	}
-	if !snap.Debug.Exited || snap.Debug.ExitCode != 15 {
-		t.Fatalf("Debug exit state = (Exited=%v, ExitCode=%d), want (true, 15)", snap.Debug.Exited, snap.Debug.ExitCode)
-	}
-	if dbg.stopCalls.Load() < 1 {
-		t.Fatalf("expected dbg.Stop() to be called on exit, stopCalls = %d", dbg.stopCalls.Load())
-	}
-	if !slices.ContainsFunc(snap.Logs, func(ln string) bool { return strings.Contains(ln, "Hello from x86-64!") }) {
-		t.Fatalf("expected TargetOut to be logged, logs = %v", snap.Logs)
+	if snap.ActiveLine != 0 || snap.Debug.RIP != 0 {
+		t.Fatalf("after exit: ActiveLine %d RIP 0x%x, want 0/0", snap.ActiveLine, snap.Debug.RIP)
 	}
 	if _, err := os.Stat(firstDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected first build WorkDir %q to be cleaned up after exit, err = %v", firstDir, err)
@@ -546,7 +739,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	ctrl.StartDebug("nop\n")
 	waitUntil(t, 2*time.Second, "second StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 	secondDir := backend.lastWorkDir()
 	if secondDir == firstDir {
@@ -554,8 +747,8 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	}
 
 	ctrl.StopDebug()
-	if ctrl.Snapshot().Debugging {
-		t.Fatal("expected Debugging = false after StopDebug")
+	if ctrl.Snapshot().DebugState != DebugIdle {
+		t.Fatal("expected DebugIdle after StopDebug")
 	}
 	if dbg.stopCalls.Load() <= stopsBefore {
 		t.Fatalf("expected StopDebug() to call dbg.Stop(), stopsBefore=%d stopsAfter=%d", stopsBefore, dbg.stopCalls.Load())
@@ -569,7 +762,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	ctrl.StartDebug("nop\n")
 	waitUntil(t, 2*time.Second, "third StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 	thirdDir := backend.lastWorkDir()
 
@@ -731,8 +924,8 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 	}
 
 	ctrl.StartDebug("nop\n")
-	if snap := ctrl.Snapshot(); snap.StatusKind != "err" || snap.Debugging {
-		t.Fatalf("StartDebug with nil debugger produced (StatusKind=%q, Debugging=%v), want (err, false)", snap.StatusKind, snap.Debugging)
+	if snap := ctrl.Snapshot(); snap.StatusKind != "err" || snap.DebugState != DebugIdle {
+		t.Fatalf("StartDebug with nil debugger produced (StatusKind=%q, DebugState=%v), want (err, DebugIdle)", snap.StatusKind, snap.DebugState)
 	}
 
 	// Case 2: unavailable backend and unavailable debugger.
@@ -761,60 +954,33 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 }
 
 func TestControllerStaleStepInterruptedByStopDebug(t *testing.T) {
-	tmp := t.TempDir()
-	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
-
 	inContinue := make(chan struct{})
 	releaseContinue := make(chan struct{})
 	dbg := &fakeDebugEngine{
-		available: true,
-		startSnap: debug.Snapshot{
-			Running: true,
-			Line:    10,
-			RIP:     0x401000,
-		},
-		contFn: func() (debug.Snapshot, error) {
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 10, RIP: 0x401000}),
+		contFn: func() error {
 			close(inContinue)
 			<-releaseContinue
-			return debug.Snapshot{
-				Running:   true,
-				Line:      99,
-				RIP:       0x409999,
-				TargetOut: "stale output should be dropped\n",
-			}, nil
+			return debug.ErrNotActive
 		},
 	}
-
-	ctrl := NewController(
-		config.DefaultConfig(),
-		"",
-		"",
-		[]toolchain.Backend{backend},
-		dbg,
-		nil,
-	)
-	defer ctrl.Close()
-
-	ctrl.StartDebug("nop\n")
-	waitUntil(t, 2*time.Second, "StartDebug ready", func() bool {
-		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
-	})
+	ctrl, _ := startStoppedSession(t, dbg)
 
 	ctrl.StepDebug("continue")
 	<-inContinue
 
-	// Interrupt while StepDebug is still blocked in Continue.
+	// Stop while StepDebug is still blocked in Continue; its late error must
+	// not restore DebugStopped.
 	ctrl.StopDebug()
 	close(releaseContinue)
-
-	waitUntil(t, 2*time.Second, "interrupted StepDebug exit", func() bool {
-		return !ctrl.Snapshot().Busy
+	waitUntil(t, 2*time.Second, "stale Continue error logged", func() bool {
+		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(ln string) bool { return strings.HasPrefix(ln, "[debug] "+debug.ErrNotActive.Error()) })
 	})
 
 	snap := ctrl.Snapshot()
-	if snap.Debugging {
-		t.Fatal("expected Debugging = false after StopDebug")
+	if snap.DebugState != DebugIdle {
+		t.Fatalf("DebugState = %v, want DebugIdle after StopDebug", snap.DebugState)
 	}
 	if snap.ActiveLine != 0 {
 		t.Fatalf("ActiveLine = %d, want 0", snap.ActiveLine)
@@ -823,10 +989,7 @@ func TestControllerStaleStepInterruptedByStopDebug(t *testing.T) {
 		t.Fatalf("Status = (%q, %q), want (idle, Debug stopped)", snap.StatusKind, snap.StatusText)
 	}
 	if snap.Debug.RIP != 0 {
-		t.Fatalf("Debug.RIP = 0x%x, want 0 (stale snapshot must not apply)", snap.Debug.RIP)
-	}
-	if slices.ContainsFunc(snap.Logs, func(ln string) bool { return strings.Contains(ln, "stale output should be dropped") }) {
-		t.Fatalf("stale TargetOut was logged after StopDebug: %v", snap.Logs)
+		t.Fatalf("Debug.RIP = 0x%x, want 0", snap.Debug.RIP)
 	}
 }
 
@@ -1190,12 +1353,8 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 		},
 	}
 	dbg := &fakeDebugEngine{
-		available: true,
-		startSnap: debug.Snapshot{
-			Running: true,
-			Line:    1,
-			RIP:     0x401000,
-		},
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000}),
 	}
 
 	ctrl := NewController(
@@ -1253,7 +1412,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	ctrl.StartDebug("")
 	waitUntil(t, 2*time.Second, "StartDebug project", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 	spec := dbg.getLastSpec()
 	if !slices.Equal(spec.Args, []string{"alpha", "beta"}) {
@@ -1556,12 +1715,8 @@ func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
 
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: tmp}
 	dbg := &fakeDebugEngine{
-		available: true,
-		startSnap: debug.Snapshot{
-			Running: true,
-			Line:    1,
-			RIP:     0x401000,
-		},
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000}),
 	}
 
 	ctrl := NewController(
@@ -1582,7 +1737,7 @@ func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
 	ctrl.StartDebug("")
 	waitUntil(t, 2*time.Second, "debug active in ws1", func() bool {
 		s := ctrl.Snapshot()
-		return !s.Busy && s.Debugging
+		return !s.Busy && s.DebugState == DebugStopped
 	})
 	buildDir := backend.lastWorkDir()
 	if buildDir == "" {
@@ -1597,12 +1752,12 @@ func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
 	ctrl.OpenFolder(ws2)
 	waitUntil(t, 2*time.Second, "ws2 opened and debug stopped", func() bool {
 		s := ctrl.Snapshot()
-		return s.WorkspaceRoot == evalWS2 && !s.Debugging
+		return s.WorkspaceRoot == evalWS2 && s.DebugState == DebugIdle
 	})
 
 	snap := ctrl.Snapshot()
-	if snap.Debugging || snap.ActiveLine != 0 || snap.Debug.RIP != 0 {
-		t.Fatalf("debug state not cleared after OpenFolder: debugging=%v line=%d rip=0x%x", snap.Debugging, snap.ActiveLine, snap.Debug.RIP)
+	if snap.DebugState != DebugIdle || snap.ActiveLine != 0 || snap.Debug.RIP != 0 {
+		t.Fatalf("debug state not cleared after OpenFolder: state=%v line=%d rip=0x%x", snap.DebugState, snap.ActiveLine, snap.Debug.RIP)
 	}
 	if snap.StatusKind != statusIdle || snap.StatusText != "Ready" {
 		t.Fatalf("status after stopping debug on OpenFolder = (%q, %q), want (idle, Ready)", snap.StatusKind, snap.StatusText)

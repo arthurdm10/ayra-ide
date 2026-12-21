@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Event-driven debugging: Continue no longer blocks the UI, a running program can be paused with the new **Interrupt** toolbar button, and the toolbar only offers the debug actions valid in the current state (Step/Next/Continue while paused, Interrupt while running, Stop while a session is active). GDB console messages appear in the console with a `[gdb]` prefix.
 - Folder workspaces with recursive assembly file tree (`.s`, `.S`, `.asm`, `.inc`), Explorer sidebar (`SectionWorkspace` typography), inline Open Folder / New File / Rename prompts, optional native folder picker (`zenity`/`kdialog`), and CLI `asm-ide [folder|file]` startup.
 - Multi-tab editor with dirty tracking, atomic file saves (`Ctrl+S`), tab switching/closing (`Ctrl+W`, `Ctrl+N`), and session restore (`session.json`).
 - Per-project `.asmide.json` configuration (`assembler`, `entry_file`, `include_paths`, `args`, `extra_asm_flags`, `extra_link_flags`, `link_libc`) and 4 x86-64 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`) with static non-PIE debug defaults.
