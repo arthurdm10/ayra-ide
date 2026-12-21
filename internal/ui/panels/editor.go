@@ -8,6 +8,7 @@ import (
 	"asm-ide/internal/ui/components"
 	uitheme "asm-ide/internal/ui/theme"
 	"fmt"
+	"image"
 	"slices"
 
 	"github.com/oligo/gvcode"
@@ -16,6 +17,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 )
 
@@ -123,6 +125,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// when the caret moves here or the bar shows a stale Ln/Col.
 						line, col := s.editor.CaretPos()
 						dims := s.editor.Layout(gtx, s.th.Shaper)
+						s.paintSteadyCaret(gtx)
 						s.applyReveal(gtx, snap)
 						s.updateCaretIntelligence()
 						s.layoutSigHelpOverlay(gtx)
@@ -136,6 +139,20 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			)
 		}),
 	)
+}
+
+// paintSteadyCaret draws a non-blinking caret over gvcode's blinking one when
+// accessibility.reduce_motion is on. gvcode has no switch to stop the blink,
+// so the overlay repaints the rectangle it draws (docs/tech-debt.md).
+func (s *Shell) paintSteadyCaret(gtx layout.Context) {
+	if !s.th.ReduceMotion || !gtx.Enabled() || !gtx.Focused(s.editor) || s.editor.Mode() == gvcode.ModeReadOnly {
+		return
+	}
+	rec := op.Record(gtx.Ops)
+	paint.ColorOp{Color: s.th.Palette.Text}.Add(gtx.Ops)
+	material := rec.Stop()
+	defer op.Offset(image.Pt(s.editor.GutterWidth(), 0)).Push(gtx.Ops).Pop()
+	s.editor.TextView().PaintCaret(gtx, material)
 }
 
 func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {

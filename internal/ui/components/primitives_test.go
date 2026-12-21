@@ -486,3 +486,12 @@ func TestDrawIconUsesSpScalingAndRespectsZeroBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestSteadyCaretRect(t *testing.T) {
+	t.Parallel()
+
+	got := SteadyCaretRect(f32.Pt(10.4, 20), 14, 1)
+	if want := image.Rect(9, 6, 11, 25); got != want {
+		t.Errorf("SteadyCaretRect = %v, want %v", got, want)
+	}
+}

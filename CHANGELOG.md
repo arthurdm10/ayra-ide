@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `accessibility.reduce_motion` keeps the text caret steady in the editor and single-line fields (Settings toggle). Closes the caret-blink gate; desktop scrolling already never animates.
 - `accessibility.ui_scale` now scales the whole layout (text, spacing, gutters, hit targets) through the Gio metric. `Ctrl+=` / `Ctrl+-` / `Ctrl+0` zoom in, out and reset, and persist the scale.
 - `cvd-safe-dark` theme verified under protanopia, deuteranopia and tritanopia simulation.
 - Reproducible offline x86-64 ISA table generator (`internal/lang/gen`) combining pinned BSD-3-Clause `x86.csv`/`x86.v0.2.csv` and Apache-2.0 Intel XED datafiles (AVX-512, VMX/VTX, VMFUNC, and APX) via `golang.org/x/arch/x86/xeddata`.

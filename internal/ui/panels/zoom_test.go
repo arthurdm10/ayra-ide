@@ -97,3 +97,35 @@ func TestBreakpointGutterWidthFollowsMetric(t *testing.T) {
 		t.Errorf("gutter width %d at 1x, %d at 2x, want 2x within 1px", one, two)
 	}
 }
+
+func TestSettingsTogglesReduceMotion(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.shell.SetSettingsOpen(true)
+	ts.frame()
+
+	ts.shell.settings.btnReduceMotion.Click()
+	ts.frame()
+	if !ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion {
+		t.Fatal("ReduceMotion not enabled after clicking the row")
+	}
+	if !ts.shell.th.ReduceMotion {
+		t.Error("shell theme did not pick up ReduceMotion on the same frame")
+	}
+	ts.shell.settings.btnReduceMotion.Click()
+	ts.frame()
+	if ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion {
+		t.Error("ReduceMotion still enabled after the second click")
+	}
+}
+
+func TestSteadyCaretLaysOutWithFocus(t *testing.T) {
+	ts := newTestShell(t, func(c *config.Config) { c.Accessibility.ReduceMotion = true })
+	ts.focus(ts.shell.editor)
+	ts.shell.editor.SetText("mov rax, rbx")
+	ts.focus(&ts.shell.consoleInput)
+	ts.focus(&ts.shell.memInput)
+	ts.focus(ts.shell.editor)
+	if !ts.focused(ts.shell.editor) {
+		t.Fatal("editor lost focus")
+	}
+}

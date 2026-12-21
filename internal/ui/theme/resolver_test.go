@@ -359,3 +359,16 @@ func TestScaleMetric(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveCarriesReduceMotion(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	if Resolve(cfg, "", nil).ReduceMotion {
+		t.Error("ReduceMotion = true by default, want false")
+	}
+	cfg.Accessibility.ReduceMotion = true
+	if !Resolve(cfg, "", nil).ReduceMotion {
+		t.Error("ReduceMotion = false, want true after enabling it in the config")
+	}
+}

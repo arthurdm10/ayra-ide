@@ -122,6 +122,8 @@ type AccessibilityConfig struct {
 	UIScale          float32 `json:"ui_scale"`
 	FocusRingWidthDp float32 `json:"focus_ring_width_dp"`
 	HighContrast     bool    `json:"high_contrast"`
+	// ReduceMotion keeps text carets steady instead of blinking.
+	ReduceMotion bool `json:"reduce_motion"`
 }
 
 // ToolchainConfig holds default assembler selection and program execution limits.

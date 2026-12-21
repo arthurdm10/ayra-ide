@@ -12,6 +12,7 @@ import (
 	"asm-ide/internal/config"
 	uitheme "asm-ide/internal/ui/theme"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -285,10 +286,36 @@ func TextField(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSec
 				m.Color = p.Text
 				m.HintColor = p.TextMuted
 				m.SelectionColor = p.SelectionBg
-				return m.Layout(gtx)
+				dims := m.Layout(gtx)
+				if th.ReduceMotion && gtx.Focused(ed) && !ed.ReadOnly {
+					paintSteadyCaret(gtx, ed, gtx.Sp(st.Size), p.Text, dims.Size)
+				}
+				return dims
 			})
 		},
 	)
+}
+
+// SteadyCaretRect returns the rectangle a steady caret covers for a caret
+// baseline position pos, text height textPx and half stroke width halfWidthPx,
+// all in pixels. Gio's own caret spans roughly the text height above and 0.3
+// of it below the baseline, so this rectangle hides the blinking one beneath it
+// and is slightly taller.
+func SteadyCaretRect(pos f32.Point, textPx, halfWidthPx int) image.Rectangle {
+	x, y := int(math.Round(float64(pos.X))), int(math.Round(float64(pos.Y)))
+	return image.Rect(x-halfWidthPx, y-textPx, x+halfWidthPx, y+int(math.Ceil(0.3*float64(textPx))))
+}
+
+// paintSteadyCaret draws a non-blinking caret over ed's blinking one. Gio's
+// widget.Editor has no switch to stop blinking, so accessibility.reduce_motion
+// paints this on top: the blinking caret still shows through when it is on.
+func paintSteadyCaret(gtx layout.Context, ed *widget.Editor, textPx int, c color.NRGBA, viewSize image.Point) {
+	r := SteadyCaretRect(ed.CaretCoords(), textPx, max(gtx.Dp(unit.Dp(1)), 1)).Intersect(image.Rectangle{Max: viewSize})
+	if r.Empty() {
+		return
+	}
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	paint.Fill(gtx.Ops, c)
 }
 
 func fillRoundedBox(ops *op.Ops, sz image.Point, radius int, fill color.NRGBA) {

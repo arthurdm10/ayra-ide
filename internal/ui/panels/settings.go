@@ -53,6 +53,7 @@ type SettingsModal struct {
 	btnPrevTheme    widget.Clickable
 	btnNextTheme    widget.Clickable
 	btnHighContrast widget.Clickable
+	btnReduceMotion widget.Clickable
 	btnDecScale     widget.Clickable
 	btnIncScale     widget.Clickable
 	btnDecFocusRing widget.Clickable
@@ -213,6 +214,13 @@ func (m *SettingsModal) handleActions(
 	if m.btnHighContrast.Clicked(gtx) {
 		ctrl.UpdateConfig(func(c *config.Config) {
 			c.Accessibility.HighContrast = !c.Accessibility.HighContrast
+		})
+		updated = true
+	}
+
+	if m.btnReduceMotion.Clicked(gtx) {
+		ctrl.UpdateConfig(func(c *config.Config) {
+			c.Accessibility.ReduceMotion = !c.Accessibility.ReduceMotion
 		})
 		updated = true
 	}
@@ -473,6 +481,15 @@ func (m *SettingsModal) layoutBody(
 					filled = true
 				}
 				return components.CompactButton(gtx, th, config.SectionMenu, &m.btnHighContrast, label, accent, filled)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return m.settingRow(gtx, th, "Reduce Motion (steady caret)", func(gtx layout.Context) layout.Dimensions {
+				label, accent, filled := "OFF", p.TextMuted, false
+				if snap.Config.Accessibility.ReduceMotion {
+					label, accent, filled = "ON", p.Success, true
+				}
+				return components.CompactButton(gtx, th, config.SectionMenu, &m.btnReduceMotion, label, accent, filled)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {

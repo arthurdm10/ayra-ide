@@ -124,6 +124,7 @@ line_height_sp = effective_size * section.line_height
 | --- | --- | --- | --- | --- |
 | `ui_scale` | `float32` | `1.0` | `[0.75, 2.5]` | Scales the whole layout: text, spacing, gutters, hit targets and dialogs. `Ctrl+=` / `Ctrl+-` step it by `0.1` and `Ctrl+0` resets it; each change is saved to `config.json`. Values `<= 0` or non-finite reset to `1.0`. |
 | `focus_ring_width_dp` | `float32` | `2.0` | `[1.0, 4.0]` | Focus outline stroke width in `dp` for keyboard-focused controls. |
+| `reduce_motion` | `bool` | `false` | `true` / `false` | Keeps text carets steady instead of blinking (code editor and single-line fields). Desktop scrolling never animates (touch fling only), so there is no scroll animation to disable. |
 | `high_contrast` | `bool` | `false` | `true` / `false` | Substitutes `high-contrast-dark` or `high-contrast-light` matching the active theme's polarity unless a `high-contrast-*` theme is already selected. See [theming.md](theming.md). |
 
 ### Live Settings Modal
@@ -133,6 +134,7 @@ Press `Ctrl+,` (or click **Settings** in the toolbar) to open the live Settings 
 Changes apply on the same frame and save atomically to `config.json`:
 
 * **Theme & High Contrast:** Cycle built-in and custom themes; toggle `high_contrast`.
+* **Reduce Motion:** Toggle `reduce_motion`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
 * **Color Overrides:** Cycle through all 29 palette tokens, edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
 * **Per-Section Fonts:** Cycle discovered font families and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.

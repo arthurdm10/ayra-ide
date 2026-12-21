@@ -454,3 +454,21 @@ func TestEffectiveFontSizeIgnoresUIScale(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigJSONRoundTripReduceMotion(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg := DefaultConfig()
+	cfg.Accessibility.ReduceMotion = true
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, _, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !got.Accessibility.ReduceMotion {
+		t.Error("ReduceMotion = false after Save/Load, want true")
+	}
+}
