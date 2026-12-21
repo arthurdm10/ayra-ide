@@ -15,8 +15,9 @@ const (
 	CmdStepOver         CommandID = "debug.stepOver"
 	CmdStepInto         CommandID = "debug.stepInto"
 	CmdStepOut          CommandID = "debug.stepOut"
-	CmdRunToCursor      CommandID = "debug.runToCursor"
-	CmdDiagNext         CommandID = "diag.next"
+	CmdRunToCursor        CommandID = "debug.runToCursor"
+	CmdSetNextInstruction CommandID = "debug.setNextInstruction"
+	CmdDiagNext           CommandID = "diag.next"
 	CmdDiagPrev         CommandID = "diag.prev"
 	CmdConsoleFocus     CommandID = "console.focus"
 	CmdFileSave         CommandID = "file.save"
@@ -80,6 +81,7 @@ var commands = []Command{
 	{CmdStepInto, "Step Into (si)", "F11"},
 	{CmdStepOut, "Step Out", "Shift+F11"},
 	{CmdRunToCursor, "Run to Cursor", "Ctrl+F10"},
+	{CmdSetNextInstruction, "Set Next Instruction", ""},
 	{CmdDiagNext, "Next Diagnostic", "F8"},
 	{CmdDiagPrev, "Previous Diagnostic", "Shift+F8"},
 	{CmdConsoleFocus, "Focus Program Input", "Ctrl+`"},

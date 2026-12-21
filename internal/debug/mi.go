@@ -75,10 +75,11 @@ type miConn struct {
 	nextTok atomic.Int64
 	cmdSem  chan struct{} // 1-slot semaphore: GDB sees one command at a time
 
-	mu      sync.Mutex
-	pending map[int]chan miRecord // closed (not sent on) when the stream ends
-	queue   []miRecord
-	eof     bool
+	mu       sync.Mutex
+	pending  map[int]chan miRecord // closed (not sent on) when the stream ends
+	queue    []miRecord
+	eof      bool
+	onRecord func(miRecord) // optional synchronous hook run before waking waiters
 
 	sig    chan struct{} // 1-buffered wakeup for next()
 	doneCh chan struct{}
@@ -97,6 +98,15 @@ func newMIConn(r io.Reader, w io.Writer) *miConn {
 	return c
 }
 
+// setOnRecord registers a synchronous hook invoked on every parsed MI record
+// before result waiters are woken or async records are queued. Call before
+// starting commands.
+func (c *miConn) setOnRecord(fn func(miRecord)) {
+	c.mu.Lock()
+	c.onRecord = fn
+	c.mu.Unlock()
+}
+
 func (c *miConn) readLoop(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), miMaxLine)
@@ -104,6 +114,12 @@ func (c *miConn) readLoop(r io.Reader) {
 		rec, ok := parseMILine(sc.Text())
 		if !ok {
 			continue
+		}
+		c.mu.Lock()
+		hook := c.onRecord
+		c.mu.Unlock()
+		if hook != nil {
+			hook(rec)
 		}
 		switch rec.Kind {
 		case '^':

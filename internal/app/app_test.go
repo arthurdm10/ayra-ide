@@ -301,6 +301,34 @@ func (e *fakeDebugEngine) SetAddressBreakpoints(addrs []uint64) error {
 	return err
 }
 func (e *fakeDebugEngine) SetDisassemblyFlavor(string) error { return nil }
+func (e *fakeDebugEngine) WriteRegister(name string, value uint64) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, fmt.Sprintf("write-reg:%s=0x%x", name, value))
+	err := e.execErr
+	e.mu.Unlock()
+	return err
+}
+func (e *fakeDebugEngine) ToggleFlag(name string) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, "toggle-flag:"+name)
+	err := e.execErr
+	e.mu.Unlock()
+	return err
+}
+func (e *fakeDebugEngine) WriteMemory(addr uint64, data []byte) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, fmt.Sprintf("write-mem:0x%x:%x", addr, data))
+	err := e.execErr
+	e.mu.Unlock()
+	return err
+}
+func (e *fakeDebugEngine) SetNextInstruction(addr uint64) error {
+	e.mu.Lock()
+	e.calls = append(e.calls, fmt.Sprintf("set-pc:0x%x", addr))
+	err := e.execErr
+	e.mu.Unlock()
+	return err
+}
 func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
 	return e.execErr
@@ -2740,4 +2768,86 @@ func TestRenameDuringDebugKeepsSessionTarget(t *testing.T) {
 	if got := filepath.Base(backend.getLastReq().SourcePath); got != "start.s" {
 		t.Fatalf("restart after rename built %q, want start.s", got)
 	}
+}
+
+func TestParseUintValueAndHexBytes(t *testing.T) {
+	uintCases := []struct {
+		in   string
+		want uint64
+		err  bool
+	}{
+		{"0x2a", 42, false},
+		{"0XFF", 255, false},
+		{"1234", 1234, false},
+		{"-1", ^uint64(0), false},
+		{"-42", ^uint64(41), false},
+		{"", 0, true},
+		{"0xzz", 0, true},
+		{"abc", 0, true},
+	}
+	for _, tc := range uintCases {
+		got, err := ParseUintValue(tc.in)
+		if (err != nil) != tc.err || (!tc.err && got != tc.want) {
+			t.Errorf("ParseUintValue(%q) = (0x%x, %v), want (0x%x, err=%v)", tc.in, got, err, tc.want, tc.err)
+		}
+	}
+
+	got, err := ParseHexBytes("de ad be ef")
+	if err != nil || string(got) != "\xde\xad\xbe\xef" {
+		t.Fatalf("ParseHexBytes spaced = (%x, %v), want deadbeef", got, err)
+	}
+	got, err = ParseHexBytes("dead01")
+	if err != nil || string(got) != "\xde\xad\x01" {
+		t.Fatalf("ParseHexBytes compact = (%x, %v), want dead01", got, err)
+	}
+	for _, bad := range []string{"", "   ", "abc", "zz", strings.Repeat("aa", 65)} {
+		if _, err := ParseHexBytes(bad); err == nil {
+			t.Errorf("ParseHexBytes(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestControllerLiveEditsDispatch(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000, RSP: 0x7fff0000}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	// Rejected outside DebugStopped.
+	ctrl.WriteRegister("rdi", 7)
+	ctrl.ToggleFlag("ZF")
+	ctrl.WriteMemoryBytes(0x402000, []byte{0x33})
+	ctrl.SetNextInstruction(0x401004)
+	if calls := eng.getCalls(); len(calls) != 0 {
+		t.Fatalf("expected no engine calls while idle, got %v", calls)
+	}
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	ctrl.WriteRegister("rdi", 7)
+	ctrl.ToggleFlag("ZF")
+	ctrl.WriteMemoryBytes(0x402000, []byte{0x33})
+	ctrl.SetNextInstruction(0x401004)
+	waitUntil(t, 2*time.Second, "live edit calls", func() bool {
+		calls := eng.getCalls()
+		return slices.Contains(calls, "write-reg:rdi=0x7") &&
+			slices.Contains(calls, "toggle-flag:ZF") &&
+			slices.Contains(calls, "write-mem:0x402000:33") &&
+			slices.Contains(calls, "set-pc:0x401004")
+	})
+
+	// Error logged cleanly when engine rejects.
+	eng.mu.Lock()
+	eng.execErr = errors.New("rejected")
+	eng.mu.Unlock()
+	ctrl.WriteRegister("rax", 1)
+	waitUntil(t, 2*time.Second, "error logged", func() bool {
+		return slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool {
+			return strings.Contains(s, "rejected")
+		})
+	})
 }

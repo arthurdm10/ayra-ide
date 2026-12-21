@@ -55,7 +55,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutFlagsStrip(gtx, dbg.Flags)
+					return s.layoutFlagsStrip(gtx, dbg.Flags, snap.DebugState == app.DebugStopped)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.HDivider(gtx, p.Border)
@@ -88,7 +88,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										return components.HDivider(gtx, p.Border)
 									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows)
+										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows, snap.DebugState == app.DebugStopped)
 									}),
 								)
 							})
@@ -129,7 +129,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 	)
 }
 
-func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry) layout.Dimensions {
+func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, canEdit bool) layout.Dimensions {
 	p := s.th.Palette
 	if len(flags) == 0 {
 		flags = placeholderFlagEntries
@@ -153,6 +153,11 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry) la
 				}
 				if f.Changed {
 					fg = p.RegChanged
+				}
+				if canEdit && i < len(s.flagBtns) {
+					return s.flagBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
+					})
 				}
 				return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
 			}))
@@ -263,13 +268,37 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	)
 }
 
-func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, fmtMode app.RegisterFormat, zebra bool) layout.Dimensions {
+func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, fmtMode app.RegisterFormat, zebra, canEdit bool) layout.Dimensions {
 	p := s.th.Palette
 	if len(regs) == 0 {
 		regs = placeholderRegEntries
 	}
 	for len(s.regValRows) < len(regs) {
 		s.regValRows = append(s.regValRows, widget.Clickable{})
+	}
+	for len(s.regEditBtns) < len(regs) {
+		s.regEditBtns = append(s.regEditBtns, widget.Clickable{})
+	}
+
+	if s.regEditIdx >= 0 {
+		for {
+			ev, ok := s.regEditInput.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				raw := s.regEditInput.Text()
+				name := s.regEditName
+				s.regEditIdx = -1
+				s.regEditName = ""
+				if val, err := app.ParseUintValue(raw); err != nil {
+					s.ctrl.AppendLog("[debug] edit " + name + ": " + err.Error())
+				} else {
+					s.ctrl.WriteRegister(name, val)
+				}
+				break
+			}
+		}
 	}
 
 	regNameMinW := gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6))
@@ -315,11 +344,26 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 							return l.Layout(gtx)
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							if s.regEditIdx == i && canEdit {
+								return components.TextField(gtx, s.th, config.SectionRegisters, &s.regEditInput, "0x... or dec")
+							}
 							return s.regValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								l := s.th.Label(config.SectionRegisters, valWeight, valStr)
 								l.Color = valColor
 								l.MaxLines = 1
 								return l.Layout(gtx)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if !canEdit || r.Name == "RIP" || s.regEditIdx == i {
+								return layout.Dimensions{}
+							}
+							return s.regEditBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									l := s.th.Label(config.SectionRegisters, font.Normal, "✎")
+									l.Color = p.TextMuted
+									return l.Layout(gtx)
+								})
 							})
 						}),
 					)

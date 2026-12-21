@@ -14,6 +14,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `F11` | `F7` | Step Into (si) | `debug.stepInto` |
 | `Shift+F11` | `Shift+F8` | Step Out | `debug.stepOut` |
 | `Ctrl+F10` | `Alt+F9` | Run to Cursor | `debug.runToCursor` |
+| — | — | Set Next Instruction | `debug.setNextInstruction` |
 | `F8` | `F2` | Next Diagnostic | `diag.next` |
 | `Shift+F8` | `Shift+F2` | Previous Diagnostic | `diag.prev` |
 | `` Ctrl+` `` | `Alt+F12` | Focus Program Input | `console.focus` |

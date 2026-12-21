@@ -562,6 +562,60 @@ func (c *Controller) RunToAddress(addr uint64) {
 	c.notify()
 }
 
+// WriteRegister asynchronously updates a general-purpose register (or eflags)
+// on the paused debug target.
+func (c *Controller) WriteRegister(name string, value uint64) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] write register requires a paused debug session")
+		return
+	}
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if err := dbg.WriteRegister(name, value); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
+// ToggleFlag asynchronously flips one architectural status flag bit on the
+// paused debug target.
+func (c *Controller) ToggleFlag(name string) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] toggle flag requires a paused debug session")
+		return
+	}
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if err := dbg.ToggleFlag(name); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
+// SetNextInstruction asynchronously moves $pc to addr without resuming
+// execution on the paused debug target.
+func (c *Controller) SetNextInstruction(addr uint64) {
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] set next instruction requires a paused debug session")
+		return
+	}
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if err := dbg.SetNextInstruction(addr); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+		}
+	})
+	c.mu.Unlock()
+}
+
 // SendGDBCommand echoes cmd to the Console and dispatches it asynchronously to
 // the active debug session via EvalConsole. Returns debug.ErrNotActive when no
 // debug session is active.

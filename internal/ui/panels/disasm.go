@@ -31,6 +31,7 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 		s.disasmBPRows = append(s.disasmBPRows, widget.Clickable{})
 		s.disasmAddrRows = append(s.disasmAddrRows, widget.Clickable{})
 		s.disasmRunRows = append(s.disasmRunRows, widget.Clickable{})
+		s.disasmSetPCRows = append(s.disasmSetPCRows, widget.Clickable{})
 	}
 
 	// Auto-scroll to RIP when it changes.
@@ -141,16 +142,29 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 									l.Color = p.TextMuted
 									return l.Layout(gtx)
 								}),
-								// Run to address button when paused
+								// Set PC and Run-to-address buttons when paused
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if snap.DebugState != app.DebugStopped {
 										return layout.Dimensions{}
 									}
-									return s.disasmRunRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										l := s.th.Label(config.SectionEditor, font.Bold, "→")
-										l.Color = p.Accent
-										return l.Layout(gtx)
-									})
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return s.disasmSetPCRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													l := s.th.Label(config.SectionEditor, font.Bold, "↦")
+													l.Color = p.Warning
+													return l.Layout(gtx)
+												})
+											})
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return s.disasmRunRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												l := s.th.Label(config.SectionEditor, font.Bold, "→")
+												l.Color = p.Accent
+												return l.Layout(gtx)
+											})
+										}),
+									)
 								}),
 							)
 						})

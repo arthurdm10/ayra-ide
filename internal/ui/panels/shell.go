@@ -130,11 +130,20 @@ type Shell struct {
 	btnTabDisasm       widget.Clickable
 	btnSubCopy         widget.Clickable
 	regValRows         []widget.Clickable
+	regEditBtns        []widget.Clickable
+	regEditIdx         int
+	regEditName        string
+	regEditInput       widget.Editor
+	flagBtns           [7]widget.Clickable
 	stackValRows       []widget.Clickable
 
 	// Memory/Hex inspector controls
 	memInput     widget.Editor
 	memInputInit bool
+	memWriteAddr widget.Editor
+	memWriteHex  widget.Editor
+	memWriteInit bool
+	btnMemWrite  widget.Clickable
 	btnMemRSP    widget.Clickable
 	btnMemRBP    widget.Clickable
 	btnMemRIP    widget.Clickable
@@ -152,6 +161,7 @@ type Shell struct {
 	disasmBPRows    []widget.Clickable
 	disasmAddrRows  []widget.Clickable
 	disasmRunRows   []widget.Clickable
+	disasmSetPCRows []widget.Clickable
 
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
@@ -250,6 +260,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		diagGutter: diagGutter,
 		settings:   NewSettingsModal(),
 		palette:    NewCommandPalette(),
+		regEditIdx: -1,
 	}
 	s.lastPanel = panelEditor
 	s.dimTh = dimmedTheme(th)
@@ -260,6 +271,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
 	s.consoleInput.Submit = true
+	s.regEditInput.SingleLine = true
+	s.regEditInput.Submit = true
+	s.memWriteAddr.SingleLine = true
+	s.memWriteAddr.Submit = true
+	s.memWriteHex.SingleLine = true
+	s.memWriteHex.Submit = true
 	s.applyKeymap(snap.Config.KeymapPreset)
 
 	s.applyEditorStyle(snap.Config)
@@ -568,6 +585,10 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.clearHover()
 				s.sigHelpActive = false
 				s.sigHelpDismissed = true
+			case s.regEditIdx >= 0:
+				s.regEditIdx = -1
+				s.regEditName = ""
+				gtx.Execute(key.FocusCmd{Tag: &s.regFocus})
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.explorerPromptOpen():
@@ -705,6 +726,21 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdRunToCursor:
 		line, _ := s.editor.CaretPos()
 		s.ctrl.RunToCursor(s.loadedTabID, line)
+	case app.CmdSetNextInstruction:
+		if snap.DebugState != app.DebugStopped {
+			s.ctrl.AppendLog("[debug] set next instruction requires a paused debug session")
+			return false
+		}
+		line0, _ := s.editor.CaretPos()
+		targetLine := line0 + 1
+		for _, dl := range snap.Debug.Disasm {
+			if dl.Line == targetLine && dl.Address != 0 {
+				s.ctrl.SetNextInstruction(dl.Address)
+				return true
+			}
+		}
+		s.ctrl.AppendLog("[debug] no disassembled instruction for cursor line; use ↦ in the Disasm tab")
+		return false
 	case app.CmdDiagNext:
 		s.ctrl.NextDiagnostic(1)
 	case app.CmdDiagPrev:
@@ -939,6 +975,28 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		s.ctrl.SetMemoryGroup(8)
 	}
 	snap := s.ctrl.Snapshot()
+	for i := range s.flagBtns {
+		if s.flagBtns[i].Clicked(gtx) && snap.DebugState == app.DebugStopped && i < len(snap.Debug.Flags) {
+			s.ctrl.ToggleFlag(snap.Debug.Flags[i].Name)
+			changed = true
+		}
+	}
+	for i := range s.regEditBtns {
+		if s.regEditBtns[i].Clicked(gtx) && snap.DebugState == app.DebugStopped && i < len(snap.Debug.Registers) {
+			r := snap.Debug.Registers[i]
+			if r.Name != "RIP" {
+				s.regEditIdx = i
+				s.regEditName = r.Name
+				s.regEditInput.SetText(fmt.Sprintf("0x%x", r.Value))
+				gtx.Execute(key.FocusCmd{Tag: &s.regEditInput})
+				changed = true
+			}
+		}
+	}
+	if s.btnMemWrite.Clicked(gtx) && snap.DebugState == app.DebugStopped {
+		s.ctrl.WriteMemoryExpr(s.memWriteAddr.Text(), s.memWriteHex.Text())
+		changed = true
+	}
 	for i := range s.regValRows {
 		if s.regValRows[i].Clicked(gtx) && i < len(snap.Debug.Registers) {
 			expr := fmt.Sprintf("0x%x", snap.Debug.Registers[i].Value)
@@ -975,6 +1033,12 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	for i := range s.disasmRunRows {
 		if s.disasmRunRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
 			s.ctrl.RunToAddress(snap.Debug.Disasm[i].Address)
+			changed = true
+		}
+	}
+	for i := range s.disasmSetPCRows {
+		if s.disasmSetPCRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.ctrl.SetNextInstruction(snap.Debug.Disasm[i].Address)
 			changed = true
 		}
 	}

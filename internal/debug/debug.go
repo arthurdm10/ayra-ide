@@ -209,5 +209,20 @@ type Engine interface {
 	// SetDisassemblyFlavor switches GDB's disassembly-flavor between "intel"
 	// and "att" and re-publishes the current stop snapshot when paused.
 	SetDisassemblyFlavor(syntax string) error
+	// WriteRegister updates a general-purpose register (rax..r15) or eflags on
+	// the stopped target and re-publishes the stop snapshot. Rejects rip/pc so
+	// instruction-pointer changes always go through SetNextInstruction.
+	WriteRegister(name string, value uint64) error
+	// ToggleFlag flips one decoded architectural status flag bit (CF, PF, AF,
+	// ZF, SF, DF, OF) in RFLAGS on the stopped target and re-publishes the stop
+	// snapshot.
+	ToggleFlag(name string) error
+	// WriteMemory writes 1..64 bytes directly into the stopped target's address
+	// space at addr (-data-write-memory-bytes).
+	WriteMemory(addr uint64, data []byte) error
+	// SetNextInstruction moves $pc to addr without resuming execution after
+	// validating addr is an instruction start (ErrMidInstruction otherwise),
+	// invalidating the shadow call stack and re-publishing the stop snapshot.
+	SetNextInstruction(addr uint64) error
 	Stop() // idempotent; kills the debugger and closes the channel
 }

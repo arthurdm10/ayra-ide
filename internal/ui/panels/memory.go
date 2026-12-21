@@ -34,6 +34,34 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 		}
 	}
 
+	if snap.DebugState == app.DebugStopped {
+		if !s.memWriteInit {
+			s.memWriteInit = true
+			s.memWriteAddr.SetText(snap.MemoryExpr)
+		}
+		submitWrite := func() {
+			s.ctrl.WriteMemoryExpr(s.memWriteAddr.Text(), s.memWriteHex.Text())
+		}
+		for {
+			ev, ok := s.memWriteAddr.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submitWrite()
+			}
+		}
+		for {
+			ev, ok := s.memWriteHex.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submitWrite()
+			}
+		}
+	}
+
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -74,6 +102,26 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemASCII, "ASCII", p.Text, snap.MemoryASCII)
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if snap.DebugState != app.DebugStopped {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(0.4, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteAddr, "addr/sym")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Flexed(0.6, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteHex, "de ad be ef")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemWrite, "Write", p.Accent, false)
 					}),
 				)
 			})

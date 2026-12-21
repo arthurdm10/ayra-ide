@@ -1303,3 +1303,95 @@ func TestGDBEngineEvalConsoleContinue(t *testing.T) {
 	}
 	waitClosed(t, ch, 5*time.Second)
 }
+
+func TestGDBEngineLiveEditsAndSetNextInsn(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+val:
+    .byte 0x11
+.text
+.global _start
+_start:
+    mov rdi, 1
+    cmp rdi, 1
+    jz skip
+    mov rdi, 2
+skip:
+exit_here:
+    movzx rdi, byte ptr [val]
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	// 1. WriteRegister updates RDI and re-publishes snapshot.
+	if err := eng.WriteRegister("rdi", 42); err != nil {
+		t.Fatalf("WriteRegister(rdi, 42): %v", err)
+	}
+	afterReg := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	rdi, ok := regValue(afterReg, "RDI")
+	if !ok || rdi.Value != 42 || !rdi.Changed {
+		t.Fatalf("after WriteRegister RDI = %+v (ok=%v), want 42 changed=true", rdi, ok)
+	}
+
+	// 2. ToggleFlag flips ZF.
+	var zfBefore bool
+	for _, f := range afterReg.Flags {
+		if f.Name == "ZF" {
+			zfBefore = f.Set
+		}
+	}
+	if err := eng.ToggleFlag("ZF"); err != nil {
+		t.Fatalf("ToggleFlag(ZF): %v", err)
+	}
+	afterFlag := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	var zfAfter, zfChanged bool
+	for _, f := range afterFlag.Flags {
+		if f.Name == "ZF" {
+			zfAfter = f.Set
+			zfChanged = f.Changed
+		}
+	}
+	if zfAfter == zfBefore || !zfChanged {
+		t.Fatalf("after ToggleFlag ZF = %v (changed=%v), want %v changed=true", zfAfter, zfChanged, !zfBefore)
+	}
+
+	// 3. WriteMemory modifies data byte read back by ReadMemory.
+	bufAddr, err := eng.EvalAddress("val")
+	if err != nil {
+		t.Fatalf("EvalAddress(val): %v", err)
+	}
+	if err := eng.WriteMemory(bufAddr, []byte{0x33}); err != nil {
+		t.Fatalf("WriteMemory: %v", err)
+	}
+	gotMem, err := eng.ReadMemory(bufAddr, 1)
+	if err != nil || len(gotMem) != 1 || gotMem[0] != 0x33 {
+		t.Fatalf("ReadMemory after WriteMemory = %x (err=%v), want [33]", gotMem, err)
+	}
+
+	// 4. SetNextInstruction rejects mid-instruction target without moving PC.
+	if err := eng.SetNextInstruction(entry.RIP + 1); !errors.Is(err, ErrMidInstruction) {
+		t.Fatalf("SetNextInstruction(entry+1) err = %v, want ErrMidInstruction", err)
+	}
+
+	// 5. SetNextInstruction to exit_here jumps $pc and exits with patched byte 0x33.
+	exitAddr, err := eng.EvalAddress("exit_here")
+	if err != nil {
+		t.Fatalf("EvalAddress(exit_here): %v", err)
+	}
+	if err := eng.SetNextInstruction(exitAddr); err != nil {
+		t.Fatalf("SetNextInstruction(exit_here): %v", err)
+	}
+	afterJump := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	if afterJump.RIP != exitAddr {
+		t.Fatalf("after SetNextInstruction RIP = 0x%x, want 0x%x", afterJump.RIP, exitAddr)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 0x33 {
+		t.Fatalf("exit code = 0x%x, want 0x33", ev.ExitCode)
+	}
+	waitClosed(t, ch, 5*time.Second)
+}

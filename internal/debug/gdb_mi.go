@@ -105,6 +105,12 @@ type gdbSession struct {
 	bpNums     map[Breakpoint]string
 	bpAddrs    map[Breakpoint]uint64
 	addrBPNums map[uint64]string
+
+	// recordMu guards synchronous MI notify fields captured by onRecord before
+	// command result waiters wake up.
+	recordMu      sync.Mutex
+	lastCreatedBP string
+	inferiorPID   atomic.Int64
 }
 
 func (s *gdbSession) isDead() bool {
@@ -264,6 +270,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		bpAddrs:        make(map[Breakpoint]uint64),
 		addrBPNums:     make(map[uint64]string),
 	}
+	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
 	prev := e.sess
@@ -981,6 +988,29 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 	return errors.Join(errs...)
 }
 
+// handleRecord runs synchronously on miConn's reader goroutine before command
+// waiters wake, capturing notify fields needed immediately after a command
+// returns.
+func (s *gdbSession) handleRecord(rec miRecord) {
+	if rec.Kind != '=' {
+		return
+	}
+	switch rec.Class {
+	case "breakpoint-created":
+		if num := extractField(rec.Line, "number"); num != "" {
+			s.recordMu.Lock()
+			s.lastCreatedBP = num
+			s.recordMu.Unlock()
+		}
+	case "thread-group-started":
+		if pidStr := extractField(rec.Line, "pid"); pidStr != "" {
+			if pid, err := strconv.ParseInt(pidStr, 10, 64); err == nil && pid > 0 {
+				s.inferiorPID.Store(pid)
+			}
+		}
+	}
+}
+
 // SetDisassemblyFlavor switches GDB's disassembly-flavor between "intel" and
 // "att". When the target is stopped, the current snapshot is re-published so
 // callers immediately receive refreshed disassembly.
@@ -1005,6 +1035,180 @@ func (e *GDBEngine) SetDisassemblyFlavor(syntax string) error {
 	s.gatherMu.Unlock()
 	if !s.running.Load() && !s.ended.Load() && last != "" {
 		s.publishStop(last, true)
+	}
+	return nil
+}
+
+const maxWriteMemoryLen = 64
+
+var writableRegisters = map[string]bool{
+	"rax": true, "rbx": true, "rcx": true, "rdx": true,
+	"rsi": true, "rdi": true, "rbp": true, "rsp": true,
+	"r8": true, "r9": true, "r10": true, "r11": true,
+	"r12": true, "r13": true, "r14": true, "r15": true,
+	"eflags": true,
+}
+
+func validateWritableRegister(name string) (string, error) {
+	norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "$"))
+	if norm == "" {
+		return "", errors.New("register name is empty")
+	}
+	if norm == "rip" || norm == "pc" {
+		return "", fmt.Errorf("register %q must be changed via Set Next Instruction", norm)
+	}
+	if !writableRegisters[norm] {
+		return "", fmt.Errorf("register %q is not writable", name)
+	}
+	return norm, nil
+}
+
+func flagBitByName(name string) (uint, error) {
+	if strings.ContainsAny(name, "\x00\r\n") {
+		return 0, fmt.Errorf("unknown or non-toggleable flag %q", name)
+	}
+	norm := strings.ToUpper(strings.TrimSpace(name))
+	for _, fd := range flagDefs {
+		if fd.name == norm {
+			return fd.bit, nil
+		}
+	}
+	return 0, fmt.Errorf("unknown or non-toggleable flag %q", name)
+}
+
+func formatWriteMemoryBytes(addr uint64, data []byte) (string, error) {
+	if len(data) < 1 || len(data) > maxWriteMemoryLen {
+		return "", fmt.Errorf("write memory length %d out of range [1, %d]", len(data), maxWriteMemoryLen)
+	}
+	return fmt.Sprintf("-data-write-memory-bytes 0x%x %q", addr, hex.EncodeToString(data)), nil
+}
+
+// WriteRegister writes value to a general-purpose register (rax..r15) or eflags
+// on the stopped target and re-publishes the stop snapshot with updated delta
+// markers.
+func (e *GDBEngine) WriteRegister(name string, value uint64) error {
+	reg, err := validateWritableRegister(name)
+	if err != nil {
+		return err
+	}
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	expr := fmt.Sprintf("$%s=0x%x", reg, value)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	_, err = s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("write register %s: %w", strings.ToUpper(reg), err)
+	}
+	s.gatherMu.Lock()
+	last := s.lastStop
+	s.gatherMu.Unlock()
+	if !s.running.Load() && !s.ended.Load() && last != "" {
+		s.publishStop(last, false)
+	}
+	return nil
+}
+
+// ToggleFlag flips one of the 7 tracked architectural flags in RFLAGS on the
+// stopped target and re-publishes the stop snapshot.
+func (e *GDBEngine) ToggleFlag(name string) error {
+	bit, err := flagBitByName(name)
+	if err != nil {
+		return err
+	}
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	s.gatherMu.Lock()
+	cur := s.prevFlag
+	hasPrev := s.hasPrev
+	last := s.lastStop
+	s.gatherMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	if !hasPrev {
+		rec, qErr := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)$eflags"`)
+		if qErr != nil {
+			return fmt.Errorf("read eflags: %w", qErr)
+		}
+		v, pErr := strconv.ParseUint(strings.TrimSpace(extractField(rec.Line, "value")), 0, 64)
+		if pErr != nil {
+			return fmt.Errorf("parse eflags: %w", pErr)
+		}
+		cur = v
+	}
+	next := cur ^ (uint64(1) << bit)
+	expr := fmt.Sprintf("$eflags=0x%x", next)
+	if _, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr)); err != nil {
+		return fmt.Errorf("toggle flag %s: %w", strings.ToUpper(strings.TrimSpace(name)), err)
+	}
+	if !s.running.Load() && !s.ended.Load() && last != "" {
+		s.publishStop(last, false)
+	}
+	return nil
+}
+
+// WriteMemory writes 1..64 bytes to addr in the stopped target's address space.
+func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
+	mi, err := formatWriteMemoryBytes(addr, data)
+	if err != nil {
+		return err
+	}
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	_, err = s.conn.command(ctx, mi)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("write memory at 0x%x: %w", addr, err)
+	}
+	return nil
+}
+
+// SetNextInstruction moves $pc to addr without resuming execution after
+// verifying addr starts a machine instruction, invalidates the shadow call
+// stack, and re-publishes the stop snapshot.
+func (e *GDBEngine) SetNextInstruction(addr uint64) error {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return ErrNotActive
+	}
+	if s.running.Load() {
+		return ErrRunning
+	}
+	ok, err := s.isInstructionStart(context.Background(), addr)
+	if err != nil {
+		return fmt.Errorf("0x%x: %w", addr, err)
+	}
+	if !ok {
+		return fmt.Errorf("0x%x: %w", addr, ErrMidInstruction)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	_, err = s.conn.command(ctx, fmt.Sprintf("-gdb-set var $pc=0x%x", addr))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("set next instruction 0x%x: %w", addr, err)
+	}
+	s.gatherMu.Lock()
+	s.shadow.invalidate("shadow stack cleared by Set Next Instruction")
+	s.gatherMu.Unlock()
+	if !s.running.Load() && !s.ended.Load() {
+		s.publishStop(`*stopped,reason="pc-changed"`, false)
 	}
 	return nil
 }
@@ -1179,6 +1383,15 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
 
 	s.lastDisasm = snap.Disasm
+	if snap.File == "" && snap.Line == 0 {
+		for _, dl := range snap.Disasm {
+			if dl.Address == snap.RIP && dl.File != "" && dl.Line > 0 {
+				snap.File = dl.File
+				snap.Line = dl.Line
+				break
+			}
+		}
+	}
 	s.lastRIP = snap.RIP
 	s.lastRSP = snap.RSP
 	s.lastStepOut = snap.StepOut

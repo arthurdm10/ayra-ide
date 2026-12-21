@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -197,4 +199,149 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 	if committed {
 		c.notify()
 	}
+}
+
+const maxLiveWriteBytes = 64
+
+// ParseUintValue parses a 64-bit register edit string as 0x-prefixed hex,
+// unsigned decimal, or signed negative decimal (two's complement).
+func ParseUintValue(s string) (uint64, error) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return 0, errors.New("value is empty")
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		v, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid signed integer %q: %w", trimmed, err)
+		}
+		return uint64(v), nil
+	}
+	if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X") {
+		v, err := strconv.ParseUint(trimmed[2:], 16, 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid hex value %q: %w", trimmed, err)
+		}
+		return v, nil
+	}
+	v, err := strconv.ParseUint(trimmed, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer value %q: %w", trimmed, err)
+	}
+	return v, nil
+}
+
+// ParseHexBytes parses 1..64 bytes written as compact hex ("deadbeef") or
+// whitespace-separated hex ("de ad be ef").
+func ParseHexBytes(s string) ([]byte, error) {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case ' ', '\t', '\n', '\r', '_':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	compact := b.String()
+	if compact == "" {
+		return nil, errors.New("hex bytes string is empty")
+	}
+	if len(compact)%2 != 0 {
+		return nil, errors.New("hex bytes must have an even number of digits")
+	}
+	data, err := hex.DecodeString(compact)
+	if err != nil {
+		return nil, fmt.Errorf("invalid hex bytes: %w", err)
+	}
+	if len(data) > maxLiveWriteBytes {
+		return nil, fmt.Errorf("write length %d exceeds maximum of %d bytes", len(data), maxLiveWriteBytes)
+	}
+	return data, nil
+}
+
+// WriteMemoryBytes writes data to addr on the paused debug target and refreshes
+// the Memory inspector view on success.
+func (c *Controller) WriteMemoryBytes(addr uint64, data []byte) {
+	if len(data) == 0 {
+		c.AppendLog("[debug] write memory: byte slice is empty")
+		return
+	}
+	if len(data) > maxLiveWriteBytes {
+		c.AppendLog(fmt.Sprintf("[debug] write memory: length %d exceeds %d bytes", len(data), maxLiveWriteBytes))
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] write memory requires a paused debug session")
+		return
+	}
+	dbg := c.dbg
+	gen := c.debugGen
+	payload := slices.Clone(data)
+	c.wg.Go(func() {
+		if err := dbg.WriteMemory(addr, payload); err != nil {
+			c.AppendLog("[debug] " + err.Error())
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugStopped {
+			c.memSeq++
+			seq := c.memSeq
+			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+		}
+		c.mu.Unlock()
+		c.AppendLog(fmt.Sprintf("[debug] wrote %d byte(s) at 0x%x", len(payload), addr))
+	})
+	c.mu.Unlock()
+}
+
+// WriteMemoryExpr resolves addrExpr and parses hexStr, then writes the bytes
+// to the paused debug target.
+func (c *Controller) WriteMemoryExpr(addrExpr, hexStr string) {
+	data, err := ParseHexBytes(hexStr)
+	if err != nil {
+		c.AppendLog("[debug] write memory: " + err.Error())
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.debugState != DebugStopped || c.dbg == nil {
+		c.mu.Unlock()
+		c.AppendLog("[debug] write memory requires a paused debug session")
+		return
+	}
+	expr := strings.TrimSpace(addrExpr)
+	if expr == "" {
+		expr = c.memExpr
+	}
+	if expr == "" {
+		expr = "rsp"
+	}
+	snap := c.debugSnap
+	dbg := c.dbg
+	gen := c.debugGen
+	c.wg.Go(func() {
+		addr, needsEngine, rErr := ResolveAddressExpr(expr, snap)
+		if rErr == nil && needsEngine {
+			addr, rErr = dbg.EvalAddress(expr)
+		}
+		if rErr != nil {
+			c.AppendLog("[debug] write memory: " + rErr.Error())
+			return
+		}
+		if wErr := dbg.WriteMemory(addr, data); wErr != nil {
+			c.AppendLog("[debug] " + wErr.Error())
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen && c.debugState == DebugStopped {
+			c.memSeq++
+			seq := c.memSeq
+			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+		}
+		c.mu.Unlock()
+		c.AppendLog(fmt.Sprintf("[debug] wrote %d byte(s) at 0x%x", len(data), addr))
+	})
+	c.mu.Unlock()
 }

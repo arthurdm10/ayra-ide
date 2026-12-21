@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Live editing while paused: inline GPR edits (`✎` on register rows), clickable `RFLAGS` pills to toggle status bits, inline memory byte writes (`-data-write-memory-bytes`, 1–64 bytes), and Set Next Instruction (`↦` in Disassembly and `Set Next Instruction` palette command, validated on instruction starts and clearing the shadow call stack).
 - Command Palette (`Ctrl+Shift+P`) that lists and runs every command, including new palette-only commands for assembler, syntax, register format, zebra striping, copy, memory grouping, console and workspace actions. Toolbar and panel buttons now run the same commands.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle editor tabs.
 - Keymap presets `vscode` (default), `jetbrains` and `gdb` (`keymap_preset`, Settings → Keymap Preset). The `gdb` preset adds the panel-only letters `I`, `O`, `C` and `F` for step into, step over, continue and step out; they never fire while a text field has focus. Toolbar labels show the active preset's keys.
