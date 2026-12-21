@@ -15,7 +15,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 6 Complete)
+## Current Status (Milestone 7 Complete)
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
@@ -28,6 +28,7 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **Diagnostics, Data Safety & Contrast (Milestone 3b):** Build errors and warnings from GAS, NASM (`-Xgnu`), and `ld` are parsed into clickable Console rows, editor squiggles, and shaped gutter markers (`✕` error, `▲` warning), navigable with `F8` / `Shift+F8`. Open files are watched for outside edits and deletion (silent reload when clean; Overwrite/Reload/Cancel prompt when dirty; recreate on Save when deleted), corrupt `config.json` files are backed up before overwrite, **Save As** (`Ctrl+Shift+S`) persists any tab including scratch buffers, and all built-in themes pass automated WCAG 2.2 contrast tests.
 
 * **Accessibility & Keymaps (Milestone 6):** `ui_scale` scales the whole layout and persists with `Ctrl+=` / `Ctrl+-` / `Ctrl+0`; `reduce_motion` keeps carets steady; `dim_unfocused` recedes unfocused panel headers; every panel is reachable by keyboard (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`, `Escape` back to the editor); a Command Palette (`Ctrl+Shift+P`) reaches every command; and `vscode`, `jetbrains` and `gdb` keymap presets are selectable in Settings. See [Keyboard Shortcuts](docs/shortcuts.md).
+* **Live Editing, SIMD, Watchpoints, Syscalls, Crash Explainer & I/O Includes (Milestone 7):** Live GPR/flag/memory/PC editing while paused, lane-typed `XMM`/`YMM`/`ZMM` SIMD inspector with live lane edits, typed hardware watchpoints enforcing the x86-64 4-register (`DR0`–`DR3`) limit, syscall catchpoints with Continue until Syscall / Call, plain-language crash diagnostics from `$_siginfo` + `/proc/<pid>/maps`, and bundled dual-syntax `io64.inc` / `io64.s` includes. See [Configuration Reference](docs/configuration.md) and [Keyboard Shortcuts](docs/shortcuts.md).
 
 ### Accessibility Scope
 

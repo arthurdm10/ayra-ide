@@ -150,7 +150,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 
 ## V1.x — Live State, History & Workflow Tools
 
-### Milestone 7: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes
+### Milestone 7: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes — **Complete (2026-12-21)**
 * **Inline live editing:** general-purpose registers, clickable `RFLAGS` bits, memory bytes (`-data-write-memory-bytes`), and **Set Next Instruction**.
 * **Lane-typed SIMD panel (`XMM`/`YMM`/`ZMM`):** raw vector hex decoded in Go as `f32`, `f64`, `i8`–`i64`, or `hex`, without parsing GDB's `<repeats N times>`; live lane edits.
 * **Typed watchpoints:** auto-wrap untyped symbols in width casts (`-break-watch [-a|-r] *(long*)&sym`; GDB rejects them otherwise) and surface the hardware debug-register limit.
