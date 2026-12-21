@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -299,9 +300,10 @@ func DefaultPaths() (configPath, themesDir string, err error) {
 // Load reads and normalizes a JSON configuration file from path.
 //
 // If path does not exist, Load returns DefaultConfig with no warnings or error.
-// If the file contains invalid JSON, Load returns DefaultConfig alongside a
-// non-empty warnings slice and a nil error so startup is never blocked.
-// Other I/O errors are returned wrapped to the caller.
+// If the file contains invalid JSON, Load renames it to
+// <path>.corrupt-<YYYYMMDD-HHMMSS> so the next Save cannot overwrite it, and
+// returns DefaultConfig alongside a non-empty warnings slice and a nil error
+// so startup is never blocked. Other I/O errors are returned wrapped.
 func Load(path string) (Config, []string, error) {
 	cleanPath := filepath.Clean(path)
 	data, err := os.ReadFile(cleanPath)
@@ -314,7 +316,13 @@ func Load(path string) (Config, []string, error) {
 
 	cfg := DefaultConfig()
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		warn := fmt.Sprintf("failed to parse config %q (%v); falling back to defaults", cleanPath, err)
+		backupPath := fmt.Sprintf("%s.corrupt-%s", cleanPath, time.Now().Format("20060102-150405"))
+		var warn string
+		if renameErr := os.Rename(cleanPath, backupPath); renameErr != nil {
+			warn = fmt.Sprintf("failed to parse config %q (%v); could not back it up (%v); using defaults", cleanPath, err, renameErr)
+		} else {
+			warn = fmt.Sprintf("failed to parse config %q (%v); moved it to %q and using defaults", cleanPath, err, backupPath)
+		}
 		return DefaultConfig(), []string{warn}, nil
 	}
 	return Normalize(cfg), nil, nil

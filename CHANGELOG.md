@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- A `config.json` that fails to parse is kept as `config.json.corrupt-<time>` instead of being overwritten by the next settings change.
 - The **Console** now follows new output while it is scrolled to the bottom. Before, once the log filled the pane, new lines (including program prompts) landed below the visible area. Scrolling up to read older output still keeps your place.
 - Tabs in GDB and program output show as spaces (8-column stops) instead of a missing-glyph box.
 - The current-line arrow and highlight disappear while the program runs, instead of staying on the last stop line.

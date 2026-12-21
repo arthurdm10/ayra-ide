@@ -373,3 +373,43 @@ func TestDefaultPaths(t *testing.T) {
 		t.Errorf("themesDir = %q, want suffix %q", themesDir, filepath.Join("asm-ide", "themes"))
 	}
 }
+
+func TestLoadBacksUpCorruptConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	raw := []byte(`{"theme":`)
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	got, warnings, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load corrupt config returned error: %v", err)
+	}
+	if !reflect.DeepEqual(got, DefaultConfig()) {
+		t.Fatalf("Load corrupt config = %+v, want defaults", got)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], ".corrupt-") {
+		t.Fatalf("warnings = %v, want one warning mentioning .corrupt-", warnings)
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("config.json still exists after Load (err=%v)", err)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "config.json.corrupt-*"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("corrupt backups = %v (err=%v), want exactly 1", matches, err)
+	}
+	backupBytes, err := os.ReadFile(matches[0])
+	if err != nil || string(backupBytes) != string(raw) {
+		t.Fatalf("backup content = %q (err=%v), want %q", string(backupBytes), err, string(raw))
+	}
+
+	// A subsequent Save writes a fresh config.json and leaves the backup intact.
+	if err := Save(cfgPath, DefaultConfig()); err != nil {
+		t.Fatalf("Save after backup: %v", err)
+	}
+	backupBytesAfter, err := os.ReadFile(matches[0])
+	if err != nil || string(backupBytesAfter) != string(raw) {
+		t.Fatalf("backup modified after Save: %q (err=%v)", string(backupBytesAfter), err)
+	}
+}
