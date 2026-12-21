@@ -3011,3 +3011,38 @@ func TestControllerSyscallEnrichmentAndActions(t *testing.T) {
 	ctrl.ContinueUntilCall()
 	waitUntil(t, 2*time.Second, "continue-to-call", func() bool { return slices.Contains(eng.getCalls(), "continue-to-call") })
 }
+
+func TestControllerCrashCloneAndLog(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available: true,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line:   1,
+			RIP:    0x401000,
+			Signal: "SIGSEGV",
+			Crash: &debug.CrashInfo{
+				Signal:    "SIGSEGV",
+				Code:      1,
+				CodeName:  "SEGV_MAPERR",
+				FaultAddr: 0,
+				Summary:   "Null pointer dereference at 0x0",
+				Hint:      "Check base register.",
+			},
+		}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "crash snapshot", func() bool {
+		return ctrl.Snapshot().Debug.Crash != nil
+	})
+	snap := ctrl.Snapshot()
+	snap.Debug.Crash.Summary = "mutated"
+	if ctrl.Snapshot().Debug.Crash.Summary == "mutated" {
+		t.Fatal("cloneDebugSnapshot did not deep-copy Crash")
+	}
+	if !slices.ContainsFunc(ctrl.Snapshot().Logs, func(s string) bool { return strings.Contains(s, "[crash] Null pointer") }) {
+		t.Fatalf("expected [crash] log line, got %v", ctrl.Snapshot().Logs)
+	}
+}

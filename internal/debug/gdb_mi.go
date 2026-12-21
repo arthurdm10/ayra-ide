@@ -1447,13 +1447,38 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
 	snap.BreakpointAddrs = s.breakpointAddrs()
+	var currentInsn string
 	for _, dl := range snap.Disasm {
 		if dl.Address == snap.RIP {
+			currentInsn = dl.Text
 			if br, ok := ExplainBranch(dl.Text, snap.Flags, snap.Registers); ok {
 				snap.Branch = br
 			}
 			break
 		}
+	}
+	if isFatalSignal(snap.Signal) {
+		pid := int(s.inferiorPID.Load())
+		if pid == 0 {
+			if tgRec, tgErr := s.conn.command(ctx, "-list-thread-groups"); tgErr == nil {
+				if pStr := extractField(tgRec.Line, "pid"); pStr != "" {
+					if p, pErr := strconv.ParseInt(pStr, 10, 64); pErr == nil && p > 0 {
+						s.inferiorPID.Store(p)
+						pid = int(p)
+					}
+				}
+			}
+		}
+		var siCode int
+		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
+			siCode, _ = strconv.Atoi(strings.TrimSpace(extractField(cRec.Line, "value")))
+		}
+		var faultAddr uint64
+		if aRec, aErr := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)$_siginfo._sifields._sigfault.si_addr"`); aErr == nil {
+			faultAddr, _ = strconv.ParseUint(strings.TrimSpace(extractField(aRec.Line, "value")), 0, 64)
+		}
+		maps, _ := readProcMaps(pid)
+		snap.Crash = ExplainCrash(snap.Signal, siCode, faultAddr, currentInsn, maps)
 	}
 
 	var frames []stackFrame

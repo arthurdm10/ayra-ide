@@ -139,6 +139,19 @@ type SyscallEvent struct {
 	Errno  string    // Linux errno name when Phase == "return" and RetVal < 0
 }
 
+// CrashInfo explains a fatal signal stop using $_siginfo, /proc/<pid>/maps,
+// and the faulting disassembled instruction.
+type CrashInfo struct {
+	Signal    string
+	Code      int
+	CodeName  string
+	FaultAddr uint64
+	Insn      string
+	Mapping   string
+	Summary   string
+	Hint      string
+}
+
 // DisasmLine captures one disassembled machine instruction at Address.
 type DisasmLine struct {
 	Address uint64
@@ -187,6 +200,7 @@ type Snapshot struct {
 	StepOut         StepOutState
 	Branch          *BranchInfo   // non-nil when stopped on a conditional jump
 	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
+	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
 	StopReason      string        // "entry" for the initial stop, otherwise GDB's reason
 	Signal          string      // e.g. "SIGINT" when reason is signal-received; "" otherwise
 }

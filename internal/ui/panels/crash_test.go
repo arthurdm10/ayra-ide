@@ -1,0 +1,26 @@
+package panels
+
+import (
+	"testing"
+
+	"asm-ide/internal/debug"
+)
+
+func TestCrashBannerRenders(t *testing.T) {
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{
+		Line:   1,
+		RIP:    0x401000,
+		Signal: "SIGSEGV",
+		Crash: &debug.CrashInfo{
+			Signal:    "SIGSEGV",
+			Code:      1,
+			CodeName:  "SEGV_MAPERR",
+			FaultAddr: 0,
+			Insn:      "mov rax, [rax]",
+			Summary:   "Null pointer dereference at 0x0",
+			Hint:      "Check the base register.",
+		},
+	})
+	ts.frame()
+}

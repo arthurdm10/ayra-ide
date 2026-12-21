@@ -344,6 +344,14 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			} else {
 				c.lastSyscall = nil
 			}
+			if snap.Crash != nil && snap.StopReason != "refresh" {
+				crashLine := formatCrashLog(snap.Crash)
+				if stepDelta != "" {
+					stepDelta += "\n" + crashLine
+				} else {
+					stepDelta = crashLine
+				}
+			}
 			doMemRefresh = true
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
@@ -941,7 +949,19 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 		sc := *in.Syscall
 		out.Syscall = &sc
 	}
+	if in.Crash != nil {
+		cr := *in.Crash
+		out.Crash = &cr
+	}
 	return out
+}
+
+func formatCrashLog(cr *debug.CrashInfo) string {
+	line := "[crash] " + cr.Summary
+	if cr.Hint != "" {
+		line += "\n[crash] hint: " + cr.Hint
+	}
+	return line
 }
 
 // debugSyntaxSource returns the text used to detect the assembly syntax flavor:

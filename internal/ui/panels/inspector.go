@@ -92,7 +92,21 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 
-				// Resizable Registers (top) / Stack|Memory|Disasm tabs (bottom)
+				// Crash Explainer banner (shown on fatal signals)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if dbg.Crash == nil {
+						return layout.Dimensions{}
+					}
+					return s.layoutCrashBanner(gtx, dbg.Crash)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if dbg.Crash == nil {
+						return layout.Dimensions{}
+					}
+					return components.HDivider(gtx, p.Border)
+				}),
+
+				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
@@ -291,6 +305,56 @@ func (s *Shell) layoutSyscallBanner(gtx layout.Context, info *app.SyscallInfo, r
 						return l.Layout(gtx)
 					}),
 				)
+			})
+		},
+	)
+}
+
+func (s *Shell) layoutCrashBanner(gtx layout.Context, cr *debug.CrashInfo) layout.Dimensions {
+	p := s.th.Palette
+	codeLabel := cr.Signal
+	if cr.CodeName != "" {
+		codeLabel += " / " + cr.CodeName
+	}
+	if cr.FaultAddr != 0 || cr.Signal == "SIGSEGV" || cr.Signal == "SIGBUS" {
+		codeLabel += fmt.Sprintf(" @ 0x%x", cr.FaultAddr)
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return components.Pill(gtx, s.th, config.SectionRegisters, "CRASH", p.PanelBg, p.Danger)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								l := s.th.Label(config.SectionRegisters, font.Bold, codeLabel)
+								l.Color = p.Danger
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Normal, cr.Summary)
+						l.Color = p.Text
+						return l.Layout(gtx)
+					}),
+				}
+				if cr.Hint != "" {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Normal, "Hint: "+cr.Hint)
+						l.Color = p.Warning
+						return l.Layout(gtx)
+					}))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			})
 		},
 	)

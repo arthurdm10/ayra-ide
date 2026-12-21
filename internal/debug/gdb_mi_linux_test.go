@@ -1600,3 +1600,71 @@ helper:
 	}
 	waitClosed(t, ch, 5*time.Second)
 }
+
+func TestGDBEngineCrashExplainer(t *testing.T) {
+	t.Run("null_deref", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    xor eax, eax
+    mov rax, [rax]
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+		if stop.Crash == nil || stop.Crash.Signal != "SIGSEGV" || stop.Crash.CodeName != "SEGV_MAPERR" || stop.Crash.FaultAddr != 0 {
+			t.Fatalf("Crash = %+v, want SIGSEGV SEGV_MAPERR FaultAddr=0", stop.Crash)
+		}
+		if stop.Crash.Summary == "" || stop.Crash.Hint == "" {
+			t.Fatalf("expected Summary and Hint, got %+v", stop.Crash)
+		}
+	})
+
+	t.Run("div_by_zero", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    xor edx, edx
+    xor eax, eax
+    div edx
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+		if stop.Crash == nil || stop.Crash.Signal != "SIGFPE" || stop.Crash.CodeName != "FPE_INTDIV" {
+			t.Fatalf("Crash = %+v, want SIGFPE FPE_INTDIV", stop.Crash)
+		}
+	})
+
+	t.Run("write_rodata", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.section .rodata
+ro: .byte 0x41
+.text
+.global _start
+_start:
+    lea rax, [rip + ro]
+    mov byte ptr [rax], 0x42
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+		if stop.Crash == nil || stop.Crash.Signal != "SIGSEGV" || stop.Crash.CodeName != "SEGV_ACCERR" {
+			t.Fatalf("Crash = %+v, want SIGSEGV SEGV_ACCERR", stop.Crash)
+		}
+		if !strings.Contains(stop.Crash.Mapping, "r--p") && !strings.Contains(stop.Crash.Summary, "r") {
+			t.Fatalf("expected read-only mapping perms in %+v", stop.Crash)
+		}
+	})
+}
