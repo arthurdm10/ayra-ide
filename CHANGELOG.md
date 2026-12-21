@@ -38,6 +38,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The **Console** now follows new output while it is scrolled to the bottom. Before, once the log filled the pane, new lines (including program prompts) landed below the visible area. Scrolling up to read older output still keeps your place.
+- Tabs in GDB and program output show as spaces (8-column stops) instead of a missing-glyph box.
+- The current-line arrow and highlight disappear while the program runs, instead of staying on the last stop line.
+- The status bar's `Ln`/`Col` no longer lags behind the caret after a fast burst of arrow keys.
+- Renaming the file being debugged keeps the stop marker on it, and **Restart** still rebuilds it.
 - Typing or pressing `F9` right as the debugger stopped in another file could put the edit or breakpoint into that file's tab, and a later save would overwrite it on disk. Edits and breakpoints now always go to the file shown in the editor.
 - **Restart** (`Ctrl+Shift+F5`) after the debugger stepped into an included file rebuilt that file instead of the program being debugged. It now rebuilds the program, including unsaved edits in its tab.
 - The **Program Input** row is enabled only once the program has a terminal; a line typed while the debugger was still starting was lost.
