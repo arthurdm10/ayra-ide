@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 const maxDocumentBytes = 4 << 20 // 4 MiB safety cap for opened editor documents
@@ -24,7 +25,47 @@ var (
 
 	// ErrDocumentNotFound reports that no open document tab matches the requested ID.
 	ErrDocumentNotFound = errors.New("document tab not found")
+
+	// ErrDiskConflict reports that SaveDocument refused to overwrite a file
+	// that changed on disk while its tab had unsaved edits.
+	ErrDiskConflict = errors.New("file changed on disk")
 )
+
+type diskStamp struct {
+	mod   time.Time
+	size  int64
+	valid bool
+}
+
+func (s diskStamp) matches(st os.FileInfo) bool {
+	return s.valid && st.Size() == s.size && st.ModTime().Equal(s.mod)
+}
+
+func statDiskStamp(absPath string) diskStamp {
+	st, err := os.Stat(absPath)
+	if err != nil {
+		return diskStamp{}
+	}
+	return diskStamp{mod: st.ModTime(), size: st.Size(), valid: true}
+}
+
+// DiskChangeKind classifies an external filesystem change detected by CheckDisk.
+type DiskChangeKind uint8
+
+// External disk change kinds.
+const (
+	DiskReloaded DiskChangeKind = iota + 1 // clean tab took the new disk text
+	DiskConflict                           // dirty tab; disk text not loaded
+	DiskDeleted                            // file disappeared from disk
+	DiskRestored                           // deleted file reappeared with the saved text
+)
+
+// DiskChange describes one external change observed for an open document tab.
+type DiskChange struct {
+	ID      string
+	RelPath string
+	Kind    DiskChangeKind
+}
 
 // Document represents an open editor tab backed either by a workspace file
 // or an in-memory scratch buffer.
@@ -37,6 +78,9 @@ type Document struct {
 	SavedContent string
 	Dirty        bool
 	Scratch      bool
+	Deleted      bool // the file is gone from disk; the tab keeps its text and counts as dirty
+	Conflict     bool // the file changed on disk while the tab had unsaved edits
+	stamp        diskStamp
 }
 
 // Clone returns a copy of d. Document contains only value fields, so returning
@@ -269,6 +313,7 @@ func (m *Manager) OpenFile(relPath string) (Document, error) {
 		SavedContent: content,
 		Dirty:        false,
 		Scratch:      false,
+		stamp:        statDiskStamp(absPath),
 	}
 	m.tabs = append(m.tabs, doc)
 	m.activeID = doc.ID
@@ -335,6 +380,7 @@ func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 		SavedContent: content,
 		Dirty:        false,
 		Scratch:      false,
+		stamp:        statDiskStamp(absPath),
 	}
 	if idx := m.indexByID(cleanRel); idx >= 0 {
 		m.tabs[idx] = doc
@@ -416,6 +462,7 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 		tab.Title = filepath.Base(newAbs)
 		tab.RelPath = newClean
 		tab.AbsPath = newAbs
+		tab.stamp = statDiskStamp(newAbs)
 		if m.activeID == oldClean {
 			m.activeID = newClean
 		}
@@ -434,15 +481,15 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 }
 
 // UpdateContent replaces the in-memory text of tab id and recomputes its Dirty
-// flag against SavedContent. It reports whether the tab existed and its
-// content or dirty state changed.
+// flag against SavedContent and Deleted. It reports whether the tab existed and
+// its content or dirty state changed.
 func (m *Manager) UpdateContent(id, content string) bool {
 	idx := m.indexByID(id)
 	if idx < 0 {
 		return false
 	}
 	doc := &m.tabs[idx]
-	dirty := content != doc.SavedContent
+	dirty := content != doc.SavedContent || doc.Deleted
 	changed := doc.Content != content || doc.Dirty != dirty
 	doc.Content = content
 	doc.Dirty = dirty
@@ -490,6 +537,9 @@ func (m *Manager) SaveAs(id, relPath string) (Document, error) {
 	tab.SavedContent = tab.Content
 	tab.Dirty = false
 	tab.Scratch = false
+	tab.Deleted = false
+	tab.Conflict = false
+	tab.stamp = statDiskStamp(absPath)
 	if m.activeID == oldID {
 		m.activeID = cleanRel
 	}
@@ -500,10 +550,26 @@ func (m *Manager) SaveAs(id, relPath string) (Document, error) {
 }
 
 // SaveDocument writes the open tab id atomically to its workspace path and
-// clears its Dirty flag. It returns ErrDocumentNotFound if id is not open,
-// ErrScratchDocument for scratch tabs, ErrNoWorkspace if no folder is open, or
-// ErrPathOutsideRoot if the path can no longer resolve inside the workspace.
+// clears its Dirty, Deleted, and Conflict flags. It returns ErrDiskConflict
+// without writing when Conflict is already set or when the file on disk
+// changed since the last read or write (setting Conflict in that case).
+// Saving a Deleted document recreates the file.
+//
+// It returns ErrDocumentNotFound if id is not open, ErrScratchDocument for
+// scratch tabs, ErrNoWorkspace if no folder is open, or ErrPathOutsideRoot if
+// the path can no longer resolve inside the workspace.
 func (m *Manager) SaveDocument(id string) error {
+	return m.saveDocument(id, false)
+}
+
+// OverwriteDocument writes the open tab id atomically to its workspace path
+// without checking for external disk conflicts, clearing Dirty, Deleted, and
+// Conflict.
+func (m *Manager) OverwriteDocument(id string) error {
+	return m.saveDocument(id, true)
+}
+
+func (m *Manager) saveDocument(id string, force bool) error {
 	idx := m.indexByID(id)
 	if idx < 0 {
 		return fmt.Errorf("save %q: %w", id, ErrDocumentNotFound)
@@ -516,9 +582,25 @@ func (m *Manager) SaveDocument(id string) error {
 		return ErrNoWorkspace
 	}
 
-	absPath, _, err := SafeJoin(m.root, doc.RelPath)
+	absPath, cleanRel, err := SafeJoin(m.root, doc.RelPath)
 	if err != nil {
 		return err
+	}
+	if !force {
+		if doc.Conflict {
+			return fmt.Errorf("save %q: %w", doc.RelPath, ErrDiskConflict)
+		}
+		if !doc.Deleted {
+			if st, statErr := os.Stat(absPath); statErr == nil && st.Mode().IsRegular() && !doc.stamp.matches(st) {
+				if diskContent, readErr := readWorkspaceFile(m.root, absPath, cleanRel); readErr == nil {
+					doc.stamp = statDiskStamp(absPath)
+					if diskContent != doc.SavedContent {
+						doc.Conflict = true
+						return fmt.Errorf("save %q: %w", doc.RelPath, ErrDiskConflict)
+					}
+				}
+			}
+		}
 	}
 	if st, err := os.Lstat(absPath); err == nil {
 		if !st.Mode().IsRegular() && st.Mode()&fs.ModeSymlink == 0 {
@@ -526,6 +608,8 @@ func (m *Manager) SaveDocument(id string) error {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat %q: %w", doc.RelPath, err)
+	} else if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return fmt.Errorf("create parent directories for %q: %w", doc.RelPath, err)
 	}
 	if err := atomicWriteFile(absPath, []byte(doc.Content)); err != nil {
 		return fmt.Errorf("save %q: %w", doc.RelPath, err)
@@ -534,7 +618,128 @@ func (m *Manager) SaveDocument(id string) error {
 	doc.AbsPath = absPath
 	doc.SavedContent = doc.Content
 	doc.Dirty = false
+	doc.Deleted = false
+	doc.Conflict = false
+	doc.stamp = statDiskStamp(absPath)
 	return nil
+}
+
+// ReloadDocument replaces tab id's content from disk, clears Dirty, Conflict,
+// and Deleted, and refreshes its disk stamp. It returns ErrDocumentNotFound
+// for unknown tabs, ErrScratchDocument for scratch tabs, ErrNoWorkspace when
+// no folder is open, or a wrapped os.ErrNotExist if the file was deleted.
+func (m *Manager) ReloadDocument(id string) error {
+	idx := m.indexByID(id)
+	if idx < 0 {
+		return fmt.Errorf("reload %q: %w", id, ErrDocumentNotFound)
+	}
+	doc := &m.tabs[idx]
+	if doc.Scratch {
+		return ErrScratchDocument
+	}
+	if m.root == "" {
+		return ErrNoWorkspace
+	}
+	absPath, cleanRel, err := SafeJoin(m.root, doc.RelPath)
+	if err != nil {
+		return err
+	}
+	content, err := readWorkspaceFile(m.root, absPath, cleanRel)
+	if err != nil {
+		return err
+	}
+	doc.AbsPath = absPath
+	doc.Content = content
+	doc.SavedContent = content
+	doc.Dirty = false
+	doc.Deleted = false
+	doc.Conflict = false
+	doc.stamp = statDiskStamp(absPath)
+	return nil
+}
+
+// CheckDisk checks every non-scratch open tab against its file on disk,
+// reading file contents (up to maxDocumentBytes) only when size or mtime
+// differs from the last recorded stamp. Clean tabs reload silently
+// (DiskReloaded); dirty tabs keep their edits and are marked Conflict
+// (DiskConflict, reported once); removed files are marked Deleted and Dirty
+// (DiskDeleted, reported once); a deleted file that reappears with its saved
+// text emits DiskRestored. Scratch tabs are ignored.
+func (m *Manager) CheckDisk() []DiskChange {
+	if m.root == "" {
+		return nil
+	}
+	var changes []DiskChange
+	for i := range m.tabs {
+		tab := &m.tabs[i]
+		if tab.Scratch {
+			continue
+		}
+		absPath, cleanRel, err := SafeJoin(m.root, tab.RelPath)
+		if err != nil {
+			continue
+		}
+		st, err := os.Stat(absPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && !tab.Deleted {
+				tab.Deleted = true
+				tab.Dirty = true
+				tab.Conflict = false
+				tab.stamp = diskStamp{}
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskDeleted})
+			}
+			continue
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		if !tab.Deleted && tab.stamp.matches(st) {
+			continue
+		}
+
+		diskContent, err := readWorkspaceFile(m.root, absPath, cleanRel)
+		if err != nil {
+			continue
+		}
+		tab.stamp = statDiskStamp(absPath)
+
+		if tab.Deleted {
+			tab.Deleted = false
+			switch {
+			case diskContent == tab.SavedContent:
+				tab.Dirty = tab.Content != tab.SavedContent
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskRestored})
+			case tab.Content == tab.SavedContent:
+				tab.Content = diskContent
+				tab.SavedContent = diskContent
+				tab.Dirty = false
+				tab.Conflict = false
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskReloaded})
+			default:
+				tab.Conflict = true
+				tab.Dirty = true
+				changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskConflict})
+			}
+			continue
+		}
+
+		if diskContent == tab.SavedContent {
+			continue
+		}
+		if !tab.Dirty {
+			tab.Content = diskContent
+			tab.SavedContent = diskContent
+			tab.Dirty = false
+			tab.Conflict = false
+			changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskReloaded})
+			continue
+		}
+		if !tab.Conflict {
+			tab.Conflict = true
+			changes = append(changes, DiskChange{ID: tab.ID, RelPath: tab.RelPath, Kind: DiskConflict})
+		}
+	}
+	return changes
 }
 
 // SetActive switches the active tab to id and reports whether id exists.

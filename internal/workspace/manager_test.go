@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"asm-ide/internal/workspace"
 )
@@ -710,6 +711,190 @@ func TestManagerSaveAs(t *testing.T) {
 	origData, err := os.ReadFile(filepath.Join(m.Root(), "a.s"))
 	if err != nil || string(origData) != "orig\n" {
 		t.Fatalf("original a.s = %q (err=%v), want unchanged %q", string(origData), err, "orig\n")
+	}
+}
+
+func writeWithFutureMtime(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile(%s): %v", path, err)
+	}
+	future := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatalf("Chtimes(%s): %v", path, err)
+	}
+}
+
+func openTestManagerWithFile(t *testing.T, name, content string) (*workspace.Manager, string) {
+	t.Helper()
+	root := t.TempDir()
+	p := filepath.Join(root, name)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	m := workspace.NewManager()
+	if _, err := m.OpenFolder(root); err != nil {
+		t.Fatalf("OpenFolder: %v", err)
+	}
+	if _, err := m.OpenFile(name); err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	return m, filepath.Join(m.Root(), name)
+}
+
+func TestCheckDiskIgnoresOwnSave(t *testing.T) {
+	m, _ := openTestManagerWithFile(t, "a.s", "one\n")
+	m.NewScratch("untitled-1.s", "scratch\n")
+	m.UpdateContent("a.s", "two\n")
+	if err := m.SaveDocument("a.s"); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("CheckDisk after own save = %+v, want nil", ch)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("second CheckDisk = %+v, want nil", ch)
+	}
+}
+
+func TestCheckDiskReloadsCleanTab(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "old\n")
+	writeWithFutureMtime(t, p, "new\n")
+
+	ch := m.CheckDisk()
+	if len(ch) != 1 || ch[0].ID != "a.s" || ch[0].Kind != workspace.DiskReloaded {
+		t.Fatalf("CheckDisk = %+v, want [{a.s DiskReloaded}]", ch)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if doc.Content != "new\n" || doc.SavedContent != "new\n" || doc.Dirty {
+		t.Fatalf("doc after reload = %+v, want new/clean", doc)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("second CheckDisk = %+v, want nil", ch)
+	}
+}
+
+func TestCheckDiskTouchOnlyIsNoChange(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "same\n")
+	future := time.Now().Add(time.Minute)
+	if err := os.Chtimes(p, future, future); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("CheckDisk after touch-only = %+v, want nil", ch)
+	}
+}
+
+func TestCheckDiskMarksConflictOnDirtyTab(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	m.UpdateContent("a.s", "mine\n")
+	writeWithFutureMtime(t, p, "theirs\n")
+
+	ch := m.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
+		t.Fatalf("CheckDisk = %+v, want DiskConflict", ch)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if doc.Content != "mine\n" || !doc.Conflict {
+		t.Fatalf("doc after conflict = %+v, want mine/Conflict", doc)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("second CheckDisk = %+v, want nil (reported once)", ch)
+	}
+	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
+		t.Fatalf("SaveDocument = %v, want ErrDiskConflict", err)
+	}
+	if raw, _ := os.ReadFile(p); string(raw) != "theirs\n" {
+		t.Fatalf("disk content overwritten: %q", string(raw))
+	}
+	if err := m.OverwriteDocument("a.s"); err != nil {
+		t.Fatalf("OverwriteDocument: %v", err)
+	}
+	doc, _ = m.DocumentByID("a.s")
+	if doc.Conflict || doc.Dirty {
+		t.Fatalf("doc after OverwriteDocument = %+v, want clean/no conflict", doc)
+	}
+	if raw, _ := os.ReadFile(p); string(raw) != "mine\n" {
+		t.Fatalf("disk content after overwrite = %q, want mine", string(raw))
+	}
+}
+
+func TestSaveDetectsChangeBetweenPolls(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	m.UpdateContent("a.s", "mine\n")
+	writeWithFutureMtime(t, p, "theirs\n")
+
+	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
+		t.Fatalf("SaveDocument = %v, want ErrDiskConflict", err)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if !doc.Conflict {
+		t.Fatalf("expected Conflict set on SaveDocument")
+	}
+}
+
+func TestReloadDocumentTakesDiskText(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	m.UpdateContent("a.s", "mine\n")
+	writeWithFutureMtime(t, p, "theirs\n")
+	_ = m.CheckDisk()
+
+	if err := m.ReloadDocument("a.s"); err != nil {
+		t.Fatalf("ReloadDocument: %v", err)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if doc.Content != "theirs\n" || doc.SavedContent != "theirs\n" || doc.Dirty || doc.Conflict {
+		t.Fatalf("doc after ReloadDocument = %+v", doc)
+	}
+
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if err := m.ReloadDocument("a.s"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ReloadDocument deleted file = %v, want ErrNotExist", err)
+	}
+}
+
+func TestCheckDiskDeletedFile(t *testing.T) {
+	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	ch := m.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskDeleted {
+		t.Fatalf("CheckDisk = %+v, want DiskDeleted", ch)
+	}
+	doc, _ := m.DocumentByID("a.s")
+	if !doc.Deleted || !doc.Dirty {
+		t.Fatalf("doc after delete = %+v, want Deleted and Dirty", doc)
+	}
+	if ch := m.CheckDisk(); ch != nil {
+		t.Fatalf("second CheckDisk = %+v, want nil", ch)
+	}
+	if err := m.SaveDocument("a.s"); err != nil {
+		t.Fatalf("SaveDocument to recreate: %v", err)
+	}
+	doc, _ = m.DocumentByID("a.s")
+	if doc.Deleted || doc.Dirty {
+		t.Fatalf("doc after recreate save = %+v, want clean", doc)
+	}
+	if raw, _ := os.ReadFile(p); string(raw) != "orig\n" {
+		t.Fatalf("recreated file = %q, want orig", string(raw))
+	}
+
+	// Restored variant: writing the same text back emits DiskRestored.
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	_ = m.CheckDisk()
+	writeWithFutureMtime(t, p, "orig\n")
+	ch = m.CheckDisk()
+	if len(ch) != 1 || ch[0].Kind != workspace.DiskRestored {
+		t.Fatalf("CheckDisk after restore = %+v, want DiskRestored", ch)
+	}
+	doc, _ = m.DocumentByID("a.s")
+	if doc.Deleted || doc.Dirty {
+		t.Fatalf("doc after restore = %+v, want clean", doc)
 	}
 }
 
