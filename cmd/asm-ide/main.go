@@ -2,7 +2,10 @@
 package main
 
 import (
+	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strings"
@@ -22,6 +25,13 @@ import (
 )
 
 func main() {
+	doctor := flag.Bool("doctor", false, "report toolchain binaries and exit")
+	flag.Parse()
+	if *doctor {
+		os.Exit(runDoctor(os.Stdout))
+	}
+	initialPath := flag.Arg(0)
+
 	go func() {
 		win := new(gioapp.Window)
 		win.Option(
@@ -29,7 +39,7 @@ func main() {
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)
-		if err := run(win); err != nil {
+		if err := run(win, initialPath); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
@@ -37,7 +47,22 @@ func main() {
 	gioapp.Main()
 }
 
-func run(win *gioapp.Window) error {
+// runDoctor prints one line per toolchain binary and returns the process exit
+// code: 1 when any binary is missing or broken, 0 otherwise (a warn is not a failure).
+func runDoctor(w io.Writer) int {
+	code := 0
+	for _, st := range toolchain.Doctor(context.Background()) {
+		if st.Err != nil {
+			code = 1
+			fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, st.Name)
+			continue
+		}
+		fmt.Fprintf(w, "%-4s %-5s %s  %s\n", toolchain.StatusWord(st), st.Name, st.Path, st.Version)
+	}
+	return code
+}
+
+func run(win *gioapp.Window, initialPath string) error {
 	cfgPath, themesDir, pathErr := config.DefaultPaths()
 
 	cfg := config.DefaultConfig()
@@ -75,8 +100,8 @@ func run(win *gioapp.Window) error {
 	} else {
 		ctrl.SetSessionPath(sessionPath)
 	}
-	if len(os.Args) > 1 && strings.TrimSpace(os.Args[1]) != "" {
-		ctrl.OpenPath(os.Args[1])
+	if strings.TrimSpace(initialPath) != "" {
+		ctrl.OpenPath(initialPath)
 	} else {
 		ctrl.RestoreSession()
 	}

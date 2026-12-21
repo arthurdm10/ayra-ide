@@ -1,0 +1,84 @@
+package toolchain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// doctorTimeout bounds each version probe so a hung binary cannot stall --doctor.
+const doctorTimeout = 5 * time.Second
+
+// minGDBMajor is the oldest GDB whose MI3 output the debug engine is tested against.
+const minGDBMajor = 12
+
+var versionRe = regexp.MustCompile(`(\d+)\.\d+`)
+
+// ToolStatus reports one external binary the IDE shells out to.
+type ToolStatus struct {
+	Name    string
+	Path    string // "" when not on PATH
+	Version string // first non-empty line of the version output
+	Err     error  // not found, or the version command failed
+}
+
+// Doctor probes every binary the IDE depends on, in a stable order, so
+// `asm-ide --doctor` can show a missing toolchain without opening a window.
+// NASM is the only tool that takes -v instead of --version.
+func Doctor(ctx context.Context) []ToolStatus {
+	return []ToolStatus{
+		checkTool(ctx, "as", "--version"),
+		checkTool(ctx, "ld", "--version"),
+		checkTool(ctx, "gcc", "--version"),
+		checkTool(ctx, "gdb", "--version"),
+		checkTool(ctx, "nasm", "-v"),
+	}
+}
+
+// StatusWord returns "warn" for a GDB older than minGDBMajor and "ok" otherwise.
+// It is advisory only: an unparsable version or a non-GDB tool is "ok" because
+// the probe already proved the binary runs.
+func StatusWord(st ToolStatus) string {
+	if st.Name != "gdb" {
+		return "ok"
+	}
+	m := versionRe.FindStringSubmatch(st.Version)
+	if m == nil {
+		return "ok"
+	}
+	if major, err := strconv.Atoi(m[1]); err == nil && major < minGDBMajor {
+		return "warn"
+	}
+	return "ok"
+}
+
+func checkTool(ctx context.Context, name string, args ...string) ToolStatus {
+	st := ToolStatus{Name: name}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		st.Err = err
+		return st
+	}
+	st.Path = path
+
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+	if err != nil {
+		st.Err = fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		return st
+	}
+	for line := range strings.Lines(string(out)) {
+		if line = strings.TrimSpace(line); line != "" {
+			st.Version = line
+			return st
+		}
+	}
+	st.Err = errors.New("version command printed nothing")
+	return st
+}
