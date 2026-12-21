@@ -20,6 +20,7 @@ import (
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 )
@@ -109,6 +110,16 @@ type StateSnapshot struct {
 	// Unsaved is non-nil while an action is held back because it would
 	// discard unsaved edits; resolve it with Controller.ResolveUnsaved.
 	Unsaved *UnsavedPrompt
+
+	// Language intelligence & workspace search (Milestone 5).
+	RefSymbol       string
+	References      []lang.Reference
+	RefVersion      uint64
+	SearchQuery     string
+	SearchResults   []lang.FileMatch
+	SearchTruncated bool
+	SearchBusy      bool
+	SearchErr       string
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -195,6 +206,18 @@ type Controller struct {
 
 	pending *pendingAction // action held back by unsaved edits
 	quitOK  bool           // the user already confirmed quitting
+
+	// Language intelligence & workspace search state.
+	refSymbol       string
+	references      []lang.Reference
+	refVersion      uint64
+	searchGen       uint64
+	searchCancel    context.CancelFunc
+	searchQuery     string
+	searchResults   []lang.FileMatch
+	searchTruncated bool
+	searchBusy      bool
+	searchErr       string
 
 	wg sync.WaitGroup
 }
@@ -375,7 +398,15 @@ func (c *Controller) Snapshot() StateSnapshot {
 		DocVersion:    c.docVersion,
 		Unsaved:       c.unsavedPromptLocked(),
 
-		ProgramRunning: c.runCancel != nil,
+		ProgramRunning:  c.runCancel != nil,
+		RefSymbol:       c.refSymbol,
+		References:      slices.Clone(c.references),
+		RefVersion:      c.refVersion,
+		SearchQuery:     c.searchQuery,
+		SearchResults:   slices.Clone(c.searchResults),
+		SearchTruncated: c.searchTruncated,
+		SearchBusy:      c.searchBusy,
+		SearchErr:       c.searchErr,
 	}
 }
 

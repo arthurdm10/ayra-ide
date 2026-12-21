@@ -24,6 +24,11 @@ const (
 	CmdTabClose         CommandID = "tab.close"
 	CmdTabNew           CommandID = "tab.new"
 	CmdSettingsToggle   CommandID = "settings.toggle"
+	CmdGotoDefinition   CommandID = "nav.gotoDefinition"
+	CmdFindReferences   CommandID = "nav.findReferences"
+	CmdFind             CommandID = "edit.find"
+	CmdReplace          CommandID = "edit.replace"
+	CmdWorkspaceSearch  CommandID = "search.workspace"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -54,6 +59,11 @@ var commands = []Command{
 	{CmdTabClose, "Close Tab", "Ctrl+W"},
 	{CmdTabNew, "New Scratch Tab", "Ctrl+N"},
 	{CmdSettingsToggle, "Settings", "Ctrl+,"},
+	{CmdGotoDefinition, "Go to Definition", "F12"},
+	{CmdFindReferences, "Find References", "Shift+F12"},
+	{CmdFind, "Find in File", "Ctrl+F"},
+	{CmdReplace, "Replace in File", "Ctrl+H"},
+	{CmdWorkspaceSearch, "Search in Workspace", "Ctrl+Shift+F"},
 }
 
 // Commands returns a copy of the command table in display order.

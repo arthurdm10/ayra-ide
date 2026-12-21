@@ -22,10 +22,16 @@ Shortcuts work while the code editor has focus. A key fires only with exactly it
 | `Ctrl+W` | Close Tab | `tab.close` |
 | `Ctrl+N` | New Scratch Tab | `tab.new` |
 | `Ctrl+,` | Settings | `settings.toggle` |
+| `F12` | Go to Definition | `nav.gotoDefinition` |
+| `Shift+F12` | Find References | `nav.findReferences` |
+| `Ctrl+F` | Find in File | `edit.find` |
+| `Ctrl+H` | Replace in File | `edit.replace` |
+| `Ctrl+Shift+F` | Search in Workspace | `search.workspace` |
 
 ## Contextual keys
 
-- `Escape` closes Settings and the explorer or unsaved-changes prompts. In Program Input it returns focus to the editor.
+- `Ctrl+Space` triggers code completion manually at the caret.
+- `Escape` closes Completion popup, Settings, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
 
