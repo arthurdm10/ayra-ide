@@ -126,10 +126,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Annotations share GDB's breakpoints
 
-- **Where:** `internal/app/annotations.go`, `syncBreakpoints`.
-- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, installed right after the launch.
-- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the first instruction is not checked, because the program is already stopped there. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. Annotations are installed after the launch, so resuming at once can run past one before it is in place. An annotation refused because a replay was running waits for the next breakpoint change (a `WATCH` refused that way is not retried).
-- **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; install annotations before the first instruction runs.
+- **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
+- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that.
+- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. Removing a watchpoint while a replay runs is refused and the Watches list keeps it.
+- **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; retry refused watchpoint removals as breakpoints are.
 
 ## Annotations are found line by line, in the built file only
 

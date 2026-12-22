@@ -190,7 +190,7 @@ The size report reads the ELF file with `debug/elf` instead of the tools named b
 ### Milestone 10: Deterministic Replay & Decoders — **Complete (2026-12-22)**
 Two scoped deviations: the decoders are read-only, and `LOG` uses the `{expr}` placeholders of breakpoint log messages.
 
-* **Reverse stepping, tier 2:** `rr replay` over the GDB remote protocol (`target extended-remote`), which also unlocks `gdbserver` and `qemu-user`.
+* **Reverse stepping, tier 2:** `rr replay` over the GDB remote protocol (`target extended-remote`). The same transport could drive `gdbserver` and `qemu-user`; neither is shipped or tested.
 * **Bitfield decoders** for `MXCSR` and x87 FCW/FSW.
 * **Source-comment annotations** (`; WATCH`, `; ASSERT`, `; LOG`).
 
