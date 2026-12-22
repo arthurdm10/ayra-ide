@@ -203,7 +203,7 @@ Two scoped deviations: the decoders are read-only, and `LOG` uses the `{expr}` p
 * Windows x64 (`PE64`, MASM and NASM) and macOS backends behind the existing `internal/toolchain` and `internal/debug` interfaces.
 * **Decide first `[new]`:** which debugger each platform uses, and how x86-64 programs are run and debugged on Apple-silicon Macs. Windows goes first; it is where the research found setup pain.
 
-### Milestone 13: Interactive Tutorials & Learner Tools `[new]`
+### Milestone 13: Interactive Tutorials & Learner Tools `[complete 2026-12-22]`
 Placed last for now; it depends only on shipped milestones and can move earlier. Plan: [2026-12-21-interactive-tutorials-engine.md](../plans/2026-12-21-interactive-tutorials-engine.md).
 * **Lessons checked against real state:** a first track of six lessons, each an ordinary project folder verified by Milestone 9's testcase runner, with objectives on program behaviour and debugger state and predict-then-observe prompts.
 * **Run Through This Line and a scratchpad template:** build, launch, run to the caret line and step once, to see one instruction's effect without writing a full program.

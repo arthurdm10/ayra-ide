@@ -151,3 +151,24 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 13, Task 3):** flags text sections whose last instruction is not an unconditional transfer, and straight-line reads of `rcx`/`r11` after `syscall` before they are overwritten.
 - **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
 - **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
+
+## Lesson step and objective IDs are progress keys
+
+- **Where:** `internal/tutorial/progress.go` (`LessonProgress.Passed`, `LessonProgress.Predictions`), `internal/app/tutorial_actions.go`.
+- **What was done (Milestone 13):** saved progress keys entries by `<pack>/<lesson>/<syntax>` and `<stepID>/<objectiveID>`.
+- **Ceiling:** renaming a step or objective ID in a future release orphans that objective's saved progress.
+- **Upgrade path:** add a progress schema migration table when a shipped lesson ID must change.
+
+## Removed lessons leave folders behind
+
+- **Where:** `internal/tutorial/materialize.go`.
+- **What was done (Milestone 13):** lesson workspaces are materialized under `os.UserConfigDir()/asm-ide/lessons/` and never deleted automatically.
+- **Ceiling:** removing or renaming a lesson leaves its old working folder on disk.
+- **Upgrade path:** leave learner edits intact by default, and offer an explicit cleanup command for folders that no longer match any pack.
+
+## Source links are checked only on demand
+
+- **Where:** `internal/tutorial/links_test.go` (`//go:build links`), `Makefile` (`make check-links`).
+- **What was done (Milestone 13):** source and archive URLs are verified via `make check-links` instead of `make ci` so builds stay offline-capable.
+- **Ceiling:** a link can rot between manual `make check-links` runs; archived snapshots mitigate this where available.
+- **Upgrade path:** run `make check-links` in a scheduled CI job that files an issue on failure.

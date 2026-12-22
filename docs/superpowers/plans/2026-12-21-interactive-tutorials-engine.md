@@ -1,9 +1,9 @@
 # Interactive Assembly Tutorials — Implementation Plan
 
 **Date:** 2026-12-21 (revised 2026-12-22)
-**Status:** Draft, revision 2 — Phase 0 (the six lessons) is written and verified; the engine phases are design-level, not yet split into tasks
+**Status:** Complete (2026-12-22) — Phases 0–3 shipped; task breakdown and deviations are in [2026-12-22-milestone-13-tutorials.md](2026-12-22-milestone-13-tutorials.md)
 **Scope:** A first lesson track of six lessons, the minimal engine those lessons need, and three learner features that stand on their own (Run Through This Line + scratchpad, two beginner-mistake lint rules, C snippets as lesson specs).
-**Roadmap:** Milestone 13, the last entry of the milestone roadmap for now. It shares `debug_actions.go`, `toolbar.go` and `commands.go` with Milestone 10, which is in development, so it starts after that milestone merges; it also uses the same GDB expression syntax as Milestone 10's `ASSERT` annotations.
+**Roadmap:** Milestone 13. It depends only on shipped milestones: Milestone 10, which touched the same files, was completed on 2026-12-22, and Milestones 11 and 12 are not prerequisites. It uses the same GDB expression syntax as Milestone 10's `ASSERT` annotations.
 
 ---
 
@@ -72,7 +72,7 @@ Authoring conventions:
 
 * **C as the spec.** Where a task has a natural high-level form, the step shows it as a fenced `c` block ("write the assembly for this loop"). The renderer treats every fenced block as monospace text, so this is a convention, not a feature.
 * **Bug hunts over tours.** A broken program plus failing tests teaches the debugger better than "click Step three times".
-* **`ASSERT` comments are welcome in starter files** once Milestone 10 lands (`; ASSERT $rax == 42`). They make a starter program self-checking during a debug session with no lesson-engine code. Lesson markers (`; @loop`) cannot collide with them: an annotation must start with an upper-case `WATCH`, `ASSERT` or `LOG`.
+* **`ASSERT` comments are welcome in starter files** (`; ASSERT $rax == 42`). They make a starter program self-checking during a debug session with no lesson-engine code. Lesson markers (`; @loop`) cannot collide with them: an annotation must start with an upper-case `WATCH`, `ASSERT` or `LOG`.
 
 **Exit check for Phase 0:** for every lesson, `asm-ide --grade --tests <lesson>/tests <lesson>/solution` passes and the same command on the starter files fails; and every lesson lists at least one source with every field filled. No new Go code is needed to run it.
 
@@ -104,7 +104,7 @@ internal/tutorial/builtin/first-steps/
 
 `.gitignore` ignores `*.out` everywhere except under `testdata/`, which would silently drop every lesson's expected-output fixture. Phase 0 adds the exception `!internal/tutorial/builtin/**/*.out`.
 
-The schema below is provisional until Phase 0 is done; it holds only what the six lessons use.
+The schema below holds only what the six lessons use.
 
 ```go
 // Pack is an embedded collection of lessons.

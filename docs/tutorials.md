@@ -17,6 +17,11 @@ Click **Learn** in the toolbar (or run **Open Lessons (Learn)** from the Command
 
 The last step of every lesson lists the public references that informed it, along with author, license, URL, and a **Copy link** button.
 
+## Predictions, highlights, and panel callouts
+
+- **Predictions:** When a step asks you to predict a register value or whether a jump will be taken, the prompt appears in the Learn tab once the debugger pauses on that line (`ask_at`). Value predictions accept decimal or `0x` hexadecimal 64-bit integers (`010` is ten, not octal; `-1` equals `0xffffffffffffffff`); branch predictions offer **Taken** and **Not taken**. The objective ticks when the debugger reaches the reveal stop, whether your prediction was right or wrong, and shows `You predicted <answer>. Actual: <actual>` followed by the explanation. Stepping past the line unanswered or ending the session before reveal displays `Restart or reverse-step to answer first`.
+- **Line highlights and panel callouts:** Active step highlight anchors draw a tinted background and accent border on the target line in the editor (`asm-tutorial` decorations), following their comment marker or label across edits. When a step specifies a target panel (`editor`, `registers`, `stack`, `memory`, or `console`) that does not currently hold focus, ASM-IDE draws a steady 2 dp accent border and a `Step target` badge (such as `Step target: Stack`) without moving focus or switching tabs for you.
+
 ## Run Through This Line and the scratchpad
 
 - **Run Through This Line (`Ctrl+Enter`, `debug.runThroughLine`):** Put the caret on any instruction (or a label/comment above one) and press `Ctrl+Enter`. ASM-IDE builds and relaunches the program, runs to that instruction, and steps over it once so the register changes and flag explainer show exactly what that line did.
