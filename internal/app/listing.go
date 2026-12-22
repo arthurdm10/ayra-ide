@@ -1,0 +1,64 @@
+package app
+
+import (
+	"os"
+
+	"asm-ide/internal/toolchain"
+)
+
+// maxListingBytes caps the listing file read after a build; a macro-heavy
+// source can make the assembler write far more than the editor can show.
+const maxListingBytes = 16 << 20
+
+// builtListing is the machine code of the last successful build. text is the
+// source the assembler read: Snapshot offers lines only while the document
+// still holds exactly that text, so edits hide stale bytes at once.
+type builtListing struct {
+	docID string
+	text  string
+	lines map[int][]byte // 1-based line -> bytes; shared read-only with snapshots
+}
+
+// ToggleListing shows or hides the machine-code bytes column. The bytes are
+// parsed on every build, so toggling needs no rebuild. Not persisted.
+func (c *Controller) ToggleListing() {
+	c.mu.Lock()
+	c.showListing = !c.showListing
+	c.mu.Unlock()
+	c.notify()
+}
+
+// loadListing parses the assembler listing br left for the document plan
+// built. It reads files, so call it without holding c.mu, and before br is
+// cleaned up. It returns nil when the build has no usable listing.
+func loadListing(plan buildPlan, br *toolchain.BuildResult) *builtListing {
+	if br == nil || br.ListingPath == "" || plan.DocID == "" {
+		return nil
+	}
+	text := plan.Req.Source
+	if text == "" {
+		b, err := readCapped(plan.Req.SourcePath)
+		if err != nil {
+			return nil
+		}
+		text = string(b)
+	}
+	lst, err := readCapped(br.ListingPath)
+	if err != nil {
+		return nil
+	}
+	lines := toolchain.ParseListing(br.Assembler, string(lst), text)
+	if len(lines) == 0 {
+		return nil
+	}
+	return &builtListing{docID: plan.DocID, text: text, lines: lines}
+}
+
+func readCapped(path string) ([]byte, error) {
+	if st, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if st.Size() > maxListingBytes {
+		return nil, os.ErrInvalid
+	}
+	return os.ReadFile(path)
+}

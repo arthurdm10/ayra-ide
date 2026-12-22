@@ -58,6 +58,7 @@ func (s *Shell) rehighlight() {
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	s.covGutter.SetLines(snap.CoverageLines)
+	s.lstGutter.SetListing(snap.ShowListing, snap.Listing)
 	tabItems := make([]components.TabItem, len(snap.Tabs))
 	for i, tab := range snap.Tabs {
 		tabItems[i] = components.TabItem{

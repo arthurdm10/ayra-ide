@@ -63,6 +63,7 @@ type Shell struct {
 	bpGutter   *BreakpointGutter
 	diagGutter *DiagnosticGutter
 	covGutter  *CoverageGutter
+	lstGutter  *ListingGutter
 	settings   *SettingsModal
 	palette    *CommandPalette
 	bpDialog   *BreakpointDialog
@@ -265,6 +266,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	bpGutter := NewBreakpointGutter(ctrl, th)
 	diagGutter := NewDiagnosticGutter(th)
 	covGutter := NewCoverageGutter(th)
+	listingGutter := NewListingGutter()
 
 	ed := gvwidget.NewEditor(th.Material)
 	ed.WithOptions(
@@ -272,6 +274,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		gvcode.WithGutter(bpGutter),
 		gvcode.WithGutter(diagGutter),
 		gvcode.WithGutter(covGutter),
+		gvcode.WithGutter(listingGutter),
 		gvcode.WithGutterGap(unit.Dp(8)),
 	)
 
@@ -311,6 +314,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		bpGutter:     bpGutter,
 		diagGutter:   diagGutter,
 		covGutter:    covGutter,
+		lstGutter:    listingGutter,
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		bpDialog:     NewBreakpointDialog(),
@@ -831,6 +835,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdSetNextInstruction:
 		line0, _ := s.editor.CaretPos()
 		s.ctrl.SetNextInstructionAtLine(s.loadedTabID, line0)
+	case app.CmdToggleListing:
+		s.ctrl.ToggleListing()
 	case app.CmdToggleABICheck:
 		s.ctrl.ToggleABICheck()
 	case app.CmdToggleSyscallCatch:

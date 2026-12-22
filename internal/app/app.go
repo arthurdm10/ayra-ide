@@ -115,6 +115,12 @@ type StateSnapshot struct {
 	BreakpointCheck BreakpointCheck
 	ABICheck        bool // the System V ABI checker reports violations (default true, not persisted)
 
+	// ShowListing is the machine-code bytes toggle. Listing maps 1-based lines
+	// of the active document to the bytes the assembler emitted; it is nil
+	// unless the document is the last one built and is unedited since.
+	ShowListing bool
+	Listing     map[int][]byte
+
 	// CoverageLines holds the active document's 1-based lines the debugger has
 	// stopped on; CoverageCount is its size.
 	CoverageLines map[int]bool
@@ -219,6 +225,8 @@ type Controller struct {
 	historyCursor int // -1 = live state, else the History index shown read-only
 	showInlays    bool
 	abiCheck      bool // log System V ABI findings (not persisted)
+	showListing   bool // show machine-code bytes in the editor (not persisted)
+	listing       *builtListing
 	breakCheck    BreakpointCheck
 	breakCheckSeq uint64
 
@@ -390,6 +398,10 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeRel = active.RelPath
 		activeContent = active.Content
 	}
+	var listing map[int][]byte
+	if l := c.listing; l != nil && l.docID == activeID && l.text == activeContent {
+		listing = l.lines
+	}
 	activeLine := 0
 	if c.debugState == DebugStopped && activeID != "" && activeID == c.stopDocID {
 		activeLine = c.activeLine
@@ -468,6 +480,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		HistoryInlays:      historyInlays,
 		ShowInlays:         c.showInlays,
 		ABICheck:           c.abiCheck,
+		ShowListing:        c.showListing,
+		Listing:            listing,
 		BreakpointOpts:     maps.Clone(c.breakpoints[activeID]),
 		BreakpointCheck:    c.breakCheck,
 		CoverageLines:      c.coverage.lines(activeID),

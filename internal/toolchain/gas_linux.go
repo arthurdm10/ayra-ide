@@ -93,6 +93,7 @@ func buildELF64(
 	}
 	objPath := filepath.Join(workDir, "main.o")
 	binPath := filepath.Join(workDir, "main")
+	lstPath := filepath.Join(workDir, "main.lst")
 
 	incDirs := resolveIncludeDirs(req)
 	if bundledDir, err := materializeBundledIncludes(workDir); err == nil {
@@ -104,6 +105,7 @@ func buildELF64(
 	asmArgs := make([]string, 0, len(baseAsmArgs)+len(includeArgs)+len(req.ExtraAsm)+3)
 	asmArgs = append(asmArgs, baseAsmArgs...)
 	asmArgs = append(asmArgs, includeArgs...)
+	asmArgs = append(asmArgs, listingArgs(kind, lstPath)...)
 	asmArgs = append(asmArgs, req.ExtraAsm...)
 	asmArgs = append(asmArgs, "-o", objPath, srcPath)
 
@@ -162,14 +164,29 @@ func buildELF64(
 		size = st.Size()
 	}
 
+	if _, err := os.Stat(lstPath); err != nil {
+		lstPath = ""
+	}
+
 	succeeded = true
 	return &BuildResult{
-		Assembler:  kind,
-		WorkDir:    workDir,
-		SourcePath: srcPath,
-		BinaryPath: binPath,
-		BinarySize: size,
-		BuildLog:   asmOut.String() + ldOut.String(),
-		BuildTime:  time.Since(start),
+		Assembler:   kind,
+		WorkDir:     workDir,
+		SourcePath:  srcPath,
+		BinaryPath:  binPath,
+		BinarySize:  size,
+		BuildLog:    asmOut.String() + ldOut.String(),
+		BuildTime:   time.Since(start),
+		ListingPath: lstPath,
 	}, nil
+}
+
+// listingArgs are the assembler flags that write a listing to path.
+// --listing-lhs-width=4 and --listing-cont-lines=8 make GAS print up to 16
+// bytes per row and 8 continuation rows (144 bytes per source line).
+func listingArgs(kind Kind, path string) []string {
+	if kind == KindNASM {
+		return []string{"-l", path}
+	}
+	return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8"}
 }

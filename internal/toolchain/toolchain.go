@@ -60,6 +60,9 @@ type BuildResult struct {
 	BinarySize int64
 	BuildLog   string
 	BuildTime  time.Duration
+	// ListingPath is the assembler listing inside WorkDir, which ParseListing
+	// turns into per-line machine-code bytes. It is empty when the build failed.
+	ListingPath string
 }
 
 // Cleanup removes the temporary build directory created for this build result.

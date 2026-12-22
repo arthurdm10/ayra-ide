@@ -585,3 +585,36 @@ func TestBuildDiagnosticsFromRealTools(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildWritesListing(t *testing.T) {
+	for _, backend := range []toolchain.Backend{toolchain.GASBackend{}, toolchain.NASMBackend{}} {
+		t.Run(string(backend.Kind()), func(t *testing.T) {
+			if !backend.Available() {
+				t.Skipf("%s not available on PATH", backend.Kind())
+			}
+			src := toolchain.DefaultSource(backend.Kind())
+			br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: src})
+			if err != nil {
+				t.Fatalf("Build: %v\n%s", err, br.BuildLog)
+			}
+			t.Cleanup(func() { _ = br.Cleanup() })
+
+			if br.ListingPath == "" || filepath.Dir(br.ListingPath) != br.WorkDir {
+				t.Fatalf("ListingPath = %q, want a file inside WorkDir %q", br.ListingPath, br.WorkDir)
+			}
+			text, err := os.ReadFile(br.ListingPath)
+			if err != nil || len(text) == 0 {
+				t.Fatalf("listing unreadable or empty: %v", err)
+			}
+			if got := toolchain.ParseListing(backend.Kind(), string(text), src); len(got) == 0 {
+				t.Fatalf("ParseListing found no bytes in the listing:\n%s", text)
+			}
+			if err := br.Cleanup(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(br.ListingPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("listing survived Cleanup: %v", err)
+			}
+		})
+	}
+}

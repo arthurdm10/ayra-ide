@@ -56,6 +56,12 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		srcPath = br.SourcePath
 	}
 
+	// Both read files, so they run before the lock; the listing must also be
+	// read before the caller cleans the build directory up.
+	var listing *builtListing
+	if buildErr == nil {
+		listing = loadListing(plan, br)
+	}
 	// Lint before locking: the workspace index may read the disk.
 	var unreferenced []lang.Symbol
 	if plan.DocID != "" {
@@ -125,6 +131,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		logLines = append(logLines, row)
 	}
 
+	c.listing = listing
 	c.diags = diags
 	c.diagCursor = -1
 	c.diagVersion++

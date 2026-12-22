@@ -1,0 +1,132 @@
+package toolchain
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The fixtures under testdata/listing were produced by assembling the
+// sibling source with the flags buildELF64 passes, next to a three-line
+// inc.inc (NASM: a label, `nop`, `mov eax, 7`) and a two-line inc.s (GAS:
+// `nop`, `mov eax, 7`):
+//
+//	nasm -Xgnu -f elf64 -g -F dwarf -l nasm.lst -o n.o nasm.asm
+//	as --64 -g -aln=gas.lst --listing-lhs-width=4 --listing-cont-lines=8 -o g.o gas.s
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/listing/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func hexBytes(s string) []byte {
+	var out []byte
+	for f := range strings.FieldsSeq(s) {
+		var b byte
+		for _, c := range f {
+			b = b<<4 | byte(strings.IndexRune("0123456789ABCDEF", c))
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func wantBytes(t *testing.T, got map[int][]byte, line int, hex string) {
+	t.Helper()
+	if want := hexBytes(hex); !slices.Equal(got[line], want) {
+		t.Errorf("line %d = % X, want % X", line, got[line], want)
+	}
+}
+
+func TestParseListingNASM(t *testing.T) {
+	t.Parallel()
+	got := ParseListing(KindNASM, fixture(t, "nasm.lst"), fixture(t, "nasm.asm"))
+	wantBytes(t, got, 7, "68 69 0A")
+	wantBytes(t, got, 11, "48 BF 88 77 66 55 44 33 22 11") // continuation joined
+	wantBytes(t, got, 12, "48 8D 35 00 00 00 00")          // relocation brackets stripped
+	wantBytes(t, got, 13, "00")                            // <rep 4h> keeps the bytes once
+	if _, ok := got[10]; ok {
+		t.Errorf("label-only line 10 has bytes % X", got[10])
+	}
+}
+
+func TestParseListingGAS(t *testing.T) {
+	t.Parallel()
+	got := ParseListing(KindGAS, fixture(t, "gas.lst"), fixture(t, "gas.s"))
+	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
+	wantBytes(t, got, 8, "B8 3C 00 00 00")
+	if want := []byte("012345678901234567890123456789"); !slices.Equal(got[9], want) {
+		t.Errorf("line 9 = %q, want the 30 ascii bytes %q", got[9], want)
+	}
+	if len(got[3]) != 40 {
+		t.Errorf("line 3 has %d bytes, want 40 (continuation rows joined)", len(got[3]))
+	}
+	wantBytes(t, got, 11, "0F 05")
+}
+
+func TestParseListingMacroBytesGoToInvocation(t *testing.T) {
+	t.Parallel()
+	got := ParseListing(KindNASM, fixture(t, "nasm.lst"), fixture(t, "nasm.asm"))
+	wantBytes(t, got, 15, "B8 3C 00 00 00 BF 00 00 00 00 0F 05")
+	for _, line := range []int{2, 3, 4} {
+		if b, ok := got[line]; ok {
+			t.Errorf("macro definition line %d has bytes % X, want none", line, b)
+		}
+	}
+}
+
+func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
+	t.Parallel()
+	nasmSrc, gasSrc := fixture(t, "nasm.asm"), fixture(t, "gas.s")
+	nasm := ParseListing(KindNASM, fixture(t, "nasm.lst"), nasmSrc)
+	gas := ParseListing(KindGAS, fixture(t, "gas.lst"), gasSrc)
+	for name, m := range map[string]map[int][]byte{"nasm": nasm, "gas": gas} {
+		for line, b := range m {
+			if slices.Equal(b, []byte{0x90}) || slices.Equal(b, hexBytes("B8 07 00 00 00")) {
+				t.Errorf("%s line %d = % X, which belongs to the included file", name, line, b)
+			}
+		}
+	}
+	if _, ok := nasm[14]; ok {
+		t.Error("nasm %include line 14 has bytes")
+	}
+
+	edited := strings.Replace(gasSrc, "mov eax, 60", "mov eax, 61", 1)
+	got := ParseListing(KindGAS, fixture(t, "gas.lst"), edited)
+	if _, ok := got[8]; ok {
+		t.Errorf("edited line 8 still has bytes % X", got[8])
+	}
+	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
+	wantBytes(t, got, 11, "0F 05")
+}
+
+func TestParseListingEmpty(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []Kind{KindNASM, KindGAS} {
+		if got := ParseListing(kind, "", "ret\n"); got == nil || len(got) != 0 {
+			t.Errorf("%s: empty listing = %v, want an empty map", kind, got)
+		}
+		junk := "     1 0000\n   7 0000 48BF88\nabc\n\n     3 00000000 48B\n   9      zz\n"
+		if got := ParseListing(kind, junk, "ret\n"); len(got) != 0 {
+			t.Errorf("%s: truncated rows produced %v", kind, got)
+		}
+	}
+}
+
+func TestParseListingRejectsRestartedNumbering(t *testing.T) {
+	t.Parallel()
+	// The included file's first line has the same text as line 1 of the main
+	// source, so only the line-number order tells them apart.
+	src := "nop\n.include \"x\"\nret\n"
+	lst := "   1 0000 90       \tnop\n" +
+		"   2                  \t.include \"x\"\n" +
+		"   1 0001 90       \tnop\n" +
+		"   3 0002 C3       \tret\n"
+	got := ParseListing(KindGAS, lst, src)
+	wantBytes(t, got, 1, "90")
+	wantBytes(t, got, 3, "C3")
+}

@@ -351,3 +351,22 @@ func TestFormatDocumentCommandFormatsLoadedTab(t *testing.T) {
 		t.Fatalf("editor text = %q, want %q (the editor must reload)", got, want)
 	}
 }
+
+func TestToggleMachineCodeCommandTogglesListing(t *testing.T) {
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(shell.Close)
+
+	var router input.Router
+	var ops op.Ops
+	gtx := newTestLayoutContext(&ops, &router, 1280, 800)
+	shell.dispatch(gtx, app.CmdToggleListing, ctrl.Snapshot())
+	if !ctrl.Snapshot().ShowListing {
+		t.Fatal("ShowListing = false after Toggle Machine-Code Bytes")
+	}
+	shell.dispatch(gtx, app.CmdToggleListing, ctrl.Snapshot())
+	if ctrl.Snapshot().ShowListing {
+		t.Fatal("ShowListing = true after toggling twice")
+	}
+}
