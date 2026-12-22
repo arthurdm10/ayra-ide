@@ -1,10 +1,13 @@
 package toolchain_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 )
 
@@ -43,6 +46,36 @@ func TestScratchTemplatesRun(t *testing.T) {
 			}
 			if rr.ExitCode != 0 {
 				t.Fatalf("ExitCode(%q) = %d, want 0", tc.id, rr.ExitCode)
+			}
+		})
+	}
+}
+
+func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
+	for _, tpl := range toolchain.Templates() {
+		t.Run("template/"+tpl.ID, func(t *testing.T) {
+			idx := lang.BuildWorkspaceIndex(map[string]string{tpl.DefaultFile: tpl.Source}, []string{tpl.DefaultFile})
+			if got := idx.BeginnerMistakes(tpl.DefaultFile); len(got) > 0 {
+				t.Fatalf("template %q produced beginner mistakes: %+v", tpl.ID, got)
+			}
+		})
+	}
+	matches, err := filepath.Glob(filepath.Join("..", "tutorial", "builtin", "first-steps", "*", "gas", "solution", "main.s"))
+	if err != nil {
+		t.Fatalf("glob solutions: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Fatal("found no first-steps lesson solution main.s files")
+	}
+	for _, path := range matches {
+		t.Run("solution/"+filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": string(data)}, []string{"main.s"})
+			if got := idx.BeginnerMistakes("main.s"); len(got) > 0 {
+				t.Fatalf("solution %s produced beginner mistakes: %+v", path, got)
 			}
 		})
 	}

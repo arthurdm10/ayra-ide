@@ -144,3 +144,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 13, Task 1):** every press rebuilds and relaunches the program, runs to the instruction at or below the caret, and steps over it once.
 - **Ceiling:** side effects repeat on every press (for example, `write` prints again), and latency includes a build plus a GDB launch.
 - **Upgrade path:** keep the session alive and inject the assembled bytes instead of relaunching.
+
+## Beginner lint is a straight-line heuristic
+
+- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`).
+- **What was done (Milestone 13, Task 3):** flags text sections whose last instruction is not an unconditional transfer, and straight-line reads of `rcx`/`r11` after `syscall` before they are overwritten.
+- **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
+- **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
