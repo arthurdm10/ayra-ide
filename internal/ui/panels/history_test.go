@@ -102,7 +102,9 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	pushStop(t, ts, debug.Snapshot{Line: 4, RIP: 0x401003, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 4)
 	run(app.CmdReverseStepInto)
 	waitForCondition(t, 2*time.Second, "reverse step", func() bool { return ts.dbg.steps.Load() == 1 })
-	pushStop(t, ts, debug.Snapshot{Line: 5, RIP: 0x401004, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 5)
+	// The reverse step reports its own stop; wait for it, or it races the next one.
+	waitForCondition(t, 2*time.Second, "reverse stop", func() bool { return len(ts.ctrl.Snapshot().History) == 5 })
+	pushStop(t, ts, debug.Snapshot{Line: 5, RIP: 0x401004, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 6)
 	s.btnRevNext.Click()
 	ts.frame()
 	waitForCondition(t, 2*time.Second, "reverse next", func() bool { return ts.dbg.nexts.Load() == 1 })
