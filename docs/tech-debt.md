@@ -47,10 +47,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing.
 - **Upgrade path:** allow a second chord per command in `Binding`, then bind `Ctrl+Shift+=` (reported as `Ctrl+Shift++`) to the same command.
 
-## Rename Symbol leaves other unsaved tabs as they are
+## Rename Symbol leaves every changed file as an unsaved tab
 
 - **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
 - **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
 - **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. The disk cache is not refreshed by a rename, so a file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging.
 - **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
+
+## ABI checker only sees single-stepped calls
+
+- **Where:** `internal/debug/shadow_stack.go`, `internal/debug/abi.go`.
+- **What was done (Milestone 9a, Task 1):** the shadow call stack pushes a frame when a `call` is stepped and checks callee-saved registers and stack alignment when its `ret` is stepped.
+- **Ceiling:** `Continue`, Run to Cursor, reverse execution and GDB console commands clear the shadow stack, so calls made during them are not checked, and the Console says so once. The checker toggle is not persisted.
+- **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
 

@@ -15,7 +15,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 7 Complete)
+## Current Status (Milestone 9a Complete)
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
@@ -29,6 +29,7 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 
 * **Accessibility & Keymaps (Milestone 6):** `ui_scale` scales the whole layout and persists with `Ctrl+=` / `Ctrl+-` / `Ctrl+0`; `reduce_motion` keeps carets steady; `dim_unfocused` recedes unfocused panel headers; every panel is reachable by keyboard (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`, `Escape` back to the editor); a Command Palette (`Ctrl+Shift+P`) reaches every command; and `vscode`, `jetbrains` and `gdb` keymap presets are selectable in Settings. See [Keyboard Shortcuts](docs/shortcuts.md).
 * **Live Editing, SIMD, Watchpoints, Syscalls, Crash Explainer & I/O Includes (Milestone 7):** Live GPR/flag/memory/PC editing while paused, lane-typed `XMM`/`YMM`/`ZMM` SIMD inspector with live lane edits, typed hardware watchpoints enforcing the x86-64 4-register (`DR0`–`DR3`) limit, syscall catchpoints with Continue until Syscall / Call, plain-language crash diagnostics from `$_siginfo` + `/proc/<pid>/maps`, and bundled dual-syntax `io64.inc` / `io64.s` includes. See [Configuration Reference](docs/configuration.md) and [Keyboard Shortcuts](docs/shortcuts.md).
+* **Correctness & Workflow (Milestone 9a):** a runtime System V ABI checker that flags clobbered callee-saved registers and misaligned calls while you single-step; a breakpoint dialog with conditions, skip counts, a disabled state (`◆`) and `{expr}` log messages with live validation; workspace-wide Rename Symbol, unreferenced-label build warnings and a column-aligning Format Document; and an optional machine-code bytes column from the assembler listing. Keys and command IDs are in [Keyboard Shortcuts](docs/shortcuts.md); the formatter rules are in [Configuration Reference](docs/configuration.md).
 
 ### Accessibility Scope
 

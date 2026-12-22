@@ -50,6 +50,7 @@ Originally observed on GNU GDB 18.1 only, against one GAS-built static non-PIE `
   * *Set Next Instruction:* `-gdb-set var $pc=0xADDR` plus a manual state refresh. `-exec-jump` resumes execution.
   * *Register writes:* `-data-evaluate-expression "$rax=..."` / `-gdb-set var`. `-data-write-register-values` works but is undocumented.
   * *After any `^error` from `-exec-*`:* assume still stopped and re-query `$pc`. `*stopped` may arrive without a `reason`; `frame.addr` is authoritative.
+* **Logpoints (`dprintf`, verified 2026-12-21 on GDB 12.1–18.1):** `-dprintf-insert` takes the format and arguments as separate MI arguments. When an argument fails to evaluate at hit time (for example an unknown symbol), GDB prints the error on its log stream and stops the thread with no `*stopped` record, so the session looks like it is still running. The engine reacts to that `&` error text while the target is running: it confirms the stop with `-thread-info` and publishes a synthesized `*stopped,reason="logpoint-error"` at the logpoint, and drops the real `*stopped` if one does arrive.
 * **Safety hazard:** GDB accepts mid-instruction address breakpoints and patches `0xCC` into operands. Address breakpoints must be limited to instruction starts from `-data-disassemble -- 2|5`.
 
 ### 2. Toolkit limits (checked in the module source)
@@ -170,6 +171,8 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Exit check:** step backward across a `call`/`ret` pair and see registers restored; hitting the record cap degrades to read-only history with a message.
 
 ### Milestone 9: Correctness, Workflow & Headless Tools
+*Planned as 9a (ABI checker, breakpoint pipeline, refactoring and listings — complete 2026-12-21) and 9b (headless snapshots, testcase runner and grader, size report).*
+
 * **Runtime SysV ABI checker:** snapshot callee-saved registers and `rsp` at `call`; flag clobbers and 16-byte misalignment at `ret`. Depends on the shadow-call-stack gate.
 * **Breakpoint pipeline dialog:** conditions, hit counts, disabled breakpoints (`◆` gutter marker, moved from Milestone 3b), and logging actions (`dprintf`) with live validation.
 * **Refactoring and listings:** workspace label rename, unreferenced-label warnings, column-aligning formatter, inline machine-code bytes from `nasm -l` / `as -a`.
