@@ -170,8 +170,10 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Register-pointer memory coloring** for `rsp`, `rbp`, `rsi`, `rdi` in the hex view.
 * **Exit check:** step backward across a `call`/`ret` pair and see registers restored; hitting the record cap degrades to read-only history with a message.
 
-### Milestone 9: Correctness, Workflow & Headless Tools
-*Planned as 9a (ABI checker, breakpoint pipeline, refactoring and listings — complete 2026-12-21) and 9b (headless snapshots, testcase runner and grader, size report).*
+### Milestone 9: Correctness, Workflow & Headless Tools — **Complete (2026-12-22)**
+*Planned as 9a (ABI checker, breakpoint pipeline, refactoring and listings — complete 2026-12-21) and 9b (headless snapshots, testcase runner and grader, size report — complete 2026-12-22).*
+
+The size report reads the ELF file with `debug/elf` instead of the tools named below: `nm -S` reports no size for assembly labels, and `ld -Map` adds nothing for single-object programs.
 
 * **Runtime SysV ABI checker:** snapshot callee-saved registers and `rsp` at `call`; flag clobbers and 16-byte misalignment at `ret`. Depends on the shadow-call-stack gate.
 * **Breakpoint pipeline dialog:** conditions, hit counts, disabled breakpoints (`◆` gutter marker, moved from Milestone 3b), and logging actions (`dprintf`) with live validation.

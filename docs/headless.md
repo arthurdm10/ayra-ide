@@ -1,0 +1,106 @@
+# Command Line (No Window)
+
+`asm-ide` has three modes that never open a window and need no display server. Flags go before the file or directory.
+
+```bash
+asm-ide --headless --break 12 --mem result prog.asm          # one debug snapshot
+asm-ide --grade --tests tests/ --format text submissions/    # batch grading
+asm-ide --size --format text prog.s                          # section and symbol sizes
+```
+
+`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm` overrides that.
+
+Results go to stdout and messages to stderr.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | The program, build or a testcase failed |
+| `2` | Usage or I/O error |
+
+## `--headless FILE`
+
+Builds `FILE`, runs it under GDB and prints one snapshot. The file's directory is opened as the workspace, so its [`.asmide.json`](configuration.md#project-configuration-asmidejson) applies.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--break 4,9` | none | Breakpoint lines; the program runs to the first one reached |
+| `--steps N` | `0` | Single instructions to execute after the stop |
+| `--until-exit` | off | Run to the entry of `exit` / `exit_group`; not with `--break` |
+| `--stdin FILE` | empty | Program input, followed by end-of-file |
+| `--mem EXPR` | none | Memory to include: a register, address, `reg+n` or symbol |
+| `--mem-len N` | `128` | Bytes of memory, 1 to 4096 |
+| `--format` | `json` | `json` or `text` |
+| `--timeout SEC` | `10` | Limit for the whole run |
+
+With none of `--break`, `--steps` and `--until-exit`, the snapshot is the state before the first instruction.
+
+The exit code is `1` when the build or launch fails, the run times out, the program crashes, or it ends before the requested stop. The snapshot at that moment is still written; a build failure lists its `diagnostics`.
+
+### Snapshot Schema
+
+`schema` is `1`. Changing or removing a field bumps it.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema` | number | Schema version |
+| `assembler` | string | `gas` or `nasm` |
+| `syntax` | string | `intel` or `att` |
+| `state` | string | `idle`, `starting`, `stopped` or `running` |
+| `status` | string | Status-bar text |
+| `stop_reason` | string | `entry` or GDB's reason, such as `breakpoint-hit` (omitted when empty) |
+| `signal` | string | Signal name (omitted when empty) |
+| `file`, `line` | string, number | Source position of the stop, 1-based (omitted when unknown) |
+| `instruction` | string | Instruction at RIP (omitted when empty) |
+| `registers` | array | `name` (lower case), `value`, `changed` (omitted when false) |
+| `flags` | array | `name`, `set` |
+| `stack` | array | `offset` from RSP, `address`, `value`, `symbol` (omitted when empty) |
+| `memory` | object | `expr`, `address`, `bytes`, `error`; present only with `--mem` |
+| `diagnostics` | array | `file`, `line`, `col`, `severity` (`error` or `warning`), `message` |
+| `console` | array | Console lines, including program output and echoed input |
+
+64-bit values (`value`, `address`) are strings of `0x` plus 16 lowercase hex digits, because JSON numbers lose precision above 2^53. `bytes` is one string with two hex digits per byte and `??` for a byte that could not be read.
+
+## `--grade --tests TESTS_DIR PROGRAMS_DIR`
+
+Builds every `.s`, `.S`, `.asm` and `.nasm` file directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` does not affect the build. A build failure or a timeout is that program's result; grading continues.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--tests DIR` | required | Testcase directory |
+| `--timeout SEC` | `5` | Limit per testcase |
+| `--format` | `json` | `json` or `text` |
+| `--dump` | off | Add each case's final registers and memory |
+| `--mem EXPR`, `--mem-len N` | none, `128` | Memory section of the dump |
+
+### Testcases
+
+Each `NAME.out` file in the testcase directory is one testcase. `NAME.in` (optional) is the program's stdin and `NAME.exit` (optional, default `0`) the expected exit code. Stdout must match byte for byte. See [Testcase Layout](configuration.md#testcase-layout).
+
+A failed case's `diff` joins these with `; `:
+
+| Message | Cause |
+| --- | --- |
+| `timed out after 5s` | Nothing else is compared |
+| `output exceeded 1 MiB` | Stdout is not compared |
+| `stdout: missing final newline` / `unexpected final newline` | The only difference |
+| `stdout line N: expected "a", got "b"` | First differing line (`end of output` for a missing side) |
+| `exit code: expected 0, got -1 (killed by a signal)` | Wrong exit status |
+
+### Report Schema
+
+`schema`, `passed_programs`, `total_programs` and `programs`. Each program has `file`, `assembler`, `build_ok`, `build_log` (on failure), `passed`, `total` and `cases`. Each case has `name`, `pass`, `exit_code`, `want_exit`, `duration_ms`, and when they apply `timed_out`, `truncated`, `diff`, `final` (a snapshot, with `--dump`) or `final_error`. A program passes when it builds and every case passes.
+
+## `--size FILE`
+
+Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) and symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.asmide.json` does not affect the build.
+
+Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent. The IDE command `Show Size Report` prints the same tables in the Console.
+
+## Limits
+
+- Under the debugger (`--headless`, `--dump`) stdin is typed into a terminal: a line longer than 4095 bytes is cut, control characters such as `^C` and `^D` act as keys, and input is echoed into `console`.
+- `--until-exit` and `--dump` stop at every system call, so a program that makes thousands of them needs a larger `--timeout`.
+- Stdout and stderr are each capped at 1 MiB; the console keeps the last 400 lines.
+- A memory dump is at most 4096 bytes.
+- The "final state" is the entry of `exit` / `exit_group`, or the crash stop.

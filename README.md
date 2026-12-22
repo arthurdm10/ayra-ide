@@ -15,11 +15,11 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 9a Complete)
+## Current Status (Milestone 9 Complete)
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
-* **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
+* **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.asmide.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
 * **Resizable Splits & Syntax-Flavor Indicator:** Draggable horizontal and vertical split panes across Explorer, Editor, Inspector, and Console, plus a persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 * **Themes, Typography & Accessibility:** 6 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `cvd-safe-dark`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
@@ -30,6 +30,7 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **Accessibility & Keymaps (Milestone 6):** `ui_scale` scales the whole layout and persists with `Ctrl+=` / `Ctrl+-` / `Ctrl+0`; `reduce_motion` keeps carets steady; `dim_unfocused` recedes unfocused panel headers; every panel is reachable by keyboard (`Ctrl+F6`, `Ctrl+Alt+G/K/M/D`, `Escape` back to the editor); a Command Palette (`Ctrl+Shift+P`) reaches every command; and `vscode`, `jetbrains` and `gdb` keymap presets are selectable in Settings. See [Keyboard Shortcuts](docs/shortcuts.md).
 * **Live Editing, SIMD, Watchpoints, Syscalls, Crash Explainer & I/O Includes (Milestone 7):** Live GPR/flag/memory/PC editing while paused, lane-typed `XMM`/`YMM`/`ZMM` SIMD inspector with live lane edits, typed hardware watchpoints enforcing the x86-64 4-register (`DR0`–`DR3`) limit, syscall catchpoints with Continue until Syscall / Call, plain-language crash diagnostics from `$_siginfo` + `/proc/<pid>/maps`, and bundled dual-syntax `io64.inc` / `io64.s` includes. See [Configuration Reference](docs/configuration.md) and [Keyboard Shortcuts](docs/shortcuts.md).
 * **Correctness & Workflow (Milestone 9a):** a runtime System V ABI checker that flags clobbered callee-saved registers and misaligned calls while you single-step; a breakpoint dialog with conditions, skip counts, a disabled state (`◆`) and `{expr}` log messages with live validation; workspace-wide Rename Symbol, unreferenced-label build warnings and a column-aligning Format Document; and an optional machine-code bytes column from the assembler listing. Keys and command IDs are in [Keyboard Shortcuts](docs/shortcuts.md); the formatter rules are in [Configuration Reference](docs/configuration.md).
+* **Headless Tools (Milestone 9b):** debug snapshots, a testcase runner and batch grader, and a section/symbol size report, in the IDE and from the command line. See [Command Line](docs/headless.md).
 
 ### Accessibility Scope
 
@@ -92,8 +93,21 @@ make gdb-matrix           # GDB integration tests in containers for GDB 12-18 (C
 
 ---
 
+## Command line
+
+These run without a window or display server. Flags and formats are in [Command Line](docs/headless.md).
+
+```bash
+./asm-ide --headless --until-exit prog.s                     # debug snapshot as JSON
+./asm-ide --grade --tests tests/ --format text submissions/  # batch grader
+./asm-ide --size --format text prog.s                        # section and symbol sizes
+```
+
+---
+
 ## Documentation
 
+* [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.

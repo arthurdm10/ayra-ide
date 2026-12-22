@@ -73,6 +73,7 @@ asm-ide/
 │   │   ├── commands.go             # Command table: IDs, titles, keys (drives docs/shortcuts.md)
 │   │   ├── console.go              # Program console: PTY input and output
 │   │   └── unsaved.go              # Unsaved-changes prompt state
+│   ├── headless/                   # Windowless modes: snapshot, batch grader, size report
 │   └── ui/
 │       ├── theme/                  # Gio-specific visual resolution
 │       │   ├── resolver.go         # Converts config.Config -> ResolvedTheme (colors + 7 section styles)
@@ -108,7 +109,7 @@ asm-ide/
 ```
 
 ### Package Dependency Rules
-1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
+1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
 2. **`internal/app`** imports only the headless core packages and accepts an `invalidate func()` callback so it stays testable without a Gio window.
 3. **`internal/ui/...`** imports `internal/app`, `internal/config`, and domain value types (`lang`, `toolchain`, `debug`, `workspace`), never executing shell commands or file I/O directly.
 4. **`cmd/asm-ide/main.go`** performs all constructor wiring manually (no DI framework).

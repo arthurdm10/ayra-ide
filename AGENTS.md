@@ -17,7 +17,7 @@ See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/spe
 ## Architecture & Boundary Rules
 
 1. **Headless Core Stays Pure Go (Zero UI Imports):**
-   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, and `internal/pty` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`.
+   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`.
    - Keep every backend subsystem 100% unit-testable without a display server.
 2. **Thin Coordinator (`internal/app`):**
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
