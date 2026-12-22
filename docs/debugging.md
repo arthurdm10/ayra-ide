@@ -32,7 +32,7 @@ Record and Replay, the floating-point control rows, and source-comment annotatio
 - `Restart Debugging` records a new run, so input must be typed again.
 - The **Program Input** row has no effect on a replay: it repeats the input typed while recording.
 - A `LOG` prints again when execution passes it going backward.
-- Breakpoints changed while the replay is running take effect at its next stop.
+- Breakpoints changed while the replay is running take effect at its next stop. The exception is a breakpoint on an address the Disasm tab has not shown yet: it is removed again, with a message in the Console, so set it once the replay has stopped.
 
 ## MXCSR and x87 control/status
 
