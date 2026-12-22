@@ -56,6 +56,7 @@ const (
 	explorerModeNewFile
 	explorerModeRename
 	explorerModeSaveAs
+	explorerModeRenameSymbol
 )
 
 type explorerRow struct {
@@ -93,6 +94,9 @@ type ExplorerPanel struct {
 	templateIdx int
 	renameFrom  string
 	saveAsID    string
+	symbolDoc   string // document of the symbol being renamed
+	symbolOff   int    // rune offset of the symbol in symbolDoc
+	symbolName  string // current name, shown in the heading
 	inlineErr   string
 
 	btnOpen      widget.Clickable
@@ -214,6 +218,21 @@ func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 	e.setInputText(trimmed)
 }
 
+// OpenRenameSymbolPrompt opens the inline Rename Symbol prompt prefilled with
+// the label at rune offset off of document docID. Submitting renames it across
+// the workspace.
+func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name string) {
+	e.ensureInit()
+	e.activeTab = explorerTabFiles
+	e.mode = explorerModeRenameSymbol
+	e.focusInput = true
+	e.renameFrom = ""
+	e.saveAsID = ""
+	e.symbolDoc, e.symbolOff, e.symbolName = docID, off, name
+	e.inlineErr = ""
+	e.setInputText(name)
+}
+
 // OpenSaveAsPrompt opens the inline Save As prompt for tab id, prefilled with
 // suggested (its relative path or scratch title).
 func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
@@ -245,6 +264,7 @@ func (e *ExplorerPanel) ClosePrompt() {
 	e.focusInput = false
 	e.renameFrom = ""
 	e.saveAsID = ""
+	e.symbolDoc, e.symbolName = "", ""
 	e.inlineErr = ""
 }
 
@@ -279,7 +299,7 @@ func (e *ExplorerPanel) Layout(
 
 	if snap.WorkspaceRoot != e.lastRoot {
 		clear(e.collapsed)
-		if e.mode == explorerModeNewFile || e.mode == explorerModeRename || e.mode == explorerModeSaveAs {
+		if e.mode == explorerModeNewFile || e.mode == explorerModeRename || e.mode == explorerModeSaveAs || e.mode == explorerModeRenameSymbol {
 			e.ClosePrompt()
 		}
 		e.lastRoot = snap.WorkspaceRoot
@@ -571,6 +591,15 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 			return
 		}
 		e.ClosePrompt()
+	case explorerModeRenameSymbol:
+		if ctrl == nil {
+			return
+		}
+		if err := ctrl.RenameSymbol(e.symbolDoc, e.symbolOff, value); err != nil {
+			e.inlineErr = err.Error()
+			return
+		}
+		e.ClosePrompt()
 	case explorerModeSaveAs:
 		if value == "" {
 			e.inlineErr = "Enter a relative file path."
@@ -802,6 +831,10 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 	case explorerModeRename:
 		heading = "Rename " + e.renameFrom
 		hint = "new/path.s"
+		submitLabel = "Rename"
+	case explorerModeRenameSymbol:
+		heading = "Rename symbol " + e.symbolName
+		hint = "new_name"
 		submitLabel = "Rename"
 	case explorerModeSaveAs:
 		heading = "Save as"

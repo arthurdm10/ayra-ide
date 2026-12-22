@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 )
 
@@ -53,6 +54,12 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	if br != nil {
 		rawLog = br.BuildLog
 		srcPath = br.SourcePath
+	}
+
+	// Lint before locking: the workspace index may read the disk.
+	var unreferenced []lang.Symbol
+	if plan.DocID != "" {
+		unreferenced = c.WorkspaceIndex().UnreferencedLabels(plan.DocID)
 	}
 
 	c.mu.Lock()
@@ -109,6 +116,13 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		}
 	} else if buildErr != nil {
 		logLines = append(logLines, buildErr.Error())
+	}
+
+	for _, s := range unreferenced {
+		msg := fmt.Sprintf("label '%s' is never referenced", s.Name)
+		row := fmt.Sprintf("%s:%d: %s: %s", c.displayNameForDocLocked(s.DocID, s.DocID), s.Line, toolchain.SeverityWarning, msg)
+		diags = append(diags, Diagnostic{DocID: s.DocID, Line: s.Line, Col: s.Col, Severity: toolchain.SeverityWarning, Message: msg, Row: row})
+		logLines = append(logLines, row)
 	}
 
 	c.diags = diags

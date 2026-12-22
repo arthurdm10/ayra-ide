@@ -932,6 +932,15 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdGotoDefinition:
 		caret, _ := s.editor.Selection()
 		return s.ctrl.GotoDefinition(s.loadedTabID, caret)
+	case app.CmdRenameSymbol:
+		caret, _ := s.editor.Selection()
+		name, ok := s.ctrl.SymbolAt(s.loadedTabID, caret)
+		if !ok {
+			s.ctrl.AppendLog("[rename] place the caret on a label, macro or constant")
+			return false
+		}
+		s.explorer.OpenRenameSymbolPrompt(s.loadedTabID, caret, name)
+		return false
 	case app.CmdFindReferences:
 		caret, _ := s.editor.Selection()
 		s.ctrl.FindReferences(s.loadedTabID, caret)

@@ -46,3 +46,11 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/app/commands.go` (`CmdZoomIn`), `internal/app/keymaps.go` (`Binding`).
 - **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing.
 - **Upgrade path:** allow a second chord per command in `Binding`, then bind `Ctrl+Shift+=` (reported as `Ctrl+Shift++`) to the same command.
+
+## Rename Symbol leaves other unsaved tabs as they are
+
+- **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
+- **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
+- **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. The disk cache is not refreshed by a rename, so a file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging.
+- **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
+

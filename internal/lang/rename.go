@@ -1,0 +1,183 @@
+package lang
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// identOcc is one identifier word in code (outside comments and quotes).
+type identOcc struct {
+	word       string
+	start, end int    // 0-based rune offsets in the source
+	line       int    // 1-based
+	parent     string // enclosing global label at this line, as FindReferences scopes locals
+}
+
+// scanIdents calls fn for every identifier word in src's code, skipping
+// comments, quoted text and %-prefixed register names, with the same scoping
+// rules FindReferences uses.
+func scanIdents(src string, fn func(identOcc)) {
+	lineNum, lineStart := 0, 0
+	parent := ""
+	for rawLine := range strings.SplitSeq(src, "\n") {
+		lineNum++
+		code, _ := splitCodeAndComment(rawLine)
+		if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
+			parent = name
+		}
+		runes := []rune(code)
+		var quote rune
+		for i := 0; i < len(runes); {
+			r := runes[i]
+			switch {
+			case quote != 0:
+				if r == quote {
+					quote = 0
+				}
+				i++
+			case r == '"' || r == '\'':
+				quote = r
+				i++
+			case isIdentRune(r):
+				j := i
+				for j < len(runes) && isIdentRune(runes[j]) {
+					j++
+				}
+				if i == 0 || runes[i-1] != '%' {
+					fn(identOcc{word: string(runes[i:j]), start: lineStart + i, end: lineStart + j, line: lineNum, parent: parent})
+				}
+				i = j
+			default:
+				i++
+			}
+		}
+		lineStart += utf8.RuneCountInString(rawLine) + 1
+	}
+}
+
+// ValidateSymbolName reports why name cannot be a label, macro or constant.
+func ValidateSymbolName(name string) error {
+	if name == "" {
+		return errors.New("name is empty")
+	}
+	if r, _ := utf8.DecodeRuneInString(name); r >= '0' && r <= '9' {
+		return errors.New("name cannot start with a digit")
+	}
+	for _, r := range name {
+		if !isIdentRune(r) {
+			return fmt.Errorf("name cannot contain %q", r)
+		}
+	}
+	if _, ok := LookupRegister(name); ok {
+		return fmt.Errorf("%q is a register name", name)
+	}
+	if _, ok := LookupISA(name); ok {
+		return fmt.Errorf("%q is an instruction name", name)
+	}
+	return nil
+}
+
+func isLocalName(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@@")
+}
+
+type textEdit struct {
+	start, end int
+	text       string
+}
+
+// RenameEdits returns the new full text of every document that mentions the
+// symbol at runeOff, without changing anything. Occurrences in comments and
+// strings are left alone. Renaming a global label also rewrites NASM
+// qualified references such as "label.local". The returned count is the
+// number of replaced occurrences.
+func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string) (oldName string, edits map[string]string, count int, err error) {
+	if idx == nil {
+		return "", nil, 0, errors.New("no symbol at cursor")
+	}
+	oldName, refs := idx.FindReferences(docID, runeOff)
+	if oldName == "" || len(refs) == 0 {
+		return "", nil, 0, errors.New("no symbol at cursor")
+	}
+	var def *Reference
+	for i := range refs {
+		if refs[i].IsDef {
+			def = &refs[i]
+			break
+		}
+	}
+	if def == nil {
+		return oldName, nil, 0, fmt.Errorf("%q is not a label, macro or constant defined in the workspace", oldName)
+	}
+	if err := ValidateSymbolName(newName); err != nil {
+		return oldName, nil, 0, err
+	}
+	if newName == oldName {
+		return oldName, nil, 0, errors.New("the new name is the same as the old one")
+	}
+	local := isLocalName(oldName)
+	switch {
+	case local && !strings.HasPrefix(newName, oldName[:1]):
+		return oldName, nil, 0, errors.New(`local labels must keep their "." prefix`)
+	case !local && isLocalName(newName):
+		return oldName, nil, 0, errors.New(`a global label cannot start with "."`)
+	}
+
+	var parent string
+	if local {
+		parent = idx.enclosingGlobalLabel(docID, 1+countNewlines([]rune(idx.files[docID])[:min(runeOff, len([]rune(idx.files[docID])))]))
+		for _, s := range idx.outlines[docID] {
+			if s.Kind == SymbolLocalLabel && s.Parent == parent && s.Name == newName {
+				return oldName, nil, 0, fmt.Errorf("%q is already defined at %s:%d", newName, s.DocID, s.Line)
+			}
+		}
+	} else {
+		for _, s := range idx.globalSyms {
+			if s.Name == newName {
+				return oldName, nil, 0, fmt.Errorf("%q is already defined at %s:%d", newName, s.DocID, s.Line)
+			}
+		}
+	}
+
+	byDoc := make(map[string][]textEdit)
+	for _, r := range refs {
+		byDoc[r.DocID] = append(byDoc[r.DocID], textEdit{r.Start, r.End, newName})
+		count++
+	}
+	if !local && idx.isGlobalLabelDef(def) {
+		prefix := oldName + "."
+		oldLen := utf8.RuneCountInString(oldName)
+		for id, src := range idx.files {
+			scanIdents(src, func(o identOcc) {
+				if len(o.word) > len(prefix) && strings.HasPrefix(o.word, prefix) {
+					byDoc[id] = append(byDoc[id], textEdit{o.start, o.start + oldLen, newName})
+					count++
+				}
+			})
+		}
+	}
+
+	edits = make(map[string]string, len(byDoc))
+	for id, list := range byDoc {
+		runes := []rune(idx.files[id])
+		slices.SortFunc(list, func(a, b textEdit) int { return b.start - a.start })
+		for _, e := range list {
+			runes = slices.Concat(runes[:e.start], []rune(e.text), runes[e.end:])
+		}
+		edits[id] = string(runes)
+	}
+	return oldName, edits, count, nil
+}
+
+// isGlobalLabelDef reports whether def is the definition of a global label.
+func (idx *WorkspaceIndex) isGlobalLabelDef(def *Reference) bool {
+	for _, s := range idx.outlines[def.DocID] {
+		if s.Start == def.Start && s.Name == def.Name {
+			return s.Kind == SymbolLabel
+		}
+	}
+	return false
+}

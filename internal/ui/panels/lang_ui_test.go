@@ -453,3 +453,66 @@ func TestCompletionRanksGPRsBeforeR8AndFlushesOnConfirm(t *testing.T) {
 		t.Fatalf("after onConfirm ActiveContent = %q, want %q", got, "mov rax")
 	}
 }
+
+func TestRenameSymbolPromptAppliesRename(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	mainSrc := ".include \"lib.s\"\n_start:\n    call helper\n    ret\n"
+	libSrc := "helper:\n    ret\n"
+	for name, src := range map[string]string{"main.s": mainSrc, "lib.s": libSrc} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "tree scanned", func() bool { return ctrl.Snapshot().FileTree != nil })
+	if err := ctrl.OpenFile("main.s"); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+	layoutShellFrame(s)
+	before, _, _ := strings.Cut(mainSrc, "helper")
+	off := len([]rune(before)) + 2
+	s.editor.SetCaret(off, off)
+
+	var ops op.Ops
+	var r input.Router
+	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(1280, 800))}
+	s.dispatch(gtx, app.CmdRenameSymbol, ctrl.Snapshot())
+	if !s.explorerPromptOpen() || s.explorer.mode != explorerModeRenameSymbol {
+		t.Fatalf("explorer mode = %v, want the rename-symbol prompt", s.explorer.mode)
+	}
+	if got := s.explorer.input.Text(); got != "helper" {
+		t.Fatalf("prompt prefilled with %q, want helper", got)
+	}
+
+	// An invalid name keeps the prompt open and changes nothing.
+	s.explorer.input.SetText("rax")
+	s.explorer.submitPrompt(ctrl, "rax")
+	if s.explorer.inlineErr == "" || s.explorer.mode != explorerModeRenameSymbol {
+		t.Fatalf("invalid name: inlineErr=%q mode=%v, want an error and the prompt open", s.explorer.inlineErr, s.explorer.mode)
+	}
+
+	s.explorer.submitPrompt(ctrl, "worker")
+	if s.explorer.mode != explorerModeNone || s.explorer.inlineErr != "" {
+		t.Fatalf("after a valid rename: mode=%v inlineErr=%q, want the prompt closed", s.explorer.mode, s.explorer.inlineErr)
+	}
+	snap := ctrl.Snapshot()
+	if !strings.Contains(snap.ActiveContent, "call worker") {
+		t.Fatalf("active content = %q, want call worker", snap.ActiveContent)
+	}
+	dirty := 0
+	for _, tab := range snap.Tabs {
+		if tab.Dirty {
+			dirty++
+		}
+	}
+	if dirty != 2 {
+		t.Fatalf("%d dirty tabs, want 2 (main.s and lib.s)", dirty)
+	}
+}

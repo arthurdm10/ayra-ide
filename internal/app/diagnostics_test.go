@@ -282,3 +282,24 @@ func TestGotoDiagnosticMissingTabDoesNotArmReveal(t *testing.T) {
 		t.Fatalf("Reveal.Seq advanced %d -> %d for closed scratch tab", before.Reveal.Seq, after.Reveal.Seq)
 	}
 }
+
+func TestBuildReportsUnreferencedLabel(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.UpdateTabContent("main.s", ".globl _start\n_start:\n  ret\ndead:\n  ret\n")
+	mainPath := filepath.Join(root, "main.s")
+	backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+		return &toolchain.BuildResult{Assembler: toolchain.KindGAS, SourcePath: mainPath, BinarySize: 42}, nil
+	}
+
+	snap := runBuildAndWait(t, ctrl)
+	if len(snap.Diagnostics) == 0 {
+		t.Fatal("no diagnostics after building a file with an uncalled label")
+	}
+	d := snap.Diagnostics[len(snap.Diagnostics)-1]
+	if d.Severity != toolchain.SeverityWarning || d.Message != "label 'dead' is never referenced" || d.Line != 4 || d.DocID != "main.s" {
+		t.Fatalf("last diagnostic = %+v, want the dead-label warning on line 4", d)
+	}
+	if want := "main.s:4: warning: label 'dead' is never referenced"; d.Row != want || !slices.Contains(snap.Logs, want) {
+		t.Fatalf("Row = %q (logged: %v), want %q", d.Row, slices.Contains(snap.Logs, want), want)
+	}
+}

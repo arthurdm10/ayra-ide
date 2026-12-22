@@ -1,0 +1,124 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func tabByID(snap StateSnapshot, id string) (TabSummary, bool) {
+	for _, tab := range snap.Tabs {
+		if tab.ID == id {
+			return tab, true
+		}
+	}
+	return TabSummary{}, false
+}
+
+func mainOffset(t *testing.T, ctrl *Controller, sub string) int {
+	t.Helper()
+	content := ctrl.Snapshot().ActiveContent
+	i := strings.Index(content, sub)
+	if i < 0 {
+		t.Fatalf("%q not in active content %q", sub, content)
+	}
+	return len([]rune(content[:i]))
+}
+
+func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
+	ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	before := ctrl.Snapshot().DocVersion
+	if _, open := tabByID(ctrl.Snapshot(), "lib.inc"); open {
+		t.Fatal("lib.inc should start closed")
+	}
+
+	if err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"); err != nil {
+		t.Fatalf("RenameSymbol: %v", err)
+	}
+	snap := ctrl.Snapshot()
+	for _, id := range []string{"main.s", "lib.inc"} {
+		tab, open := tabByID(snap, id)
+		if !open || !tab.Dirty {
+			t.Fatalf("tab %s open=%v dirty=%v, want an open dirty tab", id, open, tab.Dirty)
+		}
+	}
+	if snap.ActiveTabID != "main.s" {
+		t.Fatalf("active tab = %q, want main.s", snap.ActiveTabID)
+	}
+	if !strings.Contains(snap.ActiveContent, "call inc_one") {
+		t.Fatalf("main.s content = %q", snap.ActiveContent)
+	}
+	if snap.DocVersion <= before {
+		t.Fatalf("DocVersion = %d, want > %d so the editor reloads", snap.DocVersion, before)
+	}
+	for _, name := range []string{"main.s", "lib.inc"} {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || !strings.Contains(string(b), "add_one") {
+			t.Fatalf("%s on disk = %q, %v; want the old name untouched", name, b, err)
+		}
+	}
+	want := "[rename] add_one → inc_one: 2 occurrences in 2 files (1 opened); save the modified tabs to write them to disk"
+	if !slices.Contains(snap.Logs, want) {
+		t.Fatalf("Logs missing %q: %v", want, snap.Logs)
+	}
+}
+
+func TestRenameSymbolAbortsOnStaleDiskFile(t *testing.T) {
+	ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.WorkspaceIndex() // caches the disk files, as the editor's navigation does
+	rewriteFuture(t, filepath.Join(root, "lib.inc"), "add_one:\n    nop\n    ret\n")
+	mainBefore := ctrl.Snapshot().ActiveContent
+
+	err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one")
+	if err == nil || !strings.Contains(err.Error(), "changed on disk") {
+		t.Fatalf("err = %v, want one saying the file changed on disk", err)
+	}
+	snap := ctrl.Snapshot()
+	if main, _ := tabByID(snap, "main.s"); main.Dirty || snap.ActiveContent != mainBefore {
+		t.Fatalf("main.s changed: dirty=%v content=%q", main.Dirty, snap.ActiveContent)
+	}
+	if _, open := tabByID(snap, "lib.inc"); open {
+		t.Fatal("lib.inc was left open after the abort")
+	}
+	if snap.ActiveTabID != "main.s" {
+		t.Fatalf("active tab = %q, want main.s", snap.ActiveTabID)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "lib.inc")); string(b) != "add_one:\n    nop\n    ret\n" {
+		t.Fatalf("lib.inc on disk was written: %q", b)
+	}
+}
+
+func TestRenameSymbolCollisionChangesNothing(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	before := ctrl.Snapshot()
+	err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "_start")
+	if err == nil || !strings.Contains(err.Error(), "already defined") {
+		t.Fatalf("err = %v, want a collision error", err)
+	}
+	snap := ctrl.Snapshot()
+	if tab, _ := tabByID(snap, "main.s"); tab.Dirty || snap.ActiveContent != before.ActiveContent || len(snap.Tabs) != len(before.Tabs) {
+		t.Fatalf("a refused rename changed state: tabs %d -> %d dirty=%v", len(before.Tabs), len(snap.Tabs), tab.Dirty)
+	}
+}
+
+func TestSymbolAt(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.UpdateTabContent("main.s", "_start: ; entry point\n    call add_one\n    mov rax, 1\n")
+	content := ctrl.Snapshot().ActiveContent
+	off := func(s string) int {
+		before, _, _ := strings.Cut(content, s)
+		return len([]rune(before))
+	}
+
+	if got, ok := ctrl.SymbolAt("main.s", off("add_one")+2); !ok || got != "add_one" {
+		t.Fatalf("SymbolAt(label) = %q, %v", got, ok)
+	}
+	if _, ok := ctrl.SymbolAt("main.s", off("entry")); ok {
+		t.Fatal("SymbolAt inside a comment returned a symbol")
+	}
+	if _, ok := ctrl.SymbolAt("main.s", off("rax")); ok {
+		t.Fatal("SymbolAt on a register returned a symbol")
+	}
+}

@@ -1,0 +1,99 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+
+	"asm-ide/internal/lang"
+)
+
+// replaceContentLocked replaces the text of open tab id and bumps DocVersion
+// so the editor reloads it. UpdateTabContent deliberately does not: it
+// records what the editor already shows. c.mu must be held.
+func (c *Controller) replaceContentLocked(id, content string) {
+	c.ws.UpdateContent(id, content)
+	c.docVersion++
+}
+
+// SymbolAt returns the identifier RenameSymbol would rename at rune offset
+// runeOff of open tab docID, for prefilling the rename prompt. It reads only
+// that tab, so it is cheap enough for the frame loop; it is false inside
+// comments and strings and on registers and mnemonics.
+func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
+	c.mu.Lock()
+	doc, ok := c.ws.DocumentByID(docID)
+	c.mu.Unlock()
+	if !ok {
+		return "", false
+	}
+	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil).FindReferences(docID, runeOff)
+	if name == "" || lang.ValidateSymbolName(name) != nil {
+		return "", false
+	}
+	return name, true
+}
+
+// RenameSymbol renames the symbol at runeOff of document docID across the
+// workspace. Every affected file is opened as a tab and left unsaved; nothing
+// is written to disk. It is all or nothing: a refused rename (no symbol, bad
+// or colliding name) or a file whose text no longer matches what the index
+// saw changes no buffer and leaves no tab open. Opening files reads the
+// disk, so call it off the frame loop.
+func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) error {
+	files, relPaths := c.indexInputs()
+	idx := lang.BuildWorkspaceIndex(files, relPaths)
+	oldName, edits, count, err := idx.RenameEdits(docID, runeOff, newName)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(edits))
+	for id := range edits {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	prevActive := c.ws.ActiveID()
+	var opened []string
+	abort := func(err error) error {
+		for _, id := range opened {
+			c.ws.CloseTab(id)
+		}
+		c.ws.SetActive(prevActive)
+		c.mu.Unlock()
+		return err
+	}
+	for _, id := range ids {
+		if doc, open := c.ws.DocumentByID(id); open {
+			if doc.Content != files[id] {
+				return abort(fmt.Errorf("%q changed while renaming; retry", id))
+			}
+			continue
+		}
+		doc, err := c.ws.OpenFile(id)
+		if err != nil {
+			return abort(err)
+		}
+		opened = append(opened, id)
+		if doc.Content != files[id] {
+			return abort(fmt.Errorf("%q changed on disk; refresh the workspace and retry", id))
+		}
+	}
+	for _, id := range ids {
+		c.replaceContentLocked(id, edits[id])
+	}
+	c.ws.SetActive(prevActive)
+	c.mu.Unlock()
+
+	c.AppendLog(fmt.Sprintf("[rename] %s → %s: %d occurrences in %d files (%d opened); save the modified tabs to write them to disk",
+		oldName, newName, count, len(ids), len(opened)))
+	if len(opened) > 0 {
+		c.persistSession()
+	}
+	c.notify()
+	return nil
+}

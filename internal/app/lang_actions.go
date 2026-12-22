@@ -25,6 +25,14 @@ const (
 // and cached on-disk assembly files in the active workspace without performing
 // per-call disk walks on the UI thread.
 func (c *Controller) WorkspaceIndex() *lang.WorkspaceIndex {
+	files, relPaths := c.indexInputs()
+	return lang.BuildWorkspaceIndex(files, relPaths)
+}
+
+// indexInputs returns the document texts a WorkspaceIndex is built from: open
+// tabs by ID over the cached on-disk assembly files, plus every known
+// relative path. It may walk the disk once, outside the controller lock.
+func (c *Controller) indexInputs() (files map[string]string, relPaths []string) {
 	c.mu.Lock()
 	root := c.ws.Root()
 	tree := c.ws.Tree()
@@ -59,7 +67,7 @@ func (c *Controller) WorkspaceIndex() *lang.WorkspaceIndex {
 			allRelPaths = append(allRelPaths, tab.RelPath)
 		}
 	}
-	return lang.BuildWorkspaceIndex(merged, allRelPaths)
+	return merged, allRelPaths
 }
 
 func (c *Controller) resetLangStateLocked() {
