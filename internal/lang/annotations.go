@@ -27,25 +27,26 @@ type Annotation struct {
 	Err    string
 }
 
-// ParseAnnotations returns the annotations in src in line order. Comments are
-// the ones TokenizeX86 finds, so block comments are not understood: a ';', '#'
-// or "//" inside one still starts a line comment.
-func ParseAnnotations(src string) []Annotation {
+// ParseAnnotations returns the annotations in src in line order. docID selects
+// the dialect's quoting rules, see IsNASMSource. Comments are found line by
+// line, so block comments are not understood: a ';', '#' or "//" inside one
+// still starts a line comment.
+func ParseAnnotations(docID, src string) []Annotation {
 	var out []Annotation
-	runes := []rune(src) // token offsets are rune offsets
-	line, counted := 1, 0
-	for _, tok := range TokenizeX86(src) {
-		if tok.Kind != TokenComment {
+	nasm := IsNASMSource(docID)
+	n := 0
+	for line := range strings.SplitSeq(src, "\n") {
+		n++
+		line = strings.TrimSuffix(line, "\r")
+		// The raw comment, marker included: the cleaned one that
+		// splitCodeAndComment returns has lost every leading marker.
+		code, _ := splitCodeAndComment(line, nasm)
+		comment := line[len(code):]
+		if comment == "" {
 			continue
 		}
-		for _, r := range runes[counted:tok.Start] {
-			if r == '\n' {
-				line++
-			}
-		}
-		counted = tok.Start
-		if a, ok := parseAnnotation(string(runes[tok.Start:tok.End])); ok {
-			a.Line = line
+		if a, ok := parseAnnotation(comment); ok {
+			a.Line = n
 			out = append(out, a)
 		}
 	}
@@ -59,8 +60,7 @@ func parseAnnotation(comment string) (a Annotation, ok bool) {
 	if !slashes {
 		body = comment[1:] // ';' or '#'
 	}
-	// A CRLF source leaves '\r' at the end of the comment.
-	body = strings.Trim(body, " \t\r")
+	body = strings.Trim(body, " \t")
 	word, rest := body, ""
 	if i := strings.IndexAny(body, " \t"); i >= 0 {
 		word, rest = body[:i], strings.TrimSpace(body[i:])

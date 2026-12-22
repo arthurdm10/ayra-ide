@@ -22,46 +22,53 @@ func TestParseAnnotations(t *testing.T) {
 
 	tests := []struct {
 		name string
+		doc  string
 		src  string
 		want []Annotation
 	}{
-		{"nasm assert", "_start:\n\n    mov rax, 1 ; ASSERT $rax == 1\n", []Annotation{text(AnnotationAssert, 3, "$rax == 1")}},
-		{"gas watch defaults", "# WATCH counter", []Annotation{watch(1, "counter", 8, "w")}},
-		{"slashes width and access", "// WATCH buf,1,RW", []Annotation{watch(1, "buf", 1, "rw")}},
-		{"spaces around parts", "; WATCH counter , 4 , r", []Annotation{watch(1, "counter", 4, "r")}},
-		{"tabs", ";\tWATCH\tcounter,2", []Annotation{watch(1, "counter", 2, "w")}},
-		{"log", "; LOG i={$rcx:d} sum={$rax}", []Annotation{text(AnnotationLog, 1, "i={$rcx:d} sum={$rax}")}},
+		{"nasm assert", "a.asm", "_start:\n\n    mov rax, 1 ; ASSERT $rax == 1\n", []Annotation{text(AnnotationAssert, 3, "$rax == 1")}},
+		{"gas watch defaults", "a.s", "# WATCH counter", []Annotation{watch(1, "counter", 8, "w")}},
+		{"slashes width and access", "a.s", "// WATCH buf,1,RW", []Annotation{watch(1, "buf", 1, "rw")}},
+		{"spaces around parts", "a.asm", "; WATCH counter , 4 , r", []Annotation{watch(1, "counter", 4, "r")}},
+		{"tabs", "a.asm", ";\tWATCH\tcounter,2", []Annotation{watch(1, "counter", 2, "w")}},
+		{"log", "a.asm", "; LOG i={$rcx:d} sum={$rax}", []Annotation{text(AnnotationLog, 1, "i={$rcx:d} sum={$rax}")}},
 
-		{"longer word", "; LOGGING is off", nil},
-		{"lower case", "# assert later", nil},
-		{"lower case watch", "; watch counter", nil},
-		{"suffix", ";ASSERTION x", nil},
-		{"inside a string", `db "; ASSERT $rax"`, nil},
-		{"keyword not first", "; note: ASSERT $rax == 1", nil},
-		{"second marker", ";# WATCH x", nil},
-		{"block comment", "/* WATCH x */", nil},
+		{"longer word", "a.asm", "; LOGGING is off", nil},
+		{"lower case", "a.asm", "# assert later", nil},
+		{"lower case watch", "a.asm", "; watch counter", nil},
+		{"suffix", "a.asm", ";ASSERTION x", nil},
+		{"inside a string", "a.asm", `db "; ASSERT $rax"`, nil},
+		{"keyword not first", "a.asm", "; note: ASSERT $rax == 1", nil},
+		{"second marker", "a.asm", ";# WATCH x", nil},
+		{"block comment", "a.s", "/* WATCH x */", nil},
 
-		{"assert empty", "; ASSERT", bad(AnnotationAssert, "ASSERT needs an expression")},
-		{"assert empty crlf", "; ASSERT\r\n", bad(AnnotationAssert, "ASSERT needs an expression")},
-		{"log empty", "; LOG   ", bad(AnnotationLog, "LOG needs a message")},
-		{"watch empty", "; WATCH", bad(AnnotationWatch, "WATCH needs an expression")},
-		{"watch width", "; WATCH x,3", bad(AnnotationWatch, widthErr)},
-		{"watch width empty", "; WATCH x,", bad(AnnotationWatch, widthErr)},
-		{"watch access", "; WATCH x,8,z", bad(AnnotationWatch, accessErr)},
-		{"watch arity", "; WATCH a,8,rw,extra", bad(AnnotationWatch, "WATCH takes expr[,width[,access]]")},
+		{"nasm backslash is literal", "a.asm", `db 'C:\' ; ASSERT $rax`, []Annotation{text(AnnotationAssert, 1, "$rax")}},
+		{"gas escaped quote", "a.s", `.ascii "a\" # LOG no" # LOG yes`, []Annotation{text(AnnotationLog, 1, "yes")}},
+		{"inside a gas string", "a.s", `.ascii "\"# ASSERT $rax"`, nil},
+		// The shared scanner reads GAS's one-quote character literal as unterminated.
+		{"gas character literal hides comment", "a.s", "mov $'a, %al # ASSERT $rax", nil},
 
-		{"crlf and multi-byte", "; café\r\n; ASSERT $rax\r\n", []Annotation{text(AnnotationAssert, 2, "$rax")}},
-		{"multi-byte on the line", "db 'é€' ; LOG né={$rax}\n", []Annotation{text(AnnotationLog, 1, "né={$rax}")}},
+		{"assert empty", "a.asm", "; ASSERT", bad(AnnotationAssert, "ASSERT needs an expression")},
+		{"assert empty crlf", "a.asm", "; ASSERT\r\n", bad(AnnotationAssert, "ASSERT needs an expression")},
+		{"log empty", "a.asm", "; LOG   ", bad(AnnotationLog, "LOG needs a message")},
+		{"watch empty", "a.asm", "; WATCH", bad(AnnotationWatch, "WATCH needs an expression")},
+		{"watch width", "a.asm", "; WATCH x,3", bad(AnnotationWatch, widthErr)},
+		{"watch width empty", "a.asm", "; WATCH x,", bad(AnnotationWatch, widthErr)},
+		{"watch access", "a.asm", "; WATCH x,8,z", bad(AnnotationWatch, accessErr)},
+		{"watch arity", "a.asm", "; WATCH a,8,rw,extra", bad(AnnotationWatch, "WATCH takes expr[,width[,access]]")},
+
+		{"crlf and multi-byte", "a.asm", "; café\r\n; ASSERT $rax\r\n", []Annotation{text(AnnotationAssert, 2, "$rax")}},
+		{"multi-byte on the line", "a.asm", "db 'é€' ; LOG né={$rax}\n", []Annotation{text(AnnotationLog, 1, "né={$rax}")}},
 		{
-			"line order",
+			"line order", "a.asm",
 			"\n; WATCH a\n\n\n; LOG b\n\n\n\n; ASSERT c\n",
 			[]Annotation{watch(2, "a", 8, "w"), text(AnnotationLog, 5, "b"), text(AnnotationAssert, 9, "c")},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ParseAnnotations(tt.src); !slices.Equal(got, tt.want) {
-				t.Errorf("ParseAnnotations(%q) = %+v, want %+v", tt.src, got, tt.want)
+			if got := ParseAnnotations(tt.doc, tt.src); !slices.Equal(got, tt.want) {
+				t.Errorf("ParseAnnotations(%q, %q) = %+v, want %+v", tt.doc, tt.src, got, tt.want)
 			}
 		})
 	}
