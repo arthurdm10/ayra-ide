@@ -2613,3 +2613,30 @@ func TestGDBEngineAssertSharesStopWithWatchpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestGDBEvalAddressComparison(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov rax, 42
+    nop
+    mov rax, 60
+    xor rdi, rdi
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	// At _start, stack pointer is 16-byte aligned.
+	if got, err := eng.EvalAddress("(long)$rsp % 16"); err != nil || got != 0 {
+		t.Fatalf("EvalAddress((long)$rsp %% 16) = %d, %v; want 0, nil", got, err)
+	}
+	stepWait(t, ch, eng.StepInstruction)
+	if got, err := eng.EvalAddress("$rax == 42"); err != nil || got != 1 {
+		t.Fatalf("EvalAddress($rax == 42) = %d, %v; want 1, nil", got, err)
+	}
+	if got, err := eng.EvalAddress("$rax == 7"); err != nil || got != 0 {
+		t.Fatalf("EvalAddress($rax == 7) = %d, %v; want 0, nil", got, err)
+	}
+}

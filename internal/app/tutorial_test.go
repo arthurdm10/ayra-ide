@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/tutorial"
 )
@@ -413,5 +415,386 @@ func TestSnapshotSharesTutorialState(t *testing.T) {
 	s2 := ctrl.Snapshot()
 	if s1.Tutorial == nil || s1.Tutorial != s2.Tutorial {
 		t.Fatalf("expected identical Tutorial pointer across snapshots: %p vs %p", s1.Tutorial, s2.Tutorial)
+	}
+}
+
+func startLessonDebug(t *testing.T, ctrl *Controller, dbg *fakeDebugEngine, file string) {
+	t.Helper()
+	ctrl.StartDebug("")
+	waitUntil(t, 2*time.Second, "debug started", func() bool {
+		return dbg.startCalls.Load() >= 1 && ctrl.Snapshot().DebugState == DebugStarting
+	})
+	_ = file
+}
+
+func sendLessonStop(dbg *fakeDebugEngine, snap debug.Snapshot) {
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
+}
+
+func TestLessonBreakpointObjective(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 55, dbg)
+
+	startLessonAndWait(t, ctrl, "first-steps", "loops-debugging", "gas")
+	ctrl.LessonGoto(1) // step "breakpoint": @loop is line 12 (0-based 11)
+
+	ctrl.ToggleBreakpoint("main.s", 11)
+	o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "set-loop")
+	if !ok || !o.Passed {
+		t.Fatalf("set-loop = %+v (%v), want passed", o, ok)
+	}
+}
+
+func TestLessonStopObjective(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 55, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "loops-debugging", "gas")
+	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
+	ctrl.LessonGoto(1)
+	startLessonDebug(t, ctrl, dbg, "main.s")
+
+	// A "refresh" stop must tick nothing.
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "refresh", File: mainPath, Line: 12, RIP: 0x401000})
+	waitStopped(t, ctrl)
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "stop-loop"); o.Passed {
+		t.Fatal("refresh stop should not tick stop-loop")
+	}
+
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 12, RIP: 0x401010})
+	waitUntil(t, 2*time.Second, "stop-loop passed", func() bool {
+		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "stop-loop")
+		return ok && o.Passed
+	})
+}
+
+func TestLessonCrashObjective(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 0, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "memory-stack-output", "gas")
+	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
+	ctrl.LessonGoto(5) // step "crash": @store is line 16
+	startLessonDebug(t, ctrl, dbg, "main.s")
+
+	// Ordinary stop on @store must NOT tick at-store.
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 16, RIP: 0x401020})
+	waitStopped(t, ctrl)
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "at-store"); o.Passed {
+		t.Fatal("ordinary stop should not tick SIGSEGV crash objective")
+	}
+
+	// SIGSEGV crash stop on @store ticks at-store.
+	sendLessonStop(dbg, debug.Snapshot{
+		StopReason: "signal-received",
+		File:       mainPath,
+		Line:       16,
+		RIP:        0x401020,
+		Crash:      &debug.CrashInfo{Signal: "SIGSEGV"},
+	})
+	waitUntil(t, 2*time.Second, "at-store passed", func() bool {
+		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "at-store")
+		return ok && o.Passed
+	})
+}
+
+func TestLessonExprObjective(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var evalRes uint64
+	var evalErr error
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn: func(expr string) (uint64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return evalRes, evalErr
+		},
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 55, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "loops-debugging", "gas")
+	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
+	ctrl.LessonGoto(3) // step "after": @done is line 14, expr "$rcx == 0"
+	startLessonDebug(t, ctrl, dbg, "main.s")
+
+	// Error does not tick.
+	mu.Lock()
+	evalErr = errors.New("eval failed")
+	mu.Unlock()
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401001})
+	waitStopped(t, ctrl)
+	time.Sleep(30 * time.Millisecond)
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
+		t.Fatal("eval error should not tick zero-after")
+	}
+
+	// 0 does not tick.
+	mu.Lock()
+	evalErr = nil
+	evalRes = 0
+	mu.Unlock()
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401002})
+	time.Sleep(30 * time.Millisecond)
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
+		t.Fatal("eval 0 should not tick zero-after")
+	}
+
+	// 1 ticks.
+	mu.Lock()
+	evalRes = 1
+	mu.Unlock()
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401003})
+	waitUntil(t, 2*time.Second, "zero-after passed", func() bool {
+		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after")
+		return ok && o.Passed
+	})
+}
+
+func TestLessonStaleEvalIgnored(t *testing.T) {
+	dir := t.TempDir()
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	var mu sync.Mutex
+	var calls int
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn: func(expr string) (uint64, error) {
+			mu.Lock()
+			calls++
+			c := calls
+			mu.Unlock()
+			if c == 1 {
+				close(entered)
+				<-gate
+				return 1, nil // stale stop 1 says true
+			}
+			return 0, nil // newer stop 2 says false
+		},
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 55, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "loops-debugging", "gas")
+	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
+	ctrl.LessonGoto(3)
+	startLessonDebug(t, ctrl, dbg, "main.s")
+
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401001})
+	<-entered
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401002})
+	time.Sleep(30 * time.Millisecond)
+	close(gate)
+	time.Sleep(40 * time.Millisecond)
+
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
+		t.Fatal("stale eval from stop 1 unexpectedly ticked zero-after")
+	}
+}
+
+func TestPredictionAskAnswerReveal(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn:    func(expr string) (uint64, error) { return 5, nil },
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	ctrl.LessonGoto(1) // step "predict": @mov line 8, @add line 9 in explore.s
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitUntil(t, 2*time.Second, "prediction Ask at @mov", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.ObjectiveID == "predict-mov" && p.State == PredictionAsk
+	})
+
+	if err := ctrl.LessonAnswer("predict-mov", "5"); err != nil {
+		t.Fatalf("LessonAnswer: %v", err)
+	}
+	if p := ctrl.Snapshot().Tutorial.Active.Prediction; p == nil || p.State != PredictionWaiting || p.Answer != "5" {
+		t.Fatalf("after LessonAnswer Prediction = %+v, want Waiting with answer 5", p)
+	}
+
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
+	waitUntil(t, 2*time.Second, "predict-mov revealed", func() bool {
+		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
+		return ok && o.Passed && o.Result != nil
+	})
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
+	if o.Result.Answer != "5" || o.Result.Actual != "5" || !o.Result.Right {
+		t.Fatalf("Result = %+v, want 5/5/true", o.Result)
+	}
+	if ctrl.Snapshot().Tutorial.Active.PredictedRight != 1 {
+		t.Fatalf("PredictedRight = %d, want 1", ctrl.Snapshot().Tutorial.Active.PredictedRight)
+	}
+}
+
+func TestPredictionWrongStillPasses(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn:    func(expr string) (uint64, error) { return 47, nil },
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	ctrl.LessonGoto(1)
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitUntil(t, 2*time.Second, "Ask", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionAsk
+	})
+	if err := ctrl.LessonAnswer("predict-mov", "99"); err != nil {
+		t.Fatal(err)
+	}
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
+	waitUntil(t, 2*time.Second, "revealed", func() bool {
+		o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
+		return o.Passed && o.Result != nil
+	})
+	active := ctrl.Snapshot().Tutorial.Active
+	o, _ := objectiveByID(active, "predict-mov")
+	if o.Result.Right || o.Result.Answer != "99" || o.Result.Actual != "47" {
+		t.Fatalf("Result = %+v, want 99/47/false", o.Result)
+	}
+	if active.PredictedRight != 0 || active.Predicted != 1 {
+		t.Fatalf("tally = %d/%d, want 0/1", active.PredictedRight, active.Predicted)
+	}
+}
+
+func TestPredictionSameLineReveal(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var rcxVal uint64 = 10
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn: func(expr string) (uint64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return rcxVal, nil
+		},
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 55, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "loops-debugging", "gas")
+	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
+	ctrl.LessonGoto(2) // step "predict": ask_at @loop (12), reveal_at @loop (12)
+	startLessonDebug(t, ctrl, dbg, "main.s")
+
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 12, RIP: 0x401012})
+	waitUntil(t, 2*time.Second, "Ask at @loop", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionAsk
+	})
+	if err := ctrl.LessonAnswer("predict-rcx", "9"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-rcx"); o.Passed {
+		t.Fatal("same stop should not reveal predict-rcx")
+	}
+
+	mu.Lock()
+	rcxVal = 9
+	mu.Unlock()
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 12, RIP: 0x401012})
+	waitUntil(t, 2*time.Second, "revealed on next @loop stop", func() bool {
+		o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-rcx")
+		return o.Passed && o.Result != nil && o.Result.Right
+	})
+}
+
+func TestPredictionMissed(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn:    func(expr string) (uint64, error) { return 5, nil },
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	ctrl.LessonGoto(1)
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitUntil(t, 2*time.Second, "Ask", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionAsk
+	})
+
+	// Stepping past ask_at unanswered -> Missed.
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
+	waitUntil(t, 2*time.Second, "Missed after step past", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionMissed
+	})
+
+	// Returning to ask_at -> Ask again.
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitUntil(t, 2*time.Second, "Ask again", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionAsk
+	})
+
+	// Ending the session while Waiting -> Missed.
+	if err := ctrl.LessonAnswer("predict-mov", "5"); err != nil {
+		t.Fatal(err)
+	}
+	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 0})
+	waitUntil(t, 2*time.Second, "Missed after exit", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionMissed
+	})
+}
+
+func TestPredictionBadInput(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	ctrl.LessonGoto(1)
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitUntil(t, 2*time.Second, "Ask", func() bool {
+		p := ctrl.Snapshot().Tutorial.Active.Prediction
+		return p != nil && p.State == PredictionAsk
+	})
+
+	if err := ctrl.LessonAnswer("predict-mov", "abc"); err == nil {
+		t.Fatal("expected error for invalid input")
+	}
+	if p := ctrl.Snapshot().Tutorial.Active.Prediction; p == nil || p.State != PredictionAsk {
+		t.Fatalf("state changed after bad input: %+v", p)
+	}
+}
+
+func TestPredictionAskOnStepOpen(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+	waitStopped(t, ctrl)
+
+	ctrl.LessonGoto(1)
+	p := ctrl.Snapshot().Tutorial.Active.Prediction
+	if p == nil || p.ObjectiveID != "predict-mov" || p.State != PredictionAsk {
+		t.Fatalf("opening step while paused on @mov gave Prediction = %+v, want Ask", p)
 	}
 }

@@ -431,6 +431,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				if mapped && snap.Line > 0 {
 					c.coverage.mark(docID, snap.Line)
 				}
+				if dbg, exprs := c.onTutorialStopLocked(gen, c.stopSeq); dbg != nil && len(exprs) > 0 {
+					stopSeq := c.stopSeq
+					c.wg.Go(func() { c.evalTutorialExprs(gen, stopSeq, dbg, exprs) })
+				}
 			}
 			if mapped && docID != c.ws.ActiveID() {
 				showDoc = docID
@@ -563,6 +567,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.debugAnn = sessionAnnotations{}
 	c.debugBuild = nil
 	c.through = nil
+	c.onTutorialDebugEndedLocked()
 	return br
 }
 
@@ -1097,6 +1102,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.debugBuild = nil
 	c.debugAnn = sessionAnnotations{}
 	c.through = nil
+	c.onTutorialDebugEndedLocked()
 	if c.runCancel == nil {
 		// Input stops going to the debug console; its consumer ends it once
 		// the stopped session's channel closes.

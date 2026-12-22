@@ -196,7 +196,15 @@ func (c *Controller) LessonGoto(step int) {
 		c.queueSaveProgressLocked()
 	}
 	c.hintsRevealed = 0
-	c.evalLessonLocked()
+	c.pred = nil
+	if c.activeLesson != nil && c.activeVariant != nil {
+		gen, seq := c.debugGen, c.stopSeq
+		dbg, exprs := c.onTutorialStopLocked(gen, seq)
+		if dbg != nil && len(exprs) > 0 {
+			c.wg.Go(func() { c.evalTutorialExprs(gen, seq, dbg, exprs) })
+		}
+	}
+	c.evalLessonLocked(nil)
 	c.rebuildTutorialStateLocked()
 	c.mu.Unlock()
 	c.notify()
@@ -312,7 +320,8 @@ func (c *Controller) attachLessonLocked() {
 	c.tutBuildOK = false
 	c.tutBuiltSource = ""
 	c.hintsRevealed = 0
-	c.evalLessonLocked()
+	c.pred = nil
+	c.evalLessonLocked(nil)
 	c.rebuildTutorialStateLocked()
 }
 
@@ -436,6 +445,17 @@ func (c *Controller) rebuildTutorialStateLocked() {
 			}
 		}
 
+		var predView *PredictionView
+		if c.pred != nil {
+			predView = &PredictionView{
+				ObjectiveID: c.pred.objectiveID,
+				Prompt:      c.pred.prompt,
+				Branch:      c.pred.branch,
+				State:       c.pred.state,
+				Answer:      c.pred.answer,
+			}
+		}
+
 		state.Active = &LessonView{
 			Title:          l.Title,
 			Syntax:         c.activeSyntax,
@@ -453,6 +473,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 			Sources:        sources,
 			Predicted:      predicted,
 			PredictedRight: predictedRight,
+			Prediction:     predView,
 		}
 	}
 	c.tutorialState = state

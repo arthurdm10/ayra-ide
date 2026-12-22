@@ -314,6 +314,7 @@ type Controller struct {
 	tutBuildOK         bool
 	tutBuiltSource     string
 	hintsRevealed      int
+	pred               *predictionRuntime
 	tests              *TestRun
 	tutorialState      *TutorialState
 

@@ -149,7 +149,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		c.tutBuilt = true
 		c.tutBuildOK = buildErr == nil
 		c.tutBuiltSource = plan.Req.Source
-		if c.evalLessonLocked() {
+		if c.evalLessonLocked(nil) {
 			c.rebuildTutorialStateLocked()
 		}
 	}

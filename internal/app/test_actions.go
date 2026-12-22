@@ -139,7 +139,7 @@ func (c *Controller) RunTestcases(src string) {
 		runSummary := &TestRun{Passed: passed, Total: len(cases), Results: results}
 		c.mu.Lock()
 		c.tests = runSummary
-		c.evalLessonLocked()
+		c.evalLessonLocked(nil)
 		c.rebuildTutorialStateLocked()
 		c.mu.Unlock()
 		verdict := statusErr
