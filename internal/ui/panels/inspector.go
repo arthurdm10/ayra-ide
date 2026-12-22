@@ -412,15 +412,23 @@ func (s *Shell) layoutABIBanner(gtx layout.Context, vs []debug.ABIViolation) lay
 	)
 }
 
+// crashLabel names a fatal signal and, when known, the address that faulted.
+// A replay knows neither Code nor FaultAddr, so 0 there is not a null pointer.
+func crashLabel(cr *debug.CrashInfo) string {
+	label := cr.Signal
+	if cr.CodeName != "" {
+		label += " / " + cr.CodeName
+	}
+	memoryFault := cr.Signal == "SIGSEGV" || cr.Signal == "SIGBUS"
+	if cr.FaultAddr != 0 || cr.Code != 0 && memoryFault {
+		label += fmt.Sprintf(" @ 0x%x", cr.FaultAddr)
+	}
+	return label
+}
+
 func (s *Shell) layoutCrashBanner(gtx layout.Context, cr *debug.CrashInfo) layout.Dimensions {
 	p := s.th.Palette
-	codeLabel := cr.Signal
-	if cr.CodeName != "" {
-		codeLabel += " / " + cr.CodeName
-	}
-	if cr.FaultAddr != 0 || cr.Signal == "SIGSEGV" || cr.Signal == "SIGBUS" {
-		codeLabel += fmt.Sprintf(" @ 0x%x", cr.FaultAddr)
-	}
+	codeLabel := crashLabel(cr)
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)

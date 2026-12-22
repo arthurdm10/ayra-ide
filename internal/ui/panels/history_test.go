@@ -161,7 +161,7 @@ func TestRecordStatusTextReplay(t *testing.T) {
 	}{
 		{replay, "Replaying an rr recording: step backward freely; registers and memory are read-only"},
 		{start, "Start of the recording"},
-		{end, "End of the recording: step backward, or restart to replay it again"},
+		{end, "End of the recording: step backward, or restart to record a new run"},
 	} {
 		if got := recordStatusText(tt.rec); got != tt.want {
 			t.Errorf("recordStatusText(%+v) = %q, want %q", tt.rec, got, tt.want)

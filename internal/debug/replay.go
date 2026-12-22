@@ -204,6 +204,10 @@ func (s *gdbSession) readReplayLog(r io.Reader, ready, exited chan<- string) {
 		}
 		addr, ok := parseRRDebugAddr(line)
 		if !ok {
+			// It introduces the command line, which is consumed here.
+			if strings.TrimSpace(line) == "Launch debugger with" {
+				continue
+			}
 			before.WriteString(line)
 			continue
 		}

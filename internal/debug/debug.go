@@ -44,7 +44,7 @@ var ErrReplayReadOnly = errors.New("an rr replay is read-only: registers, flags,
 
 // ErrReplayEnd is returned by a forward execution command issued at the end
 // of an rr recording, where running on would end the session.
-var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to replay it again")
+var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to record a new run")
 
 // WatchKind selects which memory access triggers a hardware watchpoint.
 type WatchKind uint8
@@ -177,7 +177,9 @@ type SyscallEvent struct {
 }
 
 // CrashInfo explains a fatal signal stop using $_siginfo, /proc/<pid>/maps,
-// and the faulting disassembled instruction.
+// and the faulting disassembled instruction. A replay session uses neither of
+// the first two (reading $_siginfo there disables reverse execution), so Code
+// and FaultAddr are 0.
 type CrashInfo struct {
 	Signal    string
 	Code      int

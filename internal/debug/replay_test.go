@@ -2,6 +2,7 @@ package debug
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,21 @@ func TestParseInfoProcMappings(t *testing.T) {
 	}
 	if got[3].Path != "[stack]" || got[4].Start != 0xffffffffff600000 {
 		t.Errorf("stack/vsyscall rows = %+v, %+v", got[3], got[4])
+	}
+}
+
+func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
+	const zen = "On Zen CPUs, rr will not work reliably unless you disable the hardware SpecLockMap optimization.\n"
+	s := &gdbSession{events: make(chan Event, 8), dead: make(chan struct{})}
+	ready := make(chan string, 1)
+	s.readReplayLog(strings.NewReader(zen+"Launch debugger with\n"+
+		"  'gdb' '-ex' 'target extended-remote 127.0.0.1:4316' '/t/m'\n"+"rr: later\n"), ready, nil)
+	close(s.events)
+	var out strings.Builder
+	for ev := range s.events {
+		out.WriteString(ev.Text)
+	}
+	if got, want := out.String(), zen+"rr: later\n"; got != want || <-ready != "127.0.0.1:4316" {
+		t.Errorf("output = %q, want %q", got, want)
 	}
 }
