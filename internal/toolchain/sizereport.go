@@ -78,8 +78,11 @@ func AnalyzeSizes(binaryPath string) (SizeReport, error) {
 	return r, nil
 }
 
-// linkerSymbols are the section boundary marks ld adds to every binary.
-var linkerSymbols = []string{"__bss_start", "_edata", "_end"}
+// isLinkerSymbol reports whether s is a section boundary mark ld adds to every
+// binary. Those are global; a program's own local label may share the name.
+func isLinkerSymbol(s elf.Symbol) bool {
+	return elf.ST_BIND(s.Info) == elf.STB_GLOBAL && slices.Contains([]string{"__bss_start", "_edata", "_end"}, s.Name)
+}
 
 // sectionSymbols sizes the named symbols of the section at index idx.
 func sectionSymbols(syms []elf.Symbol, idx elf.SectionIndex, sec *elf.Section) []SymbolSize {
@@ -87,7 +90,7 @@ func sectionSymbols(syms []elf.Symbol, idx elf.SectionIndex, sec *elf.Section) [
 	names := map[string]bool{}
 	for _, s := range syms {
 		typ := elf.ST_TYPE(s.Info)
-		if s.Name == "" || slices.Contains(linkerSymbols, s.Name) || s.Section != idx || typ == elf.STT_SECTION || typ == elf.STT_FILE ||
+		if s.Name == "" || isLinkerSymbol(s) || s.Section != idx || typ == elf.STT_SECTION || typ == elf.STT_FILE ||
 			s.Value < sec.Addr || s.Value >= sec.Addr+sec.Size {
 			continue
 		}
