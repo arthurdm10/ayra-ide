@@ -119,4 +119,4 @@ These run without a window or display server. Flags and formats are in [Command 
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.
 * [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
-* [Milestone Roadmap (Milestones 3–12)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — the canonical V1, V1.x, and V2 milestone list.
+* [Milestone Roadmap (Milestones 3–13)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — the canonical V1, V1.x, and V2 milestone list.
