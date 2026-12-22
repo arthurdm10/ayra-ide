@@ -39,10 +39,14 @@ type stubDebugEngine struct {
 func newStubDebugEngine() *stubDebugEngine { return &stubDebugEngine{} }
 
 func (e *stubDebugEngine) stopped() {
+	e.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1}})
+}
+
+func (e *stubDebugEngine) sendEvent(ev debug.Event) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.events != nil {
-		e.events <- debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1}}
+		e.events <- ev
 	}
 }
 

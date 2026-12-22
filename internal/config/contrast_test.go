@@ -80,6 +80,7 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"Text on SelectionBg (PanelBg)", p.Text, over(p.SelectionBg, p.PanelBg), textMin},
 				{"Text on ActiveLineBg", p.Text, al, textMin},
 				{"Text on ActiveRIPBg", p.Text, ripOnEd, textMin},
+				{"Text on TutorialHighlight", p.Text, over(p.TutorialHighlight(), ed), 4.5},
 				{"TextMuted on Bg", p.TextMuted, p.Bg, textMin},
 				{"TextMuted on PanelBg", p.TextMuted, p.PanelBg, textMin},
 				{"TextMuted on HeaderBg", p.TextMuted, p.HeaderBg, textMin},

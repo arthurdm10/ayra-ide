@@ -59,7 +59,7 @@ func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 	switch {
 	case gtx.Focused(s.editor), s.findBarFocused(gtx):
 		s.lastPanel = panelEditor
-	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput):
+	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput):
 		s.lastPanel = panelExplorer
 	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput):
 		s.lastPanel = panelRegisters
@@ -124,6 +124,9 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	}
 	if gtx.Focused(tag) || (s.th.DimUnfocused && id == s.lastPanel) {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)
+	} else if callID, label, ok := tutorialCalloutTarget(s.tutorialPtr); ok && callID == id {
+		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(2), 1), s.th.Palette.Accent)
+		paintCalloutBadge(gtx, s.th, dims.Size, label)
 	}
 	return dims
 }

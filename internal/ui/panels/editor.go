@@ -53,6 +53,7 @@ func (s *Shell) rehighlight() {
 		})
 	}
 	s.editor.SetSyntaxTokens(tokens...)
+	s.applyTutorialHighlightsFromPtr()
 }
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {

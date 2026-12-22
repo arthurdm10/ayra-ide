@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"strconv"
 	"strings"
 
 	"asm-ide/internal/app"
@@ -41,6 +42,13 @@ type LearnPanel struct {
 	btnNext         widget.Clickable
 	cardBtns        []widget.Clickable
 	copyBtns        []widget.Clickable
+
+	predInput       widget.Editor
+	predObjID       string
+	predErr         string
+	btnPredTaken    widget.Clickable
+	btnPredNotTaken widget.Clickable
+	btnPredSubmit   widget.Clickable
 }
 
 // OpenLearn switches the Explorer sidebar to the Learn tab.
@@ -297,6 +305,64 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 		})
 	}
 
+	// Prediction prompt (when active on this step)
+	if pr := active.Prediction; pr != nil {
+		if lp.predObjID != pr.ObjectiveID {
+			lp.predObjID = pr.ObjectiveID
+			lp.predErr = ""
+			lp.predInput.SingleLine = true
+			lp.predInput.Submit = true
+			lp.predInput.SetText("")
+		}
+		if pr.State == app.PredictionAsk {
+			if pr.Branch {
+				if lp.btnPredTaken.Clicked(gtx) {
+					if err := ctrl.LessonAnswer(pr.ObjectiveID, "taken"); err != nil {
+						lp.predErr = err.Error()
+					} else {
+						lp.predErr = ""
+					}
+				}
+				if lp.btnPredNotTaken.Clicked(gtx) {
+					if err := ctrl.LessonAnswer(pr.ObjectiveID, "not taken"); err != nil {
+						lp.predErr = err.Error()
+					} else {
+						lp.predErr = ""
+					}
+				}
+			} else {
+				submit := false
+				for {
+					ev, ok := lp.predInput.Update(gtx)
+					if !ok {
+						break
+					}
+					if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+						submit = true
+					}
+				}
+				if lp.btnPredSubmit.Clicked(gtx) {
+					submit = true
+				}
+				if submit {
+					if err := ctrl.LessonAnswer(pr.ObjectiveID, lp.predInput.Text()); err != nil {
+						lp.predErr = err.Error()
+					} else {
+						lp.predErr = ""
+						lp.predInput.SetText("")
+					}
+				}
+			}
+		}
+		pred := *pr
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return lp.layoutPredictionPrompt(gtx, th, pred)
+		})
+	} else {
+		lp.predObjID = ""
+		lp.predErr = ""
+	}
+
 	// Objectives checklist
 	if len(active.Objectives) > 0 {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -520,18 +586,126 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 		label += " (optional)"
 	}
 	return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := th.Label(config.SectionWorkspace, font.Bold, glyph)
-				l.Color = fg
-				return l.Layout(gtx)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionWorkspace, font.Bold, glyph)
+						l.Color = fg
+						return l.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						l := th.Label(config.SectionWorkspace, font.Normal, label)
+						l.Color = fg
+						return l.Layout(gtx)
+					}),
+				)
 			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := th.Label(config.SectionWorkspace, font.Normal, label)
-				l.Color = fg
-				return l.Layout(gtx)
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if o.Result == nil {
+					return layout.Dimensions{}
+				}
+				actualText := formatPredictionActual(o.Result.Actual)
+				summary := fmt.Sprintf("You predicted %s. Actual: %s", o.Result.Answer, actualText)
+				return layout.Inset{Left: unit.Dp(18), Top: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.SemiBold, summary)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if o.Explain == "" {
+								return layout.Dimensions{}
+							}
+							l := th.Label(config.SectionWorkspace, font.Normal, o.Explain)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}),
+					)
+				})
 			}),
+		)
+	})
+}
+
+func formatPredictionActual(actual string) string {
+	if v, err := strconv.ParseUint(actual, 10, 64); err == nil {
+		return fmt.Sprintf("%d (0x%x)", v, v)
+	}
+	return actual
+}
+
+func (lp *LearnPanel) layoutPredictionPrompt(gtx layout.Context, th *uitheme.ResolvedTheme, pr app.PredictionView) layout.Dimensions {
+	p := th.Palette
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				dims := fillMinRect(gtx, p.PanelBg)
+				strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(1), 1), p.Accent)
+				return dims
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Bold, "Prediction")
+							l.Color = p.Accent
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, pr.Prompt)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							switch pr.State {
+							case app.PredictionWaiting:
+								l := th.Label(config.SectionWorkspace, font.Normal, "Predicted "+pr.Answer+" — waiting for reveal stop.")
+								l.Color = p.TextMuted
+								return l.Layout(gtx)
+							case app.PredictionMissed:
+								l := th.Label(config.SectionWorkspace, font.Normal, "Restart or reverse-step to answer first")
+								l.Color = p.Warning
+								return l.Layout(gtx)
+							default:
+								if pr.Branch {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPredTaken, "Taken", p.Accent, false)
+										}),
+										layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPredNotTaken, "Not taken", p.Accent, false)
+										}),
+									)
+								}
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return components.TextField(gtx, th, config.SectionEditor, &lp.predInput, "decimal or 0x hex")
+									}),
+									layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPredSubmit, "Submit", p.Accent, false)
+									}),
+								)
+							}
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if lp.predErr == "" || pr.State != app.PredictionAsk {
+								return layout.Dimensions{}
+							}
+							l := th.Label(config.SectionWorkspace, font.Normal, lp.predErr)
+							l.Color = p.Danger
+							return l.Layout(gtx)
+						}),
+					)
+				})
+			},
 		)
 	})
 }

@@ -78,6 +78,8 @@ type Shell struct {
 	loadedTabID      string
 	diagVersion      uint64
 	revealSeq        uint64
+	tutorialPtr      *app.TutorialState
+	tutorialDocID    string
 	syntaxFlavor     lang.SyntaxFlavor
 	syntaxAsm        toolchain.Kind
 
@@ -557,6 +559,9 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	docReloaded := s.syncDocument(snap)
 	if themeChanged || docReloaded || snap.DiagVersion != s.diagVersion {
 		s.applyDiagnostics(snap)
+	}
+	if themeChanged || docReloaded || snap.Tutorial != s.tutorialPtr || s.loadedTabID != s.tutorialDocID {
+		s.applyTutorialHighlights(snap)
 	}
 	if snap.RefVersion != s.lastRefVersion {
 		s.lastRefVersion = snap.RefVersion

@@ -111,6 +111,12 @@ type Palette struct {
 	Comment   color.NRGBA
 }
 
+// TutorialHighlight returns the translucent accent tint used behind lines
+// highlighted by the active tutorial step.
+func (p Palette) TutorialHighlight() color.NRGBA {
+	return color.NRGBA{R: p.Accent.R, G: p.Accent.G, B: p.Accent.B, A: 40}
+}
+
 // CustomThemeFile defines the on-disk JSON schema for user themes stored under
 // the configuration themes directory.
 //
