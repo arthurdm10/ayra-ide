@@ -84,9 +84,11 @@ func TestBreakInsertCommand(t *testing.T) {
 		{"options", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rcx == 2", IgnoreCount: 1},
 			`-break-insert -d -c "$rcx == 2" -i 1 --source "/w/a b.s" --line 7`},
 		{"logpoint", Breakpoint{File: file, Line: 7, LogMessage: "n={$rax}"},
-			`-dprintf-insert --source "/w/a b.s" --line 7 "n=%#lx\n" "(unsigned long)($rax)"`},
+			`-dprintf-insert --source "/w/a b.s" --line 7 -- "n=%#lx\n" "(unsigned long)($rax)"`},
+		{"leading dash logpoint", Breakpoint{File: file, Line: 7, LogMessage: "-rax={$rax}"},
+			`-dprintf-insert --source "/w/a b.s" --line 7 -- "-rax=%#lx\n" "(unsigned long)($rax)"`},
 		{"disabled conditional logpoint", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rax", IgnoreCount: 2, LogMessage: "hi"},
-			`-dprintf-insert -d -c "$rax" -i 2 --source "/w/a b.s" --line 7 "hi\n"`},
+			`-dprintf-insert -d -c "$rax" -i 2 --source "/w/a b.s" --line 7 -- "hi\n"`},
 	}
 	for _, tc := range cases {
 		got, err := breakInsertCommand(tc.bp)

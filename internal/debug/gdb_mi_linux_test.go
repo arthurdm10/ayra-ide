@@ -2298,6 +2298,20 @@ func TestGDBEngineBreakpointPipeline(t *testing.T) {
 		}
 	})
 
+	t.Run("leading dash logpoint", func(t *testing.T) {
+		eng, ch, _, _ := launch(t, Breakpoint{Line: 10, LogMessage: "-rax={$rax}"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		out, stops := drainUntilExit(t, ch)
+		if !strings.Contains(out, "-rax=0x3") {
+			t.Errorf("output %q lacks %q", out, "-rax=0x3")
+		}
+		if stops != 0 {
+			t.Errorf("logpoint stopped the program %d times", stops)
+		}
+	})
+
 	t.Run("live condition change", func(t *testing.T) {
 		eng, ch, _, br := launch(t, Breakpoint{Line: 8, Condition: "$rcx == 2"})
 		if snap := stepWait(t, ch, eng.Continue); regOf(t, snap, "RCX") != 2 {
@@ -2370,4 +2384,46 @@ wait:
 		t.Fatalf("Continue after the failed logpoint: %v", err)
 	}
 	drainUntilExit(t, ch)
+}
+
+func TestGDBEngineCondBreakpointErrorWithLogpointEnabled(t *testing.T) {
+	eng, br := gdbFixture(t, bpPipelineSource)
+	ch, _ := startSession(t, eng, LaunchSpec{
+		BinaryPath: br.BinaryPath,
+		Syntax:     "intel",
+		Breakpoints: []Breakpoint{
+			{File: br.SourcePath, Line: 8, Condition: "*(int*)0 == 1"},
+			{File: br.SourcePath, Line: 10, LogMessage: "rcx={$rcx:d}"},
+		},
+	})
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	sawLogpointFailure := false
+	deadline := time.After(5 * time.Second)
+	var stop Snapshot
+wait:
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("event channel closed")
+			}
+			if ev.Kind == EventOutput && strings.Contains(ev.Text, "logpoint failed") {
+				sawLogpointFailure = true
+			}
+			if ev.Kind == EventStopped {
+				stop = ev.Snapshot
+				break wait
+			}
+		case <-deadline:
+			t.Fatalf("no stop within 5s")
+		}
+	}
+	if stop.Line != 8 || stop.StopReason != "breakpoint-hit" {
+		t.Fatalf("stop line=%d reason=%q, want line 8 breakpoint-hit", stop.Line, stop.StopReason)
+	}
+	if sawLogpointFailure {
+		t.Fatal("conditional breakpoint error was misclassified as logpoint failure")
+	}
 }

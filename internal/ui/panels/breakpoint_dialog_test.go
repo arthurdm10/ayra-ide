@@ -187,3 +187,35 @@ func TestEditBreakpointCommandOpensDialogOnCaretLine(t *testing.T) {
 		t.Fatalf("CmdToggleBreakpointEnabled left the breakpoint enabled: %+v", got)
 	}
 }
+
+func TestBreakpointDialogCancelAndRemoveRestoreBackground(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		click func(*BreakpointDialog)
+	}{
+		{"cancel", func(d *BreakpointDialog) { d.btnCancel.Click() }},
+		{"remove without breakpoint", func(d *BreakpointDialog) { d.btnRemove.Click() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestShell(t, nil)
+			d := ts.shell.bpDialog
+			openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+
+			tc.click(d)
+			ts.frame()
+			if d.IsOpen() {
+				t.Fatalf("%s did not close the dialog", tc.name)
+			}
+			// Execute FocusCmd + InvalidateCmd queued by Shell.Layout.
+			ts.frame()
+			if !ts.focused(ts.shell.editor) {
+				t.Fatalf("editor did not regain focus after %s", tc.name)
+			}
+			id := ts.ctrl.Snapshot().ActiveTabID
+			ts.press(key.Name("F9"), 0)
+			if !ts.ctrl.HasBreakpoint(id, 0) {
+				t.Fatalf("F9 did not toggle breakpoint after %s", tc.name)
+			}
+		})
+	}
+}

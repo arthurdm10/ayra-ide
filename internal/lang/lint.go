@@ -30,15 +30,14 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 			if defStarts[o.start] {
 				return
 			}
+			if isLocalName(o.word) {
+				localRefs[localKey{id, localScope(id, o.parent), o.word}] = true
+				return
+			}
 			if i := strings.IndexByte(o.word[1:], '.'); i >= 0 {
 				// "label.local": refers to the label and to its local.
 				globalRefs[o.word[:i+1]] = true
 				qualRefs[qualKey{o.word[:i+1], o.word[i+1:]}] = true
-				return
-			}
-			if isLocalName(o.word) {
-				localRefs[localKey{id, localScope(id, o.parent), o.word}] = true
-				return
 			}
 			globalRefs[o.word] = true
 		})

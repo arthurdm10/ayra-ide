@@ -69,7 +69,10 @@ type Shell struct {
 	bpDialog   *BreakpointDialog
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
-	paletteChosen    app.CommandID
+	paletteChosen app.CommandID
+	// focusEditor returns focus to the editor on the next frame after a modal
+	// closes, once the background is no longer disabled.
+	focusEditor      bool
 	unsaved          unsavedPrompt
 	loadedDocVersion uint64
 	loadedTabID      string
@@ -396,6 +399,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
 	wasModalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	if s.focusEditor && !wasModalOpen {
+		s.focusEditor = false
+		gtx.Execute(key.FocusCmd{Tag: s.editor})
+	}
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
@@ -525,7 +532,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
 			}
 			if s.bpDialog.IsOpen() {
-				return s.bpDialog.Layout(gtx, s.th, s.ctrl, snap)
+				dims := s.bpDialog.Layout(gtx, s.th, s.ctrl, snap)
+				if !s.bpDialog.IsOpen() {
+					s.focusEditor = true
+					gtx.Execute(op.InvalidateCmd{})
+				}
+				return dims
 			}
 			if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
 				// Run it next frame, once the editor is enabled and can take focus.

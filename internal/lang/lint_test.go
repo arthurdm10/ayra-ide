@@ -131,3 +131,12 @@ func TestUnreferencedLabelsNASMBackslashEndsNoString(t *testing.T) {
 		t.Fatalf("UnreferencedLabels = %v, want none: msg is used after the \"C:\\\" string", got)
 	}
 }
+
+func TestUnreferencedLabelsDottedNames(t *testing.T) {
+	t.Parallel()
+	src := ".text\n_start:\n    lea .L.str(%rip), %rsi\n    call helper.cold\n    ret\nhelper.cold:\n    ret\n.data\n.L.str:\n    .ascii \"hi\"\n.L.dead:\n    .ascii \"bye\"\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	if got := names(idx.UnreferencedLabels("a.s")); !slices.Equal(got, []string{".L.dead"}) {
+		t.Fatalf("UnreferencedLabels = %v, want [.L.dead]", got)
+	}
+}

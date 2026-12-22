@@ -612,5 +612,5 @@ func inCommentOrString(docID string, runes []rune, runeOff int) bool {
 			return true
 		}
 	}
-	return false
+	return q.quote != 0
 }

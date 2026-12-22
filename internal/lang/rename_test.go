@@ -28,7 +28,7 @@ func TestValidateSymbolName(t *testing.T) {
 			t.Errorf("ValidateSymbolName(%q) = %v, want nil", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "1abc", "a-b", "rax", "RAX", "mov"} {
+	for _, bad := range []string{"", ".", "$", "$foo", "1abc", "a-b", "rax", "RAX", "mov"} {
 		if err := ValidateSymbolName(bad); err == nil {
 			t.Errorf("ValidateSymbolName(%q) = nil, want an error", bad)
 		}
@@ -179,5 +179,49 @@ func TestCaretAfterNASMBackslashStringFindsTheSymbol(t *testing.T) {
 	}
 	for _, off := range []int{-5, len(src) + 10} {
 		idx.FindReferences("a.asm", off) // must not panic
+	}
+}
+
+func TestUnclosedStringEOLAndEOF(t *testing.T) {
+	t.Parallel()
+	src := "helper:\n    ret\nmsg: db \"helper"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	if def, ok := idx.ResolveDefinition("a.asm", len([]rune(src))); ok {
+		t.Fatalf("ResolveDefinition at EOF in unclosed string = %+v, want false", def)
+	}
+	if name, refs := idx.FindReferences("a.asm", len([]rune(src))); name != "" || len(refs) != 0 {
+		t.Fatalf("FindReferences at EOF in unclosed string = %q, %v; want empty", name, refs)
+	}
+	if _, _, _, err := idx.RenameEdits("a.asm", len([]rune(src)), "worker"); err == nil {
+		t.Fatal("RenameEdits at EOF in unclosed string succeeded, want error")
+	}
+
+	withNL := src + "\nnext:\n    ret\n"
+	eolOff := offsetOf(t, withNL, "\nnext:", 0)
+	idxNL := BuildWorkspaceIndex(map[string]string{"a.asm": withNL}, nil)
+	if def, ok := idxNL.ResolveDefinition("a.asm", eolOff); ok {
+		t.Fatalf("ResolveDefinition at EOL in unclosed string = %+v, want false", def)
+	}
+	if name, refs := idxNL.FindReferences("a.asm", eolOff); name != "" || len(refs) != 0 {
+		t.Fatalf("FindReferences at EOL in unclosed string = %q, %v; want empty", name, refs)
+	}
+	if _, _, _, err := idxNL.RenameEdits("a.asm", eolOff, "worker"); err == nil {
+		t.Fatal("RenameEdits at EOL in unclosed string succeeded, want error")
+	}
+}
+
+func TestRenameEditsLocalRewritesQualifiedRefs(t *testing.T) {
+	t.Parallel()
+	a := "foo:\n.loop:\n    dec rcx\n    jnz .loop\nbar:\n.loop:\n    jmp bar.loop\n"
+	b := "entry:\n    jmp foo.loop\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": a, "b.asm": b}, nil)
+	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, a, ".loop", 0), ".again")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	wantA := "foo:\n.again:\n    dec rcx\n    jnz .again\nbar:\n.loop:\n    jmp bar.loop\n"
+	wantB := "entry:\n    jmp foo.again\n"
+	if edits["a.asm"] != wantA || edits["b.asm"] != wantB || count != 3 {
+		t.Fatalf("edits=%q / %q count=%d, want %q / %q count=3", edits["a.asm"], edits["b.asm"], count, wantA, wantB)
 	}
 }

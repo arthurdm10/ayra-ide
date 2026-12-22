@@ -190,7 +190,7 @@ func breakInsertCommand(bp Breakpoint) (string, error) {
 	}
 	fmt.Fprintf(&b, " --source %s --line %d", miQuote(bp.File), bp.Line)
 	if bp.LogMessage != "" {
-		b.WriteString(" " + miQuote(format))
+		b.WriteString(" -- " + miQuote(format))
 		for _, a := range args {
 			b.WriteString(" " + miQuote(a))
 		}

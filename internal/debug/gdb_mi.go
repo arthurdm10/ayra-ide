@@ -490,16 +490,42 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	rec, err := s.conn.command(ctx, "-thread-info")
 	cancel()
-	if err != nil {
+	if err != nil || s.conn.hasPendingStop() {
 		return
 	}
 	line, ok := logpointStopRecord(rec.Line)
 	if !ok || !s.running.Load() {
 		return
 	}
+	addr, _ := parseHexUint64(extractField(line, "addr"))
+	if !s.isLogpointAddr(addr) {
+		return
+	}
 	s.synthStop.Store(true)
 	s.emit(Event{Kind: EventOutput, Text: "logpoint failed: " + strings.TrimSpace(text) + "; program paused at the logpoint\n"})
 	s.publishStop(line, false)
+}
+
+// isLogpointAddr reports whether addr matches a resolved enabled logpoint,
+// or true when any enabled logpoint's address is not yet known.
+func (s *gdbSession) isLogpointAddr(addr uint64) bool {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	if len(s.logpoints) == 0 {
+		return false
+	}
+	anyUnknown := false
+	for _, bp := range s.logpoints {
+		a := s.bpAddrs[bp]
+		if a == 0 {
+			anyUnknown = true
+			continue
+		}
+		if addr != 0 && a == addr {
+			return true
+		}
+	}
+	return anyUnknown
 }
 
 // logpointStopRecord builds a *stopped record from a -thread-info result in
@@ -1035,7 +1061,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		}
 		num := extractField(rec.Line, "number")
 		s.bpNums[bp] = num
-		if bp.LogMessage != "" {
+		if bp.LogMessage != "" && !bp.Disabled {
 			s.logpoints[num] = bp
 		}
 		if addr, ok := parseHexUint64(extractField(rec.Line, "addr")); ok && addr != 0 {

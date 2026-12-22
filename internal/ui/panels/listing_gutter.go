@@ -64,7 +64,8 @@ func (g *ListingGutter) Width(gtx layout.Context, shaper *text.Shaper, params te
 	for _, b := range g.lines {
 		longest = max(longest, len(b))
 	}
-	g.buf = appendListingBytes(g.buf[:0], make([]byte, longest))
+	var sample [listingMaxBytes + 1]byte
+	g.buf = appendListingBytes(g.buf[:0], sample[:min(longest, len(sample))])
 	params.MinWidth = 0
 	shaper.LayoutString(params, string(g.buf))
 	var w int

@@ -59,6 +59,9 @@ func ValidateSymbolName(name string) error {
 	if name == "" {
 		return errors.New("name is empty")
 	}
+	if name == "." || name[0] == '$' {
+		return fmt.Errorf("%q is not a valid symbol name", name)
+	}
 	if r, _ := utf8.DecodeRuneInString(name); r >= '0' && r <= '9' {
 		return errors.New("name cannot start with a digit")
 	}
@@ -150,6 +153,17 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 			scanIdents(id, src, func(o identOcc) {
 				if len(o.word) > len(prefix) && strings.HasPrefix(o.word, prefix) {
 					byDoc[id] = append(byDoc[id], textEdit{o.start, o.start + oldLen, newName})
+					count++
+				}
+			})
+		}
+	} else if local && parent != "" {
+		qual := parent + oldName
+		parentLen := utf8.RuneCountInString(parent)
+		for id, src := range idx.files {
+			scanIdents(id, src, func(o identOcc) {
+				if o.word == qual {
+					byDoc[id] = append(byDoc[id], textEdit{o.start + parentLen, o.end, newName})
 					count++
 				}
 			})

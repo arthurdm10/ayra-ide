@@ -174,6 +174,18 @@ func (c *miConn) wake() {
 // done is closed once the stream ends.
 func (c *miConn) done() <-chan struct{} { return c.doneCh }
 
+// hasPendingStop reports whether a *stopped record is already queued.
+func (c *miConn) hasPendingStop() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, rec := range c.queue {
+		if rec.Kind == '*' && rec.Class == "stopped" {
+			return true
+		}
+	}
+	return false
+}
+
 // command sends mi (without token) and waits for its result record. It
 // returns *MIError for `^error`, ErrNotActive once the stream has ended, and
 // ctx.Err() if ctx finishes first; a late result for an abandoned command is
