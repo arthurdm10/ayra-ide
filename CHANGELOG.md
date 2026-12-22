@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Size report: `Show Size Report (Sections & Symbols)` (`build.sizeReport`) and `asm-ide --size FILE` list the bytes each section and symbol of the linked binary takes.
 - `asm-ide --grade --tests DIR PROGRAMS_DIR`: batch grader that builds every program, runs every testcase and reports JSON or text; `--dump` adds final registers and memory.
 - `Run Testcases` (`run.testcases`): runs the built program against `tests/NAME.out` fixtures (optional `NAME.in`, `NAME.exit`) and logs a verdict per case. `.asmide.json` `tests_dir` changes the directory.
 - `asm-ide --headless`: builds and debugs one file with no window or display (`--break`, `--steps`, `--until-exit`, `--stdin`, `--mem`) and prints the snapshot.

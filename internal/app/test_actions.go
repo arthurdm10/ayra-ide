@@ -133,3 +133,72 @@ func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
 	}
 	return cases, err
 }
+
+// ShowSizeReport builds the active document like RunBuildAndExec, without
+// running it, and logs the bytes each section and symbol of the binary takes.
+// It is ignored while another background operation runs.
+func (c *Controller) ShowSizeReport(src string) {
+	c.mu.Lock()
+	if c.closed || c.busy {
+		c.mu.Unlock()
+		return
+	}
+	c.busy = true
+	kind := c.currentAssemblerLocked()
+	backend := c.backends[kind]
+	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
+	c.statusKind = statusWarn
+	c.statusText = "Building..."
+	baseCtx := c.baseCtx
+	plan := c.prepareBuildLocked(src, "")
+
+	c.wg.Go(func() {
+		defer c.finishBusy()
+
+		if wasDebugging && dbg != nil {
+			dbg.Stop()
+		}
+		if prevBuild != nil {
+			_ = prevBuild.Cleanup()
+		}
+		if backend == nil || !backend.Available() {
+			c.setStatus(statusErr, fmt.Sprintf("Assembler %s unavailable", strings.ToUpper(string(kind))))
+			c.AppendLog(fmt.Sprintf("[build] assembler %s is not available", kind))
+			return
+		}
+
+		buildCtx, cancel := context.WithTimeout(baseCtx, defaultBuildTimeout)
+		defer cancel()
+		br, err := backend.Build(buildCtx, plan.Req)
+		defer func() {
+			if br != nil {
+				_ = br.Cleanup()
+			}
+		}()
+		if c.isClosed() {
+			return
+		}
+		if err != nil {
+			c.setStatus(statusErr, "Build failed")
+			c.reportBuild(plan, br, err, "")
+			return
+		}
+		c.reportBuild(plan, br, nil, "")
+
+		report, err := toolchain.AnalyzeSizes(br.BinaryPath)
+		if err != nil {
+			c.setStatus(statusErr, "Size report failed")
+			c.AppendLog("[size] " + err.Error())
+			return
+		}
+		var lines []string
+		for line := range strings.SplitSeq(strings.TrimRight(toolchain.FormatSizeReport(report), "\n"), "\n") {
+			lines = append(lines, "[size] "+line)
+		}
+		c.AppendLog(lines...)
+		c.setStatus(statusOk, fmt.Sprintf("Size: %d bytes", report.Total))
+	})
+	c.mu.Unlock()
+
+	c.notify()
+}

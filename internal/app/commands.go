@@ -8,6 +8,7 @@ type CommandID string
 const (
 	CmdRun                     CommandID = "run.run"
 	CmdRunTestcases            CommandID = "run.testcases"
+	CmdSizeReport              CommandID = "build.sizeReport"
 	CmdDebugContinue           CommandID = "debug.continue"
 	CmdDebugStop               CommandID = "debug.stop"
 	CmdDebugRestart            CommandID = "debug.restart"
@@ -98,6 +99,7 @@ type Command struct {
 var commands = []Command{
 	{CmdRun, "Run", "Ctrl+F5"},
 	{CmdRunTestcases, "Run Testcases", ""},
+	{CmdSizeReport, "Show Size Report (Sections & Symbols)", ""},
 	{CmdDebugContinue, "Start Debugging / Continue", "F5"},
 	{CmdDebugStop, "Stop", "Shift+F5"},
 	{CmdDebugRestart, "Restart Debugging", "Ctrl+Shift+F5"},

@@ -117,3 +117,20 @@ func TestRunTestcasesBuildErrorReportsDiagnostics(t *testing.T) {
 		t.Fatalf("lines %q diags %v status %s", testLines(s.Logs), s.Diagnostics, s.StatusKind)
 	}
 }
+
+func TestShowSizeReportLogsTables(t *testing.T) {
+	ctrl := testWorkspace(t, sayHi, map[string]string{})
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	ctrl.ShowSizeReport(ctrl.Snapshot().ActiveContent)
+	waitUntil(t, 20*time.Second, "report", func() bool { return !ctrl.Snapshot().Busy })
+
+	lines := slices.DeleteFunc(slices.Clone(ctrl.Snapshot().Logs), func(l string) bool { return !strings.HasPrefix(l, "[size] ") })
+	out := strings.Join(lines, "\n")
+	if !strings.Contains(out, "[size] .text ") || !strings.Contains(out, "[size] total ") {
+		t.Fatalf("lines = %q", lines)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Fatalf("build directory left behind: %v, %v", left, err)
+	}
+}

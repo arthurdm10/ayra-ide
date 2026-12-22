@@ -86,3 +86,10 @@ func TestRunCLIRejectsOptionOfAnotherMode(t *testing.T) {
 		t.Fatalf("code %d, %q", code, stderr)
 	}
 }
+
+func TestRunCLISizeNeedsFile(t *testing.T) {
+	code, handled, _, _, stderr := cli(t, "--size")
+	if code != 2 || !handled || !strings.Contains(stderr, "file") {
+		t.Fatalf("code %d, %q", code, stderr)
+	}
+}

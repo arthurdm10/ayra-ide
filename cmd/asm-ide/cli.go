@@ -20,6 +20,7 @@ var modeFlags = map[string][]string{
 	"doctor":   nil,
 	"headless": {"assembler", "break", "steps", "until-exit", "stdin", "mem", "mem-len", "format", "timeout"},
 	"grade":    {"assembler", "tests", "dump", "mem", "mem-len", "format", "timeout"},
+	"size":     {"assembler", "format"},
 }
 
 // runCLI handles the windowless modes. handled is false when args ask for the
@@ -29,6 +30,7 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	fs.SetOutput(stderr)
 	doctor := fs.Bool("doctor", false, "report toolchain binaries and exit")
 	fs.Bool("headless", false, "debug FILE without a window and print a snapshot")
+	size := fs.Bool("size", false, "report the section and symbol sizes of FILE")
 	grade := fs.Bool("grade", false, "run every program in DIR against the --tests cases")
 	tests := fs.String("tests", "", "testcase `directory` for --grade")
 	dump := fs.Bool("dump", false, "add each case's final registers and memory to the grade report")
@@ -83,6 +85,13 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	}
 	if *timeout < 0 {
 		return fail("--timeout must not be negative")
+	}
+	if *size {
+		return headless.RunSize(context.Background(), headless.SizeOptions{
+			Path:      fs.Arg(0),
+			Assembler: *assembler,
+			Format:    *format,
+		}, deps, stdout, stderr), true, ""
 	}
 	if *grade {
 		if *tests == "" {
