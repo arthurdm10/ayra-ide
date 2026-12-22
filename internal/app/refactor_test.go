@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"asm-ide/internal/config"
 )
 
 func tabByID(snap StateSnapshot, id string) (TabSummary, bool) {
@@ -120,5 +122,48 @@ func TestSymbolAt(t *testing.T) {
 	}
 	if _, ok := ctrl.SymbolAt("main.s", off("rax")); ok {
 		t.Fatal("SymbolAt on a register returned a symbol")
+	}
+}
+
+func TestFormatDocumentReplacesContent(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.UpdateTabContent("main.s", "_start:\nmov rax,1 ; one\n")
+	if main, _ := tabByID(ctrl.Snapshot(), "main.s"); !main.Dirty {
+		t.Fatal("setup: main.s should be dirty after the edit")
+	}
+	before := ctrl.Snapshot().DocVersion
+
+	if !ctrl.FormatDocument("main.s") {
+		t.Fatal("FormatDocument = false on unformatted text, want true")
+	}
+	snap := ctrl.Snapshot()
+	want := "_start:\nmov     rax, 1" + strings.Repeat(" ", 26) + "; one\n"
+	if snap.ActiveContent != want {
+		t.Fatalf("content = %q, want %q", snap.ActiveContent, want)
+	}
+	if snap.DocVersion != before+1 {
+		t.Fatalf("DocVersion = %d, want %d so the editor reloads", snap.DocVersion, before+1)
+	}
+
+	if ctrl.FormatDocument("main.s") {
+		t.Fatal("FormatDocument = true on formatted text, want false")
+	}
+	if ctrl.Snapshot().DocVersion != snap.DocVersion {
+		t.Fatal("DocVersion changed though nothing was formatted")
+	}
+}
+
+func TestFormatDocumentUsesEditorConfig(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.UpdateConfig(func(cfg *config.Config) { cfg.Editor.SoftTabs = false })
+	ctrl.UpdateTabContent("main.s", "_start:\n    ret\n")
+	if !ctrl.FormatDocument("main.s") {
+		t.Fatal("FormatDocument = false, want true when soft tabs are off and the indent is spaces")
+	}
+	if got, want := ctrl.Snapshot().ActiveContent, "_start:\n\tret\n"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+	if ctrl.FormatDocument("missing.s") {
+		t.Fatal("FormatDocument on an unknown tab returned true")
 	}
 }

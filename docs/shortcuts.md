@@ -21,6 +21,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Continue until Syscall | `debug.continueToSyscall` |
 | — | — | Toggle ABI Checker (System V) | `debug.toggleAbiCheck` |
 | `F2` | `Shift+F6` | Rename Symbol… | `refactor.renameSymbol` |
+| `Shift+Alt+F` | `Ctrl+Alt+L` | Format Document | `edit.formatDocument` |
 | — | — | Continue until Call | `debug.continueToCall` |
 | — | — | Clear Executed-Line Coverage | `debug.clearCoverage` |
 | — | — | Toggle History Inlays | `view.toggleHistoryInlays` |

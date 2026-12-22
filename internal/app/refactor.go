@@ -15,6 +15,32 @@ func (c *Controller) replaceContentLocked(id, content string) {
 	c.docVersion++
 }
 
+// FormatDocument formats open tab id in place with the configured tab width
+// and soft-tab setting, and reports whether the text changed. A change marks
+// the tab dirty and makes the editor reload it; nothing is written to disk.
+func (c *Controller) FormatDocument(id string) bool {
+	c.mu.Lock()
+	doc, ok := c.ws.DocumentByID(id)
+	if c.closed || !ok {
+		c.mu.Unlock()
+		return false
+	}
+	formatted := lang.FormatSource(doc.Content, lang.FormatOptions{
+		TabWidth: c.cfg.Editor.TabWidth,
+		SoftTabs: c.cfg.Editor.SoftTabs,
+	})
+	changed := formatted != doc.Content
+	if changed {
+		c.replaceContentLocked(id, formatted)
+	}
+	c.mu.Unlock()
+
+	if changed {
+		c.notify()
+	}
+	return changed
+}
+
 // SymbolAt returns the identifier RenameSymbol would rename at rune offset
 // runeOff of open tab docID, for prefilling the rename prompt. It reads only
 // that tab, so it is cheap enough for the frame loop; it is false inside

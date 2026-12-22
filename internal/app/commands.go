@@ -24,6 +24,7 @@ const (
 	CmdContinueToCall          CommandID = "debug.continueToCall"
 	CmdToggleABICheck          CommandID = "debug.toggleAbiCheck"
 	CmdRenameSymbol            CommandID = "refactor.renameSymbol"
+	CmdFormatDocument          CommandID = "edit.formatDocument"
 	CmdClearCoverage           CommandID = "debug.clearCoverage"
 	CmdToggleInlays            CommandID = "view.toggleHistoryInlays"
 	CmdToggleRecord            CommandID = "debug.toggleRecord"
@@ -111,6 +112,7 @@ var commands = []Command{
 	{CmdContinueToCall, "Continue until Call", ""},
 	{CmdToggleABICheck, "Toggle ABI Checker (System V)", ""},
 	{CmdRenameSymbol, "Rename Symbol…", "F2"},
+	{CmdFormatDocument, "Format Document", "Shift+Alt+F"},
 	{CmdClearCoverage, "Clear Executed-Line Coverage", ""},
 	{CmdToggleInlays, "Toggle History Inlays", ""},
 	{CmdToggleRecord, "Toggle Execution Recording (record full)", ""},

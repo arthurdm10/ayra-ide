@@ -1,0 +1,110 @@
+package lang
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var softTabs4 = FormatOptions{TabWidth: 4, SoftTabs: true}
+
+func TestFormatSourceWorkedExample(t *testing.T) {
+	t.Parallel()
+	in := "section .data\nmsg:   db \"a, b\",10 ; text\nsection .text\nglobal _start\n_start:\nmov rax,1        ; write\n  .loop: dec rcx\n\tjnz   .loop\n    ; done\n    syscall\n"
+	want := "section .data\n" +
+		"msg: db      \"a, b\", 10" + strings.Repeat(" ", 17) + "; text\n" +
+		"section .text\n" +
+		"global  _start\n" +
+		"_start:\n" +
+		"mov     rax, 1" + strings.Repeat(" ", 26) + "; write\n" +
+		".loop: dec     rcx\n" +
+		"    jnz     .loop\n" +
+		"    ; done\n" +
+		"    syscall\n"
+	if got := FormatSource(in, softTabs4); got != want {
+		t.Fatalf("FormatSource =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func fixturePairs(t *testing.T) [][2]string {
+	t.Helper()
+	ins, err := filepath.Glob("testdata/format/*.in.*")
+	if err != nil || len(ins) == 0 {
+		t.Fatalf("no format fixtures: %v", err)
+	}
+	var pairs [][2]string
+	for _, in := range ins {
+		pairs = append(pairs, [2]string{in, strings.Replace(in, ".in.", ".golden.", 1)})
+	}
+	return pairs
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestFormatSourceGolden(t *testing.T) {
+	t.Parallel()
+	for _, p := range fixturePairs(t) {
+		t.Run(filepath.Base(p[0]), func(t *testing.T) {
+			t.Parallel()
+			if got, want := FormatSource(readFile(t, p[0]), softTabs4), readFile(t, p[1]); got != want {
+				t.Fatalf("formatted %s differs from %s:\n%s\nwant:\n%s", p[0], p[1], got, want)
+			}
+		})
+	}
+}
+
+func TestFormatSourceIdempotent(t *testing.T) {
+	t.Parallel()
+	for _, p := range fixturePairs(t) {
+		for _, opts := range []FormatOptions{softTabs4, {TabWidth: 8}, {TabWidth: 0, SoftTabs: true}} {
+			once := FormatSource(readFile(t, p[0]), opts)
+			if twice := FormatSource(once, opts); twice != once {
+				t.Errorf("%s with %+v is not idempotent:\n%q\nthen\n%q", p[0], opts, once, twice)
+			}
+		}
+	}
+}
+
+func TestFormatSourceHardTabs(t *testing.T) {
+	t.Parallel()
+	got := FormatSource("_start:\n    mov rax,1\nx: ret\n", FormatOptions{TabWidth: 4})
+	if want := "_start:\n\tmov     rax, 1\nx:\tret\n"; got != want {
+		t.Fatalf("FormatSource = %q, want %q", got, want)
+	}
+}
+
+func TestFormatSourceKeepsStringsAndTokens(t *testing.T) {
+	t.Parallel()
+	got := FormatSource("  db \"a,b;c\",'x'\n", softTabs4)
+	if want := "    db      \"a,b;c\", 'x'\n"; got != want {
+		t.Fatalf("FormatSource = %q, want %q", got, want)
+	}
+	for _, p := range fixturePairs(t) {
+		in := readFile(t, p[0])
+		strip := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, ", ", ",")), "") }
+		if a, b := strip(in), strip(FormatSource(in, softTabs4)); a != b {
+			t.Errorf("%s: formatting changed non-whitespace text:\n%q\n%q", p[0], a, b)
+		}
+	}
+}
+
+func TestFormatSourceEmptyAndNoTrailingNewline(t *testing.T) {
+	t.Parallel()
+	if got := FormatSource("", softTabs4); got != "" {
+		t.Errorf(`FormatSource("") = %q, want ""`, got)
+	}
+	if got := FormatSource("ret", softTabs4); got != "ret\n" {
+		t.Errorf(`FormatSource("ret") = %q, want "ret\n"`, got)
+	}
+	if got := FormatSource("a:\r\n  ret  \r\n\r\n\r\n", softTabs4); got != "a:\r\n    ret\r\n" {
+		t.Errorf("CRLF: got %q", got)
+	}
+}

@@ -3,6 +3,8 @@ package panels
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -312,5 +314,40 @@ func waitUntilTrue(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestFormatDocumentCommandFormatsLoadedTab(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\nmov rax,1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "main.s opened", func() bool { return ctrl.Snapshot().ActiveTabID == "main.s" })
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(shell.Close)
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	frame()
+
+	gtx := newTestLayoutContext(&ops, &router, 1280, 800)
+	if !shell.dispatch(gtx, app.CmdFormatDocument, ctrl.Snapshot()) {
+		t.Fatal("dispatch(CmdFormatDocument) = false, want true after changing text")
+	}
+	frame()
+	want := "_start:\nmov     rax, 1\n"
+	if got := ctrl.Snapshot().ActiveContent; got != want {
+		t.Fatalf("controller content = %q, want %q", got, want)
+	}
+	if got := shell.editor.Text(); got != want {
+		t.Fatalf("editor text = %q, want %q (the editor must reload)", got, want)
 	}
 }

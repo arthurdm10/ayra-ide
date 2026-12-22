@@ -932,6 +932,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdGotoDefinition:
 		caret, _ := s.editor.Selection()
 		return s.ctrl.GotoDefinition(s.loadedTabID, caret)
+	case app.CmdFormatDocument:
+		s.ctrl.FormatDocument(s.loadedTabID)
+		return true
 	case app.CmdRenameSymbol:
 		caret, _ := s.editor.Selection()
 		name, ok := s.ctrl.SymbolAt(s.loadedTabID, caret)
