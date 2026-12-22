@@ -342,7 +342,7 @@ func TestRecordAndReplayTimesOut(t *testing.T) {
 	ctrl := newTestController(t, cfg, []toolchain.Backend{toolchain.GASBackend{}}, dbg)
 
 	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
-	waitLog(t, ctrl, "[rr] recording killed after 1s")
+	waitLog(t, ctrl, "[rr] recording killed after 1s (toolchain.run_timeout_sec; 0 = no limit)")
 	waitIdle(t, ctrl)
 	if got := ctrl.Snapshot().StatusText; got != "Recording timed out" || dbg.startCalls.Load() != 0 {
 		t.Fatalf("status = %q, start calls = %d", got, dbg.startCalls.Load())

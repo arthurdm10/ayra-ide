@@ -68,7 +68,7 @@ func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildRes
 	case err != nil:
 		return fail("Recording failed", "[rr] "+err.Error())
 	case res.TimedOut:
-		return fail("Recording timed out", fmt.Sprintf("[rr] recording killed after %v", timeout))
+		return fail("Recording timed out", fmt.Sprintf("[rr] recording killed after %v (toolchain.run_timeout_sec; 0 = no limit)", timeout))
 	}
 	if _, err := os.Stat(filepath.Join(traceDir, "version")); err != nil {
 		return fail("Recording failed", "[rr] rr did not produce a recording (its message is above)")
