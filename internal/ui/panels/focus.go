@@ -124,7 +124,7 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	}
 	if gtx.Focused(tag) || (s.th.DimUnfocused && id == s.lastPanel) {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)
-	} else if callID, label, ok := tutorialCalloutTarget(s.tutorialPtr); ok && callID == id {
+	} else if callID, label, ok := tutorialCalloutTarget(s.tutorialPtr); ok && callID == id && id != focused {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(2), 1), s.th.Palette.Accent)
 		paintCalloutBadge(gtx, s.th, dims.Size, label)
 	}

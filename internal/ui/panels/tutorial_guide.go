@@ -7,13 +7,12 @@ import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/tutorial"
+	"asm-ide/internal/ui/components"
 	uitheme "asm-ide/internal/ui/theme"
 
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/unit"
 	gvcolor "github.com/oligo/gvcode/color"
 	"github.com/oligo/gvcode/textstyle/decoration"
 )
@@ -91,29 +90,20 @@ func tutorialCalloutTarget(tut *app.TutorialState) (panelID, string, bool) {
 	}
 }
 
-func paintCalloutBadge(gtx layout.Context, th *uitheme.ResolvedTheme, size image.Point, text string) {
+func paintCalloutBadge(gtx layout.Context, th *uitheme.ResolvedTheme, size image.Point, text string) layout.Dimensions {
 	if size.X <= 0 || size.Y <= 0 || text == "" {
-		return
+		return layout.Dimensions{}
 	}
-	p := th.Palette
+	badgeGtx := gtx
+	badgeGtx.Constraints.Min = image.Point{}
+	badgeGtx.Constraints.Max = size
 	rec := op.Record(gtx.Ops)
-	dims := layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, p.Accent)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(5), Right: unit.Dp(5)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := th.Label(config.SectionMenu, font.Bold, text)
-				l.Color = p.Bg
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			})
-		},
-	)
+	dims := components.Pill(badgeGtx, th, config.SectionMenu, text, th.Palette.Accent, th.Palette.Bg)
 	call := rec.Stop()
-	x := max(size.X-dims.Size.X-gtx.Dp(4), 0)
-	y := gtx.Dp(2)
+	x := max(size.X-dims.Size.X-gtx.Dp(6), 0)
+	y := gtx.Dp(4)
 	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
 	defer clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
+	return dims
 }

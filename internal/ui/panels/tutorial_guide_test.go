@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"image"
 	"path/filepath"
 	"testing"
 
@@ -180,5 +181,17 @@ func TestPanelCallout(t *testing.T) {
 		if !ok || gotPanel != tc.wantPanel || gotLabel != tc.wantLabel {
 			t.Errorf("%q: got (%v, %q, %v), want (%v, %q, true)", tc.target, gotPanel, gotLabel, ok, tc.wantPanel, tc.wantLabel)
 		}
+	}
+}
+
+func TestCalloutBadgeIsCompactUnderTightConstraints(t *testing.T) {
+	ts := newTestShell(t, nil)
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 700, 560)
+	gtx.Constraints.Min = image.Pt(700, 560)
+	gtx.Constraints.Max = image.Pt(700, 560)
+
+	dims := paintCalloutBadge(gtx, ts.shell.th, image.Pt(700, 560), "Step target")
+	if dims.Size.X <= 0 || dims.Size.X >= 250 || dims.Size.Y <= 0 || dims.Size.Y >= 60 {
+		t.Fatalf("callout badge size = %v, want compact pill smaller than 250x60", dims.Size)
 	}
 }
