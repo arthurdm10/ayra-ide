@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on **ASM-IDE** (a lightweight, accessible, customizable native x86-64 Assembly IDE written in Go + Gio).
 
-See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) before making structural changes.
+See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md), and the canonical milestone roadmap at [docs/superpowers/specs/2026-12-20-roadmap-milestones.md](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) before making structural changes.
 
 ---
 
@@ -17,23 +17,26 @@ See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/spe
 ## Architecture & Boundary Rules
 
 1. **Headless Core Stays Pure Go (Zero UI Imports):**
-   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`.
+   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/app`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`internal/headless` imports `internal/app` to run CLI modes without a display server.)
    - Keep every backend subsystem 100% unit-testable without a display server.
 2. **Thin Coordinator (`internal/app`):**
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
    - Signals redraws only via an injected `invalidate func()` callback.
 3. **Manual Wiring Only:**
-   - Wire concrete backends (`toolchain.Backend`, `debug.Engine`, `workspace.Store`) manually in `cmd/asm-ide/main.go`. Do not introduce DI frameworks.
+   - Wire concrete backends (`toolchain.Backend`, `debug.Engine`) manually in `cmd/asm-ide/main.go`, bundled in `headless.Deps` and shared between CLI modes and the Gio UI. Do not introduce DI frameworks.
 4. **Cross-Platform Seams:**
-   - V1 targets Linux x86-64 (ELF64, GAS/NASM + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain` and `internal/debug` (using `_linux.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
+   - V1 targets Linux x86-64 (ELF64, GAS/NASM + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain`, `internal/debug`, and `internal/pty` (using `_linux.go` / `_other.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
+5. **One Quote Scanner:**
+   - Source-text features (format, rename, lint, hover, completion) must use the dialect-aware `quoteScanner` in `internal/lang/outline.go`. NASM processes backslash escapes only inside backtick strings; GAS treats `\"` as an escaped quote.
 
 ---
 
 ## UI, Accessibility & Customization Rules
 
 - **Never block the Gio frame loop:** All subprocesses (`as`, `nasm`, `ld`, `gdb`), disk walks, and font scans run in goroutines with `context.Context` timeouts and push immutable snapshots to `internal/app`.
+- **No per-frame copies:** Do not copy the document or history, or allocate slices, inside `Layout` or on every `Snapshot`; cache or share immutable data.
 - **No hardcoded colors or fonts in panels:** Always read colors from `ResolvedTheme` and typography from the 7 typed sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`) scaled by `accessibility.ui_scale`.
-- **Accessibility first:** Maintain visible focus rings (`focus_ring_width_dp`), keyboard shortcuts for core actions, and readable contrast across all built-in themes (including `high-contrast-dark` and `high-contrast-light`).
+- **Accessibility first:** Maintain visible focus rings (`focus_ring_width_dp`), keyboard shortcuts for core actions, `reduce_motion` and `dim_unfocused` support, and readable contrast across all built-in themes (including `cvd-safe-dark`, `high-contrast-dark`, and `high-contrast-light`), verified by automated WCAG 2.2 contrast tests in `internal/config/contrast_test.go`.
 - **Safe persistence & subprocesses:**
   - Save `config.json` and source files atomically (write temp file → sync → `os.Rename`).
   - Pass subprocess arguments directly to `exec.CommandContext` (never via `sh -c`) and validate/clean file & theme paths to prevent path traversal.
@@ -45,11 +48,18 @@ See [README.md](README.md) and the V1 architecture spec at [docs/superpowers/spe
 Linux builds on machines without Vulkan headers use `-tags novulkan` (OpenGL ES / EGL):
 
 ```bash
-make build                                # go build -tags novulkan -o asm-ide .
-make test                                 # go test -tags novulkan -v ./...
-go test -race -tags novulkan ./...        # verify zero data races in async debug/build/UI state
-make vet                                  # go vet -tags novulkan ./...
+make build          # go build -tags novulkan -o asm-ide ./cmd/asm-ide
+make test           # go test -tags novulkan -v ./...
+make test-race      # go test -race -tags novulkan ./... (verify zero data races)
+make vet            # go vet -tags novulkan ./...
+make lint           # golangci-lint run (configured in .golangci.yml)
+make ci             # build, vet, lint, doctor, -race -count=1 (skips fail), display-less --grade smoke check
+make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
+./asm-ide --doctor  # verify as, ld, gcc, gdb, nasm availability and versions
 ```
+
+- Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
+- Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
 
 ---
 
@@ -62,6 +72,8 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.asmide.json`
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
+  - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--doctor`, JSON schemas, and limits
+- **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.
 - **Changelog (`CHANGELOG.md`):** Record user-visible changes under `[Unreleased]` using Keep a Changelog format.
 - **No duplicate schemas:** Keep `README.md` concise and link to the canonical file in `docs/` rather than duplicating reference tables.
 
