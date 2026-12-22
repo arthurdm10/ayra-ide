@@ -46,6 +46,7 @@ type ProjectConfig struct {
 	ExtraAsmFlags  []string `json:"extra_asm_flags,omitempty"`
 	ExtraLinkFlags []string `json:"extra_link_flags,omitempty"`
 	LinkLibc       bool     `json:"link_libc,omitzero"`
+	TestsDir       string   `json:"tests_dir,omitempty"` // testcase directory; "tests" when empty
 }
 
 // Clone returns a deep copy of p so callers can modify slice fields without
@@ -134,6 +135,18 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 		}
 	}
 	out.EntryFile = entry
+
+	tests := strings.TrimSpace(out.TestsDir)
+	if tests != "" {
+		cleanTests, err := normalizeRelativePath(root, hasRoot, tests)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("invalid tests_dir %q in %s: %v", out.TestsDir, ProjectFileName, err))
+			tests = ""
+		} else {
+			tests = cleanTests
+		}
+	}
+	out.TestsDir = tests
 
 	var cleanIncludes []string
 	for _, raw := range out.IncludePaths {

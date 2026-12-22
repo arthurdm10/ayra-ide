@@ -1,0 +1,93 @@
+package toolchain_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"asm-ide/internal/toolchain"
+)
+
+const echoNumber = `.intel_syntax noprefix
+.include "io64.s"
+.text
+.global _start
+_start:
+    GET_DEC rax
+    PRINT_DEC rax
+    NEWLINE
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+func TestRunInputFeedsStdin(t *testing.T) {
+	br := buildGAS(t, echoNumber)
+	res, err := toolchain.RunInput(t.Context(), br.BinaryPath, nil, "", []byte("42\n"), 5*time.Second)
+	if err != nil || res.Stdout != "42\n" || res.ExitCode != 0 || res.Truncated {
+		t.Fatalf("res %+v, %v", res, err)
+	}
+}
+
+func runCase(t *testing.T, src string, tc toolchain.Testcase, timeout time.Duration) toolchain.TestResult {
+	t.Helper()
+	res, err := toolchain.RunTestcase(t.Context(), buildGAS(t, src).BinaryPath, tc, "", timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestRunTestcasePassAndFail(t *testing.T) {
+	tc := toolchain.Testcase{Name: "n", Stdin: []byte("42\n"), WantStdout: []byte("42\n")}
+	if res := runCase(t, echoNumber, tc, 5*time.Second); !res.Pass || res.Diff != "" || res.Name != "n" {
+		t.Fatalf("pass: %+v", res)
+	}
+	tc.WantStdout = []byte("43\n")
+	if res := runCase(t, echoNumber, tc, 5*time.Second); res.Pass || res.Diff != `stdout line 1: expected "43", got "42"` {
+		t.Fatalf("stdout: %+v", res)
+	}
+	tc.WantStdout, tc.WantExit = []byte("42\n"), 2
+	if res := runCase(t, echoNumber, tc, 5*time.Second); res.Pass || res.Diff != "exit code: expected 2, got 0" {
+		t.Fatalf("exit: %+v", res)
+	}
+}
+
+func TestRunTestcaseTimesOut(t *testing.T) {
+	start := time.Now()
+	res := runCase(t, ".global _start\n_start: jmp _start\n", toolchain.Testcase{}, 300*time.Millisecond)
+	if !res.TimedOut || res.Pass || res.Diff != "timed out after 300ms" || time.Since(start) > 3*time.Second {
+		t.Fatalf("%+v after %s", res, time.Since(start))
+	}
+}
+
+// 1 MiB + 1 newline of output: the capped capture equals the expected text.
+func TestRunTestcaseTruncatedOutputFails(t *testing.T) {
+	src := `.intel_syntax noprefix
+.global _start
+_start:
+    mov r12d, 1048577
+1:  mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + nl]
+    mov edx, 1
+    syscall
+    dec r12d
+    jnz 1b
+    mov eax, 60
+    xor edi, edi
+    syscall
+nl: .byte 10
+`
+	res := runCase(t, src, toolchain.Testcase{WantStdout: []byte(strings.Repeat("\n", 1<<20))}, 30*time.Second)
+	if !res.Truncated || res.Pass || !strings.HasPrefix(res.Diff, "output exceeded 1 MiB") {
+		t.Fatalf("truncated %v pass %v diff %.80q", res.Truncated, res.Pass, res.Diff)
+	}
+}
+
+func TestRunTestcaseSignalExit(t *testing.T) {
+	res := runCase(t, ".global _start\n_start: ud2\n", toolchain.Testcase{}, 5*time.Second)
+	if res.Pass || !strings.Contains(res.Diff, "got -1 (killed by a signal)") {
+		t.Fatalf("%+v", res)
+	}
+}

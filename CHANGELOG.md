@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `Run Testcases` (`run.testcases`): runs the built program against `tests/NAME.out` fixtures (optional `NAME.in`, `NAME.exit`) and logs a verdict per case. `.asmide.json` `tests_dir` changes the directory.
 - `asm-ide --headless`: builds and debugs one file with no window or display (`--break`, `--steps`, `--until-exit`, `--stdin`, `--mem`) and prints the snapshot.
 - Versioned headless snapshot (`schema: 1`): registers, flags, stack, memory, diagnostics and console as JSON or plain text.
 - Format Document (`Shift+Alt+F`, `Ctrl+Alt+L` in the JetBrains preset): aligns labels, mnemonics, operands and trailing comments of the active tab using `editor.tab_width` and `editor.soft_tabs`. It changes only whitespace between tokens, never text inside strings, and leaves the tab unsaved. The rules are listed in [docs/configuration.md](docs/configuration.md).

@@ -5,6 +5,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | VS Code (default) | JetBrains | Command | ID |
 | --- | --- | --- | --- |
 | `Ctrl+F5` | `Shift+F10` | Run | `run.run` |
+| — | — | Run Testcases | `run.testcases` |
 | `F5` | `F9` | Start Debugging / Continue | `debug.continue` |
 | `Shift+F5` | `Ctrl+F2` | Stop | `debug.stop` |
 | `Ctrl+Shift+F5` | `Ctrl+F5` | Restart Debugging | `debug.restart` |

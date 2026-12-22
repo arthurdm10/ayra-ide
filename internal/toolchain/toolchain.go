@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +83,8 @@ type RunResult struct {
 	ExitCode int
 	Duration time.Duration
 	TimedOut bool
+	// Truncated reports that stdout or stderr hit the capture cap.
+	Truncated bool
 }
 
 // Backend assembles and links x86-64 source code into an executable binary.
@@ -134,9 +137,19 @@ func Run(parent context.Context, binaryPath string, timeout time.Duration) (*Run
 // errors; errors indicate parent cancellation or failure to start or wait on
 // the binary.
 func RunArgs(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration) (*RunResult, error) {
+	return runCaptured(parent, binaryPath, args, workDir, nil, timeout)
+}
+
+// RunInput is RunArgs with stdin fed from a byte slice.
+func RunInput(ctx context.Context, binaryPath string, args []string, workDir string, stdin []byte, timeout time.Duration) (*RunResult, error) {
+	return runCaptured(ctx, binaryPath, args, workDir, bytes.NewReader(stdin), timeout)
+}
+
+func runCaptured(ctx context.Context, binaryPath string, args []string, workDir string, stdin io.Reader, timeout time.Duration) (*RunResult, error) {
 	stdout := &limitedBuffer{limit: maxRunOutputBytes}
 	stderr := &limitedBuffer{limit: maxRunOutputBytes}
-	res, err := run(parent, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+	res, err := run(ctx, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+		cmd.Stdin = stdin
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		return nil
@@ -144,6 +157,7 @@ func RunArgs(parent context.Context, binaryPath string, args []string, workDir s
 	if res != nil {
 		res.Stdout = stdout.String()
 		res.Stderr = stderr.String()
+		res.Truncated = stdout.truncated || stderr.truncated
 	}
 	return res, err
 }

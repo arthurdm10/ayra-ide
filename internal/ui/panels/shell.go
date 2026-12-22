@@ -809,6 +809,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.settings.Toggle()
 	case app.CmdRun:
 		s.ctrl.RunBuildAndExec(s.editor.Text())
+	case app.CmdRunTestcases:
+		s.ctrl.RunTestcases(s.editor.Text())
 	case app.CmdDebugContinue:
 		switch snap.DebugState {
 		case app.DebugIdle:

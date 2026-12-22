@@ -1,0 +1,135 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+	"time"
+
+	"asm-ide/internal/toolchain"
+	"asm-ide/internal/workspace"
+)
+
+const (
+	defaultTestsDir    = "tests"
+	defaultTestTimeout = 10 * time.Second
+)
+
+// RunTestcases builds the active document like RunBuildAndExec and runs it
+// once per NAME.out fixture in the project's tests directory, logging one
+// verdict per case. Each case is limited by toolchain.run_timeout_sec, or 10 s
+// when that is 0. It is ignored while another background operation runs.
+func (c *Controller) RunTestcases(src string) {
+	c.mu.Lock()
+	if c.closed || c.busy {
+		c.mu.Unlock()
+		return
+	}
+	root := c.ws.Root()
+	if root == "" {
+		c.mu.Unlock()
+		c.AppendLog("[test] open a folder to run testcases (expects a tests/ directory)")
+		return
+	}
+	c.busy = true
+	kind := c.currentAssemblerLocked()
+	backend := c.backends[kind]
+	timeout := cmp.Or(time.Duration(c.cfg.Toolchain.RunTimeoutSec)*time.Second, defaultTestTimeout)
+	dir := cmp.Or(c.ws.Project().TestsDir, defaultTestsDir)
+	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
+	c.statusKind = statusWarn
+	c.statusText = "Running testcases..."
+	baseCtx := c.baseCtx
+	plan := c.prepareBuildLocked(src, "")
+
+	c.wg.Go(func() {
+		defer c.finishBusy()
+
+		if wasDebugging && dbg != nil {
+			dbg.Stop()
+		}
+		if prevBuild != nil {
+			_ = prevBuild.Cleanup()
+		}
+		fail := func(msg string) {
+			c.setStatus(statusErr, "Testcases not run")
+			c.AppendLog("[test] " + msg)
+		}
+
+		cases, err := loadProjectTests(root, dir)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		if len(cases) == 0 {
+			c.setStatus(statusWarn, "No testcases")
+			c.AppendLog(fmt.Sprintf("[test] no testcases in %s/ (add NAME.out, optional NAME.in and NAME.exit)", strings.TrimSuffix(dir, "/")))
+			return
+		}
+		if backend == nil || !backend.Available() {
+			fail(fmt.Sprintf("assembler %s is not available", kind))
+			return
+		}
+
+		buildCtx, cancel := context.WithTimeout(baseCtx, defaultBuildTimeout)
+		defer cancel()
+		br, err := backend.Build(buildCtx, plan.Req)
+		defer func() {
+			if br != nil {
+				_ = br.Cleanup()
+			}
+		}()
+		if c.isClosed() {
+			return
+		}
+		if err != nil {
+			c.setStatus(statusErr, "Build failed")
+			c.reportBuild(plan, br, err, "")
+			return
+		}
+		c.reportBuild(plan, br, nil, "")
+
+		passed := 0
+		for _, tc := range cases {
+			res, err := toolchain.RunTestcase(baseCtx, br.BinaryPath, tc, plan.WorkDir, timeout)
+			if c.isClosed() {
+				return
+			}
+			switch {
+			case err != nil:
+				c.AppendLog(fmt.Sprintf("[test] FAIL %s: %v", tc.Name, err))
+			case res.Pass:
+				passed++
+				c.AppendLog(fmt.Sprintf("[test] PASS %s (%d ms)", res.Name, res.Duration.Milliseconds()))
+			default:
+				c.AppendLog(fmt.Sprintf("[test] FAIL %s: %s", res.Name, res.Diff))
+			}
+		}
+		verdict := statusErr
+		if passed == len(cases) {
+			verdict = statusOk
+		}
+		c.AppendLog(fmt.Sprintf("[test] %d/%d testcases passed", passed, len(cases)))
+		c.setStatus(verdict, fmt.Sprintf("Testcases: %d/%d passed", passed, len(cases)))
+	})
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// loadProjectTests loads the fixtures in dir inside root. A missing directory
+// holds no testcases.
+func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
+	abs, _, err := workspace.SafeJoin(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	cases, err := toolchain.LoadTestcases(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return cases, err
+}

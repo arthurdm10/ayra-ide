@@ -782,3 +782,20 @@ func countNodes(n *workspace.FileNode) int {
 	}
 	return total
 }
+
+func TestProjectConfigTestsDir(t *testing.T) {
+	root := t.TempDir()
+	if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{TestsDir: "cases"}); err != nil {
+		t.Fatal(err)
+	}
+	got, warnings, err := workspace.LoadProjectConfig(root)
+	if err != nil || len(warnings) != 0 || got.TestsDir != "cases" {
+		t.Fatalf("got %+v, %v, %v", got, warnings, err)
+	}
+	for _, bad := range []string{"../x", "/etc"} {
+		got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: bad})
+		if got.TestsDir != "" || len(warnings) != 1 || !strings.Contains(warnings[0], "tests_dir") {
+			t.Errorf("%q: %q, %v", bad, got.TestsDir, warnings)
+		}
+	}
+}

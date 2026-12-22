@@ -224,10 +224,15 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
+| `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty. |
+
+### Testcase Layout
+
+Each `NAME.out` file in the tests directory is one testcase: the expected stdout, compared byte for byte. `NAME.in` (optional) is fed to stdin and `NAME.exit` (optional, `0`–`255`, default `0`) is the expected exit code. Every case runs for at most `toolchain.run_timeout_sec` seconds, or 10 s when that is `0`. Output over 1 MiB fails the case.
 
 ### Path Containment
 
-`entry_file` and every entry in `include_paths` must remain inside the workspace root. Absolute or rooted paths, `..` traversal, NUL bytes, and symlinks resolving outside the workspace root are rejected with a warning and ignored.
+`entry_file`, `tests_dir` and every entry in `include_paths` must remain inside the workspace root. Absolute or rooted paths, `..` traversal, NUL bytes, and symlinks resolving outside the workspace root are rejected with a warning and ignored.
 
 ### IDE-Owned Build Defaults & Starter Templates
 

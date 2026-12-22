@@ -7,6 +7,7 @@ type CommandID string
 // future palette and keymap-preset features.
 const (
 	CmdRun                     CommandID = "run.run"
+	CmdRunTestcases            CommandID = "run.testcases"
 	CmdDebugContinue           CommandID = "debug.continue"
 	CmdDebugStop               CommandID = "debug.stop"
 	CmdDebugRestart            CommandID = "debug.restart"
@@ -96,6 +97,7 @@ type Command struct {
 
 var commands = []Command{
 	{CmdRun, "Run", "Ctrl+F5"},
+	{CmdRunTestcases, "Run Testcases", ""},
 	{CmdDebugContinue, "Start Debugging / Continue", "F5"},
 	{CmdDebugStop, "Stop", "Shift+F5"},
 	{CmdDebugRestart, "Restart Debugging", "Ctrl+Shift+F5"},
