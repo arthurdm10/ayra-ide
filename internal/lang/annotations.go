@@ -39,7 +39,7 @@ func ParseAnnotations(docID, src string) []Annotation {
 		n++
 		line = strings.TrimSuffix(line, "\r")
 		// The raw comment, marker included: the cleaned one that
-		// splitCodeAndComment returns has lost every leading marker.
+		// splitCodeAndComment returns has lost up to one each of //, ; and #.
 		code, _ := splitCodeAndComment(line, nasm)
 		comment := line[len(code):]
 		if comment == "" {

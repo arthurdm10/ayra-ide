@@ -162,8 +162,8 @@ func (s *Shell) layoutConsole(gtx layout.Context, snap app.StateSnapshot) layout
 }
 
 // consoleInputEnabled reports whether a program's terminal exists to type
-// into: a Run executing or a launched debug session. DebugStarting has none
-// yet, so a typed line would be lost.
+// into: a Run executing, a run being recorded, or a launched debug session.
+// DebugStarting has none otherwise, so a typed line would be lost.
 func consoleInputEnabled(snap app.StateSnapshot) bool {
 	return snap.ProgramRunning || snap.DebugState == app.DebugStopped || snap.DebugState == app.DebugRunning
 }

@@ -211,27 +211,36 @@ func TestRRReplayStartOfHistoryIsParked(t *testing.T) {
 	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
 		t.Fatalf("reverse while parked = %v, want ErrNoHistory", err)
 	}
-	select {
-	case ev := <-ch:
-		if ev.Kind == EventStopped || ev.Kind == EventExited {
-			t.Fatalf("event after refused command: %+v", ev.Kind)
+	for quiet := time.After(200 * time.Millisecond); ; {
+		select {
+		case ev, ok := <-ch:
+			if !ok || ev.Kind == EventStopped || ev.Kind == EventExited {
+				t.Fatalf("event after refused command: %+v (channel open: %v)", ev.Kind, ok)
+			}
+			continue
+		case <-quiet:
 		}
-	case <-time.After(200 * time.Millisecond):
+		break
 	}
 	if err := eng.StepInstruction(); err != nil {
 		t.Fatalf("step after parking: %v", err)
 	}
-	for {
-		ev := <-ch
-		if ev.Kind == EventExited {
-			t.Fatal("session exited")
-		}
-		if ev.Kind == EventStopped {
+	for deadline := time.After(rrTimeout); ; {
+		select {
+		case ev, ok := <-ch:
+			if !ok || ev.Kind == EventExited {
+				t.Fatal("session exited")
+			}
+			if ev.Kind != EventStopped {
+				continue
+			}
 			if ev.Snapshot.Record.AtHistoryStart || ev.Snapshot.Record.Message != "" {
 				t.Fatalf("still parked after a forward step: %+v", ev.Snapshot.Record)
 			}
-			break
+		case <-deadline:
+			t.Fatal("no stop after the step")
 		}
+		break
 	}
 
 	write := lineOf(t, rrProgram, "write")
@@ -297,7 +306,7 @@ func TestRRReplayIsReadOnly(t *testing.T) {
 	ch, entry := rrStart(t, eng, spec)
 	counter := counterAddr(t, eng)
 	for name, err := range map[string]error{
-		"WriteRegister":      eng.WriteRegister("rax", 5),
+		"WriteRegister":      eng.WriteRegister("rbx", 5),
 		"ToggleFlag":         eng.ToggleFlag("ZF"),
 		"WriteMemory":        eng.WriteMemory(counter, []byte{1}),
 		"SetNextInstruction": eng.SetNextInstruction(entry.RIP),
@@ -321,9 +330,9 @@ func TestRRReplayIsReadOnly(t *testing.T) {
 			t.Errorf("SetRecording(%v) succeeded", on)
 		}
 	}
-	snap := rrDo(t, ch, eng.StepInstruction) // mov rax, 0
-	if got := reg(t, snap, "RAX"); got != 0 {
-		t.Fatalf("rax = %d, want 0", got)
+	snap := rrDo(t, ch, eng.StepInstruction) // mov rax, 0: does not write rbx
+	if got := reg(t, snap, "RBX"); got != 0 {
+		t.Fatalf("rbx = %d, want 0: the refused write went through", got)
 	}
 }
 
@@ -402,7 +411,9 @@ func TestRRReplayOutputGoesToTTY(t *testing.T) {
 		line, _ := bufio.NewReader(master).ReadString('\n')
 		got <- line
 	}()
-	rrDo(t, ch, eng.Continue)
+	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
+		t.Fatalf("continue = %q, want replay-end", snap.StopReason)
+	}
 	select {
 	case line := <-got:
 		if strings.TrimRight(line, "\r\n") != "hi" {
@@ -493,5 +504,50 @@ func TestRRReplayMissingTrace(t *testing.T) {
 		if _, err := eng.Start(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "no rr recording at "+dir) {
 			t.Errorf("Start(%q) = %v, want no rr recording", dir, err)
 		}
+	}
+}
+
+// A replay refuses breakpoint changes while the program runs, yet GDB drops a
+// breakpoint it refused to delete. Wanting it again must insert it again.
+func TestRRReplayBreakpointChangeWhileRunning(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    nop
+    mov ebx, 1              # before
+    mov ecx, 2000000000
+spin:
+    dec ecx
+    jnz spin
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	line := lineOf(t, src, "before")
+	bps := []Breakpoint{{File: entry.File, Line: line}}
+	for range 3 { // past the breakpoint's line
+		rrDo(t, ch, eng.StepInstruction)
+	}
+	if err := eng.SetBreakpoints(bps); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, ch, EventRunning, rrTimeout)
+	for _, want := range [][]Breakpoint{nil, bps} {
+		if err := eng.SetBreakpoints(want); err == nil || !strings.Contains(err.Error(), "target is running") {
+			t.Fatalf("SetBreakpoints(%v) while running = %v", want, err)
+		}
+	}
+	waitEvent(t, ch, EventStopped, rrTimeout)
+	if err := eng.SetBreakpoints(bps); err != nil {
+		t.Fatalf("retry at the stop: %v", err)
+	}
+	if snap := rrDo(t, ch, eng.ReverseContinue); snap.Line != line || snap.Breakpoint == nil {
+		t.Fatalf("reverse continue stopped on line %d (%s, breakpoint %v), want the breakpoint on %d",
+			snap.Line, snap.StopReason, snap.Breakpoint, line)
 	}
 }

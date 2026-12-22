@@ -48,7 +48,8 @@ func main() {
 }
 
 // runDoctor prints one line per toolchain binary and returns the process exit
-// code: 1 when any binary is missing or broken, 0 otherwise (a warn is not a failure).
+// code: 1 when any binary is missing or broken, 0 otherwise. A warn and an
+// optional tool that is not installed are not failures.
 func runDoctor(w io.Writer) int {
 	code := 0
 	for _, st := range toolchain.Doctor(context.Background()) {
