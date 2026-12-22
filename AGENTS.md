@@ -55,7 +55,8 @@ make vet            # go vet -tags novulkan ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
 make ci             # build, vet, lint, doctor, -race -count=1 (skips fail), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
-./asm-ide --doctor  # verify as, ld, gcc, gdb, nasm availability and versions
+make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
+./asm-ide --doctor  # verify as, ld, gcc, gdb, nasm (and optional rr) availability and versions
 ```
 
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
@@ -72,6 +73,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.asmide.json`
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
+  - `docs/debugging.md` — Record and Replay (rr), FP control decoders, and source annotations
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--doctor`, JSON schemas, and limits
 - **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.
 - **Changelog (`CHANGELOG.md`):** Record user-visible changes under `[Unreleased]` using Keep a Changelog format.

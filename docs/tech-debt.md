@@ -91,14 +91,49 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Replay parking can be missed or misplaced
 
-- **Where:** `internal/debug/replay.go` (`noteReplayStop`), `EvalConsole`.
+- **Where:** `internal/debug/replay.go` (`noteReplayStop`).
 - **What was done:** the engine parks a replay at its start (by RIP and RSP) and at its end (GDB's `SIGKILL` stop).
-- **Ceiling:** an interrupt that lands on the end of the recording is reported as "signal 0", so the next forward command ends the session; a jump back to the first instruction with the same RSP is reported as the start; GDB console commands bypass the guards (`stepi` at the end ends the session, and printing `$_siginfo` disables reverse execution).
-- **Upgrade path:** ask rr for its event number (`when`) to recognise both ends, and filter or refuse those console commands.
+- **Ceiling:** an interrupt takes effect only at rr's next recorded event. When that is the end of the recording it is reported as "signal 0", not as the end, so the next forward command ends the session (`Replay ended`) instead of being refused. A jump back to the first instruction with the same RSP is reported as the start and parked one step early (a forward step, then Reverse Continue, gets past it).
+- **Upgrade path:** ask rr for its event and tick position (`when` / `when-ticks`, from `rr gdbinit`) to recognise both ends. No way to interrupt sooner was found in rr 5.9.0; re-probe newer rr.
+
+## The GDB console is unfiltered during a replay
+
+- **Where:** `internal/debug/gdb_mi.go` (`EvalConsole`).
+- **What was done (Milestone 10):** console commands pass through unchanged, around the engine's replay guards.
+- **Ceiling:** rr drops `set var` and `print $rax=…` while GDB reports success; `print $_siginfo` leaves every later reverse command stuck; `stepi` at the end of the recording ends the session.
+- **Upgrade path:** in a replay, refuse console commands that assign, that name `$_siginfo`, or that run forward from the end.
+
+## Restarting a replay records a new run
+
+- **Where:** `internal/app/debug_actions.go` (`RestartDebug`).
+- **What was done (Milestone 10):** a restart rebuilds and records again.
+- **Ceiling:** input has to be typed again, and the new run can differ from the one being studied.
+- **Upgrade path:** keep the build and trace across the restart and start a second `rr replay` of the same trace.
+
+## No fault address for a crash in a replay
+
+- **Where:** `internal/debug/replay.go` (`replayCrash`).
+- **What was done (Milestone 10):** `$_siginfo` holds wrong values under rr and reading it disables reverse execution, so the crash banner names only the signal and instruction.
+- **Ceiling:** the learner is not told which address faulted.
+- **Upgrade path:** decode the faulting instruction's memory operand from the registers.
+
+## rr is verified in two combinations
+
+- **Where:** `scripts/rr-test.sh`.
+- **What was done (Milestone 10):** rr 5.9.0 with GDB 16.3 runs in the `make rr-test` container; rr 5.10.0 with GDB 18.1 was checked by hand on the development machine.
+- **Ceiling:** other pairs are untested.
+- **Upgrade path:** add rows to `scripts/rr-test.sh` as `scripts/gdb-matrix.sh` does.
 
 ## Annotations share GDB's breakpoints
 
 - **Where:** `internal/app/annotations.go`, `syncBreakpoints`.
 - **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, installed right after the launch.
-- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the first instruction is not checked, because the program is already stopped there. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. An annotation refused because a replay was running waits for the next breakpoint change (a `WATCH` refused that way is not retried).
+- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the first instruction is not checked, because the program is already stopped there. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. Annotations are installed after the launch, so resuming at once can run past one before it is in place. An annotation refused because a replay was running waits for the next breakpoint change (a `WATCH` refused that way is not retried).
 - **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; install annotations before the first instruction runs.
+
+## Annotations are found line by line, in the built file only
+
+- **Where:** `internal/lang/annotations.go` (`ParseAnnotations`), `internal/lang/outline.go` (`quoteScanner`).
+- **What was done (Milestone 10):** the built file's comments are scanned one line at a time.
+- **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies; in GAS, a character literal without a closing quote, such as `$'a`, before a comment on the same line hides the annotation with no message.
+- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments and GAS character literals.

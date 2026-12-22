@@ -22,7 +22,7 @@
 ### Explicitly Out of Scope for V1
 Where each item lands is recorded in the [roadmap](2026-12-20-roadmap-milestones.md).
 
-* **Scheduled after V1:** SIMD (`XMM`/`YMM`/`ZMM`) lane formatting, hardware watchpoints (`DR0–DR3`), and inline register/memory editing (Milestone 7); reverse stepping (Milestone 8, deterministic replay in Milestone 10); Windows PE64/MASM and macOS Mach-O/LLDB implementations (Milestone 12; the interfaces are ready and Linux ships in V1).
+* **Scheduled after V1:** SIMD (`XMM`/`YMM`/`ZMM`) lane formatting, hardware watchpoints (`DR0–DR3`), and inline register/memory editing (Milestone 7); reverse stepping (Milestone 8, deterministic replay in Milestone 10 (shipped: Record and Replay over rr)); Windows PE64/MASM and macOS Mach-O/LLDB implementations (Milestone 12; the interfaces are ready and Linux ships in V1).
 * **Parked:** `llvm-mca` microarchitecture annotations and an embedded CPU emulator.
 * **Not on the roadmap:** Control Flow Graph (CFG) visualization, static ABI/stack-alignment linting (Milestone 9 checks the ABI at runtime instead), multi-cursor editing, and Git/VCS diff integration.
 * Screen-reader bridges (AT-SPI/UIA/NSAccessibility), text-to-speech / self-voicing, and audio cues (accessibility focuses on visual contrast, CVD safety, per-section typography, reduced motion, and full keyboard-only workflows).

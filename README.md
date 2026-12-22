@@ -15,7 +15,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ---
 
-## Current Status (Milestone 9 Complete)
+## Current Status (Milestone 10 Complete)
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
@@ -31,6 +31,9 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **Live Editing, SIMD, Watchpoints, Syscalls, Crash Explainer & I/O Includes (Milestone 7):** Live GPR/flag/memory/PC editing while paused, lane-typed `XMM`/`YMM`/`ZMM` SIMD inspector with live lane edits, typed hardware watchpoints enforcing the x86-64 4-register (`DR0`–`DR3`) limit, syscall catchpoints with Continue until Syscall / Call, plain-language crash diagnostics from `$_siginfo` + `/proc/<pid>/maps`, and bundled dual-syntax `io64.inc` / `io64.s` includes. See [Configuration Reference](docs/configuration.md) and [Keyboard Shortcuts](docs/shortcuts.md).
 * **Correctness & Workflow (Milestone 9a):** a runtime System V ABI checker that flags clobbered callee-saved registers and misaligned calls while you single-step; a breakpoint dialog with conditions, skip counts, a disabled state (`◆`) and `{expr}` log messages with live validation; workspace-wide Rename Symbol, unreferenced-label build warnings and a column-aligning Format Document; and an optional machine-code bytes column from the assembler listing. Keys and command IDs are in [Keyboard Shortcuts](docs/shortcuts.md); the formatter rules are in [Configuration Reference](docs/configuration.md).
 * **Headless Tools (Milestone 9b):** debug snapshots, a testcase runner and batch grader, and a section/symbol size report, in the IDE and from the command line. See [Command Line](docs/headless.md).
+* **Record and Replay (Milestone 10):** record one run with rr, then step and continue backward and forward through it with no instruction cap. See [Debugging](docs/debugging.md#record-and-replay-rr).
+* **FP Control Decoders (Milestone 10):** `MXCSR` and the x87 control and status words shown as named fields. See [Debugging](docs/debugging.md#mxcsr-and-x87-controlstatus).
+* **Source Annotations (Milestone 10):** `WATCH`, `ASSERT` and `LOG` comments drive watchpoints, assertions and log lines. See [Debugging](docs/debugging.md#source-annotations).
 
 ### Accessibility Scope
 
@@ -38,7 +41,7 @@ Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-
 
 ### Planned Next (V1 Roadmap)
 
-Next are the remaining debugger-depth milestones in the roadmap. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Next are the remaining milestones in the roadmap. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 
@@ -73,7 +76,7 @@ asm-ide/
 ### Prerequisites
 
 * Go 1.27+ (pinned via `mise.toml`)
-* GCC + binutils (`as`, `ld`) and `gdb` (optional: `nasm`, `fontconfig` / `fc-list`)
+* GCC + binutils (`as`, `ld`) and `gdb` (optional: `nasm`, `fontconfig` / `fc-list`, and `rr` for Record and Replay)
 * Gio Linux dev headers (`wayland`, `x11`, `xkbcommon`, `egl`, `glesv2`)
 
 ### Build, Run & Test
@@ -88,6 +91,7 @@ make vet                  # runs go vet
 make lint                 # runs golangci-lint
 make ci                   # build, vet, lint, doctor, race tests; any skipped test fails
 make gdb-matrix           # GDB integration and headless tests in containers for GDB 12-18 (CONTAINER=docker or podman)
+make rr-test              # rr replay tests in a container (CONTAINER=docker or podman)
 ./asm-ide --doctor        # lists as, ld, gcc, gdb, nasm, rr with versions; exit 1 if a required one is missing (rr is optional)
 ```
 
@@ -107,6 +111,7 @@ These run without a window or display server. Flags and formats are in [Command 
 
 ## Documentation
 
+* [Debugging](docs/debugging.md) — Record and Replay (rr), FP control decoders, and source annotations.
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.

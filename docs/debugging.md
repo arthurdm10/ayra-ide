@@ -1,0 +1,98 @@
+# Debugging
+
+Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
+
+## Record and Replay (rr)
+
+`Record and Replay (rr)` in the Command Palette (`Ctrl+Shift+P`), available when no debug session is active, builds the program, runs it once under [rr](https://rr-project.org), and debugs that recording. Use it instead of `Rec` when you need to go back further than `Rec`'s 200,000-instruction cap, to see the same run with the same input every time, or to Reverse Continue from a bad value to the write that a watchpoint catches.
+
+> **Recordings obey the Run time limit.** `toolchain.run_timeout_sec` defaults to **5 seconds, including the time you spend typing input**. A recording that runs longer is killed and discarded. Raise it, or set it to `0` for no limit, in [`config.json`](configuration.md) before recording an interactive program.
+
+### Requirements
+
+- Linux, with `rr` on `PATH`, and a CPU and kernel that rr supports. rr is optional: `asm-ide --doctor` does not fail when it is missing. Verified with rr 5.9.0 and GDB 16.3, and with rr 5.10.0 and GDB 18.1.
+- rr's own messages appear in the Console.
+- On AMD Zen, rr 5.10.0 refuses to record until rr's SpecLockMap workaround is applied (`sudo systemctl start zen_workaround.service` where the package ships it); rr 5.9.0 only warns. rr's message, with a link, appears in the Console.
+
+### A session
+
+1. The program runs once in the Console. Type its input there. `Interrupt` sends it `Ctrl+C`, which normally ends it there, and that run is replayed. `Stop` discards the recording.
+2. The debugger opens on the recording at the program's first instruction (at `main` for a libc build). The toolbar shows `Replay`.
+3. Step and Continue forward, or `←Step`, `←Next` and `←Cont` backward, with no instruction cap.
+
+### Limits
+
+- Registers, flags, memory, SIMD lanes and the next instruction cannot be edited.
+- Syscall catchpoints and `→Sys` are unavailable.
+- The last stop is `End of recording`, not an exit code; only backward commands work there. The recorded exit code, or the fact that a signal ended the run, is logged when recording finishes.
+- Program output is printed again each time the replay passes a `write`.
+- `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. A stop that lands there this way is not recognised as the end, and stepping forward from it ends the session.
+- A crash is shown at its instruction without the fault address. Stepping or continuing forward from it reaches `End of recording`.
+- Commands typed in the GDB console are not filtered: rr silently drops writes to registers or memory, printing `$_siginfo` stops reverse stepping from working until you restart the session, and `stepi` at the end of the recording ends the session.
+- `Restart Debugging` records a new run, so input must be typed again.
+
+## MXCSR and x87 control/status
+
+While a session is stopped, the SIMD tab begins with three read-only rows: `MXCSR` (SSE/AVX control and status), `FCW` (x87 control word) and `FSW` (x87 status word). Each shows its hex value, the set flags by name and the multi-bit fields as `NAME=value`.
+
+| Fields | Registers | Meaning |
+|---|---|---|
+| `IE` `DE` `ZE` `OE` `UE` `PE` | MXCSR, FSW | An exception has occurred: invalid operation, denormal operand, divide by zero, overflow, underflow, precision (inexact). Flags stay set until software clears them. |
+| `IM` `DM` `ZM` `OM` `UM` `PM` | MXCSR, FCW | The matching exception is masked: the CPU produces a default result instead of trapping. |
+| `RC` | MXCSR, FCW | Rounding mode: `nearest`, `down`, `up` or `zero`. |
+| `DAZ`, `FZ` | MXCSR | Denormal inputs are treated as zero; denormal results are flushed to zero. |
+| `PC` | FCW | x87 precision: `24-bit`, `53-bit`, `64-bit` or `reserved`. |
+| `SF`, `ES`, `B` | FSW | x87 register-stack fault; an unmasked exception is pending; FPU busy (mirrors `ES`). |
+| `C0` `C1` `C2` `C3` | FSW | Condition codes set by x87 compare and examine instructions. |
+| `TOP` | FSW | Which physical register is currently `st(0)`. |
+
+A `*` marks a register that changed at the last stop, and its changed fields are drawn bold. A flag that was cleared is no longer listed, so only the register's `*` and hex value show it. The rows scroll with the vector register list, and `Copy SIMD Registers` includes them.
+
+## Source annotations
+
+A comment in the built file that starts with `WATCH`, `ASSERT` or `LOG` acts on debug sessions:
+
+| Comment | Effect |
+|---|---|
+| `WATCH expr[,width[,access]]` | Adds a hardware watchpoint when the session starts. `width` is 1, 2, 4 or 8 bytes (default 8); `access` is `r`, `w` or `rw` (default `w`). `expr` is a symbol or `0x` address, not a register. |
+| `ASSERT expr` | Each time execution reaches the line, before its instruction runs, stops if the GDB expression is false and logs `[assert] FAILED`. On a line of its own it applies to the next instruction. |
+| `LOG message` | Each time execution reaches the line, before its instruction runs, prints the message to the Console. Placeholders are those of the breakpoint dialog's Log message (`Alt+F9`): `{expr}` hex, `{expr:d}` decimal, `{expr:s}` the C string at address `expr`, as in `{&label:s}`; `{{` and `}}` are literal braces. |
+
+NASM:
+
+```nasm
+    ; WATCH count
+    add [rel count], rcx    ; LOG rcx={$rcx:d}
+    mov rax, [rel count]
+    mov rdi, 0              ; ASSERT $rax == 6
+```
+
+GAS:
+
+```gas
+    # WATCH count,4,rw
+    add %ecx, count(%rip)   # LOG ecx={$ecx:d}
+    mov count(%rip), %eax
+    mov $0, %edi            # ASSERT $eax == 6
+```
+
+To log a result, put the `LOG` on the line after the instruction that produces it. On the `syscall` line it would print the old `rax`:
+
+```nasm
+    syscall                 ; read
+    ; LOG read {$rax:d} bytes
+    mov rbx, rax
+```
+
+In GAS, write `# LOG read {$rax:d} bytes` the same way.
+
+### Rules and limits
+
+- The keyword is upper case and directly follows a single comment marker: `;; ASSERT` or `# assert` is an ordinary comment, and gets no message.
+- Only the file being built is scanned, not files it includes. Comments are read when the session starts.
+- `ASSERT` compares with `==`. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
+- x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
+- An `ASSERT` or `LOG` on the instruction where the session first stops never fires.
+- If one of your own breakpoints is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
+- Resuming within moments of the first stop can miss annotations that are still being installed.
+- `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

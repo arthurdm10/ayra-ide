@@ -79,7 +79,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 | ~~Caret-blink switch (upstream option or fork)~~ | `reduce_motion` (M6) | **Closed 2026-12-21.** Blink is hard-coded in gvcode and Gio, so `reduce_motion` paints a steady caret overlay on top of the blinking one (editor: the same rectangle gvcode draws; single-line fields: a slightly taller rectangle, see `docs/tech-debt.md`). Desktop scrolling never animates (fling is touch-only), so there is no scroll animation to disable. |
 | ~~Hardware watchpoint limit observed~~ | Watchpoints (M7) | **Closed 2026-12-21.** Verified empirically on x86-64 Linux with GDB 18.1 (`TestGDBEngineWatchpointLimitAndTrigger`): 4 hardware debug registers (`DR0`–`DR3`), each 1/2/4/8 bytes. GDB accepts a 5th `-break-watch` with `^done` and only fails on resume (`-exec-continue`) with `"You may have requested too many hardware breakpoints/watchpoints."` / `^error,msg="Command aborted."`. Engine enforces `MaxHardwareWatchpoints = 4` proactively and translates raw GDB abort messages into `ErrWatchpointLimit`. |
 | ~~AVX instructions under `record full`~~ | Reverse stepping (M8) | **Closed 2026-12-21.** Verified on GDB 12–18 (`TestGDBEngineRecordAVXAndUnsupported`, `make gdb-matrix`). Basic AVX/AVX2 (`vmovq`, `vpbroadcastq`, `vpaddq`, `vzeroupper`) record and reverse-step YMM values on GDB 16–18. GDB 12–15 cannot log any VEX instruction (`Process record does not support instruction 0xc4`), so recording degrades to read-only history at the first one. Unrecordable VEX/FMA (`vfmadd213ps`) degrades recording to read-only on every version; on GDB 16–18 it also leaves the thread stuck in `running`, so the engine refuses further execution commands and asks for a session restart, while GDB 12–15 keep stepping forward. The engine avoids the wedge for single steps: it reads the instruction about to run and, for the FMA family, stops recording first (`fma_single_step_is_guarded`); `Continue` cannot look ahead and still wedges GDB 16–18. The 200,000-instruction cap is polled through `info record` because `confirm off` makes GDB wrap the log silently instead of stopping at the limit. |
-| `rr replay` over the remote protocol | Deterministic replay (M10) | Not tested. |
+| ~~`rr replay` over the remote protocol~~ | Deterministic replay (M10) | **Closed 2026-12-22.** Verified with rr 5.9.0 and GDB 16.3 (`make rr-test`, `TestRRReplay*`, `TestRRRecordAndReplayEndToEnd`) and with rr 5.10.0 and GDB 18.1 on the development machine. The engine starts `rr replay -s 0` and attaches with `-target-select extended-remote`. Replays are read-only (rr drops register writes while GDB reports success), have no syscall catchpoints, must never have `$_siginfo` read (it is wrong and reading it disables reverse execution), end in a synthetic `SIGKILL` stop that the engine reports as the end of the recording, and honour an interrupt only at the next recorded event. Reverse-stepping past the first instruction ends rr's session, so the engine parks there. |
 
 ---
 
@@ -187,7 +187,9 @@ The size report reads the ELF file with `debug/elf` instead of the tools named b
 
 ## V2 — Replay, AI Assistance & Cross-Platform
 
-### Milestone 10: Deterministic Replay & Decoders
+### Milestone 10: Deterministic Replay & Decoders — **Complete (2026-12-22)**
+Two scoped deviations: the decoders are read-only, and `LOG` uses the `{expr}` placeholders of breakpoint log messages.
+
 * **Reverse stepping, tier 2:** `rr replay` over the GDB remote protocol (`target extended-remote`), which also unlocks `gdbserver` and `qemu-user`.
 * **Bitfield decoders** for `MXCSR` and x87 FCW/FSW.
 * **Source-comment annotations** (`; WATCH`, `; ASSERT`, `; LOG`).
