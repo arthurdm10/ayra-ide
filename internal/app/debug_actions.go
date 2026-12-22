@@ -1059,6 +1059,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 			out.SIMD[i] = sr
 		}
 	}
+	out.FPControl = slices.Clone(in.FPControl)
+	for i := range out.FPControl {
+		out.FPControl[i].Fields = slices.Clone(out.FPControl[i].Fields)
+	}
 	out.Stack = slices.Clone(in.Stack)
 	for i := range out.Stack {
 		out.Stack[i].Chain = slices.Clone(out.Stack[i].Chain)

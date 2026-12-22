@@ -2957,7 +2957,7 @@ func TestControllerSIMDFormatAndEdit(t *testing.T) {
 	ctrl.StartDebug("mov $0, %eax\n")
 	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
-	txt := FormatSIMDText(ctrl.Snapshot().Debug.SIMD, debug.SIMDFmtF32)
+	txt := FormatSIMDText(ctrl.Snapshot().Debug.SIMD, nil, debug.SIMDFmtF32)
 	if !strings.Contains(txt, "* XMM0") || !strings.Contains(txt, "[f32] 1") {
 		t.Fatalf("FormatSIMDText = %q", txt)
 	}

@@ -2470,3 +2470,59 @@ func TestGDBReplayServerExitReportsStderr(t *testing.T) {
 		})
 	}
 }
+
+func TestGDBEngineFPControlRegisters(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+upcsr: .long 0x5f80
+.text
+.global _start
+_start:
+    fldz
+    ldmxcsr [rip+upcsr]
+    xor edi, edi
+    mov eax, 60
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+
+	fp := entry.FPControl
+	if len(fp) != 3 {
+		t.Fatalf("entry FPControl = %v", fp)
+	}
+	for i, want := range []uint64{0x1f80, 0x37f, 0} {
+		if fp[i].Value != want || fp[i].Changed {
+			t.Errorf("entry %s = 0x%x changed=%v, want 0x%x unchanged", fp[i].Name, fp[i].Value, fp[i].Changed, want)
+		}
+	}
+	for _, r := range entry.Registers {
+		if r.Name == "MXCSR" || r.Name == "FCTRL" || r.Name == "FSTAT" {
+			t.Errorf("%s leaked into the general register list", r.Name)
+		}
+	}
+
+	step := func() []ControlRegister {
+		if err := eng.StepInstruction(); err != nil {
+			t.Fatalf("StepInstruction: %v", err)
+		}
+		return waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.FPControl
+	}
+	field := func(r ControlRegister, name string) ControlField {
+		i := slices.IndexFunc(r.Fields, func(f ControlField) bool { return f.Name == name })
+		return r.Fields[i]
+	}
+
+	fp = step() // fldz
+	if top := field(fp[2], "TOP"); !fp[2].Changed || !top.Changed || top.Text != "7" {
+		t.Errorf("after fldz FSW = %+v", fp[2])
+	}
+	if fp[0].Changed || fp[1].Changed {
+		t.Errorf("after fldz MXCSR changed=%v FCW changed=%v, want neither", fp[0].Changed, fp[1].Changed)
+	}
+
+	fp = step() // ldmxcsr
+	if rc := field(fp[0], "RC"); !fp[0].Changed || !rc.Changed || rc.Text != "up" {
+		t.Errorf("after ldmxcsr MXCSR = %+v", fp[0])
+	}
+}

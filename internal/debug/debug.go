@@ -230,6 +230,7 @@ type Snapshot struct {
 	Registers       []RegisterEntry
 	Flags           []FlagEntry
 	SIMD            []SIMDRegister
+	FPControl       []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
 	Stack           []StackSlot
 	Disasm          []DisasmLine // instruction window around RIP
 	DisasmFlavor    string       // "intel" or "att"

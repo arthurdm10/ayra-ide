@@ -2,6 +2,7 @@ package panels
 
 import (
 	"encoding/binary"
+	"image"
 	"math"
 	"testing"
 
@@ -9,6 +10,9 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 )
 
 func TestSIMDPanelFormatAndEdit(t *testing.T) {
@@ -56,5 +60,39 @@ func TestSIMDPanelFormatAndEdit(t *testing.T) {
 	waitUntilTrue(t, "SIMD lane write", func() bool { return ts.dbg.writeSIMDs.Load() == 1 })
 	if ts.ctrl.Snapshot().DebugState != app.DebugStopped {
 		t.Fatalf("expected DebugStopped after SIMD edit")
+	}
+}
+
+func TestSIMDTabLaysOutFPControlRows(t *testing.T) {
+	ts := newTestShell(t, nil)
+	fp := debug.DecodeFPControl(0x5f80, 0x37f, 0x3800, [3]uint64{0x1f80, 0x37f, 0}, true)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, FPControl: fp})
+	runInPalette(ts, "focus simd")
+
+	snap := ts.ctrl.Snapshot()
+	vec := []debug.SIMDRegister{{Name: "XMM0", Width: 16, Bytes: make([]byte, 16)}}
+	for _, tc := range []struct {
+		simd   []debug.SIMDRegister
+		cursor int
+	}{{nil, -1}, {vec, -1}, {vec, 0}} {
+		snap.Debug.SIMD, snap.HistoryCursor = tc.simd, tc.cursor
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(320, 400))}
+		if dims := ts.shell.layoutSIMD(gtx, snap); dims.Size.Y == 0 {
+			t.Errorf("layoutSIMD(%d vec, cursor %d) laid out nothing", len(tc.simd), tc.cursor)
+		}
+	}
+}
+
+func TestSIMDTabWrapsFPControlFields(t *testing.T) {
+	ts := newTestShell(t, nil)
+	regs := debug.DecodeFPControl(0xffff, 0x37f, 0, [3]uint64{}, false)
+	height := func(width int) int {
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(width, 1000)}}
+		return ts.shell.layoutFPControl(gtx, regs).Size.Y
+	}
+	if narrow, wide := height(240), height(2000); narrow <= wide {
+		t.Fatalf("height at 240px = %d, at 2000px = %d; want the fields to wrap", narrow, wide)
 	}
 }

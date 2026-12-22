@@ -114,13 +114,38 @@ func FormatRegistersText(snap debug.Snapshot, fmtMode RegisterFormat) string {
 	return b.String()
 }
 
-// FormatSIMDText renders SIMD vector registers decoded in format f with `*`
-// change markers matching FormatRegistersText.
-func FormatSIMDText(regs []debug.SIMDRegister, f debug.SIMDFormat) string {
-	if len(regs) == 0 {
-		return ""
+// FormatFPControlLine renders one register as
+// "* MXCSR 0x00001f80  IM DM ZM OM UM PM RC=nearest" ("*" when it changed, a
+// space otherwise; MXCSR as 8 hex digits, FCW and FSW as 4).
+func FormatFPControlLine(r debug.ControlRegister) string {
+	mark := " "
+	if r.Changed {
+		mark = "*"
 	}
+	return fmt.Sprintf("%s %-5s %s  %s", mark, r.Name, FormatFPControlValue(r), r.Summary())
+}
+
+// FormatFPControlValue renders the register's hex value at its width.
+func FormatFPControlValue(r debug.ControlRegister) string {
+	digits := 4
+	if r.Name == "MXCSR" {
+		digits = 8
+	}
+	return fmt.Sprintf("0x%0*x", digits, r.Value)
+}
+
+// FormatSIMDText renders the floating-point control registers, then the SIMD
+// vector registers decoded in format f, with `*` change markers matching
+// FormatRegistersText.
+func FormatSIMDText(regs []debug.SIMDRegister, fp []debug.ControlRegister, f debug.SIMDFormat) string {
 	var b strings.Builder
+	for _, r := range fp {
+		b.WriteString(FormatFPControlLine(r))
+		b.WriteByte('\n')
+	}
+	if len(fp) > 0 {
+		b.WriteByte('\n')
+	}
 	for _, r := range regs {
 		mark := " "
 		if r.Changed {

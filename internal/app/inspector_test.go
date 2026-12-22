@@ -518,3 +518,41 @@ func TestAddressBreakpointCoalescedRollbackUsesFailedAddress(t *testing.T) {
 		t.Fatalf("failed address 0x40100d should be rolled back: %v", bps)
 	}
 }
+
+func TestFormatFPControlLine(t *testing.T) {
+	regs := debug.DecodeFPControl(0x5f80, 0x37f, 0, [3]uint64{0x1f80, 0x37f, 0}, true)
+	for i, want := range []string{
+		"* MXCSR 0x00005f80  IM DM ZM OM UM PM RC=up",
+		"  FCW   0x037f  IM DM ZM OM UM PM PC=64-bit RC=nearest",
+	} {
+		if got := FormatFPControlLine(regs[i]); got != want {
+			t.Errorf("FormatFPControlLine = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestFormatSIMDTextIncludesFPControl(t *testing.T) {
+	fp := debug.DecodeFPControl(0x1f80, 0x37f, 0, [3]uint64{}, false)
+	lines := FormatFPControlLine(fp[0]) + "\n" + FormatFPControlLine(fp[1]) + "\n" + FormatFPControlLine(fp[2]) + "\n\n"
+	if got := FormatSIMDText(nil, fp, debug.SIMDFmtF32); got != lines {
+		t.Errorf("FormatSIMDText without vectors = %q, want %q", got, lines)
+	}
+	regs := []debug.SIMDRegister{{Name: "XMM0", Width: 16, Bytes: make([]byte, 16)}}
+	vec := FormatSIMDText(regs, nil, debug.SIMDFmtF32)
+	if !strings.HasPrefix(vec, "  XMM0") {
+		t.Errorf("FormatSIMDText without fp = %q", vec)
+	}
+	if got := FormatSIMDText(regs, fp, debug.SIMDFmtF32); got != lines+vec {
+		t.Errorf("FormatSIMDText = %q, want %q", got, lines+vec)
+	}
+}
+
+func TestCloneDebugSnapshotCopiesFPControl(t *testing.T) {
+	orig := debug.Snapshot{FPControl: debug.DecodeFPControl(0x1f80, 0x37f, 0, [3]uint64{}, false)}
+	clone := cloneDebugSnapshot(orig)
+	clone.FPControl[0].Fields[0].Name = "mutated"
+	clone.FPControl[1].Name = "mutated"
+	if orig.FPControl[0].Fields[0].Name != "IE" || orig.FPControl[1].Name != "FCW" {
+		t.Fatalf("clone shares FPControl with the original: %+v", orig.FPControl)
+	}
+}

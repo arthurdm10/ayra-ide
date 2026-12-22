@@ -1767,6 +1767,14 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.SIMD = simdRegs
 
+	mxcsr, hasMXCSR := raw["mxcsr"]
+	fctrl, hasFCW := raw["fctrl"]
+	fstat, hasFSW := raw["fstat"]
+	if hasMXCSR || hasFCW || hasFSW {
+		prev := [3]uint64{baseRegs["mxcsr"], baseRegs["fctrl"], baseRegs["fstat"]}
+		snap.FPControl = DecodeFPControl(mxcsr, fctrl, fstat, prev, baseHasPrev)
+	}
+
 	if updatePrev {
 		s.lastBaseRegs = s.prevRegs
 		s.lastBaseFlag = s.prevFlag

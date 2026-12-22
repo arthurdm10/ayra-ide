@@ -749,7 +749,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
 		return false
 	case app.CmdCopySIMD:
-		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
+		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
 		return false
 	case app.CmdCycleSIMDFormat:
 		s.simdEditReg = ""
@@ -762,7 +762,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		case inspectorTabDisasm:
 			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
 		case inspectorTabSIMD:
-			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.SIMDFormat))
+			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
 		case inspectorTabWatch:
 			s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
 		case inspectorTabVMMap:

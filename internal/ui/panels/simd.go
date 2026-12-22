@@ -2,6 +2,8 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"strings"
 
 	"asm-ide/internal/app"
@@ -12,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -63,6 +66,9 @@ func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Di
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutFPControl(gtx, snap.Debug.FPControl)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(regs) == 0 {
@@ -159,4 +165,69 @@ func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Di
 			})
 		}),
 	)
+}
+
+// layoutFPControl draws one row per control register, wrapping the fields so
+// none is cut off in a narrow inspector.
+func (s *Shell) layoutFPControl(gtx layout.Context, regs []debug.ControlRegister) layout.Dimensions {
+	p := s.th.Palette
+	cell := func(minWidth unit.Dp, weight font.Weight, text string, fg color.NRGBA) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Pt(gtx.Dp(minWidth), 0)
+			l := s.th.Label(config.SectionRegisters, weight, text)
+			l.Color = fg
+			return l.Layout(gtx)
+		}
+	}
+	rows := make([]layout.FlexChild, len(regs))
+	for i, r := range regs {
+		rows[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			mark, nameColor := " ", p.Register
+			if r.Changed {
+				mark, nameColor = "*", p.RegChanged
+			}
+			cells := []layout.Widget{
+				cell(12, font.Bold, mark, p.RegChanged),
+				cell(52, font.Bold, r.Name, nameColor),
+				cell(0, font.Normal, app.FormatFPControlValue(r)+" ", p.Text),
+			}
+			for _, f := range r.Fields {
+				label := f.Label()
+				if label == "" {
+					continue
+				}
+				weight, fg := font.Normal, p.Text
+				if f.Changed {
+					weight, fg = font.Bold, p.RegChanged
+				}
+				cells = append(cells, cell(0, weight, label, fg))
+			}
+			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return wrapRow(gtx, gtx.Dp(6), cells)
+			})
+		})
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+// wrapRow places widgets left to right, gap pixels apart, starting a new line
+// when the next one does not fit.
+func wrapRow(gtx layout.Context, gap int, widgets []layout.Widget) layout.Dimensions {
+	var x, y, lineHeight int
+	for _, w := range widgets {
+		cgtx := gtx
+		cgtx.Constraints.Min = image.Point{}
+		macro := op.Record(gtx.Ops)
+		dims := w(cgtx)
+		call := macro.Stop()
+		if x > 0 && x+dims.Size.X > gtx.Constraints.Max.X {
+			x, y, lineHeight = 0, y+lineHeight, 0
+		}
+		offset := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		offset.Pop()
+		x += dims.Size.X + gap
+		lineHeight = max(lineHeight, dims.Size.Y)
+	}
+	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y+lineHeight)}
 }
