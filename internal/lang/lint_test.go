@@ -78,3 +78,46 @@ func TestUnreferencedLabelsQualifiedReference(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreferencedLabelsIgnoresNamesInsideStrings(t *testing.T) {
+	t.Parallel()
+	src := "_start:\n    mov rsi, msg\n    ret\ndead:\n    ret\nmsg: db `dead`, \"\\\" dead\", 0\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	if got := names(idx.UnreferencedLabels("a.asm")); !slices.Equal(got, []string{"dead"}) {
+		t.Fatalf("UnreferencedLabels = %v, want [dead]: a name inside a string is not a reference", got)
+	}
+}
+
+func TestUnreferencedLabelsATTImmediateAndMemoryOperands(t *testing.T) {
+	t.Parallel()
+	src := ".text\n_start:\n    mov $msg, %rsi\n    lea buf(%rip), %rdi\n    movq $table+8, %rax\n    ret\n.data\nmsg: .ascii \"x\"\nbuf: .zero 8\ntable: .quad 0\nunused: .quad 0\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	if got := names(idx.UnreferencedLabels("a.s")); !slices.Equal(got, []string{"unused"}) {
+		t.Fatalf("UnreferencedLabels = %v, want [unused]: $msg, buf(%%rip) and $table+8 are references", got)
+	}
+}
+
+func TestRenameEditsATTImmediate(t *testing.T) {
+	t.Parallel()
+	src := ".text\n_start:\n    mov $msg, %rsi\n    movq $msg+1, %rax\n.data\nmsg: .ascii \"x\"\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, "msg:", 0), "text")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	want := ".text\n_start:\n    mov $text, %rsi\n    movq $text+1, %rax\n.data\ntext: .ascii \"x\"\n"
+	if edits["a.s"] != want || count != 3 {
+		t.Fatalf("got %q (count %d), want %q (count 3)", edits["a.s"], count, want)
+	}
+}
+
+func TestUnreferencedLabelsGASFileScopedLocalLabels(t *testing.T) {
+	t.Parallel()
+	src := "a:\n    jmp .Lshared\nb:\n.Lshared:\n    ret\n.Lunused:\n    ret\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	for _, s := range idx.UnreferencedLabels("a.s") {
+		if s.Name == ".Lshared" {
+			t.Fatalf(".Lshared reported, but a GAS .L label is file-scoped and a jumps to it")
+		}
+	}
+}

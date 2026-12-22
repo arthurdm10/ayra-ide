@@ -90,6 +90,14 @@ func TestRenameSymbolAbortsOnStaleDiskFile(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "lib.inc")); string(b) != "add_one:\n    nop\n    ret\n" {
 		t.Fatalf("lib.inc on disk was written: %q", b)
 	}
+
+	// The message says to retry, so a plain retry must work.
+	if err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"); err != nil {
+		t.Fatalf("retry after the abort: %v", err)
+	}
+	if lib, open := tabByID(ctrl.Snapshot(), "lib.inc"); !open || !lib.Dirty {
+		t.Fatalf("retry did not open lib.inc as an unsaved tab: open=%v dirty=%v", open, lib.Dirty)
+	}
 }
 
 func TestRenameSymbolCollisionChangesNothing(t *testing.T) {

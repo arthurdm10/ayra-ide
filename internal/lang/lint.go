@@ -37,7 +37,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 				return
 			}
 			if isLocalName(o.word) {
-				localRefs[localKey{id, o.parent, o.word}] = true
+				localRefs[localKey{id, localScope(id, o.parent), o.word}] = true
 				return
 			}
 			globalRefs[o.word] = true
@@ -72,7 +72,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 					continue
 				}
 			case SymbolLocalLabel:
-				if localRefs[localKey{id, s.Parent, s.Name}] || qualRefs[qualKey{s.Parent, s.Name}] {
+				if localRefs[localKey{id, localScope(id, s.Parent), s.Name}] || qualRefs[qualKey{s.Parent, s.Name}] {
 					continue
 				}
 			default:

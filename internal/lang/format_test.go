@@ -3,6 +3,7 @@ package lang
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,58 @@ func TestFormatSourceEmptyAndNoTrailingNewline(t *testing.T) {
 	}
 	if got := FormatSource("a:\r\n  ret  \r\n\r\n\r\n", softTabs4); got != "a:\r\n    ret\r\n" {
 		t.Errorf("CRLF: got %q", got)
+	}
+}
+
+// quotedSpans lists the string and character literals of src the way an
+// assembler reads them: "...", '...' and `...`, where a backslash escapes the
+// next character. It is deliberately independent of the formatter's scanner.
+func quotedSpans(src string) []string {
+	var spans []string
+	var quote rune
+	var cur []rune
+	esc := false
+	for _, r := range src {
+		switch {
+		case quote == 0 && (r == '"' || r == '\'' || r == '`'):
+			quote, cur = r, []rune{r}
+		case quote != 0:
+			cur = append(cur, r)
+			switch {
+			case r == '\n':
+				quote = 0
+			case esc:
+				esc = false
+			case r == '\\':
+				esc = true
+			case r == quote:
+				spans = append(spans, string(cur))
+				quote = 0
+			}
+		}
+	}
+	return spans
+}
+
+func TestFormatSourceKeepsEveryQuotedSpanExactly(t *testing.T) {
+	t.Parallel()
+	cases := []string{
+		"  db `a,b;c`,0 ; note\n",
+		"  .ascii \"x\\\",y;z\" # note\n",
+		"  mov al,'\\'' ; q\n",
+		"msg:db \"a ,  b\" ,`c ,  d`,10\n",
+	}
+	for _, p := range fixturePairs(t) {
+		cases = append(cases, readFile(t, p[0]))
+	}
+	for _, in := range cases {
+		out := FormatSource(in, softTabs4)
+		if a, b := quotedSpans(in), quotedSpans(out); !slices.Equal(a, b) {
+			t.Errorf("quoted text changed:\nin  %q\nout %q\nspans %q\n   -> %q", in, out, a, b)
+		}
+	}
+	got := FormatSource("  db `a,b;c`,0 ; note\n", softTabs4)
+	if want := "    db      `a,b;c`, 0" + strings.Repeat(" ", 18) + "; note\n"; got != want {
+		t.Errorf("backtick string: got %q, want %q", got, want)
 	}
 }

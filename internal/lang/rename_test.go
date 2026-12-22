@@ -118,3 +118,31 @@ func TestRenameEditsNoSymbol(t *testing.T) {
 		t.Fatalf("err = %v, want %q", err, "no symbol at cursor")
 	}
 }
+
+func TestRenameEditsLeavesBacktickAndEscapedStrings(t *testing.T) {
+	t.Parallel()
+	src := "_start:\n    call helper\nmsg: db `helper, ok`, \"\\\" helper\", 0\nhelper:\n    ret\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, "helper", 0), "worker")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	want := "_start:\n    call worker\nmsg: db `helper, ok`, \"\\\" helper\", 0\nworker:\n    ret\n"
+	if edits["a.asm"] != want || count != 2 {
+		t.Fatalf("got %q (count %d), want %q (count 2)", edits["a.asm"], count, want)
+	}
+}
+
+func TestRenameEditsGASLocalsAreFileScoped(t *testing.T) {
+	t.Parallel()
+	src := "a:\n    jmp .Lshared\nb:\n.Lshared:\n    ret\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, ".Lshared:", 0), ".Ldone")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	want := "a:\n    jmp .Ldone\nb:\n.Ldone:\n    ret\n"
+	if edits["a.s"] != want || count != 2 {
+		t.Fatalf("got %q (count %d), want %q (count 2): the jump from a must be renamed with the label under b", edits["a.s"], count, want)
+	}
+}

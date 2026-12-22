@@ -370,3 +370,87 @@ func TestToggleMachineCodeCommandTogglesListing(t *testing.T) {
 		t.Fatal("ShowListing = true after toggling twice")
 	}
 }
+
+// TestWorkflowShortcutsFireWithEditorFocused sends the Milestone 9a chords
+// through the router with the code editor focused: Rename Symbol, Format
+// Document, Edit Breakpoint and Toggle Breakpoint Enabled.
+func TestWorkflowShortcutsFireWithEditorFocused(t *testing.T) {
+	dir := t.TempDir()
+	src := "_start:\nmov rax,1\n    jmp _start\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "main.s opened", func() bool { return ctrl.Snapshot().ActiveTabID == "main.s" })
+	shell := NewShell(ctrl, uitheme.NewFontRegistry())
+	t.Cleanup(shell.Close)
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	press := func(name key.Name, mods key.Modifiers) {
+		router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press})
+		frame()
+	}
+	focusEditor := func(caret int) {
+		router.Source().Execute(key.FocusCmd{Tag: shell.editor})
+		frame()
+		shell.editor.SetCaret(caret, caret)
+		frame()
+		if !router.Source().Focused(shell.editor) {
+			t.Fatal("code editor did not take focus")
+		}
+	}
+	frame()
+
+	// F2 with the caret on _start (line 3) opens the rename prompt.
+	focusEditor(len("_start:\nmov rax,1\n    jmp ") + 2)
+	press("F2", 0)
+	if shell.explorer.mode != explorerModeRenameSymbol || shell.explorer.symbolName != "_start" {
+		t.Fatalf("F2: explorer mode %v, symbol %q; want the rename prompt for _start", shell.explorer.mode, shell.explorer.symbolName)
+	}
+	router.Source().Execute(key.FocusCmd{Tag: &shell.regFocus}) // as in TestEscapeOrderKeepsExplorerPrompt
+	frame()
+	frame()
+	// Escape dismisses signature help or a hover first, then the prompt.
+	for range 3 {
+		if press(key.NameEscape, 0); !shell.explorerPromptOpen() {
+			break
+		}
+	}
+	if shell.explorerPromptOpen() {
+		t.Fatal("Escape did not close the rename prompt")
+	}
+
+	// Shift+Alt+F formats the document.
+	focusEditor(0)
+	press("F", key.ModShift|key.ModAlt)
+	if want := "_start:\nmov     rax, 1\n    jmp     _start\n"; ctrl.Snapshot().ActiveContent != want {
+		t.Fatalf("Shift+Alt+F: content %q, want %q", ctrl.Snapshot().ActiveContent, want)
+	}
+
+	// Alt+F9 opens the breakpoint dialog on the caret line; Escape closes it.
+	focusEditor(len("_start:\n"))
+	press("F9", key.ModAlt)
+	if !shell.bpDialog.IsOpen() {
+		t.Fatal("Alt+F9 did not open the breakpoint dialog")
+	}
+	press(key.NameEscape, 0) // a modal dialog takes the first Escape
+	if shell.bpDialog.IsOpen() {
+		t.Fatal("Escape did not close the breakpoint dialog")
+	}
+
+	// Ctrl+F9 disables the breakpoint on the caret line.
+	ctrl.ToggleBreakpoint("main.s", 1)
+	focusEditor(len("_start:\n"))
+	press("F9", key.ModCtrl)
+	if opts := ctrl.Snapshot().BreakpointOpts[2]; !opts.Disabled {
+		t.Fatalf("Ctrl+F9: options on line 2 = %+v, want Disabled", opts)
+	}
+}

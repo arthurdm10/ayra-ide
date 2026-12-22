@@ -157,18 +157,12 @@ func formatStatement(stmt string) string {
 
 func formatOperands(ops string) string {
 	var b strings.Builder
-	var quote rune
+	var q quoteScanner
 	runes := []rune(ops)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		switch {
-		case quote != 0:
-			b.WriteRune(r)
-			if r == quote {
-				quote = 0
-			}
-		case r == '"' || r == '\'':
-			quote = r
+		case q.quoted(r):
 			b.WriteRune(r)
 		case r == ',':
 			s := strings.TrimRight(b.String(), " \t")

@@ -262,17 +262,39 @@ func cleanCommentText(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func splitCodeAndComment(line string) (code, comment string) {
-	var inQuote rune
-	for i, r := range line {
-		if inQuote != 0 {
-			if r == inQuote {
-				inQuote = 0
-			}
-			continue
+// quoteScanner tracks string and character literals along one line: "...",
+// '...' and NASM's `...`. A backslash escapes the next rune inside a literal,
+// so GAS's \" does not end a string. For NASM's "C:\" this reads one rune too
+// far, which only ever treats more text as quoted and so protects it.
+type quoteScanner struct {
+	quote rune
+	esc   bool
+}
+
+// quoted consumes r and reports whether it belongs to a literal, delimiters
+// included.
+func (q *quoteScanner) quoted(r rune) bool {
+	switch {
+	case q.quote == 0:
+		if r == '"' || r == '\'' || r == '`' {
+			q.quote = r
+			return true
 		}
-		if r == '"' || r == '\'' {
-			inQuote = r
+		return false
+	case q.esc:
+		q.esc = false
+	case r == '\\':
+		q.esc = true
+	case r == q.quote:
+		q.quote = 0
+	}
+	return true
+}
+
+func splitCodeAndComment(line string) (code, comment string) {
+	var q quoteScanner
+	for i, r := range line {
+		if q.quoted(r) {
 			continue
 		}
 		if r == ';' || r == '#' {

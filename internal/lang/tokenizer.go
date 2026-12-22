@@ -177,7 +177,7 @@ func TokenizeX86(src string) []Token {
 		}
 
 		// String or character literal with backslash escapes; stops at closing quote or '\n'.
-		if r == '"' || r == '\'' {
+		if r == '"' || r == '\'' || r == '`' {
 			quote := r
 			startRune := runePos
 			bytePos += size

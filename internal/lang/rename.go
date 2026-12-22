@@ -29,17 +29,11 @@ func scanIdents(src string, fn func(identOcc)) {
 			parent = name
 		}
 		runes := []rune(code)
-		var quote rune
+		var q quoteScanner
 		for i := 0; i < len(runes); {
 			r := runes[i]
 			switch {
-			case quote != 0:
-				if r == quote {
-					quote = 0
-				}
-				i++
-			case r == '"' || r == '\'':
-				quote = r
+			case q.quoted(r):
 				i++
 			case isIdentRune(r):
 				j := i
@@ -47,7 +41,8 @@ func scanIdents(src string, fn func(identOcc)) {
 					j++
 				}
 				if i == 0 || runes[i-1] != '%' {
-					fn(identOcc{word: string(runes[i:j]), start: lineStart + i, end: lineStart + j, line: lineNum, parent: parent})
+					wi := i + immediateSkip(runes[i:j])
+					fn(identOcc{word: string(runes[wi:j]), start: lineStart + wi, end: lineStart + j, line: lineNum, parent: parent})
 				}
 				i = j
 			default:
@@ -130,7 +125,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 	if local {
 		parent = idx.enclosingGlobalLabel(docID, 1+countNewlines([]rune(idx.files[docID])[:min(runeOff, len([]rune(idx.files[docID])))]))
 		for _, s := range idx.outlines[docID] {
-			if s.Kind == SymbolLocalLabel && s.Parent == parent && s.Name == newName {
+			if s.Kind == SymbolLocalLabel && localScope(docID, s.Parent) == parent && s.Name == newName {
 				return oldName, nil, 0, fmt.Errorf("%q is already defined at %s:%d", newName, s.DocID, s.Line)
 			}
 		}

@@ -63,8 +63,10 @@ func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 // workspace. Every affected file is opened as a tab and left unsaved; nothing
 // is written to disk. It is all or nothing: a refused rename (no symbol, bad
 // or colliding name) or a file whose text no longer matches what the index
-// saw changes no buffer and leaves no tab open. Opening files reads the
-// disk, so call it off the frame loop.
+// saw changes no buffer and leaves no tab open. It reads the affected files
+// from disk, like the synchronous CreateFile and RenameFile that the Explorer
+// prompts also call from the frame loop; the first call after a workspace
+// opens may also build the file cache.
 func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) error {
 	files, relPaths := c.indexInputs()
 	idx := lang.BuildWorkspaceIndex(files, relPaths)
@@ -106,7 +108,10 @@ func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) err
 		}
 		opened = append(opened, id)
 		if doc.Content != files[id] {
-			return abort(fmt.Errorf("%q changed on disk; refresh the workspace and retry", id))
+			// The index read a cached copy. Drop the cache so a retry reads
+			// the disk again instead of failing the same way.
+			c.diskAsmFiles, c.diskRelPaths = nil, nil
+			return abort(fmt.Errorf("%q changed on disk; reloaded the workspace files, retry the rename", id))
 		}
 	}
 	for _, id := range ids {

@@ -6,6 +6,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -181,6 +182,7 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 	}
 
 	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
+	ident = ident[immediateSkip([]rune(ident)):]
 	if ident == "" {
 		return DefTarget{}, false
 	}
@@ -190,7 +192,7 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 		line1 := 1 + countNewlines(runes[:min(runeOff, len(runes))])
 		parent := idx.enclosingGlobalLabel(docID, line1)
 		for _, s := range idx.outlines[docID] {
-			if s.Kind == SymbolLocalLabel && s.Name == ident && s.Parent == parent {
+			if s.Kind == SymbolLocalLabel && s.Name == ident && localScope(docID, s.Parent) == parent {
 				return DefTarget{Kind: TargetSymbol, DocID: s.DocID, Name: s.Name, Line: s.Line, Col: s.Col}, true
 			}
 		}
@@ -219,6 +221,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		return "", nil
 	}
 	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
+	ident = ident[immediateSkip([]rune(ident)):]
 	if ident == "" {
 		return "", nil
 	}
@@ -239,7 +242,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		fileSrc := idx.files[id]
 		defSet := make(map[int]bool)
 		for _, s := range idx.outlines[id] {
-			if s.Name == ident && (!isLocal || s.Parent == targetParent) {
+			if s.Name == ident && (!isLocal || localScope(id, s.Parent) == targetParent) {
 				defSet[s.Start] = true
 			}
 		}
@@ -252,25 +255,17 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 			if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
 				curParent = name
 			}
-			if isLocal && curParent != targetParent {
+			if isLocal && localScope(id, curParent) != targetParent {
 				lineStart += utf8.RuneCountInString(rawLine) + 1
 				continue
 			}
 			trimmedLine := strings.TrimSpace(rawLine)
 			colStart := 0
-			inQuote := rune(0)
+			var q quoteScanner
 			lineRunes := []rune(code)
 			for i := 0; i < len(lineRunes); {
 				r := lineRunes[i]
-				if inQuote != 0 {
-					if r == inQuote {
-						inQuote = 0
-					}
-					i++
-					continue
-				}
-				if r == '"' || r == '\'' {
-					inQuote = r
+				if q.quoted(r) {
 					i++
 					continue
 				}
@@ -279,17 +274,18 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 					for j < len(lineRunes) && isIdentRune(lineRunes[j]) {
 						j++
 					}
-					word := string(lineRunes[i:j])
+					wi := i + immediateSkip(lineRunes[i:j])
+					word := string(lineRunes[wi:j])
 					if word == ident {
 						// Skip if preceded by '%' (register) or if it's a pure register/mnemonic unless it's a defined symbol.
 						isReg := i > 0 && lineRunes[i-1] == '%'
 						if !isReg {
-							start := lineStart + i
+							start := lineStart + wi
 							refs = append(refs, Reference{
 								DocID:    id,
 								Name:     ident,
 								Line:     lineNum,
-								Col:      i + 1,
+								Col:      wi + 1,
 								Start:    start,
 								End:      lineStart + j,
 								LineText: trimmedLine,
@@ -489,6 +485,28 @@ func (idx *WorkspaceIndex) resolveIncludePath(docID, rawTarget string) (string, 
 	return "", false
 }
 
+// localScope returns the label a local (dot-prefixed) label of docID belongs
+// to. NASM scopes a local to the global label above it. A GAS source (.s, .S)
+// has no such rule, so a local there is visible from the whole file and its
+// scope is "".
+func localScope(docID, enclosing string) string {
+	if strings.EqualFold(path.Ext(docID), ".s") {
+		return ""
+	}
+	return enclosing
+}
+
+// immediateSkip is the length of a leading '$' that is not part of a symbol's
+// name: the AT&T immediate marker in "mov $msg, %rsi" and the NASM identifier
+// escape. A '$' before a digit starts a number, and a lone '$' is the
+// current address.
+func immediateSkip(word []rune) int {
+	if len(word) > 1 && word[0] == '$' && (word[1] == '_' || word[1] == '.' || unicode.IsLetter(word[1])) {
+		return 1
+	}
+	return 0
+}
+
 func (idx *WorkspaceIndex) enclosingGlobalLabel(docID string, line1 int) string {
 	parent := ""
 	for _, s := range idx.outlines[docID] {
@@ -499,7 +517,7 @@ func (idx *WorkspaceIndex) enclosingGlobalLabel(docID string, line1 int) string 
 			parent = s.Name
 		}
 	}
-	return parent
+	return localScope(docID, parent)
 }
 
 func regPriorityBoost(r string) int {
