@@ -1,4 +1,4 @@
-# ASM-IDE — Milestone Roadmap (Milestones 3–13)
+# ASM-IDE — Milestone Roadmap (Milestones 3–14)
 
 **Date:** 2026-12-20 (restructured after Milestone 2)  
 **Baseline:** Milestones 1–2 complete (`7720d73`): modular Go 1.27.5 + Gio foundation, config/themes/per-section fonts, live Settings modal, folder workspaces, multi-tab editing, `.asmide.json`, starter templates, resizable splits, Intel/AT&T indicator.  
@@ -208,6 +208,12 @@ Placed last for now; it depends only on shipped milestones and can move earlier.
 * **Lessons checked against real state:** a first track of six lessons, each an ordinary project folder verified by Milestone 9's testcase runner, with objectives on program behaviour and debugger state and predict-then-observe prompts.
 * **Run Through This Line and a scratchpad template:** build, launch, run to the caret line and step once, to see one instruction's effect without writing a full program.
 * **Beginner-mistake lint:** running past the last instruction, and reading `rcx` or `r11` after `syscall` overwrote them.
+
+### Milestone 14: Binary Analysis `[new]`
+Depends only on shipped milestones, so it can move earlier. Plan: [2026-12-22-milestone-14-binary-analysis.md](../plans/2026-12-22-milestone-14-binary-analysis.md).
+* **Static disassembler for any ELF file** through `objdump`: the last build or an opened binary, in the Disasm tab and as `--disasm`, with go-to symbol or address and follow for `call` and `jmp`.
+* **Analysis views:** overview with hardening flags, symbols, strings, cross-references and search.
+* **Debug the opened binary**, including stripped and PIE files, after an explicit confirmation; x86-64 only.
 
 ---
 
