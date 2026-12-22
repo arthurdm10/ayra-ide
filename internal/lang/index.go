@@ -177,7 +177,7 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 	if runeOff < 0 || runeOff > len(runes) {
 		return DefTarget{}, false
 	}
-	if isInsideCommentOrString(src, runeOff) {
+	if inCommentOrString(docID, runes, runeOff) {
 		return DefTarget{}, false
 	}
 
@@ -217,7 +217,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		return "", nil
 	}
 	runes := []rune(src)
-	if isInsideCommentOrString(src, runeOff) {
+	if inCommentOrString(docID, runes, runeOff) {
 		return "", nil
 	}
 	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
@@ -331,7 +331,7 @@ func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, fl
 		if HasUnclosedQuote(before) {
 			q := prefix
 			if q == "" {
-				if idxQ := strings.LastIndexAny(before, `"'`); idxQ >= 0 {
+				if idxQ := strings.LastIndexAny(before, "\"'`"); idxQ >= 0 {
 					q = before[idxQ+1:]
 				}
 			}
@@ -590,10 +590,26 @@ func HasUnclosedQuote(s string) bool {
 	return q.quote != 0
 }
 
-func isInsideCommentOrString(src string, runeOff int) bool {
-	for _, tok := range TokenizeX86(src) {
-		if runeOff >= tok.Start && runeOff < tok.End {
-			return tok.Kind == TokenComment || tok.Kind == TokenString
+// inCommentOrString reports whether rune offset runeOff of docID's runes lies
+// in a comment or a string or character literal, by docID's dialect rules
+// (see quoteScanner).
+func inCommentOrString(docID string, runes []rune, runeOff int) bool {
+	runeOff = min(max(runeOff, 0), len(runes))
+	start := runeOff
+	for start > 0 && runes[start-1] != '\n' {
+		start--
+	}
+	q := quoteScanner{nasm: IsNASMSource(docID)}
+	for i := start; i <= runeOff && i < len(runes) && runes[i] != '\n'; i++ {
+		r := runes[i]
+		if q.quoted(r) {
+			if i == runeOff {
+				return true
+			}
+			continue
+		}
+		if r == ';' || r == '#' || (r == '/' && i+1 < len(runes) && runes[i+1] == '/') {
+			return true
 		}
 	}
 	return false

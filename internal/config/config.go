@@ -149,7 +149,7 @@ type EditorConfig struct {
 	TabWidth int  `json:"tab_width"`
 	SoftTabs bool `json:"soft_tabs"`
 	// ShowMachineCode shows the assembled bytes of each line beside the
-	// editor text after a build (View > Toggle Machine Code).
+	// editor text after a build (command Toggle Machine-Code Bytes).
 	ShowMachineCode bool `json:"show_machine_code"`
 }
 

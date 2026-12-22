@@ -165,3 +165,19 @@ func TestRenameEditsNASMBackslashEndsNoString(t *testing.T) {
 		t.Fatalf("got %q (count %d), want %q (count 2): in NASM a backslash before the closing quote is a literal", edits["a.asm"], count, want)
 	}
 }
+
+func TestCaretAfterNASMBackslashStringFindsTheSymbol(t *testing.T) {
+	t.Parallel()
+	src := "msg: db 0\nptrs: dq \"C:\\\", msg\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	caret := offsetOf(t, src, "msg", 1)
+	if def, ok := idx.ResolveDefinition("a.asm", caret); !ok || def.Line != 1 {
+		t.Fatalf("ResolveDefinition = %+v, %v; want line 1: the caret is on code after a NASM \"C:\\\" string", def, ok)
+	}
+	if _, edits, count, err := idx.RenameEdits("a.asm", caret, "text"); err != nil || count != 2 {
+		t.Fatalf("RenameEdits from the use = %q, %d, %v; want 2 edits", edits["a.asm"], count, err)
+	}
+	for _, off := range []int{-5, len(src) + 10} {
+		idx.FindReferences("a.asm", off) // must not panic
+	}
+}

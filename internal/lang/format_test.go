@@ -55,7 +55,9 @@ func TestFormatSourceGolden(t *testing.T) {
 	for _, p := range fixturePairs(t) {
 		t.Run(filepath.Base(p[0]), func(t *testing.T) {
 			t.Parallel()
-			if got, want := FormatSource(readFile(t, p[0]), softTabs4), readFile(t, p[1]); got != want {
+			opts := softTabs4
+			opts.NASM = IsNASMSource(p[0])
+			if got, want := FormatSource(readFile(t, p[0]), opts), readFile(t, p[1]); got != want {
 				t.Fatalf("formatted %s differs from %s:\n%s\nwant:\n%s", p[0], p[1], got, want)
 			}
 		})
@@ -66,6 +68,7 @@ func TestFormatSourceIdempotent(t *testing.T) {
 	t.Parallel()
 	for _, p := range fixturePairs(t) {
 		for _, opts := range []FormatOptions{softTabs4, {TabWidth: 8}, {TabWidth: 0, SoftTabs: true}} {
+			opts.NASM = IsNASMSource(p[0])
 			once := FormatSource(readFile(t, p[0]), opts)
 			if twice := FormatSource(once, opts); twice != once {
 				t.Errorf("%s with %+v is not idempotent:\n%q\nthen\n%q", p[0], opts, once, twice)

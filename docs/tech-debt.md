@@ -51,14 +51,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
 - **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
-- **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. The disk cache is not refreshed by a rename, so a file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging.
+- **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
 - **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
 
 ## Machine-code bytes cover the built file only
 
 - **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go`.
 - **What was done (Milestone 9a, Task 6):** each build asks the assembler for a listing and maps the built file's lines to their bytes. Rows from included files are dropped, and the bytes are hidden while the tab's text differs from the built text.
-- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15–3.02 and as 2.38–2.47 write them; a different layout shows no bytes rather than wrong ones.
+- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47 write them (each tested); a different layout shows no bytes rather than wrong ones.
 - **Upgrade path:** keep listings per included file, and shift unchanged lines' bytes across edits by diffing against the built text.
 
 ## ABI checker only sees single-stepped calls

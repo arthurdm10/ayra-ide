@@ -82,7 +82,7 @@ func mustAbs(t *testing.T, p string) string {
 func TestFormatKeepsTheProgram(t *testing.T) {
 	for _, s := range shippedSources(t) {
 		for _, soft := range []bool{true, false} {
-			formatted := lang.FormatSource(s.src, lang.FormatOptions{TabWidth: 4, SoftTabs: soft})
+			formatted := lang.FormatSource(s.src, lang.FormatOptions{TabWidth: 4, SoftTabs: soft, NASM: s.kind == toolchain.KindNASM})
 			if string(object(t, s.kind, s.src)) != string(object(t, s.kind, formatted)) {
 				t.Errorf("%s (soft tabs %v): formatting changed the assembled program:\n%s", s.name, soft, formatted)
 			}
@@ -101,7 +101,7 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 		if !backend.Available() {
 			t.Skipf("%s not available", tpl.Kind)
 		}
-		formatted := lang.FormatSource(tpl.Source, lang.FormatOptions{TabWidth: 4})
+		formatted := lang.FormatSource(tpl.Source, lang.FormatOptions{TabWidth: 4, NASM: tpl.Kind == toolchain.KindNASM})
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: formatted, LinkLibc: tpl.LinkLibc})
 		if err != nil {
 			t.Fatalf("%s: Build: %v\n%s", tpl.ID, err, br.BuildLog)

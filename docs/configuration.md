@@ -172,7 +172,7 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | --- | --- | --- | --- | --- |
 | `tab_width` | `int` | `4` | `[1, 16]` | Visual width (and space count when `soft_tabs` is `true`) of an indentation level. |
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
-| `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine Code` (`view.toggleMachineCode`) flips and saves it. |
+| `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
 
 `Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
