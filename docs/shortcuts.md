@@ -17,6 +17,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Set Next Instruction | `debug.setNextInstruction` |
 | — | — | Toggle Syscall Catchpoints | `debug.toggleSyscallCatch` |
 | — | — | Continue until Syscall | `debug.continueToSyscall` |
+| — | — | Toggle ABI Checker (System V) | `debug.toggleAbiCheck` |
 | — | — | Continue until Call | `debug.continueToCall` |
 | — | — | Clear Executed-Line Coverage | `debug.clearCoverage` |
 | — | — | Toggle History Inlays | `view.toggleHistoryInlays` |

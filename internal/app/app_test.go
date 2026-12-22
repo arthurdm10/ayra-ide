@@ -3097,3 +3097,100 @@ func TestControllerSetNextInstructionAtLineFiltersFile(t *testing.T) {
 		t.Fatalf("FormatWatchpointsText = %q", txt)
 	}
 }
+
+func abiViolation(msg string) debug.ABIViolation {
+	return debug.ABIViolation{Kind: debug.ABIClobber, Register: "rbx", Message: msg}
+}
+
+func logCount(logs []string, sub string) int {
+	n := 0
+	for _, l := range logs {
+		if strings.Contains(l, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestABIViolationsLoggedOnStop(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available: true,
+		startEvents: stoppedAt(debug.Snapshot{
+			Line: 1, RIP: 0x401000,
+			ABI: debug.ABIReport{Checked: true, Violations: []debug.ABIViolation{abiViolation("callee-saved rbx changed")}},
+		}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "abi logged", func() bool {
+		return slices.Contains(ctrl.Snapshot().Logs, "[abi] callee-saved rbx changed")
+	})
+	if got := ctrl.Snapshot().Debug.ABI.Violations; len(got) != 1 {
+		t.Fatalf("Debug.ABI.Violations = %+v", got)
+	}
+
+	eng.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		Line: 2, RIP: 0x401002, StopReason: "refresh",
+		ABI: debug.ABIReport{Checked: true, Violations: []debug.ABIViolation{abiViolation("refresh must not log")}},
+	}})
+	waitUntil(t, 2*time.Second, "refresh stop", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401002 })
+	if n := logCount(ctrl.Snapshot().Logs, "refresh must not log"); n != 0 {
+		t.Fatalf("refresh stop logged %d [abi] lines", n)
+	}
+}
+
+func TestABICheckPausedAndResumedLoggedOnce(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000, ABI: debug.ABIReport{Checked: true}}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "entry stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	paused := debug.ABIReport{Reason: "shadow stack cleared by Continue"}
+	for i, rep := range []debug.ABIReport{paused, paused, {Checked: true}} {
+		rip := uint64(0x401010 + i)
+		eng.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: rip, ABI: rep}})
+		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == rip })
+	}
+	waitUntil(t, 2*time.Second, "resumed logged", func() bool {
+		return logCount(ctrl.Snapshot().Logs, "[abi] checks resumed") == 1
+	})
+	logs := ctrl.Snapshot().Logs
+	if n := logCount(logs, "[abi] checks paused: shadow stack cleared by Continue"); n != 1 {
+		t.Fatalf("paused logged %d times, want 1: %v", n, logs)
+	}
+}
+
+func TestToggleABICheckSilences(t *testing.T) {
+	eng := &fakeDebugEngine{
+		available:   true,
+		startEvents: stoppedAt(debug.Snapshot{Line: 1, RIP: 0x401000, ABI: debug.ABIReport{Checked: true}}),
+	}
+	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
+	defer ctrl.Close()
+	if !ctrl.Snapshot().ABICheck {
+		t.Fatal("ABICheck should default to true")
+	}
+	ctrl.ToggleABICheck()
+	if ctrl.Snapshot().ABICheck {
+		t.Fatal("ToggleABICheck did not turn the checker off")
+	}
+	ctrl.StartDebug("mov $0, %eax\n")
+	waitUntil(t, 2*time.Second, "entry stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+	eng.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		Line: 2, RIP: 0x401002,
+		ABI: debug.ABIReport{Checked: true, Violations: []debug.ABIViolation{abiViolation("silenced")}},
+	}})
+	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401002 })
+	if n := logCount(ctrl.Snapshot().Logs, "[abi]"); n != 0 {
+		t.Fatalf("%d [abi] lines logged while the checker is off", n)
+	}
+}

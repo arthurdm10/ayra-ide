@@ -9,6 +9,11 @@ import (
 type shadowFrame struct {
 	returnAddr uint64
 	entryRSP   uint64
+	callAddr   uint64    // address of the call instruction
+	callText   string    // its disassembly text
+	saved      [6]uint64 // callee-saved registers at the call, in calleeSaved order
+	misaligned bool      // rsp % 16 != 0 immediately before the call
+	over       bool      // armed for a step over: the callee runs inside one command
 }
 
 // shadowStack tracks call/ret transitions across single-steps so Step Out can
@@ -70,7 +75,10 @@ func (ss *shadowStack) clone() shadowStack {
 	return out
 }
 
-func (ss *shadowStack) armBeforeStepInto(disasm []DisasmLine, rip, rsp uint64) {
+// armBeforeStep records the call at rip, if any, so the next stop can push
+// its frame (step into) or check it at once (step over). saved holds the
+// callee-saved registers at rip.
+func (ss *shadowStack) armBeforeStep(disasm []DisasmLine, rip, rsp uint64, saved [6]uint64, over bool) {
 	ss.pending = nil
 	if !ss.valid || rip == 0 || rsp == 0 {
 		return
@@ -80,6 +88,11 @@ func (ss *shadowStack) armBeforeStepInto(disasm []DisasmLine, rip, rsp uint64) {
 			ss.pending = &shadowFrame{
 				returnAddr: rip + uint64(len(dl.Bytes)),
 				entryRSP:   rsp - 8,
+				callAddr:   rip,
+				callText:   dl.Text,
+				saved:      saved,
+				misaligned: rsp%16 != 0,
+				over:       over,
 			}
 			return
 		}
@@ -93,12 +106,45 @@ func (ss *shadowStack) invalidate(reason string) {
 	ss.invalidationReason = reason
 }
 
-func (ss *shadowStack) onStop(rip, rsp uint64, readQword func(uint64) (uint64, bool), outermost bool) {
+// returned reports whether a stop at rip/rsp is the return of f.
+func (f shadowFrame) returned(rip, rsp uint64) bool {
+	return rip == f.returnAddr && rsp == f.entryRSP+8
+}
+
+// onStop advances the shadow stack for a stop and reports ABI findings. The
+// order matters: the pending frame resolves first, returned frames pop and are
+// checked next, and only then does the outermost-frame reset clear the stack,
+// so the return into _start is still checked.
+func (ss *shadowStack) onStop(rip, rsp uint64, now [6]uint64, readQword func(uint64) (uint64, bool), outermost bool) ABIReport {
+	var violations []ABIViolation
 	if pending := ss.pending; pending != nil {
 		ss.pending = nil
-		if ss.valid && rsp == pending.entryRSP {
-			if val, ok := readQword(rsp); ok && val == pending.returnAddr {
-				ss.frames = append(ss.frames, *pending)
+		if ss.valid {
+			switch {
+			case pending.over && pending.returned(rip, rsp):
+				violations = append(violations, checkABIReturn(*pending, now)...)
+			case pending.over && rsp <= pending.entryRSP:
+				// Stopped inside the callee (breakpoint, signal): keep the frame.
+				if val, ok := readQword(pending.entryRSP); ok && val == pending.returnAddr {
+					ss.frames = append(ss.frames, *pending)
+				}
+			case !pending.over && rsp == pending.entryRSP:
+				if val, ok := readQword(rsp); ok && val == pending.returnAddr {
+					ss.frames = append(ss.frames, *pending)
+				}
+			}
+		}
+	}
+	if ss.valid && rsp != 0 {
+		// Pop any frames whose return slot was already popped by ret.
+		for len(ss.frames) > 0 {
+			top := ss.frames[len(ss.frames)-1]
+			if rsp <= top.entryRSP {
+				break
+			}
+			ss.frames = ss.frames[:len(ss.frames)-1]
+			if top.returned(rip, rsp) {
+				violations = append(violations, checkABIReturn(top, now)...)
 			}
 		}
 	}
@@ -106,21 +152,32 @@ func (ss *shadowStack) onStop(rip, rsp uint64, readQword func(uint64) (uint64, b
 		ss.frames = nil
 		ss.valid = true
 		ss.invalidationReason = ""
-		return
 	}
-	if !ss.valid || rsp == 0 {
-		return
+	return ss.report(violations)
+}
+
+// report builds the ABIReport for the current validity.
+func (ss *shadowStack) report(violations []ABIViolation) ABIReport {
+	if !ss.valid {
+		return ABIReport{Reason: ss.invalidationReason}
 	}
-	// Pop any frames whose return slot was already popped by ret.
-	for len(ss.frames) > 0 {
-		top := ss.frames[len(ss.frames)-1]
-		if rsp > top.entryRSP {
-			ss.frames = ss.frames[:len(ss.frames)-1]
-			continue
+	return ABIReport{Checked: true, Violations: violations}
+}
+
+// misalignedFrames returns the live frames whose call was made with a
+// misaligned stack, innermost first. A fatal signal inside such a callee
+// (movaps in libc) is reported through them because no ret ever happens.
+func (ss *shadowStack) misalignedFrames() []ABIViolation {
+	if !ss.valid {
+		return nil
+	}
+	var out []ABIViolation
+	for _, f := range slices.Backward(ss.frames) {
+		if f.misaligned {
+			out = append(out, misalignedViolation(f))
 		}
-		break
 	}
-	_ = rip
+	return out
 }
 
 // parseStackFrames parses GDB/MI3 `-stack-list-frames 0 1` output.

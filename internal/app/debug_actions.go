@@ -278,6 +278,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 	defer func() { c.endConsole(cs) }()
 	var partial strings.Builder // GDB splits console text across records
 	exited := false
+	abiPaused := false // the last non-refresh stop had no ABI checking
 	for {
 		var ev debug.Event
 		var ok bool
@@ -351,6 +352,14 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					stepDelta += "\n" + crashLine
 				} else {
 					stepDelta = crashLine
+				}
+			}
+			if snap.StopReason != "refresh" {
+				if lines := abiLogLines(snap.ABI, &abiPaused); c.abiCheck && len(lines) > 0 {
+					if stepDelta != "" {
+						stepDelta += "\n"
+					}
+					stepDelta += strings.Join(lines, "\n")
 				}
 			}
 			doMemRefresh = true
@@ -1020,7 +1029,38 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 		cr := *in.Crash
 		out.Crash = &cr
 	}
+	out.ABI.Violations = slices.Clone(in.ABI.Violations)
 	return out
+}
+
+// abiLogLines returns the Console lines for one stop's ABI report. *paused
+// tracks whether the checker was already known to be off, so a run of
+// unchecked stops logs one "paused" line and the return to checking one
+// "resumed" line. A report with no Reason is a snapshot that never ran the
+// checker and changes nothing.
+func abiLogLines(r debug.ABIReport, paused *bool) []string {
+	var out []string
+	switch {
+	case !r.Checked && r.Reason != "" && !*paused:
+		*paused = true
+		out = append(out, "[abi] checks paused: "+r.Reason)
+	case r.Checked && *paused:
+		*paused = false
+		out = append(out, "[abi] checks resumed")
+	}
+	for _, v := range r.Violations {
+		out = append(out, "[abi] "+v.Message)
+	}
+	return out
+}
+
+// ToggleABICheck turns the System V ABI checker's Console reports and
+// banner on or off. The engine keeps tracking either way.
+func (c *Controller) ToggleABICheck() {
+	c.mu.Lock()
+	c.abiCheck = !c.abiCheck
+	c.mu.Unlock()
+	c.notify()
 }
 
 func formatCrashLog(cr *debug.CrashInfo) string {

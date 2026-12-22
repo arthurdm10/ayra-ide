@@ -108,6 +108,17 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 					return components.HDivider(gtx, p.Border)
 				}),
 
+				// ABI banner (System V violations found at this stop)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutABIBanner(gtx, abiBannerViolations(snap))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(abiBannerViolations(snap)) == 0 {
+						return layout.Dimensions{}
+					}
+					return components.HDivider(gtx, p.Border)
+				}),
+
 				// History banner (shown while a past stop is inspected read-only)
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
@@ -343,6 +354,59 @@ func (s *Shell) layoutSyscallBanner(gtx layout.Context, info *app.SyscallInfo, r
 						return l.Layout(gtx)
 					}),
 				)
+			})
+		},
+	)
+}
+
+// abiBannerViolations returns the violations the ABI banner shows: none while
+// the checker is toggled off.
+func abiBannerViolations(snap app.StateSnapshot) []debug.ABIViolation {
+	if !snap.ABICheck || len(snap.Debug.ABI.Violations) == 0 {
+		return nil
+	}
+	return snap.Debug.ABI.Violations
+}
+
+// abiBannerTitle is the banner headline. The glyph and the word keep the
+// warning readable without color.
+func abiBannerTitle(vs []debug.ABIViolation) string {
+	if len(vs) == 1 {
+		return "⚠ ABI violation"
+	}
+	return fmt.Sprintf("⚠ ABI violations (%d)", len(vs))
+}
+
+// layoutABIBanner draws one line per System V ABI violation found at the
+// current stop; it draws nothing for an empty list.
+func (s *Shell) layoutABIBanner(gtx layout.Context, vs []debug.ABIViolation) layout.Dimensions {
+	if len(vs) == 0 {
+		return layout.Dimensions{}
+	}
+	p := s.th.Palette
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillMinRect(gtx, p.HeaderBg)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Bold, abiBannerTitle(vs))
+						l.Color = p.Danger
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+				}
+				for _, v := range vs {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Normal, v.Message)
+						l.Color = p.Text
+						return l.Layout(gtx)
+					}))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			})
 		},
 	)

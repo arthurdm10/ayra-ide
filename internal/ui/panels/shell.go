@@ -811,6 +811,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdSetNextInstruction:
 		line0, _ := s.editor.CaretPos()
 		s.ctrl.SetNextInstructionAtLine(s.loadedTabID, line0)
+	case app.CmdToggleABICheck:
+		s.ctrl.ToggleABICheck()
 	case app.CmdToggleSyscallCatch:
 		s.ctrl.ToggleSyscallCatch()
 	case app.CmdContinueToSyscall:

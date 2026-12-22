@@ -101,6 +101,7 @@ type gdbSession struct {
 	lastDisasm        []DisasmLine
 	lastRIP           uint64
 	lastRSP           uint64
+	lastCalleeSaved   [6]uint64 // callee-saved registers at the last stop, for the ABI checker
 	shadow            shadowStack
 	lastStepOut       StepOutState
 	syms              *elfSymbols
@@ -566,18 +567,24 @@ func exitEvent(stoppedLine string) (Event, bool) {
 // StepInstruction advances the target by a single machine instruction, stepping
 // into function calls (-exec-step-instruction).
 func (e *GDBEngine) StepInstruction() error {
+	return e.stepInstruction("-exec-step-instruction", false)
+}
+
+// stepInstruction arms the shadow stack for a call at the current stop, then
+// issues mi. over is true when mi runs a called function to completion.
+func (e *GDBEngine) stepInstruction(mi string, over bool) error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.gatherMu.Lock()
-		s.shadow.armBeforeStepInto(s.lastDisasm, s.lastRIP, s.lastRSP)
+		s.shadow.armBeforeStep(s.lastDisasm, s.lastRIP, s.lastRSP, s.lastCalleeSaved, over)
 		s.gatherMu.Unlock()
-		return "-exec-step-instruction", "", nil
+		return mi, "", nil
 	})
 }
 
 // NextInstruction advances the target by a single machine instruction, stepping
 // over function calls (-exec-next-instruction).
 func (e *GDBEngine) NextInstruction() error {
-	return e.runExec("-exec-next-instruction")
+	return e.stepInstruction("-exec-next-instruction", true)
 }
 
 // StepOut returns to the current frame's caller using -exec-finish when GDB
@@ -702,16 +709,6 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		}
 	}
 	return nil
-}
-
-// runExec sends an execution command and returns once GDB accepted it; the
-// resulting stop arrives as an event. If GDB rejects the command the target
-// did not move, so its state is re-published as EventStopped for callers that
-// already assumed it was running.
-func (e *GDBEngine) runExec(mi string) error {
-	return e.runExecWithPrep(func(*gdbSession) (string, string, error) {
-		return mi, "", nil
-	})
 }
 
 // runExecWithPrep atomically claims the running state before invoking prep
@@ -1687,8 +1684,15 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 		return binary.LittleEndian.Uint64(rawBytes[:8]), true
 	}
-	if !preserveDelta {
-		s.shadow.onStop(snap.RIP, snap.RSP, readQword, isOutermostFrame(frames))
+	if preserveDelta {
+		// A republish of the same stop: report validity but no findings, so
+		// nothing is reported twice.
+		snap.ABI = s.shadow.report(nil)
+	} else {
+		snap.ABI = s.shadow.onStop(snap.RIP, snap.RSP, calleeSavedValues(raw), readQword, isOutermostFrame(frames))
+		if snap.Crash != nil {
+			snap.ABI.Violations = append(snap.ABI.Violations, s.shadow.misalignedFrames()...)
+		}
 	}
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
 
@@ -1704,6 +1708,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	s.lastRIP = snap.RIP
 	s.lastRSP = snap.RSP
+	s.lastCalleeSaved = calleeSavedValues(raw)
 	s.lastStepOut = snap.StepOut
 	s.lastSnap = snap
 	return snap, nil

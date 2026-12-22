@@ -2117,3 +2117,77 @@ _start:
 		t.Fatalf("ToggleFlag after StepInstruction = PreviousInsn %q FlagReasons %+v, want both empty", edited.PreviousInsn, edited.FlagReasons)
 	}
 }
+
+const abiCheckerSource = `.intel_syntax noprefix
+.text
+.globl _start
+_start:
+    mov rbx, 1
+    call clobber
+    call clean
+    sub rsp, 8
+    call clean
+    add rsp, 8
+    mov eax, 60
+    xor edi, edi
+    syscall
+clobber:
+    mov rbx, 0x99
+    ret
+clean:
+    push rbx
+    mov rbx, 5
+    pop rbx
+    ret
+`
+
+func TestGDBEngineABIChecker(t *testing.T) {
+	t.Run("step_and_next", func(t *testing.T) {
+		eng, br := gdbFixture(t, abiCheckerSource)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		step := func() Snapshot { return stepWait(t, ch, eng.StepInstruction) }
+		next := func() Snapshot { return stepWait(t, ch, eng.NextInstruction) }
+
+		step() // mov rbx, 1
+		// Step into clobber; the stop after its ret reports the clobber.
+		for _, what := range []string{"call", "mov rbx, 0x99"} {
+			if snap := step(); len(snap.ABI.Violations) != 0 || !snap.ABI.Checked {
+				t.Fatalf("stop after %s: ABI = %+v, want checked and clean", what, snap.ABI)
+			}
+		}
+		snap := step() // ret
+		if len(snap.ABI.Violations) != 1 {
+			t.Fatalf("after clobber returns: ABI = %+v, want one violation", snap.ABI)
+		}
+		v := snap.ABI.Violations[0]
+		if v.Kind != ABIClobber || v.Register != "rbx" || v.Before != 1 || v.After != 0x99 {
+			t.Fatalf("violation = %+v, want rbx 1 -> 0x99", v)
+		}
+
+		// A balanced callee under next.
+		snap = next() // call clean
+		if !snap.ABI.Checked || len(snap.ABI.Violations) != 0 {
+			t.Fatalf("next over clean call: ABI = %+v, want checked and clean", snap.ABI)
+		}
+		// GDB's nexti on a frameless `sub rsp` runs to exit (it mistakes the new
+		// rsp for a call), so use stepi here.
+		step()        // sub rsp, 8
+		snap = next() // misaligned call clean
+		if len(snap.ABI.Violations) != 1 || snap.ABI.Violations[0].Kind != ABIMisalignedCall || snap.ABI.Violations[0].RSP%16 != 8 {
+			t.Fatalf("next over misaligned call: ABI = %+v, want one ABIMisalignedCall with rsp%%16 == 8", snap.ABI)
+		}
+	})
+
+	t.Run("continue_pauses_checks", func(t *testing.T) {
+		eng, br := gdbFixture(t, abiCheckerSource)
+		ch, _ := startSession(t, eng, LaunchSpec{
+			BinaryPath:  br.BinaryPath,
+			Syntax:      "intel",
+			Breakpoints: []Breakpoint{{File: br.SourcePath, Line: 19}}, // inside clean
+		})
+		snap := stepWait(t, ch, eng.Continue)
+		if snap.ABI.Checked || !strings.Contains(snap.ABI.Reason, "Continue") {
+			t.Fatalf("ABI after Continue = %+v, want unchecked with a Continue reason", snap.ABI)
+		}
+	})
+}

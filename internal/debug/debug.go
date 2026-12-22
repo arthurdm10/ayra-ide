@@ -236,6 +236,37 @@ type Snapshot struct {
 	FlagReasons     []FlagReason  // plain-language explanations for changed flags
 	Record          RecordStatus
 	VMMap           []ProcMap
+	ABI             ABIReport // System V ABI findings observed at this stop
+}
+
+// ABIKind classifies a System V ABI violation found by the shadow call stack.
+type ABIKind uint8
+
+// ABIKind values.
+const (
+	ABIClobber        ABIKind = iota + 1 // a callee-saved register changed across a call
+	ABIMisalignedCall                    // rsp was not 16-byte aligned at the call
+)
+
+// ABIViolation is one System V ABI finding tied to the call that caused it.
+type ABIViolation struct {
+	Kind     ABIKind
+	CallAddr uint64 // address of the call instruction
+	CallText string // its disassembly text, e.g. "call   0x401025 <helper>"
+	Register string // ABIClobber: rbx, rbp, r12, r13, r14 or r15
+	Before   uint64 // ABIClobber: value at the call
+	After    uint64 // ABIClobber: value after the return
+	RSP      uint64 // ABIMisalignedCall: rsp immediately before the call
+	Message  string
+}
+
+// ABIReport is the ABI checker's verdict for one stop. Violations are the
+// findings from the return (or crash) observed at that stop only, so a UI that
+// logs them does not repeat earlier ones.
+type ABIReport struct {
+	Checked    bool           // false while the shadow call stack is invalid
+	Reason     string         // why not checked, e.g. "shadow stack cleared by Continue"
+	Violations []ABIViolation // findings from the return (or crash) observed at this stop
 }
 
 // Breakpoint is one source-line breakpoint, set at launch or through

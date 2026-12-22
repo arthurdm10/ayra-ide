@@ -111,6 +111,7 @@ type StateSnapshot struct {
 	HistoryCursor int                // index into History being inspected read-only; -1 = live state
 	HistoryInlays map[int]string     // 1-based line -> inlay summary for the active tab
 	ShowInlays    bool
+	ABICheck      bool // the System V ABI checker reports violations (default true, not persisted)
 
 	// CoverageLines holds the active document's 1-based lines the debugger has
 	// stopped on; CoverageCount is its size.
@@ -215,6 +216,7 @@ type Controller struct {
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only
 	showInlays    bool
+	abiCheck      bool // log System V ABI findings (not persisted)
 
 	// The launched session's source mapping (see launchBreakpoints and
 	// docForFile). Valid while debugBuild is non-nil.
@@ -328,6 +330,7 @@ func NewController(
 		diagCursor:    -1,
 		historyCursor: -1,
 		showInlays:    true,
+		abiCheck:      true,
 		ws:            ws,
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
@@ -460,6 +463,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		HistoryCursor:      historyCursor,
 		HistoryInlays:      historyInlays,
 		ShowInlays:         c.showInlays,
+		ABICheck:           c.abiCheck,
 		CoverageLines:      c.coverage.lines(activeID),
 		CoverageCount:      c.coverage.count(activeID),
 		WorkspaceRoot:      c.ws.Root(),
