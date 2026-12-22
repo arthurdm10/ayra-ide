@@ -118,5 +118,6 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
 - An `ASSERT` or `LOG` on the instruction where the session first stops (the first of `_start`, or of `main` in a libc build) is not checked there: the program is already stopped on it. It fires if execution comes back.
+- Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
 - If one of your own breakpoints is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.
