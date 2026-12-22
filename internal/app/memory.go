@@ -11,7 +11,10 @@ import (
 	"asm-ide/internal/debug"
 )
 
-const defaultMemoryReadLen = 128
+const (
+	defaultMemoryReadLen = 128
+	maxMemoryReadLen     = 4096
+)
 
 // ResolveAddressExpr parses a register/hex/decimal address expression against
 // snap. Bare symbol identifiers return needsEngine=true so the caller can
@@ -132,6 +135,14 @@ func (c *Controller) JumpMemory(expr string) {
 	c.notify()
 }
 
+// SetMemoryLength sets how many bytes the memory view reads, clamped to
+// 1..4096. It applies from the next read.
+func (c *Controller) SetMemoryLength(n int) {
+	c.mu.Lock()
+	c.memLen = min(max(n, 1), maxMemoryReadLen)
+	c.mu.Unlock()
+}
+
 // SetMemoryGroup sets the Memory/Hex byte grouping (1, 2, 4, or 8 bytes).
 func (c *Controller) SetMemoryGroup(n int) {
 	switch n {
@@ -165,6 +176,7 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		expr = "rsp"
 	}
 	snap := c.debugSnap
+	length := c.memLen
 	c.mu.Unlock()
 
 	addr, needsEngine, err := ResolveAddressExpr(expr, snap)
@@ -176,6 +188,7 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		committed := !c.closed && c.debugGen == gen && c.memSeq == seq
 		if committed {
 			c.memErr = err.Error()
+			c.memDone = seq
 		}
 		c.mu.Unlock()
 		if committed {
@@ -184,10 +197,11 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		return
 	}
 
-	reg, err := dbg.ReadMemoryRange(addr, defaultMemoryReadLen)
+	reg, err := dbg.ReadMemoryRange(addr, length)
 	c.mu.Lock()
 	committed := !c.closed && c.debugGen == gen && c.memSeq == seq
 	if committed {
+		c.memDone = seq
 		if err != nil {
 			c.memErr = err.Error()
 		} else {

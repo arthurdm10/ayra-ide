@@ -91,6 +91,8 @@ type StateSnapshot struct {
 	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
 	MemoryASCII        bool               // show ASCII column
 	MemoryError        string             // non-empty when MemoryExpr failed to resolve
+	MemoryPending      bool               // a read newer than MemoryRegion / MemoryError is in flight
+	StopSeq            uint64             // +1 on every stop that is not a "refresh"
 	Busy               bool
 	DebugState         DebugState
 	DebugAvail         bool
@@ -198,6 +200,9 @@ type Controller struct {
 	memASCII      bool
 	memErr        string
 	memSeq        uint64
+	memDone       uint64 // memSeq of the last committed read
+	memLen        int
+	stopSeq       uint64
 	busy          bool
 	debugState    DebugState
 	statusKind    string
@@ -332,6 +337,7 @@ func NewController(
 		simdFormat:    debug.SIMDFmtF32,
 		memExpr:       "rsp",
 		memGroup:      1,
+		memLen:        defaultMemoryReadLen,
 		memASCII:      true,
 		statusKind:    statusIdle,
 		statusText:    "Ready",
@@ -458,6 +464,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		MemoryGroup:        c.memGroup,
 		MemoryASCII:        c.memASCII,
 		MemoryError:        c.memErr,
+		MemoryPending:      c.memDone != c.memSeq,
+		StopSeq:            c.stopSeq,
 		Busy:               c.busy,
 		DebugState:         c.debugState,
 		DebugAvail:         c.debugAvail,

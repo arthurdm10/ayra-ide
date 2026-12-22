@@ -75,6 +75,9 @@ func stoppedState() StateSnapshot {
 
 func TestHeadlessSnapshotRoundTrip(t *testing.T) {
 	want := NewHeadlessSnapshot(stoppedState())
+	if want.Diagnostics[0].Severity != "error" {
+		t.Fatalf("severity = %q", want.Diagnostics[0].Severity)
+	}
 	if want.Registers[0].Name != "rax" || want.File != "prog.s" || want.Line != 3 || want.Syntax != "intel" || want.State != "stopped" {
 		t.Fatalf("mapping: %+v", want)
 	}

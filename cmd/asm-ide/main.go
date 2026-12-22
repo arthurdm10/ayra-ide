@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +13,7 @@ import (
 	ideapp "asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
+	"asm-ide/internal/headless"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/ui/panels"
 	uitheme "asm-ide/internal/ui/theme"
@@ -26,12 +26,11 @@ import (
 )
 
 func main() {
-	doctor := flag.Bool("doctor", false, "report toolchain binaries and exit")
-	flag.Parse()
-	if *doctor {
-		os.Exit(runDoctor(os.Stdout))
+	deps := headless.Deps{Backends: toolchain.NewLinuxBackends(), Engine: debug.NewGDBEngine()}
+	code, handled, initialPath := runCLI(os.Args[1:], deps, os.Stdout, os.Stderr)
+	if handled {
+		os.Exit(code)
 	}
-	initialPath := flag.Arg(0)
 
 	go func() {
 		win := new(gioapp.Window)
@@ -40,7 +39,7 @@ func main() {
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)
-		if err := run(win, initialPath); err != nil {
+		if err := run(win, initialPath, deps); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
@@ -67,7 +66,7 @@ func runDoctor(w io.Writer) int {
 	return code
 }
 
-func run(win *gioapp.Window, initialPath string) error {
+func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 	cfgPath, themesDir, pathErr := config.DefaultPaths()
 
 	cfg := config.DefaultConfig()
@@ -90,8 +89,8 @@ func run(win *gioapp.Window, initialPath string) error {
 		cfg,
 		cfgPath,
 		themesDir,
-		toolchain.NewLinuxBackends(),
-		debug.NewGDBEngine(),
+		deps.Backends,
+		deps.Engine,
 		win.Invalidate,
 	)
 	defer ctrl.Close()

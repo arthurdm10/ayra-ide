@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `asm-ide --headless`: builds and debugs one file with no window or display (`--break`, `--steps`, `--until-exit`, `--stdin`, `--mem`) and prints the snapshot.
 - Versioned headless snapshot (`schema: 1`): registers, flags, stack, memory, diagnostics and console as JSON or plain text.
 - Format Document (`Shift+Alt+F`, `Ctrl+Alt+L` in the JetBrains preset): aligns labels, mnemonics, operands and trailing comments of the active tab using `editor.tab_width` and `editor.soft_tabs`. It changes only whitespace between tokens, never text inside strings, and leaves the tab unsaved. The rules are listed in [docs/configuration.md](docs/configuration.md).
 - Machine-code bytes: `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) shows the bytes the assembler emitted for each line in a gutter beside the text, read from the `nasm -l` / `as -aln` listing of the last build. The bytes cover the built file only and disappear while its text differs from what was built. The choice is saved as `editor.show_machine_code`.

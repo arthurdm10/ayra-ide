@@ -1,0 +1,100 @@
+package app
+
+import (
+	"testing"
+	"time"
+
+	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
+	"asm-ide/internal/toolchain"
+)
+
+func gasFake(t *testing.T, dbg debug.Engine) *Controller {
+	t.Helper()
+	return newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+}
+
+func TestStopSeqCountsRealStops(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := gasFake(t, dbg)
+	start := func(session int32) {
+		ctrl.StartDebug("nop")
+		waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == session && !ctrl.Snapshot().Busy })
+	}
+	stop := func(reason string) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: reason}})
+	}
+	start(1)
+	stop("entry")
+	stop("refresh")
+	stop("end-stepping-range")
+	waitUntil(t, 2*time.Second, "two stops", func() bool { return ctrl.Snapshot().StopSeq == 2 })
+
+	start(2)
+	stop("entry")
+	waitUntil(t, 2*time.Second, "third stop", func() bool { return ctrl.Snapshot().StopSeq == 3 })
+}
+
+func TestSetAssembler(t *testing.T) {
+	dir := t.TempDir()
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{
+		&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: dir},
+		&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: dir},
+	}, nil)
+	for _, kind := range []toolchain.Kind{toolchain.KindNASM, toolchain.KindNASM} {
+		if !ctrl.SetAssembler(kind) || ctrl.Snapshot().Assembler != kind {
+			t.Fatalf("SetAssembler(%s) failed, now %s", kind, ctrl.Snapshot().Assembler)
+		}
+	}
+	only := gasFake(t, nil)
+	if only.SetAssembler(toolchain.KindNASM) || only.Snapshot().Assembler != toolchain.KindGAS {
+		t.Fatal("unavailable assembler was selected")
+	}
+}
+
+func TestSetMemoryLengthClamps(t *testing.T) {
+	lengths := make(chan int, 16)
+	dbg := &fakeDebugEngine{available: true, readMemRangeFn: func(addr uint64, n int) (debug.MemoryRegion, error) {
+		lengths <- n
+		return debug.MemoryRegion{Address: addr, Data: make([]byte, n), Valid: make([]bool, n)}, nil
+	}}
+	ctrl := gasFake(t, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry"}})
+	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+	if got := <-lengths; got != 128 {
+		t.Fatalf("default read = %d, want 128", got)
+	}
+	for in, want := range map[int]int{0: 1, 5000: 4096} {
+		ctrl.SetMemoryLength(in)
+		ctrl.JumpMemory("0x1000")
+		if got := <-lengths; got != want {
+			t.Fatalf("SetMemoryLength(%d): read %d, want %d", in, got, want)
+		}
+		waitUntil(t, 2*time.Second, "memory committed", func() bool { return !ctrl.Snapshot().MemoryPending })
+	}
+}
+
+func TestMemoryPendingUntilNewRegionRead(t *testing.T) {
+	gate := make(chan struct{})
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := gasFake(t, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry"}})
+	waitUntil(t, 2*time.Second, "first region", func() bool { s := ctrl.Snapshot(); return s.StopSeq == 1 && !s.MemoryPending })
+
+	dbg.mu.Lock()
+	dbg.readMemRangeFn = func(addr uint64, n int) (debug.MemoryRegion, error) {
+		<-gate
+		return debug.MemoryRegion{Address: addr, Data: make([]byte, n), Valid: make([]bool, n)}, nil
+	}
+	dbg.mu.Unlock()
+	ctrl.JumpMemory("0x1000")
+	if !ctrl.Snapshot().MemoryPending {
+		t.Fatal("stale region reported as current")
+	}
+	close(gate)
+	waitUntil(t, 2*time.Second, "committed", func() bool { return !ctrl.Snapshot().MemoryPending })
+}

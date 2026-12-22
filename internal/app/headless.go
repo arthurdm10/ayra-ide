@@ -200,7 +200,7 @@ func NewHeadlessSnapshot(s StateSnapshot) HeadlessSnapshot {
 		h.Memory = &HeadlessMemory{Expr: s.MemoryExpr, Address: Hex64(m.Address), Bytes: HexBytes{Data: data, Valid: valid}, Error: s.MemoryError}
 	}
 	for _, d := range s.Diagnostics {
-		h.Diagnostics = append(h.Diagnostics, HeadlessDiagnostic{File: d.DocID, Line: d.Line, Col: d.Col, Severity: string(d.Severity), Message: d.Message})
+		h.Diagnostics = append(h.Diagnostics, HeadlessDiagnostic{File: d.DocID, Line: d.Line, Col: d.Col, Severity: d.Severity.String(), Message: d.Message})
 	}
 	return h
 }

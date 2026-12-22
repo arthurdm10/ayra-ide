@@ -1,0 +1,110 @@
+// Package headless runs the IDE's build and debug machinery without a window.
+//
+// It drives app.Controller through its public API only, so a command line run
+// exercises the same code the window does. It contains no UI imports, and the
+// concrete toolchain backends and debugger engine are passed in by
+// cmd/asm-ide.
+package headless
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
+	"asm-ide/internal/toolchain"
+)
+
+// Deps are the concrete backends, wired by cmd/asm-ide.
+type Deps struct {
+	Backends []toolchain.Backend
+	Engine   debug.Engine
+}
+
+// Process exit codes shared by the command line modes.
+const (
+	exitOK     = 0
+	exitFailed = 1 // the program, build or a testcase failed
+	exitUsage  = 2 // usage or I/O error
+)
+
+func (d Deps) has(kind toolchain.Kind) bool {
+	for _, b := range d.Backends {
+		if b != nil && b.Kind() == kind && b.Available() {
+			return true
+		}
+	}
+	return false
+}
+
+// kindFor returns the assembler to use for path: asm when set, else by
+// extension.
+func kindFor(path, asm string) toolchain.Kind {
+	if asm != "" {
+		return toolchain.Kind(asm)
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".asm", ".nasm":
+		return toolchain.KindNASM
+	}
+	return toolchain.KindGAS
+}
+
+// session is a controller whose redraw callback wakes waitFor.
+type session struct {
+	ctrl *app.Controller
+	wake chan struct{}
+}
+
+func newSession(deps Deps) session {
+	wake := make(chan struct{}, 1)
+	ctrl := app.NewController(config.DefaultConfig(), "", "", deps.Backends, deps.Engine, func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	})
+	return session{ctrl: ctrl, wake: wake}
+}
+
+func usage(stderr io.Writer, format string, args ...any) int {
+	_, _ = fmt.Fprintf(stderr, "asm-ide: "+format+"\n", args...)
+	return exitUsage
+}
+
+// sourceFile returns the cleaned absolute form of path, which must name a
+// readable regular file.
+func sourceFile(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("no source file given")
+	}
+	abs, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", err
+	}
+	return abs, f.Close()
+}
+
+func withDefault(ctx context.Context, d, fallback time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		d = fallback
+	}
+	return context.WithTimeout(ctx, d)
+}

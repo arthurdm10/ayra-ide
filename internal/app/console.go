@@ -167,31 +167,39 @@ func (c *Controller) appendProgramSegmentLocked(seg string) {
 // SendConsoleInput writes line and a newline to the running program's
 // terminal. It returns ErrNoProgram when no Run or Debug session is active.
 func (c *Controller) SendConsoleInput(line string) error {
-	return c.writeConsole(line + "\n")
+	_, err := c.writeConsole(line + "\n")
+	return err
+}
+
+// SendConsoleBytes writes b unchanged to the running program's terminal and
+// returns how much was written, so a caller can resume after
+// os.ErrDeadlineExceeded from a program that is slow to read. It returns
+// ErrNoProgram when no Run or Debug session is active.
+func (c *Controller) SendConsoleBytes(b []byte) (int, error) {
+	return c.writeConsole(string(b))
 }
 
 // SendConsoleEOF sends end-of-file (Ctrl+D) to the running program, so a
 // pending read returns 0 bytes. It returns ErrNoProgram when no Run or Debug
 // session is active.
 func (c *Controller) SendConsoleEOF() error {
-	return c.writeConsole("\x04")
+	_, err := c.writeConsole("\x04")
+	return err
 }
 
-func (c *Controller) writeConsole(s string) error {
+func (c *Controller) writeConsole(s string) (int, error) {
 	c.mu.Lock()
 	cs := c.console
 	c.mu.Unlock()
 	if cs == nil {
-		return ErrNoProgram
+		return 0, ErrNoProgram
 	}
 	_ = cs.master.SetWriteDeadline(time.Now().Add(consoleWriteTimeout))
-	if _, err := cs.master.WriteString(s); err != nil {
-		if errors.Is(err, os.ErrClosed) {
-			return ErrNoProgram // the session ended meanwhile
-		}
-		return err
+	n, err := cs.master.WriteString(s)
+	if errors.Is(err, os.ErrClosed) {
+		err = ErrNoProgram // the session ended meanwhile
 	}
-	return nil
+	return n, err
 }
 
 // expandTabs replaces each tab with spaces up to the next 8-column stop,

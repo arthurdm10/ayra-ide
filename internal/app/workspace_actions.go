@@ -50,6 +50,27 @@ func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 	return next, true
 }
 
+// SetAssembler selects kind when a backend for it is available, ending any
+// debug session when the assembler changes.
+func (c *Controller) SetAssembler(kind toolchain.Kind) bool {
+	c.mu.Lock()
+	if c.closed || c.backends[kind] == nil {
+		c.mu.Unlock()
+		return false
+	}
+	_, wasDebugging, dbg, br := c.switchAssemblerLocked(kind)
+	c.mu.Unlock()
+
+	if wasDebugging && dbg != nil {
+		dbg.Stop()
+	}
+	if br != nil {
+		_ = br.Cleanup()
+	}
+	c.notify()
+	return true
+}
+
 // OpenFolder asynchronously scans dir, loads any .asmide.json project config,
 // switches to the project's assembler when available, opens the entry file (or
 // first assembly file, falling back to a starter scratch tab), persists the

@@ -367,6 +367,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
 			if snap.StopReason != "refresh" {
+				c.stopSeq++
 				c.history.push(makeHistoryEntry(docID, snap))
 				c.historyCursor = -1
 				if mapped && snap.Line > 0 {

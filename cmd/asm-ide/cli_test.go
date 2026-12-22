@@ -1,0 +1,66 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"asm-ide/internal/debug"
+	"asm-ide/internal/headless"
+	"asm-ide/internal/toolchain"
+)
+
+func cli(t *testing.T, args ...string) (code int, handled bool, path, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	deps := headless.Deps{Backends: toolchain.NewLinuxBackends(), Engine: debug.NewGDBEngine()}
+	code, handled, path = runCLI(args, deps, &out, &errOut)
+	return code, handled, path, out.String(), errOut.String()
+}
+
+func TestRunCLIWindowMode(t *testing.T) {
+	for _, args := range [][]string{{}, {"prog.s"}} {
+		_, handled, path, _, _ := cli(t, args...)
+		want := ""
+		if len(args) > 0 {
+			want = args[0]
+		}
+		if handled || path != want {
+			t.Errorf("%v: handled %v, path %q", args, handled, path)
+		}
+	}
+}
+
+func TestRunCLIDoctor(t *testing.T) {
+	_, handled, _, stdout, _ := cli(t, "--doctor")
+	if !handled || !strings.Contains(stdout, "gdb") {
+		t.Fatalf("handled %v: %s", handled, stdout)
+	}
+}
+
+func TestRunCLIUsageErrors(t *testing.T) {
+	cases := []struct {
+		args []string
+		want []string // substrings of stderr
+	}{
+		{[]string{"--doctor", "--headless", "x.s"}, []string{"--doctor", "--headless"}},
+		{[]string{"--headless"}, []string{"file"}},
+		{[]string{"--headless", "--break", "3,x", "p.s"}, []string{"--break"}},
+		{[]string{"--nope"}, []string{"nope"}},
+		{[]string{"--headless", "p.s", "--steps", "1"}, []string{"before"}},
+		{[]string{"--steps", "1", "p.s"}, []string{"--steps", "--headless"}},
+		{[]string{"--headless", "--timeout", "-1", "p.s"}, []string{"--timeout"}},
+		{[]string{"--headless", "--stdin", "/no/such/file", "p.s"}, []string{"/no/such/file"}},
+	}
+	for _, tc := range cases {
+		code, handled, _, stdout, stderr := cli(t, tc.args...)
+		if code != 2 || !handled || stdout != "" {
+			t.Errorf("%v: code %d handled %v stdout %q", tc.args, code, handled, stdout)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("%v: stderr %q lacks %q", tc.args, stderr, w)
+			}
+		}
+	}
+}
