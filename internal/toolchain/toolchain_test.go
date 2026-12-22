@@ -20,8 +20,8 @@ func TestDefaultSourceNonEmpty(t *testing.T) {
 
 func TestTemplatesCatalog(t *testing.T) {
 	got := Templates()
-	if len(got) != 4 {
-		t.Fatalf("expected 4 templates, got %d", len(got))
+	if len(got) != 6 {
+		t.Fatalf("expected 6 templates, got %d", len(got))
 	}
 
 	seenIDs := make(map[string]struct{}, len(got))
@@ -58,6 +58,8 @@ func TestTemplatesCatalog(t *testing.T) {
 		{"gas-main", KindGAS, "main", true, "main.s"},
 		{"nasm-start", KindNASM, "_start", false, "main.asm"},
 		{"nasm-main", KindNASM, "main", true, "main.asm"},
+		{"gas-scratch", KindGAS, "_start", false, "scratch.s"},
+		{"nasm-scratch", KindNASM, "_start", false, "scratch.asm"},
 	}
 	for _, exp := range expectations {
 		tmpl, ok := TemplateByID(exp.id)

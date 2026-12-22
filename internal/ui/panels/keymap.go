@@ -41,6 +41,9 @@ func parseKey(s string) (key.Name, key.Modifiers, error) {
 			if rest == "Tab" {
 				return key.NameTab, mods, nil
 			}
+			if rest == "Enter" {
+				return key.NameReturn, mods, nil
+			}
 			return key.Name(rest), mods, nil
 		}
 	}
@@ -67,18 +70,27 @@ func commandKeymap(preset string, panelTags []event.Tag) (byKey map[shortcut]app
 			panic(fmt.Sprintf("command %s: %v", b.ID, err))
 		}
 		byKey[shortcut{name, mods}] = b.ID
+		names := []key.Name{name}
+		if name == key.NameReturn {
+			byKey[shortcut{key.NameEnter, mods}] = b.ID
+			names = append(names, key.NameEnter)
+		}
 		if b.PanelOnly {
 			for _, tag := range panelTags {
-				f := key.Filter{Focus: tag, Name: name, Required: mods}
-				filters = append(filters, f)
-				promptFilters = append(promptFilters, f)
+				for _, n := range names {
+					f := key.Filter{Focus: tag, Name: n, Required: mods}
+					filters = append(filters, f)
+					promptFilters = append(promptFilters, f)
+				}
 			}
 			continue
 		}
-		f := key.Filter{Name: name, Required: mods}
-		filters = append(filters, f)
-		if !tabCommands[b.ID] {
-			promptFilters = append(promptFilters, f)
+		for _, n := range names {
+			f := key.Filter{Name: n, Required: mods}
+			filters = append(filters, f)
+			if !tabCommands[b.ID] {
+				promptFilters = append(promptFilters, f)
+			}
 		}
 	}
 	esc := key.Filter{Name: key.NameEscape}

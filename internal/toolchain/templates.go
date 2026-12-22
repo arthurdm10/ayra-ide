@@ -171,6 +171,53 @@ main:
 section .note.GNU-stack noalloc noexec nowrite progbits
 `,
 	},
+	{
+		ID:          "gas-scratch",
+		Name:        "GAS scratchpad",
+		Description: "Minimal GAS program for trying instructions with Run Through This Line (Ctrl+Enter).",
+		Kind:        KindGAS,
+		EntrySymbol: "_start",
+		LinkLibc:    false,
+		DefaultFile: "scratch.s",
+		Source: `# Scratchpad: put the caret on a line and press Ctrl+Enter to run through it.
+.intel_syntax noprefix
+
+.section .text
+.global _start
+
+_start:
+    # type instructions below this line
+
+
+    # exit(0)
+    mov rax, 60
+    xor rdi, rdi
+    syscall
+`,
+	},
+	{
+		ID:          "nasm-scratch",
+		Name:        "NASM scratchpad",
+		Description: "Minimal NASM program for trying instructions with Run Through This Line (Ctrl+Enter).",
+		Kind:        KindNASM,
+		EntrySymbol: "_start",
+		LinkLibc:    false,
+		DefaultFile: "scratch.asm",
+		Source: `; Scratchpad: put the caret on a line and press Ctrl+Enter to run through it.
+
+section .text
+global _start
+
+_start:
+    ; type instructions below this line
+
+
+    ; exit(0)
+    mov rax, 60
+    xor rdi, rdi
+    syscall
+`,
+	},
 }
 
 // Templates returns a fresh copy of all built-in starter assembly templates.

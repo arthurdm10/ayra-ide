@@ -848,6 +848,15 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdRunToCursor:
 		line, _ := s.editor.CaretPos()
 		s.ctrl.RunToCursor(s.loadedTabID, line)
+	case app.CmdRunThroughLine:
+		line, _ := s.editor.CaretPos()
+		s.ctrl.RunThroughLine(s.editor.Text(), s.loadedTabID, line)
+	case app.CmdNewScratchpad:
+		tplID := "gas-scratch"
+		if snap.Assembler == toolchain.KindNASM {
+			tplID = "nasm-scratch"
+		}
+		s.ctrl.NewScratchTab(tplID)
 	case app.CmdSetNextInstruction:
 		line0, _ := s.editor.CaretPos()
 		s.ctrl.SetNextInstructionAtLine(s.loadedTabID, line0)

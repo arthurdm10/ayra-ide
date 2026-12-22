@@ -20,6 +20,8 @@ const (
 	CmdStepInto                CommandID = "debug.stepInto"
 	CmdStepOut                 CommandID = "debug.stepOut"
 	CmdRunToCursor             CommandID = "debug.runToCursor"
+	CmdRunThroughLine          CommandID = "debug.runThroughLine"
+	CmdNewScratchpad           CommandID = "scratchpad.new"
 	CmdSetNextInstruction      CommandID = "debug.setNextInstruction"
 	CmdToggleSyscallCatch      CommandID = "debug.toggleSyscallCatch"
 	CmdContinueToSyscall       CommandID = "debug.continueToSyscall"
@@ -112,6 +114,8 @@ var commands = []Command{
 	{CmdStepInto, "Step Into (si)", "F11"},
 	{CmdStepOut, "Step Out", "Shift+F11"},
 	{CmdRunToCursor, "Run to Cursor", "Ctrl+F10"},
+	{CmdRunThroughLine, "Run Through This Line", "Ctrl+Enter"},
+	{CmdNewScratchpad, "New Scratchpad", ""},
 	{CmdSetNextInstruction, "Set Next Instruction", ""},
 	{CmdToggleSyscallCatch, "Toggle Syscall Catchpoints", ""},
 	{CmdContinueToSyscall, "Continue until Syscall", ""},

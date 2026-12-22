@@ -137,3 +137,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 10):** the built file's comments are scanned one line at a time.
 - **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies; in GAS, a character literal without a closing quote, such as `$'a`, before a comment on the same line hides the annotation with no message.
 - **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments and GAS character literals.
+
+## Run Through This Line re-runs the program
+
+- **Where:** `internal/app/through.go` (`RunThroughLine`, `advanceThroughLocked`).
+- **What was done (Milestone 13, Task 1):** every press rebuilds and relaunches the program, runs to the instruction at or below the caret, and steps over it once.
+- **Ceiling:** side effects repeat on every press (for example, `write` prints again), and latency includes a build plus a GDB launch.
+- **Upgrade path:** keep the session alive and inject the assembled bytes instead of relaunching.

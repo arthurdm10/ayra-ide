@@ -18,6 +18,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `F11` | `F7` | Step Into (si) | `debug.stepInto` |
 | `Shift+F11` | `Shift+F8` | Step Out | `debug.stepOut` |
 | `Ctrl+F10` | `Alt+F9` | Run to Cursor | `debug.runToCursor` |
+| `Ctrl+Enter` | `Ctrl+Enter` | Run Through This Line | `debug.runThroughLine` |
+| — | — | New Scratchpad | `scratchpad.new` |
 | — | — | Set Next Instruction | `debug.setNextInstruction` |
 | — | — | Toggle Syscall Catchpoints | `debug.toggleSyscallCatch` |
 | — | — | Continue until Syscall | `debug.continueToSyscall` |
