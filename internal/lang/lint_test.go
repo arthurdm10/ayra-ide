@@ -81,8 +81,9 @@ func TestUnreferencedLabelsQualifiedReference(t *testing.T) {
 
 func TestUnreferencedLabelsIgnoresNamesInsideStrings(t *testing.T) {
 	t.Parallel()
-	src := "_start:\n    mov rsi, msg\n    ret\ndead:\n    ret\nmsg: db `dead`, \"\\\" dead\", 0\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	src := "_start:\n    mov rsi, msg\n    ret\ndead:\n    ret\nmsg: db `dead`, `\\` dead`, 0\n"
+	gas := "s: .ascii \"\\\" dead\"\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src, "b.s": gas}, nil)
 	if got := names(idx.UnreferencedLabels("a.asm")); !slices.Equal(got, []string{"dead"}) {
 		t.Fatalf("UnreferencedLabels = %v, want [dead]: a name inside a string is not a reference", got)
 	}
@@ -119,5 +120,14 @@ func TestUnreferencedLabelsGASFileScopedLocalLabels(t *testing.T) {
 		if s.Name == ".Lshared" {
 			t.Fatalf(".Lshared reported, but a GAS .L label is file-scoped and a jumps to it")
 		}
+	}
+}
+
+func TestUnreferencedLabelsNASMBackslashEndsNoString(t *testing.T) {
+	t.Parallel()
+	src := "_start:\n    mov rsi, ptrs\n    ret\nmsg: db 0\nptrs: dq \"C:\\\", msg\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	if got := names(idx.UnreferencedLabels("a.asm")); len(got) != 0 {
+		t.Fatalf("UnreferencedLabels = %v, want none: msg is used after the \"C:\\\" string", got)
 	}
 }

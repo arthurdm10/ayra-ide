@@ -19,17 +19,18 @@ type identOcc struct {
 // scanIdents calls fn for every identifier word in src's code, skipping
 // comments, quoted text and %-prefixed register names, with the same scoping
 // rules FindReferences uses.
-func scanIdents(src string, fn func(identOcc)) {
+func scanIdents(docID, src string, fn func(identOcc)) {
 	lineNum, lineStart := 0, 0
 	parent := ""
+	nasm := IsNASMSource(docID)
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
-		code, _ := splitCodeAndComment(rawLine)
+		code, _ := splitCodeAndComment(rawLine, nasm)
 		if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
 			parent = name
 		}
 		runes := []rune(code)
-		var q quoteScanner
+		q := quoteScanner{nasm: nasm}
 		for i := 0; i < len(runes); {
 			r := runes[i]
 			switch {
@@ -146,7 +147,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 		prefix := oldName + "."
 		oldLen := utf8.RuneCountInString(oldName)
 		for id, src := range idx.files {
-			scanIdents(src, func(o identOcc) {
+			scanIdents(id, src, func(o identOcc) {
 				if len(o.word) > len(prefix) && strings.HasPrefix(o.word, prefix) {
 					byDoc[id] = append(byDoc[id], textEdit{o.start, o.start + oldLen, newName})
 					count++

@@ -14,6 +14,13 @@ import (
 //
 //	nasm -Xgnu -f elf64 -g -F dwarf -l nasm.lst -o n.o nasm.asm
 //	as --64 -g -aln=gas.lst --listing-lhs-width=4 --listing-cont-lines=8 -o g.o gas.s
+//
+// nasm.lst is from nasm 3.02; nasm 2.16.01 writes the same file. nasm-2.15.lst
+// is from nasm 2.15.05, which numbers an included file's rows on from the
+// %include line instead of from 1. gas.lst is from as 2.47; as 2.38 and 2.40
+// write the same file.
+var nasmListings = []string{"nasm.lst", "nasm-2.15.lst"}
+
 func fixture(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/listing/" + name)
@@ -44,13 +51,17 @@ func wantBytes(t *testing.T, got map[int][]byte, line int, hex string) {
 
 func TestParseListingNASM(t *testing.T) {
 	t.Parallel()
-	got := ParseListing(KindNASM, fixture(t, "nasm.lst"), fixture(t, "nasm.asm"))
-	wantBytes(t, got, 7, "68 69 0A")
-	wantBytes(t, got, 11, "48 BF 88 77 66 55 44 33 22 11") // continuation joined
-	wantBytes(t, got, 12, "48 8D 35 00 00 00 00")          // relocation brackets stripped
-	wantBytes(t, got, 13, "00")                            // <rep 4h> keeps the bytes once
-	if _, ok := got[10]; ok {
-		t.Errorf("label-only line 10 has bytes % X", got[10])
+	for _, lst := range nasmListings {
+		t.Run(lst, func(t *testing.T) {
+			got := ParseListing(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
+			wantBytes(t, got, 7, "68 69 0A")
+			wantBytes(t, got, 11, "48 BF 88 77 66 55 44 33 22 11") // continuation joined
+			wantBytes(t, got, 12, "48 8D 35 00 00 00 00")          // relocation brackets stripped
+			wantBytes(t, got, 13, "00")                            // <rep 4h> keeps the bytes once
+			if _, ok := got[10]; ok {
+				t.Errorf("label-only line 10 has bytes % X", got[10])
+			}
+		})
 	}
 }
 
@@ -70,29 +81,35 @@ func TestParseListingGAS(t *testing.T) {
 
 func TestParseListingMacroBytesGoToInvocation(t *testing.T) {
 	t.Parallel()
-	got := ParseListing(KindNASM, fixture(t, "nasm.lst"), fixture(t, "nasm.asm"))
-	wantBytes(t, got, 15, "B8 3C 00 00 00 BF 00 00 00 00 0F 05")
-	for _, line := range []int{2, 3, 4} {
-		if b, ok := got[line]; ok {
-			t.Errorf("macro definition line %d has bytes % X, want none", line, b)
-		}
+	for _, lst := range nasmListings {
+		t.Run(lst, func(t *testing.T) {
+			got := ParseListing(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
+			wantBytes(t, got, 15, "B8 3C 00 00 00 BF 00 00 00 00 0F 05")
+			for _, line := range []int{2, 3, 4} {
+				if b, ok := got[line]; ok {
+					t.Errorf("macro definition line %d has bytes % X, want none", line, b)
+				}
+			}
+		})
 	}
 }
 
 func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 	t.Parallel()
 	nasmSrc, gasSrc := fixture(t, "nasm.asm"), fixture(t, "gas.s")
-	nasm := ParseListing(KindNASM, fixture(t, "nasm.lst"), nasmSrc)
-	gas := ParseListing(KindGAS, fixture(t, "gas.lst"), gasSrc)
-	for name, m := range map[string]map[int][]byte{"nasm": nasm, "gas": gas} {
+	parsed := map[string]map[int][]byte{"gas.lst": ParseListing(KindGAS, fixture(t, "gas.lst"), gasSrc)}
+	for _, lst := range nasmListings {
+		parsed[lst] = ParseListing(KindNASM, fixture(t, lst), nasmSrc)
+		if _, ok := parsed[lst][14]; ok {
+			t.Errorf("%s: %%include line 14 has bytes", lst)
+		}
+	}
+	for name, m := range parsed {
 		for line, b := range m {
 			if slices.Equal(b, []byte{0x90}) || slices.Equal(b, hexBytes("B8 07 00 00 00")) {
 				t.Errorf("%s line %d = % X, which belongs to the included file", name, line, b)
 			}
 		}
-	}
-	if _, ok := nasm[14]; ok {
-		t.Error("nasm %include line 14 has bytes")
 	}
 
 	edited := strings.Replace(gasSrc, "mov eax, 60", "mov eax, 61", 1)

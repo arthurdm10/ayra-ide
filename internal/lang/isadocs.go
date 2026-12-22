@@ -307,7 +307,7 @@ func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor) (SigHelp, bool)
 		lineStart--
 	}
 	beforeCaret := string(runes[lineStart:runeOff])
-	beforeCaret = stripAsmComment(beforeCaret)
+	beforeCaret = StripComment(beforeCaret)
 	if strings.TrimSpace(beforeCaret) == "" {
 		return SigHelp{}, false
 	}

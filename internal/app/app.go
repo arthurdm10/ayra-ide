@@ -113,7 +113,7 @@ type StateSnapshot struct {
 	ShowInlays      bool
 	BreakpointOpts  map[int]BreakpointOptions // active document, 1-based line
 	BreakpointCheck BreakpointCheck
-	ABICheck        bool // the System V ABI checker reports violations (default true, not persisted)
+	ABICheck        bool // config debug.abi_check: the System V ABI checker reports violations
 
 	// ShowListing is the machine-code bytes toggle. Listing maps 1-based lines
 	// of the active document to the bytes the assembler emitted; it is nil
@@ -224,8 +224,6 @@ type Controller struct {
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only
 	showInlays    bool
-	abiCheck      bool // log System V ABI findings (not persisted)
-	showListing   bool // show machine-code bytes in the editor (not persisted)
 	listing       *builtListing
 	breakCheck    BreakpointCheck
 	breakCheckSeq uint64
@@ -342,7 +340,6 @@ func NewController(
 		diagCursor:    -1,
 		historyCursor: -1,
 		showInlays:    true,
-		abiCheck:      true,
 		ws:            ws,
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
@@ -479,8 +476,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		HistoryCursor:      historyCursor,
 		HistoryInlays:      historyInlays,
 		ShowInlays:         c.showInlays,
-		ABICheck:           c.abiCheck,
-		ShowListing:        c.showListing,
+		ABICheck:           c.cfg.Debug.ABICheck,
+		ShowListing:        c.cfg.Editor.ShowMachineCode,
 		Listing:            listing,
 		BreakpointOpts:     maps.Clone(c.breakpoints[activeID]),
 		BreakpointCheck:    c.breakCheck,

@@ -1,0 +1,22 @@
+     1                                  %macro EXIT 1
+     2                                      mov eax, 60
+     3                                      mov edi, %1
+     4                                      syscall
+     5                                  %endmacro
+     6                                  section .data
+     7 00000000 68690A                  msg: db "hi", 10
+     8                                  section .text
+     9                                  global _start
+    10                                  _start:
+    11 00000000 48BF88776655443322-         mov rdi, 0x1122334455667788
+    11 00000009 11                 
+    12 0000000A 488D35(00000000)            lea rsi, [rel msg]
+    13 00000011 00<rep 4h>                  times 4 db 0
+    14                                  %include "inc.inc"
+    15                              <1> inc_nop:
+    16 00000015 90                  <1>     nop
+    17 00000016 B807000000          <1>     mov eax, 7
+    15                                      EXIT 0
+     2 0000001B B83C000000          <1>  mov eax, 60
+     3 00000020 BF00000000          <1>  mov edi, %1
+     4 00000025 0F05                <1>  syscall

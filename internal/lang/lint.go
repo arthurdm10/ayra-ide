@@ -26,7 +26,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 		for _, s := range idx.outlines[id] {
 			defStarts[s.Start] = true
 		}
-		scanIdents(src, func(o identOcc) {
+		scanIdents(id, src, func(o identOcc) {
 			if defStarts[o.start] {
 				return
 			}
@@ -43,7 +43,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 			globalRefs[o.word] = true
 		})
 		for line := range strings.SplitSeq(src, "\n") {
-			code, _ := splitCodeAndComment(line)
+			code, _ := splitCodeAndComment(line, IsNASMSource(id))
 			fields := strings.Fields(code)
 			if len(fields) < 2 {
 				continue

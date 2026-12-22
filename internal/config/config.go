@@ -148,6 +148,16 @@ type ToolchainConfig struct {
 type EditorConfig struct {
 	TabWidth int  `json:"tab_width"`
 	SoftTabs bool `json:"soft_tabs"`
+	// ShowMachineCode shows the assembled bytes of each line beside the
+	// editor text after a build (View > Toggle Machine Code).
+	ShowMachineCode bool `json:"show_machine_code"`
+}
+
+// DebugConfig holds debugger preferences.
+type DebugConfig struct {
+	// ABICheck reports System V ABI violations in the Console and banner
+	// while stepping. Missing from older files, it defaults to true.
+	ABICheck bool `json:"abi_check"`
 }
 
 // Config is the root persisted user configuration schema for ASM-IDE.
@@ -162,6 +172,7 @@ type Config struct {
 	Fonts          FontsConfig         `json:"fonts"`
 	Toolchain      ToolchainConfig     `json:"toolchain"`
 	Editor         EditorConfig        `json:"editor"`
+	Debug          DebugConfig         `json:"debug"`
 }
 
 // DefaultConfig returns a valid baseline configuration using bundled Go fonts
@@ -193,6 +204,7 @@ func DefaultConfig() Config {
 			TabWidth: 4,
 			SoftTabs: true,
 		},
+		Debug: DebugConfig{ABICheck: true},
 	}
 }
 

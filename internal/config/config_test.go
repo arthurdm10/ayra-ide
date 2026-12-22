@@ -512,4 +512,8 @@ func TestLoadLegacyConfigDefaultsM6Fields(t *testing.T) {
 	if cfg.Accessibility.UIScale != 1.2 {
 		t.Errorf("UIScale = %v, want 1.2 kept", cfg.Accessibility.UIScale)
 	}
+	if !cfg.Debug.ABICheck || cfg.Editor.ShowMachineCode {
+		t.Errorf("legacy defaults abi_check=%v show_machine_code=%v, want true false",
+			cfg.Debug.ABICheck, cfg.Editor.ShowMachineCode)
+	}
 }

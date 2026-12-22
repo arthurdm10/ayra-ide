@@ -70,6 +70,7 @@ func ExtractOutline(docID, src string) []Symbol {
 	if src == "" {
 		return nil
 	}
+	nasm := IsNASMSource(docID)
 
 	var (
 		symbols       []Symbol
@@ -92,7 +93,7 @@ func ExtractOutline(docID, src string) []Symbol {
 			continue
 		}
 
-		code, inlineComment := splitCodeAndComment(rawLine)
+		code, inlineComment := splitCodeAndComment(rawLine, nasm)
 		codeTrim := strings.TrimSpace(code)
 		if codeTrim == "" {
 			prevComment = ""
@@ -202,6 +203,7 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 	if src == "" {
 		return nil
 	}
+	nasm := IsNASMSource(docID)
 
 	var (
 		refs          []IncludeRef
@@ -211,7 +213,7 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
 		lineRunes := utf8.RuneCountInString(rawLine)
-		code, _ := splitCodeAndComment(rawLine)
+		code, _ := splitCodeAndComment(rawLine, nasm)
 		trimmed := strings.TrimLeft(code, " \t")
 		leadRunes := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 		lower := strings.ToLower(trimmed)
@@ -264,11 +266,14 @@ func cleanCommentText(s string) string {
 
 // quoteScanner tracks string and character literals along one line: "...",
 // '...' and NASM's `...`. A backslash escapes the next rune inside a literal,
-// so GAS's \" does not end a string. For NASM's "C:\" this reads one rune too
-// far, which only ever treats more text as quoted and so protects it.
+// so GAS's \" does not end a string. NASM takes escapes only inside backticks,
+// so with nasm set "C:\" is closed by its last quote. The zero value assumes
+// escapes everywhere: for a NASM source that only treats more text as quoted,
+// while the opposite guess would end a GAS string early.
 type quoteScanner struct {
 	quote rune
 	esc   bool
+	nasm  bool
 }
 
 // quoted consumes r and reports whether it belongs to a literal, delimiters
@@ -283,7 +288,7 @@ func (q *quoteScanner) quoted(r rune) bool {
 		return false
 	case q.esc:
 		q.esc = false
-	case r == '\\':
+	case r == '\\' && (!q.nasm || q.quote == '`'):
 		q.esc = true
 	case r == q.quote:
 		q.quote = 0
@@ -291,8 +296,10 @@ func (q *quoteScanner) quoted(r rune) bool {
 	return true
 }
 
-func splitCodeAndComment(line string) (code, comment string) {
-	var q quoteScanner
+// splitCodeAndComment splits line at its first comment marker (';', '#' or
+// "//") outside a literal. nasm selects NASM's escape rules, see quoteScanner.
+func splitCodeAndComment(line string, nasm bool) (code, comment string) {
+	q := quoteScanner{nasm: nasm}
 	for i, r := range line {
 		if q.quoted(r) {
 			continue

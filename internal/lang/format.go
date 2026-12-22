@@ -14,6 +14,7 @@ const (
 type FormatOptions struct {
 	TabWidth int  // config editor.tab_width; values < 1 mean 4
 	SoftTabs bool // config editor.soft_tabs: indent with spaces instead of a tab
+	NASM     bool // the source is NASM, where only `...` strings take \ escapes
 }
 
 // formatDataWords are the NASM data and equate directives that may follow a
@@ -47,7 +48,7 @@ func FormatSource(src string, opts FormatOptions) string {
 
 	lines := strings.Split(src, "\n")
 	for i, line := range lines {
-		lines[i] = formatLine(line, tw, indent)
+		lines[i] = formatLine(line, tw, indent, opts.NASM)
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -55,13 +56,13 @@ func FormatSource(src string, opts FormatOptions) string {
 	return strings.Join(lines, eol) + eol
 }
 
-func formatLine(line string, tw int, indent string) string {
+func formatLine(line string, tw int, indent string, nasm bool) string {
 	line = strings.TrimRight(line, " \t\r")
 	if line == "" {
 		return ""
 	}
 	atCol0 := line[0] != ' ' && line[0] != '\t'
-	code, _ := splitCodeAndComment(line)
+	code, _ := splitCodeAndComment(line, nasm)
 	comment := strings.TrimSpace(line[len(code):])
 	code = strings.TrimSpace(code)
 
@@ -92,7 +93,7 @@ func formatLine(line string, tw int, indent string) string {
 		head, col = indent, tw
 	}
 	if rest != "" {
-		stmt = formatStatement(rest)
+		stmt = formatStatement(rest, nasm)
 	}
 
 	out := head + stmt
@@ -146,18 +147,18 @@ func formatDirective(word string) bool {
 
 // formatStatement pads the first word to the mnemonic width and puts exactly
 // one space after each comma outside quotes and none before it.
-func formatStatement(stmt string) string {
+func formatStatement(stmt string, nasm bool) string {
 	word, operands := splitFirstWord(stmt)
 	if operands == "" {
 		return word
 	}
 	pad := max(1, formatMnemonicWidth-utf8.RuneCountInString(word))
-	return word + strings.Repeat(" ", pad) + formatOperands(operands)
+	return word + strings.Repeat(" ", pad) + formatOperands(operands, nasm)
 }
 
-func formatOperands(ops string) string {
+func formatOperands(ops string, nasm bool) string {
 	var b strings.Builder
-	var q quoteScanner
+	q := quoteScanner{nasm: nasm}
 	runes := []rune(ops)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]

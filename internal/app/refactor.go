@@ -28,6 +28,7 @@ func (c *Controller) FormatDocument(id string) bool {
 	formatted := lang.FormatSource(doc.Content, lang.FormatOptions{
 		TabWidth: c.cfg.Editor.TabWidth,
 		SoftTabs: c.cfg.Editor.SoftTabs,
+		NASM:     lang.IsNASMSource(id),
 	})
 	changed := formatted != doc.Content
 	if changed {

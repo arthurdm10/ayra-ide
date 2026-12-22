@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 
+	"asm-ide/internal/config"
 	"asm-ide/internal/toolchain"
 )
 
@@ -19,13 +20,11 @@ type builtListing struct {
 	lines map[int][]byte // 1-based line -> bytes; shared read-only with snapshots
 }
 
-// ToggleListing shows or hides the machine-code bytes column. The bytes are
-// parsed on every build, so toggling needs no rebuild. Not persisted.
+// ToggleListing shows or hides the machine-code bytes column and saves the
+// choice as editor.show_machine_code. The bytes are parsed on every build, so
+// toggling needs no rebuild.
 func (c *Controller) ToggleListing() {
-	c.mu.Lock()
-	c.showListing = !c.showListing
-	c.mu.Unlock()
-	c.notify()
+	c.UpdateConfigDeferred(func(cfg *config.Config) { cfg.Editor.ShowMachineCode = !cfg.Editor.ShowMachineCode })
 }
 
 // loadListing parses the assembler listing br left for the document plan

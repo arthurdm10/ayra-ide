@@ -69,7 +69,11 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` is optional an
   },
   "editor": {
     "tab_width": 4,
-    "soft_tabs": true
+    "soft_tabs": true,
+    "show_machine_code": false
+  },
+  "debug": {
+    "abi_check": true
   }
 }
 ```
@@ -151,7 +155,7 @@ Changes apply on the same frame and save atomically to `config.json`:
 * **Per-Section Fonts:** Cycle discovered font families and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
 * **Reset Defaults:** Restores the entire configuration to `DefaultConfig()`.
 
-## Toolchain & Editor (`toolchain`, `editor`)
+## Toolchain, Editor & Debugger (`toolchain`, `editor`, `debug`)
 
 ### `toolchain`
 
@@ -168,6 +172,7 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | --- | --- | --- | --- | --- |
 | `tab_width` | `int` | `4` | `[1, 16]` | Visual width (and space count when `soft_tabs` is `true`) of an indentation level. |
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
+| `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine Code` (`view.toggleMachineCode`) flips and saves it. |
 
 `Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
@@ -177,7 +182,13 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 4. The mnemonic or directive is padded to 8 columns, with at least one space before the operands.
 5. A comma outside quotes has no space before it and one after it.
 6. A trailing comment starts at column 40, or one space after code that is longer; a comment-only line keeps column 0 or gets one indent.
-7. Text inside quotes is never touched.
+7. Text inside quotes is never touched. In `.asm` and `.nasm` files only backtick strings take `\` escapes, as in NASM, so `"C:\"` ends at its last quote; other files treat `\"` as an escaped quote, as in GAS.
+
+### `debug`
+
+| Key | Type | Default | Bounds | Description |
+| --- | --- | --- | --- | --- |
+| `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the `⚠ ABI` banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
 
 ## Project Configuration (`.asmide.json`)
 

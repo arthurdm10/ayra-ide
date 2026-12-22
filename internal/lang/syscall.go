@@ -110,7 +110,7 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
 
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
-		line := strings.TrimSpace(stripAsmComment(rawLine))
+		line := strings.TrimSpace(StripComment(rawLine))
 		if line == "" {
 			continue
 		}
@@ -214,7 +214,7 @@ func SyscallHintAtLine(hints []SyscallHint, line1 int) (SyscallHint, bool) {
 func scanNumericConsts(src string) map[string]int64 {
 	consts := make(map[string]int64)
 	for rawLine := range strings.SplitSeq(src, "\n") {
-		line := strings.TrimSpace(stripAsmComment(rawLine))
+		line := strings.TrimSpace(StripComment(rawLine))
 		if line == "" {
 			continue
 		}
@@ -305,27 +305,12 @@ func writesRAX(op string, args []string, flavor SyntaxFlavor) bool {
 	return isRAXFamily(dst)
 }
 
-func stripAsmComment(line string) string {
-	var inQuote rune
-	for i, r := range line {
-		if inQuote != 0 {
-			if r == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if r == '"' || r == '\'' {
-			inQuote = r
-			continue
-		}
-		if r == ';' || r == '#' {
-			return line[:i]
-		}
-		if r == '/' && i+1 < len(line) && line[i+1] == '/' {
-			return line[:i]
-		}
-	}
-	return line
+// StripComment returns line up to its first comment marker (';', '#' or "//")
+// outside a string or character literal. Literals use the dialect-neutral
+// rules of quoteScanner, which never end a GAS string early.
+func StripComment(line string) string {
+	code, _ := splitCodeAndComment(line, false)
+	return code
 }
 
 func findLabelColon(line string) int {

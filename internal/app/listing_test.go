@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"asm-ide/internal/config"
 	"asm-ide/internal/toolchain"
 )
 
@@ -100,5 +101,26 @@ func TestListingClearedOnFailedBuild(t *testing.T) {
 	}
 	if snap := runBuildAndWait(t, ctrl); snap.Listing != nil {
 		t.Fatalf("Listing = %v after a failed build, want nil", snap.Listing)
+	}
+}
+
+func TestABICheckAndMachineCodeTogglesPersist(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	ctrl := NewController(config.DefaultConfig(), cfgPath, "", nil, &fakeDebugEngine{}, nil)
+	ctrl.ToggleABICheck()
+	ctrl.ToggleListing()
+	ctrl.Close()
+
+	cfg, _, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Debug.ABICheck || !cfg.Editor.ShowMachineCode {
+		t.Fatalf("saved abi_check=%v show_machine_code=%v, want false true", cfg.Debug.ABICheck, cfg.Editor.ShowMachineCode)
+	}
+	next := NewController(cfg, cfgPath, "", nil, &fakeDebugEngine{}, nil)
+	defer next.Close()
+	if snap := next.Snapshot(); snap.ABICheck || !snap.ShowListing {
+		t.Fatalf("restarted ABICheck=%v ShowListing=%v, want false true", snap.ABICheck, snap.ShowListing)
 	}
 }

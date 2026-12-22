@@ -54,10 +54,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. The disk cache is not refreshed by a rename, so a file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging.
 - **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
 
+## Machine-code bytes cover the built file only
+
+- **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go`.
+- **What was done (Milestone 9a, Task 6):** each build asks the assembler for a listing and maps the built file's lines to their bytes. Rows from included files are dropped, and the bytes are hidden while the tab's text differs from the built text.
+- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15–3.02 and as 2.38–2.47 write them; a different layout shows no bytes rather than wrong ones.
+- **Upgrade path:** keep listings per included file, and shift unchanged lines' bytes across edits by diffing against the built text.
+
 ## ABI checker only sees single-stepped calls
 
 - **Where:** `internal/debug/shadow_stack.go`, `internal/debug/abi.go`.
 - **What was done (Milestone 9a, Task 1):** the shadow call stack pushes a frame when a `call` is stepped and checks callee-saved registers and stack alignment when its `ret` is stepped.
-- **Ceiling:** `Continue`, Run to Cursor, reverse execution and GDB console commands clear the shadow stack, so calls made during them are not checked, and the Console says so once. The checker toggle is not persisted.
+- **Ceiling:** `Continue`, Run to Cursor, reverse execution and GDB console commands clear the shadow stack, so calls made during them are not checked, and the Console says so once.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
 

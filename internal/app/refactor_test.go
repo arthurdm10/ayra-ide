@@ -175,3 +175,19 @@ func TestFormatDocumentUsesEditorConfig(t *testing.T) {
 		t.Fatal("FormatDocument on an unknown tab returned true")
 	}
 }
+
+func TestFormatDocumentTreatsNASMBackslashLiterally(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	if err := ctrl.CreateFile("path.asm", ""); err != nil {
+		t.Fatalf("CreateFile: %v", err)
+	}
+	ctrl.UpdateTabContent("path.asm", "msg db \"C:\\\", 0 ; path\n")
+	ctrl.FormatDocument("path.asm")
+	snap := ctrl.Snapshot()
+	if snap.ActiveTabID != "path.asm" {
+		t.Fatalf("active tab = %q, want path.asm", snap.ActiveTabID)
+	}
+	if strings.Contains(snap.ActiveContent, "0 ; path") {
+		t.Fatalf("content = %q: FormatDocument must format a .asm tab as NASM, so the comment after \"C:\\\" is aligned", snap.ActiveContent)
+	}
+}

@@ -252,3 +252,31 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 		t.Errorf("include completion missing inc/math.inc, got %+v", items)
 	}
 }
+
+func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
+	t.Parallel()
+	strip := []struct{ line, want string }{
+		{"db `a;b` ; c", "db `a;b` "},
+		{".ascii \"a\\\";b\" # c", ".ascii \"a\\\";b\" "},
+		{"mov rax, 60 ; exit", "mov rax, 60 "},
+	}
+	for _, tc := range strip {
+		if got := lang.StripComment(tc.line); got != tc.want {
+			t.Errorf("StripComment(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+	unclosed := []struct {
+		s    string
+		want bool
+	}{
+		{"%include `lib", true},
+		{".include \"a\\\"b", true},
+		{"%include \"lib.inc\" ", false},
+		{"%include 'lib", true},
+	}
+	for _, tc := range unclosed {
+		if got := lang.HasUnclosedQuote(tc.s); got != tc.want {
+			t.Errorf("HasUnclosedQuote(%q) = %v, want %v", tc.s, got, tc.want)
+		}
+	}
+}

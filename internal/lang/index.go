@@ -251,7 +251,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		curParent := ""
 		for rawLine := range strings.SplitSeq(fileSrc, "\n") {
 			lineNum++
-			code, _ := splitCodeAndComment(rawLine)
+			code, _ := splitCodeAndComment(rawLine, IsNASMSource(id))
 			if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
 				curParent = name
 			}
@@ -261,7 +261,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 			}
 			trimmedLine := strings.TrimSpace(rawLine)
 			colStart := 0
-			var q quoteScanner
+			q := quoteScanner{nasm: IsNASMSource(id)}
 			lineRunes := []rune(code)
 			for i := 0; i < len(lineRunes); {
 				r := lineRunes[i]
@@ -328,7 +328,7 @@ func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, fl
 
 	// 1. Inside an include directive quote: suggest workspace files.
 	if strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include") {
-		if hasUnclosedQuote(before) {
+		if HasUnclosedQuote(before) {
 			q := prefix
 			if q == "" {
 				if idxQ := strings.LastIndexAny(before, `"'`); idxQ >= 0 {
@@ -496,6 +496,17 @@ func localScope(docID, enclosing string) string {
 	return enclosing
 }
 
+// IsNASMSource reports whether docID names a NASM source (.asm, .nasm),
+// where only backtick strings take backslash escapes. Include files (.inc)
+// and other names are ambiguous and get the safe default, see quoteScanner.
+func IsNASMSource(docID string) bool {
+	switch strings.ToLower(path.Ext(docID)) {
+	case ".asm", ".nasm":
+		return true
+	}
+	return false
+}
+
 // immediateSkip is the length of a leading '$' that is not part of a symbol's
 // name: the AT&T immediate marker in "mov $msg, %rsi" and the NASM identifier
 // escape. A '$' before a digit starts a number, and a lone '$' is the
@@ -568,20 +579,15 @@ func clampIdentRune(runes []rune, off int) int {
 	return off
 }
 
-func hasUnclosedQuote(s string) bool {
-	var inQuote rune
+// HasUnclosedQuote reports whether s ends inside a string or character
+// literal, such as a caret within %include "lib or .include "lib. Literals use
+// the dialect-neutral rules of quoteScanner.
+func HasUnclosedQuote(s string) bool {
+	var q quoteScanner
 	for _, r := range s {
-		if inQuote != 0 {
-			if r == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if r == '"' || r == '\'' {
-			inQuote = r
-		}
+		q.quoted(r)
 	}
-	return inQuote != 0
+	return q.quote != 0
 }
 
 func isInsideCommentOrString(src string, runeOff int) bool {

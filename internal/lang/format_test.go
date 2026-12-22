@@ -162,3 +162,13 @@ func TestFormatSourceKeepsEveryQuotedSpanExactly(t *testing.T) {
 		t.Errorf("backtick string: got %q, want %q", got, want)
 	}
 }
+
+func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
+	t.Parallel()
+	opts := FormatOptions{TabWidth: 4, SoftTabs: true, NASM: true}
+	got := FormatSource("msg db \"C:\\\", 0 ; path\n", opts)
+	want := strings.ReplaceAll(FormatSource("msg db \"C:x\", 0 ; path\n", opts), "C:x", `C:\`)
+	if got != want {
+		t.Fatalf("got %q, want %q: NASM \"...\" strings take no escapes, so the comment must still be aligned", got, want)
+	}
+}

@@ -121,15 +121,20 @@ func TestRenameEditsNoSymbol(t *testing.T) {
 
 func TestRenameEditsLeavesBacktickAndEscapedStrings(t *testing.T) {
 	t.Parallel()
-	src := "_start:\n    call helper\nmsg: db `helper, ok`, \"\\\" helper\", 0\nhelper:\n    ret\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	// NASM escapes only inside backticks; GAS escapes inside "...".
+	src := "_start:\n    call helper\nmsg: db `helper, ok`, `\\` helper`, 0\nhelper:\n    ret\n"
+	gas := "s: .ascii \"\\\" helper\"\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src, "b.s": gas}, nil)
 	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, "helper", 0), "worker")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
 	}
-	want := "_start:\n    call worker\nmsg: db `helper, ok`, \"\\\" helper\", 0\nworker:\n    ret\n"
+	want := "_start:\n    call worker\nmsg: db `helper, ok`, `\\` helper`, 0\nworker:\n    ret\n"
 	if edits["a.asm"] != want || count != 2 {
 		t.Fatalf("got %q (count %d), want %q (count 2)", edits["a.asm"], count, want)
+	}
+	if _, touched := edits["b.s"]; touched {
+		t.Fatalf("b.s edited to %q: the name is inside a GAS string", edits["b.s"])
 	}
 }
 
@@ -144,5 +149,19 @@ func TestRenameEditsGASLocalsAreFileScoped(t *testing.T) {
 	want := "a:\n    jmp .Ldone\nb:\n.Ldone:\n    ret\n"
 	if edits["a.s"] != want || count != 2 {
 		t.Fatalf("got %q (count %d), want %q (count 2): the jump from a must be renamed with the label under b", edits["a.s"], count, want)
+	}
+}
+
+func TestRenameEditsNASMBackslashEndsNoString(t *testing.T) {
+	t.Parallel()
+	src := "msg: db 0\nptrs: dq \"C:\\\", msg\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, "msg:", 0), "text")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	want := "text: db 0\nptrs: dq \"C:\\\", text\n"
+	if edits["a.asm"] != want || count != 2 {
+		t.Fatalf("got %q (count %d), want %q (count 2): in NASM a backslash before the closing quote is a literal", edits["a.asm"], count, want)
 	}
 }

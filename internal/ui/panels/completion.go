@@ -48,15 +48,15 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 	isIncludeLine := strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")
 	if isIncludeLine {
 		if ctx.Input == `"` || ctx.Input == "/" {
-			return hasUnclosedQuote(before)
+			return lang.HasUnclosedQuote(before)
 		}
-		if !hasUnclosedQuote(before) {
+		if !lang.HasUnclosedQuote(before) {
 			return false
 		}
 		r := []rune(ctx.Input)
 		return len(r) == 1 && (isAsmIdentStart(r[0]) || r[0] == '.' || r[0] == '_' || r[0] == '-')
 	}
-	if hasUnclosedQuote(before) || ctx.Input == `"` {
+	if lang.HasUnclosedQuote(before) || ctx.Input == `"` {
 		return false
 	}
 	if ctx.Input == "." || ctx.Input == "%" || ctx.Input == "/" || ctx.Input == "_" {
@@ -84,7 +84,7 @@ func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTrig
 	}
 	before := string(runes[lineStart:pos])
 	beforeLower := strings.ToLower(before)
-	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && hasUnclosedQuote(before) {
+	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && lang.HasUnclosedQuote(before) {
 		start := pos
 		for start > lineStart && runes[start-1] != '"' && runes[start-1] != '\'' {
 			start--
@@ -392,43 +392,8 @@ func inAsmComment(src string, runeOff int) bool {
 	for lineStart > 0 && runes[lineStart-1] != '\n' {
 		lineStart--
 	}
-	inQuote := rune(0)
-	for i := lineStart; i < pos; i++ {
-		r := runes[i]
-		if inQuote != 0 {
-			if r == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if r == '"' || r == '\'' {
-			inQuote = r
-			continue
-		}
-		if r == ';' || r == '#' {
-			return true
-		}
-		if r == '/' && i+1 < pos && runes[i+1] == '/' {
-			return true
-		}
-	}
-	return false
-}
-
-func hasUnclosedQuote(s string) bool {
-	var inQuote rune
-	for _, r := range s {
-		if inQuote != 0 {
-			if r == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		if r == '"' || r == '\'' {
-			inQuote = r
-		}
-	}
-	return inQuote != 0
+	before := string(runes[lineStart:pos])
+	return len(lang.StripComment(before)) < len(before)
 }
 
 func isAsmIdentStart(r rune) bool {

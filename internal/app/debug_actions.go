@@ -1,6 +1,7 @@
 package app
 
 import (
+	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
@@ -355,7 +356,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				}
 			}
 			if snap.StopReason != "refresh" {
-				if lines := abiLogLines(snap.ABI, &abiPaused); c.abiCheck && len(lines) > 0 {
+				if lines := abiLogLines(snap.ABI, &abiPaused); c.cfg.Debug.ABICheck && len(lines) > 0 {
 					if stepDelta != "" {
 						stepDelta += "\n"
 					}
@@ -1055,12 +1056,10 @@ func abiLogLines(r debug.ABIReport, paused *bool) []string {
 }
 
 // ToggleABICheck turns the System V ABI checker's Console reports and
-// banner on or off. The engine keeps tracking either way.
+// banner on or off and saves the choice as debug.abi_check. The engine keeps
+// tracking either way.
 func (c *Controller) ToggleABICheck() {
-	c.mu.Lock()
-	c.abiCheck = !c.abiCheck
-	c.mu.Unlock()
-	c.notify()
+	c.UpdateConfigDeferred(func(cfg *config.Config) { cfg.Debug.ABICheck = !cfg.Debug.ABICheck })
 }
 
 func formatCrashLog(cr *debug.CrashInfo) string {
