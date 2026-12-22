@@ -44,6 +44,7 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 - **No section headers** (`llvm-strip --strip-sections`): `objdump -d` prints no instructions and **exits 0**. `objdump -D -b binary -m i386:x86-64 --adjust-vma=<p_vaddr - p_offset> --start-address=<p_vaddr> --stop-address=<p_vaddr + p_filesz>` decodes the executable segment correctly.
 - **Stripped files** have no `<label>` after a target: `call   0x401017`, not `call   401017 <f>`. Both forms must parse. A label may itself contain `>`.
 - **Relocatable files (`.o`):** an unresolved `call` appears to target the next instruction. With `-r -w` the relocation follows on the same line after a tab: `…# c <_start+0xc>⇥8: R_X86_64_PC32⇥.data-0x4`. Every section starts at address 0, so addresses are not unique.
+- **Headings are not always symbols.** objdump prints `<.text>:` for a stripped section, `<.data+0x1000>:` with `-b binary`, and `<sym+0x…>:` when `--start-address` falls inside a symbol.
 - An unsupported architecture prints `can't disassemble for architecture UNKNOWN!` and exits 1; a non-ELF or truncated file prints `file format not recognized` and exits 1.
 - GDB on a stripped file: `-data-disassemble -a ADDR` fails with `No function contains specified address`, and `&_start` with `No symbol table is loaded`. `internal/debug` uses the first to validate address breakpoints and the second to find the PIE load offset, so both break today.
 - `starti` on a dynamically linked program stops in the loader. `AT_ENTRY` in the auxiliary vector is already the relocated entry point there, with or without symbols.
@@ -58,7 +59,7 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 - Colors come from `ResolvedTheme`, fonts from `config.SectionEditor`. Add no color tokens.
 - Opening a file only reads it. Nothing executes it except Debug Binary (Task 10), after confirmation.
 - No comment starts with `ponytail:`. Record shortcuts in `docs/tech-debt.md`.
-- Run the `use-modern-go` skill before editing Go files. Every task ends with `make test-race` and `make lint` clean; Task 9 also needs `make gdb-matrix`.
+- Run the `use-modern-go` skill before editing Go files. Every task ends with `make test-race` and `make lint` clean; Tasks 4, 9 and 10 also need `make gdb-matrix`.
 
 ## Review Focus
 
@@ -111,7 +112,7 @@ type Insn struct {
 	Addr      uint64
 	Size      uint8
 	Section   int32  // index into Disassembly.Sections
-	Label     string // symbol that starts here, "" otherwise
+	Label     string // ELF symbol at exactly Addr, "" otherwise
 	Opcodes   string // "48 31 c0"
 	Text      string // instruction without objdump's comment
 	Target    uint64 // direct branch or call destination, when HasTarget
@@ -126,6 +127,7 @@ type Disassembly struct {
 	Sections     []string
 	Insns        []Insn // file order; addresses ascend within a section
 	Truncated    bool   // the output cap was reached
+	Anchored     bool   // decoding began at a known instruction start; see Task 6
 }
 
 func IsELF(path string) bool // regular file starting with \x7fELF; false on any error
@@ -135,7 +137,8 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 func (d *Disassembly) Find(addr uint64, prefer int32) (int, bool)
 
 // unexported, for tests
-func parseObjdump(r io.Reader, limit int64) (sections []string, insns []Insn, truncated bool, err error)
+// isSymbol reports whether an ELF symbol called name is at exactly addr.
+func parseObjdump(r io.Reader, limit int64, isSymbol func(name string, addr uint64) bool) (sections []string, insns []Insn, truncated bool, err error)
 ```
 
 - [ ] **Step 1: Write the failing parser tests** in `disasm_test.go`. Inputs are literal strings, so they need no objdump.
@@ -158,6 +161,7 @@ func parseObjdump(r io.Reader, limit int64) (sections []string, insns []Insn, tr
 
 Then:
   - `TestParseObjdumpLabelsAndSections`: two sections with one label each give `Sections == []string{".text", ".text2"}`, the right `Section` index, and `Label` on the first instruction of each only.
+  - `TestParseObjdumpDropsNonSymbolHeadings`: `<.text>:`, `<.data+0x1000>:` and `<_start+0x5>:` give no `Label`, while a real symbol named `odd name>` does.
   - `TestParseObjdumpLimit`: 100 instruction lines with a limit falling inside line 51 give 50 instructions and `truncated == true`; the partial line is dropped.
   - `TestParseObjdumpSkipsHugeLine`: a 100 KiB line between two valid ones is skipped and both neighbors parse.
   - `TestParseObjdumpSanitizes`: a label holding `\x1b[31m` and `U+202E` contains neither afterwards.
@@ -169,6 +173,7 @@ Then:
   - The comment starts at the last `# ` followed by a hex address.
   - A direct branch is a mnemonic starting with `j`, or `call`, `loop*` or `xbegin`, after skipping the prefixes `notrack`, `bnd`, `data16` and `rex.W`, whose whole operand is a hex number (optional `0x`) and an optional `<…>`. The AT&T suffixed form `callq` from old binutils counts.
   - Symbol is the text between the first `<` and the **last** `>`.
+  - A `<…>:` heading becomes `Label` only when `isSymbol` accepts it. `Disassemble` answers that from `debug/elf`'s `.symtab` and `.dynsym`, matching the raw name at that exact address (and section, for `.o` files); never guess from the name's shape.
   - A relocation clears Target and Ref, and its symbol, minus the `±0x…` addend, becomes Symbol.
   - Replace every rune failing `unicode.IsPrint` with `·`.
   - `Find` binary-searches within each section's contiguous range.
@@ -177,15 +182,17 @@ Then:
 
 - [ ] **Step 5: Write the failing integration tests** in `disasm_linux_test.go`, building fixtures with `as` and `ld` as the existing linux tests do:
   - `TestDisassembleBuild`, for both syntaxes: a `_start` that calls `f` and loads `msg`. The `call` has `Target` equal to the address of the instruction labelled `f`. Intel text contains `mov    eax,0x3c`; AT&T contains `$0x3c,%eax`.
-  - `TestDisassembleStripped`: linked with `ld -s`; the call target is still found.
+  - `TestDisassembleStripped`: linked with `ld -s`; the call target is still found and no instruction has a `Label`.
   - `TestDisassembleNoSectionHeaders`: zero `e_shoff`, `e_shnum` and `e_shstrndx` in a copy of the fixture; the instructions equal those of the original, compared by address and opcodes, and `Sections == []string{"segment 0"}`.
   - `TestDisassembleObject`: a `.o` with an extern call and two code sections; the call has no Target and Symbol names the extern.
-  - `TestDisassembleStart`: `HasStart` at `f` makes `f` the first instruction.
+  - `TestDisassembleStart`: `HasStart` at `f` makes `f` the first instruction, with its `Label`; starting inside `_start` gives a first instruction without one.
   - `TestDisassembleRejects`: text file, truncated ELF header, directory and FIFO each return an error within 2 s; the text file satisfies `errors.Is(err, ErrNotELF)`. A copy with `e_machine` set to `0xb7` returns an error containing `EM_AARCH64`, or succeeds where a multi-architecture objdump is installed.
   - `TestDisassembleCancelled`: a cancelled context returns `context.Canceled`.
   - `TestDisassembleIgnoresLocale`: succeeds with `LC_ALL=pt_BR.UTF-8` set.
 
-- [ ] **Step 6: Implement `IsELF` and `Disassemble`.** Stat first and refuse anything that is not a regular file before opening it. Arguments: `-d -r -w -z`, then `-M intel` or `-M att` for `EM_X86_64` and `EM_386` only, `-j` and `--start-address` when set, `--`, absolute path. Pass `-r` only for `ET_REL`. If the ELF has no section headers, use the segment command under Verified Facts once per executable `PT_LOAD`; use `-m i386` for `EM_386`, and return an error for other machines. On reaching the cap, cancel the process and treat its resulting exit error as success. Set `cmd.WaitDelay` to 1 s. Errors include objdump's first stderr line and, for an unsupported architecture, `elf.Machine.String()`. A missing objdump says `objdump not found: install binutils`.
+  - `TestDisassemblyHeapBudget`: parsing 32 MiB of synthetic instruction lines retains at most 160 MiB of heap, measured with `runtime.ReadMemStats` after `runtime.GC()`. This is an estimate-based ceiling; if it fails, shrink `Insn` (keep the raw line and derive `Opcodes` and `Text`) before raising it.
+
+- [ ] **Step 6: Implement `IsELF` and `Disassemble`.** Stat first and refuse anything that is not a regular file before opening it. Arguments: `-d -w -z`, plus `-r` for `ET_REL` only, `-M intel` or `-M att` for `EM_X86_64` and `EM_386` only, `-j` and `--start-address` when set, then `--` and the absolute path. If the ELF has no section headers, use the segment command under Verified Facts once per executable `PT_LOAD`; use `-m i386` for `EM_386`, and return an error for other machines. On reaching the cap, cancel the process and treat its resulting exit error as success. Set `cmd.WaitDelay` to 1 s. Errors include objdump's first stderr line and, for an unsupported architecture, `elf.Machine.String()`. A missing objdump says `objdump not found: install binutils`.
 
 - [ ] **Step 7: Add `objdump`** to `Doctor` after `ld`, as a required tool (it ships with `as` and `ld`). Update the expected order to `as, ld, objdump, gcc, gdb, nasm, rr` and the stub list in `main_test.go`.
 
@@ -231,7 +238,7 @@ func (e *ELFInfo) Lookup(name string) (ELFSymbol, bool)
 
 **Files:**
 - Create: `internal/app/analysis.go`, `internal/app/analysis_linux_test.go`
-- Modify: `internal/app/app.go` (`StateSnapshot`, `Controller`, `Snapshot`, `Close`), `internal/app/diagnostics.go` (`reportBuild`, next to `loadListing`), `internal/app/debug_actions.go` (`ToggleDisassemblyFlavor`), `internal/app/workspace_actions.go` (`OpenPath`, `OpenFile`)
+- Modify: `internal/app/app.go` (`StateSnapshot`, `Controller`, `Snapshot`, `Close`), `internal/app/diagnostics.go` (`reportBuild`, next to `loadListing`), `internal/app/debug_actions.go` (`ToggleDisassemblyFlavor`), `internal/app/workspace_actions.go` (`OpenPath`, `OpenFile`), `cmd/asm-ide/main.go` (`run` calls `EnableBuildAnalysis`)
 
 **Interfaces — consumes:** Tasks 1 and 2. **Produces:**
 
@@ -251,28 +258,36 @@ type Analysis struct {
 
 func (c *Controller) OpenBinary(path string)
 func (c *Controller) CloseBinary() // back to the last build
+// EnableBuildAnalysis makes every later successful build load its disassembly.
+// Only the window calls it: --headless and --grade share this controller and
+// must not run objdump.
+func (c *Controller) EnableBuildAnalysis()
 ```
 
 `StateSnapshot` gains `Analysis Analysis`.
 
 **Decisions:**
 - `reportBuild` runs before the build directory is deleted, and the listing must be reloadable afterwards for a syntax change. So copy the built binary there, synchronously, into one `os.MkdirTemp` directory owned by the controller, then disassemble the copy in a goroutine. The copy must not delay Run by more than the file copy itself. `Close` removes the directory after `wg.Wait()`.
+- Analysis after a build is off by default (see `EnableBuildAnalysis`). When it fails for a build, set `Analysis.Err` only: no log line and no status change, because the build itself succeeded.
 - An opened binary wins over builds: a build then updates only the remembered build target, shown again by `CloseBinary`.
 - One load at a time. A new request cancels the previous one's context, and a generation counter discards late results.
-- The cache key is `{path, size, mtime, syntax, section, start}`. Keep entries for the current target only, at most four, dropping the oldest. Stat before and after the load; if they differ, reload once, then report `file changed while it was read`.
-- Syntax: the user's choice if set. Otherwise a build uses the flavor `lang.DetectSyntaxFlavor` finds in its source, and an opened binary uses Intel. When idle, `ToggleDisassemblyFlavor` flips from the syntax of the listing shown and reloads.
+- The cache key is `{path, size, mtime, syntax, section, start}`. Keep at most two entries, for the current target only: the listing shown and the previous one (the other syntax or window). Listings can be large and a reload takes about 0.3 s. Stat before and after the load; if they differ, reload once, then report `file changed while it was read`.
+- Syntax: the user's choice if set. Otherwise a build uses the flavor `lang.DetectSyntaxFlavor` finds in its source, and an opened binary uses Intel. When idle, `ToggleDisassemblyFlavor` flips from the syntax of the listing shown and reloads. `stopDebugLocked` clears `disasmFlavor` when a session ends, so keep the idle choice in its own field, `analysisSyntax`: it survives a debug session, and a toggle made during a session affects only that session. The static header reads `Listing.Syntax`, never `DisasmFlavor`, which is empty when idle.
 - `OpenPath` and `OpenFile` send ELF files to `OpenBinary` instead of loading them as text. For `asm-ide /bin/ls` do not open `/bin` as the workspace.
 
 - [ ] **Step 1: Write the failing tests** with real `as`/`ld`/objdump, waiting with `waitForCondition`:
+  - `TestNoAnalysisByDefault`: a controller without `EnableBuildAnalysis` builds and leaves `Analysis` zero and no temporary copy.
+  - `TestAnalysisFailureIsQuiet`: a fake backend whose output is not ELF sets `Err` and leaves status and logs as they were.
   - `TestAnalysisAfterBuild`: after `RunBuildAndExec`, `Listing` holds the program and `Analysis.Path` still exists after the build directory is gone; after `Close` it does not.
   - `TestAnalysisSyntaxToggleCached`: toggling twice returns the *same* `*Disassembly` pointer as at first.
+  - `TestAnalysisSyntaxSurvivesDebug`: choose AT&T for an Intel source while idle, debug, stop; the static listing is still AT&T.
   - `TestOpenBinaryKeepsPriority`: open a binary, build, the opened one is still shown; `CloseBinary` shows the build.
   - `TestOpenBinaryLatestWins`: two `OpenBinary` calls in a row end on the second.
   - `TestAnalysisFileReplaced`: replace the file with a different program, toggle syntax, the new program is listed. Delete it, toggle again: `Err` is set and the previous `Listing` remains.
   - `TestOpenBinaryNotELF`: `Err` contains `not an ELF file`; no tab opens.
   - `TestOpenPathELF`: `OpenPath` on an ELF sets `Analysis.Opened` and leaves `WorkspaceRoot` unchanged.
   - `TestCloseDuringLoad`: `Close` right after opening a large file returns within 2 s.
-  - `BenchmarkSnapshotLargeAnalysis`: allocations equal those with no analysis loaded.
+  - `TestSnapshotAnalysisAllocs`: `testing.AllocsPerRun` on `Snapshot` is equal with a 500,000-instruction listing and with none.
 - [ ] **Step 2:** Run `go test -race -tags novulkan ./internal/app -run 'Analysis|OpenBinary|OpenPathELF|CloseDuringLoad'`. Expected: build failure.
 - [ ] **Step 3: Implement** to the decisions above. Log one line per opened binary: `[binary] ls: 21,430 instructions`, with ` (partial)` when truncated.
 - [ ] **Step 4:** Re-run, then `make test-race`. Expected: PASS.
@@ -301,7 +316,7 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 - [ ] **Step 1: Write the failing tests:** `TestRunDisasmELF`, `TestRunDisasmSource`, `TestRunDisasmSymbol` (only `f`'s instructions), `TestRunDisasmUnknownSymbol` (exit 2, stderr names it), `TestRunDisasmBuildError` (exit 1, empty stdout), `TestRunDisasmText` (no byte below 0x20 other than tab and newline), `TestRunDisasmTruncatedObjectTarget` (a relocated call in a `.o` has no `target` key). In `cli_test.go`: `--disasm` without a file and `--syntax masm` both exit 2.
 - [ ] **Step 2:** Run `go test -tags novulkan ./internal/headless ./cmd/asm-ide -run 'Disasm|UsageErrors'`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Follow `RunSize`. For `--symbol`, pass its address as `Start` so symbols beyond the cap work. When truncated, print `asm-ide: listing stops at 0x…; use --symbol` to stderr and exit 0.
-- [ ] **Step 4:** Re-run. Expected: PASS.
+- [ ] **Step 4:** Re-run, then `make gdb-matrix`. Expected: PASS with no skips. The matrix runs all `internal/headless` tests, so this also checks the parser against each distribution's older binutils; everything above was measured on 2.47 only.
 - [ ] **Step 5:** Document the mode and schema in `docs/headless.md` ("three modes" becomes "four modes") and add a changelog entry.
 - [ ] **Step 6: Commit** `feat(headless): add --disasm`.
 
@@ -335,7 +350,7 @@ New commands, palette-only: `CmdOpenBinary` `binary.open` "Open Binary…", `Cmd
 - "Open Binary…" is a new explorer prompt mode beside `explorerModeOpenFolder`; it takes a typed path.
 - Copy Panel copies at most 10,000 instructions around the selection and says so in its status message.
 
-- [ ] **Step 1: Write the failing tests:** `TestStaticDisasmShownWhenIdle` (idle shows static, a stopped session shows live, stopping it returns to static), `TestStaticRowPoolBounded` (a 500,000-instruction listing scrolled to the end keeps 512 slots; a click on a visible row selects that instruction's index), `TestStaticRowSlotReset` (a slot moved from row 3 to row 515 delivers no stale click), `TestOpenBinaryPrompt` (submitting a path calls `OpenBinary`; empty input shows `Enter a file path.`), and a render pass over every built-in theme at 1280×800 and 900×650, as in `TestInspector…`. `BenchmarkStaticDisasmFrame`: time and allocations for 500,000 instructions are within 10% of those for 1,000.
+- [ ] **Step 1: Write the failing tests:** `TestStaticDisasmShownWhenIdle` (idle shows static, a stopped session shows live, stopping it returns to static), `TestStaticRowPoolBounded` (a 500,000-instruction listing scrolled to the end keeps 512 slots; a click on a visible row selects that instruction's index), `TestStaticRowSlotReset` (a slot moved from row 3 to row 515 delivers no stale click), `TestOpenBinaryPrompt` (submitting a path calls `OpenBinary`; empty input shows `Enter a file path.`), and a render pass over every built-in theme at 1280×800 and 900×650, as in `TestInspector…`. `TestStaticDisasmFrameAllocs`: `testing.AllocsPerRun` for a frame is the same, within 5 allocations, for 500,000 instructions as for 1,000. Skip both allocation tests under the race detector.
 - [ ] **Step 2:** Run `go test -tags novulkan ./internal/ui/panels -run 'Static|OpenBinary'`. Expected: build failure.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Re-run, then `make test-race`. Expected: PASS.
@@ -367,11 +382,12 @@ Commands: `CmdBinaryGoto` `binary.goto` "Go to Symbol or Address…" `Ctrl+G`; `
 - A symbol name wins over a number; hex without `0x` is accepted only if no symbol matches. An address inside an instruction selects that instruction and logs `0x401003 is inside the instruction at 0x401000`.
 - **Outside the loaded window:** if the address is in an executable section, load a new window with `Start` at the enclosing symbol when that is less than 1 MiB before it, else at the address itself. A truncated listing ends with a `Continue from 0x…` row that does the same. Going back restores the earlier window from the cache or reloads it.
 - An address in a data section has no instruction. For `FollowInsn` on a Ref and for `GotoBinary`, return `0x403030 is data (.data)` to the status line.
+- **Anchored windows.** A window is anchored when it starts at a section or executable-segment start, at a symbol, at the ELF entry point, or at the end of an anchored window (`Continue from`). One started at a typed address with no symbol near it is not: decoding may be out of step with the real instructions. An unanchored window shows `unverified alignment` in the header and offers no breakpoint, run-to or set-PC action.
 - In a `.o`, targets resolve in the selected instruction's section, and symbols carry their section.
 - History holds 100 `{section, address}` entries, not indexes, so it survives a syntax change. A new target clears it.
 
-- [ ] **Step 1: Write the failing tests:** `TestGotoBinary` (a table over all four forms, unknown names, empty input, data addresses, mid-instruction addresses), `TestFollowAndBack` (call to `f`, back, forward), `TestSelectionSurvivesSyntaxToggle` (same address), `TestGotoOutsideWindow` (override the output cap through an unexported controller field so the fixture truncates; go to its last function, then back), `TestObjectFileNavigation` (a jump in `.text2` stays in `.text2`). UI: `TestBinaryKeys` for `Ctrl+G`, `Enter`, `Alt+Left`, and Escape returning to the editor.
-- [ ] **Step 2:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'Goto|Follow|Selection|ObjectFile|BinaryKeys'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestGotoBinary` (a table over all four forms, unknown names, empty input, data addresses, mid-instruction addresses), `TestFollowAndBack` (call to `f`, back, forward), `TestSelectionSurvivesSyntaxToggle` (same address), `TestGotoOutsideWindow` (override the output cap through an unexported controller field so the fixture truncates; go to its last function, then back), `TestWindowAnchoring` (a stripped fixture: section start, entry and `Continue from` are anchored, a typed mid-instruction address is not), `TestObjectFileNavigation` (a jump in `.text2` stays in `.text2`). UI: `TestBinaryKeys` for `Ctrl+G`, `Enter`, `Alt+Left`, and Escape returning to the editor.
+- [ ] **Step 2:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'Goto|Follow|Selection|WindowAnchoring|ObjectFile|BinaryKeys'`. Expected: FAIL.
 - [ ] **Step 3: Implement.** `Ctrl+G` focuses the Disasm tab and a single-line field in its header; errors appear beside the field.
 - [ ] **Step 4:** Re-run, then `make ci`. Expected: PASS.
 - [ ] **Step 5:** Update the docs, and add the linear-sweep and output-cap entries to `docs/tech-debt.md`.
@@ -459,9 +475,9 @@ func readAuxvEntry(pid int) (uint64, error)  // AT_ENTRY from /proc/<pid>/auxv
 func parseAuxvEntry(raw []byte) (uint64, bool)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestParseAuxvEntry` (found, missing, odd length); `TestGDBStrippedAddressBreakpoint` (static, `ld -s`; a breakpoint accepted by `InsnStart` is hit, one inside an instruction gets `ErrMidInstruction`, and with `InsnStart` nil the refusal is as today); `TestGDBStrippedPIELoadBias` (`ld -pie --no-dynamic-linker -s`; `RIP - LoadBias` equals `e_entry` at the first stop). They need only binutils and GDB, so they run in every `gdb-matrix` row.
+- [ ] **Step 1: Write the failing tests:** `TestParseAuxvEntry` (found, missing, odd length); `TestGDBStrippedAddressBreakpoint` (static, `ld -s`; a breakpoint accepted by `InsnStart` is hit, one inside an instruction gets `ErrMidInstruction`, and with `InsnStart` nil the refusal is as today); `TestGDBStrippedRunToEntry` (`RunToAddress` accepts the relocated ELF entry even when `InsnStart` is nil or returns false); `TestGDBStrippedPIELoadBias` (`ld -pie --no-dynamic-linker -s`; `RIP - LoadBias` equals `e_entry` at the first stop). They need only binutils and GDB, so they run in every `gdb-matrix` row.
 - [ ] **Step 2:** Run `go test -tags novulkan ./internal/debug -run 'Auxv|GDBStripped'`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `loadELFSymbols` returns a value with segments and entry even with no symbols. Get the runtime entry from auxv first, using the process ID the VMMap read already uses, and keep today's `&_start` path as the fallback (rr replays). In `isInstructionStart`, consult `InsnStart(addr - bias)` only on the `MIError` branch, only with a known bias, and only for addresses inside the binary's own segments.
+- [ ] **Step 3: Implement.** `loadELFSymbols` returns a value with segments and entry even with no symbols. Get the runtime entry from auxv first, using the process ID the VMMap read already uses, and keep today's `&_start` path as the fallback (rr replays). In `isInstructionStart`, consult `InsnStart(addr - bias)` only on the `MIError` branch, only with a known bias, and only for addresses inside the binary's own segments. On that branch the ELF entry address is always accepted, without asking `InsnStart`.
 - [ ] **Step 4:** Re-run, then `make test-race`, `make gdb-matrix` and `make rr-test`. Expected: PASS on GDB 12–18, no skips.
 - [ ] **Step 5: Commit** `feat(debug): validate breakpoints and find the load address without symbols`.
 
@@ -483,15 +499,16 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64)
 - Use `&toolchain.BuildResult{BinaryPath: path}` with an empty `WorkDir`; its `Cleanup` is then a no-op, so the user's file is never deleted. A test pins this.
 - **Confirmation:** the first `DebugBinary` for each path and mtime sets `BinaryConfirm`. The dialog reads: `Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run <path>?` with Cancel focused. The answer is not saved to disk.
 - Only `EM_X86_64` files of type EXEC, or DYN with an entry point and `PIE`, qualify. Others get a status message that says why. A file without the execute permission is reported, never `chmod`ed. The working directory is the binary's own; there are no arguments in this version (tech-debt entry).
-- **First stop:** for a dynamic program, after the loader stop, call `dbg.RunToAddress(LoadBias + Entry)` once, before offering control to the user, and before sending breakpoints the loader could hit.
+- **First stop:** for a dynamic program, `consumeDebugEvents` handles the loader stop itself: it records `LoadBias`, calls `dbg.RunToAddress(LoadBias + Entry)` once, and publishes nothing. That stop must not reach history, `StopSeq`, the Console or the UI; the state stays `DebugStarting`. If the hop fails, publish the loader stop as an ordinary stop and log why.
+- **Order of breakpoints:** today's launch path starts `applyPending` at once, which would race with the hop. For a binary, start it only after the first *published* stop, when `LoadBias` is known. Source launches keep today's order.
 - Breakpoints are stored as file addresses, may be set while idle on an *opened* binary, and are converted with `LoadBias` after the first stop. Builds keep using source breakpoints, because their addresses change on every build.
-- `InsnStart` reads the listing through an `atomic.Pointer`, not `c.mu`, so the engine can call it from any lock state.
+- **`InsnStart` must not depend on what is on screen.** It accepts an address that is in the breakpoint set, or that starts an instruction in the current listing when that listing is anchored. A breakpoint is checked once, when toggled in an anchored window, and stays valid through navigation and reloads. Both inputs are published as one immutable value through an `atomic.Pointer`, not read under `c.mu`, so the engine can call it from any lock state.
 - During the session the static listing stays, with `▶` at `RIP - LoadBias` and the live row actions (run to, set PC). When that address is outside the binary's segments, the tab shows the live GDB window with the note `Outside <name>`. When it is inside but not in the window, load that window. Self-modified code is a documented limit.
 - F5 starts what it always did. While `BinaryDebug` is true, `RestartDebug` restarts the binary.
 
 - [ ] **Step 1: Extract the launch path.** Run `make test-race`; expected: PASS with no test edited. Commit `refactor(app): share the debug launch path`.
-- [ ] **Step 2: Write the failing tests:** `TestDebugBinaryNeedsConfirmation`, `TestDebugBinaryKeepsFile` (the file exists after stop, restart and `Close`), `TestDebugBinaryStrippedBreakpoint` (set while idle, hit after Continue), `TestDebugBinaryDynamicStopsAtEntry` (`/usr/bin/true`: the first user-visible stop has `RIP - LoadBias == Info.Entry`), `TestDebugBinaryRejects` (`.o`, shared library, 32-bit, not executable), `TestRestartDebugBinary`, and in the UI `TestStaticDisasmFollowsRIP` and `TestBinaryConfirmDefaultsToCancel`.
-- [ ] **Step 3:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'DebugBinary|FollowsRIP|BinaryConfirm'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestDebugBinaryNeedsConfirmation`, `TestDebugBinaryKeepsFile` (the file exists after stop, restart and `Close`), `TestDebugBinaryStrippedBreakpoint` (set while idle, hit after Continue), `TestBinaryBreakpointSurvivesNavigation` (set in one window, load another, still accepted and hit), `TestUnanchoredWindowRefusesBreakpoint`, `TestDebugBinaryDynamicStopsAtEntry` (`/usr/bin/true` with a breakpoint already set: the first user-visible stop has `RIP - LoadBias == Info.Entry`, `StopSeq == 1`, one history entry, and the breakpoint was sent after it), `TestDebugBinaryRejects` (`.o`, shared library, 32-bit, not executable), `TestRestartDebugBinary`, and in the UI `TestStaticDisasmFollowsRIP` and `TestBinaryConfirmDefaultsToCancel`.
+- [ ] **Step 3:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'DebugBinary|BinaryBreakpoint|Unanchored|FollowsRIP|BinaryConfirm'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5:** Re-run, then `make ci` and `make gdb-matrix`. Expected: PASS.
 - [ ] **Step 6: Check it in the real window:** debug a stripped copy of your own program and `/usr/bin/true`; step, set a breakpoint, step into libc and return.
