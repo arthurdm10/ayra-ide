@@ -135,16 +135,14 @@ func (s *gdbSession) serveReplay(ctx context.Context, rrPath, trace, tty string)
 	if err != nil {
 		return "", fmt.Errorf("rr stderr pipe: %w", err)
 	}
-	defer func() { _ = errW.Close() }()
 	pipes := []*os.File{errR}
-	var outR *os.File
+	var outR, outW *os.File
 	if tty == "" { // otherwise rr writes the program's output to the tty
-		var outW *os.File
 		if outR, outW, err = os.Pipe(); err != nil {
 			_ = errR.Close()
+			_ = errW.Close()
 			return "", fmt.Errorf("rr stdout pipe: %w", err)
 		}
-		defer func() { _ = outW.Close() }()
 		cmd.Stdout = outW
 		pipes = append(pipes, outR)
 	}
@@ -159,6 +157,12 @@ func (s *gdbSession) serveReplay(ctx context.Context, rrPath, trace, tty string)
 		err = ErrNotActive
 	} else {
 		err = cmd.Start()
+	}
+	// rr holds its own copies; ours would keep the pipes from reaching EOF
+	// when it exits.
+	_ = errW.Close()
+	if outW != nil {
+		_ = outW.Close()
 	}
 	if err != nil {
 		s.killMu.Unlock()

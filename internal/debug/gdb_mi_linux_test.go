@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"context"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
@@ -2425,5 +2426,47 @@ wait:
 	}
 	if sawLogpointFailure {
 		t.Fatal("conditional breakpoint error was misclassified as logpoint failure")
+	}
+}
+
+// A replay server that exits before listening (an unusable trace, rr's Zen
+// check) must fail Start at once with everything it said.
+func TestGDBReplayServerExitReportsStderr(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	trace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(trace, "version"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, lines := range map[string][]string{
+		"one line":      {"rr: fatal: unreadable trace"},
+		"several lines": {"On Zen CPUs, rr will not work reliably", "[FATAL] check_for_zen_speclockmap", "rr recording terminated abnormally", "the trace is incomplete"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			script := "#!/bin/sh\n"
+			for _, l := range lines {
+				script += "echo '" + l + "' >&2\n"
+			}
+			if err := os.WriteFile(filepath.Join(bin, "rr"), []byte(script+"exit 1\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			began := time.Now()
+			_, err := eng.Start(ctx, LaunchSpec{BinaryPath: br.BinaryPath, ReplayTrace: trace})
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("Start took %v", took)
+			}
+			if err == nil {
+				t.Fatal("Start succeeded")
+			}
+			for _, l := range lines {
+				if !strings.Contains(err.Error(), l) {
+					t.Errorf("error %q lacks %q", err, l)
+				}
+			}
+		})
 	}
 }
