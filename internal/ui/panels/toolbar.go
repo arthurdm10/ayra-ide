@@ -111,8 +111,9 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 // layoutDebugControls shows only the debug actions valid in state: stepping
 // while stopped, Interrupt while running, and Stop in any active state. A
 // Run's executing program, or one being recorded (programRunning), gets
-// Interrupt (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it. Run
-// Testcases (testsRunning) gets only Stop: its programs have no terminal.
+// Interrupt (^C) and Stop too, since with run_timeout_sec 0 nothing else ends
+// it. Run Testcases (testsRunning) gets only Stop: its programs have no
+// terminal.
 func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, testsRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
 	if state == app.DebugIdle && !programRunning && !testsRunning {
 		return layout.Dimensions{}

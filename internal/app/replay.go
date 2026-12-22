@@ -56,7 +56,7 @@ func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildRes
 
 	fail := func(status, msg string) (string, bool) {
 		discard()
-		c.setStatus(statusErr, status)
+		c.setDebugStatus(gen, statusErr, status)
 		c.AppendLog(msg)
 		return "", false
 	}
@@ -80,6 +80,20 @@ func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildRes
 	} else {
 		c.AppendLog(fmt.Sprintf("[rr] recorded exit code = %d; replaying", res.ExitCode))
 	}
-	c.setStatus(statusWarn, "Starting debugger...")
+	c.setDebugStatus(gen, statusWarn, "Starting debugger...")
 	return traceDir, true
+}
+
+// setDebugStatus is setStatus for debug session gen: once a Stop or a newer
+// action superseded it, the status is theirs.
+func (c *Controller) setDebugStatus(gen uint64, kind, msg string) {
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		return
+	}
+	c.statusKind = kind
+	c.statusText = msg
+	c.mu.Unlock()
+	c.notify()
 }

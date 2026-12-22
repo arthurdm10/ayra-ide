@@ -333,3 +333,36 @@ func TestReplayExitIsNotAnExitCode(t *testing.T) {
 		t.Fatalf("status = %q, logs = %q", snap.StatusText, snap.Logs)
 	}
 }
+
+func TestRecordAndReplayTimesOut(t *testing.T) {
+	traceFile := installFakeRR(t, fakeRRBlocks)
+	cfg := config.DefaultConfig()
+	cfg.Toolchain.RunTimeoutSec = 1
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newTestController(t, cfg, []toolchain.Backend{toolchain.GASBackend{}}, dbg)
+
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	waitLog(t, ctrl, "[rr] recording killed after 1s")
+	waitIdle(t, ctrl)
+	if got := ctrl.Snapshot().StatusText; got != "Recording timed out" || dbg.startCalls.Load() != 0 {
+		t.Fatalf("status = %q, start calls = %d", got, dbg.startCalls.Load())
+	}
+	trace, err := os.ReadFile(traceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGone(t, string(trace))
+}
+
+// A Stop can land between the end of the recording and its status write.
+func TestSupersededStartKeepsTheStopStatus(t *testing.T) {
+	ctrl := newReplayController(t, &fakeDebugEngine{available: true})
+	ctrl.mu.Lock()
+	gen := ctrl.debugGen
+	ctrl.mu.Unlock()
+	ctrl.StopDebug()
+	ctrl.setDebugStatus(gen, statusWarn, "Starting debugger...")
+	if got := ctrl.Snapshot().StatusText; got != "Debug stopped" {
+		t.Fatalf("status = %q, want the Stop's", got)
+	}
+}

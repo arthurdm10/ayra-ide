@@ -925,8 +925,8 @@ func (c *Controller) SendGDBCommand(cmd string) error {
 }
 
 // InterruptDebug asynchronously pauses a running debug target; the pause
-// arrives as a stop event. While a Run executes, or a run is being recorded, it sends ^C to the program's
-// terminal instead. It is ignored otherwise.
+// arrives as a stop event. While a Run executes, or a run is being recorded,
+// it sends ^C to the program's terminal instead. It is ignored otherwise.
 func (c *Controller) InterruptDebug() {
 	c.mu.Lock()
 	if c.runCancel != nil {
@@ -952,10 +952,10 @@ func (c *Controller) InterruptDebug() {
 // RestartDebug ends any debug session and starts a new one. While a launched
 // session lives it rebuilds the program being debugged, from that document's
 // own buffer, and ignores src: a stop may have switched the active tab to an
-// included file, which is not the program. A replay is recorded again. Otherwise it starts from src with
-// the same semantics as StartDebug. While a start or a Run still holds busy
-// the new session cannot begin; the stop still applies and the dropped
-// restart is logged rather than silently lost.
+// included file, which is not the program. A replay is recorded again.
+// Otherwise it starts from src with the same semantics as StartDebug. While a
+// start or a Run still holds busy the new session cannot begin; the stop still
+// applies and the dropped restart is logged rather than silently lost.
 func (c *Controller) RestartDebug(src string) {
 	c.mu.Lock()
 	target, replay := "", false
