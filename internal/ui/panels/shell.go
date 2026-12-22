@@ -124,6 +124,7 @@ type Shell struct {
 	btnAsm          widget.Clickable
 	btnSyntax       widget.Clickable
 	btnFormat       widget.Clickable
+	btnLearn        widget.Clickable
 	btnSettings     widget.Clickable
 	btnSave         widget.Clickable
 	btnClearCov     widget.Clickable
@@ -807,6 +808,27 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return s.ctrl.SelectTab(next.ID)
 	case app.CmdSettingsToggle:
 		s.settings.Toggle()
+	case app.CmdTutorialOpen:
+		s.explorer.OpenLearn()
+		if s.explorerSplit.Ratio < 0.30 {
+			s.explorerSplit.Ratio = 0.30
+		}
+		return false
+	case app.CmdTutorialNext:
+		if snap.Tutorial != nil && snap.Tutorial.Active != nil {
+			s.explorer.learn.resetArmed = false
+			s.ctrl.LessonGoto(snap.Tutorial.Active.Step + 1)
+		}
+	case app.CmdTutorialPrev:
+		if snap.Tutorial != nil && snap.Tutorial.Active != nil {
+			s.explorer.learn.resetArmed = false
+			s.ctrl.LessonGoto(snap.Tutorial.Active.Step - 1)
+		}
+	case app.CmdTutorialHint:
+		s.ctrl.LessonRevealHint()
+	case app.CmdTutorialReset:
+		s.explorer.learn.requestReset(s.ctrl, snap)
+		return false
 	case app.CmdRun:
 		s.ctrl.RunBuildAndExec(s.editor.Text())
 	case app.CmdRunTestcases:
@@ -1118,6 +1140,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
 		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
+		{s.btnLearn.Clicked(gtx), app.CmdTutorialOpen},
 		{s.btnSettings.Clicked(gtx), app.CmdSettingsToggle},
 		{s.btnSave.Clicked(gtx), app.CmdFileSave},
 		{s.btnClearCov.Clicked(gtx), app.CmdClearCoverage},

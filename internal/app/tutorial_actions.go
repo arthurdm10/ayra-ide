@@ -356,6 +356,9 @@ func (c *Controller) rebuildTutorialStateLocked() {
 					completed = true
 				}
 			}
+			if c.activeLesson != nil && c.activeLesson.PackID == l.PackID && c.activeLesson.ID == l.ID && c.activeSyntax == v.Syntax {
+				started = true
+			}
 		}
 		catalog[i] = LessonSummary{
 			PackID:     l.PackID,

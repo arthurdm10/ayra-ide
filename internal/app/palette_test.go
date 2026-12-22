@@ -17,7 +17,7 @@ func TestFilterCommands(t *testing.T) {
 		t.Errorf("empty query = %d commands, want %d", len(got), len(all))
 	}
 	step := titles(FilterCommands(all, "step"))
-	want := []string{"Step Over (ni)", "Step Into (si)", "Step Out", "Reverse Step Into (rsi)", "Reverse Step Over (rni)"}
+	want := []string{"Step Over (ni)", "Step Into (si)", "Step Out", "Reverse Step Into (rsi)", "Reverse Step Over (rni)", "Next Lesson Step", "Previous Lesson Step"}
 	if len(step) != len(want) {
 		t.Fatalf(`"step" = %v, want %v`, step, want)
 	}

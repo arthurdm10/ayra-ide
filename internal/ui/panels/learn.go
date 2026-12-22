@@ -1,0 +1,537 @@
+package panels
+
+import (
+	"fmt"
+	"image/color"
+	"io"
+	"strings"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/tutorial"
+	"asm-ide/internal/ui/components"
+	uitheme "asm-ide/internal/ui/theme"
+
+	"gioui.org/font"
+	"gioui.org/io/clipboard"
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+)
+
+// LearnPanel renders the Explorer's Learn tab: the lesson catalog and the
+// active step view with prose/code blocks, objectives, hints, test verdicts,
+// sources, and two-press reset confirmation.
+type LearnPanel struct {
+	list        widget.List
+	showCatalog bool
+
+	resetArmed      bool
+	resetLessonName string
+	resetStep       int
+
+	btnBackToFolder widget.Clickable
+	btnLessons      widget.Clickable
+	btnRunTests     widget.Clickable
+	btnHint         widget.Clickable
+	btnSolution     widget.Clickable
+	btnReset        widget.Clickable
+	btnPrev         widget.Clickable
+	btnNext         widget.Clickable
+	cardBtns        []widget.Clickable
+	copyBtns        []widget.Clickable
+}
+
+// OpenLearn switches the Explorer sidebar to the Learn tab.
+func (e *ExplorerPanel) OpenLearn() {
+	e.activeTab = explorerTabLearn
+}
+
+func (lp *LearnPanel) requestReset(ctrl *app.Controller, snap app.StateSnapshot) {
+	if snap.Tutorial == nil || snap.Tutorial.Active == nil {
+		return
+	}
+	active := snap.Tutorial.Active
+	if !lp.resetArmed || lp.resetLessonName != active.Title || lp.resetStep != active.Step {
+		lp.resetArmed = true
+		lp.resetLessonName = active.Title
+		lp.resetStep = active.Step
+		return
+	}
+	lp.resetArmed = false
+	ctrl.LessonReset()
+}
+
+func (lp *LearnPanel) syncResetGuard(active *app.LessonView) {
+	if !lp.resetArmed {
+		return
+	}
+	if active == nil || lp.resetLessonName != active.Title || lp.resetStep != active.Step {
+		lp.resetArmed = false
+	}
+}
+
+func (lp *LearnPanel) layout(gtx layout.Context, ctrl *app.Controller, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	lp.list.Axis = layout.Vertical
+
+	if snap.Tutorial == nil {
+		return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(config.SectionWorkspace, font.Normal, "Loading lessons…")
+			l.Color = p.TextMuted
+			return l.Layout(gtx)
+		})
+	}
+	if snap.Tutorial.LoadError {
+		return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(config.SectionWorkspace, font.Normal, "Lessons could not be loaded; see the Console.")
+			l.Color = p.Danger
+			return l.Layout(gtx)
+		})
+	}
+
+	lp.syncResetGuard(snap.Tutorial.Active)
+	if snap.Tutorial.Active == nil || lp.showCatalog {
+		return lp.layoutCatalog(gtx, ctrl, th, snap)
+	}
+	return lp.layoutActive(gtx, ctrl, th, snap)
+}
+
+func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	ts := snap.Tutorial
+
+	if lp.btnBackToFolder.Clicked(gtx) {
+		ctrl.LessonReturn()
+	}
+
+	for len(lp.cardBtns) < len(ts.Catalog) {
+		lp.cardBtns = append(lp.cardBtns, widget.Clickable{})
+	}
+	for i, card := range ts.Catalog {
+		if lp.cardBtns[i].Clicked(gtx) {
+			syntax := "gas"
+			if len(card.Syntaxes) > 0 {
+				syntax = card.Syntaxes[0]
+			}
+			lp.showCatalog = false
+			ctrl.StartLesson(card.PackID, card.ID, syntax)
+		}
+	}
+
+	var rows []layout.Widget
+	if ts.ReturnTo != "" {
+		retLabel := "Back to " + ts.ReturnTo
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnBackToFolder, retLabel, p.Accent, false)
+			})
+		})
+	}
+	for i := range ts.Catalog {
+		card := ts.Catalog[i]
+		btn := &lp.cardBtns[i]
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return lp.layoutCatalogCard(gtx, th, card, btn)
+		})
+	}
+
+	return lp.layoutRowList(gtx, th, rows)
+}
+
+func (lp *LearnPanel) layoutCatalogCard(gtx layout.Context, th *uitheme.ResolvedTheme, card app.LessonSummary, btn *widget.Clickable) layout.Dimensions {
+	p := th.Palette
+	actionLabel := "Start"
+	if card.Started {
+		actionLabel = "Continue"
+	}
+	statusBadge := ""
+	statusColor := p.TextMuted
+	switch {
+	case card.Completed:
+		statusBadge = "✓ Completed"
+		statusColor = p.Success
+	case card.Started:
+		statusBadge = "In progress"
+		statusColor = p.Accent
+	}
+	meta := card.Difficulty
+	if len(card.Syntaxes) > 0 {
+		meta += " · " + strings.ToUpper(strings.Join(card.Syntaxes, ", "))
+	}
+
+	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				dims := fillMinRect(gtx, p.Bg)
+				strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(1), 1), p.Border)
+				return dims
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Bold, card.Title)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, meta)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, card.Summary)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.CompactButton(gtx, th, config.SectionWorkspace, btn, actionLabel, p.Accent, card.Started)
+								}),
+								layout.Flexed(1, flexSpacer),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if statusBadge == "" {
+										return layout.Dimensions{}
+									}
+									l := th.Label(config.SectionWorkspace, font.Normal, statusBadge)
+									l.Color = statusColor
+									return l.Layout(gtx)
+								}),
+							)
+						}),
+					)
+				})
+			},
+		)
+	})
+}
+
+func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
+	active := snap.Tutorial.Active
+
+	if lp.btnLessons.Clicked(gtx) {
+		lp.resetArmed = false
+		lp.showCatalog = true
+		return lp.layoutCatalog(gtx, ctrl, th, snap)
+	}
+	if lp.btnRunTests.Clicked(gtx) {
+		ctrl.RunTestcases("")
+	}
+	if lp.btnHint.Clicked(gtx) {
+		ctrl.LessonRevealHint()
+	}
+	if lp.btnSolution.Clicked(gtx) {
+		ctrl.LessonShowSolution()
+	}
+	if lp.btnReset.Clicked(gtx) {
+		lp.requestReset(ctrl, snap)
+	}
+	if lp.btnPrev.Clicked(gtx) {
+		lp.resetArmed = false
+		ctrl.LessonGoto(active.Step - 1)
+	}
+	if lp.btnNext.Clicked(gtx) {
+		lp.resetArmed = false
+		ctrl.LessonGoto(active.Step + 1)
+	}
+
+	for len(lp.copyBtns) < len(active.Sources) {
+		lp.copyBtns = append(lp.copyBtns, widget.Clickable{})
+	}
+	for i, src := range active.Sources {
+		if lp.copyBtns[i].Clicked(gtx) {
+			gtx.Execute(clipboard.WriteCmd{
+				Type: "text/plain",
+				Data: io.NopCloser(strings.NewReader(src.URL)),
+			})
+		}
+	}
+
+	var rows []layout.Widget
+
+	// Header row
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnLessons, "Lessons", p.TextMuted, false)
+						}),
+						layout.Flexed(1, flexSpacer),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, fmt.Sprintf("Step %d / %d", active.Step+1, active.Steps))
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}),
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(config.SectionWorkspace, font.Bold, active.Title)
+					l.Color = p.Text
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := th.Label(config.SectionWorkspace, font.SemiBold, active.StepTitle)
+					l.Color = p.Accent
+					return l.Layout(gtx)
+				}),
+			)
+		})
+	})
+
+	// Body blocks
+	for _, blk := range active.Body {
+		b := blk
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layoutBodyBlock(gtx, th, b)
+		})
+	}
+
+	// Objectives checklist
+	if len(active.Objectives) > 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Bold, "Objectives")
+				l.Color = p.Text
+				return l.Layout(gtx)
+			})
+		})
+		for _, obj := range active.Objectives {
+			o := obj
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return layoutObjectiveRow(gtx, th, o)
+			})
+		}
+	}
+
+	// Action buttons (Run Tests, Hint, Show Solution)
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnRunTests, "Run Tests", p.Success, false)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+			}
+			if active.HintTotal > 0 {
+				hintLabel := fmt.Sprintf("Hint (%d/%d)", len(active.Hints), active.HintTotal)
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnHint, hintLabel, p.Warning, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+				)
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnSolution, "Show Solution", p.TextMuted, false)
+			}))
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		})
+	})
+
+	// Revealed hints
+	for i, h := range active.Hints {
+		idx := i + 1
+		text := h
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layoutBorderedBox(gtx, th, config.SectionWorkspace, fmt.Sprintf("Hint %d: %s", idx, text), p.Warning)
+			})
+		})
+	}
+
+	// Latest test run verdicts
+	if snap.Tests != nil {
+		tr := snap.Tests
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			color := p.Danger
+			if tr.Total > 0 && tr.Passed == tr.Total {
+				color = p.Success
+			}
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.SemiBold, fmt.Sprintf("Tests: %d/%d passed", tr.Passed, tr.Total))
+				l.Color = color
+				return l.Layout(gtx)
+			})
+		})
+		for _, res := range tr.Results {
+			r := res
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				prefix := "PASS "
+				fg := p.Success
+				msg := prefix + r.Name
+				if !r.Pass {
+					prefix = "FAIL "
+					fg = p.Danger
+					detail := r.Diff
+					if r.Err != "" {
+						detail = r.Err
+					}
+					msg = prefix + r.Name
+					if detail != "" {
+						msg += ": " + detail
+					}
+				}
+				l := th.Label(config.SectionWorkspace, font.Normal, msg)
+				l.Color = fg
+				return l.Layout(gtx)
+			})
+		}
+	}
+
+	// Prediction tally on final step
+	if active.Step == active.Steps-1 && active.Predicted > 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.SemiBold, fmt.Sprintf("Predictions right: %d / %d", active.PredictedRight, active.Predicted))
+				l.Color = p.Text
+				return l.Layout(gtx)
+			})
+		})
+	}
+
+	// Sources on the last step
+	if len(active.Sources) > 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Bold, "Sources and further reading")
+				l.Color = p.Text
+				return l.Layout(gtx)
+			})
+		})
+		for i := range active.Sources {
+			src := active.Sources[i]
+			copyBtn := &lp.copyBtns[i]
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.SemiBold, src.Title)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, src.Author+" · "+src.License)
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionEditor, font.Normal, src.URL)
+							l.Color = p.Accent
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, th, config.SectionWorkspace, copyBtn, "Copy link", p.Accent, false)
+						}),
+					)
+				})
+			})
+		}
+	}
+
+	// Footer navigation
+	resetLabel := "Reset Lesson"
+	if lp.resetArmed {
+		resetLabel = "Press again to delete your changes"
+	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnReset, resetLabel, p.Danger, lp.resetArmed)
+				}),
+				layout.Flexed(1, flexSpacer),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPrev, "← Prev", p.TextMuted, false)
+				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnNext, "Next →", p.Accent, active.Ready)
+				}),
+			)
+		})
+	})
+
+	return lp.layoutRowList(gtx, th, rows)
+}
+
+func (lp *LearnPanel) layoutRowList(gtx layout.Context, th *uitheme.ResolvedTheme, rows []layout.Widget) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return material.List(th.Material, &lp.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return rows[i](gtx)
+		})
+	})
+}
+
+func layoutBodyBlock(gtx layout.Context, th *uitheme.ResolvedTheme, blk tutorial.Block) layout.Dimensions {
+	p := th.Palette
+	if !blk.Code {
+		return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(config.SectionWorkspace, font.Normal, blk.Text)
+			l.Color = p.Text
+			return l.Layout(gtx)
+		})
+	}
+	return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layoutBorderedBox(gtx, th, config.SectionEditor, blk.Text, p.Text)
+	})
+}
+
+func layoutBorderedBox(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, text string, fg color.NRGBA) layout.Dimensions {
+	p := th.Palette
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			dims := fillMinRect(gtx, p.PanelBg)
+			strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(1), 1), p.Border)
+			return dims
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx = fullWidth(gtx)
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(sec, font.Normal, text)
+				l.Color = fg
+				return l.Layout(gtx)
+			})
+		},
+	)
+}
+
+func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.ObjectiveView) layout.Dimensions {
+	p := th.Palette
+	glyph := "○"
+	fg := p.Text
+	if o.Passed {
+		glyph = "✓"
+		fg = p.Success
+	}
+	label := o.Label
+	if o.Optional {
+		label += " (optional)"
+	}
+	return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Bold, glyph)
+				l.Color = fg
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Normal, label)
+				l.Color = fg
+				return l.Layout(gtx)
+			}),
+		)
+	})
+}

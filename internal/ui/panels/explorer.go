@@ -46,6 +46,7 @@ const (
 	explorerTabFiles explorerTab = iota
 	explorerTabOutline
 	explorerTabSearch
+	explorerTabLearn
 )
 
 type explorerMode uint8
@@ -109,11 +110,13 @@ type ExplorerPanel struct {
 	btnTemplate  widget.Clickable
 	btnCancel    widget.Clickable
 
-	// Sidebar mode switcher (Files | Outline | Search)
+	// Sidebar mode switcher (Files | Outline | Search | Learn)
 	activeTab       explorerTab
 	btnTabFiles     widget.Clickable
 	btnTabOutline   widget.Clickable
 	btnTabSearch    widget.Clickable
+	btnTabLearn     widget.Clickable
+	learn           LearnPanel
 	outlineList     widget.List
 	outlineDocID    string
 	outlineContent  string
@@ -151,6 +154,8 @@ func (e *ExplorerPanel) activeList() *widget.List {
 		return &e.outlineList
 	case explorerTabSearch:
 		return &e.searchList
+	case explorerTabLearn:
+		return &e.learn.list
 	default:
 		return &e.list
 	}
@@ -316,6 +321,9 @@ func (e *ExplorerPanel) Layout(
 		e.activeTab = explorerTabSearch
 		e.focusSearch = true
 	}
+	if e.btnTabLearn.Clicked(gtx) {
+		e.activeTab = explorerTabLearn
+	}
 	if e.activeTab == explorerTabFiles {
 		e.handleToolbarAndPrompt(gtx, ctrl, snap)
 		e.syncAndHandleRows(gtx, ctrl, snap)
@@ -359,6 +367,12 @@ func (e *ExplorerPanel) Layout(
 			if e.activeTab == explorerTabSearch {
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return e.layoutSearchBody(gtx, ctrl, th, snap)
+				}))
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			}
+			if e.activeTab == explorerTabLearn {
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return e.learn.layout(gtx, ctrl, th, snap)
 				}))
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			}

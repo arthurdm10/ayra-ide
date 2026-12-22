@@ -87,6 +87,11 @@ const (
 	CmdRefreshWorkspace CommandID = "workspace.refresh"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
+	CmdTutorialOpen     CommandID = "tutorial.open"
+	CmdTutorialNext     CommandID = "tutorial.nextStep"
+	CmdTutorialPrev     CommandID = "tutorial.prevStep"
+	CmdTutorialHint     CommandID = "tutorial.hint"
+	CmdTutorialReset    CommandID = "tutorial.reset"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -179,6 +184,11 @@ var commands = []Command{
 	{CmdRefreshWorkspace, "Refresh Workspace", ""},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
+	{CmdTutorialOpen, "Open Lessons (Learn)", ""},
+	{CmdTutorialNext, "Next Lesson Step", ""},
+	{CmdTutorialPrev, "Previous Lesson Step", ""},
+	{CmdTutorialHint, "Show Lesson Hint", ""},
+	{CmdTutorialReset, "Reset Lesson…", ""},
 }
 
 // Commands returns a copy of the command table in display order.
