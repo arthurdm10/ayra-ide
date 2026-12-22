@@ -31,6 +31,7 @@ const (
 	CmdClearCoverage           CommandID = "debug.clearCoverage"
 	CmdToggleInlays            CommandID = "view.toggleHistoryInlays"
 	CmdToggleRecord            CommandID = "debug.toggleRecord"
+	CmdRecordReplay            CommandID = "debug.recordReplay"
 	CmdReverseStepInto         CommandID = "debug.reverseStepInto"
 	CmdReverseStepOver         CommandID = "debug.reverseStepOver"
 	CmdReverseContinue         CommandID = "debug.reverseContinue"
@@ -122,6 +123,7 @@ var commands = []Command{
 	{CmdClearCoverage, "Clear Executed-Line Coverage", ""},
 	{CmdToggleInlays, "Toggle History Inlays", ""},
 	{CmdToggleRecord, "Toggle Execution Recording (record full)", ""},
+	{CmdRecordReplay, "Record and Replay (rr)", ""},
 	{CmdReverseStepInto, "Reverse Step Into (rsi)", "Alt+F11"},
 	{CmdReverseStepOver, "Reverse Step Over (rni)", "Alt+F10"},
 	{CmdReverseContinue, "Reverse Continue", "Alt+F5"},

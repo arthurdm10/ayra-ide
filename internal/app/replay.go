@@ -1,0 +1,85 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"asm-ide/internal/toolchain"
+)
+
+// RecordAndReplay builds like StartDebug, runs the program once under
+// `rr record` on the console terminal, and opens a debug session that
+// replays that run. Console input and Interrupt go to the program while it
+// is recorded; Stop discards the recording.
+func (c *Controller) RecordAndReplay(src string) {
+	c.startDebug(src, "", true)
+}
+
+// recordRun records one run of br's program into its build directory and
+// returns the trace. ok is false when there is nothing to replay: it has then
+// ended cs, removed the build and reported why. timeout 0 means no limit.
+func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildResult, plan buildPlan, cs *consoleSession, timeout time.Duration) (traceDir string, ok bool) {
+	discard := func() {
+		c.endConsole(cs) // first, so rr's own message is logged above ours
+		_ = br.Cleanup()
+	}
+	traceDir = filepath.Join(br.WorkDir, "rr-trace")
+	ctx, cancel := context.WithCancel(c.baseCtx)
+	defer cancel()
+
+	// Published only while current: a Stop before this has no cancel to call.
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		discard()
+		c.AppendLog("[rr] recording stopped")
+		return "", false
+	}
+	c.console = cs
+	c.runCancel = cancel
+	c.statusKind = statusWarn
+	c.statusText = "Recording (rr)…"
+	c.mu.Unlock()
+	c.notify()
+
+	args := append([]string{"record", "-o", traceDir, br.BinaryPath}, plan.Args...)
+	res, err := toolchain.RunConsole(ctx, rrPath, args, plan.WorkDir, cs.slave, timeout)
+
+	c.mu.Lock()
+	c.console = nil
+	c.runCancel = nil
+	stopped := ctx.Err() != nil || c.closed || c.debugGen != gen
+	c.mu.Unlock()
+
+	fail := func(status, msg string) (string, bool) {
+		discard()
+		c.setStatus(statusErr, status)
+		c.AppendLog(msg)
+		return "", false
+	}
+	switch {
+	case stopped:
+		discard()
+		c.AppendLog("[rr] recording stopped")
+		return "", false
+	case err != nil:
+		return fail("Recording failed", "[rr] "+err.Error())
+	case res.TimedOut:
+		return fail("Recording timed out", fmt.Sprintf("[rr] recording killed after %v", timeout))
+	}
+	if _, err := os.Stat(filepath.Join(traceDir, "version")); err != nil {
+		return fail("Recording failed", "[rr] rr did not produce a recording (its message is above)")
+	}
+
+	// rr exits with the program's code, or dies of the program's signal.
+	if res.ExitCode < 0 {
+		c.AppendLog("[rr] recorded a run ended by a signal; replaying")
+	} else {
+		c.AppendLog(fmt.Sprintf("[rr] recorded exit code = %d; replaying", res.ExitCode))
+	}
+	c.setStatus(statusWarn, "Starting debugger...")
+	return traceDir, true
+}

@@ -150,3 +150,21 @@ func TestInspectorTabBarStaysOneRowWhenNarrow(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordStatusTextReplay(t *testing.T) {
+	replay := debug.RecordStatus{Mode: debug.RecordReplay}
+	start, end := replay, replay
+	start.AtHistoryStart, end.AtHistoryEnd = true, true
+	for _, tt := range []struct {
+		rec  debug.RecordStatus
+		want string
+	}{
+		{replay, "Replaying an rr recording: step backward freely; registers and memory are read-only"},
+		{start, "Start of the recording"},
+		{end, "End of the recording: step backward, or restart to replay it again"},
+	} {
+		if got := recordStatusText(tt.rec); got != tt.want {
+			t.Errorf("recordStatusText(%+v) = %q, want %q", tt.rec, got, tt.want)
+		}
+	}
+}

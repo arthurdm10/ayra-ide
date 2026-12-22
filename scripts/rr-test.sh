@@ -46,8 +46,10 @@ rc=0
 	wait $a || rc=1
 	echo "=== internal/debug"; cat /tmp/debug.log
 	echo "=== internal/app"; cat /tmp/app.log
-	# internal/debug must have run tests; internal/app may have none yet.
-	grep -q "^--- PASS: TestRR" /tmp/debug.log || { echo "rr-test: no RR test passed in internal/debug"; rc=1; }
+	# -run RR also selects ordinary tests with RR in their name; require real ones.
+	for pkg in debug app; do
+		grep -q "^--- PASS: TestRR" /tmp/$pkg.log || { echo "rr-test: no RR test passed in internal/$pkg"; rc=1; }
+	done
 	exit $rc
 ' >"$log" 2>&1 || rc=$?
 cat "$log"

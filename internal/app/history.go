@@ -151,6 +151,11 @@ func (c *Controller) ToggleRecording() {
 		c.AppendLog("[record] toggle recording requires a paused debug session")
 		return
 	}
+	if c.debugSnap.Record.Mode == debug.RecordReplay {
+		c.mu.Unlock()
+		c.AppendLog("[record] an rr replay is always recorded")
+		return
+	}
 	enable := c.debugSnap.Record.Mode != debug.RecordFull
 	dbg := c.dbg
 	c.wg.Go(func() {
@@ -170,7 +175,7 @@ func (c *Controller) ReverseStepDebug(action string) {
 		c.mu.Unlock()
 		return
 	}
-	if c.debugSnap.Record.Mode != debug.RecordFull {
+	if mode := c.debugSnap.Record.Mode; mode != debug.RecordFull && mode != debug.RecordReplay {
 		readOnly := c.debugSnap.Record.Mode == debug.RecordReadOnly
 		msg := c.debugSnap.Record.Message
 		c.mu.Unlock()

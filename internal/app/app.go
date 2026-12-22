@@ -129,7 +129,8 @@ type StateSnapshot struct {
 	CoverageLines map[int]bool
 	CoverageCount int
 
-	// ProgramRunning is true while a Run's binary executes; console input
+	// ProgramRunning is true while a Run's binary executes or a run is being
+	// recorded for replay; console input
 	// and Interrupt then go to it.
 	ProgramRunning bool
 	// TestsRunning is true while Run Testcases builds and runs; StopDebug ends
@@ -231,6 +232,7 @@ type Controller struct {
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
+	debugReplay   bool // the session of debugBuild replays an rr recording
 	history       stopHistory
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only

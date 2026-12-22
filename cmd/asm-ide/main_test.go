@@ -29,3 +29,23 @@ func TestDoctorReportsBrokenTool(t *testing.T) {
 		t.Errorf("output %q lacks the MISSING line for as", got)
 	}
 }
+
+// TestDoctorOptionalToolDoesNotFail: rr is only needed for Record and Replay,
+// so its absence is reported without failing the check.
+func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
+	dir := t.TempDir()
+	for _, tool := range []string{"as", "ld", "gcc", "gdb", "nasm"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho "+tool+" 99\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+
+	var out strings.Builder
+	if code := runDoctor(&out); code != 0 {
+		t.Fatalf("exit code = %d, want 0: %s", code, out.String())
+	}
+	if want := "opt     rr  not installed (needed only for Record and Replay)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output %q lacks %q", out.String(), want)
+	}
+}

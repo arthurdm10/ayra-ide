@@ -26,6 +26,14 @@ func recordStatusText(rec debug.RecordStatus) string {
 			return "Recording stopped (read-only): " + rec.Message
 		}
 		return "Recording stopped (read-only)"
+	case debug.RecordReplay:
+		switch {
+		case rec.AtHistoryEnd:
+			return "End of the recording: step backward, or restart to replay it again"
+		case rec.AtHistoryStart:
+			return "Start of the recording"
+		}
+		return "Replaying an rr recording: step backward freely; registers and memory are read-only"
 	}
 	return "Recording off: press Rec to step backward"
 }

@@ -867,6 +867,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.ToggleHistoryInlays()
 	case app.CmdToggleRecord:
 		s.ctrl.ToggleRecording()
+	case app.CmdRecordReplay:
+		if snap.DebugState != app.DebugIdle {
+			return false
+		}
+		s.ctrl.RecordAndReplay(s.editor.Text())
 	case app.CmdReverseStepInto:
 		s.ctrl.ReverseStepDebug("rsi")
 	case app.CmdReverseStepOver:

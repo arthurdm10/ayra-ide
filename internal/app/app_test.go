@@ -122,14 +122,15 @@ type fakeDebugEngine struct {
 	watchpoints    []debug.Watchpoint
 	nextWatchID    int
 
-	mu         sync.Mutex
-	lastSpec   debug.LaunchSpec
-	calls      []string // ordered: "start-returned", "stop", "si", "ni", "continue", "interrupt"
-	bpSets     [][]debug.Breakpoint
-	srcFile    string // the default fakeBackend's source path for the current session
-	ch         chan debug.Event
-	startCalls atomic.Int32
-	stopCalls  atomic.Int32
+	mu            sync.Mutex
+	lastSpec      debug.LaunchSpec
+	startDeadline time.Time // of the context Start received
+	calls         []string  // ordered: "start-returned", "stop", "si", "ni", "continue", "interrupt"
+	bpSets        [][]debug.Breakpoint
+	srcFile       string // the default fakeBackend's source path for the current session
+	ch            chan debug.Event
+	startCalls    atomic.Int32
+	stopCalls     atomic.Int32
 }
 
 func stoppedAt(snap debug.Snapshot) []debug.Event {
@@ -147,6 +148,7 @@ func (e *fakeDebugEngine) getLastSpec() debug.LaunchSpec {
 		TTY:         e.lastSpec.TTY,
 		Syntax:      e.lastSpec.Syntax,
 		StopAtMain:  e.lastSpec.StopAtMain,
+		ReplayTrace: e.lastSpec.ReplayTrace,
 	}
 }
 
@@ -215,7 +217,7 @@ func (e *fakeDebugEngine) closeEvents() {
 
 func (e *fakeDebugEngine) Available() bool { return e.available }
 
-func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (<-chan debug.Event, error) {
+func (e *fakeDebugEngine) Start(ctx context.Context, spec debug.LaunchSpec) (<-chan debug.Event, error) {
 	e.startCalls.Add(1)
 	if e.startGate != nil {
 		<-e.startGate
@@ -223,6 +225,7 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (<-cha
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls = append(e.calls, "start-returned")
+	e.startDeadline, _ = ctx.Deadline()
 	e.lastSpec = debug.LaunchSpec{
 		BinaryPath:  spec.BinaryPath,
 		Breakpoints: slices.Clone(spec.Breakpoints),
@@ -231,6 +234,7 @@ func (e *fakeDebugEngine) Start(_ context.Context, spec debug.LaunchSpec) (<-cha
 		TTY:         spec.TTY,
 		Syntax:      spec.Syntax,
 		StopAtMain:  spec.StopAtMain,
+		ReplayTrace: spec.ReplayTrace,
 	}
 	if e.startErr != nil {
 		return nil, e.startErr

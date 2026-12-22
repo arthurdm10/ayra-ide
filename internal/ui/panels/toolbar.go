@@ -110,8 +110,8 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 
 // layoutDebugControls shows only the debug actions valid in state: stepping
 // while stopped, Interrupt while running, and Stop in any active state. A
-// Run's executing program (programRunning, DebugState idle) gets Interrupt
-// (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it. Run
+// Run's executing program, or one being recorded (programRunning), gets
+// Interrupt (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it. Run
 // Testcases (testsRunning) gets only Stop: its programs have no terminal.
 func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, testsRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
 	if state == app.DebugIdle && !programRunning && !testsRunning {
@@ -132,7 +132,7 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			outColor = p.TextMuted
 		}
 		revFg := p.TextMuted
-		if rec.Mode == debug.RecordFull {
+		if rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay {
 			revFg = p.Accent
 		}
 		children = append(children,
@@ -150,7 +150,7 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			button(&s.btnRevStep, "←Step", revFg), gap,
 			button(&s.btnRevNext, "←Next", revFg), gap,
 			button(&s.btnRevCont, "←Cont", revFg), gap)
-	case app.DebugRunning, app.DebugIdle:
+	case app.DebugRunning, app.DebugIdle, app.DebugStarting:
 		if state == app.DebugRunning || programRunning {
 			children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
 		}
@@ -163,7 +163,8 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 
 // recordButton toggles execution recording. The label spells out the state so
 // the filled style is not the only cue: "Rec ON" while recording, "Rec RO" once
-// the log cap or an unrecordable instruction made history read-only.
+// the log cap or an unrecordable instruction made history read-only, and
+// "Replay" for an rr recording.
 func (s *Shell) recordButton(rec debug.RecordStatus) layout.FlexChild {
 	label := "Rec"
 	switch rec.Mode {
@@ -171,8 +172,10 @@ func (s *Shell) recordButton(rec debug.RecordStatus) layout.FlexChild {
 		label = "Rec ON"
 	case debug.RecordReadOnly:
 		label = "Rec RO"
+	case debug.RecordReplay:
+		label = "Replay"
 	}
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull)
+		return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
 	})
 }

@@ -29,6 +29,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Clear Executed-Line Coverage | `debug.clearCoverage` |
 | — | — | Toggle History Inlays | `view.toggleHistoryInlays` |
 | — | — | Toggle Execution Recording (record full) | `debug.toggleRecord` |
+| — | — | Record and Replay (rr) | `debug.recordReplay` |
 | `Alt+F11` | `Alt+F11` | Reverse Step Into (rsi) | `debug.reverseStepInto` |
 | `Alt+F10` | `Alt+F10` | Reverse Step Over (rni) | `debug.reverseStepOver` |
 | `Alt+F5` | `Alt+F5` | Reverse Continue | `debug.reverseContinue` |

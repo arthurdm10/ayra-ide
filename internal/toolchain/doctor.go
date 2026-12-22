@@ -25,18 +25,24 @@ type ToolStatus struct {
 	Path    string // "" when not on PATH
 	Version string // first non-empty line of the version output
 	Err     error  // not found, or the version command failed
+	// Optional marks a tool only one feature needs: its absence is reported
+	// but is not a failure.
+	Optional bool
 }
 
 // Doctor probes every binary the IDE depends on, in a stable order, so
 // `asm-ide --doctor` can show a missing toolchain without opening a window.
 // NASM is the only tool that takes -v instead of --version.
 func Doctor(ctx context.Context) []ToolStatus {
+	rr := checkTool(ctx, "rr", "--version")
+	rr.Optional = true
 	return []ToolStatus{
 		checkTool(ctx, "as", "--version"),
 		checkTool(ctx, "ld", "--version"),
 		checkTool(ctx, "gcc", "--version"),
 		checkTool(ctx, "gdb", "--version"),
 		checkTool(ctx, "nasm", "-v"),
+		rr,
 	}
 }
 

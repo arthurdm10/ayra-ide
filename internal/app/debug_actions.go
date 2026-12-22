@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,12 +116,13 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 // and cleaned up when the target exits, on a subsequent build/debug start, on
 // workspace/assembler switch, on StopDebug, or on Close.
 func (c *Controller) StartDebug(src string) {
-	c.startDebug(src, "")
+	c.startDebug(src, "", false)
 }
 
 // startDebug is StartDebug building document targetID instead of the active
-// tab when targetID is set (see prepareBuildLocked).
-func (c *Controller) startDebug(src, targetID string) {
+// tab when targetID is set (see prepareBuildLocked). With replay, the program
+// is first run under rr and the session debugs that recording.
+func (c *Controller) startDebug(src, targetID string, replay bool) {
 	c.mu.Lock()
 	if c.closed || c.busy {
 		c.mu.Unlock()
@@ -145,6 +147,7 @@ func (c *Controller) startDebug(src, targetID string) {
 	baseCtx := c.baseCtx
 	plan := c.prepareBuildLocked(src, targetID)
 	req := plan.Req
+	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
 
 	c.wg.Go(func() {
 		launched := false
@@ -164,6 +167,16 @@ func (c *Controller) startDebug(src, targetID string) {
 		}
 		if prevBuild != nil {
 			_ = prevBuild.Cleanup()
+		}
+
+		var rrPath string
+		if replay {
+			var err error
+			if rrPath, err = exec.LookPath("rr"); err != nil {
+				c.setStatus(statusErr, "rr not installed")
+				c.AppendLog("[rr] Record and Replay needs rr on PATH (https://rr-project.org)")
+				return
+			}
 		}
 
 		if backend == nil || !backend.Available() {
@@ -193,15 +206,22 @@ func (c *Controller) startDebug(src, targetID string) {
 		}
 		c.reportBuild(plan, br, nil, "")
 
-		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
-		defer cancelStart()
-
 		cs, err := c.openConsole()
 		if err != nil {
 			_ = br.Cleanup()
 			c.setStatus(statusErr, "Debug start failed")
 			c.AppendLog("[debug] cannot open console: " + err.Error())
 			return
+		}
+
+		var traceDir string
+		if replay {
+			// Ends cs itself when there is no recording to replay.
+			dir, ok := c.recordRun(gen, rrPath, br, plan, cs, runTimeout)
+			if !ok {
+				return
+			}
+			traceDir = dir
 		}
 
 		// GDB reports resolved paths; resolve root once so stops map back.
@@ -211,16 +231,24 @@ func (c *Controller) startDebug(src, targetID string) {
 				root = r
 			}
 		}
-		// Read after the build so toggles made during it are included.
+		// Read after the build and recording so toggles made during them are
+		// included.
 		c.mu.Lock()
 		launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
 		syntax := c.disasmFlavor
-		stdinPath := c.debugStdin
+		var stdinPath string
+		if !replay {
+			stdinPath = c.debugStdin
+		}
 		c.resumeErr = ""
 		c.mu.Unlock()
 		if syntax == "" && lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 			syntax = "intel"
 		}
+
+		// Started here so a long recording does not count against it.
+		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
+		defer cancelStart()
 
 		events, err := dbg.Start(startCtx, debug.LaunchSpec{
 			BinaryPath:  br.BinaryPath,
@@ -231,6 +259,7 @@ func (c *Controller) startDebug(src, targetID string) {
 			StdinPath:   stdinPath,
 			Syntax:      syntax,
 			StopAtMain:  req.LinkLibc,
+			ReplayTrace: traceDir,
 		})
 		if err != nil {
 			c.endConsole(cs)
@@ -255,6 +284,7 @@ func (c *Controller) startDebug(src, targetID string) {
 		}
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
+		c.debugReplay = replay
 		c.console = cs
 		c.debugBuiltID = plan.DocID
 		c.debugBuiltPath = br.SourcePath
@@ -390,7 +420,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				showDoc = docID
 			}
 			verb := "Paused"
-			if snap.Signal == "SIGINT" {
+			switch {
+			case snap.StopReason == "replay-end":
+				verb = "End of recording"
+			case snap.Signal == "SIGINT":
 				verb = "Interrupted"
 			}
 			c.statusKind = statusWarn
@@ -403,6 +436,11 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			exited = true
 			cleanup = c.endDebugLocked(br, cs)
 			c.statusKind = statusOk
+			if c.debugReplay { // the code GDB reports is not the program's
+				c.statusText = "Replay ended"
+				c.appendLogLocked("[debug] replay ended")
+				break
+			}
 			c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
 			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
 			if ev.Text != "" {
@@ -887,7 +925,7 @@ func (c *Controller) SendGDBCommand(cmd string) error {
 }
 
 // InterruptDebug asynchronously pauses a running debug target; the pause
-// arrives as a stop event. While a Run executes it sends ^C to the program's
+// arrives as a stop event. While a Run executes, or a run is being recorded, it sends ^C to the program's
 // terminal instead. It is ignored otherwise.
 func (c *Controller) InterruptDebug() {
 	c.mu.Lock()
@@ -914,15 +952,15 @@ func (c *Controller) InterruptDebug() {
 // RestartDebug ends any debug session and starts a new one. While a launched
 // session lives it rebuilds the program being debugged, from that document's
 // own buffer, and ignores src: a stop may have switched the active tab to an
-// included file, which is not the program. Otherwise it starts from src with
+// included file, which is not the program. A replay is recorded again. Otherwise it starts from src with
 // the same semantics as StartDebug. While a start or a Run still holds busy
 // the new session cannot begin; the stop still applies and the dropped
 // restart is logged rather than silently lost.
 func (c *Controller) RestartDebug(src string) {
 	c.mu.Lock()
-	target := ""
+	target, replay := "", false
 	if c.debugBuild != nil { // debugBuiltID outlives its session; debugBuild does not
-		target = c.debugBuiltID
+		target, replay = c.debugBuiltID, c.debugReplay
 	}
 	c.mu.Unlock()
 
@@ -934,7 +972,7 @@ func (c *Controller) RestartDebug(src string) {
 		c.AppendLog("[debug] restart ignored while busy")
 		return
 	}
-	c.startDebug(src, target)
+	c.startDebug(src, target, replay)
 }
 
 // StopDebug terminates any active debug session, Run or Run Testcases, clears
@@ -967,6 +1005,9 @@ func (c *Controller) StopDebug() {
 
 func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br *toolchain.BuildResult) {
 	wasDebugging = c.debugState != DebugIdle
+	if c.debugState == DebugStarting && c.runCancel != nil {
+		c.runCancel() // the recording belongs to the start being discarded
+	}
 	dbg = c.dbg
 	br = c.debugBuild
 	c.debugGen++

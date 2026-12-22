@@ -22,12 +22,18 @@ func TestCheckToolFound(t *testing.T) {
 }
 
 func TestDoctorOrder(t *testing.T) {
-	var names []string
+	var names, optional []string
 	for _, st := range Doctor(context.Background()) {
 		names = append(names, st.Name)
+		if st.Optional {
+			optional = append(optional, st.Name)
+		}
 	}
-	if want := []string{"as", "ld", "gcc", "gdb", "nasm"}; !slices.Equal(names, want) {
+	if want := []string{"as", "ld", "gcc", "gdb", "nasm", "rr"}; !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
+	}
+	if !slices.Equal(optional, []string{"rr"}) {
+		t.Fatalf("optional = %v, want only rr", optional)
 	}
 }
 

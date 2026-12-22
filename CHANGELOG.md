@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Record and Replay (rr) (`debug.recordReplay`): records one run of the program with rr and debugs the recording; ←Step, ←Next and ←Cont work from the first to the last instruction with no 200,000-instruction cap, and the same input is replayed without retyping. Needs rr on PATH. `asm-ide --doctor` lists rr as optional.
 - Engine support for replaying an rr recording (LaunchSpec.ReplayTrace): reverse execution without a recording cap, read-only state, and a parked start and end of the recording.
 - Size report: `Show Size Report (Sections & Symbols)` (`build.sizeReport`) and `asm-ide --size FILE` list the bytes each section and symbol of the linked binary takes.
 - `asm-ide --grade --tests DIR PROGRAMS_DIR`: batch grader that builds every program, runs every testcase and reports JSON or text; `--dump` adds final registers and memory.
