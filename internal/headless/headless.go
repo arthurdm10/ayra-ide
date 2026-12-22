@@ -102,6 +102,9 @@ func sourceFile(path string) (string, error) {
 	return abs, f.Close()
 }
 
+// buildTimeout bounds one assemble-and-link outside the debugger.
+const buildTimeout = 10 * time.Second
+
 func withDefault(ctx context.Context, d, fallback time.Duration) (context.Context, context.CancelFunc) {
 	if d <= 0 {
 		d = fallback

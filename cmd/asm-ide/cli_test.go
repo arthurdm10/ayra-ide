@@ -64,3 +64,25 @@ func TestRunCLIUsageErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestRunCLIGradeNeedsTests(t *testing.T) {
+	code, _, _, _, stderr := cli(t, "--grade", "dir")
+	if code != 2 || !strings.Contains(stderr, "--tests") {
+		t.Fatalf("code %d, %q", code, stderr)
+	}
+}
+
+func TestRunCLIGradeDispatches(t *testing.T) {
+	const fixtures = "../../internal/headless/testdata/grade"
+	code, handled, _, stdout, stderr := cli(t, "--grade", "--tests", fixtures+"/tests", fixtures+"/programs")
+	if code != 1 || !handled || !strings.Contains(stdout, `"total_programs": 3`) {
+		t.Fatalf("code %d handled %v\n%s%s", code, handled, stdout, stderr)
+	}
+}
+
+func TestRunCLIRejectsOptionOfAnotherMode(t *testing.T) {
+	code, _, _, _, stderr := cli(t, "--grade", "--break", "3", "--tests", "t", "dir")
+	if code != 2 || !strings.Contains(stderr, "--break") {
+		t.Fatalf("code %d, %q", code, stderr)
+	}
+}

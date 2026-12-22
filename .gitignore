@@ -2,6 +2,7 @@
 /asm-ide
 *.exe
 *.out
+!**/testdata/**/*.out
 *.test
 
 # Coverage & profiles
