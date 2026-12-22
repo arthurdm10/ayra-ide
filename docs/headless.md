@@ -35,6 +35,8 @@ Builds `FILE`, runs it under GDB and prints one snapshot. The file's directory i
 
 With none of `--break`, `--steps` and `--until-exit`, the snapshot is the state before the first instruction.
 
+A breakpoint on a line without an instruction binds to the next one. If that is the program's first instruction, as with a break on the `_start:` label line, the run has already passed it and ends without stopping: give the instruction's own line, or no `--break` for the entry state.
+
 The exit code is `1` when the build or launch fails, the run times out, the program crashes, or it ends before the requested stop. The snapshot at that moment is still written; a build failure lists its `diagnostics`.
 
 ### Snapshot Schema
@@ -63,7 +65,7 @@ The exit code is `1` when the build or launch fails, the run times out, the prog
 
 ## `--grade --tests TESTS_DIR PROGRAMS_DIR`
 
-Builds every `.s`, `.S`, `.asm` and `.nasm` file directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` does not affect the build. A build failure or a timeout is that program's result; grading continues.
+Builds every `.s`, `.S`, `.asm` and `.nasm` file directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` in that directory does not affect the graded build, but `--dump` debugs through the workspace, which applies it: with build flags, `args` or `link_libc` set, the dumped program can differ from the graded one. A build failure or a timeout is that program's result; grading continues.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

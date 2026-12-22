@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the GDB integration tests against GDB 12-18, one container per major,
+# Runs the GDB integration tests and the headless driver tests against GDB 12-18, one container per major,
 # so the engine's startup sequence is checked on every supported version.
 # Every row runs even if an earlier one fails. Exits non-zero if any row
 # failed, skipped a test, or got a GDB of the wrong major (image drift).
@@ -31,6 +31,7 @@ ROWS=(
 cd "$(dirname "$0")/.."
 mkdir -p build/gdb-matrix
 CGO_ENABLED=0 go test -c -tags novulkan -o build/debug.test ./internal/debug
+CGO_ENABLED=0 go test -c -tags novulkan -o build/headless.test ./internal/headless
 
 summary=()
 failed=0
@@ -42,8 +43,8 @@ for row in "${ROWS[@]}"; do
   rc=0
   # The inner sh -c runs inside the container only.
   "$CONTAINER" run --rm --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \
-    -v "$PWD/build:/w:ro" "$image" sh -c \
-    "$install && gdb --version | head -1 && /w/debug.test -test.v -test.count=1 -test.run GDB" \
+    -v "$PWD/build:/w:ro" -v "$PWD/internal/headless:/headless:ro" "$image" sh -c \
+    "$install && gdb --version | head -1 && /w/debug.test -test.v -test.count=1 -test.run GDB && cd /headless && /w/headless.test -test.v -test.count=1" \
     >"$log" 2>&1 || rc=$?
 
   # The first dotted number on the banner is the GDB version in every distro's

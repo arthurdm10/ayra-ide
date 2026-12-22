@@ -87,7 +87,7 @@ make test-race            # runs the full test suite with -race enabled
 make vet                  # runs go vet
 make lint                 # runs golangci-lint
 make ci                   # build, vet, lint, doctor, race tests; any skipped test fails
-make gdb-matrix           # GDB integration tests in containers for GDB 12-18 (CONTAINER=docker or podman)
+make gdb-matrix           # GDB integration and headless tests in containers for GDB 12-18 (CONTAINER=docker or podman)
 ./asm-ide --doctor        # lists as, ld, gcc, gdb, nasm with versions; exit 1 if one is missing
 ```
 

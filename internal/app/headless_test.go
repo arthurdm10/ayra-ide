@@ -129,3 +129,14 @@ func TestFormatHeadlessText(t *testing.T) {
 		t.Fatalf("idle output:\n%s", idle)
 	}
 }
+
+// A failed read keeps the previous region in the state; it must not be
+// reported as the bytes of the failed expression.
+func TestHeadlessSnapshotMemoryErrorHasNoBytes(t *testing.T) {
+	s := stoppedState()
+	s.MemoryExpr, s.MemoryError = "nosuch", "no symbol"
+	m := NewHeadlessSnapshot(s).Memory
+	if m == nil || m.Error != "no symbol" || m.Address != 0 || len(m.Bytes.Data) != 0 {
+		t.Fatalf("memory = %+v", m)
+	}
+}

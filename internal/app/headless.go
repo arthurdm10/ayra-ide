@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"asm-ide/internal/debug"
 )
 
 // HeadlessSchema versions the JSON form of HeadlessSnapshot. Bump it when a
@@ -189,6 +191,9 @@ func NewHeadlessSnapshot(s StateSnapshot) HeadlessSnapshot {
 	}
 	if len(s.MemoryRegion.Data) > 0 || s.MemoryError != "" {
 		m := s.MemoryRegion
+		if s.MemoryError != "" {
+			m = debug.MemoryRegion{} // what is left is an earlier read
+		}
 		// An unreadable byte serializes as "??", so it must be zero here too.
 		data, valid := make([]byte, len(m.Data)), slices.Repeat([]bool{true}, len(m.Data))
 		copy(valid, m.Valid)

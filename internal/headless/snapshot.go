@@ -124,7 +124,13 @@ func capture(ctx context.Context, opts SnapshotOptions, deps Deps) (app.StateSna
 // feed writes the program's input, then end-of-file, so a read past the input
 // returns 0 instead of blocking.
 func (s session) feed(ctx context.Context, stdin []byte) error {
-	data := stdin
+	// A terminal's ^D only ends input at the start of a line; after a partial
+	// line the first one just delivers the line.
+	eofs := "\x04"
+	if len(stdin) > 0 && stdin[len(stdin)-1] != '\n' {
+		eofs = "\x04\x04"
+	}
+	data := append(slices.Clone(stdin), eofs...)
 	for len(data) > 0 && ctx.Err() == nil {
 		n, err := s.ctrl.SendConsoleBytes(data[:min(len(data), 1024)])
 		data = data[n:]
@@ -132,17 +138,6 @@ func (s session) feed(ctx context.Context, stdin []byte) error {
 		case errors.Is(err, app.ErrNoProgram):
 			return nil // it exited without reading everything
 		case err != nil && !errors.Is(err, os.ErrDeadlineExceeded):
-			return err
-		}
-	}
-	// A terminal's ^D only ends input at the start of a line; after a partial
-	// line the first one just delivers the line.
-	eofs := 1
-	if len(stdin) > 0 && stdin[len(stdin)-1] != '\n' {
-		eofs = 2
-	}
-	for range eofs {
-		if err := s.ctrl.SendConsoleEOF(); err != nil && !errors.Is(err, app.ErrNoProgram) {
 			return err
 		}
 	}

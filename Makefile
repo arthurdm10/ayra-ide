@@ -37,7 +37,7 @@ ci: build vet lint
 	if [ $$code -ne 1 ] || ! echo "$$out" | grep -q '^1/3 programs passed$$'; then \
 		echo "make ci: headless grading without a display failed (exit $$code)"; exit 1; fi
 
-# gdb-matrix runs the GDB integration tests in containers for GDB 12-18.
+# gdb-matrix runs the GDB integration and headless tests in containers for GDB 12-18.
 gdb-matrix:
 	CONTAINER=$(CONTAINER) bash scripts/gdb-matrix.sh
 
