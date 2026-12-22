@@ -2585,3 +2585,31 @@ func TestGDBEngineAssertSharesAddressWithLog(t *testing.T) {
 		t.Fatalf("stopped at line %d naming %+v, want %+v", hit.Line, hit.Breakpoint, fails)
 	}
 }
+
+// A failed ASSERT stays reported when the instruction before it triggers a
+// watchpoint, whichever of the two was set first.
+func TestGDBEngineAssertSharesStopWithWatchpoint(t *testing.T) {
+	for _, watchFirst := range []bool{true, false} {
+		eng, br := gdbFixture(t, ".global _start\n_start:\n    mov $1, %rax\n    mov %rax, c(%rip)\n    nop\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n.bss\nc: .quad 0\n")
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+		fails := Breakpoint{File: br.SourcePath, Line: 5, Condition: "!($rax == 2)"}
+		watch := func() {
+			if _, err := eng.AddWatchpoint(WatchpointSpec{Expr: "c", Width: 8, Kind: WatchWrite}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if watchFirst {
+			watch()
+		}
+		if err := eng.SetBreakpoints([]Breakpoint{fails}); err != nil {
+			t.Fatal(err)
+		}
+		if !watchFirst {
+			watch()
+		}
+		hit := stepWait(t, ch, eng.Continue)
+		if hit.Line != 5 || hit.Breakpoint == nil || *hit.Breakpoint != fails {
+			t.Errorf("watch first %v: line %d reason %s names %+v", watchFirst, hit.Line, hit.StopReason, hit.Breakpoint)
+		}
+	}
+}

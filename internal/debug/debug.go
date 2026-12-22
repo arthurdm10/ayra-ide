@@ -248,7 +248,7 @@ type Snapshot struct {
 	VMMap           []ProcMap
 	ABI             ABIReport // System V ABI findings observed at this stop
 	// Breakpoint is the source breakpoint the debugger named for this stop, as
-	// it was set; nil for any other stop. Where several share an address only
+	// it was set; nil when it named none. Where several share an address only
 	// one is named. Treat it as read-only.
 	Breakpoint *Breakpoint
 }
