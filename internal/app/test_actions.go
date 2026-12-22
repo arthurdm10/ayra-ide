@@ -19,9 +19,10 @@ const (
 )
 
 // RunTestcases builds the active document like RunBuildAndExec and runs it
-// once per NAME.out fixture in the project's tests directory, logging one
-// verdict per case. Each case is limited by toolchain.run_timeout_sec, or 10 s
-// when that is 0. It is ignored while another background operation runs.
+// with the project's args once per NAME.out fixture in the project's tests
+// directory, logging one verdict per case. Each case is limited by
+// toolchain.run_timeout_sec, or 10 s when that is 0. StopDebug ends the batch.
+// It is ignored while another background operation runs.
 func (c *Controller) RunTestcases(src string) {
 	c.mu.Lock()
 	if c.closed || c.busy {
@@ -42,17 +43,35 @@ func (c *Controller) RunTestcases(src string) {
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	c.statusKind = statusWarn
 	c.statusText = "Running testcases..."
-	baseCtx := c.baseCtx
+	ctx, cancel := context.WithCancel(c.baseCtx)
+	c.testCancel = cancel
 	plan := c.prepareBuildLocked(src, "")
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
+		defer func() {
+			cancel()
+			c.mu.Lock()
+			c.testCancel = nil
+			c.mu.Unlock()
+		}()
 
 		if wasDebugging && dbg != nil {
 			dbg.Stop()
 		}
 		if prevBuild != nil {
 			_ = prevBuild.Cleanup()
+		}
+		// stopped reports whether StopDebug or Close ended the batch.
+		stopped := func() bool {
+			if ctx.Err() == nil {
+				return false
+			}
+			if !c.isClosed() {
+				c.setStatus(statusIdle, "Testcases stopped")
+				c.AppendLog("[test] stopped")
+			}
+			return true
 		}
 		fail := func(msg string) {
 			c.setStatus(statusErr, "Testcases not run")
@@ -74,15 +93,15 @@ func (c *Controller) RunTestcases(src string) {
 			return
 		}
 
-		buildCtx, cancel := context.WithTimeout(baseCtx, defaultBuildTimeout)
-		defer cancel()
+		buildCtx, cancelBuild := context.WithTimeout(ctx, defaultBuildTimeout)
+		defer cancelBuild()
 		br, err := backend.Build(buildCtx, plan.Req)
 		defer func() {
 			if br != nil {
 				_ = br.Cleanup()
 			}
 		}()
-		if c.isClosed() {
+		if stopped() {
 			return
 		}
 		if err != nil {
@@ -94,8 +113,8 @@ func (c *Controller) RunTestcases(src string) {
 
 		passed := 0
 		for _, tc := range cases {
-			res, err := toolchain.RunTestcase(baseCtx, br.BinaryPath, tc, plan.WorkDir, timeout)
-			if c.isClosed() {
+			res, err := toolchain.RunTestcase(ctx, br.BinaryPath, plan.Args, tc, plan.WorkDir, timeout)
+			if stopped() {
 				return
 			}
 			switch {
@@ -123,9 +142,12 @@ func (c *Controller) RunTestcases(src string) {
 // loadProjectTests loads the fixtures in dir inside root. A missing directory
 // holds no testcases.
 func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
-	abs, _, err := workspace.SafeJoin(root, dir)
-	if err != nil {
-		return nil, err
+	abs := root
+	if dir != "." { // SafeJoin accepts only paths below root
+		var err error
+		if abs, _, err = workspace.SafeJoin(root, dir); err != nil {
+			return nil, err
+		}
 	}
 	cases, err := toolchain.LoadTestcases(abs)
 	if errors.Is(err, fs.ErrNotExist) {

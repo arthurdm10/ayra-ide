@@ -128,6 +128,13 @@ func TestFormatHeadlessText(t *testing.T) {
 	if !strings.Contains(idle, "== diagnostics ==") || strings.Count(idle, "==") != 2 || strings.Contains(idle, "stop:") {
 		t.Fatalf("idle output:\n%s", idle)
 	}
+	unmapped := stoppedState()
+	unmapped.ActiveLine = 0
+	unmapped.Debug.RIP = 0x401000
+	unmappedOut := FormatHeadlessText(unmapped)
+	if !strings.Contains(unmappedOut, "stop: 0x401000 breakpoint-hit\n") || strings.Contains(unmappedOut, "prog.s:0") {
+		t.Fatalf("unmapped output:\n%s", unmappedOut)
+	}
 }
 
 // A failed read keeps the previous region in the state; it must not be

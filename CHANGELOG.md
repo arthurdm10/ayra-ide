@@ -92,6 +92,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `Run Testcases` passes the project's `args`, can be ended with `Stop`, and accepts `"tests_dir": "."`; long lines in its verdicts are cut to the text around the difference.
+- `--headless` and `--dump`: stdin comes from a file, so reading past its end returns 0 every time; `--until-exit` goes straight to the exit (including `int 0x80`) and keeps the program's output; a rejected resume is reported at once.
+- `--grade` grades symlinked and upper-case file names, prints the whole build log of a failed build, and cleans up on `Ctrl+C` or `SIGTERM`.
+- `Run`, `Run Testcases` and `--grade` kill the processes a program leaves running when it ends.
+- The size report no longer lists the linker's own symbols.
 - Watchpoints on registers or `$` variables (such as `$rsp`) are rejected instead of silently becoming slow software watchpoints; any expression GDB downgrades to a software watchpoint is removed with an error, so the `N / 4 DR` badge counts hardware watchpoints only.
 - Crash explainer now tells execute faults (fault address equals RIP) from data faults: a jump or `ret` into `.rodata` or to address 0 is reported as such, and `---p` guard pages are reported as inaccessible instead of as non-executable.
 - Memory writes, register, flag, SIMD lane edits and Set Next Instruction now refresh Stack and Disassembly, drop stale instruction boundaries, keep the original signal/syscall/crash context, and no longer re-log the stop in the Console.

@@ -97,4 +97,13 @@ func TestMemoryPendingUntilNewRegionRead(t *testing.T) {
 	}
 	close(gate)
 	waitUntil(t, 2*time.Second, "committed", func() bool { return !ctrl.Snapshot().MemoryPending })
+
+	ctrl.StopDebug()
+	if ctrl.Snapshot().MemoryPending {
+		t.Fatal("MemoryPending stayed true after StopDebug")
+	}
+	ctrl.JumpMemory("0x2000")
+	if ctrl.Snapshot().MemoryPending {
+		t.Fatal("MemoryPending became true while idle")
+	}
 }

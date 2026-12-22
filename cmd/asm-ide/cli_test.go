@@ -19,14 +19,19 @@ func cli(t *testing.T, args ...string) (code int, handled bool, path, stdout, st
 }
 
 func TestRunCLIWindowMode(t *testing.T) {
-	for _, args := range [][]string{{}, {"prog.s"}} {
-		_, handled, path, _, _ := cli(t, args...)
-		want := ""
-		if len(args) > 0 {
-			want = args[0]
-		}
-		if handled || path != want {
-			t.Errorf("%v: handled %v, path %q", args, handled, path)
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"prog.s"}, "prog.s"},
+		{[]string{"--doctor=false", "prog.s"}, "prog.s"},
+		{[]string{"--headless=false", "prog.s"}, "prog.s"},
+	}
+	for _, tc := range cases {
+		_, handled, path, _, _ := cli(t, tc.args...)
+		if handled || path != tc.want {
+			t.Errorf("%v: handled %v, path %q, want %q", tc.args, handled, path, tc.want)
 		}
 	}
 }
@@ -50,7 +55,13 @@ func TestRunCLIUsageErrors(t *testing.T) {
 		{[]string{"--headless", "p.s", "--steps", "1"}, []string{"before"}},
 		{[]string{"--steps", "1", "p.s"}, []string{"--steps", "--headless"}},
 		{[]string{"--headless", "--timeout", "-1", "p.s"}, []string{"--timeout"}},
+		{[]string{"--headless", "--mem-len", "-1", "p.s"}, []string{"--mem-len"}},
+		{[]string{"--headless", "--mem-len", "9000", "p.s"}, []string{"--mem-len", "4096"}},
+		{[]string{"--grade", "--tests", "t", "--mem", "buf", "dir"}, []string{"--mem", "--dump"}},
+		{[]string{"--grade", "--tests", "t", "--mem-len", "8", "dir"}, []string{"--mem-len", "--dump"}},
 		{[]string{"--headless", "--stdin", "/no/such/file", "p.s"}, []string{"/no/such/file"}},
+		{[]string{"--doctor", "--steps", "1"}, []string{"--steps", "--doctor"}},
+		{[]string{"--doctor", "prog.s"}, []string{"prog.s", "--doctor"}},
 	}
 	for _, tc := range cases {
 		code, handled, _, stdout, stderr := cli(t, tc.args...)

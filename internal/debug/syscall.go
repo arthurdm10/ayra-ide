@@ -167,20 +167,9 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 		s.bpMu.Lock()
 		hasPersistent := s.syscallCatchNum != ""
 		if !hasPersistent {
-			_ = s.takeLastCreatedBP()
-			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-			rec, err := s.conn.command(ctx, `-interpreter-exec console "tcatch syscall"`)
-			cancel()
-			if err != nil {
+			if _, err := s.tempSyscallCatchLocked(""); err != nil {
 				s.bpMu.Unlock()
 				return "", "", fmt.Errorf("continue until syscall: %w", err)
-			}
-			tempNum := s.takeLastCreatedBP()
-			if tempNum == "" {
-				tempNum = extractField(rec.Line, "number")
-			}
-			if tempNum != "" {
-				s.tempCallBPs = append(s.tempCallBPs, tempNum)
 			}
 		}
 		s.bpMu.Unlock()
@@ -189,6 +178,70 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 		s.gatherMu.Unlock()
 		return "-exec-continue", "", nil
 	})
+}
+
+// tempSyscallCatchLocked adds a temporary catchpoint for the space-separated
+// syscall numbers (all syscalls when empty), removed at the next stop, and
+// returns its number, or "" when GDB did not report one. The caller holds bpMu.
+func (s *gdbSession) tempSyscallCatchLocked(syscalls string) (string, error) {
+	_ = s.takeLastCreatedBP()
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(strings.TrimSpace("tcatch syscall "+syscalls)))
+	if err != nil {
+		return "", err
+	}
+	num := s.takeLastCreatedBP()
+	if num == "" {
+		num = extractField(rec.Line, "number")
+	}
+	if num != "" {
+		s.tempCallBPs = append(s.tempCallBPs, num)
+	}
+	return num, nil
+}
+
+// exitCatch is one way for a program to exit: the syscall numbers, and the
+// condition that tells them from the same numbers in another syscall ABI.
+type exitCatch struct{ syscalls, cond string }
+
+// ContinueUntilExit resumes execution until the entry of a syscall that ends
+// the program, letting GDB skip every other syscall by itself.
+func (e *GDBEngine) ContinueUntilExit() error {
+	if len(exitCatches) == 0 {
+		return errors.ErrUnsupported
+	}
+	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		if err := s.catchExits(); err != nil {
+			s.clearTempCallBPs(context.Background())
+			return "", "", fmt.Errorf("continue until exit: %w", err)
+		}
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by Continue until Exit")
+		s.gatherMu.Unlock()
+		return "-exec-continue", "", nil
+	})
+}
+
+func (s *gdbSession) catchExits() error {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	for _, c := range exitCatches {
+		num, err := s.tempSyscallCatchLocked(c.syscalls)
+		if err != nil {
+			return err
+		}
+		if num == "" {
+			return errors.New("GDB reported no catchpoint number")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, err = s.conn.command(ctx, "-break-condition "+num+" "+c.cond)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ContinueUntilCall sets temporary breakpoints on call/callq instructions in

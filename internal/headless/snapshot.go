@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
+	"strings"
 	"time"
 
 	"asm-ide/internal/app"
@@ -40,6 +40,12 @@ func (o SnapshotOptions) check(deps Deps) error {
 	}
 	if kind := kindFor(o.Path, o.Assembler); !deps.has(kind) {
 		return fmt.Errorf("assembler %q is not available", kind)
+	}
+	if deps.Engine == nil || !deps.Engine.Available() {
+		return errors.New("debugger is not available")
+	}
+	if err := checkMemLen(o.MemLen); err != nil {
+		return err
 	}
 	if slices.ContainsFunc(o.Breaks, func(l int) bool { return l < 1 }) {
 		return errors.New("breakpoint lines start at 1")
@@ -92,59 +98,42 @@ func capture(ctx context.Context, opts SnapshotOptions, deps Deps) (app.StateSna
 	ctx, cancel := withDefault(ctx, opts.Timeout, defaultSnapshotTimeout)
 	defer cancel()
 
-	s := newSession(deps)
-	feedCtx, stopFeed := context.WithCancel(ctx)
-	fed := make(chan error, 1)
-	var feeder sync.WaitGroup
-	defer func() {
-		stopFeed()
-		s.ctrl.Close() // unblocks a feeder stuck on a full terminal
-		feeder.Wait()
-	}()
+	stdin, err := stdinFile(opts.Stdin)
+	if err != nil {
+		return app.StateSnapshot{}, fmt.Errorf("program input: %w", err)
+	}
+	defer func() { _ = os.Remove(stdin) }()
 
-	snap, err := s.drive(ctx, opts, func() {
-		feeder.Go(func() { fed <- s.feed(feedCtx, opts.Stdin) })
-	})
-	if opts.MemExpr == "" {
+	s := newSession(deps)
+	defer s.ctrl.Close()
+	s.ctrl.SetDebugStdin(stdin)
+
+	snap, err := s.drive(ctx, opts)
+	if strings.TrimSpace(opts.MemExpr) == "" {
 		snap.MemoryRegion, snap.MemoryError = debug.MemoryRegion{}, ""
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = errors.New("timed out")
 	}
-	select {
-	case ferr := <-fed:
-		if err == nil && ferr != nil {
-			err = fmt.Errorf("send input: %w", ferr)
-		}
-	default: // the program stopped without reading all of it
-	}
 	return snap, err
 }
 
-// feed writes the program's input, then end-of-file, so a read past the input
-// returns 0 instead of blocking.
-func (s session) feed(ctx context.Context, stdin []byte) error {
-	// A terminal's ^D only ends input at the start of a line; after a partial
-	// line the first one just delivers the line.
-	eofs := "\x04"
-	if len(stdin) > 0 && stdin[len(stdin)-1] != '\n' {
-		eofs = "\x04\x04"
+// stdinFile writes data to a temporary file for the debugger to redirect stdin
+// from. The caller removes it.
+func stdinFile(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "asm-ide-stdin-")
+	if err != nil {
+		return "", err
 	}
-	data := append(slices.Clone(stdin), eofs...)
-	for len(data) > 0 && ctx.Err() == nil {
-		n, err := s.ctrl.SendConsoleBytes(data[:min(len(data), 1024)])
-		data = data[n:]
-		switch {
-		case errors.Is(err, app.ErrNoProgram):
-			return nil // it exited without reading everything
-		case err != nil && !errors.Is(err, os.ErrDeadlineExceeded):
-			return err
-		}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
 	}
-	return nil
+	return filepath.Abs(f.Name())
 }
 
-func (s session) drive(ctx context.Context, opts SnapshotOptions, startInput func()) (app.StateSnapshot, error) {
+func (s session) drive(ctx context.Context, opts SnapshotOptions) (app.StateSnapshot, error) {
 	if err := s.open(ctx, opts.Path, kindFor(opts.Path, opts.Assembler)); err != nil {
 		return s.ctrl.Snapshot(), err
 	}
@@ -164,7 +153,6 @@ func (s session) drive(ctx context.Context, opts SnapshotOptions, startInput fun
 	if snap.DebugState != app.DebugStopped {
 		return snap, fmt.Errorf("build or launch failed: %s", snap.StatusText)
 	}
-	startInput()
 
 	// advance issues one resume command and waits for the stop it causes.
 	advance := func(command func()) error {
@@ -172,10 +160,16 @@ func (s session) drive(ctx context.Context, opts SnapshotOptions, startInput fun
 		command()
 		var werr error
 		snap, werr = s.waitFor(ctx, func(st app.StateSnapshot) bool {
-			return st.DebugState == app.DebugIdle || (st.DebugState == app.DebugStopped && st.StopSeq > seq)
+			return st.DebugState == app.DebugIdle || (st.DebugState == app.DebugStopped && (st.StopSeq > seq || st.ResumeError != ""))
 		})
-		if werr == nil && snap.DebugState == app.DebugIdle {
+		switch {
+		case werr != nil:
+		case snap.DebugState == app.DebugIdle:
 			werr = errors.New("the program ended before the requested stop")
+		case snap.ResumeError != "":
+			s.settle(ctx) // the old stop can come back before its reason does
+			snap = s.ctrl.Snapshot()
+			werr = fmt.Errorf("resume the program: %s", snap.ResumeError)
 		}
 		return werr
 	}
@@ -183,26 +177,32 @@ func (s session) drive(ctx context.Context, opts SnapshotOptions, startInput fun
 	switch {
 	case opts.UntilExit:
 		for !atExit(snap.Debug) && snap.Debug.Crash == nil {
-			if err := advance(s.ctrl.ContinueUntilSyscall); err != nil {
+			if err := advance(s.ctrl.ContinueUntilExit); err != nil {
 				return snap, err
 			}
 		}
-	case len(breaks) > 0 && !slices.Contains(breaks, snap.ActiveLine):
+	case len(breaks) > 0 && (snap.ActiveTabID != docID || !slices.Contains(breaks, snap.ActiveLine)):
 		if err := advance(func() { s.ctrl.StepDebug("continue") }); err != nil {
 			return snap, err
 		}
 	}
 	for range opts.Steps {
+		if snap.Debug.Crash != nil {
+			break
+		}
 		if err := advance(func() { s.ctrl.StepDebug("si") }); err != nil {
 			return snap, err
 		}
 	}
 
-	if opts.MemExpr != "" {
+	if expr := strings.TrimSpace(opts.MemExpr); expr != "" {
 		s.ctrl.SetMemoryLength(cmp.Or(opts.MemLen, 128))
-		s.ctrl.JumpMemory(opts.MemExpr)
+		s.ctrl.JumpMemory(expr)
 		if snap, err = s.waitFor(ctx, func(st app.StateSnapshot) bool { return !st.MemoryPending }); err != nil {
 			return snap, err
+		}
+		if snap.DebugState == app.DebugIdle {
+			return snap, errors.New("the program ended during memory read")
 		}
 	}
 	s.settle(ctx)
@@ -232,9 +232,8 @@ func (s session) open(ctx context.Context, path string, kind toolchain.Kind) err
 	return nil
 }
 
-// atExit reports whether d is the stop at the entry of exit or exit_group, the
-// last moment registers and memory are readable.
+// atExit reports whether d is the stop of ContinueUntilExit: nothing else
+// catches syscalls here.
 func atExit(d debug.Snapshot) bool {
-	sc := d.Syscall
-	return sc != nil && sc.Phase == "entry" && (sc.Number == 60 || sc.Number == 231)
+	return d.Syscall != nil && d.Syscall.Phase == "entry"
 }

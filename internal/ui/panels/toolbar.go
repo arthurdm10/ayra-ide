@@ -83,7 +83,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if snap.DebugState == app.DebugIdle && !snap.ProgramRunning {
+			if snap.DebugState == app.DebugIdle && !snap.ProgramRunning && !snap.TestsRunning {
 				return layout.Dimensions{}
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -98,7 +98,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 						func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
 							return layout.Inset{Top: unit.Dp(5), Bottom: unit.Dp(5), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.SyscallCatch, snap.Debug.StepOut, snap.RecordStatus)
+								return s.layoutDebugControls(gtx, snap.DebugState, snap.ProgramRunning, snap.TestsRunning, snap.SyscallCatch, snap.Debug.StepOut, snap.RecordStatus)
 							})
 						},
 					)
@@ -111,9 +111,10 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 // layoutDebugControls shows only the debug actions valid in state: stepping
 // while stopped, Interrupt while running, and Stop in any active state. A
 // Run's executing program (programRunning, DebugState idle) gets Interrupt
-// (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it.
-func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
-	if state == app.DebugIdle && !programRunning {
+// (^C) and Stop too, since with run_timeout_sec 0 nothing else ends it. Run
+// Testcases (testsRunning) gets only Stop: its programs have no terminal.
+func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, programRunning, testsRunning, syscallCatch bool, stepOut debug.StepOutState, rec debug.RecordStatus) layout.Dimensions {
+	if state == app.DebugIdle && !programRunning && !testsRunning {
 		return layout.Dimensions{}
 	}
 	p := s.th.Palette
@@ -149,8 +150,10 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 			button(&s.btnRevStep, "←Step", revFg), gap,
 			button(&s.btnRevNext, "←Next", revFg), gap,
 			button(&s.btnRevCont, "←Cont", revFg), gap)
-	case app.DebugRunning, app.DebugIdle: // DebugIdle here means a Run executes
-		children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
+	case app.DebugRunning, app.DebugIdle:
+		if state == app.DebugRunning || programRunning {
+			children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
+		}
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)

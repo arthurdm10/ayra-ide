@@ -18,6 +18,8 @@ Results go to stdout and messages to stderr.
 | `1` | The program, build or a testcase failed |
 | `2` | Usage or I/O error |
 
+`Ctrl+C` or `SIGTERM` ends the run early: the program is killed and its build directory removed.
+
 ## `--headless FILE`
 
 Builds `FILE`, runs it under GDB and prints one snapshot. The file's directory is opened as the workspace, so its [`.asmide.json`](configuration.md#project-configuration-asmidejson) applies.
@@ -37,7 +39,7 @@ With none of `--break`, `--steps` and `--until-exit`, the snapshot is the state 
 
 A breakpoint on a line without an instruction binds to the next one. If that is the program's first instruction, as with a break on the `_start:` label line, the run has already passed it and ends without stopping: give the instruction's own line, or no `--break` for the entry state.
 
-The exit code is `1` when the build or launch fails, the run times out, the program crashes, or it ends before the requested stop. The snapshot at that moment is still written; a build failure lists its `diagnostics`.
+The exit code is `1` when the build or launch fails, the run times out, the program crashes, it ends before the requested stop, or the debugger cannot resume it. The snapshot at that moment is still written; a build failure lists its `diagnostics`.
 
 ### Snapshot Schema
 
@@ -58,14 +60,16 @@ The exit code is `1` when the build or launch fails, the run times out, the prog
 | `flags` | array | `name`, `set` |
 | `stack` | array | `offset` from RSP, `address`, `value`, `symbol` (omitted when empty) |
 | `memory` | object | `expr`, `address`, `bytes`, `error`; present only with `--mem` |
-| `diagnostics` | array | `file`, `line`, `col`, `severity` (`error` or `warning`), `message` |
-| `console` | array | Console lines, including program output and echoed input |
+| `diagnostics` | array | `file` (relative to the workspace, or the assembler's path for a file outside it), `line`, `col`, `severity` (`error` or `warning`), `message` |
+| `console` | array | Console lines, including program output |
 
 64-bit values (`value`, `address`) are strings of `0x` plus 16 lowercase hex digits, because JSON numbers lose precision above 2^53. `bytes` is one string with two hex digits per byte and `??` for a byte that could not be read.
 
 ## `--grade --tests TESTS_DIR PROGRAMS_DIR`
 
-Builds every `.s`, `.S`, `.asm` and `.nasm` file directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` in that directory does not affect the graded build, but `--dump` debugs through the workspace, which applies it: with build flags, `args` or `link_libc` set, the dumped program can differ from the graded one. A build failure or a timeout is that program's result; grading continues.
+> **Warning: programs are not sandboxed.** Every program runs on your machine with your user's access: it can read, change or delete your files and use the network. The time limit and output cap do not prevent this. Run untrusted submissions only in a throwaway container or virtual machine with no network and no personal files. The same applies to `--headless` and `Run Testcases`, which also run the program.
+
+Builds every `.s`, `.asm` and `.nasm` file (in any letter case, symlinks included) directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` in that directory does not affect the graded build, but `--dump` debugs through the workspace, which applies it: with build flags, `args` or `link_libc` set, the dumped program can differ from the graded one. A build failure or a timeout is that program's result; grading continues. Programs run without arguments, and processes they leave running are killed when the case ends.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -73,7 +77,7 @@ Builds every `.s`, `.S`, `.asm` and `.nasm` file directly in `PROGRAMS_DIR` as a
 | `--timeout SEC` | `5` | Limit per testcase |
 | `--format` | `json` | `json` or `text` |
 | `--dump` | off | Add each case's final registers and memory |
-| `--mem EXPR`, `--mem-len N` | none, `128` | Memory section of the dump |
+| `--mem EXPR`, `--mem-len N` | none, `128` | Memory section of the dump; only with `--dump` |
 
 ### Testcases
 
@@ -86,7 +90,7 @@ A failed case's `diff` joins these with `; `:
 | `timed out after 5s` | Nothing else is compared |
 | `output exceeded 1 MiB` | Stdout is not compared |
 | `stdout: missing final newline` / `unexpected final newline` | The only difference |
-| `stdout line N: expected "a", got "b"` | First differing line (`end of output` for a missing side) |
+| `stdout line N: expected "a", got "b"` | First differing line (`end of output` for a missing side); a long line is cut to the text around the difference, with `...` at each cut |
 | `exit code: expected 0, got -1 (killed by a signal)` | Wrong exit status |
 
 ### Report Schema
@@ -97,12 +101,13 @@ A failed case's `diff` joins these with `; `:
 
 Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) and symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.asmide.json` does not affect the build.
 
-Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent. The IDE command `Show Size Report` prints the same tables in the Console.
+Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent, and the linker's own `__bss_start`, `_edata` and `_end` are not listed. The IDE command `Show Size Report` prints the same tables in the Console.
 
 ## Limits
 
-- Under the debugger (`--headless`, `--dump`) stdin is typed into a terminal: a line longer than 4095 bytes is cut, control characters such as `^C` and `^D` act as keys, and input is echoed into `console`.
-- `--until-exit` and `--dump` stop at every system call, so a program that makes thousands of them needs a larger `--timeout`.
+- Under the debugger (`--headless`, `--dump`) stdin is a file, while stdout and stderr are a terminal.
+- `--until-exit` and `--dump` make GDB check every system call, so a program that makes many thousands of them may need a larger `--timeout`.
+- An exit through `int 0x80` is caught too, but `console` names the call by its 64-bit number (`write` for 32-bit `exit`).
 - Stdout and stderr are each capped at 1 MiB; the console keeps the last 400 lines.
 - A memory dump is at most 4096 bytes.
 - The "final state" is the entry of `exit` / `exit_group`, or the crash stop.

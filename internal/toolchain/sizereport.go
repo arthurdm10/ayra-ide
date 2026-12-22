@@ -39,7 +39,7 @@ type SizeReport struct {
 // Assemblers record no size for code labels, so a symbol's size is the
 // distance to the next symbol or the end of its section; alignment padding
 // counts toward the symbol before it. A "parent.local" label is part of its
-// parent.
+// parent, and the linker's own boundary symbols are left out.
 func AnalyzeSizes(binaryPath string) (SizeReport, error) {
 	r := SizeReport{Schema: 1, Sections: []SectionSize{}, Symbols: []SymbolSize{}}
 	f, err := elf.Open(binaryPath)
@@ -78,13 +78,16 @@ func AnalyzeSizes(binaryPath string) (SizeReport, error) {
 	return r, nil
 }
 
+// linkerSymbols are the section boundary marks ld adds to every binary.
+var linkerSymbols = []string{"__bss_start", "_edata", "_end"}
+
 // sectionSymbols sizes the named symbols of the section at index idx.
 func sectionSymbols(syms []elf.Symbol, idx elf.SectionIndex, sec *elf.Section) []SymbolSize {
 	var in []elf.Symbol
 	names := map[string]bool{}
 	for _, s := range syms {
 		typ := elf.ST_TYPE(s.Info)
-		if s.Name == "" || s.Section != idx || typ == elf.STT_SECTION || typ == elf.STT_FILE ||
+		if s.Name == "" || slices.Contains(linkerSymbols, s.Name) || s.Section != idx || typ == elf.STT_SECTION || typ == elf.STT_FILE ||
 			s.Value < sec.Addr || s.Value >= sec.Addr+sec.Size {
 			continue
 		}

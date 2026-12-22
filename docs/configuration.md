@@ -209,7 +209,8 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
   "args": ["--verbose", "input.txt"],
   "extra_asm_flags": ["-w+all"],
   "extra_link_flags": ["-z", "noexecstack"],
-  "link_libc": false
+  "link_libc": false,
+  "tests_dir": "tests"
 }
 ```
 
@@ -220,15 +221,15 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `assembler` | `string` | `""` (inherit) | `"gas"` or `"nasm"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
 | `entry_file` | `string` | `""` | Workspace-relative path to the main source file. Opened on folder load (when no specific file is targeted) and built automatically when an `.inc` header tab is active (using its open buffer if dirty). |
 | `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as` or `nasm` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
-| `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run` and GDB `-exec-arguments` (preserved verbatim, including empty strings). |
+| `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run`, `Run Testcases` and GDB `-exec-arguments` (preserved verbatim, including empty strings). |
 | `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
-| `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty. |
+| `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
 
 ### Testcase Layout
 
-Each `NAME.out` file in the tests directory is one testcase: the expected stdout, compared byte for byte. `NAME.in` (optional) is fed to stdin and `NAME.exit` (optional, `0`–`255`, default `0`) is the expected exit code. Every case runs for at most `toolchain.run_timeout_sec` seconds, or 10 s when that is `0`. Output over 1 MiB fails the case.
+Each `NAME.out` file in the tests directory is one testcase: the expected stdout, compared byte for byte. `NAME.in` (optional) is fed to stdin and `NAME.exit` (optional, `0`–`255`, default `0`) is the expected exit code. Every case runs for at most `toolchain.run_timeout_sec` seconds, or 10 s when that is `0`. Output over 1 MiB fails the case. `Stop` ends a running batch.
 
 ### Path Containment
 

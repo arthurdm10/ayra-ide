@@ -194,7 +194,7 @@ func TestFormatExecArguments(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := formatExecArguments(tc.args)
+			got, err := formatExecArguments(tc.args, "")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("formatExecArguments(%#v): expected error, got %q", tc.args, got)
@@ -208,6 +208,16 @@ func TestFormatExecArguments(t *testing.T) {
 				t.Fatalf("formatExecArguments(%#v): got %q, want %q", tc.args, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFormatExecArgumentsStdin(t *testing.T) {
+	got, err := formatExecArguments([]string{"a b"}, "/tmp/it's")
+	if want := `-exec-arguments 'a b' <'/tmp/it'\''s'`; err != nil || got != want {
+		t.Fatalf("got %q, %v, want %q", got, err, want)
+	}
+	if _, err := formatExecArguments(nil, "/tmp/a\nb"); err == nil {
+		t.Fatal("newline in the stdin path accepted")
 	}
 }
 

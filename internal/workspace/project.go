@@ -109,8 +109,8 @@ func SafeJoin(root, rel string) (absPath, cleanRel string, err error) {
 //
 // Unsupported assembler names, escaping entry files, and escaping or absolute
 // include paths are dropped with human-readable warnings rather than failing.
-// IncludePaths permits "." for the workspace root and deduplicates entries in
-// order. ExtraAsmFlags and ExtraLinkFlags drop blank elements while Args is
+// TestsDir and IncludePaths permit "." for the workspace root, and IncludePaths
+// is deduplicated in order. ExtraAsmFlags and ExtraLinkFlags drop blank elements while Args is
 // preserved verbatim because empty arguments can be intentional.
 func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []string) {
 	out := cfg.Clone()
@@ -138,7 +138,7 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 
 	tests := strings.TrimSpace(out.TestsDir)
 	if tests != "" {
-		cleanTests, err := normalizeRelativePath(root, hasRoot, tests)
+		cleanTests, err := normalizeRelativeDir(root, hasRoot, tests)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("invalid tests_dir %q in %s: %v", out.TestsDir, ProjectFileName, err))
 			tests = ""
@@ -154,21 +154,10 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 		if trimmed == "" {
 			continue
 		}
-		if err := validateRawRelative(trimmed); err != nil {
+		norm, err := normalizeRelativeDir(root, hasRoot, trimmed)
+		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("invalid include_path %q in %s: %v", raw, ProjectFileName, err))
 			continue
-		}
-
-		var norm string
-		if filepath.Clean(trimmed) == "." {
-			norm = "."
-		} else {
-			cleanInc, err := normalizeRelativePath(root, hasRoot, trimmed)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("invalid include_path %q in %s: %v", raw, ProjectFileName, err))
-				continue
-			}
-			norm = cleanInc
 		}
 
 		if !slices.Contains(cleanIncludes, norm) {
@@ -295,6 +284,16 @@ func validateRawRelative(rel string) error {
 		return fmt.Errorf("%w: absolute path %q", ErrPathOutsideRoot, rel)
 	}
 	return nil
+}
+
+func normalizeRelativeDir(root string, hasRoot bool, rel string) (string, error) {
+	if err := validateRawRelative(rel); err != nil {
+		return "", err
+	}
+	if filepath.Clean(rel) == "." {
+		return ".", nil
+	}
+	return normalizeRelativePath(root, hasRoot, rel)
 }
 
 func normalizeRelativePath(root string, hasRoot bool, rel string) (string, error) {

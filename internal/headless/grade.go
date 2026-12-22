@@ -72,6 +72,9 @@ func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr 
 	if opts.Format != "" && opts.Format != "json" && opts.Format != "text" {
 		return usage(stderr, "format must be json or text, not %q", opts.Format)
 	}
+	if err := checkMemLen(opts.MemLen); err != nil {
+		return usage(stderr, "%v", err)
+	}
 	if opts.ProgramsDir == "" {
 		return usage(stderr, "no programs directory given")
 	}
@@ -79,12 +82,15 @@ func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr 
 	if err != nil {
 		return usage(stderr, "%v", err)
 	}
-	programs, err := findPrograms(dir)
+	programs, err := findPrograms(dir, stderr)
 	if err != nil {
 		return usage(stderr, "%v", err)
 	}
 	if len(programs) == 0 {
 		return usage(stderr, "no assembly programs in %s", opts.ProgramsDir)
+	}
+	if opts.TestsDir == "" {
+		return usage(stderr, "no tests directory given")
 	}
 	cases, err := toolchain.LoadTestcases(filepath.Clean(opts.TestsDir))
 	if err != nil {
@@ -97,6 +103,9 @@ func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr 
 		if kind := kindFor(name, opts.Assembler); !deps.has(kind) {
 			return usage(stderr, "assembler %q is not available", kind)
 		}
+	}
+	if opts.Dump && (deps.Engine == nil || !deps.Engine.Available()) {
+		return usage(stderr, "debugger is not available")
 	}
 
 	report := GradeReport{Schema: app.HeadlessSchema, TotalPrograms: len(programs)}
@@ -131,17 +140,24 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// findPrograms lists the assembly files directly in dir, sorted by name.
-func findPrograms(dir string) ([]string, error) {
+// findPrograms lists the assembly files directly in dir, sorted by name. A
+// directory or device named like one is reported on stderr. A broken symlink is
+// listed, so it is graded as a build failure instead of disappearing.
+func findPrograms(dir string, stderr io.Writer) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Type().IsRegular() && slices.Contains([]string{".s", ".S", ".asm", ".nasm"}, filepath.Ext(e.Name())) {
-			names = append(names, e.Name())
+		if !slices.Contains([]string{".s", ".asm", ".nasm"}, strings.ToLower(filepath.Ext(e.Name()))) {
+			continue
 		}
+		if info, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && !info.Mode().IsRegular() {
+			_, _ = fmt.Fprintf(stderr, "asm-ide: skipped %s: not a regular file\n", e.Name())
+			continue
+		}
+		names = append(names, e.Name())
 	}
 	return names, nil
 }
@@ -171,7 +187,10 @@ func gradeProgram(ctx context.Context, opts GradeOptions, deps Deps, dir, name s
 		timeout = defaultCaseTimeout
 	}
 	for _, tc := range cases {
-		res, err := toolchain.RunTestcase(ctx, br.BinaryPath, tc, dir, timeout)
+		res, err := toolchain.RunTestcase(ctx, br.BinaryPath, nil, tc, dir, timeout)
+		if ctx.Err() != nil {
+			return p
+		}
 		if err != nil {
 			res = toolchain.TestResult{Name: tc.Name, ExitCode: -1, WantExit: tc.WantExit, Diff: err.Error()}
 		}
@@ -195,6 +214,9 @@ func gradeProgram(ctx context.Context, opts GradeOptions, deps Deps, dir, name s
 				MemLen:    opts.MemLen,
 				Timeout:   timeout,
 			}, deps)
+			if ctx.Err() != nil {
+				return p
+			}
 			if err != nil {
 				c.FinalError = err.Error()
 			} else {
@@ -225,8 +247,10 @@ func formatGrades(r GradeReport) string {
 	var b strings.Builder
 	for _, p := range r.Programs {
 		if !p.BuildOK {
-			first, _, _ := strings.Cut(p.BuildLog, "\n")
-			fmt.Fprintf(&b, "%s  BUILD FAILED\n  %s\n", p.File, first)
+			fmt.Fprintf(&b, "%s  BUILD FAILED\n", p.File)
+			for line := range strings.Lines(p.BuildLog) {
+				fmt.Fprintf(&b, "  %s\n", strings.TrimSuffix(line, "\n"))
+			}
 			continue
 		}
 		verdict := "FAIL"

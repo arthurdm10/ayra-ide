@@ -73,6 +73,14 @@ func newSession(deps Deps) session {
 	return session{ctrl: ctrl, wake: wake}
 }
 
+// checkMemLen accepts 0 for the default length.
+func checkMemLen(n int) error {
+	if n < 0 || n > app.MaxMemoryLen {
+		return fmt.Errorf("mem-len must be 1 to %d, not %d", app.MaxMemoryLen, n)
+	}
+	return nil
+}
+
 func usage(stderr io.Writer, format string, args ...any) int {
 	_, _ = fmt.Fprintf(stderr, "asm-ide: "+format+"\n", args...)
 	return exitUsage

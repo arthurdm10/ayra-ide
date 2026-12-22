@@ -289,6 +289,7 @@ type LaunchSpec struct {
 	Args               []string // optional command-line arguments passed to the debugged binary
 	WorkDir            string   // optional working directory for the debugged binary
 	TTY                string   // inferior terminal path for -inferior-tty-set; "" = GDB's own
+	StdinPath          string   // absolute path of a file the program reads as stdin; "" = TTY
 	Syntax             string   // "intel" or "att" for disassembly-flavor; "" = "att"
 	StopAtMain         bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
 	RecordMaxInsns     int      // optional override for GDB `record full insn-number-max`; 0 = GDB default (200000)
@@ -373,6 +374,12 @@ type Engine interface {
 	SetSyscallCatch(enabled bool) error
 	// ContinueUntilSyscall resumes execution until the next syscall entry/return.
 	ContinueUntilSyscall() error
+	// ContinueUntilExit resumes execution until the program is about to exit,
+	// the last stop at which registers and memory are readable. That stop has a
+	// Syscall with Phase "entry". A signal or a persistent syscall catchpoint
+	// can stop it earlier. Fails with errors.ErrUnsupported where exits cannot
+	// be caught.
+	ContinueUntilExit() error
 	// ContinueUntilCall sets temporary breakpoints at call instructions in the
 	// current function and resumes execution.
 	ContinueUntilCall() error

@@ -11,10 +11,10 @@ import (
 	"asm-ide/internal/debug"
 )
 
-const (
-	defaultMemoryReadLen = 128
-	maxMemoryReadLen     = 4096
-)
+const defaultMemoryReadLen = 128
+
+// MaxMemoryLen is the most bytes one memory view or dump can read.
+const MaxMemoryLen = 4096
 
 // ResolveAddressExpr parses a register/hex/decimal address expression against
 // snap. Bare symbol identifiers return needsEngine=true so the caller can
@@ -139,7 +139,7 @@ func (c *Controller) JumpMemory(expr string) {
 // 1..4096. It applies from the next read.
 func (c *Controller) SetMemoryLength(n int) {
 	c.mu.Lock()
-	c.memLen = min(max(n, 1), maxMemoryReadLen)
+	c.memLen = min(max(n, 1), MaxMemoryLen)
 	c.mu.Unlock()
 }
 

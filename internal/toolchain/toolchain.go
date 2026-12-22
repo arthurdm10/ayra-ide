@@ -135,7 +135,8 @@ func Run(parent context.Context, binaryPath string, timeout time.Duration) (*Run
 // each of stdout and stderr along with the process exit code. Non-zero exit
 // codes and execution timeouts are reported in RunResult rather than as Go
 // errors; errors indicate parent cancellation or failure to start or wait on
-// the binary.
+// the binary. Processes the program started and left running are killed when it
+// ends.
 func RunArgs(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration) (*RunResult, error) {
 	return runCaptured(parent, binaryPath, args, workDir, nil, timeout)
 }
@@ -200,12 +201,20 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 		cmd.Dir = workDir
 	}
 	cmd.WaitDelay = runWaitDelay
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	ownProcessGroup(cmd)
 	if err := setup(cmd); err != nil {
 		return nil, fmt.Errorf("exec binary: %w", err)
 	}
 
 	err := cmd.Run()
 	res := &RunResult{Duration: time.Since(start)}
+	if cmd.Process != nil {
+		_ = killProcessGroup(cmd) // children the program left running
+	}
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+		err = nil // the program exited 0; only a child still held its output open
+	}
 
 	if err != nil {
 		if errors.Is(context.Cause(ctx), errRunTimeout) {

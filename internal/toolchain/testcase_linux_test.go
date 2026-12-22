@@ -1,6 +1,9 @@
 package toolchain_test
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +34,7 @@ func TestRunInputFeedsStdin(t *testing.T) {
 
 func runCase(t *testing.T, src string, tc toolchain.Testcase, timeout time.Duration) toolchain.TestResult {
 	t.Helper()
-	res, err := toolchain.RunTestcase(t.Context(), buildGAS(t, src).BinaryPath, tc, "", timeout)
+	res, err := toolchain.RunTestcase(t.Context(), buildGAS(t, src).BinaryPath, nil, tc, "", timeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,4 +93,43 @@ func TestRunTestcaseSignalExit(t *testing.T) {
 	if res.Pass || !strings.Contains(res.Diff, "got -1 (killed by a signal)") {
 		t.Fatalf("%+v", res)
 	}
+}
+
+// The parent exits 0 at once; its child would run until killed.
+func TestRunTestcaseKillsForkedChild(t *testing.T) {
+	br := buildGAS(t, `.intel_syntax noprefix
+.global _start
+_start:
+    mov eax, 57
+    syscall
+    test eax, eax
+1:  jz 1b
+    mov eax, 60
+    xor edi, edi
+    syscall
+`)
+	res, err := toolchain.RunTestcase(t.Context(), br.BinaryPath, nil, toolchain.Testcase{Name: "fork"}, "", 5*time.Second)
+	if err != nil || !res.Pass {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	// Killing is asynchronous in the kernel.
+	for range 100 {
+		if !isRunning(t, br.BinaryPath) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the forked child is still running")
+}
+
+func isRunning(t *testing.T, binary string) bool {
+	t.Helper()
+	links, err := filepath.Glob("/proc/[0-9]*/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(links, func(l string) bool {
+		target, err := os.Readlink(l)
+		return err == nil && target == binary
+	})
 }

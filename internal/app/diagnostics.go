@@ -13,6 +13,7 @@ import (
 // share one canonical view.
 type Diagnostic struct {
 	DocID    string // document to open; "" when the file is outside the workspace
+	File     string // path as the assembler reported it; names the file when DocID is ""
 	Line     int    // 1-based
 	Col      int    // 1-based; 0 when unknown
 	Severity toolchain.Severity
@@ -112,6 +113,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 			}
 			diags = append(diags, Diagnostic{
 				DocID:    docID,
+				File:     td.File,
 				Line:     td.Line,
 				Col:      td.Col,
 				Severity: td.Severity,

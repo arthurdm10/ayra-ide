@@ -792,6 +792,9 @@ func TestProjectConfigTestsDir(t *testing.T) {
 	if err != nil || len(warnings) != 0 || got.TestsDir != "cases" {
 		t.Fatalf("got %+v, %v, %v", got, warnings, err)
 	}
+	if got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: "./"}); got.TestsDir != "." || len(warnings) != 0 {
+		t.Errorf("root: %q, %v", got.TestsDir, warnings)
+	}
 	for _, bad := range []string{"../x", "/etc"} {
 		got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: bad})
 		if got.TestsDir != "" || len(warnings) != 1 || !strings.Contains(warnings[0], "tests_dir") {

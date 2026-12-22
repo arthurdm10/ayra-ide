@@ -379,6 +379,10 @@ func (e *fakeDebugEngine) ContinueUntilSyscall() error {
 	e.record("continue-to-syscall")
 	return nil
 }
+func (e *fakeDebugEngine) ContinueUntilExit() error {
+	e.record("continue-to-exit")
+	return nil
+}
 func (e *fakeDebugEngine) ContinueUntilCall() error {
 	e.record("continue-to-call")
 	return nil

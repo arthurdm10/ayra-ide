@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,9 +181,16 @@ func TestRunSnapshotConsoleHasProgramOutput(t *testing.T) {
 
 func TestRunSnapshotCrash(t *testing.T) {
 	src := ".intel_syntax noprefix\n.global _start\n_start:\n    ud2\n"
-	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "c.s", src), UntilExit: true})
+	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "c.s", src), UntilExit: true, Steps: 1})
 	if code != 1 || h.Signal != "SIGILL" || h.State != "stopped" {
 		t.Fatalf("exit %d, %+v", code, h)
+	}
+}
+
+func TestRunSnapshotBlankMemExpr(t *testing.T) {
+	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "p.s", addProg), MemExpr: "   "})
+	if code != 0 || h.Memory != nil {
+		t.Fatalf("exit %d, memory %+v", code, h.Memory)
 	}
 }
 
@@ -235,6 +243,8 @@ func TestRunSnapshotUsageErrors(t *testing.T) {
 	good := writeSource(t, "p.s", addProg)
 	noNASM := realDeps()
 	noNASM.Backends = noNASM.Backends[:0]
+	noEngine := realDeps()
+	noEngine.Engine = nil
 	cases := map[string]struct {
 		opts SnapshotOptions
 		deps Deps
@@ -245,6 +255,9 @@ func TestRunSnapshotUsageErrors(t *testing.T) {
 		"format":         {SnapshotOptions{Path: good, Format: "xml"}, realDeps()},
 		"assembler":      {SnapshotOptions{Path: good, Assembler: "masm"}, realDeps()},
 		"no backend":     {SnapshotOptions{Path: good}, noNASM},
+		"no debugger":    {SnapshotOptions{Path: good}, noEngine},
+		"mem-len":        {SnapshotOptions{Path: good, MemLen: -1}, realDeps()},
+		"mem-len max":    {SnapshotOptions{Path: good, MemLen: 4097}, realDeps()},
 		"break":          {SnapshotOptions{Path: good, Breaks: []int{0}}, realDeps()},
 		"steps":          {SnapshotOptions{Path: good, Steps: -1}, realDeps()},
 		"exit and break": {SnapshotOptions{Path: good, UntilExit: true, Breaks: []int{4}}, realDeps()},
@@ -255,4 +268,132 @@ func TestRunSnapshotUsageErrors(t *testing.T) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out.String(), errOut.String())
 		}
 	}
+}
+
+// Every read past the input returns 0, as it does from a pipe.
+func TestRunSnapshotReadsPastEndOfInput(t *testing.T) {
+	src := `.intel_syntax noprefix
+.global _start
+_start:
+    sub rsp, 16
+    mov ebx, 5
+    xor r12d, r12d
+1:  xor eax, eax
+    xor edi, edi
+    mov rsi, rsp
+    mov edx, 1
+    syscall
+    add r12, rax
+    dec ebx
+    jnz 1b
+    mov rdi, r12
+    mov eax, 60
+    syscall
+`
+	for stdin, want := range map[string]app.Hex64{"": 0, "a": 1, "\x03\x04": 2} {
+		h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "e.s", src), Stdin: []byte(stdin), UntilExit: true})
+		if code != 0 || reg(t, h, "rdi") != want {
+			t.Errorf("stdin %q: exit %d, rdi %d, want %d", stdin, code, reg(t, h, "rdi"), want)
+		}
+	}
+}
+
+// writeLoop prints "x\n" 60 times with one syscall each, then runs end.
+func writeLoop(end string) string {
+	return `.intel_syntax noprefix
+.global _start
+_start:
+    mov ebx, 60
+1:  mov eax, 1
+    mov edi, 1
+    lea rsi, [rip + msg]
+    mov edx, 2
+    syscall
+    dec ebx
+    jnz 1b
+` + end + `
+msg: .ascii "x\n"
+`
+}
+
+func countLines(lines []string, want string) (n int) {
+	for _, l := range lines {
+		if l == want {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRunSnapshotUntilExitKeepsProgramOutput(t *testing.T) {
+	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "w.s", writeLoop("mov eax, 60\n xor edi, edi\n syscall")), UntilExit: true})
+	if n := countLines(h.Console, "│ x"); code != 0 || n != 60 {
+		t.Fatalf("exit %d, %d output lines of 60: %q", code, n, h.Console)
+	}
+}
+
+// The 32-bit exit is number 1, which is write for the 64-bit instruction.
+func TestRunSnapshotUntilExitInt80(t *testing.T) {
+	for _, nr := range []string{"1", "252"} {
+		h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "i.s", writeLoop("mov eax, "+nr+"\n mov ebx, 9\n int 0x80")), UntilExit: true})
+		if code != 0 || h.State != "stopped" || reg(t, h, "rbx") != 9 {
+			t.Fatalf("int 0x80 exit %s: exit %d, %+v", nr, code, h)
+		}
+	}
+}
+
+// A program that ends before the stop still has its whole console.
+func TestRunSnapshotEndedEarlyHasFinalLines(t *testing.T) {
+	src := writeLoop("mov eax, 60\n mov edi, 7\n syscall\n nop")
+	path := writeSource(t, "w.s", src)
+	for range 10 {
+		h, code := runJSON(t, SnapshotOptions{Path: path, Breaks: []int{15}})
+		if code != 1 || countLines(h.Console, "│ x") != 60 || countLines(h.Console, "[debug] exited with code 7") != 1 {
+			t.Fatalf("exit %d, console %q", code, h.Console)
+		}
+	}
+}
+
+func TestRunSnapshotDiagnosticOutsideWorkspace(t *testing.T) {
+	ext := writeSource(t, "ext.s", "bogus rax\n")
+	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "m.s", ".include \""+ext+"\"\n")})
+	if code != 1 || len(h.Diagnostics) == 0 || h.Diagnostics[0].File != ext || h.Diagnostics[0].Line != 1 {
+		t.Fatalf("exit %d, diagnostics %+v", code, h.Diagnostics)
+	}
+}
+
+type brokenResume struct{ debug.Engine }
+
+func (brokenResume) Continue() error { return errors.New("cannot insert breakpoint") }
+
+func TestRunSnapshotReportsFailedResume(t *testing.T) {
+	deps := realDeps()
+	deps.Engine = brokenResume{deps.Engine}
+	var out, errOut bytes.Buffer
+	start := time.Now()
+	code := RunSnapshot(t.Context(), SnapshotOptions{Path: writeSource(t, "p.s", addProg), Breaks: []int{6}, Timeout: 30 * time.Second}, deps, &out, &errOut)
+	if code != 1 || !strings.Contains(errOut.String(), "cannot insert breakpoint") || time.Since(start) > 15*time.Second {
+		t.Fatalf("exit %d after %s: %s", code, time.Since(start), errOut.String())
+	}
+}
+
+// GDB itself rejects this one: the breakpoint address cannot be written.
+func TestRunSnapshotReportsResumeRejectedByGDB(t *testing.T) {
+	deps := realDeps()
+	deps.Engine = badBreakpoint{deps.Engine}
+	var out, errOut bytes.Buffer
+	start := time.Now()
+	code := RunSnapshot(t.Context(), SnapshotOptions{Path: writeSource(t, "p.s", addProg), Breaks: []int{6}, Timeout: 30 * time.Second}, deps, &out, &errOut)
+	if code != 1 || !strings.Contains(errOut.String(), "resume the program: ") || time.Since(start) > 15*time.Second {
+		t.Fatalf("exit %d after %s: %s", code, time.Since(start), errOut.String())
+	}
+}
+
+type badBreakpoint struct{ debug.Engine }
+
+func (e badBreakpoint) Continue() error {
+	if err := e.EvalConsole("break *0x10"); err != nil {
+		return err
+	}
+	return e.Engine.Continue()
 }

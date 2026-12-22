@@ -77,11 +77,12 @@ func LoadTestcases(dir string) ([]Testcase, error) {
 	return cases, nil
 }
 
-// RunTestcase runs binaryPath once with tc's stdin and compares the result.
+// RunTestcase runs binaryPath once with args and tc's stdin and compares the
+// result.
 // A wrong, slow or crashing program is a failed TestResult; the error is for a
 // binary that could not be run or a cancelled ctx.
-func RunTestcase(ctx context.Context, binaryPath string, tc Testcase, workDir string, timeout time.Duration) (TestResult, error) {
-	run, err := RunInput(ctx, binaryPath, nil, workDir, tc.Stdin, timeout)
+func RunTestcase(ctx context.Context, binaryPath string, args []string, tc Testcase, workDir string, timeout time.Duration) (TestResult, error) {
+	run, err := RunInput(ctx, binaryPath, args, workDir, tc.Stdin, timeout)
 	if err != nil {
 		return TestResult{}, err
 	}
@@ -116,7 +117,31 @@ func RunTestcase(ctx context.Context, binaryPath string, tc Testcase, workDir st
 	return res, nil
 }
 
-// DiffOutput describes the first difference between want and got, or "".
+const (
+	diffLineMax = 200 // longest line DiffOutput quotes whole, in bytes
+	diffBefore  = 40  // bytes kept before the difference in a longer one
+)
+
+// quoteNear quotes line, cutting a long one to diffLineMax bytes around offset
+// at and marking each cut with "...".
+func quoteNear(line []byte, at int) string {
+	if len(line) <= diffLineMax {
+		return strconv.Quote(string(line))
+	}
+	start := max(0, min(at-diffBefore, len(line)-diffLineMax))
+	end := start + diffLineMax
+	q := strconv.Quote(string(line[start:end]))
+	if start > 0 {
+		q = "..." + q
+	}
+	if end < len(line) {
+		q += "..."
+	}
+	return q
+}
+
+// DiffOutput describes the first difference between want and got, or "". Long
+// lines are cut to the text around the difference.
 func DiffOutput(want, got []byte) string {
 	if bytes.Equal(want, got) {
 		return ""
@@ -133,11 +158,22 @@ func DiffOutput(want, got []byte) string {
 		wantEnd, gotEnd := len(want) == 0, len(got) == 0
 		switch {
 		case wantEnd:
-			return fmt.Sprintf("stdout line %d: expected end of output, got %q", n, g)
+			return fmt.Sprintf("stdout line %d: expected end of output, got %s", n, quoteNear(g, 0))
 		case gotEnd:
-			return fmt.Sprintf("stdout line %d: expected %q, got end of output", n, w)
+			return fmt.Sprintf("stdout line %d: expected %s, got end of output", n, quoteNear(w, 0))
 		case !bytes.Equal(w, g) || wantNL != gotNL:
-			return fmt.Sprintf("stdout line %d: expected %q, got %q", n, w, g)
+			if bytes.Equal(w, g) { // show the newline that differs
+				if wantNL {
+					w = append(bytes.Clone(w), '\n')
+				} else {
+					g = append(bytes.Clone(g), '\n')
+				}
+			}
+			at := 0
+			for at < min(len(w), len(g)) && w[at] == g[at] {
+				at++
+			}
+			return fmt.Sprintf("stdout line %d: expected %s, got %s", n, quoteNear(w, at), quoteNear(g, at))
 		}
 		want, got = wantRest, gotRest
 	}

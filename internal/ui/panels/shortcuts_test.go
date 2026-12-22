@@ -137,6 +137,7 @@ func (e *stubDebugEngine) ContinueUntilSyscall() error {
 	e.stopped()
 	return nil
 }
+func (e *stubDebugEngine) ContinueUntilExit() error { e.stopped(); return nil }
 func (e *stubDebugEngine) ContinueUntilCall() error {
 	e.contCalls.Add(1)
 	e.stopped()

@@ -19,6 +19,8 @@ func TestDiffOutput(t *testing.T) {
 		{"1\n2\n", "1\n", `stdout line 2: expected "2", got end of output`},
 		{"1\n", "1\n2\n", `stdout line 2: expected end of output, got "2"`},
 		{"1\n\n", "1\n", `stdout line 2: expected "", got end of output`},
+		{"a\nb", "a\nb\nc", `stdout line 2: expected "b", got "b\n"`},
+		{"a\nb\nc", "a\nb", `stdout line 2: expected "b\n", got "b"`},
 	}
 	for _, c := range cases {
 		if got := toolchain.DiffOutput([]byte(c.want), []byte(c.got)); got != c.diff {
@@ -72,5 +74,20 @@ func TestLoadTestcasesEmptyDir(t *testing.T) {
 	}
 	if _, err := toolchain.LoadTestcases(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Fatal("missing directory: want error")
+	}
+}
+
+func TestDiffOutputCutsLongLines(t *testing.T) {
+	zeros := strings.Repeat("\x00", 1_000_000)
+	for name, c := range map[string]struct{ want, got, show string }{
+		"start":   {"42", zeros, `expected "42", got "\x00`},
+		"middle":  {zeros + "a" + zeros, zeros + "b" + zeros, `b\x00`},
+		"end":     {zeros + "a", zeros, `a"`},
+		"newline": {zeros + "\n", zeros + "\nx", `got "x"`},
+	} {
+		d := toolchain.DiffOutput([]byte(c.want), []byte(c.got))
+		if len(d) > 2000 || !strings.Contains(d, c.show) {
+			t.Errorf("%s: %d bytes, lacks %q: %.300s", name, len(d), c.show, d)
+		}
 	}
 }

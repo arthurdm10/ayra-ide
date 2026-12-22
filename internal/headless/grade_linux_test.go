@@ -126,8 +126,11 @@ func TestRunGradeUsageErrors(t *testing.T) {
 		"missing programs": {ProgramsDir: "testdata/nope", TestsDir: gradeTests},
 		"empty programs":   {ProgramsDir: t.TempDir(), TestsDir: gradeTests},
 		"no programs dir":  {TestsDir: gradeTests},
+		"no tests dir":     {ProgramsDir: gradePrograms},
 		"no testcases":     {ProgramsDir: gradePrograms, TestsDir: t.TempDir()},
 		"format":           {ProgramsDir: gradePrograms, TestsDir: gradeTests, Format: "xml"},
+		"mem-len":          {ProgramsDir: gradePrograms, TestsDir: gradeTests, MemLen: -1},
+		"mem-len max":      {ProgramsDir: gradePrograms, TestsDir: gradeTests, MemLen: 4097},
 		"assembler":        {ProgramsDir: gradePrograms, TestsDir: gradeTests, Assembler: "masm"},
 	}
 	for name, opts := range cases {
@@ -135,5 +138,58 @@ func TestRunGradeUsageErrors(t *testing.T) {
 		if code := RunGrade(context.Background(), opts, realDeps(), &out, &errOut); code != 2 || out.Len() != 0 || errOut.Len() == 0 {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out.String(), errOut.String())
 		}
+	}
+	noEngine := realDeps()
+	noEngine.Engine = nil
+	var out, errOut bytes.Buffer
+	if code := RunGrade(context.Background(), GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests, Dump: true}, noEngine, &out, &errOut); code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "debugger") {
+		t.Errorf("dump without debugger: exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+}
+
+func TestRunGradeCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var out, errOut bytes.Buffer
+	code := RunGrade(ctx, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests}, realDeps(), &out, &errOut)
+	if code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "context canceled") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+}
+
+func TestRunGradeListsEverySubmission(t *testing.T) {
+	dir := onlyOK(t)
+	target, err := filepath.Abs(filepath.Join(gradePrograms, "ok.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, to := range map[string]string{"link.s": target, "gone.s": filepath.Join(dir, "nope")} {
+		if err := os.Symlink(to, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "UPPER.ASM"), []byte("bogus rax\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder.s"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := RunGrade(t.Context(), GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"}, realDeps(), &out, &errOut)
+	for _, want := range []string{"UPPER.ASM  BUILD FAILED\n", "gone.s  BUILD FAILED\n", "link.s  2/2  PASS\n", "2/4 programs passed\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if code != 1 || !strings.Contains(errOut.String(), "skipped folder.s") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	}
+}
+
+func TestRunGradeTextShowsAssemblerError(t *testing.T) {
+	dir := filepath.Dir(writeSource(t, "bad.s", "nop\nfrobnicate %rax\n"))
+	out, _ := grade(t, GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"})
+	if !strings.Contains(out, "bad.s:2: ") || !strings.Contains(out, "frobnicate") {
+		t.Fatalf("no error line in:\n%s", out)
 	}
 }

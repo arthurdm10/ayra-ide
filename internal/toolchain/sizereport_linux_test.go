@@ -116,3 +116,18 @@ func TestFormatSizeReport(t *testing.T) {
 		t.Errorf("tail = %q", lines)
 	}
 }
+
+func TestAnalyzeSizesSkipsLinkerSymbols(t *testing.T) {
+	br := buildGAS(t, ".bss\nbuf: .space 64\n.data\nd: .byte 1\n.text\n.global _start\n_start: nop\n")
+	r, err := toolchain.AnalyzeSizes(br.BinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range r.Symbols {
+		names = append(names, s.Name)
+	}
+	if slices.Sort(names); !slices.Equal(names, []string{"_start", "buf", "d"}) {
+		t.Fatalf("symbols = %q", names)
+	}
+}

@@ -147,6 +147,8 @@ type HeadlessDiagnostic struct {
 	Message  string `json:"message"`
 }
 
+// String returns the state's name. The names are the "state" values of
+// HeadlessSnapshot, so changing one requires a HeadlessSchema bump.
 func (d DebugState) String() string {
 	switch d {
 	case DebugStarting:
@@ -205,7 +207,7 @@ func NewHeadlessSnapshot(s StateSnapshot) HeadlessSnapshot {
 		h.Memory = &HeadlessMemory{Expr: s.MemoryExpr, Address: Hex64(m.Address), Bytes: HexBytes{Data: data, Valid: valid}, Error: s.MemoryError}
 	}
 	for _, d := range s.Diagnostics {
-		h.Diagnostics = append(h.Diagnostics, HeadlessDiagnostic{File: d.DocID, Line: d.Line, Col: d.Col, Severity: d.Severity.String(), Message: d.Message})
+		h.Diagnostics = append(h.Diagnostics, HeadlessDiagnostic{File: cmp.Or(d.DocID, d.File), Line: d.Line, Col: d.Col, Severity: d.Severity.String(), Message: d.Message})
 	}
 	return h
 }
@@ -215,7 +217,11 @@ func FormatHeadlessText(s StateSnapshot) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "assembler: %s\nsyntax: %s\nstate: %s\nstatus: %s\n", s.Assembler, s.DisasmFlavor, s.DebugState, s.StatusText)
 	if s.DebugState == DebugStopped {
-		fmt.Fprintf(&b, "stop: %s:%d %s\n", s.ActiveRelPath, s.ActiveLine, s.Debug.StopReason)
+		if s.ActiveLine > 0 {
+			fmt.Fprintf(&b, "stop: %s:%d %s\n", s.ActiveRelPath, s.ActiveLine, s.Debug.StopReason)
+		} else {
+			fmt.Fprintf(&b, "stop: 0x%x %s\n", s.Debug.RIP, s.Debug.StopReason)
+		}
 	}
 	section := func(title, body string) {
 		if body = strings.TrimRight(body, "\n"); body != "" {

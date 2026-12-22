@@ -374,12 +374,14 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 
 	// laidOut probes whether the toolbar lays out btn in state: the router
 	// keeps focus on a tag across a frame only if that frame registered it.
+	testsRunning := false
 	laidOut := func(state app.DebugState, running bool, btn *widget.Clickable) bool {
 		var router input.Router
 		var ops op.Ops
 		snap := ctrl.Snapshot()
 		snap.DebugState = state
 		snap.ProgramRunning = running
+		snap.TestsRunning = testsRunning
 		frame := func() {
 			ops.Reset()
 			shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
@@ -417,6 +419,12 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 		if got := laidOut(tt.state, tt.running, &shell.btnStop); got != tt.stopShow {
 			t.Errorf("state %d running %v: Stop laid out = %v, want %v", tt.state, tt.running, got, tt.stopShow)
 		}
+	}
+
+	// Run Testcases can be stopped but has no terminal to interrupt.
+	testsRunning = true
+	if !laidOut(app.DebugIdle, false, &shell.btnStop) || laidOut(app.DebugIdle, false, &shell.btnInterrupt) {
+		t.Error("testcases running: want Stop without Interrupt")
 	}
 }
 

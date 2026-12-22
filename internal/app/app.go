@@ -93,6 +93,7 @@ type StateSnapshot struct {
 	MemoryError        string             // non-empty when MemoryExpr failed to resolve
 	MemoryPending      bool               // a read newer than MemoryRegion / MemoryError is in flight
 	StopSeq            uint64             // +1 on every stop that is not a "refresh"
+	ResumeError        string             // why the last StepDebug or ContinueUntil command did not resume the program; "" when it did
 	Busy               bool
 	DebugState         DebugState
 	DebugAvail         bool
@@ -131,6 +132,9 @@ type StateSnapshot struct {
 	// ProgramRunning is true while a Run's binary executes; console input
 	// and Interrupt then go to it.
 	ProgramRunning bool
+	// TestsRunning is true while Run Testcases builds and runs; StopDebug ends
+	// it. Its programs have no terminal, so there is nothing to interrupt.
+	TestsRunning bool
 
 	WorkspaceRoot string
 	WorkspaceName string
@@ -203,6 +207,8 @@ type Controller struct {
 	memDone       uint64 // memSeq of the last committed read
 	memLen        int
 	stopSeq       uint64
+	resumeErr     string
+	debugStdin    string // see SetDebugStdin
 	busy          bool
 	debugState    DebugState
 	statusKind    string
@@ -245,6 +251,7 @@ type Controller struct {
 	// (which ends it); otherwise to the debug session.
 	console      *consoleSession
 	runCancel    context.CancelFunc // cancels the executing Run; nil otherwise
+	testCancel   context.CancelFunc // cancels the executing Run Testcases; nil otherwise
 	progLineOpen bool               // the last log line is an unfinished program line
 
 	ws           *workspace.Manager
@@ -464,8 +471,9 @@ func (c *Controller) Snapshot() StateSnapshot {
 		MemoryGroup:        c.memGroup,
 		MemoryASCII:        c.memASCII,
 		MemoryError:        c.memErr,
-		MemoryPending:      c.memDone != c.memSeq,
+		MemoryPending:      c.debugState == DebugStopped && c.memDone != c.memSeq,
 		StopSeq:            c.stopSeq,
+		ResumeError:        c.resumeErr,
 		Busy:               c.busy,
 		DebugState:         c.debugState,
 		DebugAvail:         c.debugAvail,
@@ -503,6 +511,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Unsaved:            c.unsavedPromptLocked(),
 
 		ProgramRunning:  c.runCancel != nil,
+		TestsRunning:    c.testCancel != nil,
 		RefSymbol:       c.refSymbol,
 		References:      slices.Clone(c.references),
 		RefVersion:      c.refVersion,
@@ -613,12 +622,16 @@ func (c *Controller) AppendLog(lines ...string) {
 	}
 
 	c.mu.Lock()
-	c.logs = append(c.logs, lines...)
-	c.progLineOpen = false
-	c.trimLogsLocked()
+	c.appendLogLocked(lines...)
 	c.mu.Unlock()
 
 	c.notify()
+}
+
+func (c *Controller) appendLogLocked(lines ...string) {
+	c.logs = append(c.logs, lines...)
+	c.progLineOpen = false
+	c.trimLogsLocked()
 }
 
 // trimLogsLocked caps the log at maxLogLines, dropping the oldest lines.

@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"asm-ide/internal/app"
 	"asm-ide/internal/headless"
 )
 
@@ -57,7 +60,9 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	var modes, options []string
 	fs.Visit(func(f *flag.Flag) {
 		if _, isMode := modeFlags[f.Name]; isMode {
-			modes = append(modes, "--"+f.Name)
+			if f.Value.String() == "true" {
+				modes = append(modes, "--"+f.Name)
+			}
 		} else {
 			options = append(options, f.Name)
 		}
@@ -71,8 +76,6 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 		return fail("--%s needs a mode such as --headless", options[0])
 	case len(modes) == 0:
 		return 0, false, fs.Arg(0)
-	case *doctor:
-		return runDoctor(stdout), true, ""
 	}
 
 	for _, name := range options {
@@ -80,14 +83,30 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 			return fail("--%s does not apply to %s", name, modes[0])
 		}
 	}
+	if *doctor {
+		if fs.NArg() > 0 {
+			return fail("unexpected argument %q for --doctor", fs.Arg(0))
+		}
+		return runDoctor(stdout), true, ""
+	}
 	if fs.Arg(0) == "" {
 		return fail("%s needs a source file or directory", modes[0])
 	}
 	if *timeout < 0 {
 		return fail("--timeout must not be negative")
 	}
+	if *memLen < 0 || *memLen > app.MaxMemoryLen {
+		return fail("--mem-len must be 1 to %d", app.MaxMemoryLen)
+	}
+
+	// Cancelling lets each mode kill its program and remove its build
+	// directory. A second signal ends the process at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+
 	if *size {
-		return headless.RunSize(context.Background(), headless.SizeOptions{
+		return headless.RunSize(ctx, headless.SizeOptions{
 			Path:      fs.Arg(0),
 			Assembler: *assembler,
 			Format:    *format,
@@ -97,7 +116,10 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 		if *tests == "" {
 			return fail("--grade needs --tests DIR")
 		}
-		return headless.RunGrade(context.Background(), headless.GradeOptions{
+		if !*dump && (slices.Contains(options, "mem") || slices.Contains(options, "mem-len")) {
+			return fail("--mem and --mem-len need --dump in --grade")
+		}
+		return headless.RunGrade(ctx, headless.GradeOptions{
 			ProgramsDir: fs.Arg(0),
 			TestsDir:    *tests,
 			Assembler:   *assembler,
@@ -134,5 +156,5 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 		}
 		opts.Stdin = data
 	}
-	return headless.RunSnapshot(context.Background(), opts, deps, stdout, stderr), true, ""
+	return headless.RunSnapshot(ctx, opts, deps, stdout, stderr), true, ""
 }

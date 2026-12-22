@@ -134,3 +134,43 @@ func TestShowSizeReportLogsTables(t *testing.T) {
 		t.Fatalf("build directory left behind: %v, %v", left, err)
 	}
 }
+
+func TestRunTestcasesInWorkspaceRoot(t *testing.T) {
+	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{".asmide.json": `{"tests_dir":"."}`, "c.out": "hi\n"}))
+	if s.StatusText != "Testcases: 1/1 passed" {
+		t.Fatalf("status = %q %q", s.StatusText, testLines(s.Logs))
+	}
+}
+
+func TestRunTestcasesPassesProjectArgs(t *testing.T) {
+	const exitArgc = ".global _start\n_start:\n mov (%rsp), %rdi\n mov $60, %eax\n syscall\n"
+	s := runTestcases(t, testWorkspace(t, exitArgc, map[string]string{
+		".asmide.json": `{"args":["5","6"]}`,
+		"tests/a.out":  "",
+		"tests/a.exit": "3",
+	}))
+	if s.StatusText != "Testcases: 1/1 passed" {
+		t.Fatalf("status = %q %q", s.StatusText, testLines(s.Logs))
+	}
+}
+
+func TestStopDebugEndsTestcases(t *testing.T) {
+	ctrl := testWorkspace(t, ".global _start\n_start: jmp _start\n", map[string]string{"tests/a.out": "", "tests/b.out": ""})
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	ctrl.RunTestcases(ctrl.Snapshot().ActiveContent)
+	waitUntil(t, 10*time.Second, "program built", func() bool {
+		built, _ := filepath.Glob(filepath.Join(tmp, "*", "main"))
+		return len(built) > 0
+	})
+	if s := ctrl.Snapshot(); !s.TestsRunning || s.ProgramRunning {
+		t.Fatalf("TestsRunning %v, ProgramRunning %v", s.TestsRunning, s.ProgramRunning)
+	}
+	ctrl.InterruptDebug() // no terminal to interrupt
+	ctrl.StopDebug()
+	waitUntil(t, 5*time.Second, "batch stopped", func() bool { return !ctrl.Snapshot().Busy })
+	s := ctrl.Snapshot()
+	if s.TestsRunning || s.StatusText != "Testcases stopped" || !slices.Equal(testLines(s.Logs), []string{"[test] stopped"}) {
+		t.Fatalf("TestsRunning %v, status %q, lines %q", s.TestsRunning, s.StatusText, testLines(s.Logs))
+	}
+}

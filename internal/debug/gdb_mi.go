@@ -251,9 +251,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
 	var execArgsCmd string
-	if len(spec.Args) > 0 {
+	if len(spec.Args) > 0 || spec.StdinPath != "" {
 		var err error
-		execArgsCmd, err = formatExecArguments(spec.Args)
+		execArgsCmd, err = formatExecArguments(spec.Args, spec.StdinPath)
 		if err != nil {
 			return nil, err
 		}
@@ -2013,15 +2013,23 @@ func miExecArg(s string) (string, error) {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 }
 
-// formatExecArguments builds a `-exec-arguments` MI command string for args.
-func formatExecArguments(args []string) (string, error) {
-	quoted := make([]string, len(args))
+// formatExecArguments builds a `-exec-arguments` MI command string for args,
+// with the shell redirecting stdin from stdinPath when that is set.
+func formatExecArguments(args []string, stdinPath string) (string, error) {
+	quoted := make([]string, len(args), len(args)+1)
 	for i, arg := range args {
 		q, err := miExecArg(arg)
 		if err != nil {
 			return "", fmt.Errorf("arg %d: %w", i, err)
 		}
 		quoted[i] = q
+	}
+	if stdinPath != "" {
+		q, err := miExecArg(stdinPath)
+		if err != nil {
+			return "", fmt.Errorf("stdin path: %w", err)
+		}
+		quoted = append(quoted, "<"+q)
 	}
 	return "-exec-arguments " + strings.Join(quoted, " "), nil
 }
