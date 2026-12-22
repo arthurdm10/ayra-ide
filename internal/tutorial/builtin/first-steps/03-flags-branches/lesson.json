@@ -1,0 +1,248 @@
+{
+  "id": "flags-branches",
+  "title": "Flags and branches",
+  "summary": "Predict what a compare does to the flags and whether a jump is taken, then fix a program that picks the wrong value.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "flags",
+      "title": "Notes left by a compare",
+      "body_file": "steps/01-flags.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cmp-equal"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-flags",
+      "title": "Predict the flags",
+      "body_file": "steps/02-predict-flags.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cmp-equal"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@cmp-smaller"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "zf-equal",
+          "label": "Predict ZF after comparing 7 with 7",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@cmp-equal"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-equal"
+            },
+            "prompt": "rax and rbx both hold 7. What will ZF be after this cmp runs? Type 0 or 1.",
+            "answer": "value",
+            "expr": "($eflags >> 6) & 1",
+            "explain": "ZF is 1. The cmp computed 7 - 7, the result was zero, and ZF is 1 when the result is zero."
+          }
+        },
+        {
+          "id": "cf-smaller",
+          "label": "Predict CF after comparing 5 with 7",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@cmp-smaller"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-smaller"
+            },
+            "prompt": "rax holds 5 and rbx holds 7. What will CF be after this cmp runs? Type 0 or 1.",
+            "answer": "value",
+            "expr": "$eflags & 1",
+            "explain": "CF is 1. The cmp computed 5 - 7. As unsigned numbers 5 is smaller than 7, so the subtraction needed a borrow, and a borrow sets CF."
+          }
+        }
+      ],
+      "hints": [
+        "The instruction cmp a, b computes a - b. Do the subtraction first, then ask what each flag records about it.",
+        "ZF asks whether the result is zero. CF asks whether the first value is smaller than the second, both read as unsigned.",
+        "7 - 7 is zero, and 5 is smaller than 7. Each of those makes its flag 1."
+      ]
+    },
+    {
+      "id": "predict-jumps",
+      "title": "Predict the jumps",
+      "body_file": "steps/03-predict-jumps.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@before-jl"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@before-jb"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "jl-signed",
+          "label": "Predict the signed jump, jl",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@before-jl"
+            },
+            "prompt": "rax holds -1 and rbx holds 1. Will the jl on the next line be taken?",
+            "answer": "branch",
+            "explain": "The jump is taken. As signed numbers, -1 < 1. The result of -1 - 1 is -2, so SF is 1, and it fits, so OF is 0. The two differ, and that is what jl tests."
+          }
+        },
+        {
+          "id": "jb-unsigned",
+          "label": "Predict the unsigned jump, jb",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@before-jb"
+            },
+            "prompt": "The flags still come from comparing -1 with 1. Will the jb on the next line be taken?",
+            "answer": "branch",
+            "explain": "The jump is not taken. Read as unsigned, the bits of -1 are the largest 64-bit number, which is not below 1. The subtraction needed no borrow, so CF is 0, and jb jumps only when CF is 1."
+          }
+        }
+      ],
+      "hints": [
+        "Find each jump in the table and check whether it is a signed or an unsigned one.",
+        "For jl, ask whether -1 < 1. For jb, ask the same about the unsigned value of the same bits, 18446744073709551615.",
+        "-1 is less than 1, but 18446744073709551615 is not below 1. The two jumps give opposite answers."
+      ]
+    },
+    {
+      "id": "att",
+      "title": "The same code in AT&T syntax",
+      "body_file": "steps/04-att.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@before-jl"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "if-else",
+      "title": "From if to jump",
+      "body_file": "steps/05-if-else.md",
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "max",
+      "title": "Fix the larger-value program",
+      "body_file": "steps/06-max.md",
+      "highlights": [
+        {
+          "marker": "@max"
+        },
+        {
+          "marker": "@branch"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "at-branch",
+          "label": "Pause the debugger on the conditional jump",
+          "optional": true,
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@branch"
+            }
+          }
+        },
+        {
+          "id": "larger",
+          "label": "Run Tests passes: the program exits with the larger value, 91",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The jump skips the line that copies b into the result. In which case should that line be skipped?",
+        "The C code copies b when result < b. The jump has to test the opposite condition.",
+        "The opposite of < is >=, and the values are signed. On the line tagged @branch, replace jle with the signed jump for >=."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-22",
+      "used_for": "Definitions of the status flags (3.4.3.1) and the conditional jump table (Appendix B, Table B-1)."
+    },
+    {
+      "title": "Using as: AT&T Syntax versus Intel Syntax",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "archived": "https://web.archive.org/web/20261203072117/https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-22",
+      "used_for": "The reversed operand order and the % and $ prefixes of AT&T syntax."
+    },
+    {
+      "title": "CS107 Lecture 18: Assembly: Control Flow",
+      "author": "Stanford Computer Science (Cynthia Lee, Chris Gregg, Jerry Cain, Lisa Yan, Nick Troccoli and others)",
+      "url": "https://web.stanford.edu/class/archive/cs/cs107/cs107.1254/lectures/18/Lecture18.pdf",
+      "archived": "https://web.archive.org/web/20250328061004/https://web.stanford.edu/class/archive/cs/cs107/cs107.1254/lectures/18/Lecture18.pdf",
+      "license": "CC BY 2.5",
+      "accessed": "2026-12-22",
+      "used_for": "The rule for reading an AT&T cmp followed by a conditional jump, and the idea of testing the opposite of the C condition."
+    },
+    {
+      "title": "COS 217: x86-64 Condition Codes",
+      "author": "Robert M. Dondero, Jr., Princeton University",
+      "url": "https://www.cs.princeton.edu/courses/archive/spr18/cos217/precepts/15assemlang/conditioncodes.pdf",
+      "archived": "https://web.archive.org/web/20240930231243/https://www.cs.princeton.edu/courses/archive/spr18/cos217/precepts/15assemlang/conditioncodes.pdf",
+      "license": "All rights reserved (Copyright 2016 Robert M. Dondero, Jr.)",
+      "accessed": "2026-12-22",
+      "used_for": "Why jb tests the carry flag and jl compares the sign and overflow flags."
+    },
+    {
+      "title": "Dive into Systems, chapter 7.4: Conditional Control and Loops",
+      "author": "Suzanne J. Matthews, Tia Newhall, Kevin C. Webb",
+      "url": "https://diveintosystems.org/book/C7-x86_64/preliminaries.html",
+      "archived": "https://web.archive.org/web/20260609025012/https://diveintosystems.org/book/C7-x86_64/preliminaries.html",
+      "license": "CC BY-NC-ND 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of flag-prediction questions and of showing if/else as an inverted test plus a jump."
+    },
+    {
+      "title": "Program Flow Constructs (chapter 10, online x86-64 book, 2019 edition)",
+      "author": "Robert G. Plantz",
+      "url": "https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch10.html",
+      "archived": "https://web.archive.org/web/20260422105647/https://bob.cs.sonoma.edu/IntroCompOrg-x64/bookch10.html",
+      "license": "All rights reserved",
+      "accessed": "2026-12-22",
+      "used_for": "The debugging method: break on the conditional jump, inspect the operands, step once."
+    }
+  ]
+}

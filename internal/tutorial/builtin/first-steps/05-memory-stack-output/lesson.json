@@ -1,0 +1,348 @@
+{
+  "id": "memory-stack-output",
+  "title": "Memory, the stack and output",
+  "summary": "Read and write memory, watch the stack move, then fix a crash and print a line of text.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "sections",
+      "title": "Where data lives",
+      "body_file": "steps/01-sections.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "label": "numbers"
+        },
+        {
+          "file": "explore.s",
+          "label": "value"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "addresses",
+      "title": "An address or its contents",
+      "body_file": "steps/02-addresses.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@load"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@address"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-load",
+          "label": "Predict what the mov loads",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@load"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@address"
+            },
+            "prompt": "rbx is the address of numbers. What will rax hold after mov rax, [rbx + 8]?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 20. Each .quad takes 8 bytes, so 8 bytes past numbers is the second integer, and mov loads what is stored there."
+          }
+        },
+        {
+          "id": "predict-lea",
+          "label": "Predict what lea computes",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@address"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@one"
+            },
+            "prompt": "After lea rdx, [rbx + 8], what will rdx minus rbx be?",
+            "answer": "value",
+            "expr": "$rdx - $rbx",
+            "explain": "The difference is 8. lea put the address rbx + 8 in rdx and did not read memory, so the 20 stored there plays no part."
+          }
+        }
+      ],
+      "hints": [
+        "The integers in numbers are 8 bytes apart, and the first one is at offset 0.",
+        "mov gives you the integer stored at the address. lea gives you the address.",
+        "At offset 8 is the second integer, 20. For the lea, rdx becomes rbx + 8."
+      ]
+    },
+    {
+      "id": "index-size",
+      "title": "Indexes and sizes",
+      "body_file": "steps/03-index-size.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@index"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@byte"
+        }
+      ],
+      "focus_target": "memory",
+      "objectives": [
+        {
+          "id": "predict-index",
+          "label": "Predict the indexed load",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@index"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@byte"
+            },
+            "prompt": "rbx is the address of numbers and rcx is 1. What will rax hold after mov rax, [rbx + rcx*8 + 16]?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 40. The offset is 1*8 + 16 = 24 bytes, and 24 / 8 = 3, so this is the integer at index 3, the fourth one."
+          }
+        },
+        {
+          "id": "predict-byte",
+          "label": "Predict value after a one-byte store",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@byte"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@save"
+            },
+            "prompt": "value holds 0x1234. What will its 8 bytes hold, read as one number, after the byte 0xff is stored at value?",
+            "answer": "value",
+            "expr": "*(long*)&value",
+            "explain": "value is 0x12ff, or 4863. The lowest byte is stored first, so the store replaced 0x34 and left the other seven bytes alone."
+          }
+        }
+      ],
+      "hints": [
+        "Work out the offset first: rcx times 8, plus 16. Then divide by 8 to get the position in the list, counting from 0.",
+        "The label value is the address of the lowest byte, the one that holds 0x34.",
+        "The offset is 24, which is the fourth integer. In 0x1234, replace the 34 with ff."
+      ]
+    },
+    {
+      "id": "push",
+      "title": "Push onto the stack",
+      "body_file": "steps/04-push.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@push"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "predict-push",
+          "label": "Predict how far push moves rsp",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@push"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-push"
+            },
+            "prompt": "rbx holds a copy of rsp. After push 7, what will rbx minus rsp be?",
+            "answer": "value",
+            "expr": "$rbx - (long)$rsp",
+            "explain": "The difference is 8. push subtracted 8 from rsp and then stored the 7 there as an 8-byte value. rsp is now lower than rbx, so the result is positive."
+          }
+        }
+      ],
+      "hints": [
+        "rbx keeps the old address. Only rsp moves, and it moves down.",
+        "push makes room for one value, and a pushed value takes 8 bytes."
+      ]
+    },
+    {
+      "id": "pop",
+      "title": "Pop it back",
+      "body_file": "steps/05-pop.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@pop"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "predict-pop",
+          "label": "Predict what pop returns",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@pop"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-pop"
+            },
+            "prompt": "7 was pushed first and 9 second. What will rax hold after pop rax?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 9. pop loads from the top of the stack, and the last value pushed is on top. It then added 8 to rsp, so the 7 is on top now."
+          }
+        },
+        {
+          "id": "top-is-7",
+          "label": "Pause on pop rcx with 7 on top of the stack",
+          "check": {
+            "kind": "stopped_expr",
+            "expr": "*(long*)$rsp == 7",
+            "anchor": {
+              "file": "explore.s",
+              "marker": "@after-pop"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "pop takes the value that rsp points to, which is the first row of the Stack panel.",
+        "The last value pushed was 9. Once it is popped, the one below it is on top.",
+        "From the start of explore.s, press F10 until pop rcx is the marked line. It must not have run yet."
+      ]
+    },
+    {
+      "id": "crash",
+      "title": "Find the crash",
+      "body_file": "steps/06-crash.md",
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "at-store",
+          "label": "See the program crash on the store, in the debugger",
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@store"
+            },
+            "signal": "SIGSEGV"
+          },
+          "optional": true
+        },
+        {
+          "id": "store-works",
+          "label": "Pause after the store, with the digit 7 in msg",
+          "check": {
+            "kind": "stopped_expr",
+            "expr": "*((char*)&msg + 8) == 55"
+          }
+        }
+      ],
+      "hints": [
+        "The instruction that fails is a store to msg. Look at the section msg is in.",
+        "The .rodata section is read-only. msg needs a section that can be written and that keeps its starting text.",
+        "On the line tagged @section, change .rodata to .data. Then press F5 and step with F10 until the store has run."
+      ]
+    },
+    {
+      "id": "write",
+      "title": "Print the line",
+      "body_file": "steps/07-write.md",
+      "highlights": [
+        {
+          "marker": "@print"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "prints-sum",
+          "label": "Run Tests passes: the program prints 3 + 4 = 7",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "You need four registers set and then a syscall, in the same way as the exit call.",
+        "rsi needs the address of msg, so use lea with [rip + msg]. The count is msg_len.",
+        "Put 1 in rax, 1 in rdi, the address of msg in rsi with lea rsi, [rip + msg], and msg_len in rdx. Then add syscall."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "write(2) - Linux manual page",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/write.2.html",
+      "archived": "https://web.archive.org/web/20261217123030/https://man7.org/linux/man-pages/man2/write.2.html",
+      "license": "all rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The arguments and return value of the write system call, and the error for a bad address."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The direction the stack grows, the system call registers and error returns, and the rule in section A.2.1 that a system call destroys rcx and r11."
+    },
+    {
+      "title": "Using as: 80386 Memory References",
+      "author": "Free Software Foundation / GNU Binutils",
+      "url": "https://sourceware.org/binutils/docs/as/i386_002dMemory.html",
+      "archived": "https://web.archive.org/web/20261103122232/https://sourceware.org/binutils/docs/as/i386_002dMemory.html",
+      "license": "GFDL",
+      "accessed": "2026-12-22",
+      "used_for": "The parts of an Intel-syntax memory operand, the allowed scales and rip-relative addressing."
+    },
+    {
+      "title": "elf(5) - Linux manual page",
+      "author": "Jeroen Ruigrok van der Werven and the Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man5/elf.5.html",
+      "archived": "https://web.archive.org/web/20261221062134/https://man7.org/linux/man-pages/man5/elf.5.html",
+      "license": "BSD 2-clause-style (stated on the linked licence page)",
+      "accessed": "2026-12-22",
+      "used_for": "What .text, .data, .rodata and .bss hold and which of them are writable."
+    },
+    {
+      "title": "PUSH - x86 and amd64 instruction reference",
+      "author": "Félix Cloutier (extracted from Intel's manual)",
+      "url": "https://www.felixcloutier.com/x86/push",
+      "archived": "https://web.archive.org/web/20261024030441/https://www.felixcloutier.com/x86/push",
+      "license": "all rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The order of the two halves of push, and the fact that push accepts a constant."
+    },
+    {
+      "title": "x86 64 Assembly Tips & Tricks, version 0.1.2",
+      "author": "The CSF Course Staff (Max Hahn), Johns Hopkins University",
+      "url": "https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "archived": "https://web.archive.org/web/20260206173426/https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "license": "CC BY-SA 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of explaining sections by their permissions, and which mistakes with operand sizes and lea to warn about."
+    }
+  ]
+}

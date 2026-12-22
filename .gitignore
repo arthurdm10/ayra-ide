@@ -3,6 +3,7 @@
 *.exe
 *.out
 !**/testdata/**/*.out
+!internal/tutorial/builtin/**/*.out
 *.test
 
 # Coverage & profiles

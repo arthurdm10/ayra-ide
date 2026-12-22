@@ -1,0 +1,124 @@
+{
+  "id": "first-program",
+  "title": "Your first program",
+  "summary": "Fix a program so that it assembles, then make it exit with status 42.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "read",
+      "title": "Read the program",
+      "body_file": "steps/01-read.md",
+      "highlights": [
+        {
+          "label": "_start"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "fix",
+      "title": "Make it assemble",
+      "body_file": "steps/02-fix.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "builds",
+          "label": "The program assembles without errors",
+          "check": {
+            "kind": "builds"
+          }
+        }
+      ],
+      "hints": [
+        "The error names line 8. Look at the first word on that line.",
+        "The mnemonic that copies a value into a register is mov."
+      ]
+    },
+    {
+      "id": "status",
+      "title": "Exit with status 42",
+      "body_file": "steps/03-status.md",
+      "highlights": [
+        {
+          "marker": "@status"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "exit-42",
+          "label": "Run Tests passes: the program exits with status 42",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The status is the value in rdi when syscall runs.",
+        "On the line tagged @status, change the 0 to 42."
+      ]
+    },
+    {
+      "id": "experiments",
+      "title": "Two experiments",
+      "body_file": "steps/04-experiments.md",
+      "focus_target": "console",
+      "objectives": []
+    }
+  ],
+  "sources": [
+    {
+      "title": "_exit(2) - Linux manual page",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/_exit.2.html",
+      "archived": "https://web.archive.org/web/20261105021051/https://man7.org/linux/man-pages/man2/_exit.2.html",
+      "license": "all rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The rule that only the low 8 bits of the exit status reach the parent process."
+    },
+    {
+      "title": "syscall(2) - Linux manual page",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/syscall.2.html",
+      "archived": "https://web.archive.org/web/20261206090337/https://man7.org/linux/man-pages/man2/syscall.2.html",
+      "license": "all rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "Which registers hold the system call number and its first argument on x86-64."
+    },
+    {
+      "title": "Using as: Error and Warning Messages",
+      "author": "GNU Binutils project",
+      "url": "https://sourceware.org/binutils/docs/as/Errors.html",
+      "archived": "https://web.archive.org/web/20260609025938/https://sourceware.org/binutils/docs/as/Errors.html",
+      "license": "GNU Free Documentation License",
+      "accessed": "2026-12-22",
+      "used_for": "How to read the file name, line number and text of an assembler error."
+    },
+    {
+      "title": "Programming from the Ground Up, chapter 3: Your First Program",
+      "author": "Jonathan Bartlett",
+      "url": "https://tha.de/~hhoegl/home/sysprog_pgu/pgu/first.html",
+      "license": "GNU Free Documentation License 1.1 or later",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of starting with a program that only exits, and the explanation of object files and linking."
+    },
+    {
+      "title": "C/C++ cheatsheet: X86 Assembly",
+      "author": "crazyguitar (Chang Ning Tsai)",
+      "url": "https://cppcheatsheet.readthedocs.io/en/latest/notes/c/asm.html",
+      "license": "MIT",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of a minimal program whose only job is to exit with status 42."
+    },
+    {
+      "title": "Assembly",
+      "author": "Connor M",
+      "url": "https://connor-mccartney.github.io/misc/assembly",
+      "archived": "https://web.archive.org/web/20260419012510/https://connor-mccartney.github.io/misc/assembly",
+      "license": "all rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of showing the crash of a program with no exit call."
+    }
+  ]
+}

@@ -1,0 +1,288 @@
+{
+  "id": "functions-calls",
+  "title": "Functions and calls",
+  "summary": "Write a function that returns the largest of three numbers, then find out why its caller still gets the wrong total.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "read",
+      "title": "Call and return",
+      "body_file": "steps/01-read.md",
+      "highlights": [
+        {
+          "marker": "@call-max3"
+        },
+        {
+          "label": "max3"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "follow",
+      "title": "Follow a call",
+      "body_file": "steps/02-follow.md",
+      "highlights": [
+        {
+          "marker": "@call-max3"
+        },
+        {
+          "label": "max3"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "predict-rsp",
+          "label": "Predict what call does to rsp",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "marker": "@call-max3"
+            },
+            "reveal_at": {
+              "label": "max3"
+            },
+            "prompt": "rsp is a multiple of 16 right now. On the first instruction of max3, what will be the remainder of rsp divided by 16?",
+            "answer": "value",
+            "expr": "(long)$rsp % 16",
+            "explain": "The actual value is 8. call pushed the return address, which takes 8 bytes, so rsp is 8 lower than a multiple of 16, and that leaves a remainder of 8."
+          }
+        },
+        {
+          "id": "inside-max3",
+          "label": "Stop on the first instruction of max3",
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "label": "max3"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "The prompt appears while you are paused on the first call max3. If you have gone past it, restart with Ctrl+Shift+F5.",
+        "The return address is 8 bytes long, and a push moves rsp down by the size of what it stores.",
+        "Press F5, then F10 three times, type 8 as the answer, then press F11."
+      ]
+    },
+    {
+      "id": "agreement",
+      "title": "Who owns which register",
+      "body_file": "steps/03-agreement.md",
+      "focus_target": "registers",
+      "objectives": []
+    },
+    {
+      "id": "max3",
+      "title": "Write max3",
+      "body_file": "steps/04-max3.md",
+      "highlights": [
+        {
+          "label": "max3"
+        },
+        {
+          "marker": "@round-1"
+        },
+        {
+          "marker": "@round-2"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "uses-call",
+          "label": "The program uses call",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "call"
+          }
+        },
+        {
+          "id": "uses-ret",
+          "label": "The program uses ret",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "ret"
+          }
+        },
+        {
+          "id": "round-1",
+          "label": "Paused on the @round-1 line, rax is 91",
+          "check": {
+            "kind": "stopped_expr",
+            "expr": "$rax == 91",
+            "anchor": {
+              "marker": "@round-1"
+            }
+          }
+        },
+        {
+          "id": "round-2",
+          "label": "Paused on the @round-2 line, rax is 64",
+          "check": {
+            "kind": "stopped_expr",
+            "expr": "$rax == 64",
+            "anchor": {
+              "marker": "@round-2"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Start with mov rax, rdi, so that a is the largest value so far.",
+        "Compare rsi with rax. If rsi is less or equal, jump over a mov rax, rsi. Then do the same with rdx.",
+        "The first half is: cmp rsi, rax, then jle max3_try_c, then mov rax, rsi, then the label max3_try_c. The second half uses rdx and a label max3_done, and ret follows that label."
+      ]
+    },
+    {
+      "id": "hunt",
+      "title": "Find the lost total",
+      "body_file": "steps/05-hunt.md",
+      "highlights": [
+        {
+          "marker": "@call-max2"
+        },
+        {
+          "marker": "@round-3"
+        },
+        {
+          "label": "max2"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-rbx",
+          "label": "Predict rbx after the call to max2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "marker": "@call-max2"
+            },
+            "reveal_at": {
+              "marker": "@round-3"
+            },
+            "prompt": "rbx holds the running total, 155. What will rbx hold when max2 has returned?",
+            "answer": "value",
+            "expr": "$rbx",
+            "explain": "With max2 as it was given to you, the actual value is 40. max2 copies its first argument into rbx and returns without putting the caller's 155 back. If you have already repaired max2, the actual value is 155."
+          }
+        }
+      ],
+      "hints": [
+        "Read the code under the label max2 before you answer, and note which registers it writes to.",
+        "The first instruction of max2 is mov rbx, rdi, and rdi is 40 in this call. Nothing in max2 restores rbx."
+      ]
+    },
+    {
+      "id": "save",
+      "title": "Save and restore rbx",
+      "body_file": "steps/06-save.md",
+      "highlights": [
+        {
+          "label": "max2"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "uses-push",
+          "label": "The program uses push",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "push"
+          }
+        },
+        {
+          "id": "uses-pop",
+          "label": "The program uses pop",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "pop"
+          }
+        },
+        {
+          "id": "total-195",
+          "label": "Run Tests passes: the program exits with status 195",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The save has to come before the first instruction in max2 that writes to rbx.",
+        "The restore has to come after the result has been copied to rax, and before ret.",
+        "Make push rbx the first instruction of max2, and put pop rbx between mov rax, rbx and ret."
+      ]
+    },
+    {
+      "id": "beyond",
+      "title": "Functions that call functions",
+      "body_file": "steps/07-beyond.md",
+      "highlights": [
+        {
+          "label": "max3"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The register roles, the stack at function entry, the alignment rule, the optional frame pointer, and the kernel calling convention (section A.2.1)."
+    },
+    {
+      "title": "x86 and amd64 instruction reference: CALL, RET, LEAVE, SYSCALL, MOVAPS",
+      "author": "Félix Cloutier (derived from the Intel SDM)",
+      "url": "https://www.felixcloutier.com/x86/call",
+      "archived": "https://web.archive.org/web/20261206173116/https://www.felixcloutier.com/x86/call",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "What call and ret do to the stack, why syscall overwrites rcx and r11, and why some instructions crash on a misaligned stack."
+    },
+    {
+      "title": "Dive Into Systems, section 7.5: Functions in Assembly",
+      "author": "Dive into Systems, LLC",
+      "url": "https://diveintosystems.org/book/C7-x86_64/functions.html",
+      "archived": "https://web.archive.org/web/20260509212531/https://diveintosystems.org/book/C7-x86_64/functions.html",
+      "license": "CC BY-NC-ND 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of following rsp and the return address one instruction at a time through a call and return."
+    },
+    {
+      "title": "x86 64 Assembly Tips & Tricks, version 0.1.2",
+      "author": "The CSF Course Staff (Max Hahn), Johns Hopkins University",
+      "url": "https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "archived": "https://web.archive.org/web/20260206173426/https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "license": "CC BY-SA 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of warning about a forgotten ret and about ret with an unbalanced stack."
+    },
+    {
+      "title": "Stack frame layout on x86-64",
+      "author": "Eli Bendersky",
+      "url": "https://eli.thegreenplace.net/2011/09/06/stack-frame-layout-on-x86-64/",
+      "archived": "https://web.archive.org/web/20261218025308/https://eli.thegreenplace.net/2011/09/06/stack-frame-layout-on-x86-64/",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "Background for the short note on the optional rbp frame pointer."
+    },
+    {
+      "title": "Diagnosing Crashes: Bad Stacks, Clobbered Registers and Misalignment",
+      "author": "Michael Weber",
+      "url": "https://kindatechnical.com/assembly/lesson-34-debugging-common-errors",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The idea for the bug hunt: compare a callee-saved register before and after a call."
+    }
+  ]
+}

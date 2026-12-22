@@ -1,0 +1,303 @@
+{
+  "id": "registers-arithmetic",
+  "title": "Registers and arithmetic",
+  "summary": "Predict what each instruction does to rax, then write a program that computes (a + b) * c.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "registers",
+      "title": "Sixteen registers",
+      "body_file": "steps/01-registers.md",
+      "focus_target": "registers",
+      "objectives": []
+    },
+    {
+      "id": "predict",
+      "title": "Step and predict",
+      "body_file": "steps/02-predict.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@mov"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-mov",
+          "label": "Predict rax after mov rax, 5",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@mov"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@add"
+            },
+            "prompt": "What will rax hold after mov rax, 5 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 5. mov copies its second operand into its first, and whatever rax held before is gone."
+          }
+        }
+      ],
+      "hints": [
+        "The first operand is the destination and the second is the value to copy.",
+        "The value to copy is the immediate 5."
+      ]
+    },
+    {
+      "id": "add-sub",
+      "title": "Add and subtract",
+      "body_file": "steps/03-add-sub.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@add"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@sub"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-add",
+          "label": "Predict rax after add rax, 7",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@add"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@rcx"
+            },
+            "prompt": "What will rax hold after add rax, 7 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 12 (0xc). add reads the destination as well as writing it: rax held 5, and 5 + 7 = 12."
+          }
+        },
+        {
+          "id": "predict-sub",
+          "label": "Predict rax after sub rax, rcx",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@sub"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@pattern"
+            },
+            "prompt": "What will rax hold after sub rax, rcx runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 9. sub takes the second operand away from the first: rax held 12, rcx holds 3, and 12 - 3 = 9. rcx is still 3."
+          }
+        }
+      ],
+      "hints": [
+        "Read the current values of rax and rcx in the Registers panel before you answer.",
+        "Panel values may be in hexadecimal, where 0xc is 12.",
+        "The add is 5 + 7. The sub takes 3 away from that result."
+      ]
+    },
+    {
+      "id": "partial",
+      "title": "Write part of a register",
+      "body_file": "steps/04-partial.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@al"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@eax"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-al",
+          "label": "Predict rax after mov al, 1",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@al"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@eax"
+            },
+            "prompt": "What will rax, all 64 bits of it, hold after mov al, 1 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0x1122334455667701. An 8-bit write changes only the lowest byte, so 88 became 01 and the other seven bytes stayed as they were."
+          }
+        },
+        {
+          "id": "predict-eax",
+          "label": "Predict rax after mov eax, 1",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@eax"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@wrap"
+            },
+            "prompt": "What will rax, all 64 bits of it, hold after mov eax, 1 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 1. The write to eax replaced the low 32 bits with 1, and the processor set the upper 32 bits to zero, so 11223344 is gone."
+          }
+        }
+      ],
+      "hints": [
+        "al is the last two hexadecimal digits of rax. eax is the last eight.",
+        "For mov al, 1, copy the current value of rax and replace only its last two digits with 01.",
+        "For mov eax, 1, the last eight digits become 00000001 and the first eight all become 0."
+      ]
+    },
+    {
+      "id": "wrap",
+      "title": "When a result does not fit",
+      "body_file": "steps/05-wrap.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@wrap"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-wrap",
+          "label": "Predict rax after sub al, 2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@wrap"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "What will rax, all 64 bits of it, hold after sub al, 2 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 255 (0xff). In 8 bits, 1 - 2 wraps around to 255. Only al was written, so the upper 56 bits of rax stayed zero."
+          }
+        }
+      ],
+      "hints": [
+        "Count down twice from 1 in al. The first step gives 0.",
+        "One below 0 in 8 bits is 255. The other bits of rax are zero and an 8-bit write does not touch them."
+      ]
+    },
+    {
+      "id": "compute",
+      "title": "Compute (a + b) * c",
+      "body_file": "steps/06-compute.md",
+      "highlights": [
+        {
+          "marker": "@compute"
+        },
+        {
+          "marker": "@status"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "uses-imul",
+          "label": "The program multiplies with imul",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "imul"
+          }
+        },
+        {
+          "id": "result",
+          "label": "Run Tests passes: the program exits with (a + b) * c",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "You need two instructions at @compute, one add and one imul, and a change to the line tagged @status.",
+        "a is in rax, b in rcx and c in rdx. Add rcx to rax first, then multiply rax by rdx.",
+        "The two instructions are add rax, rcx and imul rax, rdx. Then change the @status line to mov rdi, rax."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "No licence granted beyond publishing unmodified copies; included code is 0BSD",
+      "accessed": "2026-12-22",
+      "used_for": "Register names, the zero-extension rule, two's complement and what add, sub and imul compute."
+    },
+    {
+      "title": "Using as: AT&T Syntax versus Intel Syntax",
+      "author": "GNU Binutils project",
+      "url": "https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "archived": "https://web.archive.org/web/20261203072117/https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "license": "GNU Free Documentation License",
+      "accessed": "2026-12-22",
+      "used_for": "Intel operand order and writing registers and immediates without prefixes."
+    },
+    {
+      "title": "NASM manual, chapter 13: Writing 64-bit Code (Unix, Win64)",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm13.html",
+      "archived": "https://web.archive.org/web/20260818234255/https://www.nasm.us/doc/nasm13.html",
+      "license": "NASM is under the 2-clause BSD license; no separate statement for the manual",
+      "accessed": "2026-12-22",
+      "used_for": "Register names by size and the zero-extension rule, checked against Intel's manual."
+    },
+    {
+      "title": "IMUL: Signed Multiply (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/imul",
+      "archived": "https://web.archive.org/web/20261108180713/https://www.felixcloutier.com/x86/imul",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "The two-operand form of imul, the low half of the product it keeps, and where the one-operand form stores its product."
+    },
+    {
+      "title": "x86 64 Assembly Tips & Tricks",
+      "author": "The CSF Course Staff (Max Hahn), Johns Hopkins University",
+      "url": "https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "archived": "https://web.archive.org/web/20260206173426/https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "license": "CC BY-SA 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "Common student mistakes with the direction of sub and with stale upper bits after a byte write."
+    },
+    {
+      "title": "Ten quick tips for teaching programming",
+      "author": "Neil C. C. Brown and Greg Wilson",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5886386/",
+      "archived": "https://web.archive.org/web/20260120192849/https://pmc.ncbi.nlm.nih.gov/articles/PMC5886386/",
+      "license": "Creative Commons Attribution License",
+      "accessed": "2026-12-22",
+      "used_for": "The idea of asking for a prediction before each instruction runs."
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "first-steps",
+  "title": "First steps",
+  "lessons": [
+    "01-first-program",
+    "02-registers-arithmetic",
+    "03-flags-branches",
+    "04-loops-debugging",
+    "05-memory-stack-output",
+    "06-functions-calls"
+  ]
+}

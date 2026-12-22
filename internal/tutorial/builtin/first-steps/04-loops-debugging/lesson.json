@@ -1,0 +1,216 @@
+{
+  "id": "loops-debugging",
+  "title": "Loops and a first debug session",
+  "summary": "Watch a loop run with breakpoints, then make it add up the numbers from 10 to 1.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "read",
+      "title": "A loop is a jump backwards",
+      "body_file": "steps/01-read.md",
+      "highlights": [
+        {
+          "label": "again"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "breakpoint",
+      "title": "Stop inside the loop",
+      "body_file": "steps/02-breakpoint.md",
+      "highlights": [
+        {
+          "marker": "@loop"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "set-loop",
+          "label": "A breakpoint is set on the line tagged @loop",
+          "check": {
+            "kind": "breakpoint_at",
+            "anchor": {
+              "marker": "@loop"
+            }
+          }
+        },
+        {
+          "id": "stop-loop",
+          "label": "The debugger is paused on the line tagged @loop",
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@loop"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Click anywhere on the dec line, then press F9. A dot appears in the gutter.",
+        "Starting the debugger pauses on the first instruction. You have to continue from there to reach the breakpoint.",
+        "With the breakpoint set, press F5 to start and F5 again to continue."
+      ]
+    },
+    {
+      "id": "predict",
+      "title": "Predict the counter",
+      "body_file": "steps/03-predict.md",
+      "highlights": [
+        {
+          "marker": "@loop"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "predict-rcx",
+          "label": "Predict rcx at the next stop, then press F5 once to check",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "marker": "@loop"
+            },
+            "reveal_at": {
+              "marker": "@loop"
+            },
+            "prompt": "You will press F5 once and stop on this line again. What will rcx hold then?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is one lower than when you answered, so 9 if it was 10. The dec you were paused on ran once, and jnz jumped back without changing rcx. The next dec has not run yet."
+          }
+        }
+      ],
+      "hints": [
+        "The dec line has not run yet at this stop. Count how many times it runs before the program is back here.",
+        "It runs once per trip, so the answer is the value you see in rcx now, minus 1.",
+        "If rcx is already 1 there is no next stop on this line. Press Ctrl+Shift+F5 to restart, then F5 to reach the breakpoint with rcx at 10."
+      ]
+    },
+    {
+      "id": "after",
+      "title": "Stop after the loop",
+      "body_file": "steps/04-after.md",
+      "highlights": [
+        {
+          "marker": "@done"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "zero-after",
+          "label": "The debugger is paused on the line tagged @done with rcx at 0",
+          "check": {
+            "kind": "stopped_expr",
+            "expr": "$rcx == 0",
+            "anchor": {
+              "marker": "@done"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "The breakpoint has to be on a line that runs only when the loop is over.",
+        "Press F9 on the @loop line to remove the old breakpoint and F9 on the @done line to set the new one.",
+        "Then press F5. If that starts a new session, press F5 once more to continue to @done."
+      ]
+    },
+    {
+      "id": "shapes",
+      "title": "Counting up, and testing first",
+      "body_file": "steps/05-shapes.md",
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "sum",
+      "title": "Add up the numbers",
+      "body_file": "steps/06-sum.md",
+      "highlights": [
+        {
+          "marker": "@body"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "sum-55",
+          "label": "Run Tests passes: the program exits with status 55",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "You need one new instruction. It changes rax and reads rcx.",
+        "A status of 0 can mean the new line is between dec and jnz. It belongs above dec.",
+        "Under the @body comment, add the line: add rax, rcx"
+      ]
+    },
+    {
+      "id": "bugs",
+      "title": "When a loop goes wrong",
+      "body_file": "steps/07-bugs.md",
+      "focus_target": "console",
+      "objectives": []
+    }
+  ],
+  "sources": [
+    {
+      "title": "Debugging with GDB: Continuing and Stepping",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/gdb/current/onlinedocs/gdb.html/Continuing-and-Stepping.html",
+      "archived": "https://web.archive.org/web/20261207140633/https://sourceware.org/gdb/current/onlinedocs/gdb.html/Continuing-and-Stepping.html",
+      "license": "GFDL 1.3 or later, with invariant sections and cover texts",
+      "accessed": "2026-12-22",
+      "used_for": "Exact behaviour of stepping and continue, and the matching GDB commands."
+    },
+    {
+      "title": "Dive Into Systems, 7.4.3 Loops in Assembly",
+      "author": "Dive into Systems, LLC",
+      "url": "https://diveintosystems.org/book/C7-x86_64/loops.html",
+      "archived": "https://web.archive.org/web/20260720224134/https://diveintosystems.org/book/C7-x86_64/loops.html",
+      "license": "CC BY-NC-ND 4.0",
+      "accessed": "2026-12-22",
+      "used_for": "The fact that C for and while loops map to the same assembly."
+    },
+    {
+      "title": "CS107 Lecture 19 slides",
+      "author": "Stanford Computer Science and Nick Troccoli",
+      "url": "https://web.stanford.edu/class/archive/cs/cs107/cs107.1266/lectures/19/Lecture19.pdf",
+      "archived": "https://web.archive.org/web/20260721130600/https://web.stanford.edu/class/archive/cs/cs107/cs107.1266/lectures/19/Lecture19.pdf",
+      "license": "CC BY 2.5",
+      "accessed": "2026-12-22",
+      "used_for": "The difference between loops that test at the top and at the bottom."
+    },
+    {
+      "title": "x86-64 Assembly Language Programming with Ubuntu, 7.7 Control Instructions",
+      "author": "Ed Jorgensen",
+      "url": "https://eng.libretexts.org/Bookshelves/Computer_Science/Programming_Languages/x86-64_Assembly_Language_Programming_with_Ubuntu_(Jorgensen)/07%3A_Instruction_Set_Overview/7.07%3A_Control_Instructions",
+      "archived": "https://web.archive.org/web/20260720161140/https://eng.libretexts.org/Bookshelves/Computer_Science/Programming_Languages/x86-64_Assembly_Language_Programming_with_Ubuntu_(Jorgensen)/07%3A_Instruction_Set_Overview/7.07%3A_Control_Instructions",
+      "license": "CC BY-NC-SA (stated for the book; the section page says not declared)",
+      "accessed": "2026-12-22",
+      "used_for": "Counter loops, the loop instruction and its use of rcx, and the uninitialised-counter mistake."
+    },
+    {
+      "title": "Optimizing subroutines in assembly language",
+      "author": "Agner Fog",
+      "url": "https://www.agner.org/optimize/optimizing_assembly.pdf",
+      "license": "All rights reserved; code examples may be used without restrictions",
+      "accessed": "2026-12-22",
+      "used_for": "The advice to avoid the loop instruction, and the problem of a count that starts at zero."
+    },
+    {
+      "title": "Debugging x86-64 Assembly with GDB",
+      "author": "Zachary Palmer, Swarthmore College",
+      "url": "https://www.cs.swarthmore.edu/~zpalmer/cs75/s23/guides/gdb/",
+      "archived": "https://web.archive.org/web/20250115173335/https://www.cs.swarthmore.edu/~zpalmer/cs75/s23/guides/gdb/",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-22",
+      "used_for": "What being stopped at a line means, and how stepi and nexti differ."
+    }
+  ]
+}
