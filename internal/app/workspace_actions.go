@@ -719,6 +719,7 @@ func (c *Controller) UpdateTabContent(id, content string) {
 // swapWorkspaceLocked replaces the open workspace and clears state tied to
 // the previous folder's document IDs.
 func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string) {
+	oldRoot := c.ws.Root()
 	c.ws = mgr
 	c.diskAsmFiles = files
 	c.diskRelPaths = paths
@@ -728,6 +729,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	c.diags = nil
 	c.diagCursor = -1
 	c.diagVersion++
+	c.tests = nil
 	if scan.Project.Assembler != "" {
 		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 			c.assemblerIdx = idx
@@ -739,6 +741,8 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	}
 	c.treeGen++
 	c.docVersion++
+	c.recordReturnToLocked(oldRoot, mgr.Root())
+	c.attachLessonLocked()
 }
 
 // loadFolderAsync scans dir and swaps it in as the workspace. Unless force is

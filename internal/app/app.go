@@ -22,6 +22,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
+	"asm-ide/internal/tutorial"
 	"asm-ide/internal/workspace"
 )
 
@@ -136,6 +137,12 @@ type StateSnapshot struct {
 	// TestsRunning is true while Run Testcases builds and runs; StopDebug ends
 	// it. Its programs have no terminal, so there is nothing to interrupt.
 	TestsRunning bool
+	// Tests holds the latest Run Testcases summary in this workspace, or nil
+	// before the first run.
+	Tests *TestRun
+	// Tutorial holds the immutable catalog and active lesson state, or nil
+	// until the embedded pack finishes loading.
+	Tutorial *TutorialState
 
 	WorkspaceRoot string
 	WorkspaceName string
@@ -187,6 +194,9 @@ type Controller struct {
 	// sessionMu serializes disk writes from session persistence so out-of-order
 	// saves cannot clobber newer tab/folder state without blocking Snapshot.
 	sessionMu sync.Mutex
+
+	// progressMu serializes disk writes from tutorial progress persistence.
+	progressMu sync.Mutex
 
 	mu            sync.Mutex
 	closed        bool
@@ -287,6 +297,25 @@ type Controller struct {
 	searchTruncated bool
 	searchBusy      bool
 	searchErr       string
+
+	// Tutorial engine state (Milestone 13).
+	lessonsDir         string
+	progressPath       string
+	lessons            []tutorial.Lesson
+	tutorialLoaded     bool
+	tutorialLoadErr    bool
+	progress           tutorial.Progress
+	progressVer        uint64
+	progressSaveQueued bool
+	activeLesson       *tutorial.Lesson
+	activeSyntax       string
+	activeVariant      *tutorial.Variant
+	tutBuilt           bool
+	tutBuildOK         bool
+	tutBuiltSource     string
+	hintsRevealed      int
+	tests              *TestRun
+	tutorialState      *TutorialState
 
 	wg sync.WaitGroup
 }
@@ -521,6 +550,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 
 		ProgramRunning:  c.runCancel != nil,
 		TestsRunning:    c.testCancel != nil,
+		Tests:           c.tests,
+		Tutorial:        c.tutorialState,
 		RefSymbol:       c.refSymbol,
 		References:      slices.Clone(c.references),
 		RefVersion:      c.refVersion,
@@ -696,6 +727,10 @@ func (c *Controller) Close() {
 	// Drain any in-flight session disk save after workers finish.
 	c.sessionMu.Lock()
 	c.sessionMu.Unlock() //nolint:staticcheck // SA2001: the empty section is the point; Lock blocks until the in-flight session save releases sessionMu.
+
+	// Drain any in-flight tutorial progress save after workers finish.
+	c.progressMu.Lock()
+	c.progressMu.Unlock() //nolint:staticcheck // SA2001: the empty section is the point; Lock blocks until the in-flight save releases progressMu.
 
 	c.mu.Lock()
 	br := c.debugBuild

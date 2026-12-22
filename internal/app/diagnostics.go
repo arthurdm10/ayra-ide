@@ -145,6 +145,14 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	c.diags = diags
 	c.diagCursor = -1
 	c.diagVersion++
+	if c.activeVariant != nil && plan.DocID == c.activeVariant.EntryFile {
+		c.tutBuilt = true
+		c.tutBuildOK = buildErr == nil
+		c.tutBuiltSource = plan.Req.Source
+		if c.evalLessonLocked() {
+			c.rebuildTutorialStateLocked()
+		}
+	}
 	if len(logLines) > 0 {
 		c.logs = append(c.logs, logLines...)
 		c.progLineOpen = false

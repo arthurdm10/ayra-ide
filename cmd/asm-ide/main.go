@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -108,6 +109,8 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		ctrl.AppendLog(fmt.Sprintf("[workspace] could not resolve session path: %v", sessErr))
 	} else {
 		ctrl.SetSessionPath(sessionPath)
+		cfgDir := filepath.Dir(sessionPath)
+		ctrl.SetTutorialPaths(filepath.Join(cfgDir, "lessons"), filepath.Join(cfgDir, "tutorials_progress.json"))
 	}
 	if strings.TrimSpace(initialPath) != "" {
 		ctrl.OpenPath(initialPath)
