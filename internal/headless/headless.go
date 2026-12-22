@@ -64,7 +64,9 @@ type session struct {
 
 func newSession(deps Deps) session {
 	wake := make(chan struct{}, 1)
-	ctrl := app.NewController(config.DefaultConfig(), "", "", deps.Backends, deps.Engine, func() {
+	cfg := config.DefaultConfig()
+	cfg.Debug.Annotations = false // a submission's comments must not stop a graded run
+	ctrl := app.NewController(cfg, "", "", deps.Backends, deps.Engine, func() {
 		select {
 		case wake <- struct{}{}:
 		default:

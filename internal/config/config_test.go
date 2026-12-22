@@ -517,3 +517,26 @@ func TestLoadLegacyConfigDefaultsM6Fields(t *testing.T) {
 			cfg.Debug.ABICheck, cfg.Editor.ShowMachineCode)
 	}
 }
+
+func TestDebugAnnotationsConfig(t *testing.T) {
+	if !DefaultConfig().Debug.Annotations {
+		t.Error("annotations is off by default")
+	}
+	for body, want := range map[string]bool{
+		`{"version":1,"debug":{"annotations":false}}`: false,
+		`{"version":1,"debug":{"abi_check":false}}`:   true,
+		`{"version":1}`: true,
+	} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Debug.Annotations != want {
+			t.Errorf("%s: annotations = %v, want %v", body, cfg.Debug.Annotations, want)
+		}
+	}
+}

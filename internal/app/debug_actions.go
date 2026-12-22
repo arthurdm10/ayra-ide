@@ -148,6 +148,7 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 	plan := c.prepareBuildLocked(src, targetID)
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
+	annotate := c.cfg.Debug.Annotations
 
 	c.wg.Go(func() {
 		launched := false
@@ -205,6 +206,11 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 			return
 		}
 		c.reportBuild(plan, br, nil, "")
+		var ann sessionAnnotations
+		if annotate {
+			ann = compileAnnotations(debugSyntaxSource(req.Source, br.SourcePath), br.SourcePath)
+			c.AppendLog(ann.problems...)
+		}
 
 		cs, err := c.openConsole()
 		if err != nil {
@@ -285,6 +291,7 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
 		c.debugReplay = replay
+		c.debugAnn = ann
 		c.console = cs
 		c.debugBuiltID = plan.DocID
 		c.debugBuiltPath = br.SourcePath
@@ -315,6 +322,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 	var partial strings.Builder // GDB splits console text across records
 	exited := false
 	abiPaused := false // the last non-refresh stop had no ABI checking
+	watched := false   // the session's WATCH annotations were installed
 	for {
 		var ev debug.Event
 		var ok bool
@@ -406,6 +414,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				}
 			}
 			doMemRefresh = true
+			if !watched {
+				watched = true
+				c.installWatchesLocked(gen)
+			}
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
 			if snap.StopReason != "refresh" {
@@ -431,6 +443,17 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.statusText = fmt.Sprintf("%s @ line %d (RIP 0x%x)", verb, snap.Line, snap.RIP)
 			} else {
 				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
+			}
+			if bp := snap.Breakpoint; bp != nil && snap.StopReason != "refresh" {
+				// bp.Line is the annotation's line; a comment-only ASSERT
+				// stops further down.
+				if expr, ok := c.debugAnn.asserts[*bp]; ok {
+					c.statusText = fmt.Sprintf("Assertion failed @ line %d (RIP 0x%x)", bp.Line, snap.RIP)
+					if stepDelta != "" {
+						stepDelta += "\n"
+					}
+					stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, expr)
+				}
 			}
 		case debug.EventExited:
 			exited = true
@@ -518,6 +541,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	if c.debugBuild != br {
 		return nil
 	}
+	c.debugAnn = sessionAnnotations{}
 	c.debugBuild = nil
 	return br
 }
@@ -1030,6 +1054,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.memErr = ""
 	c.memSeq++
 	c.debugBuild = nil
+	c.debugAnn = sessionAnnotations{}
 	if c.runCancel == nil {
 		// Input stops going to the debug console; its consumer ends it once
 		// the stopped session's channel closes.

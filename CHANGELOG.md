@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Source annotations: a comment starting with `WATCH expr[,width[,access]]`, `ASSERT expr` or `LOG message {expr}` in the built file sets a hardware watchpoint, stops the program when the expression is false, or prints a log line each time the line runs. `debug.annotations` turns them off; headless and grading runs ignore them.
 - The SIMD tab shows MXCSR and the x87 control and status words as named fields (exception flags and masks, rounding mode, precision, stack top, condition codes) with a * on what the last step changed; Copy SIMD Registers includes them.
 - Record and Replay (rr) (`debug.recordReplay`): records one run of the program with rr and debugs the recording; ←Step, ←Next and ←Cont work from the first to the last instruction with no 200,000-instruction cap, and the same input is replayed without retyping. Needs rr on PATH. `asm-ide --doctor` lists rr as optional.
 - Engine support for replaying an rr recording (LaunchSpec.ReplayTrace): reverse execution without a recording cap, read-only state, and a parked start and end of the recording.

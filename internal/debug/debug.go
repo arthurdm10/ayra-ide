@@ -247,6 +247,10 @@ type Snapshot struct {
 	Record          RecordStatus
 	VMMap           []ProcMap
 	ABI             ABIReport // System V ABI findings observed at this stop
+	// Breakpoint is the source breakpoint the debugger named for this stop, as
+	// it was set; nil for any other stop. Where several share an address only
+	// one is named. Treat it as read-only.
+	Breakpoint *Breakpoint
 }
 
 // ABIKind classifies a System V ABI violation found by the shadow call stack.

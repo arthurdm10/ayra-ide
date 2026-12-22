@@ -391,6 +391,12 @@ func (c *Controller) syncBreakpoints(gen uint64) {
 	}
 	dbg := c.dbg
 	bps := launchBreakpoints(c.breakpoints, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+	user := len(bps)
+	for _, bp := range c.debugAnn.breakpoints {
+		if !slices.Contains(bps[:user], bp) {
+			bps = append(bps, bp)
+		}
+	}
 	c.mu.Unlock()
 
 	err := dbg.SetBreakpoints(bps)
@@ -398,7 +404,7 @@ func (c *Controller) syncBreakpoints(gen uint64) {
 	if err == nil || errors.Is(err, debug.ErrNotActive) || c.isDebugGenStale(gen) {
 		return
 	}
-	c.AppendLog(splitPrefixedLines(err.Error(), "[debug] breakpoint ")...)
+	c.AppendLog(c.dropRefusedAnnotations(gen, err, bps[:user], bps[user:])...)
 }
 
 // launchBreakpoints turns per-document breakpoints into debugger file:line

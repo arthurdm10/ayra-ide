@@ -158,6 +158,9 @@ type DebugConfig struct {
 	// ABICheck reports System V ABI violations in the Console and banner
 	// while stepping. Missing from older files, it defaults to true.
 	ABICheck bool `json:"abi_check"`
+	// Annotations applies the WATCH, ASSERT and LOG comments of the built file
+	// to debug sessions. Missing from older files, it defaults to true.
+	Annotations bool `json:"annotations"`
 }
 
 // Config is the root persisted user configuration schema for ASM-IDE.
@@ -204,7 +207,7 @@ func DefaultConfig() Config {
 			TabWidth: 4,
 			SoftTabs: true,
 		},
-		Debug: DebugConfig{ABICheck: true},
+		Debug: DebugConfig{ABICheck: true, Annotations: true},
 	}
 }
 

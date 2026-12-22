@@ -73,7 +73,8 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` is optional an
     "show_machine_code": false
   },
   "debug": {
-    "abi_check": true
+    "abi_check": true,
+    "annotations": true
   }
 }
 ```
@@ -189,6 +190,7 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | Key | Type | Default | Bounds | Description |
 | --- | --- | --- | --- | --- |
 | `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the `⚠ ABI` banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
+| `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file to debug sessions. See docs/debugging.md. |
 
 ## Project Configuration (`.asmide.json`)
 

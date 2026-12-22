@@ -2526,3 +2526,62 @@ _start:
 		t.Errorf("after ldmxcsr MXCSR = %+v", fp[0])
 	}
 }
+
+func TestGDBEngineStopNamesItsBreakpoint(t *testing.T) {
+	eng, br := gdbFixture(t, ".global _start\n_start:\n    mov $0, %rax\n1:  inc %rax\n    nop\n    cmp $3, %rax\n    jl 1b\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
+	bp := Breakpoint{File: br.SourcePath, Line: 5, Condition: "$rax == 2"}
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: []Breakpoint{bp}})
+	if entry.Breakpoint != nil {
+		t.Errorf("entry stop names %+v", *entry.Breakpoint)
+	}
+	hit := stepWait(t, ch, eng.Continue)
+	if hit.Breakpoint == nil || *hit.Breakpoint != bp || raxOf(t, hit) != 2 {
+		t.Fatalf("stop names %+v, want %+v", hit.Breakpoint, bp)
+	}
+	if step := stepWait(t, ch, eng.StepInstruction); step.Breakpoint != nil {
+		t.Errorf("step names %+v", *step.Breakpoint)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, ch, EventExited, 5*time.Second)
+}
+
+// The breakpoint an ASSERT annotation becomes stops only when the expression
+// is false, and an expression GDB cannot resolve is refused on every sync.
+func TestGDBEngineAssertAnnotationShape(t *testing.T) {
+	eng, br := gdbFixture(t, ".global _start\n_start:\n    mov $1, %rax\n    nop\n    mov $5, %rax\n    nop\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	bad := Breakpoint{File: br.SourcePath, Line: 4, Condition: "!(that rax is positive)"}
+	for range 2 {
+		err := eng.SetBreakpoints([]Breakpoint{bad})
+		if want := br.SourcePath + ":4: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Fatalf("SetBreakpoints = %v, want prefix %q", err, want)
+		}
+	}
+	holds := Breakpoint{File: br.SourcePath, Line: 4, Condition: "!($rax == 1)"}
+	fails := Breakpoint{File: br.SourcePath, Line: 6, Condition: "!($rax == 1)"}
+	if err := eng.SetBreakpoints([]Breakpoint{holds, fails}); err != nil {
+		t.Fatal(err)
+	}
+	hit := stepWait(t, ch, eng.Continue)
+	if hit.Line != 6 || hit.Breakpoint == nil || *hit.Breakpoint != fails {
+		t.Fatalf("stopped at line %d naming %+v, want %+v", hit.Line, hit.Breakpoint, fails)
+	}
+}
+
+// Two comment-only annotations bind to one address: the LOG must print without
+// resuming past the failed ASSERT.
+func TestGDBEngineAssertSharesAddressWithLog(t *testing.T) {
+	eng, br := gdbFixture(t, ".global _start\n_start:\n    mov $5, %rax\n# log\n# assert\n    nop\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
+	log := Breakpoint{File: br.SourcePath, Line: 4, LogMessage: "seen {$rax}"}
+	fails := Breakpoint{File: br.SourcePath, Line: 5, Condition: "!($rax == 1)"}
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	if err := eng.SetBreakpoints([]Breakpoint{log, fails}); err != nil {
+		t.Fatal(err)
+	}
+	hit := stepWait(t, ch, eng.Continue)
+	if hit.Line != 6 || hit.Breakpoint == nil || *hit.Breakpoint != fails {
+		t.Fatalf("stopped at line %d naming %+v, want %+v", hit.Line, hit.Breakpoint, fails)
+	}
+}

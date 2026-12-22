@@ -1159,6 +1159,21 @@ func (s *gdbSession) handleBreakpointModified(line string) {
 	s.bpMu.Unlock()
 }
 
+// breakpointByNum returns the source breakpoint GDB knows as num, or nil.
+func (s *gdbSession) breakpointByNum(num string) *Breakpoint {
+	if num == "" {
+		return nil
+	}
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	for bp, n := range s.bpNums {
+		if n == num {
+			return &bp
+		}
+	}
+	return nil
+}
+
 func (s *gdbSession) breakpointAddrs() []uint64 {
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()
@@ -1827,6 +1842,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
 	snap.BreakpointAddrs = s.breakpointAddrs()
+	snap.Breakpoint = s.breakpointByNum(extractField(stoppedLine, "bkptno"))
 	var currentInsn string
 	for _, dl := range snap.Disasm {
 		if dl.Address == snap.RIP {

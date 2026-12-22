@@ -397,3 +397,19 @@ func (e badBreakpoint) Continue() error {
 	}
 	return e.Engine.Continue()
 }
+
+func TestRunSnapshotIgnoresAnnotations(t *testing.T) {
+	src := strings.Replace(addProg, "mov rax, 5", "mov rax, 5  # ASSERT $rax == 99", 1)
+	// GDB never checks a breakpoint on the entry instruction, so this later
+	// line is the one that would stop an annotated run.
+	src = strings.Replace(src, "xor edi, edi", "xor edi, edi  # ASSERT $rax == 99", 1)
+	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "p.s", src), UntilExit: true})
+	if code != 0 || h.StopReason != "syscall-entry" || reg(t, h, "rdi") != 0 {
+		t.Fatalf("exit %d, %+v", code, h)
+	}
+	for _, l := range h.Console {
+		if strings.HasPrefix(l, "[assert]") {
+			t.Errorf("console: %q", l)
+		}
+	}
+}

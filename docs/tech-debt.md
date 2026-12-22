@@ -95,3 +95,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** the engine parks a replay at its start (by RIP and RSP) and at its end (GDB's `SIGKILL` stop).
 - **Ceiling:** an interrupt that lands on the end of the recording is reported as "signal 0", so the next forward command ends the session; a jump back to the first instruction with the same RSP is reported as the start; GDB console commands bypass the guards (`stepi` at the end ends the session, and printing `$_siginfo` disables reverse execution).
 - **Upgrade path:** ask rr for its event number (`when`) to recognise both ends, and filter or refuse those console commands.
+
+## Annotations share GDB's breakpoints
+
+- **Where:** `internal/app/annotations.go`, `syncBreakpoints`.
+- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, installed right after the launch.
+- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the first instruction is not checked, because the program is already stopped there. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change.
+- **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; install annotations before the first instruction runs.

@@ -116,7 +116,10 @@ type fakeDebugEngine struct {
 	execErr        error        // returned by StepInstruction/NextInstruction/Continue
 	contFn         func() error // when non-nil, replaces Continue's behavior
 	setBPErr       error        // returned by SetBreakpoints
-	setAddrBPErr   error        // returned by SetAddressBreakpoints
+	setBPFn        func([]debug.Breakpoint) error
+	watchGate      chan struct{} // when non-nil, AddWatchpoint blocks until it is closed
+	watchCalls     int
+	setAddrBPErr   error // returned by SetAddressBreakpoints
 	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
 	evalFn         func(expr string) (uint64, error) // when non-nil, replaces EvalAddress
 	watchpoints    []debug.Watchpoint
@@ -301,7 +304,11 @@ func (e *fakeDebugEngine) EvalAddress(expr string) (uint64, error) {
 func (e *fakeDebugEngine) SetBreakpoints(bps []debug.Breakpoint) error {
 	e.mu.Lock()
 	e.bpSets = append(e.bpSets, slices.Clone(bps))
+	fn := e.setBPFn
 	e.mu.Unlock()
+	if fn != nil {
+		return fn(bps)
+	}
 	return e.setBPErr
 }
 
@@ -350,8 +357,12 @@ func (e *fakeDebugEngine) WriteSIMDLane(reg, format string, lane int, value stri
 	return err
 }
 func (e *fakeDebugEngine) AddWatchpoint(spec debug.WatchpointSpec) (debug.Watchpoint, error) {
+	if e.watchGate != nil {
+		<-e.watchGate
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.watchCalls++
 	if len(e.watchpoints) >= debug.MaxHardwareWatchpoints {
 		return debug.Watchpoint{}, fmt.Errorf("%w (%d/%d)", debug.ErrWatchpointLimit, len(e.watchpoints), debug.MaxHardwareWatchpoints)
 	}

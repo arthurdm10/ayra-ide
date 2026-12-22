@@ -233,6 +233,7 @@ type Controller struct {
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
 	debugReplay   bool // the session of debugBuild replays an rr recording
+	debugAnn      sessionAnnotations
 	history       stopHistory
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only
