@@ -22,7 +22,8 @@ type sessionAnnotations struct {
 }
 
 // compileAnnotations turns the annotations of src, built as file, into
-// debugger requests. A malformed or invalid annotation becomes a problem line.
+// debugger requests. A malformed or invalid annotation, or one that could
+// change the program (see forbiddenIn), becomes a problem line.
 func compileAnnotations(src, file string) sessionAnnotations {
 	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}}
 	for _, a := range lang.ParseAnnotations(file, src) {
@@ -33,6 +34,10 @@ func compileAnnotations(src, file string) sessionAnnotations {
 		bp := debug.Breakpoint{File: file, Line: a.Line}
 		switch a.Kind {
 		case lang.AnnotationWatch:
+			if why := forbiddenIn(a.Text); why != "" {
+				out.problems = append(out.problems, annotationProblem(file, a.Line, "WATCH "+why))
+				continue
+			}
 			kind := debug.WatchWrite
 			switch a.Access {
 			case "r":
@@ -52,12 +57,79 @@ func compileAnnotations(src, file string) sessionAnnotations {
 			out.problems = append(out.problems, annotationProblem(file, a.Line, err.Error()))
 			continue
 		}
+		keyword, exprs := "ASSERT", []string{a.Text}
+		if a.Kind == lang.AnnotationLog {
+			keyword = "LOG"
+			// Only the placeholders are evaluated; the message is valid here.
+			_, exprs, _ = debug.CompileLogMessage(a.Text)
+		}
+		if i := slices.IndexFunc(exprs, func(e string) bool { return forbiddenIn(e) != "" }); i >= 0 {
+			out.problems = append(out.problems, annotationProblem(file, a.Line, keyword+" "+forbiddenIn(exprs[i])))
+			continue
+		}
 		out.breakpoints = append(out.breakpoints, bp)
 		if a.Kind == lang.AnnotationAssert {
 			out.asserts[bp] = a.Text
 		}
 	}
 	return out
+}
+
+// forbiddenIn says why the GDB expression expr must not be evaluated by an
+// annotation, or "" if it may. Annotations run at every hit without the user
+// asking, so assignments, ++, --, $_shell (runs a command) and $_siginfo
+// (reading it in a replay disables reverse execution) are refused. Quoted
+// text is skipped, except that GDB also accepts those names single-quoted.
+// Function calls in expr are not detected.
+func forbiddenIn(expr string) string {
+	name := func(s string) string {
+		if s == "$_shell" || s == "$_siginfo" {
+			return "must not use " + s
+		}
+		return ""
+	}
+	isWord := func(b byte) bool {
+		return b == '$' || b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+	for i := 0; i < len(expr); i++ {
+		rest := expr[i:]
+		switch c := expr[i]; {
+		case c == '"' || c == '\'':
+			end := i + 1
+			for end < len(expr) && expr[end] != c {
+				if expr[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(expr) {
+				return "" // unterminated: GDB rejects it before evaluating
+			}
+			if why := name(expr[i+1 : end]); c == '\'' && why != "" {
+				return why
+			}
+			i = end
+		case isWord(c):
+			end := i + 1
+			for end < len(expr) && isWord(expr[end]) {
+				end++
+			}
+			if why := name(expr[i:end]); why != "" {
+				return why
+			}
+			i = end - 1
+		case strings.HasPrefix(rest, "++") || strings.HasPrefix(rest, "--"):
+			return "must not use ++ or --" // one token to GDB even in a--1
+		case strings.HasPrefix(rest, "<<=") || strings.HasPrefix(rest, ">>="):
+			return "must not assign: use == to compare"
+		case strings.HasPrefix(rest, "==") || strings.HasPrefix(rest, "!=") ||
+			strings.HasPrefix(rest, "<=") || strings.HasPrefix(rest, ">="):
+			i++
+		case c == '=':
+			return "must not assign: use == to compare"
+		}
+	}
+	return ""
 }
 
 func annotationProblem(file string, line int, reason string) string {

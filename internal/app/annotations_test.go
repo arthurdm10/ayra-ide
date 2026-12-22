@@ -303,3 +303,70 @@ func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
 		return slices.Equal(bpLines(got), []int{1, 2})
 	})
 }
+
+// GDB evaluates an annotation at every hit, so one that would change the
+// program, or end reverse execution, is refused before it gets there.
+func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
+	const assign = "must not assign: use == to compare"
+	bad := map[string]string{
+		"ASSERT $rax = 1":             "ASSERT " + assign,
+		"ASSERT flag=1":               "ASSERT " + assign,
+		"ASSERT $rax == 1 || ($r=2)":  "ASSERT " + assign,
+		"ASSERT $rax += 1":            "ASSERT " + assign,
+		"ASSERT $rax -= 1":            "ASSERT " + assign,
+		"ASSERT $rax *= 1":            "ASSERT " + assign,
+		"ASSERT $rax /= 1":            "ASSERT " + assign,
+		"ASSERT $rax %= 1":            "ASSERT " + assign,
+		"ASSERT $rax &= 1":            "ASSERT " + assign,
+		"ASSERT $rax |= 1":            "ASSERT " + assign,
+		"ASSERT $rax ^= 1":            "ASSERT " + assign,
+		"ASSERT $rax <<= 1":           "ASSERT " + assign,
+		"ASSERT $rax >>= 1":           "ASSERT " + assign,
+		"ASSERT $al == 'a' && ($r=1)": "ASSERT " + assign,
+		"ASSERT $rax++":               "ASSERT must not use ++ or --",
+		"ASSERT --$rax":               "ASSERT must not use ++ or --",
+		"ASSERT $rax-- -1":            "ASSERT must not use ++ or --",
+		"ASSERT $rax--1":              "ASSERT must not use ++ or --",
+		"ASSERT $_siginfo.si_code":    "ASSERT must not use $_siginfo",
+		"ASSERT '$_siginfo'.si_code":  "ASSERT must not use $_siginfo",
+		`ASSERT $_shell("x") == 0`:    "ASSERT must not use $_shell",
+		`ASSERT '$_shell'("x") == 0`:  "ASSERT must not use $_shell",
+		"WATCH flag = 1":              "WATCH " + assign,
+		"WATCH *$rsp++":               "WATCH must not use ++ or --",
+		"LOG a = {$rax = 1}":          "LOG " + assign,
+		"LOG {$rax} {$rcx++:d}":       "LOG must not use ++ or --",
+		"LOG {$_siginfo}":             "LOG must not use $_siginfo",
+	}
+	for src, reason := range bad {
+		got := compileAnnotations("; "+src+"\n", "/x/main.asm")
+		want := []string{"[annotation] main.asm:1: " + reason}
+		if !slices.Equal(got.problems, want) || len(got.breakpoints)+len(got.watches)+len(got.asserts) != 0 {
+			t.Errorf("%s: problems %q, breakpoints %v, watches %v", src, got.problems, got.breakpoints, got.watches)
+		}
+	}
+	for _, src := range []string{
+		"ASSERT $rax == 1", "ASSERT $rax != 1", "ASSERT $rax <= 1", "ASSERT $rax >= 1",
+		"ASSERT $rax << 2 == 8", "ASSERT $al == '='", `ASSERT $al != '\''`, "ASSERT -1 == $rax",
+		"ASSERT $rax - -1 == 2", "ASSERT *(int*)&counter == 3", `ASSERT $_streq((char*)$rsi, "a=b++")`,
+		"ASSERT $_shellx == 1", "LOG a = {$rax}", "LOG i++ $_shell {$al}", "WATCH counter", "WATCH *(long*)$rsp",
+	} {
+		got := compileAnnotations("; "+src+"\n", "/x/main.asm")
+		if len(got.problems) != 0 || len(got.breakpoints)+len(got.watches) != 1 {
+			t.Errorf("%s: problems %q", src, got.problems)
+		}
+	}
+}
+
+func TestAnnotationAssignmentIsReportedOnce(t *testing.T) {
+	dbg := &fakeDebugEngine{}
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop ; ASSERT $rax = 1\n")
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
+	waitUntil(t, 2*time.Second, "sync after toggle", func() bool {
+		got, _ := dbg.lastBreakpoints()
+		return len(got) == 1 && got[0].Condition == ""
+	})
+	ctrl.Close()
+	if dbg.startCalls.Load() != 1 || len(logsWith(ctrl, "[annotation] ")) != 1 {
+		t.Errorf("start calls %d, annotation lines %q", dbg.startCalls.Load(), logsWith(ctrl, "[annotation] "))
+	}
+}
