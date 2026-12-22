@@ -268,7 +268,7 @@ func TestRunToCursorMapsDirtyAndIncludePaths(t *testing.T) {
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	ctrl.RunToCursor(ctrl.Snapshot().ActiveTabID, 4)
-	waitUntil(t, 2*time.Second, "runToLocation called", func() bool { return dbg.countCalls("run-to-loc") == 1 })
+	waitUntil(t, 2*time.Second, "runToLocation called", func() bool { return dbg.countCalls("run-to:5") == 1 })
 }
 
 func TestSendGDBCommand(t *testing.T) {

@@ -233,6 +233,7 @@ type Controller struct {
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
 	debugReplay   bool // the last debug start was an rr replay
+	through       *throughTarget
 	debugAnn      sessionAnnotations
 	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
 	// edits that the debug session may not have yet (pending when want != sent);

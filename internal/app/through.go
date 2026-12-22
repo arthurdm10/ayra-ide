@@ -1,0 +1,110 @@
+package app
+
+import (
+	"fmt"
+
+	"asm-ide/internal/debug"
+	"asm-ide/internal/lang"
+)
+
+type startOptions struct {
+	replay  bool
+	through *throughTarget
+}
+
+type throughTarget struct {
+	docID string
+	line  int // 1-based instruction line to run through
+	ran   bool
+}
+
+// RunThroughLine resolves the first instruction at or below 0-based line0 in
+// src (falling back to docID's buffer when src is empty), relaunches the
+// debugger, runs to that line if not already stopped on it, and steps over it
+// once with ni.
+func (c *Controller) RunThroughLine(src, docID string, line0 int) {
+	if line0 < 0 {
+		line0 = 0
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	if docID == "" {
+		docID = c.ws.ActiveID()
+	}
+	source := src
+	if source == "" {
+		if doc, ok := c.ws.DocumentByID(docID); ok {
+			source = doc.Content
+		}
+	}
+	c.mu.Unlock()
+
+	targetLine, ok := lang.NextInstructionLine(source, line0+1)
+	if !ok {
+		c.AppendLog(fmt.Sprintf("[debug] no instruction at or below line %d", line0+1))
+		return
+	}
+	c.startDebug(src, "", startOptions{
+		through: &throughTarget{docID: docID, line: targetLine},
+	})
+}
+
+// advanceThroughLocked advances an active Run Through This Line target on a
+// non-refresh stop. It returns true when it launched a resume (RunToLocation
+// or NextInstruction).
+func (c *Controller) advanceThroughLocked(gen uint64, snap debug.Snapshot, docID string) bool {
+	t := c.through
+	if t == nil || c.dbg == nil {
+		return false
+	}
+	if docID == t.docID && snap.Line == t.line {
+		c.through = nil
+		c.launchThroughStepLocked(gen, debug.Engine.NextInstruction)
+		return true
+	}
+	if !t.ran {
+		file, ok := c.sourceFileLocked(t.docID)
+		if !ok {
+			c.through = nil
+			c.appendLogLocked("[debug] run through line: file is not part of the running build")
+			return false
+		}
+		t.ran = true
+		bp := debug.Breakpoint{File: file, Line: t.line}
+		c.launchThroughStepLocked(gen, func(d debug.Engine) error {
+			return d.RunToLocation(bp)
+		})
+		return true
+	}
+	c.through = nil
+	c.appendLogLocked(fmt.Sprintf("[debug] stopped at line %d before reaching line %d", snap.Line, t.line))
+	return false
+}
+
+func (c *Controller) launchThroughStepLocked(gen uint64, call func(debug.Engine) error) {
+	c.debugState = DebugRunning
+	c.resumeErr = ""
+	dbg := c.dbg
+	c.wg.Go(func() {
+		if !c.applyPending(gen) {
+			return
+		}
+		err := call(dbg)
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		if !c.closed && c.debugGen == gen {
+			c.resumeErr = err.Error()
+			if c.debugState == DebugRunning {
+				c.debugState = DebugStopped
+			}
+		}
+		c.appendLogLocked("[debug] " + err.Error())
+		c.mu.Unlock()
+		c.notify()
+	})
+}
