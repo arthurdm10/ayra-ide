@@ -612,7 +612,9 @@ func (c *Controller) StepOutDebug() {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
-		c.applyPending(gen)
+		if !c.applyPending(gen) {
+			return
+		}
 		err := dbg.StepOut()
 		if err == nil {
 			return
@@ -655,7 +657,9 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 	gen := c.debugGen
 	bp := debug.Breakpoint{File: file, Line: line0 + 1}
 	c.wg.Go(func() {
-		c.applyPending(gen)
+		if !c.applyPending(gen) {
+			return
+		}
 		err := dbg.RunToLocation(bp)
 		if err == nil {
 			return
@@ -683,7 +687,9 @@ func (c *Controller) RunToAddress(addr uint64) {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
-		c.applyPending(gen)
+		if !c.applyPending(gen) {
+			return
+		}
 		err := dbg.RunToAddress(addr)
 		if err == nil {
 			return
@@ -871,7 +877,9 @@ func (c *Controller) runExecHelper(call func(debug.Engine) error) {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
-		c.applyPending(gen)
+		if !c.applyPending(gen) {
+			return
+		}
 		err := call(dbg)
 		if err == nil {
 			return

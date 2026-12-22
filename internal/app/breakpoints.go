@@ -80,6 +80,7 @@ func (c *Controller) setBreakpointLocked(id string, line1 int, opts BreakpointOp
 func (c *Controller) syncBreakpointsLocked() {
 	if !c.closed && c.debugBuild != nil {
 		gen := c.debugGen
+		c.bpPending = true // before a resume can look, so it waits for this set
 		c.wg.Go(func() { c.syncBreakpoints(gen) })
 	}
 }
@@ -224,6 +225,7 @@ func (c *Controller) ToggleAddressBreakpoint(addr uint64) {
 		c.addrBPs[addr] = struct{}{}
 	}
 	gen := c.debugGen
+	c.addrPending = true // as in syncBreakpointsLocked
 	c.wg.Go(func() { c.syncAddressBreakpoints(gen, addr, wasSet) })
 	c.mu.Unlock()
 	c.notify()
@@ -463,7 +465,9 @@ func (c *Controller) pendingLocked() bool {
 // refused while its program ran, and WATCH annotations once it has stopped. It
 // runs after the launch, at every stop with something pending, and before every
 // resume, so that a resume cannot overtake a retry. Nothing pending is a no-op.
-func (c *Controller) applyPending(gen uint64) {
+// It reports false when the session was stopped or replaced meanwhile: a resume
+// must then not reach the engine, which may already run the next session.
+func (c *Controller) applyPending(gen uint64) bool {
 	c.bpSyncMu.Lock()
 	defer c.bpSyncMu.Unlock()
 
@@ -477,6 +481,10 @@ func (c *Controller) applyPending(gen uint64) {
 		c.sendAddressBreakpoints(gen, 0, false)
 	}
 	c.installWatches(gen)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.closed && c.debugGen == gen
 }
 
 // launchBreakpoints turns per-document breakpoints into debugger file:line

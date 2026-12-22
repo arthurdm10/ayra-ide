@@ -546,6 +546,10 @@ spin:
 	if err := eng.SetBreakpoints(bps); err != nil {
 		t.Fatalf("retry at the stop: %v", err)
 	}
+	rec, err := eng.currentSession().conn.command(t.Context(), "-break-list")
+	if err != nil || strings.Count(rec.Line, "bkpt={") != 1 {
+		t.Fatalf("GDB holds %q (%v), want the one breakpoint", rec.Line, err)
+	}
 	if snap := rrDo(t, ch, eng.ReverseContinue); snap.Line != line || snap.Breakpoint == nil {
 		t.Fatalf("reverse continue stopped on line %d (%s, breakpoint %v), want the breakpoint on %d",
 			snap.Line, snap.StopReason, snap.Breakpoint, line)

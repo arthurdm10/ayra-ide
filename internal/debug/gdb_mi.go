@@ -113,8 +113,6 @@ type gdbSession struct {
 	// maps each validated instruction-address breakpoint to its GDB number.
 	bpMu            sync.Mutex
 	bpNums          map[Breakpoint]string
-	doomedBPs       map[string]string // GDB number -> label of a failed delete
-	doomedAddrs     map[string]string
 	bpAddrs         map[Breakpoint]uint64
 	logpoints       map[string]Breakpoint // GDB number -> logpoint, for failure recovery
 	addrBPNums      map[uint64]string
@@ -337,8 +335,6 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		syms:           loadELFSymbols(spec.BinaryPath),
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
 		bpNums:         make(map[Breakpoint]string),
-		doomedBPs:      make(map[string]string),
-		doomedAddrs:    make(map[string]string),
 		bpAddrs:        make(map[Breakpoint]uint64),
 		logpoints:      make(map[string]Breakpoint),
 		addrBPNums:     make(map[uint64]string),
@@ -1111,16 +1107,15 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 			want[bp] = true
 		}
 	}
-	errs = deleteDoomed(run, s.doomedBPs)
 	for bp, num := range s.bpNums {
 		if want[bp] {
 			continue
 		}
 		if _, err := run("-break-delete " + num); err != nil {
-			// A replay refusing this still drops the breakpoint from GDB's
-			// table, so it must not count as set if it is wanted again.
 			fail(bp, err)
-			s.doomedBPs[num] = fmt.Sprintf("%s:%d", bp.File, bp.Line)
+			if !deleteDropped(err) {
+				continue
+			}
 		}
 		delete(s.bpNums, bp)
 		delete(s.bpAddrs, bp)
@@ -1152,18 +1147,11 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 	return errors.Join(errs...)
 }
 
-// deleteDoomed retries the deletes that failed earlier, keyed by GDB number
-// with the label each error carries. Deleting a number GDB no longer knows
-// succeeds. The caller holds bpMu.
-func deleteDoomed(run func(string) (miRecord, error), doomed map[string]string) (errs []error) {
-	for num, label := range doomed {
-		if _, err := run("-break-delete " + num); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", label, err))
-			continue
-		}
-		delete(doomed, num)
-	}
-	return errs
+// deleteDropped reports that a failed -break-delete still removed the
+// breakpoint from GDB's table, as happens when a replay refuses it because the
+// program is running. It must then not count as set if it is wanted again.
+func deleteDropped(err error) bool {
+	return strings.Contains(err.Error(), "target is running")
 }
 
 func (s *gdbSession) handleBreakpointModified(line string) {
@@ -1288,14 +1276,15 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()
 
-	errs = append(errs, deleteDoomed(run, s.doomedAddrs)...)
 	for addr, num := range s.addrBPNums {
 		if want[addr] {
 			continue
 		}
 		if _, err := run("-break-delete " + num); err != nil {
 			errs = append(errs, fmt.Errorf("0x%x: %w", addr, err))
-			s.doomedAddrs[num] = fmt.Sprintf("0x%x", addr) // see setBreakpoints
+			if !deleteDropped(err) {
+				continue
+			}
 		}
 		delete(s.addrBPNums, addr)
 	}

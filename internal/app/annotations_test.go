@@ -447,6 +447,64 @@ func TestResumeWaitsForThePendingRetry(t *testing.T) {
 	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
 }
 
+// A toggle followed at once by a resume must reach the engine first. The two
+// goroutines start in either order, hence the repeats.
+func TestResumeWaitsForAToggleJustMade(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func(bps []debug.Breakpoint) error {
+		dbg.record(fmt.Sprintf("set-bp%v", bpLines(bps)))
+		return nil
+	}
+	ctrl := launch(t, dbg, "nop\nnop\n")
+	for i := range 50 {
+		stopAt(t, ctrl, dbg, 1)
+		waitUntil(t, 2*time.Second, "idle sync", func() bool {
+			ctrl.mu.Lock()
+			defer ctrl.mu.Unlock()
+			return !ctrl.pendingLocked()
+		})
+		before := len(dbg.getCalls())
+		ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1)
+		ctrl.StepDebug("continue")
+		waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == i+1 })
+		want := "set-bp[]"
+		if i%2 == 0 {
+			want = "set-bp[2]"
+		}
+		calls := dbg.getCalls()[before:]
+		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
+			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
+		}
+	}
+}
+
+// A resume held back by a sync must not reach the engine once its session is
+// gone: the engine would pass it to the next one.
+func TestResumeAfterStopDuringSyncIsDropped(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func([]debug.Breakpoint) error {
+		if calls.Add(1) == 2 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	ctrl := launch(t, dbg, "nop\nnop\n")
+	stopAt(t, ctrl, dbg, 1)
+	waitUntil(t, 2*time.Second, "launch sync", func() bool { return calls.Load() == 1 })
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1)
+	await(t, entered, "the sync")
+	ctrl.StepDebug("continue")
+	ctrl.StopDebug()
+	close(release)
+	ctrl.Close()
+	if n := dbg.countCalls("continue"); n != 0 {
+		t.Errorf("continue calls = %d after Stop", n)
+	}
+}
+
 // A refused WATCH is retried alone, and installed once.
 func TestAnnotationWatchRefusedWhileRunningIsRetried(t *testing.T) {
 	var refuse atomic.Bool
