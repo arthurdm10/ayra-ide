@@ -463,6 +463,11 @@ func atomicWriteFile(path string, data []byte) error {
 	return atomicWriteFileMode(path, data, 0o644, true)
 }
 
+// WriteFileAtomic writes data to path atomically via a temp file and rename.
+func WriteFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	return atomicWriteFileMode(path, data, mode, false)
+}
+
 func atomicWriteFileMode(path string, data []byte, defaultMode fs.FileMode, preserveExisting bool) error {
 	cleanPath := filepath.Clean(path)
 	dir := filepath.Dir(cleanPath)
