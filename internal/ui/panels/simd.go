@@ -67,23 +67,26 @@ func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Di
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutFPControl(gtx, snap.Debug.FPControl)
-		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(regs) == 0 {
-				return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := s.th.Label(config.SectionRegisters, font.Normal, "Start Debug to inspect live XMM/YMM/ZMM registers.")
-					l.Color = p.TextMuted
-					return l.Layout(gtx)
-				})
-			}
-
 			for len(s.simdLaneBtns) < len(regs) {
 				s.simdLaneBtns = append(s.simdLaneBtns, nil)
 			}
 
-			return material.List(s.th.Material, &s.simdList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+			// The control rows lead the list so a short panel can scroll past
+			// them; with no vector registers one message item follows them.
+			fp := snap.Debug.FPControl
+			return material.List(s.th.Material, &s.simdList).Layout(gtx, len(fp)+max(len(regs), 1), func(gtx layout.Context, i int) layout.Dimensions {
+				if i < len(fp) {
+					return s.layoutFPControlRow(gtx, fp[i])
+				}
+				if len(regs) == 0 {
+					return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionRegisters, font.Normal, "Start Debug to inspect live XMM/YMM/ZMM registers.")
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					})
+				}
+				i -= len(fp)
 				r := regs[i]
 				lanes := debug.DecodeSIMDLanes(r.Bytes, snap.SIMDFormat)
 				for len(s.simdLaneBtns[i]) < len(lanes) {
@@ -167,9 +170,9 @@ func (s *Shell) layoutSIMD(gtx layout.Context, snap app.StateSnapshot) layout.Di
 	)
 }
 
-// layoutFPControl draws one row per control register, wrapping the fields so
-// none is cut off in a narrow inspector.
-func (s *Shell) layoutFPControl(gtx layout.Context, regs []debug.ControlRegister) layout.Dimensions {
+// layoutFPControlRow draws one control register, wrapping the fields so none
+// is cut off in a narrow inspector.
+func (s *Shell) layoutFPControlRow(gtx layout.Context, r debug.ControlRegister) layout.Dimensions {
 	p := s.th.Palette
 	cell := func(minWidth unit.Dp, weight font.Weight, text string, fg color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -179,35 +182,29 @@ func (s *Shell) layoutFPControl(gtx layout.Context, regs []debug.ControlRegister
 			return l.Layout(gtx)
 		}
 	}
-	rows := make([]layout.FlexChild, len(regs))
-	for i, r := range regs {
-		rows[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			mark, nameColor := " ", p.Register
-			if r.Changed {
-				mark, nameColor = "*", p.RegChanged
-			}
-			cells := []layout.Widget{
-				cell(12, font.Bold, mark, p.RegChanged),
-				cell(52, font.Bold, r.Name, nameColor),
-				cell(0, font.Normal, app.FormatFPControlValue(r)+" ", p.Text),
-			}
-			for _, f := range r.Fields {
-				label := f.Label()
-				if label == "" {
-					continue
-				}
-				weight, fg := font.Normal, p.Text
-				if f.Changed {
-					weight, fg = font.Bold, p.RegChanged
-				}
-				cells = append(cells, cell(0, weight, label, fg))
-			}
-			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return wrapRow(gtx, gtx.Dp(6), cells)
-			})
-		})
+	mark, nameColor := " ", p.Register
+	if r.Changed {
+		mark, nameColor = "*", p.RegChanged
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	cells := []layout.Widget{
+		cell(12, font.Bold, mark, p.RegChanged),
+		cell(52, font.Bold, r.Name, nameColor),
+		cell(0, font.Normal, app.FormatFPControlValue(r)+" ", p.Text),
+	}
+	for _, f := range r.Fields {
+		label := f.Label()
+		if label == "" {
+			continue
+		}
+		weight, fg := font.Normal, p.Text
+		if f.Changed {
+			weight, fg = font.Bold, p.RegChanged
+		}
+		cells = append(cells, cell(0, weight, label, fg))
+	}
+	return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return wrapRow(gtx, gtx.Dp(6), cells)
+	})
 }
 
 // wrapRow places widgets left to right, gap pixels apart, starting a new line
