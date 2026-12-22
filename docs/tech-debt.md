@@ -88,3 +88,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 9b, Task 2):** the run repeats Continue until Syscall until it reaches `exit` / `exit_group`.
 - **Ceiling:** a program with thousands of system calls takes seconds to tens of seconds and can hit the timeout.
 - **Upgrade path:** an engine method that catches only `exit` and `exit_group`.
+
+## Replay parking can be missed or misplaced
+
+- **Where:** `internal/debug/replay.go` (`noteReplayStop`), `EvalConsole`.
+- **What was done:** the engine parks a replay at its start (by RIP and RSP) and at its end (GDB's `SIGKILL` stop).
+- **Ceiling:** an interrupt that lands on the end of the recording is reported as "signal 0", so the next forward command ends the session; a jump back to the first instruction with the same RSP is reported as the start; GDB console commands bypass the guards (`stepi` at the end ends the session, and printing `$_siginfo` disables reverse execution).
+- **Upgrade path:** ask rr for its event number (`when`) to recognise both ends, and filter or refuse those console commands.

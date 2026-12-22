@@ -33,6 +33,7 @@ const (
 	RecordOff      RecordMode = iota // recording is disabled
 	RecordFull                       // GDB `record full` is active
 	RecordReadOnly                   // cap or unsupported instruction stopped live recording; history remains browsable
+	RecordReplay                     // an rr replay: a complete recording, reversible without a cap
 )
 
 // String returns a concise lowercase label for m.
@@ -42,6 +43,8 @@ func (m RecordMode) String() string {
 		return "full"
 	case RecordReadOnly:
 		return "readonly"
+	case RecordReplay:
+		return "replay"
 	default:
 		return "off"
 	}
@@ -54,6 +57,7 @@ type RecordStatus struct {
 	Logged         int
 	Max            int
 	AtHistoryStart bool
+	AtHistoryEnd   bool // parked at the end of an rr recording; only reverse execution is possible
 	Message        string
 }
 

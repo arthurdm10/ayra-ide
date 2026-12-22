@@ -86,6 +86,9 @@ func TestRecordModeString(t *testing.T) {
 	if got := RecordReadOnly.String(); got != "readonly" {
 		t.Errorf("RecordReadOnly.String() = %q, want readonly", got)
 	}
+	if got := RecordReplay.String(); got != "replay" {
+		t.Errorf("RecordReplay.String() = %q, want replay", got)
+	}
 }
 
 func TestUnrecordableInsn(t *testing.T) {

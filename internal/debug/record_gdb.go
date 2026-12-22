@@ -2,6 +2,7 @@ package debug
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -14,6 +15,9 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
+	}
+	if s.replay {
+		return errors.New("an rr replay is already a complete recording")
 	}
 	if s.running.Load() {
 		return ErrRunning
@@ -63,12 +67,12 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 // *forward* when asked to go backward again after reporting no-history, so a
 // parked session refuses with ErrNoHistory until a forward exec clears it.
 func (e *GDBEngine) runReverseExec(mi string) error {
-	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+	return e.runExec(true, func(s *gdbSession) (string, string, error) {
 		s.recordMu.Lock()
 		mode := s.recordMode
 		atStart := s.atHistoryStart
 		s.recordMu.Unlock()
-		if mode != RecordFull {
+		if mode != RecordFull && mode != RecordReplay {
 			return "", "", fmt.Errorf("%w: recording is not active", ErrNoHistory)
 		}
 		if atStart {
@@ -100,21 +104,28 @@ func (e *GDBEngine) ReverseContinue() error {
 	return e.runReverseExec("-exec-continue --reverse")
 }
 
+// captureConsole runs a console command that has no MI form and returns the
+// text handleRecord captured while it was in flight.
+func (s *gdbSession) captureConsole(ctx context.Context, cmd string) (string, error) {
+	s.recordMu.Lock()
+	s.capturing = true
+	s.captured.Reset()
+	s.recordMu.Unlock()
+
+	_, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(cmd))
+
+	s.recordMu.Lock()
+	s.capturing = false
+	text := s.captured.String()
+	s.captured.Reset()
+	s.recordMu.Unlock()
+	return text, err
+}
+
 // queryInfoRecord runs `info record` (a local GDB query, no ptrace) and parses
-// the console text handleRecord captured while the command was in flight.
+// its console text.
 func (s *gdbSession) queryInfoRecord(ctx context.Context) (recordInfo, error) {
-	s.recordMu.Lock()
-	s.capturingInfo = true
-	s.infoRecordText.Reset()
-	s.recordMu.Unlock()
-
-	_, err := s.conn.command(ctx, `-interpreter-exec console "info record"`)
-
-	s.recordMu.Lock()
-	s.capturingInfo = false
-	text := s.infoRecordText.String()
-	s.infoRecordText.Reset()
-	s.recordMu.Unlock()
+	text, err := s.captureConsole(ctx, "info record")
 	if err != nil {
 		return recordInfo{}, err
 	}
@@ -184,6 +195,7 @@ func (s *gdbSession) currentRecordStatus() RecordStatus {
 		Logged:         s.recordLogged,
 		Max:            s.recordMax,
 		AtHistoryStart: s.atHistoryStart,
+		AtHistoryEnd:   s.atHistoryEnd,
 		Message:        s.recordMsg,
 	}
 }

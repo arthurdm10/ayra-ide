@@ -37,6 +37,15 @@ var ErrNoHistory = errors.New("no recorded reverse-execution history")
 // degrades to read-only stop history.
 var ErrRecordUnsupported = errors.New("process record does not support instruction")
 
+// ErrReplayReadOnly is returned by every register, flag, memory, SIMD-lane
+// and instruction-pointer write during an rr replay. rr drops such writes
+// while GDB reports success, so the engine refuses them itself.
+var ErrReplayReadOnly = errors.New("an rr replay is read-only: registers, flags, memory and the instruction pointer cannot be changed")
+
+// ErrReplayEnd is returned by a forward execution command issued at the end
+// of an rr recording, where running on would end the session.
+var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to replay it again")
+
 // WatchKind selects which memory access triggers a hardware watchpoint.
 type WatchKind uint8
 
@@ -229,7 +238,7 @@ type Snapshot struct {
 	Branch          *BranchInfo   // non-nil when stopped on a conditional jump
 	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
 	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
-	StopReason      string        // "entry" for the initial stop, otherwise GDB's reason
+	StopReason      string        // "entry" for the initial stop, "replay-end" at the end of an rr recording, otherwise GDB's reason
 	Signal          string        // e.g. "SIGINT" when reason is signal-received; "" otherwise
 	CurrentInsn     string        // disassembled instruction text at RIP
 	PreviousInsn    string        // instruction executed prior to this stop (when available)
@@ -293,6 +302,11 @@ type LaunchSpec struct {
 	Syntax             string   // "intel" or "att" for disassembly-flavor; "" = "att"
 	StopAtMain         bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
 	RecordMaxInsns     int      // optional override for GDB `record full insn-number-max`; 0 = GDB default (200000)
+	// ReplayTrace is an rr trace directory. When set, the engine serves it
+	// with `rr replay` and attaches over the GDB remote protocol instead of
+	// starting BinaryPath, which then only supplies symbols. Args, WorkDir,
+	// StdinPath and RecordMaxInsns are ignored: the recording holds the run.
+	ReplayTrace string
 }
 
 // Engine controls an interactive native debugger session. Platform-specific
@@ -304,7 +318,8 @@ type LaunchSpec struct {
 type Engine interface {
 	Available() bool
 	// Start returns once startup commands are done and the entry command is
-	// issued; the entry stop arrives as EventStopped. The channel is closed
+	// issued; the entry stop arrives as EventStopped. With ReplayTrace set it
+	// attaches to an rr replay instead. The channel is closed
 	// exactly once when the session ends (after EventExited, on Stop, or when
 	// the debugger dies). ctx bounds startup only.
 	Start(ctx context.Context, spec LaunchSpec) (<-chan Event, error)
@@ -320,7 +335,9 @@ type Engine interface {
 	// breakpoint at *addr, and continues. Returns ErrMidInstruction otherwise.
 	RunToAddress(addr uint64) error
 	Continue() error
-	Interrupt() error // nil no-op when already stopped
+	// Interrupt is a no-op when already stopped. In an rr replay the stop
+	// arrives at rr's next recorded event, which can be seconds later.
+	Interrupt() error
 	// EvalConsole executes a raw GDB console command via -interpreter-exec
 	// console and refreshes the current stop snapshot when paused.
 	EvalConsole(cmd string) error
@@ -347,6 +364,8 @@ type Engine interface {
 	// WriteRegister updates a general-purpose register (rax..r15) or eflags on
 	// the stopped target and re-publishes the stop snapshot. Rejects rip/pc so
 	// instruction-pointer changes always go through SetNextInstruction.
+	// It, ToggleFlag, WriteMemory, SetNextInstruction and WriteSIMDLane fail
+	// with ErrReplayReadOnly in an rr replay.
 	WriteRegister(name string, value uint64) error
 	// ToggleFlag flips one decoded architectural status flag bit (CF, PF, AF,
 	// ZF, SF, DF, OF) in RFLAGS on the stopped target and re-publishes the stop
@@ -370,7 +389,9 @@ type Engine interface {
 	RemoveWatchpoint(id int) error
 	// Watchpoints returns a snapshot of the session's active watchpoints.
 	Watchpoints() []Watchpoint
-	// SetSyscallCatch enables or disables persistent syscall catchpoints.
+	// SetSyscallCatch enables or disables persistent syscall catchpoints. It,
+	// ContinueUntilSyscall and ContinueUntilExit fail with
+	// errors.ErrUnsupported in an rr replay.
 	SetSyscallCatch(enabled bool) error
 	// ContinueUntilSyscall resumes execution until the next syscall entry/return.
 	ContinueUntilSyscall() error
@@ -384,7 +405,8 @@ type Engine interface {
 	// current function and resumes execution.
 	ContinueUntilCall() error
 	// SetRecording enables or disables GDB `record full` execution logging for
-	// live reverse stepping.
+	// live reverse stepping. An rr replay is already a complete recording and
+	// returns an error.
 	SetRecording(enabled bool) error
 	// ReverseStepInstruction steps backward by one executed machine instruction
 	// (-exec-step-instruction --reverse). Returns ErrNoHistory at history start.

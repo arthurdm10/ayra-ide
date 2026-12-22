@@ -140,8 +140,8 @@ type gdbSession struct {
 	atHistoryStart  bool // reverse execution is parked at the oldest recorded instruction
 	lastExecReverse bool // the in-flight or last exec command ran with --reverse
 	lastExecSingle  bool // the last exec was one forward instruction, so the stop's flag delta is that instruction's
-	capturingInfo   bool // handleRecord is collecting `info record` console output
-	infoRecordText  strings.Builder
+	capturing       bool // handleRecord is collecting a command's console output
+	captured        strings.Builder
 	recordUnsupMsg  string // GDB's text for the last unrecordable instruction
 
 	sawNoHistoryText atomic.Bool // start-of-history stream text seen (GDB 12–13 lack reason="no-history")
@@ -154,6 +154,19 @@ type gdbSession struct {
 	// flagged running (GDB 18.1 under mi-async), so no register read or exec
 	// command can succeed until the session is restarted.
 	wedged atomic.Bool
+
+	// Replay sessions (LaunchSpec.ReplayTrace). replay and stopAtMain never
+	// change. startRIP and startRSP are the start of the recording, written by
+	// Start before it closes startKnown; atHistoryEnd is guarded by recordMu.
+	replay       bool
+	stopAtMain   bool
+	startKnown   chan struct{}
+	startRIP     uint64
+	startRSP     uint64
+	atHistoryEnd bool
+	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
+	rrPipes      []*os.File // read ends of rr's output, drained by rrIO
+	rrIO         sync.WaitGroup
 }
 
 func (s *gdbSession) isDead() bool {
@@ -172,6 +185,7 @@ func (s *gdbSession) kill() {
 	s.killMu.Lock()
 	if !s.reaping {
 		killProcessGroup(s.cmd)
+		killProcessGroup(s.rr)
 	}
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
@@ -247,6 +261,17 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	if spec.BinaryPath == "" {
 		return nil, errors.New("binary path is empty")
 	}
+	replay := spec.ReplayTrace != ""
+	var rrPath, rrTTY string
+	if replay {
+		var err error
+		if rrPath, err = findReplay(spec.ReplayTrace); err != nil {
+			return nil, err
+		}
+		// The recording holds the run, and rr rather than GDB owns the output.
+		rrTTY = spec.TTY
+		spec.TTY, spec.WorkDir, spec.StdinPath, spec.Args, spec.RecordMaxInsns = "", "", "", nil, 0
+	}
 	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
 		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
@@ -320,6 +345,10 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	if spec.RecordMaxInsns > 0 {
 		s.recordMax = spec.RecordMaxInsns
 	}
+	if replay {
+		s.replay, s.stopAtMain, s.startKnown = true, spec.StopAtMain, make(chan struct{})
+		s.recordMode, s.recordMax = RecordReplay, 0
+	}
 	s.conn.setOnRecord(s.handleRecord)
 	// Publish before the first command so a concurrent Stop can end startup.
 	e.sessMu.Lock()
@@ -355,7 +384,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	s.regNames = parseQuotedList(regRec.Line)
 	s.gatherMu.Unlock()
 
-	for _, mi := range startupCommands(spec) {
+	setup := startupCommands(spec)
+	if replay {
+		setup = append(setup, "-gdb-set sysroot /")
+		restoreShell = "" // GDB does not start the program
+	}
+	for _, mi := range setup {
 		if err := run(mi); err != nil && !optionalStartup(mi) {
 			return fail(fmt.Errorf("gdb setup %q: %w", mi, err))
 		}
@@ -389,6 +423,13 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		}
 	}
 
+	if replay {
+		if err := s.attachReplay(ctx, rrPath, spec.ReplayTrace, rrTTY); err != nil {
+			return fail(err)
+		}
+		return s.events, nil
+	}
+
 	entry := entryCommands(spec)
 	for _, mi := range entry[:len(entry)-1] {
 		if err := run(mi); err != nil {
@@ -406,6 +447,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 // ends, then tears the session down.
 func (e *GDBEngine) runEvents(s *gdbSession) {
 	defer e.teardown(s)
+	attachStop := s.replay // the first *stopped of a replay is the attach itself
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
@@ -454,6 +496,18 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				s.running.Store(true)
 				s.emit(Event{Kind: EventRunning})
 			case "stopped":
+				if attachStop {
+					attachStop = false
+					// The start position must be read before anyone can act.
+					select {
+					case <-s.startKnown:
+					case <-s.dead:
+						return
+					}
+					if s.stopAtMain {
+						continue
+					}
+				}
 				if ev, ok := exitEvent(rec.Line); ok {
 					s.ended.Store(true)
 					s.running.Store(false)
@@ -551,11 +605,19 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.deadOnce.Do(func() { close(s.dead) })
 	s.killMu.Lock()
 	killProcessGroup(s.cmd) // the unreaped zombie still holds the pid, so this cannot hit a reused one
+	killProcessGroup(s.rr)
 	s.reaping = true
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
 	_ = s.stdout.Close()
+	if s.rr != nil {
+		_ = s.rr.Wait()
+		for _, f := range s.rrPipes {
+			_ = f.Close()
+		}
+		s.rrIO.Wait()
+	}
 	e.clearSession(s)
 
 	s.emitMu.Lock()
@@ -801,6 +863,12 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 // prep or the execution command fails, shadow state is restored and any
 // inserted temporary breakpoint is deleted.
 func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum string, err error)) error {
+	return e.runExec(false, prep)
+}
+
+// runExec claims the target, lets prep choose the MI command and sends it.
+// backward commands are the only ones allowed at the end of an rr recording.
+func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPNum string, err error)) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
@@ -810,6 +878,10 @@ func (e *GDBEngine) runExecWithPrep(prep func(s *gdbSession) (mi, tempBPNum stri
 	}
 	if !s.running.CompareAndSwap(false, true) {
 		return ErrRunning
+	}
+	if !backward && s.atReplayEnd() {
+		s.running.Store(false)
+		return ErrReplayEnd
 	}
 	s.gatherMu.Lock()
 	savedShadow := s.shadow.clone()
@@ -1221,8 +1293,8 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 	if rec.Kind == '~' {
 		s.recordMu.Lock()
 		defer s.recordMu.Unlock()
-		if s.capturingInfo {
-			s.infoRecordText.WriteString(rec.Text)
+		if s.capturing {
+			s.captured.WriteString(rec.Text)
 			return true
 		}
 		return false
@@ -1354,6 +1426,9 @@ func (e *GDBEngine) WriteRegister(name string, value uint64) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
+	if s.replay {
+		return ErrReplayReadOnly
+	}
 	if s.running.Load() {
 		return ErrRunning
 	}
@@ -1380,6 +1455,9 @@ func (e *GDBEngine) ToggleFlag(name string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
+	}
+	if s.replay {
+		return ErrReplayReadOnly
 	}
 	if s.running.Load() {
 		return ErrRunning
@@ -1423,6 +1501,9 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
+	if s.replay {
+		return ErrReplayReadOnly
+	}
 	if s.running.Load() {
 		return ErrRunning
 	}
@@ -1451,6 +1532,9 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
+	}
+	if s.replay {
+		return ErrReplayReadOnly
 	}
 	if s.running.Load() {
 		return ErrRunning
@@ -1485,6 +1569,9 @@ func (e *GDBEngine) WriteSIMDLane(reg, format string, lane int, value string) er
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
+	}
+	if s.replay {
+		return ErrReplayReadOnly
 	}
 	if s.running.Load() {
 		return ErrRunning
@@ -1585,6 +1672,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	if snap.StopReason == "signal-received" {
 		snap.Signal = extractField(stoppedLine, "signal-name")
+	}
+	if s.replay {
+		snap.StopReason, snap.Signal = replayStopReason(stoppedLine)
 	}
 	if n, err := strconv.Atoi(extractField(stoppedLine, "line")); err == nil {
 		snap.Line = n
@@ -1688,8 +1778,12 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		s.hasPrev = true
 	}
 
-	pid := s.ensureInferiorPID(ctx)
-	maps, _ := readProcMaps(pid)
+	var maps []ProcMap
+	if s.replay {
+		maps = s.replayMaps(ctx) // the pid GDB reports is the recorded one
+	} else {
+		maps, _ = readProcMaps(s.ensureInferiorPID(ctx))
+	}
 	snap.VMMap = maps
 
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
@@ -1754,11 +1848,14 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		s.lastInsnText = currentInsn
 	}
 	s.noteReverseStop(&snap)
+	s.noteReplayStop(&snap, stoppedLine, preserveDelta)
 	if !preserveDelta {
 		s.checkRecordCap(ctx)
 	}
 	snap.Record = s.currentRecordStatus()
-	if isFatalSignal(snap.Signal) {
+	if isFatalSignal(snap.Signal) && s.replay {
+		snap.Crash = replayCrash(snap.Signal, currentInsn) // never $_siginfo here
+	} else if isFatalSignal(snap.Signal) {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
 			siCode, _ = strconv.Atoi(strings.TrimSpace(extractField(cRec.Line, "value")))

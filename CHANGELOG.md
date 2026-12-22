@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Engine support for replaying an rr recording (LaunchSpec.ReplayTrace): reverse execution without a recording cap, read-only state, and a parked start and end of the recording.
 - Size report: `Show Size Report (Sections & Symbols)` (`build.sizeReport`) and `asm-ide --size FILE` list the bytes each section and symbol of the linked binary takes.
 - `asm-ide --grade --tests DIR PROGRAMS_DIR`: batch grader that builds every program, runs every testcase and reports JSON or text; `--dump` adds final registers and memory.
 - `Run Testcases` (`run.testcases`): runs the built program against `tests/NAME.out` fixtures (optional `NAME.in`, `NAME.exit`) and logs a verdict per case. `.asmide.json` `tests_dir` changes the directory.

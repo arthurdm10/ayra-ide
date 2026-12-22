@@ -125,6 +125,9 @@ func (e *GDBEngine) SetSyscallCatch(enabled bool) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
+	if s.replay {
+		return errReplaySyscalls
+	}
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()
 	if enabled {
@@ -163,6 +166,9 @@ func (e *GDBEngine) SetSyscallCatch(enabled bool) error {
 // return, installing a temporary "tcatch syscall" if persistent catchpoints
 // are not currently active.
 func (e *GDBEngine) ContinueUntilSyscall() error {
+	if s := e.currentSession(); s != nil && s.replay {
+		return errReplaySyscalls
+	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.bpMu.Lock()
 		hasPersistent := s.syscallCatchNum != ""
@@ -210,6 +216,9 @@ type exitCatch struct{ syscalls, cond string }
 func (e *GDBEngine) ContinueUntilExit() error {
 	if len(exitCatches) == 0 {
 		return errors.ErrUnsupported
+	}
+	if s := e.currentSession(); s != nil && s.replay {
+		return errReplaySyscalls
 	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		if err := s.catchExits(); err != nil {

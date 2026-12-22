@@ -5,7 +5,7 @@ TAGS := novulkan
 BIN  := asm-ide
 PKG  := ./cmd/asm-ide
 
-.PHONY: build run test test-race vet lint ci gdb-matrix clean
+.PHONY: build run test test-race vet lint ci gdb-matrix rr-test clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -40,6 +40,10 @@ ci: build vet lint
 # gdb-matrix runs the GDB integration and headless tests in containers for GDB 12-18.
 gdb-matrix:
 	CONTAINER=$(CONTAINER) bash scripts/gdb-matrix.sh
+
+# rr-test runs the rr-tagged replay tests in a container with rr and GDB.
+rr-test:
+	CONTAINER=$(CONTAINER) bash scripts/rr-test.sh
 
 clean:
 	rm -f $(BIN)

@@ -1,0 +1,283 @@
+package debug
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+
+// rrReplayArgs returns the `rr` arguments that serve traceDir as a GDB remote
+// target on a free port. tty receives the recorded program output; "" leaves it
+// on rr's stdout.
+func rrReplayArgs(traceDir, tty string) []string {
+	args := []string{"replay", "-s", "0"}
+	if tty != "" {
+		args = append(args, "--tty", tty)
+	}
+	return append(args, traceDir)
+}
+
+var reRRDebugAddr = regexp.MustCompile(`target extended-remote (127\.0\.0\.1:\d+)`)
+
+// parseRRDebugAddr extracts the server address from the launch line rr prints
+// once it is listening.
+func parseRRDebugAddr(stderrLine string) (addr string, ok bool) {
+	m := reRRDebugAddr.FindStringSubmatch(stderrLine)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// replayStopReason is stopReason for an rr replay, where the attach stop has no
+// reason, the end of the recording is reported as a SIGKILL, and "signal 0" is
+// an interrupt rather than the entry stop.
+func replayStopReason(stoppedLine string) (reason, signal string) {
+	reason = extractField(stoppedLine, "reason")
+	signal = extractField(stoppedLine, "signal-name")
+	switch {
+	case reason == "":
+		return "entry", ""
+	case signal == "SIGKILL":
+		return "replay-end", ""
+	case signal == "0":
+		return "signal-received", ""
+	}
+	return reason, signal
+}
+
+var rePerms = regexp.MustCompile(`^[r-][w-][x-][ps]$`)
+
+// parseInfoProcMappings parses the console output of `info proc mappings`, the
+// only source of the replayed process's maps.
+func parseInfoProcMappings(text string) []ProcMap {
+	var out []ProcMap
+	for line := range strings.SplitSeq(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || !rePerms.MatchString(fields[4]) {
+			continue
+		}
+		start, err1 := strconv.ParseUint(fields[0], 0, 64)
+		end, err2 := strconv.ParseUint(fields[1], 0, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		out = append(out, ProcMap{Start: start, End: end, Perms: fields[4], Path: strings.Join(fields[5:], " ")})
+	}
+	return out
+}
+
+// findReplay checks that dir holds a finished rr recording and returns the rr
+// executable.
+func findReplay(dir string) (string, error) {
+	if _, err := os.Stat(filepath.Join(dir, "version")); err != nil || !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("no rr recording at %s", dir)
+	}
+	path, err := exec.LookPath("rr")
+	if err != nil {
+		return "", errors.New("rr not found on PATH")
+	}
+	return path, nil
+}
+
+// attachReplay starts the replay server, attaches GDB to it and reads the
+// start of the recording. The target counts as running until the first
+// published stop, so no command can move it before that position is known.
+func (s *gdbSession) attachReplay(ctx context.Context, rrPath, trace, tty string) error {
+	addr, err := s.serveReplay(ctx, rrPath, trace, tty)
+	if err != nil {
+		return err
+	}
+	s.running.Store(true)
+	if _, err := s.conn.command(ctx, "-target-select extended-remote "+addr); err != nil {
+		return fmt.Errorf("attach to rr replay: %w", err)
+	}
+	for _, pos := range []struct {
+		reg string
+		dst *uint64
+	}{{"$pc", &s.startRIP}, {"$rsp", &s.startRSP}} {
+		rec, err := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)`+pos.reg+`"`)
+		if err == nil {
+			*pos.dst, err = strconv.ParseUint(extractField(rec.Line, "value"), 0, 64)
+		}
+		if err != nil {
+			return fmt.Errorf("read the start of the recording: %w", err)
+		}
+	}
+	close(s.startKnown)
+	if !s.stopAtMain {
+		return nil
+	}
+	for _, mi := range []string{"-break-insert -t main", "-exec-continue"} {
+		if _, err := s.conn.command(ctx, mi); err != nil {
+			return fmt.Errorf("gdb entry %q: %w", mi, err)
+		}
+	}
+	return nil
+}
+
+// serveReplay starts `rr replay` in its own process group and returns the
+// address it listens on. teardown kills and reaps it.
+func (s *gdbSession) serveReplay(ctx context.Context, rrPath, trace, tty string) (string, error) {
+	cmd := exec.Command(rrPath, rrReplayArgs(trace, tty)...)
+	configureProcessGroup(cmd)
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		return "", fmt.Errorf("rr stderr pipe: %w", err)
+	}
+	defer func() { _ = errW.Close() }()
+	pipes := []*os.File{errR}
+	var outR *os.File
+	if tty == "" { // otherwise rr writes the program's output to the tty
+		var outW *os.File
+		if outR, outW, err = os.Pipe(); err != nil {
+			_ = errR.Close()
+			return "", fmt.Errorf("rr stdout pipe: %w", err)
+		}
+		defer func() { _ = outW.Close() }()
+		cmd.Stdout = outW
+		pipes = append(pipes, outR)
+	}
+	cmd.Stderr = errW
+
+	ready := make(chan string, 1)
+	exited := make(chan string, 1)
+	// Starting under killMu means a concurrent Stop either sees rr or stops us
+	// from starting it.
+	s.killMu.Lock()
+	if s.isDead() {
+		err = ErrNotActive
+	} else {
+		err = cmd.Start()
+	}
+	if err != nil {
+		s.killMu.Unlock()
+		for _, f := range pipes {
+			_ = f.Close()
+		}
+		return "", fmt.Errorf("start rr replay: %w", err)
+	}
+	s.rr, s.rrPipes = cmd, pipes
+	s.rrIO.Go(func() { s.readReplayLog(errR, ready, exited) })
+	if outR != nil {
+		s.rrIO.Go(func() { _, _ = io.Copy(outputWriter{s}, outR) })
+	}
+	s.killMu.Unlock()
+
+	select {
+	case addr := <-ready:
+		return addr, nil
+	case text := <-exited:
+		return "", fmt.Errorf("rr replay exited: %s", strings.TrimSpace(text))
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-s.dead:
+		return "", ErrNotActive
+	}
+}
+
+// readReplayLog forwards rr's stderr as output, sending the server address on
+// ready once, or everything rr said on exited if it never listens.
+func (s *gdbSession) readReplayLog(r io.Reader, ready, exited chan<- string) {
+	var before strings.Builder
+	listening := false
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		line := sc.Text() + "\n"
+		if listening {
+			s.emit(Event{Kind: EventOutput, Text: line})
+			continue
+		}
+		addr, ok := parseRRDebugAddr(line)
+		if !ok {
+			before.WriteString(line)
+			continue
+		}
+		listening = true
+		ready <- addr // first: nothing reads events until Start returns
+		if before.Len() > 0 {
+			s.emit(Event{Kind: EventOutput, Text: before.String()})
+		}
+	}
+	_, _ = io.Copy(io.Discard, r) // an over-long line must not block rr
+	if !listening {
+		exited <- before.String()
+	}
+}
+
+// outputWriter emits what is written to it as EventOutput.
+type outputWriter struct{ s *gdbSession }
+
+func (w outputWriter) Write(p []byte) (int, error) {
+	w.s.emit(Event{Kind: EventOutput, Text: string(p)})
+	return len(p), nil
+}
+
+// replayMaps returns the replayed process's memory maps, nil if GDB cannot
+// list them.
+func (s *gdbSession) replayMaps(ctx context.Context) []ProcMap {
+	text, err := s.captureConsole(ctx, "info proc mappings")
+	if err != nil {
+		return nil
+	}
+	return parseInfoProcMappings(text)
+}
+
+func (s *gdbSession) atReplayEnd() bool {
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	return s.atHistoryEnd
+}
+
+// noteReplayStop parks a replay at either end of its recording, where one more
+// step would end the session. It reads the raw *stopped record, because a
+// republished stop reports "refresh". Call it after noteReverseStop, holding
+// gatherMu.
+func (s *gdbSession) noteReplayStop(snap *Snapshot, stoppedLine string, republish bool) {
+	if !s.replay {
+		return
+	}
+	reason, _ := replayStopReason(stoppedLine)
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	// GDB does not always say a reverse command reached the start, so compare
+	// the position too.
+	atStart := (s.lastExecReverse || republish) && snap.RIP == s.startRIP && snap.RSP == s.startRSP ||
+		s.lastExecReverse && s.atHistoryStart
+	s.atHistoryEnd = reason == "replay-end"
+	s.atHistoryStart = atStart || reason == "entry"
+	switch {
+	case s.atHistoryEnd:
+		s.recordMsg = ErrReplayEnd.Error()
+	case atStart && reason != "entry":
+		snap.Signal = ""
+		if !republish {
+			snap.StopReason = "no-history"
+		}
+		s.recordMsg = "Reached start of recorded history"
+	default:
+		s.recordMsg = ""
+	}
+}
+
+// replayCrash explains a fatal signal from the signal and instruction alone:
+// in a replay $_siginfo holds wrong values, and reading it disables reverse
+// execution for the rest of the session.
+func replayCrash(signal, insn string) *CrashInfo {
+	return &CrashInfo{
+		Signal:  signal,
+		Insn:    strings.TrimSpace(insn),
+		Summary: signal + " at this instruction (an rr replay does not report the fault address)",
+		Hint:    "Step backward to see how the operands got their values.",
+	}
+}
