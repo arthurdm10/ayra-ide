@@ -23,6 +23,7 @@ var jetbrainsKeys = map[CommandID]string{
 	CmdStepInto:         "F7",
 	CmdStepOut:          "Shift+F8",
 	CmdRunToCursor:      "Alt+F9",
+	CmdEditBreakpoint:   "Ctrl+Shift+F8", // Alt+F9 is Run to Cursor here
 	CmdDiagNext:         "F2",
 	CmdDiagPrev:         "Shift+F2",
 	CmdConsoleFocus:     "Alt+F12",

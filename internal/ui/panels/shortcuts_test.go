@@ -2,6 +2,7 @@ package panels
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,7 @@ type stubDebugEngine struct {
 	writeRegs, toggleFlags, writeMems, setPCs, writeSIMDs                   atomic.Int32
 	syscallCatches, contSyscalls, contCalls                                 atomic.Int32
 	evalAddr                                                                atomic.Uint64 // address every EvalAddress resolves to
+	evalFail                                                                atomic.Bool   // EvalAddress reports an unknown symbol
 
 	mu          sync.Mutex
 	events      chan debug.Event // the current session's channel; nil when none
@@ -63,6 +65,9 @@ func (e *stubDebugEngine) ReadMemoryRange(addr uint64, length int) (debug.Memory
 	return debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: make([]bool, length)}, nil
 }
 func (e *stubDebugEngine) EvalAddress(string) (uint64, error) {
+	if e.evalFail.Load() {
+		return 0, errors.New(`No symbol "nosuch" in current context.`)
+	}
 	return e.evalAddr.Load(), nil
 }
 func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }

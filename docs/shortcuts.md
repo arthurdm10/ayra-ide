@@ -10,6 +10,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Shift+F5` | `Ctrl+F5` | Restart Debugging | `debug.restart` |
 | `F6` | `F6` | Interrupt | `debug.interrupt` |
 | `F9` | `Ctrl+F8` | Toggle Breakpoint | `debug.toggleBreakpoint` |
+| `Alt+F9` | `Ctrl+Shift+F8` | Edit Breakpoint… | `debug.editBreakpoint` |
+| `Ctrl+F9` | `Ctrl+F9` | Enable/Disable Breakpoint | `debug.toggleBreakpointEnabled` |
 | `F10` | `F8` | Step Over (ni) | `debug.stepOver` |
 | `F11` | `F7` | Step Into (si) | `debug.stepInto` |
 | `Shift+F11` | `Shift+F8` | Step Out | `debug.stepOut` |
@@ -93,13 +95,14 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around.
 - `Ctrl+Space` triggers code completion manually at the caret.
-- `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
+- `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
 
 ## Gutter markers
 
-- `●` Breakpoint (click the breakpoint gutter or press `F9` to toggle).
+- `●` Breakpoint (click the breakpoint gutter or press `F9` to toggle; `Ctrl`+click or `Alt+F9` edits its condition, skip count and log message).
+- `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).
 - `✓` Executed line: the debugger has stopped on it this session (click Clear Cov in the editor info bar to reset).

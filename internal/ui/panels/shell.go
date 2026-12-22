@@ -65,6 +65,7 @@ type Shell struct {
 	covGutter  *CoverageGutter
 	settings   *SettingsModal
 	palette    *CommandPalette
+	bpDialog   *BreakpointDialog
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
 	paletteChosen    app.CommandID
@@ -312,11 +313,16 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		covGutter:    covGutter,
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
+		bpDialog:     NewBreakpointDialog(),
 		regEditIdx:   -1,
 		simdEditLane: -1,
 		watchWidth:   8,
 	}
 	s.lastPanel = panelEditor
+	bpGutter.SetEditHandler(func(tabID string, line0 int) {
+		opts, _ := ctrl.BreakpointAt(tabID, line0)
+		s.bpDialog.Open(tabID, line0, opts)
+	})
 	s.dimTh = dimmedTheme(th)
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
@@ -385,7 +391,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
-	wasModalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen()
+	wasModalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
@@ -444,7 +450,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	}
 
 	bgGtx := gtx
-	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() {
+	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen() {
 		bgGtx = gtx.Disabled()
 	}
 
@@ -455,7 +461,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 	// A zoom or Settings change above may have installed a new scale.
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
-	modalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen()
+	modalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
 	disableBg := wasModalOpen || modalOpen
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -513,6 +519,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			}
 			if s.settings.Open() {
 				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
+			}
+			if s.bpDialog.IsOpen() {
+				return s.bpDialog.Layout(gtx, s.th, s.ctrl, snap)
 			}
 			if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
 				// Run it next frame, once the editor is enabled and can take focus.
@@ -635,6 +644,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		if ke.Name == key.NameEscape {
 			// Escape is a contextual dismiss, not a command.
 			switch {
+			case s.bpDialog.IsOpen():
+				s.bpDialog.Close()
+				gtx.Execute(key.FocusCmd{Tag: s.editor})
 			case s.palette.IsOpen():
 				s.palette.Close()
 				gtx.Execute(key.FocusCmd{Tag: s.editor})
@@ -696,7 +708,7 @@ func (s *Shell) explorerPromptOpen() bool {
 // changed. With Settings open only settings.toggle acts. gtx is needed for
 // console.focus, the one command that moves UI focus.
 func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSnapshot) bool {
-	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) {
+	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) || s.bpDialog.IsOpen() {
 		return false
 	}
 	switch id {
@@ -799,6 +811,14 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdToggleBreakpoint:
 		line, _ := s.editor.CaretPos()
 		s.ctrl.ToggleBreakpoint(s.loadedTabID, line)
+	case app.CmdEditBreakpoint:
+		line, _ := s.editor.CaretPos()
+		opts, _ := s.ctrl.BreakpointAt(s.loadedTabID, line)
+		s.bpDialog.Open(s.loadedTabID, line, opts)
+		return false
+	case app.CmdToggleBreakpointEnabled:
+		line, _ := s.editor.CaretPos()
+		s.ctrl.ToggleBreakpointEnabled(s.loadedTabID, line)
 	case app.CmdStepOver:
 		s.ctrl.StepDebug("ni")
 	case app.CmdStepInto:

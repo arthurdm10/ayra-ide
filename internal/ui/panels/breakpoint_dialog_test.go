@@ -1,0 +1,189 @@
+package panels
+
+import (
+	"strings"
+	"testing"
+
+	"asm-ide/internal/app"
+
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+)
+
+func openBreakpointDialog(ts *testShell, line0 int, opts app.BreakpointOptions) string {
+	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.shell.bpDialog.Open(id, line0, opts)
+	ts.frame()
+	return id
+}
+
+func TestBreakpointDialogSaveAppliesOptions(t *testing.T) {
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+
+	d.cond.SetText("$rcx == 2")
+	d.skip.SetText("2")
+	ts.focus(&d.cond)
+	ts.press(key.NameReturn, 0)
+
+	got, ok := ts.ctrl.BreakpointAt(id, 2)
+	if !ok || got != (app.BreakpointOptions{Condition: "$rcx == 2", IgnoreCount: 2}) {
+		t.Fatalf("BreakpointAt = %+v, %v", got, ok)
+	}
+	if d.IsOpen() {
+		t.Fatal("dialog still open after saving")
+	}
+}
+
+func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+
+	d.logMsg.SetText("{")
+	ts.frame()
+	if !strings.HasPrefix(d.status, "✕") {
+		t.Fatalf("status = %q, want an error starting with ✕", d.status)
+	}
+	ts.focus(&d.logMsg)
+	ts.press(key.NameReturn, 0)
+	if !d.IsOpen() {
+		t.Fatal("dialog closed despite an invalid log message")
+	}
+	if ts.ctrl.HasBreakpoint(id, 2) {
+		t.Fatal("an invalid draft created a breakpoint")
+	}
+}
+
+func TestBreakpointDialogEscCancels(t *testing.T) {
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := ts.ctrl.Snapshot().ActiveTabID
+	orig := app.BreakpointOptions{Condition: "$rax == 1"}
+	if err := ts.ctrl.SetBreakpointOptions(id, 2, orig); err != nil {
+		t.Fatal(err)
+	}
+	openBreakpointDialog(ts, 2, orig)
+	d.cond.SetText("$rax == 99")
+	ts.frame()
+	ts.press(key.NameEscape, 0)
+
+	if d.IsOpen() {
+		t.Fatal("Esc did not close the dialog")
+	}
+	if got, _ := ts.ctrl.BreakpointAt(id, 2); got != orig {
+		t.Fatalf("options = %+v after Esc, want %+v", got, orig)
+	}
+}
+
+func TestBreakpointDialogRemove(t *testing.T) {
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.ctrl.ToggleBreakpoint(id, 2)
+	openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+
+	d.btnRemove.Click()
+	ts.frame()
+	if ts.ctrl.HasBreakpoint(id, 2) {
+		t.Fatal("Remove left the breakpoint in place")
+	}
+	if d.IsOpen() {
+		t.Fatal("dialog still open after Remove")
+	}
+}
+
+func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
+	t.Run("idle", func(t *testing.T) {
+		ts := newTestShell(t, nil)
+		d := ts.shell.bpDialog
+		openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+		d.logMsg.SetText("{$rax}")
+		waitUntilTrue(t, "static answer", func() bool {
+			ts.frame()
+			return d.status == "Checked when the debugger next stops"
+		})
+	})
+
+	t.Run("stopped", func(t *testing.T) {
+		ts := newTestShell(t, nil)
+		ts.ctrl.StartDebug("mov $0, %eax\n")
+		waitUntilTrue(t, "debug stopped", func() bool {
+			ts.frame()
+			return ts.ctrl.Snapshot().DebugState == app.DebugStopped
+		})
+		ts.dbg.evalFail.Store(true)
+		d := ts.shell.bpDialog
+		openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+		d.logMsg.SetText("{nosuch}")
+		waitUntilTrue(t, "live error", func() bool {
+			ts.frame()
+			return strings.HasPrefix(d.status, "✕") && strings.Contains(d.status, "nosuch")
+		})
+		ts.dbg.evalFail.Store(false)
+		d.logMsg.SetText("{$rax}")
+		waitUntilTrue(t, "live success", func() bool {
+			ts.frame()
+			return d.status == "✓ evaluates at the current stop"
+		})
+	})
+}
+
+func TestBreakpointGutterDisabledHover(t *testing.T) {
+	ts := newTestShell(t, nil)
+	id := ts.ctrl.Snapshot().ActiveTabID
+	if err := ts.ctrl.SetBreakpointOptions(id, 2, app.BreakpointOptions{Disabled: true, Condition: "$rcx == 2"}); err != nil {
+		t.Fatal(err)
+	}
+	ts.frame()
+	hi := ts.shell.bpGutter.HandleHover(2)
+	if hi == nil || hi.Text != "Breakpoint (disabled) · if $rcx == 2" {
+		t.Fatalf("HandleHover = %+v, want %q", hi, "Breakpoint (disabled) · if $rcx == 2")
+	}
+
+	if err := ts.ctrl.SetBreakpointOptions(id, 3, app.BreakpointOptions{IgnoreCount: 4, LogMessage: "n={$rax}"}); err != nil {
+		t.Fatal(err)
+	}
+	hi = ts.shell.bpGutter.HandleHover(3)
+	if hi == nil || hi.Text != "Breakpoint · skip 4 · log: n={$rax}" {
+		t.Fatalf("HandleHover = %+v", hi)
+	}
+}
+
+func TestBreakpointGutterCtrlClickOpensDialog(t *testing.T) {
+	ts := newTestShell(t, nil)
+	id := ts.ctrl.Snapshot().ActiveTabID
+	g := ts.shell.bpGutter
+	if !g.HandleClick(2, pointer.Mouse, 1, key.ModCtrl) {
+		t.Fatal("Ctrl+click was not handled")
+	}
+	if !ts.shell.bpDialog.IsOpen() {
+		t.Fatal("Ctrl+click did not open the dialog")
+	}
+	if ts.ctrl.HasBreakpoint(id, 2) {
+		t.Fatal("Ctrl+click toggled the breakpoint")
+	}
+	ts.shell.bpDialog.Close()
+	if !g.HandleClick(2, pointer.Mouse, 1, 0) || !ts.ctrl.HasBreakpoint(id, 2) {
+		t.Fatal("a plain click should still toggle the breakpoint")
+	}
+}
+
+func TestEditBreakpointCommandOpensDialogOnCaretLine(t *testing.T) {
+	ts := newTestShell(t, nil)
+	snap := ts.ctrl.Snapshot()
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
+	ts.shell.dispatch(gtx, app.CmdEditBreakpoint, snap)
+	if !ts.shell.bpDialog.IsOpen() {
+		t.Fatal("CmdEditBreakpoint did not open the dialog")
+	}
+	ts.shell.bpDialog.Close()
+
+	id := snap.ActiveTabID
+	ts.ctrl.ToggleBreakpoint(id, 0)
+	ts.shell.dispatch(gtx, app.CmdToggleBreakpointEnabled, snap)
+	if got, _ := ts.ctrl.BreakpointAt(id, 0); !got.Disabled {
+		t.Fatalf("CmdToggleBreakpointEnabled left the breakpoint enabled: %+v", got)
+	}
+}

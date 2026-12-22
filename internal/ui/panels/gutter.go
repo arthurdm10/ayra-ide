@@ -32,8 +32,9 @@ import (
 type BreakpointGutter struct {
 	ctrl       *app.Controller
 	th         *uitheme.ResolvedTheme
-	activeLine int    // 1-based active debug line (0 = none)
-	tabID      string // tab the editor holds; breakpoints belong to it
+	activeLine int                           // 1-based active debug line (0 = none)
+	tabID      string                        // tab the editor holds; breakpoints belong to it
+	onEdit     func(tabID string, line0 int) // opens the breakpoint dialog; nil disables Ctrl+click
 }
 
 var (
@@ -72,6 +73,12 @@ func (g *BreakpointGutter) SetTabID(id string) {
 	g.tabID = id
 }
 
+// SetEditHandler sets the function Ctrl+click calls to edit the breakpoint on
+// a line instead of toggling it.
+func (g *BreakpointGutter) SetEditHandler(fn func(tabID string, line0 int)) {
+	g.onEdit = fn
+}
+
 // ID returns the unique gvcode gutter provider identifier.
 func (g *BreakpointGutter) ID() string { return "asm-breakpoints" }
 
@@ -85,10 +92,14 @@ func (g *BreakpointGutter) Width(_ layout.Context, _ *text.Shaper, _ text.Parame
 }
 
 // HandleClick toggles the breakpoint on the clicked 0-based editor line via
-// the headless controller.
-func (g *BreakpointGutter) HandleClick(line int, _ pointer.Source, _ int, _ key.Modifiers) bool {
+// the headless controller. Ctrl+click opens the breakpoint dialog instead.
+func (g *BreakpointGutter) HandleClick(line int, _ pointer.Source, _ int, mods key.Modifiers) bool {
 	if line < 0 || g.ctrl == nil {
 		return false
+	}
+	if mods.Contain(key.ModCtrl) && g.onEdit != nil {
+		g.onEdit(g.tabID, line)
+		return true
 	}
 	g.ctrl.ToggleBreakpoint(g.tabID, line)
 	return true
@@ -103,10 +114,30 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 	if g.activeLine > 0 && line == g.activeLine-1 {
 		return &gutter.HoverInfo{Text: fmt.Sprintf("Active RIP (line %d)", line+1)}
 	}
-	if g.ctrl != nil && g.ctrl.HasBreakpoint(g.tabID, line) {
-		return &gutter.HoverInfo{Text: fmt.Sprintf("Breakpoint on line %d (click to remove)", line+1)}
+	if g.ctrl != nil {
+		if opts, ok := g.ctrl.BreakpointAt(g.tabID, line); ok {
+			return &gutter.HoverInfo{Text: breakpointHover(opts)}
+		}
 	}
 	return nil
+}
+
+// breakpointHover describes a breakpoint's options in one line.
+func breakpointHover(o app.BreakpointOptions) string {
+	s := "Breakpoint"
+	if o.Disabled {
+		s += " (disabled)"
+	}
+	if o.Condition != "" {
+		s += " · if " + o.Condition
+	}
+	if o.IgnoreCount > 0 {
+		s += fmt.Sprintf(" · skip %d", o.IgnoreCount)
+	}
+	if o.LogMessage != "" {
+		s += " · log: " + o.LogMessage
+	}
+	return s
 }
 
 // HighlightedLines returns the full-width background highlight for the active
@@ -141,10 +172,26 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		baselineY := float32(para.StartY - ctx.Viewport.Min.Y)
 		cy := baselineY - (ascent-descent)*0.45
 
-		isBP := g.ctrl != nil && g.ctrl.HasBreakpoint(g.tabID, para.Index)
+		var bpOpts app.BreakpointOptions
+		isBP := false
+		if g.ctrl != nil {
+			bpOpts, isBP = g.ctrl.BreakpointAt(g.tabID, para.Index)
+		}
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
 
-		if isBP {
+		switch {
+		case isBP && bpOpts.Disabled:
+			// A diamond (◆) in the dot's color: the shape, not the color, says disabled.
+			r := float32(gtx.Dp(unit.Dp(5)))
+			var path clip.Path
+			path.Begin(gtx.Ops)
+			path.MoveTo(f32.Pt(cx, cy-r))
+			path.LineTo(f32.Pt(cx+r, cy))
+			path.LineTo(f32.Pt(cx, cy+r))
+			path.LineTo(f32.Pt(cx-r, cy))
+			path.Close()
+			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Outline{Path: path.End()}.Op())
+		case isBP:
 			r := float32(gtx.Dp(unit.Dp(4.5)))
 			rect := image.Rect(int(cx-r), int(cy-r), int(cx+r), int(cy+r))
 			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Ellipse(rect).Op(gtx.Ops))
