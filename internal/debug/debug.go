@@ -272,8 +272,12 @@ type ABIReport struct {
 // Breakpoint is one source-line breakpoint, set at launch or through
 // Engine.SetBreakpoints. It is comparable so engines can key state by it.
 type Breakpoint struct {
-	File string // absolute path as compiled into the debug info
-	Line int    // 1-based source line
+	File        string // absolute path as compiled into the debug info
+	Line        int    // 1-based source line
+	Disabled    bool   // inserted but not armed (-d)
+	Condition   string // GDB expression; "" stops every time
+	IgnoreCount int    // hits to skip before the first stop (-i)
+	LogMessage  string // non-empty: a logpoint that prints and keeps running
 }
 
 // LaunchSpec specifies the compiled binary, initial file:line breakpoints, and

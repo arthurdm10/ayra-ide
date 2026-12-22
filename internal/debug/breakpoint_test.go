@@ -1,0 +1,114 @@
+package debug
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCompileLogMessage(t *testing.T) {
+	t.Parallel()
+
+	ok := []struct {
+		name, msg, format string
+		args              []string
+	}{
+		{"hex and decimal", "rax={$rax} rcx={$rcx:d}", "rax=%#lx rcx=%ld\n", []string{"(unsigned long)($rax)", "(long)($rcx)"}},
+		{"string", "s={&msg:s}", "s=%s\n", []string{"(char*)(&msg)"}},
+		{"literal braces and percent", "100% {{ok}}", "100%% {ok}\n", nil},
+		{"literal backslash", `a\b`, `a\\b` + "\n", nil},
+		{"no placeholders", "hit", "hit\n", nil},
+	}
+	for _, tc := range ok {
+		t.Run(tc.name, func(t *testing.T) {
+			format, args, err := CompileLogMessage(tc.msg)
+			if err != nil {
+				t.Fatalf("CompileLogMessage(%q): %v", tc.msg, err)
+			}
+			if format != tc.format || !slices.Equal(args, tc.args) {
+				t.Fatalf("CompileLogMessage(%q) = %q, %q; want %q, %q", tc.msg, format, args, tc.format, tc.args)
+			}
+		})
+	}
+
+	for _, msg := range []string{"{", "}", "{}", "{$rax:x}", "{\"a\"}", "{$rax\n}", "a\nb", "{ }"} {
+		if _, _, err := CompileLogMessage(msg); err == nil {
+			t.Errorf("CompileLogMessage(%q) succeeded, want an error", msg)
+		}
+	}
+}
+
+func TestValidateBreakpoint(t *testing.T) {
+	t.Parallel()
+
+	good := []Breakpoint{
+		{},
+		{Condition: "$rcx == 2", IgnoreCount: 3},
+		{LogMessage: "n={$rax}", Disabled: true},
+		{Condition: "*(char*)($rsi + 1) == ')'"},
+	}
+	for _, bp := range good {
+		if err := ValidateBreakpoint(bp); err != nil {
+			t.Errorf("ValidateBreakpoint(%+v) = %v, want nil", bp, err)
+		}
+	}
+	bad := []Breakpoint{
+		{Condition: "($rcx == 2"},
+		{Condition: "$rcx == 2)"},
+		{Condition: "a[1"},
+		{Condition: "a\nb"},
+		{Condition: "a\x00b"},
+		{IgnoreCount: -1},
+		{IgnoreCount: 1_000_001},
+		{LogMessage: "{"},
+		{Condition: strings.Repeat("x", 257)},
+		{LogMessage: strings.Repeat("x", 257)},
+	}
+	for _, bp := range bad {
+		if err := ValidateBreakpoint(bp); err == nil {
+			t.Errorf("ValidateBreakpoint(%+v) = nil, want an error", bp)
+		}
+	}
+}
+
+func TestBreakInsertCommand(t *testing.T) {
+	t.Parallel()
+
+	const file = "/w/a b.s"
+	cases := []struct {
+		name string
+		bp   Breakpoint
+		want string
+	}{
+		{"plain", Breakpoint{File: file, Line: 7}, `-break-insert --source "/w/a b.s" --line 7`},
+		{"options", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rcx == 2", IgnoreCount: 1},
+			`-break-insert -d -c "$rcx == 2" -i 1 --source "/w/a b.s" --line 7`},
+		{"logpoint", Breakpoint{File: file, Line: 7, LogMessage: "n={$rax}"},
+			`-dprintf-insert --source "/w/a b.s" --line 7 "n=%#lx\n" "(unsigned long)($rax)"`},
+		{"disabled conditional logpoint", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rax", IgnoreCount: 2, LogMessage: "hi"},
+			`-dprintf-insert -d -c "$rax" -i 2 --source "/w/a b.s" --line 7 "hi\n"`},
+	}
+	for _, tc := range cases {
+		got, err := breakInsertCommand(tc.bp)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: breakInsertCommand = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := breakInsertCommand(Breakpoint{File: file, Line: 7, Condition: "a\nb"}); err == nil {
+		t.Error("breakInsertCommand accepted a condition containing a newline")
+	}
+}
+
+func TestLogpointStopRecord(t *testing.T) {
+	t.Parallel()
+
+	stopped := `^done,threads=[{id="1",target-id="process 1",frame={level="0",addr="0x0000000000401009",func="loop",file="t.s",fullname="/w/t.s",line="9"},state="stopped"}],current-thread-id="1"`
+	line, ok := logpointStopRecord(stopped)
+	if !ok || extractField(line, "reason") != "logpoint-error" || extractField(line, "fullname") != "/w/t.s" || extractField(line, "line") != "9" {
+		t.Fatalf("logpointStopRecord(stopped) = %q, %v", line, ok)
+	}
+	running := strings.Replace(stopped, `state="stopped"`, `state="running"`, 1)
+	if _, ok := logpointStopRecord(running); ok {
+		t.Fatal("a running thread produced a stop record")
+	}
+}

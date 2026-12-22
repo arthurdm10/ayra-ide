@@ -11,12 +11,33 @@ import (
 	"strings"
 )
 
+// BreakpointOptions are the per-line breakpoint settings beyond "stop here".
+// The zero value is a plain enabled breakpoint.
+type BreakpointOptions struct {
+	Disabled    bool   // kept in the gutter but never stops the program
+	Condition   string // GDB expression; "" stops every time
+	IgnoreCount int    // hits to skip before the first stop
+	LogMessage  string // non-empty: print "{expr}" template and keep running
+}
+
+// debugBreakpoint returns opts as an engine breakpoint without a location.
+func (o BreakpointOptions) debugBreakpoint() debug.Breakpoint {
+	return debug.Breakpoint{Disabled: o.Disabled, Condition: o.Condition, IgnoreCount: o.IgnoreCount, LogMessage: o.LogMessage}
+}
+
+// BreakpointCheck is the answer to a CheckBreakpointLive call.
+type BreakpointCheck struct {
+	Seq  uint64 // CheckBreakpointLive call this answers
+	Err  string // "" when the draft is valid
+	Live bool   // true when evaluated against the stopped target
+}
+
 // ToggleBreakpoint toggles a breakpoint on 0-based editor line line0 of open
-// tab id, stored as a 1-based source line. The UI passes the tab its editor
-// holds rather than relying on the active tab, which a debugger stop can
-// switch at any moment. While a launched session lives, the debugger's
-// breakpoints are updated in the background. Negative lines and tabs that
-// are not open are ignored.
+// tab id, stored as a 1-based source line. Removing one drops its options.
+// The UI passes the tab its editor holds rather than relying on the active
+// tab, which a debugger stop can switch at any moment. While a launched
+// session lives, the debugger's breakpoints are updated in the background.
+// Negative lines and tabs that are not open are ignored.
 func (c *Controller) ToggleBreakpoint(id string, line0 int) {
 	if line0 < 0 {
 		return
@@ -35,20 +56,139 @@ func (c *Controller) ToggleBreakpoint(id string, line0 int) {
 			delete(c.breakpoints, id)
 		}
 	} else {
-		if set == nil {
-			set = make(map[int]struct{})
-			c.breakpoints[id] = set
-		}
-		set[line1] = struct{}{}
+		c.setBreakpointLocked(id, line1, BreakpointOptions{})
 	}
-	// debugBuild is set exactly while a launched session lives, including
-	// the DebugStarting stretch before its first event.
+	c.syncBreakpointsLocked()
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// setBreakpointLocked stores opts for line1 of document id.
+func (c *Controller) setBreakpointLocked(id string, line1 int, opts BreakpointOptions) {
+	set := c.breakpoints[id]
+	if set == nil {
+		set = make(map[int]BreakpointOptions)
+		c.breakpoints[id] = set
+	}
+	set[line1] = opts
+}
+
+// syncBreakpointsLocked sends the breakpoint set to a live debug session.
+// debugBuild is set exactly while a launched session lives, including the
+// DebugStarting stretch before its first event.
+func (c *Controller) syncBreakpointsLocked() {
 	if !c.closed && c.debugBuild != nil {
 		gen := c.debugGen
 		c.wg.Go(func() { c.syncBreakpoints(gen) })
 	}
+}
+
+// BreakpointAt returns the options of the breakpoint on 0-based line line0 of
+// document id, and whether there is one.
+func (c *Controller) BreakpointAt(id string, line0 int) (BreakpointOptions, bool) {
+	if line0 < 0 {
+		return BreakpointOptions{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	opts, ok := c.breakpoints[id][line0+1]
+	return opts, ok
+}
+
+// SetBreakpointOptions stores opts on 0-based line line0 of open tab id,
+// creating the breakpoint when the line has none. Invalid options (see
+// debug.ValidateBreakpoint) change nothing and return the reason.
+func (c *Controller) SetBreakpointOptions(id string, line0 int, opts BreakpointOptions) error {
+	if line0 < 0 {
+		return errors.New("no such line")
+	}
+	if err := debug.ValidateBreakpoint(opts.debugBreakpoint()); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if _, open := c.ws.DocumentByID(id); !open {
+		c.mu.Unlock()
+		return errors.New("document is not open")
+	}
+	c.setBreakpointLocked(id, line0+1, opts)
+	c.syncBreakpointsLocked()
 	c.mu.Unlock()
 
+	c.notify()
+	return nil
+}
+
+// ToggleBreakpointEnabled flips Disabled on the breakpoint at 0-based line
+// line0 of document id and keeps its other options. A line without a
+// breakpoint is left alone.
+func (c *Controller) ToggleBreakpointEnabled(id string, line0 int) {
+	if line0 < 0 {
+		return
+	}
+	c.mu.Lock()
+	opts, ok := c.breakpoints[id][line0+1]
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	opts.Disabled = !opts.Disabled
+	c.breakpoints[id][line0+1] = opts
+	c.syncBreakpointsLocked()
+	c.mu.Unlock()
+
+	c.notify()
+}
+
+// CheckBreakpointLive validates draft options and returns a sequence number
+// that the next BreakpointCheck in the snapshot carries. The static check runs
+// at once. While the program is stopped, the condition and every log
+// expression are also evaluated by the debugger in the background, so a typo
+// shows before the breakpoint is saved. A newer call supersedes an older one.
+func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
+	c.mu.Lock()
+	c.breakCheckSeq++
+	seq := c.breakCheckSeq
+	c.breakCheck = BreakpointCheck{Seq: seq}
+	err := debug.ValidateBreakpoint(opts.debugBreakpoint())
+	if err != nil {
+		c.breakCheck.Err = err.Error()
+	}
+	var exprs []string
+	dbg, gen := c.dbg, c.debugGen
+	if err == nil && !c.closed && dbg != nil && c.debugState == DebugStopped {
+		if opts.Condition != "" {
+			exprs = append(exprs, opts.Condition)
+		}
+		if opts.LogMessage != "" {
+			_, args, _ := debug.CompileLogMessage(opts.LogMessage)
+			exprs = append(exprs, args...)
+		}
+		c.wg.Go(func() { c.finishLiveCheck(dbg, gen, seq, exprs) })
+	}
+	c.mu.Unlock()
+
+	c.notify()
+	return seq
+}
+
+// finishLiveCheck evaluates exprs against the stopped target and publishes the
+// first failure, unless a newer check or session replaced this one.
+func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []string) {
+	var msg string
+	for _, e := range exprs {
+		if _, err := dbg.EvalAddress(e); err != nil {
+			msg = err.Error()
+			break
+		}
+	}
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen || c.breakCheckSeq != seq {
+		c.mu.Unlock()
+		return
+	}
+	c.breakCheck = BreakpointCheck{Seq: seq, Err: msg, Live: true}
+	c.mu.Unlock()
 	c.notify()
 }
 
@@ -204,7 +344,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 			continue
 		}
 		if loc, ok := addrToLoc[addr]; ok {
-			if _, set := c.breakpoints[loc.docID][loc.line]; set {
+			if opts, set := c.breakpoints[loc.docID][loc.line]; set && !opts.Disabled {
 				seen[addr] = struct{}{}
 				seenLoc[loc] = struct{}{}
 			}
@@ -227,7 +367,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 		if _, already := seenLoc[loc]; already {
 			continue
 		}
-		if _, set := c.breakpoints[loc.docID][loc.line]; set {
+		if opts, set := c.breakpoints[loc.docID][loc.line]; set && !opts.Disabled {
 			seen[firstAddr] = struct{}{}
 		}
 	}
@@ -267,7 +407,7 @@ func (c *Controller) syncBreakpoints(gen uint64) {
 // workspace documents map to their file under root, where an included file
 // is read from. Scratch documents other than builtID are not part of the
 // program and are skipped. The result is sorted by File, then Line.
-func launchBreakpoints(bps map[string]map[int]struct{}, builtID, builtPath, root string) []debug.Breakpoint {
+func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtID, builtPath, root string) []debug.Breakpoint {
 	var out []debug.Breakpoint
 	for id, lines := range bps {
 		var file string
@@ -279,8 +419,10 @@ func launchBreakpoints(bps map[string]map[int]struct{}, builtID, builtPath, root
 		default:
 			file = filepath.Join(root, filepath.FromSlash(id))
 		}
-		for line := range lines {
-			out = append(out, debug.Breakpoint{File: file, Line: line})
+		for line, opts := range lines {
+			bp := opts.debugBreakpoint()
+			bp.File, bp.Line = file, line
+			out = append(out, bp)
 		}
 	}
 	slices.SortFunc(out, compareBreakpoints)

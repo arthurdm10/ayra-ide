@@ -118,6 +118,7 @@ type fakeDebugEngine struct {
 	setBPErr       error        // returned by SetBreakpoints
 	setAddrBPErr   error        // returned by SetAddressBreakpoints
 	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
+	evalFn         func(expr string) (uint64, error) // when non-nil, replaces EvalAddress
 	watchpoints    []debug.Watchpoint
 	nextWatchID    int
 
@@ -283,7 +284,13 @@ func (e *fakeDebugEngine) ReadMemoryRange(addr uint64, length int) (debug.Memory
 	return debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: make([]bool, length)}, nil
 }
 
-func (e *fakeDebugEngine) EvalAddress(string) (uint64, error) {
+func (e *fakeDebugEngine) EvalAddress(expr string) (uint64, error) {
+	e.mu.Lock()
+	fn := e.evalFn
+	e.mu.Unlock()
+	if fn != nil {
+		return fn(expr)
+	}
 	return 0, nil
 }
 

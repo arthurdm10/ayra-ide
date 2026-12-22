@@ -114,6 +114,7 @@ type gdbSession struct {
 	bpMu            sync.Mutex
 	bpNums          map[Breakpoint]string
 	bpAddrs         map[Breakpoint]uint64
+	logpoints       map[string]Breakpoint // GDB number -> logpoint, for failure recovery
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
@@ -127,6 +128,9 @@ type gdbSession struct {
 	lastCreatedBP string
 	inferiorPID   atomic.Int64
 	sawWatchLimit atomic.Bool
+	// synthStop is set while a stop synthesized after a failed logpoint is the
+	// latest one, so a real *stopped for the same pause is not published twice.
+	synthStop atomic.Bool
 
 	recordMaxInsns  int // LaunchSpec.RecordMaxInsns; 0 selects GDB's default
 	recordMode      RecordMode
@@ -307,6 +311,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
 		bpNums:         make(map[Breakpoint]string),
 		bpAddrs:        make(map[Breakpoint]uint64),
+		logpoints:      make(map[string]Breakpoint),
 		addrBPNums:     make(map[uint64]string),
 
 		recordMaxInsns: spec.RecordMaxInsns,
@@ -409,6 +414,9 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 		switch rec.Kind {
 		case '~', '@', '&':
 			s.emit(Event{Kind: EventOutput, Text: rec.Text})
+			if rec.Kind == '&' {
+				s.recoverFailedLogpoint(rec.Text)
+			}
 		case '^':
 			if rec.Class == "error" {
 				msg := extractField(rec.Line, "msg")
@@ -442,6 +450,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 		case '*':
 			switch rec.Class {
 			case "running":
+				s.synthStop.Store(false)
 				s.running.Store(true)
 				s.emit(Event{Kind: EventRunning})
 			case "stopped":
@@ -454,10 +463,60 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					cancel()
 					return
 				}
+				if s.synthStop.Swap(false) {
+					continue // already published as a logpoint-error stop
+				}
 				s.publishStop(rec.Line, false)
 			}
 		}
 	}
+}
+
+// recoverFailedLogpoint handles a GDB log-stream record that arrives while the
+// target is believed to run. A logpoint whose argument fails to evaluate at
+// hit time pauses the thread without any *stopped record, so the session
+// would wait forever. If -thread-info shows the thread stopped, it publishes a
+// "logpoint-error" stop at the logpoint so the user can inspect and Continue.
+func (s *gdbSession) recoverFailedLogpoint(text string) {
+	if !s.running.Load() || s.ended.Load() {
+		return
+	}
+	s.bpMu.Lock()
+	n := len(s.logpoints)
+	s.bpMu.Unlock()
+	if n == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	rec, err := s.conn.command(ctx, "-thread-info")
+	cancel()
+	if err != nil {
+		return
+	}
+	line, ok := logpointStopRecord(rec.Line)
+	if !ok || !s.running.Load() {
+		return
+	}
+	s.synthStop.Store(true)
+	s.emit(Event{Kind: EventOutput, Text: "logpoint failed: " + strings.TrimSpace(text) + "; program paused at the logpoint\n"})
+	s.publishStop(line, false)
+}
+
+// logpointStopRecord builds a *stopped record from a -thread-info result in
+// which the thread is stopped, or reports false while it still runs.
+func logpointStopRecord(threadInfo string) (string, bool) {
+	if extractField(threadInfo, "state") != "stopped" {
+		return "", false
+	}
+	_, frame, found := strings.Cut(threadInfo, "frame=")
+	if !found {
+		return "", false
+	}
+	tuples := extractMITuples(frame)
+	if len(tuples) == 0 {
+		return "", false
+	}
+	return `*stopped,reason="logpoint-error",frame=` + tuples[0], true
 }
 
 // teardown kills and reaps GDB, then closes the event channel. Reaping first
@@ -905,8 +964,10 @@ func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
 }
 
 // SetBreakpoints makes the session's breakpoints equal bps: it inserts the
-// missing ones (-break-insert --source F --line N) and deletes the removed
-// ones (-break-delete). It works while the target runs, as mi-async is on.
+// missing ones and deletes the removed ones (-break-delete). Breakpoint
+// options are part of a breakpoint's identity, so a changed condition, skip
+// count, enabled state or log message deletes and re-inserts it. It works
+// while the target runs, as mi-async is on.
 // Breakpoints with an empty File or a Line below 1 are ignored. Failures are
 // returned joined, one "F:N: <gdb message>" each; the other changes still
 // apply. It returns ErrNotActive with no session.
@@ -956,17 +1017,27 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		}
 		delete(s.bpNums, bp)
 		delete(s.bpAddrs, bp)
+		delete(s.logpoints, num)
 	}
 	for _, bp := range bps {
 		if _, set := s.bpNums[bp]; set || !want[bp] {
 			continue
 		}
-		rec, err := run(fmt.Sprintf("-break-insert --source %s --line %d", miQuote(bp.File), bp.Line))
+		mi, err := breakInsertCommand(bp)
 		if err != nil {
 			fail(bp, err)
 			continue
 		}
-		s.bpNums[bp] = extractField(rec.Line, "number")
+		rec, err := run(mi)
+		if err != nil {
+			fail(bp, err)
+			continue
+		}
+		num := extractField(rec.Line, "number")
+		s.bpNums[bp] = num
+		if bp.LogMessage != "" {
+			s.logpoints[num] = bp
+		}
 		if addr, ok := parseHexUint64(extractField(rec.Line, "addr")); ok && addr != 0 {
 			s.bpAddrs[bp] = addr
 		}
@@ -997,8 +1068,8 @@ func (s *gdbSession) breakpointAddrs() []uint64 {
 		return nil
 	}
 	seen := make(map[uint64]struct{}, len(s.bpAddrs)+len(s.addrBPNums))
-	for _, addr := range s.bpAddrs {
-		if addr != 0 {
+	for bp, addr := range s.bpAddrs {
+		if addr != 0 && !bp.Disabled {
 			seen[addr] = struct{}{}
 		}
 	}

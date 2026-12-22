@@ -106,12 +106,14 @@ type StateSnapshot struct {
 	Debug              debug.Snapshot // the historical stop while HistoryCursor >= 0
 
 	// Execution history (Milestone 8).
-	RecordStatus  debug.RecordStatus // live recording state, even while browsing history
-	History       []StopHistoryEntry // bounded stop ring, oldest first; entries are immutable
-	HistoryCursor int                // index into History being inspected read-only; -1 = live state
-	HistoryInlays map[int]string     // 1-based line -> inlay summary for the active tab
-	ShowInlays    bool
-	ABICheck      bool // the System V ABI checker reports violations (default true, not persisted)
+	RecordStatus    debug.RecordStatus // live recording state, even while browsing history
+	History         []StopHistoryEntry // bounded stop ring, oldest first; entries are immutable
+	HistoryCursor   int                // index into History being inspected read-only; -1 = live state
+	HistoryInlays   map[int]string     // 1-based line -> inlay summary for the active tab
+	ShowInlays      bool
+	BreakpointOpts  map[int]BreakpointOptions // active document, 1-based line
+	BreakpointCheck BreakpointCheck
+	ABICheck        bool // the System V ABI checker reports violations (default true, not persisted)
 
 	// CoverageLines holds the active document's 1-based lines the debugger has
 	// stopped on; CoverageCount is its size.
@@ -196,10 +198,10 @@ type Controller struct {
 	statusText    string
 	binarySize    int64
 	activeLine    int
-	stopDocID     string                      // document holding the last stop; "" when unmapped
-	breakpoints   map[string]map[int]struct{} // document ID -> 1-based lines
-	addrBPs       map[uint64]struct{}         // validated instruction-address breakpoints
-	stopAddrBPs   map[uint64]struct{}         // addrBPs snapshot at last EventStopped
+	stopDocID     string                               // document holding the last stop; "" when unmapped
+	breakpoints   map[string]map[int]BreakpointOptions // document ID -> 1-based line -> options
+	addrBPs       map[uint64]struct{}                  // validated instruction-address breakpoints
+	stopAddrBPs   map[uint64]struct{}                  // addrBPs snapshot at last EventStopped
 	watchpoints   []debug.Watchpoint
 	syscallCatch  bool
 	syscallBusy   bool // a SetSyscallCatch call is in flight; further toggles are ignored
@@ -217,6 +219,8 @@ type Controller struct {
 	historyCursor int // -1 = live state, else the History index shown read-only
 	showInlays    bool
 	abiCheck      bool // log System V ABI findings (not persisted)
+	breakCheck    BreakpointCheck
+	breakCheckSeq uint64
 
 	// The launched session's source mapping (see launchBreakpoints and
 	// docForFile). Valid while debugBuild is non-nil.
@@ -325,7 +329,7 @@ func NewController(
 		memASCII:      true,
 		statusKind:    statusIdle,
 		statusText:    "Ready",
-		breakpoints:   make(map[string]map[int]struct{}),
+		breakpoints:   make(map[string]map[int]BreakpointOptions),
 		addrBPs:       make(map[uint64]struct{}),
 		diagCursor:    -1,
 		historyCursor: -1,
@@ -464,6 +468,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		HistoryInlays:      historyInlays,
 		ShowInlays:         c.showInlays,
 		ABICheck:           c.abiCheck,
+		BreakpointOpts:     maps.Clone(c.breakpoints[activeID]),
+		BreakpointCheck:    c.breakCheck,
 		CoverageLines:      c.coverage.lines(activeID),
 		CoverageCount:      c.coverage.count(activeID),
 		WorkspaceRoot:      c.ws.Root(),

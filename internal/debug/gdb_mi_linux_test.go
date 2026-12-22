@@ -2191,3 +2191,183 @@ func TestGDBEngineABIChecker(t *testing.T) {
 		}
 	})
 }
+
+// bpPipelineSource has one loop whose lines the breakpoint tests address:
+// line 8 add, line 9 dec, line 10 jnz.
+const bpPipelineSource = `.intel_syntax noprefix
+.text
+.globl _start
+_start:
+    mov rcx, 3
+    xor eax, eax
+loop:
+    add rax, rcx
+    dec rcx
+    jnz loop
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+func regOf(t *testing.T, snap Snapshot, name string) uint64 {
+	t.Helper()
+	r, ok := regValue(snap, name)
+	if !ok {
+		t.Fatalf("%s missing from snapshot", name)
+	}
+	return r.Value
+}
+
+// drainUntilExit collects output text and counts stops until EventExited.
+func drainUntilExit(t *testing.T, ch <-chan Event) (output string, stops int) {
+	t.Helper()
+	var b strings.Builder
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("event channel closed before EventExited")
+			}
+			switch ev.Kind {
+			case EventOutput:
+				b.WriteString(ev.Text)
+			case EventStopped:
+				stops++
+			case EventExited:
+				return b.String(), stops
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for EventExited; output so far: %q", b.String())
+		}
+	}
+}
+
+func TestGDBEngineBreakpointPipeline(t *testing.T) {
+	launch := func(t *testing.T, bps ...Breakpoint) (*GDBEngine, <-chan Event, Snapshot, *toolchain.BuildResult) {
+		eng, br := gdbFixture(t, bpPipelineSource)
+		for i := range bps {
+			bps[i].File = br.SourcePath
+		}
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel", Breakpoints: bps})
+		return eng, ch, entry, br
+	}
+
+	t.Run("condition", func(t *testing.T) {
+		eng, ch, _, _ := launch(t, Breakpoint{Line: 8, Condition: "$rcx == 2"})
+		snap := stepWait(t, ch, eng.Continue)
+		if snap.Line != 8 || regOf(t, snap, "RCX") != 2 {
+			t.Fatalf("stop line=%d rcx=%d, want line 8 rcx 2", snap.Line, regOf(t, snap, "RCX"))
+		}
+	})
+
+	t.Run("ignore count", func(t *testing.T) {
+		eng, ch, _, _ := launch(t, Breakpoint{Line: 9, IgnoreCount: 1})
+		snap := stepWait(t, ch, eng.Continue)
+		if snap.Line != 9 || raxOf(t, snap) != 5 {
+			t.Fatalf("stop line=%d rax=%d, want line 9 rax 5", snap.Line, raxOf(t, snap))
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		eng, ch, entry, _ := launch(t, Breakpoint{Line: 8, Disabled: true})
+		if len(entry.BreakpointAddrs) != 0 {
+			t.Fatalf("entry BreakpointAddrs = %v, want none for a disabled breakpoint", entry.BreakpointAddrs)
+		}
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		if _, stops := drainUntilExit(t, ch); stops != 0 {
+			t.Fatalf("stopped %d times, want a straight run to exit", stops)
+		}
+	})
+
+	t.Run("logpoint", func(t *testing.T) {
+		eng, ch, _, _ := launch(t, Breakpoint{Line: 10, LogMessage: "rax={$rax} rcx={$rcx:d}"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		out, stops := drainUntilExit(t, ch)
+		for _, want := range []string{"rax=0x3 rcx=2", "rax=0x5 rcx=1", "rax=0x6 rcx=0"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output %q lacks %q", out, want)
+			}
+		}
+		if stops != 0 {
+			t.Errorf("logpoint stopped the program %d times", stops)
+		}
+	})
+
+	t.Run("live condition change", func(t *testing.T) {
+		eng, ch, _, br := launch(t, Breakpoint{Line: 8, Condition: "$rcx == 2"})
+		if snap := stepWait(t, ch, eng.Continue); regOf(t, snap, "RCX") != 2 {
+			t.Fatalf("first stop rcx = %d, want 2", regOf(t, snap, "RCX"))
+		}
+		if err := eng.SetBreakpoints([]Breakpoint{{File: br.SourcePath, Line: 8, Condition: "$rcx == 1"}}); err != nil {
+			t.Fatalf("SetBreakpoints: %v", err)
+		}
+		if snap := stepWait(t, ch, eng.Continue); regOf(t, snap, "RCX") != 1 {
+			t.Fatalf("second stop rcx = %d, want 1", regOf(t, snap, "RCX"))
+		}
+	})
+
+	t.Run("bad condition reported and others applied", func(t *testing.T) {
+		eng, ch, _, br := launch(t)
+		err := eng.SetBreakpoints([]Breakpoint{
+			{File: br.SourcePath, Line: 8, Condition: "$rcx =="},
+			{File: br.SourcePath, Line: 9},
+		})
+		if err == nil || !strings.Contains(err.Error(), br.SourcePath+":8") {
+			t.Fatalf("SetBreakpoints error = %v, want one naming %s:8", err, br.SourcePath)
+		}
+		if snap := stepWait(t, ch, eng.Continue); snap.Line != 9 {
+			t.Fatalf("stopped at line %d, want the valid breakpoint on line 9", snap.Line)
+		}
+	})
+}
+
+func TestGDBEngineLogpointFailurePauses(t *testing.T) {
+	eng, br := gdbFixture(t, bpPipelineSource)
+	ch, _ := startSession(t, eng, LaunchSpec{
+		BinaryPath:  br.BinaryPath,
+		Syntax:      "intel",
+		Breakpoints: []Breakpoint{{File: br.SourcePath, Line: 9, LogMessage: "{nosuch}"}},
+	})
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	sawFailure := false
+	deadline := time.After(5 * time.Second)
+	var stop Snapshot
+wait:
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("event channel closed")
+			}
+			if ev.Kind == EventOutput && strings.Contains(ev.Text, "logpoint failed") {
+				sawFailure = true
+			}
+			if ev.Kind == EventStopped {
+				stop = ev.Snapshot
+				break wait
+			}
+		case <-deadline:
+			t.Fatalf("no stop within 5s (saw failure line: %v)", sawFailure)
+		}
+	}
+	if stop.StopReason != "logpoint-error" || stop.Line != 9 {
+		t.Fatalf("stop reason=%q line=%d, want logpoint-error at line 9", stop.StopReason, stop.Line)
+	}
+	if !sawFailure {
+		t.Error("no \"logpoint failed\" output before the stop")
+	}
+	if err := eng.SetBreakpoints(nil); err != nil {
+		t.Fatalf("SetBreakpoints(nil): %v", err)
+	}
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue after the failed logpoint: %v", err)
+	}
+	drainUntilExit(t, ch)
+}
