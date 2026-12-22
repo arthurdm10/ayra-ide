@@ -123,6 +123,7 @@ type fakeDebugEngine struct {
 	addrSets       [][]uint64
 	watchCalls     int
 	setAddrBPErr   error // returned by SetAddressBreakpoints
+	setAddrBPFn    func([]uint64) error
 	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
 	evalFn         func(expr string) (uint64, error) // when non-nil, replaces EvalAddress
 	watchpoints    []debug.Watchpoint
@@ -320,8 +321,12 @@ func (e *fakeDebugEngine) SetAddressBreakpoints(addrs []uint64) error {
 	e.addrSets = append(e.addrSets, slices.Clone(addrs))
 	err := e.setAddrBPErr
 	e.setAddrBPErr = nil
+	fn := e.setAddrBPFn
 	e.calls = append(e.calls, "set-addr-bp")
 	e.mu.Unlock()
+	if fn != nil {
+		return fn(addrs)
+	}
 	return err
 }
 func (e *fakeDebugEngine) SetDisassemblyFlavor(string) error { return nil }

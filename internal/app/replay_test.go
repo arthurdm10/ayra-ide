@@ -369,10 +369,25 @@ func TestToggleRecordingInReplayIsRefused(t *testing.T) {
 
 func TestReplayEndStatus(t *testing.T) {
 	ctrl, dbg := startFakeReplay(t)
-	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "replay-end", RIP: 0x401074}})
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		StopReason: "replay-end",
+		RIP:        0x401074,
+		Record:     debug.RecordStatus{Mode: debug.RecordReplay, AtHistoryEnd: true},
+	}})
 	waitUntil(t, 5*time.Second, "end status", func() bool {
 		return strings.HasPrefix(ctrl.Snapshot().StatusText, "End of recording @ 0x401074")
 	})
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		StopReason: "refresh",
+		RIP:        0x401074,
+		Record:     debug.RecordStatus{Mode: debug.RecordReplay, AtHistoryEnd: true},
+	}})
+	waitUntil(t, 5*time.Second, "refresh snapshot", func() bool {
+		return ctrl.Snapshot().Debug.StopReason == "refresh"
+	})
+	if got := ctrl.Snapshot().StatusText; !strings.HasPrefix(got, "End of recording @ 0x401074") {
+		t.Fatalf("status after refresh = %q, want prefix %q", got, "End of recording @ 0x401074")
+	}
 }
 
 func TestReplayExitIsNotAnExitCode(t *testing.T) {

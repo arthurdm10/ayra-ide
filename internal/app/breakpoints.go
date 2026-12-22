@@ -80,7 +80,7 @@ func (c *Controller) setBreakpointLocked(id string, line1 int, opts BreakpointOp
 func (c *Controller) syncBreakpointsLocked() {
 	if !c.closed && c.debugBuild != nil {
 		gen := c.debugGen
-		c.bpPending = true // before a resume can look, so it waits for this set
+		c.bpWant++ // before a resume can look, so it waits for this set
 		c.wg.Go(func() { c.syncBreakpoints(gen) })
 	}
 }
@@ -225,7 +225,7 @@ func (c *Controller) ToggleAddressBreakpoint(addr uint64) {
 		c.addrBPs[addr] = struct{}{}
 	}
 	gen := c.debugGen
-	c.addrPending = true // as in syncBreakpointsLocked
+	c.addrWant++ // as in syncBreakpointsLocked
 	c.wg.Go(func() { c.syncAddressBreakpoints(gen, addr, wasSet) })
 	c.mu.Unlock()
 	c.notify()
@@ -245,18 +245,17 @@ func (c *Controller) syncAddressBreakpoints(gen, addr uint64, wasSet bool) {
 // nothing of its own.
 func (c *Controller) sendAddressBreakpoints(gen, addr uint64, wasSet bool) {
 	c.mu.Lock()
-	if c.closed || c.debugGen != gen || c.dbg == nil {
+	if c.closed || c.debugGen != gen || c.dbg == nil || c.addrSent == c.addrWant {
 		c.mu.Unlock()
 		return
 	}
-	// Set before the call, so a stop that arrives during it sees it.
-	c.addrPending = true
+	want := c.addrWant
 	dbg := c.dbg
 	addrs := slices.Sorted(maps.Keys(c.addrBPs))
 	c.mu.Unlock()
 
 	err := dbg.SetAddressBreakpoints(addrs)
-	// A refusal while the program runs leaves the toggle and addrPending set.
+	// A refusal while the program runs leaves the toggle pending.
 	if c.isDebugGenStale(gen) || err != nil && refusedWhileRunning(err) {
 		return
 	}
@@ -266,7 +265,7 @@ func (c *Controller) sendAddressBreakpoints(gen, addr uint64, wasSet bool) {
 	}
 	c.mu.Lock()
 	if c.debugGen == gen {
-		c.addrPending = false
+		c.addrSent = want
 	}
 	if err == nil || errors.Is(err, debug.ErrNotActive) {
 		c.mu.Unlock()
@@ -410,12 +409,11 @@ func (c *Controller) syncBreakpoints(gen uint64) {
 // sendBreakpoints is syncBreakpoints for a caller that holds bpSyncMu.
 func (c *Controller) sendBreakpoints(gen uint64) {
 	c.mu.Lock()
-	if c.closed || c.debugGen != gen || c.debugBuild == nil {
+	if c.closed || c.debugGen != gen || c.debugBuild == nil || c.bpSent == c.bpWant {
 		c.mu.Unlock()
 		return
 	}
-	// Set before the call, so a stop that arrives during it sees it.
-	c.bpPending = true
+	want := c.bpWant
 	dbg := c.dbg
 	bps := launchBreakpoints(c.breakpoints, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 	user := len(bps)
@@ -438,7 +436,7 @@ func (c *Controller) sendBreakpoints(gen uint64) {
 	}
 	c.mu.Lock()
 	if c.debugGen == gen && !refused {
-		c.bpPending = false
+		c.bpSent = want
 	}
 	c.mu.Unlock()
 	if len(lines) > 0 {
@@ -458,7 +456,7 @@ func refusedWhileRunning(err error) bool {
 // pendingLocked reports whether the session still lacks breakpoints or WATCH
 // annotations the controller wants of it.
 func (c *Controller) pendingLocked() bool {
-	return c.bpPending || c.addrPending || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
+	return c.bpSent != c.bpWant || c.addrSent != c.addrWant || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
 }
 
 // applyPending gives session gen what it still lacks: breakpoints a replay
@@ -472,7 +470,7 @@ func (c *Controller) applyPending(gen uint64) bool {
 	defer c.bpSyncMu.Unlock()
 
 	c.mu.Lock()
-	bps, addrs := c.bpPending, c.addrPending
+	bps, addrs := c.bpSent != c.bpWant, c.addrSent != c.addrWant
 	c.mu.Unlock()
 	if bps {
 		c.sendBreakpoints(gen)

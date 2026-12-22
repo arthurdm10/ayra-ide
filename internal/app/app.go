@@ -234,10 +234,11 @@ type Controller struct {
 	debugBuild    *toolchain.BuildResult
 	debugReplay   bool // the last debug start was an rr replay
 	debugAnn      sessionAnnotations
-	// bpPending and addrPending mark source and address breakpoints the debug
-	// session may not have yet; see applyPending.
-	bpPending     bool
-	addrPending   bool
+	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
+	// edits that the debug session may not have yet (pending when want != sent);
+	// see applyPending.
+	bpWant, bpSent     uint64
+	addrWant, addrSent uint64
 	history       stopHistory
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only

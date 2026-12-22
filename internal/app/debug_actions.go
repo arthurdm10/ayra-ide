@@ -292,7 +292,8 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
 		c.debugAnn = ann
-		c.bpPending, c.addrPending = true, false
+		c.bpWant++
+		c.addrSent = c.addrWant
 		c.console = cs
 		c.debugBuiltID = plan.DocID
 		c.debugBuiltPath = br.SourcePath
@@ -433,7 +434,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			verb := "Paused"
 			switch {
-			case snap.StopReason == "replay-end":
+			case snap.StopReason == "replay-end" || snap.Record.AtHistoryEnd:
 				verb = "End of recording"
 			case snap.Signal == "SIGINT":
 				verb = "Interrupted"
@@ -530,7 +531,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.historyCursor = -1
 	c.coverage.clear()
 	c.disasmFlavor = ""
-	c.bpPending, c.addrPending = false, false
+	c.bpSent, c.addrSent = c.bpWant, c.addrWant
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
 	c.watchpoints = nil
@@ -1060,7 +1061,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 		c.disasmFlavor = ""
 	}
 	c.stopAddrBPs = nil
-	c.bpPending, c.addrPending = false, false
+	c.bpSent, c.addrSent = c.bpWant, c.addrWant
 	clear(c.addrBPs)
 	c.watchpoints = nil
 	c.syscallCatch = false

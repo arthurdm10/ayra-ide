@@ -478,6 +478,97 @@ func TestResumeWaitsForAToggleJustMade(t *testing.T) {
 	}
 }
 
+// A toggle made while an earlier SetBreakpoints is in flight must still run
+// before a subsequent resume, even if applyPending acquires bpSyncMu first.
+func TestResumeWaitsForToggleMadeDuringInFlightSync(t *testing.T) {
+	var (
+		blockFirst atomic.Bool
+		entered    chan struct{}
+		release    chan struct{}
+	)
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func(bps []debug.Breakpoint) error {
+		if blockFirst.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		dbg.record(fmt.Sprintf("set-bp%v", bpLines(bps)))
+		return nil
+	}
+	ctrl := launch(t, dbg, "nop\nnop\nnop\n")
+	id := ctrl.Snapshot().ActiveTabID
+	for i := range 50 {
+		stopAt(t, ctrl, dbg, 1)
+		waitUntil(t, 2*time.Second, "idle sync", func() bool {
+			ctrl.mu.Lock()
+			defer ctrl.mu.Unlock()
+			return !ctrl.pendingLocked()
+		})
+		entered, release = make(chan struct{}), make(chan struct{})
+		blockFirst.Store(true)
+		before := len(dbg.getCalls())
+		ctrl.ToggleBreakpoint(id, 1)
+		await(t, entered, "first sync in flight")
+		ctrl.ToggleBreakpoint(id, 2)
+		ctrl.StepDebug("continue")
+		close(release)
+		waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == i+1 })
+		want := "set-bp[]"
+		if i%2 == 0 {
+			want = "set-bp[2 3]"
+		}
+		calls := dbg.getCalls()[before:]
+		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
+			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
+		}
+	}
+}
+
+// A resume must also wait for an address breakpoint toggled while an earlier
+// SetAddressBreakpoints call is in flight.
+func TestResumeWaitsForAddrToggleMadeDuringInFlightSync(t *testing.T) {
+	var (
+		blockFirst atomic.Bool
+		entered    chan struct{}
+		release    chan struct{}
+	)
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setAddrBPFn = func(addrs []uint64) error {
+		if blockFirst.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		dbg.record(fmt.Sprintf("set-addr%#x", addrs))
+		return nil
+	}
+	ctrl := launch(t, dbg, "nop\n")
+	for i := range 50 {
+		stopAt(t, ctrl, dbg, 1)
+		waitUntil(t, 2*time.Second, "idle sync", func() bool {
+			ctrl.mu.Lock()
+			defer ctrl.mu.Unlock()
+			return !ctrl.pendingLocked()
+		})
+		entered, release = make(chan struct{}), make(chan struct{})
+		blockFirst.Store(true)
+		before := len(dbg.getCalls())
+		ctrl.ToggleAddressBreakpoint(0x401000)
+		await(t, entered, "first addr sync in flight")
+		ctrl.ToggleAddressBreakpoint(0x401004)
+		ctrl.StepDebug("continue")
+		close(release)
+		waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == i+1 })
+		want := "set-addr[]"
+		if i%2 == 0 {
+			want = "set-addr[0x401000 0x401004]"
+		}
+		calls := dbg.getCalls()[before:]
+		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
+			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
+		}
+	}
+}
+
 // A resume held back by a sync must not reach the engine once its session is
 // gone: the engine would pass it to the next one.
 func TestResumeAfterStopDuringSyncIsDropped(t *testing.T) {
