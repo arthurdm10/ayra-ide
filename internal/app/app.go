@@ -232,8 +232,12 @@ type Controller struct {
 	debugGen      uint64
 	debugSnap     debug.Snapshot
 	debugBuild    *toolchain.BuildResult
-	debugReplay   bool // the session of debugBuild replays an rr recording
+	debugReplay   bool // the last debug start was an rr replay
 	debugAnn      sessionAnnotations
+	// bpPending and addrPending mark source and address breakpoints the debug
+	// session may not have yet; see applyPending.
+	bpPending     bool
+	addrPending   bool
 	history       stopHistory
 	coverage      coverageTracker
 	historyCursor int // -1 = live state, else the History index shown read-only
@@ -250,10 +254,10 @@ type Controller struct {
 	bpSyncMu       sync.Mutex // orders breakpoint updates sent to the engine
 
 	// console is the terminal of the live Run or Debug session, where
-	// console input goes. While runCancel is non-nil it belongs to the Run
-	// (which ends it); otherwise to the debug session.
+	// console input goes. While runCancel is non-nil it belongs to the Run or
+	// the recording under way (which ends it); otherwise to the debug session.
 	console      *consoleSession
-	runCancel    context.CancelFunc // cancels the executing Run; nil otherwise
+	runCancel    context.CancelFunc // cancels the executing Run or recording; nil otherwise
 	testCancel   context.CancelFunc // cancels the executing Run Testcases; nil otherwise
 	progLineOpen bool               // the last log line is an unfinished program line
 

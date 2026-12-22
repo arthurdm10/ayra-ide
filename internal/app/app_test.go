@@ -118,6 +118,9 @@ type fakeDebugEngine struct {
 	setBPErr       error        // returned by SetBreakpoints
 	setBPFn        func([]debug.Breakpoint) error
 	watchGate      chan struct{} // when non-nil, AddWatchpoint blocks until it is closed
+	watchEntered   chan struct{} // when non-nil, receives as AddWatchpoint is entered
+	watchFn        func(debug.WatchpointSpec) error
+	addrSets       [][]uint64
 	watchCalls     int
 	setAddrBPErr   error // returned by SetAddressBreakpoints
 	readMemRangeFn func(addr uint64, length int) (debug.MemoryRegion, error)
@@ -314,6 +317,7 @@ func (e *fakeDebugEngine) SetBreakpoints(bps []debug.Breakpoint) error {
 
 func (e *fakeDebugEngine) SetAddressBreakpoints(addrs []uint64) error {
 	e.mu.Lock()
+	e.addrSets = append(e.addrSets, slices.Clone(addrs))
 	err := e.setAddrBPErr
 	e.setAddrBPErr = nil
 	e.calls = append(e.calls, "set-addr-bp")
@@ -357,12 +361,20 @@ func (e *fakeDebugEngine) WriteSIMDLane(reg, format string, lane int, value stri
 	return err
 }
 func (e *fakeDebugEngine) AddWatchpoint(spec debug.WatchpointSpec) (debug.Watchpoint, error) {
+	if e.watchEntered != nil {
+		e.watchEntered <- struct{}{}
+	}
 	if e.watchGate != nil {
 		<-e.watchGate
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.watchCalls++
+	if e.watchFn != nil {
+		if err := e.watchFn(spec); err != nil {
+			return debug.Watchpoint{}, err
+		}
+	}
 	if len(e.watchpoints) >= debug.MaxHardwareWatchpoints {
 		return debug.Watchpoint{}, fmt.Errorf("%w (%d/%d)", debug.ErrWatchpointLimit, len(e.watchpoints), debug.MaxHardwareWatchpoints)
 	}

@@ -207,6 +207,7 @@ func (c *Controller) ReverseStepDebug(action string) {
 	gen := c.debugGen
 
 	c.wg.Go(func() {
+		c.applyPending(gen)
 		err := call(dbg)
 		if err == nil {
 			return

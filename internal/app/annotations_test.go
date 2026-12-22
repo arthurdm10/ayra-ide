@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,9 +223,10 @@ func TestAnnotationWatchLimit(t *testing.T) {
 // An install that finishes after the program exited must not bring the
 // watchpoint back.
 func TestAnnotationWatchAfterExitIsIgnored(t *testing.T) {
-	gate := make(chan struct{})
-	dbg := &fakeDebugEngine{watchGate: gate}
+	gate, entered := make(chan struct{}), make(chan struct{}, 2)
+	dbg := &fakeDebugEngine{watchGate: gate, watchEntered: entered}
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "; WATCH a\n; WATCH b\nnop\n")
+	await(t, entered, "the first install")
 	dbg.send(debug.Event{Kind: debug.EventExited})
 	waitUntil(t, 2*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
 	close(gate)
@@ -284,24 +286,209 @@ func TestAnnotationsDisabledByConfig(t *testing.T) {
 	}
 }
 
-// A replay refuses an insert while the program runs; the next sync retries it.
-func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
-	dbg := &fakeDebugEngine{}
+var errRunningRefusal = errors.New("cannot execute this command while the target is running") // GDB's words
+
+// refusingEngine refuses breakpoint changes, as a replay does, while refuse is
+// set, and counts the sets it accepted.
+func refusingEngine() (dbg *fakeDebugEngine, refuse *atomic.Bool, accepted *atomic.Int32) {
+	refuse, accepted = new(atomic.Bool), new(atomic.Int32)
+	dbg = &fakeDebugEngine{available: true}
 	dbg.setBPFn = func(bps []debug.Breakpoint) error {
-		for _, bp := range bps {
-			if bp.Condition != "" {
-				return fmt.Errorf("%s:%d: Cannot execute this command while the target is running.", bp.File, bp.Line)
+		if refuse.Load() {
+			var errs []error
+			for _, bp := range bps {
+				errs = append(errs, fmt.Errorf("%s:%d: %w", bp.File, bp.Line, errRunningRefusal))
 			}
+			return errors.Join(errs...)
+		}
+		accepted.Add(1)
+		return nil
+	}
+	return dbg, refuse, accepted
+}
+
+// launch starts src without a stop: the program of a replay is still on its way
+// to main.
+func launch(t *testing.T, dbg *fakeDebugEngine, src string) *Controller {
+	t.Helper()
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
+	ctrl.StartDebug(src)
+	waitUntil(t, 2*time.Second, "launch", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	return ctrl
+}
+
+// await receives from ch or fails the test.
+func await(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// stopAt delivers a stop on line and waits until the controller shows it.
+func stopAt(t *testing.T, ctrl *Controller, dbg *fakeDebugEngine, line int) {
+	t.Helper()
+	seq := ctrl.Snapshot().StopSeq
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: line, RIP: 0x401000}})
+	waitUntil(t, 2*time.Second, "stop", func() bool {
+		s := ctrl.Snapshot()
+		return s.DebugState == DebugStopped && s.StopSeq > seq
+	})
+}
+
+func setCount(dbg *fakeDebugEngine) int {
+	_, n := dbg.lastBreakpoints()
+	return n
+}
+
+func assertNoRefusalLogged(t *testing.T, ctrl *Controller) {
+	t.Helper()
+	for _, l := range ctrl.Snapshot().Logs {
+		if strings.Contains(l, "is running") || strings.HasPrefix(l, "[annotation] ") {
+			t.Errorf("logged %q", l)
+		}
+	}
+}
+
+// A replay refuses an insert while the program runs; every later stop retries
+// until it is accepted.
+func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
+	dbg, refuse, accepted := refusingEngine()
+	refuse.Store(true)
+	ctrl := launch(t, dbg, "nop\nnop ; ASSERT $rax == 1\n")
+	waitUntil(t, 2*time.Second, "refused", func() bool { return setCount(dbg) == 1 })
+	stopAt(t, ctrl, dbg, 1)
+	waitUntil(t, 2*time.Second, "refused again", func() bool { return setCount(dbg) == 2 })
+
+	refuse.Store(false)
+	stopAt(t, ctrl, dbg, 1)
+	waitUntil(t, 2*time.Second, "accepted", func() bool { return accepted.Load() == 1 })
+	if got, _ := dbg.lastBreakpoints(); !slices.Equal(bpLines(got), []int{2}) {
+		t.Errorf("breakpoints = %+v", got)
+	}
+	stopAt(t, ctrl, dbg, 1)
+	ctrl.Close()
+	if n := setCount(dbg); n != 3 {
+		t.Errorf("SetBreakpoints calls = %d, want no retry once accepted", n)
+	}
+	assertNoRefusalLogged(t, ctrl)
+}
+
+// The same for a toggle made while the replay runs, at a later stop.
+func TestBreakpointToggledWhileRunningIsInstalledAtALaterStop(t *testing.T) {
+	dbg, refuse, accepted := refusingEngine()
+	ctrl := launch(t, dbg, "nop\nnop\n")
+	stopAt(t, ctrl, dbg, 1)
+	dbg.send(debug.Event{Kind: debug.EventRunning})
+	waitUntil(t, 2*time.Second, "running", func() bool { return ctrl.Snapshot().DebugState == DebugRunning })
+	refuse.Store(true)
+	before := setCount(dbg)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1)
+	waitUntil(t, 2*time.Second, "refused", func() bool { return setCount(dbg) == before+1 })
+	n := accepted.Load()
+
+	refuse.Store(false)
+	stopAt(t, ctrl, dbg, 2)
+	waitUntil(t, 2*time.Second, "installed", func() bool { return accepted.Load() == n+1 })
+	if got, _ := dbg.lastBreakpoints(); !slices.Equal(bpLines(got), []int{2}) {
+		t.Errorf("breakpoints = %+v", got)
+	}
+	assertNoRefusalLogged(t, ctrl)
+}
+
+// The stop can be applied while the refused call is still in flight.
+func TestStopDuringRefusedSyncStillRetries(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func([]debug.Breakpoint) error {
+		if calls.Add(1) > 1 {
+			return nil
+		}
+		close(entered)
+		<-release
+		return errRunningRefusal
+	}
+	ctrl := launch(t, dbg, "nop ; ASSERT $rax == 1\n")
+	await(t, entered, "the sync")
+	stopAt(t, ctrl, dbg, 1)
+	close(release)
+	waitUntil(t, 2*time.Second, "retry", func() bool { return calls.Load() == 2 })
+}
+
+// A resume pressed while the retry is in flight must not overtake it.
+func TestResumeWaitsForThePendingRetry(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func([]debug.Breakpoint) error {
+		switch calls.Add(1) {
+		case 1:
+			return errRunningRefusal
+		case 2:
+			close(entered)
+			<-release
 		}
 		return nil
 	}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop ; ASSERT $rax == 1\n")
-	waitUntil(t, 2*time.Second, "refusal logged", func() bool { return len(logsWith(ctrl, "[debug] breakpoint ")) > 0 })
-	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
-	waitUntil(t, 2*time.Second, "annotation still sent", func() bool {
-		got, _ := dbg.lastBreakpoints()
-		return slices.Equal(bpLines(got), []int{1, 2})
-	})
+	ctrl := launch(t, dbg, "nop ; ASSERT $rax == 1\n")
+	waitUntil(t, 2*time.Second, "refused", func() bool { return calls.Load() == 1 })
+	stopAt(t, ctrl, dbg, 1)
+	await(t, entered, "the sync")
+	ctrl.StepDebug("continue")
+	time.Sleep(50 * time.Millisecond)
+	if n := dbg.countCalls("continue"); n != 0 {
+		t.Errorf("continued before the retry finished")
+	}
+	close(release)
+	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
+}
+
+// A refused WATCH is retried alone, and installed once.
+func TestAnnotationWatchRefusedWhileRunningIsRetried(t *testing.T) {
+	var refuse atomic.Bool
+	refuse.Store(true)
+	dbg := &fakeDebugEngine{available: true}
+	dbg.watchFn = func(spec debug.WatchpointSpec) error {
+		if spec.Expr == "*(long*)$rsp" && refuse.Load() {
+			return errors.New(`add watchpoint "*(long*)$rsp": Selected thread is running.`)
+		}
+		return nil
+	}
+	ctrl := launch(t, dbg, "; WATCH a\n; WATCH *(long*)$rsp\nnop\n")
+	stopAt(t, ctrl, dbg, 3)
+	waitUntil(t, 2*time.Second, "first watch", func() bool { return len(ctrl.Snapshot().Watchpoints) == 1 })
+	refuse.Store(false)
+	stopAt(t, ctrl, dbg, 3)
+	waitUntil(t, 2*time.Second, "second watch", func() bool { return len(ctrl.Snapshot().Watchpoints) == 2 })
+	stopAt(t, ctrl, dbg, 3)
+	ctrl.Close()
+	if got := logsWith(ctrl, "[watch] added "); len(got) != 2 {
+		t.Errorf("added = %q", got)
+	}
+	assertNoRefusalLogged(t, ctrl)
+}
+
+// A refused address breakpoint keeps its toggle and is sent again.
+func TestAddressBreakpointRefusedWhileRunningIsRetried(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := launch(t, dbg, "nop\n")
+	stopAt(t, ctrl, dbg, 1)
+	dbg.mu.Lock()
+	dbg.setAddrBPErr = fmt.Errorf("0x401000: %w", errRunningRefusal) // one refusal
+	dbg.mu.Unlock()
+	ctrl.ToggleAddressBreakpoint(0x401000)
+	waitUntil(t, 2*time.Second, "refused", func() bool { return dbg.countCalls("set-addr-bp") == 1 })
+	stopAt(t, ctrl, dbg, 1)
+	waitUntil(t, 2*time.Second, "resent", func() bool { return dbg.countCalls("set-addr-bp") == 2 })
+	ctrl.Close()
+	if got := dbg.addrSets[len(dbg.addrSets)-1]; !slices.Equal(got, []uint64{0x401000}) {
+		t.Errorf("address breakpoints = %#x", got)
+	}
+	assertNoRefusalLogged(t, ctrl)
 }
 
 // GDB evaluates an annotation at every hit, so one that would change the

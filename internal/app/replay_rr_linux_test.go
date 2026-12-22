@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
+	"asm-ide/internal/workspace"
 )
 
 // rrProgram is read, two calls to helper, write "hi", exit(3).
@@ -181,4 +183,140 @@ func TestRRStopDuringRecordingLeavesNoProcess(t *testing.T) {
 		_, err := os.Stat(trace)
 		return len(left) == 0 && os.IsNotExist(err) && snap.DebugState == DebugIdle && !snap.Busy && !snap.ProgramRunning
 	})
+}
+
+// rrLibcProgram runs from main: a LOG, a watched write, a false ASSERT and a
+// loop long enough to toggle a breakpoint while the replay runs through it.
+const rrLibcProgram = `.intel_syntax noprefix
+.section .data
+.global counter
+counter: .quad 0
+.section .text
+.global main
+main:
+    push rbp
+    mov rbp, rsp
+    mov rax, 5
+    # LOG rax is {$rax}
+    nop
+    # WATCH counter
+    add qword ptr [rip+counter], 1
+    nop
+    # ASSERT $rax == 99
+    nop                             # asserted
+    mov ecx, 2000000000
+spin:
+    dec ecx
+    jnz spin
+    nop                             # afterspin
+    mov eax, 0
+    pop rbp
+    ret
+`
+
+// installSpy records the breakpoint lines GDB last accepted.
+type installSpy struct {
+	*debug.GDBEngine
+	mu        sync.Mutex
+	installed []int
+}
+
+func (s *installSpy) SetBreakpoints(bps []debug.Breakpoint) error {
+	err := s.GDBEngine.SetBreakpoints(bps)
+	if err == nil {
+		s.mu.Lock()
+		s.installed = bpLines(bps)
+		s.mu.Unlock()
+	}
+	return err
+}
+
+func (s *installSpy) has(line int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.installed, line)
+}
+
+// A link_libc replay is still running to main when it is launched, so
+// everything sent then, or while it runs, is refused and must be applied later.
+func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
+	line := func(marker string) int {
+		for i, l := range strings.Split(rrLibcProgram, "\n") {
+			if strings.HasSuffix(l, "# "+marker) {
+				return i + 1
+			}
+		}
+		t.Fatalf("no line marked %q", marker)
+		return 0
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(rrLibcProgram), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.SaveProjectConfig(dir, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: true}); err != nil {
+		t.Fatal(err)
+	}
+	spy := &installSpy{GDBEngine: debug.NewGDBEngine()}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, spy)
+	wait := func(what string, cond func(StateSnapshot) bool) StateSnapshot {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if snap := ctrl.Snapshot(); cond(snap) {
+				return snap
+			}
+		}
+		snap := ctrl.Snapshot()
+		t.Fatalf("timed out waiting for %s: status %q, logs:\n%s", what, snap.StatusText, strings.Join(snap.Logs, "\n"))
+		return snap
+	}
+	stopAfter := func(seq uint64, what string) StateSnapshot {
+		t.Helper()
+		return wait(what, func(s StateSnapshot) bool { return s.DebugState == DebugStopped && s.StopSeq > seq })
+	}
+	logCount := func(want string) (n int) {
+		for _, l := range ctrl.Snapshot().Logs {
+			if strings.Contains(l, want) {
+				n++
+			}
+		}
+		return n
+	}
+
+	ctrl.OpenFolder(dir)
+	wait("the folder", func(s StateSnapshot) bool { return s.ActiveTabID == "main.s" })
+	ctrl.RecordAndReplay(ctrl.Snapshot().ActiveContent)
+	snap := wait("the replay at main", func(s StateSnapshot) bool { return s.DebugState == DebugStopped && !s.Busy })
+	wait("the watchpoint", func(s StateSnapshot) bool { return len(s.Watchpoints) == 1 })
+
+	ctrl.StepDebug("continue")
+	snap = stopAfter(snap.StopSeq, "the watched write")
+	if snap.Debug.StopReason != "watchpoint-trigger" {
+		t.Fatalf("stop reason = %q, status %q", snap.Debug.StopReason, snap.StatusText)
+	}
+	ctrl.StepDebug("continue")
+	snap = stopAfter(snap.StopSeq, "the assertion")
+	if !strings.HasPrefix(snap.StatusText, "Assertion failed") {
+		t.Fatalf("status = %q", snap.StatusText)
+	}
+	wait("the log line", func(StateSnapshot) bool { return logCount("rax is 0x5") == 1 })
+
+	ctrl.StepDebug("continue")
+	wait("running", func(s StateSnapshot) bool { return s.StatusText == "Running…" }) // GDB reported it
+	ctrl.ToggleBreakpoint("main.s", line("afterspin")-1)
+	snap = stopAfter(snap.StopSeq, "the end of the recording")
+	if !strings.HasPrefix(snap.StatusText, "End of recording") {
+		t.Fatalf("status = %q", snap.StatusText)
+	}
+	wait("the toggled breakpoint", func(StateSnapshot) bool { return spy.has(line("afterspin")) })
+	ctrl.ReverseStepDebug("rcontinue")
+	snap = stopAfter(snap.StopSeq, "reverse continue")
+	if snap.Debug.Line != line("afterspin") {
+		t.Fatalf("reverse continue stopped on line %d (%s)", snap.Debug.Line, snap.StatusText)
+	}
+	if n := logCount("is running"); n != 0 {
+		t.Errorf("raw refusals logged:\n%s", strings.Join(ctrl.Snapshot().Logs, "\n"))
+	}
+	if n := logCount("rax is 0x5"); n != 1 {
+		t.Errorf("LOG printed %d times", n)
+	}
 }

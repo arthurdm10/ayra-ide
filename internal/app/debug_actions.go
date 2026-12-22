@@ -141,6 +141,7 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 	backend := c.backends[kind]
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	gen := c.debugGen
+	c.debugReplay = replay // for RestartDebug, even when this start fails
 	c.debugState = DebugStarting
 	c.statusKind = statusWarn
 	c.statusText = "Starting debugger..."
@@ -290,16 +291,16 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 		}
 		c.binarySize = br.BinarySize
 		c.debugBuild = br
-		c.debugReplay = replay
 		c.debugAnn = ann
+		c.bpPending, c.addrPending = true, false
 		c.console = cs
 		c.debugBuiltID = plan.DocID
 		c.debugBuiltPath = br.SourcePath
 		c.debugRoot = root
 		launched = true
 		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
-		// Toggles made since launchBPs was read reach no session otherwise.
-		c.wg.Go(func() { c.syncBreakpoints(gen) })
+		// Sends the annotations, and toggles made since launchBPs was read.
+		c.wg.Go(func() { c.applyPending(gen) })
 		c.mu.Unlock()
 	})
 	c.mu.Unlock()
@@ -322,7 +323,6 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 	var partial strings.Builder // GDB splits console text across records
 	exited := false
 	abiPaused := false // the last non-refresh stop had no ABI checking
-	watched := false   // the session's WATCH annotations were installed
 	for {
 		var ev debug.Event
 		var ok bool
@@ -414,9 +414,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				}
 			}
 			doMemRefresh = true
-			if !watched {
-				watched = true
-				c.installWatchesLocked(gen)
+			c.debugAnn.watchesDue = true
+			if c.pendingLocked() {
+				c.wg.Go(func() { c.applyPending(gen) })
 			}
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
@@ -530,6 +530,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.historyCursor = -1
 	c.coverage.clear()
 	c.disasmFlavor = ""
+	c.bpPending, c.addrPending = false, false
 	c.stopAddrBPs = nil
 	clear(c.addrBPs)
 	c.watchpoints = nil
@@ -611,6 +612,7 @@ func (c *Controller) StepOutDebug() {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
+		c.applyPending(gen)
 		err := dbg.StepOut()
 		if err == nil {
 			return
@@ -653,6 +655,7 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 	gen := c.debugGen
 	bp := debug.Breakpoint{File: file, Line: line0 + 1}
 	c.wg.Go(func() {
+		c.applyPending(gen)
 		err := dbg.RunToLocation(bp)
 		if err == nil {
 			return
@@ -680,6 +683,7 @@ func (c *Controller) RunToAddress(addr uint64) {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
+		c.applyPending(gen)
 		err := dbg.RunToAddress(addr)
 		if err == nil {
 			return
@@ -867,6 +871,7 @@ func (c *Controller) runExecHelper(call func(debug.Engine) error) {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
+		c.applyPending(gen)
 		err := call(dbg)
 		if err == nil {
 			return
@@ -976,15 +981,16 @@ func (c *Controller) InterruptDebug() {
 // RestartDebug ends any debug session and starts a new one. While a launched
 // session lives it rebuilds the program being debugged, from that document's
 // own buffer, and ignores src: a stop may have switched the active tab to an
-// included file, which is not the program. A replay is recorded again.
-// Otherwise it starts from src with the same semantics as StartDebug. While a
+// included file, which is not the program. Otherwise it starts from src with
+// the same semantics as StartDebug. Either way it keeps the last debug
+// session's mode, so a replay is recorded again even after it ended. While a
 // start or a Run still holds busy the new session cannot begin; the stop still
 // applies and the dropped restart is logged rather than silently lost.
 func (c *Controller) RestartDebug(src string) {
 	c.mu.Lock()
-	target, replay := "", false
-	if c.debugBuild != nil { // debugBuiltID outlives its session; debugBuild does not
-		target, replay = c.debugBuiltID, c.debugReplay
+	target, replay := "", c.debugReplay // the last session's mode, ended or not
+	if c.debugBuild != nil {            // debugBuiltID outlives its session; debugBuild does not
+		target = c.debugBuiltID
 	}
 	c.mu.Unlock()
 
@@ -1046,6 +1052,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 		c.disasmFlavor = ""
 	}
 	c.stopAddrBPs = nil
+	c.bpPending, c.addrPending = false, false
 	clear(c.addrBPs)
 	c.watchpoints = nil
 	c.syscallCatch = false

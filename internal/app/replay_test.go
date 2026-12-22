@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,6 +283,56 @@ func TestRestartKeepsReplayMode(t *testing.T) {
 	if got := dbg.getLastSpec().ReplayTrace; got != "" {
 		t.Fatalf("plain restart replayed %q", got)
 	}
+}
+
+// A session that ended by itself leaves no build to restart, only its mode.
+func TestRestartAfterTheSessionEndedKeepsItsMode(t *testing.T) {
+	installFakeRR(t, fakeRRRun)
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newReplayController(t, dbg)
+	src := toolchain.DefaultSource(toolchain.KindGAS)
+	starts := func(n int32) {
+		t.Helper()
+		waitUntil(t, 15*time.Second, "start", func() bool { return dbg.startCalls.Load() == n && !ctrl.Snapshot().Busy })
+	}
+	exit := func() {
+		t.Helper()
+		dbg.send(debug.Event{Kind: debug.EventExited})
+		waitUntil(t, 5*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
+	}
+	restart := func(n int32, replay bool) {
+		t.Helper()
+		ctrl.RestartDebug(src)
+		starts(n)
+		if got := dbg.getLastSpec().ReplayTrace != ""; got != replay {
+			t.Fatalf("restart %d replayed = %v, want %v", n, got, replay)
+		}
+	}
+
+	ctrl.RecordAndReplay(src)
+	starts(1)
+	exit()
+	restart(2, true)
+	exit()
+
+	ctrl.StartDebug(src)
+	starts(3)
+	exit()
+	restart(4, false)
+
+	ctrl.StopDebug()
+	ctrl.RecordAndReplay(src)
+	starts(5)
+	ctrl.StopDebug()
+	dbg.mu.Lock()
+	dbg.startErr = errors.New("no start")
+	dbg.mu.Unlock()
+	ctrl.StartDebug(src)
+	starts(6)
+	dbg.mu.Lock()
+	dbg.startErr = nil
+	dbg.mu.Unlock()
+	restart(7, false)
 }
 
 // startFakeReplay launches a replay on the fake engine and stops it in mode

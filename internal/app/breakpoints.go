@@ -235,22 +235,41 @@ func (c *Controller) ToggleAddressBreakpoint(addr uint64) {
 func (c *Controller) syncAddressBreakpoints(gen, addr uint64, wasSet bool) {
 	c.bpSyncMu.Lock()
 	defer c.bpSyncMu.Unlock()
+	c.sendAddressBreakpoints(gen, addr, wasSet)
+}
 
+// sendAddressBreakpoints is syncAddressBreakpoints for a caller that holds
+// bpSyncMu. An addr of 0 with wasSet false resends the set and rolls back
+// nothing of its own.
+func (c *Controller) sendAddressBreakpoints(gen, addr uint64, wasSet bool) {
 	c.mu.Lock()
 	if c.closed || c.debugGen != gen || c.dbg == nil {
 		c.mu.Unlock()
 		return
 	}
+	// Set before the call, so a stop that arrives during it sees it.
+	c.addrPending = true
 	dbg := c.dbg
 	addrs := slices.Sorted(maps.Keys(c.addrBPs))
 	c.mu.Unlock()
 
 	err := dbg.SetAddressBreakpoints(addrs)
-	if err == nil || errors.Is(err, debug.ErrNotActive) || c.isDebugGenStale(gen) {
+	// A refusal while the program runs leaves the toggle and addrPending set.
+	if c.isDebugGenStale(gen) || err != nil && refusedWhileRunning(err) {
 		return
 	}
-	failed := parseFailedAddrBPs(err)
+	var failed []uint64
+	if err != nil && !errors.Is(err, debug.ErrNotActive) {
+		failed = parseFailedAddrBPs(err)
+	}
 	c.mu.Lock()
+	if c.debugGen == gen {
+		c.addrPending = false
+	}
+	if err == nil || errors.Is(err, debug.ErrNotActive) {
+		c.mu.Unlock()
+		return
+	}
 	if !c.closed && c.debugGen == gen {
 		if len(failed) > 0 {
 			for _, fa := range failed {
@@ -383,12 +402,18 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 func (c *Controller) syncBreakpoints(gen uint64) {
 	c.bpSyncMu.Lock()
 	defer c.bpSyncMu.Unlock()
+	c.sendBreakpoints(gen)
+}
 
+// sendBreakpoints is syncBreakpoints for a caller that holds bpSyncMu.
+func (c *Controller) sendBreakpoints(gen uint64) {
 	c.mu.Lock()
-	if c.closed || c.debugGen != gen {
+	if c.closed || c.debugGen != gen || c.debugBuild == nil {
 		c.mu.Unlock()
 		return
 	}
+	// Set before the call, so a stop that arrives during it sees it.
+	c.bpPending = true
 	dbg := c.dbg
 	bps := launchBreakpoints(c.breakpoints, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 	user := len(bps)
@@ -400,11 +425,58 @@ func (c *Controller) syncBreakpoints(gen uint64) {
 	c.mu.Unlock()
 
 	err := dbg.SetBreakpoints(bps)
-	// ErrNotActive: the program exited meanwhile, which does not change gen.
-	if err == nil || errors.Is(err, debug.ErrNotActive) || c.isDebugGenStale(gen) {
+	if c.isDebugGenStale(gen) {
 		return
 	}
-	c.AppendLog(c.dropRefusedAnnotations(gen, err, bps[:user], bps[user:])...)
+	var lines []string
+	refused := false
+	// ErrNotActive: the program exited meanwhile, which does not change gen.
+	if err != nil && !errors.Is(err, debug.ErrNotActive) {
+		lines, refused = c.dropRefusedAnnotations(gen, err, bps[:user], bps[user:])
+	}
+	c.mu.Lock()
+	if c.debugGen == gen && !refused {
+		c.bpPending = false
+	}
+	c.mu.Unlock()
+	if len(lines) > 0 {
+		c.AppendLog(lines...)
+	}
+}
+
+// refusedWhileRunning reports GDB refusing a command because the program is
+// running, which a replay session does: its connection to rr takes no
+// breakpoint or watchpoint change then. A watch on a register or a stack
+// expression is refused with the second message.
+func refusedWhileRunning(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "target is running") || strings.Contains(msg, "Selected thread is running")
+}
+
+// pendingLocked reports whether the session still lacks breakpoints or WATCH
+// annotations the controller wants of it.
+func (c *Controller) pendingLocked() bool {
+	return c.bpPending || c.addrPending || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
+}
+
+// applyPending gives session gen what it still lacks: breakpoints a replay
+// refused while its program ran, and WATCH annotations once it has stopped. It
+// runs after the launch, at every stop with something pending, and before every
+// resume, so that a resume cannot overtake a retry. Nothing pending is a no-op.
+func (c *Controller) applyPending(gen uint64) {
+	c.bpSyncMu.Lock()
+	defer c.bpSyncMu.Unlock()
+
+	c.mu.Lock()
+	bps, addrs := c.bpPending, c.addrPending
+	c.mu.Unlock()
+	if bps {
+		c.sendBreakpoints(gen)
+	}
+	if addrs {
+		c.sendAddressBreakpoints(gen, 0, false)
+	}
+	c.installWatches(gen)
 }
 
 // launchBreakpoints turns per-document breakpoints into debugger file:line

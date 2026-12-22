@@ -18,6 +18,7 @@ type sessionAnnotations struct {
 	asserts     map[debug.Breakpoint]string // ASSERT breakpoint -> the expression as written
 	watches     []debug.WatchpointSpec
 	watchLines  []int    // source line of each entry in watches
+	watchesDue  bool     // the session has stopped, so watches can be installed
 	problems    []string // "[annotation] <file>:<line>: <reason>"
 }
 
@@ -136,56 +137,60 @@ func annotationProblem(file string, line int, reason string) string {
 	return fmt.Sprintf("[annotation] %s:%d: %s", filepath.Base(file), line, reason)
 }
 
-// installWatchesLocked adds the session's WATCH annotations in source order in
-// the background. It does nothing once the session ended or was replaced.
-func (c *Controller) installWatchesLocked(gen uint64) {
-	specs, lines := c.debugAnn.watches, c.debugAnn.watchLines
-	if len(specs) == 0 {
-		return
-	}
-	dbg, file := c.dbg, c.debugBuiltPath
+// installWatches adds the WATCH annotations still to be installed, in source
+// order. Each leaves the list once it is installed or permanently refused, so
+// one a running replay refused stays for the next attempt. It does nothing
+// before the first stop or once the session ended or was replaced. The caller
+// holds bpSyncMu, which keeps two attempts from installing one twice.
+func (c *Controller) installWatches(gen uint64) {
 	// An exit keeps the generation, so the state is checked too.
-	live := func() bool { return !c.closed && c.debugGen == gen && c.debugState != DebugIdle }
-	c.wg.Go(func() {
-		for i, spec := range specs {
-			c.mu.Lock()
-			ok := live()
+	live := func() bool {
+		return !c.closed && c.debugGen == gen && c.debugState != DebugIdle &&
+			c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
+	}
+	for {
+		c.mu.Lock()
+		if !live() {
 			c.mu.Unlock()
-			if !ok {
-				return
-			}
-			wp, err := dbg.AddWatchpoint(spec)
-			if errors.Is(err, debug.ErrNotActive) {
-				return
-			}
-			var list []debug.Watchpoint
-			if err == nil {
-				list = dbg.Watchpoints()
-			}
-			c.mu.Lock()
-			if !live() {
-				c.mu.Unlock()
-				return
-			}
-			if err != nil {
-				c.appendLogLocked(annotationProblem(file, lines[i], err.Error()))
-			} else {
-				c.watchpoints = list
-				c.appendLogLocked(fmt.Sprintf("[watch] added #%d %s (WATCH, line %d)", wp.ID, wp.Wrapped, lines[i]))
-			}
-			c.mu.Unlock()
-			c.notify()
+			return
 		}
-	})
+		dbg, file := c.dbg, c.debugBuiltPath
+		spec, line := c.debugAnn.watches[0], c.debugAnn.watchLines[0]
+		c.mu.Unlock()
+
+		wp, err := dbg.AddWatchpoint(spec)
+		if err != nil && (errors.Is(err, debug.ErrNotActive) || refusedWhileRunning(err)) {
+			return
+		}
+		var list []debug.Watchpoint
+		if err == nil {
+			list = dbg.Watchpoints()
+		}
+		c.mu.Lock()
+		if !live() {
+			c.mu.Unlock()
+			return
+		}
+		c.debugAnn.watches, c.debugAnn.watchLines = c.debugAnn.watches[1:], c.debugAnn.watchLines[1:]
+		if err != nil {
+			c.appendLogLocked(annotationProblem(file, line, err.Error()))
+		} else {
+			c.watchpoints = list
+			c.appendLogLocked(fmt.Sprintf("[watch] added #%d %s (WATCH, line %d)", wp.ID, wp.Wrapped, line))
+		}
+		c.mu.Unlock()
+		c.notify()
+	}
 }
 
 // dropRefusedAnnotations returns the log lines for err, the result of sending
 // the user and annotation breakpoints to session gen. A refused annotation is
 // removed from the session, so it is reported once instead of being retried on
 // every change. On a line that also has a user breakpoint the refusal may be
-// that one's, so it is left as an ordinary breakpoint error. So is a refusal
-// because the program is running (replay sessions): the next sync retries.
-func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []debug.Breakpoint) []string {
+// that one's, so it is left as an ordinary breakpoint error. A refusal because
+// the program is running is neither logged nor dropped; refused reports one, so
+// that the caller tries again.
+func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []debug.Breakpoint) (out []string, refused bool) {
 	// The engine joins one error per refused breakpoint; a reason may itself
 	// span lines.
 	errs := []error{err}
@@ -195,15 +200,18 @@ func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []d
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.debugGen != gen {
-		return nil
+		return nil, false
 	}
-	var out []string
 	for _, e := range errs {
+		if refusedWhileRunning(e) {
+			refused = true
+			continue
+		}
 		msg, dropped := e.Error(), false
 		for _, bp := range ann {
 			// The ": " keeps line 4 from matching line 40.
 			reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", bp.File, bp.Line))
-			if !ok || strings.Contains(reason, "target is running") || slices.ContainsFunc(user, func(u debug.Breakpoint) bool { return u.File == bp.File && u.Line == bp.Line }) {
+			if !ok || slices.ContainsFunc(user, func(u debug.Breakpoint) bool { return u.File == bp.File && u.Line == bp.Line }) {
 				continue
 			}
 			c.debugAnn.breakpoints = slices.DeleteFunc(c.debugAnn.breakpoints, func(b debug.Breakpoint) bool { return b == bp })
@@ -216,5 +224,5 @@ func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []d
 			out = append(out, splitPrefixedLines(msg, "[debug] breakpoint ")...)
 		}
 	}
-	return out
+	return out, refused
 }
