@@ -1,6 +1,6 @@
 This lesson comes with a second program, explore.s. It computes nothing useful. You will run it one instruction at a time in the debugger and say what rax will hold before each change happens.
 
-Open explore.s from the Files tab and, with it as the active tab, press F5. The debugger builds the file in the active tab, starts it, and pauses on the first instruction:
+Open explore.s from the Files tab, then come back to the Learn tab. With explore.s as the active tab in the editor, press F5. The debugger builds the file in the active tab, starts it, and pauses on the first instruction:
 
 ```asm
     mov rax, 5

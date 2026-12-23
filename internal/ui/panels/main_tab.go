@@ -88,11 +88,14 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 		return
 	}
 	// A lesson that is not on display keeps seenStep, so coming back to the same
-	// step does not hide the disassembly.
+	// step does not hide the disassembly. Another lesson makes every step new.
+	a := snap.Tutorial.Active
 	if s.shownTutorial(snap) == nil {
+		if a.Title != s.seenStep.title {
+			s.seenStep = lessonStep{}
+		}
 		return
 	}
-	a := snap.Tutorial.Active
 	if step := (lessonStep{a.Title, a.Step}); step != s.seenStep {
 		s.seenStep = step
 		if a.FocusTarget == "editor" {

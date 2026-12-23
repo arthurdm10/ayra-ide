@@ -961,26 +961,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdSettingsToggle:
 		s.settings.Toggle()
 	case app.CmdTutorialOpen:
-		s.explorer.OpenLearn()
-		if s.explorerSplit.Ratio < 0.30 {
-			s.explorerSplit.Ratio = 0.30
-		}
+		s.openLearn()
 		return false
-	case app.CmdTutorialNext:
-		if snap.Tutorial != nil && snap.Tutorial.Active != nil {
-			s.explorer.learn.resetArmed = false
-			s.ctrl.LessonGoto(snap.Tutorial.Active.Step + 1)
-		}
-	case app.CmdTutorialPrev:
-		if snap.Tutorial != nil && snap.Tutorial.Active != nil {
-			s.explorer.learn.resetArmed = false
-			s.ctrl.LessonGoto(snap.Tutorial.Active.Step - 1)
-		}
-	case app.CmdTutorialHint:
-		s.ctrl.LessonRevealHint()
-	case app.CmdTutorialReset:
-		s.explorer.learn.requestReset(s.ctrl, snap)
-		return false
+	case app.CmdTutorialNext, app.CmdTutorialPrev, app.CmdTutorialHint, app.CmdTutorialReset:
+		s.runLessonCommand(id, snap)
 	case app.CmdRun:
 		s.ctrl.RunBuildAndExec(s.editor.Text())
 	case app.CmdRunTestcases:

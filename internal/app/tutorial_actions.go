@@ -137,7 +137,9 @@ func (c *Controller) SetTutorialPaths(lessonsDir, progressPath string) {
 }
 
 // StartLesson materializes the requested lesson folder if needed and opens it
-// as the active workspace through the standard folder-open flow.
+// as the active workspace through the standard folder-open flow. A lesson that is
+// already open is left alone: reloading it would end the debug session and drop
+// its breakpoints.
 func (c *Controller) StartLesson(packID, lessonID, syntax string) {
 	c.mu.Lock()
 	if c.closed || !c.tutorialLoaded || c.lessonsDir == "" {
@@ -156,6 +158,11 @@ func (c *Controller) StartLesson(packID, lessonID, syntax string) {
 	if !found || !hasVariant(lesson, syntax) {
 		c.mu.Unlock()
 		c.AppendLog(fmt.Sprintf("[tutorial] lesson %s/%s (%s) not found", packID, lessonID, syntax))
+		return
+	}
+	if a := c.activeLesson; a != nil && a.PackID == packID && a.ID == lessonID && c.activeSyntax == syntax {
+		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	c.wsGen++

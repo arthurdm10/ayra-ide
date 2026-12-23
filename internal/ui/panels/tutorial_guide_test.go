@@ -2,9 +2,13 @@ package panels
 
 import (
 	"image"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
+	"unsafe"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
@@ -12,6 +16,8 @@ import (
 	"asm-ide/internal/tutorial"
 
 	"gioui.org/io/key"
+	"github.com/oligo/gvcode"
+	"github.com/oligo/gvcode/textstyle/decoration"
 )
 
 func TestTutorialDecorations(t *testing.T) {
@@ -161,6 +167,174 @@ func TestPredictionInputCountsAsExplorerFocus(t *testing.T) {
 	ts.frame()
 	if !ts.focused(s.editor) {
 		t.Fatal("Ctrl+F6 from prediction input should focus Editor")
+	}
+}
+
+// drawnHighlights counts the lesson highlights the editor holds. gvcode offers no
+// way to read decorations back, so this reaches into its unexported fields.
+func drawnHighlights(t *testing.T, ed *gvcode.Editor) int {
+	t.Helper()
+	view := reflect.ValueOf(ed).Elem().FieldByName("text")
+	if !view.IsValid() || view.IsNil() {
+		t.Fatal("gvcode.Editor has no text view: update drawnHighlights")
+	}
+	field := view.Elem().FieldByName("decorations")
+	if !field.IsValid() || field.Type() != reflect.TypeFor[*decoration.DecorationTree]() {
+		t.Fatal("gvcode's text view has no decoration tree: update drawnHighlights")
+	}
+	tree := *(**decoration.DecorationTree)(unsafe.Pointer(field.UnsafeAddr()))
+	if tree == nil {
+		return 0
+	}
+	n := 0
+	for _, d := range tree.QueryRange(0, len(ed.Text())) {
+		if d.Source == tutorialDecorationSource {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLessonHighlightsLeaveTheEditor(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	s.explorerSplit.Ratio = 0.35
+	ts.startLesson("first-program", "Your first program") // step 0 highlights _start
+	want := func(when string, n int) {
+		t.Helper()
+		if got := drawnHighlights(t, s.editor); got != n {
+			t.Fatalf("%s: %d highlights in the editor, want %d", when, got, n)
+		}
+	}
+	want("Files tab at startup", 0)
+	ts.clickLabel("Learn", 0)
+	want("Learn tab", 1)
+	ts.clickLabel("Files", 0)
+	want("Files tab", 0)
+	ts.clickLabel("Learn", 0)
+	want("Learn tab again", 1)
+	ts.clickLabel("Lessons", 0)
+	want("lesson catalog", 0)
+}
+
+// startLesson opens a built-in lesson and waits until the shell has drawn it.
+func (ts *testShell) startLesson(id, title string) {
+	ts.t.Helper()
+	ts.ctrl.StartLesson("first-steps", id, "gas")
+	waitUntilTrue(ts.t, "lesson "+id, func() bool {
+		ts.frame()
+		tut := ts.ctrl.Snapshot().Tutorial
+		return tut.Active != nil && tut.Active.Title == title
+	})
+	ts.settle()
+}
+
+func TestLessonCommandsShowTheLesson(t *testing.T) {
+	for _, tc := range []struct {
+		id       app.CommandID
+		wantStep int
+	}{
+		{app.CmdTutorialNext, 2},
+		{app.CmdTutorialPrev, 0},
+		{app.CmdTutorialHint, 1},
+		{app.CmdTutorialReset, 1},
+	} {
+		for _, catalog := range []bool{false, true} {
+			ts, _ := newLearnTestShell(t, nil)
+			e := ts.shell.explorer
+			ts.startLesson("first-program", "Your first program")
+			ts.ctrl.LessonGoto(1)
+			if catalog {
+				e.OpenLearn()
+				e.learn.showCatalog = true
+			}
+			ts.settle()
+
+			ts.command(tc.id)
+			if e.activeTab != explorerTabLearn || e.learn.showCatalog {
+				t.Errorf("%s, catalog %v: the lesson is not on display", tc.id, catalog)
+			}
+			if got := ts.ctrl.Snapshot().Tutorial.Active.Step; got != tc.wantStep {
+				t.Errorf("%s, catalog %v: step = %d, want %d", tc.id, catalog, got, tc.wantStep)
+			}
+		}
+	}
+
+	ts, _ := newLearnTestShell(t, nil)
+	ts.command(app.CmdTutorialNext)
+	if ts.shell.explorer.activeTab != explorerTabFiles {
+		t.Error("a lesson command without a lesson switched the Explorer tab")
+	}
+}
+
+// Reset deletes the learner's work, so the command must not go through while its
+// confirmation is off screen.
+func TestResetCommandNeedsVisibleConfirmation(t *testing.T) {
+	const confirm = "Press again to delete your changes"
+	ts, _ := newLearnTestShell(t, nil)
+	e := ts.shell.explorer
+	ts.startLesson("memory-stack-output", "Memory, the stack and output")
+	mainPath := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "main.s")
+	const edit = "# edited by learner\n"
+	if err := os.WriteFile(mainPath, []byte(edit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts.command(app.CmdTutorialOpen)
+	if slices.Contains(labels(&ts.router), "Reset Lesson") {
+		t.Fatal("the step is too short to hide the Reset button")
+	}
+
+	// Each round but the last hides the confirmation after arming, so none may reset.
+	for _, leave := range []func(){
+		func() { e.activeTab = explorerTabFiles },
+		func() { e.learn.showCatalog = true },
+		func() { e.learn.list.ScrollTo(0) },
+		func() {},
+	} {
+		ts.command(app.CmdTutorialReset)
+		if !slices.Contains(labels(&ts.router), confirm) {
+			t.Fatal("the confirmation is not on screen")
+		}
+		if got, err := os.ReadFile(mainPath); err != nil || string(got) != edit {
+			t.Fatalf("reset without a visible confirmation: %q (%v)", got, err)
+		}
+		leave()
+		ts.settle()
+	}
+
+	ts.command(app.CmdTutorialReset)
+	waitUntilTrue(t, "confirmed reset", func() bool {
+		ts.frame()
+		b, err := os.ReadFile(mainPath)
+		return err == nil && string(b) != edit
+	})
+}
+
+func TestContinueOpenLessonKeepsSession(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	s.explorerSplit.Ratio = 0.35
+	s.explorer.OpenLearn()
+	ts.startLesson("first-program", "Your first program")
+	ts.ctrl.ToggleBreakpoint(s.loadedTabID, 0)
+	ts.startDebugSession()
+	ts.settle()
+	before := ts.ctrl.Snapshot()
+	if len(before.Breakpoints) != 1 || before.DebugState == app.DebugIdle {
+		t.Fatalf("setup: breakpoints %v, debug state %v", before.Breakpoints, before.DebugState)
+	}
+
+	ts.clickLabel("Lessons", 0)
+	s.explorer.learn.cardBtns[0].Click()
+	ts.settle()
+	time.Sleep(100 * time.Millisecond) // a reload would run in the background
+	ts.settle()
+	after := ts.ctrl.Snapshot()
+	if s.explorer.learn.showCatalog {
+		t.Error("Continue did not return to the lesson")
+	}
+	if len(after.Breakpoints) != 1 || after.DebugState == app.DebugIdle {
+		t.Errorf("Continue reloaded the open lesson: breakpoints %v, debug state %v", after.Breakpoints, after.DebugState)
 	}
 }
 

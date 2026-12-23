@@ -117,6 +117,7 @@ type ExplorerPanel struct {
 
 	// Sidebar mode switcher (Files | Outline | Search | Learn)
 	activeTab       explorerTab
+	returnTab       explorerTab // where ClosePrompt goes back to
 	btnTabFiles     widget.Clickable
 	btnTabOutline   widget.Clickable
 	btnTabSearch    widget.Clickable
@@ -188,8 +189,7 @@ func NewExplorerPanel() *ExplorerPanel {
 // currentRoot and clears any prior inline error.
 func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
-	e.mode = explorerModeOpenFolder
+	e.showPrompt(explorerModeOpenFolder)
 	e.focusInput = true
 	e.renameFrom = ""
 	e.inlineErr = ""
@@ -208,8 +208,7 @@ func (e *ExplorerPanel) BrowseBinary(ctrl *app.Controller, dir string) {
 // an ELF file to disassemble.
 func (e *ExplorerPanel) OpenBinaryPrompt() {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
-	e.mode = explorerModeOpenBinary
+	e.showPrompt(explorerModeOpenBinary)
 	e.focusInput = true
 	e.renameFrom = ""
 	e.inlineErr = ""
@@ -220,8 +219,7 @@ func (e *ExplorerPanel) OpenBinaryPrompt() {
 // path input and the Empty template selected.
 func (e *ExplorerPanel) OpenNewFilePrompt() {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
-	e.mode = explorerModeNewFile
+	e.showPrompt(explorerModeNewFile)
 	e.focusInput = true
 	e.renameFrom = ""
 	e.templateIdx = 0
@@ -233,16 +231,16 @@ func (e *ExplorerPanel) OpenNewFilePrompt() {
 // Passing an empty path leaves the prompt closed and sets an inline error.
 func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
 	trimmed := strings.TrimSpace(relPath)
 	if trimmed == "" {
+		e.activeTab = explorerTabFiles
 		e.mode = explorerModeNone
 		e.focusInput = false
 		e.renameFrom = ""
 		e.inlineErr = "Open a workspace file to rename."
 		return
 	}
-	e.mode = explorerModeRename
+	e.showPrompt(explorerModeRename)
 	e.focusInput = true
 	e.renameFrom = trimmed
 	e.saveAsID = ""
@@ -255,8 +253,7 @@ func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
 // the workspace.
 func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name string) {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
-	e.mode = explorerModeRenameSymbol
+	e.showPrompt(explorerModeRenameSymbol)
 	e.focusInput = true
 	e.renameFrom = ""
 	e.saveAsID = ""
@@ -269,8 +266,7 @@ func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name strin
 // suggested (its relative path or scratch title).
 func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
 	e.ensureInit()
-	e.activeTab = explorerTabFiles
-	e.mode = explorerModeSaveAs
+	e.showPrompt(explorerModeSaveAs)
 	e.focusInput = true
 	e.renameFrom = ""
 	e.saveAsID = id
@@ -289,9 +285,22 @@ func (e *ExplorerPanel) OpenSearch(seed string) {
 	}
 }
 
-// ClosePrompt dismisses any active inline action bar and clears transient
-// prompt error state.
+// showPrompt switches to prompt mode on the Files tab, which draws the prompts,
+// and notes the tab that ClosePrompt returns to.
+func (e *ExplorerPanel) showPrompt(mode explorerMode) {
+	if e.mode == explorerModeNone || e.activeTab != explorerTabFiles {
+		e.returnTab = e.activeTab
+	}
+	e.activeTab = explorerTabFiles
+	e.mode = mode
+}
+
+// ClosePrompt dismisses any active inline action bar, clears transient prompt
+// error state, and returns to the tab the prompt was opened from.
 func (e *ExplorerPanel) ClosePrompt() {
+	if e.mode != explorerModeNone && e.activeTab == explorerTabFiles {
+		e.activeTab = e.returnTab
+	}
 	e.mode = explorerModeNone
 	e.focusInput = false
 	e.renameFrom = ""
@@ -340,6 +349,7 @@ func (e *ExplorerPanel) Layout(
 	e.drainAsyncPicker()
 	if e.btnTabFiles.Clicked(gtx) {
 		e.activeTab = explorerTabFiles
+		e.returnTab = explorerTabFiles
 	}
 	if e.btnTabOutline.Clicked(gtx) {
 		e.activeTab = explorerTabOutline
@@ -504,6 +514,9 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 		e.inlineErr = res.err.Error()
 		return
 	}
+	if !res.binary {
+		e.returnTab = explorerTabFiles // shows the new folder
+	}
 	// What was picked is open: its prompt has nothing left to ask.
 	if (res.binary && e.mode == explorerModeOpenBinary) || (!res.binary && e.mode == explorerModeOpenFolder) {
 		e.ClosePrompt()
@@ -608,6 +621,7 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 			e.inlineErr = "Enter a folder path."
 			return
 		}
+		e.returnTab = explorerTabFiles // shows the new folder
 		e.ClosePrompt()
 		if ctrl != nil {
 			ctrl.OpenFolder(value)

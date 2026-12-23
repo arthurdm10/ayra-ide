@@ -120,6 +120,31 @@ func TestStartLessonKeepsEdits(t *testing.T) {
 	}
 }
 
+// Continue on the lesson that is already open must not reload its folder, which
+// would end the debug session and drop breakpoints and unsaved edits.
+func TestStartLessonAlreadyOpen(t *testing.T) {
+	dir := t.TempDir()
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "tutorials_progress.json"), 42, &fakeDebugEngine{available: true})
+	startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
+	ctrl.UpdateTabContent("main.s", "# dirty edit\n")
+	ctrl.mu.Lock()
+	gen := ctrl.wsGen
+	ctrl.mu.Unlock()
+
+	ctrl.StartLesson("first-steps", "first-program", "gas")
+	ctrl.mu.Lock()
+	reloading := ctrl.wsGen != gen
+	ctrl.mu.Unlock()
+	if reloading {
+		t.Fatal("StartLesson reloads the lesson that is already open")
+	}
+
+	ctrl.StartLesson("first-steps", "registers-arithmetic", "gas")
+	waitUntil(t, 2*time.Second, "unsaved prompt for another lesson", func() bool {
+		return ctrl.Snapshot().Unsaved != nil
+	})
+}
+
 func TestStartLessonHeldByUnsavedEdits(t *testing.T) {
 	dir := t.TempDir()
 	lessonsDir := filepath.Join(dir, "lessons")

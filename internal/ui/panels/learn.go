@@ -32,6 +32,8 @@ type LearnPanel struct {
 	resetArmed      bool
 	resetLessonName string
 	resetStep       int
+	revealReset     bool // scroll to the confirmation in the next layout
+	resetShown      bool // the last layout drew all of the reset button's row
 
 	btnBackToFolder widget.Clickable
 	btnLessons      widget.Clickable
@@ -534,8 +536,15 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 			)
 		})
 	})
+	if lp.revealReset {
+		lp.revealReset = false
+		lp.list.ScrollTo(len(rows) - 1)
+	}
 
-	return lp.layoutRowList(gtx, th, rows)
+	dims := lp.layoutRowList(gtx, th, rows)
+	pos := lp.list.Position
+	lp.resetShown = pos.First+pos.Count == len(rows) && pos.OffsetLast >= 0
+	return dims
 }
 
 func (lp *LearnPanel) layoutRowList(gtx layout.Context, th *uitheme.ResolvedTheme, rows []layout.Widget) layout.Dimensions {

@@ -21,7 +21,7 @@ Inside a section, directives put bytes into memory one after another:
 
 C strings end with a zero byte, which is what .asciz is for. This lesson passes lengths around instead, so .ascii is enough.
 
-Open explore.s from the Files tab. Its data section would look like this in C:
+Open explore.s from the Files tab, then come back to the Learn tab: two labels are now marked in the editor. Its data section would look like this in C:
 
 ```c
 long numbers[4] = {10, 20, 30, 40};

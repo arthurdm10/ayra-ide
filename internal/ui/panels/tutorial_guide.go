@@ -65,6 +65,39 @@ func (s *Shell) shownTutorial(snap app.StateSnapshot) *app.TutorialState {
 	return snap.Tutorial
 }
 
+// openLearn shows the Learn tab, wide enough to read a lesson in.
+func (s *Shell) openLearn() {
+	s.explorer.OpenLearn()
+	s.explorerSplit.Ratio = max(s.explorerSplit.Ratio, 0.30)
+}
+
+// runLessonCommand runs a command on the active lesson and brings the lesson on
+// display, where the result of the command shows.
+func (s *Shell) runLessonCommand(id app.CommandID, snap app.StateSnapshot) {
+	if snap.Tutorial == nil || snap.Tutorial.Active == nil {
+		return
+	}
+	learn, step := &s.explorer.learn, snap.Tutorial.Active.Step
+	if s.shownTutorial(snap) == nil || !learn.resetShown {
+		learn.resetArmed = false // its confirmation was off screen
+	}
+	s.openLearn()
+	learn.showCatalog = false
+	switch id {
+	case app.CmdTutorialNext:
+		learn.resetArmed = false
+		s.ctrl.LessonGoto(step + 1)
+	case app.CmdTutorialPrev:
+		learn.resetArmed = false
+		s.ctrl.LessonGoto(step - 1)
+	case app.CmdTutorialHint:
+		s.ctrl.LessonRevealHint()
+	case app.CmdTutorialReset:
+		learn.requestReset(s.ctrl, snap)
+		learn.revealReset = learn.resetArmed
+	}
+}
+
 func (s *Shell) applyTutorialHighlights(snap app.StateSnapshot) {
 	s.tutorialPtr = s.shownTutorial(snap)
 	s.tutorialDocID = s.loadedTabID

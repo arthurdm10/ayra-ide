@@ -6,7 +6,7 @@ While no debug session is active, the **Disasm** inspector tab shows a static di
 
 **Open in main**, beside the inspector's **Copy** button while the Disasm tab is shown, moves the whole panel to a **Disassembly** tab after your source tabs. Stack, Memory and the other inspector tabs stay beside it. **Dock**, the tab's close icon and `Ctrl+W` move it back; none of them closes the binary or a file. `Move Disassembly to/from Main Panel` (`view.toggleDisasmMain`) does the same from the Command Palette. Every session starts with the panel in the inspector.
 
-Selecting a source tab, opening a file or following a definition brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#disassembly-in-the-main-panel) for the keys.
+Selecting a source tab, opening a file, following a definition or reaching a [lesson](tutorials.md) step about the editor in the Learn tab brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#disassembly-in-the-main-panel) for the keys.
 
 ## What is listed
 

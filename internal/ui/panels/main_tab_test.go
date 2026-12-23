@@ -528,6 +528,28 @@ func TestLessonStepAndFront(t *testing.T) {
 	}
 }
 
+// Another lesson opened meanwhile makes the first one new again, even if the Learn
+// tab never showed the other.
+func TestLessonOpenedAgainShowsSource(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	s.explorer.OpenLearn()
+	ts.command(app.CmdToggleDisasmMain)
+	ts.startLesson("first-program", "Your first program") // step 0 is about the editor
+	ts.command(app.CmdFocusDisassembly)
+	s.explorer.activeTab = explorerTabFiles
+	ts.startLesson("flags-branches", "Flags and branches")
+	ts.startLesson("first-program", "Your first program")
+	if !s.disasmFront {
+		t.Fatal("a lesson not on display hid the disassembly")
+	}
+	s.explorer.OpenLearn()
+	ts.settle()
+	if s.disasmFront {
+		t.Fatal("the lesson opened again leaves the editor hidden")
+	}
+}
+
 // A reveal in a file that could not be opened is never applied. It must not
 // send the user back to the source each time the disassembly is shown.
 func TestOldRevealDoesNotBounce(t *testing.T) {

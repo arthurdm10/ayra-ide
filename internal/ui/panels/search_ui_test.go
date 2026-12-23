@@ -307,3 +307,72 @@ func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
 		t.Fatalf("OpenSaveAsPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 	}
 }
+
+func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		run  func(e *ExplorerPanel)
+		want explorerTab
+	}{
+		{"canceled", func(e *ExplorerPanel) {
+			e.OpenRenamePrompt("main.s")
+			e.ClosePrompt()
+		}, explorerTabLearn},
+		{"over another prompt", func(e *ExplorerPanel) {
+			e.OpenNewFilePrompt()
+			e.OpenSaveAsPrompt("scratch-1", "main.s")
+			e.ClosePrompt()
+		}, explorerTabLearn},
+		{"closed twice", func(e *ExplorerPanel) {
+			e.OpenBinaryPrompt()
+			e.ClosePrompt()
+			e.activeTab = explorerTabFiles
+			e.ClosePrompt()
+		}, explorerTabFiles},
+		{"user went to another tab", func(e *ExplorerPanel) {
+			e.OpenRenameSymbolPrompt("main.s", 0, "x")
+			e.activeTab = explorerTabOutline
+			e.ClosePrompt()
+		}, explorerTabOutline},
+		{"folder opened", func(e *ExplorerPanel) {
+			e.OpenFolderPrompt("/tmp")
+			e.submitPrompt(nil, "/tmp")
+		}, explorerTabFiles},
+		{"folder prompt canceled", func(e *ExplorerPanel) {
+			e.OpenFolderPrompt("/tmp")
+			e.ClosePrompt()
+		}, explorerTabLearn},
+		{"folder picked", func(e *ExplorerPanel) {
+			e.OpenFolderPrompt("/tmp")
+			e.asyncResult = &explorerPickerResult{path: "/tmp"}
+			e.drainAsyncPicker()
+		}, explorerTabFiles},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := NewExplorerPanel()
+			t.Cleanup(e.Close)
+			e.activeTab = explorerTabLearn
+			tc.run(e)
+			if e.activeTab != tc.want {
+				t.Errorf("activeTab = %d, want %d", e.activeTab, tc.want)
+			}
+		})
+	}
+}
+
+// Clicking Files while a prompt is open is a choice to stay there.
+func TestFilesClickOutlivesPrompt(t *testing.T) {
+	ts := newTestShell(t, nil)
+	e := ts.shell.explorer
+	e.activeTab = explorerTabOutline
+	e.OpenFolderPrompt("/tmp")
+	ts.settle()
+	ts.clickLabel("Files", 0)
+	e.ClosePrompt()
+	if e.activeTab != explorerTabFiles {
+		t.Fatalf("activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+}
