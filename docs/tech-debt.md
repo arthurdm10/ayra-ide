@@ -177,7 +177,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/disasm.go` (`parseInsn`).
 - **What was done (Milestone 14):** only `# addr` comments are read, and only the first relocation on a line. Files for other architectures are listed by a multi-architecture objdump without further analysis.
-- **Ceiling:** other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol.
+- **Ceiling:** other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol. A byte search matches the hex as printed, which groups little-endian words on some architectures.
 - **Upgrade path:** select the comment marker from `elf.Machine`, and keep a list of relocation symbols.
 
 ## ELF metadata reads only the common unwind and object layouts
@@ -210,7 +210,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## String and import jumps scan the listing
 
-A click on a string or import looks through every loaded instruction, and only the loaded window, for the first reference. Upgrade: the cross-reference index over the whole listing.
+A click on a string or import looks through every loaded instruction, and only the loaded window, for the first reference. Upgrade: use the cross-reference index (`XrefsTo`), which covers the same window.
 
 ## The symbol and string filter runs on the UI thread
 

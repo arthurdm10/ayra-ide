@@ -229,7 +229,8 @@ type Shell struct {
 	btnContinueList widget.Clickable
 
 	binaryView      binaryView
-	viewTabs        [viewRefs]widget.Clickable
+	viewTabList     layout.List
+	viewTabs        [viewCount]widget.Clickable
 	binaryFilter    widget.Editor
 	binaryList      widget.List
 	binaryRows      []staticRow // clickables of the Symbols and Strings rows
@@ -848,6 +849,16 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			s.gotoErr = ""
 			s.gotoInput.SetCaret(s.gotoInput.Len(), 0) // typing replaces the old one
 			gtx.Execute(key.FocusCmd{Tag: &s.gotoInput})
+		}
+		return false
+	case app.CmdBinarySearch:
+		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
+			s.activeInspectorTab = inspectorTabDisasm
+			s.lastPanel = panelInspector
+			s.syncStaticListing(snap.Analysis) // or an unseen navigation would undo the switch
+			s.showBinaryView(snap.Analysis, viewSearch)
+			s.binaryFilter.SetCaret(s.binaryFilter.Len(), 0) // typing replaces the old one
+			gtx.Execute(key.FocusCmd{Tag: &s.binaryFilter})
 		}
 		return false
 	case app.CmdBinaryBack:

@@ -30,10 +30,14 @@ const (
 	viewOverview
 	viewSymbols
 	viewStrings
-	viewRefs // cross-references; no tab leads to it yet
+	viewRefs   // cross-references to the selected instruction
+	viewSearch // search results
+	viewCount
 )
 
-var viewNames = [viewRefs]string{"Listing", "Overview", "Symbols", "Strings"}
+var viewNames = [viewCount]string{"Listing", "Overview", "Symbols", "Strings", "References", "Search"}
+
+var xrefNames = [...]string{toolchain.XrefCall: "call", toolchain.XrefJump: "jump", toolchain.XrefData: "data"}
 
 // binaryKey is what the Overview lines and the filtered items depend on.
 type binaryKey struct {
@@ -58,15 +62,24 @@ func (s *Shell) staticScrollList(snap app.StateSnapshot) *widget.List {
 	return &s.binaryList
 }
 
-func (s *Shell) updateViewTabs(gtx layout.Context) {
-	for v := range viewRefs {
+func (s *Shell) updateViewTabs(gtx layout.Context, a app.Analysis) {
+	for v := range viewCount {
 		if s.viewTabs[v].Clicked(gtx) && s.binaryView != v {
-			s.binaryView = v
-			s.binaryFilter.SetText("")
-			s.binaryList.ScrollTo(0)
+			s.showBinaryView(a, v)
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
+}
+
+// showBinaryView switches to v. The search view gets its query back.
+func (s *Shell) showBinaryView(a app.Analysis, v binaryView) {
+	query := ""
+	if v == viewSearch {
+		query = a.Query
+	}
+	s.binaryView = v
+	s.binaryFilter.SetText(query)
+	s.binaryList.ScrollTo(0)
 }
 
 func (s *Shell) layoutViewTabs(gtx layout.Context, a app.Analysis) layout.Dimensions {
@@ -74,18 +87,16 @@ func (s *Shell) layoutViewTabs(gtx layout.Context, a app.Analysis) layout.Dimens
 		return layout.Dimensions{}
 	}
 	p := s.th.Palette
-	var tabs [viewRefs]layout.FlexChild
-	for v := range viewRefs {
-		tabs[v] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		// Scrolls, as the inspector's strip does, when the tabs do not fit.
+		return s.viewTabList.Layout(gtx, int(viewCount), func(gtx layout.Context, i int) layout.Dimensions {
+			v := binaryView(i)
 			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				// Filled against outlined: the choice does not rest on hue.
 				selected := v == s.binaryView
 				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.viewTabs[v], viewNames[v], p.Accent, selected)
 			})
 		})
-	}
-	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, tabs[:]...)
 	})
 }
 
@@ -102,6 +113,8 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 		}
 		var err error
 		switch {
+		case view == viewRefs || view == viewSearch:
+			err = s.ctrl.GotoInsn(i)
 		case view == viewStrings:
 			err = s.ctrl.GotoRef(info.Strings[i].Addr)
 		case i < len(info.Symbols):
@@ -120,13 +133,17 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 	s.binaryShownRows = s.binaryShownRows[:0]
 
 	k := binaryKey{view: view, seq: a.Seq}
-	if view != viewOverview {
+	if view != viewOverview && view != viewRefs {
 		k.query = s.binaryFilter.Text()
 	}
 	if k != s.binaryKey {
 		s.binaryKey, s.binaryMsg = k, ""
 		s.filterPasses++
 		s.buildBinaryView(info, view, strings.ToLower(k.query))
+		if view == viewSearch && k.query != a.Query {
+			s.ctrl.SearchBinary(k.query) // the latest query wins
+			gtx.Execute(op.InvalidateCmd{})
+		}
 	}
 
 	if view == viewOverview {
@@ -139,7 +156,7 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 		}
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return s.layoutBinaryItems(gtx, info, view)
+		return s.layoutBinaryItems(gtx, a, view)
 	}
 }
 
@@ -200,9 +217,12 @@ func overviewLines(e *toolchain.ELFInfo) []string {
 	return lines
 }
 
-// layoutBinaryItems draws the filter field over the Symbols or Strings list.
-func (s *Shell) layoutBinaryItems(gtx layout.Context, info *toolchain.ELFInfo, view binaryView) layout.Dimensions {
+// layoutBinaryItems draws a list of the views other than Overview, under the
+// filter or query field of those that have one. References and hits are read
+// row by row from what the listing and the snapshot already hold.
+func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binaryView) layout.Dimensions {
 	p := s.th.Palette
+	info := a.Info
 	note := func(txt string, danger bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if txt == "" {
@@ -218,34 +238,76 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, info *toolchain.ELFInfo, v
 			})
 		})
 	}
-	count := fmt.Sprintf("%d shown", len(s.binaryItems))
-	if view == viewStrings && info.StringsTruncated {
-		count += " · partial: the file has more strings"
+	n := len(s.binaryItems)
+	item := func(j int) (int, string) { return s.binaryItems[j], "" }
+	count := fmt.Sprintf("%d shown", n)
+	field, failure := "Filter", s.binaryMsg
+	partial := ""
+	if a.Listing.Truncated {
+		partial = " · partial listing: only the loaded part is covered"
+	}
+	switch view {
+	case viewStrings:
+		if info.StringsTruncated {
+			count += " · partial: the file has more strings"
+		}
+	case viewRefs:
+		field = ""
+		var refs []toolchain.Xref
+		count = "Select an instruction in the listing to see what refers to it."
+		if sel := a.Selected; sel >= 0 && sel < len(a.Listing.Insns) {
+			in := &a.Listing.Insns[sel]
+			refs = a.Listing.XrefsTo(in.Addr, in.Section)
+			count = fmt.Sprintf("%d references to 0x%x%s", len(refs), in.Addr, partial)
+		}
+		n = len(refs)
+		item = func(j int) (int, string) { return refs[j].From, xrefNames[refs[j].Kind] }
+	case viewSearch:
+		field, failure = "Instruction text, or hex:0f ?? 05", cmp.Or(s.binaryMsg, a.SearchErr)
+		n = len(a.Hits)
+		item = func(j int) (int, string) { return a.Hits[j], "" }
+		switch {
+		case a.Searching:
+			count = "Searching…"
+		case a.HitsMore:
+			count = fmt.Sprintf("first %d hits, there are more%s", n, partial)
+		default:
+			count = fmt.Sprintf("%d hits%s", n, partial)
+		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if field == "" {
+				return layout.Dimensions{}
+			}
 			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.TextField(gtx, s.th, config.SectionEditor, &s.binaryFilter, "Filter")
+				return components.TextField(gtx, s.th, config.SectionEditor, &s.binaryFilter, field)
 			})
 		}),
 		note(count, false),
-		note(s.binaryMsg, true),
+		note(failure, true),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return material.List(s.th.Material, &s.binaryList).Layout(gtx, len(s.binaryItems), func(gtx layout.Context, i int) layout.Dimensions {
-				return s.layoutBinaryRow(gtx, info, view, s.binaryItems[i])
+			return material.List(s.th.Material, &s.binaryList).Layout(gtx, n, func(gtx layout.Context, j int) layout.Dimensions {
+				i, kind := item(j)
+				return s.layoutBinaryRow(gtx, a, view, i, kind)
 			})
 		}),
 	)
 }
 
-// layoutBinaryRow draws item i: a string, a symbol, or past the symbols an import.
-func (s *Shell) layoutBinaryRow(gtx layout.Context, info *toolchain.ELFInfo, view binaryView, i int) layout.Dimensions {
+// layoutBinaryRow draws item i: a string, a symbol, past the symbols an import,
+// or for references and hits instruction i, with the kind of reference.
+func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryView, i int, kind string) layout.Dimensions {
 	p := s.th.Palette
+	info := a.Info
 	s.binaryShownRows = append(s.binaryShownRows, i)
 	r := s.binaryRowFor(i)
 
 	var addr, text, side string
 	switch {
+	case view == viewRefs || view == viewSearch:
+		in := &a.Listing.Insns[i]
+		addr, text, side = fmt.Sprintf("0x%-10x ", in.Addr), in.Text, strings.TrimSpace(kind+" "+a.Listing.Sections[in.Section])
 	case view == viewStrings:
 		str := info.Strings[i]
 		addr, text, side = fmt.Sprintf("0x%-10x ", str.Addr), `"`+str.Text+`"`, str.Section

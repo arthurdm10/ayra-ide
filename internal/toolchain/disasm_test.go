@@ -183,6 +183,9 @@ func TestDisassemblyHeapBudget(t *testing.T) {
 	runtime.ReadMemStats(&before)
 	src := io.MultiReader(strings.NewReader(objHead), &repeatLines{addr: 0x401000})
 	sections, insns, truncated, err := parseObjdump(src, 32<<20, allSymbols)
+	// Disassemble also indexes the references, one per instruction here.
+	d := &Disassembly{Sections: sections, Insns: insns}
+	d.buildXrefs(false)
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	if err != nil || !truncated || len(insns) == 0 {
@@ -193,6 +196,5 @@ func TestDisassemblyHeapBudget(t *testing.T) {
 	if used > 160<<20 {
 		t.Errorf("retained %d MiB, budget is 160 MiB", used>>20)
 	}
-	runtime.KeepAlive(sections)
-	runtime.KeepAlive(insns)
+	runtime.KeepAlive(d)
 }

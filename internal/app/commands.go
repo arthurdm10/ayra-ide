@@ -90,6 +90,7 @@ const (
 	CmdBinaryGoto       CommandID = "binary.goto"
 	CmdBinaryBack       CommandID = "binary.back"
 	CmdBinaryForward    CommandID = "binary.forward"
+	CmdBinarySearch     CommandID = "binary.search"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
 	CmdTutorialOpen     CommandID = "tutorial.open"
@@ -192,6 +193,7 @@ var commands = []Command{
 	{CmdBinaryGoto, "Go to Symbol or Address…", "Ctrl+G"},
 	{CmdBinaryBack, "Back in Disassembly", "Alt+Left"},
 	{CmdBinaryForward, "Forward in Disassembly", "Alt+Right"},
+	{CmdBinarySearch, "Search Disassembly…", ""},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
 	{CmdTutorialOpen, "Open Lessons (Learn)", ""},

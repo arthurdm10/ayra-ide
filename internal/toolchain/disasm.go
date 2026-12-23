@@ -74,6 +74,9 @@ type Disassembly struct {
 	// Anchored reports that decoding began at a known instruction start. When
 	// false, the first instructions may be misaligned garbage.
 	Anchored bool
+
+	xrefs []Xref // sorted by destination, then From
+	rel   bool   // object file: the same address repeats between sections
 }
 
 // Find returns the instruction containing addr. When sections overlap it tries
@@ -209,14 +212,20 @@ func parseInsn(line string) (Insn, bool) {
 	return in, true
 }
 
+// mnemonic splits an instruction into its mnemonic, past any prefixes, and the rest.
+func mnemonic(text string) (string, string) {
+	m, operand, _ := strings.Cut(text, " ")
+	for m == "notrack" || m == "bnd" || m == "data16" || m == "rex.W" {
+		m, operand, _ = strings.Cut(strings.TrimLeft(operand, " "), " ")
+	}
+	return m, operand
+}
+
 // branchTarget returns the destination of a direct jump or call.
 func branchTarget(text string) (uint64, bool) {
-	mnemonic, operand, _ := strings.Cut(text, " ")
-	for mnemonic == "notrack" || mnemonic == "bnd" || mnemonic == "data16" || mnemonic == "rex.W" {
-		mnemonic, operand, _ = strings.Cut(strings.TrimLeft(operand, " "), " ")
-	}
-	if !strings.HasPrefix(mnemonic, "j") && !strings.HasPrefix(mnemonic, "loop") &&
-		mnemonic != "call" && mnemonic != "callq" && mnemonic != "xbegin" {
+	op, operand := mnemonic(text)
+	if !strings.HasPrefix(op, "j") && !strings.HasPrefix(op, "loop") &&
+		op != "call" && op != "callq" && op != "xbegin" {
 		return 0, false
 	}
 	m := branchOperand.FindStringSubmatch(strings.TrimSpace(operand))
@@ -401,6 +410,7 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 	if err != nil {
 		return nil, err
 	}
+	d.buildXrefs(f.Type == elf.ET_REL)
 	return d, nil
 }
 

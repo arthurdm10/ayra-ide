@@ -136,7 +136,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	a := snap.Analysis
 	s.staticList.Axis = layout.Vertical
 	s.syncStaticListing(a)
-	s.updateViewTabs(gtx)
+	s.updateViewTabs(gtx, a)
 	view := s.shownView(a)
 	// Built even when another view is shown: it keeps the row clicks current.
 	var body layout.Widget

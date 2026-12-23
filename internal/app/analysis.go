@@ -33,6 +33,12 @@ type Analysis struct {
 	NavSeq     uint64 // +1 when the view should scroll to Selected
 	CanBack    bool   // BinaryBack has somewhere to go
 	CanForward bool   // BinaryForward has somewhere to go
+
+	Query     string // last search of Listing
+	Searching bool   // Hits are not there yet
+	Hits      []int  // indexes into Listing.Insns matching Query; immutable
+	HitsMore  bool   // more instructions match than Hits holds
+	SearchErr string // why Query could not be searched
 }
 
 // analysisTarget is a file that can be analyzed.
@@ -52,6 +58,8 @@ var errNoListing = errors.New("no disassembly to navigate")
 const (
 	// maxNavHistory bounds the back and forward stacks.
 	maxNavHistory = 100
+	// maxSearchHits bounds Analysis.Hits.
+	maxSearchHits = 1000
 	// symbolReach is how far before an address its symbol may be for a new
 	// window to start there, so that decoding begins at a known instruction.
 	symbolReach = 1 << 20
@@ -109,6 +117,10 @@ type analysisState struct {
 
 	win, shownWin analysisWindow // window to load next, window of view.Listing
 	nav           *pendingNav    // applied when win has loaded
+
+	searchCancel context.CancelFunc // cancels the search under way
+	searchGen    uint64             // discards the results of earlier searches
+
 	back, forward []navLoc
 }
 
@@ -180,6 +192,7 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 		c.an.cancel()
 	}
 	c.an.gen++
+	c.stopSearchLocked()
 	c.an.cache = nil
 	seq := c.an.view.Seq
 	if c.an.view.Listing != nil {
@@ -352,10 +365,14 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 			sel = i
 		}
 	}
-	if view.Listing != e.listing {
+	changed := view.Listing != e.listing
+	if changed {
 		view.Seq++
 	}
 	view.Info, view.Listing, view.Selected = e.info, e.listing, sel
+	if changed && view.Query != "" {
+		c.searchLocked(view.Query) // Hits index the listing they were found in
+	}
 	c.an.shownWin = win
 	if nav != nil {
 		c.applyNavLocked(nav, sel)
@@ -392,6 +409,79 @@ func (c *Controller) GotoSymbol(sym toolchain.ELFSymbol) error {
 			return errNoListing
 		}
 		return c.gotoLocked(sym.Addr, sym.Section)
+	})
+}
+
+// GotoInsn selects instruction i of the listing, such as a reference or a
+// search hit, as a jump that BinaryBack undoes. It fails as GotoBinary does,
+// and for an i outside the listing.
+func (c *Controller) GotoInsn(i int) error {
+	return c.navigate(func() error {
+		l := c.an.view.Listing
+		if c.closed || l == nil {
+			return errNoListing
+		}
+		if i < 0 || i >= len(l.Insns) {
+			return errors.New("no such instruction")
+		}
+		section := ""
+		if c.an.view.Info.Type == "REL" {
+			section = l.Sections[l.Insns[i].Section]
+		}
+		return c.gotoLocked(l.Insns[i].Addr, section)
+	})
+}
+
+// SearchBinary searches the listing for query, as Disassembly.Search reads it,
+// in the background; Analysis.Hits holds at most 1,000 results. It replaces any
+// search under way, and is repeated when the listing changes. A blank query
+// clears the results. It does nothing without a listing.
+func (c *Controller) SearchBinary(query string) {
+	c.mu.Lock()
+	if c.closed || c.an.view.Listing == nil {
+		c.mu.Unlock()
+		return
+	}
+	c.searchLocked(query)
+	c.mu.Unlock()
+	c.notify()
+}
+
+func (c *Controller) stopSearchLocked() {
+	if c.an.searchCancel != nil {
+		c.an.searchCancel()
+	}
+	c.an.searchGen++
+}
+
+func (c *Controller) searchLocked(query string) {
+	c.stopSearchLocked()
+	view := &c.an.view
+	view.Query, view.Hits, view.HitsMore, view.SearchErr = query, nil, false, ""
+	view.Searching = strings.TrimSpace(query) != ""
+	if !view.Searching {
+		return
+	}
+	ctx, cancel := context.WithCancel(c.baseCtx)
+	c.an.searchCancel = cancel
+	gen, listing := c.an.searchGen, view.Listing
+
+	c.wg.Go(func() {
+		defer cancel()
+		hits, more, err := listing.Search(ctx, query, maxSearchHits)
+
+		c.mu.Lock()
+		if c.closed || gen != c.an.searchGen {
+			c.mu.Unlock()
+			return
+		}
+		view := &c.an.view
+		view.Searching, view.Hits, view.HitsMore = false, hits, more
+		if err != nil {
+			view.SearchErr = printable(err.Error())
+		}
+		c.mu.Unlock()
+		c.notify()
 	})
 }
 

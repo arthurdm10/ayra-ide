@@ -13,7 +13,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the tab shows: **Listing · Overview · Symbols · Strings**. It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing.
+The strip under the header switches what the tab shows: **Listing · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -35,6 +35,26 @@ A program you built here from assembly normally shows `Stack canary: off`: canar
 The listing shows the first 32 bytes of a referenced string as `; "text"`.
 
 At most 10,000 strings are kept, from the first 16 MiB of data, each cut at 256 bytes. A file without section headers has no symbols, imports or strings to list.
+
+## References and search
+
+**References** lists the instructions that call, jump or refer to the selected one, in listing order, each marked `call`, `jump` or `data`. Select an instruction, then switch to the view. A click goes to the reference, and **Back** returns.
+
+* `call` and `jump` are direct branches. `data` is an address `objdump` notes beside an instruction: a RIP-relative load, store or `lea`, or a call or jump through a pointer stored there.
+* Only RIP-relative data references are marked. In a program that is not position independent, `mov esi,0x403030` holds its address in an immediate and yields no reference.
+* In an object file, references stay within a section, and calls the linker has yet to fill in are not listed.
+
+**Search Disassembly…** (Command Palette) opens the **Search** view, which searches as you type. A click on a hit goes to it.
+
+| Query | Matches |
+| --- | --- |
+| `call puts` | instructions containing `call`, then `puts`, ignoring case and spacing |
+| `hex:0f 05` | instructions where these bytes start, possibly running into the next ones |
+| `hex:b8 ?? 00` | the same, with `??` standing for any byte |
+
+Text is matched against the instruction as listed, in the current flavor. At most 1,000 hits are shown. A query still shown when the listing changes is run again on the new one.
+
+References and search cover the loaded instructions only: in a [partial listing](#partial-listings) the views say so.
 
 ## Navigation
 

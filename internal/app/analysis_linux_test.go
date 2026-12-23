@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -100,7 +101,7 @@ func TestNoAnalysisByDefault(t *testing.T) {
 	t.Parallel()
 	ctrl := analysisController(t, nil)
 	buildAndWait(t, ctrl, exitProgram)
-	if a := ctrl.Snapshot().Analysis; a != (Analysis{Selected: -1}) {
+	if a := ctrl.Snapshot().Analysis; !reflect.DeepEqual(a, Analysis{Selected: -1}) {
 		t.Fatalf("Analysis = %+v, want empty", a)
 	}
 	ctrl.mu.Lock()
@@ -220,7 +221,7 @@ func TestOpenBinaryLatestWins(t *testing.T) {
 		t.Fatalf("Analysis = %+v", a)
 	}
 	ctrl.wg.Wait() // the first load has finished too
-	if got := ctrl.Snapshot().Analysis; got != a {
+	if got := ctrl.Snapshot().Analysis; !reflect.DeepEqual(got, a) {
 		t.Fatalf("late result kept: %+v", got)
 	}
 	if !hasLogContaining(ctrl.Snapshot().Logs, "[binary] second: 4 instructions") {
@@ -415,8 +416,8 @@ func TestGotoBinary(t *testing.T) {
 		err := ctrl.GotoBinary(tc.expr)
 		s := ctrl.Snapshot()
 		if tc.err != "" {
-			if err == nil || err.Error() != tc.err || s.StatusText != tc.err || s.Analysis != before {
-				t.Errorf("GotoBinary(%q) = %v, status %q, analysis changed %v", tc.expr, err, s.StatusText, s.Analysis != before)
+			if err == nil || err.Error() != tc.err || s.StatusText != tc.err || !reflect.DeepEqual(s.Analysis, before) {
+				t.Errorf("GotoBinary(%q) = %v, status %q, analysis changed %v", tc.expr, err, s.StatusText, !reflect.DeepEqual(s.Analysis, before))
 			}
 			continue
 		}
@@ -577,5 +578,87 @@ func TestObjectFileNavigation(t *testing.T) {
 	}
 	if a = mustGoto(t, ctrl, "_start", 0); section(a) != ".text" {
 		t.Fatalf("_start is in %s", section(a))
+	}
+}
+
+// waitSearch waits for the search for query to finish.
+func waitSearch(t *testing.T, ctrl *Controller, query string) Analysis {
+	t.Helper()
+	return waitAnalysis(t, ctrl, "search "+query, func(a Analysis) bool { return a.Query == query && !a.Searching })
+}
+
+func hitTexts(a Analysis) []string {
+	var texts []string
+	for _, i := range a.Hits {
+		texts = append(texts, strings.Fields(a.Listing.Insns[i].Text)[0])
+	}
+	return texts
+}
+
+func TestSearchLatestQueryWins(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	ctrl.SearchBinary("ret") // no listing: ignored
+	if a := ctrl.Snapshot().Analysis; a.Query != "" || a.Searching {
+		t.Fatalf("Analysis = %+v", a)
+	}
+	openAndWait(t, ctrl, assemble(t, navProgram, true))
+	ctrl.SearchBinary("call")
+	ctrl.SearchBinary("syscall")
+	a := waitSearch(t, ctrl, "syscall")
+	ctrl.wg.Wait() // the first search has finished too
+	if got := hitTexts(ctrl.Snapshot().Analysis); !slices.Equal(got, []string{"syscall"}) || a.HitsMore {
+		t.Fatalf("hits = %v", got)
+	}
+
+	// The hits follow the listing they index.
+	toggleAndWait(t, ctrl, "att")
+	if got := hitTexts(waitSearch(t, ctrl, "syscall")); !slices.Equal(got, []string{"syscall"}) {
+		t.Fatalf("hits after a new listing = %v", got)
+	}
+
+	ctrl.SearchBinary("hex:0")
+	if a = waitSearch(t, ctrl, "hex:0"); a.SearchErr == "" || len(a.Hits) != 0 {
+		t.Fatalf("Analysis = %+v", a)
+	}
+	ctrl.SearchBinary("")
+	if a = ctrl.Snapshot().Analysis; a.SearchErr != "" || a.Hits != nil || a.Searching {
+		t.Fatalf("Analysis = %+v", a)
+	}
+
+	ctrl.SearchBinary("ret")
+	openAndWait(t, ctrl, buildProgram(t, "other"))
+	ctrl.wg.Wait()
+	if a = ctrl.Snapshot().Analysis; a.Query != "" || a.Hits != nil {
+		t.Fatalf("search survived another file: %+v", a)
+	}
+}
+
+func TestSearchHitsCapped(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, "_start:\n"+strings.Repeat("\tnop\n", maxSearchHits+1), true))
+	ctrl.SearchBinary("nop")
+	if a := waitSearch(t, ctrl, "nop"); len(a.Hits) != maxSearchHits || !a.HitsMore {
+		t.Fatalf("%d hits, more=%v", len(a.Hits), a.HitsMore)
+	}
+}
+
+func TestGotoInsnKeepsHistory(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, navProgram, true))
+	mustGoto(t, ctrl, "f", 0x40100e)
+	if err := ctrl.GotoInsn(0); err != nil {
+		t.Fatal(err)
+	}
+	a := waitSelected(t, ctrl, 0x401000)
+	if !a.CanBack {
+		t.Fatal("no history")
+	}
+	ctrl.BinaryBack()
+	waitSelected(t, ctrl, 0x40100e)
+	if err := ctrl.GotoInsn(len(a.Listing.Insns)); err == nil {
+		t.Fatal("no error past the listing")
 	}
 }

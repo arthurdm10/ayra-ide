@@ -4,10 +4,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/op"
@@ -26,6 +30,7 @@ _start:
 	nop
 	lea rsi, [rip+used]
 	ret
+	jmp _start
 .section .rodata
 used: .asciz "referenced"
 unused: .asciz "orphan text"
@@ -56,7 +61,7 @@ func TestBinaryViewsRender(t *testing.T) {
 
 			var router input.Router
 			var ops op.Ops
-			for _, view := range []binaryView{viewListing, viewOverview, viewSymbols, viewStrings} {
+			for _, view := range []binaryView{viewListing, viewOverview, viewSymbols, viewStrings, viewRefs, viewSearch} {
 				shell.binaryView = view
 				ops.Reset()
 				shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
@@ -146,5 +151,57 @@ func TestImportJumpsToCaller(t *testing.T) {
 	in := a.Listing.Insns[a.Selected]
 	if name, _ := a.Info.ImportAt(in.Ref); name != "__cxa_finalize" || !strings.HasPrefix(in.Text, "call") {
 		t.Fatalf("selected %q <%s>", in.Text, in.Symbol)
+	}
+}
+
+// TestReferencesAndSearchViews goes from a search hit to what refers to it.
+func TestReferencesAndSearchViews(t *testing.T) {
+	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
+	ctrl.OpenBinary(buildViewsBinary(t))
+	waitAnalysis(t, ctrl)
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.layoutStaticDisasm(newTestLayoutContext(&ops, &router, 500, 600), ctrl.Snapshot())
+		router.Frame(&ops)
+	}
+	shell.dispatch(newTestLayoutContext(&ops, &router, 500, 600), app.CmdBinarySearch, ctrl.Snapshot())
+	if shell.binaryView != viewSearch || shell.activeInspectorTab != inspectorTabDisasm {
+		t.Fatalf("view %d tab %v", shell.binaryView, shell.activeInspectorTab)
+	}
+	shell.binaryFilter.SetText("RET")
+	frame()
+	deadline := time.Now().Add(10 * time.Second)
+	for ctrl.Snapshot().Analysis.Searching && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	frame()
+	hits := ctrl.Snapshot().Analysis.Hits
+	if len(hits) != 1 || !slices.Equal(shell.binaryShownRows, hits) {
+		t.Fatalf("hits=%v rows=%v", hits, shell.binaryShownRows)
+	}
+	shell.binaryRowFor(hits[0]).click.Click()
+	frame()
+	frame()
+	if a := ctrl.Snapshot().Analysis; a.Selected != hits[0] || !a.CanBack || shell.binaryView != viewListing {
+		t.Fatalf("selected=%d canBack=%v view=%d", a.Selected, a.CanBack, shell.binaryView)
+	}
+
+	// Only the jmp refers to _start; its row goes there.
+	ctrl.SelectInsn(0)
+	shell.binaryView = viewRefs
+	frame()
+	a := ctrl.Snapshot().Analysis
+	jmp := slices.IndexFunc(a.Listing.Insns, func(in toolchain.Insn) bool { return strings.HasPrefix(in.Text, "jmp") })
+	if !slices.Equal(shell.binaryShownRows, []int{jmp}) {
+		t.Fatalf("rows = %v, want the jmp at %d", shell.binaryShownRows, jmp)
+	}
+	shell.binaryRowFor(jmp).click.Click()
+	frame()
+	frame()
+	if a := ctrl.Snapshot().Analysis; a.Selected != jmp || shell.binaryView != viewListing {
+		t.Fatalf("selected=%d view=%d", a.Selected, shell.binaryView)
 	}
 }
