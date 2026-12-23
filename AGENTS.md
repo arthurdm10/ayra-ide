@@ -56,7 +56,7 @@ make lint           # golangci-lint run (configured in .golangci.yml)
 make ci             # build, vet, lint, doctor, -race -count=1 (skips fail), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
-./asm-ide --doctor  # verify as, ld, gcc, gdb, nasm (and optional rr) availability and versions
+./asm-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional rr) availability and versions
 ```
 
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
@@ -73,6 +73,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.asmide.json`
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
+  - `docs/binary-analysis.md` — static disassembly, navigation, cross-references, search, control-flow graph and Debug Binary
   - `docs/debugging.md` — Record and Replay (rr), FP control decoders, and source annotations
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad

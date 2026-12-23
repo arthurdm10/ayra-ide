@@ -177,14 +177,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/disasm.go` (`parseInsn`).
 - **What was done (Milestone 14):** only `# addr` comments are read, and only the first relocation on a line. Files for other architectures are listed by a multi-architecture objdump without further analysis.
-- **Ceiling:** other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol. A byte search matches the hex as printed, which groups little-endian words on some architectures.
+- **Ceiling:** the addend is cut from a relocation symbol in an object file, so the listing is right but following the reference lands on the section start. Other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol. A byte search matches the hex as printed, which groups little-endian words on some architectures.
 - **Upgrade path:** select the comment marker from `elf.Machine`, and keep a list of relocation symbols.
 
 ## ELF metadata reads only the common unwind and object layouts
 
 - **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `sectionAt`).
 - **What was done (Milestone 14):** `.eh_frame` is read only with the `0x1b` pointer encoding (what GNU `as` and `gcc` write), and a lookup by address alone picks the first code section containing it.
-- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `FuncRange` answers for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name.
+- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `FuncRange` answers for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name. No test covers i386 `SHT_REL`, the truncation of a 32-bit `.eh_frame`, or `buildID` / `dynamicInfo` on malformed segments (bounds-safe as read).
 - **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.
 
 ## The static disassembly is a linear sweep
@@ -194,12 +194,31 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** data in code is shown as instructions and can put the following ones out of step, and code reached by jumping into the middle of an instruction is not shown.
 - **Upgrade path:** follow jumps from the entry point and symbols (recursive descent) and show the rest as data.
 
+In an object file `isAnchor` matches a symbol of any section, so a window starting mid-instruction can show as anchored. Upgrade: match the symbol's section too.
+
 ## The static disassembly is read one capped window at a time
 
 - **Where:** `internal/app/analysis.go`.
 - **What was done (Milestone 14):** `objdump` output is cut at 32 MiB; going elsewhere runs it again from a new start, and two windows are cached.
-- **Ceiling:** nothing scrolls above the first row of a window, and a third window reruns `objdump`. In an object file a window covers one section, so **Continue from** does not reach the sections after it; a symbol in them does.
+- **Ceiling:** nothing scrolls above the first row of a window, and a third window reruns `objdump`. In an object file a window covers one section, so **Continue from** does not reach the sections after it; a symbol in them does. A missed window is cached like any other and evicts the previous one.
 - **Upgrade path:** keep an address index of the whole file and decode pages on demand.
+
+## Rare navigation and reload cases
+
+Known and left, all in `internal/app/analysis.go` unless named:
+
+- The retry of a follow that missed its window drops the anchor, so a breakpoint in that window can be refused; it takes a very large gap between the symbol and the target.
+- The first syntax toggle can change nothing; a second press works.
+- A failed build copy leaves a stale load running or drops its error.
+- Navigation made while the file is being rebuilt can leave odd history entries (most are cleared when the new file is listed).
+- `GotoInsn` can pick the wrong one of two sections with the same name.
+- A `.equ` symbol of an object file jumps somewhere unrelated. Fix: refuse an empty section in `REL` files.
+- A tail `jmp name@plt` is found by `GotoImport` as a use of the import and lands on the stub.
+- Open Binary resolves a relative path against the process's working directory, not the workspace.
+- `--disasm` says `use --symbol` for a truncated listing even when a symbol was given (`internal/headless/disasm.go`).
+- No log line says when the first-stop hop of Debug Binary stops somewhere other than the entry point (`internal/app/debug_binary.go`).
+- `Outside <name>` can be wrong after the listing is closed, replaced or reloaded during a session.
+- No test runs the UI's load-bias arithmetic (run-to, set next instruction) with a non-zero bias.
 
 ## String and import jumps scan the listing
 
@@ -209,18 +228,22 @@ A click on a string or import looks through every loaded instruction, and only t
 
 Changing the filter lowercases and searches every name in the frame that sees the change, which can drop frames with hundreds of thousands of symbols. Upgrade: filter in a goroutine and publish the result.
 
+## The "show the symbol unless the text names it" rule is repeated
+
+`internal/ui/panels/static_disasm.go`, `internal/toolchain/cfg_layout.go`, `internal/app/export.go` and `internal/headless/disasm.go` each test it. Upgrade: a method on `toolchain.Insn`.
+
 ## Control-flow graphs do not read switch tables
 
 - **Where:** `internal/toolchain/cfg.go`.
 - **What was done (Milestone 14):** the cases behind an indirect jump are explored from every uncovered instruction of the function's extent and shown detached, with no edge from the jump.
-- **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent.
+- **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent. One graph is built per unreached label (cancellable).
 - **Upgrade path:** read the table and its bound from the jumping block and add real edges. `gcc -O2` has two shapes, both with the bound in the same block: without PIE, `cmp edi,N; ja default; jmp QWORD PTR [rdi*8+table]`; with PIE, `cmp edi,N; ja default; lea rdx,[rip+table]; movsxd rax,DWORD PTR [rdx+rdi*4]; add rax,rdx; jmp rax`.
 
 ## The control-flow graph layout is basic
 
 - **Where:** `internal/toolchain/cfg_layout.go`.
 - **What was done (Milestone 14):** four ordering sweeps, centered layers, one port per outgoing edge and one rows-and-lanes pass, with no graph library.
-- **Ceiling:** edges cross more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall.
+- **Ceiling:** edges cross more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall. Below 100% zoom the title can cover the selected line, and the `via indirect jump` marks of narrow side-by-side blocks overlap.
 - **Upgrade path:** more sweeps with a crossing count, and coordinates that straighten long edges (Brandes and Köpf).
 
 ## A control-flow graph stops at 500 blocks
@@ -255,7 +278,7 @@ Changing the filter lowercases and searches every name in the frame that sees th
 
 - **Where:** `internal/ui/panels/cfg_view.go` and `shell.go`.
 - **What was done (Milestone 14):** the graph takes the editor's place until `Escape`, **Collapse**, another view or a debug session.
-- **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it.
+- **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it. `Escape` in the explorer prompt or the console collapses the graph before it acts there. The canvas has no `PgUp`, `PgDn`, `Home`, `End` or sideways keys.
 - **Upgrade path:** collapse when the active editor tab or caret is changed from outside.
 
 ## The debugger does not check the section name table
