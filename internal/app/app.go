@@ -522,7 +522,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 	var pcInside bool
 	if s := c.bin.session; s != nil {
 		binaryName, bias = s.name, s.bias
-		if file, inside := s.fileAddr(debugSnap.RIP); inside && c.an.view.Path == s.path {
+		if file, inside := s.fileAddr(debugSnap.RIP); inside && c.viewShowsSessionLocked() {
 			pc, pcInside = file, true
 		}
 	}

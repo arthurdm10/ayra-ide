@@ -366,6 +366,13 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	view := &c.an.view
 	nav := c.an.nav
 	sel := view.Selected
+	if nav != nil && nav.kind == navFollow && c.an.stamp != (fileStamp{e.key.size, e.key.mtime}) {
+		// The file was rebuilt: RIP and a window anchored on it mean nothing in
+		// the new one, so load it as a reopening would.
+		c.an.win, c.an.nav = analysisWindow{}, nil
+		c.loadAnalysisLocked()
+		return
+	}
 	if nav != nil {
 		i, ok := findLoc(e.info, e.listing, nav.dest)
 		if !ok && nav.kind == navContinue && len(e.listing.Insns) > 0 {

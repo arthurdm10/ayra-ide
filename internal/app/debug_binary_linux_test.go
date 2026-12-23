@@ -383,3 +383,104 @@ func TestRestartDebugBinary(t *testing.T) {
 		t.Fatal("still debugging after exit")
 	}
 }
+
+// rebuild stands for a build outside the IDE: the session keeps running the old
+// file while the view is reloaded from the new one.
+func rebuild(t *testing.T, ctrl *Controller, bin string) Analysis {
+	t.Helper()
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(bin, later, later); err != nil {
+		t.Fatal(err)
+	}
+	old := ctrl.Snapshot().Analysis.Listing
+	ctrl.OpenBinary(bin)
+	return waitAnalysis(t, ctrl, "rebuilt listing", func(a Analysis) bool { return listed(a) && a.Listing != old })
+}
+
+func stopSession(dbg *fakeDebugEngine, rip uint64) {
+	dbg.mu.Lock()
+	defer dbg.mu.Unlock()
+	dbg.ch <- debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: rip, LoadBiasKnown: true}}
+}
+
+func TestRebuiltBinaryLeavesSessionAlone(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	bin := buildProgram(t, "rebuilt")
+	entry := openAndWait(t, ctrl, bin).Info.Entry
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	stopSession(dbg, entry)
+	if s := waitStop(t, ctrl, 1); !s.BinaryPCInside {
+		t.Fatal("no pc before the rebuild")
+	}
+
+	rebuild(t, ctrl, bin)
+	if s := ctrl.Snapshot(); s.BinaryPCInside {
+		t.Fatalf("pc 0x%x of the old process shown in the new listing", s.BinaryPC)
+	}
+	if ctrl.insnStart(entry) {
+		t.Fatal("the new listing vouches for the old process")
+	}
+	ctrl.ToggleBinaryBreakpoint(entry)
+	s := ctrl.Snapshot()
+	if !slices.Equal(s.BinaryBreakpoints, []uint64{entry}) || len(s.AddressBreakpoints) != 0 {
+		t.Fatalf("breakpoints %x, sent %x", s.BinaryBreakpoints, s.AddressBreakpoints)
+	}
+	if ctrl.insnStart(entry) {
+		t.Fatal("the new file's breakpoint vouches for the old process")
+	}
+
+	// The live window belongs to the old process: it leaves the new file alone.
+	ctrl.ToggleAddressBreakpoint(entry)
+	ctrl.ToggleAddressBreakpoint(entry)
+	if bps := ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{entry}) {
+		t.Fatalf("live window changed the new file's breakpoints: %x", bps)
+	}
+}
+
+func TestRebuiltBinaryBreakpointsNotSentAtFirstStop(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	bin := buildProgram(t, "early")
+	entry := openAndWait(t, ctrl, bin).Info.Entry
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+
+	rebuild(t, ctrl, bin)
+	ctrl.ToggleBinaryBreakpoint(entry)
+	stopSession(dbg, entry)
+	s := waitStop(t, ctrl, 1)
+	if len(s.AddressBreakpoints) != 0 || s.BinaryPCInside {
+		t.Fatalf("sent %x, pc inside %v", s.AddressBreakpoints, s.BinaryPCInside)
+	}
+}
+
+// A window loaded to follow RIP can be the first to read the rebuilt file.
+func TestFollowDoesNotCrossIntoRebuiltBinary(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	ctrl.mu.Lock()
+	ctrl.an.maxOutput = 1200
+	ctrl.mu.Unlock()
+	bin := assemble(t, longProgram, true, "-s")
+	first := openAndWait(t, ctrl, bin)
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	stopSession(dbg, first.Info.Entry)
+	waitStop(t, ctrl, 1)
+
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(bin, later, later); err != nil {
+		t.Fatal(err)
+	}
+	const far = 0x401320
+	stopSession(dbg, far)
+	s := waitStop(t, ctrl, 2)
+	if a := s.Analysis; s.BinaryPCInside || selectedAddr(a) == far || a.Listing == first.Listing || !a.Listing.Anchored {
+		t.Fatalf("pc inside %v, selected 0x%x, anchored %v", s.BinaryPCInside, selectedAddr(a), a.Listing.Anchored)
+	}
+}

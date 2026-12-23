@@ -263,6 +263,24 @@ func (s *binarySession) fileAddr(addr uint64) (uint64, bool) {
 	})
 }
 
+// viewShowsSessionLocked reports whether the view lists the very version of the
+// file the session is running. Only then do the listing's addresses mean
+// anything in that process: a file rebuilt and reloaded has the same path.
+func (c *Controller) viewShowsSessionLocked() bool {
+	s := c.bin.session
+	return s != nil && c.an.view.Path == s.path && c.an.stamp == s.stamp
+}
+
+// sessionBreakpointsLocked returns the stored breakpoints of the version of the
+// file the session is running, nil when those stored are for another one.
+func (c *Controller) sessionBreakpointsLocked() []uint64 {
+	s := c.bin.session
+	if s == nil || c.bin.breakpoints[s.path].stamp != s.stamp {
+		return nil
+	}
+	return c.bin.breakpoints[s.path].addrs
+}
+
 // hopToEntry handles the events of a dynamic program until it reaches its
 // entry point, and reports whether ev is to be dropped. Nothing of the loader
 // stop is published. GDB's messages are held back, and returned in h.output
@@ -330,7 +348,7 @@ func (c *Controller) binaryStopLocked(snap debug.Snapshot, moved bool) {
 	}
 	if !s.ready {
 		s.ready, s.known, s.bias = true, snap.LoadBiasKnown, snap.LoadBias
-		switch bps := c.bin.breakpoints[s.path].addrs; {
+		switch bps := c.sessionBreakpointsLocked(); {
 		case len(bps) == 0:
 		case !s.known:
 			c.appendLogLocked("[debug] breakpoints not set: the load address is unknown")
@@ -343,7 +361,7 @@ func (c *Controller) binaryStopLocked(snap debug.Snapshot, moved bool) {
 	}
 	pc, inside := s.fileAddr(snap.RIP)
 	view := &c.an.view
-	if !moved || !inside || view.Path != s.path || view.Listing == nil {
+	if !moved || !inside || !c.viewShowsSessionLocked() || view.Listing == nil {
 		return
 	}
 	// A failure means the address is not code of the file (or not yet listed):
@@ -356,7 +374,9 @@ func (c *Controller) binaryStopLocked(snap debug.Snapshot, moved bool) {
 // opened binary, while idle or debugging it. Setting one needs an anchored
 // listing with an instruction starting there; otherwise a status message says
 // so. It stays valid through navigation and reloads, and is dropped when the
-// file changes. Calls without an opened binary are ignored.
+// file changes. When the session runs an older version of the file than the one
+// listed, the breakpoint is kept for the new file's next session and nothing is
+// sent to the running one. Calls without an opened binary are ignored.
 func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64) {
 	c.mu.Lock()
 	view := c.an.view
@@ -372,7 +392,7 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64) {
 		return
 	}
 	c.setBinaryBreakpointLocked(view.Path, fileAddr, !was)
-	if s := c.bin.session; s != nil && s.ready && s.known && s.path == view.Path {
+	if s := c.bin.session; s != nil && s.ready && s.known && c.viewShowsSessionLocked() {
 		addr := fileAddr + s.bias
 		_, wasSent := c.addrBPs[addr]
 		if was {
@@ -423,7 +443,8 @@ func (c *Controller) setBinaryBreakpointLocked(path string, addr uint64, set boo
 // mirrorBinaryBreakpointLocked makes the file's breakpoints agree with the
 // session's address breakpoint at addr, after the live window toggled it or the
 // debugger refused it. An address the listing cannot vouch for stays a
-// breakpoint of this session only.
+// breakpoint of this session only, and breakpoints stored for another version of
+// the file are left alone.
 func (c *Controller) mirrorBinaryBreakpointLocked(addr uint64) {
 	s := c.bin.session
 	if s == nil || !s.ready {
@@ -434,7 +455,10 @@ func (c *Controller) mirrorBinaryBreakpointLocked(addr uint64) {
 		return
 	}
 	_, set := c.addrBPs[addr]
-	if set && (c.an.view.Path != s.path || !startsInsn(c.an.view.Listing, file)) {
+	if set && (!c.viewShowsSessionLocked() || !startsInsn(c.an.view.Listing, file)) {
+		return
+	}
+	if !set && c.sessionBreakpointsLocked() == nil {
 		return
 	}
 	c.setBinaryBreakpointLocked(s.path, file, set)
@@ -459,8 +483,8 @@ func (c *Controller) publishInsnStartsLocked() {
 	if s == nil {
 		return
 	}
-	v := &insnStarts{breakpoints: c.bin.breakpoints[s.path].addrs}
-	if c.an.view.Path == s.path {
+	v := &insnStarts{breakpoints: c.sessionBreakpointsLocked()}
+	if c.viewShowsSessionLocked() {
 		v.listing = c.an.view.Listing
 	}
 	c.bin.insns.Store(v)
