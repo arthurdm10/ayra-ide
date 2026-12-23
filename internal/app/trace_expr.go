@@ -146,7 +146,8 @@ func traceRegister(reg lang.RegisterInfo) (string, error) {
 	case reg.Bits > 64 || strings.HasPrefix(reg.Name, "k") || reg.Name == "fs" || reg.Name == "gs":
 		return "", fmt.Errorf("%s cannot be traced: use general-purpose registers up to 64 bits", reg.Name)
 	case reg.High8:
-		return "(long)$" + reg.Parent + ">>8&0xff", nil
+		// Unsigned: GDB 14 on Alpine shifts a negative value to 0.
+		return "(unsigned long)$" + reg.Parent + ">>8&0xff", nil
 	case reg.Bits < 64:
 		return fmt.Sprintf("(long)$%s&%#x", reg.Parent, uint64(1)<<reg.Bits-1), nil
 	}

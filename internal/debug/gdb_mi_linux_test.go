@@ -3324,6 +3324,26 @@ func TestGDBEngineTrace(t *testing.T) {
 		}
 		hits, _, _ = traceUntil(t, ch)
 		wantHits(t, hits)
+		// Forward again, each way a program can be resumed. Only the rows are
+		// counted: back at the start of a recording, GDB 18 itself shows a stale
+		// rcx at the first stop.
+		for _, resume := range []func() error{
+			func() error { return eng.EvalConsole("continue") },
+			eng.Continue,
+		} {
+			if err := resume(); err != nil {
+				t.Fatal(err)
+			}
+			if hits, _, _ = traceUntil(t, ch); len(hits) != 3 {
+				t.Errorf("forward again: hits = %v, want 3", hits)
+			}
+			if err := eng.ReverseContinue(); err != nil {
+				t.Fatal(err)
+			}
+			if hits, _, _ = traceUntil(t, ch); len(hits) != 0 {
+				t.Errorf("backward again: hits = %v, want none", hits)
+			}
+		}
 	})
 }
 
@@ -3351,7 +3371,7 @@ _start:
 	}{
 		{"(long)$rax", ^uint64(0)},
 		{"(long)$rax&0xffffffff", 0xffffffff},
-		{"(long)$rax>>8&0xff", 0xff},
+		{"(unsigned long)$rax>>8&0xff", 0xff},
 		{"(long)$r8&0xff", 0x34},
 		{"$eflags>>6&1", 1},
 		{"$eflags&0xffffffff", 0x246},

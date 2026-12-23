@@ -120,6 +120,7 @@ type gdbSession struct {
 	bpNums          map[Breakpoint]string
 	bpAddrs         map[Breakpoint]uint64
 	logpoints       map[string]Breakpoint // GDB number -> logpoint or trace, for failure recovery
+	tracesOff       map[string]bool       // GDB numbers of the traces setTraces disabled
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
@@ -367,6 +368,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		bpNums:         make(map[Breakpoint]string),
 		bpAddrs:        make(map[Breakpoint]uint64),
 		logpoints:      make(map[string]Breakpoint),
+		tracesOff:      make(map[string]bool),
 		addrBPNums:     make(map[uint64]string),
 
 		recordMaxInsns: spec.RecordMaxInsns,
@@ -472,10 +474,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	attachStop := s.replay // the first *stopped of a replay is the attach itself
 	var trace traceReader
 	emitHit := func(hit TraceHit, ok bool) {
-		s.recordMu.Lock()
-		reverse := s.lastExecReverse
-		s.recordMu.Unlock()
-		if ok && !reverse {
+		if ok {
 			s.emit(Event{Kind: EventTrace, Trace: hit})
 		}
 	}
@@ -870,6 +869,11 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
 	}
+	if !s.running.Load() {
+		if err := s.setTraces(true); err != nil { // the command may resume the program
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(trimmed))
 	cancel()
@@ -921,6 +925,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if !backward && s.atReplayEnd() {
 		s.running.Store(false)
 		return ErrReplayEnd
+	}
+	if err := s.setTraces(!backward); err != nil {
+		s.running.Store(false)
+		return err
 	}
 	s.gatherMu.Lock()
 	savedShadow := s.shadow.clone()
@@ -1159,6 +1167,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		delete(s.bpNums, bp)
 		delete(s.bpAddrs, bp)
 		delete(s.logpoints, num)
+		delete(s.tracesOff, num)
 	}
 	for _, bp := range bps {
 		if _, set := s.bpNums[bp]; set || !want[bp] {
@@ -1184,6 +1193,30 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// setTraces enables the traces, or disables them to run backward: a pass made
+// backward is not a new one, and rr 5.9 crashes when it meets a dprintf there.
+func (s *gdbSession) setTraces(on bool) error {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	mi := "-break-disable "
+	if on {
+		mi = "-break-enable "
+	}
+	for num, bp := range s.logpoints {
+		if bp.TraceID == 0 || s.tracesOff[num] == !on {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, err := s.conn.command(ctx, mi+num)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("switch the trace: %w", err)
+		}
+		s.tracesOff[num] = !on
+	}
+	return nil
 }
 
 // deleteDropped reports that a failed -break-delete still removed the

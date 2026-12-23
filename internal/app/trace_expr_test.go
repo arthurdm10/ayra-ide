@@ -18,7 +18,7 @@ func TestParseTraceColumns(t *testing.T) {
 		{"eax", "(long)$rax&0xffffffff", 32},
 		{"r8w", "(long)$r8&0xffff", 16},
 		{"r8b", "(long)$r8&0xff", 8},
-		{"ah", "(long)$rax>>8&0xff", 8},
+		{"ah", "(unsigned long)$rax>>8&0xff", 8},
 		{"rip", "(long)$rip", 64},
 		{"eflags", "$eflags&0xffffffff", 32},
 		{"ZF", "$eflags>>6&1", 1},
