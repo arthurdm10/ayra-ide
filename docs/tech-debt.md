@@ -317,5 +317,5 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`).
 - **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count.
 - **What was done:** `←Next` and `←Cont` set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
-- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. Backward commands typed in the GDB console are not guarded.
-- **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. Backward commands typed in the GDB console are not guarded. `noteReplayStop` still knows the start by `$rip` and `$rsp` alone: in a program that jumps back to its entry point, a backward stop there on a later pass (a user breakpoint, or `←Step`) is reported as the start, and going further back is refused until the program has moved forward.
+- **Upgrade path:** check `startCond` in `noteReplayStop` too; drop the guard once rr refuses to go back past the start without aborting.
