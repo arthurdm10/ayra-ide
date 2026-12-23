@@ -179,3 +179,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 14):** only `# addr` comments are read, and only the first relocation on a line. Files for other architectures are listed by a multi-architecture objdump without further analysis.
 - **Ceiling:** other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol.
 - **Upgrade path:** select the comment marker from `elf.Machine`, and keep a list of relocation symbols.
+
+## ELF metadata reads only the common unwind and object layouts
+
+- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `sectionAt`).
+- **What was done (Milestone 14):** `.eh_frame` is read only with the `0x1b` pointer encoding (what GNU `as` and `gcc` write), and a lookup by address alone picks the first code section containing it.
+- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `SymbolAt` and `FuncRange` answer for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations.
+- **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.

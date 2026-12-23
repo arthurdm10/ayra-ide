@@ -1,0 +1,245 @@
+package toolchain
+
+import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+const elfSrc = `.intel_syntax noprefix
+.globl _start
+.text
+	nop
+_start:
+	nop
+f:
+	nop
+	ret
+.data
+msg: .ascii "hi"
+`
+
+func readELF(t *testing.T, path string) *ELFInfo {
+	t.Helper()
+	e, err := ReadELFInfo(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func lookup(t *testing.T, e *ELFInfo, name string) ELFSymbol {
+	t.Helper()
+	s, ok := e.Lookup(name)
+	if !ok {
+		t.Fatalf("no symbol %q in %+v", name, e.Symbols)
+	}
+	return s
+}
+
+func TestReadELFInfo(t *testing.T) {
+	tests := []struct {
+		name, typ              string
+		ld                     []string // nil = the object itself
+		pie, dynamic, stripped bool
+	}{
+		{name: "static", typ: "EXEC", ld: []string{}},
+		{name: "static pie", typ: "DYN", ld: []string{"-pie", "--no-dynamic-linker"}, pie: true},
+		{name: "dynamic pie", typ: "DYN", ld: []string{"-pie", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"}, pie: true, dynamic: true},
+		{name: "shared", typ: "DYN", ld: []string{"-shared"}},
+		{name: "stripped", typ: "EXEC", ld: []string{"-s"}, stripped: true},
+		{name: "object", typ: "REL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var path string
+			if tt.ld == nil {
+				path = buildObject(t, elfSrc)
+			} else {
+				path = buildExe(t, elfSrc, tt.ld...)
+			}
+			e := readELF(t, path)
+			if e.Type != tt.typ || e.Machine != "EM_X86_64" || e.Class != 64 {
+				t.Errorf("type=%q machine=%q class=%d", e.Type, e.Machine, e.Class)
+			}
+			if e.PIE != tt.pie || e.Dynamic != tt.dynamic || e.Stripped != tt.stripped {
+				t.Errorf("pie=%v dynamic=%v stripped=%v", e.PIE, e.Dynamic, e.Stripped)
+			}
+			text := slices.IndexFunc(e.Sections, func(s ELFSection) bool { return s.Name == ".text" })
+			if text < 0 || !e.Sections[text].Exec || !e.Sections[text].Alloc || e.Sections[text].Write {
+				t.Errorf("sections = %+v", e.Sections)
+			}
+			if tt.stripped {
+				if len(e.Symbols) != 0 {
+					t.Errorf("symbols = %+v", e.Symbols)
+				}
+				return
+			}
+			start := lookup(t, e, "_start")
+			if start.Section != ".text" {
+				t.Errorf("_start = %+v", start)
+			}
+			if tt.name == "static" && e.Entry != start.Addr {
+				t.Errorf("entry %#x, want %#x", e.Entry, start.Addr)
+			}
+			seen := map[ELFSymbol]bool{}
+			for _, s := range e.Symbols {
+				if seen[s] || s.Name == "" {
+					t.Errorf("duplicate or unnamed symbol %+v", s)
+				}
+				seen[s] = true
+			}
+			if !slices.IsSortedFunc(e.Symbols, compareSymbols) {
+				t.Errorf("unsorted: %+v", e.Symbols)
+			}
+		})
+	}
+}
+
+func TestReadELFInfoCorrupt(t *testing.T) {
+	exe := buildExe(t, elfSrc)
+	many := patchELF(t, exe, func(b []byte) { binary.LittleEndian.PutUint16(b[0x3c:], 0xffff) })
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := filepath.Join(t.TempDir(), "cut")
+	if err := os.WriteFile(cut, b[:100], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{many, cut} {
+		if e, err := ReadELFInfo(path); err == nil {
+			t.Errorf("%s: no error, got %+v", path, e)
+		}
+	}
+	text := filepath.Join(t.TempDir(), "text")
+	if err := os.WriteFile(text, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadELFInfo(text); !errors.Is(err, ErrNotELF) {
+		t.Errorf("text file: %v, want ErrNotELF", err)
+	}
+}
+
+func TestSymbolAt(t *testing.T) {
+	e := readELF(t, buildExe(t, elfSrc))
+	f := lookup(t, e, "f")
+	if s, ok := e.SymbolAt(f.Addr + 1); !ok || s.Name != "f" {
+		t.Errorf("f+1 = %+v, %v", s, ok)
+	}
+	// The nop before _start has no symbol, and no data symbol may leak into code.
+	for _, addr := range []uint64{lookup(t, e, "_start").Addr - 1, 0} {
+		if s, ok := e.SymbolAt(addr); ok {
+			t.Errorf("SymbolAt(%#x) = %+v", addr, s)
+		}
+	}
+	if s, ok := e.SymbolAt(lookup(t, e, "msg").Addr + 1); !ok || s.Name != "msg" {
+		t.Errorf("msg+1 = %+v, %v", s, ok)
+	}
+}
+
+func TestSymbolAtELFSymbolBinding(t *testing.T) {
+	gas := buildExe(t, ".globl _start, g\n.weak w\n.text\n_start:\n\tnop\ng:\n\tnop\nw:\n\tnop\nf:\nagain:\n\tnop\nf.loop:\n\tret\n")
+
+	dir := t.TempDir()
+	src, obj, nasm := filepath.Join(dir, "p.asm"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+	code := "global _start, g\nglobal w:function weak\nsection .text\n_start: nop\ng: nop\nw: nop\nf: nop\nagain: nop\n.loop: ret\n"
+	if err := os.WriteFile(src, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"nasm", "-f", "elf64", src, "-o", obj}, {"ld", obj, "-o", nasm}} {
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", args[0], err, out)
+		}
+	}
+
+	for path, loop := range map[string]string{gas: "f.loop", nasm: "again.loop"} {
+		e := readELF(t, path)
+		for name, global := range map[string]bool{"_start": true, "g": true, "w": true, "f": false, "again": false, loop: false} {
+			if s := lookup(t, e, name); s.Global != global {
+				t.Errorf("%s: %s Global = %v", path, name, s.Global)
+			}
+		}
+	}
+}
+
+func TestELFInfoFuncRanges(t *testing.T) {
+	const src = ".globl _start\n.text\n_start:\n\t.cfi_startproc\n\tnop\n\tret\n\t.cfi_endproc\ng:\n\t.cfi_startproc\n\tnop\n\tnop\n\tret\n\t.cfi_endproc\n"
+	exe := buildExe(t, src, "-s")
+	e := readELF(t, exe)
+	at := e.Entry
+	want := []ELFRange{{at, at + 2}, {at + 2, at + 5}}
+	if !slices.Equal(e.Funcs, want) {
+		t.Fatalf("funcs = %+v, want %+v", e.Funcs, want)
+	}
+	if r, ok := e.FuncRange(at + 3); !ok || r != want[1] {
+		t.Errorf("FuncRange = %+v, %v", r, ok)
+	}
+	if r, ok := e.FuncRange(at + 5); ok {
+		t.Errorf("past the end: %+v", r)
+	}
+
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	eh := f.Section(".eh_frame")
+	data, err := eh.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := bytes.IndexByte(data, 0x1b)
+	if enc < 0 {
+		t.Fatalf("no encoding byte in % x", data)
+	}
+	for name, path := range map[string]string{
+		"no .eh_frame": buildExe(t, elfSrc, "-s"),
+		"long record":  patchELF(t, exe, func(b []byte) { binary.LittleEndian.PutUint32(b[eh.Offset:], 0x10000) }),
+		"encoding":     patchELF(t, exe, func(b []byte) { b[eh.Offset+uint64(enc)] = 0x03 }),
+		"object":       buildObject(t, src),
+	} {
+		if e := readELF(t, path); e.Funcs != nil {
+			t.Errorf("%s: funcs = %+v", name, e.Funcs)
+		}
+	}
+
+	// Without .eh_frame, a sized function symbol still bounds its function.
+	sized := readELF(t, buildExe(t, ".globl _start\n.text\n_start:\n\tnop\n\tret\n.type _start, @function\n.size _start, .-_start\n"))
+	start := lookup(t, sized, "_start")
+	if r, ok := sized.FuncRange(start.Addr + 1); !ok || r != (ELFRange{start.Addr, start.Addr + 2}) {
+		t.Errorf("sized symbol: %+v, %v", r, ok)
+	}
+}
+
+// A C++ or static glibc CIE carries a personality pointer before the encoding.
+func TestELFInfoFuncRangesPersonality(t *testing.T) {
+	const src = ".globl _start\n.text\n_start:\n\t.cfi_startproc\n\t.cfi_personality 0x1b, p\n\t.cfi_lsda 0x1b, p\n\tret\n\t.cfi_endproc\np:\n\tret\n"
+	e := readELF(t, buildExe(t, src))
+	if want := []ELFRange{{e.Entry, e.Entry + 1}}; !slices.Equal(e.Funcs, want) {
+		t.Fatalf("funcs = %+v, want %+v", e.Funcs, want)
+	}
+}
+
+func TestELFInfoImportAt(t *testing.T) {
+	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
+	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
+		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
+	call := firstCall(t, disasm(t, exe, DisasmOptions{}))
+	if !call.HasRef {
+		t.Fatalf("call has no slot: %+v", call)
+	}
+	e := readELF(t, exe)
+	if name, ok := e.ImportAt(call.Ref); !ok || name != "ext" {
+		t.Errorf("ImportAt(%#x) = %q, %v", call.Ref, name, ok)
+	}
+	if name, ok := e.ImportAt(call.Ref + 1); ok {
+		t.Errorf("ImportAt off slot = %q", name)
+	}
+}
