@@ -11,7 +11,7 @@ Selecting a source tab, opening a file or following a definition brings the sour
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
-* **An opened binary:** any ELF file, in Intel syntax by default. Run **Open Binary…** from the Command Palette and type its path, pick it in the file tree, or start with `asm-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**.
+* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and type its path, pick it in the file tree, or start with `asm-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way.
 
 A row shows the address, the instruction, the symbol an operand refers to and the opcode bytes, with a label on its own line above the instruction it names. Click a row to select it (`›`); `→` at its end follows it. The **Flavor** button switches between Intel and AT&T. **Copy Inspector Panel as Text** copies up to 10,000 instructions around the selection, or around the first visible row when nothing is selected.
 

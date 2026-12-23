@@ -113,6 +113,11 @@ func scrollToSelection(list *widget.List, pos layout.Position, sel int) {
 	}
 }
 
+func (s *Shell) layoutOpenBinaryButton(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Min.X = 0 // as wide as its label
+	return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnOpenBinary, "Open Binary…", s.th.Palette.Accent, false)
+}
+
 func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	if staticDisasmShown(snap) {
 		return s.layoutStaticDisasm(gtx, snap)
@@ -132,7 +137,14 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 			}
 			l := s.th.Label(config.SectionEditor, font.Normal, txt)
 			l.Color = p.TextMuted
-			return l.Layout(gtx)
+			if snap.DebugState != app.DebugIdle {
+				return l.Layout(gtx)
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(l.Layout),
+				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+				layout.Rigid(s.layoutOpenBinaryButton),
+			)
 		})
 	}
 

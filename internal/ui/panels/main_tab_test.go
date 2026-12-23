@@ -13,6 +13,8 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/op"
 )
 
 // openedBinary shows the listing of a small executable in the inspector.
@@ -76,7 +78,11 @@ func (ts *testShell) clickLabel(label string, dx float32) {
 	if dx != 0 {
 		at.X = float32(b.Max.X) + dx
 	}
-	click(&ts.router, at)
+	ts.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+	for range ts.heldFrames {
+		ts.frame()
+	}
+	ts.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
 	for range 3 {
 		ts.frame()
 	}
@@ -708,5 +714,60 @@ func TestContentChangeRequestsFrame(t *testing.T) {
 	ts.settle()
 	if _, ok := ts.router.WakeupTime(); ok {
 		t.Fatal("still redrawing")
+	}
+}
+
+func TestOpenBinaryButton(t *testing.T) {
+	const label = "Open Binary…"
+	for _, inMain := range []bool{false, true} {
+		for held := range 4 { // frames between press and release
+			ts := newTestShell(t, nil)
+			ts.shell.activeInspectorTab = inspectorTabDisasm
+			if inMain {
+				ts.command(app.CmdToggleDisasmMain)
+			}
+			ts.settle()
+			ts.heldFrames = held
+			ts.clickLabel(label, 0)
+			ts.settle()
+			e := ts.shell.explorer
+			if e.mode != explorerModeOpenBinary || !ts.focused(&e.input) || !ts.shell.disasmVisible() {
+				t.Errorf("main %v, held %d: mode %v, path field focused %v", inMain, held, e.mode, ts.focused(&e.input))
+			}
+		}
+	}
+
+	ts := openedBinary(t)
+	shown := func() bool {
+		ts.settle()
+		return slices.Contains(labels(&ts.router), label)
+	}
+	if shown() {
+		t.Error("shown beside Debug Binary")
+	}
+	ts.command(app.CmdCloseBinary)
+	if !shown() {
+		t.Error("not back after closing the binary")
+	}
+	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
+	if shown() {
+		t.Error("shown during a session")
+	}
+}
+
+// The listing of the user's own build has room for the button, which an opened
+// binary uses for Debug Binary.
+func TestOpenBinaryButtonBesideBuild(t *testing.T) {
+	ts := newTestShell(t, nil)
+	for _, opened := range []bool{false, true} {
+		snap := testStaticSnapshot(testListing(3))
+		snap.Analysis.Opened = opened
+		var ops op.Ops
+		var router input.Router
+		ts.shell.layoutStaticDisasm(newTestLayoutContext(&ops, &router, 330, 600), snap)
+		router.Frame(&ops)
+		if got := slices.Contains(labels(&router), "Open Binary…"); got == opened {
+			t.Errorf("opened %v: button shown %v", opened, got)
+		}
 	}
 }

@@ -18,14 +18,15 @@ import (
 // testShell drives a Shell through a real input router, the way the window
 // does, so key and focus behavior is tested end to end.
 type testShell struct {
-	t       *testing.T
-	ctrl    *app.Controller
-	shell   *Shell
-	dbg     *stubDebugEngine
-	router  input.Router
-	ops     op.Ops
-	cfgPath string
-	w, h    int
+	heldFrames int // frames clickLabel keeps the button down
+	t          *testing.T
+	ctrl       *app.Controller
+	shell      *Shell
+	dbg        *stubDebugEngine
+	router     input.Router
+	ops        op.Ops
+	cfgPath    string
+	w, h       int
 }
 
 // newTestShell builds a Shell on a controller that persists to a temp

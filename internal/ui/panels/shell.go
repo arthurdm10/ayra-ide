@@ -261,6 +261,7 @@ type Shell struct {
 	btnBinaryBack   widget.Clickable
 	btnBinaryFwd    widget.Clickable
 	btnCloseBinary  widget.Clickable
+	btnOpenBinary   widget.Clickable
 
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
@@ -1211,6 +1212,7 @@ func nextMemoryGroup(cur int) int {
 // to the editor first so commands that move focus (focus.*, console.focus,
 // edit.find, search.workspace) win over it.
 func (s *Shell) runPaletteCommand(gtx layout.Context, id app.CommandID) {
+	s.pressedTag = nil
 	gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	if id != app.CmdPalette {
 		s.dispatch(gtx, id, s.ctrl.Snapshot())
@@ -1271,7 +1273,14 @@ func (s *Shell) saveActiveTab(snap app.StateSnapshot) {
 func (s *Shell) handleClicks(gtx layout.Context) bool {
 	changed := false
 
-	// Every button that has a command runs it through dispatch, so a click
+	// Its press also asks for the panel to be focused, maybe only next frame, and
+	// the path field must win: run it as the palette does, once that is known.
+	if s.btnOpenBinary.Clicked(gtx) {
+		s.paletteChosen = app.CmdOpenBinary
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
+	// Every other button that has a command runs it through dispatch, so a click
 	// and the palette execute the same code.
 	run := func(id app.CommandID) {
 		if s.dispatch(gtx, id, s.ctrl.Snapshot()) {

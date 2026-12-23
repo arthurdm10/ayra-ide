@@ -392,10 +392,10 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !a.Opened {
-					return layout.Dimensions{}
-				}
 				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if !a.Opened {
+						return s.layoutOpenBinaryButton(gtx)
+					}
 					return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, p.TextMuted, false)
 				})
 			}),
