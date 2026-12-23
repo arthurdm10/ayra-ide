@@ -485,8 +485,8 @@ func TestFollowDoesNotCrossIntoRebuiltBinary(t *testing.T) {
 	}
 }
 
-// A shell would read x[1] as a pattern and run x1 instead.
-func TestDebugBinaryRefusesShellName(t *testing.T) {
+// No name is refused: the engine starts the file itself, whatever it is called.
+func TestDebugBinaryAcceptsShellName(t *testing.T) {
 	t.Parallel()
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := analysisController(t, dbg)
@@ -494,45 +494,14 @@ func TestDebugBinaryRefusesShellName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	for _, name := range []string{"x[1]", "x1"} {
-		if err := os.WriteFile(filepath.Join(dir, name), image, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	path := filepath.Join(t.TempDir(), "Lab #3 x[1]")
+	if err := os.WriteFile(path, image, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	openAndWait(t, ctrl, filepath.Join(dir, "x[1]"))
+	openAndWait(t, ctrl, path)
 	ctrl.DebugBinary(false)
-	ctrl.DebugBinary(true)
-	s := ctrl.Snapshot()
-	if s.BinaryConfirm != "" || s.DebugState != DebugIdle || dbg.startCalls.Load() != 0 || !strings.Contains(s.StatusText, "rename or move") {
-		t.Fatalf("confirm %q, state %v, started %d, status %q", s.BinaryConfirm, s.DebugState, dbg.startCalls.Load(), s.StatusText)
-	}
-}
-
-// GDB resolves a symlinked directory, so safe/p would reach the shell as d[1]/p.
-func TestDebugBinaryRefusesShellNameBehindSymlink(t *testing.T) {
-	t.Parallel()
-	dbg := &fakeDebugEngine{available: true}
-	ctrl := analysisController(t, dbg)
-	image, err := os.ReadFile(buildProgram(t, "shell"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "d[1]"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "d[1]", "p"), image, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("d[1]", filepath.Join(dir, "safe")); err != nil {
-		t.Fatal(err)
-	}
-	openAndWait(t, ctrl, filepath.Join(dir, "safe", "p"))
-	ctrl.DebugBinary(false)
-	s := ctrl.Snapshot()
-	if s.BinaryConfirm != "" || s.DebugState != DebugIdle || dbg.startCalls.Load() != 0 || !strings.Contains(s.StatusText, "d[1]") {
-		t.Fatalf("confirm %q, state %v, started %d, status %q", s.BinaryConfirm, s.DebugState, dbg.startCalls.Load(), s.StatusText)
+	if s := ctrl.Snapshot(); s.BinaryConfirm == "" || dbg.startCalls.Load() != 0 {
+		t.Fatalf("confirm %q, started %d, status %q", s.BinaryConfirm, dbg.startCalls.Load(), s.StatusText)
 	}
 }
 

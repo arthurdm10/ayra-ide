@@ -146,84 +146,6 @@ func TestMIQuote(t *testing.T) {
 	}
 }
 
-func TestFormatExecArguments(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    []string
-		want    string
-		wantErr bool
-	}{
-		{
-			name: "empty arg",
-			args: []string{""},
-			want: `-exec-arguments ''`,
-		},
-		{
-			name: "spaces preserved",
-			args: []string{"hello world", "two"},
-			want: `-exec-arguments 'hello world' 'two'`,
-		},
-		{
-			name: "shell metacharacters stay literal",
-			args: []string{`a"b\c$HOME*`},
-			want: `-exec-arguments 'a"b\c$HOME*'`,
-		},
-		{
-			name: "single quote closed and escaped",
-			args: []string{"it's"},
-			want: `-exec-arguments 'it'\''s'`,
-		},
-		{
-			name: "literal tab preserved",
-			args: []string{"col1\tcol2"},
-			want: "-exec-arguments 'col1\tcol2'",
-		},
-		{
-			name:    "rejects newline",
-			args:    []string{"ok", "bad\nline"},
-			wantErr: true,
-		},
-		{
-			name:    "rejects carriage return",
-			args:    []string{"bad\rline"},
-			wantErr: true,
-		},
-		{
-			name:    "rejects NUL byte",
-			args:    []string{"bad\x00byte"},
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := formatExecArguments(tc.args, "")
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("formatExecArguments(%#v): expected error, got %q", tc.args, got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("formatExecArguments(%#v) unexpected error: %v", tc.args, err)
-			}
-			if got != tc.want {
-				t.Fatalf("formatExecArguments(%#v): got %q, want %q", tc.args, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestFormatExecArgumentsStdin(t *testing.T) {
-	got, err := formatExecArguments([]string{"a b"}, "/tmp/it's")
-	if want := `-exec-arguments 'a b' <'/tmp/it'\''s'`; err != nil || got != want {
-		t.Fatalf("got %q, %v, want %q", got, err, want)
-	}
-	if _, err := formatExecArguments(nil, "/tmp/a\nb"); err == nil {
-		t.Fatal("newline in the stdin path accepted")
-	}
-}
-
 func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
 	eng := NewGDBEngine()
 	bin := filepath.Join(t.TempDir(), "bin")
@@ -270,36 +192,36 @@ func TestPinShell(t *testing.T) {
 		{
 			name:        "unset",
 			environ:     []string{"A=1"},
-			wantEnv:     []string{"A=1", "SHELL=/bin/sh"},
+			wantEnv:     []string{"A=1", "SHELL=/tmp/launch/launcher"},
 			wantRestore: `-interpreter-exec console "unset environment SHELL"`,
 		},
 		{
 			name:        "replaced and restored",
 			environ:     []string{"SHELL=/usr/bin/fish", "A=1"},
-			wantEnv:     []string{"A=1", "SHELL=/bin/sh"},
+			wantEnv:     []string{"A=1", "SHELL=/tmp/launch/launcher"},
 			wantRestore: `-interpreter-exec console "set environment SHELL=/usr/bin/fish"`,
 		},
 		{
 			name:        "every duplicate dropped, last one restored",
 			environ:     []string{"SHELL=/a", "SHELL=/b c"},
-			wantEnv:     []string{"SHELL=/bin/sh"},
+			wantEnv:     []string{"SHELL=/tmp/launch/launcher"},
 			wantRestore: `-interpreter-exec console "set environment SHELL=/b c"`,
 		},
 		{
 			name:        "value with quote and backslash is escaped",
 			environ:     []string{`SHELL=/x"y\z`},
-			wantEnv:     []string{"SHELL=/bin/sh"},
+			wantEnv:     []string{"SHELL=/tmp/launch/launcher"},
 			wantRestore: `-interpreter-exec console "set environment SHELL=/x\"y\\z"`,
 		},
 		{
 			name:    "value with a newline cannot be restored",
 			environ: []string{"SHELL=/a\nb"},
-			wantEnv: []string{"SHELL=/bin/sh"},
+			wantEnv: []string{"SHELL=/tmp/launch/launcher"},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			env, restore := pinShell(tc.environ)
+			env, restore := pinShell(tc.environ, "/tmp/launch/launcher")
 			if !slices.Equal(env, tc.wantEnv) || restore != tc.wantRestore {
 				t.Fatalf("pinShell(%q) = %q, %q\nwant %q, %q", tc.environ, env, restore, tc.wantEnv, tc.wantRestore)
 			}

@@ -118,7 +118,7 @@ func qualifies(t binaryTarget, mode os.FileMode) error {
 	case !mode.IsRegular() || mode.Perm()&0o111 == 0:
 		return fmt.Errorf("%s has no execute permission", t.name)
 	}
-	return debug.CheckProgramPath(t.path)
+	return nil
 }
 
 // debugBinary checks t and asks for confirmation, or launches it.

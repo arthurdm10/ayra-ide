@@ -2884,11 +2884,8 @@ func systemLoader(t *testing.T) string {
 	return ""
 }
 
-// TestGDBStartQuotesProgramPath proves on every supported GDB what
-// CheckProgramPath relies on: GDB quotes a program path holding any one of these
-// characters, so the shell that starts it runs that file and nothing else.
-func TestGDBStartQuotesProgramPath(t *testing.T) {
-	const src = `.intel_syntax noprefix
+// exitSevenSrc exits 7; exitDecoy patches a copy to exit 9.
+const exitSevenSrc = `.intel_syntax noprefix
 .globl _start
 .text
 _start:
@@ -2896,6 +2893,10 @@ _start:
     mov edi, 7
     syscall
 `
+
+// programImage builds src and returns the executable's bytes and entry point.
+func programImage(t *testing.T, src string) (*GDBEngine, []byte, uint64) {
+	t.Helper()
 	eng, br := gdbFixture(t, src)
 	image, err := os.ReadFile(br.BinaryPath)
 	if err != nil {
@@ -2905,64 +2906,197 @@ _start:
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := ef.Entry
-	_ = ef.Close()
+	defer func() { _ = ef.Close() }()
+	return eng, image, ef.Entry
+}
 
-	// One trigger each: a second one would hide a character GDB leaves bare.
-	for _, name := range []string{
-		"a b", "a'b", `a"b`, "a$HOME", "a;b", "a&b", "a(b", "a)b", "a!b", "a<b", "a>b",
-		"a$(>pwned)", `a '"$(>m);&(!>n`,
-	} {
-		dir := t.TempDir()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, image, 0o700); err != nil {
-			t.Fatal(err)
-		}
+func writeProgram(t *testing.T, path string, image []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, image, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exitCode(t *testing.T, eng *GDBEngine, ch <-chan Event) int {
+	t.Helper()
+	if err := eng.Continue(); err != nil {
+		t.Fatalf("Continue: %v", err)
+	}
+	return waitEvent(t, ch, EventExited, 5*time.Second).ExitCode
+}
+
+// Whatever the program is called, that file runs: nothing in its name is read by
+// the shell GDB starts it through.
+func TestGDBStartRunsHostileNames(t *testing.T) {
+	eng, image, entry := programImage(t, exitSevenSrc)
+	decoy := bytes.Replace(image, []byte{0xbf, 7, 0, 0, 0}, []byte{0xbf, 9, 0, 0, 0}, 1)
+
+	run := func(t *testing.T, dir, path string) {
+		t.Helper()
 		ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: dir})
 		if snap.RIP != entry {
-			t.Fatalf("%q: stopped at 0x%x, want 0x%x", name, snap.RIP, entry)
+			t.Fatalf("stopped at 0x%x, want the program's entry 0x%x", snap.RIP, entry)
 		}
-		if err := eng.Continue(); err != nil {
-			t.Fatalf("%q: %v", name, err)
-		}
-		if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 7 {
-			t.Fatalf("%q: exit code %d", name, ev.ExitCode)
+		if code := exitCode(t, eng, ch); code != 7 {
+			t.Fatalf("exit code %d, want 7", code)
 		}
 		eng.Stop()
-		files, err := os.ReadDir(dir)
+		if _, err := os.Stat(filepath.Join(dir, "marker")); err == nil {
+			t.Fatal("the name ran a command")
+		}
+	}
+
+	for _, name := range []string{
+		"a`b", "a|b", `a\b`, "a*b", "a?b", "a[b", "a]b", "a{b", "a}b", "~ab", "a~b", "#ab", "a#b",
+		"a'b", "a!b", `a"b`, "a(b", "a)b", "a$HOME", "a&b", "a;b", "a<b", "a>b", "a b",
+		"a\tb", "a\nb", "a`touch marker`", "a$(touch marker)", `a '"$(>marker);&(!>n`,
+		"Lab #3/prog", "data[old]/a.out",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			writeProgram(t, path, image)
+			run(t, dir, path)
+		})
+	}
+
+	// A shell would read e[1] as a pattern and run e1.
+	t.Run("decoy", func(t *testing.T) {
+		dir := t.TempDir()
+		writeProgram(t, filepath.Join(dir, "e[1]"), image)
+		writeProgram(t, filepath.Join(dir, "e1"), decoy)
+		run(t, dir, filepath.Join(dir, "e[1]"))
+	})
+
+	// GDB resolves a symlinked directory: safe/p is d[1]/p, not d1/p.
+	t.Run("symlinked directory", func(t *testing.T) {
+		dir := t.TempDir()
+		writeProgram(t, filepath.Join(dir, "d[1]", "p"), image)
+		writeProgram(t, filepath.Join(dir, "d1", "p"), decoy)
+		if err := os.Symlink("d[1]", filepath.Join(dir, "safe")); err != nil {
+			t.Fatal(err)
+		}
+		run(t, dir, filepath.Join(dir, "safe", "p"))
+	})
+}
+
+// argsStdinSrc exits with len(argv[1]) plus the number of bytes read from stdin
+// (at most 16).
+const argsStdinSrc = `.intel_syntax noprefix
+.globl _start
+.text
+_start:
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip+buf]
+    mov edx, 16
+    syscall
+    mov rdi, rax
+    mov rsi, [rsp+16]
+1:  cmp byte ptr [rsi], 0
+    je 2f
+    inc rsi
+    inc rdi
+    jmp 1b
+2:  mov eax, 60
+    syscall
+.bss
+buf: .skip 16
+`
+
+func TestGDBStartArgumentsAndStdin(t *testing.T) {
+	eng, br := gdbFixture(t, argsStdinSrc)
+	stdin := filepath.Join(t.TempDir(), "it's [in] file")
+	if err := os.WriteFile(stdin, []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const arg = "two  words \"q\" 'r'\n`x`"
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Args: []string{arg}, StdinPath: stdin})
+	if code := exitCode(t, eng, ch); code != len(arg)+5 {
+		t.Fatalf("exit code %d, want %d", code, len(arg)+5)
+	}
+}
+
+// The launcher must outlive the first run, and go away with the session.
+func TestGDBStartLauncherLifetime(t *testing.T) {
+	eng, image, entry := programImage(t, exitSevenSrc)
+	path := filepath.Join(t.TempDir(), "p[1]")
+	writeProgram(t, path, image)
+
+	// A relative, awkward TMPDIR: the launcher's path must still work from WorkDir.
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("tmp [dir]", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "tmp [dir]")
+	launchers := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir("tmp [dir]")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(files) != 1 {
-			t.Errorf("%q: the name had a side effect: %v", name, files)
+		var names []string
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "asm-ide-launch-") {
+				names = append(names, e.Name())
+			}
 		}
+		return names
 	}
 
-	// GDB resolves a symlinked directory before it builds the shell command:
-	// safe/p names d[1]/p, which the shell would read as d1/p.
-	dir := t.TempDir()
-	decoy := bytes.Replace(image, []byte{0xbf, 7, 0, 0, 0}, []byte{0xbf, 9, 0, 0, 0}, 1)
-	for name, data := range map[string][]byte{"d[1]": image, "d1": decoy} {
-		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name, "p"), data, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: t.TempDir()})
+	if got := launchers(); len(got) != 1 {
+		t.Fatalf("launcher directories during the session: %q", got)
 	}
-	if err := os.Symlink("d[1]", filepath.Join(dir, "safe")); err != nil {
-		t.Fatal(err)
+	if err := eng.EvalConsole("starti"); err != nil {
+		t.Fatalf("restart: %v", err)
 	}
-	ch, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: filepath.Join(dir, "safe", "p"), WorkDir: dir})
-	if err == nil {
-		waitEvent(t, ch, EventStopped, 5*time.Second)
-		if err := eng.Continue(); err != nil {
-			t.Fatal(err)
-		}
-		t.Fatalf("Start accepted safe/p; exit code %d (9 is the decoy)", waitEvent(t, ch, EventExited, 5*time.Second).ExitCode)
+	if rip := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP; rip != entry {
+		t.Fatalf("restart stopped at 0x%x, want 0x%x", rip, entry)
 	}
-	if !strings.Contains(err.Error(), "d[1]") {
-		t.Fatalf("Start: %v", err)
+	if code := exitCode(t, eng, ch); code != 7 {
+		t.Fatalf("exit code after restart %d", code)
+	}
+	eng.Stop()
+	if got := launchers(); len(got) != 0 {
+		t.Fatalf("left after Stop: %q", got)
+	}
+
+	// GDB starts, then cannot run the program.
+	if _, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: filepath.Join(t.TempDir(), "missing")}); err == nil {
+		t.Fatal("started a missing program")
+	}
+	if got := launchers(); len(got) != 0 {
+		t.Fatalf("left after a failed start: %q", got)
+	}
+	// GDB itself does not start.
+	t.Setenv("PATH", "")
+	if _, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: path}); err == nil {
+		t.Fatal("started without gdb")
+	}
+	if got := launchers(); len(got) != 0 {
+		t.Fatalf("left after gdb failed to start: %q", got)
+	}
+}
+
+// GDB runs its console's "shell" through $SHELL too, which is the launcher: it
+// must run the command, not the program.
+func TestGDBConsoleShellStillRunsCommands(t *testing.T) {
+	eng, br := gdbFixture(t, exitSevenSrc)
+	startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	out := filepath.Join(t.TempDir(), "out")
+	if err := eng.EvalConsole(`shell echo "$SHELL" > ` + out); err != nil {
+		t.Fatalf("EvalConsole: %v", err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("the shell command did not run: %v", err)
+	}
+	if string(got) != "/bin/sh\n" {
+		t.Fatalf("SHELL in the shell command = %q", got)
 	}
 }
 

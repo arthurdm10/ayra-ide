@@ -2,7 +2,6 @@ package debug
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -61,6 +60,9 @@ type gdbSession struct {
 	stdin  io.Closer
 	stdout *os.File
 	conn   *miConn
+
+	// launcherDir holds the script the program starts through; "" in a replay.
+	launcherDir string
 
 	events   chan Event
 	dead     chan struct{} // closed by kill; unblocks emitters and marks the session as going away
@@ -253,45 +255,6 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 	e.sessMu.Unlock()
 }
 
-// CheckProgramPath refuses a program path that GDB could hand unquoted to the
-// shell that starts the program, which would then run something else. GDB quotes
-// a path only when it holds a quote, space, newline, tab or one of !()$&;<>, so
-// a path with any other shell syntax or a control character is an error naming
-// the path and the first such character.
-//
-// GDB resolves symlinks before it builds that command, so the path as given, the
-// path with its directory resolved and the fully resolved path must all pass. A
-// path that cannot be resolved (missing, unreadable directory) is an error. So
-// is a relative path: what it names depends on GDB's working directory.
-func CheckProgramPath(path string) error {
-	if err := checkShellSyntax(path); err != nil {
-		return err
-	}
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("cannot run %q: the program path must be absolute", path)
-	}
-	// Split, not Dir: cleaning "link/.." away would name another directory.
-	dir, base := filepath.Split(path)
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return fmt.Errorf("cannot run %q: %w", path, err)
-	}
-	full, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return fmt.Errorf("cannot run %q: %w", path, err)
-	}
-	return cmp.Or(checkShellSyntax(filepath.Join(dir, base)), checkShellSyntax(full))
-}
-
-func checkShellSyntax(path string) error {
-	for _, r := range path {
-		if r < 0x20 || r == 0x7f || strings.ContainsRune("`|\\*?[]{}~#", r) {
-			return fmt.Errorf("cannot run %q: GDB's shell could read %q in its path as a command; rename or move the file", path, r)
-		}
-	}
-	return nil
-}
-
 // Start launches gdb in MI3 mode for spec.BinaryPath, applies the startup
 // settings and spec.Breakpoints, and issues the entry command (starti, or a
 // temporary breakpoint at main plus -exec-run for libc builds). The entry stop
@@ -309,9 +272,6 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		return nil, fmt.Errorf("resolve binary path: %w", err)
 	}
 	spec.BinaryPath = abs
-	if err := CheckProgramPath(spec.BinaryPath); err != nil {
-		return nil, err
-	}
 	replay := spec.ReplayTrace != ""
 	var rrPath, rrTTY string
 	if replay {
@@ -326,11 +286,9 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	if strings.ContainsAny(spec.WorkDir, "\x00\n\r") {
 		return nil, errors.New("working directory contains unsupported control character (NUL/CR/LF)")
 	}
-	var execArgsCmd string
-	if len(spec.Args) > 0 || spec.StdinPath != "" {
-		var err error
-		execArgsCmd, err = formatExecArguments(spec.Args, spec.StdinPath)
-		if err != nil {
+	var script string
+	if !replay {
+		if script, err = launcherScript(spec.BinaryPath, spec.Args, spec.StdinPath); err != nil {
 			return nil, err
 		}
 	}
@@ -342,8 +300,21 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
 	configureProcessGroup(cmd)
+	shell, launcherDir := "/bin/sh", ""
+	if !replay {
+		if launcherDir, shell, err = writeLauncher(script); err != nil {
+			return nil, fmt.Errorf("write the program launcher: %w", err)
+		}
+	}
+	// The session takes the directory over; until then every return removes it.
+	owned := false
+	defer func() {
+		if !owned {
+			_ = os.RemoveAll(launcherDir)
+		}
+	}()
 	var restoreShell string
-	cmd.Env, restoreShell = pinShell(os.Environ())
+	cmd.Env, restoreShell = pinShell(os.Environ(), shell)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -373,6 +344,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	s := &gdbSession{
 		cmd:            cmd,
+		launcherDir:    launcherDir,
 		stdin:          stdin,
 		stdout:         pr,
 		conn:           newMIConn(pr, stdin),
@@ -411,6 +383,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		prev.shutdown()
 	}
 	go e.runEvents(s)
+	owned = true // teardown removes it
 
 	fail := func(err error) (<-chan Event, error) {
 		stopped := s.isDead()
@@ -437,7 +410,10 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	s.gatherMu.Unlock()
 
 	setup := startupCommands(spec)
-	if replay {
+	if !replay {
+		// The launcher is only run when GDB starts the program through SHELL.
+		setup = append(setup, "-gdb-set startup-with-shell on")
+	} else {
 		setup = append(setup, "-gdb-set sysroot /")
 		restoreShell = "" // GDB does not start the program
 	}
@@ -463,18 +439,6 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 			return fail(fmt.Errorf("set working directory: %w", err))
 		}
 	}
-	if execArgsCmd != "" {
-		// Start through the shell: with startup-with-shell off, GDB 12-16 split
-		// the argument string on whitespace and ignore quotes. miExecArg quotes
-		// for the shell.
-		if err := run("-gdb-set startup-with-shell on"); err != nil {
-			return fail(fmt.Errorf("enable startup-with-shell: %w", err))
-		}
-		if err := run(execArgsCmd); err != nil {
-			return fail(fmt.Errorf("set inferior arguments: %w", err))
-		}
-	}
-
 	if replay {
 		if err := s.attachReplay(ctx, rrPath, spec.ReplayTrace, rrTTY); err != nil {
 			return fail(err)
@@ -662,6 +626,7 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
+	_ = os.RemoveAll(s.launcherDir) // "" for a replay, which removes nothing
 	_ = s.stdout.Close()
 	if s.rr != nil {
 		_ = s.rr.Wait()
@@ -2031,16 +1996,15 @@ func startupCommands(spec LaunchSpec) []string {
 	return cmds
 }
 
-// pinShell returns environ with SHELL forced to /bin/sh, plus the console
-// command that gives the debugged program its original SHELL back (empty when
-// the original cannot be passed on a single CLI line).
+// pinShell returns environ with SHELL forced to shell, plus the console command
+// that gives the debugged program its original SHELL back (empty when the
+// original cannot be passed on a single CLI line).
 //
-// GDB starts the program through the SHELL of its own process, and miExecArg
-// quotes arguments for POSIX sh only. Pinning keeps launches independent of
-// the login shell (fish, nushell, or a wrapper that execs twice would break
-// them). GDB copies its environment for the program at startup, so the program
-// would otherwise see /bin/sh; the restore command undoes that.
-func pinShell(environ []string) (env []string, restore string) {
+// GDB starts the program through the SHELL of its own process, which must be the
+// session's launcher rather than the login shell. GDB copies its environment for
+// the program at startup, so the program would otherwise see the pinned value;
+// the restore command undoes that.
+func pinShell(environ []string, shell string) (env []string, restore string) {
 	env = make([]string, 0, len(environ)+1)
 	orig, found := "", false
 	for _, kv := range environ {
@@ -2050,7 +2014,7 @@ func pinShell(environ []string) (env []string, restore string) {
 		}
 		env = append(env, kv)
 	}
-	env = append(env, "SHELL=/bin/sh")
+	env = append(env, "SHELL="+shell)
 	switch {
 	case !found:
 		restore = `-interpreter-exec console "unset environment SHELL"`
@@ -2195,36 +2159,51 @@ func miQuote(s string) string {
 	return b.String()
 }
 
-// miExecArg quotes one argument for GDB's `-exec-arguments`, which stores its
-// text verbatim as the inferior's argument string. The program is started
-// through the shell (older GDBs cannot split quoted arguments any other way),
-// so the argument is wrapped in POSIX single quotes, inside which nothing
-// expands. Control characters NUL, CR, and LF are rejected to prevent MI line
-// injection and silent truncation.
-func miExecArg(s string) (string, error) {
-	if strings.ContainsAny(s, "\x00\n\r") {
-		return "", errors.New("inferior argument contains unsupported control character (NUL/CR/LF)")
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
-}
+const launcherHeader = `#!/bin/sh
+case $2 in 'exec '*) ;; *) SHELL=/bin/sh; exec /bin/sh "$@" ;; esac
+`
 
-// formatExecArguments builds a `-exec-arguments` MI command string for args,
-// with the shell redirecting stdin from stdinPath when that is set.
-func formatExecArguments(args []string, stdinPath string) (string, error) {
-	quoted := make([]string, len(args), len(args)+1)
-	for i, arg := range args {
-		q, err := miExecArg(arg)
-		if err != nil {
-			return "", fmt.Errorf("arg %d: %w", i, err)
+// launcherScript returns the text of the script GDB starts the program through.
+// GDB quotes a program path only when it holds certain characters, so its own
+// command line can run another file. The script ignores that line and runs this
+// one, in which every word is single-quoted for POSIX sh. Only a NUL byte, which
+// no path or argument can hold, is an error.
+//
+// GDB also runs its console's shell, pipe and make commands through SHELL, so
+// anything but a program start ("-c" then "exec ...") is handed to /bin/sh.
+func launcherScript(program string, args []string, stdinPath string) (string, error) {
+	words := append([]string{program}, args...)
+	if stdinPath != "" {
+		words = append(words, stdinPath)
+	}
+	for i, w := range words {
+		if strings.ContainsRune(w, 0) {
+			return "", fmt.Errorf("cannot run the program: %q contains a NUL byte", w)
 		}
-		quoted[i] = q
+		words[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 	}
 	if stdinPath != "" {
-		q, err := miExecArg(stdinPath)
-		if err != nil {
-			return "", fmt.Errorf("stdin path: %w", err)
-		}
-		quoted = append(quoted, "<"+q)
+		words[len(words)-1] = "<" + words[len(words)-1]
 	}
-	return "-exec-arguments " + strings.Join(quoted, " "), nil
+	return launcherHeader + "exec " + strings.Join(words, " ") + "\n", nil
+}
+
+// writeLauncher writes script as an executable in a new private directory, which
+// the caller removes. The returned paths are absolute: GDB runs the script from
+// the program's working directory.
+func writeLauncher(script string) (dir, path string, err error) {
+	tmp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", "", err
+	}
+	if dir, err = os.MkdirTemp(tmp, "asm-ide-launch-*"); err != nil {
+		return "", "", err
+	}
+	// GDB treats a shell whose name ends in "csh" differently.
+	path = filepath.Join(dir, "launcher")
+	if err = os.WriteFile(path, []byte(script), 0o700); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", "", err
+	}
+	return dir, path, nil
 }

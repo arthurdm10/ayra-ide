@@ -4,14 +4,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Debugged programs start through a shell
 
-- **Where:** `internal/debug/gdb_mi.go` (`pinShell`, `miExecArg`, `-gdb-set startup-with-shell on`).
-- **What was done (Milestone 3a, Task 10):** GDB 12–16 split inferior arguments on every space and ignored quotes when `startup-with-shell` was off. The engine now turns `startup-with-shell` on and POSIX single-quotes each argument. So the user's login shell (fish, nushell, csh) never parses arguments, GDB itself is launched with `SHELL=/bin/sh`, and the program's original `SHELL` is restored with `set environment` / `unset environment` before the entry command (`0ba89af`).
+- **Where:** `internal/debug/gdb_mi.go` (`launcherScript`, `writeLauncher`, `pinShell`, `-gdb-set startup-with-shell on`).
+- **What was done (Milestones 3a and 14):** GDB composes the shell command that starts a program and does not quote every path or argument, so for each session the engine writes a `/bin/sh` script into a private temporary directory, with every word single-quoted, and gives it to GDB as `SHELL`. The script ignores GDB's command line. Anything that is not a program start (the console's `shell`, `pipe` and `make`) it hands to `/bin/sh`. The program's original `SHELL` is restored with `set environment` / `unset environment` before the entry command.
 - **Ceilings:**
-  - Every debugged program, on every GDB version, now starts as `/bin/sh -c exec <program> <args>`. The host must have a POSIX `/bin/sh`.
+  - The host must have a POSIX `/bin/sh`.
+  - The temporary directory (`$TMPDIR`, or `/tmp`) must allow execution: a `noexec` one stops every launch, including Debug Binary on a file that lives elsewhere.
+  - The launcher directory stays behind if the IDE is killed during a session.
+  - Arguments and redirections typed in the GDB console (`run a b`, `set args`, `starti <file`) are ignored, and so is a `file` command: `run` starts the program the session was opened with. So does a console `shell` command that itself begins with `exec `.
   - The program sees a slightly different environment from the one it would get without a shell: whatever `/bin/sh` exports at startup, plus GDB's `LINES`/`COLUMNS`.
   - A `SHELL` value with leading or trailing whitespace is restored trimmed, because GDB's `set environment` trims it.
-  - A `SHELL` value that contains a control character is not restored, and the program sees `/bin/sh`.
-- **Upgrade path:** on GDB 17 and later, which quote arguments correctly with `startup-with-shell off`, skip the shell entirely. That needs a GDB version probe and a second launch path, which M3a avoided on purpose.
+  - A `SHELL` value that contains a control character is not restored, and the program sees the launcher's path.
+- **Upgrade path:** on GDB 17 and later, which quote correctly with `startup-with-shell off`, skip the shell entirely. That needs a GDB version probe and a second launch path, avoided on purpose.
 
 ## Shortcuts act on the active tab, not the tab shown in the editor
 
