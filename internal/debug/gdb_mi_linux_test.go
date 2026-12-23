@@ -2883,3 +2883,58 @@ func systemLoader(t *testing.T) string {
 	t.Skip("/bin/sh is statically linked")
 	return ""
 }
+
+// TestGDBStartQuotesProgramPath proves on every supported GDB what
+// CheckProgramPath relies on: GDB quotes a program path holding any one of these
+// characters, so the shell that starts it runs that file and nothing else.
+func TestGDBStartQuotesProgramPath(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.globl _start
+.text
+_start:
+    mov eax, 60
+    mov edi, 7
+    syscall
+`
+	eng, br := gdbFixture(t, src)
+	image, err := os.ReadFile(br.BinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ef, err := elf.Open(br.BinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ef.Entry
+	_ = ef.Close()
+
+	// One trigger each: a second one would hide a character GDB leaves bare.
+	for _, name := range []string{
+		"a b", "a'b", `a"b`, "a$HOME", "a;b", "a&b", "a(b", "a)b", "a!b", "a<b", "a>b",
+		"a$(>pwned)", `a '"$(>m);&(!>n`,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, image, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: dir})
+		if snap.RIP != entry {
+			t.Fatalf("%q: stopped at 0x%x, want 0x%x", name, snap.RIP, entry)
+		}
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if ev := waitEvent(t, ch, EventExited, 5*time.Second); ev.ExitCode != 7 {
+			t.Fatalf("%q: exit code %d", name, ev.ExitCode)
+		}
+		eng.Stop()
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 1 {
+			t.Errorf("%q: the name had a side effect: %v", name, files)
+		}
+	}
+}

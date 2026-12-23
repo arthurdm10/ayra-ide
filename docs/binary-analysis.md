@@ -122,7 +122,7 @@ A part that starts at a typed address with no symbol there is marked `unverified
 
 The first time for a file, and again after it changes on disk, ASM-IDE asks before running it. **Cancel** has the focus, `Escape` cancels, and only **Run** starts the program. The answer is kept until you quit.
 
-It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory with no arguments, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader.
+It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory with no arguments, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader. A file whose path contains `` ` `` `|` `\` `*` `?` `[` `]` `{` `}` `~` `#` or a control character is refused too, because GDB starts programs through a shell that would read such a name as a command and could run something else: rename or move the file.
 
 While the session is paused:
 

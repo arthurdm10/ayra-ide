@@ -484,3 +484,27 @@ func TestFollowDoesNotCrossIntoRebuiltBinary(t *testing.T) {
 		t.Fatalf("pc inside %v, selected 0x%x, anchored %v", s.BinaryPCInside, selectedAddr(a), a.Listing.Anchored)
 	}
 }
+
+// A shell would read x[1] as a pattern and run x1 instead.
+func TestDebugBinaryRefusesShellName(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	image, err := os.ReadFile(buildProgram(t, "shell"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"x[1]", "x1"} {
+		if err := os.WriteFile(filepath.Join(dir, name), image, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openAndWait(t, ctrl, filepath.Join(dir, "x[1]"))
+	ctrl.DebugBinary(false)
+	ctrl.DebugBinary(true)
+	s := ctrl.Snapshot()
+	if s.BinaryConfirm != "" || s.DebugState != DebugIdle || dbg.startCalls.Load() != 0 || !strings.Contains(s.StatusText, "rename or move") {
+		t.Fatalf("confirm %q, state %v, started %d, status %q", s.BinaryConfirm, s.DebugState, dbg.startCalls.Load(), s.StatusText)
+	}
+}

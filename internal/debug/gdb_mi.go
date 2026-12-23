@@ -251,6 +251,20 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 	e.sessMu.Unlock()
 }
 
+// CheckProgramPath refuses a program path that GDB could hand unquoted to the
+// shell that starts the program, which would then run something else. GDB quotes
+// a path only when it holds a quote, space, newline, tab or one of !()$&;<>, so
+// a path with any other shell syntax or a control character is an error naming
+// the first such character.
+func CheckProgramPath(path string) error {
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune("`|\\*?[]{}~#", r) {
+			return fmt.Errorf("cannot run %q: GDB's shell could read %q in its path as a command; rename or move the file", path, r)
+		}
+	}
+	return nil
+}
+
 // Start launches gdb in MI3 mode for spec.BinaryPath, applies the startup
 // settings and spec.Breakpoints, and issues the entry command (starti, or a
 // temporary breakpoint at main plus -exec-run for libc builds). The entry stop
@@ -261,6 +275,9 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, error) {
 	if spec.BinaryPath == "" {
 		return nil, errors.New("binary path is empty")
+	}
+	if err := CheckProgramPath(spec.BinaryPath); err != nil {
+		return nil, err
 	}
 	replay := spec.ReplayTrace != ""
 	var rrPath, rrTTY string
