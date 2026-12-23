@@ -27,6 +27,7 @@ type staticRow struct {
 	index  int              // instruction this slot belongs to; -1 = free
 	click  widget.Clickable // select
 	follow widget.Clickable // go to Target or Ref
+	item   int              // what a result row shows, when index is its position
 }
 
 // staticRowPool must exceed the rows any window can show at once.

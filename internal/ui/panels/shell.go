@@ -234,7 +234,7 @@ type Shell struct {
 	binaryFilter    widget.Editor
 	binaryList      widget.List
 	binaryRows      []staticRow // clickables of the Symbols and Strings rows
-	binaryShownRows []int       // items laid out in the last frame
+	binaryShownRows []int       // list positions laid out in the last frame
 	binaryItems     []int       // symbols then imports, or strings, matching the filter
 	binaryLines     []string    // the Overview
 	binaryKey       binaryKey   // what binaryItems and binaryLines were made from

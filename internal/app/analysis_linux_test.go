@@ -662,3 +662,26 @@ func TestGotoInsnKeepsHistory(t *testing.T) {
 		t.Fatal("no error past the listing")
 	}
 }
+
+// TestPartialWindows: the last window of a capped file is not truncated, yet
+// covers only its end.
+func TestPartialWindows(t *testing.T) {
+	t.Parallel()
+	bin := assemble(t, longProgram, true)
+	if a := openAndWait(t, analysisController(t, nil), bin); a.Partial {
+		t.Fatal("the whole file is partial")
+	}
+
+	ctrl, a := openCapped(t, bin)
+	if !a.Partial || !a.Listing.Truncated {
+		t.Fatalf("first window: partial=%v", a.Partial)
+	}
+	for a.Listing.Truncated {
+		seq := a.Seq
+		ctrl.ContinueListing()
+		a = waitAnalysis(t, ctrl, "next window", func(a Analysis) bool { return a.Seq > seq })
+	}
+	if !a.Partial {
+		t.Fatal("the last window is not marked partial")
+	}
+}

@@ -28,6 +28,9 @@ type Analysis struct {
 	Busy    bool
 	Err     string // last failure; an earlier Listing stays available
 	Seq     uint64 // +1 when Listing changes
+	// Partial reports that Listing does not cover the whole file: it was cut at
+	// the output cap, or is a window that starts further in.
+	Partial bool
 
 	Selected   int    // index into Listing.Insns; -1 = none
 	NavSeq     uint64 // +1 when the view should scroll to Selected
@@ -374,6 +377,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 		c.searchLocked(view.Query) // Hits index the listing they were found in
 	}
 	c.an.shownWin = win
+	view.Partial = e.listing.Truncated || win != (analysisWindow{})
 	if nav != nil {
 		c.applyNavLocked(nav, sel)
 	}
@@ -537,7 +541,7 @@ func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback
 	switch {
 	case found >= 0:
 		return c.gotoLocked(l.Insns[found].Addr, "")
-	case l.Truncated:
+	case c.an.view.Partial:
 		return errors.New("no direct reference found in the loaded part")
 	}
 	return errors.New("no direct reference found")

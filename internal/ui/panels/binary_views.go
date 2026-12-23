@@ -100,15 +100,20 @@ func (s *Shell) layoutViewTabs(gtx layout.Context, a app.Analysis) layout.Dimens
 	})
 }
 
-func (s *Shell) binaryRowFor(i int) *staticRow { return pooledRow(&s.binaryRows, i) }
+// binaryRowFor returns the slot of list position j. Slots go by position, not by
+// item: the items of a filtered list, the references and the hits are sparse,
+// and two visible ones could share a slot and lose each other's clicks.
+func (s *Shell) binaryRowFor(j int) *staticRow { return pooledRow(&s.binaryRows, j) }
 
 // binaryViewBody handles the clicks of the view's rows, rebuilds its content if
 // the view, listing or filter changed, and returns what draws it.
 func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryView) layout.Widget {
 	info := a.Info
 	// Clicks are read before the items change under the rows.
-	for _, i := range s.binaryShownRows {
-		if !s.binaryRowFor(i).click.Clicked(gtx) || s.binaryKey.view != view || s.binaryKey.seq != a.Seq {
+	for _, j := range s.binaryShownRows {
+		r := s.binaryRowFor(j)
+		i := r.item
+		if !r.click.Clicked(gtx) || s.binaryKey.view != view || s.binaryKey.seq != a.Seq {
 			continue
 		}
 		var err error
@@ -243,7 +248,7 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binar
 	count := fmt.Sprintf("%d shown", n)
 	field, failure := "Filter", s.binaryMsg
 	partial := ""
-	if a.Listing.Truncated {
+	if a.Partial {
 		partial = " · partial listing: only the loaded part is covered"
 	}
 	switch view {
@@ -289,19 +294,23 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binar
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return material.List(s.th.Material, &s.binaryList).Layout(gtx, n, func(gtx layout.Context, j int) layout.Dimensions {
 				i, kind := item(j)
-				return s.layoutBinaryRow(gtx, a, view, i, kind)
+				return s.layoutBinaryRow(gtx, a, view, j, i, kind)
 			})
 		}),
 	)
 }
 
-// layoutBinaryRow draws item i: a string, a symbol, past the symbols an import,
+// layoutBinaryRow draws item i at list position j: a string, a symbol, past the symbols an import,
 // or for references and hits instruction i, with the kind of reference.
-func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryView, i int, kind string) layout.Dimensions {
+func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryView, j, i int, kind string) layout.Dimensions {
 	p := s.th.Palette
 	info := a.Info
-	s.binaryShownRows = append(s.binaryShownRows, i)
-	r := s.binaryRowFor(i)
+	s.binaryShownRows = append(s.binaryShownRows, j)
+	r := s.binaryRowFor(j)
+	if r.item != i {
+		// Nothing left of the previous item is taken for a click on this one.
+		*r = staticRow{index: j, item: i}
+	}
 
 	var addr, text, side string
 	switch {
