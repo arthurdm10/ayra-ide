@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,6 +45,12 @@ func (ts *testShell) command(id app.CommandID) {
 	ts.frame()
 	ts.frame()
 	ts.frame()
+}
+
+func (ts *testShell) settle() {
+	for range 4 {
+		ts.frame()
+	}
 }
 
 // clickLabel clicks the middle of the button that holds label, or the point dx to
@@ -129,7 +136,7 @@ func TestMoveKeepsLiveState(t *testing.T) {
 	for range 2 {
 		ts.command(app.CmdToggleDisasmMain)
 		wantLive(t, ts, 0x401007)
-		if n := s.disasmList.Position; s.disasmMain && n.First > 6 {
+		if n := s.disasmList.Position; n.First != 6 {
 			t.Fatalf("scrolled to %+v", n)
 		}
 	}
@@ -302,15 +309,14 @@ func TestGraphInMain(t *testing.T) {
 	s.disasmFront = true
 	ts.frame()
 	waitGraph(t, ts.ctrl)
-	for name, end := range map[string]func(){
-		"debug session": ts.startDebugSession,
-		"closed binary": func() { ts.ctrl.StopDebug(); ts.command(app.CmdCloseBinary) },
+	for _, end := range []func(){
+		ts.startDebugSession,
+		func() { ts.ctrl.StopDebug(); ts.command(app.CmdCloseBinary) },
 	} {
 		end()
-		ts.frame()
-		ts.command(app.CmdFocusDisassembly)
+		ts.settle()
 		if !s.disasmMain || !s.disasmFront || !ts.focused(&s.mainFocus) {
-			t.Fatalf("%s: main %v front %v focused %v", name, s.disasmMain, s.disasmFront, ts.focused(&s.mainFocus))
+			t.Fatalf("main %v front %v focused %v", s.disasmMain, s.disasmFront, ts.focused(&s.mainFocus))
 		}
 	}
 }
@@ -611,5 +617,96 @@ func TestActiveInspectorTabStaysVisible(t *testing.T) {
 		if i < pos.First || i >= pos.First+pos.Count || (i == pos.First+pos.Count-1 && pos.OffsetLast < 0) {
 			t.Errorf("%d px: the Disasm tab is cut or off screen: %+v", w, pos)
 		}
+	}
+}
+
+// What had the focus in the panel can go away with the binary, or when a
+// session replaces it. The keyboard must stay in the panel.
+func TestFocusSurvivesContentChange(t *testing.T) {
+	starts := map[string]func(*testing.T, *testShell){
+		"graph":  func(t *testing.T, ts *testShell) { ts.command(app.CmdBinaryGraph); waitGraph(t, ts.ctrl) },
+		"search": func(_ *testing.T, ts *testShell) { ts.command(app.CmdBinarySearch) },
+		"goto":   func(_ *testing.T, ts *testShell) { ts.command(app.CmdBinaryGoto) },
+	}
+	changes := map[string]func(*testing.T, *testShell){
+		"session": func(t *testing.T, ts *testShell) { startStoppedWithRichSnap(t, ts, liveSnap(0x401005)) },
+		"closed":  func(_ *testing.T, ts *testShell) { ts.ctrl.CloseBinary() },
+		"palette": func(_ *testing.T, ts *testShell) { ts.command(app.CmdCloseBinary) },
+		"button":  func(_ *testing.T, ts *testShell) { ts.shell.btnCloseBinary.Click() },
+	}
+	for name, start := range starts {
+		for end, change := range changes {
+			for _, inMain := range []bool{true, false} {
+				if end == "palette" && !inMain {
+					continue // the palette hands the focus to the source
+				}
+				t.Run(fmt.Sprintf("%s/%s/main=%v", name, end, inMain), func(t *testing.T) {
+					ts := mainDisasm(t)
+					if !inMain {
+						ts.command(app.CmdToggleDisasmMain)
+					}
+					start(t, ts)
+					ts.settle()
+					change(t, ts)
+					ts.settle()
+					if !ts.focused(ts.shell.disasmTag()) {
+						t.Fatal("focus lost")
+					}
+					if end == "session" {
+						ts.press(key.NameDownArrow, 0)
+						ts.settle()
+						wantLive(t, ts, 0x401006)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The graph takes the keyboard back when the session that hid it ends.
+func TestGraphRegainsFocus(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.command(app.CmdBinaryGraph)
+	waitGraph(t, ts.ctrl)
+	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
+	ts.settle()
+	ts.ctrl.StopDebug()
+	waitUntilTrue(t, "session over", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugIdle })
+	ts.settle()
+	if !ts.shell.cfg.active || !ts.focused(&ts.shell.cfg.tag) {
+		t.Fatalf("graph shown %v, focused %v", ts.shell.cfg.active, ts.focused(&ts.shell.cfg.tag))
+	}
+}
+
+func TestWorkspaceSearchIgnoresHiddenSelection(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.shell.editor.SetCaret(0, 5)
+	if singleLineSelection(ts.shell.editor) == "" {
+		t.Fatal("nothing selected in the source")
+	}
+	ts.command(app.CmdWorkspaceSearch)
+	if got := ts.shell.explorer.searchInput.Text(); got != "" {
+		t.Fatalf("search seeded with %q from the hidden source", got)
+	}
+}
+
+// Focus moves in the frame after the graph went away, so that frame must come
+// without the user doing anything.
+func TestContentChangeRequestsFrame(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.command(app.CmdBinaryGraph)
+	waitGraph(t, ts.ctrl)
+	ts.settle()
+	ts.router.WakeupTime() // reading it clears earlier requests
+	ts.ctrl.CloseBinary()
+	ts.frame()
+	if _, ok := ts.router.WakeupTime(); !ok {
+		t.Fatal("no frame requested")
+	}
+	ts.frame()
+	ts.router.WakeupTime()
+	ts.settle()
+	if _, ok := ts.router.WakeupTime(); ok {
+		t.Fatal("still redrawing")
 	}
 }

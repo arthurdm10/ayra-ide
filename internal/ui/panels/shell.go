@@ -210,9 +210,10 @@ type Shell struct {
 	memList      widget.List
 
 	// Disassembly inspector controls
-	disasmMain      bool   // the panel is a tab of the main panel, not of the inspector
-	disasmFront     bool   // that tab is in front of the source; implies disasmMain
-	seenReveal      uint64 // the last Reveal.Seq seen, applied to the editor or not
+	disasmMain      bool          // the panel is a tab of the main panel, not of the inspector
+	disasmFront     bool          // that tab is in front of the source; implies disasmMain
+	disasmShown     disasmContent // what the last frame drew
+	seenReveal      uint64        // the last Reveal.Seq seen, applied to the editor or not
 	seenStep        lessonStep
 	stripAction     components.TabActionKind // a click on that tab, for the next frame
 	btnDisasmPlace  widget.Clickable         // Open in main, or Dock
@@ -445,6 +446,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.staticFile, s.gotoErr = "", ""
 	}
 	s.syncGraphView(snap) // a debug session or a closed binary ends the graph
+	s.keepDisasmFocus(gtx, snap)
 	s.applyStripAction(gtx)
 	if id := s.paletteChosen; id != "" {
 		s.paletteChosen = ""
@@ -547,6 +549,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// Views and tabs also change while the window is laid out.
 	defer func() {
 		s.syncGraphView(snap)
+		if shown := s.disasmContent(snap); shown != s.disasmShown {
+			s.disasmShown = shown
+			gtx.Execute(op.InvalidateCmd{}) // the next frame runs keepDisasmFocus
+		}
 		if s.focusEditor && !s.modalOpen(snap) {
 			gtx.Execute(op.InvalidateCmd{}) // the next frame moves the focus
 		}
@@ -1174,7 +1180,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.applyFindDecorations()
 		return false
 	case app.CmdWorkspaceSearch:
-		seed := singleLineSelection(s.editor)
+		seed := ""
+		if !s.disasmFront {
+			seed = singleLineSelection(s.editor)
+		}
 		s.explorer.OpenSearch(seed)
 		return false
 	default:

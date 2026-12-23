@@ -126,6 +126,26 @@ func (s *Shell) focusDisasm(gtx layout.Context, tag event.Tag) {
 	gtx.Execute(op.InvalidateCmd{})
 }
 
+// disasmContent tells apart the contents of the disassembly panel that have
+// focus targets of their own.
+type disasmContent struct{ visible, static, graph bool }
+
+func (s *Shell) disasmContent(snap app.StateSnapshot) disasmContent {
+	return disasmContent{s.disasmVisible(), staticDisasmShown(snap), s.cfg.active}
+}
+
+// keepDisasmFocus returns the focus to the disassembly when the graph or field
+// that held it is no longer drawn, as Gio then leaves nothing focused. A graph
+// that comes back in the main panel takes the focus from the panel itself.
+func (s *Shell) keepDisasmFocus(gtx layout.Context, snap app.StateSnapshot) {
+	if !s.disasmVisible() || s.lastPanel != s.disasmPanel() || s.modalOpen(snap) {
+		return
+	}
+	if gtx.Focused(nil) || (s.disasmFront && s.cfg.active && gtx.Focused(&s.mainFocus)) {
+		s.focusPanel(gtx, s.disasmPanel())
+	}
+}
+
 // disasmTag is the focus target of the disassembly panel itself. The inspector
 // keeps its own while the panel is in the main panel.
 func (s *Shell) disasmTag() event.Tag {
