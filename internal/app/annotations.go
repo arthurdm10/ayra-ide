@@ -162,6 +162,8 @@ func (c *Controller) installWatches(gen uint64) {
 		if err != nil && (errors.Is(err, debug.ErrNotActive) || refusedWhileRunning(err)) {
 			return
 		}
+		// The list is read and stored under watchSyncMu, as in syncWatchpoints.
+		c.watchSyncMu.Lock()
 		var list []debug.Watchpoint
 		if err == nil {
 			list = dbg.Watchpoints()
@@ -169,6 +171,7 @@ func (c *Controller) installWatches(gen uint64) {
 		c.mu.Lock()
 		if !live() {
 			c.mu.Unlock()
+			c.watchSyncMu.Unlock()
 			return
 		}
 		c.debugAnn.watches, c.debugAnn.watchLines = c.debugAnn.watches[1:], c.debugAnn.watchLines[1:]
@@ -179,6 +182,7 @@ func (c *Controller) installWatches(gen uint64) {
 			c.appendLogLocked(fmt.Sprintf("[watch] added #%d %s (WATCH, line %d)", wp.ID, wp.Wrapped, line))
 		}
 		c.mu.Unlock()
+		c.watchSyncMu.Unlock()
 		c.notify()
 	}
 }

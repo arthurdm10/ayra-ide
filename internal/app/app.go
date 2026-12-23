@@ -293,6 +293,7 @@ type Controller struct {
 	debugBuiltPath string
 	debugRoot      string
 	bpSyncMu       sync.Mutex // orders breakpoint updates sent to the engine
+	watchSyncMu    sync.Mutex // makes reading the engine's watchpoint list and storing it one step; taken before mu
 
 	// console is the terminal of the live Run or Debug session, where
 	// console input goes. While runCancel is non-nil it belongs to the Run or

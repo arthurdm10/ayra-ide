@@ -8,6 +8,21 @@ import (
 	"asm-ide/internal/debug"
 )
 
+// syncWatchpoints publishes dbg's watchpoint list for the session gen.
+// Watchpoint changes run in their own goroutines; without watchSyncMu one that
+// read the list earlier could store it after a newer one and drop a watchpoint
+// from the panel.
+func (c *Controller) syncWatchpoints(dbg debug.Engine, gen uint64) {
+	c.watchSyncMu.Lock()
+	defer c.watchSyncMu.Unlock()
+	list := dbg.Watchpoints()
+	c.mu.Lock()
+	if !c.closed && c.debugGen == gen {
+		c.watchpoints = list
+	}
+	c.mu.Unlock()
+}
+
 // AddWatchpoint asynchronously installs a typed hardware watchpoint on the
 // active debug session and refreshes the controller's watchpoint list.
 func (c *Controller) AddWatchpoint(expr string, width int, kind debug.WatchKind) {
@@ -34,12 +49,7 @@ func (c *Controller) AddWatchpoint(expr string, width int, kind debug.WatchKind)
 			}
 			return
 		}
-		list := dbg.Watchpoints()
-		c.mu.Lock()
-		if !c.closed && c.debugGen == gen {
-			c.watchpoints = list
-		}
-		c.mu.Unlock()
+		c.syncWatchpoints(dbg, gen)
 		c.AppendLog(fmt.Sprintf("[watch] added #%d %s", wp.ID, wp.Wrapped))
 		c.notify()
 	})
@@ -61,12 +71,7 @@ func (c *Controller) RemoveWatchpoint(id int) {
 			c.AppendLog("[watch] " + err.Error())
 			return
 		}
-		list := dbg.Watchpoints()
-		c.mu.Lock()
-		if !c.closed && c.debugGen == gen {
-			c.watchpoints = list
-		}
-		c.mu.Unlock()
+		c.syncWatchpoints(dbg, gen)
 		c.AppendLog(fmt.Sprintf("[watch] removed #%d", id))
 		c.notify()
 	})
@@ -90,12 +95,7 @@ func (c *Controller) ClearWatchpoints() {
 		for _, wp := range cur {
 			_ = dbg.RemoveWatchpoint(wp.ID)
 		}
-		list := dbg.Watchpoints()
-		c.mu.Lock()
-		if !c.closed && c.debugGen == gen {
-			c.watchpoints = list
-		}
-		c.mu.Unlock()
+		c.syncWatchpoints(dbg, gen)
 		c.notify()
 	})
 	c.mu.Unlock()

@@ -108,6 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Watchpoints added or removed in quick succession all appear in the Watchpoints panel; one could be missing until the next change.
 - `Run Testcases` passes the project's `args`, can be ended with `Stop`, and accepts `"tests_dir": "."`; long lines in its verdicts are cut to the text around the difference.
 - `--headless` and `--dump`: stdin comes from a file, so reading past its end returns 0 every time; `--until-exit` goes straight to the exit (including `int 0x80`) and keeps the program's output; a rejected resume is reported at once.
 - `--grade` grades symlinked and upper-case file names, prints the whole build log of a failed build, and cleans up on `Ctrl+C` or `SIGTERM`.
