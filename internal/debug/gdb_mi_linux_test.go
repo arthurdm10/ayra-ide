@@ -3537,11 +3537,11 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 	// ended at the end of the log.
 	t.Run("a refused command is not a backward run", func(t *testing.T) {
 		eng, ch, _ := recorded(t)
-		stepWait(t, ch, eng.StepInstruction)
+		end := stepWait(t, ch, eng.StepInstruction)
 		stepWait(t, ch, eng.ReverseStepInstruction)
 		stepWait(t, ch, eng.ReverseStepInstruction)
-		if snap := stepWait(t, ch, eng.Continue); snap.StopReason != "no-history" {
-			t.Fatalf("continue = %q, want the end of the log", snap.StopReason)
+		if snap := stepWait(t, ch, eng.Continue); snap.RIP != end.RIP {
+			t.Fatalf("continue stopped at %#x, want the end of the log %#x", snap.RIP, end.RIP)
 		}
 		if err := eng.EvalConsole("reverse-foo"); err == nil {
 			t.Fatal("reverse-foo was accepted")
