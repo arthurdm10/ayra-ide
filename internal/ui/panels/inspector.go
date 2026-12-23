@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -529,14 +530,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		tabs = slices.Delete(tabs, i, i+1)
 	}
 	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
-	// active tab into view when a command (not a click) selected it.
+	// active tab into view when it changes, or when the strip gets another width.
 	s.inspectorTabs.Axis = layout.Horizontal
-	if pos := s.inspectorTabs.Position; s.activeInspectorTab != s.tabsShown {
-		s.tabsShown = s.activeInspectorTab
-		if i := tabIndex(tabs, s.activeInspectorTab); i < pos.First || i >= pos.First+pos.Count {
-			s.inspectorTabs.ScrollTo(i)
-		}
-	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
@@ -546,12 +541,22 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
+						dims := s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
 							t := tabs[i]
 							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
 							})
 						})
+						if width := gtx.Constraints.Max.X; s.activeInspectorTab != s.tabsShown || width != s.tabsWidth {
+							s.tabsShown, s.tabsWidth = s.activeInspectorTab, width
+							i, pos := tabIndex(tabs, s.activeInspectorTab), s.inspectorTabs.Position
+							last := pos.First + pos.Count - 1
+							if i < pos.First || i > last || (i == pos.First && pos.Offset > 0) || (i == last && pos.OffsetLast < 0) {
+								s.inspectorTabs.ScrollTo(i)
+								gtx.Execute(op.InvalidateCmd{})
+							}
+						}
+						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if s.activeInspectorTab != inspectorTabDisasm {

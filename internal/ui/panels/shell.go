@@ -138,6 +138,7 @@ type Shell struct {
 	// Inspector controls
 	activeInspectorTab inspectorTab
 	tabsShown          inspectorTab // last active tab the strip scrolled to
+	tabsWidth          int          // width of the strip then
 	inspectorTabs      layout.List
 	btnRegFormat       widget.Clickable
 	btnRegZebra        widget.Clickable

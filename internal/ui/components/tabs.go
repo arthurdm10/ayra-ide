@@ -83,8 +83,8 @@ func (tb *TabBar) scrollToReveal(items []TabItem) {
 	}
 	i := slices.IndexFunc(items, func(it TabItem) bool { return it.ID == tb.reveal })
 	tb.reveal = ""
-	if pos := &tb.list.Position; i >= 0 && (i <= pos.First || i >= pos.First+pos.Count-1) {
-		pos.First, pos.Offset, pos.BeforeEnd = i, 0, true
+	if pos := tb.list.Position; i >= 0 && (i <= pos.First || i >= pos.First+pos.Count-1) {
+		tb.list.ScrollTo(i)
 	}
 }
 

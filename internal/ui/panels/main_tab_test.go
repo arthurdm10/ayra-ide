@@ -595,3 +595,21 @@ func TestEscapeInMainDisasm(t *testing.T) {
 		t.Fatalf("from the listing: front %v, main %v, editor focused %v", s.disasmFront, s.disasmMain, ts.focused(s.editor))
 	}
 }
+
+// Open in main takes room from the inspector's strip when Disasm is chosen.
+func TestActiveInspectorTabStaysVisible(t *testing.T) {
+	for _, w := range []int{900, 1280} {
+		ts := newTestShell(t, nil)
+		ts.w, ts.h = w, 650
+		ts.frame()
+		ts.shell.activeInspectorTab = inspectorTabDisasm
+		for range 4 {
+			ts.frame()
+		}
+		pos := ts.shell.inspectorTabs.Position
+		i := int(inspectorTabDisasm)
+		if i < pos.First || i >= pos.First+pos.Count || (i == pos.First+pos.Count-1 && pos.OffsetLast < 0) {
+			t.Errorf("%d px: the Disasm tab is cut or off screen: %+v", w, pos)
+		}
+	}
+}
