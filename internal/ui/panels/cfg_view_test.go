@@ -2,6 +2,7 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,46 +132,71 @@ func TestCFGViewHitTest(t *testing.T) {
 	var router input.Router
 	frame := cfgFrame(shell, &router, a)
 
+	// Scrolled cases use a canvas smaller than the graph at every zoom, so that
+	// the wheel has somewhere to go. Shift+wheel reaches the view as a horizontal
+	// scroll: the window backend swaps the axes.
+	var ops op.Ops
+	var size image.Point
+	draw := func() {
+		ops.Reset()
+		shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, size.X, size.Y), a)
+		router.Frame(&ops)
+	}
+	scrolls := []f32.Point{{}, f32.Pt(0, 80), f32.Pt(60, 0)} // times the zoom
 	for _, zoom := range []float32{0.5, 1, 1.5} {
-		for _, scroll := range []float32{0, 40} {
+		for _, scroll := range scrolls {
+			scroll = scroll.Mul(zoom)
+			size = image.Pt(150, 150)
+			if scroll == (f32.Point{}) {
+				size = image.Pt(500, 600)
+			}
 			shell.cfg.zoom = zoom
-			frame()
-			frame()
-			if scroll != 0 {
-				before := shell.cfg.off
-				router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(5, 5), Scroll: f32.Pt(0, scroll)})
-				frame()
-				frame()
-				if zoom == 1.5 && shell.cfg.off == before && shell.cfg.size.Y > 600 {
-					t.Fatalf("zoom %v: the wheel did not scroll", zoom)
+			draw()
+			shell.cfg.off = f32.Point{}
+			draw()
+			if scroll != (f32.Point{}) {
+				var mods key.Modifiers
+				if scroll.X != 0 {
+					mods = key.ModShift
+				}
+				router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(5, 5), Scroll: scroll, Modifiers: mods})
+				draw()
+				draw()
+				if shell.cfg.off != scroll {
+					t.Fatalf("zoom %v: offset %v after scrolling %v", zoom, shell.cfg.off, scroll)
 				}
 			}
-			last := len(g.Blocks) - 1
-			for _, b := range []int{0, last} {
-				block := g.Blocks[b]
+			clicks := 0
+			for b, block := range g.Blocks {
 				for row := range g.LineCount(b) {
 					_, insn := g.Line(b, row)
-					if insn < 0 {
-						continue
-					}
-					at := shell.cfg.screen(float32(block.X)+3, float32(block.Y+row)+0.5)
-					if at.X < 0 || at.Y < 0 || at.X >= 500 || at.Y >= 600 {
+					left := shell.cfg.screen(float32(block.X), float32(block.Y+row)+0.5)
+					// Just inside the block, or the canvas edge when it starts before it.
+					at := f32.Pt(max(left.X, 0)+1, left.Y)
+					right := shell.cfg.screen(float32(block.X+block.W), 0).X
+					if insn < 0 || at.X >= min(right, float32(size.X)) || at.Y < 0 || at.Y >= float32(size.Y) {
 						continue
 					}
 					ctrl.SelectInsn((insn + 1) % len(a.Listing.Insns))
 					click(&router, at)
-					frame()
-					frame() // the release follows the focus command of the press
+					draw()
+					draw() // the release follows the focus command of the press
 					if got := ctrl.Snapshot().Analysis.Selected; got != insn {
 						t.Fatalf("zoom %v scroll %v block %d row %d: selected %d, want %d", zoom, scroll, b, row, got, insn)
 					}
+					clicks++
 				}
+			}
+			if clicks == 0 {
+				t.Fatalf("zoom %v scroll %v: no line was clicked", zoom, scroll)
 			}
 		}
 	}
 
 	// A drag pans and selects nothing.
 	shell.cfg.zoom = 1.5
+	frame()
+	shell.cfg.off = f32.Point{} // the last scroll may have left no room to drag
 	frame()
 	ctrl.SelectInsn(0)
 	before := shell.cfg.off
