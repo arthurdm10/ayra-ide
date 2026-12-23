@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"debug/elf"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,10 @@ const (
 // ErrNotELF reports a file that does not start with the ELF magic, so callers
 // can tell "wrong kind of file" from a broken or unreadable binary.
 var ErrNotELF = errors.New("not an ELF file")
+
+// elf.Open reads the section name table itself and would expand it to whatever
+// size the file claims, so such a file is refused before it gets there.
+var errCompressedNames = errors.New("malformed ELF: compressed section name table")
 
 // DisasmOptions selects what to decode. The zero value is the whole file in AT&T syntax.
 type DisasmOptions struct {
@@ -233,10 +238,12 @@ func sanitize(s string) string {
 	}, s)
 }
 
-// IsELF reports whether path is a regular file starting with the ELF magic. It
-// is false on any error. It never opens FIFOs or devices, which could block.
+// IsELF reports whether path is a regular file starting with the ELF magic, even
+// a malformed one. It is false if the file cannot be read. It never opens FIFOs
+// or devices, which could block.
 func IsELF(path string) bool {
-	return checkELF(path) == nil
+	err := checkELF(path)
+	return err == nil || errors.Is(err, errCompressedNames)
 }
 
 func checkELF(path string) error {
@@ -259,7 +266,69 @@ func checkELF(path string) error {
 	if string(magic) != elf.ELFMAG {
 		return fmt.Errorf("%s: %w", sanitize(path), ErrNotELF)
 	}
+	if compressedNames(f) {
+		return fmt.Errorf("%s: %w", sanitize(path), errCompressedNames)
+	}
 	return nil
+}
+
+// compressedNames reports whether the section name table's header has
+// SHF_COMPRESSED. Headers it cannot read are left for elf.Open to reject.
+func compressedNames(r io.ReaderAt) bool {
+	var h [64]byte
+	n, _ := r.ReadAt(h[:], 0) // an ELF32 header is shorter
+	wide := elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS64
+	var order binary.ByteOrder = binary.LittleEndian
+	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
+		order = binary.BigEndian
+	}
+	var shoff uint64
+	var entsize, index, size, linkAt int
+	if wide {
+		if n < 64 {
+			return false
+		}
+		shoff = order.Uint64(h[0x28:])
+		entsize, index = int(order.Uint16(h[0x3a:])), int(order.Uint16(h[0x3e:]))
+		size, linkAt = 64, 0x28
+	} else {
+		if n < 52 {
+			return false
+		}
+		shoff = uint64(order.Uint32(h[0x20:]))
+		entsize, index = int(order.Uint16(h[0x2e:])), int(order.Uint16(h[0x32:]))
+		size, linkAt = 40, 0x18
+	}
+	section := func(i int) []byte {
+		b := make([]byte, size)
+		if _, err := r.ReadAt(b, int64(shoff)+int64(i)*int64(entsize)); err != nil {
+			return nil
+		}
+		return b
+	}
+	if shoff == 0 || index == int(elf.SHN_UNDEF) {
+		return false
+	}
+	if index == int(elf.SHN_XINDEX) { // the real index is in section 0
+		first := section(0)
+		if first == nil {
+			return false
+		}
+		if index = int(order.Uint32(first[linkAt:])); index == int(elf.SHN_UNDEF) {
+			return false
+		}
+	}
+	names := section(index)
+	if names == nil {
+		return false
+	}
+	var flags uint64
+	if wide {
+		flags = order.Uint64(names[8:])
+	} else {
+		flags = uint64(order.Uint32(names[8:]))
+	}
+	return elf.SectionFlag(flags)&elf.SHF_COMPRESSED != 0
 }
 
 // mayExpand reports whether debug/elf would decompress s when reading it, to
@@ -271,7 +340,8 @@ func mayExpand(s *elf.Section) bool {
 
 // openELF is elf.Open with every section that may expand made empty, so that no
 // later call reads it: by type it is no longer found, and its data is an error.
-// It does not cover the section name table, which elf.Open reads itself.
+// It does not cover the section name table, which elf.Open reads itself: call
+// checkELF first for a file that is not the IDE's own.
 func openELF(path string) (*elf.File, error) {
 	f, err := elf.Open(path)
 	if err != nil {

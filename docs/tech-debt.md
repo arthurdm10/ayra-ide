@@ -187,9 +187,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `SymbolAt` and `FuncRange` answer for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name.
 - **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.
 
-## A compressed section name table is still expanded
+## The debugger expands compressed ELF sections
 
-- **Where:** `internal/toolchain/disasm.go` (`openELF`), `internal/debug/elfsyms.go`.
-- **What was done (Milestone 14):** `openELF` empties every compressed section so that reading a file's metadata cannot expand it.
-- **Ceiling:** `elf.Open` reads the section name table itself, before `openELF` runs, so a small file whose `.shstrtab` is marked compressed can still make it allocate gigabytes. `internal/debug` opens binaries with plain `elf.Open` and has no guard at all.
-- **Upgrade path:** read the ELF header before `elf.Open` and reject a compressed section name table; share the guard with `internal/debug`.
+- **Where:** `internal/debug/elfsyms.go`.
+- **What was done (Milestone 14):** `internal/toolchain` refuses a compressed section name table and empties every other compressed section, so that reading a file's metadata cannot expand it.
+- **Ceiling:** `internal/debug` opens binaries with plain `elf.Open`, so a small hostile file can make it allocate gigabytes.
+- **Upgrade path:** share both checks with `internal/debug` before it debugs files the IDE did not build.
