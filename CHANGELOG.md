@@ -7,8 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
+- The live disassembly has a selected instruction, moved by a click or `Up` / `Down` and reset to the current instruction at each stop.
 - Debug Binary: run an opened x86-64 executable or PIE under GDB, stripped or not, from the listing's header or `binary.debug`, after confirming (ASM-IDE does not sandbox it). It asks again when the file's size or modification time changes. Breakpoints on listing rows, an arrow on the current instruction in the listing and the graph, run to and set next instruction, and the live GDB window outside the file.
-- Control-flow graph: the **Graph** view of the static Disasm tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom, keyboard navigation and an expanded mode in place of the editor. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
+- Control-flow graph: the **Graph** view of the static Disasm tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom and keyboard navigation. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
 - Cross-references and search in the static disassembly: the **References** view lists what calls, jumps or refers to the selected instruction, and `Search Disassembly…` (`binary.search`) finds instruction text or a byte pattern (`hex:0f ?? 05`). See `docs/binary-analysis.md`.
 - Static disassembly: while no debug session is active, the Disasm tab lists your last build or an opened binary (`Open Binary…`, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
 - Binary overview, symbols and strings: a view strip in the static Disasm tab shows the file type, linkage, needed libraries, build ID and PIE / NX / RELRO / canary, and filterable symbol, import and string lists that jump to the listing. Referenced strings appear beside their instructions.
@@ -96,6 +98,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- `Up` / `Down` in the live disassembly move the selection instead of scrolling.
 - `run <args>`, `set args`, redirections and `file` typed in the GDB console no longer take effect, for source builds as well as opened binaries: the program always starts with the session's file, the `args` of `.asmide.json` (source builds only) and the **Program Input** row.
 - UI icon glyphs (toolbar Run/Debug/Stop, Explorer refresh/cancel/folder chevrons, tab close/new/dirty dot, Settings arrows/steppers, and changed-register marker) now render as vector Material Design icons via Gio `widget.Icon` instead of font glyphs, avoiding missing-glyph boxes.
 - Built-in theme colors adjusted to meet WCAG 2.2 contrast; a test now enforces it.

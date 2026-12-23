@@ -6,6 +6,10 @@ Record and Replay, the floating-point control rows, and source-comment annotatio
 
 For a program built from source, arguments come from `args` in [`.asmide.json`](configuration.md#project-configuration-asmidejson); an opened binary gets none. Input comes from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
 
+## Live disassembly
+
+While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
+
 ## Debugging an opened binary
 
 **Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.

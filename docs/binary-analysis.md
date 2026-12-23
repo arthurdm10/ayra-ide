@@ -2,6 +2,12 @@
 
 While no debug session is active, the **Disasm** inspector tab shows a static disassembly made with `objdump` (binutils). Listing a file only reads it: nothing is run until you choose [Debug Binary](#debug-binary) and agree. During a session of your source the tab shows the live GDB window instead.
 
+## In the main panel
+
+**Open in main**, beside the inspector's **Copy** button while the Disasm tab is shown, moves the whole panel to a **Disassembly** tab after your source tabs. Stack, Memory and the other inspector tabs stay beside it. **Dock**, the tab's close icon and `Ctrl+W` move it back; none of them closes the binary or a file. `Move Disassembly to/from Main Panel` (`view.toggleDisasmMain`) does the same from the Command Palette. Every session starts with the panel in the inspector.
+
+Selecting a source tab, opening a file or following a definition brings the source to the front and leaves the Disassembly tab open. A debugger stop does not. See [shortcuts.md](shortcuts.md#disassembly-in-the-main-panel) for the keys.
+
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
@@ -13,7 +19,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the tab shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
+The strip under the header switches what the panel shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -70,7 +76,7 @@ The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.gra
 | `via indirect jump` | a block that no edge reaches |
 | last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
 
-Scroll with the wheel (`Shift`+wheel sideways) or drag. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. **Expand** draws the graph in place of the editor, whose text is left as it is, until **Collapse** or `Escape`.
+Scroll with the wheel (`Shift`+wheel sideways) or drag. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
 
 Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
 

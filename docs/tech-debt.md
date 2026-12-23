@@ -277,12 +277,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** a file without section headers has none, so calls and jumps through a slot end as `indirect jump: targets unknown` or are not named.
 - **Upgrade path:** read the relocations through `PT_DYNAMIC`.
 
-## The expanded graph hides the editor until collapsed
+## The graph canvas has no paging keys
 
-- **Where:** `internal/ui/panels/cfg_view.go` and `shell.go`.
-- **What was done (Milestone 14):** the graph takes the editor's place until `Escape`, **Collapse**, another view or a debug session.
-- **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it. `Escape` in the explorer prompt or the console collapses the graph before it acts there. The canvas has no `PgUp`, `PgDn`, `Home`, `End` or sideways keys.
-- **Upgrade path:** collapse when the active editor tab or caret is changed from outside.
+- **Where:** `internal/ui/panels/cfg_view.go`.
+- **What was done (Milestone 14):** `Up` / `Down` move the selection and the canvas follows it; the wheel and dragging scroll.
+- **Ceiling:** the canvas has no `PgUp`, `PgDn`, `Home`, `End` or sideways keys.
+- **Upgrade path:** move the view by a canvas height or width on those keys.
 
 ## The debugger does not check the section name table
 
@@ -304,10 +304,3 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
 - **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. The ABI checker stays off after the hop, without saying so.
 - **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
-
-## Leaving the file collapses the expanded graph
-
-- **Where:** `internal/ui/panels/cfg_view.go` (`syncGraphView`).
-- **What was done (Milestone 14, Task 10):** while a binary session is paused outside the file, the Disasm tab shows the live window, so the graph is closed as it is for any other view. An expanded graph returns to the inspector and is not expanded again when the program comes back.
-- **Ceiling:** stepping into a library from the expanded graph costs one press of Expand.
-- **Upgrade path:** remember the expanded state for the length of the session.

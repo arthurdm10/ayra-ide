@@ -113,16 +113,30 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 
 ## Contextual keys
 
-- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Two views of a static disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas none of these keys scroll.
+- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas none of these keys scroll.
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
-- `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around.
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around. The Disassembly tab, when it is in the main panel, comes last.
 - In the static disassembly **Listing**, `↑` / `↓` move the selected instruction and `Enter` follows its call, jump or reference.
-- In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` collapses an expanded graph, then returns to the listing; `PgUp` `PgDn` `Home` `End` do nothing there. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
+- In the live disassembly of a debug session, `↑` / `↓` move the selected instruction instead of scrolling. Each stop selects the current instruction.
+- In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` returns to the listing; `PgUp` `PgDn` `Home` `End` do nothing there. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - In the question **Debug Binary** asks, focus starts on **Cancel** and only `Escape` acts as a shortcut. In the listing of an opened binary, `Tab` reaches the row's breakpoint column and, while paused, its set-next-instruction and run-to buttons.
 - `Ctrl+Space` triggers code completion manually at the caret.
-- `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
+- `Escape` returns focus to the main panel from any other, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
+
+## Disassembly in the main panel
+
+While the **Disassembly** tab is in front of the source (see [binary-analysis.md](binary-analysis.md#in-the-main-panel)), commands never act on the source behind it:
+
+| Command | Acts on |
+| --- | --- |
+| Toggle Breakpoint | the selected instruction |
+| Run to Cursor, Set Next Instruction | the selected instruction, while the program is paused |
+| Find in File | Search Disassembly, in a static listing |
+| Edit or Enable/Disable Breakpoint, Run Through This Line, Replace, Rename Symbol, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
+
+In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` moves the panel back to the inspector. The panel takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
 
 ## Gutter markers
 
