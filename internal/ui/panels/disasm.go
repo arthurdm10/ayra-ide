@@ -8,10 +8,13 @@ import (
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
 	"asm-ide/internal/ui/components"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -30,6 +33,84 @@ func (s *Shell) rowMark(gtx layout.Context, show bool, col color.NRGBA, name str
 	dims := components.Mark(gtx, components.IconPlay, s.th.Section(config.SectionEditor).LineHeight, col, name)
 	dims.Size.X = w
 	return dims
+}
+
+// liveStopKey identifies the stop on display: a live one by its number, a past
+// one by its place in the history. RIP would not do, as a loop stops at the same
+// address again.
+type liveStopKey struct {
+	seq    uint64
+	cursor int
+}
+
+// syncLiveSelection selects the current instruction at each stop on display, and
+// drops a selection whose address a refresh took out of the window. The address
+// is kept rather than the row, because rows move when the window is reloaded.
+func (s *Shell) syncLiveSelection(snap app.StateSnapshot) {
+	switch snap.DebugState {
+	case app.DebugIdle:
+		s.liveSelOK, s.liveStop = false, liveStopKey{}
+	case app.DebugStopped:
+		if stop := (liveStopKey{snap.StopSeq, snap.HistoryCursor}); stop != s.liveStop {
+			s.liveStop = stop
+			s.selectLive(snap.Debug.RIP)
+			s.liveScroll = true
+		} else if _, ok := s.liveSelected(snap); !ok {
+			s.liveSelOK = false
+		}
+	}
+}
+
+func (s *Shell) selectLive(addr uint64) { s.liveSel, s.liveSelOK = addr, true }
+
+// liveSelected returns the row of the selected instruction in the live window.
+func (s *Shell) liveSelected(snap app.StateSnapshot) (int, bool) {
+	if !s.liveSelOK {
+		return 0, false
+	}
+	i := slices.IndexFunc(snap.Debug.Disasm, func(l debug.DisasmLine) bool { return l.Address == s.liveSel })
+	return max(i, 0), i >= 0
+}
+
+// liveKeys moves the live selection with Up and Down while the panel itself holds
+// focus. As staticKeys, it runs before the panel's scroll keys.
+func (s *Shell) liveKeys(gtx layout.Context, snap app.StateSnapshot) {
+	lines, pos := snap.Debug.Disasm, s.disasmList.Position
+	sel, ok := s.liveSelected(snap)
+	for {
+		ev, more := gtx.Event(
+			key.Filter{Focus: &s.subFocus, Name: key.NameUpArrow},
+			key.Filter{Focus: &s.subFocus, Name: key.NameDownArrow},
+		)
+		if !more {
+			return
+		}
+		ke, isKey := ev.(key.Event)
+		if !isKey || ke.State != key.Press || len(lines) == 0 {
+			continue
+		}
+		switch {
+		case !ok:
+			sel, ok = pos.First, true
+		case ke.Name == key.NameUpArrow:
+			sel--
+		default:
+			sel++
+		}
+		sel = max(0, min(sel, len(lines)-1))
+		s.selectLive(lines[sel].Address)
+		scrollToSelection(&s.disasmList, pos, sel)
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+// scrollToSelection keeps row sel fully inside list, which was last drawn at pos.
+func scrollToSelection(list *widget.List, pos layout.Position, sel int) {
+	if sel <= pos.First {
+		list.ScrollTo(sel)
+	} else if sel >= pos.First+pos.Count-1 {
+		list.ScrollTo(max(sel-pos.Count+2, 0))
+	}
 }
 
 func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -57,14 +138,19 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 
 	// Ensure per-row clickable slices match line count.
 	for len(s.disasmBPRows) < len(lines) {
+		s.disasmRows = append(s.disasmRows, widget.Clickable{})
 		s.disasmBPRows = append(s.disasmBPRows, widget.Clickable{})
 		s.disasmAddrRows = append(s.disasmAddrRows, widget.Clickable{})
 		s.disasmRunRows = append(s.disasmRunRows, widget.Clickable{})
 		s.disasmSetPCRows = append(s.disasmSetPCRows, widget.Clickable{})
 	}
 
-	// Auto-scroll to RIP when it changes.
-	if snap.Debug.RIP != 0 && snap.Debug.RIP != s.lastDisasmRIP {
+	s.liveKeys(gtx, snap)
+	sel, selected := s.liveSelected(snap)
+
+	// Auto-scroll to RIP when it changes, and at every stop.
+	if snap.Debug.RIP != 0 && (snap.Debug.RIP != s.lastDisasmRIP || s.liveScroll) {
+		s.liveScroll = false
 		s.lastDisasmRIP = snap.Debug.RIP
 		for i, dl := range lines {
 			if dl.Address == snap.Debug.RIP {
@@ -111,98 +197,114 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 				hasBP := slices.Contains(snap.Debug.BreakpointAddrs, dl.Address)
 				isRIP := dl.Address == snap.Debug.RIP
 
-				bg := p.PanelBg
+				bg, addrColor, sideColor := p.PanelBg, p.LineNum, p.TextMuted
 				if snap.ZebraRows && i%2 == 1 {
 					bg = p.HeaderBg
 				}
-				if isRIP {
-					bg = p.ActiveRIPBg
+				marker, weight := " ", font.Normal
+				if selected && i == sel {
+					// As in the static listing: only Text is contrast-checked here.
+					bg, addrColor, sideColor = p.ActiveLineBg, p.Text, p.Text
+					marker, weight = "›", font.Bold
 				}
-
-				weight := font.Normal
 				if isRIP {
+					bg, addrColor, sideColor = p.ActiveRIPBg, p.Text, p.Text
 					weight = font.Bold
 				}
 
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						return fillMinRect(gtx, bg)
-					},
-					func(gtx layout.Context) layout.Dimensions {
-						gtx = fullWidth(gtx)
-						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								// BP gutter toggle
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									mark := " "
-									fg := p.TextMuted
-									if hasBP {
-										mark = "●"
-										fg = p.BreakpointDot
-									}
-									return s.disasmBPRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				row := func(gtx layout.Context) layout.Dimensions {
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							return fillMinRect(gtx, bg)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							gtx = fullWidth(gtx)
+							return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									// BP gutter toggle
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										mark := " "
+										fg := p.TextMuted
+										if hasBP {
+											mark = "●"
+											fg = p.BreakpointDot
+										}
+										return s.disasmBPRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
+											l := s.th.Label(config.SectionEditor, font.Bold, mark)
+											l.Color = fg
+											return l.Layout(gtx)
+										})
+									}),
+									// Selection marker
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
-										l := s.th.Label(config.SectionEditor, font.Bold, mark)
-										l.Color = fg
+										l := s.th.Label(config.SectionEditor, font.Bold, marker)
+										l.Color = p.Text
 										return l.Layout(gtx)
-									})
-								}),
-								// RIP marker
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.rowMark(gtx, isRIP, p.Warning, "Current instruction")
-								}),
-								// Clickable hex address
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.disasmAddrRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										l := s.th.Label(config.SectionEditor, font.Normal, fmt.Sprintf("0x%x  ", dl.Address))
-										l.Color = p.LineNum
+									}),
+									// RIP marker
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.rowMark(gtx, isRIP, p.Warning, "Current instruction")
+									}),
+									// Clickable hex address
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.disasmAddrRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											l := s.th.Label(config.SectionEditor, font.Normal, fmt.Sprintf("0x%x  ", dl.Address))
+											l.Color = addrColor
+											return l.Layout(gtx)
+										})
+									}),
+									// Instruction text. It shares the row with the opcodes and is cut,
+									// not wrapped: a library's long addresses leave it little room.
+									layout.Flexed(0.65, func(gtx layout.Context) layout.Dimensions {
+										l := s.th.Label(config.SectionEditor, weight, dl.Text)
+										l.Color = p.Text
+										l.MaxLines = 1
 										return l.Layout(gtx)
-									})
-								}),
-								// Instruction text. It shares the row with the opcodes and is cut,
-								// not wrapped: a library's long addresses leave it little room.
-								layout.Flexed(0.65, func(gtx layout.Context) layout.Dimensions {
-									l := s.th.Label(config.SectionEditor, weight, dl.Text)
-									l.Color = p.Text
-									l.MaxLines = 1
-									return l.Layout(gtx)
-								}),
-								// Opcodes (subtle)
-								layout.Flexed(0.35, func(gtx layout.Context) layout.Dimensions {
-									l := s.th.Label(config.SectionEditor, font.Normal, dl.Opcodes+" ")
-									l.Color = p.TextMuted
-									l.MaxLines = 1
-									return l.Layout(gtx)
-								}),
-								// Set PC and Run-to-address buttons when paused
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if snap.DebugState != app.DebugStopped {
-										return layout.Dimensions{}
-									}
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return s.disasmSetPCRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-													// Not "↦": the built-in font has no such glyph.
-													l := s.th.Label(config.SectionEditor, font.Bold, "|→")
-													l.Color = p.Warning
+									}),
+									// Opcodes (subtle)
+									layout.Flexed(0.35, func(gtx layout.Context) layout.Dimensions {
+										l := s.th.Label(config.SectionEditor, font.Normal, dl.Opcodes+" ")
+										l.Color = sideColor
+										l.MaxLines = 1
+										return l.Layout(gtx)
+									}),
+									// Set PC and Run-to-address buttons when paused
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if snap.DebugState != app.DebugStopped {
+											return layout.Dimensions{}
+										}
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return s.disasmSetPCRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														// Not "↦": the built-in font has no such glyph.
+														l := s.th.Label(config.SectionEditor, font.Bold, "|→")
+														l.Color = p.Warning
+														return l.Layout(gtx)
+													})
+												})
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return s.disasmRunRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													l := s.th.Label(config.SectionEditor, font.Bold, "→")
+													l.Color = p.Accent
 													return l.Layout(gtx)
 												})
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return s.disasmRunRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												l := s.th.Label(config.SectionEditor, font.Bold, "→")
-												l.Color = p.Accent
-												return l.Layout(gtx)
-											})
-										}),
-									)
-								}),
-							)
-						})
-					},
-				)
+											}),
+										)
+									}),
+								)
+							})
+						},
+					)
+				}
+				dims := s.disasmRows[i].Layout(gtx, row)
+				if gtx.Focused(&s.disasmRows[i]) {
+					strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+				}
+				return dims
 			})
 		}),
 	)

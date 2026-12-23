@@ -146,11 +146,7 @@ func (s *Shell) staticKeys(gtx layout.Context, a app.Analysis) {
 			}
 			sel = max(0, min(sel, len(a.Listing.Insns)-1))
 			s.ctrl.SelectInsn(sel)
-			if sel <= pos.First {
-				s.staticList.ScrollTo(sel)
-			} else if sel >= pos.First+pos.Count-1 {
-				s.staticList.ScrollTo(max(sel-pos.Count+2, 0))
-			}
+			scrollToSelection(&s.staticList, pos, sel)
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}

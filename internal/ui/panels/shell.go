@@ -212,6 +212,11 @@ type Shell struct {
 	btnDisasmSyntax widget.Clickable
 	disasmList      widget.List
 	lastDisasmRIP   uint64
+	liveSel         uint64 // address of the selected live row, while liveSelOK
+	liveSelOK       bool
+	liveStop        liveStopKey // the stop liveSel was last reset for
+	liveScroll      bool        // bring the selection into view on the next layout
+	disasmRows      []widget.Clickable
 	disasmBPRows    []widget.Clickable
 	disasmAddrRows  []widget.Clickable
 	disasmRunRows   []widget.Clickable
@@ -635,6 +640,7 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 		s.findBar.Refresh(s.editor.Text())
 		s.applyFindDecorations()
 	}
+	s.syncLiveSelection(snap)
 	return snap, s.th
 }
 
@@ -1429,14 +1435,23 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			changed = true
 		}
 	}
+	for i := range s.disasmRows {
+		if s.disasmRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.selectLive(snap.Debug.Disasm[i].Address)
+			gtx.Execute(key.FocusCmd{Tag: &s.subFocus}) // for the arrows
+			changed = true
+		}
+	}
 	for i := range s.disasmBPRows {
 		if s.disasmBPRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.selectLive(snap.Debug.Disasm[i].Address)
 			s.ctrl.ToggleDisasmBreakpoint(snap.Debug.Disasm[i])
 			changed = true
 		}
 	}
 	for i := range s.disasmAddrRows {
 		if s.disasmAddrRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.selectLive(snap.Debug.Disasm[i].Address)
 			expr := fmt.Sprintf("0x%x", snap.Debug.Disasm[i].Address)
 			s.memInput.SetText(expr)
 			s.ctrl.JumpMemory(expr)
@@ -1446,12 +1461,14 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	for i := range s.disasmRunRows {
 		if s.disasmRunRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.selectLive(snap.Debug.Disasm[i].Address)
 			s.ctrl.RunToAddress(snap.Debug.Disasm[i].Address)
 			changed = true
 		}
 	}
 	for i := range s.disasmSetPCRows {
 		if s.disasmSetPCRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
+			s.selectLive(snap.Debug.Disasm[i].Address)
 			s.ctrl.SetNextInstruction(snap.Debug.Disasm[i].Address)
 			changed = true
 		}
