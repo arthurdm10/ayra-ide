@@ -42,6 +42,14 @@ type Analysis struct {
 	Hits      []int  // indexes into Listing.Insns matching Query; immutable
 	HitsMore  bool   // more instructions match than Hits holds
 	SearchErr string // why Query could not be searched
+
+	// Graph is the control-flow graph containing Selected, or the entry point
+	// when nothing is selected. It is nil unless SetGraphOpen(true), and always
+	// belongs to Listing. While GraphBusy it may still be the previous one.
+	Graph        *toolchain.CFG
+	GraphBusy    bool   // a graph is being built
+	GraphErr     string // why Graph is missing or does not hold the selection
+	GraphCallers int    // direct calls to Graph's entry; -1 if they cannot be counted
 }
 
 // analysisTarget is a file that can be analyzed.
@@ -124,7 +132,18 @@ type analysisState struct {
 	searchCancel context.CancelFunc // cancels the search under way
 	searchGen    uint64             // discards the results of earlier searches
 
+	graphOpen   bool
+	graphCancel context.CancelFunc // cancels the build under way
+	graphGen    uint64             // discards the results of earlier builds
+	graphReq    graphRequest       // last build started and not abandoned
+
 	back, forward []navLoc
+}
+
+// graphRequest is what a graph was built for, so that it is not built twice.
+type graphRequest struct {
+	listing *toolchain.Disassembly
+	insn    int
 }
 
 // buildCopy is a built binary saved before its build directory is deleted.
@@ -196,6 +215,7 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 	}
 	c.an.gen++
 	c.stopSearchLocked()
+	c.dropGraphLocked()
 	c.an.cache = nil
 	seq := c.an.view.Seq
 	if c.an.view.Listing != nil {
@@ -371,6 +391,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	changed := view.Listing != e.listing
 	if changed {
 		view.Seq++
+		c.dropGraphLocked() // it indexes the previous listing
 	}
 	view.Info, view.Listing, view.Selected = e.info, e.listing, sel
 	if changed && view.Query != "" {
@@ -381,6 +402,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	if nav != nil {
 		c.applyNavLocked(nav, sel)
 	}
+	c.syncGraphLocked()
 }
 
 // SelectInsn selects instruction i of the listing. Other values are ignored.
@@ -391,13 +413,15 @@ func (c *Controller) SelectInsn(i int) {
 		return
 	}
 	c.an.view.Selected = i
+	c.syncGraphLocked()
 	c.mu.Unlock()
 	c.notify()
 }
 
 // GotoBinary selects the instruction at expr: a symbol, symbol+offset, or a
 // hexadecimal address (0x401000, 401000h or 401000; a symbol of that name
-// wins). An address outside the loaded window loads another one in the
+// wins). In a file without a main symbol, "main" is the address
+// toolchain.InferredMain finds, and the console says that it was inferred. An address outside the loaded window loads another one in the
 // background. It fails, and says so on the status line, for an empty or unknown
 // expression, a data address, an address outside the file, or with no listing.
 func (c *Controller) GotoBinary(expr string) error {
@@ -547,6 +571,105 @@ func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback
 	return errors.New("no direct reference found")
 }
 
+// SetGraphOpen says whether the control-flow graph is on screen: graphs are
+// built only while it is. Analysis.Graph then follows the selection and the
+// listing, built in the background. Closing drops the graph. Calls after Close
+// are ignored.
+func (c *Controller) SetGraphOpen(open bool) {
+	c.mu.Lock()
+	if c.closed || c.an.graphOpen == open {
+		c.mu.Unlock()
+		return
+	}
+	c.an.graphOpen = open
+	if open {
+		c.syncGraphLocked()
+	} else {
+		c.dropGraphLocked()
+	}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// stopGraphLocked abandons the build under way, if any.
+func (c *Controller) stopGraphLocked() {
+	if !c.an.view.GraphBusy {
+		return
+	}
+	c.an.graphCancel()
+	c.an.graphGen++
+	c.an.graphReq = graphRequest{} // it may be asked for again
+	c.an.view.GraphBusy = false
+}
+
+func (c *Controller) dropGraphLocked() {
+	c.stopGraphLocked()
+	c.an.graphReq = graphRequest{}
+	view := &c.an.view
+	view.Graph, view.GraphErr, view.GraphCallers = nil, "", 0
+}
+
+// syncGraphLocked starts building the graph the selection needs, if it is not
+// shown or on its way. It must follow every change of the listing or selection.
+func (c *Controller) syncGraphLocked() {
+	view := &c.an.view
+	l, info := view.Listing, view.Info
+	if !c.an.graphOpen || c.closed || l == nil || len(l.Insns) == 0 {
+		return
+	}
+	insn := view.Selected
+	if insn < 0 || insn >= len(l.Insns) {
+		insn, _ = l.Find(info.Entry, -1) // 0 when the window lacks the entry point
+	}
+	if view.Graph != nil {
+		if _, ok := view.Graph.BlockAt(insn); ok {
+			c.stopGraphLocked()
+			view.GraphErr = ""
+			return
+		}
+	}
+	req := graphRequest{l, insn}
+	if req == c.an.graphReq {
+		return
+	}
+	c.stopGraphLocked()
+	ctx, cancel := context.WithCancel(c.baseCtx)
+	c.an.graphCancel, c.an.graphReq = cancel, req
+	c.an.graphGen++
+	gen := c.an.graphGen
+	view.GraphBusy, view.GraphErr = true, ""
+
+	c.wg.Go(func() {
+		defer cancel()
+		g, err := toolchain.ControlFlow(ctx, l, info, insn)
+		callers := 0
+		if err == nil {
+			entry := l.Insns[g.Blocks[0].First]
+			for _, x := range l.XrefsTo(entry.Addr, entry.Section) {
+				if x.Kind == toolchain.XrefCall {
+					callers++
+				}
+			}
+		}
+
+		c.mu.Lock()
+		if c.closed || gen != c.an.graphGen {
+			c.mu.Unlock()
+			return
+		}
+		view := &c.an.view
+		view.GraphBusy, view.Graph, view.GraphCallers = false, g, callers
+		if err != nil {
+			view.GraphErr = printable(err.Error())
+		} else if _, ok := g.BlockAt(insn); !ok {
+			// ControlFlow guarantees it; graphReq keeps this from looping.
+			view.GraphErr = "the graph does not contain the selected instruction"
+		}
+		c.mu.Unlock()
+		c.notify()
+	})
+}
+
 // navigate runs a navigation under the lock and reports its failure on the
 // status line.
 func (c *Controller) navigate(move func() error) error {
@@ -555,6 +678,7 @@ func (c *Controller) navigate(move func() error) error {
 	if err != nil {
 		c.navFailedLocked(err)
 	}
+	c.syncGraphLocked()
 	c.mu.Unlock()
 	c.notify()
 	return err
@@ -568,6 +692,15 @@ func (c *Controller) gotoExprLocked(expr string) error {
 		return errors.New("enter an address or a symbol")
 	}
 	addr, section, err := resolveExpr(c.an.view.Info, expr)
+	if err != nil && expr == "main" {
+		if main, ok := toolchain.InferredMain(c.an.view.Listing, c.an.view.Info); ok {
+			if err := c.gotoLocked(main, ""); err != nil {
+				return err
+			}
+			c.appendLogLocked("main inferred from the call to __libc_start_main")
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -612,6 +745,7 @@ func (c *Controller) FollowInsn(i int) {
 	if err != nil {
 		c.navFailedLocked(err)
 	}
+	c.syncGraphLocked()
 	c.mu.Unlock()
 	c.notify()
 }
@@ -660,6 +794,7 @@ func (c *Controller) stepHistory(kind navKind) {
 	} else {
 		c.loadNavLocked(nav)
 	}
+	c.syncGraphLocked()
 	c.mu.Unlock()
 	c.notify()
 }

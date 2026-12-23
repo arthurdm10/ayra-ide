@@ -861,6 +861,13 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			gtx.Execute(key.FocusCmd{Tag: &s.binaryFilter})
 		}
 		return false
+	case app.CmdBinaryGraph:
+		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
+			s.activeInspectorTab = inspectorTabDisasm
+			s.lastPanel = panelInspector
+			s.ctrl.SetGraphOpen(true)
+		}
+		return false
 	case app.CmdBinaryBack:
 		if staticDisasmShown(snap) {
 			s.ctrl.BinaryBack()

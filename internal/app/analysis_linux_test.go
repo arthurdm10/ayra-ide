@@ -685,3 +685,255 @@ func TestPartialWindows(t *testing.T) {
 		t.Fatal("the last window is not marked partial")
 	}
 }
+
+// graphProgram: _start calls f twice; f has a loop.
+const graphProgram = `_start:
+	call f
+	call f
+	mov eax, 60
+	syscall
+.globl f
+f:
+	mov ecx, 3
+again:
+	dec ecx
+	jnz again
+	ret
+`
+
+// waitGraph waits for a finished load and graph build that satisfy cond.
+func waitGraph(t *testing.T, ctrl *Controller, desc string, cond func(Analysis) bool) Analysis {
+	t.Helper()
+	return waitAnalysis(t, ctrl, desc, func(a Analysis) bool { return !a.GraphBusy && cond(a) })
+}
+
+// graphHolds reports whether the graph contains the selected instruction.
+func graphHolds(a Analysis) bool {
+	if a.Graph == nil {
+		return false
+	}
+	_, ok := a.Graph.BlockAt(a.Selected)
+	return ok
+}
+
+func insnAt(t *testing.T, a Analysis, addr uint64) int {
+	t.Helper()
+	i, ok := a.Listing.Find(addr, -1)
+	if !ok {
+		t.Fatalf("no instruction at 0x%x", addr)
+	}
+	return i
+}
+
+func graphBuilds(ctrl *Controller) uint64 {
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	return ctrl.an.graphGen
+}
+
+func TestGraphOnlyWhileOpen(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	ctrl.EnableBuildAnalysis()
+	buildAndWait(t, ctrl, exitProgram)
+	a := waitAnalysis(t, ctrl, "build listing", listed)
+	ctrl.SelectInsn(1)
+	if err := ctrl.GotoBinary("_start"); err != nil {
+		t.Fatal(err)
+	}
+	if s := ctrl.Snapshot().Analysis; s.Graph != nil || s.GraphBusy || graphBuilds(ctrl) != 0 {
+		t.Fatalf("closed: graph %v, busy %v, builds %d", s.Graph, s.GraphBusy, graphBuilds(ctrl))
+	}
+
+	ctrl.SetGraphOpen(true)
+	waitGraph(t, ctrl, "graph", graphHolds)
+	ctrl.SetGraphOpen(false)
+	if s := ctrl.Snapshot().Analysis; s.Graph != nil || s.GraphBusy {
+		t.Errorf("after closing: graph %v, busy %v", s.Graph, s.GraphBusy)
+	}
+	ctrl.SelectInsn(len(a.Listing.Insns) - 1)
+	if s := ctrl.Snapshot().Analysis; s.Graph != nil || s.GraphBusy {
+		t.Errorf("selection while closed: graph %v, busy %v", s.Graph, s.GraphBusy)
+	}
+}
+
+func TestGraphFollowsSelection(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	ctrl.SetGraphOpen(true) // before anything is loaded
+	ctrl.OpenBinary(assemble(t, graphProgram, true))
+	a := waitGraph(t, ctrl, "graph of the entry point", func(a Analysis) bool { return a.Graph != nil })
+	start := a.Graph
+	if a.Selected != -1 || start.Name != "_start" {
+		t.Fatalf("selected %d, graph %q", a.Selected, start.Name)
+	}
+
+	ctrl.SelectInsn(1)
+	if got := ctrl.Snapshot().Analysis; got.Graph != start || got.GraphBusy {
+		t.Fatalf("selection inside the function: graph %p (was %p), busy %v", got.Graph, start, got.GraphBusy)
+	}
+
+	ctrl.FollowInsn(0) // call f
+	if got := ctrl.Snapshot().Analysis; got.Graph == nil {
+		t.Fatal("the old graph is gone before the new one is ready")
+	}
+	a = waitGraph(t, ctrl, "graph of f", func(a Analysis) bool { return a.Graph != start && graphHolds(a) })
+	if a.Graph.Name != "f" {
+		t.Errorf("name %q, want f", a.Graph.Name)
+	}
+
+	ctrl.BinaryBack()
+	a = waitGraph(t, ctrl, "back in _start", func(a Analysis) bool { return graphHolds(a) && a.Graph.Name == "_start" })
+	if a.Selected != 0 {
+		t.Errorf("selected %d after going back", a.Selected)
+	}
+}
+
+func TestGraphClearedByNewListing(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, graphProgram, true))
+	ctrl.SetGraphOpen(true)
+	old := waitGraph(t, ctrl, "graph", func(a Analysis) bool { return a.Graph != nil })
+
+	ctrl.ToggleDisassemblyFlavor()
+	var a Analysis
+	waitUntil(t, 10*time.Second, "graph of the new listing", func() bool {
+		a = ctrl.Snapshot().Analysis
+		if a.Listing != old.Listing && a.Graph == old.Graph {
+			t.Fatal("a graph of the old listing is shown with the new one")
+		}
+		return a.Listing != old.Listing && a.Graph != nil && !a.GraphBusy
+	})
+
+	ctrl.CloseBinary()
+	if a = ctrl.Snapshot().Analysis; a.Graph != nil || a.GraphBusy || a.GraphCallers != 0 {
+		t.Errorf("after closing the binary: %+v", a)
+	}
+}
+
+func TestGraphLatestWins(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	a := openAndWait(t, ctrl, assemble(t, graphProgram, true))
+	ctrl.SetGraphOpen(true)
+	inF := insnAt(t, a, lookupSymbol(t, a, "f"))
+	for range 50 {
+		ctrl.SelectInsn(inF)
+		ctrl.SelectInsn(0)
+	}
+	ctrl.SelectInsn(inF)
+	a = waitGraph(t, ctrl, "graph of the last selection", graphHolds)
+	if a.Graph.Name != "f" || a.GraphErr != "" {
+		t.Errorf("graph %q, error %q", a.Graph.Name, a.GraphErr)
+	}
+	ctrl.Close() // waits for the superseded builds
+	if got := ctrl.Snapshot().Analysis.Graph; got != a.Graph {
+		t.Errorf("a superseded build replaced the graph with %q", got.Name)
+	}
+}
+
+func lookupSymbol(t *testing.T, a Analysis, name string) uint64 {
+	t.Helper()
+	s, ok := a.Info.Lookup(name)
+	if !ok {
+		t.Fatalf("no %s symbol", name)
+	}
+	return s.Addr
+}
+
+func TestGraphError(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	a := openAndWait(t, ctrl, assemble(t, graphProgram, true))
+
+	// objdump here lists only x86, so pretend the file is for another machine.
+	info := *a.Info
+	info.Machine = "EM_AARCH64"
+	ctrl.mu.Lock()
+	ctrl.an.view.Info = &info
+	ctrl.mu.Unlock()
+
+	ctrl.SetGraphOpen(true)
+	a = waitGraph(t, ctrl, "graph error", func(a Analysis) bool { return a.GraphErr != "" })
+	if a.GraphErr != toolchain.ErrCFGUnsupported.Error() || a.Graph != nil || a.Listing == nil || a.Err != "" {
+		t.Errorf("error %q, graph %v, listing %v, Err %q", a.GraphErr, a.Graph, a.Listing != nil, a.Err)
+	}
+	if err := ctrl.GotoBinary("f"); err != nil {
+		t.Errorf("listing unusable: %v", err)
+	}
+}
+
+func TestGraphSelectionBeyondLimit(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	src.WriteString("_start:\n")
+	for i := range 2000 {
+		fmt.Fprintf(&src, "\tjz .L%d\n.L%d:\n", i, i)
+	}
+	src.WriteString("\tret\n")
+
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, src.String(), true))
+	const sel = 1500
+	ctrl.SelectInsn(sel)
+	ctrl.SetGraphOpen(true)
+	a := waitGraph(t, ctrl, "graph", graphHolds)
+	if !a.Graph.Partial || a.GraphErr != "" {
+		t.Errorf("partial %v, error %q", a.Graph.Partial, a.GraphErr)
+	}
+	ctrl.SelectInsn(sel)
+	ctrl.SetGraphOpen(true)
+	ctrl.SelectInsn(sel + 1)
+	ctrl.SelectInsn(sel)
+	if n := graphBuilds(ctrl); n != 1 || ctrl.Snapshot().Analysis.Graph != a.Graph {
+		t.Errorf("%d builds, want 1", n)
+	}
+}
+
+func TestGraphCallers(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, graphProgram, true))
+	if err := ctrl.GotoBinary("f"); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.SetGraphOpen(true)
+	a := waitGraph(t, ctrl, "graph of f", graphHolds)
+	if a.GraphCallers != 2 {
+		t.Errorf("GraphCallers = %d, want 2", a.GraphCallers)
+	}
+}
+
+func TestGotoInferredMain(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc not installed")
+	}
+	dir := t.TempDir()
+	src, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p")
+	const code = "#include <stdio.h>\nint main(int argc, char **argv) {\n\tfor (int i = 0; i < argc; i++)\n\t\tputs(argv[i]);\n\treturn 0;\n}\n"
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"gcc", "-O2", "-o", exe, src}, {"strip", "-o", exe + ".stripped", exe}} {
+		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", args[0], err, out)
+		}
+	}
+	unstripped, err := toolchain.ReadELFInfo(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := unstripped.Lookup("main")
+	if !ok {
+		t.Fatal("no main symbol")
+	}
+
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, exe+".stripped")
+	mustGoto(t, ctrl, "main", want.Addr)
+	if logs := ctrl.Snapshot().Logs; !hasLogContaining(logs, "main inferred from the call to __libc_start_main") {
+		t.Errorf("logs %q", logs)
+	}
+}

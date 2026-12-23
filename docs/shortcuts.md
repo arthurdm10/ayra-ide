@@ -87,6 +87,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Alt+Left` | `Alt+Left` | Back in Disassembly | `binary.back` |
 | `Alt+Right` | `Alt+Right` | Forward in Disassembly | `binary.forward` |
 | — | — | Search Disassembly… | `binary.search` |
+| — | — | Show Control-Flow Graph | `binary.graph` |
 | `Ctrl+Tab` | `Ctrl+Tab` | Next Tab | `tab.next` |
 | `Ctrl+Shift+Tab` | `Ctrl+Shift+Tab` | Previous Tab | `tab.prev` |
 | — | — | Open Lessons (Learn) | `tutorial.open` |
