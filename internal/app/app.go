@@ -95,20 +95,40 @@ type StateSnapshot struct {
 	MemoryError        string             // non-empty when MemoryExpr failed to resolve
 	MemoryPending      bool               // a read newer than MemoryRegion / MemoryError is in flight
 	StopSeq            uint64             // +1 on every stop that is not a "refresh"
-	ResumeError        string             // why the last StepDebug or ContinueUntil command did not resume the program; "" when it did
-	Busy               bool
-	DebugState         DebugState
-	DebugAvail         bool
-	StatusKind         string // "idle", "ok", "warn", "err"
-	StatusText         string
-	BinarySize         int64
-	ActiveLine         int   // the stop line while paused and the active tab holds the stop, else 0
-	Breakpoints        []int // the active document's sorted 1-based line numbers
-	Logs               []string
-	Diagnostics        []Diagnostic // last build's parsed diagnostics in tool order
-	DiagVersion        uint64       // increments whenever Diagnostics is replaced
-	Reveal             Reveal
-	Debug              debug.Snapshot // the historical stop while HistoryCursor >= 0
+	// BinaryDebug reports that the debug session, starting or live, runs an
+	// opened binary, named BinaryName.
+	BinaryDebug bool
+	BinaryName  string
+	// BinaryConfirm is the path DebugBinary waits for the user to agree to run.
+	// Answer with DebugBinary(true) or CancelDebugBinary.
+	BinaryConfirm string
+	// BinaryBreakpoints are the sorted file addresses of the breakpoints of
+	// Analysis.Path. Immutable.
+	BinaryBreakpoints []uint64
+	// BinaryLoadBias is the runtime address minus the file address during a
+	// binary session, for RunToAddress and SetNextInstruction. 0 until the
+	// first stop.
+	BinaryLoadBias uint64
+	// BinaryPC is the file address of the current instruction of the shown stop.
+	// It is valid only when BinaryPCInside: false when RIP is outside the
+	// binary's segments (a library, the loader), when Analysis shows another
+	// file, and outside a binary session.
+	BinaryPC       uint64
+	BinaryPCInside bool
+	ResumeError    string // why the last StepDebug or ContinueUntil command did not resume the program; "" when it did
+	Busy           bool
+	DebugState     DebugState
+	DebugAvail     bool
+	StatusKind     string // "idle", "ok", "warn", "err"
+	StatusText     string
+	BinarySize     int64
+	ActiveLine     int   // the stop line while paused and the active tab holds the stop, else 0
+	Breakpoints    []int // the active document's sorted 1-based line numbers
+	Logs           []string
+	Diagnostics    []Diagnostic // last build's parsed diagnostics in tool order
+	DiagVersion    uint64       // increments whenever Diagnostics is replaced
+	Reveal         Reveal
+	Debug          debug.Snapshot // the historical stop while HistoryCursor >= 0
 
 	// Execution history (Milestone 8).
 	RecordStatus    debug.RecordStatus // live recording state, even while browsing history
@@ -251,6 +271,7 @@ type Controller struct {
 	debugSnap      debug.Snapshot
 	debugBuild     *toolchain.BuildResult
 	debugReplay    bool // the last debug start was an rr replay
+	bin            binaryDebugState
 	through        *throughTarget
 	debugAnn       sessionAnnotations
 	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
@@ -496,6 +517,15 @@ func (c *Controller) Snapshot() StateSnapshot {
 		cp.ArgNames = slices.Clone(c.lastSyscall.ArgNames)
 		lastSyscall = &cp
 	}
+	var binaryName string
+	var bias, pc uint64
+	var pcInside bool
+	if s := c.bin.session; s != nil {
+		binaryName, bias = s.name, s.bias
+		if file, inside := s.fileAddr(debugSnap.RIP); inside && c.an.view.Path == s.path {
+			pc, pcInside = file, true
+		}
+	}
 	var historyInlays map[int]string
 	if c.showInlays {
 		historyInlays = c.history.inlaysForDoc(activeID)
@@ -510,6 +540,13 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ZebraRows:          c.zebraRows,
 		DisasmFlavor:       disasmFlavor,
 		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),
+		BinaryDebug:        binaryName != "",
+		BinaryName:         binaryName,
+		BinaryConfirm:      c.bin.confirm,
+		BinaryBreakpoints:  c.bin.breakpoints[c.an.view.Path].addrs,
+		BinaryLoadBias:     bias,
+		BinaryPC:           pc,
+		BinaryPCInside:     pcInside,
 		Watchpoints:        slices.Clone(c.watchpoints),
 		WatchLimit:         debug.MaxHardwareWatchpoints,
 		SyscallCatch:       c.syscallCatch,

@@ -92,6 +92,7 @@ const (
 	CmdBinaryForward    CommandID = "binary.forward"
 	CmdBinarySearch     CommandID = "binary.search"
 	CmdBinaryGraph      CommandID = "binary.graph"
+	CmdDebugBinary      CommandID = "binary.debug"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
 	CmdTutorialOpen     CommandID = "tutorial.open"
@@ -196,6 +197,7 @@ var commands = []Command{
 	{CmdBinaryForward, "Forward in Disassembly", "Alt+Right"},
 	{CmdBinarySearch, "Search Disassembly…", ""},
 	{CmdBinaryGraph, "Show Control-Flow Graph", ""},
+	{CmdDebugBinary, "Debug Binary…", ""},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
 	{CmdTutorialOpen, "Open Lessons (Learn)", ""},

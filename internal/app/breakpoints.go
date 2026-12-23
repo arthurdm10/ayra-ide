@@ -227,6 +227,7 @@ func (c *Controller) ToggleAddressBreakpoint(addr uint64) {
 	} else {
 		c.addrBPs[addr] = struct{}{}
 	}
+	c.mirrorBinaryBreakpointLocked(addr)
 	gen := c.debugGen
 	c.addrWant++ // as in syncBreakpointsLocked
 	c.wg.Go(func() { c.syncAddressBreakpoints(gen, addr, wasSet) })
@@ -282,6 +283,7 @@ func (c *Controller) sendAddressBreakpoints(gen, addr uint64, wasSet bool) {
 				} else {
 					c.addrBPs[fa] = struct{}{}
 				}
+				c.mirrorBinaryBreakpointLocked(fa)
 			}
 		} else {
 			_, currentlySet := c.addrBPs[addr]
@@ -291,6 +293,7 @@ func (c *Controller) sendAddressBreakpoints(gen, addr uint64, wasSet bool) {
 				} else {
 					delete(c.addrBPs, addr)
 				}
+				c.mirrorBinaryBreakpointLocked(addr)
 			}
 		}
 	}

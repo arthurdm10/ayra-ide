@@ -290,6 +290,10 @@ type launchPlan struct {
 	br    *toolchain.BuildResult // the session owns it, and cleans it up
 	docID string                 // document br was built from; "" for none
 	ann   sessionAnnotations
+	// binary marks an opened file: its breakpoints wait for the first published
+	// stop, which tells the load address.
+	binary bool
+	hop    *entryHop // non-nil only for a dynamic opened binary
 	// prepare completes the launch once the console exists: it returns the
 	// spec, without TTY, and the resolved source root. When it returns false it
 	// has already ended the console and discarded br.
@@ -352,9 +356,11 @@ func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 	c.debugBuiltID = plan.docID
 	c.debugBuiltPath = br.SourcePath
 	c.debugRoot = root
-	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
+	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs, plan.hop) })
 	// Sends the annotations, and toggles made since the spec's were read.
-	c.wg.Go(func() { c.applyPending(gen) })
+	if !plan.binary {
+		c.wg.Go(func() { c.applyPending(gen) })
+	}
 	return true
 }
 
@@ -367,7 +373,7 @@ func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 // the channel closes (every Stop path) or the controller shuts down. A session
 // that ends on its own turns idle only after its last output and exit line are
 // logged, so a caller that waits for idle sees the whole log.
-func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult, cs *consoleSession) {
+func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult, cs *consoleSession, hop *entryHop) {
 	open := cs // nil once ended
 	defer func() { c.endConsole(open) }()
 	var partial strings.Builder // GDB splits console text across records
@@ -383,6 +389,18 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		}
 		if !ok {
 			break
+		}
+		if hop != nil {
+			if c.hopToEntry(gen, hop, &ev) {
+				continue
+			}
+			if hop.done {
+				if !c.isDebugGenStale(gen) {
+					c.AppendLog(gdbLogLines(hop.output.String())...)
+				}
+				// The hop cleared the shadow stack; do not report that as news.
+				hop, abiPaused = nil, true
+			}
 		}
 		if ev.Kind == debug.EventOutput {
 			if c.isDebugGenStale(gen) {
@@ -427,8 +445,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.resumeErr = "the debugger could not resume the program" // the old stop came back
 			}
 			c.debugState = DebugStopped
+			moved := snap.StopReason != "refresh" || snap.RIP != c.debugSnap.RIP
 			c.debugSnap = cloneDebugSnapshot(snap)
 			c.stopAddrBPs = maps.Clone(c.addrBPs)
+			c.binaryStopLocked(snap, moved)
 			c.activeLine = snap.Line
 			if snap.StopReason != "entry" && snap.StopReason != "refresh" {
 				stepDelta = formatStepDelta(snap)
@@ -477,7 +497,9 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				if mapped && snap.Line > 0 {
 					c.coverage.mark(docID, snap.Line)
 				}
-				if dbg, exprs := c.onTutorialStopLocked(gen, c.stopSeq); dbg != nil && len(exprs) > 0 {
+				// An opened binary is not the lesson's program.
+				if c.bin.session != nil {
+				} else if dbg, exprs := c.onTutorialStopLocked(gen, c.stopSeq); dbg != nil && len(exprs) > 0 {
 					stopSeq := c.stopSeq
 					c.wg.Go(func() { c.evalTutorialExprs(gen, stopSeq, dbg, exprs) })
 				}
@@ -591,6 +613,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 		c.console = nil
 	}
 	c.debugState = DebugIdle
+	c.bin.session = nil
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
@@ -1070,12 +1093,18 @@ func (c *Controller) InterruptDebug() {
 // the same semantics as StartDebug. Either way it keeps the last debug
 // session's mode, so a replay is recorded again even after it ended. While a
 // start or a Run still holds busy the new session cannot begin; the stop still
-// applies and the dropped restart is logged rather than silently lost.
+// applies and the dropped restart is logged rather than silently lost. While an
+// opened binary is being debugged, it restarts that binary and ignores src.
 func (c *Controller) RestartDebug(src string) {
 	c.mu.Lock()
 	target, replay := "", c.debugReplay // the last session's mode, ended or not
 	if c.debugBuild != nil {            // debugBuiltID outlives its session; debugBuild does not
 		target = c.debugBuiltID
+	}
+	var binary *binaryTarget
+	if s := c.bin.session; s != nil {
+		t := s.binaryTarget
+		binary = &t
 	}
 	c.mu.Unlock()
 
@@ -1085,6 +1114,10 @@ func (c *Controller) RestartDebug(src string) {
 	c.mu.Unlock()
 	if busy {
 		c.AppendLog("[debug] restart ignored while busy")
+		return
+	}
+	if binary != nil {
+		c.debugBinary(*binary, false)
 		return
 	}
 	c.startDebug(src, target, startOptions{replay: replay})
@@ -1127,6 +1160,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	br = c.debugBuild
 	c.debugGen++
 	c.debugState = DebugIdle
+	c.bin.session = nil
 	c.activeLine = 0
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}

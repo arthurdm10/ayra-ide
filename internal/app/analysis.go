@@ -99,6 +99,7 @@ const (
 	navContinue
 	navBack
 	navForward
+	navFollow // the debugger's RIP: no history
 )
 
 // pendingNav is a navigation waiting for its window to load.
@@ -126,6 +127,7 @@ type analysisState struct {
 	gen       uint64             // discards the results of earlier loads
 	maxOutput int64              // toolchain.DisasmOptions.MaxOutput
 
+	stamp         fileStamp      // version of the file view.Listing shows
 	win, shownWin analysisWindow // window to load next, window of view.Listing
 	nav           *pendingNav    // applied when win has loaded
 
@@ -217,6 +219,7 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 	c.stopSearchLocked()
 	c.dropGraphLocked()
 	c.an.cache = nil
+	c.bin.confirm = ""
 	seq := c.an.view.Seq
 	if c.an.view.Listing != nil {
 		seq++
@@ -399,6 +402,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	}
 	c.an.shownWin = win
 	view.Partial = e.listing.Truncated || win != (analysisWindow{})
+	c.binaryListingLocked(fileStamp{e.key.size, e.key.mtime})
 	if nav != nil {
 		c.applyNavLocked(nav, sel)
 	}
@@ -436,7 +440,7 @@ func (c *Controller) GotoSymbol(sym toolchain.ELFSymbol) error {
 		if c.closed || c.an.view.Listing == nil {
 			return errNoListing
 		}
-		return c.gotoLocked(sym.Addr, sym.Section)
+		return c.gotoLocked(sym.Addr, sym.Section, navJump)
 	})
 }
 
@@ -456,7 +460,7 @@ func (c *Controller) GotoInsn(i int) error {
 		if c.an.view.Info.Type == "REL" {
 			section = l.Sections[l.Insns[i].Section]
 		}
-		return c.gotoLocked(l.Insns[i].Addr, section)
+		return c.gotoLocked(l.Insns[i].Addr, section, navJump)
 	})
 }
 
@@ -564,7 +568,7 @@ func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback
 	}
 	switch {
 	case found >= 0:
-		return c.gotoLocked(l.Insns[found].Addr, "")
+		return c.gotoLocked(l.Insns[found].Addr, "", navJump)
 	case c.an.view.Partial:
 		return errors.New("no direct reference found in the loaded part")
 	}
@@ -694,7 +698,7 @@ func (c *Controller) gotoExprLocked(expr string) error {
 	addr, section, err := resolveExpr(c.an.view.Info, expr)
 	if err != nil && expr == "main" {
 		if main, ok := toolchain.InferredMain(c.an.view.Listing, c.an.view.Info); ok {
-			if err := c.gotoLocked(main, ""); err != nil {
+			if err := c.gotoLocked(main, "", navJump); err != nil {
 				return err
 			}
 			c.appendLogLocked("main inferred from the call to __libc_start_main")
@@ -704,7 +708,7 @@ func (c *Controller) gotoExprLocked(expr string) error {
 	if err != nil {
 		return err
 	}
-	return c.gotoLocked(addr, section)
+	return c.gotoLocked(addr, section, navJump)
 }
 
 // FollowInsn selects instruction i and goes where it points: its branch target,
@@ -726,9 +730,9 @@ func (c *Controller) FollowInsn(i int) {
 	var err error
 	switch {
 	case in.HasTarget:
-		err = c.gotoLocked(in.Target, section)
+		err = c.gotoLocked(in.Target, section, navJump)
 	case in.HasRef:
-		err = c.gotoLocked(in.Ref, section)
+		err = c.gotoLocked(in.Ref, section, navJump)
 	case in.Symbol != "":
 		addr, sec, lookupErr := resolveExpr(info, in.Symbol)
 		if s := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == in.Symbol }); lookupErr != nil && s >= 0 {
@@ -737,7 +741,7 @@ func (c *Controller) FollowInsn(i int) {
 		if lookupErr != nil {
 			err = fmt.Errorf("%s is not defined in this file", in.Symbol)
 		} else {
-			err = c.gotoLocked(addr, sec)
+			err = c.gotoLocked(addr, sec, navJump)
 		}
 	default:
 		err = errors.New("nothing to follow on this instruction")
@@ -801,8 +805,9 @@ func (c *Controller) stepHistory(kind navKind) {
 
 // gotoLocked selects the instruction at addr, loading a window around it when
 // the shown one does not hold it. section is used for object files only; ""
-// means the selected instruction's.
-func (c *Controller) gotoLocked(addr uint64, section string) error {
+// means the selected instruction's. kind is navJump, or navFollow for the
+// debugger's RIP, which a window may start at: it is executing there.
+func (c *Controller) gotoLocked(addr uint64, section string, kind navKind) error {
 	l, info := c.an.view.Listing, c.an.view.Info
 	rel := info.Type == "REL"
 	if !rel {
@@ -811,7 +816,7 @@ func (c *Controller) gotoLocked(addr uint64, section string) error {
 		section = l.Sections[l.Insns[sel].Section]
 	}
 	dest := navLoc{section: section, addr: addr, win: c.an.shownWin}
-	nav := &pendingNav{dest: dest, from: c.hereLocked()}
+	nav := &pendingNav{dest: dest, from: c.hereLocked(), kind: kind}
 	if i, ok := findLoc(info, l, dest); ok {
 		c.dropPendingLocked()
 		c.applyNavLocked(nav, i)
@@ -841,6 +846,7 @@ func (c *Controller) gotoLocked(addr uint64, section string) error {
 			}
 		}
 	}
+	win.anchored = kind == navFollow && win.start == addr
 	nav.dest.win = win
 	c.loadNavLocked(nav)
 	return nil
@@ -886,6 +892,7 @@ func (c *Controller) applyNavLocked(nav *pendingNav, i int) {
 		return stack[max(len(stack)-maxNavHistory, 0):]
 	}
 	switch nav.kind {
+	case navFollow:
 	case navBack:
 		c.an.back = c.an.back[:max(len(c.an.back)-1, 0)]
 		c.an.forward = push(c.an.forward)

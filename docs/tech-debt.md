@@ -271,3 +271,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14, Task 9):** compressed sections are ignored before symbols are read, because `debug/elf` expands them to whatever size their header declares.
 - **Ceiling:** `elf.Open` reads the section name table itself, before that step, so a hostile file can still make it allocate without bound. `internal/toolchain` refuses such a file (`compressedNames`), so only one that never went through the disassembler reaches the debugger unchecked.
 - **Upgrade path:** move that check to a package both can import, or repeat it before `elf.Open` here.
+
+## Debug Binary passes no arguments and holds back GDB's startup messages
+
+- **Where:** `internal/app/debug_binary.go` (`launchBinaryLocked`, `hopToEntry`).
+- **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
+- **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. The ABI checker stays off after the hop, without saying so.
+- **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
