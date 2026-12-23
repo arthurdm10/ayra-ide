@@ -2937,4 +2937,31 @@ _start:
 			t.Errorf("%q: the name had a side effect: %v", name, files)
 		}
 	}
+
+	// GDB resolves a symlinked directory before it builds the shell command:
+	// safe/p names d[1]/p, which the shell would read as d1/p.
+	dir := t.TempDir()
+	decoy := bytes.Replace(image, []byte{0xbf, 7, 0, 0, 0}, []byte{0xbf, 9, 0, 0, 0}, 1)
+	for name, data := range map[string][]byte{"d[1]": image, "d1": decoy} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "p"), data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("d[1]", filepath.Join(dir, "safe")); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: filepath.Join(dir, "safe", "p"), WorkDir: dir})
+	if err == nil {
+		waitEvent(t, ch, EventStopped, 5*time.Second)
+		if err := eng.Continue(); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("Start accepted safe/p; exit code %d (9 is the decoy)", waitEvent(t, ch, EventExited, 5*time.Second).ExitCode)
+	}
+	if !strings.Contains(err.Error(), "d[1]") {
+		t.Fatalf("Start: %v", err)
+	}
 }

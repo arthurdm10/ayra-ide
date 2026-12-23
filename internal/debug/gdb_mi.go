@@ -2,6 +2,7 @@ package debug
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -255,8 +257,33 @@ func (e *GDBEngine) clearSession(s *gdbSession) {
 // shell that starts the program, which would then run something else. GDB quotes
 // a path only when it holds a quote, space, newline, tab or one of !()$&;<>, so
 // a path with any other shell syntax or a control character is an error naming
-// the first such character.
+// the path and the first such character.
+//
+// GDB resolves symlinks before it builds that command, so the path as given, the
+// path with its directory resolved and the fully resolved path must all pass. A
+// path that cannot be resolved (missing, unreadable directory) is an error. So
+// is a relative path: what it names depends on GDB's working directory.
 func CheckProgramPath(path string) error {
+	if err := checkShellSyntax(path); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("cannot run %q: the program path must be absolute", path)
+	}
+	// Split, not Dir: cleaning "link/.." away would name another directory.
+	dir, base := filepath.Split(path)
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("cannot run %q: %w", path, err)
+	}
+	full, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("cannot run %q: %w", path, err)
+	}
+	return cmp.Or(checkShellSyntax(filepath.Join(dir, base)), checkShellSyntax(full))
+}
+
+func checkShellSyntax(path string) error {
 	for _, r := range path {
 		if r < 0x20 || r == 0x7f || strings.ContainsRune("`|\\*?[]{}~#", r) {
 			return fmt.Errorf("cannot run %q: GDB's shell could read %q in its path as a command; rename or move the file", path, r)
