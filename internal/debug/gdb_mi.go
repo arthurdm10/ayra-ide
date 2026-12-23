@@ -890,7 +890,8 @@ func (e *GDBEngine) Continue() error {
 }
 
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
-// and refreshes the current stop snapshot when paused.
+// and refreshes the current stop snapshot when paused. While there is a
+// recording, a command that runs backward gets the checks of ReverseContinue.
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -902,6 +903,9 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	}
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
+	}
+	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
+		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
 	}
 	if !s.running.Load() {
 		s.dropStartGuard()
@@ -983,12 +987,11 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	s.sawRecordUnsup.Store(false)
 	s.recordMu.Lock()
 	s.recordUnsupMsg = ""
-	reverse := strings.Contains(mi, "--reverse")
-	if !reverse {
+	if !backward {
 		s.lastExecReverse = false
 		s.atHistoryStart = false
 	}
-	s.lastExecSingle = !reverse && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
+	s.lastExecSingle = !backward && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
 	single := s.lastExecSingle
 	s.recordMu.Unlock()
 	if single {

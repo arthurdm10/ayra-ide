@@ -561,8 +561,9 @@ spin:
 }
 
 // rrRunLog runs an execution command and returns the stop it produces with the
-// Console lines that start with prefix, in order.
-func rrRunLog(t *testing.T, ch <-chan Event, prefix string, cmd func() error) (Snapshot, []string) {
+// Console lines that start with prefix, in order. It adds the trace rows that
+// arrive meanwhile to traces, unless that is nil.
+func rrRunLog(t *testing.T, ch <-chan Event, prefix string, traces *int, cmd func() error) (Snapshot, []string) {
 	t.Helper()
 	if err := cmd(); err != nil {
 		t.Fatalf("command: %v", err)
@@ -576,6 +577,9 @@ func rrRunLog(t *testing.T, ch <-chan Event, prefix string, cmd func() error) (S
 			}
 			if ev.Kind == EventOutput {
 				out.WriteString(ev.Text)
+			}
+			if ev.Kind == EventTrace && traces != nil {
+				*traces++
 			}
 			if ev.Kind != EventStopped {
 				continue
@@ -625,11 +629,11 @@ func TestRRLogPrintsBackwardToTheStart(t *testing.T) {
 		t.Fatalf("SetBreakpoints: %v", err)
 	}
 	for round := range 2 {
-		snap, got := rrRunLog(t, ch, "rcx=", eng.Continue)
+		snap, got := rrRunLog(t, ch, "rcx=", nil, eng.Continue)
 		if want := []string{"rcx=3", "rcx=2", "rcx=1"}; snap.StopReason != "replay-end" || !slices.Equal(got, want) {
 			t.Fatalf("round %d: forward = %q %v, want replay-end %v", round, snap.StopReason, got, want)
 		}
-		snap, got = rrRunLog(t, ch, "rcx=", eng.ReverseContinue)
+		snap, got = rrRunLog(t, ch, "rcx=", nil, eng.ReverseContinue)
 		if want := []string{"rcx=1", "rcx=2", "rcx=3"}; !slices.Equal(got, want) {
 			t.Fatalf("round %d: backward = %v, want %v", round, got, want)
 		}
@@ -647,7 +651,7 @@ func TestRRSkippedBreakpointBackwardToTheStart(t *testing.T) {
 	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
 		t.Fatalf("continue = %q", snap.StopReason)
 	}
-	snap, got := rrRunLog(t, ch, "", eng.ReverseContinue)
+	snap, got := rrRunLog(t, ch, "", nil, eng.ReverseContinue)
 	wantRRStart(t, snap, entry)
 	if out := strings.Join(got, "\n"); !strings.Contains(out, "Reached start of recorded history") || strings.Contains(out, "Breakpoint ") {
 		t.Fatalf("the Console names the engine's own breakpoint:\n%s", out)
@@ -681,7 +685,7 @@ func TestRRLogBackwardThroughLoopToEntry(t *testing.T) {
 	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
 		t.Fatalf("continue = %q", snap.StopReason)
 	}
-	snap, got := rrRunLog(t, ch, "n=", eng.ReverseContinue)
+	snap, got := rrRunLog(t, ch, "n=", nil, eng.ReverseContinue)
 	if want := []string{"n=3", "n=2", "n=1"}; !slices.Equal(got, want) {
 		t.Fatalf("backward = %v, want %v", got, want)
 	}
@@ -740,7 +744,7 @@ f:
 	if snap := rrDo(t, ch, eng.NextInstruction); snap.Line != lineOf(t, src, "aftercall") {
 		t.Fatalf("next stopped at line %d", snap.Line)
 	}
-	snap, got := rrRunLog(t, ch, "f", eng.ReverseNextInstruction)
+	snap, got := rrRunLog(t, ch, "f", nil, eng.ReverseNextInstruction)
 	if !slices.Equal(got, []string{"f"}) {
 		t.Fatalf("backward = %v, want [f]", got)
 	}
@@ -761,5 +765,32 @@ func TestRRUserBreakpointAtTheStart(t *testing.T) {
 	wantRRStart(t, snap, entry)
 	if snap.Breakpoint == nil || *snap.Breakpoint != bp {
 		t.Fatalf("breakpoint = %+v, want %+v", snap.Breakpoint, bp)
+	}
+}
+
+func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	second := lineOf(t, rrCountdown, "second")
+	if err := eng.SetBreakpoints([]Breakpoint{
+		{File: entry.File, Line: second, LogMessage: "rcx={$rcx:d}"},
+		{File: entry.File, Line: second, TraceID: 1, TraceExprs: "$rcx"},
+	}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	traces := 0
+	rrRunLog(t, ch, "", &traces, eng.Continue)
+	if traces != 3 {
+		t.Fatalf("%d trace rows forward, want 3", traces)
+	}
+	traces = 0
+	typed := func() error { return eng.EvalConsole("reverse-continue") }
+	snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
+	if want := []string{"rcx=1", "rcx=2", "rcx=3"}; !slices.Equal(got, want) || traces != 0 {
+		t.Fatalf("backward = %v with %d trace rows, want %v and none", got, traces, want)
+	}
+	wantRRStart(t, snap, entry)
+	if err := typed(); !errors.Is(err, ErrNoHistory) {
+		t.Fatalf("typed at the start = %v, want ErrNoHistory", err)
 	}
 }

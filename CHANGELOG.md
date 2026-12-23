@@ -114,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Going backward in an rr replay no longer ends the session, stuck at `Running…`, when a `LOG` comment, a log message or a breakpoint with a Skip count is on the second instruction the program ran.
 - In an rr replay of a program that jumps back to its first instruction, stopping there on a later pass is no longer taken for the start of the recording, so `←Cont` can go further back.
+- Reverse commands typed in the GDB console (`reverse-continue`, `rsi` and the others) behave like the `←` buttons: they stop at the start of the recording, add no trace rows, and no longer crash an rr replay there.
 - Watchpoints added or removed in quick succession all appear in the Watchpoints panel; one could be missing until the next change.
 - `Run Testcases` passes the project's `args`, can be ended with `Stop`, and accepts `"tests_dir": "."`; long lines in its verdicts are cut to the text around the difference.
 - `--headless` and `--dump`: stdin comes from a file, so reading past its end returns 0 every time; `--until-exit` goes straight to the exit (including `int 0x80`) and keeps the program's output; a rejected resume is reported at once.

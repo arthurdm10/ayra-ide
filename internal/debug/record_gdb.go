@@ -111,6 +111,23 @@ func (e *GDBEngine) ReverseContinue() error {
 	return e.runReverseExec("-exec-continue --reverse")
 }
 
+// isReverseExec reports whether the console command cmd runs the program
+// backward. reverse-search does not: it searches the source.
+func isReverseExec(cmd string) bool {
+	word := cmd
+	if i := strings.IndexFunc(cmd, func(r rune) bool { return r != '-' && (r < 'a' || r > 'z') }); i >= 0 {
+		word = cmd[:i]
+	}
+	switch word {
+	case "rc", "rn", "rni", "rs", "rsi":
+		return true
+	}
+	// GDB takes any unambiguous abbreviation, and refuses the other words.
+	rest, ok := strings.CutPrefix(word, "reverse-")
+	return ok && (strings.HasPrefix(rest, "c") || strings.HasPrefix(rest, "f") ||
+		strings.HasPrefix(rest, "n") || strings.HasPrefix(rest, "st"))
+}
+
 // captureConsole runs a console command that has no MI form and returns the
 // text handleRecord captured while it was in flight.
 func (s *gdbSession) captureConsole(ctx context.Context, cmd string) (string, error) {

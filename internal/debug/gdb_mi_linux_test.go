@@ -3479,3 +3479,72 @@ again:
 		t.Errorf("after removal: %d more hits, stop %v", len(late), stop)
 	}
 }
+
+func TestGDBConsoleReverseCommands(t *testing.T) {
+	start := func(t *testing.T) (*GDBEngine, <-chan Event, Snapshot) {
+		eng, br := gdbFixture(t, "")
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+		return eng, ch, entry
+	}
+	recorded := func(t *testing.T) (*GDBEngine, <-chan Event, Snapshot) {
+		eng, ch, entry := start(t)
+		stepWait(t, ch, func() error { return eng.SetRecording(true) })
+		for range 3 {
+			stepWait(t, ch, eng.StepInstruction)
+		}
+		return eng, ch, entry
+	}
+	typed := func(eng *GDBEngine, cmd string) func() error {
+		return func() error { return eng.EvalConsole(cmd) }
+	}
+
+	t.Run("parks at the start", func(t *testing.T) {
+		eng, ch, entry := recorded(t)
+		snap := stepWait(t, ch, typed(eng, "reverse-continue"))
+		if snap.StopReason != "no-history" || !snap.Record.AtHistoryStart || snap.RIP != entry.RIP {
+			t.Fatalf("stop = %q %+v rip=%#x, want the start %#x", snap.StopReason, snap.Record, snap.RIP, entry.RIP)
+		}
+		if err := eng.EvalConsole("reverse-continue"); !errors.Is(err, ErrNoHistory) {
+			t.Fatalf("typed at the start = %v, want ErrNoHistory", err)
+		}
+	})
+
+	t.Run("commands that do not run", func(t *testing.T) {
+		eng, ch, _ := recorded(t)
+		paused := func(cmd string) {
+			t.Helper()
+			waitEvent(t, ch, EventStopped, 5*time.Second)
+			if eng.currentSession().running.Load() {
+				t.Fatalf("%s left the session running", cmd)
+			}
+		}
+		if err := eng.EvalConsole("reverse-search start"); err != nil {
+			t.Fatalf("reverse-search: %v", err)
+		}
+		paused("reverse-search")
+		if err := eng.EvalConsole("reverse-foo"); err == nil || !strings.Contains(err.Error(), "Undefined command") {
+			t.Fatalf("reverse-foo = %v, want GDB's error", err)
+		}
+		paused("reverse-foo")
+		if err := eng.EvalConsole("rsi 0"); err != nil {
+			t.Fatalf("rsi 0: %v", err)
+		}
+		paused("rsi 0")
+		stepWait(t, ch, eng.StepInstruction)
+	})
+
+	t.Run("a typed record", func(t *testing.T) {
+		eng, ch, entry := start(t)
+		if err := eng.EvalConsole("reverse-stepi"); err == nil || errors.Is(err, ErrNoHistory) {
+			t.Fatalf("reverse-stepi without a recording = %v, want GDB's error", err)
+		}
+		if eng.currentSession().running.Load() {
+			t.Fatal("the refused command left the session running")
+		}
+		stepWait(t, ch, typed(eng, "record"))
+		stepWait(t, ch, eng.StepInstruction)
+		if snap := stepWait(t, ch, typed(eng, "reverse-stepi")); snap.RIP != entry.RIP {
+			t.Fatalf("rip = %#x, want %#x", snap.RIP, entry.RIP)
+		}
+	})
+}

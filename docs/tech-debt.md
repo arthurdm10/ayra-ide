@@ -314,8 +314,8 @@ Changing the filter lowercases and searches every name in the frame that sees th
 
 ## The start of an rr recording is guarded by a breakpoint
 
-- **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`).
+- **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`), `internal/debug/record_gdb.go` (`isReverseExec`).
 - **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count.
-- **What was done:** `←Next` and `←Cont` set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
-- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. Backward commands typed in the GDB console are not guarded.
+- **What was done:** `←Next`, `←Cont` and the reverse commands typed in the GDB console set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. A program sent backward by typing `set exec-direction reverse` and then a forward command is not guarded, and its traces add rows.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.

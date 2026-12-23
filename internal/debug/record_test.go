@@ -106,3 +106,17 @@ func TestUnrecordableInsn(t *testing.T) {
 		}
 	}
 }
+
+func TestIsReverseExec(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"reverse-continue": true, "reverse-c": true, "reverse-continue&": true, "rc 2": true,
+		"reverse-stepi 3": true, "reverse-step": true, "rs": true, "rsi": true,
+		"reverse-next": true, "reverse-nexti": true, "rn": true, "rni": true, "reverse-finish": true,
+		"reverse-search main": false, "reverse": false, "rev main": false, "record": false,
+		"help reverse-continue": false, "print rc": false, "stepi": false, "": false,
+	} {
+		if got := isReverseExec(cmd); got != want {
+			t.Errorf("isReverseExec(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
