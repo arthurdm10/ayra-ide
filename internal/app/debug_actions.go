@@ -232,100 +232,130 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 			c.AppendLog(ann.problems...)
 		}
 
-		cs, err := c.openConsole()
-		if err != nil {
-			_ = br.Cleanup()
-			c.setStatus(statusErr, "Debug start failed")
-			c.AppendLog("[debug] cannot open console: " + err.Error())
-			return
-		}
-
-		var traceDir string
-		if replay {
-			// Ends cs itself when there is no recording to replay.
-			dir, ok := c.recordRun(gen, rrPath, br, plan, cs, runTimeout)
-			if !ok {
-				return
+		lp := launchPlan{br: br, docID: plan.DocID, ann: ann}
+		lp.prepare = func(cs *consoleSession) (debug.LaunchSpec, string, bool) {
+			var traceDir string
+			if replay {
+				// Ends cs itself when there is no recording to replay.
+				dir, ok := c.recordRun(gen, rrPath, br, plan, cs, runTimeout)
+				if !ok {
+					return debug.LaunchSpec{}, "", false
+				}
+				traceDir = dir
 			}
-			traceDir = dir
-		}
 
-		// GDB reports resolved paths; resolve root once so stops map back.
-		root := plan.WorkDir
-		if root != "" {
-			if r, err := filepath.EvalSymlinks(root); err == nil {
-				root = r
+			// GDB reports resolved paths; resolve root once so stops map back.
+			root := plan.WorkDir
+			if root != "" {
+				if r, err := filepath.EvalSymlinks(root); err == nil {
+					root = r
+				}
 			}
-		}
-		// Read after the build and recording so toggles made during them are
-		// included.
-		c.mu.Lock()
-		launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
-		syntax := c.disasmFlavor
-		var stdinPath string
-		if !replay {
-			stdinPath = c.debugStdin
-		}
-		c.resumeErr = ""
-		c.mu.Unlock()
-		if syntax == "" && lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
-			syntax = "intel"
-		}
-
-		// Started here so a long recording does not count against it.
-		startCtx, cancelStart := context.WithTimeout(baseCtx, defaultDebugStartDelay)
-		defer cancelStart()
-
-		events, err := dbg.Start(startCtx, debug.LaunchSpec{
-			BinaryPath:  br.BinaryPath,
-			Breakpoints: launchBPs,
-			Args:        plan.Args,
-			WorkDir:     plan.WorkDir,
-			TTY:         cs.slave.Name(),
-			StdinPath:   stdinPath,
-			Syntax:      syntax,
-			StopAtMain:  req.LinkLibc,
-			ReplayTrace: traceDir,
-		})
-		if err != nil {
-			c.endConsole(cs)
-			_ = br.Cleanup()
-			if c.isDebugGenStale(gen) {
-				return
+			// Read after the build and recording so toggles made during them are
+			// included.
+			c.mu.Lock()
+			launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
+			syntax := c.disasmFlavor
+			var stdinPath string
+			if !replay {
+				stdinPath = c.debugStdin
 			}
-			c.setStatus(statusErr, "Debug start failed")
-			c.AppendLog("[debug] " + err.Error())
-			return
-		}
-
-		c.mu.Lock()
-		if c.closed || c.debugGen != gen {
+			c.resumeErr = ""
 			c.mu.Unlock()
-			// StopDebug (or a newer action) raced the launch: end the session
-			// it could not see. busy is still held, so no newer session exists.
-			dbg.Stop()
-			c.endConsole(cs)
-			_ = br.Cleanup()
-			return
+			if syntax == "" && lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
+				syntax = "intel"
+			}
+
+			return debug.LaunchSpec{
+				BinaryPath:  br.BinaryPath,
+				Breakpoints: launchBPs,
+				Args:        plan.Args,
+				WorkDir:     plan.WorkDir,
+				StdinPath:   stdinPath,
+				Syntax:      syntax,
+				StopAtMain:  req.LinkLibc,
+				ReplayTrace: traceDir,
+			}, root, true
 		}
-		c.binarySize = br.BinarySize
-		c.debugBuild = br
-		c.debugAnn = ann
-		c.bpWant++
-		c.addrSent = c.addrWant
-		c.console = cs
-		c.debugBuiltID = plan.DocID
-		c.debugBuiltPath = br.SourcePath
-		c.debugRoot = root
-		launched = true
-		c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
-		// Sends the annotations, and toggles made since launchBPs was read.
-		c.wg.Go(func() { c.applyPending(gen) })
-		c.mu.Unlock()
+		launched = c.launchDebugLockedOut(gen, lp)
 	})
 	c.mu.Unlock()
 
 	c.notify()
+}
+
+// launchPlan is what launchDebugLockedOut needs of a program that is ready to
+// debug.
+type launchPlan struct {
+	br    *toolchain.BuildResult // the session owns it, and cleans it up
+	docID string                 // document br was built from; "" for none
+	ann   sessionAnnotations
+	// prepare completes the launch once the console exists: it returns the
+	// spec, without TTY, and the resolved source root. When it returns false it
+	// has already ended the console and discarded br.
+	prepare func(cs *consoleSession) (spec debug.LaunchSpec, root string, ok bool)
+}
+
+// launchDebugLockedOut opens a console, starts the debugger on plan and hands
+// the session to consumeDebugEvents, unless session gen was superseded
+// meanwhile. The caller holds busy and not c.mu. It reports whether the
+// session is live; on false it has released everything plan held.
+func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
+	br := plan.br
+	cs, err := c.openConsole()
+	if err != nil {
+		_ = br.Cleanup()
+		c.setStatus(statusErr, "Debug start failed")
+		c.AppendLog("[debug] cannot open console: " + err.Error())
+		return false
+	}
+
+	spec, root, ok := plan.prepare(cs)
+	if !ok {
+		return false
+	}
+	spec.TTY = cs.slave.Name()
+
+	// Started here so a long recording does not count against it.
+	startCtx, cancelStart := context.WithTimeout(c.baseCtx, defaultDebugStartDelay)
+	defer cancelStart()
+
+	events, err := c.dbg.Start(startCtx, spec)
+	if err != nil {
+		c.endConsole(cs)
+		_ = br.Cleanup()
+		if c.isDebugGenStale(gen) {
+			return false
+		}
+		c.setStatus(statusErr, "Debug start failed")
+		c.AppendLog("[debug] " + err.Error())
+		return false
+	}
+
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		// StopDebug (or a newer action) raced the launch: end the session
+		// it could not see. busy is still held, so no newer session exists.
+		c.dbg.Stop()
+		c.endConsole(cs)
+		_ = br.Cleanup()
+		return false
+	}
+	defer c.mu.Unlock()
+	c.binarySize = br.BinarySize
+	c.debugBuild = br
+	c.debugAnn = plan.ann
+	c.bpWant++
+	c.addrSent = c.addrWant
+	c.console = cs
+	c.debugBuiltID = plan.docID
+	c.debugBuiltPath = br.SourcePath
+	c.debugRoot = root
+	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
+	// Sends the annotations, and toggles made since the spec's were read.
+	c.wg.Go(func() { c.applyPending(gen) })
+	return true
 }
 
 // consumeDebugEvents applies one session's events to the controller state
