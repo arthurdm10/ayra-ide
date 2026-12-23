@@ -50,6 +50,7 @@ Linux builds on machines without Vulkan headers use `-tags novulkan` (OpenGL ES 
 ```bash
 make build          # go build -tags novulkan -o asm-ide ./cmd/asm-ide
 make test           # go test -tags novulkan -v ./...
+make test-fast      # every test once, slow packages in parallel shards; RACE=1 adds -race
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
 make vet            # go vet -tags novulkan ./...
 make lint           # golangci-lint run (configured in .golangci.yml)

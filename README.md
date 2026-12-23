@@ -87,6 +87,7 @@ make build                # compiles ./asm-ide (uses -tags novulkan for OpenGL E
 make run                  # builds and launches the IDE (restores previous session)
 ./asm-ide [folder|file]   # open a workspace folder, open a file in its parent folder, or restore session
 make test                 # runs unit, build, execution, and GDB stepping tests
+make test-fast            # runs the same tests in parallel shards (RACE=1 adds -race)
 make test-race            # runs the full test suite with -race enabled
 make vet                  # runs go vet
 make lint                 # runs golangci-lint

@@ -5,7 +5,7 @@ TAGS := novulkan
 BIN  := asm-ide
 PKG  := ./cmd/asm-ide
 
-.PHONY: build run test test-race vet lint ci gdb-matrix rr-test check-links clean
+.PHONY: build run test test-fast test-race vet lint ci gdb-matrix rr-test check-links clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -15,6 +15,10 @@ run: build
 
 test:
 	$(GO) test -tags $(TAGS) -v ./...
+
+# test-fast runs the same tests in parallel shards; RACE=1 adds the race detector.
+test-fast:
+	GO="$(GO)" TAGS="$(TAGS)" RACE="$(RACE)" bash scripts/test-fast.sh
 
 test-race:
 	$(GO) test -race -tags $(TAGS) ./...
