@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"bytes"
+	"compress/zlib"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
@@ -271,6 +272,51 @@ func TestELFInfoImportAtBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e := readELF(t, big); len(e.imports) != 0 {
+		t.Errorf("imports = %v", e.imports)
+	}
+}
+
+// debug/elf takes the size of a .zdebug* section from its ZLIB header inside
+// Data, after the budget check, so such a relocation section is not read at all.
+func TestELFInfoImportAtZdebug(t *testing.T) {
+	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
+	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
+		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Name == ".rela.dyn" })
+	if i < 0 {
+		t.Fatal("no .rela.dyn")
+	}
+	data, err := f.Sections[i].Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same relocations, compressed, so that reading them would still work.
+	z := bytes.NewBuffer(binary.BigEndian.AppendUint64([]byte("ZLIB"), uint64(len(data))))
+	w := zlib.NewWriter(z)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := binary.LittleEndian.Uint64(b[0x28:]) + uint64(i)*64
+	binary.LittleEndian.PutUint64(b[header+0x18:], uint64(len(b))) // sh_offset
+	binary.LittleEndian.PutUint64(b[header+0x20:], uint64(z.Len()))
+	b = bytes.Replace(b, []byte(".rela.dyn\x00"), []byte(".zdebug.x\x00"), 1)
+	packed := exe + ".zdebug"
+	if err := os.WriteFile(packed, append(b, z.Bytes()...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if e := readELF(t, packed); len(e.imports) != 0 {
 		t.Errorf("imports = %v", e.imports)
 	}
 }

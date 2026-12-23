@@ -219,7 +219,9 @@ func gotImports(f *elf.File) map[uint64]string {
 			int(s.Link) >= len(f.Sections) || f.Sections[s.Link].Type != elf.SHT_DYNSYM {
 			continue
 		}
-		if s.Size > left { // Size is the decompressed size
+		// Size is the decompressed size, except for .zdebug* names, where Data
+		// takes it from the section's own header. No relocation section is so named.
+		if s.Size > left || strings.HasPrefix(s.Name, ".zdebug") {
 			continue
 		}
 		left -= s.Size
