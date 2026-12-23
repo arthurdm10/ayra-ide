@@ -112,7 +112,7 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 
 ## Contextual keys
 
-- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`, except in the two views of a static disassembly below.
+- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Two views of a static disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas none of these keys scroll.
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around.
 - In the static disassembly **Listing**, `↑` / `↓` move the selected instruction and `Enter` follows its call, jump or reference.
