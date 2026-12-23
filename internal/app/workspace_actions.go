@@ -230,26 +230,7 @@ func (c *Controller) RestoreSession() {
 			return
 		}
 		wasDebugging, dbg, br := c.stopDebugLocked()
-		c.ws = mgr
-		c.diskAsmFiles = diskFiles
-		c.diskRelPaths = diskPaths
-		c.resetLangStateLocked()
-		clear(c.scratchLibc)
-		clear(c.breakpoints) // IDs name documents of the replaced workspace
-		c.diags = nil
-		c.diagCursor = -1
-		c.diagVersion++
-		if scan.Project.Assembler != "" {
-			if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
-				c.assemblerIdx = idx
-			}
-		}
-		if !c.busy && c.debugState == DebugIdle {
-			c.statusKind = statusIdle
-			c.statusText = "Ready"
-		}
-		c.treeGen++
-		c.docVersion++
+		c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths)
 		c.mu.Unlock()
 
 		if wasDebugging && dbg != nil {
@@ -735,6 +716,35 @@ func (c *Controller) UpdateTabContent(id, content string) {
 	}
 }
 
+// swapWorkspaceLocked replaces the open workspace and clears state tied to
+// the previous folder's document IDs.
+func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string) {
+	oldRoot := c.ws.Root()
+	c.ws = mgr
+	c.diskAsmFiles = files
+	c.diskRelPaths = paths
+	c.resetLangStateLocked()
+	clear(c.scratchLibc)
+	clear(c.breakpoints) // IDs name documents of the replaced workspace
+	c.diags = nil
+	c.diagCursor = -1
+	c.diagVersion++
+	c.tests = nil
+	if scan.Project.Assembler != "" {
+		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
+			c.assemblerIdx = idx
+		}
+	}
+	if !c.busy && c.debugState == DebugIdle {
+		c.statusKind = statusIdle
+		c.statusText = "Ready"
+	}
+	c.treeGen++
+	c.docVersion++
+	c.recordReturnToLocked(oldRoot, mgr.Root())
+	c.attachLessonLocked()
+}
+
 // loadFolderAsync scans dir and swaps it in as the workspace. Unless force is
 // set, the swap is held as an UnsavedPrompt when a tab became dirty while the
 // scan was running, since replacing the workspace drops every open tab.
@@ -768,26 +778,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 		return
 	}
 	wasDebugging, dbg, br := c.stopDebugLocked()
-	c.ws = mgr
-	c.diskAsmFiles = diskFiles
-	c.diskRelPaths = diskPaths
-	c.resetLangStateLocked()
-	clear(c.scratchLibc)
-	clear(c.breakpoints) // IDs name documents of the replaced workspace
-	c.diags = nil
-	c.diagCursor = -1
-	c.diagVersion++
-	if scan.Project.Assembler != "" {
-		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
-			c.assemblerIdx = idx
-		}
-	}
-	if !c.busy && c.debugState == DebugIdle {
-		c.statusKind = statusIdle
-		c.statusText = "Ready"
-	}
-	c.treeGen++
-	c.docVersion++
+	c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths)
 	c.mu.Unlock()
 
 	if wasDebugging && dbg != nil {

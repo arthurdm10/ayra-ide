@@ -5,7 +5,7 @@ TAGS := novulkan
 BIN  := asm-ide
 PKG  := ./cmd/asm-ide
 
-.PHONY: build run test test-race vet lint ci gdb-matrix rr-test clean
+.PHONY: build run test test-race vet lint ci gdb-matrix rr-test check-links clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -44,6 +44,10 @@ gdb-matrix:
 # rr-test runs the rr-tagged replay tests in a container with rr and GDB.
 rr-test:
 	CONTAINER=$(CONTAINER) bash scripts/rr-test.sh
+
+# check-links verifies every embedded lesson source and archive URL over HTTP.
+check-links:
+	$(GO) test -tags "$(TAGS) links" -run TestLessonLinks -count=1 ./internal/tutorial
 
 clean:
 	rm -f $(BIN)

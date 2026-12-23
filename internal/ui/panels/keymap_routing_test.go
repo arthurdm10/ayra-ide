@@ -165,3 +165,22 @@ func TestSettingsCyclesKeymapPreset(t *testing.T) {
 		t.Errorf("preset after prev = %q, want gdb", got)
 	}
 }
+
+func TestCtrlEnterRunsThroughLineWithoutEditing(t *testing.T) {
+	ts := presetShell(t, config.KeymapVSCode)
+	s := ts.shell
+	before := s.editor.Text()
+	ts.focus(s.editor)
+	if !ts.focused(s.editor) {
+		t.Fatal("editor did not gain focus")
+	}
+
+	ts.press(key.NameReturn, key.ModCtrl)
+	waitUntilTrue(t, "debug session started", func() bool {
+		ts.frame()
+		return ts.dbg.starts.Load() == 1
+	})
+	if got := s.editor.Text(); got != before {
+		t.Fatalf("editor text changed after Ctrl+Enter:\ngot:\n%s\nwant:\n%s", got, before)
+	}
+}

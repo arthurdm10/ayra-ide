@@ -45,7 +45,12 @@ func (c *Controller) RunTestcases(src string) {
 	c.statusText = "Running testcases..."
 	ctx, cancel := context.WithCancel(c.baseCtx)
 	c.testCancel = cancel
-	plan := c.prepareBuildLocked(src, "")
+	targetID := ""
+	if c.activeVariant != nil {
+		targetID = c.activeVariant.EntryFile
+	}
+	c.tests = nil
+	plan := c.prepareBuildLocked(src, targetID)
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
@@ -112,6 +117,7 @@ func (c *Controller) RunTestcases(src string) {
 		c.reportBuild(plan, br, nil, "")
 
 		passed := 0
+		results := make([]TestResult, 0, len(cases))
 		for _, tc := range cases {
 			res, err := toolchain.RunTestcase(ctx, br.BinaryPath, plan.Args, tc, plan.WorkDir, timeout)
 			if stopped() {
@@ -119,14 +125,23 @@ func (c *Controller) RunTestcases(src string) {
 			}
 			switch {
 			case err != nil:
+				results = append(results, TestResult{Name: tc.Name, Err: err.Error()})
 				c.AppendLog(fmt.Sprintf("[test] FAIL %s: %v", tc.Name, err))
 			case res.Pass:
 				passed++
+				results = append(results, TestResult{Name: res.Name, Pass: true, DurationMs: res.Duration.Milliseconds()})
 				c.AppendLog(fmt.Sprintf("[test] PASS %s (%d ms)", res.Name, res.Duration.Milliseconds()))
 			default:
+				results = append(results, TestResult{Name: res.Name, DurationMs: res.Duration.Milliseconds(), Diff: res.Diff})
 				c.AppendLog(fmt.Sprintf("[test] FAIL %s: %s", res.Name, res.Diff))
 			}
 		}
+		runSummary := &TestRun{Passed: passed, Total: len(cases), Results: results}
+		c.mu.Lock()
+		c.tests = runSummary
+		c.evalLessonLocked(nil)
+		c.rebuildTutorialStateLocked()
+		c.mu.Unlock()
 		verdict := statusErr
 		if passed == len(cases) {
 			verdict = statusOk

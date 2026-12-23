@@ -61,6 +61,7 @@ func (c *Controller) ToggleBreakpoint(id string, line0 int) {
 	c.syncBreakpointsLocked()
 	c.mu.Unlock()
 
+	c.evalLesson()
 	c.notify()
 }
 
@@ -116,6 +117,7 @@ func (c *Controller) SetBreakpointOptions(id string, line0 int, opts BreakpointO
 	c.syncBreakpointsLocked()
 	c.mu.Unlock()
 
+	c.evalLesson()
 	c.notify()
 	return nil
 }
@@ -138,6 +140,7 @@ func (c *Controller) ToggleBreakpointEnabled(id string, line0 int) {
 	c.syncBreakpointsLocked()
 	c.mu.Unlock()
 
+	c.evalLesson()
 	c.notify()
 }
 

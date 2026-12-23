@@ -116,13 +116,15 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 // and cleaned up when the target exits, on a subsequent build/debug start, on
 // workspace/assembler switch, on StopDebug, or on Close.
 func (c *Controller) StartDebug(src string) {
-	c.startDebug(src, "", false)
+	c.startDebug(src, "", startOptions{})
 }
 
 // startDebug is StartDebug building document targetID instead of the active
-// tab when targetID is set (see prepareBuildLocked). With replay, the program
-// is first run under rr and the session debugs that recording.
-func (c *Controller) startDebug(src, targetID string, replay bool) {
+// tab when targetID is set (see prepareBuildLocked). With opts.replay, the
+// program is first run under rr and the session debugs that recording. With
+// opts.through, the session runs to the target instruction and steps it once.
+func (c *Controller) startDebug(src, targetID string, opts startOptions) {
+	replay := opts.replay
 	c.mu.Lock()
 	if c.closed || c.busy {
 		c.mu.Unlock()
@@ -140,6 +142,7 @@ func (c *Controller) startDebug(src, targetID string, replay bool) {
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
+	c.through = opts.through
 	gen := c.debugGen
 	c.debugReplay = replay // for RestartDebug, even when this start fails
 	c.debugState = DebugStarting
@@ -428,6 +431,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				if mapped && snap.Line > 0 {
 					c.coverage.mark(docID, snap.Line)
 				}
+				if dbg, exprs := c.onTutorialStopLocked(gen, c.stopSeq); dbg != nil && len(exprs) > 0 {
+					stopSeq := c.stopSeq
+					c.wg.Go(func() { c.evalTutorialExprs(gen, stopSeq, dbg, exprs) })
+				}
 			}
 			if mapped && docID != c.ws.ActiveID() {
 				showDoc = docID
@@ -456,8 +463,17 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, expr)
 				}
 			}
+			if snap.StopReason != "refresh" && c.through != nil {
+				if c.advanceThroughLocked(gen, snap, docID) {
+					doMemRefresh = false
+				}
+			}
 		case debug.EventExited:
 			exited = true
+			var throughLine int
+			if c.through != nil {
+				throughLine = c.through.line
+			}
 			cleanup = c.endDebugLocked(br, cs)
 			c.statusKind = statusOk
 			if c.debugReplay { // the code GDB reports is not the program's
@@ -465,7 +481,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.appendLogLocked("[debug] replay ended")
 				break
 			}
-			c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
+			if throughLine > 0 {
+				c.statusKind = statusWarn
+				c.statusText = fmt.Sprintf("line %d was not reached", throughLine)
+			} else {
+				c.statusText = fmt.Sprintf("Process exited (%d)", ev.ExitCode)
+			}
 			msg := fmt.Sprintf("[debug] exited with code %d", ev.ExitCode)
 			if ev.Text != "" {
 				msg += " (" + ev.Text + ")"
@@ -545,6 +566,8 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	}
 	c.debugAnn = sessionAnnotations{}
 	c.debugBuild = nil
+	c.through = nil
+	c.onTutorialDebugEndedLocked()
 	return br
 }
 
@@ -631,6 +654,18 @@ func (c *Controller) StepOutDebug() {
 	c.notify()
 }
 
+// sourceFileLocked maps docID to the source file path in the running build.
+func (c *Controller) sourceFileLocked(docID string) (string, bool) {
+	switch {
+	case docID == c.debugBuiltID && c.debugBuiltPath != "":
+		return c.debugBuiltPath, true
+	case !isScratchID(docID) && c.debugRoot != "":
+		return filepath.Join(c.debugRoot, filepath.FromSlash(docID)), true
+	default:
+		return "", false
+	}
+}
+
 // RunToCursor runs the paused target to 0-based editor line0 of docID using a
 // temporary breakpoint.
 func (c *Controller) RunToCursor(docID string, line0 int) {
@@ -642,13 +677,8 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 		c.mu.Unlock()
 		return
 	}
-	var file string
-	switch {
-	case docID == c.debugBuiltID && c.debugBuiltPath != "":
-		file = c.debugBuiltPath
-	case !isScratchID(docID) && c.debugRoot != "":
-		file = filepath.Join(c.debugRoot, filepath.FromSlash(docID))
-	default:
+	file, ok := c.sourceFileLocked(docID)
+	if !ok {
 		c.mu.Unlock()
 		c.AppendLog("[debug] run to cursor: file is not part of the running build")
 		return
@@ -1011,7 +1041,7 @@ func (c *Controller) RestartDebug(src string) {
 		c.AppendLog("[debug] restart ignored while busy")
 		return
 	}
-	c.startDebug(src, target, replay)
+	c.startDebug(src, target, startOptions{replay: replay})
 }
 
 // StopDebug terminates any active debug session, Run or Run Testcases, clears
@@ -1071,6 +1101,8 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.memSeq++
 	c.debugBuild = nil
 	c.debugAnn = sessionAnnotations{}
+	c.through = nil
+	c.onTutorialDebugEndedLocked()
 	if c.runCancel == nil {
 		// Input stops going to the debug console; its consumer ends it once
 		// the stopped session's channel closes.

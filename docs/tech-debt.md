@@ -137,3 +137,38 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 10):** the built file's comments are scanned one line at a time.
 - **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies; in GAS, a character literal without a closing quote, such as `$'a`, before a comment on the same line hides the annotation with no message.
 - **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments and GAS character literals.
+
+## Run Through This Line re-runs the program
+
+- **Where:** `internal/app/through.go` (`RunThroughLine`, `advanceThroughLocked`).
+- **What was done (Milestone 13, Task 1):** every press rebuilds and relaunches the program, runs to the instruction at or below the caret, and steps over it once.
+- **Ceiling:** side effects repeat on every press (for example, `write` prints again), and latency includes a build plus a GDB launch.
+- **Upgrade path:** keep the session alive and inject the assembled bytes instead of relaunching.
+
+## Beginner lint is a straight-line heuristic
+
+- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`).
+- **What was done (Milestone 13, Task 3):** flags text sections whose last instruction is not an unconditional transfer, and straight-line reads of `rcx`/`r11` after `syscall` before they are overwritten.
+- **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
+- **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
+
+## Lesson step and objective IDs are progress keys
+
+- **Where:** `internal/tutorial/progress.go` (`LessonProgress.Passed`, `LessonProgress.Predictions`), `internal/app/tutorial_actions.go`.
+- **What was done (Milestone 13):** saved progress keys entries by `<pack>/<lesson>/<syntax>` and `<stepID>/<objectiveID>`.
+- **Ceiling:** renaming a step or objective ID in a future release orphans that objective's saved progress.
+- **Upgrade path:** add a progress schema migration table when a shipped lesson ID must change.
+
+## Removed lessons leave folders behind
+
+- **Where:** `internal/tutorial/materialize.go`.
+- **What was done (Milestone 13):** lesson workspaces are materialized under `os.UserConfigDir()/asm-ide/lessons/` and never deleted automatically.
+- **Ceiling:** removing or renaming a lesson leaves its old working folder on disk.
+- **Upgrade path:** leave learner edits intact by default, and offer an explicit cleanup command for folders that no longer match any pack.
+
+## Source links are checked only on demand
+
+- **Where:** `internal/tutorial/links_test.go` (`//go:build links`), `Makefile` (`make check-links`).
+- **What was done (Milestone 13):** source and archive URLs are verified via `make check-links` instead of `make ci` so builds stay offline-capable.
+- **Ceiling:** a link can rot between manual `make check-links` runs; archived snapshots mitigate this where available.
+- **Upgrade path:** run `make check-links` in a scheduled CI job that files an issue on failure.

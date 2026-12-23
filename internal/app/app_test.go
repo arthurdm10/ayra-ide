@@ -439,8 +439,8 @@ func (e *fakeDebugEngine) StepOut() error {
 	e.record("stepout")
 	return e.execErr
 }
-func (e *fakeDebugEngine) RunToLocation(debug.Breakpoint) error {
-	e.record("run-to-loc")
+func (e *fakeDebugEngine) RunToLocation(bp debug.Breakpoint) error {
+	e.record(fmt.Sprintf("run-to:%d", bp.Line))
 	return e.execErr
 }
 func (e *fakeDebugEngine) RunToAddress(uint64) error {

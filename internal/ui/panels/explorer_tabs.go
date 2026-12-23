@@ -38,6 +38,10 @@ func (e *ExplorerPanel) layoutModeTabs(gtx layout.Context, th *uitheme.ResolvedT
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabSearch, "Search", p.Accent, e.activeTab == explorerTabSearch)
 					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabLearn, "Learn", p.Accent, e.activeTab == explorerTabLearn)
+					}),
 				)
 			})
 		},

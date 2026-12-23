@@ -1,0 +1,102 @@
+// Package tutorial loads and validates the embedded lesson packs, resolves
+// source anchors across learner edits, evaluates step objectives and
+// predictions from plain runtime values, materializes lesson folders, and
+// stores progress.
+//
+// It is pure Go and intentionally imports no UI packages, internal/toolchain,
+// or internal/debug so lesson logic stays decoupled and testable without a
+// display server or debugger.
+package tutorial
+
+// Pack is an embedded collection of ordered lessons.
+type Pack struct {
+	SchemaVersion int      `json:"schema_version"`
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	Lessons       []string `json:"lessons"`
+}
+
+// Lesson is one multi-step tutorial loaded from a pack directory.
+type Lesson struct {
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Summary    string    `json:"summary"`
+	Difficulty string    `json:"difficulty"`
+	Steps      []Step    `json:"steps"`
+	Sources    []Source  `json:"sources"`
+	PackID     string    `json:"-"`
+	Dir        string    `json:"-"`
+	Variants   []Variant `json:"-"`
+}
+
+// Source credits one public resource that informed a lesson.
+type Source struct {
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	URL      string `json:"url"`
+	Archived string `json:"archived,omitempty"`
+	License  string `json:"license"`
+	Accessed string `json:"accessed"`
+	UsedFor  string `json:"used_for"`
+	Adapted  bool   `json:"adapted,omitzero"`
+}
+
+// Step is one guided stage inside a lesson.
+type Step struct {
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	BodyFile    string      `json:"body_file"`
+	Highlights  []Anchor    `json:"highlights,omitempty"`
+	FocusTarget string      `json:"focus_target,omitempty"`
+	Objectives  []Objective `json:"objectives"`
+	Hints       []string    `json:"hints,omitempty"`
+	Body        []Block     `json:"-"`
+}
+
+// Objective is one checklist item checked by a single Check rule.
+type Objective struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Optional bool   `json:"optional,omitzero"`
+	Check    Check  `json:"check"`
+}
+
+// Anchor locates a source line across learner edits by comment marker, label,
+// or fallback 1-based line number.
+type Anchor struct {
+	File   string `json:"file,omitempty"`
+	Marker string `json:"marker,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Offset int    `json:"offset,omitzero"`
+	Line   int    `json:"line,omitzero"`
+}
+
+// Check defines the verification rule for one objective.
+type Check struct {
+	Kind     string  `json:"kind"`
+	Mnemonic string  `json:"mnemonic,omitempty"`
+	Negate   bool    `json:"negate,omitzero"`
+	Anchor   *Anchor `json:"anchor,omitempty"`
+	Signal   string  `json:"signal,omitempty"`
+	Expr     string  `json:"expr,omitempty"`
+	AskAt    *Anchor `json:"ask_at,omitempty"`
+	RevealAt *Anchor `json:"reveal_at,omitempty"`
+	Prompt   string  `json:"prompt,omitempty"`
+	Answer   string  `json:"answer,omitempty"` // "value" or "branch"
+	Explain  string  `json:"explain,omitempty"`
+}
+
+// Variant holds one assembler dialect's starter and solution files.
+type Variant struct {
+	Syntax    string            // "gas" or "nasm"
+	EntryFile string            // from the variant's .asmide.json
+	Files     map[string][]byte // starter files, .asmide.json and tests/ included, solution/ excluded
+	Solution  map[string][]byte // files under solution/, relative to it
+}
+
+// Block is one rendered unit of a step body: either a prose paragraph or a
+// fenced code block.
+type Block struct {
+	Code bool
+	Text string
+}

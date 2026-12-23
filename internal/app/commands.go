@@ -20,6 +20,8 @@ const (
 	CmdStepInto                CommandID = "debug.stepInto"
 	CmdStepOut                 CommandID = "debug.stepOut"
 	CmdRunToCursor             CommandID = "debug.runToCursor"
+	CmdRunThroughLine          CommandID = "debug.runThroughLine"
+	CmdNewScratchpad           CommandID = "scratchpad.new"
 	CmdSetNextInstruction      CommandID = "debug.setNextInstruction"
 	CmdToggleSyscallCatch      CommandID = "debug.toggleSyscallCatch"
 	CmdContinueToSyscall       CommandID = "debug.continueToSyscall"
@@ -85,6 +87,11 @@ const (
 	CmdRefreshWorkspace CommandID = "workspace.refresh"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
+	CmdTutorialOpen     CommandID = "tutorial.open"
+	CmdTutorialNext     CommandID = "tutorial.nextStep"
+	CmdTutorialPrev     CommandID = "tutorial.prevStep"
+	CmdTutorialHint     CommandID = "tutorial.hint"
+	CmdTutorialReset    CommandID = "tutorial.reset"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -112,6 +119,8 @@ var commands = []Command{
 	{CmdStepInto, "Step Into (si)", "F11"},
 	{CmdStepOut, "Step Out", "Shift+F11"},
 	{CmdRunToCursor, "Run to Cursor", "Ctrl+F10"},
+	{CmdRunThroughLine, "Run Through This Line", "Ctrl+Enter"},
+	{CmdNewScratchpad, "New Scratchpad", ""},
 	{CmdSetNextInstruction, "Set Next Instruction", ""},
 	{CmdToggleSyscallCatch, "Toggle Syscall Catchpoints", ""},
 	{CmdContinueToSyscall, "Continue until Syscall", ""},
@@ -175,6 +184,11 @@ var commands = []Command{
 	{CmdRefreshWorkspace, "Refresh Workspace", ""},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
+	{CmdTutorialOpen, "Open Lessons (Learn)", ""},
+	{CmdTutorialNext, "Next Lesson Step", ""},
+	{CmdTutorialPrev, "Previous Lesson Step", ""},
+	{CmdTutorialHint, "Show Lesson Hint", ""},
+	{CmdTutorialReset, "Reset Lesson…", ""},
 }
 
 // Commands returns a copy of the command table in display order.

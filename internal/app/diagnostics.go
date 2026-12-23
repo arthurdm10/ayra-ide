@@ -65,8 +65,11 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	}
 	// Lint before locking: the workspace index may read the disk.
 	var unreferenced []lang.Symbol
+	var mistakes []lang.Mistake
 	if plan.DocID != "" {
-		unreferenced = c.WorkspaceIndex().UnreferencedLabels(plan.DocID)
+		idx := c.WorkspaceIndex()
+		unreferenced = idx.UnreferencedLabels(plan.DocID)
+		mistakes = idx.BeginnerMistakes(plan.DocID)
 	}
 
 	c.mu.Lock()
@@ -132,11 +135,24 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		diags = append(diags, Diagnostic{DocID: s.DocID, Line: s.Line, Col: s.Col, Severity: toolchain.SeverityWarning, Message: msg, Row: row})
 		logLines = append(logLines, row)
 	}
+	for _, m := range mistakes {
+		row := fmt.Sprintf("%s:%d: %s: %s", c.displayNameForDocLocked(plan.DocID, plan.DocID), m.Line, toolchain.SeverityWarning, m.Message)
+		diags = append(diags, Diagnostic{DocID: plan.DocID, Line: m.Line, Col: m.Col, Severity: toolchain.SeverityWarning, Message: m.Message, Row: row})
+		logLines = append(logLines, row)
+	}
 
 	c.listing = listing
 	c.diags = diags
 	c.diagCursor = -1
 	c.diagVersion++
+	if c.activeVariant != nil && plan.DocID == c.activeVariant.EntryFile {
+		c.tutBuilt = true
+		c.tutBuildOK = buildErr == nil
+		c.tutBuiltSource = plan.Req.Source
+		if c.evalLessonLocked(nil) {
+			c.rebuildTutorialStateLocked()
+		}
+	}
 	if len(logLines) > 0 {
 		c.logs = append(c.logs, logLines...)
 		c.progLineOpen = false

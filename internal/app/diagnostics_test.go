@@ -120,6 +120,39 @@ func TestGotoDiagnosticOpensIncludeFile(t *testing.T) {
 	}
 }
 
+func TestReportBuildListsBeginnerMistakes(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	src := ".intel_syntax noprefix\n.section .text\n.global _start\n_start:\n    mov rax, 5\n"
+	ctrl.UpdateTabContent("main.s", src)
+	binPath := filepath.Join(t.TempDir(), "prog")
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+		return &toolchain.BuildResult{
+			Assembler:  toolchain.KindGAS,
+			SourcePath: filepath.Join(root, "main.s"),
+			BinaryPath: binPath,
+		}, nil
+	}
+
+	snap := runBuildAndWait(t, ctrl)
+	if snap.StatusKind != statusOk {
+		t.Fatalf("StatusKind = %q (%q), want ok", snap.StatusKind, snap.StatusText)
+	}
+	var found bool
+	for _, d := range snap.Diagnostics {
+		if d.DocID == "main.s" && d.Line == 5 && d.Severity == toolchain.SeverityWarning &&
+			strings.Contains(d.Message, "Execution continues past the last instruction") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("diagnostics missing beginner warning on line 5: %+v", snap.Diagnostics)
+	}
+}
+
 func TestNextDiagnosticWrapsAndSkipsUnmapped(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 
