@@ -6,7 +6,7 @@
 
 **Architecture:** `internal/toolchain` runs `objdump` and parses its output into an immutable `*Disassembly`; `debug/elf` supplies everything that is not an instruction. `internal/app` owns one *analysis target* (the last build or an opened binary), loads it in a goroutine, caches it by file and syntax, and publishes the pointer in `StateSnapshot`. The Disasm inspector tab shows this static listing whenever no debug session is active, and the live GDB window otherwise.
 
-**Tech Stack:** Go 1.27, Gio, GNU objdump (binutils), `debug/elf`. No new Go dependency.
+**Tech Stack:** Go 1.27, Gio, GNU objdump (binutils), `debug/elf`, and `golang.org/x/arch/x86/x86asm` to classify instructions in Task 11. No new Go module: `golang.org/x/arch` is already required, by `internal/lang/gen`.
 
 **Spec:** Milestone 14 in [the roadmap](../specs/2026-12-20-roadmap-milestones.md), plus the Requirements section below.
 
@@ -34,7 +34,7 @@ Nice to have (N1–N6). N1–N5 were chosen while planning; N6 was requested aft
 | N5 | Debug the opened binary, including stripped and PIE files | 9, 10 |
 | N6 | Control-flow graph of one function at a time | 11, 12 |
 
-Left out: decompilation, whole-file recursive-descent analysis (Task 11 follows jumps, but only within one function and over instructions objdump already decoded), jump-table recovery, whole-program call graphs, reassemblable output, binary patching, C++ demangling, 32-bit or non-x86 *debugging*, and any sandbox.
+Left out: decompilation, whole-file recursive-descent analysis (Task 11 follows jumps, but only within one function and over instructions objdump already decoded), jump-table recovery (Task 11 shows the code behind a table but draws no edges to it), whole-program call graphs, reassemblable output, binary patching, C++ demangling, 32-bit or non-x86 *debugging*, and any sandbox.
 
 ## Verified Facts
 
@@ -49,11 +49,17 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 - An unsupported architecture prints `can't disassemble for architecture UNKNOWN!` and exits 1; a non-ELF or truncated file prints `file format not recognized` and exits 1.
 - GDB on a stripped file: `-data-disassemble -a ADDR` fails with `No function contains specified address`, and `&_start` with `No symbol table is loaded`. `internal/debug` uses the first to validate address breakpoints and the second to find the PIE load offset, so both break today.
 - `starti` on a dynamically linked program stops in the loader. `AT_ENTRY` in the auxiliary vector is already the relocated entry point there, with or without symbols.
-- **Labels in hand-written assembly are not distinguishable from functions.** `as` and `nasm` give `f`, `again` and `_start.loop` the same symbol: `NOTYPE`, size 0. Only GAS `.L` labels disappear. So a function cannot be "from one symbol to the next".
+- **Labels in hand-written assembly are not distinguishable from functions.** `as` and `nasm` give `f`, `again` and `_start.loop` the same symbol: `NOTYPE`, size 0. Only GAS `.L` labels disappear. So a function cannot be "from one symbol to the next". The binding does differ: a name declared `.globl` or `global` is `GLOBAL`, every other label is `LOCAL`.
 - Exit sequences: `mov eax,60` is `b8 3c 00 00 00`; GAS encodes `mov rax,60` as `48 c7 c0 3c 00 00 00`, NASM as the `b8` form. `exit_group` has `e7` in place of `3c`. The 32-bit forms are `b8 01 00 00 00` or `b8 fc 00 00 00` before `int 0x80` (`cd 80`).
+- Short exit sequences, common in size-optimized code: `push 60; pop rax` is `6a 3c` then `58`; `xor eax,eax; mov al,60` is `31 c0` then `b0 3c`; `xor eax,eax; inc eax` before `int 0x80` is `31 c0` then `ff c0`. No list of byte sequences covers these, so Task 11 tracks the value in `eax` instead.
 - Returns are printed as `ret`, `repz ret`, `bnd ret`, `retf` (Intel) or `lret` (AT&T).
 - In a stripped GCC program, `main` has no symbol and no direct call; only a `lea rdi,[rip+…]` in the startup code refers to it. objdump names such addresses after the nearest dynamic symbol, for example `<puts@plt+0x60>`, which says nothing about the code there.
-- Indirect `jmp`s are a small minority but common enough to need a clear marker: 1,212 against 29,641 direct ones in the first 32 MiB of `gdb`'s listing, 417 against 14,412 in libc. These include PLT stubs.
+- That startup code loads `main` into `rdi` just before it calls `__libc_start_main`: `lea rdi,[rip+0x193]        # 0x11e2` in a PIE, `mov rdi,0x4011e4` (`48 c7 c7 …`, no `#` comment) otherwise. The call is `call QWORD PTR [rip+0x2f6b]        # 0x3fc0`, without a name.
+- **GOT slots have no name in a stripped file.** A `call` or `jmp QWORD PTR [rip+…]` ends in `# 0x3fc0`, or in a misleading `# 3ff8 <exit@plt+0x2fa8>`. The `R_X86_64_GLOB_DAT` and `R_X86_64_JUMP_SLOT` relocations in `.rela.dyn` and `.rela.plt` name the import bound to each slot; the one at `0x3fc0` above is `__libc_start_main`. Direct calls to PLT stubs keep a name, because objdump synthesizes `exit@plt`.
+- **`.eh_frame` survives `strip`.** In a stripped gcc program it lists the start and end of every function, `main` included. `as` writes it for hand-written code only between `.cfi_startproc` and `.cfi_endproc`. Its pointer encoding is `0x1b` (PC-relative, signed 32-bit; augmentation `zR`). `ld` adds `.eh_frame_hdr` only when asked, so read `.eh_frame` itself.
+- Indirect `jmp`s are a small minority but common enough to need a clear marker: 1,212 against 29,641 direct ones in the first 32 MiB of `gdb`'s listing, 417 against 14,412 in libc. These include PLT stubs. By form, libc's 417 are 110 through a RIP-relative slot (GOT or PLT), 292 `jmp reg` and 15 `jmp [table+index*8]`; bash's 289 are 231, 58 and 0.
+- **Switch tables** (gcc `-O2`) keep the bound and the table in the block that jumps: `cmp edi,0x6; ja <default>; jmp QWORD PTR [rdi*8+0x402008]` without PIE, and `cmp edi,0x6; ja <default>; lea rdx,[rip+…]  # 2004; movsxd rax,DWORD PTR [rdx+rdi*4]; add rax,rdx; jmp rax` with it. Task 11 does not read the tables; this is recorded for the upgrade.
+- **`x86asm.Decode` on an instruction's bytes** gives the operation and the kind of each operand, whatever the syntax or prefix: `f2 e8 …` is `CALL` with a relative operand, `3e ff e0` is `JMP RAX`, `ff 25 …` is `JMP [RIP+0x2fcc]`, `ff 24 fd …` is `JMP [8*RDI+0x402008]`, `f3 c3` is `RET`, `cb` is `LRET`, `cc` is `INT 3`, and every `nop` form is `NOP`. It returns operation 0 without an error for `endbr64`, and an error for bytes that are invalid in 64-bit mode.
 
 ## Global Constraints
 
@@ -74,13 +80,14 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 3. **A stripped file, or one without section headers:** a listing appears, not an empty panel. Task 1.
 4. **An object file with several code sections at address 0:** navigation stays in the right section and an unresolved call is not shown as a jump to the next line. Tasks 1 and 6.
 5. **A corrupt, foreign or hostile file** (truncated, ARM, a FIFO, control characters in symbol names): a one-line error or sanitized text; no hang, no escape codes in the terminal. Tasks 1, 2 and 4.
+6. **A program whose functions have no symbols** (stripped C, or hand-written code with plain labels): the graph covers one whole function, not a fragment of it and not two functions merged, and always contains the selected instruction. Tasks 2 and 11.
 
 ## File Structure
 
 | File | Responsibility |
 |---|---|
 | `internal/toolchain/disasm.go` (new) | Run objdump, parse it, look instructions up by address |
-| `internal/toolchain/elfinfo.go` (new) | ELF metadata: sections, symbols, imports, strings, hardening |
+| `internal/toolchain/elfinfo.go` (new) | ELF metadata: sections, symbols, function ranges, imports and their GOT slots, strings, hardening |
 | `internal/toolchain/xref.go` (new) | Cross-reference index and search over a `Disassembly` |
 | `internal/toolchain/cfg.go`, `cfg_layout.go` (new) | Control-flow graph of one function, and its placement in character cells |
 | `internal/app/analysis.go` (new) | Analysis target, loading, cache, navigation history |
@@ -216,7 +223,8 @@ Then:
 
 ```go
 type ELFSection struct { Name string; Addr, Size uint64; Exec, Write, Alloc bool }
-type ELFSymbol struct { Name string; Addr, Size uint64; Section string; Func bool }
+type ELFSymbol struct { Name string; Addr, Size uint64; Section string; Func, Global bool } // Global: GLOBAL or WEAK binding
+type ELFRange struct { Start, End uint64 } // End is exclusive
 
 type ELFInfo struct {
 	Type, Machine string // "EXEC", "DYN" or "REL"; "EM_X86_64"
@@ -227,6 +235,7 @@ type ELFInfo struct {
 	Stripped      bool // no .symtab
 	Sections      []ELFSection
 	Symbols       []ELFSymbol // named and defined, sorted by address then name
+	Funcs         []ELFRange  // functions listed in .eh_frame, sorted by Start; nil when there are none
 }
 
 func ReadELFInfo(path string) (*ELFInfo, error)
@@ -234,11 +243,18 @@ func ReadELFInfo(path string) (*ELFInfo, error)
 func (e *ELFInfo) SymbolAt(addr uint64) (ELFSymbol, bool)
 // Lookup finds a symbol by exact name.
 func (e *ELFInfo) Lookup(name string) (ELFSymbol, bool)
+// FuncRange returns the function containing addr when its extent is known:
+// an .eh_frame entry, else a Func symbol with a size.
+func (e *ELFInfo) FuncRange(addr uint64) (ELFRange, bool)
+// ImportAt returns the imported symbol bound to a GOT slot, without its version.
+func (e *ELFInfo) ImportAt(slot uint64) (string, bool)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestReadELFInfo` over fixtures from `as`/`ld`: static EXEC (`PIE` and `Dynamic` false, `Entry` equals the `_start` symbol), `ld -pie --no-dynamic-linker` (`PIE` true, `Dynamic` false), `ld -shared` (`PIE` false), `ld -s` (`Stripped` true, no symbols, no error), and a `.o` (`REL`). `TestReadELFInfoCorrupt`: section count set to `0xffff`, and a file cut at 100 bytes, both return errors without panicking. `TestSymbolAt`: `f+1` resolves to `f`; an address before the first symbol returns false.
+- [ ] **Step 1: Write the failing tests:** `TestReadELFInfo` over fixtures from `as`/`ld`: static EXEC (`PIE` and `Dynamic` false, `Entry` equals the `_start` symbol), `ld -pie --no-dynamic-linker` (`PIE` true, `Dynamic` false), `ld -shared` (`PIE` false), `ld -s` (`Stripped` true, no symbols, no error), and a `.o` (`REL`). `TestReadELFInfoCorrupt`: section count set to `0xffff`, and a file cut at 100 bytes, both return errors without panicking. `TestSymbolAt`: `f+1` resolves to `f`; an address before the first symbol returns false. `TestSymbolBinding`, for GAS and NASM: `Global` is true for a name declared `.globl` or `global` and false for `f`, `again` and `f.loop`. `TestFuncRanges`: two functions wrapped in `.cfi_startproc` / `.cfi_endproc`, linked with `ld -s`, give both ranges in `Funcs`, and `FuncRange` of an address inside the second returns it; a file without `.eh_frame` gives `nil` and no error; so does a copy whose first record length runs past the section, and one whose pointer encoding byte is changed. `TestImportAt`: a `call [rip+ext@GOTPCREL]` linked with `ld -pie -s` against a stub library built with `ld -shared` resolves the slot to `ext`; another address returns false.
 - [ ] **Step 2:** Run `go test -tags novulkan ./internal/toolchain -run 'ELFInfo|SymbolAt'`. Expected: build failure.
 - [ ] **Step 3: Implement.** Merge `.symtab` and `.dynsym`, dropping duplicates, `STT_FILE` and `STT_SECTION`. Treat `elf.ErrNoSymbols` as an empty list. Sanitize names with Task 1's function. Do not change `internal/debug/elfsyms.go`: it tracks a runtime load offset, a different job.
+  - `Funcs`: walk the records of `.eh_frame`. A CIE's augmentation data gives the pointer encoding (`R`), and each FDE the start and length. Accept only encoding `0x1b`. Any other encoding, a record that runs past the section, or a section over 16 MiB yields `nil`, never an error: the file reads fine without it.
+  - `ImportAt`: the `GLOB_DAT` and `JMP_SLOT` relocations (x86-64 and i386) of the relocation sections that refer to `.dynsym`, by slot address. A file without section headers has none.
 - [ ] **Step 4:** Re-run. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(toolchain): read ELF metadata for binary analysis`.
 
@@ -462,7 +478,7 @@ func (c *Controller) SearchBinary(query string) // goroutine; results in Analysi
 
 Tasks 11 and 12 belong to Phase 2; they are numbered last so that Tasks 9 and 10 keep their numbers.
 
-**Files:** Create `internal/toolchain/cfg.go`, `cfg_layout.go`, `cfg_test.go`, `cfg_linux_test.go`.
+**Files:** Create `internal/toolchain/cfg.go`, `cfg_layout.go`, `cfg_test.go`, `cfg_linux_test.go`. Modify `go.mod` (`golang.org/x/arch` becomes a direct requirement).
 
 **Interfaces — consumes:** Tasks 1 and 2. **Produces:**
 
@@ -475,6 +491,7 @@ type EdgeKind uint8 // EdgeJump (unconditional), EdgeTaken, EdgeNext (fall-throu
 type CFGBlock struct {
 	First, Last int    // inclusive indexes into Disassembly.Insns
 	Exit        string // why control leaves the graph here, "" when it does not
+	Detached    bool   // not reachable from the entry along edges; see "code behind an indirect jump"
 	X, Y, W, H  int    // position and size in character cells
 }
 
@@ -488,7 +505,7 @@ type CFGPoint struct { X, Y int }
 
 // CFG is immutable. Blocks[0] is the entry; the rest are in address order.
 type CFG struct {
-	Name    string // "f", or "0x401000" when no symbol is there
+	Name    string // "f"; "0x401000" when no symbol is there; "main (inferred)"; "f+0x1a4" when rooted at the selection
 	Blocks  []CFGBlock
 	Edges   []CFGEdge
 	W, H    int
@@ -504,19 +521,23 @@ const (
 func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error)
 // BlockAt returns the block containing an instruction index.
 func (g *CFG) BlockAt(insn int) (int, bool)
+// InferredMain finds main in a program that has no symbol for it, from the
+// argument its startup code passes to __libc_start_main.
+func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool)
 
 // unexported: layout only sets X, Y, W, H, Points and Back, so tests can call it on synthetic graphs.
 func layoutCFG(ctx context.Context, g *CFG) error
 ```
 
 **Decisions — where a function starts:**
-- Function starts are: symbols with `Func` set, the ELF entry point, targets of direct calls in the loaded window, and the start address of an ELF section (or of an executable segment when there are no sections). The first instruction of a loaded window is not one by itself. A plain label is **not** one (see Verified Facts). A call whose target is the very next instruction (`call next; next: pop rbx`) does not count either.
-- The entry is the nearest function start at or before the selected instruction. If the selected instruction is not reachable from it, try the labels between the two in ascending order, skipping those already reached, and take the first that reaches the selection. That finds `g` rather than `g.loop` for an uncalled function `g`. If none does, or no start is loaded, begin at the selected instruction and name the graph `0x…`. That is how `main` in a stripped C program is graphed after following the `lea` to it.
+- Function starts are: symbols with `Func` or `Global` set in an executable section, the starts in `info.Funcs`, the ELF entry point, `InferredMain`, targets of direct calls in the loaded window, and the start address of an ELF section (or of an executable segment when there are no sections). `Global` is what marks a function nobody calls in this file, such as an exported routine in a `.o`. The first three and `InferredMain` do not depend on which window is loaded; call targets do. The first instruction of a loaded window is not one by itself. A plain label is **not** one (see Verified Facts). A call whose target is the very next instruction (`call next; next: pop rbx`) does not count either.
+- When `info.FuncRange` knows the function containing the selected instruction, the entry is that range's start. Otherwise the entry is the nearest function start at or before the selected instruction. If the selected instruction is not reachable from it, try the labels between the two in ascending order, skipping those already reached, and take the first that reaches the selection. That finds `g` rather than `g.loop` for an uncalled function `g`. If none does, or no start is loaded, begin at the selected instruction and name the graph `0x…`. That is how code with no evidence at all is still graphed.
+- `InferredMain`: from the instruction at the ELF entry, read at most 32 instructions up to the first `CALL`. It must be a call through a GOT slot that `ImportAt` names `__libc_start_main`, or a direct call whose `Symbol` is that name (with or without `@plt`). `main` is then the address loaded by the last earlier `LEA rdi,[rip+…]` (its `Ref`) or `MOV` of an immediate to `rdi` or `edi`. It must start an instruction in the loaded window, and the file must be `EM_X86_64`; otherwise there is no result. A symbol called `main` always wins. The graph is named `main (inferred)`.
 
 **Decisions — following control flow:**
 - Explore from the entry and split a block wherever a jump lands. A jump may go backwards or out of the address range; blocks need not be contiguous with each other.
 - `call` does not end a block. Conditional jumps (including `loop*`, `jrcxz` and `xbegin`) give one `EdgeTaken` and one `EdgeNext`; direct `jmp` gives one `EdgeJump`.
-- Classify by mnemonic after skipping prefixes: Task 1's list plus `rep`, `repz` and `repnz`. Accept AT&T suffixes (`retq`, `jmpq`).
+- Classify with `x86asm.Decode` on the bytes in `Insn.Opcodes` (mode 64 for `EM_X86_64`, 32 for `EM_386`), never by mnemonic, so syntax, prefixes and binutils spellings do not matter. A relative operand is a direct branch or call; a register or memory operand is an indirect one. objdump stays the only source of `Text`, `Target` and `Symbol`. An instruction that fails to decode, or decodes to operation 0, is an ordinary instruction, except that the text `(bad)` stops.
 - These end a path. `Exit` holds the quoted text, with `<…>` filled in:
 
 | Case | Exit |
@@ -524,9 +545,10 @@ func layoutCFG(ctx context.Context, g *CFG) error
 | `ret*`, `lret*`, `iret*`, `sysret*`, `sysexit*` | `returns` |
 | `hlt`, `ud2`, `(bad)` | `stops` |
 | exit or exit_group through `syscall` or `int 0x80` | `exits the program` |
-| `call` to `exit`, `_exit`, `abort` or `__stack_chk_fail` (`@…` suffix ignored; a name with `+0x…` never matches) | `does not return` |
+| `call` to `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` or `_Unwind_Resume`. The name is the `Symbol` of a direct call (`@…` suffix ignored; a name with `+0x…` never matches) or `ImportAt` of the slot of a call through the GOT | `does not return` |
 | jump to, or fall-through into, another function start | `continues in <name>` |
-| indirect `jmp` | `indirect jump: targets unknown` |
+| `jmp` through a GOT slot that `ImportAt` names | `continues in <name>` |
+| any other indirect `jmp` | `indirect jump: targets unknown` |
 | jump with a relocation symbol | `continues in <symbol>` |
 | target not in the loaded window | `continues at 0x…, not loaded` |
 | target inside an instruction | `jumps into the instruction at 0x…` |
@@ -534,25 +556,53 @@ func layoutCFG(ctx context.Context, g *CFG) error
 | no next instruction in the section, or an address gap after this one | `runs off the end` |
 
 - When only one side of a conditional jump leaves the graph, `Exit` starts with `if taken, ` or `otherwise, `; when both do, join the two with `; `.
-- Exit system calls: walk back from `syscall` or `int 0x80` within the block to the closest instruction whose text names `rax`, `eax`, `ax`, `al` or `ah`, or that is a `call`. It counts only when that instruction's opcodes are one of the sequences under Verified Facts for that kind of call: `syscall` on `EM_X86_64` only, `int 0x80` on both. The result must not depend on the order of exploration: when a later jump splits the block between the two instructions, check again, and if the call no longer qualifies, explore past it. Anything else falls through as usual; a wrong extra edge is better than a hidden one.
-- Only `EM_X86_64` and `EM_386`; others return `ErrCFGUnsupported`. At `maxCFGBlocks`, stop exploring, set `Partial`, and give cut paths the Exit `not shown`.
+- A GOT slot is the `Ref` of an indirect `CALL` or `JMP` whose memory operand is RIP-relative, or the operand's displacement when it has no base and no index register.
+- Exit system calls: at a `SYSCALL` (`EM_X86_64` only) or an `INT 0x80` (both machines), find the constant in `eax` by reading the block forward from its first instruction, starting from unknown:
 
-**Decisions — layout:** character cells keep it independent of font and scale, so it runs once, off the UI thread, and needs no display to test. Mark back edges with a depth-first search from the entry; place each block on the layer after its furthest predecessor, ignoring back edges; add dummy nodes where an edge crosses layers; order each layer by the average position of its neighbors, four sweeps. Forward edges run in the gaps between layers and back edges in lanes to the right of every block they pass. Use no graph library. The search and exploration are iterative, not recursive.
+| Instruction | Value in `eax` |
+|---|---|
+| `MOV` of an immediate to `rax` or `eax` | that value |
+| `XOR` of `eax` or `rax` with itself | 0 |
+| `MOV` of an immediate to `al` | low byte replaced when known, else unknown |
+| `PUSH` of an immediate directly followed by `POP rax` | that value |
+| `INC`, `DEC`, or `ADD` / `SUB` of an immediate, on `rax` or `eax` | adjusted when known |
+| any other instruction with `rax`, `eax`, `ax`, `al` or `ah` as a register operand | unknown |
+| `CALL`, `SYSCALL`, `INT`, `MUL`, `IMUL`, `DIV`, `IDIV`, `CPUID`, `RDTSC`, `RDTSCP`, `RDMSR`, `CMPXCHG`, `LODS*`, `CBW` / `CWDE` / `CDQE`, `XLATB`, `LAHF`, `IN` | unknown |
+| an instruction that does not decode | unknown |
+
+  It is an exit when the low 32 bits are 60 or 231 at a `SYSCALL`, or 1 or 252 at an `INT 0x80`. The result must not depend on the order of exploration: a jump that later splits the block moves its first instruction, so compute again from there, and if the call no longer qualifies, explore past it. Anything else falls through as usual; a wrong extra edge is better than a hidden one.
+- Only `EM_X86_64` and `EM_386`; others return `ErrCFGUnsupported`.
+- **The block limit.** Explore breadth-first, so the limit keeps the blocks nearest the entry, the same ones on every run. At `maxCFGBlocks`, stop exploring, set `Partial`, and give cut paths the Exit `not shown`. If the selected instruction's block is among those cut, build again with the selected instruction as the entry and name the graph `f+0x…`. **The returned graph always contains `Insns[insn]`**; Task 12 relies on that to decide when to rebuild.
+
+**Decisions — code behind an indirect jump:**
+- A switch reaches its cases only through an indirect jump, so following edges leaves them out, and a selection inside a case would get a fragment of its own. When the graph has an indirect jump with unknown targets and `info.FuncRange` knows the function's extent, also explore from every instruction of the extent that no block contains yet, in address order. Never start such a block at a `NOP` or an `INT 3`: they are padding.
+- Blocks found this way have `Detached` set, count toward `maxCFGBlocks`, and get **no** edge from the indirect jump: which case a table selects is not known. Without a known extent nothing is added: in hand-written code the bytes after an indirect jump may be data or another function.
+- Reading the tables themselves (both shapes under Verified Facts carry the bound and the table address) would turn these into real edges. That is a tech-debt entry, not part of this task.
+
+**Decisions — layout:** character cells keep it independent of font and scale, so it runs once, off the UI thread, and needs no display to test. Mark back edges with a depth-first search from the entry; place each block on the layer after its furthest predecessor, ignoring back edges; add dummy nodes where an edge crosses layers; order each layer by the average position of its neighbors, four sweeps. Forward edges run in the gaps between layers and back edges in lanes to the right of every block they pass. A forward edge spanning more than 8 layers gets no dummy nodes and runs in a lane like a back edge: otherwise 500 blocks that all jump to one shared exit would need about 125,000 dummy nodes. For layering only, a `Detached` block without a predecessor counts as a successor of the nearest indirect-jump block before it in address order; no edge is drawn. Use no graph library. The search and exploration are iterative, not recursive.
 
 - [ ] **Step 1: Write the failing graph tests** in `cfg_test.go`, over hand-built `Disassembly` values:
   - `TestControlFlowShapes`, a table: straight line (1 block, 0 edges), if/else (4 blocks, 4 edges), a loop (`Back` on exactly the closing edge), a block that jumps to itself, and a jump into the middle of an existing block (it is split and joined by an `EdgeNext`).
-  - `TestControlFlowExits`: one case per row of the exit table and per spelling of a return under Verified Facts, plus `retq`, `jmpq`, `if taken, ` and `otherwise, `. A call to `<exit@plt>` ends the path; one to `<exit@plt+0x60>` does not.
-  - `TestControlFlowExitSyscall`: every listed encoding ends the path, in both syntaxes; `mov eax,60` before `int 0x80` and `mov eax,1` before `syscall` do not; `mov eax,60` followed by `xor eax,eax` or by a `call` does not. A jump landing between `mov eax,60` and `syscall` gives the same graph whether it is found before or after the block it splits.
+  - `TestControlFlowExits`: one case per row of the exit table and per spelling of a return under Verified Facts, plus `retq`, `jmpq`, `if taken, ` and `otherwise, `. A call to `<exit@plt>` ends the path; one to `<exit@plt+0x60>` does not. Every no-return name ends the path, also when called through a GOT slot that `ImportAt` names. A `jmp` through a named slot gives `continues in <name>`, and one through an unnamed slot `targets unknown`.
+  - `TestClassifyIgnoresSpelling`: the same opcodes with Intel text, AT&T text and the spellings `notrack jmp`, `bnd call`, `repz ret`, `retq` and `lret` classify alike; `endbr64` and an undecodable instruction are ordinary instructions; `(bad)` stops.
+  - `TestControlFlowExitSyscall`: every sequence under Verified Facts ends the path, the short ones included; `mov eax,60` before `int 0x80` and `mov eax,1` before `syscall` do not; `mov eax,60` followed by `xor eax,eax`, by a `call`, by `mul ebx` or by an instruction that does not decode does not; nor does `push 60` when `pop rax` does not follow it directly. A jump landing between `mov eax,60` and `syscall` gives the same graph whether it is found before or after the block it splits.
   - `TestControlFlowWindowEdges`: a window starting inside a function invents no function start there, and one ending inside a function gives `not loaded`, not `runs off the end`.
   - `TestControlFlowLocalLabels`: from any instruction of `f: … again: … jnz again`, the graph is named `f` and includes the loop.
   - `TestControlFlowGetPC`: `call next; next: pop rbx` stays in one function.
   - `TestControlFlowUnreachable`: code after an indirect jump is graphed from its own label; an uncalled `g` with `g.loop` is graphed from `g` when the selection is in the loop; without any label the graph starts at the selection and is named `0x…`.
   - `TestControlFlowObjectSections`: in a `.o`, a jump in section 1 never lands in section 0.
-  - `TestControlFlowLimit`: a 2,000-block chain gives 500 blocks and `Partial`. `TestControlFlowUnsupported`: `EM_AARCH64`. `TestControlFlowCancelled`.
-- [ ] **Step 2: Write the failing layout tests:** `TestCFGLayout` checks, for every shape above and for 200 random graphs with a fixed seed, that no two blocks overlap, no edge segment crosses the inside of a block, every edge starts and ends on its own blocks, everything lies within `W`×`H`, and two runs give identical results. `TestCFGLayoutIrreducible`: a loop with two entries terminates. `TestCFGLayoutTime`: the 500-block graph finishes within 1 s.
-- [ ] **Step 3: Write the failing integration test** `TestControlFlowBuild` in `cfg_linux_test.go`: assemble a `_start` with a compare, a call and an exit syscall followed directly by `f` with a loop. Both syntaxes give the same blocks and edges, and `_start`'s graph contains none of `f`. Repeat with `ld -s`: `f` is still found, through the call to it.
-- [ ] **Step 4:** Run `go test -tags novulkan ./internal/toolchain -run 'ControlFlow|CFG'`. Expected: build failure.
-- [ ] **Step 5: Implement `ControlFlow`**, then `layoutCFG`.
+  - `TestControlFlowFunctionStarts`: code that falls into an uncalled `Global` symbol `g` ends with `continues in g`, and likewise for a start listed in `Funcs`; a `LOCAL` label in the same place is graphed through.
+  - `TestControlFlowDetached`: a function with a known extent, a `jmp rax` and three case blocks separated by `nop` padding has every case block, each `Detached`, no edge leaving the jump and no block starting at a `nop`; selecting inside a case gives the same graph, named after the function. Without an extent only the reachable part is graphed.
+  - `TestInferredMain`: `lea rdi,[rip+…]` and `mov rdi,imm` before a call through a slot named `__libc_start_main` both give the address; a slot bound to another import, an entry outside the window, and `EM_386` give none.
+  - `TestControlFlowLimit`: a 2,000-block chain gives 500 blocks and `Partial`; selecting an instruction in its block 1,500 gives 500 blocks that contain it, `Partial`, and a name ending in `+0x…`. `TestControlFlowContainsSelection`: for 200 random graphs with a fixed seed and every tenth instruction selected, `BlockAt(insn)` is true. `TestControlFlowUnsupported`: `EM_AARCH64`. `TestControlFlowCancelled`.
+- [ ] **Step 2: Write the failing layout tests:** `TestCFGLayout` checks, for every shape above and for 200 random graphs with a fixed seed, that no two blocks overlap, no edge segment crosses the inside of a block, every edge starts and ends on its own blocks, everything lies within `W`×`H`, and two runs give identical results. `TestCFGLayoutIrreducible`: a loop with two entries terminates. `TestCFGLayoutTime`: the 500-block chain, and 500 blocks that each also jump to the last one, both finish within 1 s. `TestCFGLayoutDetached`: detached blocks lie below the indirect jump and no edge reaches them from it.
+- [ ] **Step 3: Write the failing integration tests** in `cfg_linux_test.go`:
+  - `TestControlFlowBuild`: assemble a `_start` with a compare, a call and an exit syscall followed directly by `f` with a loop. Both syntaxes give the same blocks and edges, and `_start`'s graph contains none of `f`. Repeat with `ld -s`: `f` is still found, through the call to it. Repeat with `push 60; pop rax` as the exit.
+  - `TestClassifyAgreesWithObjdump`, over the test binary itself (`os.Executable()`): every instruction with `HasTarget` classifies as a direct call or branch, and every direct call or branch has `HasTarget`. This pins the two decoders against each other.
+  - `TestInferredMainGCC`: a C program built with `gcc -O2`, as PIE and with `-no-pie`, then stripped. `InferredMain` equals the address of `main` in the unstripped copy, and the graph there is named `main (inferred)`.
+  - `TestControlFlowSwitchGCC`: a stripped `gcc -O2` function with a seven-case switch. Its graph holds every case block as `Detached`, and selecting inside a case gives the same graph.
+- [ ] **Step 4:** Run `go test -tags novulkan ./internal/toolchain -run 'ControlFlow|CFG|Classify|InferredMain'`. Expected: build failure.
+- [ ] **Step 5: Implement `ControlFlow`** and `InferredMain`, then `layoutCFG`. Run `go mod tidy`. Expected: `golang.org/x/arch` keeps its version and moves to the direct requirements; no module is added.
 - [ ] **Step 6:** Re-run with `-race`. Expected: PASS.
 - [ ] **Step 7: Commit** `feat(toolchain): build and lay out control-flow graphs`.
 
@@ -563,7 +613,8 @@ func layoutCFG(ctx context.Context, g *CFG) error
 **Interfaces — consumes:** Task 11, `SelectInsn` and `FollowInsn` (Task 6), the view strip (Task 7). **Produces:**
 
 ```go
-// Analysis gains: Graph *toolchain.CFG; GraphBusy bool; GraphErr string
+// Analysis gains: Graph *toolchain.CFG; GraphBusy bool; GraphErr string;
+// GraphCallers int (direct calls to the graph's entry; -1 when Task 8 is absent)
 func (c *Controller) SetGraphOpen(open bool) // graphs are built only while open
 // binaryView gains viewGraph
 ```
@@ -572,21 +623,23 @@ New command, palette-only: `CmdBinaryGraph` `binary.graph` "Show Control-Flow Gr
 
 **Decisions:**
 - While open, build a new graph in a goroutine when the listing changes or the selection leaves the current graph. Selecting inside the current graph keeps the same pointer. A newer request cancels the older one; until it is ready the old graph stays with `Loading…`. A new listing clears the old graph at once, because its indexes no longer apply.
+- Task 11 guarantees that a graph built for a selection contains it. Should one not, keep it and set `GraphErr`; never build twice for the same listing and selection, or a function over the block limit would rebuild forever.
+- `GotoBinary("main")` falls back to `toolchain.InferredMain` when no symbol is called `main`, and logs `main inferred from the call to __libc_start_main`.
 - Draw only the blocks and edges that meet the viewport. The canvas has **one** click area and finds the block and line from the pointer position, so widgets do not grow with the graph. Within a visible block, shape only the lines that meet the viewport, and not at all below 50% zoom, where a block shows only its address.
 - Scroll with the wheel, Shift+wheel and dragging. Zoom from 25% to 150% with `−`, `+` and `Fit`; the zoom multiplies `ui_scale` and the editor font size.
 - The inspector is narrow, so an `Expand` button draws the graph in place of the editor until `Escape` or `Collapse`. The editor's text, caret and undo history are untouched.
-- **Never color alone:** edges carry the word `taken`, `next` or `loop` beside their start, and back edges are also thicker. An unconditional forward jump has no word. The selected block has a thicker border, the selected line the `›` marker. Exit text is the block's last line. Colors are existing `ResolvedTheme` tokens.
+- **Never color alone:** edges carry the word `taken`, `next` or `loop` beside their start, and back edges are also thicker. An unconditional forward jump has no word. The selected block has a thicker border, the selected line the `›` marker. Exit text is the block's last line. A `Detached` block without an incoming edge carries the words `via indirect jump` above it. Colors are existing `ResolvedTheme` tokens.
 - Keyboard: Up/Down move the selected instruction within a block and on to the next block in address order; Tab leaves the canvas; `Enter` follows a call or jump as in the listing; `Escape` collapses, then returns to the listing at the same instruction. The view scrolls to keep the selection visible, without animation. The listing is the text alternative.
 - Following a call to another function selects it there, so its graph replaces this one, and `Alt+Left` returns.
-- Header: function name, block count, and `partial` when `Partial` is set or the listing is truncated.
+- Header: function name, block count, and `partial` when `Partial` is set or the listing is truncated. With Task 8 present it also shows `called from N places`, a button that opens the References view for the entry; that is the way up the call tree, as `Enter` on a call is the way down. Count the callers once, when the graph is built, never per frame.
 
-- [ ] **Step 1: Write the failing coordinator tests:** `TestGraphOnlyWhileOpen` (closed: `Graph` stays nil through a build and selections), `TestGraphFollowsSelection` (same pointer inside the function, a new one after following a call, the first function again after going back), `TestGraphClearedByNewListing` (toggle syntax: never a graph from the old listing), `TestGraphLatestWins`, `TestGraphError` (`GraphErr` is set and the listing stays usable).
-- [ ] **Step 2: Write the failing UI tests:** `TestCFGViewHitTest` (a click on a line selects that instruction at 50%, 100% and 150% zoom and after scrolling), `TestCFGViewKeys`, `TestCFGViewExpandKeepsEditor` (text, caret and undo survive), `TestCFGViewFrameAllocs` (a 500-block graph allocates per frame like a 20-block one with the same blocks visible, and a 5,000-instruction block like a 100-instruction one, within 10 allocations; skipped under the race detector), and `TestCFGViewRender` over every built-in theme at 1280×800 and 900×650.
+- [ ] **Step 1: Write the failing coordinator tests:** `TestGraphOnlyWhileOpen` (closed: `Graph` stays nil through a build and selections), `TestGraphFollowsSelection` (same pointer inside the function, a new one after following a call, the first function again after going back), `TestGraphClearedByNewListing` (toggle syntax: never a graph from the old listing), `TestGraphLatestWins`, `TestGraphError` (`GraphErr` is set and the listing stays usable), `TestGraphSelectionBeyondLimit` (select an instruction past the block limit of a 2,000-block function: exactly one build, and the graph contains it), `TestGraphCallers` (two calls to `f` give `GraphCallers == 2`), `TestGotoInferredMain` (a stripped gcc program: `GotoBinary("main")` selects the inferred address).
+- [ ] **Step 2: Write the failing UI tests:** `TestCFGViewHitTest` (a click on a line selects that instruction at 50%, 100% and 150% zoom and after scrolling), `TestCFGViewKeys`, `TestCFGViewDetachedMark` (a detached block without a predecessor shows `via indirect jump`), `TestCFGViewCallers` (the header shows `called from 2 places` and clicking it opens References), `TestCFGViewExpandKeepsEditor` (text, caret and undo survive), `TestCFGViewFrameAllocs` (a 500-block graph allocates per frame like a 20-block one with the same blocks visible, and a 5,000-instruction block like a 100-instruction one, within 10 allocations; skipped under the race detector), and `TestCFGViewRender` over every built-in theme at 1280×800 and 900×650.
 - [ ] **Step 3:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'Graph|CFGView'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5:** Re-run, then `make ci`. Expected: PASS.
 - [ ] **Step 6: Check it in the real window** (`run` skill): your own program with a loop, a large function in `/usr/bin/gdb`, and a stripped copy; pan, zoom, expand, follow a call and go back. Attach a screenshot to the review.
-- [ ] **Step 7:** Document how to read the graph and what it cannot show: indirect jumps and jump tables, calls that never return other than the four known ones, and code outside the loaded window. Add the jump-table and 500-block limits to `docs/tech-debt.md`.
+- [ ] **Step 7:** Document how to read the graph and what it cannot show: where an indirect jump goes (case blocks appear, without edges, only when the function's extent is known), calls that never return other than the listed ones, and code outside the loaded window. Explain how functions are found (symbols, `.globl`, unwind information, calls) and that `main` may be inferred. Add to `docs/tech-debt.md`: jump-table recovery, with the two compiler shapes and their bound from Verified Facts as the upgrade path; the 500-block limit; exit detection that sees one block only; `InferredMain` for dynamically linked x86-64 programs only; and no GOT names in a file without section headers.
 - [ ] **Step 8: Commit** `feat: show the control-flow graph of a function`.
 
 ---
@@ -659,4 +712,4 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64)
 
 First merge `main` into this branch: it has moved since the plan was written (Milestone 13), and changed `diagnostics.go`, `workspace_actions.go`, `explorer.go`, `keymap.go` and `shell.go`. Check again then that `Ctrl+G`, `Alt+Left` and `Alt+Right` are free.
 
-Tasks 1 → 2 → 3 come first. Task 4 needs 1–2; Task 5 needs 3; Task 6 needs 5. Tasks 7 and 8 need 6 and are independent of each other apart from sharing `binary_views.go`. Task 11 needs only 1–2. Task 12 needs 6, 7 and 11. Task 9 needs nothing here and can run at any time. Task 10 needs 6 and 9, and comes after 12 because it marks the current line in the graph.
+Tasks 1 → 2 → 3 come first. Task 4 needs 1–2; Task 5 needs 3; Task 6 needs 5. Tasks 7 and 8 need 6 and are independent of each other apart from sharing `binary_views.go`. Task 11 needs only 1–2. Task 12 needs 6, 7 and 11, and uses Task 8 for the caller count when it is there. Task 9 needs nothing here and can run at any time. Task 10 needs 6 and 9, and comes after 12 because it marks the current line in the graph.
