@@ -497,7 +497,7 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 	return nil
 }
 
-// retargetDocLocked moves per-document coordinator references (breakpoints,
+// retargetDocLocked moves per-document coordinator references (breakpoints, trace,
 // debug session paths, diagnostics, and any pending reveal) from oldID to newID.
 func (c *Controller) retargetDocLocked(oldID, newID string) {
 	if oldID == "" || oldID == newID {
@@ -509,6 +509,9 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 	}
 	if c.debugBuiltID == oldID {
 		c.debugBuiltID = newID
+	}
+	if c.trace.Spec.DocID == oldID {
+		c.trace.Spec.DocID = newID
 	}
 	if c.stopDocID == oldID {
 		c.stopDocID = newID
@@ -739,6 +742,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	c.resetLangStateLocked()
 	clear(c.scratchLibc)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
+	c.trace = TraceState{}
 	c.diags = nil
 	c.diagCursor = -1
 	c.diagVersion++

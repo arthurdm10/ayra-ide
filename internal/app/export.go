@@ -354,3 +354,25 @@ func FormatHistoryText(entries []StopHistoryEntry) string {
 	}
 	return b.String()
 }
+
+// FormatTraceText renders the trace table as tab-separated text under a header
+// line, for pasting into a spreadsheet; "" when there is no trace.
+func FormatTraceText(t TraceState, f RegisterFormat) string {
+	if t.ID == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Hit")
+	for _, col := range t.Columns {
+		b.WriteString("\t" + col.Text)
+	}
+	b.WriteByte('\n')
+	for _, row := range t.Rows {
+		b.WriteString(strconv.Itoa(row.Hit))
+		for i := range t.Columns {
+			b.WriteString("\t" + t.Cell(row, i, f))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}

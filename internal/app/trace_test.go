@@ -1,0 +1,303 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"asm-ide/internal/config"
+	"asm-ide/internal/debug"
+)
+
+// setTrace traces 1-based line of the active tab and fails on an error.
+func setTrace(t *testing.T, ctrl *Controller, line int, columns string, skip int) TraceState {
+	t.Helper()
+	id := ctrl.Snapshot().ActiveTabID
+	if err := ctrl.TraceLine(throughSrc, TraceSpec{DocID: id, Line: line, Columns: columns, Skip: skip}); err != nil {
+		t.Fatalf("TraceLine(%d, %q): %v", line, columns, err)
+	}
+	return ctrl.Snapshot().Trace
+}
+
+func sendHit(dbg *fakeDebugEngine, id uint32, values ...uint64) {
+	dbg.send(debug.Event{Kind: debug.EventTrace, Trace: debug.TraceHit{ID: id, Values: values}})
+}
+
+func traceBPs(bps []debug.Breakpoint) []debug.Breakpoint {
+	return slices.DeleteFunc(bps, func(bp debug.Breakpoint) bool { return bp.TraceID == 0 })
+}
+
+// startTraced starts a trace on line 6 with no session and returns once the
+// program runs past its entry stop.
+func startTraced(t *testing.T, columns string, skip int) (*Controller, *fakeDebugEngine) {
+	t.Helper()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newThroughController(t, dbg)
+	setTrace(t, ctrl, 6, columns, skip)
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	sendEntry(dbg, 5)
+	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
+	return ctrl, dbg
+}
+
+func waitRows(t *testing.T, ctrl *Controller, n int) []TraceRow {
+	t.Helper()
+	waitUntil(t, 5*time.Second, "trace rows", func() bool { return len(ctrl.Snapshot().Trace.Rows) >= n })
+	rows := ctrl.Snapshot().Trace.Rows
+	if len(rows) != n {
+		t.Fatalf("%d rows, want %d", len(rows), n)
+	}
+	return rows
+}
+
+func TestTraceLineStartsAndContinues(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newThroughController(t, dbg)
+	tr := setTrace(t, ctrl, 4, "rax, ZF", 2) // the _start: label
+	if tr.Spec.Line != 5 {
+		t.Errorf("trace line = %d, want 5, the instruction after the label", tr.Spec.Line)
+	}
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	got := traceBPs(dbg.getLastSpec().Breakpoints)
+	if len(got) != 1 || got[0].Line != 5 || got[0].IgnoreCount != 2 || got[0].TraceID != tr.ID ||
+		got[0].TraceExprs != "(long)$rax\n$eflags>>6&1" {
+		t.Errorf("launch traces = %+v", got)
+	}
+	sendEntry(dbg, 5)
+	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
+	// Only the entry stop is passed; a later one is the user's.
+	sendStop(dbg, 6)
+	waitStopped(t, ctrl)
+	time.Sleep(50 * time.Millisecond)
+	if n := dbg.countCalls("continue"); n != 1 {
+		t.Errorf("%d continues, want 1", n)
+	}
+}
+
+func TestTraceLineInLiveSessionDoesNotResume(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newThroughController(t, dbg)
+	ctrl.StartDebug(throughSrc)
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	sendEntry(dbg, 5)
+	waitStopped(t, ctrl)
+
+	setTrace(t, ctrl, 6, "rax", 0)
+	waitUntil(t, 2*time.Second, "trace sent", func() bool {
+		bps, _ := dbg.lastBreakpoints()
+		return len(traceBPs(bps)) == 1
+	})
+	if n := dbg.countCalls("continue"); n != 0 || dbg.startCalls.Load() != 1 {
+		t.Errorf("continues = %d, starts = %d; want 0 and 1", n, dbg.startCalls.Load())
+	}
+}
+
+func TestTraceRowsNumberedAndKeptAfterExit(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rax", 2)
+	id := ctrl.Snapshot().Trace.ID
+	sendHit(dbg, id, 5)
+	sendHit(dbg, id, 8)
+	dbg.send(debug.Event{Kind: debug.EventExited})
+	waitUntil(t, 2*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
+
+	rows := waitRows(t, ctrl, 2)
+	if rows[0].Hit != 3 || rows[1].Hit != 4 || rows[0].Values[0] != 5 || rows[1].Values[0] != 8 {
+		t.Errorf("rows = %+v, want hits 3 and 4 with 5 and 8", rows)
+	}
+
+	ctrl.StartDebug(throughSrc)
+	tr := ctrl.Snapshot().Trace
+	if len(tr.Rows) != 0 || tr.ID == 0 || tr.Spec.Columns != "rax" {
+		t.Errorf("after a new start: %+v, want the trace without rows", tr)
+	}
+}
+
+func TestTraceStopsAtLimit(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rax", 0)
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 6)
+	id := ctrl.Snapshot().Trace.ID
+	for i := range MaxTraceRows + 1 {
+		sendHit(dbg, id, uint64(i))
+	}
+	waitUntil(t, 5*time.Second, "trace removed", func() bool {
+		bps, _ := dbg.lastBreakpoints()
+		return ctrl.Snapshot().Trace.Full && len(bps) == 1 && bps[0].TraceID == 0 && bps[0].Line == 7
+	})
+	// The extra hit has been handled once a later event has.
+	sendStop(dbg, 7)
+	waitStopped(t, ctrl)
+	if rows := ctrl.Snapshot().Trace.Rows; len(rows) != MaxTraceRows || rows[MaxTraceRows-1].Values[0] != MaxTraceRows-1 {
+		t.Errorf("%d rows, want the first %d", len(rows), MaxTraceRows)
+	}
+}
+
+func TestTraceDropsHitsOfReplacedTrace(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rax", 0)
+	old := ctrl.Snapshot().Trace.ID
+	sendHit(dbg, old, 1)
+	waitRows(t, ctrl, 1)
+	cur := setTrace(t, ctrl, 6, "rcx", 0).ID
+	sendHit(dbg, old, 2)
+	sendHit(dbg, cur, 3)
+	if rows := waitRows(t, ctrl, 1); rows[0].Values[0] != 3 || rows[0].Hit != 1 {
+		t.Errorf("rows = %+v, want only the new trace's", rows)
+	}
+}
+
+func sendTraceFailure(dbg *fakeDebugEngine, line int) {
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "logpoint-error", Line: line, RIP: 0x401010}})
+}
+
+func TestTraceUnreadableKeepsTrace(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rcx, [rsi]", 0)
+	id := ctrl.Snapshot().Trace.ID
+	sendHit(dbg, id, 5, 12)
+	sendHit(dbg, id, 4)
+	sendTraceFailure(dbg, 6)
+	waitStopped(t, ctrl)
+	tr := ctrl.Snapshot().Trace
+	if len(tr.Rows) != 2 || len(tr.Rows[1].Values) != 1 || tr.Err != "" {
+		t.Errorf("trace = %+v, want a short second row and no error", tr)
+	}
+	_, before := dbg.lastBreakpoints()
+	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 6)
+	waitUntil(t, 2*time.Second, "next set", func() bool { _, n := dbg.lastBreakpoints(); return n > before })
+	if bps, _ := dbg.lastBreakpoints(); len(traceBPs(bps)) != 1 {
+		t.Errorf("the trace left the set after an unreadable value: %+v", bps)
+	}
+}
+
+func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
+	ctrl, dbg := startTraced(t, "[nosuch]", 0)
+	sendTraceFailure(dbg, 6)
+	waitUntil(t, 2*time.Second, "trace off", func() bool {
+		bps, n := dbg.lastBreakpoints()
+		return n > 0 && len(traceBPs(bps)) == 0
+	})
+	if got, want := ctrl.Snapshot().Trace.Err, "a column names something this program does not have; see the Console"; got != want {
+		t.Errorf("Err = %q, want %q", got, want)
+	}
+	// Another run tries again: the program may have the name now.
+	ctrl.StartDebug(throughSrc)
+	waitUntil(t, 2*time.Second, "restart", func() bool { return dbg.startCalls.Load() == 2 })
+	if bps := dbg.getLastSpec().Breakpoints; len(traceBPs(bps)) != 1 || ctrl.Snapshot().Trace.Err != "" {
+		t.Errorf("after a restart: traces %+v, Err %q", bps, ctrl.Snapshot().Trace.Err)
+	}
+}
+
+func TestTraceLineRejects(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newThroughController(t, dbg)
+	ctrl.StartDebug(throughSrc)
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	want := setTrace(t, ctrl, 6, "rax", 0)
+	id := ctrl.Snapshot().ActiveTabID
+	for name, tc := range map[string]struct {
+		spec TraceSpec
+		want string
+	}{
+		"bare label":     {TraceSpec{DocID: id, Line: 6, Columns: "counter"}, "[counter]"},
+		"negative skip":  {TraceSpec{DocID: id, Line: 6, Columns: "rax", Skip: -1}, "skip"},
+		"no instruction": {TraceSpec{DocID: id, Line: 50, Columns: "rax"}, "no instruction"},
+		"closed tab":     {TraceSpec{DocID: "gone.s", Line: 6, Columns: "rax"}, "not open"},
+		"too long":       {TraceSpec{DocID: id, Line: 6, Columns: "$" + strings.Repeat("a", 250) + strings.Repeat(",$"+strings.Repeat("a", 250), 4)}, "too long"},
+	} {
+		if err := ctrl.TraceLine(throughSrc, tc.spec); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.want)
+		}
+	}
+	if got := ctrl.Snapshot().Trace; got.ID != want.ID || got.Spec != want.Spec {
+		t.Errorf("trace changed to %+v", got)
+	}
+}
+
+func TestClearTrace(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rax", 0)
+	sendHit(dbg, ctrl.Snapshot().Trace.ID, 1)
+	waitRows(t, ctrl, 1)
+	ctrl.ClearTrace()
+	if tr := ctrl.Snapshot().Trace; tr.ID != 0 || len(tr.Rows) != 0 || len(tr.Columns) != 0 {
+		t.Errorf("trace = %+v, want none", tr)
+	}
+	waitUntil(t, 2*time.Second, "trace removed", func() bool {
+		bps, n := dbg.lastBreakpoints()
+		return n > 0 && len(traceBPs(bps)) == 0
+	})
+}
+
+func TestTraceFollowsRenameAndWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.s"), []byte(throughSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), nil, nil)
+	open := func(dir string) {
+		t.Helper()
+		ctrl.OpenFolder(dir)
+		waitUntil(t, 5*time.Second, "folder", func() bool { return ctrl.Snapshot().WorkspaceRoot == dir })
+	}
+	open(dir)
+	if err := ctrl.OpenFile("a.s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.TraceLine(throughSrc, TraceSpec{DocID: "a.s", Line: 6, Columns: "rax"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.RenameFile("a.s", "b.s"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctrl.Snapshot().Trace.Spec.DocID; got != "b.s" {
+		t.Errorf("DocID after the rename = %q, want b.s", got)
+	}
+	open(t.TempDir())
+	if tr := ctrl.Snapshot().Trace; tr.ID != 0 {
+		t.Errorf("trace after opening another folder = %+v, want none", tr)
+	}
+}
+
+func TestTraceSnapshotRowsAreStable(t *testing.T) {
+	ctrl, dbg := startTraced(t, "rax", 0)
+	id := ctrl.Snapshot().Trace.ID
+	for i := range 5 {
+		sendHit(dbg, id, uint64(i))
+	}
+	rows := waitRows(t, ctrl, 5)
+	for i := range 100 {
+		sendHit(dbg, id, uint64(1000+i))
+	}
+	waitRows(t, ctrl, 105)
+	ctrl.ClearTrace()
+	id = setTrace(t, ctrl, 6, "rcx", 0).ID
+	for range 5 {
+		sendHit(dbg, id, 77)
+	}
+	waitRows(t, ctrl, 5)
+	for i, r := range rows {
+		if r.Hit != i+1 || r.Values[0] != uint64(i) {
+			t.Errorf("row %d of the old snapshot = %+v", i, r)
+		}
+	}
+	if len(rows) != 5 || cap(rows) != 5 {
+		t.Errorf("len %d cap %d, want 5 and 5", len(rows), cap(rows))
+	}
+}
+
+func TestFormatTraceText(t *testing.T) {
+	t.Parallel()
+
+	cols, err := ParseTraceColumns("rcx, dword [rsi]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := TraceState{ID: 1, Columns: cols, Rows: []TraceRow{{Hit: 1, Values: []uint64{5, 0xfffffff9}}, {Hit: 2, Values: []uint64{4}}}}
+	want := "Hit\trcx\tdword [rsi]\n1\t5\t-7\n2\t4\tunreadable\n"
+	if got := FormatTraceText(tr, RegFmtDec); got != want {
+		t.Errorf("FormatTraceText = %q, want %q", got, want)
+	}
+	if got := FormatTraceText(TraceState{}, RegFmtDec); got != "" {
+		t.Errorf("no trace: %q, want nothing", got)
+	}
+}

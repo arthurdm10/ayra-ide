@@ -161,6 +161,8 @@ type StateSnapshot struct {
 	// Tests holds the latest Run Testcases summary in this workspace, or nil
 	// before the first run.
 	Tests *TestRun
+	// Trace is the trace table. Its Rows are shared, not copied: read-only.
+	Trace TraceState
 	// Tutorial holds the immutable catalog and active lesson state, or nil
 	// until the embedded pack finishes loading.
 	Tutorial *TutorialState
@@ -274,6 +276,10 @@ type Controller struct {
 	bin            binaryDebugState
 	through        *throughTarget
 	debugAnn       sessionAnnotations
+	trace          TraceState
+	traceSeq       uint32 // last TraceState.ID given out
+	traceRun       bool   // the session was started for the trace: pass its entry stop
+	traceShort     bool   // the last hit since the last stop had a value that could not be read
 	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
 	// edits that the debug session may not have yet (pending when want != sent);
 	// see applyPending.
@@ -599,6 +605,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ProgramRunning:  c.runCancel != nil,
 		TestsRunning:    c.testCancel != nil,
 		Tests:           c.tests,
+		Trace:           c.trace.shared(),
 		Tutorial:        c.tutorialState,
 		RefSymbol:       c.refSymbol,
 		References:      slices.Clone(c.references),

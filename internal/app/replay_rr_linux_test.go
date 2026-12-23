@@ -320,3 +320,57 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 		t.Errorf("LOG printed %d times", n)
 	}
 }
+
+func TestRRTraceInReplay(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.globl _start
+_start:
+    mov rcx, 3
+again:
+    dec rcx
+    jnz again
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, debug.NewGDBEngine())
+	wait := func(what string, cond func(StateSnapshot) bool) StateSnapshot {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if snap := ctrl.Snapshot(); cond(snap) {
+				return snap
+			}
+		}
+		snap := ctrl.Snapshot()
+		t.Fatalf("timed out waiting for %s: status %q, trace %+v, logs:\n%s", what, snap.StatusText, snap.Trace, strings.Join(snap.Logs, "\n"))
+		return snap
+	}
+	ctrl.RecordAndReplay(src)
+	wait("the replay", func(s StateSnapshot) bool {
+		return s.DebugState == DebugStopped && s.RecordStatus.Mode == debug.RecordReplay && !s.Busy
+	})
+	if err := ctrl.TraceLine(src, TraceSpec{DocID: ctrl.Snapshot().ActiveTabID, Line: 7, Columns: "rcx"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		resume func(string)
+		action string
+		want   []uint64
+	}{
+		{ctrl.StepDebug, "continue", []uint64{3, 2, 1}},
+		{ctrl.ReverseStepDebug, "rcontinue", []uint64{3, 2, 1}},
+		{ctrl.StepDebug, "continue", []uint64{3, 2, 1, 3, 2, 1}},
+	} {
+		seq := ctrl.Snapshot().StopSeq
+		step.resume(step.action)
+		snap := wait(step.action, func(s StateSnapshot) bool { return s.DebugState == DebugStopped && s.StopSeq > seq })
+		var got []uint64
+		for _, r := range snap.Trace.Rows {
+			got = append(got, r.Values...)
+		}
+		if !slices.Equal(got, step.want) {
+			t.Fatalf("rcx after %s = %v, want %v; status %q", step.action, got, step.want, snap.StatusText)
+		}
+	}
+}

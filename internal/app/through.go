@@ -10,6 +10,7 @@ import (
 type startOptions struct {
 	replay  bool
 	through *throughTarget
+	trace   bool // continue past the first stop, for the trace table
 }
 
 type throughTarget struct {

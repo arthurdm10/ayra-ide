@@ -139,6 +139,7 @@ func (c *Controller) StartDebug(src string) {
 // tab when targetID is set (see prepareBuildLocked). With opts.replay, the
 // program is first run under rr and the session debugs that recording. With
 // opts.through, the session runs to the target instruction and steps it once.
+// With opts.trace, it continues past its first stop.
 func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 	replay := opts.replay
 	c.mu.Lock()
@@ -159,6 +160,8 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 	backend := c.backends[kind]
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	c.through = opts.through
+	c.traceRun = opts.trace
+	c.trace.reset()
 	gen := c.debugGen
 	c.debugReplay = replay // for RestartDebug, even when this start fails
 	c.debugState = DebugStarting
@@ -255,6 +258,10 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 			// included.
 			c.mu.Lock()
 			launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
+			// Not left to the sync after the launch, which an early pass could beat.
+			if bp, ok := c.trace.breakpoint(plan.DocID, br.SourcePath, root); ok {
+				launchBPs = append(launchBPs, bp)
+			}
 			syntax := c.disasmFlavor
 			var stdinPath string
 			if !replay {
@@ -419,6 +426,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			continue
 		}
+		if ev.Kind == debug.EventTrace {
+			c.addTraceHit(gen, ev.Trace)
+			continue
+		}
 		if ev.Kind == debug.EventExited {
 			c.endConsole(open)
 			open = nil
@@ -531,9 +542,14 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, expr)
 				}
 			}
-			if snap.StopReason != "refresh" && c.through != nil {
-				if c.advanceThroughLocked(gen, snap, docID) {
+			if snap.StopReason != "refresh" {
+				c.traceStoppedLocked(docID, snap)
+				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {
 					doMemRefresh = false
+				}
+				if c.traceRun {
+					c.traceRun, doMemRefresh = false, false
+					c.launchThroughStepLocked(gen, debug.Engine.Continue)
 				}
 			}
 		case debug.EventExited:
@@ -635,7 +651,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	}
 	c.debugAnn = sessionAnnotations{}
 	c.debugBuild = nil
-	c.through = nil
+	c.through, c.traceRun = nil, false
 	c.onTutorialDebugEndedLocked()
 	return br
 }
@@ -725,14 +741,7 @@ func (c *Controller) StepOutDebug() {
 
 // sourceFileLocked maps docID to the source file path in the running build.
 func (c *Controller) sourceFileLocked(docID string) (string, bool) {
-	switch {
-	case docID == c.debugBuiltID && c.debugBuiltPath != "":
-		return c.debugBuiltPath, true
-	case !isScratchID(docID) && c.debugRoot != "":
-		return filepath.Join(c.debugRoot, filepath.FromSlash(docID)), true
-	default:
-		return "", false
-	}
+	return launchFile(docID, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 }
 
 // RunToCursor runs the paused target to 0-based editor line0 of docID using a
@@ -1181,7 +1190,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.memSeq++
 	c.debugBuild = nil
 	c.debugAnn = sessionAnnotations{}
-	c.through = nil
+	c.through, c.traceRun = nil, false
 	c.onTutorialDebugEndedLocked()
 	if c.runCancel == nil {
 		// Input stops going to the debug console; its consumer ends it once

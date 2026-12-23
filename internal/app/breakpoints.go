@@ -422,6 +422,9 @@ func (c *Controller) sendBreakpoints(gen uint64) {
 	want := c.bpWant
 	dbg := c.dbg
 	bps := launchBreakpoints(c.breakpoints, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+	if bp, ok := c.trace.breakpoint(c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok {
+		bps = append(bps, bp)
+	}
 	user := len(bps)
 	for _, bp := range c.debugAnn.breakpoints {
 		if !slices.Contains(bps[:user], bp) {
@@ -500,14 +503,9 @@ func (c *Controller) applyPending(gen uint64) bool {
 func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtID, builtPath, root string) []debug.Breakpoint {
 	var out []debug.Breakpoint
 	for id, lines := range bps {
-		var file string
-		switch {
-		case id == builtID && builtPath != "":
-			file = builtPath
-		case isScratchID(id) || root == "":
+		file, ok := launchFile(id, builtID, builtPath, root)
+		if !ok {
 			continue
-		default:
-			file = filepath.Join(root, filepath.FromSlash(id))
 		}
 		for line, opts := range lines {
 			bp := opts.debugBreakpoint()
@@ -546,4 +544,16 @@ func compareBreakpoints(a, b debug.Breakpoint) int {
 
 func isScratchID(id string) bool {
 	return strings.HasPrefix(id, "scratch:")
+}
+
+// launchFile is the file the debugger knows document id by, or false when id is
+// not part of the program; see launchBreakpoints.
+func launchFile(id, builtID, builtPath, root string) (string, bool) {
+	switch {
+	case id == builtID && builtPath != "":
+		return builtPath, true
+	case isScratchID(id) || root == "":
+		return "", false
+	}
+	return filepath.Join(root, filepath.FromSlash(id)), true
 }
