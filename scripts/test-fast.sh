@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 GO=${GO:-go}
 TAGS=${TAGS:-novulkan}
-slow=(debug headless app)
+slow=(debug headless app toolchain ui/panels) # under internal/; the last two are slow only with RACE=1
 cores=$(nproc 2>/dev/null || echo 4)
 SHARDS=${SHARDS:-$((cores / 6))}
 SHARDS=$((SHARDS < 1 ? 1 : SHARDS > 4 ? 4 : SHARDS))
@@ -53,7 +53,8 @@ mapfile -t rest < <($GO list -tags "$TAGS" ./... | grep -vE "/internal/($(IFS='|
 [ ${#rest[@]} -gt 0 ] || { echo "test-fast: go list found no packages"; exit 1; }
 
 for p in "${slow[@]}"; do
-	start "build-$p" $GO test "${flags[@]}" -c -o "$out/$p.test" "./internal/$p"
+	name=${p//\//-}
+	start "build-$name" $GO test "${flags[@]}" -c -o "$out/$name.test" "./internal/$p"
 done
 check
 [ $rc = 0 ] || exit 1
@@ -62,15 +63,16 @@ start rest $GO test "${flags[@]}" -count=1 -v "${rest[@]}"
 total=0
 logs=()
 for p in "${slow[@]}"; do
-	mapfile -t tests < <(cd "internal/$p" && "$out/$p.test" -test.list . | grep -E '^(Test|Example|Fuzz)')
+	name=${p//\//-}
+	mapfile -t tests < <(cd "internal/$p" && "$out/$name.test" -test.list . | grep -E '^(Test|Example|Fuzz)')
 	[ ${#tests[@]} -gt 0 ] || { echo "FAIL $p: no tests listed"; rc=1; }
 	total=$((total + ${#tests[@]}))
 	for ((i = 0; i < SHARDS && i < ${#tests[@]}; i++)); do
 		shard=()
 		for ((j = i; j < ${#tests[@]}; j += SHARDS)); do shard+=("${tests[j]}"); done
-		start "$p-$i" env -C "internal/$p" "$out/$p.test" -test.v -test.timeout 10m \
+		start "$name-$i" env -C "internal/$p" "$out/$name.test" -test.v -test.timeout 10m \
 			-test.run "^($(IFS='|'; echo "${shard[*]}"))\$"
-		logs+=("$out/$p-$i.log")
+		logs+=("$out/$name-$i.log")
 	done
 done
 check
