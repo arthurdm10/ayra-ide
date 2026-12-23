@@ -303,6 +303,12 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	if spec.BinaryPath == "" {
 		return nil, errors.New("binary path is empty")
 	}
+	// A relative path would be read against WorkDir once GDB runs there.
+	abs, err := filepath.Abs(spec.BinaryPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve binary path: %w", err)
+	}
+	spec.BinaryPath = abs
 	if err := CheckProgramPath(spec.BinaryPath); err != nil {
 		return nil, err
 	}

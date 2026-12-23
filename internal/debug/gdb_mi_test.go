@@ -2,7 +2,10 @@ package debug
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -223,12 +226,16 @@ func TestFormatExecArgumentsStdin(t *testing.T) {
 
 func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
 	eng := NewGDBEngine()
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.WriteFile(bin, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, wd := range []string{"/tmp/a\nb", "/tmp/a\rb", "/tmp/a\x00b"} {
 		if _, err := eng.Start(t.Context(), LaunchSpec{
-			BinaryPath: "/nonexistent/bin",
+			BinaryPath: bin,
 			WorkDir:    wd,
-		}); err == nil {
-			t.Fatalf("expected error for WorkDir %q", wd)
+		}); err == nil || !strings.Contains(err.Error(), "working directory contains") {
+			t.Fatalf("WorkDir %q: %v", wd, err)
 		}
 	}
 }

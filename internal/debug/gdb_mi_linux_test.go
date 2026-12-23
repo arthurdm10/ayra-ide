@@ -2965,3 +2965,18 @@ _start:
 		t.Fatalf("Start: %v", err)
 	}
 }
+
+// A relative $TMPDIR makes build outputs relative. Start must keep accepting
+// them, and they must name the same file whatever WorkDir GDB is given.
+func TestGDBStartRelativeProgramPath(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	image, err := os.ReadFile(br.BinaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("prog", image, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	startSession(t, eng, LaunchSpec{BinaryPath: "prog", WorkDir: t.TempDir()})
+}
