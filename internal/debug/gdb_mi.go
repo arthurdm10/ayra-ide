@@ -169,6 +169,8 @@ type gdbSession struct {
 	startKnown   chan struct{}
 	startRIP     uint64
 	startRSP     uint64
+	startCond    string // true only at the start; written with startRIP
+	startGuard   string // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
 	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
 	rrPipes      []*os.File // read ends of rr's output, drained by rrIO
@@ -903,6 +905,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		return errors.New("gdb command contains unsupported control character")
 	}
 	if !s.running.Load() {
+		s.dropStartGuard()
 		if err := s.setTraces(true); err != nil { // the command may resume the program
 			return err
 		}
@@ -959,6 +962,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return ErrReplayEnd
 	}
+	s.dropStartGuard()
 	if err := s.setTraces(!backward); err != nil {
 		s.running.Store(false)
 		return err
@@ -1228,8 +1232,8 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 	return errors.Join(errs...)
 }
 
-// setTraces enables the traces, or disables them to run backward: a pass made
-// backward is not a new one, and rr 5.9 crashes when it meets a dprintf there.
+// setTraces enables the traces, or disables them to run backward, where a pass
+// is not a new one.
 func (s *gdbSession) setTraces(on bool) error {
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()

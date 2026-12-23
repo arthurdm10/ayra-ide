@@ -78,6 +78,11 @@ func (e *GDBEngine) runReverseExec(mi string) error {
 		if atStart {
 			return "", "", fmt.Errorf("%w: already at the start of recorded history", ErrNoHistory)
 		}
+		if s.replay && mi != reverseStep { // one step back is never followed by a resume
+			if err := s.guardStart(); err != nil {
+				return "", "", err
+			}
+		}
 		s.sawNoHistoryText.Store(false)
 		s.recordMu.Lock()
 		s.lastExecReverse = true
@@ -89,9 +94,11 @@ func (e *GDBEngine) runReverseExec(mi string) error {
 	})
 }
 
+const reverseStep = "-exec-step-instruction --reverse"
+
 // ReverseStepInstruction steps backward by one executed machine instruction.
 func (e *GDBEngine) ReverseStepInstruction() error {
-	return e.runReverseExec("-exec-step-instruction --reverse")
+	return e.runReverseExec(reverseStep)
 }
 
 // ReverseNextInstruction steps backward over a call instruction.

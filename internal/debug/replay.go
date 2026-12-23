@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -114,6 +115,9 @@ func (s *gdbSession) attachReplay(ctx context.Context, rrPath, trace, tty string
 			return fmt.Errorf("read the start of the recording: %w", err)
 		}
 	}
+	if err := s.readStartState(ctx); err != nil {
+		return fmt.Errorf("read the start of the recording: %w", err)
+	}
 	close(s.startKnown)
 	if !s.stopAtMain {
 		return nil
@@ -124,6 +128,60 @@ func (s *gdbSession) attachReplay(ctx context.Context, rrPath, trace, tty string
 		}
 	}
 	return nil
+}
+
+// readStartState sets startCond, which compares every general register and the
+// flags with their values now: a program that jumps back to its entry point is
+// there with the same $rip and $rsp without being at the start.
+func (s *gdbSession) readStartState(ctx context.Context) error {
+	var cond []string
+	for _, reg := range append(slices.Clone(displayRegOrder), "eflags") {
+		expr := "(long)$" + reg
+		if reg == "eflags" {
+			expr = "$eflags & 0xffffffff" // GDB cannot cast it
+		}
+		rec, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr))
+		if err != nil {
+			return err
+		}
+		cond = append(cond, "("+expr+") == "+extractField(rec.Line, "value"))
+	}
+	s.startCond = strings.Join(cond, " && ")
+	return nil
+}
+
+// guardStart makes a backward run stop at the start of the recording. GDB
+// resumes by itself after a breakpoint that only prints or counts, by stepping
+// back one instruction and continuing; rr 5.9 and 5.10 can die when that
+// continues from the first instruction. The guard is set anew for each run
+// because GDB names the oldest breakpoint at an address, which must be the
+// user's.
+func (s *gdbSession) guardStart() error {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -c %s *%#x", miQuote(s.startCond), s.startRIP))
+	if err != nil {
+		return fmt.Errorf("guard the start of the recording: %w", err)
+	}
+	s.bpMu.Lock()
+	s.startGuard = extractField(rec.Line, "number")
+	s.bpMu.Unlock()
+	return nil
+}
+
+// dropStartGuard removes the guard of the last backward run, if it is set.
+func (s *gdbSession) dropStartGuard() {
+	s.bpMu.Lock()
+	num := s.startGuard
+	s.startGuard = ""
+	s.bpMu.Unlock()
+	if num == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	// It fails only if the user deleted it in the GDB console.
+	_, _ = s.conn.command(ctx, "-break-delete "+num)
 }
 
 // serveReplay starts `rr replay` in its own process group and returns the

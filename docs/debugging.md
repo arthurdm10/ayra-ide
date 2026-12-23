@@ -73,7 +73,7 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 - Program output is printed again each time the replay passes a `write`.
 - `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. A stop that lands there this way is not recognised as the end, and stepping forward from it ends the session.
 - A crash is shown at its instruction without the fault address. Stepping or continuing forward from it reaches `End of recording`. Going backward, the first `←Step` stays on the faulting instruction and the second moves back.
-- Commands typed in the GDB console are not filtered: rr silently drops writes to registers or memory, printing `$_siginfo` stops reverse stepping from working until you restart the session, and `stepi` at the end of the recording ends the session.
+- Commands typed in the GDB console are not filtered: rr silently drops writes to registers or memory, printing `$_siginfo` stops reverse stepping from working until you restart the session, `stepi` at the end of the recording ends the session, and `reverse-continue` or `reverse-next` can end it at the start of the recording.
 - `Restart Debugging` records a new run, so input must be typed again.
 - The **Program Input** row has no effect on a replay: it repeats the input typed while recording.
 - A `LOG` prints again when execution passes it going backward.

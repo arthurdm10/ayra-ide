@@ -555,3 +555,175 @@ spin:
 			snap.Line, snap.StopReason, snap.Breakpoint, line)
 	}
 }
+
+// rrRunLog runs an execution command and returns the stop it produces with the
+// Console lines that start with prefix, in order.
+func rrRunLog(t *testing.T, ch <-chan Event, prefix string, cmd func() error) (Snapshot, []string) {
+	t.Helper()
+	if err := cmd(); err != nil {
+		t.Fatalf("command: %v", err)
+	}
+	var out strings.Builder
+	for deadline := time.After(rrTimeout); ; {
+		select {
+		case ev, ok := <-ch:
+			if !ok || ev.Kind == EventExited {
+				t.Fatalf("session ended while running; output:\n%s", out.String())
+			}
+			if ev.Kind == EventOutput {
+				out.WriteString(ev.Text)
+			}
+			if ev.Kind != EventStopped {
+				continue
+			}
+			var lines []string
+			for l := range strings.Lines(out.String()) {
+				if strings.HasPrefix(l, prefix) {
+					lines = append(lines, strings.TrimSpace(l))
+				}
+			}
+			return ev.Snapshot, lines
+		case <-deadline:
+			t.Fatalf("no stop; output:\n%s", out.String())
+		}
+	}
+}
+
+func wantRRStart(t *testing.T, snap, entry Snapshot) {
+	t.Helper()
+	if snap.StopReason != "no-history" || !snap.Record.AtHistoryStart || snap.RIP != entry.RIP {
+		t.Fatalf("stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	}
+}
+
+// Going backward, GDB steps off a breakpoint it does not stop at and resumes.
+// When that step ends on the first instruction of the recording, rr dies on the
+// resume, so these programs put the breakpoint on the second one.
+
+const rrCountdown = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov rcx, 3              # first
+again:
+    dec rcx                 # second
+    jnz again
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+func TestRRLogPrintsBackwardToTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "second"), LogMessage: "rcx={$rcx:d}"}
+	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	for round := range 2 {
+		snap, got := rrRunLog(t, ch, "rcx=", eng.Continue)
+		if want := []string{"rcx=3", "rcx=2", "rcx=1"}; snap.StopReason != "replay-end" || !slices.Equal(got, want) {
+			t.Fatalf("round %d: forward = %q %v, want replay-end %v", round, snap.StopReason, got, want)
+		}
+		snap, got = rrRunLog(t, ch, "rcx=", eng.ReverseContinue)
+		if want := []string{"rcx=1", "rcx=2", "rcx=3"}; !slices.Equal(got, want) {
+			t.Fatalf("round %d: backward = %v, want %v", round, got, want)
+		}
+		wantRRStart(t, snap, entry)
+	}
+}
+
+func TestRRSkippedBreakpointBackwardToTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "second"), IgnoreCount: 100}
+	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
+		t.Fatalf("continue = %q", snap.StopReason)
+	}
+	wantRRStart(t, rrDo(t, ch, eng.ReverseContinue), entry)
+}
+
+// A program that jumps back to _start passes the address where the recording
+// starts, with the same stack pointer, without being at the start.
+func TestRRLogBackwardThroughLoopToEntry(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+.global counter
+counter: .quad 0
+.text
+.global _start
+_start:
+    inc qword ptr [counter] # first
+    cmp qword ptr [counter], 3 # second
+    jne _start
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, src, "second"), LogMessage: "n={*(long*)&counter:d}"}
+	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
+		t.Fatalf("continue = %q", snap.StopReason)
+	}
+	snap, got := rrRunLog(t, ch, "n=", eng.ReverseContinue)
+	if want := []string{"n=3", "n=2", "n=1"}; !slices.Equal(got, want) {
+		t.Fatalf("backward = %v, want %v", got, want)
+	}
+	wantRRStart(t, snap, entry)
+	if n, err := eng.ReadMemory(counterAddr(t, eng), 8); err != nil || !bytes.Equal(n, make([]byte, 8)) {
+		t.Fatalf("counter at the start = %v, %v, want 0", n, err)
+	}
+}
+
+func TestRRLogBackwardOverFirstCall(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    call f                  # first
+    mov eax, 60             # aftercall
+    xor edi, edi
+    syscall
+f:
+    mov ebx, 7              # second
+    ret
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, src, "second"), LogMessage: "f"}
+	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	if snap := rrDo(t, ch, eng.NextInstruction); snap.Line != lineOf(t, src, "aftercall") {
+		t.Fatalf("next stopped at line %d", snap.Line)
+	}
+	snap, got := rrRunLog(t, ch, "f", eng.ReverseNextInstruction)
+	if !slices.Equal(got, []string{"f"}) {
+		t.Fatalf("backward = %v, want [f]", got)
+	}
+	wantRRStart(t, snap, entry)
+}
+
+func TestRRUserBreakpointAtTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "first")}
+	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
+		t.Fatalf("continue = %q", snap.StopReason)
+	}
+	snap := rrDo(t, ch, eng.ReverseContinue)
+	wantRRStart(t, snap, entry)
+	if snap.Breakpoint == nil || *snap.Breakpoint != bp {
+		t.Fatalf("breakpoint = %+v, want %+v", snap.Breakpoint, bp)
+	}
+}

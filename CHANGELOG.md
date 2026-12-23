@@ -112,6 +112,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Going backward in an rr replay no longer ends the session, stuck at `Running…`, when a `LOG` comment, a log message or a breakpoint with a Skip count is on the second instruction the program ran.
 - Watchpoints added or removed in quick succession all appear in the Watchpoints panel; one could be missing until the next change.
 - `Run Testcases` passes the project's `args`, can be ended with `Stop`, and accepts `"tests_dir": "."`; long lines in its verdicts are cut to the text around the difference.
 - `--headless` and `--dump`: stdin comes from a file, so reading past its end returns 0 every time; `--until-exit` goes straight to the exit (including `int 0x80`) and keeps the program's output; a rejected resume is reported at once.

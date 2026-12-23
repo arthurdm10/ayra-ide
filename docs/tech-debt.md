@@ -312,9 +312,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:** two lines cannot be compared side by side, a trace takes no condition, and the last passes of a long loop need a well-chosen Skip.
 - **Upgrade path:** a list of traces keyed by `TraceID`, and `Breakpoint.Condition`, which the engine already accepts for a trace.
 
-## A LOG comment can end an rr replay that runs backward
+## The start of an rr recording is guarded by a breakpoint
 
-- **Where:** `internal/debug/gdb_mi.go` (`setTraces`), `internal/debug/breakpoint.go` (`breakInsertCommand`).
-- **What was found (Milestone 15):** rr 5.9 aborts when Reverse Continue meets a GDB `dprintf`, which a `LOG` comment is, and the session stays at `Running…` until stopped. Traces are disabled while going backward for that reason.
-- **Ceiling:** `LOG` comments are not, because they are documented to print again going backward.
-- **Upgrade path:** let `setTraces` cover every logpoint while replaying, and change that sentence in `docs/debugging.md`.
+- **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`).
+- **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count.
+- **What was done:** `←Next` and `←Cont` set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. Backward commands typed in the GDB console are not guarded.
+- **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
