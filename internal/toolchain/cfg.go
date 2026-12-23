@@ -30,12 +30,11 @@ const (
 
 // CFGBlock is a run of instructions entered only at First and left only after Last.
 //
-// A block is H lines high, top to bottom: a label line (the Label of
-// Insns[First], else its address as "0x%x"), one line for each instruction First
-// to Last (its Text, then " <Symbol>" when it has a Symbol that Text does not
-// already end a "<…>" with), and Exit when it is not "". Each line is cut at
-// maxCFGBlockCols runes and starts cfgPadCols columns right of X; the layout
-// counts on exactly these lines.
+// A block is H lines high, as CFG.LineCount and CFG.Line yield them: a label
+// line (the Label of Insns[First], else its address as "0x%x"), one line for each
+// instruction First to Last (its Text, then " <Symbol>" when it has a Symbol that
+// Text does not already end a "<…>" with), and Exit when it is not "". Each line
+// is cut at maxCFGBlockCols runes and starts cfgPadCols columns right of X.
 type CFGBlock struct {
 	First, Last int    // inclusive indexes into Disassembly.Insns
 	Exit        string // why control leaves the graph here, "" when it does not

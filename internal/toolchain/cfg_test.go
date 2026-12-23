@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Opcodes of the hand-built programs. Branch operands are placeholders: the
@@ -685,7 +686,9 @@ func TestControlFlowManySyscalls(t *testing.T) {
 	// The first calls precede the walk, so this only returns an error if the
 	// walk of the single block asks too.
 	ctx := &cancelAfter{Context: context.Background(), n: 3}
-	if _, err := ControlFlow(ctx, p.d, p.info, 0); !errors.Is(err, context.Canceled) {
+	// Without the layout, which asks too.
+	b := &cfgBuilder{ctx: ctx, d: p.d, info: p.info, mode: 64, main: -1}
+	if _, err := b.graphFor(0); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -703,6 +706,18 @@ func checkLayout(t *testing.T, g *CFG) {
 			if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H {
 				t.Fatalf("blocks %d %+v and %d %+v overlap", j, b, i, a)
 			}
+		}
+	}
+	// A detached block lies below the nearest indirect jump before it.
+	for i, b := range g.Blocks {
+		near := -1
+		for n, j := range g.Blocks {
+			if j.Exit == exitUnknown && j.First < b.First && (near < 0 || j.First > g.Blocks[near].First) {
+				near = n
+			}
+		}
+		if b.Detached && near >= 0 && b.Y < g.Blocks[near].Y+g.Blocks[near].H {
+			t.Fatalf("block %d at %d is not below the jump %+v: %s", i, b.Y, g.Blocks[near], dump(g))
 		}
 	}
 	for i, e := range g.Edges {
@@ -753,6 +768,11 @@ func TestCFGLayout(t *testing.T) {
 	for _, tc := range cfgShapes {
 		check(newProg(t, tc.lines...), 0)
 	}
+	// The case v is reached from the first dispatch, through w, and jumps back to
+	// the second one, which it is placed under.
+	cases := newProg(t, opJne+" -> j1", opJmp+" -> j2", "j1: "+opJmpR, "w: "+opJmp+" -> v", "j2: "+opJmpR, "v: "+opJmp+" -> j2")
+	cases.info.Funcs = []ELFRange{{testBase, testBase + cases.info.Sections[0].Size}}
+	check(cases, 0)
 	r := rand.New(rand.NewPCG(3, 4))
 	for range 200 {
 		p := randomProg(t, r)
@@ -772,6 +792,41 @@ func TestCFGLayoutSizes(t *testing.T) {
 	// "call <exit@plt>" and the exit are the longest, 15 runes rounded up to even.
 	if b = p.graph(t, 0).Blocks[0]; b.W != len("does not return")+1+2*cfgPadCols {
 		t.Errorf("width %d", b.W)
+	}
+}
+
+func TestCFGBlockLines(t *testing.T) {
+	for name, tc := range cfgShapes {
+		g := newProg(t, tc.lines...).graph(t, 0)
+		for i, b := range g.Blocks {
+			widest, insns := 0, []int{}
+			for j := range g.LineCount(i) {
+				text, insn := g.Line(i, j)
+				widest = max(widest, utf8.RuneCountInString(text))
+				if insn >= 0 {
+					insns = append(insns, insn)
+				}
+			}
+			if b.H != g.LineCount(i) || b.W != (widest+1)&^1+2*cfgPadCols {
+				t.Errorf("%s block %d is %d×%d, its %d lines are %d wide", name, i, b.W, b.H, g.LineCount(i), widest)
+			}
+			if len(insns) != b.Last-b.First+1 || insns[0] != b.First || insns[len(insns)-1] != b.Last {
+				t.Errorf("%s block %d %d-%d shows instructions %v", name, i, b.First, b.Last, insns)
+			}
+		}
+	}
+
+	p := newProg(t, "f: "+opNop, opCall+" -> 0x9000 <exit@plt>")
+	p.d.Insns[0].Text = strings.Repeat("é", 2*maxCFGBlockCols)
+	g := p.graph(t, 0)
+	var got []string
+	for j := range g.LineCount(0) {
+		text, insn := g.Line(0, j)
+		got = append(got, fmt.Sprintf("%d %s", insn, text))
+	}
+	want := []string{"-1 f", "0 " + strings.Repeat("é", maxCFGBlockCols), "1 call <exit@plt>", "-1 does not return"}
+	if !slices.Equal(got, want) {
+		t.Errorf("lines %q, want %q", got, want)
 	}
 }
 
@@ -829,6 +884,12 @@ func TestCFGLayoutDetached(t *testing.T) {
 		"returning": {"f: " + opJmpR, "a: 31 c0", opRet, "b: " + opRet},
 		// The cases of an interpreter loop jump back to the dispatch.
 		"looping": {"f: " + opNop, "top: " + opJmpR, "a: " + opJmp + " -> top", "b: " + opJmp + " -> f"},
+		// A case that begins with a loop on itself.
+		"self loop": {"f: " + opJmpR, "a: " + opJne + " -> a", opRet},
+		// Two cases in a loop, the earlier one ending in an indirect jump.
+		"cycle": {"f: " + opJmpR, "a: " + opJmpR, "b: " + opJmp + " -> a"},
+		// A loop of two cases entered at neither.
+		"latch": {"f: " + opJmpR, "a: " + opJne + " -> c", "b: " + opRet, "c: " + opJmp + " -> a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProg(t, lines...)
@@ -853,7 +914,8 @@ func TestCFGLayoutDetached(t *testing.T) {
 					t.Errorf("edge from the jump to block %d", i)
 				}
 			}
-			if detached != 2 {
+			// Every block but the jump's is detached.
+			if detached == 0 || detached != len(g.Blocks)-1-jump {
 				t.Errorf("%d detached blocks: %s", detached, dump(g))
 			}
 		})

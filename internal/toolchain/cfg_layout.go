@@ -64,43 +64,78 @@ type cfgLayout struct {
 	width  int       // right border of the widest layer
 }
 
-// size sets every block's W and H from the lines CFGBlock documents.
+// LineCount returns the number of lines of g.Blocks[block], which is its H.
+func (g *CFG) LineCount(block int) int {
+	b := &g.Blocks[block]
+	n := 1 + b.Last - b.First + 1
+	if b.Exit != "" {
+		n++
+	}
+	return n
+}
+
+// Line returns line i, from 0 to LineCount(block)-1, of g.Blocks[block], cut at
+// maxCFGBlockCols runes. insn is the index into Disassembly.Insns of an
+// instruction line, and -1 for the label and exit lines. It builds that line
+// only, so that drawing a long block costs what is visible of it. The layout
+// sizes the blocks with it.
+func (g *CFG) Line(block, i int) (text string, insn int) {
+	b := &g.Blocks[block]
+	insn = -1
+	switch {
+	case i > b.Last-b.First+1:
+		text = b.Exit
+	case i > 0:
+		insn = b.First + i - 1
+		// A graph made by hand may have no instructions to show.
+		if insn < len(g.insns) {
+			in := &g.insns[insn]
+			text = in.Text
+			if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
+				text += " <" + in.Symbol + ">"
+			}
+		}
+	case b.First < len(g.insns):
+		text = g.insns[b.First].Label
+		if text == "" {
+			text = fmt.Sprintf("0x%x", g.insns[b.First].Addr)
+		}
+	}
+	cols := 0
+	for at := range text {
+		if cols == maxCFGBlockCols {
+			return text[:at], insn
+		}
+		cols++
+	}
+	return text, insn
+}
+
+// size sets every block's W and H from its lines.
 func (l *cfgLayout) size() error {
 	for i := range l.g.Blocks {
-		if err := l.ctx.Err(); err != nil {
-			return err
-		}
 		b := &l.g.Blocks[i]
-		b.H = 1 + b.Last - b.First + 1
-		cols := utf8.RuneCountInString(b.Exit)
-		if b.Exit != "" {
-			b.H++
-		}
-		// A graph made by hand may have no instructions to measure.
-		if b.Last < len(l.g.insns) {
-			label := l.g.insns[b.First].Label
-			if label == "" {
-				label = fmt.Sprintf("0x%x", l.g.insns[b.First].Addr)
-			}
-			cols = max(cols, utf8.RuneCountInString(label))
-			for j := b.First; j <= b.Last && cols < maxCFGBlockCols; j++ {
-				in := &l.g.insns[j]
-				n := utf8.RuneCountInString(in.Text)
-				if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
-					n += utf8.RuneCountInString(in.Symbol) + len(" <>")
+		b.H = l.g.LineCount(i)
+		cols := 0
+		for j := 0; j < b.H && cols < maxCFGBlockCols; j++ {
+			if j%ctxCheckInsns == 0 {
+				if err := l.ctx.Err(); err != nil {
+					return err
 				}
-				cols = max(cols, n)
 			}
+			text, _ := l.g.Line(i, j)
+			cols = max(cols, utf8.RuneCountInString(text))
 		}
 		// Even, so that centered blocks share their middle column.
-		b.W = (min(cols, maxCFGBlockCols)+1)&^1 + 2*cfgPadCols
+		b.W = (cols+1)&^1 + 2*cfgPadCols
 	}
 	return nil
 }
 
 // layer marks the back edges and puts each block on the layer after its furthest
-// predecessor, ignoring them. A Detached block that nothing leads to counts, here
-// only, as a successor of the indirect jump before it.
+// predecessor, ignoring them. A Detached block also counts, here only, as a
+// successor of the indirect jump before it, whatever else leads to it: it always
+// lies below that jump.
 func (l *cfgLayout) layer() error {
 	blocks := l.g.Blocks
 	type link struct{ to, edge int } // edge is -1 for the layering-only links
@@ -119,7 +154,7 @@ func (l *cfgLayout) layer() error {
 	byFirst := func(i, first int) int { return cmp.Compare(blocks[i].First, first) }
 	slices.SortFunc(jumps, func(a, b int) int { return byFirst(a, blocks[b].First) })
 	for i, b := range blocks {
-		if !b.Detached || entered[i] {
+		if !b.Detached {
 			continue
 		}
 		if n, _ := slices.BinarySearchFunc(jumps, b.First, byFirst); n > 0 {
@@ -140,59 +175,99 @@ func (l *cfgLayout) layer() error {
 	for i := range blocks {
 		roots = append(roots, i)
 	}
-	const unvisited, onPath, done = 0, 1, 2
-	state := make([]uint8, len(blocks))
-	finished := make([]int, 0, len(blocks))
 	forward := make([][]int, len(blocks)) // successors without the back edges
+	waiting := make([]int, len(blocks))   // how many of those lead to each block
+	keep := func(from, to int) {
+		forward[from] = append(forward[from], to)
+		waiting[to]++
+	}
+	// The layering-only links are kept first: they all go to higher addresses, so
+	// they form no cycle, and the edge that would close one through them is the
+	// loop's.
+	for from := range out {
+		for _, k := range out[from] {
+			if k.edge < 0 {
+				keep(from, k.to)
+			}
+		}
+	}
+	// The depth-first search orders the edges; one is back when its target
+	// already leads to its source.
+	visited := make([]bool, len(blocks))
 	type frame struct{ block, next int }
 	for _, root := range roots {
-		if err := l.ctx.Err(); err != nil {
-			return err
-		}
-		if root >= len(blocks) || state[root] != unvisited {
+		if root >= len(blocks) || visited[root] {
 			continue
 		}
-		state[root] = onPath
+		visited[root] = true
 		for stack := []frame{{block: root}}; len(stack) > 0; {
+			if err := l.ctx.Err(); err != nil {
+				return err
+			}
 			f := &stack[len(stack)-1]
 			from := f.block
 			if f.next == len(out[from]) {
-				state[from] = done
-				finished = append(finished, from)
 				stack = stack[:len(stack)-1]
 				continue
 			}
 			k := out[from][f.next]
 			f.next++
-			back := state[k.to] == onPath
 			if k.edge >= 0 {
+				back := leads(forward, k.to, from)
 				l.g.Edges[k.edge].Back = back
+				if !back {
+					keep(from, k.to)
+				}
 			}
-			if !back {
-				forward[from] = append(forward[from], k.to)
-			}
-			if state[k.to] == unvisited {
-				state[k.to] = onPath
+			if !visited[k.to] {
+				visited[k.to] = true
 				stack = append(stack, frame{block: k.to})
 			}
 		}
 	}
 
 	l.nodes = make([]cfgNode, len(blocks))
-	// The reverse of the finishing order is topological.
-	for _, from := range slices.Backward(finished) {
+	var ready []int // blocks whose predecessors all have their layer
+	for i := range blocks {
+		if waiting[i] == 0 {
+			ready = append(ready, i)
+		}
+	}
+	for i := 0; i < len(ready); i++ {
+		from := ready[i]
 		for _, to := range forward[from] {
 			l.nodes[to].layer = max(l.nodes[to].layer, l.nodes[from].layer+1)
+			if waiting[to]--; waiting[to] == 0 {
+				ready = append(ready, to)
+			}
 		}
 	}
 	for from := range out {
 		for _, k := range out[from] {
-			if k.edge < 0 && slices.Contains(forward[from], k.to) {
+			if k.edge < 0 && l.nodes[k.to].layer == l.nodes[from].layer+1 {
 				l.link(from, k.to)
 			}
 		}
 	}
 	return nil
+}
+
+// leads reports a path from block from to block to, or that they are the same.
+func leads(next [][]int, from, to int) bool {
+	seen := make([]bool, len(next))
+	seen[from] = true
+	for queue := []int{from}; len(queue) > 0; queue = queue[1:] {
+		if queue[0] == to {
+			return true
+		}
+		for _, n := range next[queue[0]] {
+			if !seen[n] {
+				seen[n] = true
+				queue = append(queue, n)
+			}
+		}
+	}
+	return false
 }
 
 func (l *cfgLayout) link(up, down int) {
