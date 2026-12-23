@@ -18,7 +18,7 @@ func (s *Shell) dispatchDisasm(gtx layout.Context, id app.CommandID, snap app.St
 			return true, s.dispatch(gtx, app.CmdBinarySearch, snap)
 		}
 		s.needs(id, "a source tab")
-	case app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdReplace,
+	case app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdTraceLine, app.CmdReplace,
 		app.CmdRenameSymbol, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences:
 		s.needs(id, "a source tab")
 	case app.CmdToggleBreakpoint, app.CmdRunToCursor, app.CmdSetNextInstruction:
@@ -117,6 +117,8 @@ func (s *Shell) copyInspector(gtx layout.Context, snap app.StateSnapshot) {
 		s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
 	case inspectorTabHistory:
 		s.copyText(gtx, "stop history", app.FormatHistoryText(snap.History))
+	case inspectorTabTrace:
+		s.copyText(gtx, "trace", app.FormatTraceText(snap.Trace, snap.RegisterFormat))
 	default:
 		s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
 	}

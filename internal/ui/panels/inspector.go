@@ -27,6 +27,7 @@ const (
 	inspectorTabWatch
 	inspectorTabVMMap
 	inspectorTabHistory
+	inspectorTabTrace
 )
 
 var (
@@ -182,6 +183,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.vmmapList
 							case inspectorTabHistory:
 								list = &s.historyList
+							case inspectorTabTrace:
+								list = &s.traceList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -205,6 +208,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 											return s.layoutVMMap(gtx, dbg.VMMap, snap.ZebraRows)
 										case inspectorTabHistory:
 											return s.layoutHistory(gtx, snap)
+										case inspectorTabTrace:
+											return s.layoutTrace(gtx, snap)
 										default:
 											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
 										}
@@ -523,6 +528,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		{&s.btnTabWatch, "Watch", inspectorTabWatch},
 		{&s.btnTabVMMap, "VMMap", inspectorTabVMMap},
 		{&s.btnTabHistory, "History", inspectorTabHistory},
+		{&s.btnTabTrace, "Trace", inspectorTabTrace},
 	}
 	tabs := all[:]
 	if s.disasmMain {

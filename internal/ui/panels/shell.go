@@ -150,6 +150,7 @@ type Shell struct {
 	btnTabWatch        widget.Clickable
 	btnTabVMMap        widget.Clickable
 	btnTabHistory      widget.Clickable
+	btnTabTrace        widget.Clickable
 	btnRecord          widget.Clickable
 	btnRevStep         widget.Clickable
 	btnRevNext         widget.Clickable
@@ -159,6 +160,17 @@ type Shell struct {
 	btnHistLive        widget.Clickable
 	btnHistBannerLive  widget.Clickable
 	btnSubCopy         widget.Clickable
+
+	// Trace inspector controls. traceDoc and traceLine are the line chosen for
+	// the next trace, until it is set; traceErr is why it was refused.
+	traceCols     widget.Editor
+	traceSkip     widget.Editor
+	btnTraceSet   widget.Clickable
+	btnTraceClear widget.Clickable
+	traceList     widget.List
+	traceDoc      string
+	traceLine     int // 1-based
+	traceErr      string
 
 	// Watchpoints inspector controls
 	watchList       widget.List
@@ -400,6 +412,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.regEditInput.Submit = true
 	s.simdEditInput.SingleLine = true
 	s.simdEditInput.Submit = true
+	s.traceList.Axis = layout.Vertical
+	s.traceCols.SingleLine = true
+	s.traceCols.Submit = true
+	s.traceSkip.SingleLine = true
+	s.traceSkip.Submit = true
+	s.traceSkip.Filter = "0123456789"
 	s.watchExprInput.SingleLine = true
 	s.watchExprInput.Submit = true
 	s.memWriteAddr.SingleLine = true
@@ -1009,6 +1027,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdRunThroughLine:
 		line, _ := s.editor.CaretPos()
 		s.ctrl.RunThroughLine(s.editor.Text(), s.loadedTabID, line)
+	case app.CmdTraceLine:
+		s.openTrace(gtx, snap)
+		return false
+	case app.CmdClearTrace:
+		s.clearTrace()
 	case app.CmdNewScratchpad:
 		tplID := "gas-scratch"
 		if snap.Assembler == toolchain.KindNASM {
@@ -1101,6 +1124,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusHistory:
 		s.activeInspectorTab = inspectorTabHistory
+		s.focusPanel(gtx, panelInspector)
+		return false
+	case app.CmdFocusTrace:
+		s.activeInspectorTab = inspectorTabTrace
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusVMMap:
@@ -1334,6 +1361,9 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}
 	if s.btnTabHistory.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabHistory
+	}
+	if s.btnTabTrace.Clicked(gtx) {
+		s.activeInspectorTab = inspectorTabTrace
 	}
 	if s.btnTabWatch.Clicked(gtx) {
 		s.activeInspectorTab = inspectorTabWatch

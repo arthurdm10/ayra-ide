@@ -1,6 +1,6 @@
 # Debugging
 
-Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
+The trace table, Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
 
 ## Program arguments, input and the GDB console
 
@@ -13,6 +13,38 @@ While your source is debugged, the **Disasm** tab shows the instructions around 
 ## Debugging an opened binary
 
 **Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.
+
+## Trace table
+
+A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. If no debug session is open, the program is built and run. If one is open, press Continue.
+
+Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, and the **Hit** column still counts them. The register format button changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
+
+### Columns
+
+Separate up to 8 columns with commas.
+
+| Column | Shows |
+|---|---|
+| `rax`, `ecx`, `al`, `r8b` | a general-purpose register, or part of one |
+| `ZF`, `CF`, `SF`, `OF`, `PF`, `AF`, `DF` | one flag, 0 or 1; `eflags` shows them all as a number |
+| `[rsi]`, `[rbx+rcx*8]`, `[counter]` | the 8 bytes at an address |
+| `dword [rsi]`, `byte ptr [msg+1]` | 4 bytes and 1 byte there; `word` is 2 and `qword` is 8 |
+| `(%rsi)`, `8(%rbx,%rcx,4)`, `counter(%rip)` | the same in AT&T form |
+| `$rax*2` | any GDB expression, started with `$` |
+
+A label needs brackets: `[counter]` is the value stored there. Floating-point and vector registers have no column form.
+
+### What to expect
+
+- The rows stay after the program ends. A new session, a new trace or **Clear Trace** empties the table.
+- A pass is not listed when the program is already paused on the line or starts there.
+- Going backward adds no rows. Going forward again adds the passes again.
+- A trace slows a loop to roughly 10,000 passes per second.
+- After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** to see later passes.
+- If an address cannot be read, that cell says `unreadable` and the program pauses there.
+- If a column names something the program does not have, the program pauses once and the trace is off until the next session.
+- There is one trace at a time, in a source file. Opened binaries have none.
 
 ## Record and Replay (rr)
 

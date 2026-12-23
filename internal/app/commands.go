@@ -21,6 +21,8 @@ const (
 	CmdStepOut                 CommandID = "debug.stepOut"
 	CmdRunToCursor             CommandID = "debug.runToCursor"
 	CmdRunThroughLine          CommandID = "debug.runThroughLine"
+	CmdTraceLine               CommandID = "debug.traceLine"
+	CmdClearTrace              CommandID = "debug.clearTrace"
 	CmdNewScratchpad           CommandID = "scratchpad.new"
 	CmdSetNextInstruction      CommandID = "debug.setNextInstruction"
 	CmdToggleSyscallCatch      CommandID = "debug.toggleSyscallCatch"
@@ -66,6 +68,7 @@ const (
 	CmdFocusSIMD        CommandID = "focus.simd"
 	CmdFocusWatchpoints CommandID = "focus.watchpoints"
 	CmdFocusHistory     CommandID = "focus.history"
+	CmdFocusTrace       CommandID = "focus.trace"
 	CmdFocusVMMap       CommandID = "focus.vmmap"
 	CmdCycleSIMDFormat  CommandID = "simd.cycleFormat"
 	CmdCopySIMD         CommandID = "simd.copy"
@@ -129,6 +132,8 @@ var commands = []Command{
 	{CmdStepOut, "Step Out", "Shift+F11"},
 	{CmdRunToCursor, "Run to Cursor", "Ctrl+F10"},
 	{CmdRunThroughLine, "Run Through This Line", "Ctrl+Enter"},
+	{CmdTraceLine, "Trace This Line…", "Ctrl+Shift+F9"},
+	{CmdClearTrace, "Clear Trace", ""},
 	{CmdNewScratchpad, "New Scratchpad", ""},
 	{CmdSetNextInstruction, "Set Next Instruction", ""},
 	{CmdToggleSyscallCatch, "Toggle Syscall Catchpoints", ""},
@@ -173,6 +178,7 @@ var commands = []Command{
 	{CmdFocusSIMD, "Focus SIMD", ""},
 	{CmdFocusWatchpoints, "Focus Watchpoints", ""},
 	{CmdFocusHistory, "Focus History", ""},
+	{CmdFocusTrace, "Focus Trace", ""},
 	{CmdFocusVMMap, "Focus Memory Map (vmmap)", ""},
 	{CmdCycleSIMDFormat, "Cycle SIMD Lane Format", ""},
 	{CmdCopySIMD, "Copy SIMD Registers as Text", ""},

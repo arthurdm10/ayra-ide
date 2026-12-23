@@ -34,6 +34,7 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **Record and Replay (Milestone 10):** record one run with rr, then step and continue backward and forward through it with no instruction cap. See [Debugging](docs/debugging.md#record-and-replay-rr).
 * **FP Control Decoders (Milestone 10):** `MXCSR` and the x87 control and status words shown as named fields. See [Debugging](docs/debugging.md#mxcsr-and-x87-controlstatus).
 * **Source Annotations (Milestone 10):** `WATCH`, `ASSERT` and `LOG` comments drive watchpoints, assertions and log lines. See [Debugging](docs/debugging.md#source-annotations).
+* **Trace Table (Milestone 15):** pick a line and see registers, flags and memory each time it runs, one row per pass. See [Debugging](docs/debugging.md#trace-table).
 * **Interactive Tutorials & Learner Tools (Milestone 13):** the **Learn** Explorer tab runs six embedded **First steps** lessons checked against real builds, tests and debugger stops (with live predictions, line highlights and panel callouts), alongside **Run Through This Line** (`Ctrl+Enter`), the scratchpad template, and two beginner-mistake build warnings. See [Tutorials](docs/tutorials.md).
 
 ### Accessibility Scope
@@ -114,7 +115,7 @@ These run without a window or display server. Flags and formats are in [Command 
 
 ## Documentation
 
-* [Debugging](docs/debugging.md) — Record and Replay (rr), FP control decoders, and source annotations.
+* [Debugging](docs/debugging.md) — trace table, Record and Replay (rr), FP control decoders, and source annotations.
 * [Binary Analysis](docs/binary-analysis.md) — reading the disassembly of a build or any ELF file, and debugging an opened binary.
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.

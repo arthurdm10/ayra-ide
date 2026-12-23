@@ -29,7 +29,7 @@ func (ts *testShell) lastLog() string {
 }
 
 var sourceOnly = []app.CommandID{
-	app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdReplace,
+	app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdTraceLine, app.CmdReplace,
 	app.CmdRenameSymbol, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences,
 }
 

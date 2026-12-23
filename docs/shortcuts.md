@@ -19,6 +19,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Shift+F11` | `Shift+F8` | Step Out | `debug.stepOut` |
 | `Ctrl+F10` | `Alt+F9` | Run to Cursor | `debug.runToCursor` |
 | `Ctrl+Enter` | `Ctrl+Enter` | Run Through This Line | `debug.runThroughLine` |
+| `Ctrl+Shift+F9` | `Ctrl+Shift+F9` | Trace This Line… | `debug.traceLine` |
+| — | — | Clear Trace | `debug.clearTrace` |
 | — | — | New Scratchpad | `scratchpad.new` |
 | — | — | Set Next Instruction | `debug.setNextInstruction` |
 | — | — | Toggle Syscall Catchpoints | `debug.toggleSyscallCatch` |
@@ -63,6 +65,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Focus SIMD | `focus.simd` |
 | — | — | Focus Watchpoints | `focus.watchpoints` |
 | — | — | Focus History | `focus.history` |
+| — | — | Focus Trace | `focus.trace` |
 | — | — | Focus Memory Map (vmmap) | `focus.vmmap` |
 | — | — | Cycle SIMD Lane Format | `simd.cycleFormat` |
 | — | — | Copy SIMD Registers as Text | `simd.copy` |
@@ -134,7 +137,7 @@ While the **Disassembly** tab is in front of the source (see [binary-analysis.md
 | Toggle Breakpoint | the selected instruction |
 | Run to Cursor, Set Next Instruction | the selected instruction, while the program is paused |
 | Find in File | Search Disassembly, in a static listing |
-| Edit or Enable/Disable Breakpoint, Run Through This Line, Replace, Rename Symbol, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
+| Edit or Enable/Disable Breakpoint, Run Through This Line, Trace This Line, Replace, Rename Symbol, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
 
 In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` moves the panel back to the inspector. The panel takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
 

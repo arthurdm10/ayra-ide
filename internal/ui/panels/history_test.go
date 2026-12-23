@@ -129,14 +129,14 @@ func TestHistoryBannersRenderAcrossThemes(t *testing.T) {
 
 	for _, id := range config.ListThemes("") {
 		ts.ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
-		for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabHistory, inspectorTabVMMap} {
+		for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabHistory, inspectorTabVMMap, inspectorTabTrace} {
 			ts.shell.activeInspectorTab = tab
 			ts.frame()
 		}
 	}
 }
 
-// Seven inspector tabs plus Copy cannot fit a narrow inspector side by side;
+// Eight inspector tabs plus Copy cannot fit a narrow inspector side by side;
 // the bar must scroll instead of wrapping its labels into a tall block that
 // leaves the tab content no height.
 func TestInspectorTabBarStaysOneRowWhenNarrow(t *testing.T) {

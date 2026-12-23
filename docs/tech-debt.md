@@ -304,3 +304,17 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
 - **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. The ABI checker stays off after the hop, without saying so.
 - **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
+
+## One trace, first 10,000 rows
+
+- **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`).
+- **What was done (Milestone 15):** one source line can be traced at a time. Its rows are held in memory, and the trace removes itself at 10,000.
+- **Ceilings:** two lines cannot be compared side by side, a trace takes no condition, and the last passes of a long loop need a well-chosen Skip.
+- **Upgrade path:** a list of traces keyed by `TraceID`, and `Breakpoint.Condition`, which the engine already accepts for a trace.
+
+## A LOG comment can end an rr replay that runs backward
+
+- **Where:** `internal/debug/gdb_mi.go` (`setTraces`), `internal/debug/breakpoint.go` (`breakInsertCommand`).
+- **What was found (Milestone 15):** rr 5.9 aborts when Reverse Continue meets a GDB `dprintf`, which a `LOG` comment is, and the session stays at `Running…` until stopped. Traces are disabled while going backward for that reason.
+- **Ceiling:** `LOG` comments are not, because they are documented to print again going backward.
+- **Upgrade path:** let `setTraces` cover every logpoint while replaying, and change that sentence in `docs/debugging.md`.
