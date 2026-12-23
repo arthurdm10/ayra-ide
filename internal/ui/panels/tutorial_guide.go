@@ -54,8 +54,19 @@ func tutorialDecorations(text, docID string, anchors []tutorial.Anchor, p config
 	return out
 }
 
+// shownTutorial returns the tutorial state while the Learn tab shows a lesson, and
+// nil otherwise. A lesson is active whenever its folder is open, also when the IDE
+// reopened that folder at startup, so everything that guides the user through a
+// step outside the Learn tab must ask here.
+func (s *Shell) shownTutorial(snap app.StateSnapshot) *app.TutorialState {
+	if s.explorer.activeTab != explorerTabLearn || s.explorer.learn.showCatalog {
+		return nil
+	}
+	return snap.Tutorial
+}
+
 func (s *Shell) applyTutorialHighlights(snap app.StateSnapshot) {
-	s.tutorialPtr = snap.Tutorial
+	s.tutorialPtr = s.shownTutorial(snap)
 	s.tutorialDocID = s.loadedTabID
 	s.applyTutorialHighlightsFromPtr()
 }

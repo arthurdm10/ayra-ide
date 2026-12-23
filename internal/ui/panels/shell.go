@@ -649,7 +649,7 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	if themeChanged || docReloaded || snap.DiagVersion != s.diagVersion {
 		s.applyDiagnostics(snap)
 	}
-	if themeChanged || docReloaded || snap.Tutorial != s.tutorialPtr || s.loadedTabID != s.tutorialDocID {
+	if themeChanged || docReloaded || s.shownTutorial(snap) != s.tutorialPtr || s.loadedTabID != s.tutorialDocID {
 		s.applyTutorialHighlights(snap)
 	}
 	if snap.RefVersion != s.lastRefVersion {

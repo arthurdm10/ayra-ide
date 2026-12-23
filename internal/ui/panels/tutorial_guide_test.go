@@ -3,6 +3,7 @@ package panels
 import (
 	"image"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"asm-ide/internal/app"
@@ -161,6 +162,49 @@ func TestPredictionInputCountsAsExplorerFocus(t *testing.T) {
 	if !ts.focused(s.editor) {
 		t.Fatal("Ctrl+F6 from prediction input should focus Editor")
 	}
+}
+
+// The IDE reopens the last folder at startup, so a lesson can be active while the
+// user is not looking at it.
+func TestLessonGuidesOnlyWithLessonInLearnTab(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	s.explorerSplit.Ratio = 0.35
+	guides := func() (badge, highlights bool) {
+		return slices.Contains(labels(&ts.router), "Step target"), s.tutorialPtr != nil && s.tutorialPtr.Active != nil
+	}
+	want := func(when string, shown bool) {
+		t.Helper()
+		if badge, highlights := guides(); badge != shown || highlights != shown {
+			t.Fatalf("%s: badge = %v, highlights = %v, want both %v", when, badge, highlights, shown)
+		}
+	}
+
+	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
+	waitUntilTrue(t, "lesson active", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial.Active != nil
+	})
+	ts.ctrl.LessonGoto(1) // about the console, which does not hold the focus
+	ts.command(app.CmdToggleDisasmMain)
+	want("Files tab at startup", false)
+	ts.ctrl.LessonGoto(0) // about the editor
+	ts.settle()
+	if !s.disasmFront {
+		t.Fatal("a step of a lesson not on display hid the disassembly")
+	}
+	ts.ctrl.LessonGoto(1)
+	ts.settle()
+
+	ts.clickLabel("Learn", 0)
+	want("Learn tab", true)
+	ts.clickLabel("Lessons", 0)
+	want("lesson catalog", false)
+	s.explorer.learn.showCatalog = false
+	ts.frame()
+	want("back in the lesson", true)
+	ts.clickLabel("Files", 0)
+	want("Files tab", false)
 }
 
 func TestPanelCallout(t *testing.T) {

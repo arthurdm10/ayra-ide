@@ -477,6 +477,7 @@ func TestDisasmStaysInFront(t *testing.T) {
 func TestLessonStepAndFront(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	s := ts.shell
+	s.explorer.OpenLearn()
 	ts.command(app.CmdToggleDisasmMain)
 	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
 	step := func(n int) {
@@ -500,6 +501,30 @@ func TestLessonStepAndFront(t *testing.T) {
 	step(1)
 	if !s.disasmFront {
 		t.Fatal("a step about the console hides the disassembly")
+	}
+
+	ts.ctrl.LessonGoto(0)
+	step(0)
+	ts.command(app.CmdFocusDisassembly)
+	s.explorer.activeTab = explorerTabFiles
+	ts.settle()
+	s.explorer.OpenLearn()
+	ts.settle()
+	if !s.disasmFront {
+		t.Fatal("coming back to the Learn tab hides the disassembly")
+	}
+	s.explorer.activeTab = explorerTabFiles
+	ts.ctrl.OpenFolder(t.TempDir())
+	waitUntilTrue(t, "left lesson", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial.Active == nil
+	})
+	ts.frame()
+	s.explorer.OpenLearn()
+	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
+	step(0)
+	if s.disasmFront {
+		t.Fatal("a lesson opened again leaves the editor hidden")
 	}
 }
 

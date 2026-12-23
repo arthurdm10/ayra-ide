@@ -83,15 +83,19 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 		s.seenReveal = snap.Reveal.Seq
 		s.showSource()
 	}
-	var step lessonStep
-	target := ""
-	if snap.Tutorial != nil && snap.Tutorial.Active != nil {
-		a := snap.Tutorial.Active
-		step, target = lessonStep{a.Title, a.Step}, a.FocusTarget
+	if snap.Tutorial == nil || snap.Tutorial.Active == nil {
+		s.seenStep = lessonStep{}
+		return
 	}
-	if step != s.seenStep {
+	// A lesson that is not on display keeps seenStep, so coming back to the same
+	// step does not hide the disassembly.
+	if s.shownTutorial(snap) == nil {
+		return
+	}
+	a := snap.Tutorial.Active
+	if step := (lessonStep{a.Title, a.Step}); step != s.seenStep {
 		s.seenStep = step
-		if target == "editor" {
+		if a.FocusTarget == "editor" {
 			s.showSource()
 		}
 	}
