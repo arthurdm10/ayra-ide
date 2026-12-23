@@ -28,10 +28,9 @@ type binaryTarget struct {
 // binarySession is the live debug session of an opened binary.
 type binarySession struct {
 	binaryTarget
-	segs  []elf.ProgHeader // the file's PT_LOAD headers
-	ready bool             // the first stop was published: bias is final
-	known bool             // bias is valid
-	bias  uint64           // runtime address minus file address
+	ready bool   // the first stop was published: bias is final
+	known bool   // bias is valid
+	bias  uint64 // runtime address minus file address
 }
 
 // binaryBreakpoints are the breakpoints of one opened file. addrs holds sorted
@@ -207,11 +206,6 @@ func (c *Controller) launchBinaryLocked(t binaryTarget) {
 			_ = prevBuild.Cleanup()
 		}
 
-		segs := loadSegments(t.path)
-		c.mu.Lock()
-		s.segs = segs
-		c.mu.Unlock()
-
 		lp := launchPlan{
 			// An empty WorkDir makes Cleanup a no-op: the file is the user's.
 			br:     &toolchain.BuildResult{BinaryPath: t.path, BinarySize: t.stamp.size},
@@ -233,23 +227,6 @@ func (c *Controller) launchBinaryLocked(t binaryTarget) {
 	})
 }
 
-// loadSegments returns the PT_LOAD headers of the file, nil when it cannot be
-// read.
-func loadSegments(path string) []elf.ProgHeader {
-	f, err := elf.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }() // read-only
-	var out []elf.ProgHeader
-	for _, p := range f.Progs {
-		if p.Type == elf.PT_LOAD {
-			out = append(out, p.ProgHeader)
-		}
-	}
-	return out
-}
-
 // fileAddr converts a runtime address to the debugged file's, and reports
 // whether it lies in one of its segments.
 func (s *binarySession) fileAddr(addr uint64) (uint64, bool) {
@@ -257,7 +234,7 @@ func (s *binarySession) fileAddr(addr uint64) (uint64, bool) {
 		return 0, false
 	}
 	file := addr - s.bias
-	return file, slices.ContainsFunc(s.segs, func(p elf.ProgHeader) bool {
+	return file, slices.ContainsFunc(s.info.Loads, func(p elf.ProgHeader) bool {
 		return file >= p.Vaddr && file-p.Vaddr < p.Memsz
 	})
 }

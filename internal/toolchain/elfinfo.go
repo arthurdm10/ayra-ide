@@ -64,7 +64,10 @@ type ELFInfo struct {
 	Needed    []string // DT_NEEDED libraries, in the file's order
 	Imports   []string // undefined dynamic symbols (of an object file, undefined symbols), sorted
 	Hardening Hardening
-	Strings   []ELFString // sorted by Addr; see elfStrings for what counts
+	// Loads holds the PT_LOAD program headers, in the file's order: they are
+	// kept so that nothing opens the file a second time to place an address.
+	Loads   []elf.ProgHeader
+	Strings []ELFString // sorted by Addr; see elfStrings for what counts
 	// StringsTruncated reports that a cap ended the search before the file did.
 	StringsTruncated bool
 
@@ -115,11 +118,13 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 			Exec: s.Flags&elf.SHF_EXECINSTR != 0, Write: s.Flags&elf.SHF_WRITE != 0, Alloc: s.Flags&elf.SHF_ALLOC != 0,
 		})
 	}
-	if len(f.Sections) == 0 {
-		for _, p := range f.Progs {
-			if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 {
-				e.execSegments = append(e.execSegments, p.Vaddr)
-			}
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		e.Loads = append(e.Loads, p.ProgHeader)
+		if len(f.Sections) == 0 && p.Flags&elf.PF_X != 0 {
+			e.execSegments = append(e.execSegments, p.Vaddr)
 		}
 	}
 	e.Symbols = metadataSymbols(f)
@@ -340,6 +345,7 @@ func compareSymbols(a, b ELFSymbol) int {
 // their values are offsets, not addresses.
 func metadataSymbols(f *elf.File) []ELFSymbol {
 	var out []ELFSymbol
+	names := sectionNames(f)
 	for _, s := range elfSymbols(f) {
 		typ, bind := elf.ST_TYPE(s.Info), elf.ST_BIND(s.Info)
 		if typ == elf.STT_SECTION || typ == elf.STT_TLS {
@@ -350,8 +356,8 @@ func metadataSymbols(f *elf.File) []ELFSymbol {
 			Func:   typ == elf.STT_FUNC || typ == elf.STT_GNU_IFUNC,
 			Global: bind == elf.STB_GLOBAL || bind == elf.STB_WEAK,
 		}
-		if int(s.Section) < len(f.Sections) {
-			sym.Section = sanitize(f.Sections[s.Section].Name)
+		if int(s.Section) < len(names) {
+			sym.Section = names[s.Section]
 		}
 		out = append(out, sym)
 	}
@@ -449,6 +455,7 @@ func gotImports(f *elf.File, syms []elf.Symbol) map[uint64]string {
 		return nil
 	}
 	imports := map[uint64]string{}
+	clean := map[uint64]string{} // many slots can name one symbol: copy it once
 	left := uint64(relocMax)
 	for _, s := range f.Sections {
 		if s.Type != elf.SHT_RELA && s.Type != elf.SHT_REL || //nolint:misspell // ELF's "relocation with addend"
@@ -483,7 +490,12 @@ func gotImports(f *elf.File, syms []elf.Symbol) map[uint64]string {
 			// DynamicSymbols omits the null symbol at index 0.
 			if (typ == uint64(elf.R_X86_64_GLOB_DAT) || typ == uint64(elf.R_X86_64_JMP_SLOT)) &&
 				sym > 0 && sym <= uint64(len(syms)) {
-				imports[slot] = sanitize(syms[sym-1].Name)
+				name, ok := clean[sym]
+				if !ok {
+					name = sanitize(syms[sym-1].Name)
+					clean[sym] = name
+				}
+				imports[slot] = name
 			}
 		}
 	}

@@ -187,13 +187,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `SymbolAt` and `FuncRange` answer for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name.
 - **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.
 
-## The debugger expands compressed ELF sections
-
-- **Where:** `internal/debug/elfsyms.go`.
-- **What was done (Milestone 14):** `internal/toolchain` refuses a compressed section name table and empties every other compressed section, so that reading a file's metadata cannot expand it.
-- **Ceiling:** `internal/debug` opens binaries with plain `elf.Open`, so a small hostile file can make it allocate gigabytes.
-- **Upgrade path:** share both checks with `internal/debug` before it debugs files the IDE did not build.
-
 ## The static disassembly is a linear sweep
 
 - **Where:** `internal/toolchain/disasm.go`, `internal/app/analysis.go`.
@@ -265,12 +258,19 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it.
 - **Upgrade path:** collapse when the active editor tab or caret is changed from outside.
 
-## The debugger does not check the section name table for compression
+## The debugger does not check the section name table
 
 - **Where:** `internal/debug/elfsyms.go` (`loadELFSymbols`).
-- **What was done (Milestone 14, Task 9):** compressed sections are ignored before symbols are read, because `debug/elf` expands them to whatever size their header declares.
-- **Ceiling:** `elf.Open` reads the section name table itself, before that step, so a hostile file can still make it allocate without bound. `internal/toolchain` refuses such a file (`compressedNames`), so only one that never went through the disassembler reaches the debugger unchecked.
-- **Upgrade path:** move that check to a package both can import, or repeat it before `elf.Open` here.
+- **What was done (Milestone 14):** before symbols are read, compressed sections, the GNU version index and symbol tables whose names would copy more than 64 MiB are ignored, and a parser panic only costs the symbols.
+- **Ceiling:** `elf.Open` reads and copies the section names itself, before any of that, so a hostile file can still make it allocate without bound. `internal/toolchain` refuses such a file (`compressedNames`, `longSectionNames`), so only one that never went through the disassembler reaches the debugger unchecked. The two packages repeat the other rules.
+- **Upgrade path:** move the checks to a package both can import.
+
+## Symbol names stop at 64 MiB per table
+
+- **Where:** `namesMax` in `internal/toolchain/disasm.go` and `internal/debug/elfsyms.go`.
+- **What was done (Milestone 14):** `debug/elf` copies each symbol's name, so a table whose names add up to more is ignored whole, and a file whose section names do is refused.
+- **Ceiling:** a real binary past it shows as stripped. The largest measured, `libLLVM` with 47,628 symbols, is well under it.
+- **Upgrade path:** read the tables without copying every name.
 
 ## Debug Binary passes no arguments and holds back GDB's startup messages
 

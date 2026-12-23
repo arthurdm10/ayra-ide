@@ -33,9 +33,13 @@ const (
 // can tell "wrong kind of file" from a broken or unreadable binary.
 var ErrNotELF = errors.New("not an ELF file")
 
-// elf.Open reads the section name table itself and would expand it to whatever
-// size the file claims, so such a file is refused before it gets there.
-var errCompressedNames = errors.New("malformed ELF: compressed section name table")
+// elf.Open reads the section name table itself: it would expand it to whatever
+// size the file claims and copy every section's name out of it, so a file that
+// abuses either is refused before it gets there.
+var (
+	errCompressedNames = errors.New("malformed ELF: compressed section name table")
+	errLongNames       = errors.New("malformed ELF: section names too large")
+)
 
 // DisasmOptions selects what to decode. The zero value is the whole file in AT&T syntax.
 type DisasmOptions struct {
@@ -255,7 +259,7 @@ func sanitize(s string) string {
 // or devices, which could block.
 func IsELF(path string) bool {
 	err := checkELF(path)
-	return err == nil || errors.Is(err, errCompressedNames)
+	return err == nil || errors.Is(err, errCompressedNames) || errors.Is(err, errLongNames)
 }
 
 func checkELF(path string) error {
@@ -281,66 +285,160 @@ func checkELF(path string) error {
 	if compressedNames(f) {
 		return fmt.Errorf("%s: %w", sanitize(path), errCompressedNames)
 	}
+	if longSectionNames(f) {
+		return fmt.Errorf("%s: %w", sanitize(path), errLongNames)
+	}
 	return nil
 }
 
-// compressedNames reports whether the section name table's header has
-// SHF_COMPRESSED. Headers it cannot read are left for elf.Open to reject.
-func compressedNames(r io.ReaderAt) bool {
+// namesMax bounds the bytes debug/elf copies out of one string table: every
+// section or symbol gets its own copy of its name, however many share it.
+const namesMax = 64 << 20
+
+// nameLen is what debug/elf scans, and at most copies, for the name at off.
+func nameLen(table []byte, off uint32) int {
+	if uint64(off) >= uint64(len(table)) {
+		return 0
+	}
+	if n := bytes.IndexByte(table[off:], 0); n >= 0 {
+		return n
+	}
+	return len(table) - int(off)
+}
+
+// rawSections is the section header table read without debug/elf, to judge a
+// file before elf.Open parses it.
+type rawSections struct {
+	r             io.ReaderAt
+	order         binary.ByteOrder
+	wide          bool
+	shoff         int64
+	entsize, size int
+	count         uint64
+	names         int // index of the section name table
+}
+
+// readRawSections is false for headers it cannot read or that name no section
+// name table: those are left for elf.Open to reject.
+func readRawSections(r io.ReaderAt) (t rawSections, ok bool) {
 	var h [64]byte
 	n, _ := r.ReadAt(h[:], 0) // an ELF32 header is shorter
-	wide := elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS64
-	var order binary.ByteOrder = binary.LittleEndian
+	t = rawSections{r: r, order: binary.LittleEndian, wide: elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS64}
 	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
-		order = binary.BigEndian
+		t.order = binary.BigEndian
 	}
-	var shoff uint64
-	var entsize, index, size, linkAt int
-	if wide {
+	var linkAt, sizeAt int
+	if t.wide {
 		if n < 64 {
-			return false
+			return t, false
 		}
-		shoff = order.Uint64(h[0x28:])
-		entsize, index = int(order.Uint16(h[0x3a:])), int(order.Uint16(h[0x3e:]))
-		size, linkAt = 64, 0x28
+		t.shoff = int64(t.order.Uint64(h[0x28:]))
+		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x3a:])), uint64(t.order.Uint16(h[0x3c:])), int(t.order.Uint16(h[0x3e:]))
+		t.size, linkAt, sizeAt = 64, 0x28, 0x20
 	} else {
 		if n < 52 {
-			return false
+			return t, false
 		}
-		shoff = uint64(order.Uint32(h[0x20:]))
-		entsize, index = int(order.Uint16(h[0x2e:])), int(order.Uint16(h[0x32:]))
-		size, linkAt = 40, 0x18
+		t.shoff = int64(t.order.Uint32(h[0x20:]))
+		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x2e:])), uint64(t.order.Uint16(h[0x30:])), int(t.order.Uint16(h[0x32:]))
+		t.size, linkAt, sizeAt = 40, 0x18, 0x14
 	}
-	section := func(i int) []byte {
-		b := make([]byte, size)
-		if _, err := r.ReadAt(b, int64(shoff)+int64(i)*int64(entsize)); err != nil {
-			return nil
+	if t.shoff <= 0 || t.names == int(elf.SHN_UNDEF) {
+		return t, false
+	}
+	if t.count == 0 || t.names == int(elf.SHN_XINDEX) { // the real values are in section 0
+		first := t.header(0)
+		if first == nil {
+			return t, false
 		}
-		return b
+		if t.count == 0 {
+			t.count = t.word(first[sizeAt:])
+		}
+		if t.names == int(elf.SHN_XINDEX) {
+			t.names = int(t.order.Uint32(first[linkAt:]))
+		}
 	}
-	if shoff == 0 || index == int(elf.SHN_UNDEF) {
+	return t, t.names != int(elf.SHN_UNDEF)
+}
+
+func (t rawSections) header(i int) []byte {
+	b := make([]byte, t.size)
+	if _, err := t.r.ReadAt(b, t.shoff+int64(i)*int64(t.entsize)); err != nil {
+		return nil
+	}
+	return b
+}
+
+// word reads an address-sized field.
+func (t rawSections) word(b []byte) uint64 {
+	if t.wide {
+		return t.order.Uint64(b)
+	}
+	return uint64(t.order.Uint32(b))
+}
+
+// compressedNames reports whether the section name table's header has
+// SHF_COMPRESSED.
+func compressedNames(r io.ReaderAt) bool {
+	t, ok := readRawSections(r)
+	if !ok {
 		return false
 	}
-	if index == int(elf.SHN_XINDEX) { // the real index is in section 0
-		first := section(0)
-		if first == nil {
-			return false
-		}
-		if index = int(order.Uint32(first[linkAt:])); index == int(elf.SHN_UNDEF) {
-			return false
-		}
+	names := t.header(t.names)
+	return names != nil && elf.SectionFlag(t.word(names[8:]))&elf.SHF_COMPRESSED != 0
+}
+
+// longSectionNames reports whether elf.Open would copy more than namesMax bytes
+// of section names. The table must not be compressed.
+func longSectionNames(r io.ReaderAt) bool {
+	t, ok := readRawSections(r)
+	if !ok || t.entsize < t.size { // a smaller entry never ends the loop below
+		return false
 	}
-	names := section(index)
+	names := t.header(t.names)
 	if names == nil {
 		return false
 	}
-	var flags uint64
-	if wide {
-		flags = order.Uint64(names[8:])
-	} else {
-		flags = uint64(order.Uint32(names[8:]))
+	offAt, sizeAt := 0x10, 0x14
+	if t.wide {
+		offAt, sizeAt = 0x18, 0x20
 	}
-	return elf.SectionFlag(flags)&elf.SHF_COMPRESSED != 0
+	// What the file does not hold, elf.Open rejects.
+	table, _ := io.ReadAll(io.NewSectionReader(r, int64(t.word(names[offAt:])), int64(t.word(names[sizeAt:]))))
+	total := 0
+	for i := uint64(0); i < t.count && total <= namesMax; i++ {
+		h := t.header(int(i))
+		if h == nil {
+			break
+		}
+		total += nameLen(table, t.order.Uint32(h))
+	}
+	return total > namesMax
+}
+
+// longSymbolNames reports whether reading the symbol table s would copy more
+// than namesMax bytes of names.
+func longSymbolNames(f *elf.File, s *elf.Section) bool {
+	if int64(s.Link) >= int64(len(f.Sections)) {
+		return false
+	}
+	syms, err := s.Data()
+	if err != nil {
+		return false
+	}
+	table, err := f.Sections[s.Link].Data()
+	if err != nil {
+		return false
+	}
+	size := elf.Sym32Size
+	if f.Class == elf.ELFCLASS64 {
+		size = elf.Sym64Size
+	}
+	total := 0
+	for ; len(syms) >= size && total <= namesMax; syms = syms[size:] {
+		total += nameLen(table, f.ByteOrder.Uint32(syms))
+	}
+	return total > namesMax
 }
 
 // mayExpand reports whether debug/elf would decompress s when reading it, to
@@ -350,18 +448,38 @@ func mayExpand(s *elf.Section) bool {
 	return s.Flags&elf.SHF_COMPRESSED != 0 || strings.HasPrefix(s.Name, ".zdebug")
 }
 
-// openELF is elf.Open with every section that may expand made empty, so that no
-// later call reads it: by type it is no longer found, and its data is an error.
-// It does not cover the section name table, which elf.Open reads itself: call
-// checkELF first for a file that is not the IDE's own.
-func openELF(path string) (*elf.File, error) {
-	f, err := elf.Open(path)
-	if err != nil {
+// openELF is elf.Open made safe for a file that is not the IDE's own. Sections
+// that may expand or whose reading would allocate without bound are made empty,
+// so that no later call reads them: by type they are no longer found, and their
+// data is an error. A parser panic is returned as an error. It does not cover
+// the section names, which elf.Open reads itself: call checkELF first.
+func openELF(path string) (f *elf.File, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			f, err = nil, fmt.Errorf("malformed ELF: %v", p)
+		}
+	}()
+	if f, err = elf.Open(path); err != nil {
 		return nil, err
 	}
 	for _, s := range f.Sections {
 		if mayExpand(s) {
 			s.Type = elf.SHT_NOBITS
+		}
+	}
+	seen := map[elf.SectionType]bool{}
+	for _, s := range f.Sections {
+		switch typ := s.Type; typ {
+		case elf.SHT_GNU_VERSYM:
+			// Without it debug/elf skips the version tables, whose entries can
+			// share one long chain. This package reads no versions.
+			s.Type = elf.SHT_NOBITS
+		case elf.SHT_SYMTAB, elf.SHT_DYNSYM:
+			// Only the first of each is ever read, so only it is measured.
+			if seen[typ] || longSymbolNames(f, s) {
+				s.Type = elf.SHT_NOBITS
+			}
+			seen[typ] = true
 		}
 	}
 	return f, nil
@@ -417,6 +535,16 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 	return d, nil
 }
 
+// sectionNames returns every section's name made safe to show, once: many
+// symbols share a section, and each copy of a long name would add up.
+func sectionNames(f *elf.File) []string {
+	names := make([]string, len(f.Sections))
+	for i, s := range f.Sections {
+		names[i] = sanitize(s.Name)
+	}
+	return names
+}
+
 // elfSymbols returns the defined symbols of .symtab and .dynsym. Either table
 // may be missing or corrupt, which only costs labels.
 func elfSymbols(f *elf.File) []elf.Symbol {
@@ -456,10 +584,11 @@ func (r *disasmRun) sections(ctx context.Context, f *elf.File, syms []elf.Symbol
 	}
 	known := make(map[symbol]bool, len(syms))
 	inSection := make(map[placed]bool)
+	names := sectionNames(f)
 	for _, s := range syms {
 		known[symbol{s.Name, s.Value}] = true
-		if f.Type == elf.ET_REL && int(s.Section) < len(f.Sections) {
-			inSection[placed{symbol{sanitize(s.Name), s.Value}, sanitize(f.Sections[s.Section].Name)}] = true
+		if f.Type == elf.ET_REL && int(s.Section) < len(names) {
+			inSection[placed{symbol{sanitize(s.Name), s.Value}, names[s.Section]}] = true
 		}
 	}
 
