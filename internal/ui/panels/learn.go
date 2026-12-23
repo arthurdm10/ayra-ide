@@ -133,6 +133,7 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 		retLabel := "Back to " + ts.ReturnTo
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
 				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnBackToFolder, retLabel, p.Accent, false)
 			})
 		})
@@ -498,6 +499,7 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 						}),
 						layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = 0
 							return components.CompactButton(gtx, th, config.SectionWorkspace, copyBtn, "Copy link", p.Accent, false)
 						}),
 					)
