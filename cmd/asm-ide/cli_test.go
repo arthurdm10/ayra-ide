@@ -62,6 +62,8 @@ func TestRunCLIUsageErrors(t *testing.T) {
 		{[]string{"--headless", "--stdin", "/no/such/file", "p.s"}, []string{"/no/such/file"}},
 		{[]string{"--doctor", "--steps", "1"}, []string{"--steps", "--doctor"}},
 		{[]string{"--doctor", "prog.s"}, []string{"prog.s", "--doctor"}},
+		{[]string{"--disasm"}, []string{"--disasm", "file"}},
+		{[]string{"--disasm", "--syntax", "masm", "p.s"}, []string{"syntax", "masm"}},
 	}
 	for _, tc := range cases {
 		code, handled, _, stdout, stderr := cli(t, tc.args...)

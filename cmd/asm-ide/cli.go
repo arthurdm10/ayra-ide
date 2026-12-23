@@ -24,6 +24,7 @@ var modeFlags = map[string][]string{
 	"headless": {"assembler", "break", "steps", "until-exit", "stdin", "mem", "mem-len", "format", "timeout"},
 	"grade":    {"assembler", "tests", "dump", "mem", "mem-len", "format", "timeout"},
 	"size":     {"assembler", "format"},
+	"disasm":   {"assembler", "syntax", "symbol", "format"},
 }
 
 // runCLI handles the windowless modes. handled is false when args ask for the
@@ -34,6 +35,9 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	doctor := fs.Bool("doctor", false, "report toolchain binaries and exit")
 	fs.Bool("headless", false, "debug FILE without a window and print a snapshot")
 	size := fs.Bool("size", false, "report the section and symbol sizes of FILE")
+	disasm := fs.Bool("disasm", false, "disassemble FILE, an ELF binary or a source to build")
+	syntax := fs.String("syntax", "intel", "intel or att")
+	symbol := fs.String("symbol", "", "disassemble only from symbol `name` to the next")
 	grade := fs.Bool("grade", false, "run every program in DIR against the --tests cases")
 	tests := fs.String("tests", "", "testcase `directory` for --grade")
 	dump := fs.Bool("dump", false, "add each case's final registers and memory to the grade report")
@@ -109,6 +113,15 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 		return headless.RunSize(ctx, headless.SizeOptions{
 			Path:      fs.Arg(0),
 			Assembler: *assembler,
+			Format:    *format,
+		}, deps, stdout, stderr), true, ""
+	}
+	if *disasm {
+		return headless.RunDisasm(ctx, headless.DisasmOptions{
+			Path:      fs.Arg(0),
+			Assembler: *assembler,
+			Syntax:    *syntax,
+			Symbol:    *symbol,
 			Format:    *format,
 		}, deps, stdout, stderr), true, ""
 	}

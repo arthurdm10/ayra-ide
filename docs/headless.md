@@ -1,11 +1,12 @@
 # Command Line (No Window)
 
-`asm-ide` has three modes that never open a window and need no display server. Flags go before the file or directory.
+`asm-ide` has four modes that never open a window and need no display server. Flags go before the file or directory.
 
 ```bash
 asm-ide --headless --break 12 --mem result prog.asm          # one debug snapshot
 asm-ide --grade --tests tests/ --format text submissions/    # batch grading
 asm-ide --size --format text prog.s                          # section and symbol sizes
+asm-ide --disasm --symbol _start --format text prog.s        # static disassembly
 ```
 
 `.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm` overrides that.
@@ -102,6 +103,27 @@ A failed case's `diff` joins these with `; `:
 Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) and symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.asmide.json` does not affect the build.
 
 Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent, and the linker's own `__bss_start`, `_edata` and `_end` are not listed. The IDE command `Show Size Report` prints the same tables in the Console.
+
+## `--disasm FILE`
+
+Disassembles `FILE` with `objdump` (binutils) without running it. An ELF file is read as it is; anything else is built first, as in `--size`, and `.asmide.json` does not affect the build.
+
+- `--syntax intel|att`: x86 syntax, `intel` by default.
+- `--symbol NAME`: only from that symbol up to the next one in its section, local labels included. It starts decoding at the symbol, so it reaches code past the output cap.
+- `--format json|text`: `json` by default.
+
+Exit status is `0` on success, `1` when a source file does not build, and `2` for bad options, an unknown symbol or a file that cannot be disassembled.
+
+A listing stops after 32 MiB of `objdump` output (about 500,000 instructions). It then has `truncated: true`, a warning goes to stderr and the exit status is still `0`.
+
+### Disassembly Schema
+
+```json
+{"schema": 1, "path": "a", "machine": "EM_X86_64", "entry": 4198400, "syntax": "intel", "truncated": false,
+ "insns": [{"addr": 4198418, "section": ".text", "bytes": "e8 00 00 00 00", "text": "call   401017 <f>", "target": 4198423, "symbol": "f"}]}
+```
+
+`path` is `FILE` as given. Each instruction has `addr`, `section`, `bytes` and `text`, and when they apply `label` (the symbol at `addr`), `target` (where a direct jump or call goes), `ref` (the address `objdump` notes for a memory operand) and `symbol` (the name `objdump` or a relocation gives the operand). In an object file every section starts at address 0, and a relocated operand has no `target` or `ref`.
 
 ## Limits
 
