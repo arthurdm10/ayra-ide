@@ -64,10 +64,14 @@ func runDoctor(w io.Writer) int {
 				_, _ = fmt.Fprintf(w, "BROKEN  %s  %s: %v\n", st.Name, st.Path, st.Err)
 				continue
 			}
-			_, _ = fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, st.Name)
+			pkg := st.Name
+			if pkg == "objdump" {
+				pkg = "binutils"
+			}
+			_, _ = fmt.Fprintf(w, "MISSING %s  install %s and make sure it is on PATH\n", st.Name, pkg)
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "%-4s %-5s %s  %s\n", toolchain.StatusWord(st), st.Name, st.Path, st.Version)
+		_, _ = fmt.Fprintf(w, "%-4s %-7s %s  %s\n", toolchain.StatusWord(st), st.Name, st.Path, st.Version)
 	}
 	return code
 }

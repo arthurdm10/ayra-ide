@@ -28,6 +28,9 @@ func TestDoctorReportsBrokenTool(t *testing.T) {
 	if !strings.Contains(got, "MISSING as  install as and make sure it is on PATH\n") {
 		t.Errorf("output %q lacks the MISSING line for as", got)
 	}
+	if !strings.Contains(got, "MISSING objdump  install binutils and make sure it is on PATH\n") {
+		t.Errorf("output %q does not name the package of objdump", got)
+	}
 }
 
 // TestDoctorOptionalToolDoesNotFail: rr is only needed for Record and Replay,

@@ -218,6 +218,7 @@ func TestControlFlowExits(t *testing.T) {
 		{name: "exit", lines: []string{opMov, opSys, opRet}, want: "exits the program"},
 		{name: "exit plt", lines: []string{opCall + " -> 0x9000 <exit@plt>", opRet}, want: "does not return"},
 		{name: "exit inside", lines: []string{opCall + " -> 0x9000 <exit@plt+0x60>", opRet}, want: "returns"},
+		{name: "exit before", lines: []string{opCall + " -> 0x9000 <exit@plt-0x10>", opRet}, want: "returns"},
 		{name: "exit import", lines: []string{testCallSlot + slot, opRet}, imports: map[uint64]string{0x3fc0: "exit"}, want: "does not return"},
 		{name: "other import", lines: []string{testCallSlot + slot, opRet}, imports: map[uint64]string{0x3fc0: "puts"}, want: "returns"},
 		{name: "absolute slot", lines: []string{"ff 14 25 c0 3f 00 00", opRet}, imports: map[uint64]string{0x3fc0: "abort"}, want: "does not return"},

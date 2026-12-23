@@ -132,24 +132,7 @@ func TestReadELFInfoCorrupt(t *testing.T) {
 	}
 }
 
-func TestSymbolAt(t *testing.T) {
-	e := readELF(t, buildExe(t, elfSrc))
-	f := lookup(t, e, "f")
-	if s, ok := e.SymbolAt(f.Addr + 1); !ok || s.Name != "f" {
-		t.Errorf("f+1 = %+v, %v", s, ok)
-	}
-	// The nop before _start has no symbol, and no data symbol may leak into code.
-	for _, addr := range []uint64{lookup(t, e, "_start").Addr - 1, 0} {
-		if s, ok := e.SymbolAt(addr); ok {
-			t.Errorf("SymbolAt(%#x) = %+v", addr, s)
-		}
-	}
-	if s, ok := e.SymbolAt(lookup(t, e, "msg").Addr + 1); !ok || s.Name != "msg" {
-		t.Errorf("msg+1 = %+v, %v", s, ok)
-	}
-}
-
-func TestSymbolAtELFSymbolBinding(t *testing.T) {
+func TestELFSymbolBinding(t *testing.T) {
 	gas := buildExe(t, ".globl _start, g\n.weak w\n.text\n_start:\n\tnop\ng:\n\tnop\nw:\n\tnop\nf:\nagain:\n\tnop\nf.loop:\n\tret\n")
 
 	dir := t.TempDir()
@@ -171,6 +154,23 @@ func TestSymbolAtELFSymbolBinding(t *testing.T) {
 				t.Errorf("%s: %s Global = %v", path, name, s.Global)
 			}
 		}
+	}
+}
+
+// The loader needs no section headers, and neither does telling a static PIE.
+func TestELFInfoStaticPIEWithoutSections(t *testing.T) {
+	exe := buildExe(t, elfSrc, "-pie", "--no-dynamic-linker")
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(b[0x28:0x30]) // e_shoff
+	clear(b[0x3c:0x40]) // e_shnum, e_shstrndx
+	if err := os.WriteFile(exe+".bare", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e := readELF(t, exe+".bare"); !e.PIE || e.Dynamic || len(e.Sections) != 0 {
+		t.Errorf("pie=%v dynamic=%v sections=%d", e.PIE, e.Dynamic, len(e.Sections))
 	}
 }
 

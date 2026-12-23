@@ -387,7 +387,7 @@ func (b *cfgBuilder) calleeName(in *Insn, inst x86asm.Inst) string {
 		name, _ := b.info.ImportAt(slot)
 		return name
 	}
-	if strings.Contains(in.Symbol, "+0x") { // somewhere inside, not the function
+	if strings.Contains(in.Symbol, "+0x") || strings.Contains(in.Symbol, "-0x") { // not the function's start
 		return ""
 	}
 	name, _, _ := strings.Cut(in.Symbol, "@")

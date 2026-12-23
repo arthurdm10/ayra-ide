@@ -105,10 +105,6 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	if f.Class == elf.ELFCLASS64 {
 		e.Class = 64
 	}
-	if f.Type == elf.ET_DYN {
-		flags, _ := f.DynValue(elf.DT_FLAGS_1) // unreadable means not marked
-		e.PIE = e.Dynamic || slices.ContainsFunc(flags, func(v uint64) bool { return v&uint64(elf.DF_1_PIE) != 0 })
-	}
 	for _, s := range f.Sections {
 		if s.Type == elf.SHT_NULL {
 			continue
@@ -150,6 +146,7 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	e.Interp = interpreter(f)
 	e.BuildID = buildID(f)
 	flags, flags1, needed := dynamicInfo(f)
+	e.PIE = f.Type == elf.ET_DYN && (e.Dynamic || flags1&uint64(elf.DF_1_PIE) != 0)
 	e.Needed = needed
 	e.Hardening = hardening(f, flags, flags1)
 	_, defined := e.Lookup("__stack_chk_fail")
@@ -379,30 +376,6 @@ func (e *ELFInfo) sectionAt(addr uint64) (ELFSection, bool) {
 		}
 	}
 	return ELFSection{}, false
-}
-
-// SymbolAt returns the last symbol at or before addr in the same section. It is
-// false when addr is in no loaded section or no symbol precedes it there.
-func (e *ELFInfo) SymbolAt(addr uint64) (ELFSymbol, bool) {
-	sec, ok := e.sectionAt(addr)
-	if !ok {
-		return ELFSymbol{}, false
-	}
-	end, _ := slices.BinarySearchFunc(e.Symbols, addr, func(s ELFSymbol, a uint64) int {
-		if s.Addr <= a {
-			return -1
-		}
-		return 1
-	})
-	for _, s := range slices.Backward(e.Symbols[:end]) {
-		if s.Addr < sec.Addr {
-			break
-		}
-		if s.Section == sec.Name {
-			return s, true
-		}
-	}
-	return ELFSymbol{}, false
 }
 
 // Lookup finds a symbol by exact name; of several, the lowest address.
