@@ -215,3 +215,17 @@ A click on a string or import looks through every loaded instruction, and only t
 ## The symbol and string filter runs on the UI thread
 
 Changing the filter lowercases and searches every name in the frame that sees the change, which can drop frames with hundreds of thousands of symbols. Upgrade: filter in a goroutine and publish the result.
+
+## Control-flow graphs do not read switch tables
+
+- **Where:** `internal/toolchain/cfg.go`.
+- **What was done (Milestone 14):** the cases behind an indirect jump are explored from every uncovered instruction of the function's extent and shown detached, with no edge from the jump.
+- **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent.
+- **Upgrade path:** read the table and its bound from the jumping block (both shapes of `gcc -O2`) and add real edges.
+
+## A tail jump into a PLT stub is graphed through
+
+- **Where:** `internal/toolchain/cfg.go` (`isStart`).
+- **What was done (Milestone 14):** a PLT stub is a function start only when something in the listing calls it, since objdump's `name@plt` is not a symbol.
+- **Ceiling:** a `jmp` to a stub nothing calls draws the stub as one more block, ending in `continues in <name>`, instead of ending at the jumping block.
+- **Upgrade path:** treat a jump whose `Symbol` ends in `@plt` as leaving the graph.

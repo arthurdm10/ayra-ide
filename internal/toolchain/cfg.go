@@ -1,0 +1,764 @@
+package toolchain
+
+import (
+	"cmp"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"golang.org/x/arch/x86/x86asm"
+)
+
+// ErrCFGUnsupported reports a file of another architecture than x86: control flow
+// is read from the instruction bytes, which only an x86 decoder is here for.
+var ErrCFGUnsupported = errors.New("control-flow graphs need x86 code")
+
+// EdgeKind says when control follows an edge.
+type EdgeKind uint8
+
+const (
+	// EdgeJump is an unconditional jump.
+	EdgeJump EdgeKind = iota
+	// EdgeTaken is a conditional jump whose condition holds.
+	EdgeTaken
+	// EdgeNext is a fall-through to the following instruction.
+	EdgeNext
+)
+
+// CFGBlock is a run of instructions entered only at First and left only after Last.
+type CFGBlock struct {
+	First, Last int    // inclusive indexes into Disassembly.Insns
+	Exit        string // why control leaves the graph here, "" when it does not
+	Detached    bool   // not reachable from the entry along edges: code behind an indirect jump
+	X, Y, W, H  int    // position and size in character cells
+}
+
+// CFGEdge is one way from a block to another of the same graph.
+type CFGEdge struct {
+	From, To int // indexes into CFG.Blocks
+	Kind     EdgeKind
+	Back     bool       // closes a loop
+	Points   []CFGPoint // orthogonal polyline, From's bottom edge to To's top edge
+}
+
+// CFGPoint is a position in character cells.
+type CFGPoint struct{ X, Y int }
+
+// CFG is the control-flow graph of one function. It is immutable once returned,
+// so it can be shared across goroutines without copying. Blocks[0] is the entry;
+// the rest are in address order.
+type CFG struct {
+	Name    string // "f"; "0x401000" when no symbol is there; "main (inferred)"; "f+0x1a4" when rooted at the selection
+	Blocks  []CFGBlock
+	Edges   []CFGEdge
+	W, H    int
+	Partial bool // stopped at maxCFGBlocks
+}
+
+const (
+	maxCFGBlocks    = 500
+	maxCFGBlockCols = 56 // longer lines are cut; blocks show every instruction
+)
+
+// startupInsns is how far from the entry point InferredMain looks for the call
+// to __libc_start_main.
+const startupInsns = 32
+
+// noReturn lists the library functions whose calls end a path.
+var noReturn = []string{
+	"exit", "_exit", "_Exit", "quick_exit", "abort",
+	"__stack_chk_fail", "__assert_fail", "__cxa_throw", "_Unwind_Resume",
+}
+
+const (
+	exitNotShown = "not shown"
+	exitUnknown  = "indirect jump: targets unknown"
+)
+
+// flow is what an instruction does to the order of execution.
+type flow uint8
+
+const (
+	flowOther flow = iota
+	flowCall
+	flowBranch // conditional jump
+	flowJump
+	flowReturn
+	flowStop
+	flowSyscall
+	flowInt80
+)
+
+// decode reads in's bytes. It reports false for bytes that are not an
+// instruction the decoder knows, endbr64 among them.
+func decode(in *Insn, mode int) (x86asm.Inst, bool) {
+	b, err := hex.DecodeString(strings.ReplaceAll(in.Opcodes, " ", ""))
+	if err != nil {
+		return x86asm.Inst{}, false
+	}
+	inst, err := x86asm.Decode(b, mode)
+	return inst, err == nil && inst.Op != 0
+}
+
+// classify goes by the bytes, so that syntax, prefixes and binutils spellings do
+// not matter; only "(bad)" comes from the text.
+func classify(in *Insn, mode int) (flow, x86asm.Inst) {
+	if strings.Contains(in.Text, "(bad)") {
+		return flowStop, x86asm.Inst{}
+	}
+	inst, ok := decode(in, mode)
+	if !ok {
+		return flowOther, inst
+	}
+	switch inst.Op {
+	case x86asm.CALL, x86asm.LCALL:
+		return flowCall, inst
+	case x86asm.JMP, x86asm.LJMP:
+		return flowJump, inst
+	case x86asm.JA, x86asm.JAE, x86asm.JB, x86asm.JBE, x86asm.JCXZ, x86asm.JE, x86asm.JECXZ,
+		x86asm.JG, x86asm.JGE, x86asm.JL, x86asm.JLE, x86asm.JNE, x86asm.JNO, x86asm.JNP,
+		x86asm.JNS, x86asm.JO, x86asm.JP, x86asm.JRCXZ, x86asm.JS,
+		x86asm.LOOP, x86asm.LOOPE, x86asm.LOOPNE, x86asm.XBEGIN:
+		return flowBranch, inst
+	case x86asm.RET, x86asm.LRET, x86asm.IRET, x86asm.IRETD, x86asm.IRETQ, x86asm.SYSRET, x86asm.SYSEXIT:
+		return flowReturn, inst
+	case x86asm.HLT, x86asm.UD2:
+		return flowStop, inst
+	case x86asm.SYSCALL:
+		if mode == 64 {
+			return flowSyscall, inst
+		}
+	case x86asm.INT:
+		if inst.Args[0] == x86asm.Imm(0x80) {
+			return flowInt80, inst
+		}
+	}
+	return flowOther, inst
+}
+
+// isRel reports a direct branch or call, as opposed to one through a register or
+// memory.
+func isRel(inst x86asm.Inst) bool {
+	_, ok := inst.Args[0].(x86asm.Rel)
+	return ok
+}
+
+// gotSlot returns the address an indirect call or jump reads its destination
+// from, when the instruction alone says which.
+func gotSlot(in *Insn, inst x86asm.Inst) (uint64, bool) {
+	mem, ok := inst.Args[0].(x86asm.Mem)
+	switch {
+	case !ok:
+		return 0, false
+	case mem.Base == x86asm.RIP || mem.Base == x86asm.EIP:
+		return in.Ref, in.HasRef
+	case mem.Base != 0 || mem.Index != 0:
+		return 0, false
+	case inst.Mode == 32:
+		return uint64(uint32(mem.Disp)), true
+	}
+	return uint64(mem.Disp), true
+}
+
+// cfgBuilder holds what every graph of one ControlFlow call shares.
+type cfgBuilder struct {
+	ctx  context.Context
+	d    *Disassembly
+	info *ELFInfo
+	mode int
+	main int // instruction index of the inferred main, or -1
+}
+
+// sectionName is the name of the section of instruction i.
+func (b *cfgBuilder) sectionName(i int) string { return b.d.Sections[b.d.Insns[i].Section] }
+
+// at returns the instruction starting at addr. In an object file every section
+// has its own addresses, so only section is searched there.
+func (b *cfgBuilder) at(addr uint64, section int32) (int, bool) {
+	var i int
+	var ok bool
+	if b.info.Type == "REL" {
+		i, ok = b.d.findIn(addr, section)
+	} else {
+		i, ok = b.d.Find(addr, section)
+	}
+	return i, ok && b.d.Insns[i].Addr == addr
+}
+
+// symbolsAt returns the symbols at the address of instruction i, in its section.
+func (b *cfgBuilder) symbolsAt(i int) []ELFSymbol {
+	in, name := &b.d.Insns[i], b.sectionName(i)
+	lo, _ := slices.BinarySearchFunc(b.info.Symbols, in.Addr, func(s ELFSymbol, a uint64) int { return cmp.Compare(s.Addr, a) })
+	var out []ELFSymbol
+	for _, s := range b.info.Symbols[lo:] {
+		if s.Addr != in.Addr {
+			break
+		}
+		if s.Section == name {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// isStart reports whether a function starts at instruction i. A plain label does
+// not make one: in hand-written code it looks the same inside a function.
+func (b *cfgBuilder) isStart(i int) bool {
+	in := &b.d.Insns[i]
+	if i == b.main || in.Addr == b.info.Entry && b.info.Entry != 0 && b.info.Type != "REL" {
+		return true
+	}
+	if slices.ContainsFunc(b.symbolsAt(i), func(s ELFSymbol) bool { return s.Func || s.Global }) {
+		return true
+	}
+	if _, ok := slices.BinarySearchFunc(b.info.Funcs, in.Addr, func(r ELFRange, a uint64) int { return cmp.Compare(r.Start, a) }); ok {
+		return true
+	}
+	name := b.sectionName(i)
+	if slices.ContainsFunc(b.info.Sections, func(s ELFSection) bool { return s.Addr == in.Addr && s.Name == name }) ||
+		slices.Contains(b.info.execSegments, in.Addr) {
+		return true
+	}
+	// "call next; next: pop rbx" only reads the program counter.
+	return slices.ContainsFunc(b.d.XrefsTo(in.Addr, in.Section), func(x Xref) bool {
+		from := &b.d.Insns[x.From]
+		return x.Kind == XrefCall && from.Addr+uint64(from.Size) != in.Addr
+	})
+}
+
+// funcRange returns the extent of the function containing instruction i, when
+// it is known.
+func (b *cfgBuilder) funcRange(i int) (ELFRange, bool) {
+	in := &b.d.Insns[i]
+	if b.info.Type != "REL" {
+		return b.info.FuncRange(in.Addr)
+	}
+	// ELFInfo.FuncRange cannot tell an object file's sections apart.
+	name := b.sectionName(i)
+	for _, s := range b.info.Symbols {
+		if s.Func && s.Section == name && in.Addr >= s.Addr && in.Addr-s.Addr < s.Size {
+			return ELFRange{s.Addr, s.Addr + s.Size}, true
+		}
+	}
+	return ELFRange{}, false
+}
+
+// name is what a function starting at instruction i is called.
+func (b *cfgBuilder) name(i int) string {
+	if syms := b.symbolsAt(i); len(syms) > 0 {
+		j := max(slices.IndexFunc(syms, func(s ELFSymbol) bool { return s.Func || s.Global }), 0)
+		return syms[j].Name
+	}
+	if i == b.main {
+		return "main (inferred)"
+	}
+	if label := b.d.Insns[i].Label; label != "" {
+		return label
+	}
+	return fmt.Sprintf("0x%x", b.d.Insns[i].Addr)
+}
+
+// after returns the instruction control falls into past instruction i, or why
+// there is none.
+func (b *cfgBuilder) after(i int) (int, string) {
+	in := &b.d.Insns[i]
+	end := in.Addr + uint64(in.Size)
+	notLoaded := fmt.Sprintf("continues at 0x%x, not loaded", end)
+	if j := i + 1; j < len(b.d.Insns) && b.d.Insns[j].Section == in.Section {
+		if b.d.Insns[j].Addr != end {
+			return 0, "runs off the end"
+		}
+		return j, ""
+	}
+	// The listing stops here: before the section does, or at the output cap.
+	name := b.sectionName(i)
+	if b.d.Truncated && i == len(b.d.Insns)-1 || slices.ContainsFunc(b.info.Sections, func(s ELFSection) bool {
+		return s.Name == name && in.Addr >= s.Addr && end-s.Addr < s.Size
+	}) {
+		return 0, notLoaded
+	}
+	return 0, "runs off the end"
+}
+
+// isExit reports whether the system call at instruction i, in the block starting
+// at first, ends the program: it follows the value of eax from the block's start.
+func (b *cfgBuilder) isExit(first, i int, kind flow) bool {
+	var eax uint64
+	known := false
+	for k := first; k < i; k++ {
+		inst, ok := decode(&b.d.Insns[k], b.mode)
+		if !ok {
+			known = false
+			continue
+		}
+		dst, src := inst.Args[0], inst.Args[1]
+		imm, isImm := src.(x86asm.Imm)
+		full := dst == x86asm.EAX || dst == x86asm.RAX
+		switch {
+		case inst.Op == x86asm.MOV && isImm && full:
+			eax, known = uint64(imm), true
+		case inst.Op == x86asm.MOV && isImm && dst == x86asm.AL:
+			eax = eax&^0xff | uint64(imm)&0xff
+		case inst.Op == x86asm.XOR && full && dst == src:
+			eax, known = 0, true
+		case inst.Op == x86asm.PUSH && k+1 < i:
+			v, isImm := dst.(x86asm.Imm)
+			next, ok := decode(&b.d.Insns[k+1], b.mode)
+			if isImm && ok && next.Op == x86asm.POP && (next.Args[0] == x86asm.EAX || next.Args[0] == x86asm.RAX) {
+				eax, known = uint64(v), true
+				k++
+			}
+		case inst.Op == x86asm.INC && full:
+			eax++
+		case inst.Op == x86asm.DEC && full:
+			eax--
+		case inst.Op == x86asm.ADD && isImm && full:
+			eax += uint64(imm)
+		case inst.Op == x86asm.SUB && isImm && full:
+			eax -= uint64(imm)
+		case writesEAXUnseen(inst.Op) || slices.ContainsFunc(inst.Args[:], isEAX):
+			known = false
+		}
+	}
+	n := uint32(eax)
+	if kind == flowSyscall {
+		return known && (n == 60 || n == 231)
+	}
+	return known && (n == 1 || n == 252)
+}
+
+func isEAX(a x86asm.Arg) bool {
+	return a == x86asm.RAX || a == x86asm.EAX || a == x86asm.AX || a == x86asm.AL || a == x86asm.AH
+}
+
+// writesEAXUnseen reports the operations that may change eax without naming it.
+func writesEAXUnseen(op x86asm.Op) bool {
+	switch op {
+	case x86asm.CALL, x86asm.LCALL, x86asm.SYSCALL, x86asm.INT, x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
+		x86asm.CPUID, x86asm.RDTSC, x86asm.RDTSCP, x86asm.RDMSR, x86asm.CMPXCHG, x86asm.CMPXCHG8B, x86asm.CMPXCHG16B,
+		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ, x86asm.CBW, x86asm.CWDE, x86asm.CDQE,
+		x86asm.XLATB, x86asm.LAHF, x86asm.IN:
+		return true
+	}
+	return false
+}
+
+// calleeName is the library function a call goes to, "" when it is not known.
+func (b *cfgBuilder) calleeName(in *Insn, inst x86asm.Inst) string {
+	if !isRel(inst) {
+		slot, ok := gotSlot(in, inst)
+		if !ok {
+			return ""
+		}
+		name, _ := b.info.ImportAt(slot)
+		return name
+	}
+	if strings.Contains(in.Symbol, "+0x") { // somewhere inside, not the function
+		return ""
+	}
+	name, _, _ := strings.Cut(in.Symbol, "@")
+	return name
+}
+
+// cfgPass is one walk over the code of one graph.
+type cfgPass struct {
+	*cfgBuilder
+	entry   int
+	leaders map[int]bool // instructions known to start a block; only grows
+	blocks  []CFGBlock   // in the order found, which is also the order walked
+	edges   []CFGEdge
+	owner   map[int]int // instruction to the block holding it
+	walked  int         // blocks walked so far
+	// split is set when a jump lands inside a walked block: the pass is then
+	// repeated, because a block's start decides what its system calls do.
+	split   bool
+	unknown bool // some indirect jump goes nobody knows where
+	partial bool
+}
+
+// block returns the block starting at instruction i, adding it if needed. It is
+// false when there is no room for it, or when i is inside a block.
+func (p *cfgPass) block(i int) (int, bool) {
+	if n, ok := p.owner[i]; ok {
+		if p.blocks[n].First != i {
+			p.leaders[i], p.split = true, true
+			return 0, false
+		}
+		return n, true
+	}
+	if len(p.blocks) == maxCFGBlocks {
+		p.partial = true
+		return 0, false
+	}
+	p.leaders[i] = true
+	p.owner[i] = len(p.blocks)
+	p.blocks = append(p.blocks, CFGBlock{First: i, Last: i})
+	return len(p.blocks) - 1, true
+}
+
+// edge links block from to the block starting at instruction to, and returns why
+// it cannot.
+func (p *cfgPass) edge(from, to int, kind EdgeKind) string {
+	n, ok := p.block(to)
+	if !ok {
+		return exitNotShown
+	}
+	p.edges = append(p.edges, CFGEdge{From: from, To: n, Kind: kind})
+	return ""
+}
+
+// leaves says why control going to instruction i leaves the graph, or "".
+func (p *cfgPass) leaves(i int) string {
+	if i != p.entry && p.isStart(i) {
+		return "continues in " + p.name(i)
+	}
+	return ""
+}
+
+// jump follows the direct jump at instruction i.
+func (p *cfgPass) jump(from, i int, kind EdgeKind) string {
+	in := &p.d.Insns[i]
+	if !in.HasTarget { // a relocation names the destination
+		return "continues in " + in.Symbol
+	}
+	j, ok := p.at(in.Target, in.Section)
+	if !ok {
+		var inside int
+		var found bool
+		if p.info.Type == "REL" {
+			inside, found = p.d.findIn(in.Target, in.Section)
+		} else {
+			inside, found = p.d.Find(in.Target, in.Section)
+		}
+		if found {
+			return fmt.Sprintf("jumps into the instruction at 0x%x", p.d.Insns[inside].Addr)
+		}
+		return fmt.Sprintf("continues at 0x%x, not loaded", in.Target)
+	}
+	if why := p.leaves(j); why != "" {
+		return why
+	}
+	return p.edge(from, j, kind)
+}
+
+// indirect says where an indirect jump leads.
+func (p *cfgPass) indirect(in *Insn, inst x86asm.Inst) string {
+	if slot, ok := gotSlot(in, inst); ok {
+		if name, ok := p.info.ImportAt(slot); ok {
+			return "continues in " + name
+		}
+	}
+	// In an object file a relocation names the slot; a switch table, which is
+	// indexed, names only the data it is in.
+	mem, ok := inst.Args[0].(x86asm.Mem)
+	if ok && p.info.Type == "REL" && mem.Index == 0 && (mem.Base == 0 || mem.Base == x86asm.RIP) && !in.HasRef && in.Symbol != "" {
+		return "continues in " + in.Symbol
+	}
+	p.unknown = true
+	return exitUnknown
+}
+
+// walk extends block n from its first instruction to where it ends.
+func (p *cfgPass) walk(n int) {
+	first := p.blocks[n].First
+	exit := ""
+	for i := first; ; i++ {
+		p.owner[i] = n
+		p.blocks[n].Last = i
+		in := &p.d.Insns[i]
+		kind, inst := classify(in, p.mode)
+		switch kind {
+		case flowReturn:
+			exit = "returns"
+		case flowStop:
+			exit = "stops"
+		case flowJump:
+			if isRel(inst) {
+				exit = p.jump(n, i, EdgeJump)
+			} else {
+				exit = p.indirect(in, inst)
+			}
+		case flowBranch:
+			taken := p.jump(n, i, EdgeTaken)
+			next, why := p.after(i)
+			if why == "" {
+				why = p.leaves(next)
+			}
+			if why == "" {
+				why = p.edge(n, next, EdgeNext)
+			}
+			if taken != "" {
+				exit = "if taken, " + taken
+			}
+			if why != "" {
+				if exit != "" {
+					exit += "; "
+				}
+				exit += "otherwise, " + why
+			}
+		default:
+			switch {
+			case (kind == flowSyscall || kind == flowInt80) && p.isExit(first, i, kind):
+				exit = "exits the program"
+			case kind == flowCall && slices.Contains(noReturn, p.calleeName(in, inst)):
+				exit = "does not return"
+			default:
+				next, why := p.after(i)
+				if why == "" {
+					why = p.leaves(next)
+				}
+				if why == "" {
+					if _, covered := p.owner[next]; !covered && !p.leaders[next] {
+						continue
+					}
+					why = p.edge(n, next, EdgeNext)
+				}
+				exit = why
+			}
+		}
+		p.blocks[n].Exit = exit
+		return
+	}
+}
+
+// explore walks every block found and not yet walked, breadth first.
+func (p *cfgPass) explore() error {
+	for ; p.walked < len(p.blocks); p.walked++ {
+		if err := p.ctx.Err(); err != nil {
+			return err
+		}
+		p.walk(p.walked)
+	}
+	return nil
+}
+
+// detached explores the code of the entry's function that no edge leads to: the
+// cases of a switch, reached through an indirect jump.
+func (p *cfgPass) detached() error {
+	r, ok := p.funcRange(p.entry)
+	if !ok {
+		return nil
+	}
+	section := p.d.Insns[p.entry].Section
+	i, ok := p.at(r.Start, section)
+	if !ok {
+		return nil // the listing starts inside the function
+	}
+	for ; i < len(p.d.Insns) && p.d.Insns[i].Section == section && p.d.Insns[i].Addr < r.End; i++ {
+		if _, covered := p.owner[i]; covered {
+			continue
+		}
+		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && (inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3)) {
+			continue // padding
+		}
+		if _, ok := p.block(i); !ok {
+			return nil // full
+		}
+		if err := p.explore(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// build returns the graph rooted at instruction entry, without a layout. It
+// repeats the exploration until no jump lands inside a block, so that the result
+// does not depend on the order in which jumps were found.
+func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
+	leaders := map[int]bool{entry: true}
+	for {
+		p := &cfgPass{cfgBuilder: b, entry: entry, leaders: leaders, owner: map[int]int{}}
+		p.block(entry)
+		if err := p.explore(); err != nil {
+			return nil, nil, err
+		}
+		if p.unknown {
+			if err := p.detached(); err != nil {
+				return nil, nil, err
+			}
+		}
+		if !p.split {
+			return p.graph(), p.owner, nil
+		}
+	}
+}
+
+// graph puts the pass's blocks in their final order and marks the detached ones.
+func (p *cfgPass) graph() *CFG {
+	order := make([]int, len(p.blocks)) // new position to old
+	for i := range order {
+		order[i] = i
+	}
+	insns := p.d.Insns
+	slices.SortFunc(order[1:], func(a, b int) int {
+		x, y := p.blocks[a].First, p.blocks[b].First
+		return cmp.Or(cmp.Compare(insns[x].Addr, insns[y].Addr), cmp.Compare(x, y))
+	})
+	position := make([]int, len(order))
+	g := &CFG{Name: p.name(p.entry), Partial: p.partial, Blocks: make([]CFGBlock, len(order)), Edges: p.edges}
+	for to, from := range order {
+		position[from], g.Blocks[to] = to, p.blocks[from]
+		g.Blocks[to].Detached = true
+	}
+	out := make([][]int, len(order))
+	for i := range g.Edges {
+		e := &g.Edges[i]
+		e.From, e.To = position[e.From], position[e.To]
+		out[e.From] = append(out[e.From], e.To)
+	}
+	// A block's taken edge stays before its next edge.
+	slices.SortStableFunc(g.Edges, func(a, b CFGEdge) int { return cmp.Compare(a.From, b.From) })
+	g.Blocks[0].Detached = false
+	for queue := []int{0}; len(queue) > 0; queue = queue[1:] {
+		for _, to := range out[queue[0]] {
+			if g.Blocks[to].Detached {
+				g.Blocks[to].Detached = false
+				queue = append(queue, to)
+			}
+		}
+	}
+	return g
+}
+
+// graphFor picks the root of the graph containing instruction insn: the start of
+// its function when that is known, else the nearest function start before it,
+// else a label between the two, else insn itself.
+func (b *cfgBuilder) graphFor(insn int) (*CFG, error) {
+	section := b.d.Insns[insn].Section
+	entry := -1
+	if r, ok := b.funcRange(insn); ok {
+		if i, ok := b.at(r.Start, section); ok && i <= insn {
+			entry = i
+		}
+	}
+	for i := insn; entry < 0 && i >= 0 && b.d.Insns[i].Section == section; i-- {
+		if err := b.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if b.isStart(i) {
+			entry = i
+		}
+	}
+	if entry >= 0 {
+		reached := map[int]bool{}
+		var first *CFG
+		for root := entry; root <= insn; root++ {
+			if root != entry && (b.d.Insns[root].Label == "" || reached[root]) {
+				continue
+			}
+			g, owner, err := b.build(root)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := owner[insn]; ok {
+				return g, nil
+			}
+			if first == nil {
+				first = g
+			}
+			// The block limit, not the lack of a path, left insn out.
+			if root == entry && first.Partial {
+				break
+			}
+			for i := range owner {
+				reached[i] = true
+			}
+		}
+		if first.Partial {
+			g, _, err := b.build(insn)
+			if err != nil {
+				return nil, err
+			}
+			g.Name = fmt.Sprintf("%s+0x%x", first.Name, b.d.Insns[insn].Addr-b.d.Insns[entry].Addr)
+			return g, nil
+		}
+	}
+	g, _, err := b.build(insn)
+	if err != nil {
+		return nil, err
+	}
+	g.Name = fmt.Sprintf("0x%x", b.d.Insns[insn].Addr)
+	return g, nil
+}
+
+// ControlFlow builds and lays out the graph of the function containing
+// d.Insns[insn], which the result always contains. info must describe the file d
+// lists. It returns ErrCFGUnsupported for other machines than x86, an error for
+// an index out of range, and ctx's error when cancelled.
+func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error) {
+	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1}
+	switch info.Machine {
+	case "EM_X86_64":
+	case "EM_386":
+		b.mode = 32
+	default:
+		return nil, ErrCFGUnsupported
+	}
+	if insn < 0 || insn >= len(d.Insns) {
+		return nil, fmt.Errorf("no instruction %d in a listing of %d", insn, len(d.Insns))
+	}
+	if addr, ok := InferredMain(d, info); ok {
+		b.main, _ = d.Find(addr, -1)
+	}
+	g, err := b.graphFor(insn)
+	if err != nil {
+		return nil, err
+	}
+	if err := layoutCFG(ctx, g); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// BlockAt returns the block containing an instruction index.
+func (g *CFG) BlockAt(insn int) (int, bool) {
+	i := slices.IndexFunc(g.Blocks, func(b CFGBlock) bool { return insn >= b.First && insn <= b.Last })
+	return i, i >= 0
+}
+
+// InferredMain finds main in a program that has no symbol for it, from the
+// argument its startup code passes to __libc_start_main. It is false for a file
+// with a main symbol, for other machines than x86-64, and when the startup code
+// is not in the listing or does not look as expected.
+func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
+	if info.Machine != "EM_X86_64" || info.Entry == 0 || info.Type == "REL" {
+		return 0, false
+	}
+	if _, ok := info.Lookup("main"); ok {
+		return 0, false
+	}
+	i, ok := d.Find(info.Entry, -1)
+	if !ok || d.Insns[i].Addr != info.Entry {
+		return 0, false
+	}
+	b := &cfgBuilder{d: d, info: info, mode: 64}
+	var main uint64
+	found := false
+	for end := min(i+startupInsns, len(d.Insns)); i < end; i++ {
+		in := &d.Insns[i]
+		kind, inst := classify(in, b.mode)
+		if kind == flowCall {
+			if !found || b.calleeName(in, inst) != "__libc_start_main" {
+				return 0, false
+			}
+			if j, ok := d.Find(main, -1); ok && d.Insns[j].Addr == main {
+				return main, true
+			}
+			return 0, false
+		}
+		switch src := inst.Args[1].(type) {
+		case x86asm.Mem:
+			if inst.Op == x86asm.LEA && inst.Args[0] == x86asm.RDI && src.Base == x86asm.RIP && in.HasRef {
+				main, found = in.Ref, true
+			}
+		case x86asm.Imm:
+			if inst.Op == x86asm.MOV && (inst.Args[0] == x86asm.RDI || inst.Args[0] == x86asm.EDI) {
+				main, found = uint64(src), true
+			}
+		}
+	}
+	return 0, false
+}

@@ -1,0 +1,201 @@
+package toolchain
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const cfgSrc = `.intel_syntax noprefix
+.globl _start
+.text
+_start:
+	cmp rdi, 1
+	je 1f
+	call f
+1:
+	mov eax, 60
+	syscall
+f:
+	mov ecx, 3
+2:
+	dec ecx
+	jnz 2b
+	ret
+`
+
+func controlFlow(t *testing.T, d *Disassembly, info *ELFInfo, insn int) *CFG {
+	t.Helper()
+	g, err := ControlFlow(t.Context(), d, info, insn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func findAddr(t *testing.T, d *Disassembly, addr uint64) int {
+	t.Helper()
+	i, ok := d.Find(addr, -1)
+	if !ok {
+		t.Fatalf("no instruction at %#x", addr)
+	}
+	return i
+}
+
+func TestControlFlowBuild(t *testing.T) {
+	const start = "0-1 2-2 3-4[exits the program] | 0>2T 0>1N 1>2N"
+	const f = "5-5 6-7 8-8[returns] | 0>1N 1>1T^ 1>2N"
+	for name, tc := range map[string]struct{ exit, start, f, fAddr string }{
+		"mov": {"mov eax, 60", start, f, "0x401012"},
+		"push pop": {
+			"push 60\n\tpop rax",
+			"0-1 2-2 3-5[exits the program] | 0>2T 0>1N 1>2N",
+			"6-6 7-8 9-9[returns] | 0>1N 1>1T^ 1>2N",
+			"0x401010",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := strings.Replace(cfgSrc, "mov eax, 60", tc.exit, 1)
+			// ld -s leaves no symbol: f is found through the call to it.
+			for wantName, path := range map[string]string{"f": buildExe(t, src), tc.fAddr: buildExe(t, src, "-s")} {
+				for _, syntax := range []string{"intel", "att"} {
+					d, info := disasm(t, path, DisasmOptions{Syntax: syntax}), readELF(t, path)
+					checkDump(t, controlFlow(t, d, info, 0), tc.start)
+					g := controlFlow(t, d, info, len(d.Insns)-1) // f's ret
+					checkDump(t, g, tc.f)
+					if g.Name != wantName {
+						t.Errorf("name = %q, want %q", g.Name, wantName)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestClassifyAgreesWithObjdump(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := disasm(t, exe, DisasmOptions{Syntax: "intel"})
+	info := readELF(t, exe)
+	mode := 64
+	if info.Machine == "EM_386" {
+		mode = 32
+	}
+	bad := 0
+	for i := range d.Insns {
+		in := &d.Insns[i]
+		kind, inst := classify(in, mode)
+		direct := (kind == flowCall || kind == flowBranch || kind == flowJump) && isRel(inst)
+		if direct != in.HasTarget {
+			t.Errorf("%#x %s %q: direct %v, HasTarget %v", in.Addr, in.Opcodes, in.Text, direct, in.HasTarget)
+			if bad++; bad == 10 {
+				t.FailNow()
+			}
+		}
+	}
+}
+
+// buildC compiles src with gcc and returns the unstripped and stripped copies.
+func buildC(t *testing.T, src string, flags ...string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	c, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p")
+	if err := os.WriteFile(c, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if out, err := exec.CommandContext(ctx, "gcc", append(flags, c, "-o", exe)...).CombinedOutput(); err != nil {
+		t.Fatalf("gcc: %v: %s", err, out)
+	}
+	if out, err := exec.CommandContext(ctx, "strip", "-o", exe+".stripped", exe).CombinedOutput(); err != nil {
+		t.Fatalf("strip: %v: %s", err, out)
+	}
+	return exe, exe + ".stripped"
+}
+
+func requireGCC(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc not available on PATH")
+	}
+}
+
+func TestInferredMainGCC(t *testing.T) {
+	requireGCC(t)
+	const src = `#include <stdio.h>
+int main(int argc, char **argv) {
+	for (int i = 0; i < argc; i++)
+		puts(argv[i]);
+	return 0;
+}
+`
+	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}} {
+		t.Run(name, func(t *testing.T) {
+			exe, stripped := buildC(t, src, flags...)
+			want := lookup(t, readELF(t, exe), "main").Addr
+			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
+			got, ok := InferredMain(d, info)
+			if !ok || got != want {
+				t.Fatalf("InferredMain = %#x, %v, want %#x", got, ok, want)
+			}
+			if g := controlFlow(t, d, info, findAddr(t, d, want)); g.Name != "main (inferred)" {
+				t.Errorf("name = %q", g.Name)
+			}
+		})
+	}
+}
+
+func TestControlFlowSwitchGCC(t *testing.T) {
+	requireGCC(t)
+	// Calls with different shapes keep gcc from turning the switch into a table
+	// of values.
+	const src = `#include <stdio.h>
+__attribute__((noipa)) void pick(int n) {
+	switch (n) {
+	case 0: puts("zero"); break;
+	case 1: printf("%d\n", n); break;
+	case 2: putchar('2'); break;
+	case 3: fputs("three", stderr); break;
+	case 4: printf("%x\n", n); break;
+	case 5: printf("%d %d\n", n, n); break;
+	case 6: fputc('6', stderr); break;
+	}
+}
+int main(int argc, char **argv) { pick(argc); return 0; }
+`
+	exe, stripped := buildC(t, src, "-O2")
+	pick := lookup(t, readELF(t, exe), "pick")
+	d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
+	entry := findAddr(t, d, pick.Addr)
+	g := controlFlow(t, d, info, entry)
+	var detached []CFGBlock
+	for _, b := range g.Blocks {
+		// A tail call to a PLT stub nothing calls is followed into it.
+		if a := d.Insns[b.First].Addr; b.Detached && a >= pick.Addr && a < pick.Addr+pick.Size {
+			detached = append(detached, b)
+		}
+	}
+	if len(detached) < 7 {
+		t.Fatalf("%d detached blocks, want the seven cases: %s", len(detached), dump(g))
+	}
+	// Every instruction of the function but padding is in the graph.
+	for i := entry; i < len(d.Insns) && d.Insns[i].Addr < pick.Addr+pick.Size; i++ {
+		if _, ok := g.BlockAt(i); !ok && !strings.Contains(d.Insns[i].Text, "nop") {
+			t.Errorf("%#x %s is not in the graph", d.Insns[i].Addr, d.Insns[i].Text)
+		}
+	}
+	for _, b := range detached {
+		if got := controlFlow(t, d, info, b.Last); dump(got) != dump(g) || got.Name != g.Name {
+			t.Errorf("from %d: %q %s", b.Last, got.Name, dump(got))
+		}
+	}
+	if !slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == "indirect jump: targets unknown" }) {
+		t.Errorf("no indirect jump: %s", dump(g))
+	}
+}

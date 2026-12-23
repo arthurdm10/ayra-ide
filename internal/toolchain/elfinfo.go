@@ -69,6 +69,9 @@ type ELFInfo struct {
 	StringsTruncated bool
 
 	imports map[uint64]string // GOT slot address to symbol name
+	// execSegments holds the start of each executable segment of a file without
+	// section headers, which is listed by segment.
+	execSegments []uint64
 }
 
 // ReadELFInfo reads a file's metadata without running it. It returns ErrNotELF
@@ -111,6 +114,13 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 			Name: sanitize(s.Name), Addr: s.Addr, Size: s.Size,
 			Exec: s.Flags&elf.SHF_EXECINSTR != 0, Write: s.Flags&elf.SHF_WRITE != 0, Alloc: s.Flags&elf.SHF_ALLOC != 0,
 		})
+	}
+	if len(f.Sections) == 0 {
+		for _, p := range f.Progs {
+			if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 {
+				e.execSegments = append(e.execSegments, p.Vaddr)
+			}
+		}
 	}
 	e.Symbols = metadataSymbols(f)
 	// In an object file the unwind addresses are unapplied relocations.

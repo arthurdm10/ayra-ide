@@ -212,10 +212,13 @@ func parseInsn(line string) (Insn, bool) {
 	return in, true
 }
 
+// prefixes are the words objdump prints before a mnemonic.
+var prefixes = []string{"notrack", "bnd", "data16", "rex.W", "addr32", "cs", "ds", "repz"}
+
 // mnemonic splits an instruction into its mnemonic, past any prefixes, and the rest.
 func mnemonic(text string) (string, string) {
 	m, operand, _ := strings.Cut(text, " ")
-	for m == "notrack" || m == "bnd" || m == "data16" || m == "rex.W" {
+	for slices.Contains(prefixes, m) {
 		m, operand, _ = strings.Cut(strings.TrimLeft(operand, " "), " ")
 	}
 	return m, operand
