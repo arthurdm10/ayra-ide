@@ -41,8 +41,8 @@ const cfgDetachedMark = "via indirect jump"
 
 // cfgView is the state of the Graph view. The graph itself is in the snapshot.
 type cfgView struct {
-	tag      panelTag // the canvas: its one click area and focus target
-	expanded bool     // drawn in place of the editor
+	tag    panelTag // the canvas: its one click area and focus target
+	active bool     // the view selected, on screen or not
 
 	zoom float32     // 0 means 1
 	off  f32.Point   // pixels of the graph left of and above the canvas
@@ -62,10 +62,10 @@ type cfgView struct {
 	press, pressOff  f32.Point
 	pressed, dragged bool
 
-	bar                                          widget.List // the buttons
-	btnCallers, btnOut, btnIn, btnFit, btnExpand widget.Clickable
-	pc                                           uint64 // file address of the current instruction, when paused
-	paused                                       bool   // a binary session is paused inside the file shown
+	bar                               widget.List // the buttons
+	btnCallers, btnOut, btnIn, btnFit widget.Clickable
+	pc                                uint64 // file address of the current instruction, when paused
+	paused                            bool   // a binary session is paused inside the file shown
 }
 
 // screen returns the canvas position of a point of the graph, in cells.
@@ -84,38 +84,18 @@ func (s *Shell) graphActive(snap app.StateSnapshot) bool {
 func (s *Shell) syncGraphView(snap app.StateSnapshot) {
 	active := s.graphActive(snap)
 	if !active {
-		s.cfg.expanded = false
 		s.cfg.shown = nil // it holds the listing's instructions
 	}
+	s.cfg.active = active
 	s.cfg.pc = snap.BinaryPC
 	s.cfg.paused = snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside
-	s.ctrl.SetGraphOpen(active && (s.cfg.expanded || s.activeInspectorTab == inspectorTabDisasm))
+	s.ctrl.SetGraphOpen(active && s.disasmVisible())
 }
 
-// setGraphExpanded moves the graph between the inspector and the editor's place.
-// The canvas keeps focus either way.
-func (s *Shell) setGraphExpanded(gtx layout.Context, expanded bool) {
-	s.cfg.expanded = expanded
-	s.lastPanel = panelInspector
-	if expanded {
-		s.lastPanel = panelEditor
-	} else {
-		s.activeInspectorTab = inspectorTabDisasm
-	}
-	gtx.Execute(key.FocusCmd{Tag: &s.cfg.tag})
-	gtx.Execute(op.InvalidateCmd{})
-}
-
-// escapeGraph collapses the expanded graph, and otherwise returns to the listing.
+// escapeGraph returns to the listing.
 func (s *Shell) escapeGraph(gtx layout.Context, snap app.StateSnapshot) {
-	if s.cfg.expanded {
-		s.setGraphExpanded(gtx, false)
-		return
-	}
 	s.showBinaryView(snap.Analysis, viewListing)
-	s.lastPanel = panelInspector
-	gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
-	gtx.Execute(op.InvalidateCmd{})
+	s.focusDisasm(gtx, s.disasmTag())
 }
 
 // layoutCFG draws the graph's buttons above its canvas.
@@ -126,11 +106,8 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 	if g != nil && s.cfg.btnCallers.Clicked(gtx) {
 		// The References view lists what refers to the selection.
 		s.ctrl.SelectInsn(g.Blocks[0].First)
-		s.activeInspectorTab = inspectorTabDisasm // where the view is seen
 		s.showBinaryView(a, viewRefs)
-		s.lastPanel = panelInspector
-		gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
-		gtx.Execute(op.InvalidateCmd{})
+		s.focusDisasm(gtx, s.disasmTag())
 	}
 	if s.cfg.btnOut.Clicked(gtx) {
 		z := s.cfg.scale()
@@ -146,9 +123,6 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 		s.cfg.fit = true
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	if s.cfg.btnExpand.Clicked(gtx) {
-		s.setGraphExpanded(gtx, !s.cfg.expanded)
-	}
 
 	message := func(txt string, c color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -162,12 +136,8 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 			})
 		})
 	}
-	expand := "Expand"
-	if s.cfg.expanded {
-		expand = "Collapse"
-	}
-	buttons := []*widget.Clickable{&s.cfg.btnExpand, &s.cfg.btnOut, &s.cfg.btnIn, &s.cfg.btnFit}
-	names := []string{expand, "−", "+", "Fit"}
+	buttons := []*widget.Clickable{&s.cfg.btnOut, &s.cfg.btnIn, &s.cfg.btnFit}
+	names := []string{"−", "+", "Fit"}
 	if g != nil {
 		buttons = append(buttons, &s.cfg.btnCallers)
 		names = append(names, "called from "+plural(a.GraphCallers, "place"))

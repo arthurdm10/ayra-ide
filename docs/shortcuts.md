@@ -69,6 +69,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |
 | — | — | Switch Assembler (GAS/NASM) | `toolchain.cycleAssembler` |
 | — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |
+| — | — | Move Disassembly to/from Main Panel | `view.toggleDisasmMain` |
 | — | — | Cycle Register Format | `inspector.cycleFormat` |
 | — | — | Toggle Zebra Striping | `inspector.toggleZebra` |
 | — | — | Copy Registers as Text | `inspector.copyRegisters` |

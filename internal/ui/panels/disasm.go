@@ -79,8 +79,8 @@ func (s *Shell) liveKeys(gtx layout.Context, snap app.StateSnapshot) {
 	sel, ok := s.liveSelected(snap)
 	for {
 		ev, more := gtx.Event(
-			key.Filter{Focus: &s.subFocus, Name: key.NameUpArrow},
-			key.Filter{Focus: &s.subFocus, Name: key.NameDownArrow},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameUpArrow},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameDownArrow},
 		)
 		if !more {
 			return

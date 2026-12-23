@@ -136,7 +136,7 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 		if err != nil {
 			s.binaryMsg = err.Error()
 		} else {
-			gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
+			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()})
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}

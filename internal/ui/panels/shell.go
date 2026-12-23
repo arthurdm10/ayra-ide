@@ -209,6 +209,11 @@ type Shell struct {
 	memList      widget.List
 
 	// Disassembly inspector controls
+	disasmMain      bool                     // the panel is a tab of the main panel, not of the inspector
+	disasmFront     bool                     // that tab is in front of the source; implies disasmMain
+	stripAction     components.TabActionKind // a click on that tab, for the next frame
+	btnDisasmPlace  widget.Clickable         // Open in main, or Dock
+	btnDisasmCopy   widget.Clickable
 	btnDisasmSyntax widget.Clickable
 	disasmList      widget.List
 	lastDisasmRIP   uint64
@@ -276,6 +281,7 @@ type Shell struct {
 	pressedTag   event.Tag
 	regFocus     panelTag
 	subFocus     panelTag
+	mainFocus    panelTag // the disassembly while it is in the main panel
 	consoleFocus panelTag
 	lastPanel    panelID
 
@@ -436,6 +442,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.staticFile, s.gotoErr = "", ""
 	}
 	s.syncGraphView(snap) // a debug session or a closed binary ends the graph
+	s.applyStripAction(gtx)
 	if id := s.paletteChosen; id != "" {
 		s.paletteChosen = ""
 		s.runPaletteCommand(gtx, id)
@@ -765,7 +772,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.regEditIdx = -1
 				s.regEditName = ""
 				gtx.Execute(key.FocusCmd{Tag: &s.regFocus})
-			case s.cfg.expanded || gtx.Focused(&s.cfg.tag):
+			case gtx.Focused(&s.cfg.tag):
 				s.escapeGraph(gtx, snap)
 			case s.simdEditReg != "":
 				s.simdEditReg = ""
@@ -795,7 +802,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 }
 
 // closedModal returns focus to the editor's panel after the palette or a dialog
-// closes. It asks again on the next frame: the expanded graph is disabled, and so
+// closes. It asks again on the next frame: a graph in the main panel is disabled, and so
 // cannot take focus, while the modal is still on screen.
 func (s *Shell) closedModal(gtx layout.Context) {
 	s.focusEditor = true
@@ -894,41 +901,32 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdOpenBinary:
 		s.explorer.OpenBinaryPrompt()
-		s.activeInspectorTab = inspectorTabDisasm // where the result shows
+		s.showDisasm() // where the result shows
 		return false
 	case app.CmdCloseBinary:
 		s.ctrl.CloseBinary()
 	case app.CmdBinaryGoto:
 		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
-			s.activeInspectorTab = inspectorTabDisasm
-			s.lastPanel = panelInspector
 			s.gotoErr = ""
 			s.gotoInput.SetCaret(s.gotoInput.Len(), 0) // typing replaces the old one
-			gtx.Execute(key.FocusCmd{Tag: &s.gotoInput})
+			s.focusDisasm(gtx, &s.gotoInput)
 		}
 		return false
 	case app.CmdBinarySearch:
 		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
-			s.activeInspectorTab = inspectorTabDisasm
-			s.lastPanel = panelInspector
 			s.syncStaticListing(snap.Analysis) // or an unseen navigation would undo the switch
 			s.showBinaryView(snap.Analysis, viewSearch)
 			s.binaryFilter.SetCaret(s.binaryFilter.Len(), 0) // typing replaces the old one
-			gtx.Execute(key.FocusCmd{Tag: &s.binaryFilter})
+			s.focusDisasm(gtx, &s.binaryFilter)
 		}
 		return false
 	case app.CmdDebugBinary:
 		s.ctrl.DebugBinary(false)
 	case app.CmdBinaryGraph:
 		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
-			s.activeInspectorTab = inspectorTabDisasm
 			s.syncStaticListing(snap.Analysis) // or an unseen navigation would undo the switch
 			s.showBinaryView(snap.Analysis, viewGraph)
-			s.lastPanel = panelInspector
-			if s.cfg.expanded {
-				s.lastPanel = panelEditor
-			}
-			gtx.Execute(key.FocusCmd{Tag: &s.cfg.tag})
+			s.focusDisasm(gtx, &s.cfg.tag)
 		}
 		return false
 	case app.CmdBinaryBack:
@@ -1101,8 +1099,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusDisassembly:
-		s.activeInspectorTab = inspectorTabDisasm
-		s.focusPanel(gtx, panelInspector)
+		s.showDisasm()
+		s.focusPanel(gtx, s.disasmPanel())
+		return false
+	case app.CmdToggleDisasmMain:
+		s.moveDisasm(gtx, !s.disasmMain)
 		return false
 	case app.CmdFocusSIMD:
 		s.activeInspectorTab = inspectorTabSIMD
@@ -1292,7 +1293,8 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
 		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
-		{s.btnSubCopy.Clicked(gtx), app.CmdCopyPanel},
+		{s.btnSubCopy.Clicked(gtx) || s.btnDisasmCopy.Clicked(gtx), app.CmdCopyPanel},
+		{s.btnDisasmPlace.Clicked(gtx), app.CmdToggleDisasmMain},
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
 		{s.btnClearLogs.Clicked(gtx), app.CmdConsoleClear},
@@ -1438,7 +1440,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	for i := range s.disasmRows {
 		if s.disasmRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {
 			s.selectLive(snap.Debug.Disasm[i].Address)
-			gtx.Execute(key.FocusCmd{Tag: &s.subFocus}) // for the arrows
+			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()}) // for the arrows
 			changed = true
 		}
 	}
@@ -1505,11 +1507,12 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 			curSnap, _ := s.refreshState()
 			return s.editorSplit.Layout(gtx, s.th,
 				func(gtx layout.Context) layout.Dimensions {
+					if s.disasmFront {
+						return s.panelFrame(gtx, panelEditor, s.disasmScrollList(curSnap), func(gtx layout.Context) layout.Dimensions {
+							return s.layoutMainDisasm(gtx, curSnap)
+						})
+					}
 					return s.panelFrame(gtx, panelEditor, nil, func(gtx layout.Context) layout.Dimensions {
-						if s.cfg.expanded && s.graphActive(curSnap) {
-							s.layoutCFG(gtx, curSnap.Analysis)
-							return layout.Dimensions{Size: gtx.Constraints.Max}
-						}
 						return s.layoutEditorPane(gtx, curSnap)
 					})
 				},

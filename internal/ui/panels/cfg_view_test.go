@@ -289,12 +289,12 @@ func TestCFGViewStopsBuilding(t *testing.T) {
 	ts.frame()
 	waitGraph(t, ts.ctrl)
 
-	ts.shell.cfg.btnExpand.Click()
+	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.startDebugSession()
 	ts.frame()
-	if graph() || ts.shell.cfg.expanded {
-		t.Fatalf("debug session: graph %v, expanded %v", graph(), ts.shell.cfg.expanded)
+	if graph() || !ts.shell.disasmFront {
+		t.Fatalf("debug session: graph %v, front %v", graph(), ts.shell.disasmFront)
 	}
 }
 
@@ -342,7 +342,7 @@ func TestCFGViewCallers(t *testing.T) {
 	}
 }
 
-func TestCFGViewExpandKeepsEditor(t *testing.T) {
+func TestCFGViewInMainKeepsEditor(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ed := ts.shell.editor
 	ts.focus(ed)
@@ -354,17 +354,18 @@ func TestCFGViewExpandKeepsEditor(t *testing.T) {
 	start, end := ed.Selection()
 
 	openGraph(t, ts, buildCFGBinary(t))
-	ts.shell.cfg.btnExpand.Click()
+	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.cfg.expanded || !ts.focused(&ts.shell.cfg.tag) {
-		t.Fatal("not expanded")
+	if !ts.shell.disasmFront || !ts.focused(&ts.shell.cfg.tag) {
+		t.Fatal("not in the main panel")
 	}
 	ts.press(key.NameDownArrow, 0)
-	ts.press(key.NameEscape, 0)
+	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
-	if ts.shell.cfg.expanded || ts.shell.binaryView != viewGraph {
-		t.Fatalf("Escape: expanded %v, view %v", ts.shell.cfg.expanded, ts.shell.binaryView)
+	ts.frame()
+	if ts.shell.disasmMain || ts.shell.binaryView != viewGraph || !ts.focused(&ts.shell.cfg.tag) {
+		t.Fatalf("docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
 	}
 	ts.focus(ed)
 	if s, e := ed.Selection(); ed.Text() != text || s != start || e != end {
@@ -448,20 +449,24 @@ func TestCFGViewRender(t *testing.T) {
 			openGraph(t, ts, exe)
 			for _, size := range [][2]int{{1280, 800}, {900, 650}} {
 				ts.w, ts.h = size[0], size[1]
-				ts.shell.cfg.expanded = false
-				for _, expanded := range []bool{false, true} {
-					ts.shell.cfg.expanded = expanded
+				for _, inMain := range []bool{false, true} {
+					ts.shell.disasmMain, ts.shell.disasmFront = inMain, inMain
+					ts.shell.activeInspectorTab = inspectorTabDisasm
+					if inMain {
+						ts.shell.activeInspectorTab = inspectorTabStack
+					}
 					for _, zoom := range []float32{0.25, 1, 1.5} {
 						ts.shell.cfg.zoom = zoom
 						ts.frame()
 						ts.frame()
 					}
 					if !slices.Contains(labels(&ts.router), "Fit") {
-						t.Fatalf("%v expanded %v: no graph header", size, expanded)
+						t.Fatalf("%v main %v: no graph header", size, inMain)
 					}
 				}
 				// In the inspector the graph is larger than the canvas at full zoom.
-				ts.shell.cfg.expanded = false
+				ts.shell.disasmMain, ts.shell.disasmFront = false, false
+				ts.shell.activeInspectorTab = inspectorTabDisasm
 				ts.shell.cfg.zoom = 1.5
 				ts.frame()
 				ts.shell.cfg.btnFit.Click()

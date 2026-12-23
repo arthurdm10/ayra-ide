@@ -73,6 +73,7 @@ const (
 	CmdPalette          CommandID = "palette.open"
 	CmdCycleAssembler   CommandID = "toolchain.cycleAssembler"
 	CmdToggleSyntax     CommandID = "view.toggleSyntax"
+	CmdToggleDisasmMain CommandID = "view.toggleDisasmMain"
 	CmdCycleRegFormat   CommandID = "inspector.cycleFormat"
 	CmdToggleZebra      CommandID = "inspector.toggleZebra"
 	CmdCopyRegisters    CommandID = "inspector.copyRegisters"
@@ -178,6 +179,7 @@ var commands = []Command{
 	{CmdPalette, "Command Palette", "Ctrl+Shift+P"},
 	{CmdCycleAssembler, "Switch Assembler (GAS/NASM)", ""},
 	{CmdToggleSyntax, "Toggle Intel/AT&T Syntax", ""},
+	{CmdToggleDisasmMain, "Move Disassembly to/from Main Panel", ""},
 	{CmdCycleRegFormat, "Cycle Register Format", ""},
 	{CmdToggleZebra, "Toggle Zebra Striping", ""},
 	{CmdCopyRegisters, "Copy Registers as Text", ""},

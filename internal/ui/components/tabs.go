@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"maps"
 	"math"
+	"slices"
 
 	"asm-ide/internal/config"
 	uitheme "asm-ide/internal/ui/theme"
@@ -60,6 +61,7 @@ type TabBar struct {
 	list   layout.List
 	btns   map[string]*tabButtons
 	newBtn widget.Clickable
+	reveal string // tab to scroll into view at the next Layout
 }
 
 // NewTabBar creates a TabBar configured for horizontal tab scrolling.
@@ -70,12 +72,29 @@ func NewTabBar() *TabBar {
 	}
 }
 
+// Reveal makes the next Layout scroll the tab with id into view, if it is there.
+func (tb *TabBar) Reveal(id string) { tb.reveal = id }
+
+// scrollToReveal does what Reveal asked for. A tab at either end of the visible
+// range may be cut, so it is scrolled to as well.
+func (tb *TabBar) scrollToReveal(items []TabItem) {
+	if tb.reveal == "" {
+		return
+	}
+	i := slices.IndexFunc(items, func(it TabItem) bool { return it.ID == tb.reveal })
+	tb.reveal = ""
+	if pos := &tb.list.Position; i >= 0 && (i <= pos.First || i >= pos.First+pos.Count-1) {
+		pos.First, pos.Offset, pos.BeforeEnd = i, 0, true
+	}
+}
+
 // Layout renders items as a full-width horizontal tab strip styled from th and
 // config.SectionWorkspace, returning the bar's dimensions and any user action
 // triggered during this frame. Per-tab button state for IDs no longer present
 // in items is pruned each frame to prevent state leaks.
 func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []TabItem) (layout.Dimensions, TabAction) {
 	tb.list.Axis = layout.Horizontal
+	tb.scrollToReveal(items)
 	if tb.btns == nil {
 		tb.btns = make(map[string]*tabButtons, len(items))
 	}

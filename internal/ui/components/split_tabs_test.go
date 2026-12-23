@@ -1,6 +1,7 @@
 package components
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"testing"
@@ -561,5 +562,32 @@ func TestTabBarPointerHitRouting(t *testing.T) {
 	newX := float32(viewportW) - 16
 	if got := clickAt(newX, midY); got != (TabAction{Kind: TabNew}) {
 		t.Errorf("pointer click on + button at (%.1f, %.1f) = %+v, want {TabNew}", newX, midY, got)
+	}
+}
+
+func TestTabBarReveal(t *testing.T) {
+	t.Parallel()
+	th := resolveTestTheme("tokyo-night", 1.0)
+	var router input.Router
+	var ops op.Ops
+	tb := NewTabBar()
+	items := make([]TabItem, 30)
+	for i := range items {
+		id := fmt.Sprintf("file%02d.s", i)
+		items[i] = TabItem{ID: id, Title: id}
+	}
+	render := func() {
+		ops.Reset()
+		tb.Layout(newTestContext(&ops, &router, 400, 400, 1.0), th, items)
+		router.Frame(&ops)
+	}
+	render()
+	for _, i := range []int{29, 0, 15} {
+		tb.Reveal(items[i].ID)
+		render()
+		render()
+		if pos := tb.list.Position; i < pos.First || i >= pos.First+pos.Count || (i == pos.First && pos.Offset != 0) {
+			t.Errorf("tab %d is not in view: %+v", i, pos)
+		}
 	}
 }

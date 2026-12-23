@@ -118,10 +118,10 @@ func (s *Shell) staticKeys(gtx layout.Context, a app.Analysis) {
 	sel, pos := a.Selected, s.staticList.Position
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &s.subFocus, Name: key.NameUpArrow},
-			key.Filter{Focus: &s.subFocus, Name: key.NameDownArrow},
-			key.Filter{Focus: &s.subFocus, Name: key.NameReturn},
-			key.Filter{Focus: &s.subFocus, Name: key.NameEnter},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameUpArrow},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameDownArrow},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameReturn},
+			key.Filter{Focus: s.disasmTag(), Name: key.NameEnter},
 		)
 		if !ok {
 			return
@@ -165,17 +165,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	var body layout.Widget
 	switch {
 	case view == viewGraph:
-		body = func(gtx layout.Context) layout.Dimensions {
-			if !s.cfg.expanded {
-				return s.layoutCFG(gtx, a)
-			}
-			// One canvas only: it is in the editor's place.
-			return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := s.th.Label(config.SectionEditor, font.Normal, "The graph is shown in place of the editor. Press Escape or Collapse to bring it back.")
-				l.Color = p.TextMuted
-				return l.Layout(gtx)
-			})
-		}
+		body = func(gtx layout.Context) layout.Dimensions { return s.layoutCFG(gtx, a) }
 	case view != viewListing:
 		body = s.binaryViewBody(gtx, a, view)
 	}
@@ -185,7 +175,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		r := s.staticRowFor(i)
 		if r.click.Clicked(gtx) {
 			s.ctrl.SelectInsn(i)
-			gtx.Execute(key.FocusCmd{Tag: &s.subFocus}) // for the arrows and Enter
+			gtx.Execute(key.FocusCmd{Tag: s.disasmTag()}) // for the arrows and Enter
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		// The buttons lie on the row, so their clicks are also row clicks.
@@ -316,7 +306,7 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 			if err := s.ctrl.GotoBinary(s.gotoInput.Text()); err != nil {
 				s.gotoErr = err.Error()
 			} else {
-				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
+				gtx.Execute(key.FocusCmd{Tag: s.disasmTag()})
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		}

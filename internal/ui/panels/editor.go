@@ -60,33 +60,10 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 	p := s.th.Palette
 	s.covGutter.SetLines(snap.CoverageLines)
 	s.lstGutter.SetListing(snap.ShowListing, snap.Listing)
-	tabItems := make([]components.TabItem, len(snap.Tabs))
-	for i, tab := range snap.Tabs {
-		tabItems[i] = components.TabItem{
-			ID:      tab.ID,
-			Title:   tab.Title,
-			Dirty:   tab.Dirty,
-			Active:  tab.ID == snap.ActiveTabID,
-			IsEntry: tab.IsEntry,
-		}
-	}
-
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims, act := s.tabBar.Layout(gtx, s.th, tabItems)
-			switch act.Kind {
-			case components.TabSelect:
-				if s.ctrl.SelectTab(act.ID) {
-					snap, _ = s.refreshState()
-				}
-			case components.TabClose:
-				if s.ctrl.CloseTab(act.ID) {
-					snap, _ = s.refreshState()
-				}
-			case components.TabNew:
-				s.ctrl.NewScratchTab("")
-				snap, _ = s.refreshState()
-			}
+			var dims layout.Dimensions
+			dims, snap = s.layoutTabStrip(gtx, snap)
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

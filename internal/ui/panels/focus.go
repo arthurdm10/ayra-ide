@@ -48,8 +48,11 @@ func (s *Shell) panelTag(id panelID) event.Tag {
 	case panelConsole:
 		return &s.consoleFocus
 	case panelEditor:
-		if s.cfg.expanded {
+		switch {
+		case s.disasmFront && s.cfg.active:
 			return &s.cfg.tag // the graph stands where the editor was
+		case s.disasmFront:
+			return &s.mainFocus
 		}
 		return s.editor
 	default:
@@ -63,17 +66,16 @@ func (s *Shell) panelTag(id panelID) event.Tag {
 func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 	switch {
 	case gtx.Focused(&s.cfg.tag):
-		s.lastPanel = panelInspector
-		if s.cfg.expanded {
-			s.lastPanel = panelEditor
-		}
-	case gtx.Focused(s.editor), s.findBarFocused(gtx):
+		s.lastPanel = s.disasmPanel()
+	case gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter):
+		s.lastPanel = s.disasmPanel()
+	case gtx.Focused(s.editor), gtx.Focused(&s.mainFocus), s.findBarFocused(gtx):
 		s.lastPanel = panelEditor
 	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput):
 		s.lastPanel = panelExplorer
 	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput):
 		s.lastPanel = panelRegisters
-	case gtx.Focused(&s.subFocus), gtx.Focused(&s.memInput), gtx.Focused(&s.memWriteAddr), gtx.Focused(&s.memWriteHex), gtx.Focused(&s.simdEditInput), gtx.Focused(&s.watchExprInput), gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter):
+	case gtx.Focused(&s.subFocus), gtx.Focused(&s.memInput), gtx.Focused(&s.memWriteAddr), gtx.Focused(&s.memWriteHex), gtx.Focused(&s.simdEditInput), gtx.Focused(&s.watchExprInput):
 		s.lastPanel = panelInspector
 	case gtx.Focused(&s.consoleFocus), gtx.Focused(&s.consoleInput):
 		s.lastPanel = panelConsole
@@ -104,9 +106,15 @@ var panelScrollKeys = []key.Name{
 // brings its own focus target and keys, so only its dimming and ring apply.
 func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w layout.Widget) layout.Dimensions {
 	focused := s.focusedPanel(gtx)
+	// region is the tag of the panel's area. It stays registered while a graph in
+	// it holds the focus, so that focus can come back in the same frame.
+	region := s.panelTag(id)
+	if id == panelEditor && s.disasmFront {
+		region = &s.mainFocus
+	}
 	// A press landed in this panel last frame. Widgets in it that take focus
 	// have done so by now; when none did, the panel region takes it.
-	if s.pressedTag != nil && s.pressedTag == s.panelTag(id) {
+	if s.pressedTag != nil && s.pressedTag == region {
 		s.pressedTag = nil
 		if focused != id {
 			s.focusPanel(gtx, id)
@@ -126,11 +134,11 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 
 	tag := s.panelTag(id)
 	defer clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops).Pop()
-	if id != panelEditor {
+	if region != s.editor {
 		pass := pointer.PassOp{}.Push(gtx.Ops)
-		event.Op(gtx.Ops, tag)
+		event.Op(gtx.Ops, region)
 		pass.Pop()
-		s.handlePanelKeys(gtx, tag, list)
+		s.handlePanelKeys(gtx, region, list)
 	}
 	if gtx.Focused(tag) || (s.th.DimUnfocused && id == s.lastPanel) {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)

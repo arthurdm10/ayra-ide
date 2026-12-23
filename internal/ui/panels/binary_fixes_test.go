@@ -13,32 +13,30 @@ import (
 	"gioui.org/op"
 )
 
-func expandGraph(t *testing.T) *testShell {
+func mainGraph(t *testing.T) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
 	openGraph(t, ts, buildCFGBinary(t))
-	ts.shell.cfg.btnExpand.Click()
+	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.cfg.expanded {
-		t.Fatal("not expanded")
+	if !ts.shell.disasmFront {
+		t.Fatal("not in the main panel")
 	}
 	return ts
 }
 
-func TestCFGViewCallersFromExpandedGraph(t *testing.T) {
-	ts := expandGraph(t)
-	ts.shell.activeInspectorTab = inspectorTabStack
-	ts.frame()
+func TestCFGViewCallersFromMainGraph(t *testing.T) {
+	ts := mainGraph(t)
 	ts.shell.cfg.btnCallers.Click()
 	ts.frame()
 	ts.frame()
-	if ts.shell.activeInspectorTab != inspectorTabDisasm || ts.shell.binaryView != viewRefs || !ts.focused(&ts.shell.subFocus) {
-		t.Fatalf("tab %d, view %d, focused %v", ts.shell.activeInspectorTab, ts.shell.binaryView, ts.focused(&ts.shell.subFocus))
+	if !ts.shell.disasmFront || ts.shell.binaryView != viewRefs || !ts.focused(&ts.shell.mainFocus) {
+		t.Fatalf("front %v, view %d, focused %v", ts.shell.disasmFront, ts.shell.binaryView, ts.focused(&ts.shell.mainFocus))
 	}
 }
 
-func TestDismissReturnsFocusToExpandedGraph(t *testing.T) {
+func TestDismissReturnsFocusToMainDisasm(t *testing.T) {
 	for name, dismiss := range map[string]func(*testShell){
 		"after a dialog": func(ts *testShell) {
 			ts.focus(&ts.shell.regFocus)
@@ -56,18 +54,13 @@ func TestDismissReturnsFocusToExpandedGraph(t *testing.T) {
 			ts.frame()
 			ts.press(key.NameEscape, 0)
 		},
-		"find bar": func(ts *testShell) {
-			ts.shell.findBar.OpenFind("x")
-			ts.frame()
-			ts.press(key.NameEscape, 0)
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ts := expandGraph(t)
+			ts := mainGraph(t)
 			dismiss(ts)
 			ts.frame()
-			if !ts.shell.cfg.expanded || !ts.focused(&ts.shell.cfg.tag) {
-				t.Fatalf("expanded %v, graph focused %v", ts.shell.cfg.expanded, ts.focused(&ts.shell.cfg.tag))
+			if !ts.shell.disasmFront || !ts.focused(&ts.shell.cfg.tag) {
+				t.Fatalf("front %v, graph focused %v", ts.shell.disasmFront, ts.focused(&ts.shell.cfg.tag))
 			}
 		})
 	}

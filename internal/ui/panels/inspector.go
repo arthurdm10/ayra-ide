@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/ui/components"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gioui.org/font"
@@ -171,10 +172,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							case inspectorTabMemory:
 								list = &s.memList
 							case inspectorTabDisasm:
-								list = &s.disasmList
-								if staticDisasmShown(snap) {
-									list = s.staticScrollList(snap)
-								}
+								list = s.disasmScrollList(snap)
 							case inspectorTabSIMD:
 								list = &s.simdList
 							case inspectorTabWatch:
@@ -503,13 +501,20 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot
 	)
 }
 
+type inspectorTabItem struct {
+	btn   *widget.Clickable
+	label string
+	tab   inspectorTab
+}
+
+// tabIndex returns the place of tab t in tabs.
+func tabIndex(tabs []inspectorTabItem, t inspectorTab) int {
+	return slices.IndexFunc(tabs, func(it inspectorTabItem) bool { return it.tab == t })
+}
+
 func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
-	tabs := [...]struct {
-		btn   *widget.Clickable
-		label string
-		tab   inspectorTab
-	}{
+	all := [...]inspectorTabItem{
 		{&s.btnTabStack, "Stack", inspectorTabStack},
 		{&s.btnTabMemory, "Memory", inspectorTabMemory},
 		{&s.btnTabDisasm, "Disasm", inspectorTabDisasm},
@@ -518,12 +523,17 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 		{&s.btnTabVMMap, "VMMap", inspectorTabVMMap},
 		{&s.btnTabHistory, "History", inspectorTabHistory},
 	}
+	tabs := all[:]
+	if s.disasmMain {
+		i := tabIndex(tabs, inspectorTabDisasm)
+		tabs = slices.Delete(tabs, i, i+1)
+	}
 	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
 	// active tab into view when a command (not a click) selected it.
 	s.inspectorTabs.Axis = layout.Horizontal
 	if pos := s.inspectorTabs.Position; s.activeInspectorTab != s.tabsShown {
 		s.tabsShown = s.activeInspectorTab
-		if i := int(s.activeInspectorTab); i < pos.First || i >= pos.First+pos.Count {
+		if i := tabIndex(tabs, s.activeInspectorTab); i < pos.First || i >= pos.First+pos.Count {
 			s.inspectorTabs.ScrollTo(i)
 		}
 	}
@@ -541,6 +551,14 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return components.CompactButton(gtx, s.th, config.SectionStack, t.btn, t.label, p.Accent, s.activeInspectorTab == t.tab)
 							})
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if s.activeInspectorTab != inspectorTabDisasm {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnDisasmPlace, "Open in main", p.Text, false)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

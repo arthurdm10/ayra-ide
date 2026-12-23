@@ -1,0 +1,187 @@
+package panels
+
+import (
+	"asm-ide/internal/app"
+	"asm-ide/internal/config"
+	"asm-ide/internal/ui/components"
+
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+)
+
+// disasmTabID is the ID of the Disassembly tab in the main tab strip. No
+// document can have it: a path never holds a NUL.
+const disasmTabID = "\x00disassembly"
+
+// moveDisasm moves the disassembly panel to the main panel, or back to the
+// inspector, and focuses it there. Its widgets exist once, so this must run
+// before the frame is laid out.
+func (s *Shell) moveDisasm(gtx layout.Context, toMain bool) {
+	s.disasmMain = toMain
+	if toMain {
+		if s.activeInspectorTab == inspectorTabDisasm {
+			s.activeInspectorTab = inspectorTabStack
+		}
+	} else {
+		s.disasmFront = false
+	}
+	tag := s.disasmTag()
+	if s.cfg.active {
+		tag = &s.cfg.tag
+	}
+	s.focusDisasm(gtx, tag)
+}
+
+// showDisasm makes the disassembly visible where it is, without moving focus.
+func (s *Shell) showDisasm() {
+	if !s.disasmMain {
+		s.activeInspectorTab = inspectorTabDisasm
+		return
+	}
+	s.tabBar.Reveal(disasmTabID)
+	if s.disasmFront {
+		return
+	}
+	s.disasmFront = true
+	// These belong to the source, which is no longer drawn.
+	if s.findBar != nil && s.findBar.Open() {
+		s.findBar.Close()
+		s.applyFindDecorations()
+	}
+	s.clearHover()
+	s.sigHelpActive = false
+}
+
+// focusDisasm shows the disassembly and focuses tag, one of its targets.
+func (s *Shell) focusDisasm(gtx layout.Context, tag event.Tag) {
+	s.showDisasm()
+	s.lastPanel = s.disasmPanel()
+	gtx.Execute(key.FocusCmd{Tag: tag})
+	gtx.Execute(op.InvalidateCmd{})
+}
+
+// disasmTag is the focus target of the disassembly panel itself. The inspector
+// keeps its own while the panel is in the main panel.
+func (s *Shell) disasmTag() event.Tag {
+	if s.disasmMain {
+		return &s.mainFocus
+	}
+	return &s.subFocus
+}
+
+// disasmPanel is the panel the disassembly is part of.
+func (s *Shell) disasmPanel() panelID {
+	if s.disasmMain {
+		return panelEditor
+	}
+	return panelInspector
+}
+
+func (s *Shell) disasmVisible() bool {
+	if s.disasmMain {
+		return s.disasmFront
+	}
+	return s.activeInspectorTab == inspectorTabDisasm
+}
+
+// disasmScrollList is the list that panel scroll keys move.
+func (s *Shell) disasmScrollList(snap app.StateSnapshot) *widget.List {
+	if staticDisasmShown(snap) {
+		return s.staticScrollList(snap)
+	}
+	return &s.disasmList
+}
+
+// applyStripAction runs the click on the Disassembly tab that the last layout
+// read, now that nothing is drawn yet.
+func (s *Shell) applyStripAction(gtx layout.Context) {
+	switch s.stripAction {
+	case components.TabSelect:
+		s.showDisasm()
+		s.focusPanel(gtx, s.disasmPanel())
+	case components.TabClose:
+		s.moveDisasm(gtx, false)
+	}
+	s.stripAction = components.TabNone
+}
+
+// layoutTabStrip draws the source tabs, followed by the Disassembly tab while it
+// is in the main panel. It returns the state after any click.
+func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layout.Dimensions, app.StateSnapshot) {
+	items := make([]components.TabItem, len(snap.Tabs), len(snap.Tabs)+1)
+	for i, tab := range snap.Tabs {
+		items[i] = components.TabItem{
+			ID:      tab.ID,
+			Title:   tab.Title,
+			Dirty:   tab.Dirty,
+			Active:  tab.ID == snap.ActiveTabID && !s.disasmFront,
+			IsEntry: tab.IsEntry,
+		}
+	}
+	if s.disasmMain {
+		items = append(items, components.TabItem{ID: disasmTabID, Title: "Disassembly", Active: s.disasmFront})
+	}
+
+	dims, act := s.tabBar.Layout(gtx, s.th, items)
+	if act.ID == disasmTabID {
+		s.stripAction = act.Kind
+		gtx.Execute(op.InvalidateCmd{})
+		return dims, snap
+	}
+	switch act.Kind {
+	case components.TabSelect:
+		if s.ctrl.SelectTab(act.ID) {
+			snap, _ = s.refreshState()
+		}
+	case components.TabClose:
+		if s.ctrl.CloseTab(act.ID) {
+			snap, _ = s.refreshState()
+		}
+	case components.TabNew:
+		s.ctrl.NewScratchTab("")
+		snap, _ = s.refreshState()
+	}
+	return dims, snap
+}
+
+// layoutMainDisasm draws the disassembly in the editor's place, under the tabs.
+func (s *Shell) layoutMainDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.HDivider(gtx, p.Border)
+	})
+	button := func(btn *widget.Clickable, label string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionEditor, btn, label, p.Text, false)
+			})
+		})
+	}
+	components.FillRect(gtx, p.PanelBg)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			var dims layout.Dimensions
+			dims, snap = s.layoutTabStrip(gtx, snap)
+			return dims
+		}),
+		divider,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, flexSpacer),
+					button(&s.btnDisasmCopy, "Copy"),
+					button(&s.btnDisasmPlace, "Dock"),
+				)
+			})
+		}),
+		divider,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			s.layoutDisasm(gtx, snap)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}),
+	)
+}

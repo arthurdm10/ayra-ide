@@ -116,5 +116,5 @@ func (s *Shell) keyLabel(label string, id app.CommandID) string {
 // whenever the preset changes, so a switch takes effect on the next frame.
 func (s *Shell) applyKeymap(preset string) {
 	s.keymapPreset = preset
-	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap(preset, []event.Tag{&s.regFocus, &s.subFocus, &s.cfg.tag})
+	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap(preset, []event.Tag{&s.regFocus, &s.subFocus, &s.mainFocus, &s.cfg.tag})
 }
