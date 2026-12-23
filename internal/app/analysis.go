@@ -364,15 +364,16 @@ func (c *Controller) loadAnalysisLocked() {
 // destination is dropped and the previous listing stays.
 func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	view := &c.an.view
+	if view.Listing != nil && c.an.stamp != (fileStamp{e.key.size, e.key.mtime}) {
+		// History, windows and a pending navigation belong to the old file.
+		c.resetNavLocked()
+		if win != (analysisWindow{}) {
+			c.loadAnalysisLocked()
+			return
+		}
+	}
 	nav := c.an.nav
 	sel := view.Selected
-	if nav != nil && nav.kind == navFollow && c.an.stamp != (fileStamp{e.key.size, e.key.mtime}) {
-		// The file was rebuilt: RIP and a window anchored on it mean nothing in
-		// the new one, so load it as a reopening would.
-		c.an.win, c.an.nav = analysisWindow{}, nil
-		c.loadAnalysisLocked()
-		return
-	}
 	if nav != nil {
 		i, ok := findLoc(e.info, e.listing, nav.dest)
 		if !ok && nav.kind == navContinue && len(e.listing.Insns) > 0 {
@@ -380,7 +381,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 		}
 		if !ok && nav.kind != navContinue && (!win.hasStart || win.start != nav.dest.addr) {
 			// The window ended before the address: start at the address itself.
-			c.an.win = analysisWindow{section: win.section, start: nav.dest.addr, hasStart: true}
+			c.an.win = analysisWindow{section: cmp.Or(win.section, nav.dest.section), start: nav.dest.addr, hasStart: true}
 			c.loadAnalysisLocked()
 			return
 		}

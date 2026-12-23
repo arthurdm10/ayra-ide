@@ -937,3 +937,30 @@ func TestGotoInferredMain(t *testing.T) {
 		t.Errorf("logs %q", logs)
 	}
 }
+
+// A window anchored on the old file says nothing about where the new one's
+// instructions start.
+func TestContinuedWindowDoesNotOutliveFile(t *testing.T) {
+	t.Parallel()
+	ctrl, first := openCapped(t, assemble(t, longProgram, true, "-s"))
+	ctrl.ContinueListing()
+	a := waitAnalysis(t, ctrl, "continued", func(a Analysis) bool { return a.Listing != first.Listing })
+	mid := a.Listing.Insns[0].Addr
+	if !a.Listing.Anchored || !a.CanBack {
+		t.Fatalf("window: anchored %v, back %v", a.Listing.Anchored, a.CanBack)
+	}
+
+	// One byte more at the start puts mid inside an instruction.
+	shifted := assemble(t, "_start:\n\tnop\n"+strings.TrimPrefix(longProgram, "_start:\n"), true, "-s")
+	if err := os.Rename(shifted, first.Path); err != nil {
+		t.Fatal(err)
+	}
+	b := toggleAndWait(t, ctrl, "att")
+	if b.Listing.Insns[0].Addr != b.Info.Entry || b.CanBack || b.CanForward || b.Partial != b.Listing.Truncated {
+		t.Fatalf("old window kept: first 0x%x, back %v, forward %v", b.Listing.Insns[0].Addr, b.CanBack, b.CanForward)
+	}
+	ctrl.ToggleBinaryBreakpoint(mid)
+	if bps := ctrl.Snapshot().BinaryBreakpoints; len(bps) != 0 {
+		t.Fatalf("mid-instruction breakpoint accepted: %x", bps)
+	}
+}

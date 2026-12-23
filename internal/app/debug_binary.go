@@ -51,8 +51,8 @@ type insnStarts struct {
 // guarded by Controller.mu except for insns.
 type binaryDebugState struct {
 	confirm      string // path awaiting confirmation
-	confirmMtime int64
-	agreed       map[string]int64 // path -> mtime the user agreed to run
+	confirmStamp fileStamp
+	agreed       map[string]fileStamp // path -> version the user agreed to run
 	breakpoints  map[string]binaryBreakpoints
 	session      *binarySession
 	// insns is read by the engine from any goroutine, possibly while c.mu is held.
@@ -67,7 +67,7 @@ type entryHop struct {
 	done   bool
 }
 
-// DebugBinary debugs the opened binary. The first call for each path and
+// DebugBinary debugs the opened binary. The first call for each path, size and
 // modification time only sets StateSnapshot.BinaryConfirm; the program runs
 // once DebugBinary(true) answers that question, and later calls start at once.
 // The file is never modified or deleted. A status message explains why a file
@@ -152,16 +152,15 @@ func (c *Controller) debugBinary(t binaryTarget, confirmed bool) {
 		c.refuseBinaryLocked(errors.New("debugger is not available"))
 		return
 	}
-	mtime := t.stamp.mtime
-	if agreed, ok := c.bin.agreed[t.path]; !ok || agreed != mtime {
-		if !confirmed || c.bin.confirm != t.path || c.bin.confirmMtime != mtime {
-			c.bin.confirm, c.bin.confirmMtime = t.path, mtime
+	if agreed, ok := c.bin.agreed[t.path]; !ok || agreed != t.stamp {
+		if !confirmed || c.bin.confirm != t.path || c.bin.confirmStamp != t.stamp {
+			c.bin.confirm, c.bin.confirmStamp = t.path, t.stamp
 			return
 		}
 		if c.bin.agreed == nil {
-			c.bin.agreed = make(map[string]int64)
+			c.bin.agreed = make(map[string]fileStamp)
 		}
-		c.bin.agreed[t.path] = mtime
+		c.bin.agreed[t.path] = t.stamp
 	}
 	c.bin.confirm = ""
 	c.launchBinaryLocked(t)

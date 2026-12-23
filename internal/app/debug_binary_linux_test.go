@@ -508,3 +508,40 @@ func TestDebugBinaryRefusesShellName(t *testing.T) {
 		t.Fatalf("confirm %q, state %v, started %d, status %q", s.BinaryConfirm, s.DebugState, dbg.startCalls.Load(), s.StatusText)
 	}
 }
+
+// cp -p and archive extraction keep the modification time.
+func TestDebugBinaryAsksAgainForSameMtime(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	bin := buildProgram(t, "agreed")
+	before, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openAndWait(t, ctrl, bin)
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	ctrl.StopDebug()
+
+	other, err := os.ReadFile(buildProgram(t, "a_much_longer_replacement_label"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(other)) == before.Size() {
+		t.Fatal("same size: the fixture proves nothing")
+	}
+	if err := os.WriteFile(bin, other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(bin, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	old := ctrl.Snapshot().Analysis.Listing
+	ctrl.OpenBinary(bin)
+	waitAnalysis(t, ctrl, "reload", func(a Analysis) bool { return listed(a) && a.Listing != old })
+	ctrl.DebugBinary(false)
+	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || s.DebugState != DebugIdle || dbg.startCalls.Load() != 1 {
+		t.Fatalf("replacement not asked about: %q, state %v", s.BinaryConfirm, s.DebugState)
+	}
+}
