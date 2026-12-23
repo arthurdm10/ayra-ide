@@ -13,7 +13,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the tab shows: **Listing · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing.
+The strip under the header switches what the tab shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -56,12 +56,40 @@ Text is matched against the instruction as listed, in the current flavor. At mos
 
 References and search cover the loaded instructions only: in a [partial listing](#partial-listings) the views say so.
 
+## Control-flow graph
+
+The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.graph`), draws the function around the selected instruction, or around the entry point when nothing is selected. A block is a run of instructions entered at the top and left at the bottom; it shows every instruction, cut at 56 characters.
+
+| Mark | Means |
+| --- | --- |
+| `taken` | the edge followed when the conditional jump at the end of the block is taken |
+| `next` | the edge followed when execution falls through |
+| `loop`, on a thicker edge | an edge back to an earlier block |
+| no word | an unconditional jump forward |
+| `›`, thicker border | the selected instruction and its block |
+| `via indirect jump` | a block that no edge reaches |
+| last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
+
+Scroll with the wheel (`Shift`+wheel sideways) or drag. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. **Expand** draws the graph in place of the editor, whose text is left as it is, until **Collapse** or `Escape`.
+
+Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
+
+### How functions are found
+
+A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), and at the target of a `call`. A plain label does not start one: hand-written code uses them inside functions. In a stripped dynamically linked x86-64 program, `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
+
+### What the graph cannot show
+
+* Where an indirect jump goes, such as a `switch` table: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
+* Calls that never return, other than `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` and `_Unwind_Resume`: the graph goes on after them.
+* Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 500 blocks.
+
 ## Navigation
 
 | Action | How |
 | --- | --- |
 | Go to a symbol or address | `Ctrl+G`, type it in the field, `Enter` |
-| Move the selection | `Up` / `Down` while the panel has focus |
+| Move the selection | `Up` / `Down` while the listing or graph has focus |
 | Follow the selected instruction | `Enter`, or `→` on its row |
 | Return, and undo that | `Alt+Left` / `Alt+Right`, or **Back** / **Forward** |
 

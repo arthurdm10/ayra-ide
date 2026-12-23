@@ -114,6 +114,7 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`.
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around.
+- In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` collapses an expanded graph, then returns to the listing. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - `Ctrl+Space` triggers code completion manually at the caret.
 - `Escape` returns focus to the editor from any panel, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).

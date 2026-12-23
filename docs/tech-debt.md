@@ -221,7 +221,7 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Where:** `internal/toolchain/cfg.go`.
 - **What was done (Milestone 14):** the cases behind an indirect jump are explored from every uncovered instruction of the function's extent and shown detached, with no edge from the jump.
 - **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent.
-- **Upgrade path:** read the table and its bound from the jumping block (both shapes of `gcc -O2`) and add real edges.
+- **Upgrade path:** read the table and its bound from the jumping block and add real edges. `gcc -O2` has two shapes, both with the bound in the same block: without PIE, `cmp edi,N; ja default; jmp QWORD PTR [rdi*8+table]`; with PIE, `cmp edi,N; ja default; lea rdx,[rip+table]; movsxd rax,DWORD PTR [rdx+rdi*4]; add rax,rdx; jmp rax`.
 
 ## The control-flow graph layout is basic
 
@@ -229,3 +229,38 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14):** four ordering sweeps, centered layers, one port per outgoing edge and one rows-and-lanes pass, with no graph library.
 - **Ceiling:** edges cross more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall.
 - **Upgrade path:** more sweeps with a crossing count, and coordinates that straighten long edges (Brandes and Köpf).
+
+## A control-flow graph stops at 500 blocks
+
+- **Where:** `maxCFGBlocks` in `internal/toolchain/cfg.go`.
+- **What was done (Milestone 14):** the walk stops at the limit and the graph is marked `partial`; past it, a graph is rooted at the selected instruction.
+- **Ceiling:** a larger function is never seen whole.
+- **Upgrade path:** raise the limit once the layout and its drawing are measured on such functions, or collapse regions.
+
+## Exit detection sees one block only
+
+- **Where:** `eaxValue` in `internal/toolchain/cfg.go`.
+- **What was done (Milestone 14):** an exit system call is recognized when `eax` gets its number inside the same block.
+- **Ceiling:** with the number set in an earlier block, or computed, the graph goes on past the `syscall` or `int 0x80`.
+- **Upgrade path:** carry the known value of `eax` along the edges.
+
+## `main` is inferred for one kind of program
+
+- **Where:** `InferredMain` in `internal/toolchain/cfg.go`.
+- **What was done (Milestone 14):** `main` is read from the argument the startup code passes to `__libc_start_main`.
+- **Ceiling:** dynamically linked x86-64 programs only; a statically linked or 32-bit stripped program has no `main`.
+- **Upgrade path:** recognize the static call to `__libc_start_main` and the 32-bit push of the argument.
+
+## No GOT names without section headers
+
+- **Where:** `internal/toolchain/elfinfo.go`.
+- **What was done (Milestone 14):** GOT slots are named from the relocation sections.
+- **Ceiling:** a file without section headers has none, so calls and jumps through a slot end as `indirect jump: targets unknown` or are not named.
+- **Upgrade path:** read the relocations through `PT_DYNAMIC`.
+
+## The expanded graph hides the editor until collapsed
+
+- **Where:** `internal/ui/panels/cfg_view.go` and `shell.go`.
+- **What was done (Milestone 14):** the graph takes the editor's place until `Escape`, **Collapse**, another view or a debug session.
+- **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it.
+- **Upgrade path:** collapse when the active editor tab or caret is changed from outside.

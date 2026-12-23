@@ -77,7 +77,9 @@ func (s *Shell) syncStaticListing(a app.Analysis) {
 
 	if a.NavSeq != s.staticNavSeq {
 		s.staticNavSeq = a.NavSeq
-		s.binaryView = viewListing // where a navigation is seen
+		if s.binaryView != viewGraph { // the graph follows the selection itself
+			s.binaryView = viewListing // where a navigation is seen
+		}
 		pos := s.staticList.Position
 		if a.Selected >= 0 && (newListing || a.Selected <= pos.First || a.Selected >= pos.First+pos.Count-1) {
 			s.staticList.ScrollTo(max(a.Selected-3, 0)) // with some context above
@@ -141,7 +143,20 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	view := s.shownView(a)
 	// Built even when another view is shown: it keeps the row clicks current.
 	var body layout.Widget
-	if view != viewListing {
+	switch {
+	case view == viewGraph:
+		body = func(gtx layout.Context) layout.Dimensions {
+			if !s.cfg.expanded {
+				return s.layoutCFG(gtx, a)
+			}
+			// One canvas only: it is in the editor's place.
+			return layout.UniformInset(unit.Dp(10)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := s.th.Label(config.SectionEditor, font.Normal, "The graph is shown in place of the editor. Press Escape or Collapse to bring it back.")
+				l.Color = p.TextMuted
+				return l.Layout(gtx)
+			})
+		}
+	case view != viewListing:
 		body = s.binaryViewBody(gtx, a, view)
 	}
 

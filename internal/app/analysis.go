@@ -49,7 +49,7 @@ type Analysis struct {
 	Graph        *toolchain.CFG
 	GraphBusy    bool   // a graph is being built
 	GraphErr     string // why Graph is missing or does not hold the selection
-	GraphCallers int    // direct calls to Graph's entry; -1 if they cannot be counted
+	GraphCallers int    // direct calls to Graph's entry; 0 without a graph
 }
 
 // analysisTarget is a file that can be analyzed.

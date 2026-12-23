@@ -11,9 +11,10 @@ import (
 
 // All sizes are in character cells.
 const (
-	// cfgPadCols is the room left of and right of a block's lines, for its
-	// border and the selection marker.
-	cfgPadCols = 2
+	// CFGPadCols is the room left of and right of a block's lines, for its
+	// border and the selection marker. It is exported so that whatever draws a
+	// block starts its lines where the layout measured them.
+	CFGPadCols = 2
 	// cfgSpaceCols separates the blocks of a layer.
 	cfgSpaceCols = 3
 	// cfgLaneCols separates the lanes right of the blocks.
@@ -127,7 +128,7 @@ func (l *cfgLayout) size() error {
 			cols = max(cols, utf8.RuneCountInString(text))
 		}
 		// Even, so that centered blocks share their middle column.
-		b.W = (cols+1)&^1 + 2*cfgPadCols
+		b.W = (cols+1)&^1 + 2*CFGPadCols
 	}
 	return nil
 }

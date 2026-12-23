@@ -47,6 +47,11 @@ func (s *Shell) panelTag(id panelID) event.Tag {
 		return &s.subFocus
 	case panelConsole:
 		return &s.consoleFocus
+	case panelEditor:
+		if s.cfg.expanded {
+			return &s.cfg.tag // the graph stands where the editor was
+		}
+		return s.editor
 	default:
 		return s.editor
 	}
@@ -57,6 +62,11 @@ func (s *Shell) panelTag(id panelID) event.Tag {
 // button inside a panel, it returns the last panel known to hold focus.
 func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 	switch {
+	case gtx.Focused(&s.cfg.tag):
+		s.lastPanel = panelInspector
+		if s.cfg.expanded {
+			s.lastPanel = panelEditor
+		}
 	case gtx.Focused(s.editor), s.findBarFocused(gtx):
 		s.lastPanel = panelEditor
 	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput):

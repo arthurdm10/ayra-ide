@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Control-flow graph: the **Graph** view of the static Disasm tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom, keyboard navigation and an expanded mode in place of the editor. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
 - Cross-references and search in the static disassembly: the **References** view lists what calls, jumps or refers to the selected instruction, and `Search Disassembly…` (`binary.search`) finds instruction text or a byte pattern (`hex:0f ?? 05`). See `docs/binary-analysis.md`.
 - Static disassembly: while no debug session is active, the Disasm tab lists your last build or an opened binary (`Open Binary…`, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
 - Binary overview, symbols and strings: a view strip in the static Disasm tab shows the file type, linkage, needed libraries, build ID and PIE / NX / RELRO / canary, and filterable symbol, import and string lists that jump to the listing. Referenced strings appear beside their instructions.

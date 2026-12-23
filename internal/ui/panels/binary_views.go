@@ -27,6 +27,7 @@ type binaryView uint8
 
 const (
 	viewListing binaryView = iota
+	viewGraph              // the control-flow graph around the selection
 	viewOverview
 	viewSymbols
 	viewStrings
@@ -35,7 +36,7 @@ const (
 	viewCount
 )
 
-var viewNames = [viewCount]string{"Listing", "Overview", "Symbols", "Strings", "References", "Search"}
+var viewNames = [viewCount]string{"Listing", "Graph", "Overview", "Symbols", "Strings", "References", "Search"}
 
 var xrefNames = [...]string{toolchain.XrefCall: "call", toolchain.XrefJump: "jump", toolchain.XrefData: "data"}
 
@@ -76,6 +77,10 @@ func (s *Shell) showBinaryView(a app.Analysis, v binaryView) {
 	query := ""
 	if v == viewSearch {
 		query = a.Query
+	}
+	// The listing returns at the instruction the graph was left on.
+	if s.binaryView == viewGraph && v == viewListing && a.Selected >= 0 {
+		s.staticList.ScrollTo(max(a.Selected-3, 0))
 	}
 	s.binaryView = v
 	s.binaryFilter.SetText(query)

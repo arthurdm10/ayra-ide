@@ -785,12 +785,12 @@ func TestCFGLayoutSizes(t *testing.T) {
 	p.d.Insns[0].Text = strings.Repeat("é", 2*maxCFGBlockCols)
 	b := p.graph(t, 0).Blocks[0]
 	// The label, two instructions and the exit; a long line is cut.
-	if b.H != 4 || b.W != maxCFGBlockCols+2*cfgPadCols {
+	if b.H != 4 || b.W != maxCFGBlockCols+2*CFGPadCols {
 		t.Errorf("size %d×%d", b.W, b.H)
 	}
 	p.d.Insns[0].Text = "nop"
 	// "call <exit@plt>" and the exit are the longest, 15 runes rounded up to even.
-	if b = p.graph(t, 0).Blocks[0]; b.W != len("does not return")+1+2*cfgPadCols {
+	if b = p.graph(t, 0).Blocks[0]; b.W != len("does not return")+1+2*CFGPadCols {
 		t.Errorf("width %d", b.W)
 	}
 }
@@ -807,7 +807,7 @@ func TestCFGBlockLines(t *testing.T) {
 					insns = append(insns, insn)
 				}
 			}
-			if b.H != g.LineCount(i) || b.W != (widest+1)&^1+2*cfgPadCols {
+			if b.H != g.LineCount(i) || b.W != (widest+1)&^1+2*CFGPadCols {
 				t.Errorf("%s block %d is %d×%d, its %d lines are %d wide", name, i, b.W, b.H, g.LineCount(i), widest)
 			}
 			if len(insns) != b.Last-b.First+1 || insns[0] != b.First || insns[len(insns)-1] != b.Last {

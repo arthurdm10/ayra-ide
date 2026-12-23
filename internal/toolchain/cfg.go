@@ -34,7 +34,7 @@ const (
 // line (the Label of Insns[First], else its address as "0x%x"), one line for each
 // instruction First to Last (its Text, then " <Symbol>" when it has a Symbol that
 // Text does not already end a "<…>" with), and Exit when it is not "". Each line
-// is cut at maxCFGBlockCols runes and starts cfgPadCols columns right of X.
+// is cut at maxCFGBlockCols runes and starts CFGPadCols columns right of X.
 type CFGBlock struct {
 	First, Last int    // inclusive indexes into Disassembly.Insns
 	Exit        string // why control leaves the graph here, "" when it does not

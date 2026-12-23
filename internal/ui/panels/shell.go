@@ -229,6 +229,7 @@ type Shell struct {
 	btnContinueList widget.Clickable
 
 	binaryView      binaryView
+	cfg             cfgView // the Graph view (cfg_view.go)
 	viewTabList     layout.List
 	viewTabs        [viewCount]widget.Clickable
 	binaryFilter    widget.Editor
@@ -426,6 +427,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if snap.Analysis.Listing == nil { // nothing left of a closed binary
 		s.staticFile, s.gotoErr = "", ""
 	}
+	s.syncGraphView(snap) // a debug session or a closed binary ends the graph
 	if id := s.paletteChosen; id != "" {
 		s.paletteChosen = ""
 		s.runPaletteCommand(gtx, id)
@@ -511,6 +513,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	modalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
 	disableBg := wasModalOpen || modalOpen
+	// Views and tabs also change while the window is laid out.
+	defer func() { s.syncGraphView(snap) }()
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			if disableBg {
@@ -720,6 +724,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.regEditIdx = -1
 				s.regEditName = ""
 				gtx.Execute(key.FocusCmd{Tag: &s.regFocus})
+			case s.cfg.expanded || gtx.Focused(&s.cfg.tag):
+				s.escapeGraph(gtx, snap)
 			case s.simdEditReg != "":
 				s.simdEditReg = ""
 				s.simdEditLane = -1
@@ -864,8 +870,13 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdBinaryGraph:
 		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
 			s.activeInspectorTab = inspectorTabDisasm
+			s.syncStaticListing(snap.Analysis) // or an unseen navigation would undo the switch
+			s.showBinaryView(snap.Analysis, viewGraph)
 			s.lastPanel = panelInspector
-			s.ctrl.SetGraphOpen(true)
+			if s.cfg.expanded {
+				s.lastPanel = panelEditor
+			}
+			gtx.Execute(key.FocusCmd{Tag: &s.cfg.tag})
 		}
 		return false
 	case app.CmdBinaryBack:
@@ -1138,7 +1149,7 @@ func nextMemoryGroup(cur int) int {
 // to the editor first so commands that move focus (focus.*, console.focus,
 // edit.find, search.workspace) win over it.
 func (s *Shell) runPaletteCommand(gtx layout.Context, id app.CommandID) {
-	gtx.Execute(key.FocusCmd{Tag: s.editor})
+	gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	if id != app.CmdPalette {
 		s.dispatch(gtx, id, s.ctrl.Snapshot())
 	}
@@ -1432,6 +1443,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 			return s.editorSplit.Layout(gtx, s.th,
 				func(gtx layout.Context) layout.Dimensions {
 					return s.panelFrame(gtx, panelEditor, nil, func(gtx layout.Context) layout.Dimensions {
+						if s.cfg.expanded && s.graphActive(curSnap) {
+							s.layoutCFG(gtx, curSnap.Analysis)
+							return layout.Dimensions{Size: gtx.Constraints.Max}
+						}
 						return s.layoutEditorPane(gtx, curSnap)
 					})
 				},
