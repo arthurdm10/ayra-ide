@@ -58,6 +58,7 @@ const (
 	explorerModeRename
 	explorerModeSaveAs
 	explorerModeRenameSymbol
+	explorerModeOpenBinary
 )
 
 type explorerRow struct {
@@ -187,6 +188,18 @@ func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
 	e.renameFrom = ""
 	e.inlineErr = ""
 	e.setInputText(strings.TrimSpace(currentRoot))
+}
+
+// OpenBinaryPrompt opens the inline Open Binary prompt, which takes the path of
+// an ELF file to disassemble.
+func (e *ExplorerPanel) OpenBinaryPrompt() {
+	e.ensureInit()
+	e.activeTab = explorerTabFiles
+	e.mode = explorerModeOpenBinary
+	e.focusInput = true
+	e.renameFrom = ""
+	e.inlineErr = ""
+	e.setInputText("")
 }
 
 // OpenNewFilePrompt opens the inline New File prompt with an empty relative
@@ -579,6 +592,15 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 		if ctrl != nil {
 			ctrl.OpenFolder(value)
 		}
+	case explorerModeOpenBinary:
+		if value == "" {
+			e.inlineErr = "Enter a file path."
+			return
+		}
+		e.ClosePrompt()
+		if ctrl != nil {
+			ctrl.OpenBinary(value)
+		}
 	case explorerModeNewFile:
 		if value == "" {
 			e.inlineErr = "Enter a relative file path."
@@ -838,6 +860,10 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 		heading = "Open Folder"
 		hint = "/path/to/folder"
 		submitLabel = "Go"
+	case explorerModeOpenBinary:
+		heading = "Open Binary"
+		hint = "/path/to/binary"
+		submitLabel = "Open"
 	case explorerModeNewFile:
 		heading = "New File"
 		hint = "src/helper.s"

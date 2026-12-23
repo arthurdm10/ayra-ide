@@ -16,11 +16,14 @@ import (
 )
 
 func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	if staticDisasmShown(snap) {
+		return s.layoutStaticDisasm(gtx, snap)
+	}
 	p := s.th.Palette
 	lines := snap.Debug.Disasm
 	if len(lines) == 0 {
 		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionEditor, font.Normal, "Start Debug to view live disassembly.")
+			l := s.th.Label(config.SectionEditor, font.Normal, "Build, debug or open a binary to view disassembly.")
 			l.Color = p.TextMuted
 			return l.Layout(gtx)
 		})

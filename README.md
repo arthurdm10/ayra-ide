@@ -106,6 +106,7 @@ These run without a window or display server. Flags and formats are in [Command 
 ./asm-ide --headless --until-exit prog.s                     # debug snapshot as JSON
 ./asm-ide --grade --tests tests/ --format text submissions/  # batch grader
 ./asm-ide --size --format text prog.s                        # section and symbol sizes
+./asm-ide --disasm /bin/true                                 # static disassembly as JSON
 ```
 
 ---
@@ -113,7 +114,8 @@ These run without a window or display server. Flags and formats are in [Command 
 ## Documentation
 
 * [Debugging](docs/debugging.md) — Record and Replay (rr), FP control decoders, and source annotations.
-* [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, their JSON schemas and limits.
+* [Binary Analysis](docs/binary-analysis.md) — reading the disassembly of a build or any ELF file.
+* [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.

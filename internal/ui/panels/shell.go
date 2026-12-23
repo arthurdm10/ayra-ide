@@ -217,6 +217,15 @@ type Shell struct {
 	disasmRunRows   []widget.Clickable
 	disasmSetPCRows []widget.Clickable
 
+	// Static listing shown while no session is active (static_disasm.go).
+	staticList      widget.List
+	staticRows      []staticRow
+	staticShownRows []int // instructions laid out in the last frame
+	staticSel       int   // selected instruction; -1 = none
+	staticListing   *toolchain.Disassembly
+	staticFile      string // which file staticListing lists
+	btnCloseBinary  widget.Clickable
+
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
 
@@ -290,6 +299,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		th:         th,
 		cfgVersion: snap.ConfigVersion,
 		knownFonts: len(fonts.Families()),
+		staticSel:  -1,
 		explorer:   NewExplorerPanel(),
 		tabBar:     components.NewTabBar(),
 		verticalSplit: &components.SplitPane{
@@ -338,6 +348,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.stackList.Axis = layout.Vertical
 	s.memList.Axis = layout.Vertical
 	s.disasmList.Axis = layout.Vertical
+	s.staticList.Axis = layout.Vertical
 	s.simdList.Axis = layout.Vertical
 	s.watchList.Axis = layout.Vertical
 	s.vmmapList.Axis = layout.Vertical
@@ -766,6 +777,17 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		case inspectorTabMemory:
 			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
 		case inspectorTabDisasm:
+			if staticDisasmShown(snap) {
+				if d := snap.Analysis.Listing; d != nil {
+					around := s.staticSel
+					if around < 0 {
+						around = s.staticList.Position.First
+					}
+					text, label := app.FormatListingText(d, around)
+					s.copyText(gtx, label, text)
+				}
+				return false
+			}
 			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
 		case inspectorTabSIMD:
 			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
@@ -791,6 +813,12 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdOpenFolder:
 		s.explorer.OpenFolderPrompt(snap.WorkspaceRoot)
 		return false
+	case app.CmdOpenBinary:
+		s.explorer.OpenBinaryPrompt()
+		s.activeInspectorTab = inspectorTabDisasm // where the result shows
+		return false
+	case app.CmdCloseBinary:
+		s.ctrl.CloseBinary()
 	case app.CmdNewFile:
 		s.explorer.RequestNewFile(snap)
 		return false
@@ -1125,6 +1153,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		id      app.CommandID
 	}{
 		{s.btnRun.Clicked(gtx), app.CmdRun},
+		{s.btnCloseBinary.Clicked(gtx), app.CmdCloseBinary},
 		{s.btnDebug.Clicked(gtx) || s.btnContinue.Clicked(gtx), app.CmdDebugContinue},
 		{s.btnStep.Clicked(gtx), app.CmdStepInto},
 		{s.btnNext.Clicked(gtx), app.CmdStepOver},

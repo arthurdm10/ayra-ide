@@ -172,6 +172,9 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.memList
 							case inspectorTabDisasm:
 								list = &s.disasmList
+								if staticDisasmShown(snap) {
+									list = &s.staticList
+								}
 							case inspectorTabSIMD:
 								list = &s.simdList
 							case inspectorTabWatch:

@@ -81,6 +81,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | New File… | `workspace.newFile` |
 | — | — | Rename File… | `workspace.rename` |
 | — | — | Refresh Workspace | `workspace.refresh` |
+| — | — | Open Binary… | `binary.open` |
+| — | — | Close Binary | `binary.close` |
 | `Ctrl+Tab` | `Ctrl+Tab` | Next Tab | `tab.next` |
 | `Ctrl+Shift+Tab` | `Ctrl+Shift+Tab` | Previous Tab | `tab.prev` |
 | — | — | Open Lessons (Learn) | `tutorial.open` |

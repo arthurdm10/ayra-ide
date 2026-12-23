@@ -85,6 +85,8 @@ const (
 	CmdNewFile          CommandID = "workspace.newFile"
 	CmdRenameFile       CommandID = "workspace.rename"
 	CmdRefreshWorkspace CommandID = "workspace.refresh"
+	CmdOpenBinary       CommandID = "binary.open"
+	CmdCloseBinary      CommandID = "binary.close"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
 	CmdTutorialOpen     CommandID = "tutorial.open"
@@ -182,6 +184,8 @@ var commands = []Command{
 	{CmdNewFile, "New File…", ""},
 	{CmdRenameFile, "Rename File…", ""},
 	{CmdRefreshWorkspace, "Refresh Workspace", ""},
+	{CmdOpenBinary, "Open Binary…", ""},
+	{CmdCloseBinary, "Close Binary", ""},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
 	{CmdTutorialOpen, "Open Lessons (Learn)", ""},

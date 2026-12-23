@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"asm-ide/internal/debug"
+	"asm-ide/internal/toolchain"
 )
 
 // RegisterFormat selects how general-purpose register values are formatted.
@@ -261,6 +262,35 @@ func FormatDisassemblyText(lines []debug.DisasmLine, rip uint64, bpAddrs []uint6
 		fmt.Fprintf(&b, "%s%s 0x%016X  %-24s  %s\n", bp, pc, dl.Address, dl.Opcodes, dl.Text)
 	}
 	return b.String()
+}
+
+// maxListingCopy bounds a copy of the static listing, which can hold millions
+// of instructions.
+const maxListingCopy = 10_000
+
+// FormatListingText renders at most 10,000 instructions of a static listing
+// around the instruction at index around (the first ones when it is negative).
+// label names what was copied and says when that is only part of the listing.
+func FormatListingText(d *toolchain.Disassembly, around int) (text, label string) {
+	label = "disassembly"
+	first, last := 0, len(d.Insns)
+	if last > maxListingCopy {
+		first = max(0, min(around-maxListingCopy/2, last-maxListingCopy))
+		last = first + maxListingCopy
+		label = fmt.Sprintf("disassembly (%d of %d instructions around the selection)", maxListingCopy, len(d.Insns))
+	}
+	var b strings.Builder
+	for _, in := range d.Insns[first:last] {
+		if in.Label != "" {
+			fmt.Fprintf(&b, "%s:\n", in.Label)
+		}
+		fmt.Fprintf(&b, "0x%016X  %-24s  %s", in.Addr, in.Opcodes, in.Text)
+		if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
+			fmt.Fprintf(&b, "  <%s>", in.Symbol)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String(), label
 }
 
 // formatStepDelta builds a concise single-line `[step]` summary of registers
