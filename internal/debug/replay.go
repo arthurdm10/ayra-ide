@@ -169,6 +169,18 @@ func (s *gdbSession) guardStart() error {
 	return nil
 }
 
+// hideStartGuard replaces the guard's name in the text of a stop at it: the user
+// did not set that breakpoint.
+func (s *gdbSession) hideStartGuard(text string) string {
+	s.bpMu.Lock()
+	num := s.startGuard
+	s.bpMu.Unlock()
+	if num == "" {
+		return text
+	}
+	return strings.Replace(text, "Breakpoint "+num+", ", "Reached start of recorded history\n", 1)
+}
+
 // dropStartGuard removes the guard of the last backward run, if it is set.
 func (s *gdbSession) dropStartGuard() {
 	s.bpMu.Lock()

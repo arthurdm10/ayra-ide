@@ -643,7 +643,11 @@ func TestRRSkippedBreakpointBackwardToTheStart(t *testing.T) {
 	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
 		t.Fatalf("continue = %q", snap.StopReason)
 	}
-	wantRRStart(t, rrDo(t, ch, eng.ReverseContinue), entry)
+	snap, got := rrRunLog(t, ch, "", eng.ReverseContinue)
+	wantRRStart(t, snap, entry)
+	if out := strings.Join(got, "\n"); !strings.Contains(out, "Reached start of recorded history") || strings.Contains(out, "Breakpoint ") {
+		t.Fatalf("the Console names the engine's own breakpoint:\n%s", out)
+	}
 }
 
 // A program that jumps back to _start passes the address where the recording

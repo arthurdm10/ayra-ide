@@ -491,7 +491,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			if rec.Kind == '&' {
 				trace.drop() // the error that cut a row short, if there was one
 			}
-			s.emit(Event{Kind: EventOutput, Text: rec.Text})
+			s.emit(Event{Kind: EventOutput, Text: s.hideStartGuard(rec.Text)})
 			if rec.Kind == '&' {
 				s.recoverFailedLogpoint(rec.Text)
 			}
