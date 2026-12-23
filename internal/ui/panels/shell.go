@@ -236,13 +236,14 @@ type Shell struct {
 	viewTabs        [viewCount]widget.Clickable
 	binaryFilter    widget.Editor
 	binaryList      widget.List
-	binaryRows      []staticRow // clickables of the Symbols and Strings rows
-	binaryShownRows []int       // list positions laid out in the last frame
-	binaryItems     []int       // symbols then imports, or strings, matching the filter
-	binaryLines     []string    // the Overview
-	binaryKey       binaryKey   // what binaryItems and binaryLines were made from
-	binaryMsg       string      // why the last click went nowhere
-	filterPasses    int         // times the above were rebuilt
+	binaryRows      []staticRow     // clickables of the Symbols and Strings rows
+	binaryShownRows []int           // list positions laid out in the last frame
+	binaryItems     []int           // symbols then imports, or strings, matching the filter
+	binaryLines     []string        // the Overview
+	binaryData      map[string]bool // names of the sections that hold no code
+	binaryKey       binaryKey       // what binaryItems and binaryLines were made from
+	binaryMsg       string          // why the last click went nowhere
+	filterPasses    int             // times the above were rebuilt
 	btnBinaryBack   widget.Clickable
 	btnBinaryFwd    widget.Clickable
 	btnCloseBinary  widget.Clickable
@@ -442,7 +443,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
 		s.focusEditor = false
-		gtx.Execute(key.FocusCmd{Tag: s.editor})
+		gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	}
 
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
@@ -740,16 +741,16 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			switch {
 			case s.bpDialog.IsOpen():
 				s.bpDialog.Close()
-				gtx.Execute(key.FocusCmd{Tag: s.editor})
+				s.closedModal(gtx)
 			case s.palette.IsOpen():
 				s.palette.Close()
-				gtx.Execute(key.FocusCmd{Tag: s.editor})
+				s.closedModal(gtx)
 			case s.settings.Open():
 				s.settings.SetOpen(false)
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()
-				gtx.Execute(key.FocusCmd{Tag: s.editor})
+				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			case s.hoverActive || s.sigHelpActive:
 				s.clearHover()
 				s.sigHelpActive = false
@@ -765,11 +766,11 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.simdEditLane = -1
 				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
 			case gtx.Focused(&s.consoleInput):
-				gtx.Execute(key.FocusCmd{Tag: s.editor})
+				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			case s.explorerPromptOpen():
 				s.explorer.ClosePrompt()
 			default:
-				gtx.Execute(key.FocusCmd{Tag: s.editor})
+				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			}
 			continue
 		}
@@ -785,6 +786,15 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		}
 	}
 	return changed
+}
+
+// closedModal returns focus to the editor's panel after the palette or a dialog
+// closes. It asks again on the next frame: the expanded graph is disabled, and so
+// cannot take focus, while the modal is still on screen.
+func (s *Shell) closedModal(gtx layout.Context) {
+	s.focusEditor = true
+	gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
+	gtx.Execute(op.InvalidateCmd{})
 }
 
 // dimmedTheme returns a copy of th whose header strips use the window
@@ -811,7 +821,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdPalette:
 		if s.palette.IsOpen() {
 			s.palette.Close()
-			gtx.Execute(key.FocusCmd{Tag: s.editor})
+			s.closedModal(gtx)
 		} else {
 			s.palette.Open()
 		}

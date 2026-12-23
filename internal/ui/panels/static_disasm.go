@@ -100,6 +100,7 @@ func (s *Shell) syncStaticListing(a app.Analysis) {
 
 	if a.NavSeq != s.staticNavSeq {
 		s.staticNavSeq = a.NavSeq
+		s.gotoErr = ""                 // it is about where the view no longer is
 		if s.binaryView != viewGraph { // the graph follows the selection itself
 			s.binaryView = viewListing // where a navigation is seen
 		}
@@ -229,8 +230,10 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	if d := a.Listing; d != nil {
 		insns, rows = d.Insns, len(d.Insns)
 		info = fmt.Sprintf("%d instructions", len(insns))
-		if d.Truncated {
+		if a.Partial {
 			info += " · partial"
+		}
+		if d.Truncated {
 			if len(insns) > 0 {
 				rows++ // the Continue row
 			}
@@ -262,7 +265,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticHeader(gtx, a, info, snap.DebugState == app.DebugIdle)
+			return s.layoutStaticHeader(gtx, a, info, snap.DebugState == app.DebugIdle && !snap.Busy)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutViewTabs(gtx, a)

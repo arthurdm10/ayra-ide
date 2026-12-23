@@ -85,6 +85,7 @@ func (s *Shell) syncGraphView(snap app.StateSnapshot) {
 	active := s.graphActive(snap)
 	if !active {
 		s.cfg.expanded = false
+		s.cfg.shown = nil // it holds the listing's instructions
 	}
 	s.cfg.pc = snap.BinaryPC
 	s.cfg.paused = snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside
@@ -125,7 +126,10 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 	if g != nil && s.cfg.btnCallers.Clicked(gtx) {
 		// The References view lists what refers to the selection.
 		s.ctrl.SelectInsn(g.Blocks[0].First)
+		s.activeInspectorTab = inspectorTabDisasm // where the view is seen
 		s.showBinaryView(a, viewRefs)
+		s.lastPanel = panelInspector
+		gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	if s.cfg.btnOut.Clicked(gtx) {
@@ -195,7 +199,7 @@ func (s *Shell) layoutCFG(gtx layout.Context, a app.Analysis) layout.Dimensions 
 func cfgTitle(a app.Analysis) string {
 	g := a.Graph
 	title := fmt.Sprintf("%s · %s", g.Name, plural(len(g.Blocks), "block"))
-	if g.Partial || a.Listing.Truncated {
+	if g.Partial || a.Partial {
 		title += " · partial"
 	}
 	return title

@@ -182,6 +182,10 @@ func (s *Shell) buildBinaryView(info *toolchain.ELFInfo, view binaryView, query 
 	case viewOverview:
 		s.binaryLines = overviewLines(info)
 	case viewSymbols:
+		s.binaryData = make(map[string]bool, len(info.Sections))
+		for _, sec := range slices.Backward(info.Sections) {
+			s.binaryData[sec.Name] = !sec.Exec // the first of a name wins
+		}
 		for i, sym := range info.Symbols {
 			match(i, sym.Name)
 		}
@@ -207,6 +211,10 @@ func overviewLines(e *toolchain.ELFInfo) []string {
 	if e.Type == "REL" { // decided when it is linked
 		pie, nx, relro = "n/a (object file)", "n/a (object file)", "n/a (object file)"
 	}
+	canary := yes(h.Canary, "on", "off")
+	if !h.Canary && len(e.Sections) == 0 {
+		canary = "unknown" // no section headers, so no symbols to look in
+	}
 	lines := []string{
 		"Type: " + e.Type,
 		fmt.Sprintf("Architecture: %s, %d-bit", e.Machine, e.Class),
@@ -218,7 +226,7 @@ func overviewLines(e *toolchain.ELFInfo) []string {
 		"PIE: " + pie,
 		"NX: " + nx,
 		"RELRO: " + relro,
-		"Stack canary: " + yes(h.Canary, "on", "off"),
+		"Stack canary: " + canary,
 		"Needed libraries: " + yes(len(e.Needed) == 0, "none", fmt.Sprint(len(e.Needed))),
 	}
 	for _, name := range e.Needed {
@@ -331,7 +339,7 @@ func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryV
 		if sym.Func {
 			kind = "func"
 		}
-		if sec := slices.IndexFunc(info.Sections, func(x toolchain.ELFSection) bool { return x.Name == sym.Section }); sec >= 0 && !info.Sections[sec].Exec {
+		if s.binaryData[sym.Section] {
 			kind = "data"
 		}
 		addr, text, side = fmt.Sprintf("0x%-10x ", sym.Addr), sym.Name, kind+" "+sym.Section

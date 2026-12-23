@@ -460,10 +460,14 @@ func TestCFGViewRender(t *testing.T) {
 						t.Fatalf("%v expanded %v: no graph header", size, expanded)
 					}
 				}
+				// In the inspector the graph is larger than the canvas at full zoom.
+				ts.shell.cfg.expanded = false
+				ts.shell.cfg.zoom = 1.5
+				ts.frame()
 				ts.shell.cfg.btnFit.Click()
 				ts.frame()
-				if z := ts.shell.cfg.zoom; z < 0.25 || z > 1.5 {
-					t.Fatalf("Fit gave zoom %v", z)
+				if z := ts.shell.cfg.zoom; z < 0.25 || z >= 1.5 {
+					t.Fatalf("%v: Fit gave zoom %v", size, z)
 				}
 			}
 		})
