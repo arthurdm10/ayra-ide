@@ -466,7 +466,9 @@ func (s *Shell) layoutCFGCanvas(gtx layout.Context, a app.Analysis) layout.Dimen
 		if v.recenter {
 			v.recenter = false
 			entry := g.Blocks[0]
-			v.off = f32.Pt((float32(entry.X+cfgMarginCols)+float32(entry.W)/2)*v.cw-float32(size.X)/2, 0)
+			left := float32(entry.X+cfgMarginCols) * v.cw
+			// Centered, unless the block is wider than the canvas: its lines start on the left.
+			v.off = f32.Pt(min(left+(float32(entry.W)*v.cw-float32(size.X))/2, left-v.cw), 0)
 		}
 		v.clamp(g)
 		if a.Selected != v.shownSel && !v.pressed {
@@ -560,6 +562,15 @@ func (s *Shell) drawCFGText(gtx layout.Context, at image.Point, width int, weigh
 	l.Layout(gtx)
 }
 
+// drawCFGMark marks the current instruction on the line whose top left corner
+// is at "at", in the two columns there.
+func (s *Shell) drawCFGMark(gtx layout.Context, at image.Point) {
+	w, h := int(2*s.cfg.cw), int(s.cfg.ch)
+	defer op.Offset(at.Add(image.Pt(0, max(h-w, 0)/2))).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Constraints{Max: image.Pt(w, h)}
+	components.Mark(gtx, components.IconPlay, s.th.Section(config.SectionEditor).LineHeight, s.th.Palette.Warning, "Current instruction")
+}
+
 // drawCFGBlocks draws the visible blocks, and of each only the visible lines.
 func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.CFG) {
 	v := &s.cfg
@@ -595,11 +606,12 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 		width := cols(float32(b.W - toolchain.CFGPadCols))
 		if v.scale() < cfgTextZoom {
 			if b.First < len(a.Listing.Insns) {
-				text := fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr)
+				at, room := inner(0), width
 				if here {
-					text = "▶ " + text
+					s.drawCFGMark(gtx, at)
+					at.X, room = at.X+cols(2), room-cols(2)
 				}
-				s.drawCFGText(gtx, inner(0), width, font.Bold, p.Text, text)
+				s.drawCFGText(gtx, at, room, font.Bold, p.Text, fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr))
 			}
 		} else {
 			first := max(int(float32(-r.Min.Y)/v.ch), 0)
@@ -614,11 +626,11 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 					fg = p.LineNum // the exit
 				case insn == current || insn == a.Selected:
 					weight = font.Bold
-					mark, color := "›", p.Text
 					if insn == current {
-						mark, color = "▶", p.Warning
+						s.drawCFGMark(gtx, v.pixel(float32(b.X), float32(b.Y+line)))
+					} else {
+						s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, p.Text, "›")
 					}
-					s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, color, mark)
 				}
 				s.drawCFGText(gtx, inner(line), width, weight, fg, text)
 			}

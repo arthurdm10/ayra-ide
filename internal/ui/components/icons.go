@@ -8,7 +8,10 @@ import (
 	"asm-ide/internal/config"
 	uitheme "asm-ide/internal/ui/theme"
 
+	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"golang.org/x/exp/shiny/materialdesign/icons"
@@ -34,6 +37,9 @@ const (
 	IconTreeCollapsed
 	IconDirtyDot
 	IconDelta
+	IconCheck
+	IconWarning
+	IconEdit
 )
 
 const maxCachedIcons = 512
@@ -77,6 +83,12 @@ func iconBytes(id IconID) []byte {
 		return icons.ImageBrightness1
 	case IconDelta:
 		return icons.ActionChangeHistory
+	case IconCheck:
+		return icons.NavigationCheck
+	case IconWarning:
+		return icons.AlertWarning
+	case IconEdit:
+		return icons.ImageEdit
 	default:
 		return icons.NavigationClose
 	}
@@ -117,4 +129,28 @@ func DrawIcon(gtx layout.Context, id IconID, size unit.Sp, col color.NRGBA) layo
 	iconGtx.Constraints.Min = image.Pt(px, px)
 	iconGtx.Constraints.Max = image.Pt(px, px)
 	return ic.Layout(iconGtx, col)
+}
+
+// Mark draws an icon that carries meaning without any text beside it, under
+// name for screen readers.
+func Mark(gtx layout.Context, id IconID, size unit.Sp, col color.NRGBA, name string) layout.Dimensions {
+	dims := DrawIcon(gtx, id, size, col)
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	semantic.LabelOp(name).Add(gtx.Ops)
+	return dims
+}
+
+// IconLabel draws txt after an icon as tall as the text's first line.
+func IconLabel(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, weight font.Weight, id IconID, txt string, col color.NRGBA) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return DrawIcon(gtx, id, sectionIconSize(th, sec), col)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(sec, weight, txt)
+			l.Color = col
+			return l.Layout(gtx)
+		}),
+	)
 }

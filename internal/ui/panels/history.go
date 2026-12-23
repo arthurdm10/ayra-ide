@@ -38,9 +38,9 @@ func recordStatusText(rec debug.RecordStatus) string {
 	return "Recording off: press Rec to step backward"
 }
 
-// layoutHistory renders the History tab: a ◀ ▶ Live bar, the recording status,
+// layoutHistory renders the History tab: an Older / Newer / Live bar, the recording status,
 // and the bounded stop list newest first. Clicking a row inspects that stop
-// read-only; the row being inspected is marked "▶" and the newest is "live".
+// read-only; the row being inspected is marked by an icon and the newest is "live".
 func (s *Shell) layoutHistory(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	entries := snap.History
@@ -63,11 +63,11 @@ func (s *Shell) layoutHistory(gtx layout.Context, snap app.StateSnapshot) layout
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnHistPrev, "◀ Older", p.Accent, false)
+					return components.CompactButtonWithIcon(gtx, s.th, config.SectionStack, &s.btnHistPrev, components.IconChevronLeft, "Older", p.Accent, false)
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnHistNext, "Newer ▶", p.Accent, false)
+					return components.CompactButtonWithIcon(gtx, s.th, config.SectionStack, &s.btnHistNext, components.IconChevronRight, "Newer", p.Accent, false)
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -101,14 +101,7 @@ func (s *Shell) layoutHistoryRow(gtx layout.Context, snap app.StateSnapshot, i, 
 	e := snap.History[i]
 	selected := snap.HistoryCursor == i
 	live := i == len(snap.History)-1
-	marker := "  "
-	switch {
-	case selected:
-		marker = "▶ "
-	case live && snap.HistoryCursor < 0:
-		marker = "● "
-	}
-	txt := fmt.Sprintf("%s#%d  0x%x", marker, e.Seq, e.RIP)
+	txt := fmt.Sprintf("#%d  0x%x", e.Seq, e.RIP)
 	if e.Line > 0 {
 		txt += fmt.Sprintf("  line %d", e.Line)
 	}
@@ -138,10 +131,24 @@ func (s *Shell) layoutHistoryRow(gtx layout.Context, snap app.StateSnapshot, i, 
 			func(gtx layout.Context) layout.Dimensions {
 				gtx = fullWidth(gtx)
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := s.th.Label(config.SectionStack, weight, txt)
-					l.Color = p.Text
-					l.MaxLines = 1
-					return l.Layout(gtx)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if live && snap.HistoryCursor < 0 {
+								gtx.Constraints.Min.X = gtx.Dp(markWidth)
+								l := s.th.Label(config.SectionStack, weight, "●")
+								l.Color = p.Text
+								return l.Layout(gtx)
+							}
+							return s.rowMark(gtx, selected, p.Text, "Inspected stop")
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							l := s.th.Label(config.SectionStack, weight, txt)
+							l.Color = p.Text
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+					)
 				})
 			},
 		)

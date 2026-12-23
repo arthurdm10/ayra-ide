@@ -43,8 +43,8 @@ func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
 
 	d.logMsg.SetText("{")
 	ts.frame()
-	if !strings.HasPrefix(d.status, "✕") {
-		t.Fatalf("status = %q, want an error starting with ✕", d.status)
+	if d.statusKind != statusError || d.status == "" {
+		t.Fatalf("status = %q, kind %d, want an error", d.status, d.statusKind)
 	}
 	ts.focus(&d.logMsg)
 	ts.press(key.NameReturn, 0)
@@ -119,13 +119,13 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 		d.logMsg.SetText("{nosuch}")
 		waitUntilTrue(t, "live error", func() bool {
 			ts.frame()
-			return strings.HasPrefix(d.status, "✕") && strings.Contains(d.status, "nosuch")
+			return d.statusKind == statusError && strings.Contains(d.status, "nosuch")
 		})
 		ts.dbg.evalFail.Store(false)
 		d.logMsg.SetText("{$rax}")
 		waitUntilTrue(t, "live success", func() bool {
 			ts.frame()
-			return d.status == "✓ evaluates at the current stop"
+			return d.statusKind == statusOK
 		})
 	})
 }

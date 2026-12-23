@@ -888,7 +888,7 @@ func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
 	}
 	if targetAddr == 0 {
 		c.mu.Unlock()
-		c.AppendLog("[debug] no disassembled instruction for cursor line in this file; use ↦ in the Disasm tab")
+		c.AppendLog("[debug] no disassembled instruction for cursor line in this file; use |→ in the Disasm tab")
 		return
 	}
 	dbg := c.dbg

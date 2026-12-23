@@ -371,13 +371,13 @@ func abiBannerViolations(snap app.StateSnapshot) []debug.ABIViolation {
 	return snap.Debug.ABI.Violations
 }
 
-// abiBannerTitle is the banner headline. The glyph and the word keep the
-// warning readable without color.
+// abiBannerTitle is the banner headline. The icon beside it and the
+// word keep the warning readable without color.
 func abiBannerTitle(vs []debug.ABIViolation) string {
 	if len(vs) == 1 {
-		return "⚠ ABI violation"
+		return "ABI violation"
 	}
-	return fmt.Sprintf("⚠ ABI violations (%d)", len(vs))
+	return fmt.Sprintf("ABI violations (%d)", len(vs))
 }
 
 // layoutABIBanner draws one line per System V ABI violation found at the
@@ -396,10 +396,7 @@ func (s *Shell) layoutABIBanner(gtx layout.Context, vs []debug.ABIViolation) lay
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionRegisters, font.Bold, abiBannerTitle(vs))
-						l.Color = p.Danger
-						l.MaxLines = 1
-						return l.Layout(gtx)
+						return components.IconLabel(gtx, s.th, config.SectionRegisters, font.Bold, components.IconWarning, abiBannerTitle(vs), p.Danger)
 					}),
 				}
 				for _, v := range vs {
@@ -651,9 +648,7 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 							}
 							return s.regEditBtns[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									l := s.th.Label(config.SectionRegisters, font.Normal, "✎")
-									l.Color = p.TextMuted
-									return l.Layout(gtx)
+									return components.Mark(gtx, components.IconEdit, s.th.Section(config.SectionRegisters).Size, p.TextMuted, "Edit "+r.Name)
 								})
 							})
 						}),

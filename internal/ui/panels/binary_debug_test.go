@@ -40,11 +40,11 @@ func waitStops(t *testing.T, ts *testShell, n uint64) app.StateSnapshot {
 	}
 }
 
-// markedAddr returns the address label of the row carrying "▶".
+// markedAddr returns the address label of the row marked as current.
 func markedAddr(t *testing.T, ts *testShell) string {
 	t.Helper()
 	l := labels(&ts.router)
-	i := slices.Index(l, "▶")
+	i := slices.Index(l, "Current instruction")
 	if i < 0 || i+1 >= len(l) {
 		t.Fatalf("no current instruction mark in %q", l)
 	}
@@ -73,12 +73,12 @@ func TestStaticDisasmFollowsRIP(t *testing.T) {
 
 	startBinary(t, ts, first)
 	if got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", first); got != want {
-		t.Fatalf("▶ at %s, want %s", got, want)
+		t.Fatalf("current instruction at %s, want %s", got, want)
 	}
 	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: call, LoadBiasKnown: true}})
 	s := waitStops(t, ts, 2)
 	if got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", call); got != want {
-		t.Fatalf("▶ at %s, want %s", got, want)
+		t.Fatalf("current instruction at %s, want %s", got, want)
 	}
 	if s.Analysis.Listing.Insns[s.Analysis.Selected].Addr != call {
 		t.Fatal("selection did not follow")
@@ -125,7 +125,7 @@ func TestGraphFollowsRIP(t *testing.T) {
 	if g := s.Analysis.Graph; g == nil || g.Name != "f" || ts.shell.binaryView != viewGraph {
 		t.Fatalf("graph did not follow: %+v", g)
 	}
-	if !slices.Contains(labels(&ts.router), "▶") {
+	if !slices.Contains(labels(&ts.router), "Current instruction") {
 		t.Fatal("no current instruction mark in the graph")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/layout"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -159,7 +160,7 @@ func (lp *LearnPanel) layoutCatalogCard(gtx layout.Context, th *uitheme.Resolved
 	statusColor := p.TextMuted
 	switch {
 	case card.Completed:
-		statusBadge = "✓ Completed"
+		statusBadge = "Completed"
 		statusColor = p.Success
 	case card.Started:
 		statusBadge = "In progress"
@@ -208,6 +209,9 @@ func (lp *LearnPanel) layoutCatalogCard(gtx layout.Context, th *uitheme.Resolved
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if statusBadge == "" {
 										return layout.Dimensions{}
+									}
+									if card.Completed {
+										return components.IconLabel(gtx, th, config.SectionWorkspace, font.Normal, components.IconCheck, statusBadge, statusColor)
 									}
 									l := th.Label(config.SectionWorkspace, font.Normal, statusBadge)
 									l.Color = statusColor
@@ -577,10 +581,8 @@ func layoutBorderedBox(gtx layout.Context, th *uitheme.ResolvedTheme, sec config
 
 func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.ObjectiveView) layout.Dimensions {
 	p := th.Palette
-	glyph := "○"
 	fg := p.Text
 	if o.Passed {
-		glyph = "✓"
 		fg = p.Success
 	}
 	label := o.Label
@@ -592,8 +594,15 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionWorkspace, font.Bold, glyph)
+						// One width for both signs, so the text stays put on passing.
+						size := th.Section(config.SectionWorkspace).LineHeight
+						if o.Passed {
+							return components.Mark(gtx, components.IconCheck, size, fg, "Passed")
+						}
+						gtx.Constraints.Min.X = min(gtx.Sp(size), gtx.Constraints.Max.X)
+						l := th.Label(config.SectionWorkspace, font.Bold, "○")
 						l.Color = fg
+						l.Alignment = text.Middle
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),

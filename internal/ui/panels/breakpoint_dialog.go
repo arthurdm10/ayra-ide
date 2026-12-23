@@ -22,6 +22,15 @@ import (
 	"gioui.org/widget"
 )
 
+// dialogStatus says how the validation line is marked.
+type dialogStatus uint8
+
+const (
+	statusNote dialogStatus = iota
+	statusOK
+	statusError
+)
+
 // BreakpointDialog is the modal that edits one line's breakpoint: whether it
 // is enabled, its condition, how many hits to skip, and a log message that
 // turns it into a logpoint. It edits a draft and writes to the controller
@@ -48,10 +57,11 @@ type BreakpointDialog struct {
 
 	// status is the validation line under the fields; saveErr is the
 	// controller's refusal of the last Save.
-	status    string
-	saveErr   string
-	lastDraft string
-	checkSeq  uint64
+	status     string
+	statusKind dialogStatus
+	saveErr    string
+	lastDraft  string
+	checkSeq   uint64
 }
 
 // NewBreakpointDialog returns a closed dialog.
@@ -164,7 +174,7 @@ func (d *BreakpointDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme,
 			return layout.Dimensions{}
 		}
 	}
-	d.status = d.statusLine(verr, snap.BreakpointCheck)
+	d.status, d.statusKind = d.statusLine(verr, snap.BreakpointCheck)
 
 	return layout.Stack{Alignment: layout.N}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -184,20 +194,20 @@ func (d *BreakpointDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme,
 
 // statusLine picks the validation text: a static error, the controller's
 // refusal, or the answer to the live check for the current draft.
-func (d *BreakpointDialog) statusLine(verr error, chk app.BreakpointCheck) string {
+func (d *BreakpointDialog) statusLine(verr error, chk app.BreakpointCheck) (string, dialogStatus) {
 	switch {
 	case verr != nil:
-		return "✕ " + verr.Error()
+		return verr.Error(), statusError
 	case d.saveErr != "":
-		return "✕ " + d.saveErr
+		return d.saveErr, statusError
 	case d.checkSeq == 0 || chk.Seq != d.checkSeq:
-		return ""
+		return "", statusNote
 	case !chk.Live:
-		return "Checked when the debugger next stops"
+		return "Checked when the debugger next stops", statusNote
 	case chk.Err != "":
-		return "✕ " + chk.Err
+		return chk.Err, statusError
 	}
-	return "✓ evaluates at the current stop"
+	return "Evaluates at the current stop", statusOK
 }
 
 func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
@@ -227,10 +237,6 @@ func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedT
 		})
 	}
 	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout)
-	statusColor := pal.TextMuted
-	if strings.HasPrefix(d.status, "✕") {
-		statusColor = pal.Danger
-	}
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -269,9 +275,14 @@ func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedT
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionMenu, font.Normal, d.status)
-						l.Color = statusColor
-						return l.Layout(gtx)
+						switch d.statusKind {
+						case statusOK:
+							return components.IconLabel(gtx, th, config.SectionMenu, font.Normal, components.IconCheck, d.status, pal.TextMuted)
+						case statusError:
+							return components.IconLabel(gtx, th, config.SectionMenu, font.Normal, components.IconClose, d.status, pal.Danger)
+						default:
+							return text(gtx, d.status, font.Normal, true)
+						}
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

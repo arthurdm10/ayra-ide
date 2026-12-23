@@ -477,12 +477,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		}
 		return child
 	}
-	bpMark, ripMark := " ", " "
+	bpMark := " "
 	if m.bp {
 		bpMark = "●"
-	}
-	if m.rip {
-		ripMark = "▶"
 	}
 
 	dims := r.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -507,15 +504,14 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 									return cell(font.Bold, marker, p.Text)(gtx)
 								}),
 								column(m.session, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
-									return cell(font.Bold, ripMark, p.Warning)(gtx)
+									return s.rowMark(gtx, m.rip, p.Warning, "Current instruction")
 								})),
 								layout.Rigid(cell(font.Normal, fmt.Sprintf("0x%-10x ", in.Addr), addrColor)),
 								// Shares, so long opcodes cannot push the instruction out.
 								layout.Flexed(0.5, cell(weight, in.Text, p.Text)),
 								layout.Flexed(0.2, cell(font.Normal, symbol, sideColor)),
 								layout.Flexed(0.3, cell(font.Normal, in.Opcodes, sideColor)),
-								column(m.actions, button(&r.setPC, 18, "Set next instruction", " ↦", p.Warning)),
+								column(m.actions, button(&r.setPC, 18, "Set next instruction", " |→", p.Warning)),
 								column(m.actions, button(&r.run, 18, "Run to here", " →|", p.Accent)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									// The width is reserved on every row to keep the columns aligned.

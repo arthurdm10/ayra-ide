@@ -229,7 +229,7 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 					children = append(children,
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, fmt.Sprintf("Clear Cov ✓%d", snap.CoverageCount), p.Accent, false)
+							return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Cov %d", snap.CoverageCount), p.Accent, false)
 						}),
 					)
 				}

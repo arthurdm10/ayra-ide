@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"strings"
 	"testing"
 
 	"asm-ide/internal/app"
@@ -40,7 +39,7 @@ func TestABIBannerShownOnlyWithViolations(t *testing.T) {
 	if h := draw(nil); h != 0 {
 		t.Fatalf("banner height = %d with no violations, want 0", h)
 	}
-	if got := abiBannerTitle([]debug.ABIViolation{v}); !strings.HasPrefix(got, "⚠ ABI") {
-		t.Fatalf("abiBannerTitle = %q, want prefix %q", got, "⚠ ABI")
+	if got := abiBannerTitle([]debug.ABIViolation{v}); got != "ABI violation" {
+		t.Fatalf("abiBannerTitle = %q, want %q", got, "ABI violation")
 	}
 }

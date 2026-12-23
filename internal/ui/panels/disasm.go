@@ -2,6 +2,8 @@ package panels
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"slices"
 
 	"asm-ide/internal/app"
@@ -14,6 +16,21 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 )
+
+// markWidth is the width of the column that marks a row with a sign.
+const markWidth = unit.Dp(14)
+
+// rowMark draws the arrow that marks one row of a list, or as much room.
+func (s *Shell) rowMark(gtx layout.Context, show bool, col color.NRGBA, name string) layout.Dimensions {
+	w := gtx.Dp(markWidth)
+	if !show {
+		return layout.Dimensions{Size: image.Pt(w, 0)}
+	}
+	gtx.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Constraints.Max.Y)}
+	dims := components.Mark(gtx, components.IconPlay, s.th.Section(config.SectionEditor).LineHeight, col, name)
+	dims.Size.X = w
+	return dims
+}
 
 func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	if staticDisasmShown(snap) {
@@ -132,14 +149,7 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 								}),
 								// RIP marker
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									mark := " "
-									if isRIP {
-										mark = "▶"
-									}
-									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
-									l := s.th.Label(config.SectionEditor, font.Bold, mark)
-									l.Color = p.Warning
-									return l.Layout(gtx)
+									return s.rowMark(gtx, isRIP, p.Warning, "Current instruction")
 								}),
 								// Clickable hex address
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -149,16 +159,19 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 										return l.Layout(gtx)
 									})
 								}),
-								// Instruction text
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								// Instruction text. It shares the row with the opcodes and is cut,
+								// not wrapped: a library's long addresses leave it little room.
+								layout.Flexed(0.65, func(gtx layout.Context) layout.Dimensions {
 									l := s.th.Label(config.SectionEditor, weight, dl.Text)
 									l.Color = p.Text
+									l.MaxLines = 1
 									return l.Layout(gtx)
 								}),
 								// Opcodes (subtle)
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								layout.Flexed(0.35, func(gtx layout.Context) layout.Dimensions {
 									l := s.th.Label(config.SectionEditor, font.Normal, dl.Opcodes+" ")
 									l.Color = p.TextMuted
+									l.MaxLines = 1
 									return l.Layout(gtx)
 								}),
 								// Set PC and Run-to-address buttons when paused
@@ -170,7 +183,8 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											return s.disasmSetPCRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 												return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-													l := s.th.Label(config.SectionEditor, font.Bold, "↦")
+													// Not "↦": the built-in font has no such glyph.
+													l := s.th.Label(config.SectionEditor, font.Bold, "|→")
 													l.Color = p.Warning
 													return l.Layout(gtx)
 												})

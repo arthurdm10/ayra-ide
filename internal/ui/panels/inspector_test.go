@@ -177,3 +177,23 @@ func TestInspectorBranchBannerAndStackSymbolRender(t *testing.T) {
 		router.Frame(&ops)
 	}
 }
+
+// Rows of the live disassembly stay one line tall in a narrow inspector: a
+// library's long addresses leave the instruction little room.
+func TestLiveDisasmRowsStayOneLine(t *testing.T) {
+	_, shell := newStaticTestShell(t, config.DefaultConfig())
+	snap := app.StateSnapshot{DebugState: app.DebugStopped}
+	for i := range 40 {
+		snap.Debug.Disasm = append(snap.Debug.Disasm, debug.DisasmLine{
+			Address: 0x7ffff7fd3e60 + uint64(7*i),
+			Opcodes: "48 2b 25 1d 8e 02 00",
+			Text:    "sub    rsp,QWORD PTR [rip+0x28e1d]",
+		})
+	}
+	var router input.Router
+	var ops op.Ops
+	shell.layoutDisasm(newTestLayoutContext(&ops, &router, 330, 400), snap)
+	if n := shell.disasmList.Position.Count; n < 12 {
+		t.Fatalf("%d rows fit in 400 px: their text wraps", n)
+	}
+}

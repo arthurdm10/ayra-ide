@@ -5,7 +5,7 @@ While no debug session is active, the **Disasm** inspector tab shows a static di
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
-* **An opened binary:** any ELF file, in Intel syntax by default. Run **Open Binary…** from the Command Palette and type its path, pick it in the file tree, or start with `asm-ide /bin/ls`. It stays listed, whatever you build, until `✕` or **Close Binary**.
+* **An opened binary:** any ELF file, in Intel syntax by default. Run **Open Binary…** from the Command Palette and type its path, pick it in the file tree, or start with `asm-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**.
 
 A row shows the address, the instruction, the symbol an operand refers to and the opcode bytes, with a label on its own line above the instruction it names. Click a row to select it (`›`); `→` at its end follows it. The **Flavor** button switches between Intel and AT&T. **Copy Inspector Panel as Text** copies up to 10,000 instructions around the selection, or around the first visible row when nothing is selected.
 
@@ -126,8 +126,8 @@ It works for x86-64 executables and position-independent executables with execut
 
 While the session is paused:
 
-* `▶` marks the current instruction, and the listing and the [graph](#control-flow-graph) follow it, without adding to **Back** / **Forward**;
-* `↦` on a row sets the next instruction, and `→|` runs to the row;
+* an arrow marks the current instruction, and the listing and the [graph](#control-flow-graph) follow it, without adding to **Back** / **Forward**;
+* `|→` on a row sets the next instruction, and `→|` runs to the row;
 * outside the file (a shared library, the loader) the tab shows the live GDB window, headed `Outside <name>`. The listing returns with the program. It does the same if the file is rebuilt during the session and listed again, because the new listing does not describe the running program.
 
 The first column of each row of an opened binary sets and clears a breakpoint (`●`), also while idle. Setting one needs a listing that starts on a known instruction boundary (not one marked `unverified alignment`). Breakpoints are kept when you move around the file and dropped when it changes. Your own builds use breakpoints in the source editor instead.

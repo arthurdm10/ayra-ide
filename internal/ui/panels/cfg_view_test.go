@@ -473,3 +473,30 @@ func TestCFGViewRender(t *testing.T) {
 		})
 	}
 }
+
+// A block wider than the canvas starts at its left edge, where its lines begin,
+// also when no instruction is selected to reveal.
+func TestCFGViewShowsLeftOfWideEntry(t *testing.T) {
+	_, shell := newStaticTestShell(t, config.DefaultConfig())
+	d := &toolchain.Disassembly{Syntax: "intel", Sections: []string{".text"}, Insns: []toolchain.Insn{
+		{Addr: 0x401000, Size: 1, Opcodes: "90", Text: "mov    QWORD PTR [rbp-0x18],0x1122334455667788"},
+		{Addr: 0x401001, Size: 1, Opcodes: "c3", Text: "ret"},
+	}}
+	g, err := toolchain.ControlFlow(t.Context(), d, &toolchain.ELFInfo{Machine: "EM_X86_64"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := testStaticSnapshot(d).Analysis
+	a.Graph = g
+	const width = 150
+	var router input.Router
+	var ops op.Ops
+	shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, width, 300), a)
+	entry := g.Blocks[0]
+	if w := float32(entry.W) * shell.cfg.cw; w <= width {
+		t.Fatalf("the block is %v px wide: not wider than the canvas", w)
+	}
+	if left := shell.cfg.screen(float32(entry.X), 0).X; left < 0 || left > width/2 {
+		t.Fatalf("the block starts at x=%v in a canvas %d px wide", left, width)
+	}
+}

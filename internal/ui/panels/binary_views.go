@@ -276,7 +276,11 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binar
 		if sel := a.Selected; sel >= 0 && sel < len(a.Listing.Insns) {
 			in := &a.Listing.Insns[sel]
 			refs = a.Listing.XrefsTo(in.Addr, in.Section)
-			count = fmt.Sprintf("%d references to 0x%x%s", len(refs), in.Addr, partial)
+			noun := "references"
+			if len(refs) == 1 {
+				noun = "reference"
+			}
+			count = fmt.Sprintf("%d %s to 0x%x%s", len(refs), noun, in.Addr, partial)
 		}
 		n = len(refs)
 		item = func(j int) (int, string) { return refs[j].From, xrefNames[refs[j].Kind] }
