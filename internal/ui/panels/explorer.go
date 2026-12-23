@@ -38,7 +38,7 @@ import (
 
 const nativePickerTimeout = 5 * time.Minute
 
-var errPickerCanceled = errors.New("folder selection canceled")
+var errPickerCanceled = errors.New("selection canceled")
 
 type explorerTab uint8
 
@@ -72,8 +72,9 @@ type explorerTemplateOption struct {
 }
 
 type explorerPickerResult struct {
-	dir string
-	err error
+	path   string
+	binary bool // a file to disassemble, not a folder
+	err    error
 }
 
 // ExplorerPanel renders the workspace file-tree sidebar, inline folder/file
@@ -140,6 +141,7 @@ type ExplorerPanel struct {
 	searchMatchRows []widget.Clickable
 
 	pickFolder func(ctx context.Context) (string, error)
+	pickFile   func(ctx context.Context, dir string) (string, error)
 	pickerBusy atomic.Bool
 
 	asyncMu     sync.Mutex
@@ -176,6 +178,7 @@ func NewExplorerPanel() *ExplorerPanel {
 		rowBtns:    make(map[string]*widget.Clickable),
 		input:      widget.Editor{SingleLine: true, Submit: true},
 		pickFolder: pickFolderNative,
+		pickFile:   pickFileNative,
 		baseCtx:    baseCtx,
 		cancel:     cancel,
 	}
@@ -191,6 +194,14 @@ func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
 	e.renameFrom = ""
 	e.inlineErr = ""
 	e.setInputText(strings.TrimSpace(currentRoot))
+}
+
+// BrowseBinary asks for an ELF file in the system's file dialog, which starts in
+// dir, and disassembles it. Without a working dialog it opens OpenBinaryPrompt.
+func (e *ExplorerPanel) BrowseBinary(ctrl *app.Controller, dir string) {
+	e.ensureInit()
+	pick := e.pickFile
+	e.startAsyncBrowse(ctrl, true, func(ctx context.Context) (string, error) { return pick(ctx, dir) })
 }
 
 // OpenBinaryPrompt opens the inline Open Binary prompt, which takes the path of
@@ -455,6 +466,9 @@ func (e *ExplorerPanel) ensureInit() {
 	if e.pickFolder == nil {
 		e.pickFolder = pickFolderNative
 	}
+	if e.pickFile == nil {
+		e.pickFile = pickFileNative
+	}
 	e.asyncMu.Lock()
 	if e.baseCtx == nil && !e.asyncClosed {
 		e.baseCtx, e.cancel = context.WithCancel(context.Background())
@@ -479,17 +493,20 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 	}
 	if res.err != nil {
 		if errors.Is(res.err, errPickerCanceled) {
-			e.inlineErr = ""
+			if !res.binary {
+				e.inlineErr = ""
+			}
 			return
+		}
+		if res.binary {
+			e.OpenBinaryPrompt()
 		}
 		e.inlineErr = res.err.Error()
 		return
 	}
-	if res.dir != "" {
-		e.inlineErr = ""
-		if e.mode == explorerModeOpenFolder {
-			e.mode = explorerModeNone
-		}
+	// What was picked is open: its prompt has nothing left to ask.
+	if (res.binary && e.mode == explorerModeOpenBinary) || (!res.binary && e.mode == explorerModeOpenFolder) {
+		e.ClosePrompt()
 	}
 }
 
@@ -537,7 +554,7 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 	}
 
 	if e.mode == explorerModeOpenFolder && e.btnBrowse.Clicked(gtx) {
-		e.startAsyncBrowse(ctrl)
+		e.startAsyncBrowse(ctrl, false, e.pickFolder)
 		return
 	}
 
@@ -656,13 +673,11 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 	}
 }
 
-func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
+// startAsyncBrowse runs picker in the background and opens what it returns, as a
+// binary or as the workspace folder. It does nothing while another dialog is open.
+func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller, binary bool, picker func(context.Context) (string, error)) {
 	if !e.pickerBusy.CompareAndSwap(false, true) {
 		return
-	}
-	picker := e.pickFolder
-	if picker == nil {
-		picker = pickFolderNative
 	}
 
 	e.asyncMu.Lock()
@@ -685,16 +700,16 @@ func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
 		ctx, cancel := context.WithTimeout(baseCtx, nativePickerTimeout)
 		defer cancel()
 
-		dir, err := picker(ctx)
+		path, err := picker(ctx)
 
-		var res explorerPickerResult
+		res := explorerPickerResult{binary: binary}
 		switch {
 		case err != nil:
 			res.err = err
-		case strings.TrimSpace(dir) == "":
+		case strings.TrimSpace(path) == "":
 			res.err = errPickerCanceled
 		default:
-			res.dir = dir
+			res.path = path
 		}
 
 		e.asyncMu.Lock()
@@ -711,11 +726,15 @@ func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller) {
 		}
 		if res.err != nil {
 			if !errors.Is(res.err, errPickerCanceled) && !errors.Is(res.err, context.Canceled) {
-				ctrl.AppendLog(fmt.Sprintf("[workspace] folder picker: %v", res.err))
+				ctrl.AppendLog(fmt.Sprintf("[workspace] file dialog: %v", res.err))
 			}
 			return
 		}
-		ctrl.OpenFolder(res.dir)
+		if binary {
+			ctrl.OpenBinary(res.path)
+			return
+		}
+		ctrl.OpenFolder(res.path)
 	})
 	e.asyncMu.Unlock()
 }
@@ -1127,16 +1146,31 @@ func templateOptions() []explorerTemplateOption {
 	return opts
 }
 
-// pickFolderNative invokes zenity or kdialog directly via exec.CommandContext
-// to select a workspace directory on Linux without spawning a shell.
-func pickFolderNative(ctx context.Context) (string, error) {
+// runPicker shows the system's file dialog; tests replace it.
+var runPicker = pickNative
+
+func pickFolderNative(ctx context.Context) (string, error) { return runPicker(ctx, "", false) }
+
+func pickFileNative(ctx context.Context, dir string) (string, error) {
+	return runPicker(ctx, dir, true)
+}
+
+// pickNative runs zenity or kdialog directly, without a shell, to choose a file
+// or a folder, starting in dir when it is set.
+func pickNative(ctx context.Context, dir string, file bool) (string, error) {
+	kind := "folder"
+	if file {
+		kind = "file"
+	}
 	var cmd *exec.Cmd
-	if bin, err := exec.LookPath("zenity"); err == nil {
-		cmd = exec.CommandContext(ctx, bin, "--file-selection", "--directory", "--title=Open Workspace Folder")
-	} else if bin, err := exec.LookPath("kdialog"); err == nil {
-		cmd = exec.CommandContext(ctx, bin, "--getexistingdirectory", ".")
-	} else {
-		return "", errors.New("no native folder picker found (install zenity or kdialog, or enter a folder path)")
+	for _, tool := range []string{"zenity", "kdialog"} {
+		if bin, err := exec.LookPath(tool); err == nil {
+			cmd = exec.CommandContext(ctx, bin, pickerArgs(tool, dir, file)...)
+			break
+		}
+	}
+	if cmd == nil {
+		return "", fmt.Errorf("no native %[1]s picker found (install zenity or kdialog, or enter a %[1]s path)", kind)
 	}
 
 	out, err := cmd.Output()
@@ -1147,14 +1181,37 @@ func pickFolderNative(ctx context.Context) (string, error) {
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 			return "", errPickerCanceled
 		}
-		return "", fmt.Errorf("folder picker failed: %w", err)
+		return "", fmt.Errorf("%s picker failed: %w", kind, err)
 	}
 
-	dir := strings.TrimRight(string(out), "\r\n")
-	if strings.TrimSpace(dir) == "" {
+	path := strings.TrimRight(string(out), "\r\n")
+	if strings.TrimSpace(path) == "" {
 		return "", errPickerCanceled
 	}
-	return dir, nil
+	return path, nil
+}
+
+// pickerArgs returns the arguments that make tool ask for a file or a folder.
+func pickerArgs(tool, dir string, file bool) []string {
+	title := "Open Workspace Folder"
+	if file {
+		title = "Open Binary"
+	}
+	if tool == "kdialog" {
+		mode := "--getexistingdirectory"
+		if file {
+			mode = "--getopenfilename"
+		}
+		return []string{"--title", title, mode, cmp.Or(dir, ".")}
+	}
+	args := []string{"--file-selection", "--title=" + title}
+	if !file {
+		args = append(args, "--directory")
+	}
+	if dir != "" {
+		args = append(args, "--filename="+strings.TrimRight(dir, "/")+"/") // the slash opens it instead of selecting it
+	}
+	return args
 }
 
 func fillMinRect(gtx layout.Context, c color.NRGBA) layout.Dimensions {

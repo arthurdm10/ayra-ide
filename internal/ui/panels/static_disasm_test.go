@@ -237,11 +237,7 @@ func TestOpenBinaryPrompt(t *testing.T) {
 	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
 	var router input.Router
 	var ops op.Ops
-	shell.dispatch(newTestLayoutContext(&ops, &router, 1280, 800), app.CmdOpenBinary, ctrl.Snapshot())
-	if shell.explorer.mode != explorerModeOpenBinary || shell.activeInspectorTab != inspectorTabDisasm {
-		t.Fatalf("mode %v tab %v after Open Binary", shell.explorer.mode, shell.activeInspectorTab)
-	}
-
+	shell.explorer.OpenBinaryPrompt()
 	shell.explorer.submitPrompt(ctrl, "")
 	if shell.explorer.inlineErr != "Enter a file path." {
 		t.Fatalf("inline error = %q", shell.explorer.inlineErr)

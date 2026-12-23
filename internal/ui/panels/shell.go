@@ -903,8 +903,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.explorer.OpenFolderPrompt(snap.WorkspaceRoot)
 		return false
 	case app.CmdOpenBinary:
-		s.explorer.OpenBinaryPrompt()
-		s.showDisasm() // where the result shows
+		s.focusDisasm(gtx, s.disasmTag()) // where the result shows
+		s.explorer.BrowseBinary(s.ctrl, snap.WorkspaceRoot)
 		return false
 	case app.CmdCloseBinary:
 		s.ctrl.CloseBinary()
@@ -1273,8 +1273,9 @@ func (s *Shell) saveActiveTab(snap app.StateSnapshot) {
 func (s *Shell) handleClicks(gtx layout.Context) bool {
 	changed := false
 
-	// Its press also asks for the panel to be focused, maybe only next frame, and
-	// the path field must win: run it as the palette does, once that is known.
+	// Its press also asks for the panel to be focused, maybe only next frame. The
+	// path field, shown when there is no file dialog, must win: run it as the
+	// palette does, once that is known.
 	if s.btnOpenBinary.Clicked(gtx) {
 		s.paletteChosen = app.CmdOpenBinary
 		gtx.Execute(op.InvalidateCmd{})

@@ -1,6 +1,8 @@
 package panels
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -719,9 +721,11 @@ func TestContentChangeRequestsFrame(t *testing.T) {
 
 func TestOpenBinaryButton(t *testing.T) {
 	const label = "Open Binary…"
+	exe := buildCFGBinary(t)
 	for _, inMain := range []bool{false, true} {
 		for held := range 4 { // frames between press and release
 			ts := newTestShell(t, nil)
+			ts.shell.explorer.pickFile = func(context.Context, string) (string, error) { return exe, nil }
 			ts.shell.activeInspectorTab = inspectorTabDisasm
 			if inMain {
 				ts.command(app.CmdToggleDisasmMain)
@@ -729,10 +733,14 @@ func TestOpenBinaryButton(t *testing.T) {
 			ts.settle()
 			ts.heldFrames = held
 			ts.clickLabel(label, 0)
+			waitUntilTrue(t, "picked file listed", func() bool {
+				ts.frame()
+				a := ts.ctrl.Snapshot().Analysis
+				return a.Opened && a.Path == exe && a.Listing != nil
+			})
 			ts.settle()
-			e := ts.shell.explorer
-			if e.mode != explorerModeOpenBinary || !ts.focused(&e.input) || !ts.shell.disasmVisible() {
-				t.Errorf("main %v, held %d: mode %v, path field focused %v", inMain, held, e.mode, ts.focused(&e.input))
+			if s := ts.shell; s.explorer.mode != explorerModeNone || !s.disasmVisible() || !ts.focused(s.disasmTag()) {
+				t.Errorf("main %v, held %d: mode %v, disassembly focused %v", inMain, held, s.explorer.mode, ts.focused(s.disasmTag()))
 			}
 		}
 	}
@@ -768,6 +776,67 @@ func TestOpenBinaryButtonBesideBuild(t *testing.T) {
 		router.Frame(&ops)
 		if got := slices.Contains(labels(&router), "Open Binary…"); got == opened {
 			t.Errorf("opened %v: button shown %v", opened, got)
+		}
+	}
+}
+
+func TestOpenBinaryPickerOutcomes(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		mode explorerMode
+	}{
+		"canceled":  {errPickerCanceled, explorerModeNone},
+		"no dialog": {errors.New("no dialog program"), explorerModeOpenBinary},
+	} {
+		for held := range 4 {
+			ts := newTestShell(t, nil)
+			ts.shell.explorer.pickFile = func(context.Context, string) (string, error) { return "", c.err }
+			ts.shell.activeInspectorTab = inspectorTabDisasm
+			ts.settle()
+			ts.heldFrames = held
+			ts.clickLabel("Open Binary…", 0)
+			waitUntilTrue(t, "dialog over", func() bool { return !ts.shell.explorer.pickerBusy.Load() })
+			ts.settle()
+			e := ts.shell.explorer
+			asking := c.mode != explorerModeNone
+			if e.mode != c.mode || ts.focused(&e.input) != asking || (e.inlineErr != "") != asking {
+				t.Errorf("%s, held %d: mode %v, path field focused %v, error %q", name, held, e.mode, ts.focused(&e.input), e.inlineErr)
+			}
+		}
+	}
+}
+
+// The dialog starts in the open folder.
+func TestOpenBinaryPickerStartsInWorkspace(t *testing.T) {
+	ts := newTestShell(t, nil)
+	root := t.TempDir()
+	ts.ctrl.OpenFolder(root)
+	waitUntilTrue(t, "folder open", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
+	got := make(chan string, 1)
+	ts.shell.explorer.pickFile = func(_ context.Context, dir string) (string, error) {
+		got <- dir
+		return "", errPickerCanceled
+	}
+	ts.command(app.CmdOpenBinary)
+	if dir := <-got; dir != ts.ctrl.Snapshot().WorkspaceRoot {
+		t.Fatalf("starts in %q, want %q", dir, root)
+	}
+}
+
+func TestPickerArgs(t *testing.T) {
+	for _, c := range []struct {
+		tool, dir string
+		file      bool
+		want      []string
+	}{
+		{"zenity", "", false, []string{"--file-selection", "--title=Open Workspace Folder", "--directory"}},
+		{"zenity", "", true, []string{"--file-selection", "--title=Open Binary"}},
+		{"zenity", "/w", true, []string{"--file-selection", "--title=Open Binary", "--filename=/w/"}},
+		{"kdialog", "", false, []string{"--title", "Open Workspace Folder", "--getexistingdirectory", "."}},
+		{"kdialog", "/w", true, []string{"--title", "Open Binary", "--getopenfilename", "/w"}},
+	} {
+		if got := pickerArgs(c.tool, c.dir, c.file); !slices.Equal(got, c.want) {
+			t.Errorf("%s %q file %v: %q, want %q", c.tool, c.dir, c.file, got, c.want)
 		}
 	}
 }

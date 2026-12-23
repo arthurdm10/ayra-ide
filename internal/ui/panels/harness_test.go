@@ -1,6 +1,8 @@
 package panels
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,6 +16,12 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 )
+
+// TestMain keeps every test from opening a real dialog on the desktop.
+func TestMain(m *testing.M) {
+	runPicker = func(context.Context, string, bool) (string, error) { return "", errPickerCanceled }
+	os.Exit(m.Run())
+}
 
 // testShell drives a Shell through a real input router, the way the window
 // does, so key and focus behavior is tested end to end.
