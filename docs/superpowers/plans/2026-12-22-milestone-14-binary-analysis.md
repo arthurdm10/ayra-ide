@@ -50,7 +50,9 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 - GDB on a stripped file: `-data-disassemble -a ADDR` fails with `No function contains specified address`, and `&_start` with `No symbol table is loaded`. `internal/debug` uses the first to validate address breakpoints and the second to find the PIE load offset, so both break today.
 - `starti` on a dynamically linked program stops in the loader. `AT_ENTRY` in the auxiliary vector is already the relocated entry point there, with or without symbols.
 - **Labels in hand-written assembly are not distinguishable from functions.** `as` and `nasm` give `f`, `again` and `_start.loop` the same symbol: `NOTYPE`, size 0. Only GAS `.L` labels disappear. So a function cannot be "from one symbol to the next".
-- Exit sequences: `mov eax,60` is `b8 3c 00 00 00`; GAS encodes `mov rax,60` as `48 c7 c0 3c 00 00 00`, NASM as the `b8` form. `exit_group` has `e7` in place of `3c`.
+- Exit sequences: `mov eax,60` is `b8 3c 00 00 00`; GAS encodes `mov rax,60` as `48 c7 c0 3c 00 00 00`, NASM as the `b8` form. `exit_group` has `e7` in place of `3c`. The 32-bit forms are `b8 01 00 00 00` or `b8 fc 00 00 00` before `int 0x80` (`cd 80`).
+- Returns are printed as `ret`, `repz ret`, `bnd ret`, `retf` (Intel) or `lret` (AT&T).
+- In a stripped GCC program, `main` has no symbol and no direct call; only a `lea rdi,[rip+…]` in the startup code refers to it. objdump names such addresses after the nearest dynamic symbol, for example `<puts@plt+0x60>`, which says nothing about the code there.
 - Indirect `jmp`s are a small minority but common enough to need a clear marker: 1,212 against 29,641 direct ones in the first 32 MiB of `gdb`'s listing, 417 against 14,412 in libc. These include PLT stubs.
 
 ## Global Constraints
@@ -494,9 +496,8 @@ type CFG struct {
 }
 
 const (
-	maxCFGBlocks     = 500
-	maxCFGBlockLines = 24 // a longer block shows 23 lines and "… N more"
-	maxCFGBlockCols  = 56
+	maxCFGBlocks    = 500
+	maxCFGBlockCols = 56 // longer lines are cut; blocks show every instruction
 )
 
 // ControlFlow builds and lays out the graph of the function containing Insns[insn].
@@ -509,40 +510,43 @@ func layoutCFG(ctx context.Context, g *CFG) error
 ```
 
 **Decisions — where a function starts:**
-- Function starts are: symbols with `Func` set, the ELF entry point, targets of direct calls in the loaded window, and the first instruction of a section. A plain label is **not** one (see Verified Facts). A call whose target is the very next instruction (`call next; next: pop rbx`) does not count either.
-- The entry is the nearest function start at or before the selected instruction. If the selected instruction is not reachable from it, retry from the nearest labelled instruction at or before the selection. If that fails too, return `0x… is not reached by direct jumps from <name>`.
+- Function starts are: symbols with `Func` set, the ELF entry point, targets of direct calls in the loaded window, and the start address of an ELF section (or of an executable segment when there are no sections). The first instruction of a loaded window is not one by itself. A plain label is **not** one (see Verified Facts). A call whose target is the very next instruction (`call next; next: pop rbx`) does not count either.
+- The entry is the nearest function start at or before the selected instruction. If the selected instruction is not reachable from it, try the labels between the two in ascending order, skipping those already reached, and take the first that reaches the selection. That finds `g` rather than `g.loop` for an uncalled function `g`. If none does, or no start is loaded, begin at the selected instruction and name the graph `0x…`. That is how `main` in a stripped C program is graphed after following the `lea` to it.
 
 **Decisions — following control flow:**
 - Explore from the entry and split a block wherever a jump lands. A jump may go backwards or out of the address range; blocks need not be contiguous with each other.
 - `call` does not end a block. Conditional jumps (including `loop*`, `jrcxz` and `xbegin`) give one `EdgeTaken` and one `EdgeNext`; direct `jmp` gives one `EdgeJump`.
+- Classify by mnemonic after skipping prefixes: Task 1's list plus `rep`, `repz` and `repnz`. Accept AT&T suffixes (`retq`, `jmpq`).
 - These end a path. `Exit` holds the quoted text, with `<…>` filled in:
 
 | Case | Exit |
 |---|---|
-| `ret`, `iret*`, `sysret*`, `sysexit*` | `returns` |
+| `ret*`, `lret*`, `iret*`, `sysret*`, `sysexit*` | `returns` |
 | `hlt`, `ud2`, `(bad)` | `stops` |
-| exit or exit_group `syscall` | `exits the program` |
-| `call` to `exit`, `_exit`, `abort` or `__stack_chk_fail` (any `@…` suffix ignored) | `does not return` |
+| exit or exit_group through `syscall` or `int 0x80` | `exits the program` |
+| `call` to `exit`, `_exit`, `abort` or `__stack_chk_fail` (`@…` suffix ignored; a name with `+0x…` never matches) | `does not return` |
 | jump to, or fall-through into, another function start | `continues in <name>` |
 | indirect `jmp` | `indirect jump: targets unknown` |
 | jump with a relocation symbol | `continues in <symbol>` |
 | target not in the loaded window | `continues at 0x…, not loaded` |
 | target inside an instruction | `jumps into the instruction at 0x…` |
-| no next instruction, or an address gap after this one | `runs off the end` |
+| no next instruction because the window ends here | `continues at 0x…, not loaded` |
+| no next instruction in the section, or an address gap after this one | `runs off the end` |
 
 - When only one side of a conditional jump leaves the graph, `Exit` starts with `if taken, ` or `otherwise, `; when both do, join the two with `; `.
-- Exit syscall: walk back from `syscall` within the block to the closest instruction whose text names `rax`, `eax`, `ax`, `al` or `ah`, or that is a `call`. It counts only when that instruction's opcodes are one of the four sequences under Verified Facts, and only for `EM_X86_64`. Anything else falls through as usual; a wrong extra edge is better than a hidden one.
+- Exit system calls: walk back from `syscall` or `int 0x80` within the block to the closest instruction whose text names `rax`, `eax`, `ax`, `al` or `ah`, or that is a `call`. It counts only when that instruction's opcodes are one of the sequences under Verified Facts for that kind of call: `syscall` on `EM_X86_64` only, `int 0x80` on both. The result must not depend on the order of exploration: when a later jump splits the block between the two instructions, check again, and if the call no longer qualifies, explore past it. Anything else falls through as usual; a wrong extra edge is better than a hidden one.
 - Only `EM_X86_64` and `EM_386`; others return `ErrCFGUnsupported`. At `maxCFGBlocks`, stop exploring, set `Partial`, and give cut paths the Exit `not shown`.
 
 **Decisions — layout:** character cells keep it independent of font and scale, so it runs once, off the UI thread, and needs no display to test. Mark back edges with a depth-first search from the entry; place each block on the layer after its furthest predecessor, ignoring back edges; add dummy nodes where an edge crosses layers; order each layer by the average position of its neighbors, four sweeps. Forward edges run in the gaps between layers and back edges in lanes to the right of every block they pass. Use no graph library. The search and exploration are iterative, not recursive.
 
 - [ ] **Step 1: Write the failing graph tests** in `cfg_test.go`, over hand-built `Disassembly` values:
   - `TestControlFlowShapes`, a table: straight line (1 block, 0 edges), if/else (4 blocks, 4 edges), a loop (`Back` on exactly the closing edge), a block that jumps to itself, and a jump into the middle of an existing block (it is split and joined by an `EdgeNext`).
-  - `TestControlFlowExits`: one case per row of the exit table, plus `if taken, ` and `otherwise, `.
-  - `TestControlFlowExitSyscall`: all four encodings end the path; `mov eax,1` does not; `mov eax,60` followed by `xor eax,eax` or by a `call` does not.
+  - `TestControlFlowExits`: one case per row of the exit table and per spelling of a return under Verified Facts, plus `retq`, `jmpq`, `if taken, ` and `otherwise, `. A call to `<exit@plt>` ends the path; one to `<exit@plt+0x60>` does not.
+  - `TestControlFlowExitSyscall`: every listed encoding ends the path, in both syntaxes; `mov eax,60` before `int 0x80` and `mov eax,1` before `syscall` do not; `mov eax,60` followed by `xor eax,eax` or by a `call` does not. A jump landing between `mov eax,60` and `syscall` gives the same graph whether it is found before or after the block it splits.
+  - `TestControlFlowWindowEdges`: a window starting inside a function invents no function start there, and one ending inside a function gives `not loaded`, not `runs off the end`.
   - `TestControlFlowLocalLabels`: from any instruction of `f: … again: … jnz again`, the graph is named `f` and includes the loop.
   - `TestControlFlowGetPC`: `call next; next: pop rbx` stays in one function.
-  - `TestControlFlowUnreachable`: code after an indirect jump is graphed from its own label; without a label it returns the error.
+  - `TestControlFlowUnreachable`: code after an indirect jump is graphed from its own label; an uncalled `g` with `g.loop` is graphed from `g` when the selection is in the loop; without any label the graph starts at the selection and is named `0x…`.
   - `TestControlFlowObjectSections`: in a `.o`, a jump in section 1 never lands in section 0.
   - `TestControlFlowLimit`: a 2,000-block chain gives 500 blocks and `Partial`. `TestControlFlowUnsupported`: `EM_AARCH64`. `TestControlFlowCancelled`.
 - [ ] **Step 2: Write the failing layout tests:** `TestCFGLayout` checks, for every shape above and for 200 random graphs with a fixed seed, that no two blocks overlap, no edge segment crosses the inside of a block, every edge starts and ends on its own blocks, everything lies within `W`×`H`, and two runs give identical results. `TestCFGLayoutIrreducible`: a loop with two entries terminates. `TestCFGLayoutTime`: the 500-block graph finishes within 1 s.
@@ -568,7 +572,7 @@ New command, palette-only: `CmdBinaryGraph` `binary.graph` "Show Control-Flow Gr
 
 **Decisions:**
 - While open, build a new graph in a goroutine when the listing changes or the selection leaves the current graph. Selecting inside the current graph keeps the same pointer. A newer request cancels the older one; until it is ready the old graph stays with `Loading…`. A new listing clears the old graph at once, because its indexes no longer apply.
-- Draw only the blocks and edges that meet the viewport. The canvas has **one** click area and finds the block and line from the pointer position, so widgets do not grow with the graph. Shape instruction text only for visible blocks, and not at all below 50% zoom, where a block shows only its address.
+- Draw only the blocks and edges that meet the viewport. The canvas has **one** click area and finds the block and line from the pointer position, so widgets do not grow with the graph. Within a visible block, shape only the lines that meet the viewport, and not at all below 50% zoom, where a block shows only its address.
 - Scroll with the wheel, Shift+wheel and dragging. Zoom from 25% to 150% with `−`, `+` and `Fit`; the zoom multiplies `ui_scale` and the editor font size.
 - The inspector is narrow, so an `Expand` button draws the graph in place of the editor until `Escape` or `Collapse`. The editor's text, caret and undo history are untouched.
 - **Never color alone:** edges carry the word `taken`, `next` or `loop` beside their start, and back edges are also thicker. An unconditional forward jump has no word. The selected block has a thicker border, the selected line the `›` marker. Exit text is the block's last line. Colors are existing `ResolvedTheme` tokens.
@@ -577,7 +581,7 @@ New command, palette-only: `CmdBinaryGraph` `binary.graph` "Show Control-Flow Gr
 - Header: function name, block count, and `partial` when `Partial` is set or the listing is truncated.
 
 - [ ] **Step 1: Write the failing coordinator tests:** `TestGraphOnlyWhileOpen` (closed: `Graph` stays nil through a build and selections), `TestGraphFollowsSelection` (same pointer inside the function, a new one after following a call, the first function again after going back), `TestGraphClearedByNewListing` (toggle syntax: never a graph from the old listing), `TestGraphLatestWins`, `TestGraphError` (`GraphErr` is set and the listing stays usable).
-- [ ] **Step 2: Write the failing UI tests:** `TestCFGViewHitTest` (a click on a line selects that instruction at 50%, 100% and 150% zoom and after scrolling), `TestCFGViewKeys`, `TestCFGViewExpandKeepsEditor` (text, caret and undo survive), `TestCFGViewFrameAllocs` (a 500-block graph allocates per frame like a 20-block one with the same blocks visible, within 10 allocations; skipped under the race detector), and `TestCFGViewRender` over every built-in theme at 1280×800 and 900×650.
+- [ ] **Step 2: Write the failing UI tests:** `TestCFGViewHitTest` (a click on a line selects that instruction at 50%, 100% and 150% zoom and after scrolling), `TestCFGViewKeys`, `TestCFGViewExpandKeepsEditor` (text, caret and undo survive), `TestCFGViewFrameAllocs` (a 500-block graph allocates per frame like a 20-block one with the same blocks visible, and a 5,000-instruction block like a 100-instruction one, within 10 allocations; skipped under the race detector), and `TestCFGViewRender` over every built-in theme at 1280×800 and 900×650.
 - [ ] **Step 3:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'Graph|CFGView'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5:** Re-run, then `make ci`. Expected: PASS.
@@ -618,7 +622,7 @@ func parseAuxvEntry(raw []byte) (uint64, bool)
 
 ### Task 10: Debug Binary
 
-**Files:** Create `internal/app/debug_binary.go`, `debug_binary_linux_test.go`. Modify `internal/app/debug_actions.go`, `app.go`, `commands.go`, `internal/ui/panels/static_disasm.go`, `disasm.go`, `shell.go`, their tests, `docs/binary-analysis.md`, `docs/debugging.md`, `docs/tech-debt.md`, `CHANGELOG.md`.
+**Files:** Create `internal/app/debug_binary.go`, `debug_binary_linux_test.go`. Modify `internal/app/debug_actions.go`, `app.go`, `commands.go`, `internal/ui/panels/static_disasm.go`, `cfg_view.go`, `disasm.go`, `shell.go`, their tests, `docs/binary-analysis.md`, `docs/debugging.md`, `docs/tech-debt.md`, `CHANGELOG.md`.
 
 **Interfaces — produces:**
 
@@ -639,11 +643,11 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64)
 - Breakpoints are stored as file addresses, may be set while idle on an *opened* binary, and are converted with `LoadBias` after the first stop. Builds keep using source breakpoints, because their addresses change on every build.
 - **`InsnStart` must not depend on what is on screen.** It accepts an address that is in the breakpoint set, or that starts an instruction in the current listing when that listing is anchored. A breakpoint is checked once, when toggled in an anchored window, and stays valid through navigation and reloads. Both inputs are published as one immutable value through an `atomic.Pointer`, not read under `c.mu`, so the engine can call it from any lock state.
 - During the session the static listing stays, with `▶` at `RIP - LoadBias` and the live row actions (run to, set PC). When that address is outside the binary's segments, the tab shows the live GDB window with the note `Outside <name>`. When it is inside but not in the window, load that window. Self-modified code is a documented limit.
-- The Graph view (Task 12) stays available during the session: `▶` marks the current line and the view follows it, including into another function. If Task 12 was dropped, skip this and its test.
+- The Graph view (Task 12) stays available during the session: `▶` marks the current line and the view follows it, including into another function. A stop sets `Selected` and advances `NavSeq` but adds nothing to the navigation history; otherwise stepping would fill `Alt+Left`. If Task 12 was dropped, skip this and its test.
 - F5 starts what it always did. While `BinaryDebug` is true, `RestartDebug` restarts the binary.
 
 - [ ] **Step 1: Extract the launch path.** Run `make test-race`; expected: PASS with no test edited. Commit `refactor(app): share the debug launch path`.
-- [ ] **Step 2: Write the failing tests:** `TestDebugBinaryNeedsConfirmation`, `TestDebugBinaryKeepsFile` (the file exists after stop, restart and `Close`), `TestDebugBinaryStrippedBreakpoint` (set while idle, hit after Continue), `TestBinaryBreakpointSurvivesNavigation` (set in one window, load another, still accepted and hit), `TestUnanchoredWindowRefusesBreakpoint`, `TestDebugBinaryDynamicStopsAtEntry` (`/usr/bin/true` with a breakpoint already set: the first user-visible stop has `RIP - LoadBias == Info.Entry`, `StopSeq == 1`, one history entry, and the breakpoint was sent after it), `TestDebugBinaryRejects` (`.o`, shared library, 32-bit, not executable), `TestRestartDebugBinary`, and in the UI `TestStaticDisasmFollowsRIP`, `TestGraphFollowsRIP` and `TestBinaryConfirmDefaultsToCancel`.
+- [ ] **Step 2: Write the failing tests:** `TestDebugBinaryNeedsConfirmation`, `TestDebugBinaryKeepsFile` (the file exists after stop, restart and `Close`), `TestDebugBinaryStrippedBreakpoint` (set while idle, hit after Continue), `TestBinaryBreakpointSurvivesNavigation` (set in one window, load another, still accepted and hit), `TestUnanchoredWindowRefusesBreakpoint`, `TestDebugBinaryDynamicStopsAtEntry` (`/usr/bin/true` with a breakpoint already set: the first user-visible stop has `RIP - LoadBias == Info.Entry`, `StopSeq == 1`, one history entry, and the breakpoint was sent after it), `TestDebugBinaryRejects` (`.o`, shared library, 32-bit, not executable), `TestRestartDebugBinary`, and in the UI `TestStaticDisasmFollowsRIP`, `TestGraphFollowsRIP` (20 steps leave `CanBack` unchanged) and `TestBinaryConfirmDefaultsToCancel`.
 - [ ] **Step 3:** Run `go test -tags novulkan ./internal/app ./internal/ui/panels -run 'DebugBinary|BinaryBreakpoint|Unanchored|FollowsRIP|BinaryConfirm'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5:** Re-run, then `make ci` and `make gdb-matrix`. Expected: PASS.
@@ -652,5 +656,7 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64)
 - [ ] **Step 8: Commit** `feat: debug an opened binary`.
 
 ## Execution Order
+
+First merge `main` into this branch: it has moved since the plan was written (Milestone 13), and changed `diagnostics.go`, `workspace_actions.go`, `explorer.go`, `keymap.go` and `shell.go`. Check again then that `Ctrl+G`, `Alt+Left` and `Alt+Right` are free.
 
 Tasks 1 → 2 → 3 come first. Task 4 needs 1–2; Task 5 needs 3; Task 6 needs 5. Tasks 7 and 8 need 6 and are independent of each other apart from sharing `binary_views.go`. Task 11 needs only 1–2. Task 12 needs 6, 7 and 11. Task 9 needs nothing here and can run at any time. Task 10 needs 6 and 9, and comes after 12 because it marks the current line in the graph.
