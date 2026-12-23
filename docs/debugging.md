@@ -1,8 +1,10 @@
 # Debugging
 
-The debugged program's arguments come from `args` in [`.asmide.json`](configuration.md#project-configuration-asmidejson) and its input from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
-
 Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
+
+## Program arguments, input and the GDB console
+
+For a program built from source, arguments come from `args` in [`.asmide.json`](configuration.md#project-configuration-asmidejson); an opened binary gets none. Input comes from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
 
 ## Debugging an opened binary
 
