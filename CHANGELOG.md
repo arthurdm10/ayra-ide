@@ -96,6 +96,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- `run <args>`, `set args`, redirections and `file` typed in the GDB console no longer take effect, for source builds as well as opened binaries: the program always starts with the session's file, the `args` of `.asmide.json` (source builds only) and the **Program Input** row.
 - UI icon glyphs (toolbar Run/Debug/Stop, Explorer refresh/cancel/folder chevrons, tab close/new/dirty dot, Settings arrows/steppers, and changed-register marker) now render as vector Material Design icons via Gio `widget.Icon` instead of font glyphs, avoiding missing-glyph boxes.
 - Built-in theme colors adjusted to meet WCAG 2.2 contrast; a test now enforces it.
 - The debugger stops at the program entry point (`_start`) with GDB `starti`, so programs without a `main` start at their first instruction. GDB now runs over MI3 with asynchronous execution (`mi-async on`) instead of MI2.

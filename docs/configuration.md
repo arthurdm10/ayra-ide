@@ -223,7 +223,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `assembler` | `string` | `""` (inherit) | `"gas"` or `"nasm"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
 | `entry_file` | `string` | `""` | Workspace-relative path to the main source file. Opened on folder load (when no specific file is targeted) and built automatically when an `.inc` header tab is active (using its open buffer if dirty). |
 | `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as` or `nasm` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
-| `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run`, `Run Testcases` and GDB `-exec-arguments` (preserved verbatim, including empty strings). |
+| `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run`, `Run Testcases` and the debugger (preserved verbatim, including empty strings). |
 | `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |

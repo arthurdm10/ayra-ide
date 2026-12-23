@@ -2979,6 +2979,19 @@ func TestGDBStartRunsHostileNames(t *testing.T) {
 		if err := os.Symlink("d[1]", filepath.Join(dir, "safe")); err != nil {
 			t.Fatal(err)
 		}
+		// The script names the resolved directory, so argv[0] does too.
+		startSession(t, eng, LaunchSpec{BinaryPath: filepath.Join(dir, "safe", "p")})
+		script, err := os.ReadFile(filepath.Join(eng.currentSession().launcherDir, "launcher"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		real, err := filepath.EvalSymlinks(filepath.Join(dir, "d[1]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "exec '" + filepath.Join(real, "p") + "'\n"; !strings.HasSuffix(string(script), want) {
+			t.Fatalf("launcher = %q, want it to end in %q", script, want)
+		}
 		run(t, dir, filepath.Join(dir, "safe", "p"))
 	})
 }
@@ -3079,6 +3092,36 @@ func TestGDBStartLauncherLifetime(t *testing.T) {
 	}
 	if got := launchers(); len(got) != 0 {
 		t.Fatalf("left after gdb failed to start: %q", got)
+	}
+}
+
+// A session keeps running the file it started with, whatever a symlinked
+// directory in its path points to later.
+func TestGDBStartPinsProgramDirectory(t *testing.T) {
+	eng, image, entry := programImage(t, exitSevenSrc)
+	decoy := bytes.Replace(image, []byte{0xbf, 7, 0, 0, 0}, []byte{0xbf, 9, 0, 0, 0}, 1)
+	dir := t.TempDir()
+	writeProgram(t, filepath.Join(dir, "a", "p"), image)
+	writeProgram(t, filepath.Join(dir, "b", "p"), decoy)
+	link := filepath.Join(dir, "cur")
+	if err := os.Symlink("a", link); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: filepath.Join(link, "p")})
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.EvalConsole("starti"); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if rip := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP; rip != entry {
+		t.Fatalf("restart stopped at 0x%x, want 0x%x", rip, entry)
+	}
+	if code := exitCode(t, eng, ch); code != 7 {
+		t.Fatalf("exit code %d, want 7 (9 is the retargeted directory)", code)
 	}
 }
 

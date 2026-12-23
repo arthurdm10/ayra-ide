@@ -271,7 +271,13 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	if err != nil {
 		return nil, fmt.Errorf("resolve binary path: %w", err)
 	}
-	spec.BinaryPath = abs
+	// Pin the directory: retargeting a symlink in it must not change what a
+	// restart runs. The last component stays as typed, as argv[0] shows it.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return nil, fmt.Errorf("resolve binary path: %w", err)
+	}
+	spec.BinaryPath = filepath.Join(dir, filepath.Base(abs))
 	replay := spec.ReplayTrace != ""
 	var rrPath, rrTTY string
 	if replay {
