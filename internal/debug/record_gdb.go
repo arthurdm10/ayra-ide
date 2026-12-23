@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 const readOnlySuffix = "live reverse stepping stopped — browsing read-only stop history"
@@ -112,20 +114,25 @@ func (e *GDBEngine) ReverseContinue() error {
 }
 
 // isReverseExec reports whether the console command cmd runs the program
-// backward. reverse-search does not: it searches the source.
+// backward. It compares whole GDB command words, because a user-defined
+// command with a similar name may not run at all. reverse-search does not: it
+// searches the source.
 func isReverseExec(cmd string) bool {
 	word := cmd
-	if i := strings.IndexFunc(cmd, func(r rune) bool { return r != '-' && (r < 'a' || r > 'z') }); i >= 0 {
+	if i := strings.IndexFunc(cmd, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
+	}); i >= 0 {
 		word = cmd[:i]
 	}
 	switch word {
 	case "rc", "rn", "rni", "rs", "rsi":
 		return true
+	case "reverse-", "reverse-s": // ambiguous, so GDB refuses them
+		return false
 	}
-	// GDB takes any unambiguous abbreviation, and refuses the other words.
-	rest, ok := strings.CutPrefix(word, "reverse-")
-	return ok && (strings.HasPrefix(rest, "c") || strings.HasPrefix(rest, "f") ||
-		strings.HasPrefix(rest, "n") || strings.HasPrefix(rest, "st"))
+	return strings.HasPrefix(word, "reverse-") &&
+		slices.ContainsFunc([]string{"reverse-continue", "reverse-finish", "reverse-nexti", "reverse-stepi"},
+			func(name string) bool { return strings.HasPrefix(name, word) })
 }
 
 // captureConsole runs a console command that has no MI form and returns the

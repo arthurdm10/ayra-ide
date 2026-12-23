@@ -144,7 +144,7 @@ type gdbSession struct {
 	recordMax       int
 	recordMsg       string
 	atHistoryStart  bool // reverse execution is parked at the oldest recorded instruction
-	lastExecReverse bool // the in-flight or last exec command ran with --reverse
+	lastExecReverse bool // the in-flight or last exec command runs backward
 	lastExecSingle  bool // the last exec was one forward instruction, so the stop's flag delta is that instruction's
 	capturing       bool // handleRecord is collecting a command's console output
 	captured        strings.Builder
@@ -973,6 +973,9 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	s.gatherMu.Lock()
 	savedShadow := s.shadow.clone()
 	s.gatherMu.Unlock()
+	s.recordMu.Lock()
+	savedReverse, savedAtStart := s.lastExecReverse, s.atHistoryStart
+	s.recordMu.Unlock()
 
 	mi, tempBPNum, err := prep(s)
 	if err != nil {
@@ -1004,6 +1007,12 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		return nil
 	}
 	_, isMI := errors.AsType[*MIError](err)
+	s.recordMu.Lock()
+	s.lastExecSingle = false
+	if isMI { // it did not run; after a timeout it still may
+		s.lastExecReverse, s.atHistoryStart = savedReverse, savedAtStart
+	}
+	s.recordMu.Unlock()
 	if s.sawWatchLimit.Load() {
 		s.bpMu.Lock()
 		used := len(s.watchpoints)
@@ -1020,9 +1029,6 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		dcancel()
 	}
 	s.clearTempCallBPs(context.Background())
-	s.recordMu.Lock()
-	s.lastExecSingle, s.lastExecReverse = false, false // it did not run
-	s.recordMu.Unlock()
 	s.gatherMu.Lock()
 	s.shadow = savedShadow
 	last := s.lastStop
@@ -1421,6 +1427,11 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 	if rec.Kind == '~' || rec.Kind == '&' {
 		if isNoHistoryMsg(rec.Text) {
 			s.sawNoHistoryText.Store(true)
+		}
+		if isRecordGotoMsg(rec.Text) { // moved without an exec command
+			s.recordMu.Lock()
+			s.lastExecReverse, s.atHistoryStart, s.recordMsg = false, false, ""
+			s.recordMu.Unlock()
 		}
 		if isRecordUnsupportedMsg(rec.Text) {
 			s.recordMu.Lock()

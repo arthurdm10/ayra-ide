@@ -95,14 +95,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Replay parking can be missed or misplaced
 
 - **Where:** `internal/debug/replay.go` (`noteReplayStop`).
-- **What was done:** the engine parks a replay at its start (by RIP and RSP) and at its end (GDB's `SIGKILL` stop).
-- **Ceiling:** an interrupt takes effect only at rr's next recorded event. When that is the end of the recording it is reported as "signal 0", not as the end, so the next forward command ends the session (`Replay ended`) instead of being refused. A jump back to the first instruction with the same RSP is reported as the start and parked one step early (a forward step, then Reverse Continue, gets past it).
+- **What was done:** the engine parks a replay at its start (by the general registers and the flags) and at its end (GDB's `SIGKILL` stop).
+- **Ceiling:** an interrupt takes effect only at rr's next recorded event. When that is the end of the recording it is reported as "signal 0", not as the end, so the next forward command ends the session (`Replay ended`) instead of being refused. A typed `rsi 0` at the end makes the engine forget it is there, with the same result.
 - **Upgrade path:** ask rr for its event and tick position (`when` / `when-ticks`, from `rr gdbinit`) to recognise both ends. No way to interrupt sooner was found in rr 5.9.0; re-probe newer rr.
 
 ## The GDB console is unfiltered during a replay
 
 - **Where:** `internal/debug/gdb_mi.go` (`EvalConsole`).
-- **What was done (Milestone 10):** console commands pass through unchanged, around the engine's replay guards.
+- **What was done (Milestone 10):** console commands pass through unchanged, around the engine's replay guards. The exception is a reverse command, which runs like the `←` buttons.
 - **Ceiling:** rr drops `set var` and `print $rax=…` while GDB reports success; `print $_siginfo` leaves every later reverse command stuck; `stepi` at the end of the recording ends the session.
 - **Upgrade path:** in a replay, refuse console commands that assign, that name `$_siginfo`, or that run forward from the end.
 
@@ -317,5 +317,5 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`), `internal/debug/record_gdb.go` (`isReverseExec`).
 - **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count.
 - **What was done:** `←Next`, `←Cont` and the reverse commands typed in the GDB console set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
-- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. A program sent backward by typing `set exec-direction reverse` and then a forward command is not guarded, and its traces add rows.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.

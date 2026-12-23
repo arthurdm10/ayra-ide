@@ -3522,10 +3522,10 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 			t.Fatalf("reverse-search: %v", err)
 		}
 		paused("reverse-search")
-		if err := eng.EvalConsole("reverse-foo"); err == nil || !strings.Contains(err.Error(), "Undefined command") {
-			t.Fatalf("reverse-foo = %v, want GDB's error", err)
+		if err := eng.EvalConsole("reverse-stepi nowhere"); err == nil || !strings.Contains(err.Error(), "No symbol") {
+			t.Fatalf("reverse-stepi nowhere = %v, want GDB's error", err)
 		}
-		paused("reverse-foo")
+		paused("reverse-stepi nowhere")
 		if err := eng.EvalConsole("rsi 0"); err != nil {
 			t.Fatalf("rsi 0: %v", err)
 		}
@@ -3543,13 +3543,73 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 		if snap := stepWait(t, ch, eng.Continue); snap.RIP != end.RIP {
 			t.Fatalf("continue stopped at %#x, want the end of the log %#x", snap.RIP, end.RIP)
 		}
-		if err := eng.EvalConsole("reverse-foo"); err == nil {
-			t.Fatal("reverse-foo was accepted")
+		if err := eng.EvalConsole("reverse-stepi nowhere"); err == nil {
+			t.Fatal("reverse-stepi nowhere was accepted")
 		}
 		waitEvent(t, ch, EventStopped, 5*time.Second)
 		if snap := stepWait(t, ch, typed(eng, "record goto 3")); snap.Record.AtHistoryStart {
 			t.Fatalf("parked at %#x: %+v", snap.RIP, snap.Record)
 		}
+		stepWait(t, ch, eng.ReverseStepInstruction)
+	})
+
+	t.Run("record goto leaves the start", func(t *testing.T) {
+		eng, ch, entry := recorded(t)
+		stepWait(t, ch, eng.ReverseContinue)
+		if snap := stepWait(t, ch, typed(eng, "print 1")); !snap.Record.AtHistoryStart {
+			t.Fatalf("print moved the session off the start: %+v", snap.Record)
+		}
+		snap := stepWait(t, ch, typed(eng, "record goto end"))
+		if snap.RIP == entry.RIP || snap.Record.AtHistoryStart || snap.Record.Message != "" {
+			t.Fatalf("goto end: rip=%#x %+v, want the end of the log", snap.RIP, snap.Record)
+		}
+		if back := stepWait(t, ch, typed(eng, "reverse-stepi")); back.RIP == snap.RIP {
+			t.Fatalf("reverse-stepi stayed at %#x", back.RIP)
+		}
+		// GDB 18.1 itself can stop one instruction late here.
+		if snap := stepWait(t, ch, eng.ReverseContinue); !snap.Record.AtHistoryStart {
+			t.Fatalf("not parked at %#x: %+v", snap.RIP, snap.Record)
+		}
+	})
+
+	t.Run("a refused forward command stays at the start", func(t *testing.T) {
+		eng, ch, _ := recorded(t)
+		stepWait(t, ch, eng.ReverseContinue)
+		err := eng.runExecWithPrep(func(*gdbSession) (string, string, error) { return "-exec-until nowhere", "", nil })
+		if err == nil {
+			t.Fatal("-exec-until nowhere was accepted")
+		}
+		if snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot; !snap.Record.AtHistoryStart {
+			t.Fatalf("the refused command lost the start: %+v", snap.Record)
+		}
+	})
+
+	t.Run("a late answer still parks at the start", func(t *testing.T) {
+		eng, ch, entry := recorded(t)
+		gdb := eng.currentSession().cmd.Process
+		if err := gdb.Signal(syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		err := eng.ReverseContinue()
+		if cerr := gdb.Signal(syscall.SIGCONT); cerr != nil {
+			t.Fatal(cerr)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ReverseContinue = %v, want a timeout", err)
+		}
+		if snap := waitEvent(t, ch, EventStopped, 10*time.Second).Snapshot; snap.RIP != entry.RIP || !snap.Record.AtHistoryStart {
+			t.Fatalf("rip=%#x %+v, want the start %#x", snap.RIP, snap.Record, entry.RIP)
+		}
+	})
+
+	t.Run("a user command with a similar name", func(t *testing.T) {
+		eng, ch, _ := recorded(t)
+		script := filepath.Join(t.TempDir(), "helpers.gdb")
+		if err := os.WriteFile(script, []byte("define rc_info\ninfo registers rip\nend\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stepWait(t, ch, typed(eng, "source "+script))
+		stepWait(t, ch, typed(eng, "rc_info"))
 		stepWait(t, ch, eng.ReverseStepInstruction)
 	})
 

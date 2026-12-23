@@ -113,6 +113,7 @@ func TestIsReverseExec(t *testing.T) {
 		"reverse-stepi 3": true, "reverse-step": true, "rs": true, "rsi": true,
 		"reverse-next": true, "reverse-nexti": true, "rn": true, "rni": true, "reverse-finish": true,
 		"reverse-search main": false, "reverse": false, "rev main": false, "record": false,
+		"rc_info": false, "rs2": false, "rc.x": false, "reverse-find": false, "reverse-cool": false, "reverse-": false,
 		"help reverse-continue": false, "print rc": false, "stepi": false, "": false,
 	} {
 		if got := isReverseExec(cmd); got != want {

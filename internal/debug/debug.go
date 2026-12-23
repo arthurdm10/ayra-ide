@@ -381,7 +381,10 @@ type Engine interface {
 	// arrives at rr's next recorded event, which can be seconds later.
 	Interrupt() error
 	// EvalConsole executes a raw GDB console command via -interpreter-exec
-	// console and refreshes the current stop snapshot when paused.
+	// console and refreshes the current stop snapshot when paused. While there
+	// is a recording, a command that runs backward (reverse-continue, rsi)
+	// fails like ReverseContinue, so that it cannot run past the start:
+	// ErrNoHistory at the start, ErrRunning while the target runs.
 	EvalConsole(cmd string) error
 	ReadMemory(addr uint64, length int) ([]byte, error)
 	// ReadMemoryRange reads length bytes starting at addr, preserving per-byte

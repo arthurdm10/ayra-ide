@@ -117,6 +117,12 @@ func isNoHistoryMsg(s string) bool {
 		strings.Contains(low, "backward execution from here not possible")
 }
 
+// isRecordGotoMsg matches the stream text GDB prints when `record goto` moved
+// to another instruction of the log, which is not reported as a stop.
+func isRecordGotoMsg(s string) bool {
+	return strings.HasPrefix(s, "Go forward to insn number") || strings.HasPrefix(s, "Go backward to insn number")
+}
+
 // isRecordUnsupportedMsg matches GDB's refusal to log an instruction (VEX/FMA
 // opcodes it cannot decode).
 func isRecordUnsupportedMsg(s string) bool {
