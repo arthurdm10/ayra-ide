@@ -207,7 +207,7 @@ func TestELFSymbolsUnbiasedAndUnderflowGuard(t *testing.T) {
 
 	// Underflow runtimeEntry < entry must be ignored.
 	es.applyBias(0x500)
-	if es.biasApplied() {
+	if _, ok := es.loadBias(); ok {
 		t.Fatal("applyBias(0x500) should ignore runtimeEntry < entry")
 	}
 	if got := es.resolve(0x1000); got != "" {

@@ -264,3 +264,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14):** the graph takes the editor's place until `Escape`, **Collapse**, another view or a debug session.
 - **Ceiling:** opening a file or jumping to a diagnostic changes the editor underneath without showing it.
 - **Upgrade path:** collapse when the active editor tab or caret is changed from outside.
+
+## The debugger does not check the section name table for compression
+
+- **Where:** `internal/debug/elfsyms.go` (`loadELFSymbols`).
+- **What was done (Milestone 14, Task 9):** compressed sections are ignored before symbols are read, because `debug/elf` expands them to whatever size their header declares.
+- **Ceiling:** `elf.Open` reads the section name table itself, before that step, so a hostile file can still make it allocate without bound. `internal/toolchain` refuses such a file (`compressedNames`), so only one that never went through the disassembler reaches the debugger unchecked.
+- **Upgrade path:** move that check to a package both can import, or repeat it before `elf.Open` here.

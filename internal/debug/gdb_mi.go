@@ -105,6 +105,7 @@ type gdbSession struct {
 	shadow            shadowStack
 	lastStepOut       StepOutState
 	syms              *elfSymbols
+	insnStart         func(fileAddr uint64) bool // LaunchSpec.InsnStart; may be nil
 	pendingAddrBPs    []uint64
 	addrBPsApplied    bool
 
@@ -333,6 +334,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		knownInsns:     make(map[uint64]DisasmLine),
 		shadow:         shadowStack{valid: true},
 		syms:           loadELFSymbols(spec.BinaryPath),
+		insnStart:      spec.InsnStart,
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
 		bpNums:         make(map[Breakpoint]string),
 		bpAddrs:        make(map[Breakpoint]uint64),
@@ -1765,8 +1767,15 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.RBP = raw["rbp"]
 	snap.Syscall = parseSyscallEvent(stoppedLine, raw)
 
-	if s.syms != nil && s.syms.isPIE && !s.syms.biasApplied() {
-		if snap.StopReason == "entry" && !s.syms.hasInterp {
+	if _, ok := s.syms.loadBias(); s.syms != nil && !ok {
+		// A replay reports the recorded pid, which may now be another process.
+		if !s.replay {
+			entry, _ := readAuxvEntry(s.ensureInferiorPID(ctx)) // 0 on error, which applyBias ignores
+			s.syms.applyBias(entry)
+		}
+		if _, ok := s.syms.loadBias(); ok {
+			// The auxiliary vector answered.
+		} else if snap.StopReason == "entry" && !s.syms.hasInterp {
 			s.syms.applyBias(snap.RIP)
 		} else if rec, eErr := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)&_start"`); eErr == nil {
 			if entry, pErr := strconv.ParseUint(strings.TrimSpace(extractField(rec.Line, "value")), 0, 64); pErr == nil && entry != 0 {
@@ -1774,6 +1783,8 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 			}
 		}
 	}
+
+	snap.LoadBias, snap.LoadBiasKnown = s.syms.loadBias()
 
 	snap.Flags = make([]FlagEntry, 0, len(flagDefs))
 	for _, fd := range flagDefs {

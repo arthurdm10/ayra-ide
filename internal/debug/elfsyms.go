@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -22,7 +23,8 @@ type elfSeg struct {
 
 // elfSymbols holds sorted symbols and loadable segment ranges from an ELF
 // binary so stack qwords can be annotated with symbolic labels even for PIE
-// binaries relocated at runtime.
+// binaries relocated at runtime. A stripped binary has segments and an entry
+// point but no symbols.
 type elfSymbols struct {
 	isPIE     bool
 	hasInterp bool
@@ -75,14 +77,19 @@ func loadELFSymbols(binPath string) *elfSymbols {
 			}
 		}
 	}
+	// Real symbol, string and version tables are never compressed, and
+	// debug/elf would expand one to whatever size a hostile header declares.
+	// An SHT_NOBITS section is not found by type and reading it fails.
+	for _, s := range ef.Sections {
+		if s.Flags&elf.SHF_COMPRESSED != 0 || strings.HasPrefix(s.Name, ".zdebug") {
+			s.Type = elf.SHT_NOBITS
+		}
+	}
 	if syms, err := ef.Symbols(); err == nil {
 		collect(syms)
 	}
 	if dsyms, err := ef.DynamicSymbols(); err == nil {
 		collect(dsyms)
-	}
-	if len(es.syms) == 0 {
-		return nil
 	}
 	slices.SortFunc(es.syms, func(a, b elfSym) int {
 		if c := cmp.Compare(a.value, b.value); c != 0 {
@@ -105,40 +112,35 @@ func (es *elfSymbols) applyBias(runtimeEntry uint64) {
 	es.mu.Unlock()
 }
 
-func (es *elfSymbols) biasApplied() bool {
+// loadBias returns the runtime address minus the file address, and false while
+// a PIE binary has not been located or there is no binary.
+func (es *elfSymbols) loadBias() (uint64, bool) {
 	if es == nil {
-		return false
+		return 0, false
 	}
 	es.mu.RLock()
-	ok := !es.isPIE || es.hasBias
-	es.mu.RUnlock()
-	return ok
+	defer es.mu.RUnlock()
+	return es.bias, !es.isPIE || es.hasBias
+}
+
+// inSegment reports whether the file address vaddr lies in a loadable segment.
+func (es *elfSymbols) inSegment(vaddr uint64) bool {
+	return slices.ContainsFunc(es.segs, func(seg elfSeg) bool {
+		return vaddr >= seg.vaddr && vaddr-seg.vaddr < seg.memsz
+	})
 }
 
 func (es *elfSymbols) resolve(addr uint64) string {
 	if es == nil || addr == 0 {
 		return ""
 	}
-	es.mu.RLock()
-	bias, ready := es.bias, !es.isPIE || es.hasBias
-	es.mu.RUnlock()
-	if !ready {
-		return ""
-	}
-
-	if addr < bias {
+	bias, ready := es.loadBias()
+	if !ready || addr < bias {
 		return ""
 	}
 	vaddr := addr - bias
 
-	inSeg := false
-	for _, seg := range es.segs {
-		if vaddr >= seg.vaddr && vaddr < seg.vaddr+seg.memsz {
-			inSeg = true
-			break
-		}
-	}
-	if !inSeg {
+	if !es.inSegment(vaddr) {
 		return ""
 	}
 
@@ -171,9 +173,7 @@ func (es *elfSymbols) lookup(name string) (uint64, bool) {
 	if !ok {
 		return 0, false
 	}
-	es.mu.RLock()
-	bias, ready := es.bias, !es.isPIE || es.hasBias
-	es.mu.RUnlock()
+	bias, ready := es.loadBias()
 	if !ready {
 		return 0, false
 	}

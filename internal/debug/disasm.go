@@ -286,7 +286,8 @@ func (s *gdbSession) disasmQuery(ctx context.Context, kind string, start, end ui
 
 // isInstructionStart verifies that addr is the exact start of a machine
 // instruction according to GDB's disassembler (`-- 2`), refusing mid-instruction
-// addresses that would corrupt code if patched with 0xCC.
+// addresses that would corrupt code if patched with 0xCC. Where GDB cannot
+// disassemble at addr (no symbols), insnStartWithoutSymbols decides.
 func (s *gdbSession) isInstructionStart(ctx context.Context, addr uint64) (bool, error) {
 	if addr == 0 {
 		return false, nil
@@ -303,7 +304,7 @@ func (s *gdbSession) isInstructionStart(ctx context.Context, addr uint64) (bool,
 	rec, err := s.conn.command(cctx, "-data-disassemble -a 0x"+strconv.FormatUint(addr, 16)+" -- 2")
 	if err != nil {
 		if _, ok := errors.AsType[*MIError](err); ok {
-			return false, nil
+			return s.insnStartWithoutSymbols(addr), nil
 		}
 		return false, err
 	}
@@ -320,4 +321,16 @@ func (s *gdbSession) isInstructionStart(ctx context.Context, addr uint64) (bool,
 		}
 	}
 	return false, nil
+}
+
+// insnStartWithoutSymbols answers for an address in the debugged binary's own
+// segments from the file itself: the ELF entry point, or what the caller's
+// InsnStart vouches for. It refuses everything while the load bias is unknown.
+func (s *gdbSession) insnStartWithoutSymbols(addr uint64) bool {
+	bias, ok := s.syms.loadBias()
+	if !ok || addr < bias || !s.syms.inSegment(addr-bias) {
+		return false
+	}
+	file := addr - bias
+	return file == s.syms.entry || s.insnStart != nil && s.insnStart(file)
 }

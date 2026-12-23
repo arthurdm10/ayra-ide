@@ -248,7 +248,12 @@ type Snapshot struct {
 	FlagReasons     []FlagReason  // plain-language explanations for changed flags
 	Record          RecordStatus
 	VMMap           []ProcMap
-	ABI             ABIReport // System V ABI findings observed at this stop
+	// LoadBias is the runtime address minus the file address of the debugged
+	// binary. It means nothing unless LoadBiasKnown, which stays false when the
+	// file is not readable ELF or a PIE's entry point could not be found.
+	LoadBias      uint64
+	LoadBiasKnown bool
+	ABI           ABIReport // System V ABI findings observed at this stop
 	// Breakpoint is the source breakpoint the debugger named for this stop, as
 	// it was set; nil when it named none. Where several share an address only
 	// one is named. Treat it as read-only.
@@ -314,6 +319,11 @@ type LaunchSpec struct {
 	// starting BinaryPath, which then only supplies symbols. Args, WorkDir,
 	// StdinPath and RecordMaxInsns are ignored: the recording holds the run.
 	ReplayTrace string
+	// InsnStart reports whether a file address starts an instruction. The engine
+	// asks it when GDB finds no function there, as in a stripped binary; nil
+	// refuses such addresses, except the ELF entry point. It may be called from
+	// any goroutine and must not call back into the engine.
+	InsnStart func(fileAddr uint64) bool
 }
 
 // Engine controls an interactive native debugger session. Platform-specific

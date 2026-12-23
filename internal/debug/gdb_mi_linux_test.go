@@ -1,10 +1,13 @@
 package debug
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2639,4 +2642,244 @@ _start:
 	if got, err := eng.EvalAddress("$rax == 7"); err != nil || got != 0 {
 		t.Fatalf("EvalAddress($rax == 7) = %d, %v; want 0, nil", got, err)
 	}
+}
+
+// ldFixture assembles src with as and links it with ld and ldArgs, for the
+// stripped and PIE shapes the toolchain backends never produce. It returns the
+// binary and its ELF entry address.
+func ldFixture(t *testing.T, src string, ldArgs ...string) (string, uint64) {
+	t.Helper()
+	for _, tool := range []string{"as", "ld"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available on PATH", tool)
+		}
+	}
+	dir := t.TempDir()
+	srcPath, obj, bin := filepath.Join(dir, "a.s"), filepath.Join(dir, "a.o"), filepath.Join(dir, "a.out")
+	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"as", "--64", "-o", obj, srcPath},
+		append([]string{"ld", "-o", bin, obj}, ldArgs...),
+	} {
+		if out, err := exec.CommandContext(t.Context(), args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	ef, err := elf.Open(bin)
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	defer func() { _ = ef.Close() }()
+	return bin, ef.Entry
+}
+
+func gdbEngine(t *testing.T) *GDBEngine {
+	t.Helper()
+	eng := NewGDBEngine()
+	if !eng.Available() {
+		t.Skip("gdb not available on PATH")
+	}
+	t.Cleanup(eng.Stop)
+	return eng
+}
+
+// The padding keeps target outside the instruction window disassembled at the
+// entry stop, whose addresses the engine already trusts.
+const strippedTargetSrc = `.intel_syntax noprefix
+.global _start
+_start:
+    .skip 512, 0x90
+    mov ebx, 7
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+func TestGDBStrippedAddressBreakpoint(t *testing.T) {
+	bin, entry := ldFixture(t, strippedTargetSrc, "-s")
+	target := entry + 512
+
+	t.Run("InsnStart", func(t *testing.T) {
+		eng := gdbEngine(t)
+		ch, snap := startSession(t, eng, LaunchSpec{
+			BinaryPath: bin,
+			InsnStart:  func(a uint64) bool { return a == target },
+		})
+		if !snap.LoadBiasKnown || snap.LoadBias != 0 {
+			t.Fatalf("load bias = 0x%x known %v, want 0, true", snap.LoadBias, snap.LoadBiasKnown)
+		}
+		if err := eng.SetAddressBreakpoints([]uint64{target + 3}); !errors.Is(err, ErrMidInstruction) {
+			t.Fatalf("mid-instruction breakpoint = %v, want ErrMidInstruction", err)
+		}
+		if err := eng.SetAddressBreakpoints([]uint64{target}); err != nil {
+			t.Fatalf("SetAddressBreakpoints(0x%x): %v", target, err)
+		}
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		if got := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP; got != target {
+			t.Fatalf("stopped at 0x%x, want the breakpoint at 0x%x", got, target)
+		}
+	})
+
+	t.Run("nil InsnStart", func(t *testing.T) {
+		eng := gdbEngine(t)
+		startSession(t, eng, LaunchSpec{BinaryPath: bin})
+		if err := eng.SetAddressBreakpoints([]uint64{target}); !errors.Is(err, ErrMidInstruction) {
+			t.Fatalf("breakpoint without InsnStart = %v, want ErrMidInstruction", err)
+		}
+	})
+}
+
+func TestGDBStrippedRunToEntry(t *testing.T) {
+	bin, entry := ldFixture(t, `.intel_syntax noprefix
+.global _start
+_start:
+    inc r12d
+    cmp r12d, 3
+    jl _start
+    mov eax, 60
+    xor edi, edi
+    syscall
+`, "-s")
+	for name, insnStart := range map[string]func(uint64) bool{
+		"nil":   nil,
+		"false": func(uint64) bool { return false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng := gdbEngine(t)
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: bin, InsnStart: insnStart})
+			if err := eng.StepInstruction(); err != nil {
+				t.Fatalf("StepInstruction: %v", err)
+			}
+			waitEvent(t, ch, EventStopped, 5*time.Second)
+			// The entry stop's disassembly would vouch for the address by itself.
+			s := eng.currentSession()
+			s.gatherMu.Lock()
+			clear(s.knownInsns)
+			s.gatherMu.Unlock()
+			if err := eng.RunToAddress(entry); err != nil {
+				t.Fatalf("RunToAddress(entry 0x%x): %v", entry, err)
+			}
+			if got := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP; got != entry {
+				t.Fatalf("stopped at 0x%x, want entry 0x%x", got, entry)
+			}
+		})
+	}
+}
+
+func TestGDBStrippedPIELoadBias(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.global _start
+_start:
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	t.Run("static", func(t *testing.T) {
+		bin, entry := ldFixture(t, src, "-pie", "--no-dynamic-linker", "-s")
+		_, snap := startSession(t, gdbEngine(t), LaunchSpec{BinaryPath: bin})
+		if !snap.LoadBiasKnown || snap.LoadBias == 0 || snap.RIP-snap.LoadBias != entry {
+			t.Fatalf("RIP 0x%x - bias 0x%x (known %v), want entry 0x%x", snap.RIP, snap.LoadBias, snap.LoadBiasKnown, entry)
+		}
+	})
+
+	// starti stops in the loader here, so only the auxiliary vector can tell
+	// where the program landed.
+	t.Run("dynamic", func(t *testing.T) {
+		bin, entry := ldFixture(t, src, "-pie", "--dynamic-linker", systemLoader(t), "-s")
+		eng := gdbEngine(t)
+		ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: bin})
+		if !snap.LoadBiasKnown || snap.LoadBias == 0 {
+			t.Fatalf("load bias = 0x%x known %v, want a relocation", snap.LoadBias, snap.LoadBiasKnown)
+		}
+		want := entry + snap.LoadBias
+		if err := eng.RunToAddress(want); err != nil {
+			t.Fatalf("RunToAddress(0x%x): %v", want, err)
+		}
+		if got := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP; got != want {
+			t.Fatalf("stopped at 0x%x, want the relocated entry 0x%x", got, want)
+		}
+	})
+}
+
+func TestLoadELFSymbolsSkipsCompressedTables(t *testing.T) {
+	bin, entry := ldFixture(t, ".global _start\n_start:\n    ret\n")
+	if es := loadELFSymbols(bin); es == nil || len(es.syms) == 0 {
+		t.Fatalf("plain binary: symbols = %+v, want some", es)
+	}
+	for _, name := range []string{".symtab", ".strtab"} {
+		es := loadELFSymbols(compressSection(t, bin, name))
+		if es == nil || len(es.syms) != 0 || len(es.segs) == 0 || es.entry != entry {
+			t.Errorf("compressed %s: got %+v, want segments and entry without symbols", name, es)
+		}
+	}
+}
+
+// compressSection returns a copy of bin whose section name is a valid
+// SHF_COMPRESSED one, which debug/elf would expand transparently.
+func compressSection(t *testing.T, bin, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ef, err := elf.NewFile(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(ef.Sections, func(s *elf.Section) bool { return s.Name == name })
+	if idx < 0 {
+		t.Fatalf("no section %s", name)
+	}
+	data, err := ef.Sections[idx].Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	le := binary.LittleEndian
+	var packed bytes.Buffer
+	if err := binary.Write(&packed, le, elf.Chdr64{Type: uint32(elf.COMPRESS_ZLIB), Size: uint64(len(data)), Addralign: 1}); err != nil {
+		t.Fatal(err)
+	}
+	zw := zlib.NewWriter(&packed)
+	if _, err := zw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Elf64_Ehdr.e_shoff and e_shentsize, then Elf64_Shdr flags, offset and size.
+	hdr := raw[le.Uint64(raw[0x28:])+uint64(idx)*uint64(le.Uint16(raw[0x3a:])):]
+	le.PutUint64(hdr[0x08:], le.Uint64(hdr[0x08:])|uint64(elf.SHF_COMPRESSED))
+	le.PutUint64(hdr[0x18:], uint64(len(raw)))
+	le.PutUint64(hdr[0x20:], uint64(packed.Len()))
+	out := filepath.Join(t.TempDir(), "compressed")
+	if err := os.WriteFile(out, append(raw, packed.Bytes()...), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// systemLoader returns the dynamic linker /bin/sh asks for, which differs
+// between glibc and musl systems.
+func systemLoader(t *testing.T) string {
+	t.Helper()
+	ef, err := elf.Open("/bin/sh")
+	if err != nil {
+		t.Fatalf("elf.Open: %v", err)
+	}
+	defer func() { _ = ef.Close() }()
+	for _, p := range ef.Progs {
+		if p.Type == elf.PT_INTERP {
+			path, err := io.ReadAll(p.Open())
+			if err != nil {
+				t.Fatalf("read PT_INTERP: %v", err)
+			}
+			return strings.TrimRight(string(path), "\x00")
+		}
+	}
+	t.Skip("/bin/sh is statically linked")
+	return ""
 }
