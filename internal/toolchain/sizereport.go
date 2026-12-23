@@ -42,7 +42,7 @@ type SizeReport struct {
 // parent, and the linker's own boundary symbols are left out.
 func AnalyzeSizes(binaryPath string) (SizeReport, error) {
 	r := SizeReport{Schema: 1, Sections: []SectionSize{}, Symbols: []SymbolSize{}}
-	f, err := elf.Open(binaryPath)
+	f, err := openELF(binaryPath)
 	if err != nil {
 		return r, fmt.Errorf("size report: %w", err)
 	}

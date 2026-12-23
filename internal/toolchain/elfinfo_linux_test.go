@@ -3,14 +3,17 @@ package toolchain
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+	"time"
 )
 
 const elfSrc = `.intel_syntax noprefix
@@ -318,5 +321,76 @@ func TestELFInfoImportAtZdebug(t *testing.T) {
 	}
 	if e := readELF(t, packed); len(e.imports) != 0 {
 		t.Errorf("imports = %v", e.imports)
+	}
+}
+
+// compressSection returns a copy of exe whose section name is marked compressed
+// and really expands to size zero bytes.
+func compressSection(t *testing.T, exe, name string, size int) string {
+	t.Helper()
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Name == name })
+	if i < 0 {
+		t.Fatalf("no %s", name)
+	}
+	var z bytes.Buffer
+	if err := binary.Write(&z, binary.LittleEndian, elf.Chdr64{Type: uint32(elf.COMPRESS_ZLIB), Size: uint64(size), Addralign: 1}); err != nil {
+		t.Fatal(err)
+	}
+	w := zlib.NewWriter(&z)
+	if _, err := w.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := b[binary.LittleEndian.Uint64(b[0x28:])+uint64(i)*64:]
+	binary.LittleEndian.PutUint64(header[0x08:], uint64(f.Sections[i].Flags|elf.SHF_COMPRESSED))
+	binary.LittleEndian.PutUint64(header[0x18:], uint64(len(b))) // sh_offset
+	binary.LittleEndian.PutUint64(header[0x20:], uint64(z.Len()))
+	out := exe + name
+	if err := os.WriteFile(out, append(b, z.Bytes()...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestELFInfoCompressedTables(t *testing.T) {
+	exe := buildExe(t, elfSrc)
+	lookup(t, readELF(t, exe), "f")
+	const size = 24 << 22 // 96 MiB, a whole number of symbols
+	for _, name := range []string{".symtab", ".strtab"} {
+		path := compressSection(t, exe, name, size)
+		for reader, read := range map[string]func(){
+			"ReadELFInfo": func() {
+				if e := readELF(t, path); len(e.Symbols) != 0 {
+					t.Errorf("%s: %d symbols", name, len(e.Symbols))
+				}
+			},
+			// objdump may reject the file; only our own reading is measured.
+			"Disassemble": func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				if _, err := Disassemble(ctx, path, DisasmOptions{}); ctx.Err() != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			},
+		} {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			read()
+			runtime.ReadMemStats(&after)
+			if got := (after.TotalAlloc - before.TotalAlloc) >> 20; got > 64 {
+				t.Errorf("%s %s: allocated %d MiB", reader, name, got)
+			}
+		}
 	}
 }

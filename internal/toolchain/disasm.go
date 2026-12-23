@@ -262,6 +262,29 @@ func checkELF(path string) error {
 	return nil
 }
 
+// mayExpand reports whether debug/elf would decompress s when reading it, to
+// whatever size the file claims. No symbol, string, version, dynamic, relocation
+// or unwind section is ever really compressed.
+func mayExpand(s *elf.Section) bool {
+	return s.Flags&elf.SHF_COMPRESSED != 0 || strings.HasPrefix(s.Name, ".zdebug")
+}
+
+// openELF is elf.Open with every section that may expand made empty, so that no
+// later call reads it: by type it is no longer found, and its data is an error.
+// It does not cover the section name table, which elf.Open reads itself.
+func openELF(path string) (*elf.File, error) {
+	f, err := elf.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range f.Sections {
+		if mayExpand(s) {
+			s.Type = elf.SHT_NOBITS
+		}
+	}
+	return f, nil
+}
+
 // Disassemble decodes an ELF file with objdump without running it. Files without
 // section headers are decoded one executable segment at a time, as sections
 // named "segment N". It returns ErrNotELF for other files, ctx's error when
@@ -275,7 +298,7 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 	if err := checkELF(path); err != nil {
 		return nil, err
 	}
-	f, err := elf.Open(path)
+	f, err := openELF(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading ELF %s: %w", sanitize(path), err)
 	}

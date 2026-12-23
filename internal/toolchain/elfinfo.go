@@ -56,7 +56,7 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	if err := checkELF(path); err != nil {
 		return nil, err
 	}
-	f, err := elf.Open(path)
+	f, err := openELF(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading ELF %s: %w", sanitize(path), err)
 	}
@@ -202,7 +202,7 @@ func (e *ELFInfo) ImportAt(slot uint64) (string, bool) {
 
 // gotImports reads the GLOB_DAT and JMP_SLOT relocations against .dynsym, up to
 // relocMax bytes of them: a hostile file can declare thousands of sections over
-// the same data, or compressed ones that expand without limit.
+// the same data.
 func gotImports(f *elf.File) map[uint64]string {
 	// Both types are 6 and 7 on x86-64 and i386.
 	if f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_386 {
@@ -219,9 +219,7 @@ func gotImports(f *elf.File) map[uint64]string {
 			int(s.Link) >= len(f.Sections) || f.Sections[s.Link].Type != elf.SHT_DYNSYM {
 			continue
 		}
-		// Size is the decompressed size, except for .zdebug* names, where Data
-		// takes it from the section's own header. No relocation section is so named.
-		if s.Size > left || strings.HasPrefix(s.Name, ".zdebug") {
+		if s.Size > left {
 			continue
 		}
 		left -= s.Size
