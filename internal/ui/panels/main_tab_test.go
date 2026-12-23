@@ -1,6 +1,8 @@
 package panels
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -334,5 +336,262 @@ func TestDisasmTabScrollsIntoView(t *testing.T) {
 	ts.command(app.CmdToggleDisasmMain)
 	if !slices.Contains(labels(&ts.router), "Disassembly") {
 		t.Fatal("the Disassembly tab is off screen")
+	}
+}
+
+// workspaceDisasm has a.s (active) and b.s open, and the disassembly in front.
+func workspaceDisasm(t *testing.T) (*testShell, string) {
+	t.Helper()
+	ts := openedBinary(t)
+	dir := t.TempDir()
+	for _, name := range []string{"a.s", "b.s"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(".globl _start\n_start:\n\tnop\n\tnop\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ts.ctrl.OpenFolder(dir)
+	waitUntilTrue(t, "folder open", func() bool { ts.frame(); return ts.ctrl.Snapshot().WorkspaceRoot != "" })
+	for _, tab := range ts.ctrl.Snapshot().Tabs {
+		ts.ctrl.CloseTab(tab.ID)
+	}
+	for _, name := range []string{"b.s", "a.s"} {
+		if err := ts.ctrl.OpenFile(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tab := range ts.ctrl.Snapshot().Tabs {
+		if tab.ID != "a.s" && tab.ID != "b.s" {
+			ts.ctrl.CloseTab(tab.ID)
+		}
+	}
+	ts.frame()
+	ts.command(app.CmdToggleDisasmMain)
+	if snap := ts.ctrl.Snapshot(); len(snap.Tabs) != 2 || snap.ActiveTabID != "a.s" || !ts.shell.disasmFront {
+		t.Fatalf("tabs %+v, active %q, front %v", snap.Tabs, snap.ActiveTabID, ts.shell.disasmFront)
+	}
+	return ts, dir
+}
+
+func TestSourceComesToFront(t *testing.T) {
+	for name, act := range map[string]func(*testing.T, *testShell){
+		"active tab":             func(_ *testing.T, ts *testShell) { ts.clickLabel("a.s", 0) },
+		"other tab":              func(_ *testing.T, ts *testShell) { ts.clickLabel("b.s", 0) },
+		"explorer, active file":  func(_ *testing.T, ts *testShell) { ts.shell.explorer.rowBtns["a.s"].Click() },
+		"explorer, other file":   func(_ *testing.T, ts *testShell) { ts.shell.explorer.rowBtns["b.s"].Click() },
+		"new tab":                func(_ *testing.T, ts *testShell) { ts.command(app.CmdTabNew) },
+		"new scratchpad":         func(_ *testing.T, ts *testShell) { ts.command(app.CmdNewScratchpad) },
+		"location, active file":  func(_ *testing.T, ts *testShell) { ts.ctrl.RevealLocation("a.s", 3, 1) },
+		"location, another file": func(_ *testing.T, ts *testShell) { ts.ctrl.RevealLocation("b.s", 3, 1) },
+		"new file": func(_ *testing.T, ts *testShell) {
+			e := ts.shell.explorer
+			e.RequestNewFile(ts.ctrl.Snapshot())
+			e.submitPrompt(ts.ctrl, "c.s")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, _ := workspaceDisasm(t)
+			act(t, ts)
+			for range 4 {
+				ts.frame()
+			}
+			if s := ts.shell; s.disasmFront || !s.disasmMain {
+				t.Fatalf("front %v, main %v", s.disasmFront, s.disasmMain)
+			}
+			if ts.focused(&ts.shell.mainFocus) {
+				t.Fatal("focus stays on the hidden disassembly")
+			}
+		})
+	}
+}
+
+func TestRevealBehindDisasmReachesEditor(t *testing.T) {
+	ts, _ := workspaceDisasm(t)
+	ts.ctrl.RevealLocation("a.s", 3, 1)
+	for range 4 {
+		ts.frame()
+	}
+	if line, _ := ts.shell.editor.CaretPos(); line != 2 || !ts.focused(ts.shell.editor) {
+		t.Fatalf("caret line %d, editor focused %v", line, ts.focused(ts.shell.editor))
+	}
+}
+
+func TestDisasmStaysInFront(t *testing.T) {
+	for name, act := range map[string]func(*testing.T, *testShell, string){
+		"stop in another file": func(t *testing.T, ts *testShell, dir string) {
+			ts.startDebugSession()
+			snap := liveSnap(0x401005)
+			snap.File, snap.Line = filepath.Join(dir, "b.s"), 3
+			pushStop(t, ts, snap, len(ts.ctrl.Snapshot().History)+1)
+			waitUntilTrue(t, "b.s active", func() bool { ts.frame(); return ts.ctrl.Snapshot().ActiveTabID == "b.s" })
+		},
+		"background tab closed": func(_ *testing.T, ts *testShell, _ string) { ts.clickLabel("b.s", tabCloseDx) },
+		"active tab closed":     func(_ *testing.T, ts *testShell, _ string) { ts.clickLabel("a.s", tabCloseDx) },
+		"file renamed": func(t *testing.T, ts *testShell, _ string) {
+			if err := ts.ctrl.RenameFile("a.s", "c.s"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"build": func(_ *testing.T, ts *testShell, _ string) { ts.ctrl.RunBuildAndExec(ts.shell.editor.Text()) },
+		"binary from the explorer": func(t *testing.T, ts *testShell, dir string) {
+			exe, err := os.ReadFile(ts.ctrl.Snapshot().Analysis.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "prog"), exe, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ts.command(app.CmdRefreshWorkspace)
+			waitUntilTrue(t, "prog listed", func() bool { ts.frame(); return ts.shell.explorer.rowBtns["prog"] != nil })
+			ts.shell.explorer.rowBtns["prog"].Click()
+			ts.frame()
+			waitAnalysis(t, ts.ctrl)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ts, dir := workspaceDisasm(t)
+			act(t, ts, dir)
+			for range 4 {
+				ts.frame()
+			}
+			if !ts.shell.disasmFront {
+				t.Fatal("the source came to the front")
+			}
+		})
+	}
+}
+
+func TestLessonStepAndFront(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	ts.command(app.CmdToggleDisasmMain)
+	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
+	step := func(n int) {
+		t.Helper()
+		waitUntilTrue(t, "lesson step", func() bool {
+			ts.frame()
+			tut := ts.ctrl.Snapshot().Tutorial
+			return tut.Active != nil && tut.Active.Step == n
+		})
+		ts.frame()
+	}
+	step(0) // its target is the editor
+	if s.disasmFront {
+		t.Fatal("a step about the editor leaves it hidden")
+	}
+	ts.command(app.CmdFocusDisassembly)
+	if !s.disasmFront {
+		t.Fatal("the same step hides the disassembly again")
+	}
+	ts.ctrl.LessonGoto(1) // the console
+	step(1)
+	if !s.disasmFront {
+		t.Fatal("a step about the console hides the disassembly")
+	}
+}
+
+// A reveal in a file that could not be opened is never applied. It must not
+// send the user back to the source each time the disassembly is shown.
+func TestOldRevealDoesNotBounce(t *testing.T) {
+	ts := openedBinary(t)
+	ts.ctrl.RevealLocation("missing.s", 1, 1)
+	ts.frame()
+	if snap := ts.ctrl.Snapshot(); snap.Reveal.Seq == ts.shell.revealSeq {
+		t.Skip("the reveal was applied or dropped")
+	}
+	ts.command(app.CmdToggleDisasmMain)
+	for range 3 {
+		ts.frame()
+	}
+	if !ts.shell.disasmFront {
+		t.Fatal("an old reveal brought the source back")
+	}
+}
+
+func TestShowSourceWhenDocked(t *testing.T) {
+	ts, _ := workspaceDisasm(t)
+	ts.command(app.CmdToggleDisasmMain)
+	ts.focus(ts.shell.editor)
+	ts.command(app.CmdFind)
+	in := &ts.shell.findBar.findInput
+	if !ts.focused(in) {
+		t.Fatal("find bar not focused")
+	}
+	ts.press(key.NameTab, key.ModCtrl)
+	ts.frame()
+	if ts.shell.focusEditor || !ts.focused(in) {
+		t.Fatal("Ctrl+Tab took the focus from the find bar")
+	}
+}
+
+func TestTabCyclingIncludesDisasm(t *testing.T) {
+	ts, _ := workspaceDisasm(t) // the strip is b.s, a.s, Disassembly
+	at := func() string {
+		if ts.shell.disasmFront {
+			return "disassembly"
+		}
+		return ts.ctrl.Snapshot().ActiveTabID
+	}
+	for _, c := range []struct {
+		mods key.Modifiers
+		want []string
+	}{
+		{key.ModCtrl, []string{"b.s", "a.s", "disassembly", "b.s"}},
+		{key.ModCtrl | key.ModShift, []string{"disassembly", "a.s", "b.s", "disassembly"}},
+	} {
+		for i, want := range c.want {
+			ts.press(key.NameTab, c.mods)
+			ts.frame()
+			ts.frame()
+			if got := at(); got != want {
+				t.Fatalf("%v press %d: %s, want %s", c.mods, i+1, got, want)
+			}
+		}
+	}
+	if !ts.focused(&ts.shell.mainFocus) {
+		t.Fatal("cycling to the disassembly does not focus it")
+	}
+}
+
+func TestCtrlWDocks(t *testing.T) {
+	ts, _ := workspaceDisasm(t)
+	ts.press("W", key.ModCtrl)
+	ts.frame()
+	if n := len(ts.ctrl.Snapshot().Tabs); ts.shell.disasmMain || n != 2 {
+		t.Fatalf("main %v, %d source tabs", ts.shell.disasmMain, n)
+	}
+	ts.command(app.CmdToggleDisasmMain)
+	ts.clickLabel("a.s", 0)
+	ts.press("W", key.ModCtrl)
+	ts.frame()
+	if n := len(ts.ctrl.Snapshot().Tabs); !ts.shell.disasmMain || n != 1 {
+		t.Fatalf("source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
+	}
+}
+
+func TestEscapeInMainDisasm(t *testing.T) {
+	ts := mainDisasm(t)
+	s := ts.shell
+	ts.command(app.CmdBinaryGraph)
+	waitGraph(t, ts.ctrl)
+	escape := func() { ts.press(key.NameEscape, 0); ts.frame(); ts.frame() }
+
+	ts.focus(&s.regFocus)
+	escape()
+	if !s.disasmFront || !ts.focused(&s.cfg.tag) {
+		t.Fatalf("from Registers: front %v, graph focused %v", s.disasmFront, ts.focused(&s.cfg.tag))
+	}
+	s.palette.Open()
+	ts.frame()
+	escape()
+	if s.palette.IsOpen() || s.binaryView != viewGraph {
+		t.Fatalf("palette open %v, view %d", s.palette.IsOpen(), s.binaryView)
+	}
+	escape()
+	if s.binaryView != viewListing || !s.disasmFront || !ts.focused(&s.mainFocus) {
+		t.Fatalf("from the graph: view %d, front %v", s.binaryView, s.disasmFront)
+	}
+	escape()
+	if s.disasmFront || !s.disasmMain || !ts.focused(s.editor) {
+		t.Fatalf("from the listing: front %v, main %v, editor focused %v", s.disasmFront, s.disasmMain, ts.focused(s.editor))
 	}
 }

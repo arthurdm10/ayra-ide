@@ -209,8 +209,10 @@ type Shell struct {
 	memList      widget.List
 
 	// Disassembly inspector controls
-	disasmMain      bool                     // the panel is a tab of the main panel, not of the inspector
-	disasmFront     bool                     // that tab is in front of the source; implies disasmMain
+	disasmMain      bool   // the panel is a tab of the main panel, not of the inspector
+	disasmFront     bool   // that tab is in front of the source; implies disasmMain
+	seenReveal      uint64 // the last Reveal.Seq seen, applied to the editor or not
+	seenStep        lessonStep
 	stripAction     components.TabActionKind // a click on that tab, for the next frame
 	btnDisasmPlace  widget.Clickable         // Open in main, or Dock
 	btnDisasmCopy   widget.Clickable
@@ -542,7 +544,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	modalOpen := s.modalOpen(snap)
 	disableBg := wasModalOpen || modalOpen
 	// Views and tabs also change while the window is laid out.
-	defer func() { s.syncGraphView(snap) }()
+	defer func() {
+		s.syncGraphView(snap)
+		if s.focusEditor && !s.modalOpen(snap) {
+			gtx.Execute(op.InvalidateCmd{}) // the next frame moves the focus
+		}
+	}()
 	return layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			if disableBg {
@@ -648,6 +655,7 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 		s.applyFindDecorations()
 	}
 	s.syncLiveSelection(snap)
+	s.syncMainTab(snap)
 	return snap, s.th
 }
 
@@ -782,6 +790,10 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			case s.explorerPromptOpen():
 				s.explorer.ClosePrompt()
+			case s.disasmFront && s.lastPanel == panelEditor && s.cfg.active:
+				s.escapeGraph(gtx, snap)
+			case s.disasmFront && s.lastPanel == panelEditor:
+				s.showSource()
 			default:
 				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			}
@@ -954,9 +966,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if id == app.CmdTabPrev {
 			step = -1
 		}
-		cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID })
-		next := snap.Tabs[((cur+step)%len(snap.Tabs)+len(snap.Tabs))%len(snap.Tabs)]
-		return s.ctrl.SelectTab(next.ID)
+		return s.cycleTab(gtx, snap, step)
 	case app.CmdSettingsToggle:
 		s.settings.Toggle()
 	case app.CmdTutorialOpen:
@@ -1029,6 +1039,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if snap.Assembler == toolchain.KindNASM {
 			tplID = "nasm-scratch"
 		}
+		s.showSource()
 		s.ctrl.NewScratchTab(tplID)
 	case app.CmdSetNextInstruction:
 		line0, _ := s.editor.CaretPos()
@@ -1133,6 +1144,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if s.explorerPromptOpen() {
 			return false
 		}
+		if s.disasmFront {
+			s.moveDisasm(gtx, false)
+			return false
+		}
 		// Refresh even when the close is held back, so the
 		// unsaved-changes prompt opens on this frame.
 		s.ctrl.CloseTab(snap.ActiveTabID)
@@ -1140,6 +1155,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if s.explorerPromptOpen() {
 			return false
 		}
+		s.showSource()
 		s.ctrl.NewScratchTab("")
 	case app.CmdGotoDefinition:
 		caret, _ := s.editor.Selection()
@@ -1500,7 +1516,12 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 	return s.explorerSplit.Layout(gtx, s.th,
 		func(gtx layout.Context) layout.Dimensions {
 			return s.panelFrame(gtx, panelExplorer, s.explorer.activeList(), func(gtx layout.Context) layout.Dimensions {
-				return s.explorer.Layout(gtx, s.ctrl, s.th, snap)
+				dims := s.explorer.Layout(gtx, s.ctrl, s.th, snap)
+				if s.explorer.openedSource {
+					s.explorer.openedSource = false
+					s.showSource()
+				}
+				return dims
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {

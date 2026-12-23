@@ -1,6 +1,8 @@
 package panels
 
 import (
+	"slices"
+
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/ui/components"
@@ -54,6 +56,66 @@ func (s *Shell) showDisasm() {
 	}
 	s.clearHover()
 	s.sigHelpActive = false
+}
+
+// lessonStep identifies the lesson step on display.
+type lessonStep struct {
+	title string
+	step  int
+}
+
+// showSource brings the source in front of the disassembly, whose tab stays open.
+func (s *Shell) showSource() {
+	if !s.disasmFront {
+		return
+	}
+	s.disasmFront = false
+	if s.lastPanel == panelEditor {
+		s.focusEditor = true // what had the focus is no longer drawn
+	}
+}
+
+// syncMainTab brings the source to the front when the user navigated to a place
+// in it, or reached a lesson step about it. The active source tab says neither: a
+// debug stop in another file changes it too.
+func (s *Shell) syncMainTab(snap app.StateSnapshot) {
+	if snap.Reveal.Seq != s.seenReveal {
+		s.seenReveal = snap.Reveal.Seq
+		s.showSource()
+	}
+	var step lessonStep
+	target := ""
+	if snap.Tutorial != nil && snap.Tutorial.Active != nil {
+		a := snap.Tutorial.Active
+		step, target = lessonStep{a.Title, a.Step}, a.FocusTarget
+	}
+	if step != s.seenStep {
+		s.seenStep = step
+		if target == "editor" {
+			s.showSource()
+		}
+	}
+}
+
+// cycleTab selects the tab step places from the one in front. The disassembly,
+// while it is in the main panel, comes after the source tabs.
+func (s *Shell) cycleTab(gtx layout.Context, snap app.StateSnapshot, step int) bool {
+	n := len(snap.Tabs)
+	cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID })
+	if s.disasmFront {
+		cur = n
+	}
+	if s.disasmMain {
+		n++
+	}
+	next := ((cur+step)%n + n) % n
+	if next == len(snap.Tabs) {
+		s.showDisasm()
+		s.focusPanel(gtx, panelEditor)
+		return false
+	}
+	s.showSource()
+	return s.ctrl.SelectTab(snap.Tabs[next].ID)
 }
 
 // focusDisasm shows the disassembly and focuses tag, one of its targets.
@@ -134,6 +196,8 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 	}
 	switch act.Kind {
 	case components.TabSelect:
+		s.showSource()
+		gtx.Execute(op.InvalidateCmd{})
 		if s.ctrl.SelectTab(act.ID) {
 			snap, _ = s.refreshState()
 		}
@@ -142,6 +206,7 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 			snap, _ = s.refreshState()
 		}
 	case components.TabNew:
+		s.showSource()
 		s.ctrl.NewScratchTab("")
 		snap, _ = s.refreshState()
 	}

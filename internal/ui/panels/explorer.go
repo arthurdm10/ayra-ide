@@ -88,7 +88,10 @@ type ExplorerPanel struct {
 	collapsed   map[string]bool
 	rowBtns     map[string]*widget.Clickable
 	visibleRows []explorerRow
-	lastRoot    string
+	// openedSource is set when the user opened or created a source file, until the
+	// shell has shown it.
+	openedSource bool
+	lastRoot     string
 
 	mode        explorerMode
 	input       widget.Editor
@@ -613,6 +616,7 @@ func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
 			e.inlineErr = err.Error()
 			return
 		}
+		e.openedSource = true
 		e.ClosePrompt()
 	case explorerModeRename:
 		if value == "" {
@@ -736,6 +740,8 @@ func (e *ExplorerPanel) syncAndHandleRows(gtx layout.Context, ctrl *app.Controll
 				e.inlineErr = err.Error()
 			} else {
 				e.inlineErr = ""
+				// An executable went to the disassembly instead.
+				e.openedSource = ctrl.Snapshot().ActiveTabID == row.node.RelPath
 			}
 		}
 	}
