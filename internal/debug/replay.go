@@ -103,18 +103,6 @@ func (s *gdbSession) attachReplay(ctx context.Context, rrPath, trace, tty string
 	if _, err := s.conn.command(ctx, "-target-select extended-remote "+addr); err != nil {
 		return fmt.Errorf("attach to rr replay: %w", err)
 	}
-	for _, pos := range []struct {
-		reg string
-		dst *uint64
-	}{{"$pc", &s.startRIP}, {"$rsp", &s.startRSP}} {
-		rec, err := s.conn.command(ctx, `-data-evaluate-expression "(unsigned long)`+pos.reg+`"`)
-		if err == nil {
-			*pos.dst, err = strconv.ParseUint(extractField(rec.Line, "value"), 0, 64)
-		}
-		if err != nil {
-			return fmt.Errorf("read the start of the recording: %w", err)
-		}
-	}
 	if err := s.readStartState(ctx); err != nil {
 		return fmt.Errorf("read the start of the recording: %w", err)
 	}
@@ -130,10 +118,11 @@ func (s *gdbSession) attachReplay(ctx context.Context, rrPath, trace, tty string
 	return nil
 }
 
-// readStartState sets startCond, which compares every general register and the
-// flags with their values now: a program that jumps back to its entry point is
-// there with the same $rip and $rsp without being at the start.
+// readStartState sets startRegs to every general register and the flags, and
+// startCond to a GDB condition that compares them: a program that jumps back to
+// its entry point is there with the same $rip and $rsp without being at the start.
 func (s *gdbSession) readStartState(ctx context.Context) error {
+	s.startRegs = make(map[string]uint64)
 	var cond []string
 	for _, reg := range append(slices.Clone(displayRegOrder), "eflags") {
 		expr := "(long)$" + reg
@@ -144,10 +133,26 @@ func (s *gdbSession) readStartState(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		cond = append(cond, "("+expr+") == "+extractField(rec.Line, "value"))
+		v, err := strconv.ParseInt(extractField(rec.Line, "value"), 0, 64)
+		if err != nil {
+			return err
+		}
+		s.startRegs[reg] = uint64(v)
+		cond = append(cond, fmt.Sprintf("(%s) == %d", expr, v))
 	}
 	s.startCond = strings.Join(cond, " && ")
 	return nil
+}
+
+// atRecordingStart reports whether snap has the registers and flags of the start
+// of the recording. Call it holding gatherMu, once prevFlag is of the same stop.
+func (s *gdbSession) atRecordingStart(snap *Snapshot) bool {
+	for _, r := range snap.Registers {
+		if r.Value != s.startRegs[strings.ToLower(r.Name)] {
+			return false
+		}
+	}
+	return s.prevFlag == s.startRegs["eflags"]
 }
 
 // guardStart makes a backward run stop at the start of the recording. GDB
@@ -159,7 +164,7 @@ func (s *gdbSession) readStartState(ctx context.Context) error {
 func (s *gdbSession) guardStart() error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -c %s *%#x", miQuote(s.startCond), s.startRIP))
+	rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -c %s *%#x", miQuote(s.startCond), s.startRegs["rip"]))
 	if err != nil {
 		return fmt.Errorf("guard the start of the recording: %w", err)
 	}
@@ -329,8 +334,8 @@ func (s *gdbSession) noteReplayStop(snap *Snapshot, stoppedLine string, republis
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 	// GDB does not always say a reverse command reached the start, so compare
-	// the position too.
-	atStart := (s.lastExecReverse || republish) && snap.RIP == s.startRIP && snap.RSP == s.startRSP ||
+	// the state too.
+	atStart := (s.lastExecReverse || republish) && s.atRecordingStart(snap) ||
 		s.lastExecReverse && s.atHistoryStart
 	s.atHistoryEnd = reason == "replay-end"
 	s.atHistoryStart = atStart || reason == "entry"

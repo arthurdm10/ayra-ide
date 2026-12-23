@@ -395,6 +395,10 @@ func TestRRReplayStopAtMain(t *testing.T) {
 		}
 	case <-time.After(300 * time.Millisecond):
 	}
+	// The recording starts in the dynamic loader.
+	if snap = rrDo(t, ch, eng.ReverseContinue); snap.StopReason != "no-history" || !snap.Record.AtHistoryStart {
+		t.Fatalf("reverse from main = %q %+v, want the start", snap.StopReason, snap.Record)
+	}
 }
 
 func TestRRReplayOutputGoesToTTY(t *testing.T) {
@@ -650,10 +654,9 @@ func TestRRSkippedBreakpointBackwardToTheStart(t *testing.T) {
 	}
 }
 
-// A program that jumps back to _start passes the address where the recording
-// starts, with the same stack pointer, without being at the start.
-func TestRRLogBackwardThroughLoopToEntry(t *testing.T) {
-	const src = `.intel_syntax noprefix
+// rrLoopToEntry passes the address where the recording starts, with the same
+// stack pointer, without being at the start.
+const rrLoopToEntry = `.intel_syntax noprefix
 .data
 .global counter
 counter: .quad 0
@@ -667,9 +670,11 @@ _start:
     xor edi, edi
     syscall
 `
-	eng, spec := rrFixture(t, src, "", false)
+
+func TestRRLogBackwardThroughLoopToEntry(t *testing.T) {
+	eng, spec := rrFixture(t, rrLoopToEntry, "", false)
 	ch, entry := rrStart(t, eng, spec)
-	bp := Breakpoint{File: entry.File, Line: lineOf(t, src, "second"), LogMessage: "n={*(long*)&counter:d}"}
+	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrLoopToEntry, "second"), LogMessage: "n={*(long*)&counter:d}"}
 	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
 		t.Fatalf("SetBreakpoints: %v", err)
 	}
@@ -683,6 +688,33 @@ _start:
 	wantRRStart(t, snap, entry)
 	if n, err := eng.ReadMemory(counterAddr(t, eng), 8); err != nil || !bytes.Equal(n, make([]byte, 8)) {
 		t.Fatalf("counter at the start = %v, %v, want 0", n, err)
+	}
+}
+
+func TestRRLaterPassOverEntryIsNotTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrLoopToEntry, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	first := lineOf(t, rrLoopToEntry, "first")
+
+	for range 4 { // inc, cmp, jne, inc
+		rrDo(t, ch, eng.StepInstruction)
+	}
+	wantAt(t, rrDo(t, ch, eng.ReverseStepInstruction), "end-stepping-range", first)
+
+	if err := eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: first}}); err != nil {
+		t.Fatalf("SetBreakpoints: %v", err)
+	}
+	for rrDo(t, ch, eng.Continue).StopReason != "replay-end" {
+	}
+	for _, want := range []byte{2, 1, 0} {
+		snap := rrDo(t, ch, eng.ReverseContinue)
+		n, err := eng.ReadMemory(counterAddr(t, eng), 1)
+		if err != nil || n[0] != want || snap.Record.AtHistoryStart != (want == 0) {
+			t.Fatalf("counter = %v (%v), at start = %v; want counter %d", n, err, snap.Record.AtHistoryStart, want)
+		}
+	}
+	if err := eng.ReverseContinue(); !errors.Is(err, ErrNoHistory) {
+		t.Fatalf("reverse at the start = %v, want ErrNoHistory", err)
 	}
 }
 

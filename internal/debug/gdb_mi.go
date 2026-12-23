@@ -162,15 +162,14 @@ type gdbSession struct {
 	wedged atomic.Bool
 
 	// Replay sessions (LaunchSpec.ReplayTrace). replay and stopAtMain never
-	// change. startRIP and startRSP are the start of the recording, written by
-	// Start before it closes startKnown; atHistoryEnd is guarded by recordMu.
+	// change. startRegs and startCond describe the start of the recording, written
+	// by Start before it closes startKnown; atHistoryEnd is guarded by recordMu.
 	replay       bool
 	stopAtMain   bool
 	startKnown   chan struct{}
-	startRIP     uint64
-	startRSP     uint64
-	startCond    string // true only at the start; written with startRIP
-	startGuard   string // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
+	startRegs    map[string]uint64 // displayRegOrder names and "eflags"
+	startCond    string            // GDB condition that holds only at the start
+	startGuard   string            // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
 	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
 	rrPipes      []*os.File // read ends of rr's output, drained by rrIO
