@@ -72,6 +72,25 @@ func FormatRegisterValue(v uint64, fmtMode RegisterFormat) string {
 	}
 }
 
+// FormatTraceValue formats a trace cell bits wide: signed at that width in
+// DEC, unpadded in every format. A 1-bit value is a flag and has no sign.
+func FormatTraceValue(v uint64, bits int, f RegisterFormat) string {
+	switch f {
+	case RegFmtDec:
+		if bits > 1 {
+			shift := 64 - bits
+			return strconv.FormatInt(int64(v<<shift)>>shift, 10)
+		}
+		return strconv.FormatUint(v, 10)
+	case RegFmtUint:
+		return strconv.FormatUint(v, 10)
+	case RegFmtBin:
+		return "0b" + strconv.FormatUint(v, 2)
+	default:
+		return fmt.Sprintf("0x%X", v)
+	}
+}
+
 // FormatRegistersText renders RFLAGS, any active Branch Explainer, and all
 // registers as deterministic plain text suitable for clipboard export or
 // headless snapshots.

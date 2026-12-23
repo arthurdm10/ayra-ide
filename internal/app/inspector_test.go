@@ -51,6 +51,31 @@ func TestRegisterFormatCycleAndFormatting(t *testing.T) {
 	}
 }
 
+func TestFormatTraceValue(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		v    uint64
+		bits int
+		f    RegisterFormat
+		want string
+	}{
+		{0xfffffff9, 32, RegFmtDec, "-7"},
+		{0xfffffff9, 32, RegFmtHex, "0xFFFFFFF9"},
+		{0xfffffff9, 32, RegFmtUint, "4294967289"},
+		{0xff, 8, RegFmtDec, "-1"},
+		{0xff, 8, RegFmtUint, "255"},
+		{1, 1, RegFmtDec, "1"},
+		{^uint64(0), 64, RegFmtDec, "-1"},
+		{5, 64, RegFmtBin, "0b101"},
+		{0, 64, RegFmtHex, "0x0"},
+	} {
+		if got := FormatTraceValue(tc.v, tc.bits, tc.f); got != tc.want {
+			t.Errorf("FormatTraceValue(%#x, %d, %v) = %q, want %q", tc.v, tc.bits, tc.f, got, tc.want)
+		}
+	}
+}
+
 func TestStepDeltaLogAppendedOnStop(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
