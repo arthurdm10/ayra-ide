@@ -45,13 +45,12 @@ func TestTutorialHighlightsClear(t *testing.T) {
 	ts.frame()
 
 	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
-	waitUntilTrue(t, "lesson active", func() bool {
+	// Wait on what the shell applied, not on the controller: the lesson can
+	// become active after a frame took its snapshot.
+	waitUntilTrue(t, "active tutorial highlights applied", func() bool {
 		ts.frame()
-		return ts.ctrl.Snapshot().Tutorial.Active != nil
+		return s.tutorialPtr != nil && s.tutorialPtr.Active != nil
 	})
-	if got := s.tutorialPtr; got == nil || got.Active == nil {
-		t.Fatal("expected active tutorial highlights applied")
-	}
 
 	other := t.TempDir()
 	ts.ctrl.OpenFolder(other)
