@@ -35,7 +35,7 @@ type ELFInfo struct {
 	Type, Machine string // "EXEC", "DYN" or "REL"; "EM_X86_64"
 	Class         int    // 32 or 64
 	Entry         uint64
-	PIE           bool // DYN with an interpreter or DF_1_PIE; a shared library is false
+	PIE           bool // DYN with an interpreter or DF_1_PIE; a shared library without an interpreter is false
 	Dynamic       bool // has an interpreter
 	Stripped      bool // no .symtab
 	Sections      []ELFSection
@@ -200,7 +200,9 @@ func (e *ELFInfo) ImportAt(slot uint64) (string, bool) {
 	return name, ok
 }
 
-// gotImports reads the GLOB_DAT and JMP_SLOT relocations against .dynsym.
+// gotImports reads the GLOB_DAT and JMP_SLOT relocations against .dynsym, up to
+// relocMax bytes of them: a hostile file can declare thousands of sections over
+// the same data, or compressed ones that expand without limit.
 func gotImports(f *elf.File) map[uint64]string {
 	// Both types are 6 and 7 on x86-64 and i386.
 	if f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_386 {
@@ -211,11 +213,16 @@ func gotImports(f *elf.File) map[uint64]string {
 		return nil
 	}
 	imports := map[uint64]string{}
+	left := uint64(relocMax)
 	for _, s := range f.Sections {
 		if s.Type != elf.SHT_RELA && s.Type != elf.SHT_REL || //nolint:misspell // ELF's "relocation with addend"
 			int(s.Link) >= len(f.Sections) || f.Sections[s.Link].Type != elf.SHT_DYNSYM {
 			continue
 		}
+		if s.Size > left { // Size is the decompressed size
+			continue
+		}
+		left -= s.Size
 		data, err := s.Data()
 		if err != nil {
 			continue
@@ -249,6 +256,7 @@ func gotImports(f *elf.File) map[uint64]string {
 
 const (
 	ehFrameMax = 16 << 20
+	relocMax   = 16 << 20 // all relocation sections together
 	// ehPCRel32 is DW_EH_PE_pcrel|DW_EH_PE_sdata4, what GNU as and gcc write.
 	ehPCRel32 = 0x1b
 )

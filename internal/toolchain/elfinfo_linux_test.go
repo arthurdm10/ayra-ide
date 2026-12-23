@@ -243,3 +243,34 @@ func TestELFInfoImportAt(t *testing.T) {
 		t.Errorf("ImportAt off slot = %q", name)
 	}
 }
+
+// A relocation section past the read budget is skipped, however valid: thousands
+// of headers can point at the same bytes, and compressed ones expand.
+func TestELFInfoImportAtBounded(t *testing.T) {
+	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
+	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
+		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
+	f, err := elf.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Type == elf.SHT_RELA }) //nolint:misspell // ELF name
+	if i < 0 {
+		t.Fatal("no relocation section")
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Grow the section, and the file under it, so that it still reads cleanly.
+	header := binary.LittleEndian.Uint64(b[0x28:]) + uint64(i)*64
+	binary.LittleEndian.PutUint64(b[header+0x20:], relocMax+f.Sections[i].Size)
+	big := exe + ".big"
+	if err := os.WriteFile(big, append(b, make([]byte, relocMax+f.Sections[i].Size)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if e := readELF(t, big); len(e.imports) != 0 {
+		t.Errorf("imports = %v", e.imports)
+	}
+}

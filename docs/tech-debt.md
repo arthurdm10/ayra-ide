@@ -184,5 +184,5 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `sectionAt`).
 - **What was done (Milestone 14):** `.eh_frame` is read only with the `0x1b` pointer encoding (what GNU `as` and `gcc` write), and a lookup by address alone picks the first code section containing it.
-- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `SymbolAt` and `FuncRange` answer for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations.
+- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `SymbolAt` and `FuncRange` answer for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name.
 - **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.
