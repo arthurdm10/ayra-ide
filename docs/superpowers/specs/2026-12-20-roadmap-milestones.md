@@ -213,6 +213,7 @@ Placed last for now; it depends only on shipped milestones and can move earlier.
 Depends only on shipped milestones, so it can move earlier. Plan: [2026-12-22-milestone-14-binary-analysis.md](../plans/2026-12-22-milestone-14-binary-analysis.md).
 * **Static disassembler for any ELF file** through `objdump`: the last build or an opened binary, in the Disasm tab and as `--disasm`, with go-to symbol or address and follow for `call` and `jmp`.
 * **Analysis views:** overview with hardening flags, symbols, strings, cross-references and search.
+* **Control-flow graph** of one function at a time, x86 only, with indirect jumps marked as unknown.
 * **Debug the opened binary**, including stripped and PIE files, after an explicit confirmation; x86-64 only.
 
 ---
