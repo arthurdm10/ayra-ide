@@ -2,6 +2,10 @@
 
 Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
 
+## Debugging an opened binary
+
+**Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.
+
 ## Record and Replay (rr)
 
 `Record and Replay (rr)` in the Command Palette (`Ctrl+Shift+P`), available when no debug session is active, builds the program, runs it once under [rr](https://rr-project.org), and debugs that recording. Use it instead of `Rec` when you need to go back further than `Rec`'s 200,000-instruction cap, to see the same run with the same input every time, or to Reverse Continue from a bad value to the write that a watchpoint catches.

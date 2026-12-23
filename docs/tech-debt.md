@@ -278,3 +278,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
 - **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. The ABI checker stays off after the hop, without saying so.
 - **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
+
+## Leaving the file collapses the expanded graph
+
+- **Where:** `internal/ui/panels/cfg_view.go` (`syncGraphView`).
+- **What was done (Milestone 14, Task 10):** while a binary session is paused outside the file, the Disasm tab shows the live window, so the graph is closed as it is for any other view. An expanded graph returns to the inspector and is not expanded again when the program comes back.
+- **Ceiling:** stepping into a library from the expanded graph costs one press of Expand.
+- **Upgrade path:** remember the expanded state for the length of the session.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 
 	"asm-ide/internal/app"
@@ -28,6 +29,18 @@ type staticRow struct {
 	click  widget.Clickable // select
 	follow widget.Clickable // go to Target or Ref
 	item   int              // what a result row shows, when index is its position
+	bp     widget.Clickable // toggle the breakpoint of an opened binary
+	run    widget.Clickable // run to here, while its session is paused
+	setPC  widget.Clickable // move the program counter here, likewise
+}
+
+// staticMarks is what a row of the static listing shows about debugging.
+type staticMarks struct {
+	gutter  bool // an opened binary: the breakpoint column
+	session bool // its debug session: the column of the current instruction
+	bp      bool // a breakpoint is set here
+	rip     bool // this is the current instruction
+	actions bool // the session is paused inside the file: run to and set PC
 }
 
 // staticRowPool must exceed the rows any window can show at once.
@@ -52,10 +65,20 @@ func pooledRow(pool *[]staticRow, i int) *staticRow {
 }
 
 // staticDisasmShown reports whether the Disasm tab shows the static listing
-// rather than the live window of a debug session.
+// rather than the live window of a debug session. A session of the opened binary
+// keeps the listing for as long as it can show where the program is.
 func staticDisasmShown(snap app.StateSnapshot) bool {
 	a := &snap.Analysis
+	if snap.BinaryDebug {
+		return a.Listing != nil && !outsideBinary(snap)
+	}
 	return snap.DebugState == app.DebugIdle && (a.Listing != nil || a.Err != "" || a.Busy)
+}
+
+// outsideBinary reports a binary session whose current instruction is not in the
+// listing: a library, the loader, or a file that changed since the launch.
+func outsideBinary(snap app.StateSnapshot) bool {
+	return snap.BinaryDebug && !snap.BinaryPCInside && snap.Debug.RIP != 0
 }
 
 // syncStaticListing starts over for another file, and drops the rows of a
@@ -168,13 +191,31 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 			gtx.Execute(key.FocusCmd{Tag: &s.subFocus}) // for the arrows and Enter
 			gtx.Execute(op.InvalidateCmd{})
 		}
-		// The button lies on the row, so its click is also a row click.
+		// The buttons lie on the row, so their clicks are also row clicks.
 		if r.follow.Clicked(gtx) {
 			s.ctrl.FollowInsn(i)
 			gtx.Execute(op.InvalidateCmd{})
 		}
+		if a.Listing == nil || i >= len(a.Listing.Insns) {
+			continue
+		}
+		addr := a.Listing.Insns[i].Addr
+		if r.bp.Clicked(gtx) {
+			s.ctrl.ToggleBinaryBreakpoint(addr)
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		if r.run.Clicked(gtx) {
+			s.ctrl.RunToAddress(addr + snap.BinaryLoadBias)
+		}
+		if r.setPC.Clicked(gtx) {
+			s.ctrl.SetNextInstruction(addr + snap.BinaryLoadBias)
+		}
 	}
 	s.staticShownRows = s.staticShownRows[:0]
+	if s.btnDebugBinary.Clicked(gtx) {
+		s.ctrl.DebugBinary(false)
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	if s.btnContinueList.Clicked(gtx) {
 		s.ctrl.ContinueListing()
 	}
@@ -221,7 +262,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticHeader(gtx, a, info)
+			return s.layoutStaticHeader(gtx, a, info, snap.DebugState == app.DebugIdle)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutViewTabs(gtx, a)
@@ -253,7 +294,12 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 						text = `; "` + strings.ToValidUTF8(str[:min(len(str), 32)], "") + `"`
 					}
 				}
-				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i], text)
+				m := staticMarks{gutter: a.Opened, session: snap.BinaryDebug}
+				_, m.bp = slices.BinarySearch(snap.BinaryBreakpoints, insns[i].Addr)
+				if snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside {
+					m.actions, m.rip = true, insns[i].Addr == snap.BinaryPC
+				}
+				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i], text, m)
 			})
 		}),
 	)
@@ -312,7 +358,9 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 	})
 }
 
-func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string) layout.Dimensions {
+// layoutStaticHeader draws the file's name and its buttons. idle enables
+// Debug Binary: nothing else may be running.
+func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string, idle bool) layout.Dimensions {
 	p := s.th.Palette
 	text := func(weight font.Weight, txt string, muted bool) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -343,6 +391,18 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !a.Opened || a.Info == nil {
+					return layout.Dimensions{}
+				}
+				color := p.Accent
+				if !idle {
+					gtx, color = gtx.Disabled(), p.TextMuted
+				}
+				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDebugBinary, "Debug Binary", color, false)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !a.Opened {
 					return layout.Dimensions{}
 				}
@@ -357,7 +417,7 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 // layoutStaticRow draws instruction i, under its label when it has one, as one
 // list item so that list indexes stay instruction indexes.
 // str is the string the instruction refers to, already formatted, or "".
-func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected bool, in *toolchain.Insn, str string) layout.Dimensions {
+func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected bool, in *toolchain.Insn, str string, m staticMarks) layout.Dimensions {
 	p := s.th.Palette
 	s.staticShownRows = append(s.staticShownRows, i)
 	r := s.staticRowFor(i)
@@ -371,6 +431,10 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		// Only Text is contrast-checked on ActiveLineBg for every theme.
 		bg, addrColor, sideColor = p.ActiveLineBg, p.Text, p.Text
 		marker, weight = "›", font.Bold
+	}
+	if m.rip {
+		bg, addrColor, sideColor = p.ActiveRIPBg, p.Text, p.Text
+		weight = font.Bold
 	}
 	symbol := ""
 	// A direct branch already names its symbol in the instruction.
@@ -389,6 +453,35 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		}
 	}
 
+	// button is one of a row's own targets: named for screen readers, with a
+	// focus ring, and as wide on every row so that the columns stay aligned.
+	button := func(btn *widget.Clickable, width unit.Dp, name, txt string, fg color.NRGBA) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				semantic.DescriptionOp(name).Add(gtx.Ops)
+				gtx.Constraints.Min.X = gtx.Dp(width)
+				return cell(font.Bold, txt, fg)(gtx)
+			})
+			if gtx.Focused(btn) {
+				strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+			}
+			return dims
+		})
+	}
+	column := func(show bool, child layout.FlexChild) layout.FlexChild {
+		if !show {
+			return layout.Rigid(func(layout.Context) layout.Dimensions { return layout.Dimensions{} })
+		}
+		return child
+	}
+	bpMark, ripMark := " ", " "
+	if m.bp {
+		bpMark = "●"
+	}
+	if m.rip {
+		ripMark = "▶"
+	}
+
 	dims := r.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx = fullWidth(gtx)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -405,15 +498,22 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 						gtx = fullWidth(gtx)
 						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								column(m.gutter, button(&r.bp, 14, "Toggle breakpoint", bpMark, p.BreakpointDot)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
 									return cell(font.Bold, marker, p.Text)(gtx)
 								}),
+								column(m.session, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
+									return cell(font.Bold, ripMark, p.Warning)(gtx)
+								})),
 								layout.Rigid(cell(font.Normal, fmt.Sprintf("0x%-10x ", in.Addr), addrColor)),
 								// Shares, so long opcodes cannot push the instruction out.
 								layout.Flexed(0.5, cell(weight, in.Text, p.Text)),
 								layout.Flexed(0.2, cell(font.Normal, symbol, sideColor)),
 								layout.Flexed(0.3, cell(font.Normal, in.Opcodes, sideColor)),
+								column(m.actions, button(&r.setPC, 18, "Set next instruction", " ↦", p.Warning)),
+								column(m.actions, button(&r.run, 18, "Run to here", " →|", p.Accent)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									// The width is reserved on every row to keep the columns aligned.
 									width := gtx.Dp(unit.Dp(18))

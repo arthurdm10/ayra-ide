@@ -114,7 +114,7 @@ These run without a window or display server. Flags and formats are in [Command 
 ## Documentation
 
 * [Debugging](docs/debugging.md) — Record and Replay (rr), FP control decoders, and source annotations.
-* [Binary Analysis](docs/binary-analysis.md) — reading the disassembly of a build or any ELF file.
+* [Binary Analysis](docs/binary-analysis.md) — reading the disassembly of a build or any ELF file, and debugging an opened binary.
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.

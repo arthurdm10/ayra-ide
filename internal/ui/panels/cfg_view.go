@@ -64,6 +64,8 @@ type cfgView struct {
 
 	bar                                          widget.List // the buttons
 	btnCallers, btnOut, btnIn, btnFit, btnExpand widget.Clickable
+	pc                                           uint64 // file address of the current instruction, when paused
+	paused                                       bool   // a binary session is paused inside the file shown
 }
 
 // screen returns the canvas position of a point of the graph, in cells.
@@ -84,6 +86,8 @@ func (s *Shell) syncGraphView(snap app.StateSnapshot) {
 	if !active {
 		s.cfg.expanded = false
 	}
+	s.cfg.pc = snap.BinaryPC
+	s.cfg.paused = snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside
 	s.ctrl.SetGraphOpen(active && (s.cfg.expanded || s.activeInspectorTab == inspectorTabDisasm))
 }
 
@@ -558,6 +562,12 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 	p := s.th.Palette
 	thin := max(gtx.Dp(1), 1)
 	cols := func(n float32) int { return int(math.Ceil(float64(n * v.cw))) }
+	current := -1 // the instruction a paused binary session is at
+	if v.paused {
+		if i, ok := a.Listing.Find(v.pc, -1); ok && a.Listing.Insns[i].Addr == v.pc {
+			current = i
+		}
+	}
 	for i, b := range g.Blocks {
 		r := image.Rectangle{Min: v.pixel(float32(b.X), float32(b.Y)), Max: v.pixel(float32(b.X+b.W), float32(b.Y+b.H))}
 		if !v.visible(r) {
@@ -573,11 +583,19 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 		if selected {
 			fillCFGRect(gtx.Ops, row(1+a.Selected-b.First), p.ActiveLineBg)
 		}
+		here := current >= b.First && current <= b.Last
+		if here {
+			fillCFGRect(gtx.Ops, row(1+current-b.First), p.ActiveRIPBg)
+		}
 		inner := func(line int) image.Point { return v.pixel(float32(b.X+toolchain.CFGPadCols), float32(b.Y+line)) }
 		width := cols(float32(b.W - toolchain.CFGPadCols))
 		if v.scale() < cfgTextZoom {
 			if b.First < len(a.Listing.Insns) {
-				s.drawCFGText(gtx, inner(0), width, font.Bold, p.Text, fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr))
+				text := fmt.Sprintf("0x%x", a.Listing.Insns[b.First].Addr)
+				if here {
+					text = "▶ " + text
+				}
+				s.drawCFGText(gtx, inner(0), width, font.Bold, p.Text, text)
 			}
 		} else {
 			first := max(int(float32(-r.Min.Y)/v.ch), 0)
@@ -590,9 +608,13 @@ func (s *Shell) drawCFGBlocks(gtx layout.Context, a app.Analysis, g *toolchain.C
 					weight = font.Bold
 				case insn < 0:
 					fg = p.LineNum // the exit
-				case insn == a.Selected:
+				case insn == current || insn == a.Selected:
 					weight = font.Bold
-					s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, p.Text, "›")
+					mark, color := "›", p.Text
+					if insn == current {
+						mark, color = "▶", p.Warning
+					}
+					s.drawCFGText(gtx, v.pixel(float32(b.X)+0.5, float32(b.Y+line)), cols(2), font.Bold, color, mark)
 				}
 				s.drawCFGText(gtx, inner(line), width, weight, fg, text)
 			}

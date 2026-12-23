@@ -29,6 +29,8 @@ type stubDebugEngine struct {
 	syscallCatches, contSyscalls, contCalls                                 atomic.Int32
 	evalAddr                                                                atomic.Uint64 // address every EvalAddress resolves to
 	evalFail                                                                atomic.Bool   // EvalAddress reports an unknown symbol
+	ranTo                                                                   atomic.Uint64
+	startSnap                                                               debug.Snapshot // the entry stop, when set before Start
 
 	mu          sync.Mutex
 	events      chan debug.Event // the current session's channel; nil when none
@@ -56,8 +58,12 @@ func (e *stubDebugEngine) Start(context.Context, debug.LaunchSpec) (<-chan debug
 	e.mu.Lock()
 	e.events = make(chan debug.Event, 16)
 	ch := e.events
+	snap := e.startSnap
 	e.mu.Unlock()
-	e.stopped()
+	if snap.RIP == 0 {
+		snap.Line = 1
+	}
+	e.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
 	return ch, nil
 }
 func (e *stubDebugEngine) StepInstruction() error { e.steps.Add(1); e.stopped(); return nil }
@@ -172,8 +178,8 @@ func (e *stubDebugEngine) RunToLocation(debug.Breakpoint) error {
 	e.stopped()
 	return nil
 }
-func (e *stubDebugEngine) RunToAddress(uint64) error { return nil }
-func (e *stubDebugEngine) EvalConsole(string) error  { return nil }
+func (e *stubDebugEngine) RunToAddress(a uint64) error { e.ranTo.Store(a); return nil }
+func (e *stubDebugEngine) EvalConsole(string) error    { return nil }
 func (e *stubDebugEngine) Stop() {
 	e.stops.Add(1)
 	e.mu.Lock()

@@ -227,6 +227,8 @@ type Shell struct {
 	gotoInput       widget.Editor
 	gotoErr         string
 	btnContinueList widget.Clickable
+	btnDebugBinary  widget.Clickable
+	binaryPrompt    binaryPrompt
 
 	binaryView      binaryView
 	cfg             cfgView // the Graph view (cfg_view.go)
@@ -437,7 +439,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
-	wasModalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
 		s.focusEditor = false
 		gtx.Execute(key.FocusCmd{Tag: s.editor})
@@ -499,8 +501,21 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 	}
 
+	if snap.BinaryConfirm == "" || snap.Unsaved != nil {
+		s.binaryPrompt = binaryPrompt{} // the next question starts on Cancel
+	} else if run, ok := s.binaryPrompt.choice(gtx); ok {
+		if run {
+			s.ctrl.DebugBinary(true)
+		} else {
+			s.ctrl.CancelDebugBinary()
+		}
+		s.focusEditor = true
+		snap, _ = s.refreshState()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
 	bgGtx := gtx
-	if wasModalOpen || s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen() {
+	if wasModalOpen || s.modalOpen(snap) {
 		bgGtx = gtx.Disabled()
 	}
 
@@ -511,7 +526,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 	// A zoom or Settings change above may have installed a new scale.
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
-	modalOpen := s.settings.Open() || snap.Unsaved != nil || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	modalOpen := s.modalOpen(snap)
 	disableBg := wasModalOpen || modalOpen
 	// Views and tabs also change while the window is laid out.
 	defer func() { s.syncGraphView(snap) }()
@@ -569,6 +584,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.Unsaved != nil {
 				return s.unsaved.Layout(gtx, s.th, *snap.Unsaved)
 			}
+			if snap.BinaryConfirm != "" {
+				return s.binaryPrompt.Layout(gtx, s.th, snap.BinaryConfirm)
+			}
 			if s.settings.Open() {
 				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
 			}
@@ -589,6 +607,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 	)
+}
+
+// modalOpen reports whether a dialog is over the window.
+func (s *Shell) modalOpen(snap app.StateSnapshot) bool {
+	return s.settings.Open() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.palette.IsOpen() || s.bpDialog.IsOpen()
 }
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
@@ -698,6 +721,17 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.resolveUnsaved(app.UnsavedCancel)
 				snap = s.ctrl.Snapshot()
 				changed = true
+			}
+			continue
+		}
+		if snap.BinaryConfirm != "" {
+			// As above: nothing but Escape acts while a program waits to run.
+			if ke.Name == key.NameEscape {
+				s.ctrl.CancelDebugBinary()
+				s.focusEditor = true
+				snap = s.ctrl.Snapshot()
+				changed = true
+				gtx.Execute(op.InvalidateCmd{})
 			}
 			continue
 		}

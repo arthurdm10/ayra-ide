@@ -21,9 +21,18 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 	}
 	p := s.th.Palette
 	lines := snap.Debug.Disasm
+	// Why the listing of the debugged binary is not what is shown.
+	outside := ""
+	if outsideBinary(snap) {
+		outside = "Outside " + snap.BinaryName
+	}
 	if len(lines) == 0 {
 		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionEditor, font.Normal, "Build, debug or open a binary to view disassembly.")
+			txt := "Build, debug or open a binary to view disassembly."
+			if outside != "" {
+				txt = outside
+			}
+			l := s.th.Label(config.SectionEditor, font.Normal, txt)
 			l.Color = p.TextMuted
 			return l.Layout(gtx)
 		})
@@ -62,7 +71,14 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 						l.Color = p.TextMuted
 						return l.Layout(gtx)
 					}),
-					layout.Flexed(1, flexSpacer),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if outside == "" {
+							return flexSpacer(gtx)
+						}
+						l := s.th.Label(config.SectionEditor, font.Bold, outside)
+						l.MaxLines = 1
+						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, l.Layout)
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, "Flavor: "+flavorLabel, p.Accent, false)
 					}),

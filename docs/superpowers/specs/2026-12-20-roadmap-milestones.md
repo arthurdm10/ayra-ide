@@ -209,11 +209,11 @@ Placed last for now; it depends only on shipped milestones and can move earlier.
 * **Run Through This Line and a scratchpad template:** build, launch, run to the caret line and step once, to see one instruction's effect without writing a full program.
 * **Beginner-mistake lint:** running past the last instruction, and reading `rcx` or `r11` after `syscall` overwrote them.
 
-### Milestone 14: Binary Analysis `[new]`
+### Milestone 14: Binary Analysis `[complete 2026-12-23]`
 Depends only on shipped milestones, so it can move earlier. Plan: [2026-12-22-milestone-14-binary-analysis.md](../plans/2026-12-22-milestone-14-binary-analysis.md).
 * **Static disassembler for any ELF file** through `objdump`: the last build or an opened binary, in the Disasm tab and as `--disasm`, with go-to symbol or address and follow for `call` and `jmp`.
 * **Analysis views:** overview with hardening flags, symbols, strings, cross-references and search.
-* **Control-flow graph** of one function at a time, x86 only, with indirect jumps marked as unknown.
+* **Control-flow graph** of one function at a time, x86 only, with jumps through named GOT slots and into the PLT named (`continues in <name>`) and other indirect targets marked unknown.
 * **Debug the opened binary**, including stripped and PIE files, after an explicit confirmation; x86-64 only.
 
 ---

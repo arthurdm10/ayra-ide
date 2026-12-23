@@ -1,6 +1,6 @@
 # Binary analysis
 
-While no debug session is active, the **Disasm** inspector tab shows a static disassembly made with `objdump` (binutils). Nothing is run. During a session the tab shows the live GDB window instead.
+While no debug session is active, the **Disasm** inspector tab shows a static disassembly made with `objdump` (binutils). Listing a file only reads it: nothing is run until you choose [Debug Binary](#debug-binary) and agree. During a session of your source the tab shows the live GDB window instead.
 
 ## What is listed
 
@@ -13,7 +13,7 @@ Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
 ## Overview, Symbols and Strings
 
-The strip under the header switches what the tab shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
+The strip under the header switches what the tab shows: **Listing · Graph · Overview · Symbols · Strings · References · Search** (it scrolls when the inspector is narrow). It is there without a debug session and while you debug the opened binary, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing, except that the [Graph](#control-flow-graph) view stays and follows.
 
 **Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
 
@@ -113,3 +113,24 @@ A part that starts at a typed address with no symbol there is marked `unverified
 * code that jumps into the middle of an instruction is shown as the outer instruction only;
 * in a stripped file there are few or no labels, and addresses may be named after the nearest dynamic symbol, which says nothing about the code there;
 * in an object file (`.o`) every section starts at address 0, and call targets are not filled in yet: the symbol column names them.
+
+## Debug Binary
+
+**Debug Binary** in the listing's header (or in the Command Palette, `binary.debug`) runs the opened file under GDB.
+
+> **Debugging executes the program with your permissions. ASM-IDE does not sandbox it.** Run a file you do not trust only inside a disposable virtual machine.
+
+The first time for a file, and again after it changes on disk, ASM-IDE asks before running it. **Cancel** has the focus, `Escape` cancels, and only **Run** starts the program. The answer is kept until you quit.
+
+It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory with no arguments, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader.
+
+While the session is paused:
+
+* `▶` marks the current instruction, and the listing and the [graph](#control-flow-graph) follow it, without adding to **Back** / **Forward**;
+* `↦` on a row sets the next instruction, and `→|` runs to the row;
+* outside the file (a shared library, the loader) the tab shows the live GDB window, headed `Outside <name>`. The listing returns with the program. It does the same if the file is rebuilt during the session and listed again, because the new listing does not describe the running program.
+
+The first column of each row of an opened binary sets and clears a breakpoint (`●`), also while idle. Setting one needs a listing that starts on a known instruction boundary (not one marked `unverified alignment`). Breakpoints are kept when you move around the file and dropped when it changes. Your own builds use breakpoints in the source editor instead.
+
+`F5` still starts your source. Restart restarts the binary while its session is active. Code that modifies itself is not followed: the listing shows the file as it is on disk.
+
