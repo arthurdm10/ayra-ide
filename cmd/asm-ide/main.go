@@ -100,6 +100,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		win.Invalidate,
 	)
 	defer ctrl.Close()
+	ctrl.EnableBuildAnalysis()
 
 	if len(startupLogs) > 0 {
 		ctrl.AppendLog(startupLogs...)

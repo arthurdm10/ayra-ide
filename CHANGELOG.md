@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Opening an ELF file (`asm-ide /bin/ls`, or from the file tree) disassembles it with `objdump` instead of loading it as text, and logs its instruction count; the listing view comes later.
 - `--doctor` checks for `objdump` (binutils), required by the coming binary analysis features.
 - Run Through This Line (`Ctrl+Enter`, `debug.runThroughLine`): builds and relaunches the program, runs to the instruction at or below the caret, and steps over it once. Also adds `New Scratchpad` (`scratchpad.new`) with `gas-scratch` and `nasm-scratch` starter templates.
 - Beginner-mistake build warnings: flags code that runs past the last instruction of `.text` without an exit or unconditional transfer, and straight-line reads of `rcx`/`r11` overwritten by `syscall`.

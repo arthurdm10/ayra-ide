@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -167,6 +168,9 @@ type StateSnapshot struct {
 	SearchTruncated bool
 	SearchBusy      bool
 	SearchErr       string
+
+	// Analysis is the binary of the static disassembly (Milestone 14).
+	Analysis Analysis
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -209,54 +213,58 @@ type Controller struct {
 	simdFormat    debug.SIMDFormat
 	zebraRows     bool
 	disasmFlavor  string
-	memExpr       string
-	memRegion     debug.MemoryRegion
-	memGroup      int
-	memASCII      bool
-	memErr        string
-	memSeq        uint64
-	memDone       uint64 // memSeq of the last committed read
-	memLen        int
-	stopSeq       uint64
-	resumeErr     string
-	debugStdin    string // see SetDebugStdin
-	busy          bool
-	debugState    DebugState
-	statusKind    string
-	statusText    string
-	binarySize    int64
-	activeLine    int
-	stopDocID     string                               // document holding the last stop; "" when unmapped
-	breakpoints   map[string]map[int]BreakpointOptions // document ID -> 1-based line -> options
-	addrBPs       map[uint64]struct{}                  // validated instruction-address breakpoints
-	stopAddrBPs   map[uint64]struct{}                  // addrBPs snapshot at last EventStopped
-	watchpoints   []debug.Watchpoint
-	syscallCatch  bool
-	syscallBusy   bool // a SetSyscallCatch call is in flight; further toggles are ignored
-	lastSyscall   *SyscallInfo
-	logs          []string
-	diags         []Diagnostic
-	diagVersion   uint64
-	diagCursor    int // -1 when no diagnostic is selected
-	reveal        Reveal
-	debugGen      uint64
-	debugSnap     debug.Snapshot
-	debugBuild    *toolchain.BuildResult
-	debugReplay   bool // the last debug start was an rr replay
-	through       *throughTarget
-	debugAnn      sessionAnnotations
+	// analysisSyntax is the static listing syntax chosen while idle; unlike
+	// disasmFlavor it survives a debug session.
+	analysisSyntax string
+	an             analysisState
+	memExpr        string
+	memRegion      debug.MemoryRegion
+	memGroup       int
+	memASCII       bool
+	memErr         string
+	memSeq         uint64
+	memDone        uint64 // memSeq of the last committed read
+	memLen         int
+	stopSeq        uint64
+	resumeErr      string
+	debugStdin     string // see SetDebugStdin
+	busy           bool
+	debugState     DebugState
+	statusKind     string
+	statusText     string
+	binarySize     int64
+	activeLine     int
+	stopDocID      string                               // document holding the last stop; "" when unmapped
+	breakpoints    map[string]map[int]BreakpointOptions // document ID -> 1-based line -> options
+	addrBPs        map[uint64]struct{}                  // validated instruction-address breakpoints
+	stopAddrBPs    map[uint64]struct{}                  // addrBPs snapshot at last EventStopped
+	watchpoints    []debug.Watchpoint
+	syscallCatch   bool
+	syscallBusy    bool // a SetSyscallCatch call is in flight; further toggles are ignored
+	lastSyscall    *SyscallInfo
+	logs           []string
+	diags          []Diagnostic
+	diagVersion    uint64
+	diagCursor     int // -1 when no diagnostic is selected
+	reveal         Reveal
+	debugGen       uint64
+	debugSnap      debug.Snapshot
+	debugBuild     *toolchain.BuildResult
+	debugReplay    bool // the last debug start was an rr replay
+	through        *throughTarget
+	debugAnn       sessionAnnotations
 	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
 	// edits that the debug session may not have yet (pending when want != sent);
 	// see applyPending.
 	bpWant, bpSent     uint64
 	addrWant, addrSent uint64
-	history       stopHistory
-	coverage      coverageTracker
-	historyCursor int // -1 = live state, else the History index shown read-only
-	showInlays    bool
-	listing       *builtListing
-	breakCheck    BreakpointCheck
-	breakCheckSeq uint64
+	history            stopHistory
+	coverage           coverageTracker
+	historyCursor      int // -1 = live state, else the History index shown read-only
+	showInlays         bool
+	listing            *builtListing
+	breakCheck         BreakpointCheck
+	breakCheckSeq      uint64
 
 	// The launched session's source mapping (see launchBreakpoints and
 	// docForFile). Valid while debugBuild is non-nil.
@@ -561,6 +569,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		SearchTruncated: c.searchTruncated,
 		SearchBusy:      c.searchBusy,
 		SearchErr:       c.searchErr,
+		Analysis:        c.an.view,
 	}
 }
 
@@ -697,7 +706,8 @@ func (c *Controller) ClearLogs() {
 
 // Close cancels in-flight background operations, stops the debugger engine,
 // waits for all worker goroutines and in-flight config/session saves to finish,
-// and cleans up any remaining temporary build directory. Close is idempotent.
+// and cleans up any remaining temporary build and analysis directories. Close
+// is idempotent.
 func (c *Controller) Close() {
 	c.mu.Lock()
 	wasClosed := c.closed
@@ -736,7 +746,13 @@ func (c *Controller) Close() {
 	c.mu.Lock()
 	br := c.debugBuild
 	c.debugBuild = nil
+	analysisDir := c.an.dir
+	c.an.dir = ""
 	c.mu.Unlock()
+
+	if analysisDir != "" {
+		_ = os.RemoveAll(analysisDir)
+	}
 
 	if br != nil {
 		_ = br.Cleanup()

@@ -63,6 +63,10 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	if buildErr == nil {
 		listing = loadListing(plan, br)
 	}
+	var binary *buildCopy
+	if buildErr == nil {
+		binary = c.stageBuildAnalysis(plan, br)
+	}
 	// Lint before locking: the workspace index may read the disk.
 	var unreferenced []lang.Symbol
 	var mistakes []lang.Mistake
@@ -142,6 +146,9 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	}
 
 	c.listing = listing
+	if binary != nil {
+		c.commitBuildAnalysisLocked(binary, builtDisplay)
+	}
 	c.diags = diags
 	c.diagCursor = -1
 	c.diagVersion++

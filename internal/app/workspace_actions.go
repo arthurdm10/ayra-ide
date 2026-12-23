@@ -113,7 +113,8 @@ func (c *Controller) openFolder(dir string, force bool) {
 
 // OpenPath asynchronously inspects path: directories are opened via folder
 // scan, and regular files open their parent directory as the workspace while
-// opening and focusing that file. Blank paths or calls after Close are ignored.
+// opening and focusing that file. An ELF file goes to OpenBinary instead and
+// opens no folder. Blank paths or calls after Close are ignored.
 func (c *Controller) OpenPath(path string) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -160,6 +161,10 @@ func (c *Controller) OpenPath(path string) {
 		}
 		if resolved, evalErr := filepath.EvalSymlinks(absPath); evalErr == nil {
 			absPath = resolved
+		}
+		if toolchain.IsELF(absPath) {
+			c.OpenBinary(absPath)
+			return
 		}
 		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList, false)
 	})
@@ -311,8 +316,16 @@ func (c *Controller) RefreshWorkspace() {
 
 // OpenFile opens or focuses a workspace-relative file tab, increments
 // DocVersion when the active tab changes, persists the session, and notifies
-// the UI.
+// the UI. An ELF file goes to OpenBinary instead of becoming a tab.
 func (c *Controller) OpenFile(relPath string) error {
+	c.mu.Lock()
+	root := c.ws.Root()
+	c.mu.Unlock()
+	if abs, _, err := workspace.SafeJoin(root, relPath); err == nil && root != "" && toolchain.IsELF(abs) {
+		c.OpenBinary(abs)
+		return nil
+	}
+
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
