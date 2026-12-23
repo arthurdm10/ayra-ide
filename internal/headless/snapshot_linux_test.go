@@ -413,3 +413,25 @@ func TestRunSnapshotIgnoresAnnotations(t *testing.T) {
 		}
 	}
 }
+
+// An ELF file opens no workspace, so open must refuse it rather than wait.
+func TestSessionOpenRefusesELF(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(realDeps())
+	defer s.ctrl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err = s.open(ctx, self, toolchain.KindGAS)
+	if err == nil || !strings.Contains(err.Error(), "it is a binary") {
+		t.Fatalf("open = %v", err)
+	}
+	// The log line is written when objdump's listing arrives.
+	st := s.ctrl.Snapshot()
+	if st.Analysis != (app.Analysis{}) || strings.Contains(strings.Join(st.Logs, "\n"), "[binary]") {
+		t.Fatalf("the binary was analyzed: %+v %v", st.Analysis, st.Logs)
+	}
+}

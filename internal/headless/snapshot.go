@@ -215,6 +215,11 @@ func (s session) open(ctx context.Context, path string, kind toolchain.Kind) err
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
+	// OpenPath analyzes a binary and opens no folder, so the wait below would
+	// only end at the timeout.
+	if toolchain.IsELF(path) {
+		return fmt.Errorf("cannot open %s: it is a binary, not a source file", path)
+	}
 	name := filepath.Base(path)
 	s.ctrl.OpenPath(path)
 	snap, err := s.waitFor(ctx, func(st app.StateSnapshot) bool {
