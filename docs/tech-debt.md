@@ -222,3 +222,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Milestone 14):** the cases behind an indirect jump are explored from every uncovered instruction of the function's extent and shown detached, with no edge from the jump.
 - **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent.
 - **Upgrade path:** read the table and its bound from the jumping block (both shapes of `gcc -O2`) and add real edges.
+
+## The control-flow graph layout is basic
+
+- **Where:** `internal/toolchain/cfg_layout.go`.
+- **What was done (Milestone 14):** four ordering sweeps, centered layers, one port per outgoing edge and one rows-and-lanes pass, with no graph library.
+- **Ceiling:** edges cross more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall.
+- **Upgrade path:** more sweeps with a crossing count, and coordinates that straighten long edges (Brandes and Köpf).

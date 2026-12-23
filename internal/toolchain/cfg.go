@@ -29,6 +29,13 @@ const (
 )
 
 // CFGBlock is a run of instructions entered only at First and left only after Last.
+//
+// A block is H lines high, top to bottom: a label line (the Label of
+// Insns[First], else its address as "0x%x"), one line for each instruction First
+// to Last (its Text, then " <Symbol>" when it has a Symbol that Text does not
+// already end a "<…>" with), and Exit when it is not "". Each line is cut at
+// maxCFGBlockCols runes and starts cfgPadCols columns right of X; the layout
+// counts on exactly these lines.
 type CFGBlock struct {
 	First, Last int    // inclusive indexes into Disassembly.Insns
 	Exit        string // why control leaves the graph here, "" when it does not
@@ -56,6 +63,8 @@ type CFG struct {
 	Edges   []CFGEdge
 	W, H    int
 	Partial bool // stopped at maxCFGBlocks
+
+	insns []Insn // the listing's, shared, to size the blocks
 }
 
 const (
@@ -644,7 +653,7 @@ func (p *cfgPass) graph() *CFG {
 		return cmp.Or(cmp.Compare(insns[x].Addr, insns[y].Addr), cmp.Compare(x, y))
 	})
 	position := make([]int, len(order))
-	g := &CFG{Name: p.name(p.entry), Partial: p.partial, Blocks: make([]CFGBlock, len(order)), Edges: p.edges}
+	g := &CFG{Name: p.name(p.entry), Partial: p.partial, Blocks: make([]CFGBlock, len(order)), Edges: p.edges, insns: insns}
 	for to, from := range order {
 		position[from], g.Blocks[to] = to, p.blocks[from]
 		g.Blocks[to].Detached = true

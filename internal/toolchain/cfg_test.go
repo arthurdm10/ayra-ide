@@ -160,30 +160,33 @@ func checkDump(t *testing.T, g *CFG, want string) {
 	}
 }
 
+// cfgShapes are the basic graph shapes, which the layout tests draw too.
+var cfgShapes = map[string]struct {
+	lines []string
+	want  string
+}{
+	"straight": {[]string{opNop, opNop, opRet}, "0-2[returns] |"},
+	"if else": {
+		[]string{opJne + " -> other", opNop, opJmp + " -> end", "other: " + opNop, "end: " + opRet},
+		"0-0 1-2 3-3 4-4[returns] | 0>2T 0>1N 1>3J 2>3N",
+	},
+	"loop": {
+		[]string{opNop, "top: " + opNop, opJne + " -> top", opRet},
+		"0-0 1-2 3-3[returns] | 0>1N 1>1T^ 1>2N",
+	},
+	"self": {[]string{"top: " + opJmp + " -> top"}, "0-0 | 0>0J^"},
+	"split": {
+		[]string{opNop, "mid: " + opNop, opNop, opJne + " -> mid", opRet},
+		"0-0 1-3 4-4[returns] | 0>1N 1>1T^ 1>2N",
+	},
+	"backward jump into the entry": {
+		[]string{"top: " + opNop, "mid: " + opNop, opJne + " -> mid", opJmp + " -> top"},
+		"0-0 1-2 3-3 | 0>1N 1>1T^ 1>2N 2>0J^",
+	},
+}
+
 func TestControlFlowShapes(t *testing.T) {
-	for name, tc := range map[string]struct {
-		lines []string
-		want  string
-	}{
-		"straight": {[]string{opNop, opNop, opRet}, "0-2[returns] |"},
-		"if else": {
-			[]string{opJne + " -> other", opNop, opJmp + " -> end", "other: " + opNop, "end: " + opRet},
-			"0-0 1-2 3-3 4-4[returns] | 0>2T 0>1N 1>3J 2>3N",
-		},
-		"loop": {
-			[]string{opNop, "top: " + opNop, opJne + " -> top", opRet},
-			"0-0 1-2 3-3[returns] | 0>1N 1>1T^ 1>2N",
-		},
-		"self": {[]string{"top: " + opJmp + " -> top"}, "0-0 | 0>0J^"},
-		"split": {
-			[]string{opNop, "mid: " + opNop, opNop, opJne + " -> mid", opRet},
-			"0-0 1-3 4-4[returns] | 0>1N 1>1T^ 1>2N",
-		},
-		"backward jump into the entry": {
-			[]string{"top: " + opNop, "mid: " + opNop, opJne + " -> mid", opJmp + " -> top"},
-			"0-0 1-2 3-3 | 0>1N 1>1T^ 1>2N 2>0J^",
-		},
-	} {
+	for name, tc := range cfgShapes {
 		t.Run(name, func(t *testing.T) {
 			checkDump(t, newProg(t, tc.lines...).graph(t, 0), tc.want)
 		})
@@ -684,5 +687,175 @@ func TestControlFlowManySyscalls(t *testing.T) {
 	ctx := &cancelAfter{Context: context.Background(), n: 3}
 	if _, err := ControlFlow(ctx, p.d, p.info, 0); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// checkLayout verifies what a drawing relies on: blocks apart, orthogonal edges
+// that join their own blocks and cross no block, and everything inside W×H.
+func checkLayout(t *testing.T, g *CFG) {
+	t.Helper()
+	inside := func(x, y int) bool { return x >= 0 && x <= g.W && y >= 0 && y <= g.H }
+	for i, a := range g.Blocks {
+		if a.W <= 0 || a.H <= 0 || !inside(a.X, a.Y) || !inside(a.X+a.W, a.Y+a.H) {
+			t.Fatalf("block %d %+v outside %d×%d", i, a, g.W, g.H)
+		}
+		for j, b := range g.Blocks[:i] {
+			if a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H {
+				t.Fatalf("blocks %d %+v and %d %+v overlap", j, b, i, a)
+			}
+		}
+	}
+	for i, e := range g.Edges {
+		if len(e.Points) < 2 {
+			t.Fatalf("edge %d has %d points", i, len(e.Points))
+		}
+		from, to := g.Blocks[e.From], g.Blocks[e.To]
+		first, last := e.Points[0], e.Points[len(e.Points)-1]
+		if first.Y != from.Y+from.H || first.X <= from.X || first.X >= from.X+from.W {
+			t.Fatalf("edge %d starts at %v, not under %+v", i, first, from)
+		}
+		if last.Y != to.Y || last.X <= to.X || last.X >= to.X+to.W {
+			t.Fatalf("edge %d ends at %v, not on %+v", i, last, to)
+		}
+		if e.Points[1].Y <= first.Y || e.Points[len(e.Points)-2].Y >= last.Y {
+			t.Fatalf("edge %d does not leave downwards and arrive from above: %v", i, e.Points)
+		}
+		for j, q := range e.Points[1:] {
+			p := e.Points[j]
+			if p.X != q.X && p.Y != q.Y || !inside(q.X, q.Y) {
+				t.Fatalf("edge %d segment %v-%v", i, p, q)
+			}
+			for n, b := range g.Blocks {
+				if min(p.X, q.X) < b.X+b.W && max(p.X, q.X) > b.X && min(p.Y, q.Y) < b.Y+b.H && max(p.Y, q.Y) > b.Y {
+					t.Fatalf("edge %d segment %v-%v crosses block %d %+v", i, p, q, n, b)
+				}
+			}
+		}
+	}
+}
+
+// geometry is everything the layout sets.
+func geometry(g *CFG) string { return fmt.Sprint(g.W, g.H, g.Blocks, g.Edges) }
+
+func TestCFGLayout(t *testing.T) {
+	check := func(p *testProg, insn int) {
+		t.Helper()
+		g := p.graph(t, insn)
+		checkLayout(t, g)
+		want := geometry(g)
+		if got := geometry(p.graph(t, insn)); got != want {
+			t.Fatalf("two runs differ:\n%s\n%s", want, got)
+		}
+		if err := layoutCFG(context.Background(), g); err != nil || geometry(g) != want {
+			t.Fatalf("laying out again (%v) differs:\n%s\n%s", err, want, geometry(g))
+		}
+	}
+	for _, tc := range cfgShapes {
+		check(newProg(t, tc.lines...), 0)
+	}
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 200 {
+		p := randomProg(t, r)
+		check(p, r.IntN(len(p.d.Insns)))
+	}
+}
+
+func TestCFGLayoutSizes(t *testing.T) {
+	p := newProg(t, "f: "+opNop, opCall+" -> 0x9000 <exit@plt>")
+	p.d.Insns[0].Text = strings.Repeat("é", 2*maxCFGBlockCols)
+	b := p.graph(t, 0).Blocks[0]
+	// The label, two instructions and the exit; a long line is cut.
+	if b.H != 4 || b.W != maxCFGBlockCols+2*cfgPadCols {
+		t.Errorf("size %d×%d", b.W, b.H)
+	}
+	p.d.Insns[0].Text = "nop"
+	// "call <exit@plt>" and the exit are the longest, 15 runes rounded up to even.
+	if b = p.graph(t, 0).Blocks[0]; b.W != len("does not return")+1+2*cfgPadCols {
+		t.Errorf("width %d", b.W)
+	}
+}
+
+func TestCFGLayoutIrreducible(t *testing.T) {
+	// The loop between a and b is entered at both.
+	p := newProg(t, opJne+" -> b", "a: "+opNop, "b: "+opJne+" -> a", opRet)
+	g := p.graph(t, 0)
+	checkLayout(t, g)
+	if n := strings.Count(dump(g), "^"); n != 1 {
+		t.Errorf("%d back edges: %s", n, dump(g))
+	}
+}
+
+// sharedExit is a chain of n blocks that each also jump to the last one.
+func sharedExit(n int) *CFG {
+	g := &CFG{Blocks: make([]CFGBlock, n)}
+	for i := range g.Blocks {
+		g.Blocks[i] = CFGBlock{First: i, Last: i}
+		if i < n-1 {
+			g.Edges = append(g.Edges, CFGEdge{From: i, To: n - 1, Kind: EdgeTaken}, CFGEdge{From: i, To: i + 1, Kind: EdgeNext})
+		}
+	}
+	return g
+}
+
+func TestCFGLayoutTime(t *testing.T) {
+	chained := chain(t, maxCFGBlocks).graph(t, 0)
+	for name, g := range map[string]*CFG{"chain": chained, "shared exit": sharedExit(maxCFGBlocks)} {
+		t.Run(name, func(t *testing.T) {
+			if len(g.Blocks) != maxCFGBlocks {
+				t.Fatalf("%d blocks", len(g.Blocks))
+			}
+			start := time.Now()
+			if err := layoutCFG(context.Background(), g); err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(start); took > time.Second {
+				t.Errorf("took %v", took)
+			}
+			checkLayout(t, g)
+			// One lane serves every edge to the shared exit.
+			if g.W > 100 {
+				t.Errorf("width %d", g.W)
+			}
+		})
+	}
+	ctx := &cancelAfter{Context: context.Background(), n: 20}
+	if err := layoutCFG(ctx, sharedExit(maxCFGBlocks)); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCFGLayoutDetached(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"returning": {"f: " + opJmpR, "a: 31 c0", opRet, "b: " + opRet},
+		// The cases of an interpreter loop jump back to the dispatch.
+		"looping": {"f: " + opNop, "top: " + opJmpR, "a: " + opJmp + " -> top", "b: " + opJmp + " -> f"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProg(t, lines...)
+			p.info.Symbols = p.info.Symbols[:1]
+			for i := range p.d.Insns[1:] {
+				p.d.Insns[1+i].Label = ""
+			}
+			p.info.Symbols[0].Func, p.info.Symbols[0].Size = true, p.info.Sections[0].Size
+			g := p.graph(t, 0)
+			checkLayout(t, g)
+			jump := slices.IndexFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == exitUnknown })
+			detached := 0
+			for i, b := range g.Blocks {
+				if !b.Detached {
+					continue
+				}
+				detached++
+				if j := g.Blocks[jump]; b.Y < j.Y+j.H {
+					t.Errorf("block %d at %d is not below the jump at %d", i, b.Y, j.Y)
+				}
+				if slices.ContainsFunc(g.Edges, func(e CFGEdge) bool { return e.From == jump && e.To == i }) {
+					t.Errorf("edge from the jump to block %d", i)
+				}
+			}
+			if detached != 2 {
+				t.Errorf("%d detached blocks: %s", detached, dump(g))
+			}
+		})
 	}
 }
