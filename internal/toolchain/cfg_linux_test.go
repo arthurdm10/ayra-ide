@@ -176,8 +176,10 @@ int main(int argc, char **argv) { pick(argc); return 0; }
 	g := controlFlow(t, d, info, entry)
 	var detached []CFGBlock
 	for _, b := range g.Blocks {
-		// A tail call to a PLT stub nothing calls is followed into it.
-		if a := d.Insns[b.First].Addr; b.Detached && a >= pick.Addr && a < pick.Addr+pick.Size {
+		if strings.HasPrefix(d.Sections[d.Insns[b.First].Section], ".plt") {
+			t.Errorf("block at %#x lies in the PLT: %s", d.Insns[b.First].Addr, dump(g))
+		}
+		if b.Detached {
 			detached = append(detached, b)
 		}
 	}

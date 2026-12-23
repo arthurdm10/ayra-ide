@@ -261,6 +261,14 @@ func (b *cfgBuilder) name(i int) string {
 	return fmt.Sprintf("0x%x", b.d.Insns[i].Addr)
 }
 
+// inPLT reports an address in a procedure linkage table, whose stubs are other
+// functions even when nothing in the listing makes them a function start.
+func (b *cfgBuilder) inPLT(addr uint64) bool {
+	return b.info.Type != "REL" && slices.ContainsFunc(b.info.Sections, func(s ELFSection) bool {
+		return strings.HasPrefix(s.Name, ".plt") && addr >= s.Addr && addr-s.Addr < s.Size
+	})
+}
+
 // after returns the instruction control falls into past instruction i, or why
 // there is none.
 func (b *cfgBuilder) after(i int) (int, string) {
@@ -418,11 +426,30 @@ func (p *cfgPass) leaves(i int) string {
 	return ""
 }
 
+// fall says where control goes past instruction i when it does not stay in the
+// block: the next instruction, or why it leaves the graph.
+func (p *cfgPass) fall(i int) (int, string) {
+	next, why := p.after(i)
+	if why != "" {
+		return 0, why
+	}
+	if to := p.d.Insns[next].Addr; p.inPLT(to) && !p.inPLT(p.d.Insns[i].Addr) {
+		return 0, "continues in " + p.name(next)
+	}
+	return next, p.leaves(next)
+}
+
 // jump follows the direct jump at instruction i.
 func (p *cfgPass) jump(from, i int, kind EdgeKind) string {
 	in := &p.d.Insns[i]
 	if !in.HasTarget { // a relocation names the destination
 		return "continues in " + in.Symbol
+	}
+	if p.inPLT(in.Target) {
+		if in.Symbol != "" && !strings.Contains(in.Symbol, "+0x") && !strings.Contains(in.Symbol, "-0x") {
+			return "continues in " + strings.TrimSuffix(in.Symbol, "@plt")
+		}
+		return fmt.Sprintf("continues in 0x%x", in.Target)
 	}
 	j, ok := p.at(in.Target, in.Section)
 	if !ok {
@@ -483,10 +510,7 @@ func (p *cfgPass) walk(n int) {
 			}
 		case flowBranch:
 			taken := p.jump(n, i, EdgeTaken)
-			next, why := p.after(i)
-			if why == "" {
-				why = p.leaves(next)
-			}
+			next, why := p.fall(i)
 			if why == "" {
 				why = p.edge(n, next, EdgeNext)
 			}
@@ -506,10 +530,7 @@ func (p *cfgPass) walk(n int) {
 			case kind == flowCall && slices.Contains(noReturn, p.calleeName(in, inst)):
 				exit = "does not return"
 			default:
-				next, why := p.after(i)
-				if why == "" {
-					why = p.leaves(next)
-				}
+				next, why := p.fall(i)
 				if why == "" {
 					if _, covered := p.owner[next]; !covered && !p.leaders[next] {
 						continue
@@ -548,7 +569,7 @@ func (p *cfgPass) detached() error {
 		return nil // the listing starts inside the function
 	}
 	for ; i < len(p.d.Insns) && p.d.Insns[i].Section == section && p.d.Insns[i].Addr < r.End; i++ {
-		if _, covered := p.owner[i]; covered {
+		if _, covered := p.owner[i]; covered || p.inPLT(p.d.Insns[i].Addr) {
 			continue
 		}
 		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && (inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3)) {

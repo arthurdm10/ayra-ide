@@ -449,6 +449,40 @@ func TestControlFlowFunctionStarts(t *testing.T) {
 	})
 }
 
+func TestControlFlowPLT(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"named":       {[]string{opJmp + " -> 0x910 <puts@plt>"}, "0-0[continues in puts] |"},
+		"unnamed":     {[]string{opJmp + " -> 0x910"}, "0-0[continues in 0x910] |"},
+		"offset":      {[]string{opJmp + " -> 0x910 <puts@plt+0x10>"}, "0-0[continues in 0x910] |"},
+		"conditional": {[]string{opJne + " -> 0x910 <puts@plt>", opRet}, "0-0[if taken, continues in puts] 1-1[returns] | 0>1N"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProg(t, tc.lines...)
+			p.info.Sections = append(p.info.Sections, ELFSection{Name: ".plt.sec", Addr: 0x900, Size: 0x100, Exec: true})
+			checkDump(t, p.graph(t, 0), tc.want)
+		})
+	}
+	t.Run("fall-through", func(t *testing.T) {
+		p := newProg(t, opNop, opNop, opRet)
+		p.info.Sections[0].Size = 1
+		p.info.Sections = append(p.info.Sections, ELFSection{Name: ".plt", Addr: testBase + 1, Size: 2, Exec: true})
+		checkDump(t, p.graph(t, 0), "0-0[continues in 0x1001] |")
+		// A graph rooted in the PLT goes on inside it.
+		checkDump(t, p.graph(t, 1), "1-2[returns] |")
+	})
+	t.Run("no detached stubs", func(t *testing.T) {
+		p := newProg(t, opJmpR, opRet, opRet)
+		p.info.Sections[0].Name, p.d.Sections[0] = ".plt", ".plt"
+		p.info.Symbols = nil
+		p.info.Funcs = []ELFRange{{testBase, testBase + 4}}
+		checkDump(t, p.graph(t, 0), "0-0[indirect jump: targets unknown] |")
+		checkDump(t, p.graph(t, 2), "2-2[returns] |")
+	})
+}
+
 func TestControlFlowDetached(t *testing.T) {
 	p := newProg(t, "f: "+opJmpR,
 		"a: 31 c0", opRet, opNop, "cc",
