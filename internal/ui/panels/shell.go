@@ -842,6 +842,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) || s.bpDialog.IsOpen() {
 		return false
 	}
+	if s.disasmFront {
+		if handled, changed := s.dispatchDisasm(gtx, id, snap); handled {
+			return changed
+		}
+	}
 	switch id {
 	case app.CmdPalette:
 		if s.palette.IsOpen() {
@@ -871,32 +876,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.simdEditLane = -1
 		s.ctrl.CycleSIMDFormat()
 	case app.CmdCopyPanel:
-		switch s.activeInspectorTab {
-		case inspectorTabMemory:
-			s.copyText(gtx, "memory", app.FormatMemoryText(snap.MemoryRegion, snap.MemoryGroup, snap.MemoryASCII))
-		case inspectorTabDisasm:
-			if staticDisasmShown(snap) {
-				if d := snap.Analysis.Listing; d != nil {
-					around := snap.Analysis.Selected
-					if around < 0 {
-						around = s.staticList.Position.First
-					}
-					text, label := app.FormatListingText(d, around)
-					s.copyText(gtx, label, text)
-				}
-				return false
-			}
-			s.copyText(gtx, "disassembly", app.FormatDisassemblyText(snap.Debug.Disasm, snap.Debug.RIP, snap.Debug.BreakpointAddrs))
-		case inspectorTabSIMD:
-			s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
-		case inspectorTabWatch:
-			s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
-		case inspectorTabVMMap:
-			s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
-		case inspectorTabHistory:
-			s.copyText(gtx, "stop history", app.FormatHistoryText(snap.History))
-		default:
-			s.copyText(gtx, "stack", app.FormatStackText(snap.Debug))
+		if s.disasmFront && s.lastPanel == panelEditor {
+			s.copyDisasm(gtx, snap)
+		} else {
+			s.copyInspector(gtx, snap)
 		}
 		return false
 	case app.CmdMemoryGrouping:
@@ -1309,7 +1292,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
 		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
-		{s.btnSubCopy.Clicked(gtx) || s.btnDisasmCopy.Clicked(gtx), app.CmdCopyPanel},
 		{s.btnDisasmPlace.Clicked(gtx), app.CmdToggleDisasmMain},
 		{s.btnMemASCII.Clicked(gtx), app.CmdMemoryASCII},
 		{s.btnConsoleMode.Clicked(gtx), app.CmdConsoleGDBMode},
@@ -1452,6 +1434,13 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			s.activeInspectorTab = inspectorTabMemory
 			changed = true
 		}
+	}
+	// The copy buttons name their panel, wherever the focus is.
+	if s.btnSubCopy.Clicked(gtx) {
+		s.copyInspector(gtx, snap)
+	}
+	if s.btnDisasmCopy.Clicked(gtx) {
+		s.copyDisasm(gtx, snap)
 	}
 	for i := range s.disasmRows {
 		if s.disasmRows[i].Clicked(gtx) && i < len(snap.Debug.Disasm) {

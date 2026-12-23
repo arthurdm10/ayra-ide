@@ -23,7 +23,10 @@ func (s *Shell) layoutStatusBar(gtx layout.Context, snap app.StateSnapshot) layo
 	}
 
 	flavor := cmp.Or(s.syntaxFlavor, lang.SyntaxATT)
-	left := fmt.Sprintf("Ln %d, Col %d  │  %s (%s)  │  %s", line+1, col+1, strings.ToUpper(string(snap.Assembler)), flavor, binInfo)
+	left := fmt.Sprintf("%s (%s)  │  %s", strings.ToUpper(string(snap.Assembler)), flavor, binInfo)
+	if !s.disasmFront { // the caret is in the hidden source
+		left = fmt.Sprintf("Ln %d, Col %d  │  ", line+1, col+1) + left
+	}
 	right := fmt.Sprintf("Scale %.0f%%  │  %s", s.th.UIScale*100, p.Name)
 
 	return layout.Background{}.Layout(gtx,

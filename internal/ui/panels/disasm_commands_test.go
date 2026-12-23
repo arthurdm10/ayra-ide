@@ -1,0 +1,233 @@
+package panels
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"asm-ide/internal/app"
+	"asm-ide/internal/debug"
+
+	"gioui.org/io/key"
+)
+
+// liveMain is liveShell with the panel in the main panel.
+func liveMain(t *testing.T) *testShell {
+	t.Helper()
+	ts := liveShell(t)
+	ts.command(app.CmdToggleDisasmMain)
+	return ts
+}
+
+func (ts *testShell) lastLog() string {
+	logs := ts.ctrl.Snapshot().Logs
+	if len(logs) == 0 {
+		return ""
+	}
+	return logs[len(logs)-1]
+}
+
+var sourceOnly = []app.CommandID{
+	app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdReplace,
+	app.CmdRenameSymbol, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences,
+}
+
+func TestDisasmFrontNeverTouchesSource(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) *testShell{"static": mainDisasm, "live": liveMain} {
+		t.Run(name, func(t *testing.T) {
+			ts := open(t)
+			s := ts.shell
+			const text = "_start:\n      nop\n jmp _start\n"
+			s.editor.SetText(text)
+			ts.ctrl.UpdateTabContent(s.loadedTabID, text)
+			s.editor.SetCaret(strings.Index(text, "_start\n"), strings.Index(text, "_start\n"))
+			caret, _ := s.editor.Selection()
+			refs := ts.ctrl.Snapshot().RefVersion
+			for _, id := range append([]app.CommandID{
+				app.CmdToggleBreakpoint, app.CmdRunToCursor, app.CmdSetNextInstruction, app.CmdFind,
+			}, sourceOnly...) {
+				ts.command(id)
+				snap := ts.ctrl.Snapshot()
+				if at, _ := s.editor.Selection(); s.editor.Text() != text || snap.ActiveContent != text || at != caret {
+					t.Errorf("%s changed the source or its caret", id)
+				}
+				if len(snap.Breakpoints) != 0 || s.bpDialog.IsOpen() || s.findBar.Open() || s.explorerPromptOpen() || snap.RefVersion != refs {
+					t.Errorf("%s acted on the source: breakpoints %v, dialog %v, find bar %v, prompt %v", id,
+						snap.Breakpoints, s.bpDialog.IsOpen(), s.findBar.Open(), s.explorerPromptOpen())
+				}
+				if !s.disasmFront {
+					t.Fatalf("%s brought the source to the front", id)
+				}
+				if name == "live" && snap.DebugState != app.DebugStopped { // Run to Cursor resumed it
+					pushStop(t, ts, liveSnap(0x401005), len(snap.History)+1)
+					ts.frame()
+				}
+			}
+		})
+	}
+}
+
+func TestStaticCommandsUseSelection(t *testing.T) {
+	ts := mainDisasm(t)
+	insns := ts.ctrl.Snapshot().Analysis.Listing.Insns
+	ts.ctrl.SelectInsn(3)
+	ts.frame()
+	ts.press(key.NameF9, 0)
+	if bps := ts.ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{insns[3].Addr}) {
+		t.Fatalf("F9 set %x, want 0x%x", bps, insns[3].Addr)
+	}
+	startBinary(t, ts, insns[0].Addr)
+	ts.ctrl.SelectInsn(3)
+	ts.command(app.CmdRunToCursor)
+	waitUntilTrue(t, "run to the selection", func() bool { return ts.dbg.ranTo.Load() == insns[3].Addr })
+	pushStop(t, ts, debug.Snapshot{RIP: insns[3].Addr, LoadBiasKnown: true}, len(ts.ctrl.Snapshot().History)+1)
+	ts.frame()
+	ts.command(app.CmdSetNextInstruction)
+	waitUntilTrue(t, "set next instruction", func() bool { return ts.dbg.setPCs.Load() == 1 })
+}
+
+func TestFindSearchesStaticDisasm(t *testing.T) {
+	ts := mainDisasm(t)
+	ts.press("F", key.ModCtrl)
+	ts.frame()
+	if s := ts.shell; s.binaryView != viewSearch || !ts.focused(&s.binaryFilter) || s.findBar.Open() {
+		t.Fatalf("view %d, filter focused %v, find bar %v", s.binaryView, ts.focused(&s.binaryFilter), s.findBar.Open())
+	}
+}
+
+// Only the listing and the graph show which instruction is selected.
+func TestStaticCommandsNeedVisibleSelection(t *testing.T) {
+	ts := mainDisasm(t)
+	s := ts.shell
+	addr := ts.ctrl.Snapshot().Analysis.Listing.Insns[3].Addr
+	ts.ctrl.SelectInsn(3)
+	for v := range viewCount {
+		s.showBinaryView(ts.ctrl.Snapshot().Analysis, v)
+		ts.frame()
+		before := len(ts.ctrl.Snapshot().BinaryBreakpoints)
+		ts.command(app.CmdToggleBreakpoint)
+		bps := ts.ctrl.Snapshot().BinaryBreakpoints
+		if v == viewListing || v == viewGraph {
+			if len(bps) == before || (len(bps) == 1 && bps[0] != addr) {
+				t.Errorf("%s: breakpoints %x", viewNames[v], bps)
+			}
+		} else if len(bps) != before || ts.lastLog() != "[disasm] select an instruction first" {
+			t.Errorf("%s: breakpoints %x, log %q", viewNames[v], bps, ts.lastLog())
+		}
+	}
+}
+
+func TestLiveCommandsUseSelection(t *testing.T) {
+	ts := liveMain(t)
+	ts.press(key.NameF9, 0) // right after the stop: the current instruction
+	ts.frame()
+	if bps := ts.ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Equal(bps, []uint64{0x401005}) {
+		t.Fatalf("breakpoints %x", bps)
+	}
+	selectLive(t, ts, 0x401007)
+	ts.press(key.NameF9, 0)
+	ts.frame()
+	if bps := ts.ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Contains(bps, 0x401007) {
+		t.Fatalf("breakpoints %x", bps)
+	}
+	ts.command(app.CmdRunToCursor)
+	waitUntilTrue(t, "run to the selection", func() bool { return ts.dbg.ranTo.Load() == 0x401007 })
+	pushStop(t, ts, liveSnap(0x401007), len(ts.ctrl.Snapshot().History)+1)
+	ts.frame()
+	ts.command(app.CmdSetNextInstruction)
+	waitUntilTrue(t, "set next instruction", func() bool { return ts.dbg.setPCs.Load() == 1 })
+}
+
+func TestLiveBreakpointOnSourceLine(t *testing.T) {
+	ts, dir := workspaceDisasm(t)
+	ts.startDebugSession()
+	snap := liveSnap(0x401005)
+	snap.File, snap.Line = filepath.Join(dir, "a.s"), 3
+	snap.Disasm[7].File, snap.Disasm[7].Line = snap.File, 4
+	pushStop(t, ts, snap, len(ts.ctrl.Snapshot().History)+1)
+	ts.frame()
+	selectLive(t, ts, 0x401007)
+	ts.press(key.NameF9, 0)
+	if snap := ts.ctrl.Snapshot(); !slices.Equal(snap.Breakpoints, []int{4}) || len(snap.AddressBreakpoints) != 0 {
+		t.Fatalf("source breakpoints %v, address breakpoints %x", snap.Breakpoints, snap.AddressBreakpoints)
+	}
+}
+
+func TestDisasmCommandMessages(t *testing.T) {
+	want := func(t *testing.T, ts *testShell, id app.CommandID, msg string) {
+		t.Helper()
+		ts.command(id)
+		if got := ts.lastLog(); got != msg {
+			t.Errorf("%s: %q, want %q", id, got, msg)
+		}
+	}
+	ts := mainDisasm(t)
+	for _, id := range sourceOnly {
+		want(t, ts, id, "[disasm] "+commandTitle(id)+" needs a source tab")
+	}
+	want(t, ts, app.CmdToggleBreakpoint, "[disasm] select an instruction first")
+	want(t, ts, app.CmdRunToCursor, "[disasm] Run to Cursor needs a paused program")
+	want(t, ts, app.CmdSetNextInstruction, "[disasm] Set Next Instruction needs a paused program")
+
+	want(t, liveMain(t), app.CmdFind, "[disasm] Find in File needs a source tab")
+
+	empty := newTestShell(t, nil)
+	empty.command(app.CmdToggleDisasmMain)
+	want(t, empty, app.CmdToggleBreakpoint, "[disasm] select an instruction first")
+	want(t, empty, app.CmdFind, "[disasm] Find in File needs a source tab")
+}
+
+// The listing of a build is a private copy, which has no breakpoints of its own.
+func TestBreakpointInBuildListing(t *testing.T) {
+	ts := mainDisasm(t)
+	snap := ts.ctrl.Snapshot()
+	snap.Analysis.Opened, snap.Analysis.Selected = false, 3
+	ts.shell.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdToggleBreakpoint, snap)
+	if got := ts.lastLog(); got != "[disasm] open the binary to set breakpoints in its listing" {
+		t.Fatalf("log %q", got)
+	}
+}
+
+func TestCopyWithMainDisasm(t *testing.T) {
+	ts := liveMain(t)
+	s := ts.shell
+	snap := liveSnap(0x401005)
+	snap.Stack = []debug.StackSlot{debugStack(0, 0x7fff0000, 1)}
+	pushStop(t, ts, snap, len(ts.ctrl.Snapshot().History)+1)
+	ts.frame()
+	copied := func(what, how string) {
+		t.Helper()
+		if got := ts.lastLog(); got != "[copy] copied "+what+" to clipboard" {
+			t.Errorf("%s: %q", how, got)
+		}
+		ts.ctrl.AppendLog("-")
+	}
+	ts.command(app.CmdCopyPanel)
+	copied("disassembly", "command, main panel focused")
+	s.btnSubCopy.Click()
+	ts.frame()
+	copied("stack", "the inspector's button, main panel focused")
+	ts.focus(&s.subFocus)
+	s.btnDisasmCopy.Click()
+	ts.frame()
+	copied("disassembly", "the main panel's button, Stack focused")
+	ts.focus(&s.subFocus)
+	ts.shell.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdCopyPanel, ts.ctrl.Snapshot())
+	copied("stack", "command, Stack focused")
+}
+
+func TestStatusBarHidesCaret(t *testing.T) {
+	ts := mainDisasm(t)
+	shown := func() bool {
+		return slices.ContainsFunc(labels(&ts.router), func(l string) bool { return strings.HasPrefix(l, "Ln ") })
+	}
+	if shown() {
+		t.Error("the caret of the hidden source is shown")
+	}
+	ts.shell.disasmFront = false
+	ts.frame()
+	if !shown() {
+		t.Error("the caret is not shown with the source in front")
+	}
+}
