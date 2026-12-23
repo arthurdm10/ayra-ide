@@ -1021,7 +1021,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	}
 	s.clearTempCallBPs(context.Background())
 	s.recordMu.Lock()
-	s.lastExecSingle = false
+	s.lastExecSingle, s.lastExecReverse = false, false // it did not run
 	s.recordMu.Unlock()
 	s.gatherMu.Lock()
 	s.shadow = savedShadow

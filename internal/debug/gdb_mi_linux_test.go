@@ -3533,6 +3533,26 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 		stepWait(t, ch, eng.StepInstruction)
 	})
 
+	// GDB's position changes on a refresh here, right after a forward run that
+	// ended at the end of the log.
+	t.Run("a refused command is not a backward run", func(t *testing.T) {
+		eng, ch, _ := recorded(t)
+		stepWait(t, ch, eng.StepInstruction)
+		stepWait(t, ch, eng.ReverseStepInstruction)
+		stepWait(t, ch, eng.ReverseStepInstruction)
+		if snap := stepWait(t, ch, eng.Continue); snap.StopReason != "no-history" {
+			t.Fatalf("continue = %q, want the end of the log", snap.StopReason)
+		}
+		if err := eng.EvalConsole("reverse-foo"); err == nil {
+			t.Fatal("reverse-foo was accepted")
+		}
+		waitEvent(t, ch, EventStopped, 5*time.Second)
+		if snap := stepWait(t, ch, typed(eng, "record goto 3")); snap.Record.AtHistoryStart {
+			t.Fatalf("parked at %#x: %+v", snap.RIP, snap.Record)
+		}
+		stepWait(t, ch, eng.ReverseStepInstruction)
+	})
+
 	t.Run("a typed record", func(t *testing.T) {
 		eng, ch, entry := start(t)
 		if err := eng.EvalConsole("reverse-stepi"); err == nil || errors.Is(err, ErrNoHistory) {
