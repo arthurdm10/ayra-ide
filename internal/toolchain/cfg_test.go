@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Opcodes of the hand-built programs. Branch operands are placeholders: the
@@ -645,6 +646,42 @@ func TestControlFlowCancelled(t *testing.T) {
 	p := chain(t, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	if _, err := ControlFlow(ctx, p.d, p.info, 0); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// cancelAfter is a context that reports cancellation from its nth Err call on, so
+// that a test can cancel in the middle of a walk.
+type cancelAfter struct {
+	context.Context
+	n int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.n--; c.n < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestControlFlowManySyscalls(t *testing.T) {
+	lines := make([]string, 100_000)
+	for i := range lines {
+		lines[i] = opSys
+	}
+	p := newProg(t, append(lines, opRet)...)
+
+	start := time.Now()
+	g := p.graph(t, 0)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v", took)
+	}
+	checkDump(t, g, "0-100000[returns] |")
+
+	// The first calls precede the walk, so this only returns an error if the
+	// walk of the single block asks too.
+	ctx := &cancelAfter{Context: context.Background(), n: 3}
 	if _, err := ControlFlow(ctx, p.d, p.info, 0); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}

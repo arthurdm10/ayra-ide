@@ -63,6 +63,10 @@ const (
 	maxCFGBlockCols = 56 // longer lines are cut; blocks show every instruction
 )
 
+// ctxCheckInsns is how many instructions of one block are walked between two
+// looks at the context.
+const ctxCheckInsns = 4096
+
 // startupInsns is how far from the entry point InferredMain looks for the call
 // to __libc_start_main.
 const startupInsns = 32
@@ -111,7 +115,7 @@ func classify(in *Insn, mode int) (flow, x86asm.Inst) {
 	}
 	inst, ok := decode(in, mode)
 	if !ok {
-		return flowOther, inst
+		return flowOther, x86asm.Inst{}
 	}
 	switch inst.Op {
 	case x86asm.CALL, x86asm.LCALL:
@@ -291,51 +295,62 @@ func (b *cfgBuilder) after(i int) (int, string) {
 	return 0, "runs off the end"
 }
 
-// isExit reports whether the system call at instruction i, in the block starting
-// at first, ends the program: it follows the value of eax from the block's start.
-func (b *cfgBuilder) isExit(first, i int, kind flow) bool {
-	var eax uint64
-	known := false
-	for k := first; k < i; k++ {
-		inst, ok := decode(&b.d.Insns[k], b.mode)
-		if !ok {
-			known = false
-			continue
-		}
-		dst, src := inst.Args[0], inst.Args[1]
-		imm, isImm := src.(x86asm.Imm)
-		full := dst == x86asm.EAX || dst == x86asm.RAX
-		switch {
-		case inst.Op == x86asm.MOV && isImm && full:
-			eax, known = uint64(imm), true
-		case inst.Op == x86asm.MOV && isImm && dst == x86asm.AL:
-			eax = eax&^0xff | uint64(imm)&0xff
-		case inst.Op == x86asm.XOR && full && dst == src:
-			eax, known = 0, true
-		case inst.Op == x86asm.PUSH && k+1 < i:
-			v, isImm := dst.(x86asm.Imm)
-			next, ok := decode(&b.d.Insns[k+1], b.mode)
-			if isImm && ok && next.Op == x86asm.POP && (next.Args[0] == x86asm.EAX || next.Args[0] == x86asm.RAX) {
-				eax, known = uint64(v), true
-				k++
-			}
-		case inst.Op == x86asm.INC && full:
-			eax++
-		case inst.Op == x86asm.DEC && full:
-			eax--
-		case inst.Op == x86asm.ADD && isImm && full:
-			eax += uint64(imm)
-		case inst.Op == x86asm.SUB && isImm && full:
-			eax -= uint64(imm)
-		case writesEAXUnseen(inst.Op) || slices.ContainsFunc(inst.Args[:], isEAX):
-			known = false
-		}
+// eaxValue follows the constant in eax through a block, one instruction at a
+// time, to tell which system call it makes. The zero value, unknown, is its
+// state at a block's first instruction.
+type eaxValue struct {
+	n     uint64
+	known bool
+	// pushed is the previous instruction's immediate, when that was a push.
+	pushed    x86asm.Imm
+	hasPushed bool
+}
+
+// step applies one instruction. The zero Inst is one that does not decode.
+func (e *eaxValue) step(inst x86asm.Inst) {
+	pushed, hasPushed := e.pushed, e.hasPushed
+	e.hasPushed = false
+	if inst.Op == 0 {
+		e.known = false
+		return
 	}
-	n := uint32(eax)
-	if kind == flowSyscall {
-		return known && (n == 60 || n == 231)
+	dst, src := inst.Args[0], inst.Args[1]
+	imm, isImm := src.(x86asm.Imm)
+	full := dst == x86asm.EAX || dst == x86asm.RAX
+	switch {
+	case inst.Op == x86asm.MOV && isImm && full:
+		e.n, e.known = uint64(imm), true
+	case inst.Op == x86asm.MOV && isImm && dst == x86asm.AL:
+		e.n = e.n&^0xff | uint64(imm)&0xff
+	case inst.Op == x86asm.XOR && full && dst == src:
+		e.n, e.known = 0, true
+	case inst.Op == x86asm.PUSH:
+		e.pushed, e.hasPushed = dst.(x86asm.Imm)
+	case inst.Op == x86asm.POP && full && hasPushed:
+		e.n, e.known = uint64(pushed), true
+	case inst.Op == x86asm.INC && full:
+		e.n++
+	case inst.Op == x86asm.DEC && full:
+		e.n--
+	case inst.Op == x86asm.ADD && isImm && full:
+		e.n += uint64(imm)
+	case inst.Op == x86asm.SUB && isImm && full:
+		e.n -= uint64(imm)
+	case writesEAXUnseen(inst.Op) || slices.ContainsFunc(inst.Args[:], isEAX):
+		e.known = false
 	}
-	return known && (n == 1 || n == 252)
+}
+
+// exits reports whether the system call made with this value ends the program.
+func (e *eaxValue) exits(kind flow) bool {
+	n := uint32(e.n)
+	switch kind {
+	case flowSyscall:
+		return e.known && (n == 60 || n == 231)
+	case flowInt80:
+		return e.known && (n == 1 || n == 252)
+	}
+	return false
 }
 
 func isEAX(a x86asm.Arg) bool {
@@ -488,11 +503,18 @@ func (p *cfgPass) indirect(in *Insn, inst x86asm.Inst) string {
 	return exitUnknown
 }
 
-// walk extends block n from its first instruction to where it ends.
-func (p *cfgPass) walk(n int) {
+// walk extends block n from its first instruction to where it ends. It returns
+// only ctx's error.
+func (p *cfgPass) walk(n int) error {
 	first := p.blocks[n].First
 	exit := ""
+	var eax eaxValue
 	for i := first; ; i++ {
+		if (i-first)%ctxCheckInsns == ctxCheckInsns-1 {
+			if err := p.ctx.Err(); err != nil {
+				return err
+			}
+		}
 		p.owner[i] = n
 		p.blocks[n].Last = i
 		in := &p.d.Insns[i]
@@ -525,7 +547,7 @@ func (p *cfgPass) walk(n int) {
 			}
 		default:
 			switch {
-			case (kind == flowSyscall || kind == flowInt80) && p.isExit(first, i, kind):
+			case eax.exits(kind):
 				exit = "exits the program"
 			case kind == flowCall && slices.Contains(noReturn, p.calleeName(in, inst)):
 				exit = "does not return"
@@ -533,6 +555,7 @@ func (p *cfgPass) walk(n int) {
 				next, why := p.fall(i)
 				if why == "" {
 					if _, covered := p.owner[next]; !covered && !p.leaders[next] {
+						eax.step(inst)
 						continue
 					}
 					why = p.edge(n, next, EdgeNext)
@@ -541,7 +564,7 @@ func (p *cfgPass) walk(n int) {
 			}
 		}
 		p.blocks[n].Exit = exit
-		return
+		return nil
 	}
 }
 
@@ -551,7 +574,9 @@ func (p *cfgPass) explore() error {
 		if err := p.ctx.Err(); err != nil {
 			return err
 		}
-		p.walk(p.walked)
+		if err := p.walk(p.walked); err != nil {
+			return err
+		}
 	}
 	return nil
 }
