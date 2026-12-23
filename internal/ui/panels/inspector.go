@@ -173,7 +173,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 							case inspectorTabDisasm:
 								list = &s.disasmList
 								if staticDisasmShown(snap) {
-									list = &s.staticList
+									list = s.staticScrollList(snap)
 								}
 							case inspectorTabSIMD:
 								list = &s.simdList

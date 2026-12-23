@@ -34,14 +34,16 @@ const staticRowPool = 512
 
 // staticRowFor returns the slot of instruction i, reset when it changes owner
 // so that nothing left of the previous row is taken for a click on this one.
-func (s *Shell) staticRowFor(i int) *staticRow {
-	if s.staticRows == nil {
-		s.staticRows = make([]staticRow, staticRowPool)
-		for j := range s.staticRows {
-			s.staticRows[j].index = -1
+func (s *Shell) staticRowFor(i int) *staticRow { return pooledRow(&s.staticRows, i) }
+
+func pooledRow(pool *[]staticRow, i int) *staticRow {
+	if *pool == nil {
+		*pool = make([]staticRow, staticRowPool)
+		for j := range *pool {
+			(*pool)[j].index = -1
 		}
 	}
-	r := &s.staticRows[i%staticRowPool]
+	r := &(*pool)[i%staticRowPool]
 	if r.index != i {
 		*r = staticRow{index: i}
 	}
@@ -74,6 +76,7 @@ func (s *Shell) syncStaticListing(a app.Analysis) {
 
 	if a.NavSeq != s.staticNavSeq {
 		s.staticNavSeq = a.NavSeq
+		s.binaryView = viewListing // where a navigation is seen
 		pos := s.staticList.Position
 		if a.Selected >= 0 && (newListing || a.Selected <= pos.First || a.Selected >= pos.First+pos.Count-1) {
 			s.staticList.ScrollTo(max(a.Selected-3, 0)) // with some context above
@@ -133,6 +136,13 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	a := snap.Analysis
 	s.staticList.Axis = layout.Vertical
 	s.syncStaticListing(a)
+	s.updateViewTabs(gtx)
+	view := s.shownView(a)
+	// Built even when another view is shown: it keeps the row clicks current.
+	var body layout.Widget
+	if view != viewListing {
+		body = s.binaryViewBody(gtx, a, view)
+	}
 
 	// Clicks are read before the list moves a slot to another row.
 	for _, i := range s.staticShownRows {
@@ -152,7 +162,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	if s.btnContinueList.Clicked(gtx) {
 		s.ctrl.ContinueListing()
 	}
-	s.staticKeys(gtx, a)
+	if view == viewListing {
+		s.staticKeys(gtx, a)
+	}
 
 	var insns []toolchain.Insn
 	rows := 0
@@ -196,6 +208,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 			return s.layoutStaticHeader(gtx, a, info)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutViewTabs(gtx, a)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutStaticNav(gtx, a)
 		}),
 		message(loading, false),
@@ -204,6 +219,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 			return components.HDivider(gtx, p.Border)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if body != nil {
+				return body(gtx)
+			}
 			return material.List(s.th.Material, &s.staticList).Layout(gtx, rows, func(gtx layout.Context, i int) layout.Dimensions {
 				if i == len(insns) {
 					last := insns[i-1]
@@ -212,7 +230,14 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnContinueList, label, p.Accent, false)
 					})
 				}
-				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i])
+				text := ""
+				if in := &insns[i]; in.HasRef && a.Info != nil {
+					if str, ok := a.Info.StringAt(in.Ref); ok {
+						// The cut must not leave half a character.
+						text = `; "` + strings.ToValidUTF8(str[:min(len(str), 32)], "") + `"`
+					}
+				}
+				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i], text)
 			})
 		}),
 	)
@@ -315,7 +340,8 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 
 // layoutStaticRow draws instruction i, under its label when it has one, as one
 // list item so that list indexes stay instruction indexes.
-func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected bool, in *toolchain.Insn) layout.Dimensions {
+// str is the string the instruction refers to, already formatted, or "".
+func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected bool, in *toolchain.Insn, str string) layout.Dimensions {
 	p := s.th.Palette
 	s.staticShownRows = append(s.staticShownRows, i)
 	r := s.staticRowFor(i)
@@ -335,6 +361,8 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 	if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
 		symbol = "<" + in.Symbol + ">"
 	}
+	// The string first: it is what a narrow column should keep.
+	symbol = strings.TrimSpace(str + " " + symbol)
 
 	cell := func(weight font.Weight, txt string, fg color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {

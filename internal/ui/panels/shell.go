@@ -227,6 +227,18 @@ type Shell struct {
 	gotoInput       widget.Editor
 	gotoErr         string
 	btnContinueList widget.Clickable
+
+	binaryView      binaryView
+	viewTabs        [viewRefs]widget.Clickable
+	binaryFilter    widget.Editor
+	binaryList      widget.List
+	binaryRows      []staticRow // clickables of the Symbols and Strings rows
+	binaryShownRows []int       // items laid out in the last frame
+	binaryItems     []int       // symbols then imports, or strings, matching the filter
+	binaryLines     []string    // the Overview
+	binaryKey       binaryKey   // what binaryItems and binaryLines were made from
+	binaryMsg       string      // why the last click went nowhere
+	filterPasses    int         // times the above were rebuilt
 	btnBinaryBack   widget.Clickable
 	btnBinaryFwd    widget.Clickable
 	btnCloseBinary  widget.Clickable
@@ -361,6 +373,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.consoleInput.SingleLine = true
 	s.gotoInput.SingleLine = true
 	s.gotoInput.Submit = true
+	s.binaryList.Axis = layout.Vertical
 	s.consoleInput.Submit = true
 	s.regEditInput.SingleLine = true
 	s.regEditInput.Submit = true

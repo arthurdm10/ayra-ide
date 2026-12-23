@@ -467,3 +467,88 @@ func TestELFInfoSectionNameCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestHardening(t *testing.T) {
+	const ldso = "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"
+	tests := []struct {
+		name string
+		ld   []string
+		want Hardening
+	}{
+		{"execstack", []string{"-z", "execstack"}, Hardening{RELRO: "none"}},
+		{"noexecstack", []string{"-z", "noexecstack"}, Hardening{NX: true, RELRO: "none"}},
+		{"full", []string{"-pie", ldso, "-z", "noexecstack", "-z", "relro", "-z", "now"}, Hardening{NX: true, RELRO: "full"}},
+		{"partial", []string{"-pie", ldso, "-z", "noexecstack", "-z", "relro", "-z", "lazy"}, Hardening{NX: true, RELRO: "partial"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := readELF(t, buildExe(t, elfSrc, tt.ld...)).Hardening; got != tt.want {
+				t.Errorf("hardening = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	canary := elfSrc + ".text\n.globl __stack_chk_fail\n__stack_chk_fail: ret\n"
+	if !readELF(t, buildExe(t, canary)).Hardening.Canary {
+		t.Error("defined __stack_chk_fail: no canary")
+	}
+	if !readELF(t, buildObject(t, elfSrc+".text\n\tcall __stack_chk_fail\n")).Hardening.Canary {
+		t.Error("undefined __stack_chk_fail in an object: no canary")
+	}
+}
+
+func TestDynamicMetadata(t *testing.T) {
+	const ldso = "/lib64/ld-linux-x86-64.so.2"
+	lib := buildExe(t, ".globl puts\n.type puts,@function\nputs: ret\n", "-shared", "-soname", "libfake.so.1")
+	exe := buildExe(t, ".globl _start\n_start: call puts@PLT\n",
+		"-pie", "--build-id=0x0123abcd", "--dynamic-linker="+ldso, lib)
+	e := readELF(t, exe)
+	if e.Interp != ldso || e.BuildID != "0123abcd" || !slices.Equal(e.Needed, []string{"libfake.so.1"}) || !slices.Equal(e.Imports, []string{"puts"}) {
+		t.Errorf("interp=%q buildID=%q needed=%q imports=%q", e.Interp, e.BuildID, e.Needed, e.Imports)
+	}
+}
+
+func TestStrings(t *testing.T) {
+	texts := func(e *ELFInfo, section string) []string {
+		var out []string
+		for _, s := range e.Strings {
+			if s.Section == section {
+				out = append(out, s.Text)
+			}
+		}
+		return out
+	}
+
+	e := readELF(t, buildExe(t, `.globl _start
+.text
+_start: .ascii "incode\0"
+.section .rodata
+a: .ascii "abc\0abcd\0"
+b: .ascii "tab\there\1"
+   .fill 300, 1, 'x'
+   .byte 0
+   .ascii "tail"
+.bss
+	.skip 64
+`))
+	want := []string{"abcd", "tab·here", strings.Repeat("x", 256), "tail"}
+	if got := texts(e, ".rodata"); !slices.Equal(got, want) {
+		t.Errorf("strings = %q", got)
+	}
+	if got := len(texts(e, ".text")) + len(texts(e, ".bss")); got != 0 || e.StringsTruncated {
+		t.Errorf("%d strings from .text/.bss, truncated=%v", got, e.StringsTruncated)
+	}
+	if s := e.Strings[0]; s.Addr == 0 {
+		t.Errorf("no address: %+v", s)
+	} else if text, ok := e.StringAt(s.Addr); !ok || text != s.Text {
+		t.Errorf("StringAt = %q, %v", text, ok)
+	}
+
+	many := readELF(t, buildExe(t, ".globl _start\n_start: ret\n.section .rodata\n.rept 10001\n.asciz \"abcd\"\n.endr\n"))
+	if len(many.Strings) != 10_000 || !many.StringsTruncated {
+		t.Errorf("count cap: %d strings, truncated=%v", len(many.Strings), many.StringsTruncated)
+	}
+	big := readELF(t, buildExe(t, ".globl _start\n_start: ret\n.section .rodata\n.fill 16<<20, 1, 0\n.asciz \"beyond\"\n"))
+	if len(big.Strings) != 0 || !big.StringsTruncated {
+		t.Errorf("read cap: %v, truncated=%v", big.Strings, big.StringsTruncated)
+	}
+}

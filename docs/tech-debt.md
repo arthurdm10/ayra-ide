@@ -207,3 +207,11 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 14):** `objdump` output is cut at 32 MiB; going elsewhere runs it again from a new start, and two windows are cached.
 - **Ceiling:** nothing scrolls above the first row of a window, and a third window reruns `objdump`. In an object file a window covers one section, so **Continue from** does not reach the sections after it; a symbol in them does.
 - **Upgrade path:** keep an address index of the whole file and decode pages on demand.
+
+## String and import jumps scan the listing
+
+A click on a string or import looks through every loaded instruction, and only the loaded window, for the first reference. Upgrade: the cross-reference index over the whole listing.
+
+## The symbol and string filter runs on the UI thread
+
+Changing the filter lowercases and searches every name in the frame that sees the change, which can drop frames with hundreds of thousands of symbols. Upgrade: filter in a goroutine and publish the result.

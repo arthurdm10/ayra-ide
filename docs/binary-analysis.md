@@ -11,6 +11,31 @@ A row shows the address, the instruction, the symbol an operand refers to and th
 
 Scripts can get the same listing with [`--disasm`](headless.md#--disasm-file).
 
+## Overview, Symbols and Strings
+
+The strip under the header switches what the tab shows: **Listing · Overview · Symbols · Strings**. It is there only without a debug session, and any navigation (a click in these views, `Ctrl+G`, **Back**) returns to the listing.
+
+**Overview** lists the type, architecture, entry point, linkage, interpreter, build ID, symbol table, needed libraries and four mitigations:
+
+| Line | `on` / value means |
+| --- | --- |
+| PIE | the program can be loaded at any address |
+| NX | the stack is not executable (a `PT_GNU_STACK` segment without the execute flag; `off` when there is no such segment) |
+| RELRO | `partial`: some tables become read-only after loading (`PT_GNU_RELRO`); `full`: symbols are also all bound at load |
+| Stack canary | `__stack_chk_fail` is imported or defined |
+
+A program you built here from assembly normally shows `Stack canary: off`: canaries are code a C compiler adds, and nothing adds them to hand-written instructions. `ld` also leaves PIE and RELRO off unless asked. An object file shows `n/a` for what the linker decides.
+
+**Symbols** lists the symbols, then the imports; **Strings** lists runs of at least 4 printable ASCII characters (tab included) in loaded data sections. Type in **Filter** to keep the names or texts that contain it, ignoring case.
+
+* A symbol goes to its address. A data symbol has no instruction, and the view says so.
+* An import goes to its first call, else to the first instruction using its GOT slot.
+* A string goes to the first instruction that refers to its address, else the view says `no direct reference found`. Only the loaded part of a partial listing is searched, and object files have no resolved references.
+
+The listing shows the first 32 bytes of a referenced string as `; "text"`.
+
+At most 10,000 strings are kept, from the first 16 MiB of data, each cut at 256 bytes. A file without section headers has no symbols, imports or strings to list.
+
 ## Navigation
 
 | Action | How |

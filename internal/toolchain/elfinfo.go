@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +28,21 @@ type ELFSymbol struct {
 	Func, Global bool   // Global: GLOBAL or WEAK binding
 }
 
+// Hardening lists the exploit mitigations a file was linked with. An object
+// file has no segments, so only Canary means something there.
+type Hardening struct {
+	NX     bool   // PT_GNU_STACK without the execute flag; no such segment is off
+	Canary bool   // __stack_chk_fail is imported or defined
+	RELRO  string // "none", "partial" (PT_GNU_RELRO) or "full" (also bound at load)
+}
+
+// ELFString is a run of printable ASCII in a loaded data section. Its strings
+// are safe to display.
+type ELFString struct {
+	Addr          uint64
+	Section, Text string
+}
+
 // ELFRange is a half-open address range; End is exclusive.
 type ELFRange struct{ Start, End uint64 }
 
@@ -41,6 +58,15 @@ type ELFInfo struct {
 	Sections      []ELFSection
 	Symbols       []ELFSymbol // named and defined, sorted by address then name
 	Funcs         []ELFRange  // functions listed in .eh_frame, sorted by Start; nil when there are none
+
+	Interp    string   // program interpreter, "" for a static file
+	BuildID   string   // GNU build ID in hexadecimal
+	Needed    []string // DT_NEEDED libraries, in the file's order
+	Imports   []string // undefined dynamic symbols (of an object file, undefined symbols), sorted
+	Hardening Hardening
+	Strings   []ELFString // sorted by Addr; see elfStrings for what counts
+	// StringsTruncated reports that a cap ended the search before the file did.
+	StringsTruncated bool
 
 	imports map[uint64]string // GOT slot address to symbol name
 }
@@ -91,8 +117,209 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	if f.Type != elf.ET_REL {
 		e.Funcs = ehFrameFuncs(f)
 	}
-	e.imports = gotImports(f)
+	dynsyms, _ := f.DynamicSymbols() // damaged or absent: no imports
+	e.imports = gotImports(f, dynsyms)
+
+	undefined := dynsyms
+	if f.Type == elf.ET_REL {
+		undefined, _ = f.Symbols()
+	}
+	for _, s := range undefined {
+		if s.Section == elf.SHN_UNDEF && s.Name != "" {
+			e.Imports = append(e.Imports, sanitize(s.Name))
+		}
+	}
+	slices.Sort(e.Imports)
+	e.Imports = slices.Compact(e.Imports)
+
+	e.Interp = interpreter(f)
+	e.BuildID = buildID(f)
+	flags, flags1, needed := dynamicInfo(f)
+	e.Needed = needed
+	e.Hardening = hardening(f, flags, flags1)
+	_, defined := e.Lookup("__stack_chk_fail")
+	_, imported := slices.BinarySearch(e.Imports, "__stack_chk_fail")
+	e.Hardening.Canary = defined || imported
+	e.Strings, e.StringsTruncated = elfStrings(f)
 	return e, nil
+}
+
+// progData reads up to limit bytes of a segment, starting off bytes into it.
+// A segment is never decompressed; a short or damaged one gives what is there.
+func progData(p *elf.Prog, off, limit uint64) []byte {
+	if off >= p.Filesz {
+		return nil
+	}
+	data, _ := io.ReadAll(io.NewSectionReader(p, int64(off), int64(min(limit, p.Filesz-off))))
+	return data
+}
+
+// cString returns b up to its first NUL, cut at stringMax and safe to display.
+func cString(b []byte) string {
+	b = b[:min(len(b), stringMax)]
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return sanitize(string(b))
+}
+
+func interpreter(f *elf.File) string {
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_INTERP {
+			return cString(progData(p, 0, stringMax))
+		}
+	}
+	return ""
+}
+
+// buildID returns the NT_GNU_BUILD_ID note of the PT_NOTE segments, reading at
+// most noteMax bytes of them.
+func buildID(f *elf.File) string {
+	left := uint64(noteMax)
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_NOTE || left == 0 {
+			continue
+		}
+		data := progData(p, 0, left)
+		left -= uint64(len(data))
+		align := uint64(4)
+		if p.Align == 8 {
+			align = 8
+		}
+		up := func(n uint64) uint64 { return (n + align - 1) &^ (align - 1) }
+		for len(data) >= 12 {
+			namesz, descsz := uint64(f.ByteOrder.Uint32(data)), uint64(f.ByteOrder.Uint32(data[4:]))
+			desc := up(12 + namesz)
+			if desc+descsz > uint64(len(data)) {
+				break
+			}
+			const ntGNUBuildID = 3
+			if f.ByteOrder.Uint32(data[8:]) == ntGNUBuildID && string(data[12:12+namesz]) == "GNU\x00" {
+				return hex.EncodeToString(data[desc : desc+min(descsz, 64)])
+			}
+			data = data[min(up(desc+descsz), uint64(len(data))):]
+		}
+	}
+	return ""
+}
+
+// dynamicInfo reads the dynamic segment, as the loader does, so that it works
+// without section headers: DT_FLAGS, DT_FLAGS_1 and the DT_NEEDED names.
+func dynamicInfo(f *elf.File) (flags, flags1 uint64, needed []string) {
+	i := slices.IndexFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_DYNAMIC })
+	if i < 0 {
+		return 0, 0, nil
+	}
+	word := 4
+	if f.Class == elf.ELFCLASS64 {
+		word = 8
+	}
+	read := func(b []byte) uint64 {
+		if word == 8 {
+			return f.ByteOrder.Uint64(b)
+		}
+		return uint64(f.ByteOrder.Uint32(b))
+	}
+	var names []uint64
+	var strtab, strsz uint64
+	for data := progData(f.Progs[i], 0, dynamicMax); len(data) >= 2*word; data = data[2*word:] {
+		tag, val := elf.DynTag(read(data)), read(data[word:])
+		if tag == elf.DT_NULL {
+			break
+		}
+		switch tag {
+		case elf.DT_NEEDED:
+			names = append(names, val)
+		case elf.DT_STRTAB:
+			strtab = val
+		case elf.DT_STRSZ:
+			strsz = val
+		case elf.DT_FLAGS:
+			flags = val
+		case elf.DT_FLAGS_1:
+			flags1 = val
+		}
+	}
+	for _, p := range f.Progs {
+		if len(names) == 0 || p.Type != elf.PT_LOAD || strtab < p.Vaddr || strtab-p.Vaddr >= p.Filesz {
+			continue
+		}
+		table := progData(p, strtab-p.Vaddr, min(strsz, stringsMaxRead))
+		for _, off := range names[:min(len(names), neededMax)] {
+			if off < uint64(len(table)) {
+				needed = append(needed, cString(table[off:]))
+			}
+		}
+		break
+	}
+	return flags, flags1, needed
+}
+
+// hardening fills everything but Canary, which depends on symbols.
+func hardening(f *elf.File, flags, flags1 uint64) Hardening {
+	h := Hardening{RELRO: "none"}
+	for _, p := range f.Progs {
+		switch p.Type {
+		case elf.PT_GNU_STACK:
+			h.NX = p.Flags&elf.PF_X == 0
+		case elf.PT_GNU_RELRO:
+			h.RELRO = "partial"
+		}
+	}
+	if h.RELRO == "partial" && (flags&uint64(elf.DF_BIND_NOW) != 0 || flags1&uint64(elf.DF_1_NOW) != 0) {
+		h.RELRO = "full"
+	}
+	return h
+}
+
+// elfStrings finds runs of at least stringMin printable ASCII bytes (tab
+// included) in the loaded, non-executable sections that have file contents. It
+// stops after stringsMax strings or stringsMaxRead bytes, which truncated
+// reports, and cuts each string at stringMax bytes.
+func elfStrings(f *elf.File) (out []ELFString, truncated bool) {
+	left := uint64(stringsMaxRead)
+	for _, s := range f.Sections {
+		if s.Flags&elf.SHF_ALLOC == 0 || s.Flags&elf.SHF_EXECINSTR != 0 || s.Type == elf.SHT_NOBITS || s.Size == 0 {
+			continue
+		}
+		if left == 0 {
+			truncated = true
+			break
+		}
+		// A file cut short keeps what could be read.
+		data, _ := io.ReadAll(io.LimitReader(s.Open(), int64(left)))
+		truncated = truncated || s.Size > left
+		left -= uint64(len(data))
+		name, start := sanitize(s.Name), 0
+		for i := 0; i <= len(data); i++ {
+			if i < len(data) && (data[i] >= ' ' && data[i] <= '~' || data[i] == '\t') {
+				continue
+			}
+			if i-start >= stringMin {
+				if len(out) == stringsMax {
+					truncated = true
+					break
+				}
+				out = append(out, ELFString{s.Addr + uint64(start), name, sanitize(string(data[start:min(i, start+stringMax)]))})
+			}
+			start = i + 1
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ELFString) int { return cmp.Compare(a.Addr, b.Addr) })
+	return out, truncated
+}
+
+// StringAt returns the string that starts at addr. It is always false for an
+// object file, where every section starts at address 0.
+func (e *ELFInfo) StringAt(addr uint64) (string, bool) {
+	if e.Type == "REL" {
+		return "", false
+	}
+	i, ok := slices.BinarySearchFunc(e.Strings, addr, func(s ELFString, a uint64) int { return cmp.Compare(s.Addr, a) })
+	if !ok {
+		return "", false
+	}
+	return e.Strings[i].Text, true
 }
 
 func compareSymbols(a, b ELFSymbol) int {
@@ -203,13 +430,12 @@ func (e *ELFInfo) ImportAt(slot uint64) (string, bool) {
 // gotImports reads the GLOB_DAT and JMP_SLOT relocations against .dynsym, up to
 // relocMax bytes of them: a hostile file can declare thousands of sections over
 // the same data.
-func gotImports(f *elf.File) map[uint64]string {
+func gotImports(f *elf.File, syms []elf.Symbol) map[uint64]string {
 	// Both types are 6 and 7 on x86-64 and i386.
 	if f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_386 {
 		return nil
 	}
-	syms, err := f.DynamicSymbols()
-	if err != nil {
+	if len(syms) == 0 {
 		return nil
 	}
 	imports := map[uint64]string{}
@@ -255,6 +481,14 @@ func gotImports(f *elf.File) map[uint64]string {
 }
 
 const (
+	stringMin      = 4
+	stringMax      = 256 // bytes of one string read from a file
+	stringsMax     = 10_000
+	stringsMaxRead = 16 << 20
+	dynamicMax     = 64 << 10
+	noteMax        = 1 << 20
+	neededMax      = 1000
+
 	ehFrameMax = 16 << 20
 	relocMax   = 16 << 20 // all relocation sections together
 	// ehPCRel32 is DW_EH_PE_pcrel|DW_EH_PE_sdata4, what GNU as and gcc write.

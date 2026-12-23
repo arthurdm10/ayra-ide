@@ -47,6 +47,8 @@ type analysisKey struct {
 	opts        toolchain.DisasmOptions
 }
 
+var errNoListing = errors.New("no disassembly to navigate")
+
 const (
 	// maxNavHistory bounds the back and forward stacks.
 	maxNavHistory = 100
@@ -378,8 +380,84 @@ func (c *Controller) SelectInsn(i int) {
 // background. It fails, and says so on the status line, for an empty or unknown
 // expression, a data address, an address outside the file, or with no listing.
 func (c *Controller) GotoBinary(expr string) error {
+	return c.navigate(func() error { return c.gotoExprLocked(strings.TrimSpace(expr)) })
+}
+
+// GotoSymbol goes to sym, taken from Analysis.Info. Unlike GotoBinary with its
+// name, it reaches the one meant of several symbols sharing a name. It fails as
+// GotoBinary does.
+func (c *Controller) GotoSymbol(sym toolchain.ELFSymbol) error {
+	return c.navigate(func() error {
+		if c.closed || c.an.view.Listing == nil {
+			return errNoListing
+		}
+		return c.gotoLocked(sym.Addr, sym.Section)
+	})
+}
+
+// GotoRef selects the first instruction that refers to the data at addr, such
+// as a string. Only the loaded window is searched, and an object file has no
+// resolved references; it fails when no instruction is found.
+func (c *Controller) GotoRef(addr uint64) error {
+	return c.navigate(func() error {
+		return c.gotoUserLocked(func(in *toolchain.Insn) (bool, bool) {
+			return in.HasRef && in.Ref == addr, false
+		})
+	})
+}
+
+// GotoImport selects the first call of the imported symbol name, through its
+// PLT stub or its GOT slot; failing that, the first other reference to the slot.
+// It fails as GotoRef does.
+func (c *Controller) GotoImport(name string) error {
+	return c.navigate(func() error {
+		info, stub := c.an.view.Info, name+"@plt"
+		return c.gotoUserLocked(func(in *toolchain.Insn) (bool, bool) {
+			slot := ""
+			if in.HasRef {
+				slot, _ = info.ImportAt(in.Ref)
+			}
+			call := strings.HasPrefix(in.Text, "call")
+			return call && (in.Symbol == stub || slot == name), slot == name
+		})
+	})
+}
+
+// gotoUserLocked goes to the first instruction match calls exact, else to the
+// first it calls a fallback. It scans the window, so it is for clicks only.
+func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback bool)) error {
+	l := c.an.view.Listing
+	if c.closed || l == nil {
+		return errNoListing
+	}
+	found := -1
+	// Addresses of an object file are unrelated to its unfilled references.
+	if c.an.view.Info.Type != "REL" {
+		for i := range l.Insns {
+			exact, fallback := match(&l.Insns[i])
+			if exact {
+				found = i
+				break
+			}
+			if fallback && found < 0 {
+				found = i
+			}
+		}
+	}
+	switch {
+	case found >= 0:
+		return c.gotoLocked(l.Insns[found].Addr, "")
+	case l.Truncated:
+		return errors.New("no direct reference found in the loaded part")
+	}
+	return errors.New("no direct reference found")
+}
+
+// navigate runs a navigation under the lock and reports its failure on the
+// status line.
+func (c *Controller) navigate(move func() error) error {
 	c.mu.Lock()
-	err := c.gotoExprLocked(strings.TrimSpace(expr))
+	err := move()
 	if err != nil {
 		c.navFailedLocked(err)
 	}
@@ -390,7 +468,7 @@ func (c *Controller) GotoBinary(expr string) error {
 
 func (c *Controller) gotoExprLocked(expr string) error {
 	if c.closed || c.an.view.Listing == nil {
-		return errors.New("no disassembly to navigate")
+		return errNoListing
 	}
 	if expr == "" {
 		return errors.New("enter an address or a symbol")
