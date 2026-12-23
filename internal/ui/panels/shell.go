@@ -220,10 +220,15 @@ type Shell struct {
 	// Static listing shown while no session is active (static_disasm.go).
 	staticList      widget.List
 	staticRows      []staticRow
-	staticShownRows []int // instructions laid out in the last frame
-	staticSel       int   // selected instruction; -1 = none
-	staticListing   *toolchain.Disassembly
-	staticFile      string // which file staticListing lists
+	staticShownRows []int  // instructions laid out in the last frame
+	staticFile      string // which file the listing shows
+	staticSeq       uint64 // Analysis.Seq of the rows shown
+	staticNavSeq    uint64 // Analysis.NavSeq last scrolled to
+	gotoInput       widget.Editor
+	gotoErr         string
+	btnContinueList widget.Clickable
+	btnBinaryBack   widget.Clickable
+	btnBinaryFwd    widget.Clickable
 	btnCloseBinary  widget.Clickable
 
 	// consoleInput is the Console's stdin row for the running program.
@@ -299,7 +304,6 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		th:         th,
 		cfgVersion: snap.ConfigVersion,
 		knownFonts: len(fonts.Families()),
-		staticSel:  -1,
 		explorer:   NewExplorerPanel(),
 		tabBar:     components.NewTabBar(),
 		verticalSplit: &components.SplitPane{
@@ -355,6 +359,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.historyList.Axis = layout.Vertical
 	s.consoleList.Axis = layout.Vertical
 	s.consoleInput.SingleLine = true
+	s.gotoInput.SingleLine = true
+	s.gotoInput.Submit = true
 	s.consoleInput.Submit = true
 	s.regEditInput.SingleLine = true
 	s.regEditInput.Submit = true
@@ -403,6 +409,9 @@ func (s *Shell) SetSettingsOpen(v bool) {
 // theme/font snapshots whenever configuration or discovered system fonts change.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
+	if snap.Analysis.Listing == nil { // nothing left of a closed binary
+		s.staticFile, s.gotoErr = "", ""
+	}
 	if id := s.paletteChosen; id != "" {
 		s.paletteChosen = ""
 		s.runPaletteCommand(gtx, id)
@@ -779,7 +788,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		case inspectorTabDisasm:
 			if staticDisasmShown(snap) {
 				if d := snap.Analysis.Listing; d != nil {
-					around := s.staticSel
+					around := snap.Analysis.Selected
 					if around < 0 {
 						around = s.staticList.Position.First
 					}
@@ -819,6 +828,23 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdCloseBinary:
 		s.ctrl.CloseBinary()
+	case app.CmdBinaryGoto:
+		if staticDisasmShown(snap) && snap.Analysis.Listing != nil {
+			s.activeInspectorTab = inspectorTabDisasm
+			s.lastPanel = panelInspector
+			s.gotoErr = ""
+			s.gotoInput.SetCaret(s.gotoInput.Len(), 0) // typing replaces the old one
+			gtx.Execute(key.FocusCmd{Tag: &s.gotoInput})
+		}
+		return false
+	case app.CmdBinaryBack:
+		if staticDisasmShown(snap) {
+			s.ctrl.BinaryBack()
+		}
+	case app.CmdBinaryForward:
+		if staticDisasmShown(snap) {
+			s.ctrl.BinaryForward()
+		}
 	case app.CmdNewFile:
 		s.explorer.RequestNewFile(snap)
 		return false
@@ -1154,6 +1180,8 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 	}{
 		{s.btnRun.Clicked(gtx), app.CmdRun},
 		{s.btnCloseBinary.Clicked(gtx), app.CmdCloseBinary},
+		{s.btnBinaryBack.Clicked(gtx), app.CmdBinaryBack},
+		{s.btnBinaryFwd.Clicked(gtx), app.CmdBinaryForward},
 		{s.btnDebug.Clicked(gtx) || s.btnContinue.Clicked(gtx), app.CmdDebugContinue},
 		{s.btnStep.Clicked(gtx), app.CmdStepInto},
 		{s.btnNext.Clicked(gtx), app.CmdStepOver},

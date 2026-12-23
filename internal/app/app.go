@@ -388,6 +388,7 @@ func NewController(
 		assemblerList: asmList,
 		assemblerIdx:  asmIdx,
 		zebraRows:     true,
+		an:            analysisState{view: Analysis{Selected: -1}},
 		simdFormat:    debug.SIMDFmtF32,
 		memExpr:       "rsp",
 		memGroup:      1,

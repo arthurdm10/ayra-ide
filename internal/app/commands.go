@@ -87,6 +87,9 @@ const (
 	CmdRefreshWorkspace CommandID = "workspace.refresh"
 	CmdOpenBinary       CommandID = "binary.open"
 	CmdCloseBinary      CommandID = "binary.close"
+	CmdBinaryGoto       CommandID = "binary.goto"
+	CmdBinaryBack       CommandID = "binary.back"
+	CmdBinaryForward    CommandID = "binary.forward"
 	CmdTabNext          CommandID = "tab.next"
 	CmdTabPrev          CommandID = "tab.prev"
 	CmdTutorialOpen     CommandID = "tutorial.open"
@@ -186,6 +189,9 @@ var commands = []Command{
 	{CmdRefreshWorkspace, "Refresh Workspace", ""},
 	{CmdOpenBinary, "Open Binary…", ""},
 	{CmdCloseBinary, "Close Binary", ""},
+	{CmdBinaryGoto, "Go to Symbol or Address…", "Ctrl+G"},
+	{CmdBinaryBack, "Back in Disassembly", "Alt+Left"},
+	{CmdBinaryForward, "Forward in Disassembly", "Alt+Right"},
 	{CmdTabNext, "Next Tab", "Ctrl+Tab"},
 	{CmdTabPrev, "Previous Tab", "Ctrl+Shift+Tab"},
 	{CmdTutorialOpen, "Open Lessons (Learn)", ""},

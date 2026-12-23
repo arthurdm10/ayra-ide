@@ -431,7 +431,7 @@ func TestSessionOpenRefusesELF(t *testing.T) {
 	}
 	// The log line is written when objdump's listing arrives.
 	st := s.ctrl.Snapshot()
-	if st.Analysis != (app.Analysis{}) || strings.Contains(strings.Join(st.Logs, "\n"), "[binary]") {
+	if st.Analysis != (app.Analysis{Selected: -1}) || strings.Contains(strings.Join(st.Logs, "\n"), "[binary]") {
 		t.Fatalf("the binary was analyzed: %+v %v", st.Analysis, st.Logs)
 	}
 }

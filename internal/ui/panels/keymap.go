@@ -44,6 +44,12 @@ func parseKey(s string) (key.Name, key.Modifiers, error) {
 			if rest == "Enter" {
 				return key.NameReturn, mods, nil
 			}
+			if rest == "Left" {
+				return key.NameLeftArrow, mods, nil
+			}
+			if rest == "Right" {
+				return key.NameRightArrow, mods, nil
+			}
 			return key.Name(rest), mods, nil
 		}
 	}

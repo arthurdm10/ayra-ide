@@ -193,3 +193,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 14):** `internal/toolchain` refuses a compressed section name table and empties every other compressed section, so that reading a file's metadata cannot expand it.
 - **Ceiling:** `internal/debug` opens binaries with plain `elf.Open`, so a small hostile file can make it allocate gigabytes.
 - **Upgrade path:** share both checks with `internal/debug` before it debugs files the IDE did not build.
+
+## The static disassembly is a linear sweep
+
+- **Where:** `internal/toolchain/disasm.go`, `internal/app/analysis.go`.
+- **What was done (Milestone 14):** `objdump -d` decodes each code section from start to end. A window that starts at a typed address is only marked `unverified alignment`.
+- **Ceiling:** data in code is shown as instructions and can put the following ones out of step, and code reached by jumping into the middle of an instruction is not shown.
+- **Upgrade path:** follow jumps from the entry point and symbols (recursive descent) and show the rest as data.
+
+## The static disassembly is read one capped window at a time
+
+- **Where:** `internal/app/analysis.go`.
+- **What was done (Milestone 14):** `objdump` output is cut at 32 MiB; going elsewhere runs it again from a new start, and two windows are cached.
+- **Ceiling:** nothing scrolls above the first row of a window, and a third window reruns `objdump`. In an object file a window covers one section, so **Continue from** does not reach the sections after it; a symbol in them does.
+- **Upgrade path:** keep an address index of the whole file and decode pages on demand.

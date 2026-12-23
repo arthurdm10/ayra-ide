@@ -28,6 +28,11 @@ type Analysis struct {
 	Busy    bool
 	Err     string // last failure; an earlier Listing stays available
 	Seq     uint64 // +1 when Listing changes
+
+	Selected   int    // index into Listing.Insns; -1 = none
+	NavSeq     uint64 // +1 when the view should scroll to Selected
+	CanBack    bool   // BinaryBack has somewhere to go
+	CanForward bool   // BinaryForward has somewhere to go
 }
 
 // analysisTarget is a file that can be analyzed.
@@ -40,6 +45,45 @@ type analysisKey struct {
 	path        string
 	size, mtime int64
 	opts        toolchain.DisasmOptions
+}
+
+const (
+	// maxNavHistory bounds the back and forward stacks.
+	maxNavHistory = 100
+	// symbolReach is how far before an address its symbol may be for a new
+	// window to start there, so that decoding begins at a known instruction.
+	symbolReach = 1 << 20
+)
+
+// analysisWindow is the part of the file a listing covers. The zero value is
+// the whole file, up to the output cap.
+type analysisWindow struct {
+	section            string // object files only, where addresses repeat
+	start              uint64
+	hasStart, anchored bool
+}
+
+// navLoc is a place in the file. It holds an address, not an index, so that it
+// survives a syntax change.
+type navLoc struct {
+	section string // object files only
+	addr    uint64
+	win     analysisWindow // the window it was seen in, or to load for it
+}
+
+type navKind int
+
+const (
+	navJump navKind = iota
+	navContinue
+	navBack
+	navForward
+)
+
+// pendingNav is a navigation waiting for its window to load.
+type pendingNav struct {
+	dest, from navLoc
+	kind       navKind
 }
 
 type analysisEntry struct {
@@ -60,6 +104,10 @@ type analysisState struct {
 	cancel    context.CancelFunc // cancels the load under way
 	gen       uint64             // discards the results of earlier loads
 	maxOutput int64              // toolchain.DisasmOptions.MaxOutput
+
+	win, shownWin analysisWindow // window to load next, window of view.Listing
+	nav           *pendingNav    // applied when win has loaded
+	back, forward []navLoc
 }
 
 // buildCopy is a built binary saved before its build directory is deleted.
@@ -90,6 +138,8 @@ func (c *Controller) OpenBinary(path string) {
 		c.an.logged = false
 		c.showTargetLocked(c.an.opened, true)
 	}
+	// Reopening may find another file: an old window could miss all of it.
+	c.an.win, c.an.nav = analysisWindow{}, nil
 	c.loadAnalysisLocked()
 	c.mu.Unlock()
 	c.notify()
@@ -133,7 +183,8 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 	if c.an.view.Listing != nil {
 		seq++
 	}
-	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, Seq: seq}
+	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, Seq: seq, Selected: -1, NavSeq: c.an.view.NavSeq}
+	c.resetNavLocked()
 }
 
 // stageBuildAnalysis copies the binary of a successful build, which the caller
@@ -200,7 +251,11 @@ func (c *Controller) commitBuildAnalysisLocked(b *buildCopy, name string) {
 		return
 	}
 	c.an.cache = nil
+	if c.an.view.Name != c.an.build.name {
+		c.an.view.Selected = -1
+	}
 	c.an.view.Name, c.an.view.Path = c.an.build.name, b.path
+	c.resetNavLocked() // the addresses of the previous binary mean nothing here
 	c.loadAnalysisLocked()
 }
 
@@ -218,7 +273,12 @@ func (c *Controller) loadAnalysisLocked() {
 	c.an.cancel = cancel
 	c.an.gen++
 	gen := c.an.gen
-	opts := toolchain.DisasmOptions{Syntax: cmp.Or(c.analysisSyntax, t.syntax), MaxOutput: c.an.maxOutput}
+	win := c.an.win
+	opts := toolchain.DisasmOptions{
+		Syntax:  cmp.Or(c.analysisSyntax, t.syntax),
+		Section: win.section, Start: win.start, HasStart: win.hasStart, StartAnchored: win.anchored,
+		MaxOutput: c.an.maxOutput,
+	}
 	c.an.view.Busy, c.an.view.Err = true, ""
 
 	c.wg.Go(func() {
@@ -233,19 +293,17 @@ func (c *Controller) loadAnalysisLocked() {
 		view := &c.an.view
 		view.Busy = false
 		if err != nil {
+			c.an.win, c.an.nav = c.an.shownWin, nil
 			view.Err = printable(err.Error())
 			if view.Opened {
 				c.appendLogLocked(fmt.Sprintf("[binary] %s: %s", view.Name, view.Err))
 			}
 		} else {
-			if view.Listing != e.listing {
-				view.Seq++
-			}
-			view.Info, view.Listing = e.info, e.listing
 			// Most recent first: the listing shown and the one before it.
 			c.an.cache = slices.DeleteFunc(c.an.cache, func(old analysisEntry) bool { return old.key == e.key })
 			c.an.cache = slices.Insert(c.an.cache, 0, e)
 			c.an.cache = c.an.cache[:min(len(c.an.cache), 2)]
+			c.showListingLocked(e, win)
 			if view.Opened && !c.an.logged {
 				c.an.logged = true
 				partial := ""
@@ -258,6 +316,362 @@ func (c *Controller) loadAnalysisLocked() {
 		c.mu.Unlock()
 		c.notify()
 	})
+}
+
+// showListingLocked makes a loaded window the one shown, completing the
+// navigation that asked for it. A window that turns out not to hold the
+// destination is dropped and the previous listing stays.
+func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
+	view := &c.an.view
+	nav := c.an.nav
+	sel := view.Selected
+	if nav != nil {
+		i, ok := findLoc(e.info, e.listing, nav.dest)
+		if !ok && nav.kind == navContinue && len(e.listing.Insns) > 0 {
+			i, ok = 0, true // only padding or a section gap lies between
+		}
+		if !ok && nav.kind != navContinue && (!win.hasStart || win.start != nav.dest.addr) {
+			// The window ended before the address: start at the address itself.
+			c.an.win = analysisWindow{section: win.section, start: nav.dest.addr, hasStart: true}
+			c.loadAnalysisLocked()
+			return
+		}
+		c.an.nav = nil
+		if !ok {
+			c.an.win = c.an.shownWin
+			c.navFailedLocked(fmt.Errorf("0x%x has no instruction to show", nav.dest.addr))
+			return
+		}
+		sel = i
+	} else if old := view.Listing; old != e.listing && old != nil && sel >= 0 && sel < len(old.Insns) {
+		in := old.Insns[sel]
+		sel = -1
+		if i, ok := e.listing.Find(in.Addr, int32(slices.Index(e.listing.Sections, old.Sections[in.Section]))); ok {
+			sel = i
+		}
+	}
+	if view.Listing != e.listing {
+		view.Seq++
+	}
+	view.Info, view.Listing, view.Selected = e.info, e.listing, sel
+	c.an.shownWin = win
+	if nav != nil {
+		c.applyNavLocked(nav, sel)
+	}
+}
+
+// SelectInsn selects instruction i of the listing. Other values are ignored.
+func (c *Controller) SelectInsn(i int) {
+	c.mu.Lock()
+	if l := c.an.view.Listing; c.closed || l == nil || i < 0 || i >= len(l.Insns) {
+		c.mu.Unlock()
+		return
+	}
+	c.an.view.Selected = i
+	c.mu.Unlock()
+	c.notify()
+}
+
+// GotoBinary selects the instruction at expr: a symbol, symbol+offset, or a
+// hexadecimal address (0x401000, 401000h or 401000; a symbol of that name
+// wins). An address outside the loaded window loads another one in the
+// background. It fails, and says so on the status line, for an empty or unknown
+// expression, a data address, an address outside the file, or with no listing.
+func (c *Controller) GotoBinary(expr string) error {
+	c.mu.Lock()
+	err := c.gotoExprLocked(strings.TrimSpace(expr))
+	if err != nil {
+		c.navFailedLocked(err)
+	}
+	c.mu.Unlock()
+	c.notify()
+	return err
+}
+
+func (c *Controller) gotoExprLocked(expr string) error {
+	if c.closed || c.an.view.Listing == nil {
+		return errors.New("no disassembly to navigate")
+	}
+	if expr == "" {
+		return errors.New("enter an address or a symbol")
+	}
+	addr, section, err := resolveExpr(c.an.view.Info, expr)
+	if err != nil {
+		return err
+	}
+	return c.gotoLocked(addr, section)
+}
+
+// FollowInsn selects instruction i and goes where it points: its branch target,
+// else the address it refers to, else the symbol it names. When there is
+// nowhere to go, the status line says why.
+func (c *Controller) FollowInsn(i int) {
+	c.mu.Lock()
+	l := c.an.view.Listing
+	if c.closed || l == nil || i < 0 || i >= len(l.Insns) {
+		c.mu.Unlock()
+		return
+	}
+	c.an.view.Selected = i
+	in, info := l.Insns[i], c.an.view.Info
+	section := ""
+	if info.Type == "REL" {
+		section = l.Sections[in.Section]
+	}
+	var err error
+	switch {
+	case in.HasTarget:
+		err = c.gotoLocked(in.Target, section)
+	case in.HasRef:
+		err = c.gotoLocked(in.Ref, section)
+	case in.Symbol != "":
+		addr, sec, lookupErr := resolveExpr(info, in.Symbol)
+		if s := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == in.Symbol }); lookupErr != nil && s >= 0 {
+			addr, sec, lookupErr = info.Sections[s].Addr, in.Symbol, nil
+		}
+		if lookupErr != nil {
+			err = fmt.Errorf("%s is not defined in this file", in.Symbol)
+		} else {
+			err = c.gotoLocked(addr, sec)
+		}
+	default:
+		err = errors.New("nothing to follow on this instruction")
+	}
+	if err != nil {
+		c.navFailedLocked(err)
+	}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// ContinueListing loads the window that follows a truncated listing. It does
+// nothing for a complete one.
+func (c *Controller) ContinueListing() {
+	c.mu.Lock()
+	l := c.an.view.Listing
+	if c.closed || l == nil || !l.Truncated || len(l.Insns) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	last := l.Insns[len(l.Insns)-1]
+	dest := navLoc{addr: last.Addr + uint64(last.Size)}
+	if c.an.view.Info.Type == "REL" {
+		dest.section = l.Sections[last.Section]
+	}
+	dest.win = analysisWindow{section: dest.section, start: dest.addr, hasStart: true, anchored: l.Anchored}
+	c.loadNavLocked(&pendingNav{dest: dest, from: c.hereLocked(), kind: navContinue})
+	c.mu.Unlock()
+	c.notify()
+}
+
+// BinaryBack returns to the place left by the last jump. It does nothing when
+// there is none.
+func (c *Controller) BinaryBack() { c.stepHistory(navBack) }
+
+// BinaryForward undoes a BinaryBack. It does nothing when there was none.
+func (c *Controller) BinaryForward() { c.stepHistory(navForward) }
+
+func (c *Controller) stepHistory(kind navKind) {
+	c.mu.Lock()
+	stack := c.an.back
+	if kind == navForward {
+		stack = c.an.forward
+	}
+	if c.closed || c.an.view.Listing == nil || len(stack) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	nav := &pendingNav{dest: stack[len(stack)-1], from: c.hereLocked(), kind: kind}
+	if i, ok := findLoc(c.an.view.Info, c.an.view.Listing, nav.dest); ok && nav.dest.win == c.an.shownWin {
+		c.dropPendingLocked()
+		c.applyNavLocked(nav, i)
+	} else {
+		c.loadNavLocked(nav)
+	}
+	c.mu.Unlock()
+	c.notify()
+}
+
+// gotoLocked selects the instruction at addr, loading a window around it when
+// the shown one does not hold it. section is used for object files only; ""
+// means the selected instruction's.
+func (c *Controller) gotoLocked(addr uint64, section string) error {
+	l, info := c.an.view.Listing, c.an.view.Info
+	rel := info.Type == "REL"
+	if !rel {
+		section = ""
+	} else if sel := c.an.view.Selected; section == "" && sel >= 0 && sel < len(l.Insns) {
+		section = l.Sections[l.Insns[sel].Section]
+	}
+	dest := navLoc{section: section, addr: addr, win: c.an.shownWin}
+	nav := &pendingNav{dest: dest, from: c.hereLocked()}
+	if i, ok := findLoc(info, l, dest); ok {
+		c.dropPendingLocked()
+		c.applyNavLocked(nav, i)
+		return nil
+	}
+
+	win := analysisWindow{start: addr, hasStart: true}
+	// Without section headers only objdump knows what is code.
+	if len(info.Sections) > 0 {
+		sec, ok := sectionOf(info, section, addr)
+		switch {
+		case !ok:
+			return fmt.Errorf("0x%x is not in the file", addr)
+		case !sec.Exec:
+			return fmt.Errorf("0x%x is data (%s)", addr, sec.Name)
+		}
+		if rel {
+			nav.dest.section, win.section = sec.Name, sec.Name
+		}
+		// Symbols are sorted by address.
+		for _, s := range slices.Backward(info.Symbols) {
+			if s.Addr <= addr && s.Section == sec.Name {
+				if addr-s.Addr < symbolReach {
+					win.start = s.Addr
+				}
+				break
+			}
+		}
+	}
+	nav.dest.win = win
+	c.loadNavLocked(nav)
+	return nil
+}
+
+// loadNavLocked loads the window of nav's destination, then applies nav.
+func (c *Controller) loadNavLocked(nav *pendingNav) {
+	c.an.win, c.an.nav = nav.dest.win, nav
+	c.loadAnalysisLocked()
+}
+
+// dropPendingLocked abandons a navigation still loading, which a newer one
+// within the shown listing supersedes.
+func (c *Controller) dropPendingLocked() {
+	if c.an.nav == nil {
+		return
+	}
+	c.an.win, c.an.nav = c.an.shownWin, nil
+	c.loadAnalysisLocked()
+}
+
+// hereLocked is the selected instruction, or the first one, as a history entry.
+func (c *Controller) hereLocked() navLoc {
+	l := c.an.view.Listing
+	if len(l.Insns) == 0 {
+		return navLoc{win: c.an.shownWin}
+	}
+	sel := c.an.view.Selected
+	if sel < 0 || sel >= len(l.Insns) {
+		sel = 0
+	}
+	loc := navLoc{addr: l.Insns[sel].Addr, win: c.an.shownWin}
+	if c.an.view.Info.Type == "REL" {
+		loc.section = l.Sections[l.Insns[sel].Section]
+	}
+	return loc
+}
+
+// applyNavLocked selects instruction i, where nav led, and records the move.
+func (c *Controller) applyNavLocked(nav *pendingNav, i int) {
+	push := func(stack []navLoc) []navLoc {
+		stack = append(stack, nav.from)
+		return stack[max(len(stack)-maxNavHistory, 0):]
+	}
+	switch nav.kind {
+	case navBack:
+		c.an.back = c.an.back[:max(len(c.an.back)-1, 0)]
+		c.an.forward = push(c.an.forward)
+	case navForward:
+		c.an.forward = c.an.forward[:max(len(c.an.forward)-1, 0)]
+		c.an.back = push(c.an.back)
+	default:
+		if in := c.an.view.Listing.Insns[i]; nav.kind == navJump && in.Addr != nav.dest.addr {
+			c.appendLogLocked(fmt.Sprintf("0x%x is inside the instruction at 0x%x", nav.dest.addr, in.Addr))
+		}
+		if nav.from.addr != c.an.view.Listing.Insns[i].Addr || nav.from.section != nav.dest.section {
+			c.an.back = push(c.an.back)
+			c.an.forward = nil
+		}
+	}
+	c.an.view.Selected = i
+	c.an.view.NavSeq++
+	c.an.view.CanBack, c.an.view.CanForward = len(c.an.back) > 0, len(c.an.forward) > 0
+}
+
+func (c *Controller) navFailedLocked(err error) {
+	c.statusKind, c.statusText = statusWarn, printable(err.Error())
+}
+
+func (c *Controller) resetNavLocked() {
+	c.an.win, c.an.shownWin, c.an.nav = analysisWindow{}, analysisWindow{}, nil
+	c.an.back, c.an.forward = nil, nil
+	c.an.view.CanBack, c.an.view.CanForward = false, false
+}
+
+// findLoc returns the instruction of d containing loc.
+func findLoc(info *toolchain.ELFInfo, d *toolchain.Disassembly, loc navLoc) (int, bool) {
+	sec := int32(slices.Index(d.Sections, loc.section))
+	i, ok := d.Find(loc.addr, sec)
+	// Sections of an object file overlap: another one's instruction is no match.
+	if ok && info.Type == "REL" && loc.section != "" && d.Insns[i].Section != sec {
+		return 0, false
+	}
+	return i, ok
+}
+
+// sectionOf returns the loaded section named name that contains addr or, when
+// name is "", any that does, preferring code.
+func sectionOf(info *toolchain.ELFInfo, name string, addr uint64) (found toolchain.ELFSection, ok bool) {
+	for _, s := range info.Sections {
+		if !s.Alloc || addr < s.Addr || addr-s.Addr >= s.Size || name != "" && s.Name != name {
+			continue
+		}
+		if !ok || s.Exec {
+			found, ok = s, true
+		}
+		if s.Exec {
+			break
+		}
+	}
+	return found, ok
+}
+
+// resolveExpr evaluates a GotoBinary expression. section is the symbol's, ""
+// for a plain address.
+func resolveExpr(info *toolchain.ELFInfo, expr string) (addr uint64, section string, err error) {
+	if s, ok := info.Lookup(expr); ok {
+		return s.Addr, s.Section, nil
+	}
+	if name, offset, ok := cutLast(expr, "+"); ok {
+		s, found := info.Lookup(strings.TrimSpace(name))
+		n, isHex := parseHex(offset)
+		if found && isHex {
+			return s.Addr + n, s.Section, nil
+		}
+	}
+	if n, ok := parseHex(expr); ok {
+		return n, "", nil
+	}
+	return 0, "", fmt.Errorf("unknown symbol %q", expr)
+}
+
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
+}
+
+// parseHex reads "0x401000", "401000h" or "401000".
+func parseHex(s string) (uint64, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	digits, prefixed := strings.CutPrefix(s, "0x")
+	if !prefixed {
+		digits = strings.TrimSuffix(s, "h")
+	}
+	n, err := strconv.ParseUint(digits, 16, 64)
+	return n, err == nil
 }
 
 // readAnalysis returns the cached or freshly read analysis of path. A file

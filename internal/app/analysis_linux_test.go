@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,8 +100,8 @@ func TestNoAnalysisByDefault(t *testing.T) {
 	t.Parallel()
 	ctrl := analysisController(t, nil)
 	buildAndWait(t, ctrl, exitProgram)
-	if a := ctrl.Snapshot().Analysis; a != (Analysis{}) {
-		t.Fatalf("Analysis = %+v, want zero", a)
+	if a := ctrl.Snapshot().Analysis; a != (Analysis{Selected: -1}) {
+		t.Fatalf("Analysis = %+v, want empty", a)
 	}
 	ctrl.mu.Lock()
 	defer ctrl.mu.Unlock()
@@ -318,5 +319,263 @@ func TestSnapshotAnalysisAllocs(t *testing.T) {
 	ctrl.mu.Unlock()
 	if full := allocs(); full != empty {
 		t.Fatalf("Snapshot allocs = %v with a listing, %v without", full, empty)
+	}
+}
+
+// assemble builds src into an object file, or with ldArgs into an executable.
+func assemble(t *testing.T, src string, link bool, ldArgs ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	in, obj, bin := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+	if err := os.WriteFile(in, []byte(".intel_syntax noprefix\n.globl _start\n"+src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	steps := [][]string{{"as", "-o", obj, in}}
+	if link {
+		steps = append(steps, append([]string{"ld", "-o", bin, obj}, ldArgs...))
+	}
+	for _, args := range steps {
+		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", args[0], err, out)
+		}
+	}
+	if !link {
+		return obj
+	}
+	return bin
+}
+
+// navProgram has its code at 0x401000 (call f) and f at 0x40100e; msg is data.
+const navProgram = `_start:
+	call f
+	mov eax, 60
+	xor edi, edi
+	syscall
+f:
+	lea rax, [rip+msg]
+	ret
+.data
+msg:
+	.ascii "hi"
+`
+
+// longProgram is far more than a capped window holds; _start begins at
+// 0x401000, each mov takes 5 bytes and last is at 0x4013e8.
+var longProgram = "_start:\n" + strings.Repeat("\tmov eax, 1\n", 200) + "last:\n\tret\n"
+
+func selectedAddr(a Analysis) uint64 {
+	if a.Listing == nil || a.Selected < 0 || a.Selected >= len(a.Listing.Insns) {
+		return 0
+	}
+	return a.Listing.Insns[a.Selected].Addr
+}
+
+// waitSelected waits for the instruction at addr to be selected.
+func waitSelected(t *testing.T, ctrl *Controller, addr uint64) Analysis {
+	t.Helper()
+	return waitAnalysis(t, ctrl, fmt.Sprintf("selection at 0x%x", addr), func(a Analysis) bool { return selectedAddr(a) == addr })
+}
+
+func mustGoto(t *testing.T, ctrl *Controller, expr string, want uint64) Analysis {
+	t.Helper()
+	if err := ctrl.GotoBinary(expr); err != nil {
+		t.Fatalf("GotoBinary(%q): %v", expr, err)
+	}
+	return waitSelected(t, ctrl, want)
+}
+
+func TestGotoBinary(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	msg, ok := openAndWait(t, ctrl, assemble(t, navProgram, true)).Info.Lookup("msg")
+	if !ok {
+		t.Fatal("no msg symbol")
+	}
+	data := func(addr uint64) string { return fmt.Sprintf("0x%x is data (.data)", addr) }
+	for _, tc := range []struct {
+		expr string
+		want uint64
+		err  string
+	}{
+		{expr: "0x40100e", want: 0x40100e},
+		{expr: "401005h", want: 0x401005},
+		{expr: " 40100a ", want: 0x40100a},
+		{expr: "f", want: 0x40100e}, // the symbol, not 0xf
+		{expr: "_start+0x5", want: 0x401005},
+		{expr: "f+7", want: 0x401015},
+		{expr: "0x401007", want: 0x401005}, // inside an instruction
+		{expr: "", err: "enter an address or a symbol"},
+		{expr: "nope", err: `unknown symbol "nope"`},
+		{expr: "nope+0x1", err: `unknown symbol "nope+0x1"`},
+		{expr: "msg", err: data(msg.Addr)},
+		{expr: fmt.Sprintf("0x%x", msg.Addr+1), err: data(msg.Addr + 1)},
+		{expr: "0x10", err: "0x10 is not in the file"},
+	} {
+		before := ctrl.Snapshot().Analysis
+		err := ctrl.GotoBinary(tc.expr)
+		s := ctrl.Snapshot()
+		if tc.err != "" {
+			if err == nil || err.Error() != tc.err || s.StatusText != tc.err || s.Analysis != before {
+				t.Errorf("GotoBinary(%q) = %v, status %q, analysis changed %v", tc.expr, err, s.StatusText, s.Analysis != before)
+			}
+			continue
+		}
+		if err != nil || selectedAddr(s.Analysis) != tc.want || s.Analysis.NavSeq != before.NavSeq+1 {
+			t.Errorf("GotoBinary(%q) = %v, selected 0x%x, want 0x%x", tc.expr, err, selectedAddr(s.Analysis), tc.want)
+		}
+	}
+	if want := "0x401007 is inside the instruction at 0x401005"; !hasLogContaining(ctrl.Snapshot().Logs, want) {
+		t.Errorf("logs lack %q", want)
+	}
+}
+
+func TestFollowAndBack(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, navProgram, true))
+
+	ctrl.FollowInsn(0) // call f
+	a := ctrl.Snapshot().Analysis
+	if selectedAddr(a) != 0x40100e || !a.CanBack || a.CanForward {
+		t.Fatalf("follow: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
+	}
+	ctrl.BinaryBack()
+	a = ctrl.Snapshot().Analysis
+	if selectedAddr(a) != 0x401000 || a.CanBack || !a.CanForward {
+		t.Fatalf("back: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
+	}
+	ctrl.BinaryBack() // nothing left
+	ctrl.BinaryForward()
+	a = ctrl.Snapshot().Analysis
+	if selectedAddr(a) != 0x40100e || !a.CanBack || a.CanForward {
+		t.Fatalf("forward: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
+	}
+	ctrl.FollowInsn(a.Selected) // lea of msg
+	if got := ctrl.Snapshot().StatusText; !strings.HasSuffix(got, " is data (.data)") {
+		t.Fatalf("status = %q", got)
+	}
+	ctrl.FollowInsn(1) // mov eax, 60
+	if got := ctrl.Snapshot().StatusText; got != "nothing to follow on this instruction" {
+		t.Fatalf("status = %q", got)
+	}
+	for range maxNavHistory + 5 {
+		ctrl.FollowInsn(0)
+	}
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if len(ctrl.an.back) != maxNavHistory {
+		t.Fatalf("history holds %d entries", len(ctrl.an.back))
+	}
+}
+
+func TestSelectionSurvivesSyntaxToggle(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, navProgram, true))
+	mustGoto(t, ctrl, "f", 0x40100e)
+	a := toggleAndWait(t, ctrl, "att")
+	if selectedAddr(a) != 0x40100e || !a.CanBack {
+		t.Fatalf("selected 0x%x, back %v", selectedAddr(a), a.CanBack)
+	}
+	ctrl.BinaryBack()
+	waitSelected(t, ctrl, 0x401000)
+	openAndWait(t, ctrl, assemble(t, navProgram, true)) // another file
+	if a := ctrl.Snapshot().Analysis; a.Selected != -1 || a.CanBack || a.CanForward {
+		t.Fatalf("new target keeps %d, back %v, forward %v", a.Selected, a.CanBack, a.CanForward)
+	}
+}
+
+// openCapped opens bin with an output cap small enough to truncate it.
+func openCapped(t *testing.T, bin string) (*Controller, Analysis) {
+	t.Helper()
+	ctrl := analysisController(t, nil)
+	ctrl.mu.Lock()
+	ctrl.an.maxOutput = 1200
+	ctrl.mu.Unlock()
+	a := openAndWait(t, ctrl, bin)
+	if !a.Listing.Truncated || len(a.Listing.Insns) > 100 {
+		t.Fatalf("fixture not truncated: %d instructions", len(a.Listing.Insns))
+	}
+	return ctrl, a
+}
+
+func TestGotoOutsideWindow(t *testing.T) {
+	t.Parallel()
+	ctrl, first := openCapped(t, assemble(t, longProgram, true))
+	ctrl.SelectInsn(1)
+
+	a := mustGoto(t, ctrl, "last", 0x4013e8)
+	if a.Listing == first.Listing || !a.Listing.Anchored || a.Listing.Insns[0].Addr != 0x4013e8 || !a.CanBack {
+		t.Fatalf("window: %+v", a)
+	}
+	ctrl.BinaryBack()
+	b := waitSelected(t, ctrl, 0x401005)
+	if b.Listing != first.Listing || !b.CanForward {
+		t.Fatalf("earlier window not restored from the cache: %+v", b)
+	}
+	// _start is near enough to start at, but its window ends before this.
+	c := mustGoto(t, ctrl, "0x401320", 0x401320)
+	if c.Listing.Anchored || c.Listing.Insns[0].Addr != 0x401320 {
+		t.Fatalf("window: anchored %v, first 0x%x", c.Listing.Anchored, c.Listing.Insns[0].Addr)
+	}
+}
+
+func TestWindowAnchoring(t *testing.T) {
+	t.Parallel()
+	src := strings.Repeat("\tmov eax, 1\n", 100) + "_start:\n" + strings.Repeat("\tmov eax, 1\n", 100) + "\tret\n"
+	ctrl, a := openCapped(t, assemble(t, src, true, "-s"))
+	if !a.Listing.Anchored || len(a.Info.Symbols) != 0 {
+		t.Fatalf("first window: anchored %v, %d symbols", a.Listing.Anchored, len(a.Info.Symbols))
+	}
+	const entry = 0x401000 + 500
+
+	// Two bytes into the 61st mov.
+	a = mustGoto(t, ctrl, "0x40112e", 0x40112e)
+	if a.Listing.Anchored {
+		t.Fatal("typed mid-instruction address is anchored")
+	}
+	ctrl.ContinueListing()
+	b := waitAnalysis(t, ctrl, "continued", func(b Analysis) bool { return b.Listing != a.Listing })
+	if b.Listing.Anchored {
+		t.Fatal("continuation of an unanchored window is anchored")
+	}
+	if a = mustGoto(t, ctrl, "0x401000", 0x401000); !a.Listing.Anchored {
+		t.Fatal("section start is not anchored")
+	}
+	if a = mustGoto(t, ctrl, fmt.Sprintf("0x%x", entry), entry); !a.Listing.Anchored {
+		t.Fatal("entry point is not anchored")
+	}
+	last := a.Listing.Insns[len(a.Listing.Insns)-1]
+	ctrl.ContinueListing()
+	b = waitSelected(t, ctrl, last.Addr+uint64(last.Size))
+	if !b.Listing.Anchored || b.Selected != 0 {
+		t.Fatalf("Continue: anchored %v, selected %d", b.Listing.Anchored, b.Selected)
+	}
+	ctrl.BinaryBack()
+	waitSelected(t, ctrl, entry)
+}
+
+func TestObjectFileNavigation(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	// Both sections start at 0, and both have an instruction at 3.
+	src := "_start:\n\tnop\n\tnop\n\tnop\n\tnop\n\tret\n.section .text2,\"ax\"\nb:\n\tjmp 1f\n\tnop\n1:\n\tret\n"
+	openAndWait(t, ctrl, assemble(t, src, false))
+	section := func(a Analysis) string { return a.Listing.Sections[a.Listing.Insns[a.Selected].Section] }
+
+	a := mustGoto(t, ctrl, "b", 0)
+	if section(a) != ".text2" {
+		t.Fatalf("b is in %s", section(a))
+	}
+	ctrl.FollowInsn(a.Selected)
+	a = waitSelected(t, ctrl, 3)
+	if section(a) != ".text2" || a.Listing.Insns[a.Selected].Text != "ret" {
+		t.Fatalf("jump went to %s %q", section(a), a.Listing.Insns[a.Selected].Text)
+	}
+	if a = mustGoto(t, ctrl, "0x2", 2); section(a) != ".text2" {
+		t.Fatalf("address resolved in %s", section(a))
+	}
+	if a = mustGoto(t, ctrl, "_start", 0); section(a) != ".text" {
+		t.Fatalf("_start is in %s", section(a))
 	}
 }

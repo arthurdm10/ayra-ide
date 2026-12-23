@@ -2,6 +2,7 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"strings"
 
@@ -11,7 +12,10 @@ import (
 	"asm-ide/internal/ui/components"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -51,27 +55,75 @@ func staticDisasmShown(snap app.StateSnapshot) bool {
 	return snap.DebugState == app.DebugIdle && (a.Listing != nil || a.Err != "" || a.Busy)
 }
 
-// syncStaticListing keeps the selection on its address when the same file is
-// listed again (new syntax or build), and starts over for another file.
+// syncStaticListing starts over for another file, and drops the rows of a
+// listing that has been replaced.
 func (s *Shell) syncStaticListing(a app.Analysis) {
 	file := a.Name
 	if a.Opened {
 		file = a.Path // a build's path is a new private copy every time
 	}
-	if a.Listing == nil || a.Listing == s.staticListing && file == s.staticFile {
-		return
-	}
-	sel := -1
 	if file != s.staticFile {
 		s.staticList.ScrollTo(0)
-	} else if old := s.staticListing; old != nil && s.staticSel >= 0 && s.staticSel < len(old.Insns) {
-		in := old.Insns[s.staticSel]
-		if i, ok := a.Listing.Find(in.Addr, in.Section); ok {
-			sel = i
+		s.gotoErr = ""
+	}
+	if file != s.staticFile || a.Seq != s.staticSeq {
+		s.staticShownRows = s.staticShownRows[:0]
+	}
+	newListing := a.Seq != s.staticSeq
+	s.staticFile, s.staticSeq = file, a.Seq
+
+	if a.NavSeq != s.staticNavSeq {
+		s.staticNavSeq = a.NavSeq
+		pos := s.staticList.Position
+		if a.Selected >= 0 && (newListing || a.Selected <= pos.First || a.Selected >= pos.First+pos.Count-1) {
+			s.staticList.ScrollTo(max(a.Selected-3, 0)) // with some context above
 		}
 	}
-	s.staticListing, s.staticFile, s.staticSel = a.Listing, file, sel
-	s.staticShownRows = s.staticShownRows[:0]
+}
+
+// staticKeys moves the selection with Up and Down, and follows it with Enter,
+// while the panel itself holds focus. It runs before the panel's scroll keys,
+// so the arrows do not also scroll.
+func (s *Shell) staticKeys(gtx layout.Context, a app.Analysis) {
+	sel, pos := a.Selected, s.staticList.Position
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Focus: &s.subFocus, Name: key.NameUpArrow},
+			key.Filter{Focus: &s.subFocus, Name: key.NameDownArrow},
+			key.Filter{Focus: &s.subFocus, Name: key.NameReturn},
+			key.Filter{Focus: &s.subFocus, Name: key.NameEnter},
+		)
+		if !ok {
+			return
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press || a.Listing == nil || len(a.Listing.Insns) == 0 {
+			continue
+		}
+		switch ke.Name {
+		case key.NameReturn, key.NameEnter:
+			if sel >= 0 {
+				s.ctrl.FollowInsn(sel)
+			}
+		default:
+			switch {
+			case sel < 0:
+				sel = pos.First
+			case ke.Name == key.NameUpArrow:
+				sel--
+			default:
+				sel++
+			}
+			sel = max(0, min(sel, len(a.Listing.Insns)-1))
+			s.ctrl.SelectInsn(sel)
+			if sel <= pos.First {
+				s.staticList.ScrollTo(sel)
+			} else if sel >= pos.First+pos.Count-1 {
+				s.staticList.ScrollTo(max(sel-pos.Count+2, 0))
+			}
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 // layoutStaticDisasm draws the listing of the analyzed binary: a header, the
@@ -84,19 +136,38 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	// Clicks are read before the list moves a slot to another row.
 	for _, i := range s.staticShownRows {
-		if r := s.staticRowFor(i); r.click.Clicked(gtx) {
-			s.staticSel = i
+		r := s.staticRowFor(i)
+		if r.click.Clicked(gtx) {
+			s.ctrl.SelectInsn(i)
+			gtx.Execute(key.FocusCmd{Tag: &s.subFocus}) // for the arrows and Enter
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		// The button lies on the row, so its click is also a row click.
+		if r.follow.Clicked(gtx) {
+			s.ctrl.FollowInsn(i)
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
 	s.staticShownRows = s.staticShownRows[:0]
+	if s.btnContinueList.Clicked(gtx) {
+		s.ctrl.ContinueListing()
+	}
+	s.staticKeys(gtx, a)
 
 	var insns []toolchain.Insn
+	rows := 0
 	info := ""
 	if d := a.Listing; d != nil {
-		insns = d.Insns
+		insns, rows = d.Insns, len(d.Insns)
 		info = fmt.Sprintf("%d instructions", len(insns))
 		if d.Truncated {
 			info += " · partial"
+			if len(insns) > 0 {
+				rows++ // the Continue row
+			}
+		}
+		if !d.Anchored {
+			info += " · unverified alignment"
 		}
 	}
 
@@ -124,17 +195,80 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutStaticHeader(gtx, a, info)
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutStaticNav(gtx, a)
+		}),
 		message(loading, false),
 		message(a.Err, true),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return material.List(s.th.Material, &s.staticList).Layout(gtx, len(insns), func(gtx layout.Context, i int) layout.Dimensions {
-				return s.layoutStaticRow(gtx, snap.ZebraRows, i, &insns[i])
+			return material.List(s.th.Material, &s.staticList).Layout(gtx, rows, func(gtx layout.Context, i int) layout.Dimensions {
+				if i == len(insns) {
+					last := insns[i-1]
+					return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						label := fmt.Sprintf("Continue from 0x%x…", last.Addr+uint64(last.Size))
+						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnContinueList, label, p.Accent, false)
+					})
+				}
+				return s.layoutStaticRow(gtx, snap.ZebraRows, i, i == a.Selected, &insns[i])
 			})
 		}),
 	)
+}
+
+// layoutStaticNav draws the go-to field, its error and the history buttons.
+func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimensions {
+	for {
+		ev, ok := s.gotoInput.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			s.gotoErr = ""
+			if err := s.ctrl.GotoBinary(s.gotoInput.Text()); err != nil {
+				s.gotoErr = err.Error()
+			} else {
+				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
+			}
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	if a.Listing == nil {
+		return layout.Dimensions{}
+	}
+	p := s.th.Palette
+	button := func(show bool, btn *widget.Clickable, label string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !show {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionEditor, btn, label, p.Text, false)
+			})
+		})
+	}
+	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return components.TextField(gtx, s.th, config.SectionEditor, &s.gotoInput, s.keyLabel("Symbol or address", app.CmdBinaryGoto))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if s.gotoErr == "" {
+					return layout.Dimensions{}
+				}
+				gtx.Constraints.Max.X /= 2
+				return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := s.th.Label(config.SectionEditor, font.Normal, s.gotoErr)
+					l.Color = p.Danger
+					return l.Layout(gtx)
+				})
+			}),
+			button(a.CanBack, &s.btnBinaryBack, "Back"),
+			button(a.CanForward, &s.btnBinaryFwd, "Forward"),
+		)
+	})
 }
 
 func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string) layout.Dimensions {
@@ -181,12 +315,11 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 
 // layoutStaticRow draws instruction i, under its label when it has one, as one
 // list item so that list indexes stay instruction indexes.
-func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, in *toolchain.Insn) layout.Dimensions {
+func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected bool, in *toolchain.Insn) layout.Dimensions {
 	p := s.th.Palette
 	s.staticShownRows = append(s.staticShownRows, i)
 	r := s.staticRowFor(i)
 
-	selected := i == s.staticSel
 	bg, addrColor, sideColor := p.PanelBg, p.LineNum, p.TextMuted
 	if zebra && i%2 == 1 {
 		bg = p.HeaderBg
@@ -237,6 +370,22 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, in *toolc
 								layout.Flexed(0.5, cell(weight, in.Text, p.Text)),
 								layout.Flexed(0.2, cell(font.Normal, symbol, sideColor)),
 								layout.Flexed(0.3, cell(font.Normal, in.Opcodes, sideColor)),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									// The width is reserved on every row to keep the columns aligned.
+									width := gtx.Dp(unit.Dp(18))
+									if !in.HasTarget && !in.HasRef && in.Symbol == "" {
+										return layout.Dimensions{Size: image.Pt(width, 0)}
+									}
+									dims := r.follow.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										semantic.DescriptionOp("Follow").Add(gtx.Ops)
+										gtx.Constraints.Min.X = width
+										return cell(font.Bold, " →", sideColor)(gtx)
+									})
+									if gtx.Focused(&r.follow) {
+										strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
+									}
+									return dims
+								}),
 							)
 						})
 					},

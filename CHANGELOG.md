@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - Static disassembly: while no debug session is active, the Disasm tab lists your last build or an opened binary (`Open Binary…`, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
+- Disassembly navigation: `Ctrl+G` goes to a symbol or address, `Enter` or `→` follows a call, jump or reference, `Alt+Left` / `Alt+Right` go back and forward, `Up` / `Down` move the selection, and a partial listing continues to any address.
 - `asm-ide --disasm FILE`: disassembles an ELF file, or a source after building it, as JSON or text (`--syntax intel|att`, `--symbol NAME`) without a window or running it.
 - Opening an ELF file (`asm-ide /bin/ls`, or from the file tree) disassembles it with `objdump` instead of loading it as text, and logs its instruction count; shows its listing in the Disasm tab.
 - `--doctor` checks for `objdump` (binutils), required by the coming binary analysis features.

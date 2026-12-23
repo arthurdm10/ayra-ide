@@ -14,6 +14,7 @@ import (
 	uitheme "asm-ide/internal/ui/theme"
 
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/op"
 )
 
@@ -32,7 +33,7 @@ func testListing(n int) *toolchain.Disassembly {
 }
 
 func testStaticSnapshot(d *toolchain.Disassembly) app.StateSnapshot {
-	return app.StateSnapshot{Analysis: app.Analysis{Name: "prog", Path: "/tmp/prog", Opened: true, Listing: d}}
+	return app.StateSnapshot{Analysis: app.Analysis{Name: "prog", Path: "/tmp/prog", Opened: true, Listing: d, Selected: -1}}
 }
 
 func newStaticTestShell(t *testing.T, cfg config.Config) (*app.Controller, *Shell) {
@@ -128,11 +129,17 @@ func TestStaticRowPoolBounded(t *testing.T) {
 	if !slices.Contains(shown, n-1) {
 		t.Fatalf("last instruction not shown after scrolling to the end: %v", shown)
 	}
-	want := shown[len(shown)/2]
-	shell.staticRowFor(want).click.Click()
+}
+
+func TestStaticRowClickSelects(t *testing.T) {
+	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
+	openTestBinary(t, ctrl)
+	frame := staticFrame(shell, ctrl.Snapshot())
 	frame()
-	if shell.staticSel != want {
-		t.Fatalf("selected %d, want %d", shell.staticSel, want)
+	shell.staticRowFor(2).click.Click()
+	frame()
+	if got := ctrl.Snapshot().Analysis.Selected; got != 2 {
+		t.Fatalf("selected %d, want 2", got)
 	}
 }
 
@@ -154,24 +161,75 @@ func TestStaticRowSlotReset(t *testing.T) {
 	}
 }
 
-func TestStaticListingKeepsSelectionByAddress(t *testing.T) {
-	_, shell := newStaticTestShell(t, config.DefaultConfig())
-	d := testListing(100)
-	staticFrame(shell, testStaticSnapshot(d))()
-	shell.staticSel = 40
+func TestBinaryKeys(t *testing.T) {
+	ts := newTestShell(t, nil)
+	openTestBinary(t, ts.ctrl)
+	d := ts.ctrl.Snapshot().Analysis.Listing
+	// A direct call or jump whose destination is in the listing.
+	from, to := -1, -1
+	for i, in := range d.Insns {
+		if j, ok := d.Find(in.Target, in.Section); in.HasTarget && ok && d.Insns[j].Addr == in.Target && j != i {
+			from, to = i, j
+			break
+		}
+	}
+	if from < 0 {
+		t.Skip("/bin/true has no direct branch")
+	}
+	selected := func() int { return ts.ctrl.Snapshot().Analysis.Selected }
+	ts.focus(ts.shell.editor)
 
-	// The same file again with one instruction fewer before the selection.
-	next := &toolchain.Disassembly{Syntax: "att", Sections: d.Sections, Insns: d.Insns[1:]}
-	staticFrame(shell, testStaticSnapshot(next))()
-	if shell.staticSel != 39 {
-		t.Fatalf("selection = %d, want 39", shell.staticSel)
+	ts.press("G", key.ModCtrl)
+	ts.frame()
+	if ts.shell.activeInspectorTab != inspectorTabDisasm || !ts.focused(&ts.shell.gotoInput) {
+		t.Fatalf("Ctrl+G: tab %v, field focused %v", ts.shell.activeInspectorTab, ts.focused(&ts.shell.gotoInput))
+	}
+	ts.shell.gotoInput.SetText("nope")
+	ts.press(key.NameReturn, 0)
+	if ts.shell.gotoErr != `unknown symbol "nope"` || !ts.focused(&ts.shell.gotoInput) {
+		t.Fatalf("error = %q", ts.shell.gotoErr)
+	}
+	ts.shell.gotoInput.SetText(fmt.Sprintf("0x%x", d.Insns[from].Addr))
+	ts.press(key.NameReturn, 0)
+	ts.frame()
+	if selected() != from || ts.shell.gotoErr != "" || !ts.focused(&ts.shell.subFocus) {
+		t.Fatalf("goto: selected %d want %d, error %q", selected(), from, ts.shell.gotoErr)
+	}
+	ts.press(key.NameReturn, 0) // follow
+	ts.frame()
+	if selected() != to {
+		t.Fatalf("Enter: selected %d, want %d", selected(), to)
+	}
+	if pos := ts.shell.staticList.Position; to < pos.First || to >= pos.First+pos.Count {
+		t.Fatalf("destination %d not in view: %d+%d", to, pos.First, pos.Count)
+	}
+	ts.press(key.NameLeftArrow, key.ModAlt)
+	ts.frame()
+	if selected() != from {
+		t.Fatalf("Alt+Left: selected %d, want %d", selected(), from)
+	}
+	ts.press(key.NameRightArrow, key.ModAlt)
+	ts.frame()
+	if selected() != to {
+		t.Fatalf("Alt+Right: selected %d, want %d", selected(), to)
+	}
+	ts.press(key.NameDownArrow, 0)
+	ts.press(key.NameDownArrow, 0)
+	ts.press(key.NameUpArrow, 0)
+	if selected() != to+1 {
+		t.Fatalf("arrows: selected %d, want %d", selected(), to+1)
+	}
+	ts.press("G", key.ModCtrl)
+	ts.press(key.NameEscape, 0)
+	ts.frame()
+	if !ts.focused(ts.shell.editor) {
+		t.Fatal("Escape did not return to the editor")
 	}
 
-	other := testStaticSnapshot(testListing(100))
-	other.Analysis.Path = "/tmp/other"
-	staticFrame(shell, other)()
-	if shell.staticSel != -1 {
-		t.Fatalf("selection = %d after another file, want -1", shell.staticSel)
+	ts.ctrl.CloseBinary()
+	ts.frame()
+	if ts.shell.staticFile != "" {
+		t.Fatalf("closed binary still remembered: %q", ts.shell.staticFile)
 	}
 }
 
@@ -213,7 +271,7 @@ func TestStaticDisasmRendersAcrossThemes(t *testing.T) {
 			ctrl, shell := newStaticTestShell(t, cfg)
 			openTestBinary(t, ctrl)
 			shell.activeInspectorTab = inspectorTabDisasm
-			shell.staticSel = 1
+			ctrl.SelectInsn(1)
 
 			var router input.Router
 			var ops op.Ops
