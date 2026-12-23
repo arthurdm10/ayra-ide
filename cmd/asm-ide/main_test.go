@@ -34,7 +34,7 @@ func TestDoctorReportsBrokenTool(t *testing.T) {
 // so its absence is reported without failing the check.
 func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	dir := t.TempDir()
-	for _, tool := range []string{"as", "ld", "gcc", "gdb", "nasm"} {
+	for _, tool := range []string{"as", "ld", "objdump", "gcc", "gdb", "nasm"} {
 		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho "+tool+" 99\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `--doctor` checks for `objdump` (binutils), required by the coming binary analysis features.
 - Run Through This Line (`Ctrl+Enter`, `debug.runThroughLine`): builds and relaunches the program, runs to the instruction at or below the caret, and steps over it once. Also adds `New Scratchpad` (`scratchpad.new`) with `gas-scratch` and `nasm-scratch` starter templates.
 - Beginner-mistake build warnings: flags code that runs past the last instruction of `.text` without an exit or unconditional transfer, and straight-line reads of `rcx`/`r11` overwritten by `syscall`.
 - Learn tab (`Files | Outline | Search | Learn`, toolbar **Learn** button, and `tutorial.*` commands): runs the six embedded **First steps** lessons as normal project folders, saves progress in `tutorials_progress.json`, tracks `builds`, `source_uses`, `tests_pass`, `breakpoint_at`, `stopped_at` (including crash `signal`), `stopped_expr` and `predict` objectives from live debugger stops, adds prediction prompts (decimal/`0x` hex and `Taken`/`Not taken`), editor line highlights (`asm-tutorial`), steady panel callouts (`Step target`), hints, reference solution scratch tabs, two-press Reset Lesson confirmation, lesson sources with **Copy link**, and on-demand `make check-links` verification. See [docs/tutorials.md](docs/tutorials.md).

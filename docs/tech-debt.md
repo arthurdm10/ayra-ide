@@ -172,3 +172,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 13):** source and archive URLs are verified via `make check-links` instead of `make ci` so builds stay offline-capable.
 - **Ceiling:** a link can rot between manual `make check-links` runs; archived snapshots mitigate this where available.
 - **Upgrade path:** run `make check-links` in a scheduled CI job that files an issue on failure.
+
+## The objdump parser assumes x86 comment syntax
+
+- **Where:** `internal/toolchain/disasm.go` (`parseInsn`).
+- **What was done (Milestone 14):** only `# addr` comments are read, and only the first relocation on a line. Files for other architectures are listed by a multi-architecture objdump without further analysis.
+- **Ceiling:** other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol.
+- **Upgrade path:** select the comment marker from `elf.Machine`, and keep a list of relocation symbols.

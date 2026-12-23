@@ -39,6 +39,7 @@ func Doctor(ctx context.Context) []ToolStatus {
 	return []ToolStatus{
 		checkTool(ctx, "as", "--version"),
 		checkTool(ctx, "ld", "--version"),
+		checkTool(ctx, "objdump", "--version"),
 		checkTool(ctx, "gcc", "--version"),
 		checkTool(ctx, "gdb", "--version"),
 		checkTool(ctx, "nasm", "-v"),

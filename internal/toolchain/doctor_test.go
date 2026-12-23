@@ -29,7 +29,7 @@ func TestDoctorOrder(t *testing.T) {
 			optional = append(optional, st.Name)
 		}
 	}
-	if want := []string{"as", "ld", "gcc", "gdb", "nasm", "rr"}; !slices.Equal(names, want) {
+	if want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "rr"}; !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
 	}
 	if !slices.Equal(optional, []string{"rr"}) {

@@ -1,5 +1,5 @@
-// Package toolchain provides headless x86-64 assembler/linker backends and
-// isolated binary execution.
+// Package toolchain provides headless x86-64 assembler/linker backends, static
+// disassembly of ELF files and isolated binary execution.
 //
 // It intentionally contains zero UI or rendering imports so build and execution
 // logic remains pure Go and unit-testable without a display server.
