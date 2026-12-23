@@ -124,6 +124,31 @@ func CompactButtonWithIcon(
 	})
 }
 
+// buttonColors are the colors a compact button is painted with. band is zero
+// except on a focused filled button, whose ring would not stand out from the
+// fill: a band in the window background separates the two.
+type buttonColors struct{ bg, fg, border, band color.NRGBA }
+
+func compactButtonColors(p config.Palette, accent color.NRGBA, filled, hovered, focused bool) buttonColors {
+	c := buttonColors{bg: p.HeaderBg, fg: accent, border: p.Border}
+	if filled {
+		c = buttonColors{bg: accent, fg: p.Bg, border: accent}
+	}
+	if hovered {
+		c.bg = adjustHover(c.bg, p.Dark, hoverContrastDelta)
+		if !filled {
+			c.border = accent
+		}
+	}
+	if focused {
+		c.border = p.FocusRing
+		if filled {
+			c.band = p.Bg
+		}
+	}
+	return c
+}
+
 func compactButtonFrame(
 	gtx layout.Context,
 	th *uitheme.ResolvedTheme,
@@ -134,23 +159,9 @@ func compactButtonFrame(
 ) layout.Dimensions {
 	p := th.Palette
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := p.HeaderBg
-		fg := accent
-		border := p.Border
-		if filled {
-			bg = accent
-			fg = p.Bg
-			border = accent
-		}
-		if btn.Hovered() {
-			bg = adjustHover(bg, p.Dark, hoverContrastDelta)
-			if !filled {
-				border = accent
-			}
-		}
+		c := compactButtonColors(p, accent, filled, btn.Hovered(), gtx.Focused(btn))
 		strokePx := max(gtx.Dp(unit.Dp(1)), 1)
 		if gtx.Focused(btn) {
-			border = p.FocusRing
 			strokePx = max(gtx.Dp(th.FocusRingWidth), 1)
 		}
 
@@ -158,12 +169,18 @@ func compactButtonFrame(
 			func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Constraints.Min
 				r := gtx.Dp(unit.Dp(5))
-				fillRoundedBox(gtx.Ops, sz, r, bg)
-				strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, border)
+				fillRoundedBox(gtx.Ops, sz, r, c.bg)
+				strokeInsetRoundedBox(gtx.Ops, sz, r, strokePx, c.border)
+				if c.band.A != 0 {
+					in := image.Pt(strokePx, strokePx)
+					off := op.Offset(in).Push(gtx.Ops)
+					strokeInsetRoundedBox(gtx.Ops, sz.Sub(in.Mul(2)), r-strokePx, max(gtx.Dp(unit.Dp(2)), 1), c.band)
+					off.Pop()
+				}
 				return layout.Dimensions{Size: sz}
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return content(gtx, fg)
+				return content(gtx, c.fg)
 			},
 		)
 	})
