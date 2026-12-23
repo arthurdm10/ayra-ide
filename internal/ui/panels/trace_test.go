@@ -163,22 +163,32 @@ func TestTracePanelFocusCycles(t *testing.T) {
 
 func TestTraceLayoutWithManyRows(t *testing.T) {
 	ts := traceShell(t, 6)
-	tr := tracedRows(t, ts, app.MaxTraceRows)
+	tracedRows(t, ts, app.MaxTraceRows)
 	ts.frame()
 	if n := ts.shell.traceList.Position.Count; n == 0 || n >= 200 {
 		t.Errorf("%d rows laid out, want only the visible ones", n)
 	}
-	if got, want := traceStatus(tr), "First 10000 rows. Raise Skip to see later ones."; got != want {
+	if got, want := ts.shell.traceStatus(ts.ctrl.Snapshot()), "First 10000 rows. Raise Skip to see later ones."; got != want {
 		t.Errorf("status = %q, want %q", got, want)
 	}
 }
 
 func TestTraceStatus(t *testing.T) {
-	t.Parallel()
+	ts := traceShell(t, 6)
+	snap := ts.ctrl.Snapshot()
+	snap.Trace = app.TraceState{ID: 1, Spec: app.TraceSpec{DocID: snap.ActiveTabID, Line: 6}}
 	for n, want := range map[int]string{0: "No rows yet. A row is added each time the line is reached.", 1: "1 row", 2: "2 rows"} {
-		if got := traceStatus(app.TraceState{ID: 1, Rows: make([]app.TraceRow, n)}); got != want {
+		snap.Trace.Rows = make([]app.TraceRow, n)
+		if got := ts.shell.traceStatus(snap); got != want {
 			t.Errorf("%d rows: %q, want %q", n, got, want)
 		}
+	}
+
+	// With another line chosen but not traced yet, the rows are still line 6's.
+	snap.Trace.Rows = make([]app.TraceRow, 2)
+	ts.shell.traceDoc, ts.shell.traceLine = snap.ActiveTabID, 4
+	if got, want := ts.shell.traceStatus(snap), tabTitleByID(snap, snap.ActiveTabID)+":6 · 2 rows"; got != want {
+		t.Errorf("another line chosen: %q, want %q", got, want)
 	}
 }
 

@@ -473,11 +473,6 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 	defer e.teardown(s)
 	attachStop := s.replay // the first *stopped of a replay is the attach itself
 	var trace traceReader
-	emitHit := func(hit TraceHit, ok bool) {
-		if ok {
-			s.emit(Event{Kind: EventTrace, Trace: hit})
-		}
-	}
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
@@ -486,11 +481,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 		switch rec.Kind {
 		case '~', '@', '&':
 			if rec.Kind == '~' && trace.owns(rec.Text) {
-				emitHit(trace.take(rec.Text))
+				if hit, ok := trace.take(rec.Text); ok {
+					s.emit(Event{Kind: EventTrace, Trace: hit})
+				}
 				continue
 			}
 			if rec.Kind == '&' {
-				emitHit(trace.flush()) // the error that cut the row short
+				trace.drop() // the error that cut a row short, if there was one
 			}
 			s.emit(Event{Kind: EventOutput, Text: rec.Text})
 			if rec.Kind == '&' {
@@ -594,7 +591,43 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	}
 	s.synthStop.Store(true)
 	s.emit(Event{Kind: EventOutput, Text: "logpoint failed: " + strings.TrimSpace(text) + "; program paused at the logpoint\n"})
+	s.reportFailedTraces(addr)
 	s.publishStop(line, false)
+}
+
+// reportFailedTraces emits a hit for each trace at addr that GDB could not
+// print. The error GDB logged does not say which logpoint on the line failed, so
+// the expressions are evaluated again; a trace whose values can all be read is
+// not the one.
+func (s *gdbSession) reportFailedTraces(addr uint64) {
+	var traces []Breakpoint
+	s.bpMu.Lock()
+	for _, bp := range s.logpoints {
+		if bp.TraceID != 0 && s.bpAddrs[bp] == addr {
+			traces = append(traces, bp)
+		}
+	}
+	s.bpMu.Unlock()
+	for _, bp := range traces {
+		hit := TraceHit{ID: bp.TraceID}
+		for expr := range strings.SplitSeq(bp.TraceExprs, "\n") {
+			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+			rec, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote(traceExpr(expr)))
+			cancel()
+			if err == nil {
+				var v uint64
+				if v, err = strconv.ParseUint(extractField(rec.Line, "value"), 0, 64); err == nil {
+					hit.Values = append(hit.Values, v)
+					continue
+				}
+			}
+			if !strings.Contains(err.Error(), "Cannot access memory") {
+				hit.Values, hit.Err = nil, err.Error()
+			}
+			s.emit(Event{Kind: EventTrace, Trace: hit})
+			break
+		}
+	}
 }
 
 // isLogpointAddr reports whether addr matches a resolved enabled logpoint,

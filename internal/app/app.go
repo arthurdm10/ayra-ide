@@ -279,7 +279,6 @@ type Controller struct {
 	trace          TraceState
 	traceSeq       uint32 // last TraceState.ID given out
 	traceRun       bool   // the session was started for the trace: pass its entry stop
-	traceShort     bool   // the last hit since the last stop had a value that could not be read
 	// bpWant/bpSent and addrWant/addrSent track source and address breakpoint
 	// edits that the debug session may not have yet (pending when want != sent);
 	// see applyPending.

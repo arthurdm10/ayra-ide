@@ -39,11 +39,12 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 
 - The rows stay after the program ends. A new session, a new trace or **Clear Trace** empties the table.
 - A pass is not listed when the program is already paused on the line or starts there.
-- Going backward adds no rows. Going forward again adds the passes again.
+- Going backward with `←Step`, `←Next` or `←Cont` adds no rows. Going forward again adds the passes again.
 - A trace slows a loop to roughly 10,000 passes per second.
 - After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** to see later passes.
 - If an address cannot be read, that cell says `unreadable` and the program pauses there.
-- If a column names something the program does not have, the program pauses once and the trace is off until the next session.
+- If a column cannot be evaluated, for example because it names something the program does not have, the program pauses once, the tab shows the reason, and the trace is off until the next session.
+- A breakpoint on the program's first instruction still stops it; press Continue to go on.
 - There is one trace at a time, in a source file. Opened binaries have none.
 
 ## Record and Replay (rr)

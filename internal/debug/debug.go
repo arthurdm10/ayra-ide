@@ -99,11 +99,16 @@ const MaxTraceValues = 8
 
 // TraceHit is one pass over a trace breakpoint. Values are read just before the
 // line runs, in the order of Breakpoint.TraceExprs. There are fewer of them than
-// expressions when the next one could not be read; the program then pauses, and
-// the EventStopped follows. Passes made while running backward are not reported.
+// expressions when the memory the next one reads is not accessible; the program
+// then pauses, and the EventStopped follows. Passes made while running backward
+// with the engine's own commands are not reported.
 type TraceHit struct {
 	ID     uint32 // Breakpoint.TraceID
 	Values []uint64
+	// Err is GDB's reason when an expression cannot be evaluated at all, such as
+	// an unknown name. There are no Values then, the program pauses, and it would
+	// again at every pass.
+	Err string
 }
 
 // RegisterEntry captures one x86-64 register's current value and whether it

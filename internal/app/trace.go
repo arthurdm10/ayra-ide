@@ -111,7 +111,7 @@ func (c *Controller) TraceLine(src string, spec TraceSpec) error {
 		return err
 	}
 	c.traceSeq++
-	c.trace, c.traceShort = next, false
+	c.trace = next
 	c.syncBreakpointsLocked()
 	start := c.debugState == DebugIdle && !c.busy
 	c.mu.Unlock()
@@ -126,14 +126,16 @@ func (c *Controller) TraceLine(src string, spec TraceSpec) error {
 // ClearTrace removes the trace and its rows.
 func (c *Controller) ClearTrace() {
 	c.mu.Lock()
-	c.trace, c.traceShort = TraceState{}, false
+	c.trace = TraceState{}
 	c.syncBreakpointsLocked()
 	c.mu.Unlock()
 	c.notify()
 }
 
-// addTraceHit appends a row for hit. Hits of a replaced trace, and those past
-// the limit that arrive before the debugger has removed the trace, are dropped.
+// addTraceHit appends a row for hit, or turns the trace off when it cannot be
+// evaluated, since GDB would pause the program at every pass. Hits of a replaced
+// trace, and those past the limit that arrive before the debugger has removed the
+// trace, are dropped.
 func (c *Controller) addTraceHit(gen uint64, hit debug.TraceHit) {
 	c.mu.Lock()
 	t := &c.trace
@@ -141,27 +143,22 @@ func (c *Controller) addTraceHit(gen uint64, hit debug.TraceHit) {
 		c.mu.Unlock()
 		return
 	}
-	t.Rows = append(t.Rows, TraceRow{Hit: t.Spec.Skip + len(t.Rows) + 1, Values: hit.Values})
-	c.traceShort = len(hit.Values) < len(t.Columns)
-	if len(t.Rows) == MaxTraceRows {
-		t.Full = true
+	if hit.Err != "" {
+		t.Err = "the trace is off: " + hit.Err
+	} else {
+		t.Rows = append(t.Rows, TraceRow{Hit: t.Spec.Skip + len(t.Rows) + 1, Values: hit.Values})
+		t.Full = len(t.Rows) == MaxTraceRows
+	}
+	if t.Full || t.Err != "" {
 		c.syncBreakpointsLocked()
 	}
 	c.mu.Unlock()
 	c.notify()
 }
 
-// traceStoppedLocked turns the trace off when snap is its failure to evaluate a
-// column at all, which GDB would repeat at every pass. A value that could not be
-// read produces a short row first and leaves the trace on: the next pass may
-// read another address.
-func (c *Controller) traceStoppedLocked(docID string, snap debug.Snapshot) {
-	short := c.traceShort
-	c.traceShort = false
-	t := &c.trace
-	if t.ID == 0 || short || snap.StopReason != "logpoint-error" || docID != t.Spec.DocID || snap.Line != t.Spec.Line {
-		return
-	}
-	t.Err = "a column names something this program does not have; see the Console"
-	c.syncBreakpointsLocked()
+// stopsAtLocked reports whether a user breakpoint stops the program at the
+// first pass over line of document id.
+func (c *Controller) stopsAtLocked(id string, line int) bool {
+	opts, ok := c.breakpoints[id][line]
+	return ok && !opts.Disabled && opts.LogMessage == "" && opts.IgnoreCount == 0
 }

@@ -3162,6 +3162,16 @@ func TestGDBStartRelativeProgramPath(t *testing.T) {
 // stop is nil after an exit.
 func traceUntil(t *testing.T, ch <-chan Event) (hits [][]uint64, output string, stop *Snapshot) {
 	t.Helper()
+	hits, output, stop, errs := traceErrsUntil(t, ch)
+	if len(errs) != 0 {
+		t.Errorf("trace errors = %q, want none", errs)
+	}
+	return hits, output, stop
+}
+
+// traceErrsUntil is traceUntil for a trace that may be impossible to evaluate.
+func traceErrsUntil(t *testing.T, ch <-chan Event) (hits [][]uint64, output string, stop *Snapshot, errs []string) {
+	t.Helper()
 	var b strings.Builder
 	deadline := time.After(10 * time.Second)
 	for {
@@ -3175,13 +3185,17 @@ func traceUntil(t *testing.T, ch <-chan Event) (hits [][]uint64, output string, 
 				if ev.Trace.ID != traceTestID {
 					t.Errorf("trace hit has ID %d, want %d", ev.Trace.ID, traceTestID)
 				}
+				if ev.Trace.Err != "" {
+					errs = append(errs, ev.Trace.Err)
+					continue
+				}
 				hits = append(hits, ev.Trace.Values)
 			case EventOutput:
 				b.WriteString(ev.Text)
 			case EventStopped:
-				return hits, b.String(), &ev.Snapshot
+				return hits, b.String(), &ev.Snapshot, errs
 			case EventExited:
-				return hits, b.String(), nil
+				return hits, b.String(), nil, errs
 			}
 		case <-deadline:
 			t.Fatalf("no stop or exit in 10s; %d hits, output %q", len(hits), b.String())
@@ -3276,35 +3290,51 @@ func TestGDBEngineTrace(t *testing.T) {
 		wantHits(t, all, []uint64{3})
 	})
 
-	t.Run("unreadable", func(t *testing.T) {
+	for _, unreadable := range []string{
+		"*(unsigned long*)(0)", "*(unsigned int*)(0)", "*(unsigned short*)(0)", "*(unsigned char*)(0)", "*(int*)$rax+1",
+	} {
+		t.Run("unreadable "+unreadable, func(t *testing.T) {
+			eng, ch, _ := launch(t, func(f string) []Breakpoint { return []Breakpoint{traceBP(f, 8, rcx, unreadable, rax)} })
+			cont(t, eng)
+			hits, out, stop := traceUntil(t, ch)
+			wantHits(t, hits, []uint64{3})
+			if stop == nil || stop.StopReason != "logpoint-error" || stop.Line != 8 {
+				t.Fatalf("stop = %+v, want a logpoint-error on line 8", stop)
+			}
+			if strings.Contains(out, traceTag) || !strings.Contains(out, "Cannot access memory") {
+				t.Errorf("output = %q, want only the reason", out)
+			}
+			if err := eng.SetBreakpoints(nil); err != nil {
+				t.Fatal(err)
+			}
+			cont(t, eng)
+			if _, _, stop := traceUntil(t, ch); stop != nil {
+				t.Errorf("stopped again at line %d", stop.Line)
+			}
+		})
+	}
+
+	t.Run("a failing logpoint beside it", func(t *testing.T) {
 		eng, ch, _ := launch(t, func(f string) []Breakpoint {
-			return []Breakpoint{traceBP(f, 8, rcx, "*(unsigned long*)(0)")}
+			return []Breakpoint{traceBP(f, 8, rcx), {File: f, Line: 8, LogMessage: "v {nosuch}"}}
 		})
 		cont(t, eng)
-		hits, out, stop := traceUntil(t, ch)
-		wantHits(t, hits, []uint64{3})
-		if stop == nil || stop.StopReason != "logpoint-error" || stop.Line != 8 {
-			t.Fatalf("stop = %+v, want a logpoint-error on line 8", stop)
-		}
-		if strings.Contains(out, traceTag) || !strings.Contains(out, "Cannot access memory") {
-			t.Errorf("output = %q, want only the reason", out)
-		}
-		if err := eng.SetBreakpoints(nil); err != nil {
-			t.Fatal(err)
-		}
-		cont(t, eng)
-		if _, _, stop := traceUntil(t, ch); stop != nil {
-			t.Errorf("stopped again at line %d", stop.Line)
+		_, _, stop := traceUntil(t, ch) // fails on a trace error
+		if stop == nil || stop.StopReason != "logpoint-error" {
+			t.Fatalf("stop = %+v, want a logpoint-error", stop)
 		}
 	})
 
 	t.Run("unknown symbol", func(t *testing.T) {
 		eng, ch, _ := launch(t, func(f string) []Breakpoint { return []Breakpoint{traceBP(f, 8, rcx, "(long)&nosuch")} })
 		cont(t, eng)
-		hits, _, stop := traceUntil(t, ch)
+		hits, _, stop, errs := traceErrsUntil(t, ch)
 		wantHits(t, hits)
 		if stop == nil || stop.StopReason != "logpoint-error" {
 			t.Fatalf("stop = %+v, want a logpoint-error", stop)
+		}
+		if len(errs) != 1 || !strings.Contains(errs[0], "nosuch") {
+			t.Errorf("trace errors = %q, want GDB's reason", errs)
 		}
 	})
 

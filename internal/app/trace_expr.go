@@ -100,7 +100,7 @@ func parseTraceColumn(text string) (TraceColumn, error) {
 		col.Expr = text
 		return col, nil
 	}
-	if bit, ok := traceFlagBits[text]; ok {
+	if bit, ok := traceFlagBits[strings.ToUpper(text)]; ok {
 		col.Expr, col.Bits = fmt.Sprintf("$eflags>>%d&1", bit), 1
 		return col, nil
 	}

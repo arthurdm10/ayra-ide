@@ -212,7 +212,7 @@ func breakInsertCommand(bp Breakpoint) (string, error) {
 		format = fmt.Sprintf("%s %d", traceTag, bp.TraceID)
 		for e := range strings.SplitSeq(bp.TraceExprs, "\n") {
 			format += " %#lx"
-			args = append(args, "(unsigned long)("+e+")")
+			args = append(args, traceExpr(e))
 		}
 		format += "\n"
 	}
@@ -240,9 +240,11 @@ func breakInsertCommand(bp Breakpoint) (string, error) {
 	return b.String(), nil
 }
 
+// traceExpr is the integer GDB prints for one of Breakpoint.TraceExprs.
+func traceExpr(expr string) string { return "(unsigned long)(" + expr + ")" }
+
 // traceReader picks the lines trace breakpoints print out of GDB's console
-// stream. A row GDB splits over records is joined; one it abandons, because a
-// value could not be read, is left for flush.
+// stream, joining a row that GDB splits over records.
 type traceReader struct{ held string }
 
 // owns reports whether console text belongs to a trace row.
@@ -250,17 +252,16 @@ func (r *traceReader) owns(text string) bool {
 	return r.held != "" || strings.HasPrefix(text, traceTag+" ")
 }
 
+// drop forgets a row GDB abandoned because a value could not be read;
+// recoverFailedLogpoint reports that pass.
+func (r *traceReader) drop() { r.held = "" }
+
 // take adds text, which r owns, and returns the hit once its line is complete.
 func (r *traceReader) take(text string) (TraceHit, bool) {
 	r.held += text
 	if !strings.HasSuffix(r.held, "\n") {
 		return TraceHit{}, false
 	}
-	return r.flush()
-}
-
-// flush returns the row held so far, with the values read before it was cut.
-func (r *traceReader) flush() (TraceHit, bool) {
 	fields := strings.Fields(strings.TrimPrefix(r.held, traceTag))
 	r.held = ""
 	if len(fields) == 0 {
@@ -274,7 +275,7 @@ func (r *traceReader) flush() (TraceHit, bool) {
 	for _, f := range fields[1:] {
 		v, err := strconv.ParseUint(f, 0, 64)
 		if err != nil {
-			break
+			return TraceHit{}, false
 		}
 		hit.Values = append(hit.Values, v)
 	}

@@ -127,8 +127,6 @@ func TestTraceReader(t *testing.T) {
 	}
 	hit, ok := r.take("@asm-ide-trace 3 0x5 0\n")
 	check("whole row", hit, ok, 5, 0)
-	_, ok = r.flush()
-	check("flush after a whole row", hit, ok)
 
 	hit, ok = r.take("@asm-ide-trace 3 0x5 ")
 	check("first half", hit, ok)
@@ -140,10 +138,10 @@ func TestTraceReader(t *testing.T) {
 
 	hit, ok = r.take("@asm-ide-trace 3 0x4c4946 0x29ae ")
 	check("cut row", hit, ok)
-	hit, ok = r.flush()
-	check("flush", hit, ok, 0x4c4946, 0x29ae)
-	_, ok = r.flush()
-	check("second flush", hit, ok)
+	r.drop()
+	if r.owns("0x7\n") {
+		t.Error("owns text after the cut row was dropped")
+	}
 }
 
 func TestLogpointStopRecord(t *testing.T) {

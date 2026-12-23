@@ -543,14 +543,14 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				}
 			}
 			if snap.StopReason != "refresh" {
-				c.traceStoppedLocked(docID, snap)
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {
 					doMemRefresh = false
 				}
-				if c.traceRun {
-					c.traceRun, doMemRefresh = false, false
+				if c.traceRun && !c.stopsAtLocked(docID, snap.Line) {
+					doMemRefresh = false
 					c.launchThroughStepLocked(gen, debug.Engine.Continue)
 				}
+				c.traceRun = false
 			}
 		case debug.EventExited:
 			exited = true

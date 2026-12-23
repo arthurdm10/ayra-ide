@@ -72,17 +72,23 @@ func (s *Shell) clearTrace() {
 	s.traceDoc, s.traceErr = "", ""
 }
 
-// traceStatus says how many rows t has, and why there may be no more.
-func traceStatus(t app.TraceState) string {
+// traceStatus says how many rows the table has, and why there may be no more. It
+// names the traced line while the fields are set to another one.
+func (s *Shell) traceStatus(snap app.StateSnapshot) string {
+	t := snap.Trace
+	where := ""
+	if docID, line := s.traceTarget(snap); docID != t.Spec.DocID || line != t.Spec.Line {
+		where = fmt.Sprintf("%s:%d · ", tabTitleByID(snap, t.Spec.DocID), t.Spec.Line)
+	}
 	switch n := len(t.Rows); {
 	case t.Full:
-		return fmt.Sprintf("First %d rows. Raise Skip to see later ones.", n)
+		return fmt.Sprintf("%sFirst %d rows. Raise Skip to see later ones.", where, n)
 	case n == 0:
-		return "No rows yet. A row is added each time the line is reached."
+		return where + "No rows yet. A row is added each time the line is reached."
 	case n == 1:
-		return "1 row"
+		return where + "1 row"
 	default:
-		return fmt.Sprintf("%d rows", n)
+		return fmt.Sprintf("%s%d rows", where, n)
 	}
 }
 
@@ -129,6 +135,7 @@ func (s *Shell) layoutTrace(gtx layout.Context, snap app.StateSnapshot) layout.D
 		problem = t.Err
 	}
 	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout)
+	list := material.List(s.th.Material, &s.traceList)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return muted(gtx, where) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -172,16 +179,19 @@ func (s *Shell) layoutTrace(gtx layout.Context, snap app.StateSnapshot) layout.D
 			if t.ID == 0 {
 				return layout.Dimensions{}
 			}
-			return muted(gtx, traceStatus(t))
+			return muted(gtx, s.traceStatus(snap))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(t.Rows) == 0 {
 				return layout.Dimensions{}
 			}
-			return s.layoutTraceRow(gtx, len(t.Columns), p.HeaderBg, font.Bold, "Hit", func(i int) string { return t.Columns[i].Text })
+			// The list keeps this width free for its scrollbar.
+			return layout.Inset{Right: list.Width()}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutTraceRow(gtx, len(t.Columns), p.HeaderBg, font.Bold, "Hit", func(i int) string { return t.Columns[i].Text })
+			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return material.List(s.th.Material, &s.traceList).Layout(gtx, len(t.Rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return list.Layout(gtx, len(t.Rows), func(gtx layout.Context, i int) layout.Dimensions {
 				bg := p.PanelBg
 				if snap.ZebraRows && i%2 == 1 {
 					bg = p.HeaderBg

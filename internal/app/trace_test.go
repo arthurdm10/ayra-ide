@@ -147,7 +147,13 @@ func TestTraceDropsHitsOfReplacedTrace(t *testing.T) {
 	}
 }
 
-func sendTraceFailure(dbg *fakeDebugEngine, line int) {
+// sendTraceFailure is what the engine reports when trace id cannot be evaluated.
+func sendTraceFailure(dbg *fakeDebugEngine, id uint32) {
+	dbg.send(debug.Event{Kind: debug.EventTrace, Trace: debug.TraceHit{ID: id, Err: `No symbol "nosuch" in current context.`}})
+	sendTraceStop(dbg, 6)
+}
+
+func sendTraceStop(dbg *fakeDebugEngine, line int) {
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "logpoint-error", Line: line, RIP: 0x401010}})
 }
 
@@ -156,7 +162,7 @@ func TestTraceUnreadableKeepsTrace(t *testing.T) {
 	id := ctrl.Snapshot().Trace.ID
 	sendHit(dbg, id, 5, 12)
 	sendHit(dbg, id, 4)
-	sendTraceFailure(dbg, 6)
+	sendTraceStop(dbg, 6)
 	waitStopped(t, ctrl)
 	tr := ctrl.Snapshot().Trace
 	if len(tr.Rows) != 2 || len(tr.Rows[1].Values) != 1 || tr.Err != "" {
@@ -172,12 +178,12 @@ func TestTraceUnreadableKeepsTrace(t *testing.T) {
 
 func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
 	ctrl, dbg := startTraced(t, "[nosuch]", 0)
-	sendTraceFailure(dbg, 6)
+	sendTraceFailure(dbg, ctrl.Snapshot().Trace.ID)
 	waitUntil(t, 2*time.Second, "trace off", func() bool {
 		bps, n := dbg.lastBreakpoints()
 		return n > 0 && len(traceBPs(bps)) == 0
 	})
-	if got, want := ctrl.Snapshot().Trace.Err, "a column names something this program does not have; see the Console"; got != want {
+	if got, want := ctrl.Snapshot().Trace.Err, `the trace is off: No symbol "nosuch" in current context.`; got != want {
 		t.Errorf("Err = %q, want %q", got, want)
 	}
 	// Another run tries again: the program may have the name now.
@@ -185,6 +191,51 @@ func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
 	waitUntil(t, 2*time.Second, "restart", func() bool { return dbg.startCalls.Load() == 2 })
 	if bps := dbg.getLastSpec().Breakpoints; len(traceBPs(bps)) != 1 || ctrl.Snapshot().Trace.Err != "" {
 		t.Errorf("after a restart: traces %+v, Err %q", bps, ctrl.Snapshot().Trace.Err)
+	}
+}
+
+// Only the failing trace is turned off: not its successor, and not a trace on a
+// line where some other logpoint fails.
+func TestTraceSurvivesFailuresOfOthers(t *testing.T) {
+	ctrl, dbg := startTraced(t, "[nosuch]", 0)
+	old := ctrl.Snapshot().Trace.ID
+	setTrace(t, ctrl, 6, "rcx", 0)
+	sendTraceFailure(dbg, old)
+	waitStopped(t, ctrl)
+	if tr := ctrl.Snapshot().Trace; tr.Err != "" || tr.ID == old || len(tr.Rows) != 0 {
+		t.Errorf("trace = %+v, want the new one untouched", tr)
+	}
+}
+
+func TestTraceStartStopsAtEntryBreakpoint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opts      BreakpointOptions
+		continues int32
+	}{
+		"plain":    {BreakpointOptions{}, 0},
+		"disabled": {BreakpointOptions{Disabled: true}, 1},
+		"log":      {BreakpointOptions{LogMessage: "x"}, 1},
+		"skip":     {BreakpointOptions{IgnoreCount: 1}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true}
+			ctrl := newThroughController(t, dbg)
+			if err := ctrl.SetBreakpointOptions(ctrl.Snapshot().ActiveTabID, 4, tc.opts); err != nil {
+				t.Fatal(err)
+			}
+			setTrace(t, ctrl, 6, "rcx", 0)
+			waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+			sendEntry(dbg, 5)
+			if tc.continues > 0 {
+				waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
+				return
+			}
+			waitStopped(t, ctrl)
+			time.Sleep(50 * time.Millisecond)
+			if n := dbg.countCalls("continue"); n != 0 {
+				t.Errorf("%d continues, want the program left at the breakpoint", n)
+			}
+		})
 	}
 }
 
