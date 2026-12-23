@@ -3157,3 +3157,275 @@ func TestGDBStartRelativeProgramPath(t *testing.T) {
 	}
 	startSession(t, eng, LaunchSpec{BinaryPath: "prog", WorkDir: t.TempDir()})
 }
+
+// traceUntil collects trace hits and output until the program stops or exits;
+// stop is nil after an exit.
+func traceUntil(t *testing.T, ch <-chan Event) (hits [][]uint64, output string, stop *Snapshot) {
+	t.Helper()
+	var b strings.Builder
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("event channel closed")
+			}
+			switch ev.Kind {
+			case EventTrace:
+				if ev.Trace.ID != traceTestID {
+					t.Errorf("trace hit has ID %d, want %d", ev.Trace.ID, traceTestID)
+				}
+				hits = append(hits, ev.Trace.Values)
+			case EventOutput:
+				b.WriteString(ev.Text)
+			case EventStopped:
+				return hits, b.String(), &ev.Snapshot
+			case EventExited:
+				return hits, b.String(), nil
+			}
+		case <-deadline:
+			t.Fatalf("no stop or exit in 10s; %d hits, output %q", len(hits), b.String())
+		}
+	}
+}
+
+const traceTestID = 7
+
+func traceBP(file string, line int, exprs ...string) Breakpoint {
+	return Breakpoint{File: file, Line: line, TraceID: traceTestID, TraceExprs: strings.Join(exprs, "\n")}
+}
+
+func wantHits(t *testing.T, got [][]uint64, want ...[]uint64) {
+	t.Helper()
+	if !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("hits = %v, want %v", got, want)
+	}
+}
+
+func TestGDBEngineTrace(t *testing.T) {
+	launch := func(t *testing.T, mk func(file string) []Breakpoint) (*GDBEngine, <-chan Event, string) {
+		eng, br := gdbFixture(t, bpPipelineSource)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel", Breakpoints: mk(br.SourcePath)})
+		return eng, ch, br.SourcePath
+	}
+	cont := func(t *testing.T, eng *GDBEngine) {
+		t.Helper()
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+	}
+	const rcx, rax = "(long)$rcx", "(long)$rax"
+
+	t.Run("hits", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint { return []Breakpoint{traceBP(f, 8, rcx, rax)} })
+		cont(t, eng)
+		hits, out, stop := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{3, 0}, []uint64{2, 3}, []uint64{1, 5})
+		if stop != nil {
+			t.Errorf("stopped at line %d (%s), want a straight run to exit", stop.Line, stop.StopReason)
+		}
+		if strings.Contains(out, traceTag) {
+			t.Errorf("trace text reached the output: %q", out)
+		}
+	})
+
+	t.Run("skip", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint {
+			bp := traceBP(f, 8, rcx, rax)
+			bp.IgnoreCount = 2
+			return []Breakpoint{bp}
+		})
+		cont(t, eng)
+		hits, _, _ := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{1, 5})
+	})
+
+	for _, first := range []string{"breakpoint first", "trace first"} {
+		t.Run(first, func(t *testing.T) {
+			eng, ch, file := launch(t, func(string) []Breakpoint { return nil })
+			bps := []Breakpoint{{File: file, Line: 8}, traceBP(file, 8, rcx)}
+			if first == "trace first" {
+				slices.Reverse(bps)
+			}
+			for n := range bps {
+				if err := eng.SetBreakpoints(bps[:n+1]); err != nil {
+					t.Fatalf("SetBreakpoints: %v", err)
+				}
+			}
+			for want := uint64(3); want >= 1; want-- {
+				cont(t, eng)
+				hits, _, stop := traceUntil(t, ch)
+				wantHits(t, hits, []uint64{want})
+				if stop == nil || stop.Line != 8 {
+					t.Fatalf("stop = %+v, want line 8", stop)
+				}
+			}
+		})
+	}
+
+	t.Run("step onto the line", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint { return []Breakpoint{traceBP(f, 8, rcx)} })
+		var all [][]uint64
+		for range 3 { // mov, xor, then add itself
+			if err := eng.StepInstruction(); err != nil {
+				t.Fatal(err)
+			}
+			hits, _, _ := traceUntil(t, ch)
+			all = append(all, hits...)
+		}
+		wantHits(t, all, []uint64{3})
+	})
+
+	t.Run("unreadable", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint {
+			return []Breakpoint{traceBP(f, 8, rcx, "*(unsigned long*)(0)")}
+		})
+		cont(t, eng)
+		hits, out, stop := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{3})
+		if stop == nil || stop.StopReason != "logpoint-error" || stop.Line != 8 {
+			t.Fatalf("stop = %+v, want a logpoint-error on line 8", stop)
+		}
+		if strings.Contains(out, traceTag) || !strings.Contains(out, "Cannot access memory") {
+			t.Errorf("output = %q, want only the reason", out)
+		}
+		if err := eng.SetBreakpoints(nil); err != nil {
+			t.Fatal(err)
+		}
+		cont(t, eng)
+		if _, _, stop := traceUntil(t, ch); stop != nil {
+			t.Errorf("stopped again at line %d", stop.Line)
+		}
+	})
+
+	t.Run("unknown symbol", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint { return []Breakpoint{traceBP(f, 8, rcx, "(long)&nosuch")} })
+		cont(t, eng)
+		hits, _, stop := traceUntil(t, ch)
+		wantHits(t, hits)
+		if stop == nil || stop.StopReason != "logpoint-error" {
+			t.Fatalf("stop = %+v, want a logpoint-error", stop)
+		}
+	})
+
+	t.Run("reverse adds nothing", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint {
+			return []Breakpoint{traceBP(f, 8, rcx), {File: f, Line: 11}}
+		})
+		if err := eng.SetRecording(true); err != nil {
+			t.Fatal(err)
+		}
+		traceUntil(t, ch) // the refresh that announces recording
+		cont(t, eng)
+		hits, _, _ := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{3}, []uint64{2}, []uint64{1})
+		if err := eng.ReverseContinue(); err != nil {
+			t.Fatal(err)
+		}
+		hits, _, _ = traceUntil(t, ch)
+		wantHits(t, hits)
+	})
+}
+
+// Every kind of expression the column compiler in internal/app writes must
+// evaluate on every GDB.
+func TestGDBEngineTraceExpressions(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+arr: .quad 12, -7, 30
+.text
+.globl _start
+_start:
+    mov rax, -1
+    mov r8, 0x1234
+    mov rcx, 1
+    cmp rcx, 1
+    nop
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+	cases := []struct {
+		expr string
+		want uint64
+	}{
+		{"(long)$rax", ^uint64(0)},
+		{"(long)$rax&0xffffffff", 0xffffffff},
+		{"(long)$rax>>8&0xff", 0xff},
+		{"(long)$r8&0xff", 0x34},
+		{"$eflags>>6&1", 1},
+		{"$eflags&0xffffffff", 0x246},
+		{"(long)$rsp&0xf", 0},
+		{"*(unsigned long*)((long)&arr+(long)$rcx*8)", ^uint64(6)},
+		{"*(unsigned int*)((long)&arr+((long)$rcx&0xffffffff)*8)", 0xfffffff9},
+		{"*(unsigned short*)((long)&arr+8)", 0xfff9},
+		{"*(unsigned char*)((long)&arr+16)", 30},
+	}
+	for chunk := range slices.Chunk(cases, MaxTraceValues) {
+		eng, br := gdbFixture(t, src)
+		var exprs []string
+		var want []uint64
+		for _, c := range chunk {
+			exprs, want = append(exprs, c.expr), append(want, c.want)
+		}
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: []Breakpoint{traceBP(br.SourcePath, 11, exprs...)}})
+		if err := eng.Continue(); err != nil {
+			t.Fatal(err)
+		}
+		hits, out, _ := traceUntil(t, ch)
+		if len(hits) != 1 || !slices.Equal(hits[0], want) {
+			t.Errorf("%q\n = %#x\nwant %#x\noutput %q", exprs, hits, want, out)
+		}
+	}
+}
+
+func TestGDBEngineTraceRemovedWhileRunning(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.globl _start
+_start:
+    xor eax, eax
+again:
+    inc rax
+    jmp again
+`
+	eng, br := gdbFixture(t, src)
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: []Breakpoint{traceBP(br.SourcePath, 7, "(long)$rax")}})
+	if err := eng.Continue(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, ch, EventTrace, 5*time.Second)
+	removed := make(chan error, 1)
+	go func() { removed <- eng.SetBreakpoints(nil) }()
+	// Hits already under way keep arriving; the channel must be drained.
+	hits := 0
+	quiet := time.NewTimer(10 * time.Second)
+	defer quiet.Stop()
+	var done bool
+	for !done {
+		select {
+		case ev := <-ch:
+			if ev.Kind == EventTrace {
+				hits++
+			}
+		case err := <-removed:
+			if err != nil {
+				t.Fatalf("SetBreakpoints(nil) while running: %v", err)
+			}
+			quiet.Reset(300 * time.Millisecond)
+			removed = nil
+		case <-quiet.C:
+			done = true
+		}
+	}
+	if removed != nil {
+		t.Fatalf("SetBreakpoints(nil) did not return; %d hits", hits)
+	}
+	if err := eng.Interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	late, _, stop := traceUntil(t, ch)
+	if len(late) != 0 || stop == nil {
+		t.Errorf("after removal: %d more hits, stop %v", len(late), stop)
+	}
+}

@@ -12,8 +12,6 @@ import (
 	"asm-ide/internal/lang"
 )
 
-const maxTraceColumns = 8
-
 // TraceColumn is one column of a trace table.
 type TraceColumn struct {
 	Text string // as the user wrote it
@@ -50,8 +48,8 @@ func ParseTraceColumns(s string) ([]TraceColumn, error) {
 		return nil, errors.New("write at least one column, such as rcx or [rsi]")
 	}
 	texts := splitTraceColumns(s)
-	if len(texts) > maxTraceColumns {
-		return nil, fmt.Errorf("a trace has at most %d columns", maxTraceColumns)
+	if len(texts) > debug.MaxTraceValues {
+		return nil, fmt.Errorf("a trace has at most %d columns", debug.MaxTraceValues)
 	}
 	cols := make([]TraceColumn, 0, len(texts))
 	for _, text := range texts {

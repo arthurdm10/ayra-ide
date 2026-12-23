@@ -10,11 +10,15 @@ import (
 const (
 	maxBreakpointText   = 256
 	maxBreakpointIgnore = 1_000_000
+	maxTraceText        = 1024
+
+	// traceTag starts every line a trace breakpoint makes GDB print.
+	traceTag = "@asm-ide-trace"
 )
 
 // ValidateBreakpoint checks what can be checked without a debugger: text
-// limits, balanced brackets in the condition, the ignore-count range and a
-// compilable log message. GDB still validates symbols when the breakpoint is
+// limits, balanced brackets in the condition, the ignore-count range, a
+// compilable log message and the shape of a trace. GDB still validates symbols when the breakpoint is
 // inserted.
 func ValidateBreakpoint(bp Breakpoint) error {
 	if err := validateBreakpointText("condition", bp.Condition); err != nil {
@@ -32,6 +36,34 @@ func ValidateBreakpoint(bp Breakpoint) error {
 	if bp.LogMessage != "" {
 		if _, _, err := CompileLogMessage(bp.LogMessage); err != nil {
 			return fmt.Errorf("log message: %w", err)
+		}
+	}
+	return validateTrace(bp)
+}
+
+func validateTrace(bp Breakpoint) error {
+	switch {
+	case bp.TraceID == 0 && bp.TraceExprs == "":
+		return nil
+	case bp.TraceID == 0:
+		return errors.New("trace has no ID")
+	case bp.LogMessage != "":
+		return errors.New("a breakpoint cannot both trace and log")
+	case len(bp.TraceExprs) > maxTraceText:
+		return errors.New("the trace columns are too long: use fewer or shorter ones")
+	case strings.ContainsAny(bp.TraceExprs, "\x00\r"):
+		return errors.New("trace expression contains an unsupported character")
+	}
+	exprs := strings.Split(bp.TraceExprs, "\n")
+	if len(exprs) > MaxTraceValues {
+		return fmt.Errorf("a trace has at most %d values", MaxTraceValues)
+	}
+	for _, e := range exprs {
+		if strings.TrimSpace(e) == "" {
+			return errors.New("empty trace expression")
+		}
+		if err := balancedBrackets(e); err != nil {
+			return fmt.Errorf("trace expression %s: %w", e, err)
 		}
 	}
 	return nil
@@ -161,7 +193,7 @@ func isLogSuffix(s string) bool {
 }
 
 // breakInsertCommand builds the MI command that inserts bp: -break-insert,
-// or -dprintf-insert for a logpoint. Every free-text value is rejected if it
+// or -dprintf-insert for a logpoint or a trace. Every free-text value is rejected if it
 // holds NUL, CR or LF and quoted with miQuote.
 func breakInsertCommand(bp Breakpoint) (string, error) {
 	if err := ValidateBreakpoint(bp); err != nil {
@@ -170,11 +202,21 @@ func breakInsertCommand(bp Breakpoint) (string, error) {
 	var b strings.Builder
 	var format string
 	var args []string
-	if bp.LogMessage != "" {
+	switch {
+	case bp.LogMessage != "":
 		var err error
 		if format, args, err = CompileLogMessage(bp.LogMessage); err != nil {
 			return "", err
 		}
+	case bp.TraceID != 0:
+		format = fmt.Sprintf("%s %d", traceTag, bp.TraceID)
+		for e := range strings.SplitSeq(bp.TraceExprs, "\n") {
+			format += " %#lx"
+			args = append(args, "(unsigned long)("+e+")")
+		}
+		format += "\n"
+	}
+	if format != "" {
 		b.WriteString("-dprintf-insert")
 	} else {
 		b.WriteString("-break-insert")
@@ -189,11 +231,52 @@ func breakInsertCommand(bp Breakpoint) (string, error) {
 		b.WriteString(" -i " + strconv.Itoa(bp.IgnoreCount))
 	}
 	fmt.Fprintf(&b, " --source %s --line %d", miQuote(bp.File), bp.Line)
-	if bp.LogMessage != "" {
+	if format != "" {
 		b.WriteString(" -- " + miQuote(format))
 		for _, a := range args {
 			b.WriteString(" " + miQuote(a))
 		}
 	}
 	return b.String(), nil
+}
+
+// traceReader picks the lines trace breakpoints print out of GDB's console
+// stream. A row GDB splits over records is joined; one it abandons, because a
+// value could not be read, is left for flush.
+type traceReader struct{ held string }
+
+// owns reports whether console text belongs to a trace row.
+func (r *traceReader) owns(text string) bool {
+	return r.held != "" || strings.HasPrefix(text, traceTag+" ")
+}
+
+// take adds text, which r owns, and returns the hit once its line is complete.
+func (r *traceReader) take(text string) (TraceHit, bool) {
+	r.held += text
+	if !strings.HasSuffix(r.held, "\n") {
+		return TraceHit{}, false
+	}
+	return r.flush()
+}
+
+// flush returns the row held so far, with the values read before it was cut.
+func (r *traceReader) flush() (TraceHit, bool) {
+	fields := strings.Fields(strings.TrimPrefix(r.held, traceTag))
+	r.held = ""
+	if len(fields) == 0 {
+		return TraceHit{}, false
+	}
+	id, err := strconv.ParseUint(fields[0], 10, 32)
+	if err != nil {
+		return TraceHit{}, false
+	}
+	hit := TraceHit{ID: uint32(id)}
+	for _, f := range fields[1:] {
+		v, err := strconv.ParseUint(f, 0, 64)
+		if err != nil {
+			break
+		}
+		hit.Values = append(hit.Values, v)
+	}
+	return hit, true
 }

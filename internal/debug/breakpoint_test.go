@@ -46,6 +46,7 @@ func TestValidateBreakpoint(t *testing.T) {
 		{Condition: "$rcx == 2", IgnoreCount: 3},
 		{LogMessage: "n={$rax}", Disabled: true},
 		{Condition: "*(char*)($rsi + 1) == ')'"},
+		{TraceID: 1, TraceExprs: strings.Repeat("$rax\n", 7) + "$rax", IgnoreCount: 5},
 	}
 	for _, bp := range good {
 		if err := ValidateBreakpoint(bp); err != nil {
@@ -63,6 +64,14 @@ func TestValidateBreakpoint(t *testing.T) {
 		{LogMessage: "{"},
 		{Condition: strings.Repeat("x", 257)},
 		{LogMessage: strings.Repeat("x", 257)},
+		{TraceID: 1, TraceExprs: "$rax", LogMessage: "x"},
+		{TraceID: 1},
+		{TraceExprs: "$rax"},
+		{TraceID: 1, TraceExprs: "$rax\n\n$rcx"},
+		{TraceID: 1, TraceExprs: "($rax"},
+		{TraceID: 1, TraceExprs: "$rax\r"},
+		{TraceID: 1, TraceExprs: strings.Repeat("$rax\n", 8) + "$rax"},
+		{TraceID: 1, TraceExprs: strings.Repeat("x", 1025)},
 	}
 	for _, bp := range bad {
 		if err := ValidateBreakpoint(bp); err == nil {
@@ -89,6 +98,8 @@ func TestBreakInsertCommand(t *testing.T) {
 			`-dprintf-insert --source "/w/a b.s" --line 7 -- "-rax=%#lx\n" "(unsigned long)($rax)"`},
 		{"disabled conditional logpoint", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rax", IgnoreCount: 2, LogMessage: "hi"},
 			`-dprintf-insert -d -c "$rax" -i 2 --source "/w/a b.s" --line 7 -- "hi\n"`},
+		{"trace", Breakpoint{File: file, Line: 7, IgnoreCount: 2, TraceID: 3, TraceExprs: "(long)$rcx\n$eflags>>6&1"},
+			`-dprintf-insert -i 2 --source "/w/a b.s" --line 7 -- "@asm-ide-trace 3 %#lx %#lx\n" "(unsigned long)((long)$rcx)" "(unsigned long)($eflags>>6&1)"`},
 	}
 	for _, tc := range cases {
 		got, err := breakInsertCommand(tc.bp)
@@ -99,6 +110,40 @@ func TestBreakInsertCommand(t *testing.T) {
 	if _, err := breakInsertCommand(Breakpoint{File: file, Line: 7, Condition: "a\nb"}); err == nil {
 		t.Error("breakInsertCommand accepted a condition containing a newline")
 	}
+}
+
+func TestTraceReader(t *testing.T) {
+	t.Parallel()
+
+	var r traceReader
+	check := func(what string, hit TraceHit, ok bool, want ...uint64) {
+		t.Helper()
+		if ok != (want != nil) || ok && (hit.ID != 3 || !slices.Equal(hit.Values, want)) {
+			t.Errorf("%s = %+v, %v; want values %v", what, hit, ok, want)
+		}
+	}
+	if r.owns("ordinary text\n") {
+		t.Error("owns ordinary text")
+	}
+	hit, ok := r.take("@asm-ide-trace 3 0x5 0\n")
+	check("whole row", hit, ok, 5, 0)
+	_, ok = r.flush()
+	check("flush after a whole row", hit, ok)
+
+	hit, ok = r.take("@asm-ide-trace 3 0x5 ")
+	check("first half", hit, ok)
+	if !r.owns("0x6\n") {
+		t.Error("does not own the rest of a split row")
+	}
+	hit, ok = r.take("0x6\n")
+	check("split row", hit, ok, 5, 6)
+
+	hit, ok = r.take("@asm-ide-trace 3 0x4c4946 0x29ae ")
+	check("cut row", hit, ok)
+	hit, ok = r.flush()
+	check("flush", hit, ok, 0x4c4946, 0x29ae)
+	_, ok = r.flush()
+	check("second flush", hit, ok)
 }
 
 func TestLogpointStopRecord(t *testing.T) {

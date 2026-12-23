@@ -119,7 +119,7 @@ type gdbSession struct {
 	bpMu            sync.Mutex
 	bpNums          map[Breakpoint]string
 	bpAddrs         map[Breakpoint]uint64
-	logpoints       map[string]Breakpoint // GDB number -> logpoint, for failure recovery
+	logpoints       map[string]Breakpoint // GDB number -> logpoint or trace, for failure recovery
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
@@ -470,6 +470,15 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 func (e *GDBEngine) runEvents(s *gdbSession) {
 	defer e.teardown(s)
 	attachStop := s.replay // the first *stopped of a replay is the attach itself
+	var trace traceReader
+	emitHit := func(hit TraceHit, ok bool) {
+		s.recordMu.Lock()
+		reverse := s.lastExecReverse
+		s.recordMu.Unlock()
+		if ok && !reverse {
+			s.emit(Event{Kind: EventTrace, Trace: hit})
+		}
+	}
 	for {
 		rec, ok := s.conn.next()
 		if !ok {
@@ -477,6 +486,13 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 		}
 		switch rec.Kind {
 		case '~', '@', '&':
+			if rec.Kind == '~' && trace.owns(rec.Text) {
+				emitHit(trace.take(rec.Text))
+				continue
+			}
+			if rec.Kind == '&' {
+				emitHit(trace.flush()) // the error that cut the row short
+			}
 			s.emit(Event{Kind: EventOutput, Text: rec.Text})
 			if rec.Kind == '&' {
 				s.recoverFailedLogpoint(rec.Text)
@@ -1160,7 +1176,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		}
 		num := extractField(rec.Line, "number")
 		s.bpNums[bp] = num
-		if bp.LogMessage != "" && !bp.Disabled {
+		if (bp.LogMessage != "" || bp.TraceID != 0) && !bp.Disabled {
 			s.logpoints[num] = bp
 		}
 		if addr, ok := parseHexUint64(extractField(rec.Line, "addr")); ok && addr != 0 {

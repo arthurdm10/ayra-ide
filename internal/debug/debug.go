@@ -80,6 +80,7 @@ const (
 	EventStopped                      // the target stopped; Event.Snapshot holds the CPU state
 	EventExited                       // the target process ended; the channel closes next
 	EventOutput                       // debugger console/log/target text to show verbatim
+	EventTrace                        // a trace breakpoint was reached; Event.Trace holds the values
 )
 
 // Event is one asynchronous notification from a debug session. Execution
@@ -90,6 +91,19 @@ type Event struct {
 	Snapshot Snapshot // EventStopped
 	ExitCode int      // EventExited; -1 when killed by a signal
 	Text     string   // EventOutput: debugger stream text; EventExited: signal name, if any
+	Trace    TraceHit // EventTrace
+}
+
+// MaxTraceValues is the most expressions one trace breakpoint can evaluate.
+const MaxTraceValues = 8
+
+// TraceHit is one pass over a trace breakpoint. Values are read just before the
+// line runs, in the order of Breakpoint.TraceExprs. There are fewer of them than
+// expressions when the next one could not be read; the program then pauses, and
+// the EventStopped follows. Passes made while running backward are not reported.
+type TraceHit struct {
+	ID     uint32 // Breakpoint.TraceID
+	Values []uint64
 }
 
 // RegisterEntry captures one x86-64 register's current value and whether it
@@ -299,6 +313,12 @@ type Breakpoint struct {
 	Condition   string // GDB expression; "" stops every time
 	IgnoreCount int    // hits to skip before the first stop (-i)
 	LogMessage  string // non-empty: a logpoint that prints and keeps running
+	// A non-zero TraceID makes this a trace: it reports the integer value of each
+	// expression in TraceExprs as an EventTrace and keeps running. The
+	// expressions, at most MaxTraceValues, are joined with newlines, which keeps
+	// Breakpoint comparable. It excludes LogMessage.
+	TraceID    uint32
+	TraceExprs string
 }
 
 // LaunchSpec specifies the compiled binary, initial file:line breakpoints, and
