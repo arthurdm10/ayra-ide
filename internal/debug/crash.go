@@ -123,8 +123,9 @@ func ExplainCrash(sig string, siCode int, faultAddr, rip uint64, insn string, ma
 		switch siCode {
 		case fpeIntDiv:
 			info.CodeName = "FPE_INTDIV"
-			info.Summary = "Integer division by zero"
-			info.Hint = "Verify the divisor operand (and edx/rdx high bits) before div/idiv."
+			// Linux reports every failed div and idiv with this code.
+			info.Summary = "Integer division by zero, or a quotient too large for its register"
+			info.Hint = "Check the divisor, and set rdx before dividing: 0 for div, cqo for idiv (edx and cdq for 32-bit operands)."
 		case fpeIntOvf:
 			info.CodeName = "FPE_INTOVF"
 			info.Summary = "Signed integer division overflow"

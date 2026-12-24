@@ -85,7 +85,7 @@ func TestExplainCrash(t *testing.T) {
 
 	// SIGFPE integer division by zero & overflow
 	div0 := ExplainCrash("SIGFPE", 1, 0, 0x401000, "div edx", maps)
-	if div0 == nil || div0.CodeName != "FPE_INTDIV" || !strings.Contains(strings.ToLower(div0.Summary), "division by zero") {
+	if div0 == nil || div0.CodeName != "FPE_INTDIV" || !strings.Contains(strings.ToLower(div0.Summary), "division by zero") || !strings.Contains(div0.Summary, "quotient") {
 		t.Fatalf("div0 = %+v", div0)
 	}
 	ovf := ExplainCrash("SIGFPE", 2, 0, 0x401000, "idiv ecx", maps)

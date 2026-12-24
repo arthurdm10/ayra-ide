@@ -114,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- A crash on `div` or `idiv` no longer always reads "Integer division by zero": Linux reports a quotient that is too large the same way, so the message names both causes and how to set `rdx`.
 - Lessons ask every prediction: when the line that revealed one answer was also where the next prediction belonged, its prompt never appeared. This affected "Registers and arithmetic" and "Memory, the stack and output".
 - The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.
 - In `.s` files, the text after a GAS character without a closing quote, as in `movb $'a, buf(%rip) # note`, no longer counts as quoted. Rename changes the names there, Find References and the unused-label warning see them, Format Document tidies the operands and the comment, and `ASSERT`, `LOG` and `WATCH` comments work.
