@@ -94,6 +94,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		}
 	}
 
+	redraw := &redrawer{invalidate: win.Invalidate}
 	fonts := uitheme.NewFontRegistry()
 	ctrl := ideapp.NewController(
 		cfg,
@@ -101,7 +102,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		themesDir,
 		deps.Backends,
 		deps.Engine,
-		win.Invalidate,
+		redraw.Request,
 	)
 	defer ctrl.Close()
 	ctrl.EnableBuildAnalysis()
@@ -124,7 +125,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 	}
 	ctrl.WatchDisk(2 * time.Second)
 
-	fonts.DiscoverAsync(win.Invalidate)
+	fonts.DiscoverAsync(redraw.Request)
 	shell := panels.NewShell(ctrl, fonts)
 	defer shell.Close()
 	shell.OnQuit = func() { win.Perform(system.ActionClose) }
@@ -142,6 +143,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 			return e.Err
 		case gioapp.FrameEvent:
 			gtx := gioapp.NewContext(&ops, e)
+			redraw.BeginFrame(gtx)
 			shell.Layout(gtx)
 			e.Frame(gtx.Ops)
 		}

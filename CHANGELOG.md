@@ -114,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The window could keep showing old state after a debugger stop until the next mouse or key event, for example "waiting for reveal stop" on a prediction already revealed: a redraw requested while a frame was being drawn was lost.
 - A crash on `div` or `idiv` no longer always reads "Integer division by zero": Linux reports a quotient that is too large the same way, so the message names both causes and how to set `rdx`.
 - Lessons ask every prediction: when the line that revealed one answer was also where the next prediction belonged, its prompt never appeared. This affected "Registers and arithmetic" and "Memory, the stack and output".
 - The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.
