@@ -78,6 +78,7 @@ type Shell struct {
 	loadedTabID      string
 	diagVersion      uint64
 	revealSeq        uint64
+	followed         pausedLine
 	tutorialPtr      *app.TutorialState
 	tutorialDocID    string
 	syntaxFlavor     lang.SyntaxFlavor

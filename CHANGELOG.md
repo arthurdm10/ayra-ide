@@ -114,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The editor scrolls to the line where the program pauses when that line is out of view. The caret and the keyboard focus stay where they were.
 - The window could keep showing old state after a debugger stop until the next mouse or key event, for example "waiting for reveal stop" on a prediction already revealed: a redraw requested while a frame was being drawn was lost.
 - The solution of the First steps lesson "Memory, the stack and output" crashed when built with Clang. It and the lesson text now use `OFFSET msg_len`, which both assemblers read as the number.
 - A crash on `div` or `idiv` no longer always reads "Integer division by zero": Linux reports a quotient that is too large the same way, so the message names both causes and how to set `rdx`.

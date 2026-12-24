@@ -107,6 +107,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.paintSteadyCaret(gtx)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
+						s.followPausedLine(gtx, snap)
 						s.applyReveal(gtx, snap)
 						s.updateCaretIntelligence()
 						s.layoutSigHelpOverlay(gtx)
