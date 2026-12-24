@@ -257,6 +257,43 @@ func TestClangBuildError(t *testing.T) {
 	}
 }
 
+// TestClangLateErrorWithInclude: Clang ignores line markers for errors it finds
+// after parsing.
+func TestClangLateErrorWithInclude(t *testing.T) {
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	const bad = ".data\nua: .long 0\n.long ua - ub\n"
+	tests := []struct {
+		name, main, inc, wantFile string
+		wantLine                  int
+	}{
+		{"in the source", ".include \"inc.s\"\n" + bad, "nop\nnop\n", "main.s", 4},
+		{"in the included file", "nop\n.include \"inc.s\"\n", bad, "inc.s", 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, src := range map[string]string{"main.s": tt.main, "inc.s": tt.inc} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: filepath.Join(dir, "main.s")})
+			if err == nil {
+				_ = br.Cleanup()
+				t.Fatal("Build accepted an undefined symbol in a subtraction")
+			}
+			first, _, _ := strings.Cut(br.BuildLog, "\n")
+			got, ok := toolchain.ParseDiagnostic(first)
+			if !ok || got.File != filepath.Join(dir, tt.wantFile) || got.Line != tt.wantLine {
+				t.Fatalf("ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
+			}
+		})
+	}
+}
+
 func TestGASBuildStartAndMainTemplates(t *testing.T) {
 	backend := toolchain.GASBackend{}
 	if !backend.Available() {

@@ -9,7 +9,7 @@ asm-ide --size --format text prog.s                          # section and symbo
 asm-ide --disasm --symbol _start --format text prog.s        # static disassembly
 ```
 
-`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. Clang is used only when asked for.
+`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. `--headless` also follows the project: without `--assembler`, the `assembler` in the `.asmide.json` beside the file wins over the extension, as in the window, and it is an error if that assembler is not installed. Clang is used only when one of these asks for it.
 
 Results go to stdout and messages to stderr.
 

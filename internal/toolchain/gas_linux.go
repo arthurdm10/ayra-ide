@@ -223,7 +223,7 @@ func expandForClang(workDir, srcPath, src string, dirs []string) (path, expanded
 	if err != nil || !changed {
 		return srcPath, "", err
 	}
-	path = filepath.Join(workDir, "asm-ide-expanded.s")
+	path = filepath.Join(workDir, expandedSourceName)
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
 		return "", "", fmt.Errorf("write expanded source: %w", err)
 	}

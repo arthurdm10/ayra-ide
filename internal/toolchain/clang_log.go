@@ -12,7 +12,6 @@ var (
 	// expanded macro or repeat block, which no file holds.
 	instantiationRe = regexp.MustCompile(`^<instantiation>:\d+:\d+: ((?:error|warning): .*)$`)
 	macroCallRe     = regexp.MustCompile(`^(.+:\d+:\d+): note: while in macro instantiation$`)
-	includedFromRe  = regexp.MustCompile(`^Included from (.+):(\d+):$`)
 	lineMarkerRe    = regexp.MustCompile(`^# (\d+) "([^"]*)"$`)
 )
 
@@ -20,17 +19,24 @@ var (
 // user cannot open. An error inside a macro or repeat block moves to the
 // outermost line that used it. expanded is the text of expandedPath, the copy
 // from expandIncludes given to Clang, or ""; its lines become the lines they
-// came from.
+// came from, because Clang ignores the markers in it for the errors it finds
+// after parsing.
 func relocateClangLog(log, expandedPath, expanded string) string {
 	lines := strings.Split(log, "\n")
-	for i, line := range lines {
-		if m := includedFromRe.FindStringSubmatch(line); m != nil && m[1] == expandedPath {
+	if expanded != "" {
+		copyRe := regexp.MustCompile(`^(Included from )?` + regexp.QuoteMeta(expandedPath) + `:(\d+)(:.*)$`)
+		for i, line := range lines {
+			m := copyRe.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
 			n, _ := strconv.Atoi(m[2])
 			if file, at := originalLine(expanded, n); at > 0 {
-				lines[i] = fmt.Sprintf("Included from %s:%d:", file, at)
+				lines[i] = fmt.Sprintf("%s%s:%d%s", m[1], file, at, m[3])
 			}
-			continue
 		}
+	}
+	for i, line := range lines {
 		m := instantiationRe.FindStringSubmatch(line)
 		if m == nil {
 			continue

@@ -11,7 +11,7 @@ const maxMacroStatements = 50_000
 
 var (
 	clangMacroNameRe  = regexp.MustCompile(`^\s*([\w.$@]+)`)
-	clangMacroParamRe = regexp.MustCompile(`([\w.$@]+)(?::(\w+))?(?:\s*=\s*("[^"]*"|[^\s,]+))?`)
+	clangMacroParamRe = regexp.MustCompile(`^([\w.$@]+)(?::(\w+))?(?:\s*=\s*(.*))?`)
 	// clangMacroUseRe matches what a macro body replaces: \name, \@ and \().
 	clangMacroUseRe = regexp.MustCompile(`\\(\(\)|@|[A-Za-z_.$][\w.$]*)`)
 	clangNamedArgRe = regexp.MustCompile(`^([\w.$@]+)\s*=\s*(.*)$`)
@@ -33,8 +33,10 @@ type clangMacroParam struct {
 func newClangMacro(header string) *clangMacro {
 	name := clangMacroNameRe.FindString(header)
 	m := &clangMacro{name: strings.TrimSpace(name)}
-	for _, p := range clangMacroParamRe.FindAllStringSubmatch(header[len(name):], -1) {
-		m.params = append(m.params, clangMacroParam{name: p[1], value: unquoteArg(p[3]), vararg: strings.EqualFold(p[2], "vararg")})
+	for _, param := range splitMacroArgs(header[len(name):]) {
+		if p := clangMacroParamRe.FindStringSubmatch(param); p != nil {
+			m.params = append(m.params, clangMacroParam{name: p[1], value: unquoteArg(p[3]), vararg: strings.EqualFold(p[2], "vararg")})
+		}
 	}
 	return m
 }
@@ -69,6 +71,9 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 	values := m.bind(splitMacroArgs(args))
 	for _, stmt := range m.body {
 		if s.inMacros++; s.inMacros > maxMacroStatements {
+			// The rest of the source must not become the body of a macro that
+			// this one had begun to define.
+			s.open, s.depth = nil, 0
 			return
 		}
 		text := clangMacroUseRe.ReplaceAllStringFunc(stmt.text, func(use string) string {
@@ -123,8 +128,8 @@ func (m *clangMacro) bind(args []string) map[string]string {
 	return values
 }
 
-// splitMacroArgs splits macro arguments at commas, and at spaces that do not
-// stand beside an operator: `1 len + 2` is `1` and `len + 2`.
+// splitMacroArgs splits macro arguments or parameters at commas, and at spaces
+// that do not stand beside an operator: `1 len + 2` is `1` and `len + 2`.
 func splitMacroArgs(s string) []string {
 	const operators = "+-*/%&|^<>=~!"
 	s = strings.TrimSpace(s)

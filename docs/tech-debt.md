@@ -68,7 +68,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/include_expand.go` (`expandIncludes`), `internal/toolchain/gas_linux.go` (`expandForClang`).
 - **What was done (Milestone 16):** Clang credits code from an `.include`d file to wrong lines of the including file, so a source with includes is written to one temporary file, with `# <line> "<file>"` markers naming the originals.
-- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, macro or repeat block, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can pass 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
+- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, macro or repeat block, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can add more than 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
 - **Upgrade path:** drop the expansion when Clang tracks included files itself.
 
 ## ABI checker only sees single-stepped calls

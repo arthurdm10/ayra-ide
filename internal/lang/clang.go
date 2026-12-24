@@ -50,7 +50,8 @@ func (idx *WorkspaceIndex) ClangMemoryConstants(docID string) []Mistake {
 }
 
 func compareMistakes(a, b Mistake) int {
-	return cmp.Or(cmp.Compare(a.DocID, b.DocID), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
+	return cmp.Or(cmp.Compare(a.DocID, b.DocID), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col),
+		cmp.Compare(a.Message, b.Message))
 }
 
 type clangConstantScan struct {
@@ -74,7 +75,8 @@ type clangConstantScan struct {
 type clangStmt struct {
 	docID string
 	line  int
-	raw   string // the source line it stands on
+	raw   string // the source line from where the statement starts
+	start int    // characters before raw in the line
 	text  string
 	// caller is the statement that used the macro this one belongs to, or nil.
 	caller *clangStmt
@@ -92,8 +94,16 @@ func (s *clangConstantScan) doc(docID string) {
 		line++
 		var stmts []string
 		stmts, inComment = SplitClangStatements(raw, inComment)
+		start := 0
 		for _, stmt := range stmts {
-			s.statement(stmt, &clangStmt{docID: docID, line: line, raw: raw, text: stmt})
+			rest, next := raw[start:], start
+			// A statement with a comment inside is not in raw as it stands.
+			if i := strings.Index(rest, stmt); i >= 0 {
+				start += i
+				rest, next = stmt, start+len(stmt)
+			}
+			s.statement(stmt, &clangStmt{docID: docID, line: line, raw: rest, start: utf8.RuneCountInString(raw[:start]), text: stmt})
+			start = next
 		}
 	}
 }
@@ -219,7 +229,7 @@ func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 
 func (s *clangConstantScan) report(name string, at *clangStmt, message string) {
 	s.found = append(s.found, Mistake{
-		DocID: at.docID, Line: at.line, Col: max(1, symbolCol(at.raw, name)), Message: message,
+		DocID: at.docID, Line: at.line, Col: at.start + max(1, symbolCol(at.raw, name)), Message: message,
 	})
 }
 
@@ -291,6 +301,19 @@ func scaled(toks []string, i int) bool {
 			if depth > 0 {
 				depth--
 			} else if isScale(j + 1) {
+				return true
+			}
+		}
+	}
+	depth = 0
+	for j := i - 1; j >= 0; j-- {
+		switch toks[j] {
+		case ")":
+			depth++
+		case "(":
+			if depth > 0 {
+				depth--
+			} else if isScale(j - 1) {
 				return true
 			}
 		}

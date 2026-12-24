@@ -214,6 +214,23 @@ func TestExpandIncludesLimit(t *testing.T) {
 	}
 }
 
+// TestExpandIncludesLimitCountsIncludesOnly: a large source is not blamed on
+// includes.
+func TestExpandIncludesLimitCountsIncludesOnly(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.s": "cld\n"})
+	large := strings.Repeat("nop\n", maxExpandedBytes/4+1)
+	for _, tt := range []struct {
+		src     string
+		changed bool
+	}{{large, false}, {large + ".include \"a.s\"\n", true}} {
+		_, changed, err := expandIncludes(filepath.Join(dir, "main.s"), tt.src, []string{dir})
+		if err != nil || changed != tt.changed {
+			t.Errorf("changed = %v, err = %v, want %v and no error", changed, err, tt.changed)
+		}
+	}
+}
+
 func TestExtraIncludeDirs(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -267,6 +284,12 @@ func TestRelocateClangLog(t *testing.T) {
 			"<instantiation>:1:1: error: one\n/p/a.s:4:1: warning: two (in `x`, from the macro or repeat block here)\nx\n^\n/p/a.s:4:1: note: while in macro instantiation\n",
 		},
 		{"included from the copy", "Included from /tmp/w/e.s:5:\n/p/bad.s:1:1: error: x\n", "Included from /p/a.s:2:\n/p/bad.s:1:1: error: x\n"},
+		{"found after parsing", "/tmp/w/e.s:4:14: error: x\n y\n/tmp/w/e.s:2: warning: z\n", "/p/a.s:1:14: error: x\n y\n/p/main.s:1: warning: z\n"},
+		{
+			"macro called from the copy",
+			"<instantiation>:1:1: error: bad\nx\n^\n/tmp/w/e.s:4:2: note: while in macro instantiation\n",
+			"/p/a.s:1:2: error: bad (in `x`, from the macro or repeat block here)\nx\n^\n/p/a.s:1:2: note: while in macro instantiation\n",
+		},
 		{"included from elsewhere", "Included from /p/z.s:5:\n", "Included from /p/z.s:5:\n"},
 	}
 	for _, tt := range tests {

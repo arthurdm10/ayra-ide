@@ -12,9 +12,14 @@ import (
 	"asm-ide/internal/lang"
 )
 
-// maxExpandedBytes bounds the expanded source, so includes that multiply
-// cannot fill memory.
-const maxExpandedBytes = 16 << 20
+const (
+	// maxExpandedBytes bounds the text that includes add to a source, so
+	// includes that multiply cannot fill memory.
+	maxExpandedBytes = 16 << 20
+	// expandedSourceName is the file in the build directory that holds the
+	// expanded source.
+	expandedSourceName = "asm-ide-expanded.s"
+)
 
 var (
 	errExpandedTooLarge = errors.New("included files expand to more than 16 MiB")
@@ -36,12 +41,12 @@ var (
 // A directive stays as written when it is inside a macro or repeat block, shares its line with another statement, names a file that is missing
 // or already being expanded, or when a marker or the surrounding text could
 // not survive the expansion. Clang then handles it, or reports it at the
-// marked line. The only error is output over 16 MiB.
+// marked line. The only error is more than 16 MiB of included text.
 func expandIncludes(srcPath, src string, dirs []string) (out string, changed bool, err error) {
 	if !markable(srcPath) {
 		return src, false, nil
 	}
-	e := includeExpander{dirs: dirs}
+	e := includeExpander{dirs: dirs, written: -len(src)}
 	if st, err := os.Stat(srcPath); err == nil {
 		e.open = append(e.open, st)
 	}
@@ -58,7 +63,7 @@ type includeExpander struct {
 	dirs    []string
 	open    []fs.FileInfo // files being expanded, outermost first
 	out     []byte
-	written int // bytes ever added to out, so discarded work counts too
+	written int // bytes ever added to out beyond the source's own, so discarded work counts too
 	changed bool
 }
 

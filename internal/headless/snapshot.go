@@ -16,6 +16,7 @@ import (
 	"asm-ide/internal/app"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
+	"asm-ide/internal/workspace"
 )
 
 const defaultSnapshotTimeout = 10 * time.Second
@@ -23,7 +24,7 @@ const defaultSnapshotTimeout = 10 * time.Second
 // SnapshotOptions describes one headless debug run.
 type SnapshotOptions struct {
 	Path      string        // assembly source file
-	Assembler string        // "gas", "nasm", "clang", or "" to choose by extension
+	Assembler string        // "gas", "nasm", "clang", or "" for the project's choice, else by extension
 	Breaks    []int         // 1-based lines in Path
 	Steps     int           // single steps after the stop
 	UntilExit bool          // run to the entry of exit/exit_group
@@ -66,6 +67,9 @@ func RunSnapshot(ctx context.Context, opts SnapshotOptions, deps Deps, stdout, s
 	if err != nil {
 		return usage(stderr, "%v", err)
 	}
+	if opts.Assembler == "" {
+		opts.Assembler = projectAssembler(path)
+	}
 	if err := opts.check(deps); err != nil {
 		return usage(stderr, "%v", err)
 	}
@@ -90,6 +94,17 @@ func RunSnapshot(ctx context.Context, opts SnapshotOptions, deps Deps, stdout, s
 		return exitFailed
 	}
 	return exitOK
+}
+
+// projectAssembler returns the assembler that the .asmide.json beside path
+// selects, or "". A file that cannot be read selects none; opening the folder
+// logs why.
+func projectAssembler(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	project, _, _ := workspace.LoadProjectConfig(filepath.Dir(path))
+	return project.Assembler
 }
 
 // capture is RunSnapshot without the printing, for the grader. On error the

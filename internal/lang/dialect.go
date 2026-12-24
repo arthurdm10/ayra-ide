@@ -72,9 +72,10 @@ func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
 	return defaultFlavor(asm, attMarker)
 }
 
-// usesGASSyntax reports whether assembler reads GAS directives and operand
-// syntax. Case and surrounding space are ignored.
-func usesGASSyntax(assembler string) bool {
+// UsesGASSyntax reports whether assembler reads GAS directives and operand
+// syntax, so that sources written for GAS suit it unchanged. Case and
+// surrounding space are ignored.
+func UsesGASSyntax(assembler string) bool {
 	switch strings.ToLower(strings.TrimSpace(assembler)) {
 	case "gas", "clang":
 		return true
@@ -84,7 +85,7 @@ func usesGASSyntax(assembler string) bool {
 
 // defaultFlavor picks the flavor when src contains no syntax directive.
 func defaultFlavor(asm string, attMarker bool) SyntaxFlavor {
-	if usesGASSyntax(asm) || attMarker {
+	if UsesGASSyntax(asm) || attMarker {
 		return SyntaxATT
 	}
 	return SyntaxIntel

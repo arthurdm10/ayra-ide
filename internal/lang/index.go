@@ -396,7 +396,7 @@ func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, fl
 
 	// Directives
 	dirs := nasmDirectives
-	if usesGASSyntax(assembler) || flavor == SyntaxATT {
+	if UsesGASSyntax(assembler) || flavor == SyntaxATT {
 		dirs = gasDirectives
 	}
 	for _, d := range dirs {

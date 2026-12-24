@@ -298,12 +298,13 @@ func formatIncludeArgs(kind Kind, dirs []string) []string {
 
 // tempSourceName sanitizes sourcePath into a safe base filename for staging
 // unsaved source inside a temporary build directory, falling back to "main"+ext
-// if empty, invalid, or colliding with the temporary object/binary names.
+// if empty, invalid, or colliding with the temporary object, binary or
+// expanded source names.
 func tempSourceName(sourcePath, ext string) string {
 	sourcePath = strings.TrimSpace(sourcePath)
 	if sourcePath != "" {
 		base := filepath.Base(sourcePath)
-		if base != "" && base != "." && base != ".." && base != "main" && base != "main.o" && !strings.ContainsAny(base, `/\`) {
+		if base != "" && base != "." && base != ".." && base != "main" && base != "main.o" && base != expandedSourceName && !strings.ContainsAny(base, `/\`) {
 			return base
 		}
 	}

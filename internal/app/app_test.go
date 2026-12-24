@@ -3260,3 +3260,35 @@ func TestCycleAssemblerReachesClang(t *testing.T) {
 		t.Fatalf("CycleAssembler() = %q, %v, want gas", got, ok)
 	}
 }
+
+// TestClangKeepsGASScratch: Clang reads GAS syntax, so neither opening a GAS
+// template nor switching between the two may disturb the other's work.
+func TestClangKeepsGASScratch(t *testing.T) {
+	tmp := t.TempDir()
+	var backends []toolchain.Backend
+	for _, kind := range []toolchain.Kind{toolchain.KindGAS, toolchain.KindClang} {
+		backends = append(backends, &fakeBackend{kind: kind, available: true, baseDir: tmp})
+	}
+	cfg := config.DefaultConfig()
+	cfg.Toolchain.DefaultAssembler = "clang"
+	ctrl := NewController(cfg, "", "", backends, nil, nil)
+	defer ctrl.Close()
+
+	doc := ctrl.NewScratchTab("gas-main")
+	before := ctrl.Snapshot()
+	if before.Assembler != toolchain.KindClang {
+		t.Fatalf("a GAS template switched Clang to %q", before.Assembler)
+	}
+	if got, ok := ctrl.CycleAssembler(); !ok || got != toolchain.KindGAS {
+		t.Fatalf("CycleAssembler() = %q, %v, want gas", got, ok)
+	}
+	after := ctrl.Snapshot()
+	if after.ActiveTabID != doc.ID || after.ActiveContent != before.ActiveContent || len(after.Tabs) != len(before.Tabs) {
+		t.Errorf("active tab %q of %d after the switch, want the untouched %q of %d", after.ActiveTabID, len(after.Tabs), doc.ID, len(before.Tabs))
+	}
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if !ctrl.scratchLibc[doc.ID] {
+		t.Error("the tab no longer links libc")
+	}
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"asm-ide/internal/debug"
+	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/workspace"
 	"cmp"
@@ -16,11 +17,12 @@ import (
 
 // CycleAssembler advances to the next available assembler backend, stopping
 // any active debug session first. When the active tab is an unmodified scratch
-// buffer, its title and content are updated to the new assembler's starter
-// template and DocVersion is incremented; dirty scratch tabs and workspace
-// files are left untouched. It returns the newly active assembler kind and
-// true if the assembler changed, or the current kind and false when fewer than
-// two assemblers are available or a background task is busy.
+// buffer in a syntax the new assembler cannot read, its title and content are
+// updated to that assembler's starter template and DocVersion is incremented;
+// dirty scratch tabs and workspace files are left untouched. It returns the
+// newly active assembler kind and true if the assembler changed, or the current
+// kind and false when fewer than two assemblers are available or a background
+// task is busy.
 func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 	c.mu.Lock()
 	if c.closed || c.busy || len(c.assemblerList) <= 1 {
@@ -28,10 +30,11 @@ func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 		c.mu.Unlock()
 		return cur, false
 	}
+	prev := c.currentAssemblerLocked()
 	wasDebugging, dbg, br := c.stopDebugLocked()
 	c.assemblerIdx = (c.assemblerIdx + 1) % len(c.assemblerList)
 	next := c.assemblerList[c.assemblerIdx]
-	if active, ok := c.ws.Active(); ok && active.Scratch && !active.Dirty {
+	if active, ok := c.ws.Active(); ok && active.Scratch && !active.Dirty && !sameSyntax(prev, next) {
 		c.ws.CloseTab(active.ID)
 		delete(c.scratchLibc, active.ID)
 		c.ws.NewScratch(defaultScratchTitle(next), toolchain.DefaultSource(next))
@@ -417,9 +420,9 @@ func (c *Controller) closeTab(id string, force bool) bool {
 
 // NewScratchTab creates and activates a new in-memory scratch tab initialized
 // from templateID (falling back to the active assembler's starter program when
-// templateID is empty or unrecognized). When the selected template targets an
-// available assembler different from the active one, the active assembler is
-// switched accordingly.
+// templateID is empty or unrecognized). When the active assembler cannot read
+// the template's syntax, the template's own assembler becomes active if it is
+// available, which ends any debug session.
 func (c *Controller) NewScratchTab(templateID string) workspace.Document {
 	c.mu.Lock()
 	if c.closed {
@@ -439,7 +442,7 @@ func (c *Controller) NewScratchTab(templateID string) workspace.Document {
 		title = cmp.Or(tpl.DefaultFile, defaultScratchTitle(tpl.Kind))
 		src = tpl.Source
 		linkLibc = tpl.LinkLibc
-		if tpl.Kind != "" {
+		if tpl.Kind != "" && !sameSyntax(tpl.Kind, c.currentAssemblerLocked()) {
 			_, wasDebugging, dbg, br = c.switchAssemblerLocked(tpl.Kind)
 		}
 	} else {
@@ -863,6 +866,12 @@ func (c *Controller) isWSGenStale(gen uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closed || c.wsGen != gen || c.baseCtx.Err() != nil
+}
+
+// sameSyntax reports whether a source written for one of a and b suits the
+// other, as with GAS and Clang.
+func sameSyntax(a, b toolchain.Kind) bool {
+	return lang.UsesGASSyntax(string(a)) == lang.UsesGASSyntax(string(b))
 }
 
 func defaultScratchTitle(kind toolchain.Kind) string {

@@ -70,6 +70,7 @@ f:
 		{"mov al, [rbp-8+len]", ""},
 		{"mov al, [rbp-(8-len)]", ""},
 		{"mov al, [rcx*8+len]", ""},
+		{"mov al, [rcx*(4+4)+(len+1)]", ""},
 		{"mov al, [rbp-N]", ""},
 		{"mov al, [rbp-8][len]", ""},
 		{".quad len", ""},
@@ -147,6 +148,8 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 		{"mov al, [rsi+len*8]", signed},
 		{"mov al, [rsi+(len+1)*8]", signed},
 		{"mov al, [rsi+len/2]", signed},
+		{"mov al, [rsi+2*(len+1)]", signed},
+		{"mov al, [rsi+2*((len+1)+1)]", signed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.insn, func(t *testing.T) {
@@ -172,6 +175,11 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 	}{
 		{"never used", ".macro m\n mov rdx, len\n.endm", nil},
 		{"used twice", ".macro m\n mov rdx, len\n.endm\nm\nm", []string{"2:11"}},
+		{"two statements on one line", "mov rdx, len; mov rax, [rbp-len]", []string{"1:10", "1:29"}},
+		{"statements around comments", "nop /* len */; mov rcx, len; mov rdx, /* x */ len; mov rsi, len", []string{"1:25", "1:47", "1:61"}},
+		{"argument misread in two ways", ".macro m a\n mov rdx, \\a\n mov al, [rbp-\\a]\n.endm\nm len", []string{"5:3", "5:3"}},
+		{"escaped quote in a default", ".macro m a=\"x\\\"y\", b\n mov rdx, \\b\n.endm\nm \"q\", len", []string{"4:8"}},
+		{"parameters separated by spaces", ".macro m a b = 3 c\n mov rdx, \\c\n.endm\nm 1, 2, len", []string{"4:9"}},
 		{"on one line", ".macro m; mov rdx, len; .endm; m", []string{"1:20"}},
 		{"used before the constant", ".macro m\n mov rdx, late\n.endm\nm\nlate = . - msg", nil},
 		{"defined before the constant", ".macro m\n mov rdx, late\n.endm\nlate = . - msg\nm", []string{"2:11"}},
@@ -251,6 +259,24 @@ func TestClangMemoryConstantsMacroBound(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("still running after 5s")
+	}
+}
+
+// TestClangMemoryConstantsAfterMacroBound: reaching the bound inside a macro
+// definition must not turn the rest of the source into its body.
+func TestClangMemoryConstantsAfterMacroBound(t *testing.T) {
+	t.Parallel()
+	for _, macros := range []int{3, 17} {
+		var src strings.Builder
+		src.WriteString(".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n")
+		for i := range macros - 1 {
+			fmt.Fprintf(&src, ".macro m%d\n m%d\n m%d\n.endm\n", i, i+1, i+1)
+		}
+		fmt.Fprintf(&src, ".macro m%d\n.macro inner\n nop\n.endm\n.endm\nm0\nmov rdx, len\n", macros-1)
+		got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil).ClangMemoryConstants("main.s")
+		if want := strings.Count(src.String(), "\n"); len(got) != 1 || got[0].Line != want {
+			t.Errorf("%d macros: got %+v, want one warning at line %d", macros, got, want)
+		}
 	}
 }
 

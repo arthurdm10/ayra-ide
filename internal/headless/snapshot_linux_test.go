@@ -449,3 +449,27 @@ func TestRunSnapshotClangOnlyWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestRunSnapshotProjectAssembler(t *testing.T) {
+	if !(toolchain.ClangBackend{}).Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	tests := []struct{ file, project, asked, want string }{
+		{"p.s", `{"assembler":"clang"}`, "", "clang"},
+		{"p.s", `{"assembler":"clang"}`, "gas", "gas"},
+		{"p.asm", `{"assembler":"clang"}`, "", "clang"},
+		{"p.s", `{"args":[]}`, "", "gas"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file+tt.project+tt.asked, func(t *testing.T) {
+			path := writeSource(t, tt.file, addProg)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), ".asmide.json"), []byte(tt.project), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h, code := runJSON(t, SnapshotOptions{Path: path, Assembler: tt.asked, Breaks: []int{6}})
+			if code != 0 || h.Assembler != tt.want || h.Line != 6 {
+				t.Fatalf("exit %d, %+v, want %s stopped at line 6", code, h, tt.want)
+			}
+		})
+	}
+}
