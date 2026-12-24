@@ -31,27 +31,53 @@ var (
 // alone for a memory address, and adds it to an address even where it is
 // subtracted or scaled, as in `[rbp-len]`. The warning belongs to Clang builds
 // only. A constant defined further down is not reported, because GAS reads
-// memory there too.
+// memory there too. A macro is read where it is used: a constant written in its
+// body is reported there, one passed to it at the call.
 func (idx *WorkspaceIndex) ClangMemoryConstants(docID string) []Mistake {
 	if idx == nil {
 		return nil
 	}
-	s := clangConstantScan{idx: idx, visited: make(map[string]bool), fromPositions: make(map[string]bool)}
+	s := clangConstantScan{
+		idx:           idx,
+		visited:       make(map[string]bool),
+		macros:        make(map[string]*clangMacro),
+		fromPositions: make(map[string]bool),
+	}
 	s.doc(docID)
-	slices.SortFunc(s.found, func(a, b Mistake) int {
-		return cmp.Or(cmp.Compare(a.DocID, b.DocID), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
-	})
-	return s.found
+	slices.SortFunc(s.found, compareMistakes)
+	// A macro used twice reports its body twice.
+	return slices.CompactFunc(s.found, func(a, b Mistake) bool { return compareMistakes(a, b) == 0 })
+}
+
+func compareMistakes(a, b Mistake) int {
+	return cmp.Or(cmp.Compare(a.DocID, b.DocID), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
 }
 
 type clangConstantScan struct {
 	idx     *WorkspaceIndex
 	visited map[string]bool
 	intel   bool
+	macros  map[string]*clangMacro
+	// open is the macro whose body is being read, nil outside one, and depth
+	// the number of macros defined inside it that are still open.
+	open  *clangMacro
+	depth int
+	// inMacros counts the statements read from macros, up to maxMacroStatements.
+	inMacros int
 	// fromPositions holds the constants defined so far: true when computed from
 	// positions, false when Clang knows the number at once.
 	fromPositions map[string]bool
 	found         []Mistake
+}
+
+// clangStmt is a statement as written, before macro arguments are filled in.
+type clangStmt struct {
+	docID string
+	line  int
+	raw   string // the source line it stands on
+	text  string
+	// caller is the statement that used the macro this one belongs to, or nil.
+	caller *clangStmt
 }
 
 func (s *clangConstantScan) doc(docID string) {
@@ -60,10 +86,6 @@ func (s *clangConstantScan) doc(docID string) {
 	}
 	s.visited[docID] = true
 
-	includes := make(map[int]string)
-	for _, inc := range s.idx.includes[docID] {
-		includes[inc.Line] = inc.Target
-	}
 	var inComment bool
 	line := 0
 	for raw := range strings.SplitSeq(s.idx.files[docID], "\n") {
@@ -71,35 +93,58 @@ func (s *clangConstantScan) doc(docID string) {
 		var stmts []string
 		stmts, inComment = SplitClangStatements(raw, inComment)
 		for _, stmt := range stmts {
-			stmt, _ = stripLeadingLabels(stmt)
-			switch word := strings.ToLower(firstWord(stmt)); word {
-			case ".intel_syntax":
-				s.intel = true
-				continue
-			case ".att_syntax":
-				s.intel = false
-				continue
-			case ".include":
-				if resolved, ok := s.idx.resolveIncludePath(docID, includes[line]); ok {
-					s.doc(resolved)
-				}
+			s.statement(stmt, &clangStmt{docID: docID, line: line, raw: raw, text: stmt})
+		}
+	}
+}
+
+// statement reads stmt, the text of at with macro arguments filled in.
+func (s *clangConstantScan) statement(stmt string, at *clangStmt) {
+	stmt, _ = stripLeadingLabels(stmt)
+	word := firstWord(stmt)
+	directive := strings.ToLower(word)
+	if s.open != nil {
+		s.macroBody(directive, stmt, at)
+		return
+	}
+	switch directive {
+	case ".intel_syntax":
+		s.intel = true
+		return
+	case ".att_syntax":
+		s.intel = false
+		return
+	case ".include":
+		for _, inc := range s.idx.includes[at.docID] {
+			if inc.Line != at.line {
 				continue
 			}
-			def := clangAssignRe.FindStringSubmatch(stmt)
-			if def == nil {
-				def = clangEquRe.FindStringSubmatch(stmt)
-			}
-			if def != nil {
-				s.define(def[1], def[2])
-				continue
-			}
-			if !s.intel {
-				continue
-			}
-			if name, message := s.misread(stmt); name != "" {
-				s.found = append(s.found, Mistake{DocID: docID, Line: line, Col: symbolCol(raw, name), Message: message})
+			if resolved, ok := s.idx.resolveIncludePath(at.docID, inc.Target); ok {
+				s.doc(resolved)
 			}
 		}
+		return
+	case ".macro":
+		s.open = newClangMacro(stmt[len(word):])
+		return
+	case ".purgem":
+		delete(s.macros, strings.TrimSpace(stmt[len(word):]))
+		return
+	}
+	def := clangAssignRe.FindStringSubmatch(stmt)
+	if def == nil {
+		def = clangEquRe.FindStringSubmatch(stmt)
+	}
+	if def != nil {
+		s.define(def[1], def[2])
+		return
+	}
+	if macro := s.macros[word]; macro != nil {
+		s.call(macro, stmt[len(word):], at)
+		return
+	}
+	if s.intel {
+		s.misread(stmt, at)
 	}
 }
 
@@ -134,15 +179,14 @@ func (s *clangConstantScan) define(name, expr string) {
 	}
 }
 
-// misread returns the first constant in stmt's operands that Clang misreads
-// and the warning about it, or "".
-func (s *clangConstantScan) misread(stmt string) (name, message string) {
+// misread reports the first constant in stmt's operands that Clang misreads.
+func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 	word := firstWord(stmt)
 	mnem := strings.ToLower(word)
 	// These two macros of the bundled io64.s push their argument.
-	macro := mnem == "print_dec" || mnem == "print_hex"
-	if !macro && !isMnemonic(mnem) {
-		return "", ""
+	bundled := mnem == "print_dec" || mnem == "print_hex"
+	if !bundled && !isMnemonic(mnem) {
+		return
 	}
 	// Both assemblers give these an address or refuse the constant.
 	addressOnly := mnem == "lea" || mnem == "call" || isControlTransfer(mnem)
@@ -152,27 +196,50 @@ func (s *clangConstantScan) misread(stmt string) (name, message string) {
 		case strings.ContainsAny(op, `'"`):
 		case strings.Contains(op, "["):
 			if name := s.signOrScaleLost(op); name != "" {
-				return name, fmt.Sprintf("Clang ignores the minus sign or scale of `%s` in this address, but GAS does not;"+
-					" give the whole value its own name first, such as `n = -%s`, and add that.", name, name)
+				from := at.origin(name)
+				where, fix, value := "this address", "give", name
+				if from != at {
+					where, fix, value = "an address inside this macro", "in the macro, give", "\\x` for a parameter `x"
+				}
+				s.report(name, from, fmt.Sprintf("Clang ignores the minus sign or scale of `%s` in %s, but GAS does not;"+
+					" %s the whole value its own name first, such as `n = -%s`, and add that.", name, where, fix, value))
+				return
 			}
 		case addressOnly || clangExplicitRe.MatchString(op):
 		default:
 			if name := s.firstPositional(op); name != "" {
-				return name, fmt.Sprintf("Clang reads memory at address `%s` here, where GAS uses its value; %s.",
-					name, valueAdvice(op, name, macro))
+				from := at.origin(name)
+				s.report(name, from, fmt.Sprintf("Clang reads memory at address `%s` here, where GAS uses its value; %s.",
+					name, valueAdvice(op, name, bundled || from != at)))
+				return
 			}
 		}
 	}
-	return "", ""
+}
+
+func (s *clangConstantScan) report(name string, at *clangStmt, message string) {
+	s.found = append(s.found, Mistake{
+		DocID: at.docID, Line: at.line, Col: max(1, symbolCol(at.raw, name)), Message: message,
+	})
+}
+
+// origin returns the statement that wrote name: at itself, or the macro call
+// that passed it in.
+func (at *clangStmt) origin(name string) *clangStmt {
+	for at.caller != nil && symbolCol(at.text, name) == 0 {
+		at = at.caller
+	}
+	return at
 }
 
 // valueAdvice says how to write op, which uses the constant name, so that both
 // assemblers read it as a number. Clang accepts OFFSET only before a name with
-// numbers added to it, and not in a macro argument.
-func valueAdvice(op, name string, macro bool) string {
+// numbers added to it. In a macro argument the space after OFFSET would start
+// another argument.
+func valueAdvice(op, name string, macroArg bool) string {
 	rest, isFirst := strings.CutPrefix(op, name)
 	switch {
-	case macro:
+	case macroArg:
 		return fmt.Sprintf("load it into a register first, such as `mov rax, OFFSET %s`", name)
 	case isFirst && clangAddendsRe.MatchString(rest):
 		return fmt.Sprintf("write `OFFSET %s` for the value", op)
@@ -275,12 +342,12 @@ func (t *signTracker) sign() int {
 func (t *signTracker) operand() { t.negative = false }
 
 // symbolCol returns the 1-based column of the first whole-word use of name in
-// line.
+// line, or 0. A macro parameter, written \name, is not a use.
 func symbolCol(line, name string) int {
 	for _, m := range clangTokenRe.FindAllStringIndex(line, -1) {
-		if line[m[0]:m[1]] == name {
+		if line[m[0]:m[1]] == name && !strings.HasSuffix(line[:m[0]], `\`) {
 			return utf8.RuneCountInString(line[:m[0]]) + 1
 		}
 	}
-	return 1
+	return 0
 }

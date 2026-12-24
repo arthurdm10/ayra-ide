@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -104,9 +105,11 @@ func buildELF64(
 		return nil, err
 	}
 	var asmOut bytes.Buffer
-	asmInput := srcPath
+	asmInput, expanded := srcPath, ""
 	if kind == KindClang {
-		asmInput, err = expandForClang(workDir, srcPath, req.Source, incDirs)
+		// Clang, like GNU as, looks in the current directory before any other.
+		searchDirs := slices.Concat([]string{"."}, incDirs, extraIncludeDirs(req.ExtraAsm))
+		asmInput, expanded, err = expandForClang(workDir, srcPath, req.Source, searchDirs)
 		if errors.Is(err, errExpandedTooLarge) {
 			fmt.Fprintf(&asmOut, "%s:1: warning: %v; Clang reads them itself, so line numbers around them can be wrong\n", srcPath, err)
 			asmInput, err = srcPath, nil
@@ -131,13 +134,18 @@ func buildELF64(
 	asmCmd := exec.CommandContext(ctx, asmBin, asmArgs...)
 	asmCmd.Stdout = &asmOut
 	asmCmd.Stderr = &asmOut
-	if err := asmCmd.Run(); err != nil {
+	asmErr := asmCmd.Run()
+	asmLog := asmOut.String()
+	if kind == KindClang {
+		asmLog = relocateClangLog(asmLog, asmInput, expanded)
+	}
+	if asmErr != nil {
 		return &BuildResult{
 			Assembler:  kind,
 			SourcePath: srcPath,
-			BuildLog:   asmOut.String(),
+			BuildLog:   asmLog,
 			BuildTime:  time.Since(start),
-		}, fmt.Errorf("assemble failed: %w", err)
+		}, fmt.Errorf("assemble failed: %w", asmErr)
 	}
 
 	var linkBin string
@@ -148,7 +156,7 @@ func buildELF64(
 			return &BuildResult{
 				Assembler:  kind,
 				SourcePath: srcPath,
-				BuildLog:   asmOut.String(),
+				BuildLog:   asmLog,
 				BuildTime:  time.Since(start),
 			}, fmt.Errorf("link with libc requires gcc on PATH: %w", err)
 		}
@@ -172,7 +180,7 @@ func buildELF64(
 		return &BuildResult{
 			Assembler:  kind,
 			SourcePath: srcPath,
-			BuildLog:   asmOut.String() + ldOut.String(),
+			BuildLog:   asmLog + ldOut.String(),
 			BuildTime:  time.Since(start),
 		}, fmt.Errorf("link failed: %w", err)
 	}
@@ -193,33 +201,33 @@ func buildELF64(
 		SourcePath:  srcPath,
 		BinaryPath:  binPath,
 		BinarySize:  size,
-		BuildLog:    asmOut.String() + ldOut.String(),
+		BuildLog:    asmLog + ldOut.String(),
 		BuildTime:   time.Since(start),
 		ListingPath: lstPath,
 	}, nil
 }
 
 // expandForClang returns the file to give Clang: srcPath itself, or a copy in
-// workDir with its includes expanded when it has any. src is the text of
+// workDir, with its text, when it has includes to expand. src is the text of
 // srcPath, or "" to read it. Line markers in the copy name the original files,
 // so diagnostics and the debugger never show the copy.
-func expandForClang(workDir, srcPath, src string, dirs []string) (string, error) {
+func expandForClang(workDir, srcPath, src string, dirs []string) (path, expanded string, err error) {
 	if src == "" {
 		text, err := os.ReadFile(srcPath)
 		if err != nil {
-			return "", fmt.Errorf("read source: %w", err)
+			return "", "", fmt.Errorf("read source: %w", err)
 		}
 		src = string(text)
 	}
 	out, changed, err := expandIncludes(srcPath, src, dirs)
 	if err != nil || !changed {
-		return srcPath, err
+		return srcPath, "", err
 	}
-	path := filepath.Join(workDir, "asm-ide-expanded.s")
+	path = filepath.Join(workDir, "asm-ide-expanded.s")
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
-		return "", fmt.Errorf("write expanded source: %w", err)
+		return "", "", fmt.Errorf("write expanded source: %w", err)
 	}
-	return path, nil
+	return path, out, nil
 }
 
 // listingArgs are the assembler flags that write a listing to path.

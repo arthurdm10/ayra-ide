@@ -68,7 +68,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/include_expand.go` (`expandIncludes`), `internal/toolchain/gas_linux.go` (`expandForClang`).
 - **What was done (Milestone 16):** Clang credits code from an `.include`d file to wrong lines of the including file, so a source with includes is written to one temporary file, with `# <line> "<file>"` markers naming the originals.
-- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can pass 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
+- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, macro or repeat block, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can pass 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
 - **Upgrade path:** drop the expansion when Clang tracks included files itself.
 
 ## ABI checker only sees single-stepped calls
@@ -164,9 +164,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## The Clang constant warning is a heuristic
 
-- **Where:** `internal/lang/clang.go` (`ClangMemoryConstants`).
+- **Where:** `internal/lang/clang.go` (`ClangMemoryConstants`), `internal/lang/clang_macro.go`.
 - **What was done (Milestone 16):** a Clang build warns where an Intel-syntax operand uses a constant computed from positions (`len = . - msg`) that Clang reads as an address, or whose minus sign or scale it drops inside `[...]`.
-- **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions and does not see constants that a macro defines, constants passed as macro arguments (other than to `PRINT_DEC` and `PRINT_HEX`), or files outside the workspace.
+- **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions, reads a macro that uses itself once and at most 50,000 statements from macros, does not fill in the values of `.irp` and `.irpc` or follow `.altmacro`, and does not see files outside the workspace or found only through `include_paths` or `-I`.
 - **Upgrade path:** compare the assembled operand with the source, or drop the warning if Clang starts treating these constants as numbers.
 
 ## Lesson step and objective IDs are progress keys

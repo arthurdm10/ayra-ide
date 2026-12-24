@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,7 +107,29 @@ func TestExpandIncludes(t *testing.T) {
 		},
 		{name: "single quotes", files: map[string]string{"main.s": ".include 'a.s'\n", "a.s": "cld\n"}},
 		{name: "in a comment", files: map[string]string{"main.s": "/*\n.include \"a.s\"\n*/\n", "a.s": "cld\n"}},
-		{name: "comment opens behind it", files: map[string]string{"main.s": ".include \"a.s\" /*\n*/\n", "a.s": "cld\n"}},
+		{
+			name:  "comment opens behind it",
+			files: map[string]string{"main.s": ".include \"a.s\" /* x\ny */ # z\nret\n", "a.s": "cld\n"},
+			want:  "# 1 \"DIR/main.s\"\n# 1 \"DIR/a.s\"\ncld\n# 3 \"DIR/main.s\"\nret\n",
+		},
+		{
+			name:  "comment closes before it",
+			files: map[string]string{"main.s": "nop\n/* x\ny */ .include \"a.s\"\nret\n", "a.s": "cld\n"},
+			want:  "# 1 \"DIR/main.s\"\nnop\n# 1 \"DIR/a.s\"\ncld\n# 4 \"DIR/main.s\"\nret\n",
+		},
+		{
+			name:  "comment inside it",
+			files: map[string]string{"main.s": ".include /*\n*/ \"a.s\"\nret\n", "a.s": "cld\n"},
+			want:  "# 1 \"DIR/main.s\"\n# 1 \"DIR/a.s\"\ncld\n# 3 \"DIR/main.s\"\nret\n",
+		},
+		{
+			name:  "missing file beside a comment",
+			files: map[string]string{"main.s": ".include \"none.s\" /*\n*/\nret\n"},
+			want:  "# 1 \"DIR/main.s\"\n.include \"none.s\" /*\n*/\n# 3 \"DIR/main.s\"\nret\n",
+		},
+		// A comment does not end a statement, so both assemblers refuse these.
+		{name: "comment joins it to the line above", files: map[string]string{"main.s": "nop /*\n*/ .include \"a.s\"\n", "a.s": "cld\n"}},
+		{name: "comment joins it to the line below", files: map[string]string{"main.s": ".include \"a.s\" /*\n*/ nop\n", "a.s": "cld\n"}},
 		{name: "in .macro", files: map[string]string{"main.s": ".macro m\n.include \"a.s\"\n.endm\n", "a.s": "cld\n"}},
 		{name: "in .rept", files: map[string]string{"main.s": ".rept 2\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
 		{name: "in .irp", files: map[string]string{"main.s": ".irp x,1\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
@@ -187,6 +210,68 @@ func TestExpandIncludesLimit(t *testing.T) {
 		_, _, err := expandIncludes(filepath.Join(dir, "main.s"), ".include \""+first+"\"\n", []string{dir})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", first, err, want)
+		}
+	}
+}
+
+func TestExtraIncludeDirs(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		args string // separated by spaces
+		want []string
+	}{
+		{"-g -Wall", nil},
+		{"-I a -Ib --include-directory c --include-directory=d", []string{"a", "b", "c", "d"}},
+		{"-Wa,-Ia,-I,b -Wa,-I -Wa,c", []string{"a", "b", "c"}},
+		{"-Xassembler -Ia -Xassembler -I -Xassembler b", []string{"a", "b"}},
+		{"-Wa,-Ia -Ib -Xassembler -Ic -Id", []string{"b", "d", "a", "c"}},
+		{"-Xclang -Ia -I/b", []string{"/b"}},
+		{"-I", nil},
+		{"-Xassembler", nil},
+	}
+	for _, tt := range tests {
+		var want []string
+		for _, dir := range tt.want {
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(cwd, dir)
+			}
+			want = append(want, dir)
+		}
+		if got := extraIncludeDirs(strings.Fields(tt.args)); !slices.Equal(got, want) {
+			t.Errorf("extraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
+		}
+	}
+}
+
+func TestRelocateClangLog(t *testing.T) {
+	const expanded = "# 1 \"/p/main.s\"\nnop\n# 1 \"/p/a.s\"\ncld\n.include \"bad.s\"\n# 3 \"/p/a.s\"\n"
+	tests := []struct{ name, log, want string }{
+		{"nothing to do", "/p/a.s:1:2: error: x\n y\n", "/p/a.s:1:2: error: x\n y\n"},
+		{
+			"nested macros",
+			"<instantiation>:2:15: error: bad\n  mov rax, 5 5\n   ^\n" +
+				"<instantiation>:1:1: note: while in macro instantiation\ninner 5\n^\n" +
+				"/p/a.s:10:3: note: while in macro instantiation\n  outer 5\n  ^\n" +
+				"/p/b.s:1:1: error: other\n",
+			"/p/a.s:10:3: error: bad (in `mov rax, 5 5`, from the macro or repeat block here)\n  mov rax, 5 5\n   ^\n" +
+				"<instantiation>:1:1: note: while in macro instantiation\ninner 5\n^\n" +
+				"/p/a.s:10:3: note: while in macro instantiation\n  outer 5\n  ^\n" +
+				"/p/b.s:1:1: error: other\n",
+		},
+		{
+			"no call named before the next error",
+			"<instantiation>:1:1: error: one\n<instantiation>:1:1: warning: two\nx\n^\n/p/a.s:4:1: note: while in macro instantiation\n",
+			"<instantiation>:1:1: error: one\n/p/a.s:4:1: warning: two (in `x`, from the macro or repeat block here)\nx\n^\n/p/a.s:4:1: note: while in macro instantiation\n",
+		},
+		{"included from the copy", "Included from /tmp/w/e.s:5:\n/p/bad.s:1:1: error: x\n", "Included from /p/a.s:2:\n/p/bad.s:1:1: error: x\n"},
+		{"included from elsewhere", "Included from /p/z.s:5:\n", "Included from /p/z.s:5:\n"},
+	}
+	for _, tt := range tests {
+		if got := relocateClangLog(tt.log, "/tmp/w/e.s", expanded); got != tt.want {
+			t.Errorf("%s: got:\n%s\nwant:\n%s", tt.name, got, tt.want)
 		}
 	}
 }

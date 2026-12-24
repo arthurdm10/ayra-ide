@@ -33,8 +33,7 @@ var (
 // marker that names where it really comes from. changed is false when src has
 // no include to mark.
 //
-// A directive stays as written when it is inside a comment, macro or repeat
-// block, shares its line with another statement, names a file that is missing
+// A directive stays as written when it is inside a macro or repeat block, shares its line with another statement, names a file that is missing
 // or already being expanded, or when a marker or the surrounding text could
 // not survive the expansion. Clang then handles it, or reports it at the
 // marked line. The only error is output over 16 MiB.
@@ -83,17 +82,28 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 		return false, err
 	}
 	var (
-		inComment bool
-		depth     int // open macro and repeat blocks
-		line      int
+		inComment  bool
+		depth      int // open macro and repeat blocks
+		line       int
+		start, end int // the lines text[start:end] are read, not yet written
 	)
 	for raw := range strings.Lines(text) {
 		line++
-		startsInComment := inComment
+		end += len(raw)
 		var stmts []string
+		startsInComment := inComment
 		stmts, inComment = lang.SplitClangStatements(raw, inComment)
+		if inComment {
+			continue
+		}
+		// A comment does not end a statement, so lines it spans are read as one.
+		chunk := text[start:end]
+		start = end
+		if startsInComment {
+			stmts, _ = lang.SplitClangStatements(chunk, false)
+		}
 
-		if depth == 0 && !startsInComment && !inComment && len(stmts) == 1 {
+		if depth == 0 && len(stmts) == 1 {
 			if m := clangIncludeRe.FindStringSubmatch(stmts[0]); m != nil {
 				e.changed = true
 				expanded, err := e.include(m[1])
@@ -101,7 +111,7 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 					return false, err
 				}
 				if !expanded {
-					if err := e.write(strings.TrimRight(raw, "\r\n") + "\n"); err != nil {
+					if err := e.write(strings.TrimRight(chunk, "\r\n") + "\n"); err != nil {
 						return false, err
 					}
 				}
@@ -112,7 +122,7 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 			}
 		}
 
-		if err := e.write(raw); err != nil {
+		if err := e.write(chunk); err != nil {
 			return false, err
 		}
 		hasInclude := false
@@ -128,12 +138,15 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 		}
 		// Clang loses count after any include it reads itself. A marker inside a
 		// block would become part of its body.
-		if hasInclude && depth == 0 && !inComment && strings.HasSuffix(raw, "\n") {
+		if hasInclude && depth == 0 && strings.HasSuffix(chunk, "\n") {
 			e.changed = true
 			if err := e.mark(line+1, path); err != nil {
 				return false, err
 			}
 		}
+	}
+	if err := e.write(text[start:]); err != nil {
+		return false, err
 	}
 	return depth == 0 && !inComment, nil
 }
@@ -177,7 +190,8 @@ func (e *includeExpander) include(target string) (bool, error) {
 	return true, nil
 }
 
-// find returns the first regular file target names, or a nil FileInfo.
+// find returns the absolute path of the first regular file target names, or a
+// nil FileInfo.
 func (e *includeExpander) find(target string) (string, fs.FileInfo) {
 	candidates := []string{target}
 	if !filepath.IsAbs(target) {
@@ -188,6 +202,9 @@ func (e *includeExpander) find(target string) (string, fs.FileInfo) {
 	}
 	for _, path := range candidates {
 		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+			if abs, err := filepath.Abs(path); err == nil {
+				path = abs
+			}
 			return path, st
 		}
 	}
@@ -197,3 +214,46 @@ func (e *includeExpander) find(target string) (string, fs.FileInfo) {
 // markable reports whether path can be written in a line marker, which has no
 // escapes that both Clang and the debugger read back.
 func markable(path string) bool { return !strings.ContainsAny(path, "\"\\\r\n") }
+
+// extraIncludeDirs returns the include directories that flags, extra arguments
+// for clang, name, as absolute paths in the order Clang searches them: its own
+// options first, then those passed on with -Wa or -Xassembler.
+func extraIncludeDirs(flags []string) []string {
+	var driver, assembler []string
+	for i := 0; i < len(flags); i++ {
+		switch flag := flags[i]; {
+		case strings.HasPrefix(flag, "-Wa,"):
+			assembler = append(assembler, strings.Split(flag, ",")[1:]...)
+		case flag == "-Xassembler" && i+1 < len(flags):
+			i++
+			assembler = append(assembler, flags[i])
+		case flag == "-Xclang":
+			i++ // its value is not an option of the driver
+		default:
+			driver = append(driver, flag)
+		}
+	}
+	var dirs []string
+	for _, group := range [][]string{driver, assembler} {
+		for i := 0; i < len(group); i++ {
+			dir, found := strings.CutPrefix(group[i], "--include-directory=")
+			if !found {
+				dir, found = strings.CutPrefix(group[i], "-I")
+			}
+			if (found && dir == "") || group[i] == "--include-directory" {
+				i++
+				if i == len(group) {
+					break
+				}
+				dir, found = group[i], true
+			}
+			if !found {
+				continue
+			}
+			if abs, err := filepath.Abs(dir); err == nil {
+				dirs = append(dirs, abs)
+			}
+		}
+	}
+	return dirs
+}

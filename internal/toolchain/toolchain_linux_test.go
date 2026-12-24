@@ -850,6 +850,46 @@ func TestClangIncludes(t *testing.T) {
 			t.Fatalf("got %+v, want %s:3", d, lib)
 		}
 	})
+	t.Run("error in a macro", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "lib.s", ".macro inner x\n bad \\x\n.endm\n.macro outer x\n inner \\x\n.endm\n")
+		path := write(t, dir, "prog.s", ".include \"lib.s\"\nnop\n outer 5\n")
+		if d := firstDiagnostic(t, path); d.File != path || d.Line != 3 || !strings.Contains(d.Message, "`bad 5`") {
+			t.Fatalf("got %+v, want %s:3 about `bad 5`", d, path)
+		}
+	})
+	t.Run("warning in a macro", func(t *testing.T) {
+		path := write(t, t.TempDir(), "prog.s", ".macro m\n.warning \"careful\"\n.endm\n.globl _start\n_start:\n nop\n m\n")
+		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
+		first, _, _ := strings.Cut(br.BuildLog, "\n")
+		d, ok := toolchain.ParseDiagnostic(first)
+		if !ok || d.File != path || d.Line != 7 || d.Severity != toolchain.SeverityWarning || !strings.HasPrefix(d.Message, "careful") {
+			t.Fatalf("build log %q, want a warning at %s:7", br.BuildLog, path)
+		}
+	})
+	t.Run("unclosed macro in an included file", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "lib.s", ".macro m\n nop\n")
+		path := write(t, dir, "prog.s", "nop\n.include \"lib.s\"\n")
+		br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: path})
+		if err == nil {
+			_ = br.Cleanup()
+			t.Fatal("Build succeeded")
+		}
+		if !strings.Contains(br.BuildLog, "Included from "+path+":2:") || strings.Contains(br.BuildLog, "asm-ide-expanded") {
+			t.Fatalf("build log %q, want it to name %s:2", br.BuildLog, path)
+		}
+	})
+	t.Run("include found through extra flags", func(t *testing.T) {
+		dir := t.TempDir()
+		lib := write(t, filepath.Join(dir, "inc"), "lib.s", " nop\n nop\n")
+		path := write(t, dir, "prog.s", ".globl _start\n_start:\n.include \"lib.s\"\n nop\n")
+		br := buildClang(t, toolchain.BuildRequest{SourcePath: path, ExtraAsm: []string{"-Wa,-I", "-Wa," + filepath.Dir(lib)}})
+		rows := lineRows(t, br.BinaryPath)
+		if !slices.Equal(rows[lib], []int{1, 2}) || !slices.Equal(rows[path], []int{4}) {
+			t.Fatalf("line rows = %v, want 1, 2 of %s and 4 of %s", rows, lib, path)
+		}
+	})
 	t.Run("missing include", func(t *testing.T) {
 		path := write(t, t.TempDir(), "prog.s", "nop\n.include \"none.s\"\n")
 		if d := firstDiagnostic(t, path); d.File != path || d.Line != 2 {
@@ -910,4 +950,36 @@ func TestClangIncludes(t *testing.T) {
 			t.Fatalf("build log %q, want a warning about the includes", br.BuildLog)
 		}
 	})
+}
+
+// TestClangIncludeFromCurrentDir: both assemblers look in the current
+// directory before any -I directory. It changes directory, so it is not
+// parallel.
+func TestClangIncludeFromCurrentDir(t *testing.T) {
+	dir, cwd := t.TempDir(), t.TempDir()
+	for path, text := range map[string]string{
+		filepath.Join(dir, "prog.s"): ".globl _start\n_start:\n.include \"code.s\"\n mov $60, %eax\n syscall\n",
+		filepath.Join(dir, "code.s"): " mov $1, %edi\n",
+		filepath.Join(cwd, "code.s"): " mov $2, %edi\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(cwd)
+	req := toolchain.BuildRequest{SourcePath: filepath.Join(dir, "prog.s")}
+	for _, backend := range []toolchain.Backend{toolchain.GASBackend{}, toolchain.ClangBackend{}} {
+		if !backend.Available() {
+			t.Skipf("%s not available on PATH", backend.Kind())
+		}
+		br, err := backend.Build(t.Context(), req)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", backend.Kind(), err, buildLog(br))
+		}
+		t.Cleanup(func() { _ = br.Cleanup() })
+		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
+		if err != nil || rr.ExitCode != 2 {
+			t.Errorf("%s: exit code %+v, %v, want 2", backend.Kind(), rr, err)
+		}
+	}
 }

@@ -1,0 +1,174 @@
+package lang
+
+import (
+	"regexp"
+	"strings"
+)
+
+// maxMacroStatements bounds the statements read from macros in one scan: macros
+// that each use two others multiply.
+const maxMacroStatements = 50_000
+
+var (
+	clangMacroNameRe  = regexp.MustCompile(`^\s*([\w.$@]+)`)
+	clangMacroParamRe = regexp.MustCompile(`([\w.$@]+)(?::(\w+))?(?:\s*=\s*("[^"]*"|[^\s,]+))?`)
+	// clangMacroUseRe matches what a macro body replaces: \name, \@ and \().
+	clangMacroUseRe = regexp.MustCompile(`\\(\(\)|@|[A-Za-z_.$][\w.$]*)`)
+	clangNamedArgRe = regexp.MustCompile(`^([\w.$@]+)\s*=\s*(.*)$`)
+)
+
+type clangMacro struct {
+	name   string
+	params []clangMacroParam
+	body   []*clangStmt
+	active bool // it is being read
+}
+
+type clangMacroParam struct {
+	name, value string // value is the default
+	vararg      bool   // it takes every argument that is left
+}
+
+// newClangMacro reads the operands of a .macro directive.
+func newClangMacro(header string) *clangMacro {
+	name := clangMacroNameRe.FindString(header)
+	m := &clangMacro{name: strings.TrimSpace(name)}
+	for _, p := range clangMacroParamRe.FindAllStringSubmatch(header[len(name):], -1) {
+		m.params = append(m.params, clangMacroParam{name: p[1], value: unquoteArg(p[3]), vararg: strings.EqualFold(p[2], "vararg")})
+	}
+	return m
+}
+
+// macroBody adds at to the open macro, or closes it.
+func (s *clangConstantScan) macroBody(directive, stmt string, at *clangStmt) {
+	switch directive {
+	case ".macro":
+		s.depth++
+	case ".endm", ".endmacro":
+		if s.depth == 0 {
+			s.macros[s.open.name] = s.open
+			s.open = nil
+			return
+		}
+		s.depth--
+	}
+	body := *at
+	body.text = stmt
+	s.open.body = append(s.open.body, &body)
+}
+
+// call reads the body of m as used by at with the arguments args. A macro that
+// uses itself is read once, since .if conditions are not evaluated.
+func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
+	if m.active {
+		return
+	}
+	m.active = true
+	defer func() { m.active = false }()
+
+	values := m.bind(splitMacroArgs(args))
+	for _, stmt := range m.body {
+		if s.inMacros++; s.inMacros > maxMacroStatements {
+			return
+		}
+		text := clangMacroUseRe.ReplaceAllStringFunc(stmt.text, func(use string) string {
+			switch use {
+			case `\()`:
+				return ""
+			case `\@`:
+				return "0"
+			}
+			if value, ok := values[use[1:]]; ok {
+				return value
+			}
+			return use
+		})
+		used := *stmt
+		used.caller = at
+		// An argument can hold a separator.
+		stmts, _ := SplitClangStatements(text, false)
+		for _, text := range stmts {
+			s.statement(text, &used)
+		}
+	}
+}
+
+// bind returns the value of each parameter for the arguments args.
+func (m *clangMacro) bind(args []string) map[string]string {
+	values := make(map[string]string, len(m.params))
+	for _, p := range m.params {
+		values[p.name] = p.value
+	}
+	next := 0
+	for i, arg := range args {
+		if named := clangNamedArgRe.FindStringSubmatch(arg); named != nil {
+			if _, ok := values[named[1]]; ok {
+				values[named[1]] = unquoteArg(named[2])
+				continue
+			}
+		}
+		if next == len(m.params) {
+			break
+		}
+		p := m.params[next]
+		next++
+		if p.vararg {
+			values[p.name] = strings.Join(args[i:], ", ")
+			break
+		}
+		if arg != "" {
+			values[p.name] = unquoteArg(arg)
+		}
+	}
+	return values
+}
+
+// splitMacroArgs splits macro arguments at commas, and at spaces that do not
+// stand beside an operator: `1 len + 2` is `1` and `len + 2`.
+func splitMacroArgs(s string) []string {
+	const operators = "+-*/%&|^<>=~!"
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var (
+		args  []string
+		q     quoteScanner
+		depth int
+		start int
+	)
+	for i, r := range s {
+		if i < start || q.quoted(r) {
+			continue
+		}
+		switch r {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth = max(depth-1, 0)
+		case ',':
+			if depth == 0 {
+				args = append(args, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		case ' ', '\t':
+			before := strings.TrimSpace(s[start:i])
+			after := strings.TrimLeft(s[i:], " \t")
+			if depth > 0 || before == "" || after == "" || after[0] == ',' ||
+				strings.ContainsRune(operators, rune(after[0])) || strings.ContainsRune(operators, rune(before[len(before)-1])) {
+				continue
+			}
+			args = append(args, before)
+			start = len(s) - len(after)
+		}
+	}
+	return append(args, strings.TrimSpace(s[start:]))
+}
+
+// unquoteArg removes the quotes around a macro argument, as the assemblers do.
+func unquoteArg(arg string) string {
+	if len(arg) >= 2 && arg[0] == '"' && arg[len(arg)-1] == '"' {
+		return arg[1 : len(arg)-1]
+	}
+	return arg
+}

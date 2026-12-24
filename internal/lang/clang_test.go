@@ -1,9 +1,11 @@
 package lang_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"asm-ide/internal/lang"
 )
@@ -155,5 +157,113 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 				t.Fatalf("got %+v, want one warning containing %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestClangMemoryConstantsInMacros: a macro is read where it is used, with its
+// arguments. Clang 23 and GAS 2.47 were seen to agree or differ as the wanted
+// warnings say.
+func TestClangMemoryConstantsInMacros(t *testing.T) {
+	t.Parallel()
+	const load = ".macro m a, b=7\n mov rdx, \\a\n mov rcx, \\b\n.endm\n"
+	tests := []struct {
+		name, src string
+		want      []string // line:col of each warning, counted after the definitions
+	}{
+		{"never used", ".macro m\n mov rdx, len\n.endm", nil},
+		{"used twice", ".macro m\n mov rdx, len\n.endm\nm\nm", []string{"2:11"}},
+		{"on one line", ".macro m; mov rdx, len; .endm; m", []string{"1:20"}},
+		{"used before the constant", ".macro m\n mov rdx, late\n.endm\nm\nlate = . - msg", nil},
+		{"defined before the constant", ".macro m\n mov rdx, late\n.endm\nlate = . - msg\nm", []string{"2:11"}},
+		{"argument", load + "m len", []string{"5:3"}},
+		{"second argument", load + "m 1, len", []string{"5:6"}},
+		{"arguments separated by a space", load + "m 1 len", []string{"5:5"}},
+		{"expression with spaces", load + "m 1 + len, 3", []string{"5:7"}},
+		{"named argument", load + "m b=len, a=1", []string{"5:5"}},
+		{"quoted argument", load + "m \"len\"", []string{"5:4"}},
+		{"argument read as a number", load + "m \"OFFSET len\"", nil},
+		{"register argument", load + "m rax, 5", nil},
+		{"argument beside a comment", ".macro m a\n mov rdx, \\a # len\n.endm\nm len", []string{"4:3"}},
+		{"parameter named like the constant", ".macro m len\n mov rdx, \\len\n.endm\nm 5\nm len", []string{"5:3"}},
+		{"argument used as data", ".macro m a\n.quad \\a\n lea rdx, \\a\n.endm\nm len", nil},
+		{"argument subtracted from an address", ".macro m a\n mov al, [rbp-\\a]\n.endm\nm len", []string{"4:3"}},
+		{"argument joined to text", ".macro m a\n mov rdx, l\\a\\()n\n.endm\nm e", []string{"4:1"}},
+		{"default", ".macro m a=len\n mov rdx, \\a\n.endm\nm\nm 5", []string{"4:1"}},
+		{"required and variable arguments", ".macro m a:req, b:vararg\n cmp \\b\n.endm\nm 1, rdx, len", []string{"4:11"}},
+		{"nested", load + ".macro o x\n m \\x\n.endm\no len", []string{"8:3"}},
+		{"nested, written in the outer macro", load + ".macro o\n m len\n.endm\no", []string{"6:4"}},
+		{"defined by a macro", ".macro d\n.macro m\n mov rdx, len\n.endm\n.endm\nd\nm", []string{"3:11"}},
+		{"constant defined by a macro", ".macro d n\n\\n = . - msg\n.endm\nd k\nmov rdx, k", []string{"5:10"}},
+		{"purged", ".macro nop2\n mov rdx, len\n.endm\n.purgem nop2\nnop2", nil},
+		{"replaces PRINT_DEC", ".macro PRINT_DEC x\n.quad \\x\n.endm\nPRINT_DEC len", nil},
+		{"calls itself", ".macro m a\n.if \\a\n mov rdx, len\n m \\a-1\n.endif\n.endm\nm 3", []string{"3:11"}},
+		{"never closed", ".macro m\n mov rdx, len", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			src := ".intel_syntax noprefix; msg: .ascii \"abcd\"; len = . - msg\n" + tt.src + "\n"
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil)
+			var got []string
+			for _, m := range idx.ClangMemoryConstants("main.s") {
+				got = append(got, fmt.Sprintf("%d:%d", m.Line-1, m.Col))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("warnings at %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClangMemoryConstantsMacroPlaces(t *testing.T) {
+	t.Parallel()
+	idx := lang.BuildWorkspaceIndex(map[string]string{
+		"main.s": ".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.include \"lib.s\"\nown\nload len\n",
+		"lib.s":  ".macro own\n mov rdx, len\n.endm\n.macro load x\n mov rdx, \\x\n.endm\n",
+	}, nil)
+	got := idx.ClangMemoryConstants("main.s")
+	if len(got) != 2 || got[0].DocID != "lib.s" || got[0].Line != 2 || got[1].DocID != "main.s" || got[1].Line != 6 {
+		t.Fatalf("got %+v, want lib.s:2 and main.s:6", got)
+	}
+	// Quotes around `OFFSET len` would be lost on the way to a nested macro.
+	if want := "`mov rax, OFFSET len`"; !strings.Contains(got[1].Message, want) {
+		t.Errorf("message %q, want it to suggest %s", got[1].Message, want)
+	}
+}
+
+// TestClangMemoryConstantsMacroBound: macros that double at each level must
+// not hang the build.
+func TestClangMemoryConstantsMacroBound(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	src.WriteString(".intel_syntax noprefix\n.macro m0\n nop\n.endm\n")
+	for i := range 40 {
+		fmt.Fprintf(&src, ".macro m%d\n m%d\n m%d\n.endm\n", i+1, i, i)
+	}
+	src.WriteString("m40\n")
+	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		idx.ClangMemoryConstants("main.s")
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running after 5s")
+	}
+}
+
+// TestClangMemoryConstantsMacroAddressAdvice: the line that uses the macro
+// holds no address, so the advice has to be about the macro. `n = -\a` with
+// `[rbp+n]` was checked to work in both assemblers, also when used twice.
+func TestClangMemoryConstantsMacroAddressAdvice(t *testing.T) {
+	t.Parallel()
+	const src = ".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.macro m a\n mov al, [rbp-\\a]\n.endm\nm len\n"
+	got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil).ClangMemoryConstants("main.s")
+	if len(got) != 1 || got[0].Line != 7 ||
+		!strings.Contains(got[0].Message, "`len` in an address inside this macro") ||
+		!strings.Contains(got[0].Message, "in the macro, give the whole value its own name first, such as `n = -\\x` for a parameter `x`, and add that.") {
+		t.Fatalf("got %+v, want a warning at line 7 about the macro", got)
 	}
 }
