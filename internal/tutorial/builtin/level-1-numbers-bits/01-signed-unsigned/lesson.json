@@ -1,0 +1,210 @@
+{
+  "id": "signed-unsigned",
+  "title": "Signed or unsigned?",
+  "summary": "See one byte read as two different numbers, then fix a program that compares file sizes with the wrong jump.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "two-readings",
+      "title": "One byte, two numbers",
+      "body_file": "steps/01-two-readings.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cmp"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-jumps",
+      "title": "Predict both jumps",
+      "body_file": "steps/02-predict-jumps.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@before-jl"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@before-jb"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "jl-bytes",
+          "label": "Predict the signed jump, jl",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@before-jl"
+            },
+            "prompt": "al holds 100 and bl holds 200. Will the jl on the next line be taken?",
+            "answer": "branch",
+            "explain": "The jump is not taken. Read as signed, the byte 200 is -56, and 100 is not less than -56."
+          }
+        },
+        {
+          "id": "jb-bytes",
+          "label": "Predict the unsigned jump, jb",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@before-jb"
+            },
+            "prompt": "The flags still come from comparing 100 with 200. Will the jb on the next line be taken?",
+            "answer": "branch",
+            "explain": "The jump is taken. Read as unsigned, bl is 200, and 100 is below 200. The subtraction needed a borrow, so CF is 1."
+          }
+        }
+      ],
+      "hints": [
+        "Decide first which of the two jumps is signed. Less is a signed word and below is an unsigned one.",
+        "The signed value of a byte with its top bit set is the unsigned value minus 256.",
+        "For jl, compare 100 with -56. For jb, compare 100 with 200."
+      ]
+    },
+    {
+      "id": "add-flags",
+      "title": "When a sum does not fit",
+      "body_file": "steps/03-add-flags.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@add-signed"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@add-unsigned"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "of-signed",
+          "label": "Predict OF after 100 + 100 in al",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@add-signed"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-signed"
+            },
+            "prompt": "al holds 100. What will OF be after add al, 100 runs? Type 0 or 1.",
+            "answer": "value",
+            "expr": "($eflags >> 11) & 1",
+            "explain": "OF is 1. The signed sum is 200, and a signed byte stops at 127, so al now reads as -56. The unsigned reading is fine: 200 fits below 255, and CF is 0."
+          }
+        },
+        {
+          "id": "cf-unsigned",
+          "label": "Predict CF after 200 + 100 in al",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@add-unsigned"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "al holds 200. What will CF be after add al, 100 runs? Type 0 or 1.",
+            "answer": "value",
+            "expr": "$eflags & 1",
+            "explain": "CF is 1. The unsigned sum is 300, and a byte stops at 255, so al holds 300 - 256 = 44. The signed reading is fine: -56 + 100 = 44, and OF is 0."
+          }
+        }
+      ],
+      "hints": [
+        "OF is about the signed sum and CF is about the unsigned one.",
+        "For the first add, compare the signed sum with 127. For the second, compare the unsigned sum with 255.",
+        "100 + 100 = 200 is more than 127. 200 + 100 = 300 is more than 255."
+      ]
+    },
+    {
+      "id": "larger",
+      "title": "Fix the larger size",
+      "body_file": "steps/04-larger.md",
+      "highlights": [
+        {
+          "marker": "@compare"
+        },
+        {
+          "marker": "@branch"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "larger-fixed",
+          "label": "Reach the end of larger with 3000000000 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@larger-done"
+            },
+            "expr": "$rax == 3000000000"
+          }
+        }
+      ],
+      "hints": [
+        "3000000000 is more than 2147483647, the largest signed 32-bit number. What does it look like to a signed jump?",
+        "The jump skips the mov when file 1 is at least as large as file 2. That is the right idea with the wrong reading of the bits.",
+        "On the line tagged @branch, replace jge with jae, the unsigned jump for >=."
+      ]
+    },
+    {
+      "id": "clamp",
+      "title": "Keep a value in range",
+      "body_file": "steps/05-clamp.md",
+      "highlights": [
+        {
+          "marker": "@clamp"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "clamped",
+          "label": "Run Tests passes: the size and all three temperatures are right",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Do one if at a time. After the first, -56 should print as -40 while 140 stays wrong.",
+        "For t < -40, compare rax with -40 and jump over the mov when rax is greater or equal. The numbers are signed.",
+        "The first if is cmp rax, -40, then jge not_cold, then mov rax, -40, then the label not_cold:. The second has the same shape with 125 and jle."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "The ranges of signed and unsigned integers (4.2.1), what CF and OF say about a result (3.4.3.1), and the conditional jump table (Appendix B, Table B-1)."
+    },
+    {
+      "title": "x86 64 Assembly Tips & Tricks",
+      "author": "The CSF Course Staff (Max Hahn), Johns Hopkins University",
+      "url": "https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "archived": "https://web.archive.org/web/20260206173426/https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "license": "CC BY-SA 4.0",
+      "accessed": "2026-12-24",
+      "used_for": "The point that add and sub are shared by signed and unsigned numbers while the conditional jumps are not (4.6)."
+    }
+  ]
+}

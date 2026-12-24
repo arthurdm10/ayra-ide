@@ -2,6 +2,7 @@ package tutorial
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -12,16 +13,23 @@ func TestLoadEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadEmbedded failed: %v", err)
 	}
-	if len(packs) != 1 {
-		t.Fatalf("packs = %d, want 1", len(packs))
+	if len(packs) != 2 {
+		t.Fatalf("packs = %d, want 2", len(packs))
 	}
-	if len(lessons) != 6 {
-		t.Fatalf("lessons = %d, want 6", len(lessons))
+	if len(lessons) != 8 {
+		t.Fatalf("lessons = %d, want 8", len(lessons))
 	}
-	for i, dir := range packs[0].Lessons {
-		if lessons[i].Dir != dir {
-			t.Errorf("lessons[%d].Dir = %q, want %q", i, lessons[i].Dir, dir)
+	var want, got []string
+	for _, p := range packs {
+		for _, dir := range p.Lessons {
+			want = append(want, p.ID+"/"+dir)
 		}
+	}
+	for _, l := range lessons {
+		got = append(got, l.PackID+"/"+l.Dir)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("lesson order = %q, want %q", got, want)
 	}
 	steps, objs := 0, 0
 	for _, l := range lessons {
@@ -37,11 +45,38 @@ func TestLoadEmbedded(t *testing.T) {
 			}
 		}
 	}
-	if steps != 37 {
-		t.Errorf("steps = %d, want 37", steps)
+	if steps != 47 {
+		t.Errorf("steps = %d, want 47", steps)
 	}
-	if objs != 41 {
-		t.Errorf("objectives = %d, want 41", objs)
+	if objs != 55 {
+		t.Errorf("objectives = %d, want 55", objs)
+	}
+}
+
+// Two packs may be laid out next to each other in one list, so each lesson has
+// to say which pack it belongs to.
+func TestLoadGivesLessonsTheirPack(t *testing.T) {
+	fsys := minimalPackFS()
+	for p, f := range minimalPackFS() {
+		fsys[strings.Replace(p, "builtin/demo/", "builtin/extra/", 1)] = f
+	}
+	fsys["builtin/extra/pack.json"] = &fstest.MapFile{Data: []byte(`{
+		"schema_version": 1,
+		"id": "extra",
+		"title": "Extra",
+		"lessons": ["01-hello"]
+	}`)}
+	_, lessons, err := load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lessons) != 2 {
+		t.Fatalf("lessons = %d, want 2", len(lessons))
+	}
+	for i, want := range []Pack{{ID: "demo", Title: "Demo"}, {ID: "extra", Title: "Extra"}} {
+		if l := lessons[i]; l.PackID != want.ID || l.PackTitle != want.Title {
+			t.Errorf("lessons[%d] pack = %q %q, want %q %q", i, l.PackID, l.PackTitle, want.ID, want.Title)
+		}
 	}
 }
 

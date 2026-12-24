@@ -39,6 +39,7 @@ type TutorialState struct {
 // LessonSummary describes one lesson card in the Learn catalog.
 type LessonSummary struct {
 	PackID     string
+	PackTitle  string
 	ID         string
 	Title      string
 	Summary    string
@@ -378,6 +379,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 		}
 		catalog[i] = LessonSummary{
 			PackID:     l.PackID,
+			PackTitle:  l.PackTitle,
 			ID:         l.ID,
 			Title:      l.Title,
 			Summary:    l.Summary,

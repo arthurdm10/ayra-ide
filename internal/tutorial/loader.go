@@ -43,7 +43,7 @@ func load(fsys fs.FS) ([]Pack, []Lesson, error) {
 			if !isCleanRelative(lessonDirName) {
 				return nil, nil, fmt.Errorf("%s: lessons: invalid relative path %q", packPath, lessonDirName)
 			}
-			l, err := loadLesson(fsys, p.ID, lessonDirName, path.Join(packDir, lessonDirName))
+			l, err := loadLesson(fsys, p, lessonDirName, path.Join(packDir, lessonDirName))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -77,7 +77,7 @@ func loadPack(fsys fs.FS, packPath string) (Pack, error) {
 	return p, nil
 }
 
-func loadLesson(fsys fs.FS, packID, dirName, lessonDir string) (Lesson, error) {
+func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error) {
 	lessonPath := path.Join(lessonDir, "lesson.json")
 	data, err := fs.ReadFile(fsys, lessonPath)
 	if err != nil {
@@ -87,7 +87,8 @@ func loadLesson(fsys fs.FS, packID, dirName, lessonDir string) (Lesson, error) {
 	if err := json.Unmarshal(data, &l, json.RejectUnknownMembers(true)); err != nil {
 		return Lesson{}, fmt.Errorf("%s: %w", lessonPath, err)
 	}
-	l.PackID = packID
+	l.PackID = pack.ID
+	l.PackTitle = pack.Title
 	l.Dir = dirName
 
 	if strings.TrimSpace(l.ID) == "" {

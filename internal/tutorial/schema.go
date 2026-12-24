@@ -25,6 +25,7 @@ type Lesson struct {
 	Steps      []Step    `json:"steps"`
 	Sources    []Source  `json:"sources"`
 	PackID     string    `json:"-"`
+	PackTitle  string    `json:"-"`
 	Dir        string    `json:"-"`
 	Variants   []Variant `json:"-"`
 }

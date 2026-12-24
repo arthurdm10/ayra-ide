@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?" and "Changing size". The lesson list now has a heading above each pack.
 - Clang as a third assembler for GAS-syntax sources: choose it with **Switch Assembler**, `"assembler": "clang"` or `--assembler clang`. A Clang build warns about constants such as `len = . - msg` that Clang reads as a memory address where GAS uses the number. `--doctor` lists `clang` as optional. Switching between GAS and Clang, or opening a GAS template while Clang is active, keeps your scratch tabs. See `docs/configuration.md`.
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.
 - Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
@@ -113,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Lessons ask every prediction: when the line that revealed one answer was also where the next prediction belonged, its prompt never appeared. This affected "Registers and arithmetic" and "Memory, the stack and output".
 - The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.
 - In `.s` files, the text after a GAS character without a closing quote, as in `movb $'a, buf(%rip) # note`, no longer counts as quoted. Rename changes the names there, Find References and the unused-label warning see them, Format Document tidies the operands and the comment, and `ASSERT`, `LOG` and `WATCH` comments work.
 - An unsaved tab named `rr-trace` no longer makes Record and Replay fail.

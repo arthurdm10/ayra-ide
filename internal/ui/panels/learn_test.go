@@ -3,6 +3,7 @@ package panels
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"asm-ide/internal/app"
@@ -45,6 +46,33 @@ func TestLearnTabOpens(t *testing.T) {
 	ts.frame()
 	if s.explorerSplit.Ratio != 0.42 {
 		t.Fatalf("wider pane ratio changed to %v, want 0.42", s.explorerSplit.Ratio)
+	}
+}
+
+func TestLearnHeadsEachPackOnce(t *testing.T) {
+	catalog := []app.LessonSummary{
+		{PackID: "a", PackTitle: "First"},
+		{PackID: "a", PackTitle: "First"},
+		{PackID: "b", PackTitle: "Second"},
+		{PackID: "b", PackTitle: "Second"},
+	}
+	want := []string{"First", "", "Second", ""}
+	for i := range catalog {
+		if got := packHeading(catalog, i); got != want[i] {
+			t.Errorf("packHeading(%d) = %q, want %q", i, got, want[i])
+		}
+	}
+
+	ts, _ := newLearnTestShell(t, nil)
+	var titles []string
+	shipped := ts.ctrl.Snapshot().Tutorial.Catalog
+	for i := range shipped {
+		if h := packHeading(shipped, i); h != "" {
+			titles = append(titles, h)
+		}
+	}
+	if want := []string{"First steps", "Numbers and bits"}; !slices.Equal(titles, want) {
+		t.Errorf("headings = %q, want %q", titles, want)
 	}
 }
 

@@ -1,0 +1,260 @@
+{
+  "id": "changing-size",
+  "title": "Changing size",
+  "summary": "Widen one-byte numbers without breaking them, then add up a list of unsigned bytes and a list of signed ones.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "widening",
+      "title": "Filling the upper bits",
+      "body_file": "steps/01-widening.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@data"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "zeros",
+      "title": "Load a byte, two ways",
+      "body_file": "steps/02-zeros.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@mov-al"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@movzx"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "mov-al",
+          "label": "Predict rax after mov al, [rip + small]",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@mov-al"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@movzx"
+            },
+            "prompt": "rax holds 0x1111111111111111 and the byte in memory is 0xfb. What will rax hold after mov al, [rip + small] runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0x11111111111111fb. Writing al changes the lowest byte and leaves the other seven as they were."
+          }
+        },
+        {
+          "id": "movzx",
+          "label": "Predict rax after movzx eax",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@movzx"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@movsx-rax"
+            },
+            "prompt": "What will rax hold after movzx eax, byte ptr [rip + small] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 251 (0xfb). movzx put zeros above the byte in eax, and writing eax cleared the upper half of rax. The old pattern is gone, but so is the minus sign."
+          }
+        }
+      ],
+      "hints": [
+        "The first load writes one byte of rax. The second writes four and clears the rest.",
+        "0xfb is 15 * 16 + 11 as an unsigned number.",
+        "The answers are the pattern with its last two digits replaced by fb, and then 0xfb alone."
+      ]
+    },
+    {
+      "id": "signs",
+      "title": "Keep the sign",
+      "body_file": "steps/03-signs.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@movsx-rax"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@movsx-eax"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@movsxd"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "movsx-rax",
+          "label": "Predict rax after movsx rax",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@movsx-rax"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@movsx-eax"
+            },
+            "prompt": "The byte in memory is -5. What will rax hold after movsx rax, byte ptr [rip + small] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -5 (0xfffffffffffffffb). The top bit of 0xfb is 1, so all the new bits are 1. The value above is the same 64 bits read as unsigned."
+          }
+        },
+        {
+          "id": "movsx-eax",
+          "label": "Predict rax after movsx eax",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@movsx-eax"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@movsxd"
+            },
+            "prompt": "What will the whole of rax hold after movsx eax, byte ptr [rip + small] runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0xfffffffb, which is 4294967291. eax holds -5, but writing eax cleared the upper half of rax, so the 64-bit value is positive."
+          }
+        },
+        {
+          "id": "movsxd",
+          "label": "Predict rax after movsxd rax, eax",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@movsxd"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "What will rax hold after movsxd rax, eax runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -5 again, shown above as unsigned. movsxd copied the top bit of eax, which is 1, into the upper 32 bits."
+          }
+        }
+      ],
+      "hints": [
+        "For each line, ask how many bits the instruction writes and what happens to the bits above them.",
+        "As a signed 32-bit number, -5 is 0xfffffffb. Writing eax puts zeros above that.",
+        "The answers are -5, then 0xfffffffb, then -5."
+      ]
+    },
+    {
+      "id": "stale-bits",
+      "title": "Fix the sum of readings",
+      "body_file": "steps/04-stale-bits.md",
+      "highlights": [
+        {
+          "marker": "@load"
+        },
+        {
+          "marker": "@add"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "readings-fixed",
+          "label": "Reach the end of sum_unsigned with 309 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@sum-done"
+            },
+            "expr": "$rax == 309"
+          }
+        }
+      ],
+      "hints": [
+        "The mov writes dl, which is one byte of rdx. The add uses all eight.",
+        "The readings are unsigned, so the bits above the byte should be zeros.",
+        "On the line tagged @load, use movzx edx, byte ptr [rdi + rcx]. Writing edx clears the upper half of rdx."
+      ]
+    },
+    {
+      "id": "signed-sum",
+      "title": "Add up signed bytes",
+      "body_file": "steps/05-signed-sum.md",
+      "highlights": [
+        {
+          "marker": "@signed"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "uses-movsx",
+          "label": "The program widens a byte with movsx",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "movsx"
+          }
+        },
+        {
+          "id": "totals",
+          "label": "Run Tests passes: the totals are 309 and -7",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Start from a copy of the sum_unsigned loop. Its label can't be used twice, so rename it in both places.",
+        "The load needs copies of the sign bit in all 64 bits of rdx.",
+        "The load is movsx rdx, byte ptr [rdi + rcx]. The rest of the loop is unchanged."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "What each operand size does to the rest of a 64-bit register (3.4.1.1) and how movzx, movsx and movsxd widen a value (7.3.1.6 and 7.3.1.7)."
+    },
+    {
+      "title": "x86 64 Assembly Tips & Tricks",
+      "author": "The CSF Course Staff (Max Hahn), Johns Hopkins University",
+      "url": "https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "archived": "https://web.archive.org/web/20260206173426/https://jhucsf.github.io/csfdocs/assembly-tips-v0.1.2.pdf",
+      "license": "CC BY-SA 4.0",
+      "accessed": "2026-12-24",
+      "used_for": "Leftover upper bits after a byte load as a common student mistake, and widening moves as the cure (5.3.1)."
+    },
+    {
+      "title": "Using as: AT&T Syntax versus Intel Syntax",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "archived": "https://web.archive.org/web/20261203072117/https://sourceware.org/binutils/docs/as/i386_002dVariations.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-24",
+      "used_for": "Giving the size of a memory operand with byte ptr in Intel syntax."
+    }
+  ]
+}

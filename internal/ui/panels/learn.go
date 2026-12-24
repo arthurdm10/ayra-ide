@@ -144,12 +144,34 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 	for i := range ts.Catalog {
 		card := ts.Catalog[i]
 		btn := &lp.cardBtns[i]
+		if heading := packHeading(ts.Catalog, i); heading != "" {
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				return layoutPackHeading(gtx, th, heading)
+			})
+		}
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return lp.layoutCatalogCard(gtx, th, card, btn)
 		})
 	}
 
 	return lp.layoutRowList(gtx, th, rows)
+}
+
+// packHeading returns the pack title to draw above catalog[i], or "" when the
+// lesson before it is in the same pack.
+func packHeading(catalog []app.LessonSummary, i int) string {
+	if i > 0 && catalog[i-1].PackID == catalog[i].PackID {
+		return ""
+	}
+	return catalog[i].PackTitle
+}
+
+func layoutPackHeading(gtx layout.Context, th *uitheme.ResolvedTheme, title string) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		l := th.Label(config.SectionWorkspace, font.Bold, title)
+		l.Color = th.Palette.TextMuted
+		return l.Layout(gtx)
+	})
 }
 
 func (lp *LearnPanel) layoutCatalogCard(gtx layout.Context, th *uitheme.ResolvedTheme, card app.LessonSummary, btn *widget.Clickable) layout.Dimensions {

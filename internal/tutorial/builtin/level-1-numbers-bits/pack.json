@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "numbers-bits",
+  "title": "Numbers and bits",
+  "lessons": [
+    "01-signed-unsigned",
+    "02-changing-size"
+  ]
+}
