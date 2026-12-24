@@ -226,6 +226,7 @@ func tokenize(rules dialect, src string) []Token {
 
 			// Label definition (including local labels such as ".sum_loop:") followed immediately by ':'.
 			if bytePos < n && src[bytePos] == ':' && firstRune != '%' && word != "." {
+				scan.step(':', byteAfter(src, bytePos))
 				bytePos++
 				runePos++
 				tokens = append(tokens, Token{Start: startRune, End: runePos, Kind: TokenLabel})

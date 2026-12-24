@@ -87,8 +87,9 @@ func ExtractOutline(docID, src, assembler string) []Symbol {
 		attached := commentText(ln.comment, ln.block)
 		if ln.isBlank() {
 			// Remember a comment-only line so the next declaration can attach it.
-			// The lines of a block comment without text, such as " */", keep it.
-			if attached != "" || !ln.block {
+			// The lines of a block comment without text, such as " */", keep it, and
+			// so does the rest of a comment that may have begun beside code.
+			if !ln.goesOn && (attached != "" || !ln.block) {
 				prevComment = attached
 			}
 			continue
@@ -97,39 +98,48 @@ func ExtractOutline(docID, src, assembler string) []Symbol {
 		prevComment = ""
 
 		for _, st := range ln.stmts {
-			sym := Symbol{DocID: docID, Line: ln.num, Comment: attached, LineText: strings.TrimSpace(ln.raw)}
-			var (
-				colOff int
-				ok     bool
-			)
-			// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
-			// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
-			// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
-			// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
-			if sym.Name, colOff, ok = parseSectionDirective(st.code); ok {
-				sym.Kind = SymbolSection
-				activeSection = sym.Name
-			} else if sym.Name, colOff, ok = parseMacroDirective(st.code); ok {
-				sym.Kind = SymbolMacro
-			} else if sym.Name, colOff, ok = parseEquDirective(st.code); ok {
-				sym.Kind = SymbolEqu
-			} else if sym.Name, colOff, ok = parseLabelDef(st.code); ok {
-				if isLocalName(sym.Name) {
-					sym.Kind = SymbolLocalLabel
-					sym.Parent = lastGlobal
+			// A label is followed by the rest of its statement, which can declare more.
+			for code, col, more := st.code, st.col, true; more; {
+				sym := Symbol{DocID: docID, Line: ln.num, Comment: attached, LineText: strings.TrimSpace(ln.raw)}
+				var (
+					colOff int
+					ok     bool
+				)
+				more = false
+				// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
+				// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
+				// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
+				// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
+				if sym.Name, colOff, ok = parseSectionDirective(code); ok {
+					sym.Kind = SymbolSection
+					activeSection = sym.Name
+				} else if sym.Name, colOff, ok = parseMacroDirective(code); ok {
+					sym.Kind = SymbolMacro
+				} else if sym.Name, colOff, ok = parseEquDirective(code); ok {
+					sym.Kind = SymbolEqu
+				} else if sym.Name, colOff, ok = parseLabelDef(code); ok {
+					more = true
+					if isLocalName(sym.Name) {
+						sym.Kind = SymbolLocalLabel
+						sym.Parent = lastGlobal
+					} else {
+						sym.Kind = SymbolLabel
+						lastGlobal = sym.Name
+					}
 				} else {
-					sym.Kind = SymbolLabel
-					lastGlobal = sym.Name
+					break
 				}
-			} else {
-				continue
+				colOff += col
+				sym.Section = activeSection
+				sym.Col = colOff + 1
+				sym.Start = ln.start + colOff
+				sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
+				symbols = append(symbols, sym)
+				if more {
+					_, code, _ = strings.Cut(code, ":")
+					col = colOff + utf8.RuneCountInString(sym.Name) + 1
+				}
 			}
-			colOff += st.col
-			sym.Section = activeSection
-			sym.Col = colOff + 1
-			sym.Start = ln.start + colOff
-			sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
-			symbols = append(symbols, sym)
 		}
 	}
 
@@ -215,8 +225,8 @@ const (
 // '...' and NASM's `...`. A backslash escapes the next rune inside a literal,
 // so GAS's \" does not end a string. NASM takes escapes only inside backticks,
 // so "C:\" is closed by its last quote there. In GAS a ' starts one character
-// or one escape, and the closing ' may be missing: 'a, '\n and even ” are
-// complete, so what follows them is code again. In NASM '...' is a string of
+// or one escape, and the closing ' may be missing: 'a and '\n are complete, so
+// what follows them is code again. In NASM '...' is a string of
 // any length. The zero value is for sources whose dialect neither an assembler
 // nor the name tells. It assumes escapes everywhere and '...' of any length:
 // that only treats more text as quoted, while the opposite guess would end a
@@ -291,7 +301,8 @@ const (
 // codeScanner tells the code, literals, comments and statement separators of a
 // source apart. It is the only place that knows the comment and separator
 // markers of each dialect:
-//   - NASM: ';' starts a comment. '#', "//" and "/*" are code.
+//   - NASM: ';' starts a comment. '#', "//" and "/*" are code. A '\' that ends
+//     a line joins the next one to it, also inside a comment or literal.
 //   - GAS and Clang: '#' and "//" start a comment, as does a '/' that a
 //     statement would begin with; "/*" and "*/" enclose one; ';' separates
 //     statements. The two differ only on text that one of them rejects.
@@ -300,21 +311,45 @@ const (
 // Markers inside literals do not count.
 type codeScanner struct {
 	quoteScanner
-	block        blockState
-	lineComment  bool
-	midStatement bool // the statement has begun, so a single '/' is an operator
-	begins       bool // the last character read was the first of a literal or comment
+	block       blockState
+	lineComment bool
+	stmt        stmtState
+	continued   bool // the next line goes on with this one
+	// joinStrings lets a GAS "..." go on over line ends until it is closed, as
+	// the assemblers do. Only the formatter asks for it: while a string is being
+	// typed, the source below it should not turn into one.
+	joinStrings bool
+	begins      bool // the last character read was the first of a literal or comment
 }
+
+// stmtState is how far a codeScanner has read into a statement. GAS takes a '/'
+// for a comment where a statement would begin, which is also after a label.
+type stmtState uint8
+
+const (
+	stmtStart   stmtState = iota
+	stmtWord              // in the first word, which is a label if ':' follows
+	stmtWordEnd           // in the space after it
+	stmtBody              // a '/' is an operator
+)
 
 func newCodeScanner(rules dialect) codeScanner {
 	return codeScanner{quoteScanner: quoteScanner{rules: rules}}
 }
 
-// startLine forgets what ends with a line, which is all but a block comment.
+// startLine forgets what ends with a line, which is all but a block comment,
+// unless the line before goes on.
 func (s *codeScanner) startLine() {
+	if s.continued {
+		s.continued = false
+		return
+	}
 	s.quoteScanner = quoteScanner{rules: s.rules}
-	s.lineComment, s.midStatement = false, false
+	s.lineComment, s.stmt = false, stmtStart
 }
+
+// endsLine reports whether next, as passed to step, ends the line.
+func endsLine(next rune) bool { return next == 0 || next == '\n' || next == '\r' }
 
 // step consumes r and classifies it. next is the character after it, or 0. A
 // caller may skip characters that are letters, digits, '_' or '.' and follow
@@ -323,8 +358,23 @@ func (s *codeScanner) step(r, next rune) textClass {
 	s.begins = false
 	if r == '\n' {
 		s.startLine()
-		if s.block != blockNone {
+		switch {
+		case s.block != blockNone:
 			return textBlockComment
+		case s.lineComment:
+			return textComment
+		case s.quote != 0:
+			return textLiteral
+		}
+		return textCode
+	}
+	if r == '\\' && s.rules == dialectNASM && endsLine(next) {
+		s.continued = true
+		switch {
+		case s.lineComment:
+			return textComment
+		case s.quote != 0:
+			return textLiteral // but no escape: NASM removes this '\'
 		}
 		return textCode
 	}
@@ -346,13 +396,13 @@ func (s *codeScanner) step(r, next rune) textClass {
 
 	inLiteral := s.quote != 0 || s.mayClose && r == '\''
 	if s.quoted(r) {
-		s.begins, s.midStatement = !inLiteral, true
+		s.begins, s.stmt = !inLiteral, stmtBody
 		return textLiteral
 	}
 	gas := s.rules == dialectGAS
 	switch {
 	case gas && r == ';':
-		s.midStatement = false
+		s.stmt = stmtStart
 		return textSeparator
 	case gas && r == '/' && next == '*':
 		s.block, s.begins = blockOpening, true
@@ -360,12 +410,21 @@ func (s *codeScanner) step(r, next rune) textClass {
 	case r == ';',
 		r == '#' && s.rules != dialectNASM,
 		r == '/' && next == '/' && s.rules != dialectNASM,
-		r == '/' && gas && !s.midStatement:
+		r == '/' && gas && s.stmt == stmtStart:
 		s.lineComment, s.begins = true, true
 		return textComment
 	}
-	if r != ' ' && r != '\t' && r != '\r' {
-		s.midStatement = true
+	switch {
+	case r == ' ' || r == '\t' || r == '\r':
+		if s.stmt == stmtWord {
+			s.stmt = stmtWordEnd
+		}
+	case r == ':' && (s.stmt == stmtWord || s.stmt == stmtWordEnd):
+		s.stmt = stmtStart
+	case isIdentRune(r) && s.stmt <= stmtWord:
+		s.stmt = stmtWord
+	default:
+		s.stmt = stmtBody
 	}
 	return textCode
 }
@@ -401,8 +460,12 @@ type codeLine struct {
 	stmts   []statement // at least one, but any may be blank; valid until the next line
 	comment string      // its last comment with markers, "" if it has none
 	block   bool        // comment is (part of) a block comment
+	// goesOn says that comment is the rest of one from the line before, so it has
+	// no marker.
+	goesOn bool
 	// fixed says that a block comment spans line ends or stands before code or
-	// another comment, so code and comment do not simply follow each other.
+	// another comment, so code and comment do not simply follow each other, or
+	// that the line is joined to the one before or after it.
 	fixed bool
 }
 
@@ -419,8 +482,13 @@ func (ln *codeLine) isBlank() bool {
 // codeLines yields the lines of src. It keeps track of block comments that span
 // lines, so whoever reads a source line by line must read it through this.
 func codeLines(rules dialect, src string) iter.Seq[codeLine] {
+	return newCodeScanner(rules).lines(src)
+}
+
+// lines is codeLines for a scanner with options set.
+func (s codeScanner) lines(src string) iter.Seq[codeLine] {
 	return func(yield func(codeLine) bool) {
-		s := newCodeScanner(rules)
+		s := s
 		var ln codeLine
 		for raw := range strings.SplitSeq(src, "\n") {
 			ln.num++
@@ -448,11 +516,13 @@ func statements(rules dialect, src string) iter.Seq2[codeLine, statement] {
 }
 
 // split fills in ln, except for its place, from the line raw. s says whether raw
-// starts inside a block comment, and afterwards whether it ends in one.
+// starts inside a comment or literal, and afterwards whether it ends in one.
 func (s *codeScanner) split(ln *codeLine, raw string) {
+	ln.fixed = s.block != blockNone || s.continued
 	s.startLine()
 	ln.raw, ln.stmts = raw, ln.stmts[:0]
-	ln.comment, ln.block, ln.fixed = "", false, s.block != blockNone
+	ln.comment, ln.block, ln.goesOn = "", false, false
+	inLiteral := s.quote != 0 // still in the one from the line before
 	var (
 		code, text strings.Builder // the statement so far, if it has a comment in it
 		from       int             // where the statement starts in raw
@@ -473,13 +543,22 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		if ln.block && (class == textComment || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
 			ln.fixed = true
 		}
+		if inLiteral = inLiteral && class == textLiteral && !s.begins; inLiteral {
+			// Not code, and without its opening quote it would be read as such.
+			_, size := utf8.DecodeRuneInString(raw[i:])
+			from, start = i+size, col+1
+		}
 		switch class {
 		case textSeparator:
 			flush(i)
 			from, start = i+1, col+1
 		case textComment:
 			flush(i)
-			ln.comment, ln.block = raw[i:], false
+			ln.comment, ln.block, ln.goesOn = raw[i:], false, !s.begins
+			if strings.HasSuffix(strings.TrimSuffix(raw, "\r"), `\`) {
+				s.step('\\', 0) // the rest of the comment says nothing else
+			}
+			ln.fixed = ln.fixed || s.continued
 			return
 		case textBlockComment:
 			if s.begins || !ln.block {
@@ -509,7 +588,10 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		col++
 	}
 	flush(len(raw))
-	ln.fixed = ln.fixed || s.block != blockNone
+	if s.joinStrings && s.rules == dialectGAS && s.quote == '"' {
+		s.continued, s.esc = true, false
+	}
+	ln.fixed = ln.fixed || s.block != blockNone || s.continued
 }
 
 // lastStatement returns the code of the statement that before ends in, for a
@@ -626,7 +708,7 @@ func parseEquDirective(code string) (name string, colOff int, ok bool) {
 		return rawName, col, true
 	}
 	if strings.EqualFold(fields[1], "equ") || fields[1] == "=" {
-		return fields[0], lead, true
+		return strings.TrimSuffix(fields[0], ":"), lead, true // NASM allows `len: equ 5`
 	}
 	return "", 0, false
 }

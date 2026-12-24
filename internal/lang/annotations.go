@@ -30,12 +30,12 @@ type Annotation struct {
 // ParseAnnotations returns the annotations in src in line order. assembler
 // decides what a comment is; if it is "", docID's extension does. Only a comment
 // that runs to the end of its line can be an annotation: one inside "/* */" is
-// commented out.
+// commented out, and a line that continues a NASM comment starts none.
 func ParseAnnotations(docID, src, assembler string) []Annotation {
 	var out []Annotation
 	rules := dialectOf(assembler, docID)
 	for ln := range codeLines(rules, src) {
-		if ln.comment == "" || ln.block {
+		if ln.comment == "" || ln.block || ln.goesOn {
 			continue
 		}
 		// With its marker: commentText removes up to one each of //, ; and #.

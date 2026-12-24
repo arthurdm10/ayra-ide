@@ -44,6 +44,14 @@ func TestTokenizeFollowsAssembler(t *testing.T) {
 		{"", "movb $'a, %al", []string{"insn movb", "str 'a, %al"}},
 		{"gas", `.ascii "a;#//b/*" "c"; nop`, []string{"dir .ascii", `str "a;#//b/*"`, `str "c"`, "insn nop"}},
 		{"nasm", `db "C:\"; nop`, []string{"dir db", `str "C:\"`, "comment ; nop"}},
+		{"nasm", "nop ; a \\\nret\nhlt", []string{"insn nop", "comment ; a \\\nret", "insn hlt"}},
+		{"nasm", "nop ; a \\\r\nret\r\nhlt", []string{"insn nop", "comment ; a \\\r\nret\r", "insn hlt"}},
+		{"nasm", "nop ; a \\ \nret", []string{"insn nop", "comment ; a \\ ", "insn ret"}},
+		{"nasm", "db 'a\\\nret; b'\nhlt", []string{"dir db", "str 'a\\\nret; b'", "insn hlt"}},
+		{"nasm", "db `a\\\n`\nhlt", []string{"dir db", "str `a\\\n`", "insn hlt"}},
+		{"gas", "nop # a \\\nret", []string{"insn nop", "comment # a \\", "insn ret"}},
+		{"gas", "a: / don't\nb : / ret\nnop", []string{"label a:", "comment / don't", "comment / ret", "insn nop"}},
+		{"gas", "a: nop / 2", []string{"label a:", "insn nop", "num 2"}},
 	} {
 		runes := []rune(tt.src)
 		var got []string
@@ -72,6 +80,11 @@ func TestReferencesFollowStatements(t *testing.T) {
 		{"spanning comment", "gas", blockSource, "foo: ret", []int{7, 8}, nil},
 		{"division", "nasm", "n equ 4\nx: dd 8 // n\n", "n equ", []int{1, 2}, []string{"x"}},
 		{"hash", "nasm", "n equ 4\n%define H # n\nx: nop\n", "n equ", []int{1, 2}, []string{"x"}},
+		{"continued comment", "nasm", "foo:\n nop ; \\\n call foo\n call foo\n", "foo", []int{1, 4}, nil},
+		{"continued string", "nasm", "foo:\n db 'a\\\n foo', 1\n db 1, \\\n foo\n", "foo", []int{1, 5}, nil},
+		{"slash after a label", "gas", "foo:\nx: / see foo\n jmp x\n", "foo", []int{1}, []string{"foo"}},
+		{"second label", "gas", "foo: bar: nop\n call bar\n", "bar", []int{1, 2}, []string{"foo"}},
+		{"equ with a colon", "nasm", "len: equ 5\n mov eax, len\n", "len", []int{1, 2}, nil},
 		{"exported second", "gas", "nop; .globl foo\nfoo: ret\n", "foo: ret", []int{1, 2}, nil},
 	} {
 		idx := BuildWorkspaceIndex(map[string]string{"a.inc": tt.src}, nil, tt.assembler)
@@ -141,6 +154,10 @@ func TestOutlineFollowsAssembler(t *testing.T) {
 		{"gas", "/*\n * Adds.\n */\nadd2: ret", []string{"add2@4:1 Adds."}},
 		{"gas", "a: nop; # one\nb: nop", []string{"a@1:1 one", "b@2:1 "}},
 		{"gas", "/ note\na: nop", []string{"a@2:1 note"}},
+		{"gas", "a: / note", []string{"a@1:1 note"}},
+		{"gas", "é: b: c: nop; d: x = 1", []string{"é@1:1 ", "b@1:4 ", "c@1:7 ", "d@1:15 ", "x@1:18 "}},
+		{"nasm", "len: equ $-msg ; size", []string{"len@1:1 size"}},
+		{"nasm", "nop ; \\\nfoo: nop\nbar: nop", []string{"bar@3:1 "}},
 		{"gas", blockSource, []string{"_start@2:1 ", "foo@7:4 # WATCH foo"}},
 	} {
 		var got []string
@@ -172,6 +189,7 @@ func TestAnnotationsFollowAssembler(t *testing.T) {
 		{"nasm", "; WATCH a\nnop # LOG b\nnop // LOG c\n", []int{1}},
 		{"gas", "nop; LOG a\nnop # LOG b\nnop // LOG c\n/ LOG d\n/* LOG e */\nnop /* x */ # LOG f\r\n", []int{2, 3, 4, 6}},
 		{"", "; LOG a\nnop # LOG b\nnop // LOG c\n", []int{1, 2, 3}},
+		{"nasm", "nop ; \\\n LOG a\n;LOG b\n", []int{3}},
 	} {
 		var lines []int
 		for _, a := range ParseAnnotations("a.inc", tt.src, tt.assembler) {
@@ -279,6 +297,9 @@ func TestInCommentSeesOpenBlock(t *testing.T) {
 		{"nop; mov", "gas", false, false},
 		{"nop; mov", "nasm", true, false},
 		{"nop; mov", "", true, false},
+		{"nop ; a \\\n", "nasm", true, false},
+		{"nop ; a \\\nb\n", "nasm", false, false},
+		{"db 'a\\\n b", "nasm", false, true},
 	} {
 		if got := InComment(tt.before, tt.assembler); got != tt.inComment {
 			t.Errorf("%s: InComment(%q) = %v", tt.assembler, tt.before, got)
@@ -310,6 +331,12 @@ func TestFormatFollowsAssembler(t *testing.T) {
 		{"space character and more", "gas", "    .byte ' ; .byte 1,'   # c\n", pad("    .byte   ' ; .byte 1, ' ", "# c") + "\n"},
 		{"space character with CRLF", "gas", "    .byte ' \r\n", "    .byte   ' \r\n"},
 		{"space after a character", "gas", "    .byte 'a \n", "    .byte   'a\n"},
+		{"space after a backslash", "nasm", "nop ; a \\ \n mov a,b\n", "nop ; a \\ \n    mov     a, b\n"},
+		{"continued string", "nasm", " db 'a\\\n  b;  c,d'\r\n", " db 'a\\\r\n  b;  c,d'\r\n"},
+		{"continued comment", "nasm", " nop ; a\\\n b,c\n mov a,b\n", " nop ; a\\\n b,c\n    mov     a, b\n"},
+		{"string over lines", "gas", " .ascii \"a,b\n  c;  d,e\"\n mov a,b\n", " .ascii \"a,b\n  c;  d,e\"\n    mov     a, b\n"},
+		{"literal after the first word", "nasm", " db'a,b  c',1\n", "    db'a,b  c',1\n"},
+		{"slash after a label", "gas", "a: / b,c\n", pad("a:", "/ b,c") + "\n"},
 		{"open string unknown", "", "    db ' \n", "    db      '\n"},
 	} {
 		opts := FormatOptions{TabWidth: 4, SoftTabs: true, Assembler: tt.assembler}

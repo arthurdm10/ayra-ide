@@ -225,13 +225,7 @@ func (e *fakeDebugEngine) closeEvents() {
 func (e *fakeDebugEngine) Available() bool { return e.available }
 
 func (e *fakeDebugEngine) Start(ctx context.Context, spec debug.LaunchSpec) (<-chan debug.Event, error) {
-	e.startCalls.Add(1)
-	if e.startGate != nil {
-		<-e.startGate
-	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.calls = append(e.calls, "start-returned")
 	e.startDeadline, _ = ctx.Deadline()
 	e.lastSpec = debug.LaunchSpec{
 		BinaryPath:  spec.BinaryPath,
@@ -243,6 +237,14 @@ func (e *fakeDebugEngine) Start(ctx context.Context, spec debug.LaunchSpec) (<-c
 		StopAtMain:  spec.StopAtMain,
 		ReplayTrace: spec.ReplayTrace,
 	}
+	e.mu.Unlock()
+	e.startCalls.Add(1) // after lastSpec, which tests read once they see the call
+	if e.startGate != nil {
+		<-e.startGate
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls = append(e.calls, "start-returned")
 	if e.startErr != nil {
 		return nil, e.startErr
 	}

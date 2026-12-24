@@ -107,6 +107,7 @@ func TestFormatKeepsWhatEachAssemblerReads(t *testing.T) {
 		"\tmov /* a,b */ $1,%eax /* c\n*/\n",
 		"\tmov $1,/* a\n b */%eax\n",
 		"\t.ascii \"/*\" ; nop # */\n",
+		"\t.ascii \"a,b\n   c;  d,e\" ; .byte 1,2\n\tnop\n",
 	}
 	sources := map[toolchain.Kind][]string{
 		toolchain.KindGAS: append([]string{
@@ -116,6 +117,7 @@ func TestFormatKeepsWhatEachAssemblerReads(t *testing.T) {
 			"\tmovb $';, %al; nop\n",
 			"\tmovb $' ,%al\n",
 			"/ a,b\n\tnop; / ret\n",
+			"a: / b,c ; ret\n\tnop\n",
 		}, gasAndClang...),
 		toolchain.KindClang: append([]string{"\tnop // a,b ; ret\n"}, gasAndClang...),
 		toolchain.KindNASM: {
@@ -123,6 +125,11 @@ func TestFormatKeepsWhatEachAssemblerReads(t *testing.T) {
 			"bits 64\n%define H #\n\tnop ; a,b ; ret\n",
 			"\tdb '/*' , 1\n\tdb ' ;',2 ; */\n",
 			"\tdb \"C:\\\", 1 ;\"\n",
+			"\tnop ; a \\ \n\tret\n",
+			"\tnop ; a \\\n\tret\n\thlt\n",
+			"\tdb 'a\\\n   b;  c,d' , 1\n",
+			"\tdb 1 , \\\n  2,3\n",
+			"\tdb'a,b   c' , 1\n",
 		},
 	}
 	for kind, srcs := range sources {

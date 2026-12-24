@@ -152,7 +152,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/lang/outline.go` (`codeLines`, `statements`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
 - **What was done (Milestone 16):** the source features read every `;`-separated statement and skip block comments that span lines, but they start a new statement on each line.
-- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is a NASM line continued with `\`. A GAS comment that starts with a single `/` after a label (`a: / note`) is read as code. Format Document leaves lines as written when a block comment spans line ends or stands before code.
+- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
 - **Upgrade path:** let `statements` join such lines and map columns back to them.
 
 ## Run Through This Line re-runs the program

@@ -29,7 +29,9 @@ var formatDataWords = map[string]bool{
 // FormatSource aligns labels, mnemonics, operands and trailing comments. It
 // never changes a token's text, only the whitespace between tokens, and is
 // idempotent. Text inside quotes is opaque, and so are lines on which a block
-// comment spans line ends or stands before code. Existing line endings (LF or
+// comment spans line ends or stands before code, those of a GAS string that spans
+// them, and those NASM joins with '\' or would if the space after it were
+// trimmed. Existing line endings (LF or
 // CRLF) are kept, and the result ends with exactly one newline.
 func FormatSource(src string, opts FormatOptions) string {
 	if strings.TrimSpace(src) == "" {
@@ -50,7 +52,9 @@ func FormatSource(src string, opts FormatOptions) string {
 	}
 
 	var lines []string
-	for ln := range codeLines(rules, src) {
+	scan := newCodeScanner(rules)
+	scan.joinStrings = true
+	for ln := range scan.lines(src) {
 		lines = append(lines, formatLine(ln, tw, indent, rules))
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -60,8 +64,9 @@ func FormatSource(src string, opts FormatOptions) string {
 }
 
 func formatLine(ln codeLine, tw int, indent string, rules dialect) string {
-	if ln.fixed {
-		return strings.TrimSuffix(ln.raw, "\r")
+	raw := strings.TrimSuffix(ln.raw, "\r")
+	if ln.fixed || rules != dialectGAS && strings.HasSuffix(strings.TrimRight(raw, " \t\r"), `\`) {
+		return raw
 	}
 	comment := strings.TrimRight(ln.comment, " \t\r")
 	code := trimCode(ln.stmts[0].code, rules)
@@ -181,11 +186,15 @@ func cutFirstWord(code string) (word, rest string) {
 }
 
 // formatStatement pads the first word to width and puts exactly one space after
-// each comma outside quotes and none before it.
+// each comma outside quotes and none before it. A statement with a literal right
+// after its first word, as in db'a  b', is kept as it is.
 func formatStatement(stmt string, width int, rules dialect) string {
 	word, operands := cutFirstWord(stmt)
 	if operands == "" {
 		return word
+	}
+	if strings.ContainsAny(word, "\"'`") {
+		return stmt
 	}
 	pad := max(1, width-utf8.RuneCountInString(word))
 	return word + strings.Repeat(" ", pad) + formatOperands(operands, rules)
