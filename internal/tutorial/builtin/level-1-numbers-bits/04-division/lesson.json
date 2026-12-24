@@ -1,0 +1,279 @@
+{
+  "id": "division",
+  "title": "Division and rdx",
+  "summary": "See what div does with rdx, fix a program that crashes on its second division, then split seconds into minutes and seconds.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "two-registers",
+      "title": "One operand, two registers",
+      "body_file": "steps/01-two-registers.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@div-1"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "unsigned",
+      "title": "Quotient and remainder",
+      "body_file": "steps/02-unsigned.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@div-1"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@div-2"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "quotient",
+          "label": "Predict rax after 200 / 7",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@div-1"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-div-1"
+            },
+            "prompt": "rax holds 200, rcx holds 7 and rdx holds 0. What will rax hold after div rcx runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 28. 28 * 7 = 196, and one more 7 would be too much. The 4 that is left over is in rdx."
+          }
+        },
+        {
+          "id": "remainder",
+          "label": "Predict rdx after 45 / 6",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@div-2"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-div-2"
+            },
+            "prompt": "rax holds 45, rcx holds 6 and rdx holds 0. What will rdx hold after div rcx runs?",
+            "answer": "value",
+            "expr": "$rdx",
+            "explain": "rdx is 3. 7 * 6 = 42, and 45 - 42 = 3. The quotient, 7, is in rax."
+          }
+        }
+      ],
+      "hints": [
+        "The quotient goes to rax and the remainder to rdx.",
+        "How many times does 7 fit in 200? What is left when you take as many sixes as you can from 45?",
+        "28 * 7 = 196 and 7 * 6 = 42."
+      ]
+    },
+    {
+      "id": "signed",
+      "title": "Negative numbers",
+      "body_file": "steps/03-signed.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cqo"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@idiv"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@sar"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "cqo",
+          "label": "Predict rdx after cqo",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@cqo"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@idiv"
+            },
+            "prompt": "rax holds -7. What will rdx hold after cqo runs?",
+            "answer": "value",
+            "expr": "$rdx",
+            "explain": "rdx is -1, shown above as unsigned. The top bit of rax is 1, so all 64 bits of rdx became 1."
+          }
+        },
+        {
+          "id": "idiv",
+          "label": "Predict rax after -7 / 2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@idiv"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-idiv"
+            },
+            "prompt": "rdx:rax holds -7 and rcx holds 2. What will rax hold after idiv rcx runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -3, shown above as unsigned. The exact answer is -3.5, and idiv rounds toward zero. The remainder in rdx is -1, because -3 * 2 - 1 = -7."
+          }
+        },
+        {
+          "id": "sar",
+          "label": "Predict rax after sar rax, 1",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@sar"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "rax holds -7. What will it hold after sar rax, 1 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -4, shown above as unsigned. A right shift rounds down, and the whole number below -3.5 is -4."
+          }
+        }
+      ],
+      "hints": [
+        "cqo fills rdx with copies of one bit. Which bit, and what is its value in -7?",
+        "64 ones read as a signed number are -1. For the division, start from -3.5 and drop the fraction.",
+        "The answers are -1, -3 and -4."
+      ]
+    },
+    {
+      "id": "crash",
+      "title": "Fix the crash",
+      "body_file": "steps/04-crash.md",
+      "highlights": [
+        {
+          "marker": "@box-div"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "saw-crash",
+          "label": "Pause the debugger on the div that fails",
+          "optional": true,
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@box-div"
+            },
+            "signal": "SIGFPE"
+          }
+        },
+        {
+          "id": "boxes-fixed",
+          "label": "Reach the end of full_boxes with 22 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@boxes-done"
+            },
+            "expr": "$rax == 22"
+          }
+        }
+      ],
+      "hints": [
+        "What should the upper half of the number be when the whole number fits in rax?",
+        "rdx has to be 0 every time full_boxes divides, so set it inside the function.",
+        "Put mov rdx, 0 on the line before div rsi."
+      ]
+    },
+    {
+      "id": "minutes-seconds",
+      "title": "Minutes and seconds",
+      "body_file": "steps/05-minutes-seconds.md",
+      "highlights": [
+        {
+          "marker": "@split"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "split",
+          "label": "Run Tests passes: the boxes and both times are right",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Three registers have to be ready before the div: the number in rax, its upper half in rdx, and 60 in a register of your choice.",
+        "After the div, rax holds the minutes and rdx the seconds. Nothing needs to be moved before ret.",
+        "The function is mov rax, rdi, then mov rdx, 0, then mov rcx, 60, then div rcx, then ret."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "Shifts as division by powers of two (7.3.6.1), and sign extension before a division, shown for 16 and 32 bits (7.3.1.6)."
+    },
+    {
+      "title": "DIV: Unsigned Divide (x86 and amd64 instruction reference)",
+      "url": "https://www.felixcloutier.com/x86/div",
+      "archived": "https://web.archive.org/web/20261206221133/https://www.felixcloutier.com/x86/div",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-24",
+      "used_for": "The registers div reads and writes, and the divide error when the quotient does not fit."
+    },
+    {
+      "title": "IDIV: Signed Divide (x86 and amd64 instruction reference)",
+      "url": "https://www.felixcloutier.com/x86/idiv",
+      "archived": "https://web.archive.org/web/20261012203427/https://www.felixcloutier.com/x86/idiv",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-24",
+      "used_for": "Rounding toward zero in a signed division."
+    },
+    {
+      "title": "CWD/CDQ/CQO: Convert Word to Doubleword/Convert Doubleword to Quadword (x86 and amd64 instruction reference)",
+      "url": "https://www.felixcloutier.com/x86/cwd:cdq:cqo",
+      "archived": "https://web.archive.org/web/20261206220303/https://www.felixcloutier.com/x86/cwd:cdq:cqo",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-24",
+      "used_for": "cqo as the way to fill rdx with the sign of rax before a 64-bit division."
+    },
+    {
+      "title": "signal(7) - Linux manual page",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man7/signal.7.html",
+      "archived": "https://web.archive.org/web/20261221143043/https://man7.org/linux/man-pages/man7/signal.7.html",
+      "license": "Linux man-pages copyleft (stated in the page source)",
+      "accessed": "2026-12-24",
+      "used_for": "SIGFPE as the signal for an erroneous arithmetic operation."
+    }
+  ]
+}

@@ -1,0 +1,280 @@
+{
+  "id": "masks-shifts",
+  "title": "Masks and shifts",
+  "summary": "Work on single bits, then take a packed time and a packed color apart.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "bit-by-bit",
+      "title": "Bit by bit",
+      "body_file": "steps/01-bit-by-bit.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@and"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@or"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@xor"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-masks",
+      "title": "Predict the masks",
+      "body_file": "steps/02-predict-masks.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@and"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@or"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@xor"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "and",
+          "label": "Predict eax after the and",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@and"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-and"
+            },
+            "prompt": "eax holds 10110110 in binary. What will it hold after and eax, 0b00001111 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0b0110, which is 6. The mask kept the lower four bits and cleared the rest."
+          }
+        },
+        {
+          "id": "or",
+          "label": "Predict eax after the or",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@or"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@xor"
+            },
+            "prompt": "eax holds 10110110 again. What will it hold after or eax, 0b00001111 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0b10111111, which is 0xbf. The lower four bits are now all 1 and the upper four did not change."
+          }
+        },
+        {
+          "id": "xor",
+          "label": "Predict eax after the xor",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@xor"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-xor"
+            },
+            "prompt": "What will eax hold after xor eax, 0b11111111 runs? It starts from the result of the or.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0b01000000, which is 0x40. Every bit of 10111111 was flipped, and only one of them was 0."
+          }
+        }
+      ],
+      "hints": [
+        "For and, copy the data bit where the mask has a 1 and write 0 where it has a 0.",
+        "For or, write 1 where the mask has a 1 and copy the data bit elsewhere. For xor with eight ones, turn every bit around.",
+        "The results in binary are 00000110, 10111111 and 01000000."
+      ]
+    },
+    {
+      "id": "predict-shifts",
+      "title": "Predict the shifts",
+      "body_file": "steps/03-predict-shifts.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@shl"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@shr"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@sar"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "shl",
+          "label": "Predict eax after shl eax, 4",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@shl"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-shl"
+            },
+            "prompt": "eax holds 5. What will it hold after shl eax, 4 runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 80. Four places to the left multiplies by 16, and 5 * 16 = 80."
+          }
+        },
+        {
+          "id": "shr",
+          "label": "Predict al after shr al, 2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@shr"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-shr"
+            },
+            "prompt": "al holds 11110000 in binary. What will al hold after shr al, 2 runs?",
+            "answer": "value",
+            "expr": "$rax & 0xff",
+            "explain": "al is 0b00111100, which is 60. Two zeros came in on the left, and 240 / 4 = 60."
+          }
+        },
+        {
+          "id": "sar",
+          "label": "Predict al after sar al, 2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@sar"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "al holds 11110000 again. What will al hold after sar al, 2 runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax & 0xff",
+            "explain": "al is 0b11111100, which is 0xfc. The top bit was 1, so two ones came in. As a signed byte this is -4, and -16 / 4 = -4."
+          }
+        }
+      ],
+      "hints": [
+        "Write the byte down, move it, and drop what falls off the edge. Then fill the empty places.",
+        "5 is 101 in binary. Four places to the left it is 1010000.",
+        "After shr the byte is 00111100, and after sar it is 11111100. Convert each group of four bits to one hexadecimal digit."
+      ]
+    },
+    {
+      "id": "minutes",
+      "title": "Fix the packed time",
+      "body_file": "steps/04-minutes.md",
+      "highlights": [
+        {
+          "marker": "@mask"
+        },
+        {
+          "marker": "@shift"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "minutes-fixed",
+          "label": "Reach the end of minutes with 37 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@minutes-done"
+            },
+            "expr": "$rax == 37"
+          }
+        }
+      ],
+      "hints": [
+        "The mask 0b111111 keeps bits 0 to 5. Where are the minutes when it is applied?",
+        "The minutes have to be moved down to bit 0 before a mask that starts at bit 0 can pick them out.",
+        "Swap the two lines, so that shr eax, 5 comes first and and eax, 0b111111 second."
+      ]
+    },
+    {
+      "id": "channels",
+      "title": "Take a color apart",
+      "body_file": "steps/05-channels.md",
+      "highlights": [
+        {
+          "marker": "@red"
+        },
+        {
+          "marker": "@green"
+        },
+        {
+          "marker": "@blue"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "fields",
+          "label": "Run Tests passes: the minutes and all three channels are right",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Each function starts by copying edi to eax. Then it shifts, then it masks.",
+        "Red starts at bit 16 and green at bit 8. Blue is already at bit 0, so it needs only the mask.",
+        "For red: mov eax, edi, then shr eax, 16, then and eax, 0xff. Green shifts by 8, and blue leaves the shift out."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "The logical instructions (7.3.5) and what shl, shr and sar put in the empty places (7.3.6.1)."
+    },
+    {
+      "title": "DosDateTimeToFileTime function (winbase.h)",
+      "author": "Microsoft",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-dosdatetimetofiletime",
+      "archived": "https://web.archive.org/web/20260822181758/https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-dosdatetimetofiletime",
+      "license": "all rights reserved (no licence stated on the page)",
+      "accessed": "2026-12-24",
+      "used_for": "The bit positions of the hours, minutes and seconds in a packed FAT time."
+    }
+  ]
+}

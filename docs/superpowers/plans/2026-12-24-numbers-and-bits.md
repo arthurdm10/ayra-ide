@@ -72,7 +72,7 @@ Facts come from the Intel manual, the GAS manual and the Linux `signal(7)` page.
 - [x] **1. Pack headings.** Failing test first: the catalog exposes both pack titles, and the Learn tab draws each heading once.
 - [ ] **2. Licence check in the loader.** Failing test first, in `TestLoadRejects`.
 - [x] **3. Lessons 1 and 2.** Programs and tests first, then the text.
-- [ ] **4. Lessons 3 and 4.**
+- [x] **4. Lessons 3 and 4.**
 - [ ] **5. Practice 5 to 7.**
 - [ ] **6. Clang coverage.** Run `TestBuiltinLessonsGrade` with GAS and Clang for every `gas` variant.
 - [ ] **7. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and the roadmap entry.

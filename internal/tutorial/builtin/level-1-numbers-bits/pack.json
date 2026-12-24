@@ -4,6 +4,8 @@
   "title": "Numbers and bits",
   "lessons": [
     "01-signed-unsigned",
-    "02-changing-size"
+    "02-changing-size",
+    "03-masks-shifts",
+    "04-division"
   ]
 }
