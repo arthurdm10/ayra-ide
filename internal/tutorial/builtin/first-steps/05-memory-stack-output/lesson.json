@@ -284,8 +284,8 @@
       ],
       "hints": [
         "You need four registers set and then a syscall, in the same way as the exit call.",
-        "rsi needs the address of msg, so use lea with [rip + msg]. The count is msg_len.",
-        "Put 1 in rax, 1 in rdi, the address of msg in rsi with lea rsi, [rip + msg], and msg_len in rdx. Then add syscall."
+        "rsi needs the address of msg, so use lea with [rip + msg]. The count is OFFSET msg_len.",
+        "Put 1 in rax, 1 in rdi, the address of msg in rsi with lea rsi, [rip + msg], and OFFSET msg_len in rdx. Then add syscall."
       ]
     }
   ],

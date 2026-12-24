@@ -18,7 +18,7 @@ _start:
     mov rax, 1                   # write
     mov rdi, 1                   # standard output
     lea rsi, [rip + msg]         # the address of the first byte
-    mov rdx, msg_len             # how many bytes
+    mov rdx, OFFSET msg_len      # how many bytes
     syscall
     mov rdi, 0                   # the status to report  @exit
     mov rax, 60                  # exit
