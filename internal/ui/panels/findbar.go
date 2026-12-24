@@ -142,30 +142,27 @@ func (f *FindBar) Refresh(text string) {
 	}
 }
 
-// Decorations returns gvcode decorations highlighting every match and the active match.
+// Decorations outlines every match and underlines the active one. It fills
+// neither, because gvcode paints a decoration's background over the text.
 func (f *FindBar) Decorations(p config.Palette) []decoration.Decoration {
 	if !f.open || len(f.matches) == 0 {
 		return nil
 	}
 	decs := make([]decoration.Decoration, len(f.matches))
 	for i, m := range f.matches {
-		bg := p.ActiveLineBg
-		border := p.Accent
+		border := gvcolor.MakeColor(p.Accent)
+		var underline *decoration.Underline
 		if i == f.activeIdx {
-			bg = p.SelectionBg
-			border = p.FocusRing
+			border = gvcolor.MakeColor(p.FocusRing)
+			underline = &decoration.Underline{Color: border}
 		}
 		decs[i] = decoration.Decoration{
-			Source:   findDecorationSource,
-			Priority: 2,
-			Start:    m.Start,
-			End:      m.End,
-			Background: &decoration.Background{
-				Color: gvcolor.MakeColor(bg),
-			},
-			Border: &decoration.Border{
-				Color: gvcolor.MakeColor(border),
-			},
+			Source:    findDecorationSource,
+			Priority:  2,
+			Start:     m.Start,
+			End:       m.End,
+			Border:    &decoration.Border{Color: border},
+			Underline: underline,
 		}
 	}
 	return decs

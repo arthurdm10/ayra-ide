@@ -37,6 +37,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay and never one cut mid-word. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
 - **Upgrade path:** a native `InlayText` decoration in gvcode, or a fork through a `replace` directive.
 
+## The editor is painted twice when the caret moves
+
+- **Where:** `internal/ui/panels/editor.go` (`layoutEditorText`), `internal/ui/panels/hover.go` (`markOccurrences`).
+- **What was done:** gvcode v0.8.2 paints the background of a decoration over the text, and fills each occurrence of the word at the caret or of the selected text that way, with no switch. A frame that moves the caret is laid out, those fills are removed by their source names, and it is laid out again; only the second is shown. The IDE outlines the occurrences instead.
+- **Ceiling:** such a frame costs two editor layouts, and a gvcode release that renames the sources brings the fills back; `TestOccurrencesAreOutlined` fails then. The tint of a lesson's step line is also painted over its text.
+- **Upgrade path:** backgrounds painted under the text in gvcode, and a switch for its own highlights, or a fork through a `replace` directive.
+
 ## Steady caret is an overlay
 
 - **Where:** `internal/ui/panels/editor.go` (`paintSteadyCaret`), `internal/ui/components/primitives.go` (`TextField`, `SteadyCaretRect`).

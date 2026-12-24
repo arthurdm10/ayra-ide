@@ -104,12 +104,11 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// Layout can drain key events that arrived late, so redraw
 						// when the caret moves here or the bar shows a stale Ln/Col.
 						line, col := s.editor.CaretPos()
-						dims := s.editor.Layout(gtx, s.th.Shaper)
+						dims := s.layoutEditorText(gtx)
 						s.paintSteadyCaret(gtx)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)
 						s.applyReveal(gtx, snap)
-						s.updateCaretIntelligence()
 						s.layoutSigHelpOverlay(gtx)
 						s.layoutHoverOverlay(gtx)
 						if l, c := s.editor.CaretPos(); l != line || c != col {
@@ -121,6 +120,26 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			)
 		}),
 	)
+}
+
+// layoutEditorText lays out the code editor without the fills gvcode paints over
+// each occurrence of the word at the caret or of the selected text, which make
+// it unreadable. gvcode adds them while it paints and has no switch for them, so
+// a frame that moves the caret is painted again without them
+// (docs/tech-debt.md).
+func (s *Shell) layoutEditorText(gtx layout.Context) layout.Dimensions {
+	rec := op.Record(gtx.Ops)
+	dims := s.editor.Layout(gtx, s.th.Shaper)
+	call := rec.Stop()
+	if s.updateCaretIntelligence() {
+		s.editor.ClearDecorations("_word_highlight")
+		s.editor.ClearDecorations("_selection_highlight")
+		rec = op.Record(gtx.Ops)
+		dims = s.editor.Layout(gtx, s.th.Shaper)
+		call = rec.Stop()
+	}
+	call.Add(gtx.Ops)
+	return dims
 }
 
 // paintSteadyCaret draws a non-blinking caret over gvcode's blinking one when

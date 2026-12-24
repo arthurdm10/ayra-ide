@@ -1,12 +1,10 @@
 package panels
 
 import (
-	"fmt"
 	"image"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -522,16 +520,11 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 	}
 }
 
-// editorMarks lists the sources of every decoration in the editor. gvcode adds
-// some of its own and has no way to list them, hence the reflection.
-func editorMarks(s *Shell) []string {
+// editorMarks lists the decorations in the editor. gvcode adds some of its own
+// and has no way to list them, hence the reflection.
+func editorMarks(s *Shell) []decoration.Decoration {
 	tree := reflect.ValueOf(s.editor.TextView()).Elem().FieldByName("decorations")
-	var sources []string
-	for _, d := range (*decoration.DecorationTree)(tree.UnsafePointer()).QueryRange(0, s.editor.Len()) {
-		sources = append(sources, fmt.Sprint(d.Source))
-	}
-	slices.Sort(sources)
-	return slices.Compact(sources)
+	return (*decoration.DecorationTree)(tree.UnsafePointer()).QueryRange(0, s.editor.Len())
 }
 
 // A document must not be painted with the marks of the one before it. That
@@ -539,18 +532,9 @@ func editorMarks(s *Shell) []string {
 func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
-	text := s.editor.Text()
-	at := strings.Index(text, "rax, rax")
-	if at < 0 {
-		t.Fatal("the starting program has no rax, rax")
-	}
-	caret := utf8.RuneCountInString(text[:at])
-	s.editor.SetCaret(caret, caret)
-	ts.focus(s.editor)
-	ts.press(key.NameRightArrow, 0) // gvcode marks words when the user moves the caret
-	ts.frame()
-	if got, want := editorMarks(s), []string{"_word_highlight", regHighlightSource}; !slices.Equal(got, want) {
-		t.Fatalf("marks with the caret on rax = %q, want %q", got, want)
+	ts.moveCaretInto("rax, rax")
+	if len(editorMarks(s)) == 0 || s.regHighlightCount == 0 {
+		t.Fatal("no marks with the caret on rax")
 	}
 
 	ts.ctrl.NewScratchTab("")
@@ -559,6 +543,60 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 		t.Fatalf("loaded tab %q, want %q", s.loadedTabID, snap.ActiveTabID)
 	}
 	if got := editorMarks(s); len(got) > 0 || s.regHighlightCount != 0 {
-		t.Fatalf("the new tab still has marks %q and %d register highlights", got, s.regHighlightCount)
+		t.Fatalf("the new tab still has %d marks and %d register highlights", len(got), s.regHighlightCount)
+	}
+}
+
+// moveCaretInto puts the caret after the first rune of the first at and lets a
+// key press take it there, as gvcode marks words only when the user moves.
+func (ts *testShell) moveCaretInto(at string) {
+	ts.t.Helper()
+	before, _, ok := strings.Cut(ts.shell.editor.Text(), at)
+	if !ok {
+		ts.t.Fatalf("the program has no %q", at)
+	}
+	caret := utf8.RuneCountInString(before)
+	ts.shell.editor.SetCaret(caret, caret)
+	ts.focus(ts.shell.editor)
+	ts.press(key.NameRightArrow, 0)
+}
+
+// gvcode paints a decoration's background over the text, so a fill would hide
+// the very words it points at.
+func TestOccurrencesAreOutlined(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	check := func(what string, want int) {
+		t.Helper()
+		marks := editorMarks(s)
+		for _, d := range marks {
+			if d.Background != nil {
+				t.Errorf("%s: %v fills %d-%d over the text", what, d.Source, d.Start, d.End)
+			}
+			if d.Border == nil {
+				t.Errorf("%s: %v does not outline %d-%d", what, d.Source, d.Start, d.End)
+			}
+		}
+		if len(marks) != want {
+			t.Errorf("%s: %d marks, want %d", what, len(marks), want)
+		}
+	}
+	text := s.editor.Text()
+
+	ts.moveCaretInto("rax, rax")
+	check("register", s.regHighlightCount)
+	ts.moveCaretInto("sum_loop")
+	check("label", strings.Count(text, "sum_loop"))
+
+	// Selecting text outlines the other places it occurs.
+	ts.moveCaretInto("syscall")
+	ts.press(key.NameRightArrow, key.ModShift)
+	ts.press(key.NameRightArrow, key.ModShift)
+	check("selection", strings.Count(text, s.editor.SelectedText())-1)
+
+	for _, d := range (&FindBar{open: true, matches: make([]lang.TextMatch, 2)}).Decorations(s.th.Palette) {
+		if d.Background != nil || d.Border == nil {
+			t.Errorf("find match: fill %v, outline %v, want an outline only", d.Background, d.Border)
+		}
 	}
 }

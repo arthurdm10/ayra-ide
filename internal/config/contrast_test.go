@@ -111,6 +111,10 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				{"FlagOnFg on FlagOnBg", p.FlagOnFg, over(p.FlagOnBg, p.PanelBg), textMin},
 				{"FlagOffFg on FlagOffBg", p.FlagOffFg, over(p.FlagOffBg, p.PanelBg), textMin},
 
+				// Outline of the occurrences of a word
+				{"TextMuted on EditorBg", p.TextMuted, ed, uiMin},
+				{"TextMuted on ActiveLineBg", p.TextMuted, al, uiMin},
+
 				{"Mnemonic on EditorBg", p.Mnemonic, ed, textMin},
 				{"Mnemonic on ActiveLineBg", p.Mnemonic, al, textMin},
 				{"Register on EditorBg", p.Register, ed, textMin},

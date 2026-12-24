@@ -722,8 +722,8 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
 		s.clearHover()
-		s.lastCaretText = ""
-		s.updateCaretIntelligence() // before this frame paints the new text
+		s.updateCaretIntelligence() // the info bar is laid out before the text
+		s.lastCaretText = ""        // layoutEditorText checks the new text too
 		return true
 	}
 	if snap.Assembler != s.syntaxAsm {

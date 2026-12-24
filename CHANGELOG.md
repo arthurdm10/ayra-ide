@@ -114,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Words are readable again when highlighted. The other places a register, a word or the selected text occurs, and the matches of Find, are outlined; the fill they had was painted over the letters.
 - Highlight boxes from the previous file no longer stay on the text of a file that has just been opened, for example after switching lessons.
 - The editor scrolls to the line where the program pauses when that line is out of view. The caret and the keyboard focus stay where they were.
 - The window could keep showing old state after a debugger stop until the next mouse or key event, for example "waiting for reveal stop" on a prediction already revealed: a redraw requested while a frame was being drawn was lost.

@@ -20,7 +20,7 @@ import (
 	"github.com/oligo/gvcode/textstyle/decoration"
 )
 
-const regHighlightSource = "asm-reg-highlight"
+const occurrenceSource = "asm-occurrences"
 
 func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 	if ev.IsCancel {
@@ -71,7 +71,10 @@ func (s *Shell) clearHover() {
 	s.hoverActive = false
 }
 
-func (s *Shell) updateCaretIntelligence() {
+// updateCaretIntelligence refreshes what depends on the caret: the syscall
+// label, the outlined occurrences and the signature help. It reports whether
+// the caret, the selection or the text changed since the last call.
+func (s *Shell) updateCaretIntelligence() (changed bool) {
 	text := s.editor.Text()
 	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor {
 		s.syscallCacheText = text
@@ -87,55 +90,66 @@ func (s *Shell) updateCaretIntelligence() {
 	}
 
 	caretStart, caretEnd := s.editor.Selection()
-	if caretStart != s.lastCaretStart || caretEnd != s.lastCaretEnd || text != s.lastCaretText {
+	changed = caretStart != s.lastCaretStart || caretEnd != s.lastCaretEnd || text != s.lastCaretText
+	if changed {
 		s.lastCaretStart = caretStart
 		s.lastCaretEnd = caretEnd
 		s.lastCaretText = text
 		s.sigHelpDismissed = false
-		s.applyRegisterHighlights(text, caretStart, caretEnd)
+		s.markOccurrences(text, caretStart, caretEnd)
 	}
 
 	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
 		s.sigHelpActive = false
-		return
+		return changed
 	}
 	sh, ok := lang.SignatureHelp(text, caretStart, s.syntaxFlavor)
 	s.sigHelpActive = ok
 	if ok {
 		s.sigHelp = sh
 	}
+	return changed
 }
 
-func (s *Shell) applyRegisterHighlights(text string, caretStart, caretEnd int) {
-	s.editor.ClearDecorations(regHighlightSource)
+// markOccurrences outlines the other places the selected text, the register
+// family or the word at the caret occurs. It never fills them, because gvcode
+// paints a decoration's background over the text.
+func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
+	s.editor.ClearDecorations(occurrenceSource)
 	s.regHighlightFamily = ""
 	s.regHighlightCount = 0
-	if caretStart != caretEnd {
-		return
-	}
-	fam, spans := lang.RegisterOccurrences(text, caretStart)
-	if fam == "" || len(spans) == 0 {
-		return
-	}
-	p := s.th.Palette
-	decs := make([]decoration.Decoration, len(spans))
-	for i, sp := range spans {
-		decs[i] = decoration.Decoration{
-			Source:   regHighlightSource,
+	tv := s.editor.TextView()
+	border := gvcolor.MakeColor(s.th.Palette.TextMuted)
+	var decs []decoration.Decoration
+	outline := func(start, end int) {
+		decs = append(decs, decoration.Decoration{
+			Source:   occurrenceSource,
 			Priority: 1,
-			Start:    sp.Start,
-			End:      sp.End,
-			Background: &decoration.Background{
-				Color: gvcolor.MakeColor(p.SelectionBg),
-			},
-			Border: &decoration.Border{
-				Color: gvcolor.MakeColor(p.Register),
-			},
+			Start:    start,
+			End:      end,
+			Border:   &decoration.Border{Color: border},
+		})
+	}
+	if caretStart != caretEnd {
+		for _, at := range tv.FindAllTextOccurrences(caretStart, caretEnd) {
+			if at[0] != min(caretStart, caretEnd) {
+				outline(at[0], at[1])
+			}
+		}
+	} else if fam, spans := lang.RegisterOccurrences(text, caretStart); fam != "" {
+		border = gvcolor.MakeColor(s.th.Palette.Register)
+		for _, sp := range spans {
+			outline(sp.Start, sp.End)
+		}
+		s.regHighlightFamily = fam
+		s.regHighlightCount = len(spans)
+	} else {
+		start, end := tv.WordBoundariesAt(caretStart, false)
+		for _, at := range tv.FindAllWordOccurrences(start, end, false) {
+			outline(at[0], at[1])
 		}
 	}
 	_ = s.editor.AddDecorations(decs...)
-	s.regHighlightFamily = fam
-	s.regHighlightCount = len(spans)
 }
 
 func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
