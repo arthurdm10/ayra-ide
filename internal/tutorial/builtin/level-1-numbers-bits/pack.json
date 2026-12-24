@@ -6,6 +6,9 @@
     "01-signed-unsigned",
     "02-changing-size",
     "03-masks-shifts",
-    "04-division"
+    "04-division",
+    "05-leap-year",
+    "06-count-ones",
+    "07-collatz"
   ]
 }

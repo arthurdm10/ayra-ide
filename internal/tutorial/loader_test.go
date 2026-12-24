@@ -16,8 +16,8 @@ func TestLoadEmbedded(t *testing.T) {
 	if len(packs) != 2 {
 		t.Fatalf("packs = %d, want 2", len(packs))
 	}
-	if len(lessons) != 10 {
-		t.Fatalf("lessons = %d, want 10", len(lessons))
+	if len(lessons) != 13 {
+		t.Fatalf("lessons = %d, want 13", len(lessons))
 	}
 	var want, got []string
 	for _, p := range packs {
@@ -45,11 +45,11 @@ func TestLoadEmbedded(t *testing.T) {
 			}
 		}
 	}
-	if steps != 57 {
-		t.Errorf("steps = %d, want 57", steps)
+	if steps != 63 {
+		t.Errorf("steps = %d, want 63", steps)
 	}
-	if objs != 71 {
-		t.Errorf("objectives = %d, want 71", objs)
+	if objs != 74 {
+		t.Errorf("objectives = %d, want 74", objs)
 	}
 }
 
@@ -259,6 +259,17 @@ func TestLoadRejects(t *testing.T) {
 				}`)}
 			},
 			wantFile: "lesson.json", wantField: "adapted",
+		},
+		{
+			name: "adapted without licence file",
+			mutate: func(fs fstest.MapFS) {
+				fs["builtin/demo/01-hello/lesson.json"] = &fstest.MapFile{Data: []byte(`{
+					"id":"hello","title":"Hello","summary":"S","difficulty":"beginner",
+					"steps":[{"id":"s1","title":"S1","body_file":"steps/01.md","objectives":[]}],
+					"sources":[{"title":"R","author":"A","url":"https://example.com","license":"MIT","accessed":"2026-12-22","used_for":"U","adapted":true}]
+				}`)}
+			},
+			wantFile: "lesson.json", wantField: "-LICENSE.txt",
 		},
 		{
 			name: "duplicate objective id",

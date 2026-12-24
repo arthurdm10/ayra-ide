@@ -1,0 +1,55 @@
+{
+  "id": "count-ones",
+  "title": "Practice: Count the 1 bits",
+  "summary": "Count how many bits of a number are 1, with a mask, a shift and a loop.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@ones"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "and with a mask of 1 leaves only the lowest bit, so the result is 0 or 1. You can add that straight to the count.",
+        "The mask destroys the number, so copy edi to another register first and mask the copy. Then shift edi right by one.",
+        "The loop is: stop if edi is 0, copy edi to ecx, and ecx, 1, add rcx to rax, shr edi, 1, jump back."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all five numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "For a wrong count, step through the loop with 89. rax should go 1, 1, 1, 2, 3, 3, 4."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: eliuds-eggs",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/eliuds-eggs",
+      "archived": "https://web.archive.org/web/20240908081202/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/eliuds-eggs",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-24",
+      "used_for": "The coop story, the number 89 and the five test inputs. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

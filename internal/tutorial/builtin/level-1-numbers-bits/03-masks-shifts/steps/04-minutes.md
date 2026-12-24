@@ -17,6 +17,6 @@ The function minutes should return 37. Press Run (Ctrl+F5) and the first line of
 
 Getting at a field takes two operations. A right shift by 5 moves the minutes down so that they start at bit 0, and a mask of six ones removes the hours. Both are in the function, with the right numbers.
 
-Make main.s the active tab, set a breakpoint with F9 on the line tagged @mask, and press F5 twice. Step over the mask and compare eax with the bits above. It is 42, or 101010 in binary: the five bits of the seconds and only the lowest bit of the minutes. The shift then throws the seconds away, and that one bit is the 1 in the output.
+Make main.s the active tab, set a breakpoint with F9 on the line tagged @mask, and press F5 twice. Step over the mask and compare eax with the bits above. It is 0x2a, or 101010 in binary: the five bits of the seconds and only the lowest bit of the minutes. The shift then throws the seconds away, and that one bit is the 1 in the output.
 
-Fix the function. Then set a breakpoint on the ret tagged @minutes-done, debug again, and look at rax there.
+Fix the function. Then set a breakpoint on the ret tagged @minutes-done, debug again, and look at rax there. 37 is 0x25.

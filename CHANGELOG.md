@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx". The lesson list now has a heading above each pack.
+- **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx", then three practice exercises adapted from Exercism: leap year, counting 1 bits and Collatz steps. The lesson list now has a heading above each pack.
 - Clang as a third assembler for GAS-syntax sources: choose it with **Switch Assembler**, `"assembler": "clang"` or `--assembler clang`. A Clang build warns about constants such as `len = . - msg` that Clang reads as a memory address where GAS uses the number. `--doctor` lists `clang` as optional. Switching between GAS and Clang, or opening a GAS template while Clang is active, keeps your scratch tabs. See `docs/configuration.md`.
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.
 - Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
@@ -114,8 +114,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
-- The solution of the First steps lesson "Memory, the stack and output" crashed when built with Clang. It and the lesson text now use `OFFSET msg_len`, which both assemblers read as the number.
 - The window could keep showing old state after a debugger stop until the next mouse or key event, for example "waiting for reveal stop" on a prediction already revealed: a redraw requested while a frame was being drawn was lost.
+- The solution of the First steps lesson "Memory, the stack and output" crashed when built with Clang. It and the lesson text now use `OFFSET msg_len`, which both assemblers read as the number.
 - A crash on `div` or `idiv` no longer always reads "Integer division by zero": Linux reports a quotient that is too large the same way, so the message names both causes and how to set `rdx`.
 - Lessons ask every prediction: when the line that revealed one answer was also where the next prediction belonged, its prompt never appeared. This affected "Registers and arithmetic" and "Memory, the stack and output".
 - The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.

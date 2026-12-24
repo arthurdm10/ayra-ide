@@ -4,7 +4,7 @@ ASM-IDE ships an interactive **Learn** tab in the Explorer sidebar (`Files | Out
 
 ## Starting, resuming, and resetting lessons
 
-Click **Learn** in the toolbar (or run **Open Lessons (Learn)** from the Command Palette) to browse the embedded lessons, grouped by pack. Start with **First steps** (registers, flags, loops, memory and functions). **Numbers and bits** follows it, with signed and unsigned numbers, changing the size of a value, masks and shifts, and division.
+Click **Learn** in the toolbar (or run **Open Lessons (Learn)** from the Command Palette) to browse the embedded lessons, grouped by pack. Start with **First steps** (registers, flags, loops, memory and functions). **Numbers and bits** follows it, with signed and unsigned numbers, changing the size of a value, masks and shifts, and division. It ends with three practice exercises (leap year, counting 1 bits, Collatz steps), where you get a task and a set of tests and write the whole function.
 
 - **Start / Continue:** Starting a lesson creates a normal project folder under `os.UserConfigDir()/asm-ide/lessons/<pack>/<lesson>/<syntax>/` (for example `~/.config/asm-ide/lessons/first-steps/01-first-program/gas/`) and opens it like any other folder. Unsaved edits in your current workspace trigger the standard Save / Discard / Cancel prompt. **Continue** on the lesson that is already open only goes back to it: your debug session, breakpoints and unsaved edits stay.
 - **Returning to your project:** Click **Lessons** in the header and then **Back to `<folder>`** to reopen the project you were working on before starting a lesson.
@@ -16,7 +16,7 @@ Click **Learn** in the toolbar (or run **Open Lessons (Learn)** from the Command
 
 ## Sources and further reading
 
-The last step of every lesson lists the public references that informed it, along with author, license, URL, and a **Copy link** button.
+The last step of every lesson lists the public references that informed it, along with author, license, URL, and a **Copy link** button. A lesson adapted from someone else's work also puts that work's license notice in the lesson folder, such as `EXERCISM-LICENSE.txt` in the practice exercises.
 
 ## Predictions, highlights, and panel callouts
 

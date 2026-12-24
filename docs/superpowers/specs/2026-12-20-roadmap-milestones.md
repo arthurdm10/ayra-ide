@@ -224,6 +224,10 @@ Depends only on shipped milestones. Plan: [2026-12-23-trace-table.md](../plans/2
 Depends only on shipped milestones. Plan: [2026-12-24-clang-backend.md](../plans/2026-12-24-clang-backend.md).
 * **Clang (`clang`):** builds, runs and debugs GAS-syntax sources with LLVM's assembler when chosen, with correct lines for included files and a warning where Clang and GAS read a constant differently. It prepares the macOS half of Milestone 12, where Clang is the system assembler.
 
+### Milestone 17: Numbers and Bits `[complete 2026-12-24]`
+Depends only on Milestone 13. Plan: [2026-12-24-numbers-and-bits.md](../plans/2026-12-24-numbers-and-bits.md), which also lists the five levels that follow.
+* **A second lesson pack:** four small lessons on signed and unsigned numbers, sizes, masks and shifts, and division, then three practice exercises adapted from Exercism.
+
 ---
 
 ## Parked

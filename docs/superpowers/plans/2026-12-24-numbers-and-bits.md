@@ -59,7 +59,7 @@ Sample, the start of lesson 4's crash step:
 ## Changes to the IDE
 
 1. **Pack headings in the Learn tab.** Keep the pack titles that `LoadEmbedded` returns, add `PackTitle` to `LessonSummary`, and draw a heading where the pack changes. Colours and fonts come from the theme.
-2. **Exercism's MIT notice.** Each practice exercise carries `EXERCISM-LICENSE.txt` in its lesson folder, so the notice ships inside the app and is copied next to the learner's files. The loader rejects a lesson with an `adapted` source and no `*-LICENSE.txt`.
+2. **Exercism's MIT notice.** Each practice exercise carries `EXERCISM-LICENSE.txt` in its variant folder (`gas/`), so the notice ships inside the app and is copied next to the learner's files. The loader rejects a lesson with an `adapted` source and a variant without a `*-LICENSE.txt`.
 
 There are no new check kinds, no schema change and no new dependency. The directory is `level-1-numbers-bits`, which sorts after `first-steps` and leaves room for later levels. The pack ID is `numbers-bits`.
 
@@ -70,12 +70,12 @@ Facts come from the Intel manual, the GAS manual and the Linux `signal(7)` page.
 ## Tasks
 
 - [x] **1. Pack headings.** Failing test first: the catalog exposes both pack titles, and the Learn tab draws each heading once.
-- [ ] **2. Licence check in the loader.** Failing test first, in `TestLoadRejects`.
+- [x] **2. Licence check in the loader.** Failing test first, in `TestLoadRejects`.
 - [x] **3. Lessons 1 and 2.** Programs and tests first, then the text.
 - [x] **4. Lessons 3 and 4.**
-- [ ] **5. Practice 5 to 7.**
-- [ ] **6. Clang coverage.** Run `TestBuiltinLessonsGrade` with GAS and Clang for every `gas` variant.
-- [ ] **7. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and the roadmap entry.
+- [x] **5. Practice 5 to 7.**
+- [x] **6. Clang coverage.** Run `TestBuiltinLessonsGrade` with GAS and Clang for every `gas` variant.
+- [x] **7. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and the roadmap entry.
 
 ## Done when
 

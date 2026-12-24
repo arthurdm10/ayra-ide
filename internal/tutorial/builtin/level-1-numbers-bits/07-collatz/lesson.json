@@ -1,0 +1,55 @@
+{
+  "id": "collatz",
+  "title": "Practice: Collatz steps",
+  "summary": "Follow a number down to 1 and count the steps.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@collatz"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "Deal with numbers below 1 first. After that the loop has one exit, when rdi is 1.",
+        "Each time around the loop adds 1 to rax and then does one of two things to rdi. To see which, copy rdi to rcx and apply the mask to the copy.",
+        "Even is shr rdi, 1. Odd is imul rdi, rdi, 3 and then add rdi, 1. Both jump back to the check for 1."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all six numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The numbers from 12 are 12, 6, 3, 10, 5, 16, 8, 4, 2, 1. Find the first one where rdi differs."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: collatz-conjecture",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/collatz-conjecture",
+      "archived": "https://web.archive.org/web/20240908081001/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/collatz-conjecture",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-24",
+      "used_for": "The rules and the six test inputs. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

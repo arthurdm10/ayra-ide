@@ -1,0 +1,56 @@
+{
+  "id": "leap-year",
+  "title": "Practice: Leap year",
+  "summary": "Write a function that decides whether a year is a leap year.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@leap"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "Ask about 100 first. That one remainder tells you whether the year is a century, and so which rule you need.",
+        "A century is a leap year when 400 divides it. Any other year is one when 4 divides it. Each check is a div with rdx set to 0 before it, or a mask with 3 for the 4.",
+        "After the div by 100, rax holds the year divided by 100. If the remainder is 0, you can put rax in place of the year, because 400 divides a century exactly when 4 divides that number."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all nine years",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Find the first failing year in the table on the task page and follow it by hand. Which question does your code ask first?",
+        "A div overwrites rax and rdx. Load the year from rdi and set rdx to 0 again before the next one."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: leap",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/leap",
+      "archived": "https://web.archive.org/web/20240908081004/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/leap",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-24",
+      "used_for": "The task and the nine test years. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

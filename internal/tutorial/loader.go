@@ -114,6 +114,9 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 		return Lesson{}, err
 	}
 	l.Variants = variants
+	if err := requireLicenseFiles(lessonPath, l); err != nil {
+		return Lesson{}, err
+	}
 
 	seenSteps := make(map[string]bool, len(l.Steps))
 	for i := range l.Steps {
@@ -193,6 +196,25 @@ func validateSources(lessonPath string, sources []Source) error {
 		}
 		if src.Adapted && strings.Contains(strings.ToLower(src.License), "all rights reserved") {
 			return fmt.Errorf("%s: sources[%d].adapted: cannot adapt source with %q license", lessonPath, i, src.License)
+		}
+	}
+	return nil
+}
+
+// requireLicenseFiles checks that a lesson adapted from someone else's work
+// carries that work's notice in every variant folder, which is what the
+// learner receives a copy of.
+func requireLicenseFiles(lessonPath string, l Lesson) error {
+	if !slices.ContainsFunc(l.Sources, func(s Source) bool { return s.Adapted }) {
+		return nil
+	}
+	for _, v := range l.Variants {
+		found := false
+		for name := range v.Files {
+			found = found || !strings.Contains(name, "/") && strings.HasSuffix(name, "-LICENSE.txt")
+		}
+		if !found {
+			return fmt.Errorf("%s: an adapted source needs its notice in %s/*-LICENSE.txt", lessonPath, v.Syntax)
 		}
 	}
 	return nil
