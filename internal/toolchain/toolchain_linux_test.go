@@ -165,6 +165,91 @@ func TestNewLinuxBackends(t *testing.T) {
 			t.Fatalf("NewLinuxBackends returned unavailable backend %q", b.Kind())
 		}
 	}
+	if (toolchain.ClangBackend{}).Available() {
+		if last := backends[len(backends)-1].Kind(); last != toolchain.KindClang {
+			t.Fatalf("last backend = %q, want clang: it is never a default", last)
+		}
+	}
+}
+
+// buildClang builds req with Clang and fails the test when the build fails.
+func buildClang(t *testing.T, req toolchain.BuildRequest) *toolchain.BuildResult {
+	t.Helper()
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	br, err := backend.Build(t.Context(), req)
+	if br != nil {
+		t.Cleanup(func() { _ = br.Cleanup() })
+	}
+	if err != nil {
+		t.Fatalf("ClangBackend.Build failed: %v\nlog:\n%s", err, buildLog(br))
+	}
+	return br
+}
+
+func TestClangBackendBuildAndRun(t *testing.T) {
+	start, _ := toolchain.TemplateByID("gas-start")
+	libc, _ := toolchain.TemplateByID("gas-main")
+	onDisk := func(name, src string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	tests := []struct {
+		name     string
+		req      toolchain.BuildRequest
+		wantExit int
+	}{
+		{"gas-start", toolchain.BuildRequest{Source: start.Source}, 15},
+		{"gas-main", toolchain.BuildRequest{Source: libc.Source, LinkLibc: true}, 0},
+		{"no C preprocessor for .S", toolchain.BuildRequest{
+			SourcePath: onDisk("x.S", "# if this were C, cpp would fail\n"+start.Source),
+		}, 15},
+		{"GAS syntax in .asm", toolchain.BuildRequest{SourcePath: onDisk("x.asm", start.Source)}, 15},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			br := buildClang(t, tt.req)
+			if br.Assembler != toolchain.KindClang || br.ListingPath != "" {
+				t.Errorf("Assembler = %q, ListingPath = %q, want clang and no listing", br.Assembler, br.ListingPath)
+			}
+			rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rr.TimedOut || rr.ExitCode != tt.wantExit || rr.Stdout != "Hello from x86-64 Assembly!\n" {
+				t.Fatalf("got %+v, want exit code %d and the greeting", rr, tt.wantExit)
+			}
+		})
+	}
+}
+
+func TestClangBuildError(t *testing.T) {
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: "bad eax\n"})
+	if err == nil {
+		_ = br.Cleanup()
+		t.Fatal("Build accepted an unknown instruction")
+	}
+	if br == nil || br.WorkDir != "" {
+		t.Fatalf("got %+v, want a result with an empty WorkDir", br)
+	}
+	first, _, _ := strings.Cut(br.BuildLog, "\n")
+	got, ok := toolchain.ParseDiagnostic(first)
+	want := toolchain.Diagnostic{
+		File: br.SourcePath, Line: 1, Col: 1,
+		Severity: toolchain.SeverityError, Message: "invalid instruction mnemonic 'bad'",
+	}
+	if !ok || got != want {
+		t.Fatalf("ParseDiagnostic(%q) = %+v, %v, want %+v", first, got, ok, want)
+	}
 }
 
 func TestGASBuildStartAndMainTemplates(t *testing.T) {

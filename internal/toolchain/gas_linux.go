@@ -36,11 +36,13 @@ func (GASBackend) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 }
 
 // NewLinuxBackends returns all Linux x86-64 toolchain backends currently
-// available on PATH, checked in preferred order (GAS, then NASM).
+// available on PATH in preferred order. Clang comes last because it is only used
+// when asked for.
 func NewLinuxBackends() []Backend {
 	candidates := []Backend{
 		GASBackend{},
 		NASMBackend{},
+		ClangBackend{},
 	}
 	available := make([]Backend, 0, len(candidates))
 	for _, b := range candidates {
@@ -183,10 +185,15 @@ func buildELF64(
 
 // listingArgs are the assembler flags that write a listing to path.
 // --listing-lhs-width=4 and --listing-cont-lines=8 make GAS print up to 16
-// bytes per row and 8 continuation rows (144 bytes per source line).
+// bytes per row and 8 continuation rows (144 bytes per source line). Clang has no
+// listing option.
 func listingArgs(kind Kind, path string) []string {
-	if kind == KindNASM {
+	switch kind {
+	case KindNASM:
 		return []string{"-l", path}
+	case KindClang:
+		return nil
+	default:
+		return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8"}
 	}
-	return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8"}
 }

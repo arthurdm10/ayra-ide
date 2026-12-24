@@ -25,15 +25,15 @@ func TestDoctorOrder(t *testing.T) {
 	var names, optional []string
 	for _, st := range Doctor(context.Background()) {
 		names = append(names, st.Name)
-		if st.Optional {
+		if st.OptionalFor != "" {
 			optional = append(optional, st.Name)
 		}
 	}
-	if want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "rr"}; !slices.Equal(names, want) {
+	if want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr"}; !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
 	}
-	if !slices.Equal(optional, []string{"rr"}) {
-		t.Fatalf("optional = %v, want only rr", optional)
+	if !slices.Equal(optional, []string{"clang", "rr"}) {
+		t.Fatalf("optional = %v, want clang and rr", optional)
 	}
 }
 

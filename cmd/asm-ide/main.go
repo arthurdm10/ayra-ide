@@ -55,8 +55,8 @@ func runDoctor(w io.Writer) int {
 	code := 0
 	for _, st := range toolchain.Doctor(context.Background()) {
 		if st.Err != nil {
-			if st.Optional && st.Path == "" {
-				_, _ = fmt.Fprintf(w, "opt     %s  not installed (needed only for Record and Replay)\n", st.Name)
+			if st.OptionalFor != "" && st.Path == "" {
+				_, _ = fmt.Fprintf(w, "opt     %s  not installed (needed only for %s)\n", st.Name, st.OptionalFor)
 				continue
 			}
 			code = 1

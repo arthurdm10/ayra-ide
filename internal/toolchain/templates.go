@@ -52,7 +52,7 @@ sum_loop:
     mov rax, 1
     mov rdi, 1
     lea rsi, [rip + msg]
-    mov rdx, len
+    mov rdx, OFFSET len     # without OFFSET, Clang would read memory at address len
     syscall
 
     pop rdi                 # exit code = 15 (0x0F)

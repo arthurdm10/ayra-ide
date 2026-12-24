@@ -33,8 +33,8 @@ func TestDoctorReportsBrokenTool(t *testing.T) {
 	}
 }
 
-// TestDoctorOptionalToolDoesNotFail: rr is only needed for Record and Replay,
-// so its absence is reported without failing the check.
+// TestDoctorOptionalToolDoesNotFail: one feature each needs clang and rr, so
+// their absence is reported without failing the check.
 func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	dir := t.TempDir()
 	for _, tool := range []string{"as", "ld", "objdump", "gcc", "gdb", "nasm"} {
@@ -48,7 +48,12 @@ func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	if code := runDoctor(&out); code != 0 {
 		t.Fatalf("exit code = %d, want 0: %s", code, out.String())
 	}
-	if want := "opt     rr  not installed (needed only for Record and Replay)\n"; !strings.Contains(out.String(), want) {
-		t.Errorf("output %q lacks %q", out.String(), want)
+	for _, want := range []string{
+		"opt     clang  not installed (needed only for the Clang assembler)\n",
+		"opt     rr  not installed (needed only for Record and Replay)\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q lacks %q", out.String(), want)
+		}
 	}
 }

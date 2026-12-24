@@ -30,8 +30,9 @@ type Kind string
 
 // Supported x86-64 assembler kinds.
 const (
-	KindGAS  Kind = "gas"
-	KindNASM Kind = "nasm"
+	KindGAS   Kind = "gas"
+	KindNASM  Kind = "nasm"
+	KindClang Kind = "clang" // GAS syntax, assembled by LLVM
 )
 
 // BuildRequest describes the assembly source, include search directories,
@@ -62,7 +63,8 @@ type BuildResult struct {
 	BuildLog   string
 	BuildTime  time.Duration
 	// ListingPath is the assembler listing inside WorkDir, which ParseListing
-	// turns into per-line machine-code bytes. It is empty when the build failed.
+	// turns into per-line machine-code bytes. It is empty when the build failed
+	// and for Clang, which writes no listing.
 	ListingPath string
 }
 

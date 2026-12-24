@@ -48,6 +48,28 @@ func TestParseDiagnostic(t *testing.T) {
 			want: Diagnostic{File: "a.asm", Line: 3, Col: 9, Severity: SeverityError, Message: "x"},
 		},
 		{
+			name: "clang error",
+			line: "b.s:2:11: error: unknown token in expression",
+			ok:   true,
+			want: Diagnostic{File: "b.s", Line: 2, Col: 11, Severity: SeverityError, Message: "unknown token in expression"},
+		},
+		{
+			name: "clang warning",
+			line: "b.s:2:1: warning: w",
+			ok:   true,
+			want: Diagnostic{File: "b.s", Line: 2, Col: 1, Severity: SeverityWarning, Message: "w"},
+		},
+		{
+			name: "clang source excerpt",
+			line: "mov eax, [",
+			ok:   false,
+		},
+		{
+			name: "clang caret",
+			line: "          ^",
+			ok:   false,
+		},
+		{
 			name: "ld undefined reference",
 			line: "/w/link.s:3:(.text+0x1): undefined reference to `nothere'",
 			ok:   true,
