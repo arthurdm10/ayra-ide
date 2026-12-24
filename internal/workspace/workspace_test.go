@@ -802,3 +802,20 @@ func TestProjectConfigTestsDir(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeProjectAssembler(t *testing.T) {
+	tests := []struct {
+		in, want string
+		warns    bool
+	}{
+		{"CLANG", "clang", false},
+		{"nasm", "nasm", false},
+		{"fasm", "", true},
+	}
+	for _, tt := range tests {
+		got, warnings := workspace.NormalizeProjectConfig(t.TempDir(), workspace.ProjectConfig{Assembler: tt.in})
+		if got.Assembler != tt.want || (len(warnings) > 0) != tt.warns {
+			t.Errorf("assembler %q: got %q, warnings %q, want %q, warning %v", tt.in, got.Assembler, warnings, tt.want, tt.warns)
+		}
+	}
+}

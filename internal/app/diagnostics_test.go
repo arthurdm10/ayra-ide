@@ -153,6 +153,33 @@ func TestReportBuildListsBeginnerMistakes(t *testing.T) {
 	}
 }
 
+// TestReportBuildWarnsAboutClangMemoryConstants: only Clang reads the constant
+// as an address, so the same source gets no warning from a GAS build.
+func TestReportBuildWarnsAboutClangMemoryConstants(t *testing.T) {
+	const src = ".intel_syntax noprefix\n.data\nmsg: .ascii \"abcd\"\nlen = . - msg\n.text\n.global _start\n_start:\n    mov rdx, len\n    jmp _start\n"
+	for kind, want := range map[toolchain.Kind]bool{toolchain.KindClang: true, toolchain.KindGAS: false} {
+		t.Run(string(kind), func(t *testing.T) {
+			ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+			ctrl.UpdateTabContent("main.s", src)
+			binPath := filepath.Join(t.TempDir(), "prog")
+			if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+				return &toolchain.BuildResult{Assembler: kind, SourcePath: filepath.Join(root, "main.s"), BinaryPath: binPath}, nil
+			}
+			snap := runBuildAndWait(t, ctrl)
+			got := slices.ContainsFunc(snap.Diagnostics, func(d Diagnostic) bool {
+				return d.DocID == "main.s" && d.Line == 8 && d.Col == 14 &&
+					d.Severity == toolchain.SeverityWarning && strings.Contains(d.Message, "OFFSET len")
+			})
+			if got != want {
+				t.Fatalf("warning shown = %v, want %v: %+v", got, want, snap.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestNextDiagnosticWrapsAndSkipsUnmapped(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 

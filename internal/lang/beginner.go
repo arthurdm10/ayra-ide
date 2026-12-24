@@ -13,8 +13,9 @@ const (
 
 // Mistake is one straight-line beginner-mistake warning found in source code.
 type Mistake struct {
-	Line    int // 1-based
-	Col     int // 1-based
+	DocID   string // where it is; "" for the document that was asked about
+	Line    int    // 1-based
+	Col     int    // 1-based
 	Message string
 }
 

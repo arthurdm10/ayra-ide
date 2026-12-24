@@ -118,7 +118,7 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 	hasRoot := strings.TrimSpace(root) != ""
 
 	asm := strings.ToLower(strings.TrimSpace(out.Assembler))
-	if asm != "" && asm != "gas" && asm != "nasm" {
+	if asm != "" && asm != "gas" && asm != "nasm" && asm != "clang" {
 		warnings = append(warnings, fmt.Sprintf("unsupported assembler %q in %s; ignoring", out.Assembler, ProjectFileName))
 		asm = ""
 	}

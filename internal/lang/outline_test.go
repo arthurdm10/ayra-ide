@@ -307,3 +307,21 @@ func TestSplitClangStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestCompleteOffersGASDirectivesForClang(t *testing.T) {
+	t.Parallel()
+	src := ".intel_syntax noprefix\n"
+	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil)
+	labels := func(prefix string) (out []string) {
+		for _, it := range idx.Complete("main.s", len(src), prefix, lang.SyntaxIntel, "clang") {
+			out = append(out, it.Label)
+		}
+		return out
+	}
+	if got := labels(".glo"); !slices.Contains(got, ".globl") {
+		t.Errorf("completions for .glo = %q, want .globl", got)
+	}
+	if got := labels("%ma"); slices.Contains(got, "%macro") {
+		t.Errorf("completions for %%ma = %q, want no NASM directive", got)
+	}
+}

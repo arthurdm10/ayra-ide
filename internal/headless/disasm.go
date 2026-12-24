@@ -16,7 +16,7 @@ import (
 // DisasmOptions describes one disassembly.
 type DisasmOptions struct {
 	Path      string // ELF file, or assembly source file to build first
-	Assembler string // "gas", "nasm", or "" to choose by extension; unused for ELF
+	Assembler string // "gas", "nasm", "clang", or "" to choose by extension; unused for ELF
 	Syntax    string // "intel" (default) or "att"
 	Symbol    string // only from this symbol up to the next one; "" for everything
 	Format    string // "json" (default) or "text"

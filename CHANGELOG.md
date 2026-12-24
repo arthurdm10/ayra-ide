@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Clang as a third assembler for GAS-syntax sources: choose it with **Switch Assembler**, `"assembler": "clang"` or `--assembler clang`. A Clang build warns about constants such as `len = . - msg` that Clang reads as a memory address where GAS uses the number. `--doctor` lists `clang` as optional. See `docs/configuration.md`.
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.
 - Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
 - The live disassembly has a selected instruction, moved by a click or `Up` / `Down` and reset to the current instruction at each stop.

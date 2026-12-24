@@ -3237,3 +3237,26 @@ func TestToggleABICheckSilences(t *testing.T) {
 		t.Fatalf("%d [abi] lines logged while the checker is off", n)
 	}
 }
+
+func TestCycleAssemblerReachesClang(t *testing.T) {
+	tmp := t.TempDir()
+	var backends []toolchain.Backend
+	for _, kind := range []toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM, toolchain.KindClang} {
+		backends = append(backends, &fakeBackend{kind: kind, available: true, baseDir: tmp})
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", backends, nil, nil)
+	defer ctrl.Close()
+
+	for _, want := range []toolchain.Kind{toolchain.KindNASM, toolchain.KindClang} {
+		if got, ok := ctrl.CycleAssembler(); !ok || got != want {
+			t.Fatalf("CycleAssembler() = %q, %v, want %q", got, ok, want)
+		}
+	}
+	snap := ctrl.Snapshot()
+	if snap.Tabs[0].Title != "main.s" || snap.ActiveContent != toolchain.DefaultSource(toolchain.KindGAS) {
+		t.Errorf("scratch tab on Clang is %q, want main.s with the GAS starter", snap.Tabs[0].Title)
+	}
+	if got, ok := ctrl.CycleAssembler(); !ok || got != toolchain.KindGAS {
+		t.Fatalf("CycleAssembler() = %q, %v, want gas", got, ok)
+	}
+}

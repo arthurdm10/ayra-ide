@@ -350,7 +350,7 @@ func Normalize(cfg Config) Config {
 	}
 
 	asm := strings.ToLower(strings.TrimSpace(out.Toolchain.DefaultAssembler))
-	if asm != "gas" && asm != "nasm" {
+	if asm != "gas" && asm != "nasm" && asm != "clang" {
 		asm = def.Toolchain.DefaultAssembler
 	}
 	out.Toolchain.DefaultAssembler = asm

@@ -14,6 +14,8 @@ func TestDetectSyntaxFlavor(t *testing.T) {
 		{name: "nasm plain intel", src: "mov rax, 1\n", assembler: "nasm", want: SyntaxIntel},
 		{name: "nasm ignores att markers", src: "movq $1, %rax\n", assembler: "nasm", want: SyntaxIntel},
 		{name: "nasm ignores att directive", src: ".att_syntax prefix\nmovq $1, %rax\n", assembler: "nasm", want: SyntaxIntel},
+		{name: "clang defaults to att", src: "mov rax, 1\n", assembler: "clang", want: SyntaxATT},
+		{name: "clang intel directive", src: ".intel_syntax noprefix\nmov rax, 1\n", assembler: " Clang ", want: SyntaxIntel},
 		{name: "nasm normalized case and space", src: "movq $1, %rax\n", assembler: "  NASM ", want: SyntaxIntel},
 		{name: "gas intel_syntax noprefix", src: ".intel_syntax noprefix\nmov rax, 1\n", assembler: "gas", want: SyntaxIntel},
 		{name: "gas intel_syntax uppercase", src: ".INTEL_SYNTAX noprefix\nmov rax, 1\n", assembler: "gas", want: SyntaxIntel},

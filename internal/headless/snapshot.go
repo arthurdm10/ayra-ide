@@ -23,7 +23,7 @@ const defaultSnapshotTimeout = 10 * time.Second
 // SnapshotOptions describes one headless debug run.
 type SnapshotOptions struct {
 	Path      string        // assembly source file
-	Assembler string        // "gas", "nasm", or "" to choose by extension
+	Assembler string        // "gas", "nasm", "clang", or "" to choose by extension
 	Breaks    []int         // 1-based lines in Path
 	Steps     int           // single steps after the stop
 	UntilExit bool          // run to the entry of exit/exit_group

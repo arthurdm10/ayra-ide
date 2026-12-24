@@ -92,7 +92,7 @@ func (h *HexBytes) UnmarshalJSON(b []byte) error {
 // outside the window consume.
 type HeadlessSnapshot struct {
 	Schema      int                  `json:"schema"`
-	Assembler   string               `json:"assembler"` // "gas" or "nasm"
+	Assembler   string               `json:"assembler"` // "gas", "nasm" or "clang"
 	Syntax      string               `json:"syntax"`    // "intel" or "att"
 	State       string               `json:"state"`     // "idle", "starting", "stopped", "running"
 	Status      string               `json:"status"`    // status-bar text

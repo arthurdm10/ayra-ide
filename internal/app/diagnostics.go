@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -74,6 +75,9 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		idx := c.WorkspaceIndex()
 		unreferenced = idx.UnreferencedLabels(plan.DocID)
 		mistakes = idx.BeginnerMistakes(plan.DocID)
+		if br != nil && br.Assembler == toolchain.KindClang {
+			mistakes = append(mistakes, idx.ClangMemoryConstants(plan.DocID)...)
+		}
 	}
 
 	c.mu.Lock()
@@ -140,8 +144,9 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		logLines = append(logLines, row)
 	}
 	for _, m := range mistakes {
-		row := fmt.Sprintf("%s:%d: %s: %s", c.displayNameForDocLocked(plan.DocID, plan.DocID), m.Line, toolchain.SeverityWarning, m.Message)
-		diags = append(diags, Diagnostic{DocID: plan.DocID, Line: m.Line, Col: m.Col, Severity: toolchain.SeverityWarning, Message: m.Message, Row: row})
+		docID := cmp.Or(m.DocID, plan.DocID)
+		row := fmt.Sprintf("%s:%d: %s: %s", c.displayNameForDocLocked(docID, docID), m.Line, toolchain.SeverityWarning, m.Message)
+		diags = append(diags, Diagnostic{DocID: docID, Line: m.Line, Col: m.Col, Severity: toolchain.SeverityWarning, Message: m.Message, Row: row})
 		logLines = append(logLines, row)
 	}
 

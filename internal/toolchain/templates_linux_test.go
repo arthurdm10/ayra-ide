@@ -58,6 +58,9 @@ func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
 			if got := idx.BeginnerMistakes(tpl.DefaultFile); len(got) > 0 {
 				t.Fatalf("template %q produced beginner mistakes: %+v", tpl.ID, got)
 			}
+			if got := idx.ClangMemoryConstants(tpl.DefaultFile); len(got) > 0 {
+				t.Fatalf("template %q would misbehave with Clang: %+v", tpl.ID, got)
+			}
 		})
 	}
 	matches, err := filepath.Glob(filepath.Join("..", "tutorial", "builtin", "first-steps", "*", "gas", "solution", "main.s"))

@@ -162,6 +162,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
 - **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
 
+## The Clang constant warning is a heuristic
+
+- **Where:** `internal/lang/clang.go` (`ClangMemoryConstants`).
+- **What was done (Milestone 16):** a Clang build warns where an Intel-syntax operand uses a constant computed from positions (`len = . - msg`), which Clang reads as an address and GAS as a number.
+- **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions and does not see constants that a macro defines, constants passed as macro arguments, or files outside the workspace.
+- **Upgrade path:** compare the assembled operand with the source, or drop the warning if Clang starts treating these constants as numbers.
+
 ## Lesson step and objective IDs are progress keys
 
 - **Where:** `internal/tutorial/progress.go` (`LessonProgress.Passed`, `LessonProgress.Predictions`), `internal/app/tutorial_actions.go`.

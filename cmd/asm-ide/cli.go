@@ -41,7 +41,7 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	grade := fs.Bool("grade", false, "run every program in DIR against the --tests cases")
 	tests := fs.String("tests", "", "testcase `directory` for --grade")
 	dump := fs.Bool("dump", false, "add each case's final registers and memory to the grade report")
-	assembler := fs.String("assembler", "", "gas or nasm (default: by file extension)")
+	assembler := fs.String("assembler", "", "gas, nasm or clang (default: by file extension)")
 	breaks := fs.String("break", "", "comma-separated breakpoint `lines`")
 	steps := fs.Int("steps", 0, "single instructions to step")
 	untilExit := fs.Bool("until-exit", false, "run to the entry of exit")

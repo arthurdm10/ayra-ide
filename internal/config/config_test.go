@@ -540,3 +540,15 @@ func TestDebugAnnotationsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeAssembler(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{" Clang ", "clang"}, {"NASM", "nasm"}, {"gas", "gas"}, {"unknown", "gas"},
+	} {
+		cfg := DefaultConfig()
+		cfg.Toolchain.DefaultAssembler = tt.in
+		if got := Normalize(cfg).Toolchain.DefaultAssembler; got != tt.want {
+			t.Errorf("DefaultAssembler %q normalized to %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

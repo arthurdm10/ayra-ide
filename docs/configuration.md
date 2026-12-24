@@ -162,7 +162,7 @@ Changes apply on the same frame and save atomically to `config.json`:
 
 | Key | Type | Default | Valid Values / Bounds | Description |
 | --- | --- | --- | --- | --- |
-| `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). |
+| `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"`, `"clang"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). |
 | `run_timeout_sec` | `int` | `5` | `[0, 120]` | Maximum execution time in seconds for assembled programs launched via Run. It also limits a Record and Replay recording, typing time included. `0` means no limit, so a program waiting for input is not killed; Stop ends it, and Interrupt sends `Ctrl+C`. |
 
 Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. Set `run_timeout_sec` to `0` for programs that wait for input.
@@ -220,9 +220,9 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `assembler` | `string` | `""` (inherit) | `"gas"` or `"nasm"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
+| `assembler` | `string` | `""` (inherit) | `"gas"`, `"nasm"` or `"clang"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
 | `entry_file` | `string` | `""` | Workspace-relative path to the main source file. Opened on folder load (when no specific file is targeted) and built automatically when an `.inc` header tab is active (using its open buffer if dirty). |
-| `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as` or `nasm` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
+| `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as`, `nasm` or `clang` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
 | `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run`, `Run Testcases` and the debugger (preserved verbatim, including empty strings). |
 | `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
@@ -240,6 +240,10 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 ### IDE-Owned Build Defaults & Starter Templates
 
 * **GAS (`gas`):** `as --64 -g`
+* **Clang (`clang`):** `clang -c -x assembler --target=x86_64-linux-gnu -g`, linked with `ld` or `gcc` like GAS. It reads GAS syntax and is used only when you choose it; no file extension selects it.
+  * `extra_asm_flags` must be flags Clang accepts. GAS-only ones such as `--noexecstack` fail the build with Clang's own error.
+  * Clang builds show no machine-code bytes beside the source, because Clang writes no listing.
+  * In Intel syntax, Clang reads a constant computed from positions, such as `len = . - msg`, as a memory address: `mov rdx, len` loads from address `len`, where GAS loads the number, and the program usually crashes. Write `mov rdx, OFFSET len`, which means the number in both. A Clang build shows a warning on each such line it finds.
 * **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
   * Breakpoints inside `%include` files need NASM 2.16 or newer. NASM 2.15 (for example Ubuntu 22.04's package) writes no line table for included files, so the debugger cannot resolve them; breakpoints in the main `.asm` file work either way.
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.

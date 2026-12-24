@@ -16,12 +16,12 @@ const (
 )
 
 // DetectSyntaxFlavor infers whether src uses Intel or AT&T syntax for the
-// active assembler (typically "gas" or "nasm"; case-insensitive, surrounding
+// active assembler ("gas", "nasm" or "clang"; case-insensitive, surrounding
 // space ignored).
 //
 // NASM only accepts Intel syntax, so it always yields SyntaxIntel. Otherwise
-// the last ".intel_syntax" or ".att_syntax" directive wins, mirroring how GAS
-// switches modes mid-file. Without a directive, GAS falls back to its AT&T
+// the last ".intel_syntax" or ".att_syntax" directive wins, mirroring how GAS and
+// Clang switch modes mid-file. Without a directive, both fall back to their AT&T
 // default; for unknown assemblers the presence of '%' registers or '$'
 // immediates selects SyntaxATT. Only numeric immediates ($1, $0x10) count as
 // markers; symbolic ones such as $msg are not tokenized and are ignored. Comments and string literals are skipped by
@@ -72,9 +72,19 @@ func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
 	return defaultFlavor(asm, attMarker)
 }
 
+// usesGASSyntax reports whether assembler reads GAS directives and operand
+// syntax. Case and surrounding space are ignored.
+func usesGASSyntax(assembler string) bool {
+	switch strings.ToLower(strings.TrimSpace(assembler)) {
+	case "gas", "clang":
+		return true
+	}
+	return false
+}
+
 // defaultFlavor picks the flavor when src contains no syntax directive.
 func defaultFlavor(asm string, attMarker bool) SyntaxFlavor {
-	if asm == "gas" || attMarker {
+	if usesGASSyntax(asm) || attMarker {
 		return SyntaxATT
 	}
 	return SyntaxIntel

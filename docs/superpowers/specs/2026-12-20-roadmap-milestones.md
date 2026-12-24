@@ -220,6 +220,10 @@ Depends only on shipped milestones, so it can move earlier. Plan: [2026-12-22-mi
 Depends only on shipped milestones. Plan: [2026-12-23-trace-table.md](../plans/2026-12-23-trace-table.md).
 * **Trace This Line:** a table with one row per pass over a source line and a column per register, flag or memory operand, read just before the line runs and without stopping the program.
 
+### Milestone 16: Clang Backend `[complete 2026-12-24]`
+Depends only on shipped milestones. Plan: [2026-12-24-clang-backend.md](../plans/2026-12-24-clang-backend.md).
+* **Clang (`clang`):** builds, runs and debugs GAS-syntax sources with LLVM's assembler when chosen, with correct lines for included files and a warning where Clang and GAS read a constant differently. It prepares the macOS half of Milestone 12, where Clang is the system assembler.
+
 ---
 
 ## Parked

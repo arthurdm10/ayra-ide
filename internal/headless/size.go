@@ -12,7 +12,7 @@ import (
 // SizeOptions describes one size report.
 type SizeOptions struct {
 	Path      string // assembly source file
-	Assembler string // "gas", "nasm", or "" to choose by extension
+	Assembler string // "gas", "nasm", "clang", or "" to choose by extension
 	Format    string // "json" (default) or "text"
 }
 

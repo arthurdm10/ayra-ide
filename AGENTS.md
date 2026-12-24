@@ -25,7 +25,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 3. **Manual Wiring Only:**
    - Wire concrete backends (`toolchain.Backend`, `debug.Engine`) manually in `cmd/asm-ide/main.go`, bundled in `headless.Deps` and shared between CLI modes and the Gio UI. Do not introduce DI frameworks.
 4. **Cross-Platform Seams:**
-   - V1 targets Linux x86-64 (ELF64, GAS/NASM + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain`, `internal/debug`, and `internal/pty` (using `_linux.go` / `_other.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
+   - V1 targets Linux x86-64 (ELF64, GAS/NASM/Clang + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain`, `internal/debug`, and `internal/pty` (using `_linux.go` / `_other.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
 5. **One Quote Scanner:**
    - Source-text features (format, rename, lint, hover, completion) must use the dialect-aware `quoteScanner` in `internal/lang/outline.go`. NASM processes backslash escapes only inside backtick strings; GAS treats `\"` as an escaped quote.
 
@@ -54,10 +54,10 @@ make test-fast      # every test once, slow packages in parallel shards; RACE=1 
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
 make vet            # go vet -tags novulkan ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
-make ci             # build, vet, lint, doctor, -race -count=1 (skips fail), display-less --grade smoke check
+make ci             # build, vet, lint, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
-./asm-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional rr) availability and versions
+./asm-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
 ```
 
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.

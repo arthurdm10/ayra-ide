@@ -9,7 +9,7 @@ asm-ide --size --format text prog.s                          # section and symbo
 asm-ide --disasm --symbol _start --format text prog.s        # static disassembly
 ```
 
-`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm` overrides that.
+`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. Clang is used only when asked for.
 
 Results go to stdout and messages to stderr.
 
@@ -49,7 +49,7 @@ The exit code is `1` when the build or launch fails, the run times out, the prog
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `schema` | number | Schema version |
-| `assembler` | string | `gas` or `nasm` |
+| `assembler` | string | `gas`, `nasm` or `clang` |
 | `syntax` | string | `intel` or `att` |
 | `state` | string | `idle`, `starting`, `stopped` or `running` |
 | `status` | string | Status-bar text |

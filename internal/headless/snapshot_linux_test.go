@@ -436,3 +436,16 @@ func TestSessionOpenRefusesELF(t *testing.T) {
 		t.Fatalf("the binary was analyzed: %+v %v", st.Analysis, st.Logs)
 	}
 }
+
+func TestRunSnapshotClangOnlyWhenAsked(t *testing.T) {
+	if !(toolchain.ClangBackend{}).Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	path := writeSource(t, "p.s", addProg)
+	for asked, want := range map[string]string{"clang": "clang", "": "gas"} {
+		h, code := runJSON(t, SnapshotOptions{Path: path, Assembler: asked, Breaks: []int{6}})
+		if code != 0 || h.Assembler != want || h.State != "stopped" || h.Line != 6 {
+			t.Errorf("Assembler %q: exit %d, %+v, want %s stopped at line 6", asked, code, h, want)
+		}
+	}
+}

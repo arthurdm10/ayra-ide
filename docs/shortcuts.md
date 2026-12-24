@@ -70,7 +70,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Cycle SIMD Lane Format | `simd.cycleFormat` |
 | — | — | Copy SIMD Registers as Text | `simd.copy` |
 | `Ctrl+Shift+P` | `Ctrl+Shift+A` | Command Palette | `palette.open` |
-| — | — | Switch Assembler (GAS/NASM) | `toolchain.cycleAssembler` |
+| — | — | Switch Assembler (GAS/NASM/Clang) | `toolchain.cycleAssembler` |
 | — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |
 | — | — | Move Disassembly to/from Main Panel | `view.toggleDisasmMain` |
 | — | — | Cycle Register Format | `inspector.cycleFormat` |
