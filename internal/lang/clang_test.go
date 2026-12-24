@@ -61,7 +61,15 @@ f:
 		{"lea rdx, len", ""},
 		{"jmp len", ""},
 		{"call len", ""},
-		{"PRINT_DEC len", ""},
+		{"PRINT_STRING len", ""},
+		{"other_macro len", ""},
+		{"mov al, [len]", ""},
+		{"mov al, [rbp+len-8]", ""},
+		{"mov al, [rbp-8+len]", ""},
+		{"mov al, [rbp-(8-len)]", ""},
+		{"mov al, [rcx*8+len]", ""},
+		{"mov al, [rbp-N]", ""},
+		{"mov al, [rbp-8][len]", ""},
 		{".quad len", ""},
 		{"# mov rdx, len", ""},
 		{"/* mov rdx, len */", ""},
@@ -82,8 +90,8 @@ f:
 			}
 			col := strings.Index(tt.insn, tt.want) + 1
 			if len(got) != 1 || got[0].Line != 18 || got[0].Col != col || got[0].DocID != "main.s" ||
-				!strings.Contains(got[0].Message, "`OFFSET "+tt.want+"`") {
-				t.Fatalf("got %+v, want one warning at 18:%d suggesting `OFFSET %s`", got, col, tt.want)
+				!strings.Contains(got[0].Message, "`"+tt.want+"`") {
+				t.Fatalf("got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
 			}
 		})
 	}
@@ -107,5 +115,45 @@ func TestClangMemoryConstantsAcrossIncludes(t *testing.T) {
 	}
 	if got := idx.ClangMemoryConstants("none.s"); got != nil {
 		t.Fatalf("unknown document: got %+v", got)
+	}
+}
+
+// TestClangMemoryConstantsAdvice: each suggestion was checked to assemble to
+// the same instruction with both assemblers.
+func TestClangMemoryConstantsAdvice(t *testing.T) {
+	t.Parallel()
+	const (
+		name   = "give the whole value its own name"
+		signed = "ignores the minus sign or scale of `len`"
+	)
+	tests := []struct{ insn, want string }{
+		{"mov rdx, len+8", "write `OFFSET len+8`"},
+		{"mov rdx, len - 1", "write `OFFSET len - 1`"},
+		{"mov rdx, len*2", name},
+		{"mov rdx, -len", name},
+		{"mov rdx, 1+len", name},
+		{"mov rdx, (len)", name},
+		{"PRINT_DEC len", "load it into a register first"},
+		{"PRINT_HEX len", "load it into a register first"},
+		{"mov byte ptr [rbp-len], 1", signed},
+		{"lea rsi, [rbp - len]", signed},
+		{"call [rbp-len]", signed},
+		{"mov al, [-len+rbp]", signed},
+		{"mov al, [rbp-(len)]", signed},
+		{"mov al, [rbp][-len]", signed},
+		{"mov al, -len[rbp]", signed},
+		{"mov al, [rsi+len*8]", signed},
+		{"mov al, [rsi+(len+1)*8]", signed},
+		{"mov al, [rsi+len/2]", signed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.insn, func(t *testing.T) {
+			t.Parallel()
+			src := ".intel_syntax noprefix\nmsg: .ascii \"abcd\"\nlen = . - msg\n" + tt.insn + "\n"
+			got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil).ClangMemoryConstants("main.s")
+			if len(got) != 1 || got[0].Line != 4 || !strings.Contains(got[0].Message, tt.want) {
+				t.Fatalf("got %+v, want one warning containing %q", got, tt.want)
+			}
+		})
 	}
 }

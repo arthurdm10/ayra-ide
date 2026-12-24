@@ -5,6 +5,7 @@ import (
 	"debug/dwarf"
 	"debug/elf"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -886,6 +887,27 @@ func TestClangIncludes(t *testing.T) {
 		}
 		if took := time.Since(start); took > 5*time.Second {
 			t.Fatalf("Build returned after %v, want at most 5s", took)
+		}
+	})
+	// GAS and plain Clang read each guarded header once, but expansion copies it
+	// once per path to it. The build must still work, with a warning.
+	t.Run("guarded headers too large to expand", func(t *testing.T) {
+		dir := t.TempDir()
+		for i := range 24 {
+			var b strings.Builder
+			fmt.Fprintf(&b, ".ifndef H%d\n.set H%d, 1\n", i, i)
+			for j := max(0, i-3); j < i; j++ {
+				fmt.Fprintf(&b, ".include \"h%d.s\"\n", j)
+			}
+			b.WriteString(strings.Repeat("# padding\n", 40) + ".endif\n")
+			write(t, dir, fmt.Sprintf("h%d.s", i), b.String())
+		}
+		path := write(t, dir, "prog.s", ".include \"h23.s\"\n.globl _start\n_start:\n nop\n")
+		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
+		first, _, _ := strings.Cut(br.BuildLog, "\n")
+		d, ok := toolchain.ParseDiagnostic(first)
+		if !ok || d.File != path || d.Severity != toolchain.SeverityWarning || !strings.Contains(d.Message, "more than 16 MiB") {
+			t.Fatalf("build log %q, want a warning about the includes", br.BuildLog)
 		}
 	})
 }

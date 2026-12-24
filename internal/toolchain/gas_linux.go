@@ -103,9 +103,15 @@ func buildELF64(
 	} else {
 		return nil, err
 	}
+	var asmOut bytes.Buffer
 	asmInput := srcPath
 	if kind == KindClang {
-		if asmInput, err = expandForClang(workDir, srcPath, req.Source, incDirs); err != nil {
+		asmInput, err = expandForClang(workDir, srcPath, req.Source, incDirs)
+		if errors.Is(err, errExpandedTooLarge) {
+			fmt.Fprintf(&asmOut, "%s:1: warning: %v; Clang reads them itself, so line numbers around them can be wrong\n", srcPath, err)
+			asmInput, err = srcPath, nil
+		}
+		if err != nil {
 			return &BuildResult{
 				Assembler:  kind,
 				SourcePath: srcPath,
@@ -123,7 +129,6 @@ func buildELF64(
 	asmArgs = append(asmArgs, "-o", objPath, asmInput)
 
 	asmCmd := exec.CommandContext(ctx, asmBin, asmArgs...)
-	var asmOut bytes.Buffer
 	asmCmd.Stdout = &asmOut
 	asmCmd.Stderr = &asmOut
 	if err := asmCmd.Run(); err != nil {
