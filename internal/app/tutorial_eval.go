@@ -39,6 +39,15 @@ type predictionRuntime struct {
 	answeredSeq uint64
 }
 
+func newPrediction(o tutorial.Objective) *predictionRuntime {
+	return &predictionRuntime{
+		objectiveID: o.ID,
+		prompt:      o.Check.Prompt,
+		branch:      o.Check.Answer == "branch",
+		state:       PredictionAsk,
+	}
+}
+
 // LessonAnswer validates and records an unrevealed learner prediction for
 // objectiveID in memory. The prediction is revealed and persisted on the next
 // matching live debugger stop.
@@ -113,12 +122,7 @@ func (c *Controller) onTutorialStopLocked(gen, stopSeq uint64) (debug.Engine, []
 		// Keep waiting; check reveal below or after expr eval.
 	} else if askObj, ok := tutorial.Ask(step, in, stepPassed); ok {
 		if c.pred == nil || c.pred.objectiveID != askObj.ID || c.pred.state != PredictionAsk {
-			c.pred = &predictionRuntime{
-				objectiveID: askObj.ID,
-				prompt:      askObj.Check.Prompt,
-				branch:      askObj.Check.Answer == "branch",
-				state:       PredictionAsk,
-			}
+			c.pred = newPrediction(askObj)
 			changed = true
 		}
 	} else if c.pred != nil && c.pred.state == PredictionAsk {
@@ -236,6 +240,11 @@ func (c *Controller) tryRevealPredictionLocked(in tutorial.Inputs) bool {
 	}
 	c.progress.Lessons[key] = lp
 	c.pred = nil
+	// This stop may also be where the step's next prediction is asked, and the
+	// learner steps past it before another stop could ask.
+	if next, ok := tutorial.Ask(step, in, stepPassedMap(step, lp.Passed)); ok {
+		c.pred = newPrediction(next)
+	}
 	c.queueSaveProgressLocked()
 	return true
 }

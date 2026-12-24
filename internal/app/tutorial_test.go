@@ -659,6 +659,38 @@ func TestPredictionAskAnswerReveal(t *testing.T) {
 	}
 }
 
+// The stop that reveals one prediction can be the line where the next is asked.
+func TestPredictionAsksNextAtRevealStop(t *testing.T) {
+	dir := t.TempDir()
+	dbg := &fakeDebugEngine{
+		available: true,
+		evalFn:    func(string) (uint64, error) { return 1, nil },
+	}
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+
+	s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+	ctrl.LessonGoto(3) // step "partial": @al line 13, @eax line 14 in explore.s
+	startLessonDebug(t, ctrl, dbg, "explore.s")
+
+	explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+	asked := func(id string) func() bool {
+		return func() bool {
+			p := ctrl.Snapshot().Tutorial.Active.Prediction
+			return p != nil && p.ObjectiveID == id && p.State == PredictionAsk
+		}
+	}
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 13, RIP: 0x401013})
+	waitUntil(t, 2*time.Second, "predict-al asked", asked("predict-al"))
+	if err := ctrl.LessonAnswer("predict-al", "1"); err != nil {
+		t.Fatal(err)
+	}
+	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 14, RIP: 0x401014})
+	waitUntil(t, 2*time.Second, "predict-eax asked at the stop that revealed predict-al", asked("predict-eax"))
+	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-al"); !o.Passed || o.Result == nil {
+		t.Fatalf("predict-al = %+v, want it revealed", o)
+	}
+}
+
 func TestPredictionWrongStillPasses(t *testing.T) {
 	dir := t.TempDir()
 	dbg := &fakeDebugEngine{
