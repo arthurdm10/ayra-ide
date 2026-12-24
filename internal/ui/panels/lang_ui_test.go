@@ -1,12 +1,16 @@
 package panels
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
@@ -19,6 +23,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/oligo/gvcode"
+	"github.com/oligo/gvcode/textstyle/decoration"
 )
 
 func layoutShellFrame(s *Shell) {
@@ -514,5 +519,46 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 	}
 	if dirty != 2 {
 		t.Fatalf("%d dirty tabs, want 2 (main.s and lib.s)", dirty)
+	}
+}
+
+// editorMarks lists the sources of every decoration in the editor. gvcode adds
+// some of its own and has no way to list them, hence the reflection.
+func editorMarks(s *Shell) []string {
+	tree := reflect.ValueOf(s.editor.TextView()).Elem().FieldByName("decorations")
+	var sources []string
+	for _, d := range (*decoration.DecorationTree)(tree.UnsafePointer()).QueryRange(0, s.editor.Len()) {
+		sources = append(sources, fmt.Sprint(d.Source))
+	}
+	slices.Sort(sources)
+	return slices.Compact(sources)
+}
+
+// A document must not be painted with the marks of the one before it. That
+// frame paints right after refreshState and may be the last for a while.
+func TestLoadingDocumentDropsOldMarks(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	text := s.editor.Text()
+	at := strings.Index(text, "rax, rax")
+	if at < 0 {
+		t.Fatal("the starting program has no rax, rax")
+	}
+	caret := utf8.RuneCountInString(text[:at])
+	s.editor.SetCaret(caret, caret)
+	ts.focus(s.editor)
+	ts.press(key.NameRightArrow, 0) // gvcode marks words when the user moves the caret
+	ts.frame()
+	if got, want := editorMarks(s), []string{"_word_highlight", regHighlightSource}; !slices.Equal(got, want) {
+		t.Fatalf("marks with the caret on rax = %q, want %q", got, want)
+	}
+
+	ts.ctrl.NewScratchTab("")
+	snap, _ := s.refreshState()
+	if s.loadedTabID != snap.ActiveTabID {
+		t.Fatalf("loaded tab %q, want %q", s.loadedTabID, snap.ActiveTabID)
+	}
+	if got := editorMarks(s); len(got) > 0 || s.regHighlightCount != 0 {
+		t.Fatalf("the new tab still has marks %q and %d register highlights", got, s.regHighlightCount)
 	}
 }

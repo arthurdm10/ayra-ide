@@ -713,6 +713,9 @@ func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.editor.SetText(snap.ActiveContent)
+		// SetText keeps every mark, including those gvcode adds to a clicked
+		// word. The new text gets its own below and in refreshState.
+		s.editor.ClearDecorations("")
 		s.loadedDocVersion = snap.DocVersion
 		s.loadedTabID = snap.ActiveTabID
 		s.bpGutter.SetTabID(s.loadedTabID)
@@ -720,6 +723,7 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.refreshSyntaxFlavor(snap.Assembler)
 		s.clearHover()
 		s.lastCaretText = ""
+		s.updateCaretIntelligence() // before this frame paints the new text
 		return true
 	}
 	if snap.Assembler != s.syntaxAsm {
