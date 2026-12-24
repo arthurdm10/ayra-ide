@@ -3,6 +3,7 @@ package lang
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxMacroStatements bounds the statements read from macros in one scan: macros
@@ -68,7 +69,7 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 	m.active = true
 	defer func() { m.active = false }()
 
-	values := m.bind(splitMacroArgs(args))
+	bound := m.bind(splitMacroArgs(args))
 	for _, stmt := range m.body {
 		if s.inMacros++; s.inMacros > maxMacroStatements {
 			// The rest of the source must not become the body of a macro that
@@ -83,13 +84,13 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 			case `\@`:
 				return "0"
 			}
-			if value, ok := values[use[1:]]; ok {
-				return value
+			if arg, ok := bound[use[1:]]; ok {
+				return arg.value
 			}
 			return use
 		})
 		used := *stmt
-		used.caller = at
+		used.caller, used.args = at, bound
 		// An argument can hold a separator.
 		stmts, _ := SplitClangStatements(text, false)
 		for _, text := range stmts {
@@ -98,17 +99,26 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 	}
 }
 
+// clangArg is the value of a parameter in one use of a macro, and the arguments
+// it came from: those from index first up to end of the count given, or none
+// for a default.
+type clangArg struct {
+	value      string
+	first, end int
+	count      int
+}
+
 // bind returns the value of each parameter for the arguments args.
-func (m *clangMacro) bind(args []string) map[string]string {
-	values := make(map[string]string, len(m.params))
+func (m *clangMacro) bind(args []string) map[string]clangArg {
+	values := make(map[string]clangArg, len(m.params))
 	for _, p := range m.params {
-		values[p.name] = p.value
+		values[p.name] = clangArg{value: p.value}
 	}
 	next := 0
 	for i, arg := range args {
 		if named := clangNamedArgRe.FindStringSubmatch(arg); named != nil {
 			if _, ok := values[named[1]]; ok {
-				values[named[1]] = unquoteArg(named[2])
+				values[named[1]] = clangArg{unquoteArg(named[2]), i, i + 1, len(args)}
 				continue
 			}
 		}
@@ -118,14 +128,41 @@ func (m *clangMacro) bind(args []string) map[string]string {
 		p := m.params[next]
 		next++
 		if p.vararg {
-			values[p.name] = strings.Join(args[i:], ", ")
+			values[p.name] = clangArg{strings.Join(args[i:], ", "), i, len(args), len(args)}
 			break
 		}
 		if arg != "" {
-			values[p.name] = unquoteArg(arg)
+			values[p.name] = clangArg{unquoteArg(arg), i, i + 1, len(args)}
 		}
 	}
 	return values
+}
+
+// passed returns the part of the macro call that gave at the constant name used
+// in part of at, and the number of characters before it. It is the whole call
+// when no argument did, or when a parameter of the calling macro stands for
+// several arguments of the call.
+func (at *clangStmt) passed(part, name string) (string, int) {
+	call := at.caller.raw
+	stmt, _ := stripLeadingLabels(call)
+	stmt = stmt[len(firstWord(stmt)):]
+	args := splitMacroArgs(stmt)
+	for _, use := range clangMacroUseRe.FindAllStringSubmatch(part, -1) {
+		arg := at.args[use[1]]
+		if arg.end == 0 || arg.count != len(args) || symbolCol(arg.value, name) == 0 {
+			continue
+		}
+		start, end := 0, len(call)-len(stmt)
+		for i, written := range args[:arg.end] {
+			end += strings.Index(call[end:], written)
+			if i == arg.first {
+				start = end
+			}
+			end += len(written)
+		}
+		return call[start:end], utf8.RuneCountInString(call[:start])
+	}
+	return call, 0
 }
 
 // splitMacroArgs splits macro arguments or parameters at commas, and at spaces
@@ -138,7 +175,7 @@ func splitMacroArgs(s string) []string {
 	}
 	var (
 		args  []string
-		q     quoteScanner
+		q     = quoteScanner{rules: quotesGAS}
 		depth int
 		start int
 	)

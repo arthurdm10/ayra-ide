@@ -80,9 +80,9 @@ func minimalPackFS() fstest.MapFS {
 				}
 			]
 		}`)},
-		"builtin/demo/01-hello/steps/01.md": &fstest.MapFile{Data: []byte("Intro paragraph.\n\n```asm\nmov rax, 60\n```\n")},
-		"builtin/demo/01-hello/gas/.asmide.json": &fstest.MapFile{Data: []byte(`{"assembler":"gas","entry_file":"main.s"}`)},
-		"builtin/demo/01-hello/gas/main.s":       &fstest.MapFile{Data: []byte("_start:\n  mov rax, 60 # @here\n  syscall\n")},
+		"builtin/demo/01-hello/steps/01.md":         &fstest.MapFile{Data: []byte("Intro paragraph.\n\n```asm\nmov rax, 60\n```\n")},
+		"builtin/demo/01-hello/gas/.asmide.json":    &fstest.MapFile{Data: []byte(`{"assembler":"gas","entry_file":"main.s"}`)},
+		"builtin/demo/01-hello/gas/main.s":          &fstest.MapFile{Data: []byte("_start:\n  mov rax, 60 # @here\n  syscall\n")},
 		"builtin/demo/01-hello/gas/solution/main.s": &fstest.MapFile{Data: []byte("_start:\n  mov rax, 60 # @here\n  syscall\n")},
 	}
 }

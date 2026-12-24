@@ -225,3 +225,19 @@ func TestRenameEditsLocalRewritesQualifiedRefs(t *testing.T) {
 		t.Fatalf("edits=%q / %q count=%d, want %q / %q count=3", edits["a.asm"], edits["b.asm"], count, wantA, wantB)
 	}
 }
+
+// TestRenameEditsAfterUnclosedCharacter: GAS needs no closing quote after a
+// character, so the operand and the comment behind one are not quoted text.
+func TestRenameEditsAfterUnclosedCharacter(t *testing.T) {
+	t.Parallel()
+	src := ".data\nbuf: .byte 0\n.text\n    movb $'a, buf(%rip)   # see buf\n    cmpb $'\\', buf(%rip) # it's buf\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, "buf(", 0), "dst")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	want := ".data\ndst: .byte 0\n.text\n    movb $'a, dst(%rip)   # see buf\n    cmpb $'\\', dst(%rip) # it's buf\n"
+	if edits["a.s"] != want || count != 3 {
+		t.Fatalf("got %d edits, %q, want 3, %q", count, edits["a.s"], want)
+	}
+}

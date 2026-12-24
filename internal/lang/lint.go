@@ -42,7 +42,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 			globalRefs[o.word] = true
 		})
 		for line := range strings.SplitSeq(src, "\n") {
-			code, _ := splitCodeAndComment(line, IsNASMSource(id))
+			code, _ := splitCodeAndComment(line, quoteRulesOf(id))
 			fields := strings.Fields(code)
 			if len(fields) < 2 {
 				continue

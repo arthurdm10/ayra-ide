@@ -145,8 +145,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/lang/annotations.go` (`ParseAnnotations`), `internal/lang/outline.go` (`quoteScanner`).
 - **What was done (Milestone 10):** the built file's comments are scanned one line at a time.
-- **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies; in GAS, a character literal without a closing quote, such as `$'a`, before a comment on the same line hides the annotation with no message.
-- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments and GAS character literals.
+- **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies.
+- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments.
 
 ## Run Through This Line re-runs the program
 
@@ -162,11 +162,18 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
 - **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
 
+## Quoting rules come from the file extension
+
+- **Where:** `internal/lang/index.go` (`quoteRulesOf`, `HasUnclosedQuote`), `internal/lang/syscall.go` (`StripComment`).
+- **What was done (Milestone 16):** `.s` files use GAS's rules, where a character needs no closing quote (`$'a, %al`), and `.asm` and `.nasm` files NASM's. Any other name, such as `.inc`, and the syscall hints and completion popup, which do not know the file, treat `'...'` as a string of any length.
+- **Ceiling:** there, the text after a GAS character without a closing quote still counts as quoted up to the end of the line. NASM source in a `.s` file has its longer `'...'` strings read as code after the first character.
+- **Upgrade path:** pass the assembler of the build to these functions.
+
 ## The Clang constant warning is a heuristic
 
 - **Where:** `internal/lang/clang.go` (`ClangMemoryConstants`), `internal/lang/clang_macro.go`.
 - **What was done (Milestone 16):** a Clang build warns where an Intel-syntax operand uses a constant computed from positions (`len = . - msg`) that Clang reads as an address, or whose minus sign or scale it drops inside `[...]`.
-- **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions, reads a macro that uses itself once and at most 50,000 statements from macros, does not fill in the values of `.irp` and `.irpc` or follow `.altmacro`, and does not see files outside the workspace or found only through `include_paths` or `-I`.
+- **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions, reads a macro that uses itself once and at most 50,000 statements from macros, does not fill in the values of `.irp` and `.irpc` or follow `.altmacro`, skips an operand with a name that needs its double quotes (`"my len"`), and does not see files outside the workspace or found only through `include_paths` or `-I`.
 - **Upgrade path:** compare the assembled operand with the source, or drop the warning if Clang starts treating these constants as numbers.
 
 ## Lesson step and objective IDs are progress keys

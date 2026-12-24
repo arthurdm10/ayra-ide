@@ -56,7 +56,7 @@ func TestFormatSourceGolden(t *testing.T) {
 		t.Run(filepath.Base(p[0]), func(t *testing.T) {
 			t.Parallel()
 			opts := softTabs4
-			opts.NASM = IsNASMSource(p[0])
+			opts.DocID = p[0]
 			if got, want := FormatSource(readFile(t, p[0]), opts), readFile(t, p[1]); got != want {
 				t.Fatalf("formatted %s differs from %s:\n%s\nwant:\n%s", p[0], p[1], got, want)
 			}
@@ -68,7 +68,7 @@ func TestFormatSourceIdempotent(t *testing.T) {
 	t.Parallel()
 	for _, p := range fixturePairs(t) {
 		for _, opts := range []FormatOptions{softTabs4, {TabWidth: 8}, {TabWidth: 0, SoftTabs: true}} {
-			opts.NASM = IsNASMSource(p[0])
+			opts.DocID = p[0]
 			once := FormatSource(readFile(t, p[0]), opts)
 			if twice := FormatSource(once, opts); twice != once {
 				t.Errorf("%s with %+v is not idempotent:\n%q\nthen\n%q", p[0], opts, once, twice)
@@ -166,9 +166,19 @@ func TestFormatSourceKeepsEveryQuotedSpanExactly(t *testing.T) {
 	}
 }
 
+// TestFormatSourceUnclosedCharacter: the space in $' , is the character.
+func TestFormatSourceUnclosedCharacter(t *testing.T) {
+	t.Parallel()
+	opts := FormatOptions{TabWidth: 4, SoftTabs: true, DocID: "main.s"}
+	got := FormatSource("  movb $'a ,%al # a,b\n  movb $' ,%al # it's\n", opts)
+	if want := "    movb    $'a, %al                    # a,b\n    movb    $' , %al                    # it's\n"; got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
 	t.Parallel()
-	opts := FormatOptions{TabWidth: 4, SoftTabs: true, NASM: true}
+	opts := FormatOptions{TabWidth: 4, SoftTabs: true, DocID: "main.asm"}
 	got := FormatSource("msg db \"C:\\\", 0 ; path\n", opts)
 	want := strings.ReplaceAll(FormatSource("msg db \"C:x\", 0 ; path\n", opts), "C:x", `C:\`)
 	if got != want {

@@ -45,8 +45,7 @@ func TestParseAnnotations(t *testing.T) {
 		{"nasm backslash is literal", "a.asm", `db 'C:\' ; ASSERT $rax`, []Annotation{text(AnnotationAssert, 1, "$rax")}},
 		{"gas escaped quote", "a.s", `.ascii "a\" # LOG no" # LOG yes`, []Annotation{text(AnnotationLog, 1, "yes")}},
 		{"inside a gas string", "a.s", `.ascii "\"# ASSERT $rax"`, nil},
-		// The shared scanner reads GAS's one-quote character literal as unterminated.
-		{"gas character literal hides comment", "a.s", "mov $'a, %al # ASSERT $rax", nil},
+		{"gas character without a closing quote", "a.s", "mov $'a, %al # ASSERT $rax", []Annotation{text(AnnotationAssert, 1, "$rax")}},
 
 		{"assert empty", "a.asm", "; ASSERT", bad(AnnotationAssert, "ASSERT needs an expression")},
 		{"assert empty crlf", "a.asm", "; ASSERT\r\n", bad(AnnotationAssert, "ASSERT needs an expression")},

@@ -26,7 +26,7 @@ func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildRes
 		c.endConsole(cs) // first, so rr's own message is logged above ours
 		_ = br.Cleanup()
 	}
-	traceDir = filepath.Join(br.WorkDir, "rr-trace")
+	traceDir = filepath.Join(br.WorkDir, toolchain.ReplayTraceDir)
 	ctx, cancel := context.WithCancel(c.baseCtx)
 	defer cancel()
 

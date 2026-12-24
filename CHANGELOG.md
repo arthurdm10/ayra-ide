@@ -113,6 +113,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.
+- In `.s` files, the text after a GAS character without a closing quote, as in `movb $'a, buf(%rip) # note`, no longer counts as quoted. Rename changes the names there, Find References and the unused-label warning see them, Format Document tidies the operands and the comment, and `ASSERT`, `LOG` and `WATCH` comments work.
+- An unsaved tab named `rr-trace` no longer makes Record and Replay fail.
+- An unsaved tab named `main.lst` or `_asmide_inc` no longer clashes with the build's own files, which replaced its text with the listing or failed the build.
 - Going backward in an rr replay no longer ends the session, stuck at `Running…`, when a `LOG` comment, a log message or a breakpoint with a Skip count is on the second instruction the program ran.
 - In an rr replay of a program that jumps back to its first instruction, stopping there on a later pass is no longer taken for the start of the recording, so `←Cont` can go further back.
 - Reverse commands typed in the GDB console (`reverse-continue`, `rsi` and the others) behave like the `←` buttons: they stop at the start of the recording, add no trace rows, and no longer crash an rr replay there.

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -296,15 +297,24 @@ func formatIncludeArgs(kind Kind, dirs []string) []string {
 	return args
 }
 
+// ReplayTraceDir is the entry of BuildResult.WorkDir that holds an rr
+// recording of the program. It is named here, not by the code that records,
+// because rr refuses to record over an existing file: a staged source must
+// never get this name.
+const ReplayTraceDir = "rr-trace"
+
+// reservedNames are the entries created in a build's work directory, which a
+// staged source must not share.
+var reservedNames = []string{"main", "main.o", "main.lst", bundledIncludeDir, expandedSourceName, ReplayTraceDir}
+
 // tempSourceName sanitizes sourcePath into a safe base filename for staging
 // unsaved source inside a temporary build directory, falling back to "main"+ext
-// if empty, invalid, or colliding with the temporary object, binary or
-// expanded source names.
+// if empty, invalid, or one of reservedNames.
 func tempSourceName(sourcePath, ext string) string {
 	sourcePath = strings.TrimSpace(sourcePath)
 	if sourcePath != "" {
 		base := filepath.Base(sourcePath)
-		if base != "" && base != "." && base != ".." && base != "main" && base != "main.o" && base != expandedSourceName && !strings.ContainsAny(base, `/\`) {
+		if base != "" && base != "." && base != ".." && !slices.Contains(reservedNames, base) && !strings.ContainsAny(base, `/\`) {
 			return base
 		}
 	}

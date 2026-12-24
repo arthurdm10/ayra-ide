@@ -12,8 +12,9 @@ import (
 const clangSymbol = `[A-Za-z_.$][\w.$@]*`
 
 var (
-	clangAssignRe = regexp.MustCompile(`^(` + clangSymbol + `)\s*==?\s*(.+)$`)
-	clangEquRe    = regexp.MustCompile(`^(?i:\.(?:equ|equiv|set))\s+(` + clangSymbol + `)\s*,\s*(.+)$`)
+	clangAssignRe = regexp.MustCompile(`^"?(` + clangSymbol + `)"?\s*==?\s*(.+)$`)
+	clangEquRe    = regexp.MustCompile(`^(?i:\.(?:equ|equiv|set))\s+"?(` + clangSymbol + `)"?\s*,\s*(.+)$`)
+	clangQuotedRe = regexp.MustCompile(`"(` + clangSymbol + `)"`)
 	// clangTokenRe finds the numbers, symbols and operators of an expression.
 	clangTokenRe = regexp.MustCompile(`\d\w*|` + clangSymbol + `|[][+*/%&|^<>()-]`)
 	// clangLocalRefRe matches a reference to a numeric label, such as 1b.
@@ -75,11 +76,11 @@ type clangConstantScan struct {
 type clangStmt struct {
 	docID string
 	line  int
-	raw   string // the source line from where the statement starts
-	start int    // characters before raw in the line
-	text  string
-	// caller is the statement that used the macro this one belongs to, or nil.
+	clangSpan
+	// caller is the statement that used the macro this one belongs to, or nil,
+	// and args the values it gave the macro's parameters.
 	caller *clangStmt
+	args   map[string]clangArg
 }
 
 func (s *clangConstantScan) doc(docID string) {
@@ -92,18 +93,10 @@ func (s *clangConstantScan) doc(docID string) {
 	line := 0
 	for raw := range strings.SplitSeq(s.idx.files[docID], "\n") {
 		line++
-		var stmts []string
-		stmts, inComment = SplitClangStatements(raw, inComment)
-		start := 0
+		var stmts []clangSpan
+		stmts, inComment = splitClangLine(raw, inComment)
 		for _, stmt := range stmts {
-			rest, next := raw[start:], start
-			// A statement with a comment inside is not in raw as it stands.
-			if i := strings.Index(rest, stmt); i >= 0 {
-				start += i
-				rest, next = stmt, start+len(stmt)
-			}
-			s.statement(stmt, &clangStmt{docID: docID, line: line, raw: rest, start: utf8.RuneCountInString(raw[:start]), text: stmt})
-			start = next
+			s.statement(stmt.text, &clangStmt{docID: docID, line: line, clangSpan: stmt})
 		}
 	}
 }
@@ -162,7 +155,8 @@ func (s *clangConstantScan) statement(stmt string, at *clangStmt) {
 // such as `msg + 4`, is an address for both assemblers, so it is no constant.
 func (s *clangConstantScan) define(name, expr string) {
 	delete(s.fromPositions, name)
-	if strings.ContainsAny(expr, `'"`) {
+	expr = plainExpr(expr)
+	if strings.Contains(expr, `"`) {
 		return
 	}
 	var (
@@ -189,6 +183,13 @@ func (s *clangConstantScan) define(name, expr string) {
 	}
 }
 
+// plainExpr returns expr with numbers for its character literals and without
+// the quotes around names: "len" is the symbol len. A " that is left belongs to
+// a name that needs its quotes.
+func plainExpr(expr string) string {
+	return clangQuotedRe.ReplaceAllString(maskLiterals(expr, `'`), "$1")
+}
+
 // misread reports the first constant in stmt's operands that Clang misreads.
 func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 	word := firstWord(stmt)
@@ -201,45 +202,53 @@ func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 	// Both assemblers give these an address or refuse the constant.
 	addressOnly := mnem == "lea" || mnem == "call" || isControlTransfer(mnem)
 
-	for _, op := range splitOperands(stmt[len(word):]) {
+	for _, written := range splitOperands(stmt[len(word):], quotesGAS) {
+		op := plainExpr(written)
 		switch {
-		case strings.ContainsAny(op, `'"`):
+		case strings.Contains(op, `"`): // not a constant this scan knows
 		case strings.Contains(op, "["):
 			if name := s.signOrScaleLost(op); name != "" {
-				from := at.origin(name)
+				from, col := at.origin(name)
 				where, fix, value := "this address", "give", name
 				if from != at {
 					where, fix, value = "an address inside this macro", "in the macro, give", "\\x` for a parameter `x"
 				}
-				s.report(name, from, fmt.Sprintf("Clang ignores the minus sign or scale of `%s` in %s, but GAS does not;"+
+				s.report(from, col, fmt.Sprintf("Clang ignores the minus sign or scale of `%s` in %s, but GAS does not;"+
 					" %s the whole value its own name first, such as `n = -%s`, and add that.", name, where, fix, value))
 				return
 			}
 		case addressOnly || clangExplicitRe.MatchString(op):
 		default:
 			if name := s.firstPositional(op); name != "" {
-				from := at.origin(name)
-				s.report(name, from, fmt.Sprintf("Clang reads memory at address `%s` here, where GAS uses its value; %s.",
-					name, valueAdvice(op, name, bundled || from != at)))
+				from, col := at.origin(name)
+				s.report(from, col, fmt.Sprintf("Clang reads memory at address `%s` here, where GAS uses its value; %s.",
+					name, valueAdvice(written, name, bundled || from != at)))
 				return
 			}
 		}
 	}
 }
 
-func (s *clangConstantScan) report(name string, at *clangStmt, message string) {
+func (s *clangConstantScan) report(at *clangStmt, col int, message string) {
 	s.found = append(s.found, Mistake{
-		DocID: at.docID, Line: at.line, Col: at.start + max(1, symbolCol(at.raw, name)), Message: message,
+		DocID: at.docID, Line: at.line, Col: at.start + max(1, col), Message: message,
 	})
 }
 
-// origin returns the statement that wrote name: at itself, or the macro call
-// that passed it in.
-func (at *clangStmt) origin(name string) *clangStmt {
-	for at.caller != nil && symbolCol(at.text, name) == 0 {
+// origin returns the statement that wrote name, which is at itself or the macro
+// call that passed it in, and the column of name there, or 0.
+func (at *clangStmt) origin(name string) (from *clangStmt, col int) {
+	part, before := at.raw, 0
+	for {
+		if col := symbolCol(part, name); col > 0 {
+			return at, before + col
+		}
+		if at.caller == nil {
+			return at, 0
+		}
+		part, before = at.passed(part, name)
 		at = at.caller
 	}
-	return at
 }
 
 // valueAdvice says how to write op, which uses the constant name, so that both
@@ -247,7 +256,7 @@ func (at *clangStmt) origin(name string) *clangStmt {
 // numbers added to it. In a macro argument the space after OFFSET would start
 // another argument.
 func valueAdvice(op, name string, macroArg bool) string {
-	rest, isFirst := strings.CutPrefix(op, name)
+	rest, isFirst := strings.CutPrefix(plainExpr(op), name)
 	switch {
 	case macroArg:
 		return fmt.Sprintf("load it into a register first, such as `mov rax, OFFSET %s`", name)
@@ -365,11 +374,13 @@ func (t *signTracker) sign() int {
 func (t *signTracker) operand() { t.negative = false }
 
 // symbolCol returns the 1-based column of the first whole-word use of name in
-// line, or 0. A macro parameter, written \name, is not a use.
+// line, or 0. A macro parameter, written \name, is not a use. A name inside
+// "..." is one: symbols and macro arguments can be quoted.
 func symbolCol(line, name string) int {
-	for _, m := range clangTokenRe.FindAllStringIndex(line, -1) {
-		if line[m[0]:m[1]] == name && !strings.HasSuffix(line[:m[0]], `\`) {
-			return utf8.RuneCountInString(line[:m[0]]) + 1
+	code := maskLiterals(line, `'`)
+	for _, m := range clangTokenRe.FindAllStringIndex(code, -1) {
+		if code[m[0]:m[1]] == name && !strings.HasSuffix(code[:m[0]], `\`) {
+			return utf8.RuneCountInString(code[:m[0]]) + 1
 		}
 	}
 	return 0

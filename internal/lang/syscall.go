@@ -309,7 +309,7 @@ func writesRAX(op string, args []string, flavor SyntaxFlavor) bool {
 // outside a string or character literal. Literals use the dialect-neutral
 // rules of quoteScanner, which never end a GAS string early.
 func StripComment(line string) string {
-	code, _ := splitCodeAndComment(line, false)
+	code, _ := splitCodeAndComment(line, quotesNeutral)
 	return code
 }
 

@@ -203,7 +203,10 @@ func TestTempSourceName(t *testing.T) {
 		{name: "collides with binary main", sourcePath: "main", ext: ".s", want: "main.s"},
 		{name: "collides with object main.o", sourcePath: "main.o", ext: ".s", want: "main.s"},
 		{name: "path ending in main.o", sourcePath: filepath.Join("dir", "main.o"), ext: ".asm", want: "main.asm"},
+		{name: "collides with listing main.lst", sourcePath: "main.lst", ext: ".s", want: "main.s"},
+		{name: "collides with bundled include dir", sourcePath: "_asmide_inc", ext: ".asm", want: "main.asm"},
 		{name: "collides with expanded copy", sourcePath: "asm-ide-expanded.s", ext: ".s", want: "main.s"},
+		{name: "collides with rr trace", sourcePath: "rr-trace", ext: ".s", want: "main.s"},
 		{name: "valid nested path", sourcePath: "foo/bar.s", ext: ".s", want: "bar.s"},
 		{name: "valid path with surrounding spaces", sourcePath: "  foo/bar.s  ", ext: ".s", want: "bar.s"},
 	}

@@ -22,15 +22,15 @@ type identOcc struct {
 func scanIdents(docID, src string, fn func(identOcc)) {
 	lineNum, lineStart := 0, 0
 	parent := ""
-	nasm := IsNASMSource(docID)
+	rules := quoteRulesOf(docID)
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
-		code, _ := splitCodeAndComment(rawLine, nasm)
+		code, _ := splitCodeAndComment(rawLine, rules)
 		if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
 			parent = name
 		}
 		runes := []rune(code)
-		q := quoteScanner{nasm: nasm}
+		q := quoteScanner{rules: rules}
 		for i := 0; i < len(runes); {
 			r := runes[i]
 			switch {

@@ -177,6 +177,33 @@ func TestNewLinuxBackends(t *testing.T) {
 	}
 }
 
+// TestBuildKeepsUnsavedSource: a buffer named like a file of the build
+// directory must not share its path.
+func TestBuildKeepsUnsavedSource(t *testing.T) {
+	t.Parallel()
+	sources := map[toolchain.Kind]string{
+		toolchain.KindGAS:   ".globl _start\n_start: hlt\n",
+		toolchain.KindNASM:  "global _start\n_start: hlt\n",
+		toolchain.KindClang: ".globl _start\n_start: hlt\n",
+	}
+	for _, backend := range toolchain.NewLinuxBackends() {
+		for _, name := range []string{"main", "main.o", "main.lst", "_asmide_inc", "asm-ide-expanded.s"} {
+			t.Run(string(backend.Kind())+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				src := sources[backend.Kind()]
+				br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: src, SourcePath: name})
+				if err != nil {
+					t.Fatalf("Build: %v\nlog:\n%s", err, buildLog(br))
+				}
+				t.Cleanup(func() { _ = br.Cleanup() })
+				if got, err := os.ReadFile(br.SourcePath); err != nil || string(got) != src {
+					t.Errorf("source after the build = %q, %v, want %q", got, err, src)
+				}
+			})
+		}
+	}
+}
+
 // buildClang builds req with Clang and fails the test when the build fails.
 func buildClang(t *testing.T, req toolchain.BuildRequest) *toolchain.BuildResult {
 	t.Helper()

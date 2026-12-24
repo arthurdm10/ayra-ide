@@ -251,7 +251,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		curParent := ""
 		for rawLine := range strings.SplitSeq(fileSrc, "\n") {
 			lineNum++
-			code, _ := splitCodeAndComment(rawLine, IsNASMSource(id))
+			code, _ := splitCodeAndComment(rawLine, quoteRulesOf(id))
 			if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
 				curParent = name
 			}
@@ -261,7 +261,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 			}
 			trimmedLine := strings.TrimSpace(rawLine)
 			colStart := 0
-			q := quoteScanner{nasm: IsNASMSource(id)}
+			q := quoteScanner{rules: quoteRulesOf(id)}
 			lineRunes := []rune(code)
 			for i := 0; i < len(lineRunes); {
 				r := lineRunes[i]
@@ -507,6 +507,17 @@ func IsNASMSource(docID string) bool {
 	return false
 }
 
+// quoteRulesOf returns the quoting rules of the source docID names.
+func quoteRulesOf(docID string) quoteRules {
+	switch {
+	case IsNASMSource(docID):
+		return quotesNASM
+	case strings.EqualFold(path.Ext(docID), ".s"):
+		return quotesGAS
+	}
+	return quotesNeutral
+}
+
 // immediateSkip is the length of a leading '$' that is not part of a symbol's
 // name: the AT&T immediate marker in "mov $msg, %rsi" and the NASM identifier
 // escape. A '$' before a digit starts a number, and a lone '$' is the
@@ -599,7 +610,7 @@ func inCommentOrString(docID string, runes []rune, runeOff int) bool {
 	for start > 0 && runes[start-1] != '\n' {
 		start--
 	}
-	q := quoteScanner{nasm: IsNASMSource(docID)}
+	q := quoteScanner{rules: quoteRulesOf(docID)}
 	for i := start; i <= runeOff && i < len(runes) && runes[i] != '\n'; i++ {
 		r := runes[i]
 		if q.quoted(r) {

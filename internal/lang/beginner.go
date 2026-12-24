@@ -36,6 +36,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 	if nasm {
 		assembler = "nasm"
 	}
+	rules := quoteRulesOf(docID)
 	att := DetectSyntaxFlavor(src, assembler) == SyntaxATT
 
 	var (
@@ -53,7 +54,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
-		code, _ := splitCodeAndComment(rawLine, nasm)
+		code, _ := splitCodeAndComment(rawLine, rules)
 		codeTrim := strings.TrimSpace(code)
 		if codeTrim == "" {
 			continue
@@ -156,11 +157,11 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		}
 
 		if len(clobbered) > 0 {
-			if reg := checkClobberRead(mnem, insnRest, att, clobbered); reg != "" {
+			if reg := checkClobberRead(mnem, insnRest, att, rules, clobbered); reg != "" {
 				out = append(out, Mistake{Line: lineNum, Col: col, Message: clobberMistakeMsg})
 				delete(clobbered, reg)
 			} else {
-				applyClobberWrites(mnem, insnRest, att, clobbered)
+				applyClobberWrites(mnem, insnRest, att, rules, clobbered)
 			}
 		}
 
@@ -295,14 +296,19 @@ func isStringMov(mnem string) bool {
 	return false
 }
 
-func splitOperands(s string) []string {
+// splitOperands splits s at the commas outside brackets and literals.
+func splitOperands(s string, rules quoteRules) []string {
 	if strings.TrimSpace(s) == "" {
 		return nil
 	}
 	var out []string
+	q := quoteScanner{rules: rules}
 	depth := 0
 	start := 0
 	for i, r := range s {
+		if q.quoted(r) {
+			continue
+		}
 		switch r {
 		case '(', '[':
 			depth++
@@ -317,8 +323,7 @@ func splitOperands(s string) []string {
 			}
 		}
 	}
-	out = append(out, strings.TrimSpace(s[start:]))
-	return out
+	return append(out, strings.TrimSpace(s[start:]))
 }
 
 func exactRegOperand(op string) (string, bool) {
@@ -348,11 +353,11 @@ func clobberedRegInOperand(op string, clobbered map[string]bool) string {
 	return ""
 }
 
-func checkClobberRead(mnem, insnRest string, att bool, clobbered map[string]bool) string {
+func checkClobberRead(mnem, insnRest string, att bool, rules quoteRules, clobbered map[string]bool) string {
 	if isImplicitRCXRead(mnem) && clobbered["rcx"] {
 		return "rcx"
 	}
-	ops := splitOperands(insnRest)
+	ops := splitOperands(insnRest, rules)
 	if len(ops) == 0 {
 		return ""
 	}
@@ -376,8 +381,8 @@ func checkClobberRead(mnem, insnRest string, att bool, clobbered map[string]bool
 	return ""
 }
 
-func applyClobberWrites(mnem, insnRest string, att bool, clobbered map[string]bool) {
-	ops := splitOperands(insnRest)
+func applyClobberWrites(mnem, insnRest string, att bool, rules quoteRules, clobbered map[string]bool) {
+	ops := splitOperands(insnRest, rules)
 	if len(ops) == 0 {
 		return
 	}

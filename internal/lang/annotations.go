@@ -33,14 +33,14 @@ type Annotation struct {
 // still starts a line comment.
 func ParseAnnotations(docID, src string) []Annotation {
 	var out []Annotation
-	nasm := IsNASMSource(docID)
+	rules := quoteRulesOf(docID)
 	n := 0
 	for line := range strings.SplitSeq(src, "\n") {
 		n++
 		line = strings.TrimSuffix(line, "\r")
 		// The raw comment, marker included: the cleaned one that
 		// splitCodeAndComment returns has lost up to one each of //, ; and #.
-		code, _ := splitCodeAndComment(line, nasm)
+		code, _ := splitCodeAndComment(line, rules)
 		comment := line[len(code):]
 		if comment == "" {
 			continue

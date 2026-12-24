@@ -12,9 +12,9 @@ const (
 
 // FormatOptions control how FormatSource indents.
 type FormatOptions struct {
-	TabWidth int  // config editor.tab_width; values < 1 mean 4
-	SoftTabs bool // config editor.soft_tabs: indent with spaces instead of a tab
-	NASM     bool // the source is NASM, where only `...` strings take \ escapes
+	TabWidth int    // config editor.tab_width; values < 1 mean 4
+	SoftTabs bool   // config editor.soft_tabs: indent with spaces instead of a tab
+	DocID    string // the source's name, whose extension selects the quoting rules
 }
 
 // formatDataWords are the NASM data and equate directives that may follow a
@@ -33,6 +33,7 @@ func FormatSource(src string, opts FormatOptions) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
+	rules := quoteRulesOf(opts.DocID)
 	tw := opts.TabWidth
 	if tw < 1 {
 		tw = 4
@@ -48,7 +49,7 @@ func FormatSource(src string, opts FormatOptions) string {
 
 	lines := strings.Split(src, "\n")
 	for i, line := range lines {
-		lines[i] = formatLine(line, tw, indent, opts.NASM)
+		lines[i] = formatLine(line, tw, indent, rules)
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -56,13 +57,13 @@ func FormatSource(src string, opts FormatOptions) string {
 	return strings.Join(lines, eol) + eol
 }
 
-func formatLine(line string, tw int, indent string, nasm bool) string {
+func formatLine(line string, tw int, indent string, rules quoteRules) string {
 	line = strings.TrimRight(line, " \t\r")
 	if line == "" {
 		return ""
 	}
 	atCol0 := line[0] != ' ' && line[0] != '\t'
-	code, _ := splitCodeAndComment(line, nasm)
+	code, _ := splitCodeAndComment(line, rules)
 	comment := strings.TrimSpace(line[len(code):])
 	code = strings.TrimSpace(code)
 
@@ -93,7 +94,7 @@ func formatLine(line string, tw int, indent string, nasm bool) string {
 		head, col = indent, tw
 	}
 	if rest != "" {
-		stmt = formatStatement(rest, nasm)
+		stmt = formatStatement(rest, rules)
 	}
 
 	out := head + stmt
@@ -147,28 +148,31 @@ func formatDirective(word string) bool {
 
 // formatStatement pads the first word to the mnemonic width and puts exactly
 // one space after each comma outside quotes and none before it.
-func formatStatement(stmt string, nasm bool) string {
+func formatStatement(stmt string, rules quoteRules) string {
 	word, operands := splitFirstWord(stmt)
 	if operands == "" {
 		return word
 	}
 	pad := max(1, formatMnemonicWidth-utf8.RuneCountInString(word))
-	return word + strings.Repeat(" ", pad) + formatOperands(operands, nasm)
+	return word + strings.Repeat(" ", pad) + formatOperands(operands, rules)
 }
 
-func formatOperands(ops string, nasm bool) string {
+func formatOperands(ops string, rules quoteRules) string {
 	var b strings.Builder
-	q := quoteScanner{nasm: nasm}
+	q := quoteScanner{rules: rules}
+	literalEnd := 0 // of the last literal in b: GAS reads a space from $' ,
 	runes := []rune(ops)
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 		switch {
 		case q.quoted(r):
 			b.WriteRune(r)
+			literalEnd = b.Len()
 		case r == ',':
-			s := strings.TrimRight(b.String(), " \t")
+			s := b.String()
 			b.Reset()
-			b.WriteString(s)
+			b.WriteString(s[:literalEnd])
+			b.WriteString(strings.TrimRight(s[literalEnd:], " \t"))
 			b.WriteByte(',')
 			for i+1 < len(runes) && (runes[i+1] == ' ' || runes[i+1] == '\t') {
 				i++

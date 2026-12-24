@@ -1,6 +1,7 @@
 package lang
 
 import (
+	"cmp"
 	"strings"
 	"unicode/utf8"
 )
@@ -70,7 +71,7 @@ func ExtractOutline(docID, src string) []Symbol {
 	if src == "" {
 		return nil
 	}
-	nasm := IsNASMSource(docID)
+	rules := quoteRulesOf(docID)
 
 	var (
 		symbols       []Symbol
@@ -93,7 +94,7 @@ func ExtractOutline(docID, src string) []Symbol {
 			continue
 		}
 
-		code, inlineComment := splitCodeAndComment(rawLine, nasm)
+		code, inlineComment := splitCodeAndComment(rawLine, rules)
 		codeTrim := strings.TrimSpace(code)
 		if codeTrim == "" {
 			prevComment = ""
@@ -203,7 +204,7 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 	if src == "" {
 		return nil
 	}
-	nasm := IsNASMSource(docID)
+	rules := quoteRulesOf(docID)
 
 	var (
 		refs          []IncludeRef
@@ -213,7 +214,7 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 	for rawLine := range strings.SplitSeq(src, "\n") {
 		lineNum++
 		lineRunes := utf8.RuneCountInString(rawLine)
-		code, _ := splitCodeAndComment(rawLine, nasm)
+		code, _ := splitCodeAndComment(rawLine, rules)
 		trimmed := strings.TrimLeft(code, " \t")
 		leadRunes := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 		lower := strings.ToLower(trimmed)
@@ -264,42 +265,75 @@ func cleanCommentText(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// quoteRules says which dialect's literals a quoteScanner reads.
+type quoteRules uint8
+
+const (
+	quotesNeutral quoteRules = iota // the dialect is not known
+	quotesGAS                       // GAS and Clang
+	quotesNASM
+)
+
 // quoteScanner tracks string and character literals along one line: "...",
 // '...' and NASM's `...`. A backslash escapes the next rune inside a literal,
 // so GAS's \" does not end a string. NASM takes escapes only inside backticks,
-// so with nasm set "C:\" is closed by its last quote. The zero value assumes
-// escapes everywhere: for a NASM source that only treats more text as quoted,
-// while the opposite guess would end a GAS string early.
+// so "C:\" is closed by its last quote there. In GAS a ' starts one character
+// or one escape, and the closing ' may be missing: 'a, '\n and even ” are
+// complete, so what follows them is code again. In NASM '...' is a string of
+// any length. The zero value, for an unknown dialect, assumes escapes
+// everywhere and '...' of any length: that only treats more text as quoted,
+// while the opposite guess would end a string early.
 type quoteScanner struct {
-	quote rune
-	esc   bool
-	nasm  bool
+	rules    quoteRules
+	quote    rune // the open literal's quote, or 0
+	esc      bool
+	mayClose bool // a GAS character has just ended, so a ' now belongs to it
 }
 
 // quoted consumes r and reports whether it belongs to a literal, delimiters
 // included.
 func (q *quoteScanner) quoted(r rune) bool {
+	closing := q.mayClose && r == '\''
+	q.mayClose = false
+	character := q.rules == quotesGAS && q.quote == '\''
 	switch {
+	case closing:
 	case q.quote == 0:
 		if r == '"' || r == '\'' || r == '`' {
 			q.quote = r
 			return true
 		}
 		return false
+	case r == '\\' && !q.esc && (q.rules != quotesNASM || q.quote == '`'):
+		q.esc = true
+	case character:
+		q.quote, q.esc, q.mayClose = 0, false, true
 	case q.esc:
 		q.esc = false
-	case r == '\\' && (!q.nasm || q.quote == '`'):
-		q.esc = true
 	case r == q.quote:
 		q.quote = 0
 	}
 	return true
 }
 
+// maskLiterals replaces each character of the literals in s that start with one
+// of quotes by a 0. A character literal so becomes a number, as in GAS, whose
+// quoting rules it uses.
+func maskLiterals(s, quotes string) string {
+	q := quoteScanner{rules: quotesGAS}
+	return strings.Map(func(r rune) rune {
+		quote := cmp.Or(q.quote, r)
+		if q.quoted(r) && strings.ContainsRune(quotes, quote) {
+			return '0'
+		}
+		return r
+	}, s)
+}
+
 // splitCodeAndComment splits line at its first comment marker (';', '#' or
-// "//") outside a literal. nasm selects NASM's escape rules, see quoteScanner.
-func splitCodeAndComment(line string, nasm bool) (code, comment string) {
-	q := quoteScanner{nasm: nasm}
+// "//") outside a literal.
+func splitCodeAndComment(line string, rules quoteRules) (code, comment string) {
+	q := quoteScanner{rules: rules}
 	for i, r := range line {
 		if q.quoted(r) {
 			continue
@@ -319,13 +353,36 @@ func splitCodeAndComment(line string, nasm bool) (code, comment string) {
 // "/* */" comments. inBlock says the line starts inside a block comment, and
 // open that it ends inside one.
 func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool) {
-	var q quoteScanner
-	var code strings.Builder
+	spans, open := splitClangLine(line, inBlock)
+	for _, span := range spans {
+		stmts = append(stmts, span.text)
+	}
+	return stmts, open
+}
+
+// clangSpan is a statement and its place in the line.
+type clangSpan struct {
+	text  string // trimmed, with one space for each comment
+	raw   string // as written, with a space for each character of a comment
+	start int    // characters before raw in the line
+}
+
+// splitClangLine is SplitClangStatements with the place of each statement.
+func splitClangLine(line string, inBlock bool) (stmts []clangSpan, open bool) {
+	q := quoteScanner{rules: quotesGAS}
+	var code, raw strings.Builder
+	col, start := 0, 0 // characters read, and those before raw
 	flush := func() {
 		if s := strings.TrimSpace(code.String()); s != "" {
-			stmts = append(stmts, s)
+			stmts = append(stmts, clangSpan{text: s, raw: raw.String(), start: start})
 		}
 		code.Reset()
+		raw.Reset()
+		start = col
+	}
+	write := func(r rune) {
+		code.WriteRune(r)
+		raw.WriteRune(r)
 	}
 	skip := 0 // end of the comment being skipped
 	if inBlock {
@@ -336,13 +393,15 @@ func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool)
 		skip = end + 2
 	}
 	for i, r := range line {
+		col++
 		if i < skip {
+			raw.WriteByte(' ')
 			continue
 		}
 		rest := line[i:]
 		switch {
 		case q.quoted(r):
-			code.WriteRune(r)
+			write(r)
 		case r == ';':
 			flush()
 		case r == '#' || strings.HasPrefix(rest, "//"):
@@ -355,9 +414,9 @@ func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool)
 				return stmts, true
 			}
 			skip = i + 2 + end + 2
-			code.WriteByte(' ')
+			write(' ')
 		default:
-			code.WriteRune(r)
+			write(r)
 		}
 	}
 	flush()

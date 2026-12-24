@@ -78,7 +78,50 @@ f:
 		{"/* mov rdx, len */", ""},
 		{"mov al, 'len'", ""},
 		{".att_syntax; mov len, %rdx", ""},
+		{"mov rdx, len+'a'", "len"},
+		{"mov rdx, 'a'+len", "len"},
+		{"mov rdx, len+'\\''", "len"},
+		{"mov rdx, len+'\"'", "len"},
+		{"mov rdx, len+':'", "len"},
+		{"mov rdx, len+'['", "len"},
+		{"mov rdx, len+','", "len"},
+		{"imul rdx, rcx, len+'a'", "len"},
+		{"mov rdx, 'l'+len", "len"},
+		{"mov al, [rbx + 'a' - len]", "len"},
+		{"mov al, [rbx + '['-len]", "len"},
+		{"mov al, [rbx + len*'a']", "len"},
+		{"mov byte ptr [rbx-len], 'a'", "len"},
+		{"mov al, [rbx + len + 'a']", ""},
+		{"mov al, [rbx + '-' + len]", ""},
+		{"mov al, [rbx - 'a' + len]", ""},
+		{"mov rdx, OFFSET len+'a'", ""},
+		{"mov rdx, 'a'", ""},
+		{"l = len; mov rdx, 'l'", ""},
+		{"l = len; mov al, [rbx - 'l']", ""},
+		{"q1 = len + 'a'; mov rdx, q1 # c", "q1"},
+		{"q1 = 'a' + 4; mov rdx, q1", ""},
+		{"q1 = msg + 'a'; mov rdx, q1", ""},
 		{"len = 4; mov rdx, len", ""},
+		{`mov rdx, "len"`, "len"},
+		{`cmp eax, "len"`, "len"},
+		{`mov rdx, len+"N"`, "len"},
+		{`mov rdx, "N"+"len"`, "len"},
+		{`mov rax, [rbx - "len"]`, "len"},
+		{`mov rax, [rbx + "len"*2]`, "len"},
+		{`mov rax, [rbx + "N" - len]`, "len"},
+		{`mov rax, [rbx + "len"]`, ""},
+		{`mov rax, "len"[rbx]`, ""},
+		{`mov rdx, "N"`, ""},
+		{`mov rdx, "msg"`, ""},
+		{`mov rdx, OFFSET "len"`, ""},
+		{`mov rdx, "my len"`, ""},
+		{`.ascii "len"`, ""},
+		{`PRINT_STRING "len"`, ""},
+		{`q1 = "len" + 1; mov rdx, q1`, "q1"},
+		{`"q1"="len"; mov rdx, q1`, "q1"},
+		{`.set "q1", end - "msg"; mov rdx, "q1"`, "q1"},
+		{`q1 = "N" + 1; mov rdx, q1`, ""},
+		{`q1 = "msg" + 4; mov rdx, q1`, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.insn, func(t *testing.T) {
@@ -91,7 +134,7 @@ f:
 				}
 				return
 			}
-			col := strings.Index(tt.insn, tt.want) + 1
+			col := strings.LastIndex(tt.insn, tt.want) + 1
 			if len(got) != 1 || got[0].Line != 18 || got[0].Col != col || got[0].DocID != "main.s" ||
 				!strings.Contains(got[0].Message, "`"+tt.want+"`") {
 				t.Fatalf("got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
@@ -132,6 +175,12 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 	tests := []struct{ insn, want string }{
 		{"mov rdx, len+8", "write `OFFSET len+8`"},
 		{"mov rdx, len - 1", "write `OFFSET len - 1`"},
+		{"mov rdx, len+'a'", "write `OFFSET len+'a'`"},
+		{"mov rdx, 'a'+len", name + " first, such as `n = 'a'+len`"},
+		{`mov rdx, "len"`, "write `OFFSET \"len\"`"},
+		{`mov rdx, "len" - 1`, "write `OFFSET \"len\" - 1`"},
+		{`mov rdx, "len"*2`, name + " first, such as `n = \"len\"*2`"},
+		{`mov al, [rbp - "len"]`, signed},
 		{"mov rdx, len*2", name},
 		{"mov rdx, -len", name},
 		{"mov rdx, 1+len", name},
@@ -169,6 +218,7 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 func TestClangMemoryConstantsInMacros(t *testing.T) {
 	t.Parallel()
 	const load = ".macro m a, b=7\n mov rdx, \\a\n mov rcx, \\b\n.endm\n"
+	const twice = ".macro m a, b\n lea rax, [rbx + \\a]\n mov rdx, \\b\n.endm\n"
 	tests := []struct {
 		name, src string
 		want      []string // line:col of each warning, counted after the definitions
@@ -177,6 +227,14 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 		{"used twice", ".macro m\n mov rdx, len\n.endm\nm\nm", []string{"2:11"}},
 		{"two statements on one line", "mov rdx, len; mov rax, [rbp-len]", []string{"1:10", "1:29"}},
 		{"statements around comments", "nop /* len */; mov rcx, len; mov rdx, /* x */ len; mov rsi, len", []string{"1:25", "1:47", "1:61"}},
+		{"name in a comment inside the statement", "mov rdx, /* len */ len", []string{"1:20"}},
+		{"name in a comment before the statement", "/* mov rdx, len */ mov rdx, len", []string{"1:29"}},
+		{"name in a comment that ends on the line", "/*\nlen */ mov /* é len */ rdx, len # len", []string{"2:29"}},
+		{"name in a comment inside a macro body", ".macro m\n mov /* len */ rdx, len\n.endm\nm", []string{"2:21"}},
+		{"name in a comment beside an argument", ".macro m a\n mov /* len */ rdx, \\a\n.endm\nm /* len */ len", []string{"4:13"}},
+		{"name in a literal", "l = len; mov rdx, 'l'+l", []string{"1:23"}},
+		{"name in a literal beside a parameter", "l = len\n.macro m a\n mov rdx, 'l'+\\a\n.endm\nm l", []string{"5:3"}},
+		{"name in a string beside an argument", ".macro m a, b\n.ascii \\a\n mov rdx, \\b\n.endm\nm \"len\", len", []string{"5:10"}},
 		{"argument misread in two ways", ".macro m a\n mov rdx, \\a\n mov al, [rbp-\\a]\n.endm\nm len", []string{"5:3", "5:3"}},
 		{"escaped quote in a default", ".macro m a=\"x\\\"y\", b\n mov rdx, \\b\n.endm\nm \"q\", len", []string{"4:8"}},
 		{"parameters separated by spaces", ".macro m a b = 3 c\n mov rdx, \\c\n.endm\nm 1, 2, len", []string{"4:9"}},
@@ -189,6 +247,17 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 		{"expression with spaces", load + "m 1 + len, 3", []string{"5:7"}},
 		{"named argument", load + "m b=len, a=1", []string{"5:5"}},
 		{"quoted argument", load + "m \"len\"", []string{"5:4"}},
+		{"quoted name in an argument", load + "m 1+\"len\"", []string{"5:6"}},
+		{"argument in quotes in the body", ".macro m a\n mov rdx, \"\\a\"\n.endm\nm len", []string{"4:3"}},
+		{"constant passed twice", twice + "m len, len", []string{"5:8"}},
+		{"constant passed twice, quoted", twice + "m \"len\", \"len\"", []string{"5:11"}},
+		{"constant passed twice after a label and a comment", twice + "g: m /* len */ len, 1+len", []string{"5:23"}},
+		{"constant passed twice by name", twice + "m b=len, a=len", []string{"5:5"}},
+		{"constant passed twice through a macro", twice + ".macro o x, y\n m \\y, \\x\n.endm\no len, len", []string{"8:3"}},
+		{"constant passed to a macro and written beside it", twice + ".macro o x\n m len, \\x\n.endm\no len", []string{"8:3"}},
+		{"argument that becomes two", twice + ".macro o x\n m \\x\n.endm\no \"1, len\"", []string{"8:7"}},
+		{"argument that becomes two, before the constant", ".macro m a, b, c, d\n mov rdx, \\c\n.endm\n.macro o x\n m \\x, len, 5\n.endm\no \"1, 2\"", []string{"5:8"}},
+		{"constant twice in a variable argument", ".macro m a, b:vararg\n lea rax, [rbx+\\a]\n cmp \\b\n.endm\nm len, rdx, len", []string{"5:13"}},
 		{"argument read as a number", load + "m \"OFFSET len\"", nil},
 		{"register argument", load + "m rax, 5", nil},
 		{"argument beside a comment", ".macro m a\n mov rdx, \\a # len\n.endm\nm len", []string{"4:3"}},
