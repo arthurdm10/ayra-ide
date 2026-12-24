@@ -73,17 +73,19 @@ type Shell struct {
 	paletteChosen app.CommandID
 	// focusEditor returns focus to the editor on the next frame after a modal
 	// closes, once the background is no longer disabled.
-	focusEditor      bool
-	unsaved          unsavedPrompt
-	loadedDocVersion uint64
-	loadedTabID      string
-	diagVersion      uint64
-	revealSeq        uint64
-	tutorialPtr      *app.TutorialState
-	tutorialDocID    string
-	syntaxFlavor     lang.SyntaxFlavor
-	syntaxAsm        toolchain.Kind
-	syntaxTokens     []gvsyntax.Token // the highlighting; the editor keeps its own copy
+	focusEditor       bool
+	unsaved           unsavedPrompt
+	loadedDocVersion  uint64
+	loadedTextVersion uint64
+	lastRewrite       rewrite
+	loadedTabID       string
+	diagVersion       uint64
+	revealSeq         uint64
+	tutorialPtr       *app.TutorialState
+	tutorialDocID     string
+	syntaxFlavor      lang.SyntaxFlavor
+	syntaxAsm         toolchain.Kind
+	syntaxTokens      []gvsyntax.Token // the highlighting; the editor keeps its own copy
 
 	// Language intelligence state (Milestone 5)
 	completion         *completion.DefaultCompletion
@@ -439,7 +441,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.completion = dc
 
 	s.editor.SetText(snap.ActiveContent)
-	s.loadedDocVersion = snap.DocVersion
+	s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
 	s.loadedTabID = snap.ActiveTabID
 	s.bpGutter.SetTabID(s.loadedTabID)
 	s.applyDiagnostics(snap)
@@ -501,6 +503,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			case gvcode.ChangeEvent:
 				text := s.editor.Text()
 				s.ctrl.UpdateTabContent(s.loadedTabID, text)
+				s.restoreCaret(text)
 				s.refreshSyntaxFlavor(snap.Assembler)
 				s.rehighlight()
 				s.clearHover()
@@ -716,7 +719,8 @@ func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.editor.SetText(snap.ActiveContent)
-		s.loadedDocVersion = snap.DocVersion
+		s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
+		s.lastRewrite = rewrite{}
 		s.loadedTabID = snap.ActiveTabID
 		s.bpGutter.SetTabID(s.loadedTabID)
 		s.refreshSyntaxFlavor(snap.Assembler)
@@ -724,6 +728,16 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.clearHover()
 		s.lastCaretText = ""
 		return true
+	}
+	if snap.TextVersion != s.loadedTextVersion {
+		s.loadedTextVersion = snap.TextVersion
+		if s.rewriteText(snap.ActiveContent) {
+			s.refreshSyntaxFlavor(snap.Assembler)
+			s.rehighlight()
+			s.clearHover()
+			s.lastCaretText = ""
+			return true
+		}
 	}
 	if snap.Assembler != s.syntaxAsm {
 		s.refreshSyntaxFlavor(snap.Assembler)
@@ -1549,6 +1563,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				if s.explorer.openedSource {
 					s.explorer.openedSource = false
 					s.showSource()
+				}
+				if s.explorer.closedRename {
+					s.explorer.closedRename = false
+					s.focusEditor = true
 				}
 				return dims
 			})

@@ -32,7 +32,7 @@ func mainOffset(t *testing.T, ctrl *Controller, sub string) int {
 
 func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
 	ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
-	before := ctrl.Snapshot().DocVersion
+	before := ctrl.Snapshot()
 	if _, open := tabByID(ctrl.Snapshot(), "lib.inc"); open {
 		t.Fatal("lib.inc should start closed")
 	}
@@ -53,8 +53,9 @@ func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
 	if !strings.Contains(snap.ActiveContent, "call inc_one") {
 		t.Fatalf("main.s content = %q", snap.ActiveContent)
 	}
-	if snap.DocVersion <= before {
-		t.Fatalf("DocVersion = %d, want > %d so the editor reloads", snap.DocVersion, before)
+	if snap.TextVersion <= before.TextVersion || snap.DocVersion != before.DocVersion {
+		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
+			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 	}
 	for _, name := range []string{"main.s", "lib.inc"} {
 		b, err := os.ReadFile(filepath.Join(root, name))
@@ -140,7 +141,7 @@ func TestFormatDocumentReplacesContent(t *testing.T) {
 	if main, _ := tabByID(ctrl.Snapshot(), "main.s"); !main.Dirty {
 		t.Fatal("setup: main.s should be dirty after the edit")
 	}
-	before := ctrl.Snapshot().DocVersion
+	before := ctrl.Snapshot()
 
 	if !ctrl.FormatDocument("main.s") {
 		t.Fatal("FormatDocument = false on unformatted text, want true")
@@ -150,15 +151,16 @@ func TestFormatDocumentReplacesContent(t *testing.T) {
 	if snap.ActiveContent != want {
 		t.Fatalf("content = %q, want %q", snap.ActiveContent, want)
 	}
-	if snap.DocVersion != before+1 {
-		t.Fatalf("DocVersion = %d, want %d so the editor reloads", snap.DocVersion, before+1)
+	if snap.TextVersion != before.TextVersion+1 || snap.DocVersion != before.DocVersion {
+		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
+			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 	}
 
 	if ctrl.FormatDocument("main.s") {
 		t.Fatal("FormatDocument = true on formatted text, want false")
 	}
-	if ctrl.Snapshot().DocVersion != snap.DocVersion {
-		t.Fatal("DocVersion changed though nothing was formatted")
+	if ctrl.Snapshot().TextVersion != snap.TextVersion {
+		t.Fatal("TextVersion changed though nothing was formatted")
 	}
 }
 

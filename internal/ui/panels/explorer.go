@@ -92,6 +92,9 @@ type ExplorerPanel struct {
 	// openedSource is set when the user opened or created a source file, until the
 	// shell has shown it.
 	openedSource bool
+	// closedRename is set when the Rename Symbol prompt closes, until the shell has
+	// given the focus back to the editor it was opened from.
+	closedRename bool
 	lastRoot     string
 
 	mode        explorerMode
@@ -302,6 +305,7 @@ func (e *ExplorerPanel) ClosePrompt() {
 	if e.mode != explorerModeNone && e.activeTab == explorerTabFiles {
 		e.activeTab = e.returnTab
 	}
+	e.closedRename = e.closedRename || e.mode == explorerModeRenameSymbol
 	e.mode = explorerModeNone
 	e.focusInput = false
 	e.renameFrom = ""

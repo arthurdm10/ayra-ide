@@ -113,6 +113,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Format Document and Rename Symbol can be undone with `Ctrl+Z`, as one step, and keep the caret in place. They used to clear the tab's undo history, including the edits before them. In the other files a rename changes, and after switching tabs, there is still nothing to undo.
+- Closing the Rename Symbol prompt gives the keyboard focus back to the editor.
 - The warning about reading `rcx` or `r11` after `syscall` no longer appears by mistake when a character literal holds an opening bracket, as in `movq $'(', %rcx`.
 - The selected assembler now decides how quotes, comments and local labels in source files are read, not the file extension. NASM strings such as `'hello; world'` work in a `.s` file, and GAS and Clang characters in `.asm` and `.inc` files. This covers rename, Find References, Go to Definition, the outline, build warnings, Format Document, `ASSERT`, `LOG` and `WATCH` comments, completion and syscall hints.
 - The selected assembler now also decides what is a comment and where a statement ends. With GAS and Clang, `;` separates statements instead of starting a comment, and `/* */` comments are understood, also across lines. With NASM, only `;` starts a comment, so `10 // 3` is a division. This covers everything listed above, syntax highlighting, hover, signature help, register highlights, Run Through This Line and the lessons. An `ASSERT`, `LOG` or `WATCH` after `;` no longer works with GAS or Clang, which do not read it as a comment; write `#`.

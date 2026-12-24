@@ -40,6 +40,85 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 	)
 }
 
+// rewrite is what the last rewriteText replaced.
+type rewrite struct {
+	before string
+	caret  int
+}
+
+// rewriteText makes content the editor's text as one edit, so that one undo
+// brings the old text back; SetText would drop the undo history. It reports
+// whether the text differed.
+func (s *Shell) rewriteText(content string) bool {
+	before, after := s.editor.Text(), gvcode.StripLineEnding(content)
+	if before == after {
+		return false
+	}
+	old, text := []rune(before), []rune(after)
+	caret, _ := s.editor.Selection()
+	s.lastRewrite = rewrite{before: before, caret: caret}
+
+	// One replacement of all that lies between the first and last difference:
+	// the editor lays out the whole text again for each.
+	start, end := 0, 0
+	for start < min(len(old), len(text)) && old[start] == text[start] {
+		start++
+	}
+	for end < min(len(old), len(text))-start && old[len(old)-1-end] == text[len(text)-1-end] {
+		end++
+	}
+	s.editor.ReplaceAll([]gvcode.TextRange{{Start: start, End: len(old) - end}}, string(text[start:len(text)-end]))
+	caret = caretAfterRewrite(old, text, caret)
+	s.editor.SetCaret(caret, caret)
+
+	// As SetText does: Tab goes on with the indent the text now has.
+	indent, _, size := gvcode.GuessIndentation(after)
+	view := s.editor.TextView()
+	view.SoftTab, view.TabWidth = indent == gvcode.Spaces, size
+	return true
+}
+
+// restoreCaret puts the caret back after a change that left the editor with
+// text, if that was an undo of the last rewrite. The editor then selects all that
+// the undo brought back, and the next key typed would replace it.
+func (s *Shell) restoreCaret(text string) {
+	if s.editor.SelectionLen() > 0 && text == s.lastRewrite.before {
+		s.editor.SetCaret(s.lastRewrite.caret, s.lastRewrite.caret)
+	}
+}
+
+// caretAfterRewrite returns the place in text that caret had in old: on the same
+// line, after as many characters other than spaces. Formatting changes only
+// spaces, and renaming keeps the lines.
+func caretAfterRewrite(old, text []rune, caret int) int {
+	line, chars := 0, 0
+	for _, r := range old[:min(caret, len(old))] {
+		switch r {
+		case '\n':
+			line, chars = line+1, 0
+		case ' ', '\t':
+		default:
+			chars++
+		}
+	}
+	i := 0
+	for ; line > 0 && i < len(text); i++ {
+		if text[i] == '\n' {
+			line--
+		}
+	}
+	for ; i < len(text) && text[i] != '\n'; i++ {
+		if text[i] == ' ' || text[i] == '\t' {
+			continue
+		}
+		if chars == 0 {
+			break
+		}
+		chars--
+	}
+	return i
+}
+
 func (s *Shell) rehighlight() {
 	s.syntaxTokens = s.syntaxTokens[:0]
 	for _, t := range lang.TokenizeX86(s.editor.Text(), string(s.syntaxAsm)) {

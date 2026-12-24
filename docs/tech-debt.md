@@ -54,8 +54,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
 - **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
-- **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
-- **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
+- **Ceiling:** undo reverts a rename only in the tab the editor shows, and only until another tab is shown, because the one editor loads each tab's text afresh and drops the undo history. Reverting it everywhere means renaming back, or closing each tab without saving. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
+- **Upgrade path:** an undo history per tab, then a workspace-level edit transaction in `internal/app` with one undo entry per rename.
 
 ## Machine-code bytes cover the built file only
 
