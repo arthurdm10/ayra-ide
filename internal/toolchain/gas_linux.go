@@ -103,13 +103,24 @@ func buildELF64(
 	} else {
 		return nil, err
 	}
+	asmInput := srcPath
+	if kind == KindClang {
+		if asmInput, err = expandForClang(workDir, srcPath, req.Source, incDirs); err != nil {
+			return &BuildResult{
+				Assembler:  kind,
+				SourcePath: srcPath,
+				BuildLog:   err.Error() + "\n",
+				BuildTime:  time.Since(start),
+			}, fmt.Errorf("assemble failed: %w", err)
+		}
+	}
 	includeArgs := formatIncludeArgs(kind, incDirs)
 	asmArgs := make([]string, 0, len(baseAsmArgs)+len(includeArgs)+len(req.ExtraAsm)+3)
 	asmArgs = append(asmArgs, baseAsmArgs...)
 	asmArgs = append(asmArgs, includeArgs...)
 	asmArgs = append(asmArgs, listingArgs(kind, lstPath)...)
 	asmArgs = append(asmArgs, req.ExtraAsm...)
-	asmArgs = append(asmArgs, "-o", objPath, srcPath)
+	asmArgs = append(asmArgs, "-o", objPath, asmInput)
 
 	asmCmd := exec.CommandContext(ctx, asmBin, asmArgs...)
 	var asmOut bytes.Buffer
@@ -181,6 +192,29 @@ func buildELF64(
 		BuildTime:   time.Since(start),
 		ListingPath: lstPath,
 	}, nil
+}
+
+// expandForClang returns the file to give Clang: srcPath itself, or a copy in
+// workDir with its includes expanded when it has any. src is the text of
+// srcPath, or "" to read it. Line markers in the copy name the original files,
+// so diagnostics and the debugger never show the copy.
+func expandForClang(workDir, srcPath, src string, dirs []string) (string, error) {
+	if src == "" {
+		text, err := os.ReadFile(srcPath)
+		if err != nil {
+			return "", fmt.Errorf("read source: %w", err)
+		}
+		src = string(text)
+	}
+	out, changed, err := expandIncludes(srcPath, src, dirs)
+	if err != nil || !changed {
+		return srcPath, err
+	}
+	path := filepath.Join(workDir, "asm-ide-expanded.s")
+	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
+		return "", fmt.Errorf("write expanded source: %w", err)
+	}
+	return path, nil
 }
 
 // listingArgs are the assembler flags that write a listing to path.

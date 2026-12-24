@@ -314,6 +314,56 @@ func splitCodeAndComment(line string, nasm bool) (code, comment string) {
 	return line, ""
 }
 
+// SplitClangStatements splits a line of GAS source as Clang reads it: into
+// trimmed, non-empty statements separated by ';', without '#', "//" and
+// "/* */" comments. inBlock says the line starts inside a block comment, and
+// open that it ends inside one.
+func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool) {
+	var q quoteScanner
+	var code strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(code.String()); s != "" {
+			stmts = append(stmts, s)
+		}
+		code.Reset()
+	}
+	skip := 0 // end of the comment being skipped
+	if inBlock {
+		end := strings.Index(line, "*/")
+		if end < 0 {
+			return nil, true
+		}
+		skip = end + 2
+	}
+	for i, r := range line {
+		if i < skip {
+			continue
+		}
+		rest := line[i:]
+		switch {
+		case q.quoted(r):
+			code.WriteRune(r)
+		case r == ';':
+			flush()
+		case r == '#' || strings.HasPrefix(rest, "//"):
+			flush()
+			return stmts, false
+		case strings.HasPrefix(rest, "/*"):
+			end := strings.Index(rest[2:], "*/")
+			if end < 0 {
+				flush()
+				return stmts, true
+			}
+			skip = i + 2 + end + 2
+			code.WriteByte(' ')
+		default:
+			code.WriteRune(r)
+		}
+	}
+	flush()
+	return stmts, false
+}
+
 func parseSectionDirective(_, code string) (name string, colOff int, ok bool) {
 	trimmed := strings.TrimLeft(code, " \t")
 	lead := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)

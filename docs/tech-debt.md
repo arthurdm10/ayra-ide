@@ -61,8 +61,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go`.
 - **What was done (Milestone 9a, Task 6):** each build asks the assembler for a listing and maps the built file's lines to their bytes. Rows from included files are dropped, and the bytes are hidden while the tab's text differs from the built text.
-- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47 write them (each tested); a different layout shows no bytes rather than wrong ones.
-- **Upgrade path:** keep listings per included file, and shift unchanged lines' bytes across edits by diffing against the built text.
+- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47 write them (each tested); a different layout shows no bytes rather than wrong ones. Clang writes no listing, so its builds show no bytes. Its line table cannot stand in for one: data and alignment padding have no rows.
+- **Upgrade path:** keep listings per included file, and shift unchanged lines' bytes across edits by diffing against the built text. Read a Clang listing if LLVM adds one.
+
+## Clang includes are expanded as text
+
+- **Where:** `internal/toolchain/include_expand.go` (`expandIncludes`), `internal/toolchain/gas_linux.go` (`expandForClang`).
+- **What was done (Milestone 16):** Clang credits code from an `.include`d file to wrong lines of the including file, so a source with includes is written to one temporary file, with `# <line> "<file>"` markers naming the originals.
+- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose path holds `"`, `\` or a newline. Expansion stops with an error at 16 MiB. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
+- **Upgrade path:** drop the expansion when Clang tracks included files itself.
 
 ## ABI checker only sees single-stepped calls
 

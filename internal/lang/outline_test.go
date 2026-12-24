@@ -280,3 +280,30 @@ func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitClangStatements(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		line    string
+		inBlock bool
+		want    []string
+		open    bool
+	}{
+		{line: "  nop ; ret\r", want: []string{"nop", "ret"}},
+		{line: `.ascii ";#/*//\"" ; nop # ; ret /*`, want: []string{`.ascii ";#/*//\""`, "nop"}},
+		{line: "mov $'\"', %al // it's", want: []string{"mov $'\"', %al"}},
+		{line: "nop/* ; ' */ret;;", want: []string{"nop ret"}},
+		{line: "nop /* a", want: []string{"nop"}, open: true},
+		{line: "# a */ ; nop", inBlock: true, want: []string{"nop"}},
+		{line: "still", inBlock: true, open: true},
+		{line: "nop /*/ x", want: []string{"nop"}, open: true},
+		{line: "mov %rax, 8/4(%rbx)", want: []string{"mov %rax, 8/4(%rbx)"}},
+		{line: ""},
+	}
+	for _, tt := range tests {
+		got, open := lang.SplitClangStatements(tt.line, tt.inBlock)
+		if !slices.Equal(got, tt.want) || open != tt.open {
+			t.Errorf("SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.inBlock, got, open, tt.want, tt.open)
+		}
+	}
+}

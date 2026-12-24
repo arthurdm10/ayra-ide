@@ -580,6 +580,13 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 			lib:     "add_one:\n    inc %rax\n    ret\n",
 		},
 		{
+			name:    "Clang",
+			backend: toolchain.ClangBackend{},
+			main:    "main.s",
+			src:     ".section .text\n.global _start\n.include \"lib.inc\"\n_start:\n    mov $41, %rax\n    call add_one\n    mov %rax, %rdi\n    mov $60, %rax\n    syscall\n",
+			lib:     "add_one:\n    inc %rax\n    ret\n",
+		},
+		{
 			name:    "NASM",
 			backend: toolchain.NASMBackend{},
 			main:    "main.asm",
@@ -693,6 +700,77 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestGDBEngineClangBreakpointAroundInclude: Clang is given the included text
+// inline, so lines before, inside and after the .include must still be the ones
+// the user sees. The space checks that such a path survives the line markers.
+func TestGDBEngineClangBreakpointAroundInclude(t *testing.T) {
+	const (
+		src = ".globl _start\n_start:\n    mov $41, %rax\n.include \"lib.inc\"\n    mov %rax, %rdi\n    mov $60, %rax\n    syscall\n"
+		lib = "    nop\n    inc %rax"
+	)
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	for _, dirty := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clean", true: "dirty"}[dirty], func(t *testing.T) {
+			eng := NewGDBEngine()
+			if !eng.Available() {
+				t.Skip("gdb not available on PATH")
+			}
+			t.Cleanup(eng.Stop)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir = filepath.Join(dir, "my dir")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mainPath, libPath := filepath.Join(dir, "prog.s"), filepath.Join(dir, "lib.inc")
+			if err := errors.Join(
+				os.WriteFile(mainPath, []byte(src), 0o600),
+				os.WriteFile(libPath, []byte(lib), 0o600),
+			); err != nil {
+				t.Fatal(err)
+			}
+			req := toolchain.BuildRequest{SourcePath: mainPath}
+			if dirty {
+				req.Source = src
+			}
+			br, err := backend.Build(t.Context(), req)
+			if br != nil {
+				t.Cleanup(func() { _ = br.Cleanup() })
+			}
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			stops := []Breakpoint{
+				{File: br.SourcePath, Line: 5},
+				{File: libPath, Line: 2},
+				{File: br.SourcePath, Line: 6},
+			}
+			ch, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: stops})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			// The entry stop is the instruction before the include.
+			want := []Breakpoint{{File: br.SourcePath, Line: 3}, stops[1], stops[0], stops[2]}
+			for i, w := range want {
+				if i > 0 {
+					if err := eng.Continue(); err != nil {
+						t.Fatalf("Continue: %v", err)
+					}
+				}
+				snap := waitEvent(t, ch, EventStopped, 30*time.Second).Snapshot
+				if snap.File != w.File || snap.Line != w.Line {
+					t.Fatalf("stop %d = %s:%d, want %s:%d", i, snap.File, snap.Line, w.File, w.Line)
+				}
+			}
+		})
 	}
 }
 

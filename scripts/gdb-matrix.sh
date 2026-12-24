@@ -6,14 +6,14 @@
 set -euo pipefail
 
 CONTAINER=${CONTAINER:-podman}
-APT='apt-get update && apt-get install -y gdb binutils nasm'
-DNF='dnf install -y gdb binutils nasm'
-APK='apk add gdb binutils nasm'
-PACMAN='pacman -Sy --noconfirm gdb binutils nasm'
+APT='apt-get update && apt-get install -y gdb binutils nasm clang'
+DNF='dnf install -y gdb binutils nasm clang'
+APK='apk add gdb binutils nasm clang'
+PACMAN='pacman -Sy --noconfirm gdb binutils nasm clang'
 # Ubuntu 22.04 (the last common distro with GDB 12) ships NASM 2.15.05, whose
 # objects have no line table for %include files under any GDB. Take NASM from
 # Debian bookworm instead so the row tests GDB 12, not NASM 2.15.
-APT_NASM216='apt-get update && apt-get install -y gdb binutils curl ca-certificates'
+APT_NASM216='apt-get update && apt-get install -y gdb binutils clang curl ca-certificates'
 APT_NASM216+=' && curl -fsSL -o /tmp/nasm.deb https://deb.debian.org/debian/pool/main/n/nasm/nasm_2.16.01-1_amd64.deb'
 APT_NASM216+=' && dpkg -i /tmp/nasm.deb'
 

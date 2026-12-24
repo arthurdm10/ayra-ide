@@ -2,10 +2,14 @@ package toolchain_test
 
 import (
 	"context"
+	"debug/dwarf"
+	"debug/elf"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -702,4 +706,186 @@ func TestBuildWritesListing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// clangIO64 uses the bundled include on lines 2 and 7-12.
+const clangIO64 = `.intel_syntax noprefix
+.include "io64.s"
+.text
+.global _start
+_start:
+    mov rax, -42
+    PRINT_DEC rax
+    NEWLINE
+    PRINT_HEX rax
+    NEWLINE
+    mov eax, 60
+    xor edi, edi
+    syscall
+`
+
+// lineRows returns the source lines that binary's line table names, per file.
+func lineRows(t *testing.T, binary string) map[string][]int {
+	t.Helper()
+	f, err := elf.Open(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	d, err := f.DWARF()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make(map[string][]int)
+	for r := d.Reader(); ; {
+		cu, err := r.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cu == nil {
+			return rows
+		}
+		r.SkipChildren()
+		lr, err := d.LineReader(cu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lr == nil {
+			continue
+		}
+		var entry dwarf.LineEntry
+		for {
+			if err := lr.Next(&entry); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !entry.EndSequence {
+				// Clang files an absolute name under directory 0, which debug/dwarf
+				// joins to it. GDB and objdump take the name as it is.
+				name := strings.TrimPrefix(entry.File.Name, cwd)
+				rows[name] = append(rows[name], entry.Line)
+			}
+		}
+	}
+}
+
+func TestClangIncludes(t *testing.T) {
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang/ld not available on PATH")
+	}
+	write := func(t *testing.T, dir, name, text string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	for _, sub := range []string{"plain", "my dir"} {
+		t.Run("io64 in "+sub, func(t *testing.T) {
+			path := write(t, filepath.Join(t.TempDir(), sub), "prog.s", clangIO64)
+			br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
+			if br.SourcePath != path {
+				t.Errorf("SourcePath = %q, want %q", br.SourcePath, path)
+			}
+			rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "-42\n0xFFFFFFFFFFFFFFD6\n"; rr.Stdout != want || rr.ExitCode != 0 {
+				t.Fatalf("got %+v, want stdout %q", rr, want)
+			}
+			var lib int
+			for file, lines := range lineRows(t, br.BinaryPath) {
+				switch {
+				case file == path:
+					// 11 is `mov eax, 60`: nothing after the include is shifted.
+					if lo, hi := slices.Min(lines), slices.Max(lines); lo != 6 || hi != 13 || !slices.Contains(lines, 11) {
+						t.Errorf("main file lines = %v, want 6 to 13", lines)
+					}
+				case filepath.Base(file) == "io64.s":
+					lib += len(lines)
+				default:
+					t.Errorf("line table names %q", file)
+				}
+			}
+			if lib == 0 {
+				t.Error("line table has no rows for io64.s")
+			}
+		})
+	}
+
+	// firstDiagnostic builds a program that must fail to assemble.
+	firstDiagnostic := func(t *testing.T, path string) toolchain.Diagnostic {
+		t.Helper()
+		br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: path})
+		if err == nil {
+			_ = br.Cleanup()
+			t.Fatal("Build succeeded")
+		}
+		for line := range strings.Lines(br.BuildLog) {
+			if d, ok := toolchain.ParseDiagnostic(strings.TrimSuffix(line, "\n")); ok {
+				return d
+			}
+		}
+		t.Fatalf("no diagnostic in %q", br.BuildLog)
+		return toolchain.Diagnostic{}
+	}
+	t.Run("error in an included file", func(t *testing.T) {
+		dir := t.TempDir()
+		lib := write(t, dir, "lib.s", "nop\nnop\nbad eax\n")
+		d := firstDiagnostic(t, write(t, dir, "prog.s", "nop\n.include \"lib.s\"\n"))
+		if d.File != lib || d.Line != 3 {
+			t.Fatalf("got %+v, want %s:3", d, lib)
+		}
+	})
+	t.Run("missing include", func(t *testing.T) {
+		path := write(t, t.TempDir(), "prog.s", "nop\n.include \"none.s\"\n")
+		if d := firstDiagnostic(t, path); d.File != path || d.Line != 2 {
+			t.Fatalf("got %+v, want %s:2", d, path)
+		}
+	})
+	t.Run("guarded self-include", func(t *testing.T) {
+		path := write(t, t.TempDir(), "prog.s",
+			".ifndef G\n.set G, 1\n.include \"prog.s\"\n.globl _start\n_start:\n nop\n.endif\n")
+		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
+		if rows := lineRows(t, br.BinaryPath); !slices.Equal(rows[path], []int{6}) {
+			t.Fatalf("line rows = %v, want line 6 of %s", rows, path)
+		}
+	})
+	t.Run("include in a macro", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, dir, "lib.s", " nop\n")
+		buildClang(t, toolchain.BuildRequest{SourcePath: write(t, dir, "prog.s",
+			".globl _start\n_start:\n.macro m\n.include \"lib.s\"\n.endm\nm\n.rept 2\n.include \"lib.s\"\n.endr\n")})
+	})
+	// Clang reads an unguarded cycle forever, so the caller's deadline has to
+	// end it. Without one this test would hang until go test gives up.
+	t.Run("unguarded cycle", func(t *testing.T) {
+		path := write(t, t.TempDir(), "prog.s", ".include \"prog.s\"\n")
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		start := time.Now()
+		br, err := backend.Build(ctx, toolchain.BuildRequest{SourcePath: path})
+		if err == nil {
+			_ = br.Cleanup()
+			t.Fatal("Build succeeded")
+		}
+		if br == nil || br.WorkDir != "" {
+			t.Fatalf("got %+v, want a result with an empty WorkDir", br)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Fatalf("Build returned after %v, want at most 5s", took)
+		}
+	})
 }
