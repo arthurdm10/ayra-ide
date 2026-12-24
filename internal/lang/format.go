@@ -12,9 +12,10 @@ const (
 
 // FormatOptions control how FormatSource indents.
 type FormatOptions struct {
-	TabWidth int    // config editor.tab_width; values < 1 mean 4
-	SoftTabs bool   // config editor.soft_tabs: indent with spaces instead of a tab
-	DocID    string // the source's name, whose extension selects the quoting rules
+	TabWidth  int    // config editor.tab_width; values < 1 mean 4
+	SoftTabs  bool   // config editor.soft_tabs: indent with spaces instead of a tab
+	Assembler string // builds the source, and so decides what is a literal, a comment and a statement
+	DocID     string // the source's name; its extension decides if Assembler is ""
 }
 
 // formatDataWords are the NASM data and equate directives that may follow a
@@ -27,13 +28,14 @@ var formatDataWords = map[string]bool{
 
 // FormatSource aligns labels, mnemonics, operands and trailing comments. It
 // never changes a token's text, only the whitespace between tokens, and is
-// idempotent. Text inside quotes is opaque. Existing line endings (LF or
+// idempotent. Text inside quotes is opaque, and so are lines on which a block
+// comment spans line ends or stands before code. Existing line endings (LF or
 // CRLF) are kept, and the result ends with exactly one newline.
 func FormatSource(src string, opts FormatOptions) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
-	rules := quoteRulesOf(opts.DocID)
+	rules := dialectOf(opts.Assembler, opts.DocID)
 	tw := opts.TabWidth
 	if tw < 1 {
 		tw = 4
@@ -47,9 +49,9 @@ func FormatSource(src string, opts FormatOptions) string {
 		eol = "\r\n"
 	}
 
-	lines := strings.Split(src, "\n")
-	for i, line := range lines {
-		lines[i] = formatLine(line, tw, indent, rules)
+	var lines []string
+	for ln := range codeLines(rules, src) {
+		lines = append(lines, formatLine(ln, tw, indent, rules))
 	}
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -57,17 +59,25 @@ func FormatSource(src string, opts FormatOptions) string {
 	return strings.Join(lines, eol) + eol
 }
 
-func formatLine(line string, tw int, indent string, rules quoteRules) string {
-	line = strings.TrimRight(line, " \t\r")
-	if line == "" {
+func formatLine(ln codeLine, tw int, indent string, rules dialect) string {
+	if ln.fixed {
+		return strings.TrimSuffix(ln.raw, "\r")
+	}
+	comment := strings.TrimRight(ln.comment, " \t\r")
+	code := trimCode(ln.stmts[0].code, rules)
+	var tail strings.Builder // the statements after the first
+	for _, st := range ln.stmts[1:] {
+		tail.WriteByte(';')
+		if text := trimCode(st.code, rules); text != "" {
+			tail.WriteString(" " + formatStatement(text, 0, rules))
+		}
+	}
+	if code == "" && tail.Len() == 0 && comment == "" {
 		return ""
 	}
-	atCol0 := line[0] != ' ' && line[0] != '\t'
-	code, _ := splitCodeAndComment(line, rules)
-	comment := strings.TrimSpace(line[len(code):])
-	code = strings.TrimSpace(code)
+	atCol0 := ln.raw[0] != ' ' && ln.raw[0] != '\t'
 
-	if code == "" {
+	if code == "" && tail.Len() == 0 {
 		if atCol0 {
 			return comment
 		}
@@ -94,10 +104,10 @@ func formatLine(line string, tw int, indent string, rules quoteRules) string {
 		head, col = indent, tw
 	}
 	if rest != "" {
-		stmt = formatStatement(rest, rules)
+		stmt = formatStatement(rest, formatMnemonicWidth, rules)
 	}
 
-	out := head + stmt
+	out := head + stmt + tail.String()
 	if comment == "" {
 		return out
 	}
@@ -105,6 +115,7 @@ func formatLine(line string, tw int, indent string, rules quoteRules) string {
 	if label != "" && rest == "" {
 		width = utf8.RuneCountInString(label)
 	}
+	width += utf8.RuneCountInString(tail.String())
 	pad := 1
 	if width < formatCommentCol {
 		pad = formatCommentCol - width
@@ -112,18 +123,35 @@ func formatLine(line string, tw int, indent string, rules quoteRules) string {
 	return out + strings.Repeat(" ", pad) + comment
 }
 
-// splitFormatLabel splits code (trimmed, comment removed) into a leading
+// trimCode removes the space around code. In GAS a character literal can be a
+// space without a closing quote, as in `.byte ' `, which has to stay.
+func trimCode(code string, rules dialect) string {
+	code = strings.TrimLeft(code, " \t\r")
+	trimmed := strings.TrimRight(code, " \t\r")
+	if rules != dialectGAS || len(trimmed) == len(code) {
+		return trimmed
+	}
+	q := quoteScanner{rules: rules}
+	for i, r := range code {
+		if q.quoted(r) && i >= len(trimmed) {
+			trimmed = code[:i+1]
+		}
+	}
+	return trimmed
+}
+
+// splitFormatLabel splits code (from trimCode) into a leading
 // label as written and the statement after it. A label without a colon is
 // recognized only at column 0, before a data or equate directive or alone.
 func splitFormatLabel(code string, atCol0 bool) (label, rest string) {
 	if _, _, ok := parseLabelDef(code); ok {
 		colon := findLabelColon(code)
-		return code[:colon+1], strings.TrimSpace(code[colon+1:])
+		return code[:colon+1], strings.TrimLeft(code[colon+1:], " \t")
 	}
 	if !atCol0 {
 		return "", code
 	}
-	word, after := splitFirstWord(code)
+	word, after := cutFirstWord(code)
 	if word == "" || word[0] == '.' || word[0] == '%' {
 		return "", code
 	}
@@ -146,18 +174,24 @@ func formatDirective(word string) bool {
 	return formatDataWords[strings.ToLower(word)]
 }
 
-// formatStatement pads the first word to the mnemonic width and puts exactly
-// one space after each comma outside quotes and none before it.
-func formatStatement(stmt string, rules quoteRules) string {
-	word, operands := splitFirstWord(stmt)
+// cutFirstWord is splitFirstWord for code from trimCode: it keeps the end.
+func cutFirstWord(code string) (word, rest string) {
+	word, _ = splitFirstWord(code)
+	return word, strings.TrimLeft(code[len(word):], " \t")
+}
+
+// formatStatement pads the first word to width and puts exactly one space after
+// each comma outside quotes and none before it.
+func formatStatement(stmt string, width int, rules dialect) string {
+	word, operands := cutFirstWord(stmt)
 	if operands == "" {
 		return word
 	}
-	pad := max(1, formatMnemonicWidth-utf8.RuneCountInString(word))
+	pad := max(1, width-utf8.RuneCountInString(word))
 	return word + strings.Repeat(" ", pad) + formatOperands(operands, rules)
 }
 
-func formatOperands(ops string, rules quoteRules) string {
+func formatOperands(ops string, rules dialect) string {
 	var b strings.Builder
 	q := quoteScanner{rules: rules}
 	literalEnd := 0 // of the last literal in b: GAS reads a space from $' ,

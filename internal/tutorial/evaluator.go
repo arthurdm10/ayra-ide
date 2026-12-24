@@ -11,6 +11,7 @@ import (
 // Inputs is the latest known state of the learner's program used to evaluate a
 // step's objectives and predictions. The zero value means unknown.
 type Inputs struct {
+	Assembler   string // the selected one, which decides how Text and BuiltSource read
 	EntryFile   string
 	Built       bool // the entry file has been built since the lesson opened
 	BuildOK     bool
@@ -82,7 +83,7 @@ func checkPasses(c Check, in Inputs) bool {
 		if !in.Built {
 			return false
 		}
-		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic)
+		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic, in.Assembler)
 		if c.Negate {
 			return !found
 		}
@@ -94,7 +95,7 @@ func checkPasses(c Check, in Inputs) bool {
 			return false
 		}
 		doc := cmp.Or(c.Anchor.File, in.EntryFile)
-		line, ok := Resolve(*c.Anchor, doc, in.Text[doc])
+		line, ok := Resolve(*c.Anchor, doc, in.Text[doc], in.Assembler)
 		if !ok {
 			return false
 		}
@@ -129,15 +130,15 @@ func matchesStop(a Anchor, in Inputs) bool {
 	if doc == "" || doc != in.StopDoc {
 		return false
 	}
-	line, ok := Resolve(a, doc, in.Text[doc])
+	line, ok := Resolve(a, doc, in.Text[doc], in.Assembler)
 	return ok && line == in.StopLine
 }
 
-func sourceUsesMnemonic(src, mnemonic string) bool {
+func sourceUsesMnemonic(src, mnemonic, assembler string) bool {
 	if src == "" || mnemonic == "" {
 		return false
 	}
-	tokens := lang.TokenizeX86(src)
+	tokens := lang.TokenizeX86(src, assembler)
 	runes := []rune(src)
 	for _, tok := range tokens {
 		if tok.Kind != lang.TokenMnemonic && tok.Kind != lang.TokenUnusualMnemonic {

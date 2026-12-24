@@ -54,7 +54,7 @@ func TestScratchTemplatesRun(t *testing.T) {
 func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
 	for _, tpl := range toolchain.Templates() {
 		t.Run("template/"+tpl.ID, func(t *testing.T) {
-			idx := lang.BuildWorkspaceIndex(map[string]string{tpl.DefaultFile: tpl.Source}, []string{tpl.DefaultFile})
+			idx := lang.BuildWorkspaceIndex(map[string]string{tpl.DefaultFile: tpl.Source}, []string{tpl.DefaultFile}, string(tpl.Kind))
 			if got := idx.BeginnerMistakes(tpl.DefaultFile); len(got) > 0 {
 				t.Fatalf("template %q produced beginner mistakes: %+v", tpl.ID, got)
 			}
@@ -76,7 +76,7 @@ func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", path, err)
 			}
-			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": string(data)}, []string{"main.s"})
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": string(data)}, []string{"main.s"}, "gas")
 			if got := idx.BeginnerMistakes("main.s"); len(got) > 0 {
 				t.Fatalf("solution %s produced beginner mistakes: %+v", path, got)
 			}

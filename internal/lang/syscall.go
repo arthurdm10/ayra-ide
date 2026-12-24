@@ -93,24 +93,25 @@ func LookupSyscall(num int) (SyscallSpec, bool) {
 // AnalyzeSyscalls performs a lightweight basic-block constant propagation over
 // rax/eax/ax/al to annotate static Linux x86-64 syscall sites in Intel or AT&T
 // syntax. Control-flow instructions, labels, and non-constant writes to rax
-// invalidate the tracked value.
-func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
+// invalidate the tracked value. flavor gives the operand order, and assembler
+// decides what is a literal, a comment and a statement.
+func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []SyscallHint {
 	if src == "" {
 		return nil
 	}
 
-	consts := scanNumericConsts(src)
+	rules := dialectOf(assembler, "")
+	consts := scanNumericConsts(rules, src)
 	var (
 		hints    []SyscallHint
 		hasRAX   bool
 		raxVal   int64
 		loadLine int
-		lineNum  int
 	)
 
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		lineNum++
-		line := strings.TrimSpace(StripComment(rawLine))
+	for ln, st := range statements(rules, src) {
+		lineNum := ln.num
+		line := strings.TrimSpace(st.code)
 		if line == "" {
 			continue
 		}
@@ -133,6 +134,9 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
 		if opLower == "syscall" {
 			if hasRAX {
 				if spec, ok := LookupSyscall(int(raxVal)); ok {
+					if loadLine == lineNum {
+						loadLine = 0
+					}
 					hints = append(hints, SyscallHint{
 						SyscallLine: lineNum,
 						LoadLine:    loadLine,
@@ -157,7 +161,7 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor) []SyscallHint {
 			continue
 		}
 
-		args := splitTopLevelOperands(rest)
+		args := splitOperands(rest, rules)
 		if len(args) == 0 {
 			continue
 		}
@@ -211,10 +215,10 @@ func SyscallHintAtLine(hints []SyscallHint, line1 int) (SyscallHint, bool) {
 	return SyscallHint{}, false
 }
 
-func scanNumericConsts(src string) map[string]int64 {
+func scanNumericConsts(rules dialect, src string) map[string]int64 {
 	consts := make(map[string]int64)
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		line := strings.TrimSpace(StripComment(rawLine))
+	for _, st := range statements(rules, src) {
+		line := strings.TrimSpace(st.code)
 		if line == "" {
 			continue
 		}
@@ -305,14 +309,6 @@ func writesRAX(op string, args []string, flavor SyntaxFlavor) bool {
 	return isRAXFamily(dst)
 }
 
-// StripComment returns line up to its first comment marker (';', '#' or "//")
-// outside a string or character literal. Literals use the dialect-neutral
-// rules of quoteScanner, which never end a GAS string early.
-func StripComment(line string) string {
-	code, _ := splitCodeAndComment(line, quotesNeutral)
-	return code
-}
-
 func findLabelColon(line string) int {
 	for i, r := range line {
 		if r == ' ' || r == '\t' || r == ',' {
@@ -334,30 +330,4 @@ func splitFirstWord(s string) (word, rest string) {
 		return s[:i], strings.TrimSpace(s[i+1:])
 	}
 	return s, ""
-}
-
-func splitTopLevelOperands(s string) []string {
-	if s == "" {
-		return nil
-	}
-	var out []string
-	depth := 0
-	start := 0
-	for i, r := range s {
-		switch r {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				out = append(out, strings.TrimSpace(s[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	out = append(out, strings.TrimSpace(s[start:]))
-	return out
 }

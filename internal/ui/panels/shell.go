@@ -29,6 +29,7 @@ import (
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/addons/completion"
 	"github.com/oligo/gvcode/gutter/providers"
+	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
 	gvwidget "github.com/oligo/gvcode/widget"
 )
 
@@ -82,6 +83,7 @@ type Shell struct {
 	tutorialDocID    string
 	syntaxFlavor     lang.SyntaxFlavor
 	syntaxAsm        toolchain.Kind
+	syntaxTokens     []gvsyntax.Token // the highlighting; the editor keeps its own copy
 
 	// Language intelligence state (Milestone 5)
 	completion         *completion.DefaultCompletion
@@ -90,7 +92,8 @@ type Shell struct {
 	hoverPos           image.Point
 	sigHelpActive      bool
 	sigHelpDismissed   bool
-	sigHelp            lang.SigHelp
+	sigHelp            lang.SigHelp // for the caret, if sigHelpFound
+	sigHelpFound       bool
 	regHighlightFamily string
 	regHighlightCount  int
 	lastCaretStart     int
@@ -98,6 +101,7 @@ type Shell struct {
 	lastCaretText      string
 	syscallCacheText   string
 	syscallCacheFlavor lang.SyntaxFlavor
+	syscallCacheAsm    toolchain.Kind
 	syscallHints       []lang.SyscallHint
 	activeSyscallLabel string
 	findBar            *FindBar
@@ -439,8 +443,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.loadedTabID = snap.ActiveTabID
 	s.bpGutter.SetTabID(s.loadedTabID)
 	s.applyDiagnostics(snap)
-	s.rehighlight()
 	s.refreshSyntaxFlavor(snap.Assembler)
+	s.rehighlight()
 	return s
 }
 
@@ -497,8 +501,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			case gvcode.ChangeEvent:
 				text := s.editor.Text()
 				s.ctrl.UpdateTabContent(s.loadedTabID, text)
-				s.rehighlight()
 				s.refreshSyntaxFlavor(snap.Assembler)
+				s.rehighlight()
 				s.clearHover()
 				edChanged = true
 			case gvcode.HoverEvent:
@@ -715,14 +719,16 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.loadedDocVersion = snap.DocVersion
 		s.loadedTabID = snap.ActiveTabID
 		s.bpGutter.SetTabID(s.loadedTabID)
-		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
+		s.rehighlight()
 		s.clearHover()
 		s.lastCaretText = ""
 		return true
 	}
 	if snap.Assembler != s.syntaxAsm {
 		s.refreshSyntaxFlavor(snap.Assembler)
+		s.rehighlight()
+		s.lastCaretText = "" // look at what is at the caret again
 	}
 	return false
 }

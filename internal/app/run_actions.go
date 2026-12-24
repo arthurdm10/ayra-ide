@@ -149,10 +149,11 @@ func (c *Controller) RunBuildAndExec(src string) {
 
 // buildPlan is what a Run or Debug builds and how the program is launched.
 type buildPlan struct {
-	Req     toolchain.BuildRequest
-	Args    []string
-	WorkDir string
-	DocID   string // ID of the document actually built (entry_file when building from an .inc tab)
+	Req       toolchain.BuildRequest
+	Assembler toolchain.Kind // selected when the build started
+	Args      []string
+	WorkDir   string
+	DocID     string // ID of the document actually built (entry_file when building from an .inc tab)
 }
 
 // prepareBuildLocked plans a build of src as the active tab. A non-empty
@@ -222,5 +223,5 @@ func (c *Controller) prepareBuildLocked(src, targetID string) buildPlan {
 		req.LinkLibc = hasDoc && c.scratchLibc[doc.ID]
 	}
 
-	return buildPlan{Req: req, Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}
+	return buildPlan{Req: req, Assembler: c.currentAssemblerLocked(), Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}
 }

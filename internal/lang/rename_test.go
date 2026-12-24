@@ -39,7 +39,7 @@ func TestRenameEditsAcrossFiles(t *testing.T) {
 	t.Parallel()
 	main := "%include \"lib.inc\"\n_start:\n    call helper\n    ret\nhelper:\n    ret\n"
 	lib := "; helper is here\nfoo:\n    call helper\nmsg: db \"helper\"\n"
-	idx := BuildWorkspaceIndex(map[string]string{"main.asm": main, "lib.inc": lib}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"main.asm": main, "lib.inc": lib}, nil, "")
 
 	old, edits, count, err := idx.RenameEdits("main.asm", offsetOf(t, main, "helper", 0), "worker")
 	if err != nil {
@@ -59,7 +59,7 @@ func TestRenameEditsAcrossFiles(t *testing.T) {
 func TestRenameEditsRewritesQualifiedLocals(t *testing.T) {
 	t.Parallel()
 	src := "_start:\n.loop:\n    dec rcx\n    jnz .loop\n    jmp _start.loop\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	_, edits, _, err := idx.RenameEdits("a.asm", offsetOf(t, src, "_start", 0), "entry")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -73,7 +73,7 @@ func TestRenameEditsRewritesQualifiedLocals(t *testing.T) {
 func TestRenameEditsLocalScope(t *testing.T) {
 	t.Parallel()
 	src := "a:\n.loop:\n    jmp .loop\nb:\n.loop:\n    jmp .loop\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, ".loop", 0), ".again")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -87,7 +87,7 @@ func TestRenameEditsLocalScope(t *testing.T) {
 func TestRenameEditsRejectsCollision(t *testing.T) {
 	t.Parallel()
 	src := "_start:\n    call helper\n    ret\nhelper:\n    ret\n\n\n\nother:\n    ret\n"
-	idx := BuildWorkspaceIndex(map[string]string{"main.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"main.asm": src}, nil, "")
 	_, edits, _, err := idx.RenameEdits("main.asm", offsetOf(t, src, "helper", 0), "other")
 	if err == nil || err.Error() != `"other" is already defined at main.asm:9` {
 		t.Fatalf("err = %v, want the collision at main.asm:9", err)
@@ -100,7 +100,7 @@ func TestRenameEditsRejectsCollision(t *testing.T) {
 func TestRenameEditsRejectsKindChange(t *testing.T) {
 	t.Parallel()
 	src := "a:\n.loop:\n    jmp .loop\n    call helper\nhelper:\n    ret\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	if _, _, _, err := idx.RenameEdits("a.asm", offsetOf(t, src, ".loop", 0), "done"); err == nil {
 		t.Error(".loop -> done succeeded, want an error")
 	}
@@ -112,7 +112,7 @@ func TestRenameEditsRejectsKindChange(t *testing.T) {
 func TestRenameEditsNoSymbol(t *testing.T) {
 	t.Parallel()
 	src := "_start: ; the entry\n    ret\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	_, _, _, err := idx.RenameEdits("a.asm", offsetOf(t, src, "entry", 0), "x")
 	if err == nil || err.Error() != "no symbol at cursor" {
 		t.Fatalf("err = %v, want %q", err, "no symbol at cursor")
@@ -124,7 +124,7 @@ func TestRenameEditsLeavesBacktickAndEscapedStrings(t *testing.T) {
 	// NASM escapes only inside backticks; GAS escapes inside "...".
 	src := "_start:\n    call helper\nmsg: db `helper, ok`, `\\` helper`, 0\nhelper:\n    ret\n"
 	gas := "s: .ascii \"\\\" helper\"\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src, "b.s": gas}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src, "b.s": gas}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, "helper", 0), "worker")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -141,7 +141,7 @@ func TestRenameEditsLeavesBacktickAndEscapedStrings(t *testing.T) {
 func TestRenameEditsGASLocalsAreFileScoped(t *testing.T) {
 	t.Parallel()
 	src := "a:\n    jmp .Lshared\nb:\n.Lshared:\n    ret\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, ".Lshared:", 0), ".Ldone")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -155,7 +155,7 @@ func TestRenameEditsGASLocalsAreFileScoped(t *testing.T) {
 func TestRenameEditsNASMBackslashEndsNoString(t *testing.T) {
 	t.Parallel()
 	src := "msg: db 0\nptrs: dq \"C:\\\", msg\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, "msg:", 0), "text")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -169,7 +169,7 @@ func TestRenameEditsNASMBackslashEndsNoString(t *testing.T) {
 func TestCaretAfterNASMBackslashStringFindsTheSymbol(t *testing.T) {
 	t.Parallel()
 	src := "msg: db 0\nptrs: dq \"C:\\\", msg\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	caret := offsetOf(t, src, "msg", 1)
 	if def, ok := idx.ResolveDefinition("a.asm", caret); !ok || def.Line != 1 {
 		t.Fatalf("ResolveDefinition = %+v, %v; want line 1: the caret is on code after a NASM \"C:\\\" string", def, ok)
@@ -185,7 +185,7 @@ func TestCaretAfterNASMBackslashStringFindsTheSymbol(t *testing.T) {
 func TestUnclosedStringEOLAndEOF(t *testing.T) {
 	t.Parallel()
 	src := "helper:\n    ret\nmsg: db \"helper"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	if def, ok := idx.ResolveDefinition("a.asm", len([]rune(src))); ok {
 		t.Fatalf("ResolveDefinition at EOF in unclosed string = %+v, want false", def)
 	}
@@ -198,7 +198,7 @@ func TestUnclosedStringEOLAndEOF(t *testing.T) {
 
 	withNL := src + "\nnext:\n    ret\n"
 	eolOff := offsetOf(t, withNL, "\nnext:", 0)
-	idxNL := BuildWorkspaceIndex(map[string]string{"a.asm": withNL}, nil)
+	idxNL := BuildWorkspaceIndex(map[string]string{"a.asm": withNL}, nil, "")
 	if def, ok := idxNL.ResolveDefinition("a.asm", eolOff); ok {
 		t.Fatalf("ResolveDefinition at EOL in unclosed string = %+v, want false", def)
 	}
@@ -214,7 +214,7 @@ func TestRenameEditsLocalRewritesQualifiedRefs(t *testing.T) {
 	t.Parallel()
 	a := "foo:\n.loop:\n    dec rcx\n    jnz .loop\nbar:\n.loop:\n    jmp bar.loop\n"
 	b := "entry:\n    jmp foo.loop\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.asm": a, "b.asm": b}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": a, "b.asm": b}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, a, ".loop", 0), ".again")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)
@@ -231,7 +231,7 @@ func TestRenameEditsLocalRewritesQualifiedRefs(t *testing.T) {
 func TestRenameEditsAfterUnclosedCharacter(t *testing.T) {
 	t.Parallel()
 	src := ".data\nbuf: .byte 0\n.text\n    movb $'a, buf(%rip)   # see buf\n    cmpb $'\\', buf(%rip) # it's buf\n"
-	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil)
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, "buf(", 0), "dst")
 	if err != nil {
 		t.Fatalf("RenameEdits: %v", err)

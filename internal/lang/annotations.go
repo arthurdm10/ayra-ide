@@ -27,26 +27,20 @@ type Annotation struct {
 	Err    string
 }
 
-// ParseAnnotations returns the annotations in src in line order. docID selects
-// the dialect's quoting rules, see IsNASMSource. Comments are found line by
-// line, so block comments are not understood: a ';', '#' or "//" inside one
-// still starts a line comment.
-func ParseAnnotations(docID, src string) []Annotation {
+// ParseAnnotations returns the annotations in src in line order. assembler
+// decides what a comment is; if it is "", docID's extension does. Only a comment
+// that runs to the end of its line can be an annotation: one inside "/* */" is
+// commented out.
+func ParseAnnotations(docID, src, assembler string) []Annotation {
 	var out []Annotation
-	rules := quoteRulesOf(docID)
-	n := 0
-	for line := range strings.SplitSeq(src, "\n") {
-		n++
-		line = strings.TrimSuffix(line, "\r")
-		// The raw comment, marker included: the cleaned one that
-		// splitCodeAndComment returns has lost up to one each of //, ; and #.
-		code, _ := splitCodeAndComment(line, rules)
-		comment := line[len(code):]
-		if comment == "" {
+	rules := dialectOf(assembler, docID)
+	for ln := range codeLines(rules, src) {
+		if ln.comment == "" || ln.block {
 			continue
 		}
-		if a, ok := parseAnnotation(comment); ok {
-			a.Line = n
+		// With its marker: commentText removes up to one each of //, ; and #.
+		if a, ok := parseAnnotation(strings.TrimSuffix(ln.comment, "\r")); ok {
+			a.Line = ln.num
 			out = append(out, a)
 		}
 	}
@@ -58,7 +52,7 @@ func ParseAnnotations(docID, src string) []Annotation {
 func parseAnnotation(comment string) (a Annotation, ok bool) {
 	body, slashes := strings.CutPrefix(comment, "//")
 	if !slashes {
-		body = comment[1:] // ';' or '#'
+		body = comment[1:] // ';', '#' or '/'
 	}
 	body = strings.Trim(body, " \t")
 	word, rest := body, ""

@@ -335,6 +335,10 @@ func TestCompletionCanStartIgnoresStringsAndClosedIncludes(t *testing.T) {
 		{"opening include quote", `%include "`, `"`, true},
 		{"inside include quote", `%include "lib`, "b", true},
 		{"normal operand", `mov r`, "r", true},
+		{"after GAS character", `movb $'a, b`, "b", true},
+		{"after GAS separator", "nop; m", "m", true},
+		{"inside a block comment", "/* it's\nm", "m", false},
+		{"after a block comment", "/* say \"hi */ m", "m", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

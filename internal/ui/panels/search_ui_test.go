@@ -10,6 +10,8 @@ import (
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
+	"asm-ide/internal/lang"
+	"asm-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
@@ -374,5 +376,66 @@ func TestFilesClickOutlivesPrompt(t *testing.T) {
 	e.ClosePrompt()
 	if e.activeTab != explorerTabFiles {
 		t.Fatalf("activeTab = %d, want explorerTabFiles", e.activeTab)
+	}
+}
+
+func TestOutlineRefreshesWhenAssemblerChanges(t *testing.T) {
+	t.Parallel()
+	ctrl := app.NewController(config.DefaultConfig(), "", "", []toolchain.Backend{
+		stubToolchainBackend{kind: toolchain.KindGAS},
+		stubToolchainBackend{kind: toolchain.KindNASM},
+	}, nil, nil)
+	t.Cleanup(ctrl.Close)
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "msg: .byte 'a # note\n")
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+	s.explorer.activeTab = explorerTabOutline
+	for _, tt := range []struct {
+		kind    toolchain.Kind
+		comment string
+	}{{toolchain.KindGAS, "note"}, {toolchain.KindNASM, ""}, {toolchain.KindGAS, "note"}} {
+		ctrl.SetAssembler(tt.kind)
+		layoutShellFrame(s)
+		if got := s.explorer.outlineSyms; len(got) != 1 || got[0].Comment != tt.comment {
+			t.Errorf("%s: outline = %+v, want msg with comment %q", tt.kind, got, tt.comment)
+		}
+	}
+}
+
+// TestSyntaxFollowsAssembler: what is computed from the editor text and kept
+// must be computed again when another assembler is selected.
+func TestSyntaxFollowsAssembler(t *testing.T) {
+	t.Parallel()
+	ctrl := app.NewController(config.DefaultConfig(), "", "", []toolchain.Backend{
+		stubToolchainBackend{kind: toolchain.KindGAS},
+		stubToolchainBackend{kind: toolchain.KindNASM},
+	}, nil, nil)
+	t.Cleanup(ctrl.Close)
+	// The directive keeps the operand syntax the same for both.
+	const src = ".intel_syntax noprefix\nmov eax, 60; mov edi, eax; syscall\n"
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, src)
+	s := NewShell(ctrl, nil)
+	t.Cleanup(s.Close)
+	layoutShellFrame(s)
+	caret := strings.Index(src, "eax") + 1
+	s.editor.SetCaret(caret, caret)
+	for _, tt := range []struct {
+		kind                     toolchain.Kind
+		tokens, hints, registers int
+	}{{toolchain.KindGAS, 9, 1, 2}, {toolchain.KindNASM, 6, 0, 1}, {toolchain.KindGAS, 9, 1, 2}} {
+		ctrl.SetAssembler(tt.kind)
+		layoutShellFrame(s)
+		if s.syntaxFlavor != lang.SyntaxIntel {
+			t.Fatalf("%s: flavor = %s, want Intel", tt.kind, s.syntaxFlavor)
+		}
+		if got := len(s.syntaxTokens); got != tt.tokens {
+			t.Errorf("%s: %d highlighted tokens %+v, want %d", tt.kind, got, s.syntaxTokens, tt.tokens)
+		}
+		if got := len(s.syscallHints); got != tt.hints {
+			t.Errorf("%s: %d syscall hints, want %d", tt.kind, got, tt.hints)
+		}
+		if s.regHighlightCount != tt.registers {
+			t.Errorf("%s: %d highlighted registers, want %d", tt.kind, s.regHighlightCount, tt.registers)
+		}
 	}
 }

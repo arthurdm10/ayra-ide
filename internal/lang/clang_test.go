@@ -126,7 +126,7 @@ f:
 	for _, tt := range tests {
 		t.Run(tt.insn, func(t *testing.T) {
 			t.Parallel()
-			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": defs + tt.insn + "\nlate = . - f\n"}, nil)
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": defs + tt.insn + "\nlate = . - f\n"}, nil, "clang")
 			got := idx.ClangMemoryConstants("main.s")
 			if tt.want == "" {
 				if len(got) != 0 {
@@ -148,7 +148,7 @@ func TestClangMemoryConstantsAcrossIncludes(t *testing.T) {
 	idx := lang.BuildWorkspaceIndex(map[string]string{
 		"main.s": ".intel_syntax noprefix\n.include \"lib.s\"\n.include \"lib.s\"\n mov rdx, len\n",
 		"lib.s":  ".include \"main.s\"\nmsg: .ascii \"a\"\nlen = . - msg\n mov rsi, len\n",
-	}, nil)
+	}, nil, "clang")
 	var got []string
 	for _, m := range idx.ClangMemoryConstants("main.s") {
 		got = append(got, m.DocID)
@@ -204,7 +204,7 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 		t.Run(tt.insn, func(t *testing.T) {
 			t.Parallel()
 			src := ".intel_syntax noprefix\nmsg: .ascii \"abcd\"\nlen = . - msg\n" + tt.insn + "\n"
-			got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil).ClangMemoryConstants("main.s")
+			got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang").ClangMemoryConstants("main.s")
 			if len(got) != 1 || got[0].Line != 4 || !strings.Contains(got[0].Message, tt.want) {
 				t.Fatalf("got %+v, want one warning containing %q", got, tt.want)
 			}
@@ -280,7 +280,7 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			src := ".intel_syntax noprefix; msg: .ascii \"abcd\"; len = . - msg\n" + tt.src + "\n"
-			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil)
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang")
 			var got []string
 			for _, m := range idx.ClangMemoryConstants("main.s") {
 				got = append(got, fmt.Sprintf("%d:%d", m.Line-1, m.Col))
@@ -297,7 +297,7 @@ func TestClangMemoryConstantsMacroPlaces(t *testing.T) {
 	idx := lang.BuildWorkspaceIndex(map[string]string{
 		"main.s": ".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.include \"lib.s\"\nown\nload len\n",
 		"lib.s":  ".macro own\n mov rdx, len\n.endm\n.macro load x\n mov rdx, \\x\n.endm\n",
-	}, nil)
+	}, nil, "clang")
 	got := idx.ClangMemoryConstants("main.s")
 	if len(got) != 2 || got[0].DocID != "lib.s" || got[0].Line != 2 || got[1].DocID != "main.s" || got[1].Line != 6 {
 		t.Fatalf("got %+v, want lib.s:2 and main.s:6", got)
@@ -318,7 +318,7 @@ func TestClangMemoryConstantsMacroBound(t *testing.T) {
 		fmt.Fprintf(&src, ".macro m%d\n m%d\n m%d\n.endm\n", i+1, i, i)
 	}
 	src.WriteString("m40\n")
-	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil)
+	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil, "clang")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -342,7 +342,7 @@ func TestClangMemoryConstantsAfterMacroBound(t *testing.T) {
 			fmt.Fprintf(&src, ".macro m%d\n m%d\n m%d\n.endm\n", i, i+1, i+1)
 		}
 		fmt.Fprintf(&src, ".macro m%d\n.macro inner\n nop\n.endm\n.endm\nm0\nmov rdx, len\n", macros-1)
-		got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil).ClangMemoryConstants("main.s")
+		got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil, "clang").ClangMemoryConstants("main.s")
 		if want := strings.Count(src.String(), "\n"); len(got) != 1 || got[0].Line != want {
 			t.Errorf("%d macros: got %+v, want one warning at line %d", macros, got, want)
 		}
@@ -355,7 +355,7 @@ func TestClangMemoryConstantsAfterMacroBound(t *testing.T) {
 func TestClangMemoryConstantsMacroAddressAdvice(t *testing.T) {
 	t.Parallel()
 	const src = ".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.macro m a\n mov al, [rbp-\\a]\n.endm\nm len\n"
-	got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil).ClangMemoryConstants("main.s")
+	got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang").ClangMemoryConstants("main.s")
 	if len(got) != 1 || got[0].Line != 7 ||
 		!strings.Contains(got[0].Message, "`len` in an address inside this macro") ||
 		!strings.Contains(got[0].Message, "in the macro, give the whole value its own name first, such as `n = -\\x` for a parameter `x`, and add that.") {

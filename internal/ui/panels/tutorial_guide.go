@@ -21,7 +21,7 @@ const tutorialDecorationSource = "asm-tutorial"
 
 // tutorialDecorations resolves tutorial highlight anchors targeting docID inside
 // text and returns gvcode background + border decorations for each matched line.
-func tutorialDecorations(text, docID string, anchors []tutorial.Anchor, p config.Palette) []decoration.Decoration {
+func tutorialDecorations(text, docID, assembler string, anchors []tutorial.Anchor, p config.Palette) []decoration.Decoration {
 	if docID == "" || len(anchors) == 0 || text == "" {
 		return nil
 	}
@@ -34,7 +34,7 @@ func tutorialDecorations(text, docID string, anchors []tutorial.Anchor, p config
 		if a.File != docID {
 			continue
 		}
-		line, ok := tutorial.Resolve(a, docID, text)
+		line, ok := tutorial.Resolve(a, docID, text, assembler)
 		if !ok || line < 1 || line > len(lines) {
 			continue
 		}
@@ -109,7 +109,7 @@ func (s *Shell) applyTutorialHighlightsFromPtr() {
 	if s.tutorialPtr == nil || s.tutorialPtr.Active == nil {
 		return
 	}
-	if decs := tutorialDecorations(s.editor.Text(), s.loadedTabID, s.tutorialPtr.Active.Highlights, s.th.Palette); len(decs) > 0 {
+	if decs := tutorialDecorations(s.editor.Text(), s.loadedTabID, string(s.syntaxAsm), s.tutorialPtr.Active.Highlights, s.th.Palette); len(decs) > 0 {
 		_ = s.editor.AddDecorations(decs...)
 	}
 }

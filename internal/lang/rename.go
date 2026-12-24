@@ -12,24 +12,21 @@ import (
 type identOcc struct {
 	word       string
 	start, end int    // 0-based rune offsets in the source
-	line       int    // 1-based
+	line, col  int    // 1-based
+	lineText   string // the trimmed line
 	parent     string // enclosing global label at this line, as FindReferences scopes locals
 }
 
 // scanIdents calls fn for every identifier word in src's code, skipping
-// comments, quoted text and %-prefixed register names, with the same scoping
-// rules FindReferences uses.
-func scanIdents(docID, src string, fn func(identOcc)) {
-	lineNum, lineStart := 0, 0
+// comments, quoted text (by rules) and %-prefixed register names, with the
+// same scoping rules FindReferences uses.
+func scanIdents(rules dialect, src string, fn func(identOcc)) {
 	parent := ""
-	rules := quoteRulesOf(docID)
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		lineNum++
-		code, _ := splitCodeAndComment(rawLine, rules)
-		if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
+	for ln, st := range statements(rules, src) {
+		if name, _, ok := parseLabelDef(st.code); ok && !isLocalName(name) {
 			parent = name
 		}
-		runes := []rune(code)
+		runes := []rune(st.code)
 		q := quoteScanner{rules: rules}
 		for i := 0; i < len(runes); {
 			r := runes[i]
@@ -43,14 +40,17 @@ func scanIdents(docID, src string, fn func(identOcc)) {
 				}
 				if i == 0 || runes[i-1] != '%' {
 					wi := i + immediateSkip(runes[i:j])
-					fn(identOcc{word: string(runes[wi:j]), start: lineStart + wi, end: lineStart + j, line: lineNum, parent: parent})
+					start := ln.start + st.col
+					fn(identOcc{
+						word: string(runes[wi:j]), start: start + wi, end: start + j,
+						line: ln.num, col: st.col + wi + 1, lineText: strings.TrimSpace(ln.raw), parent: parent,
+					})
 				}
 				i = j
 			default:
 				i++
 			}
 		}
-		lineStart += utf8.RuneCountInString(rawLine) + 1
 	}
 }
 
@@ -129,7 +129,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 	if local {
 		parent = idx.enclosingGlobalLabel(docID, 1+countNewlines([]rune(idx.files[docID])[:min(runeOff, len([]rune(idx.files[docID])))]))
 		for _, s := range idx.outlines[docID] {
-			if s.Kind == SymbolLocalLabel && localScope(docID, s.Parent) == parent && s.Name == newName {
+			if s.Kind == SymbolLocalLabel && localScope(idx.rulesOf(docID), s.Parent) == parent && s.Name == newName {
 				return oldName, nil, 0, fmt.Errorf("%q is already defined at %s:%d", newName, s.DocID, s.Line)
 			}
 		}
@@ -150,7 +150,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 		prefix := oldName + "."
 		oldLen := utf8.RuneCountInString(oldName)
 		for id, src := range idx.files {
-			scanIdents(id, src, func(o identOcc) {
+			scanIdents(idx.rulesOf(id), src, func(o identOcc) {
 				if len(o.word) > len(prefix) && strings.HasPrefix(o.word, prefix) {
 					byDoc[id] = append(byDoc[id], textEdit{o.start, o.start + oldLen, newName})
 					count++
@@ -161,7 +161,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 		qual := parent + oldName
 		parentLen := utf8.RuneCountInString(parent)
 		for id, src := range idx.files {
-			scanIdents(id, src, func(o identOcc) {
+			scanIdents(idx.rulesOf(id), src, func(o identOcc) {
 				if o.word == qual {
 					byDoc[id] = append(byDoc[id], textEdit{o.start + parentLen, o.end, newName})
 					count++

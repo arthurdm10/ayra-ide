@@ -26,9 +26,10 @@ func (c *Controller) FormatDocument(id string) bool {
 		return false
 	}
 	formatted := lang.FormatSource(doc.Content, lang.FormatOptions{
-		TabWidth: c.cfg.Editor.TabWidth,
-		SoftTabs: c.cfg.Editor.SoftTabs,
-		DocID:    id,
+		TabWidth:  c.cfg.Editor.TabWidth,
+		SoftTabs:  c.cfg.Editor.SoftTabs,
+		Assembler: string(c.currentAssemblerLocked()),
+		DocID:     id,
 	})
 	changed := formatted != doc.Content
 	if changed {
@@ -49,11 +50,12 @@ func (c *Controller) FormatDocument(id string) bool {
 func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 	c.mu.Lock()
 	doc, ok := c.ws.DocumentByID(docID)
+	assembler := string(c.currentAssemblerLocked())
 	c.mu.Unlock()
 	if !ok {
 		return "", false
 	}
-	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil).FindReferences(docID, runeOff)
+	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil, assembler).FindReferences(docID, runeOff)
 	if name == "" || lang.ValidateSymbolName(name) != nil {
 		return "", false
 	}
@@ -69,8 +71,8 @@ func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 // prompts also call from the frame loop; the first call after a workspace
 // opens may also build the file cache.
 func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) error {
-	files, relPaths := c.indexInputs()
-	idx := lang.BuildWorkspaceIndex(files, relPaths)
+	files, relPaths, assembler := c.indexInputs()
+	idx := lang.BuildWorkspaceIndex(files, relPaths, assembler)
 	oldName, edits, count, err := idx.RenameEdits(docID, runeOff, newName)
 	if err != nil {
 		return err

@@ -231,7 +231,7 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 		c.reportBuild(plan, br, nil, "")
 		var ann sessionAnnotations
 		if annotate {
-			ann = compileAnnotations(debugSyntaxSource(req.Source, br.SourcePath), br.SourcePath)
+			ann = compileAnnotations(debugSyntaxSource(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler))
 			c.AppendLog(ann.problems...)
 		}
 

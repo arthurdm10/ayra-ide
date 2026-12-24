@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"asm-ide/internal/lang"
@@ -52,6 +53,9 @@ func object(t *testing.T, kind toolchain.Kind, src string) []byte {
 			t.Fatal(err)
 		}
 		cmd = exec.Command("as", "--64", "-I", "io64/", "-o", "main.o", "main.s")
+		if kind == toolchain.KindClang {
+			cmd = exec.Command("clang", "-c", "-o", "main.o", "main.s")
+		}
 	}
 	cmd.Dir = dir
 	if err := os.Symlink(mustAbs(t, "io64"), filepath.Join(dir, "io64")); err != nil {
@@ -82,9 +86,59 @@ func mustAbs(t *testing.T, p string) string {
 func TestFormatKeepsTheProgram(t *testing.T) {
 	for _, s := range shippedSources(t) {
 		for _, soft := range []bool{true, false} {
-			formatted := lang.FormatSource(s.src, lang.FormatOptions{TabWidth: 4, SoftTabs: soft, DocID: s.name})
+			formatted := lang.FormatSource(s.src, lang.FormatOptions{TabWidth: 4, SoftTabs: soft, Assembler: string(s.kind), DocID: s.name})
 			if string(object(t, s.kind, s.src)) != string(object(t, s.kind, formatted)) {
 				t.Errorf("%s (soft tabs %v): formatting changed the assembled program:\n%s", s.name, soft, formatted)
+			}
+		}
+	}
+}
+
+// TestFormatKeepsWhatEachAssemblerReads is TestFormatKeepsTheProgram for text
+// that the assemblers read differently: separators, comments and characters.
+func TestFormatKeepsWhatEachAssemblerReads(t *testing.T) {
+	gasAndClang := []string{
+		"\tmov $1,%eax; mov $2,%ebx\n",
+		"a:;nop;;b: nop ;  # c ; ret\n;nop\n",
+		"\t.ascii \"a ;  b\" ; .byte 1 ,2\n",
+		"/*\n * copy src,dst then\n * mov a,b\n */\nnop\n",
+		"nop\n/* a\n ret; b */ hlt\n",
+		"nop /* c,d */; ret /* e,f */ # g\n",
+		"\tmov /* a,b */ $1,%eax /* c\n*/\n",
+		"\tmov $1,/* a\n b */%eax\n",
+		"\t.ascii \"/*\" ; nop # */\n",
+	}
+	sources := map[toolchain.Kind][]string{
+		toolchain.KindGAS: append([]string{
+			"\t.byte ' \n\thlt\n",
+			"\t.byte ' \t \n\thlt\n",
+			"\t.byte ' ;.byte 1,'   # c\n",
+			"\tmovb $';, %al; nop\n",
+			"\tmovb $' ,%al\n",
+			"/ a,b\n\tnop; / ret\n",
+		}, gasAndClang...),
+		toolchain.KindClang: append([]string{"\tnop // a,b ; ret\n"}, gasAndClang...),
+		toolchain.KindNASM: {
+			"bits 64\n\tmov eax,10 // 3\n",
+			"bits 64\n%define H #\n\tnop ; a,b ; ret\n",
+			"\tdb '/*' , 1\n\tdb ' ;',2 ; */\n",
+			"\tdb \"C:\\\", 1 ;\"\n",
+		},
+	}
+	for kind, srcs := range sources {
+		if kind == toolchain.KindClang && !(toolchain.ClangBackend{}).Available() {
+			t.Log("clang not available")
+			continue
+		}
+		for _, src := range srcs {
+			for _, in := range []string{src, strings.ReplaceAll(src, "\n", "\r\n")} {
+				if kind == toolchain.KindGAS && in != src && strings.Contains(src, "' \n") {
+					continue // GAS refuses the \r after the character
+				}
+				formatted := lang.FormatSource(in, lang.FormatOptions{TabWidth: 4, Assembler: string(kind)})
+				if string(object(t, kind, in)) != string(object(t, kind, formatted)) {
+					t.Errorf("%s: formatting changed what %q assembles to: %q", kind, in, formatted)
+				}
 			}
 		}
 	}
@@ -101,7 +155,7 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 		if !backend.Available() {
 			t.Skipf("%s not available", tpl.Kind)
 		}
-		formatted := lang.FormatSource(tpl.Source, lang.FormatOptions{TabWidth: 4, DocID: tpl.DefaultFile})
+		formatted := lang.FormatSource(tpl.Source, lang.FormatOptions{TabWidth: 4, Assembler: string(tpl.Kind)})
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: formatted, LinkLibc: tpl.LinkLibc})
 		if err != nil {
 			t.Fatalf("%s: Build: %v\n%s", tpl.ID, err, br.BuildLog)
@@ -121,7 +175,7 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 // unreferenced-label warnings.
 func TestShippedTemplatesLintClean(t *testing.T) {
 	for _, tpl := range toolchain.Templates() {
-		idx := lang.BuildWorkspaceIndex(map[string]string{"main": tpl.Source}, nil)
+		idx := lang.BuildWorkspaceIndex(map[string]string{"main": tpl.Source}, nil, string(tpl.Kind))
 		if got := idx.UnreferencedLabels("main"); len(got) != 0 {
 			t.Errorf("%s: unexpected unreferenced labels %+v", tpl.ID, got)
 		}

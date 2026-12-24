@@ -128,8 +128,9 @@ var coreDocs = map[string]mnemonicDoc{
 }
 
 // HoverAt builds structured hover documentation for the token at runeOff in src.
-// Comments, strings, and numeric literals return false.
-func HoverAt(src string, runeOff int, flavor SyntaxFlavor, liveRegs map[string]LiveRegister, symLookup SymbolLookup) (HoverDoc, bool) {
+// Comments, strings, and numeric literals return false. assembler
+// decides which text those are, and where statements end.
+func HoverAt(src string, runeOff int, flavor SyntaxFlavor, assembler string, liveRegs map[string]LiveRegister, symLookup SymbolLookup) (HoverDoc, bool) {
 	if src == "" {
 		return HoverDoc{}, false
 	}
@@ -139,13 +140,13 @@ func HoverAt(src string, runeOff int, flavor SyntaxFlavor, liveRegs map[string]L
 	}
 
 	line1 := 1 + countNewlines(runes[:runeOff])
-	syscalls := AnalyzeSyscalls(src, flavor)
+	syscalls := AnalyzeSyscalls(src, flavor, assembler)
 	var scHintStr string
 	if sh, ok := SyscallHintAtLine(syscalls, line1); ok {
 		scHintStr = fmt.Sprintf("%s — %s", sh.Spec.ShortLabel, sh.Spec.Signature)
 	}
 
-	tokens := TokenizeX86(src)
+	tokens := TokenizeX86(src, assembler)
 	for _, tok := range tokens {
 		if runeOff < tok.Start || runeOff >= tok.End {
 			continue
@@ -291,9 +292,10 @@ func formatSymbolHover(name, kind, loc, comment, lineText string) HoverDoc {
 }
 
 // SignatureHelp returns operand signature help for the instruction on the
-// caret's line. It activates only after whitespace following a mnemonic and
-// counts top-level commas outside brackets and parentheses.
-func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor) (SigHelp, bool) {
+// caret's statement. It activates only after whitespace following a mnemonic and
+// counts top-level commas outside literals, brackets and parentheses. assembler
+// decides what is a literal, a comment and a statement.
+func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor, assembler string) (SigHelp, bool) {
 	if src == "" {
 		return SigHelp{}, false
 	}
@@ -302,12 +304,8 @@ func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor) (SigHelp, bool)
 		return SigHelp{}, false
 	}
 
-	lineStart := runeOff
-	for lineStart > 0 && runes[lineStart-1] != '\n' {
-		lineStart--
-	}
-	beforeCaret := string(runes[lineStart:runeOff])
-	beforeCaret = StripComment(beforeCaret)
+	rules := dialectOf(assembler, "")
+	beforeCaret, _ := lastStatement(rules, string(runes[:runeOff]))
 	if strings.TrimSpace(beforeCaret) == "" {
 		return SigHelp{}, false
 	}
@@ -354,24 +352,7 @@ func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor) (SigHelp, bool)
 		forms = forms[:6]
 	}
 
-	// Count top-level commas after mnemonic.
-	argText := trimmed[spaceIdx+1:]
-	depth := 0
-	active := 0
-	for _, r := range argText {
-		switch r {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				active++
-			}
-		}
-	}
+	active := max(len(splitOperands(trimmed[spaceIdx+1:], rules))-1, 0)
 
 	summary := coreDocs[canon].summary
 	if summary == "" {

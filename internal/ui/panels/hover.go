@@ -57,7 +57,7 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 		return sym.Kind.String(), fmt.Sprintf("%s:%d", sym.DocID, sym.Line), sym.Comment, sym.LineText, true
 	}
 
-	doc, ok := lang.HoverAt(text, runeOff, s.syntaxFlavor, liveRegs, symLookup)
+	doc, ok := lang.HoverAt(text, runeOff, s.syntaxFlavor, string(s.syntaxAsm), liveRegs, symLookup)
 	if !ok {
 		s.hoverActive = false
 		return
@@ -73,10 +73,11 @@ func (s *Shell) clearHover() {
 
 func (s *Shell) updateCaretIntelligence() {
 	text := s.editor.Text()
-	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor {
+	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor || s.syntaxAsm != s.syscallCacheAsm {
 		s.syscallCacheText = text
 		s.syscallCacheFlavor = s.syntaxFlavor
-		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor)
+		s.syscallCacheAsm = s.syntaxAsm
+		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor, string(s.syntaxAsm))
 	}
 
 	line0, _ := s.editor.CaretPos()
@@ -93,17 +94,15 @@ func (s *Shell) updateCaretIntelligence() {
 		s.lastCaretText = text
 		s.sigHelpDismissed = false
 		s.applyRegisterHighlights(text, caretStart, caretEnd)
+		// Not on every frame: it reads the source up to the caret.
+		s.sigHelp, s.sigHelpFound = lang.SignatureHelp(text, caretStart, s.syntaxFlavor, string(s.syntaxAsm))
 	}
 
 	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
 		s.sigHelpActive = false
 		return
 	}
-	sh, ok := lang.SignatureHelp(text, caretStart, s.syntaxFlavor)
-	s.sigHelpActive = ok
-	if ok {
-		s.sigHelp = sh
-	}
+	s.sigHelpActive = s.sigHelpFound
 }
 
 func (s *Shell) applyRegisterHighlights(text string, caretStart, caretEnd int) {
@@ -113,7 +112,7 @@ func (s *Shell) applyRegisterHighlights(text string, caretStart, caretEnd int) {
 	if caretStart != caretEnd {
 		return
 	}
-	fam, spans := lang.RegisterOccurrences(text, caretStart)
+	fam, spans := lang.RegisterOccurrences(text, caretStart, string(s.syntaxAsm))
 	if fam == "" || len(spans) == 0 {
 		return
 	}

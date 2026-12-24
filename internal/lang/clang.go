@@ -76,7 +76,7 @@ type clangConstantScan struct {
 type clangStmt struct {
 	docID string
 	line  int
-	clangSpan
+	statement
 	// caller is the statement that used the macro this one belongs to, or nil,
 	// and args the values it gave the macro's parameters.
 	caller *clangStmt
@@ -89,20 +89,15 @@ func (s *clangConstantScan) doc(docID string) {
 	}
 	s.visited[docID] = true
 
-	var inComment bool
-	line := 0
-	for raw := range strings.SplitSeq(s.idx.files[docID], "\n") {
-		line++
-		var stmts []clangSpan
-		stmts, inComment = splitClangLine(raw, inComment)
-		for _, stmt := range stmts {
-			s.statement(stmt.text, &clangStmt{docID: docID, line: line, clangSpan: stmt})
+	for ln, st := range statements(dialectGAS, s.idx.files[docID]) {
+		if text := strings.TrimSpace(st.text); text != "" {
+			s.read(text, &clangStmt{docID: docID, line: ln.num, statement: st})
 		}
 	}
 }
 
-// statement reads stmt, the text of at with macro arguments filled in.
-func (s *clangConstantScan) statement(stmt string, at *clangStmt) {
+// read reads stmt, the text of at with macro arguments filled in.
+func (s *clangConstantScan) read(stmt string, at *clangStmt) {
 	stmt, _ = stripLeadingLabels(stmt)
 	word := firstWord(stmt)
 	directive := strings.ToLower(word)
@@ -202,7 +197,7 @@ func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 	// Both assemblers give these an address or refuse the constant.
 	addressOnly := mnem == "lea" || mnem == "call" || isControlTransfer(mnem)
 
-	for _, written := range splitOperands(stmt[len(word):], quotesGAS) {
+	for _, written := range splitOperands(stmt[len(word):], dialectGAS) {
 		op := plainExpr(written)
 		switch {
 		case strings.Contains(op, `"`): // not a constant this scan knows
@@ -231,14 +226,14 @@ func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 
 func (s *clangConstantScan) report(at *clangStmt, col int, message string) {
 	s.found = append(s.found, Mistake{
-		DocID: at.docID, Line: at.line, Col: at.start + max(1, col), Message: message,
+		DocID: at.docID, Line: at.line, Col: at.col + max(1, col), Message: message,
 	})
 }
 
 // origin returns the statement that wrote name, which is at itself or the macro
 // call that passed it in, and the column of name there, or 0.
 func (at *clangStmt) origin(name string) (from *clangStmt, col int) {
-	part, before := at.raw, 0
+	part, before := at.code, 0
 	for {
 		if col := symbolCol(part, name); col > 0 {
 			return at, before + col

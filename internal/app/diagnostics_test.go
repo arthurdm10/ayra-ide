@@ -180,6 +180,31 @@ func TestReportBuildWarnsAboutClangMemoryConstants(t *testing.T) {
 	}
 }
 
+// TestReportBuildReadsSourceAsBuilt: selecting another assembler while a build
+// runs must not change how that build's source is read. By NASM's rules "used"
+// would be inside a string, and so never referenced.
+func TestReportBuildReadsSourceAsBuilt(t *testing.T) {
+	dir := t.TempDir()
+	gas := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: dir}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{
+		gas, &fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: dir},
+	}, nil)
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "used: .byte 0\n.global _start\n_start: movb $'a, used\n    jmp _start\n")
+	gas.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
+		ctrl.SetAssembler(toolchain.KindNASM)
+		return nil, errors.New("build failed")
+	}
+	snap := runBuildAndWait(t, ctrl)
+	if snap.Assembler != toolchain.KindNASM {
+		t.Fatalf("assembler = %s, want nasm", snap.Assembler)
+	}
+	for _, d := range snap.Diagnostics {
+		if strings.Contains(d.Message, "never referenced") {
+			t.Errorf("unexpected %q", d.Row)
+		}
+	}
+}
+
 func TestNextDiagnosticWrapsAndSkipsUnmapped(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 

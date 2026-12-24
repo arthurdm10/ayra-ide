@@ -72,7 +72,9 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	var unreferenced []lang.Symbol
 	var mistakes []lang.Mistake
 	if plan.DocID != "" {
-		idx := c.WorkspaceIndex()
+		// Not WorkspaceIndex: another assembler may have been selected since.
+		files, relPaths, _ := c.indexInputs()
+		idx := lang.BuildWorkspaceIndex(files, relPaths, string(plan.Assembler))
 		unreferenced = idx.UnreferencedLabels(plan.DocID)
 		mistakes = idx.BeginnerMistakes(plan.DocID)
 		if br != nil && br.Assembler == toolchain.KindClang {

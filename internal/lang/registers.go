@@ -152,9 +152,10 @@ func ExtractSubRegister(name string, parentVal uint64) (val uint64, bits int, pa
 
 // RegisterOccurrences finds the register token at runeOff (if any) and returns
 // its canonical family name and every TokenRegister span in src belonging to
-// that same family. Comments, strings, and label substrings are excluded.
-func RegisterOccurrences(src string, runeOff int) (family string, spans []Token) {
-	tokens := TokenizeX86(src)
+// that same family. Comments and strings, as assembler reads them, and label
+// substrings are excluded.
+func RegisterOccurrences(src string, runeOff int, assembler string) (family string, spans []Token) {
+	tokens := TokenizeX86(src, assembler)
 	if len(tokens) == 0 {
 		return "", nil
 	}

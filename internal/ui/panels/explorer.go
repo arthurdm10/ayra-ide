@@ -126,6 +126,7 @@ type ExplorerPanel struct {
 	outlineList     widget.List
 	outlineDocID    string
 	outlineContent  string
+	outlineAsm      toolchain.Kind
 	outlineSyms     []lang.Symbol
 	outlineRows     []widget.Clickable
 	searchInput     widget.Editor

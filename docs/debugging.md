@@ -158,7 +158,7 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 
 ### Rules and limits
 
-- The keyword is upper case and directly follows a single comment marker: `;; ASSERT` or `# assert` is an ordinary comment, and gets no message.
+- The keyword is upper case and directly follows a single comment marker of the selected assembler (`;` with NASM, `#` or `//` with GAS and Clang); one inside `/* */` is ignored. `;; ASSERT` or `# assert` is an ordinary comment, and gets no message.
 - Only the file being built is scanned, not files it includes. Comments are read when the session starts.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.

@@ -161,4 +161,4 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 | `label` | Symbol and jump labels (e.g. `_start:`, `.loop:`), rendered bold. |
 | `number` | Decimal, hex (`0x...`), and immediate numeric literals. |
 | `string` | Quoted string and character literals. |
-| `comment` | Line comments (`;`, `#`, `//`), rendered italic. |
+| `comment` | Comments of the selected assembler (`;` with NASM; `#`, `//` and `/* */` with GAS and Clang), rendered italic. |

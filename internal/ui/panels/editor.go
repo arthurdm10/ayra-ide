@@ -21,6 +21,8 @@ import (
 	"gioui.org/unit"
 )
 
+// refreshSyntaxFlavor adopts asm and the text as it is now. Call it before
+// rehighlight, which reads the text as asm does.
 func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
 	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
 	s.syntaxAsm = asm
@@ -39,20 +41,19 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 }
 
 func (s *Shell) rehighlight() {
-	raw := lang.TokenizeX86(s.editor.Text())
-	tokens := make([]gvsyntax.Token, 0, len(raw))
-	for _, t := range raw {
+	s.syntaxTokens = s.syntaxTokens[:0]
+	for _, t := range lang.TokenizeX86(s.editor.Text(), string(s.syntaxAsm)) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
 		}
-		tokens = append(tokens, gvsyntax.Token{
+		s.syntaxTokens = append(s.syntaxTokens, gvsyntax.Token{
 			Start: t.Start,
 			End:   t.End,
 			Scope: scope,
 		})
 	}
-	s.editor.SetSyntaxTokens(tokens...)
+	s.editor.SetSyntaxTokens(s.syntaxTokens...)
 	s.applyTutorialHighlightsFromPtr()
 }
 
@@ -81,8 +82,8 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			}
 			dims := s.findBar.Layout(gtx, s.th, s.editor, func() {
 				s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
-				s.rehighlight()
 				s.refreshSyntaxFlavor(snap.Assembler)
+				s.rehighlight()
 				s.findBar.Refresh(s.editor.Text())
 				s.applyFindDecorations()
 				gtx.Execute(op.InvalidateCmd{})

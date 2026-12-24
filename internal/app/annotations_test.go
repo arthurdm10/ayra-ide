@@ -26,7 +26,7 @@ func TestCompileAnnotations(t *testing.T) {
 		"  nop\n" +
 		"; ASSERT\n" +
 		"; LOG {\n"
-	got := compileAnnotations(src, file)
+	got := compileAnnotations(src, file, "")
 
 	bp4 := debug.Breakpoint{File: file, Line: 4, Condition: "!($rax == 1)"}
 	want := []debug.Breakpoint{bp4, {File: file, Line: 6, LogMessage: "rax={$rax}"}}
@@ -90,7 +90,7 @@ func logsWith(ctrl *Controller, prefix string) []string {
 
 func TestAnnotationBreakpointsReachEngine(t *testing.T) {
 	dbg := &fakeDebugEngine{}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop ; ASSERT $rax == 1\nnop\n", 2)
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop # ASSERT $rax == 1\nnop\n", 2)
 
 	if got := bpLines(dbg.getLastSpec().Breakpoints); !slices.Equal(got, []int{2}) {
 		t.Errorf("launch spec lines = %v, want [2]", got)
@@ -112,8 +112,8 @@ func TestAnnotationBreakpointsReachEngine(t *testing.T) {
 
 func TestAnnotationRejectedByDebuggerIsDroppedOnce(t *testing.T) {
 	// Lines 4 and 40 differ only by a digit; only line 40 is refused at first.
-	src := "nop\nnop\nnop\nnop ; ASSERT $rax == 1\n" + strings.Repeat("nop\n", 35) +
-		"nop ; ASSERT that rax is positive\n"
+	src := "nop\nnop\nnop\nnop # ASSERT $rax == 1\n" + strings.Repeat("nop\n", 35) +
+		"nop # ASSERT that rax is positive\n"
 	refuse := 40
 	dbg := &fakeDebugEngine{}
 	dbg.setBPFn = func(bps []debug.Breakpoint) error {
@@ -163,7 +163,7 @@ func TestAnnotationOnUserBreakpointLineIsKept(t *testing.T) {
 		}
 		return nil
 	}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop ; ASSERT $rax == 1\n", 2)
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop # ASSERT $rax == 1\n", 2)
 	waitUntil(t, 2*time.Second, "refusal logged", func() bool { return len(logsWith(ctrl, "[debug] breakpoint ")) > 0 })
 	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
 	waitUntil(t, 2*time.Second, "annotation still sent", func() bool {
@@ -177,7 +177,7 @@ func TestAnnotationOnUserBreakpointLineIsKept(t *testing.T) {
 
 func TestAnnotationProblemsDoNotBlockLaunch(t *testing.T) {
 	dbg := &fakeDebugEngine{}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop ; ASSERT ($rax == 1\n")
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop # ASSERT ($rax == 1\n")
 	ctrl.Close()
 	if dbg.startCalls.Load() != 1 {
 		t.Fatalf("Start calls = %d", dbg.startCalls.Load())
@@ -194,7 +194,7 @@ func TestAnnotationProblemsDoNotBlockLaunch(t *testing.T) {
 
 func TestAnnotationWatchLimit(t *testing.T) {
 	dbg := &fakeDebugEngine{}
-	src := "; WATCH a\n; WATCH b\n; WATCH c\n; WATCH d\n; WATCH e\nnop\n"
+	src := "# WATCH a\n# WATCH b\n# WATCH c\n# WATCH d\n# WATCH e\nnop\n"
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, src)
 	waitUntil(t, 2*time.Second, "watches installed", func() bool {
 		return len(ctrl.Snapshot().Watchpoints) == 4 && len(logsWith(ctrl, "[annotation] ")) == 1
@@ -225,7 +225,7 @@ func TestAnnotationWatchLimit(t *testing.T) {
 func TestAnnotationWatchAfterExitIsIgnored(t *testing.T) {
 	gate, entered := make(chan struct{}), make(chan struct{}, 2)
 	dbg := &fakeDebugEngine{watchGate: gate, watchEntered: entered}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "; WATCH a\n; WATCH b\nnop\n")
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "# WATCH a\n# WATCH b\nnop\n")
 	await(t, entered, "the first install")
 	dbg.send(debug.Event{Kind: debug.EventExited})
 	waitUntil(t, 2*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
@@ -241,7 +241,7 @@ func TestAnnotationWatchAfterExitIsIgnored(t *testing.T) {
 
 func TestAssertFailureIsReported(t *testing.T) {
 	dbg := &fakeDebugEngine{}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop ; ASSERT $rax == 1\nnop\n", 4)
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop # ASSERT $rax == 1\nnop\n", 4)
 	set, _ := dbg.lastBreakpoints()
 	user, assert := set[0], set[1]
 	if user.Condition != "" {
@@ -273,7 +273,7 @@ func TestAnnotationsDisabledByConfig(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Debug.Annotations = false
 	dbg := &fakeDebugEngine{}
-	ctrl := startAnnotated(t, cfg, dbg, "; WATCH a\nnop ; ASSERT $rax == 1\n; ASSERT\n")
+	ctrl := startAnnotated(t, cfg, dbg, "# WATCH a\nnop # ASSERT $rax == 1\n# ASSERT\n")
 	ctrl.Close()
 	if len(dbg.getLastSpec().Breakpoints) != 0 || dbg.watchCalls != 0 || len(logsWith(ctrl, "[annotation] ")) != 0 {
 		t.Errorf("annotations applied: spec %v, watch calls %d, logs %q",
@@ -358,7 +358,7 @@ func assertNoRefusalLogged(t *testing.T, ctrl *Controller) {
 func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
 	dbg, refuse, accepted := refusingEngine()
 	refuse.Store(true)
-	ctrl := launch(t, dbg, "nop\nnop ; ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop\nnop # ASSERT $rax == 1\n")
 	waitUntil(t, 2*time.Second, "refused", func() bool { return setCount(dbg) == 1 })
 	stopAt(t, ctrl, dbg, 1)
 	waitUntil(t, 2*time.Second, "refused again", func() bool { return setCount(dbg) == 2 })
@@ -412,7 +412,7 @@ func TestStopDuringRefusedSyncStillRetries(t *testing.T) {
 		<-release
 		return errRunningRefusal
 	}
-	ctrl := launch(t, dbg, "nop ; ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop # ASSERT $rax == 1\n")
 	await(t, entered, "the sync")
 	stopAt(t, ctrl, dbg, 1)
 	close(release)
@@ -434,7 +434,7 @@ func TestResumeWaitsForThePendingRetry(t *testing.T) {
 		}
 		return nil
 	}
-	ctrl := launch(t, dbg, "nop ; ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop # ASSERT $rax == 1\n")
 	waitUntil(t, 2*time.Second, "refused", func() bool { return calls.Load() == 1 })
 	stopAt(t, ctrl, dbg, 1)
 	await(t, entered, "the sync")
@@ -607,7 +607,7 @@ func TestAnnotationWatchRefusedWhileRunningIsRetried(t *testing.T) {
 		}
 		return nil
 	}
-	ctrl := launch(t, dbg, "; WATCH a\n; WATCH *(long*)$rsp\nnop\n")
+	ctrl := launch(t, dbg, "# WATCH a\n# WATCH *(long*)$rsp\nnop\n")
 	stopAt(t, ctrl, dbg, 3)
 	waitUntil(t, 2*time.Second, "first watch", func() bool { return len(ctrl.Snapshot().Watchpoints) == 1 })
 	refuse.Store(false)
@@ -674,7 +674,7 @@ func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
 		"LOG {$_siginfo}":             "LOG must not use $_siginfo",
 	}
 	for src, reason := range bad {
-		got := compileAnnotations("; "+src+"\n", "/x/main.asm")
+		got := compileAnnotations("; "+src+"\n", "/x/main.asm", "nasm")
 		want := []string{"[annotation] main.asm:1: " + reason}
 		if !slices.Equal(got.problems, want) || len(got.breakpoints)+len(got.watches)+len(got.asserts) != 0 {
 			t.Errorf("%s: problems %q, breakpoints %v, watches %v", src, got.problems, got.breakpoints, got.watches)
@@ -686,7 +686,7 @@ func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
 		"ASSERT $rax - -1 == 2", "ASSERT *(int*)&counter == 3", `ASSERT $_streq((char*)$rsi, "a=b++")`,
 		"ASSERT $_shellx == 1", "LOG a = {$rax}", "LOG i++ $_shell {$al}", "WATCH counter", "WATCH *(long*)$rsp",
 	} {
-		got := compileAnnotations("; "+src+"\n", "/x/main.asm")
+		got := compileAnnotations("; "+src+"\n", "/x/main.asm", "nasm")
 		if len(got.problems) != 0 || len(got.breakpoints)+len(got.watches) != 1 {
 			t.Errorf("%s: problems %q", src, got.problems)
 		}
@@ -695,7 +695,7 @@ func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
 
 func TestAnnotationAssignmentIsReportedOnce(t *testing.T) {
 	dbg := &fakeDebugEngine{}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop ; ASSERT $rax = 1\n")
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop # ASSERT $rax = 1\n")
 	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
 	waitUntil(t, 2*time.Second, "sync after toggle", func() bool {
 		got, _ := dbg.lastBreakpoints()

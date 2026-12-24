@@ -11,7 +11,7 @@ import (
 func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 	t.Parallel()
 
-	doc, ok := lang.HoverAt("mov rax, 1\n", 1, lang.SyntaxIntel, nil, nil)
+	doc, ok := lang.HoverAt("mov rax, 1\n", 1, lang.SyntaxIntel, "", nil, nil)
 	if !ok {
 		t.Fatal("expected hover doc for mov")
 	}
@@ -31,7 +31,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 		t.Errorf("DocURL = %q", doc.DocURL)
 	}
 
-	doc, ok = lang.HoverAt("addq $1, %rax\n", 2, lang.SyntaxATT, nil, nil)
+	doc, ok = lang.HoverAt("addq $1, %rax\n", 2, lang.SyntaxATT, "", nil, nil)
 	if !ok {
 		t.Fatal("expected hover doc for addq")
 	}
@@ -56,7 +56,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 		{"vmcall", "UNUSUAL"},
 		{"push2 rax, rbx", "APX"},
 	} {
-		d, ok := lang.HoverAt(tc.src, 1, lang.SyntaxIntel, nil, nil)
+		d, ok := lang.HoverAt(tc.src, 1, lang.SyntaxIntel, "", nil, nil)
 		if !ok {
 			t.Errorf("HoverAt(%q) returned !ok", tc.src)
 			continue
@@ -76,7 +76,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 		}
 	}
 
-	vmDoc, ok := lang.HoverAt("vmcall", 1, lang.SyntaxIntel, nil, nil)
+	vmDoc, ok := lang.HoverAt("vmcall", 1, lang.SyntaxIntel, "", nil, nil)
 	if !ok || !slices.Contains(vmDoc.Badges, "RING 0") {
 		t.Errorf("vmcall badges = %v, want RING 0", vmDoc.Badges)
 	}
@@ -85,7 +85,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 func TestHoverAtRegisterLiveAndIdle(t *testing.T) {
 	t.Parallel()
 
-	doc, ok := lang.HoverAt("movl $1, %eax", 10, lang.SyntaxATT, nil, nil)
+	doc, ok := lang.HoverAt("movl $1, %eax", 10, lang.SyntaxATT, "", nil, nil)
 	if !ok {
 		t.Fatal("expected hover doc for eax register")
 	}
@@ -99,7 +99,7 @@ func TestHoverAtRegisterLiveAndIdle(t *testing.T) {
 	live := map[string]lang.LiveRegister{
 		"rax": {Value: 0x11223344fffffffe, PrevValue: 0, Changed: true},
 	}
-	doc, ok = lang.HoverAt("mov eax, 1", 5, lang.SyntaxIntel, live, nil)
+	doc, ok = lang.HoverAt("mov eax, 1", 5, lang.SyntaxIntel, "", live, nil)
 	if !ok {
 		t.Fatal("expected live hover doc for eax")
 	}
@@ -110,7 +110,7 @@ func TestHoverAtRegisterLiveAndIdle(t *testing.T) {
 		t.Errorf("eax Badges = %v, want CHANGED", doc.Badges)
 	}
 
-	doc, ok = lang.HoverAt("mov ah, 1", 5, lang.SyntaxIntel, live, nil)
+	doc, ok = lang.HoverAt("mov ah, 1", 5, lang.SyntaxIntel, "", live, nil)
 	if !ok {
 		t.Fatal("expected live hover doc for ah")
 	}
@@ -124,7 +124,7 @@ func TestHoverAtSyscallSite(t *testing.T) {
 
 	src := "mov eax, 60\nmov rdi, 0\nsyscall\n"
 	syscallOff := len([]rune("mov eax, 60\nmov rdi, 0\n")) + 2
-	doc, ok := lang.HoverAt(src, syscallOff, lang.SyntaxIntel, nil, nil)
+	doc, ok := lang.HoverAt(src, syscallOff, lang.SyntaxIntel, "", nil, nil)
 	if !ok {
 		t.Fatal("expected hover doc for syscall")
 	}
@@ -132,7 +132,7 @@ func TestHoverAtSyscallSite(t *testing.T) {
 		t.Errorf("syscall SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
 	}
 
-	doc, ok = lang.HoverAt(src, 1, lang.SyntaxIntel, nil, nil)
+	doc, ok = lang.HoverAt(src, 1, lang.SyntaxIntel, "", nil, nil)
 	if !ok || !strings.Contains(doc.SyscallHint, "exit(rdi)") {
 		t.Errorf("load line SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
 	}
@@ -148,7 +148,7 @@ func TestHoverAtSymbolAndComment(t *testing.T) {
 		return "", "", "", "", false
 	}
 
-	doc, ok := lang.HoverAt("call sum_loop ; ignore\n", 7, lang.SyntaxIntel, nil, lookup)
+	doc, ok := lang.HoverAt("call sum_loop ; ignore\n", 7, lang.SyntaxIntel, "", nil, lookup)
 	if !ok {
 		t.Fatal("expected hover doc for sum_loop")
 	}
@@ -156,10 +156,10 @@ func TestHoverAtSymbolAndComment(t *testing.T) {
 		t.Errorf("symbol doc = %+v", doc)
 	}
 
-	if _, ok := lang.HoverAt("mov rax, 1 ; comment\n", 15, lang.SyntaxIntel, nil, lookup); ok {
+	if _, ok := lang.HoverAt("mov rax, 1 ; comment\n", 15, lang.SyntaxIntel, "", nil, lookup); ok {
 		t.Error("expected no hover inside comment")
 	}
-	if _, ok := lang.HoverAt(`db "hello world"`, 7, lang.SyntaxIntel, nil, lookup); ok {
+	if _, ok := lang.HoverAt(`db "hello world"`, 7, lang.SyntaxIntel, "", nil, lookup); ok {
 		t.Error("expected no hover inside string")
 	}
 }
@@ -167,35 +167,35 @@ func TestHoverAtSymbolAndComment(t *testing.T) {
 func TestSignatureHelpIntelAndATT(t *testing.T) {
 	t.Parallel()
 
-	sh, ok := lang.SignatureHelp("mov rax, ", 9, lang.SyntaxIntel)
+	sh, ok := lang.SignatureHelp("mov rax, ", 9, lang.SyntaxIntel, "")
 	if !ok || sh.Mnemonic != "MOV" || sh.ActiveParam != 1 || len(sh.Forms) == 0 {
 		t.Fatalf("mov sighelp = %+v (ok=%v)", sh, ok)
 	}
 
-	sh, ok = lang.SignatureHelp("mov rax, [rbx + rcx*4, ", 23, lang.SyntaxIntel)
+	sh, ok = lang.SignatureHelp("mov rax, [rbx + rcx*4, ", 23, lang.SyntaxIntel, "")
 	if !ok || sh.ActiveParam != 1 {
 		t.Fatalf("bracket comma sighelp = %+v (ok=%v), want ActiveParam=1", sh, ok)
 	}
 
-	sh, ok = lang.SignatureHelp("vfmadd213pd ymm0, ymm1, ", 24, lang.SyntaxIntel)
+	sh, ok = lang.SignatureHelp("vfmadd213pd ymm0, ymm1, ", 24, lang.SyntaxIntel, "")
 	if !ok || sh.ActiveParam != 2 {
 		t.Fatalf("vfmadd sighelp = %+v (ok=%v), want ActiveParam=2", sh, ok)
 	}
 
-	sh, ok = lang.SignatureHelp("addq $1, ", 9, lang.SyntaxATT)
+	sh, ok = lang.SignatureHelp("addq $1, ", 9, lang.SyntaxATT, "")
 	if !ok || sh.Mnemonic != "ADD" || sh.ActiveParam != 1 || len(sh.Forms) == 0 {
 		t.Fatalf("ATT addq sighelp = %+v (ok=%v)", sh, ok)
 	}
 
-	sh, ok = lang.SignatureHelp("_start: mov rax, ", 17, lang.SyntaxIntel)
+	sh, ok = lang.SignatureHelp("_start: mov rax, ", 17, lang.SyntaxIntel, "")
 	if !ok || sh.Mnemonic != "MOV" || sh.ActiveParam != 1 {
 		t.Fatalf("label-prefixed sighelp = %+v (ok=%v)", sh, ok)
 	}
 
-	if _, ok := lang.SignatureHelp("; mov rax, 1", 10, lang.SyntaxIntel); ok {
+	if _, ok := lang.SignatureHelp("; mov rax, 1", 10, lang.SyntaxIntel, ""); ok {
 		t.Error("expected no signature help inside comment")
 	}
-	if _, ok := lang.SignatureHelp("_start:", 7, lang.SyntaxIntel); ok {
+	if _, ok := lang.SignatureHelp("_start:", 7, lang.SyntaxIntel, ""); ok {
 		t.Error("expected no signature help on bare label")
 	}
 }

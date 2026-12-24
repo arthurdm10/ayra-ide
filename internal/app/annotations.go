@@ -22,12 +22,12 @@ type sessionAnnotations struct {
 	problems    []string // "[annotation] <file>:<line>: <reason>"
 }
 
-// compileAnnotations turns the annotations of src, built as file, into
-// debugger requests. A malformed or invalid annotation, or one that could
+// compileAnnotations turns the annotations of src, built as file by assembler,
+// into debugger requests. A malformed or invalid annotation, or one that could
 // change the program (see forbiddenIn), becomes a problem line.
-func compileAnnotations(src, file string) sessionAnnotations {
+func compileAnnotations(src, file, assembler string) sessionAnnotations {
 	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}}
-	for _, a := range lang.ParseAnnotations(file, src) {
+	for _, a := range lang.ParseAnnotations(file, src, assembler) {
 		if a.Err != "" {
 			out.problems = append(out.problems, annotationProblem(file, a.Line, a.Err))
 			continue

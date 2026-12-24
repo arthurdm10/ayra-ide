@@ -277,7 +277,7 @@ func (c *Controller) evalLessonLocked(values map[string]uint64) bool {
 }
 
 func (c *Controller) buildTutorialInputsLocked(values map[string]uint64) tutorial.Inputs {
-	var in tutorial.Inputs
+	in := tutorial.Inputs{Assembler: string(c.currentAssemblerLocked())}
 	if c.activeVariant != nil {
 		in.EntryFile = c.activeVariant.EntryFile
 	}
