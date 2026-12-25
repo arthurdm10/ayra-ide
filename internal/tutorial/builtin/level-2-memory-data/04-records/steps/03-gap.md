@@ -11,7 +11,7 @@ You might expect size at offset 1. The calling convention you met in First steps
 
 The processor can read an 8-byte number from any address, though it may be slower when the number is not aligned like this. What matters more is that everyone uses the same offsets, because code that looks for size in another place reads something else.
 
-In assembly you add the padding yourself. {{gas:The directive .balign 8 adds bytes until the address is a multiple of 8.}}{{nasm:The line align 8, db 0 adds zero bytes until the address is a multiple of 8. Without the db 0, NASM fills the gap with 0x90, the code of an instruction that does nothing.}} The second half of explore.s builds this record:
+In assembly you add the padding yourself. The {{gas:directive .balign 8 adds bytes}}{{nasm:line align 8, db 0 adds zero bytes}} until the address is a multiple of 8.{{gas:}}{{nasm: Without the db 0, NASM fills the gap with 0x90, the code of an instruction that does nothing.}} The second half of explore.s builds this record:
 
 ```asm gas
 .balign 8

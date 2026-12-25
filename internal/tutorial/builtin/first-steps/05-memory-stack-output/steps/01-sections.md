@@ -27,7 +27,7 @@ db "Hi", 10, 0 ; 3 and a zero
 times 64 db 0  ; 64 zero bytes
 ```
 
-{{gas:C strings end with a zero byte, which is what .asciz is for. This lesson passes lengths around instead, so .ascii is enough.}}{{nasm:The 10 is the code of a newline. C strings end with a zero byte, which is why one of the texts has a 0 after it. This lesson passes lengths around instead, so it needs no zero.
+{{gas:}}{{nasm:The 10 is the code of a newline. }}C strings end with a zero byte, which is {{gas:what .asciz is for}}{{nasm:why one of the texts has a 0 after it}}. This lesson passes lengths around instead, so {{gas:.ascii is enough.}}{{nasm:it needs no zero.
 
 In .bss there are no values to write down. resb 64 reserves 64 bytes there.}}
 

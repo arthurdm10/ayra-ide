@@ -16,7 +16,7 @@ mov byte ptr [rip + value], 0xff
 mov byte [rel value], 0xff
 ```
 
-When one operand is a register, its size says how many bytes to move: rax means 8 and al means 1. This line has only an address and a constant, and neither has a size. You have to state it, {{gas:with byte ptr for 1 byte or qword ptr for 8. If you leave it out, the assembler reports an ambiguous operand size.}}{{nasm:with byte for 1 byte or qword for 8. If you leave it out, NASM 2 reports that the operation size is not specified. NASM 3 may choose 1 byte without a word, so always write the size.}}
+When one operand is a register, its size says how many bytes to move: rax means 8 and al means 1. This line has only an address and a constant, and neither has a size. You have to state it, with {{gas:byte ptr}}{{nasm:byte}} for 1 byte or {{gas:qword ptr}}{{nasm:qword}} for 8. If you leave it out, {{gas:the assembler reports an ambiguous operand size.}}{{nasm:NASM 2 reports that the operation size is not specified. NASM 3 may choose 1 byte without a word, so always write the size.}}
 
 Before the store, value holds 0x1234, which is laid out like this, with offsets counted from the label:
 

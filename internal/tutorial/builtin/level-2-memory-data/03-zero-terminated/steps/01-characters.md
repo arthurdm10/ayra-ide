@@ -22,4 +22,4 @@ db "Hi!"     3 bytes
 db "Hi!", 0  4 bytes, zero last
 ```
 
-The write call of First steps needed a length, {{gas:so .ascii was enough there}}{{nasm:so the text had no zero there}}. PRINT_STRING from {{gas:io64.s}}{{nasm:io64.inc}} looks for the zero, as strlen and printf do in C.
+The write call of First steps needed a length, so {{gas:.ascii was enough}}{{nasm:the text had no zero}} there. PRINT_STRING from {{gas:io64.s}}{{nasm:io64.inc}} looks for the zero, as strlen and printf do in C.

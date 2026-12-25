@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. It holds the text "Hi!" with {{gas:.asciz.}}{{nasm:a zero after it.}} Press F5, then F10 once to put its address in rbx.
+Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. It holds the text "Hi!" with {{gas:.asciz}}{{nasm:a zero after it}}. Press F5, then F10 once to put its address in rbx.
 
 ```asm gas
 movzx eax, byte ptr [rbx]

@@ -68,13 +68,13 @@
             "prompt": "What number will eax hold after movzx eax, {{gas:byte ptr}}{{nasm:byte}} [rbx + 3] runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "eax is 0. The characters are at offsets 0, 1 and 2, {{gas:and .asciz put the}}{{nasm:and the db line puts a}} zero after them, at offset 3."
+            "explain": "eax is 0. The characters are at offsets 0, 1 and 2, and {{gas:.asciz put the}}{{nasm:the db line puts a}} zero after them, at offset 3."
           }
         }
       ],
       "hints": [
         "A is 65, B is 66, and so on up to H.",
-        "Offsets 0, 1 and 2 hold H, i and the exclamation mark. {{gas:What does .asciz}}{{nasm:What does the db line}} put after them?",
+        "Offsets 0, 1 and 2 hold H, i and the exclamation mark. What does {{gas:.asciz}}{{nasm:the db line}} put after them?",
         "The answers are 72 and 0."
       ]
     },
@@ -138,7 +138,7 @@
         }
       ],
       "hints": [
-        "The label text_end comes after {{gas:everything .asciz}}{{nasm:everything the db line}} stored, the zero included.",
+        "The label text_end comes after everything {{gas:.asciz}}{{nasm:the db line}} stored, the zero included.",
         "The loop leaves through je before it reaches the add.",
         "The answers are 4 and 3."
       ]

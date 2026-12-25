@@ -23,7 +23,7 @@ msg_len = . - msg
 msg_len equ $ - msg
 ```
 
-{{gas:The dot means the current address, so this is the distance from msg to the end of the text. The result is a constant, so use it without brackets. Write OFFSET msg_len for the count, because the Clang assembler reads a plain msg_len as an address in memory and the program crashes. With GAS both forms mean the number.}}{{nasm:The $ means the current address, so this is the distance from msg to the end of the text, and equ gives that number a name. It is a constant, so use it without brackets. With brackets, NASM would read from memory at the address 10, and the program would crash.}}
+The {{gas:dot}}{{nasm:$}} means the current address, so this is the distance from msg to the end of the text{{gas:. The result is a constant, so use it without brackets. Write OFFSET msg_len for the count, because the Clang assembler reads a plain msg_len as an address in memory and the program crashes. With GAS both forms mean the number.}}{{nasm:, and equ gives that number a name. It is a constant, so use it without brackets. With brackets, NASM would read from memory at the address 10, and the program would crash.}}
 
 Add the call at the @print comment, before the exit code, and press Run Tests. The test compares the output byte for byte, including the newline at the end:
 

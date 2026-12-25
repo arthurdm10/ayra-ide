@@ -15,4 +15,4 @@ The option -O0 turns optimization off, and that is also what you get without any
 
 With -O2 the compiler looks for faster code. Variables stay in registers, and some of them disappear. score takes 5 instructions instead of 19.
 
-Both versions are in {{gas:explore.s. GCC writes QWORD PTR in front of a memory operand to say that it means 8 bytes. DWORD PTR is 4 bytes and BYTE PTR is one.}}{{nasm:explore.s, rewritten for NASM. GCC writes QWORD PTR in front of a memory operand to say that it means 8 bytes. NASM writes qword. Likewise, dword is 4 bytes and byte is one.}}
+Both versions are in explore.s{{gas:}}{{nasm:, rewritten for NASM}}. GCC writes QWORD PTR in front of a memory operand to say that it means 8 bytes. {{gas:DWORD PTR is 4 bytes and BYTE PTR is one.}}{{nasm:NASM writes qword. Likewise, dword is 4 bytes and byte is one.}}

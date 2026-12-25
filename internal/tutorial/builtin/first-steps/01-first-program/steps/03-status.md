@@ -18,4 +18,4 @@ ld -o main main.o
 echo $?
 ```
 
-{{gas:The assembler, as, translates your text into machine code and writes it to an object file.}}{{nasm:The assembler, nasm, translates your text into machine code and writes it to an object file, main.o. The option -f elf64 picks the format that Linux uses.}} The linker, ld, turns the object file into a program the kernel can load, and records where _start is.
+The assembler, {{gas:as}}{{nasm:nasm}}, translates your text into machine code and writes it to an object file{{gas:}}{{nasm:, main.o. The option -f elf64 picks the format that Linux uses}}. The linker, ld, turns the object file into a program the kernel can load, and records where _start is.

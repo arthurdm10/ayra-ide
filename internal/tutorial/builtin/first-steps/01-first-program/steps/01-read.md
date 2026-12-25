@@ -26,7 +26,7 @@ global _start
 _start:
 ```
 
-Code goes in the section called .text. The label _start marks the first instruction to run. You may expect a main, but main belongs to the C library and this program does not use it, so the linker looks for _start instead. {{gas:The .global line makes}}{{nasm:The global line makes}} that name visible to the linker.
+Code goes in the section called .text. The label _start marks the first instruction to run. You may expect a main, but main belongs to the C library and this program does not use it, so the linker looks for _start instead. The {{gas:.global}}{{nasm:global}} line makes that name visible to the linker.
 
 ```asm
     mov rax, 60

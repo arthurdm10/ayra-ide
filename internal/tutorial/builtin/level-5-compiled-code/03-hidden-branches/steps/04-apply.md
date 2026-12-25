@@ -14,7 +14,7 @@ long apply(long code, long x) {
 
 A table has no gaps. The numbers 0 and 4 have no case, but they need an entry too, and it points to the default.
 
-Put the table in .rodata, after the notice. {{gas:Write .balign 8 above it}}{{nasm:Write align 8, db 0 above it}}, so that it starts at a multiple of 8.
+Put the table in .rodata, after the notice. Write {{gas:.balign 8}}{{nasm:align 8, db 0}} above it, so that it starts at a multiple of 8.
 
 Press Run. After the five lines for the library, type a code and a number, for example 5 7. The answer should be 49.
 
