@@ -141,8 +141,8 @@ func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
 
 func TestDropdownClickRow(t *testing.T) {
 	ts, _ := openSettings(t)
-	ts.clickLabel(config.KeymapVSCode, 0)
-	ts.clickAt(center(ts.lastBounds(config.KeymapGDB)))
+	ts.clickLabel("VS Code", 0)
+	ts.clickAt(center(ts.lastBounds("GDB")))
 	if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != config.KeymapGDB {
 		t.Fatalf("preset = %q, want %q", got, config.KeymapGDB)
 	}

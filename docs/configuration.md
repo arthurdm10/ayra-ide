@@ -125,7 +125,7 @@ line_height_sp = effective_size * section.line_height
 
 ## Keymap (`keymap_preset`)
 
-`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`); the new keys apply on the next frame.
+`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`), which lists the presets as VS Code, JetBrains and GDB; the new keys apply on the next frame.
 
 | Value | Keys |
 | --- | --- |

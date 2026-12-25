@@ -155,8 +155,8 @@ func TestSettingsSelectsKeymapPreset(t *testing.T) {
 
 	cur := config.KeymapVSCode
 	for _, want := range []string{config.KeymapJetBrains, config.KeymapGDB, config.KeymapVSCode} {
-		ts.clickLabel(cur, 0)
-		ts.clickAt(center(ts.lastBounds(want)))
+		ts.clickLabel(config.KeymapPresetName(cur), 0)
+		ts.clickAt(center(ts.lastBounds(config.KeymapPresetName(want))))
 		if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != want {
 			t.Fatalf("preset after choosing %q = %q", want, got)
 		}

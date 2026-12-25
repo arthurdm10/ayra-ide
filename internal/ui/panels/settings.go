@@ -246,8 +246,7 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	listKeymaps := func() []components.Option { return components.PlainOptions(config.KeymapPresets()) }
-	if preset, ok := m.keymap.Update(gtx, listKeymaps, snap.Config.KeymapPreset); ok {
+	if preset, ok := m.keymap.Update(gtx, keymapOptions, snap.Config.KeymapPreset); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = preset })
 		updated = true
 	}
@@ -501,7 +500,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Keymap Preset", func(gtx layout.Context) layout.Dimensions {
-				return m.keymap.Layout(gtx, th, config.SectionMenu, components.Option{Value: snap.Config.KeymapPreset, Label: snap.Config.KeymapPreset}, room)
+				return m.keymap.Layout(gtx, th, config.SectionMenu, keymapOption(snap.Config.KeymapPreset), room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -763,15 +762,26 @@ func (m *SettingsModal) currentTheme(id string) components.Option {
 	return components.Option{Value: id, Label: id}
 }
 
+func keymapOption(id string) components.Option {
+	return components.Option{Value: id, Label: config.KeymapPresetName(id)}
+}
+
+func keymapOptions() []components.Option {
+	return optionsOf(config.KeymapPresets(), keymapOption)
+}
+
 func paletteKeyOption(key string) components.Option {
 	return components.Option{Value: key, Label: config.PaletteKeyName(key)}
 }
 
 func paletteKeyOptions() []components.Option {
-	keys := config.PaletteKeys()
-	out := make([]components.Option, len(keys))
-	for i, k := range keys {
-		out[i] = paletteKeyOption(k)
+	return optionsOf(config.PaletteKeys(), paletteKeyOption)
+}
+
+func optionsOf(values []string, option func(string) components.Option) []components.Option {
+	out := make([]components.Option, len(values))
+	for i, v := range values {
+		out[i] = option(v)
 	}
 	return out
 }
