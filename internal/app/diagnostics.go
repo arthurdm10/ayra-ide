@@ -58,7 +58,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		srcPath = br.SourcePath
 	}
 
-	// Both read files, so they run before the lock; the listing must also be
+	// These read files, so they run before the lock; the listing must also be
 	// read before the caller cleans the build directory up.
 	var listing *builtListing
 	if buildErr == nil {
@@ -68,6 +68,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	if buildErr == nil {
 		binary = c.stageBuildAnalysis(plan, br)
 	}
+	builtSource := builtSourceText(plan.Req.Source, plan.Req.SourcePath)
 	// Lint before locking: the workspace index may read the disk.
 	var unreferenced []lang.Symbol
 	var mistakes []lang.Mistake
@@ -162,7 +163,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	if c.activeVariant != nil && plan.DocID == c.activeVariant.EntryFile {
 		c.tutBuilt = true
 		c.tutBuildOK = buildErr == nil
-		c.tutBuiltSource = plan.Req.Source
+		c.tutBuiltSource = builtSource
 		if c.evalLessonLocked(nil) {
 			c.rebuildTutorialStateLocked()
 		}

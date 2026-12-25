@@ -233,7 +233,7 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 		c.reportBuild(plan, br, nil, "")
 		var ann sessionAnnotations
 		if annotate {
-			ann = compileAnnotations(debugSyntaxSource(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler))
+			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler))
 			c.AppendLog(ann.problems...)
 		}
 
@@ -269,7 +269,7 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 			}
 			c.resumeErr = ""
 			c.mu.Unlock()
-			if syntax == "" && lang.DetectSyntaxFlavor(debugSyntaxSource(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
+			if syntax == "" && lang.DetectSyntaxFlavor(builtSourceText(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 				syntax = "intel"
 			}
 
@@ -1301,10 +1301,10 @@ func formatCrashLog(cr *debug.CrashInfo) string {
 	return line
 }
 
-// debugSyntaxSource returns the text used to detect the assembly syntax flavor:
-// the in-memory build source when there is one, otherwise the saved file the
-// build compiled. Read failures yield "", which detects as the default flavor.
-func debugSyntaxSource(buildSrc, path string) string {
+// builtSourceText returns the source text of a build: the in-memory source when
+// there is one, otherwise the saved file the build compiled. Read failures
+// yield "", which syntax detection takes for the default flavor.
+func builtSourceText(buildSrc, path string) string {
 	if buildSrc != "" {
 		return buildSrc
 	}

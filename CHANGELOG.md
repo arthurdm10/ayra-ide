@@ -118,6 +118,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Lesson objectives such as "uses `imul`" or "uses no `div`" read the source of a saved file. After `Ctrl+S` they used to see an empty text, so the first kind never passed and the second kind always did.
 - Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
 - Stepping no longer gets slower during a long debug session. After 60 steps each one took about 0.4 seconds.
 - Run no longer ends a program while it waits for your input. `toolchain.run_timeout_sec` now limits the processor time a program uses, so the 5 seconds still end an endless loop. If you press Run, Debug or Run Tests while a program is still waiting, the Console says so and names the Stop key. Recordings and testcases keep their limit on elapsed time.
