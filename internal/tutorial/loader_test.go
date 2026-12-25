@@ -106,14 +106,12 @@ func nasmPackFS() fstest.MapFS {
 	fsys[dir+"gas/tests/ok.out"] = &fstest.MapFile{Data: []byte("ok\n")}
 	fsys[dir+"nasm/.asmide.json"] = &fstest.MapFile{Data: []byte(`{"assembler":"nasm","entry_file":"main.asm"}`)}
 	fsys[dir+"nasm/main.asm"] = &fstest.MapFile{Data: []byte("_start:\n  mov eax, 60 ; @here\n  syscall\n")}
-	fsys[dir+"nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["mov rax", "mov eax"], ["Builds", "Builds with NASM"]]}`)}
 	return fsys
 }
 
 func markerPackFS() fstest.MapFS {
 	fsys := nasmPackFS()
 	const dir = "builtin/demo/01-hello/"
-	delete(fsys, dir+"nasm.json")
 	fsys[dir+"steps/01.md"] = &fstest.MapFile{Data: []byte("Open main.s. Text after a {{gas:#}}{{nasm:;}} is a comment.\n\n{{gas:}}{{nasm:Only NASM says this.}}\n\n```asm gas\nmov rax, 60 # exit\n```\n\n```asm nasm\nmov eax, 60 ; exit\n```\n")}
 	fsys[dir+"lesson.json"] = &fstest.MapFile{Data: []byte(strings.NewReplacer(
 		`"label": "Builds"`, `"label": "Builds with {{gas:as}}{{nasm:nasm}}"`,
@@ -176,23 +174,6 @@ func TestLoadGivesEachSyntaxItsSources(t *testing.T) {
 	assert.Equal(t, []string{"Ref"}, titles(lessons[0].Variants[0].Sources))
 	assert.Equal(t, []string{"NASM Manual", "Ref"}, titles(lessons[0].Variants[1].Sources))
 	assert.Equal(t, []string{"Ref"}, titles(lessons[0].Sources))
-}
-
-func TestLoadRewordsVariant(t *testing.T) {
-	_, lessons, err := load(nasmPackFS())
-	require.NoError(t, err)
-	require.Len(t, lessons, 1)
-	require.Len(t, lessons[0].Variants, 2)
-	gas, nasm := lessons[0].Variants[0], lessons[0].Variants[1]
-
-	assert.Equal(t, "mov rax, 60", gas.Steps[0].Body[1].Text)
-	assert.Equal(t, "Builds", gas.Steps[0].Objectives[0].Label)
-	assert.Equal(t, "mov eax, 60", nasm.Steps[0].Body[1].Text)
-	assert.Equal(t, "Builds with NASM", nasm.Steps[0].Objectives[0].Label)
-
-	assert.Equal(t, "ok\n", string(nasm.Files["tests/ok.out"]), "test cases are shared")
-	assert.NotContains(t, nasm.Files, "main.s")
-	assert.Contains(t, string(nasm.Files[".asmide.json"]), "nasm")
 }
 
 // Two packs may be laid out next to each other in one list, so each lesson has
@@ -482,14 +463,6 @@ func TestLoadRejects(t *testing.T) {
 				}
 			},
 			wantFile: "lesson.json", wantField: "variant",
-		},
-		{
-			name: "replacement that matches nothing",
-			mutate: func(fs fstest.MapFS) {
-				maps.Copy(fs, nasmPackFS())
-				fs["builtin/demo/01-hello/nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["gone", "x"]]}`)}
-			},
-			wantFile: "nasm.json", wantField: "replace[0]",
 		},
 		{
 			name: "marker halves apart in a page",

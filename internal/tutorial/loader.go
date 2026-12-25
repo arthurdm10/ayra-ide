@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"embed"
 	json "encoding/json/v2"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -128,15 +127,10 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 
 	for i := range l.Variants {
 		v := &l.Variants[i]
-		text, err := loadVariantText(fsys, path.Join(lessonDir, v.Syntax+".json"))
-		if err != nil {
-			return Lesson{}, err
-		}
-		own := slices.DeleteFunc(slices.Clone(l.Sources), func(s Source) bool {
+		v.Sources = slices.DeleteFunc(slices.Clone(l.Sources), func(s Source) bool {
 			return s.Syntax != "" && s.Syntax != v.Syntax
 		})
-		v.Sources = slices.Concat(own, text.Sources)
-		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v), text.Replace); err != nil {
+		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v)); err != nil {
 			return Lesson{}, err
 		}
 	}
@@ -144,43 +138,16 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 	return l, nil
 }
 
-func loadVariantText(fsys fs.FS, textPath string) (variantText, error) {
-	var text variantText
-	data, err := fs.ReadFile(fsys, textPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return text, nil
-	}
-	if err != nil {
-		return text, fmt.Errorf("%s: %w", textPath, err)
-	}
-	if err := json.Unmarshal(data, &text, json.RejectUnknownMembers(true)); err != nil {
-		return text, fmt.Errorf("%s: %w", textPath, err)
-	}
-	if len(text.Sources) > 0 {
-		if err := validateSources(textPath, text.Sources); err != nil {
-			return text, err
-		}
-	}
-	return text, nil
-}
-
 // loadSteps returns a copy of steps worded for v, with their pages loaded and
 // everything they refer to checked against v's files. rename gives v's names
 // for the source files the text mentions.
-func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step, rename func(string) string, replace [][2]string) ([]Step, error) {
-	used := make([]bool, len(replace))
+func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step, rename func(string) string) ([]Step, error) {
 	var markerErr error
 	reword := func(s *string) {
 		text, err := renderMarkers(*s, v.Syntax)
 		if err != nil {
 			markerErr = cmp.Or(markerErr, err)
 			return
-		}
-		for i, r := range replace {
-			if r[0] != "" && strings.Contains(text, r[0]) {
-				used[i] = true
-				text = strings.ReplaceAll(text, r[0], r[1])
-			}
 		}
 		*s = rename(text)
 	}
@@ -264,9 +231,6 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		if markerErr != nil {
 			return nil, fmt.Errorf("%s: steps[%d]: %w", lessonPath, i, markerErr)
 		}
-	}
-	if i := slices.Index(used, false); i >= 0 {
-		return nil, fmt.Errorf("%s: replace[%d]: %q is not in the lesson", path.Join(lessonDir, v.Syntax+".json"), i, replace[i][0])
 	}
 	return steps, nil
 }
