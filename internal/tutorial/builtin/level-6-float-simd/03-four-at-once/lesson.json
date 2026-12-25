@@ -1,0 +1,192 @@
+{
+  "id": "four-at-once",
+  "title": "Four numbers at once",
+  "summary": "Add four integers with one instruction.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "lanes",
+      "title": "Lanes",
+      "body_file": "steps/01-lanes.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@add"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "move",
+      "title": "Move the lanes",
+      "body_file": "steps/02-move.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@add"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@swap"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "add",
+          "label": "Predict lane 1 of the sum",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@add"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@swap"
+            },
+            "prompt": "What will lane 1 of xmm0 hold after this line?",
+            "answer": "value",
+            "expr": "$xmm0.v4_int32[1]",
+            "explain": "Lane 1 is 22, which is 2 + 20. Lanes are counted from 0, so lane 1 is the second item of each list."
+          }
+        },
+        {
+          "id": "swap",
+          "label": "Predict lane 0 after pshufd",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@swap"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@swap-done"
+            },
+            "prompt": "What will lane 0 of xmm2 hold after this line?",
+            "answer": "value",
+            "expr": "$xmm2.v4_int32[0]",
+            "explain": "Lane 0 is 33. The lowest pair of bits in 0x4E is 10, which is 2, so lane 0 of xmm2 is a copy of lane 2 of xmm0. The rest of the program uses this to add up all four lanes: 110."
+          }
+        }
+      ],
+      "hints": [
+        "The lists are 1, 2, 3, 4 and 10, 20, 30, 40. Lane 0 is the first item.",
+        "0x4E ends in the bits 10. As a number that is 2."
+      ]
+    },
+    {
+      "id": "aligned",
+      "title": "A crash at the load",
+      "body_file": "steps/03-aligned.md",
+      "highlights": [
+        {
+          "marker": "@sold"
+        },
+        {
+          "marker": "@sold-done"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "sold",
+          "label": "Reach @sold-done with 20 in lane 3 of xmm0",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@sold-done"
+            },
+            "expr": "$xmm0.v4_int32[3] == 20"
+          }
+        }
+      ],
+      "hints": [
+        "Change movdqa to movdqu. If it still crashes, look at which line it is now.",
+        "The second line becomes two: movdqu xmm1, [rsi] and then psubd xmm0, xmm1."
+      ]
+    },
+    {
+      "id": "sum",
+      "title": "Sum by fours",
+      "body_file": "steps/04-sum.md",
+      "highlights": [
+        {
+          "marker": "@sum"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "paddd",
+          "label": "sum adds four lanes with paddd",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "paddd"
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all nine lists",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Start with pxor xmm0, xmm0. In the loop: movdqu xmm1, [rdi], paddd xmm0, xmm1, then add 16 to rdi and subtract 4 from rsi.",
+        "Leave the first loop with cmp rsi, 4 and jl.",
+        "The last loop is a plain one: add eax, [rdi], add 4 to rdi, subtract 1 from rsi, until rsi is 0."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "No licence granted beyond publishing unmodified copies; included code is 0BSD",
+      "accessed": "2026-12-25",
+      "used_for": "Packed integers in xmm registers, and the order of the lanes."
+    },
+    {
+      "title": "PADDB/PADDW/PADDD/PADDQ: Add Packed Integers (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/paddb:paddw:paddd:paddq",
+      "archived": "https://web.archive.org/web/20261029115111/https://www.felixcloutier.com/x86/paddb:paddw:paddd:paddq",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Adding lane to lane."
+    },
+    {
+      "title": "PSHUFD: Shuffle Packed Doublewords (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/pshufd",
+      "archived": "https://web.archive.org/web/20260519090356/https://www.felixcloutier.com/x86/pshufd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The four pairs of bits that choose the lanes."
+    },
+    {
+      "title": "MOVDQA: Move Aligned Packed Integer Values (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/movdqa:vmovdqa32:vmovdqa64",
+      "archived": "https://web.archive.org/web/20260923110356/https://www.felixcloutier.com/x86/movdqa:vmovdqa32:vmovdqa64",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The crash when the address is not a multiple of 16."
+    },
+    {
+      "title": "MOVDQU: Move Unaligned Packed Integer Values (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/movdqu:vmovdqu8:vmovdqu16:vmovdqu32:vmovdqu64",
+      "archived": "https://web.archive.org/web/20261112235635/https://www.felixcloutier.com/x86/movdqu:vmovdqu8:vmovdqu16:vmovdqu32:vmovdqu64",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Loading from any address."
+    }
+  ]
+}

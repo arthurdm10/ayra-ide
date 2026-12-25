@@ -1,0 +1,64 @@
+{
+  "id": "darts",
+  "title": "Practice: Darts",
+  "summary": "Work out how many points a dart is worth.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Three circles",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@score"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Try the edges",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@score"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all thirteen darts",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "mulsd xmm0, xmm0 squares x. Do the same with y and add the two.",
+        "Start with the smallest circle: put 10 in rax, compare with 1.0, and return with jbe. Then 5 and 25.0, then 1 and 100.0."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: darts",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/darts",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and the test cases, here with positions in tenths.",
+      "adapted": true
+    },
+    {
+      "title": "COMISD: Compare Scalar Ordered Double Precision Floating-Point Values and Set EFLAGS (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/comisd",
+      "archived": "https://web.archive.org/web/20260916211814/https://www.felixcloutier.com/x86/comisd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The flags after the comparison."
+    }
+  ]
+}

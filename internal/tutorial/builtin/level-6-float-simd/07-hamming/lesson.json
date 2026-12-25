@@ -1,0 +1,83 @@
+{
+  "id": "hamming",
+  "title": "Practice: Hamming distance",
+  "summary": "Count the places where two strands of DNA differ.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Two strands",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@distance"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Compare your strands",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@distance"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "pcmpeqb",
+          "label": "distance compares 16 bytes with pcmpeqb",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "pcmpeqb"
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all seventeen pairs",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Compare rdx with rcx first and return -1 if they differ.",
+        "Load both strands with movdqu, compare, take the mask with pmovmskb and use xor eax, 0xFFFF.",
+        "Counting the bits works as in \"Comparing 16 bytes\": clear the lowest 1 bit with lea and and until eax is 0."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: hamming",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/hamming",
+      "archived": "https://web.archive.org/web/20240908081026/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/hamming",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and nine of the test cases. The longer strands are new.",
+      "adapted": true
+    },
+    {
+      "title": "PCMPEQB/PCMPEQW/PCMPEQD: Compare Packed Data for Equal (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/pcmpeqb:pcmpeqw:pcmpeqd",
+      "archived": "https://web.archive.org/web/20261205181513/https://www.felixcloutier.com/x86/pcmpeqb:pcmpeqw:pcmpeqd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Comparing 16 letters."
+    },
+    {
+      "title": "PMOVMSKB: Move Byte Mask (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/pmovmskb",
+      "archived": "https://web.archive.org/web/20261110114722/https://www.felixcloutier.com/x86/pmovmskb",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The mask of equal letters."
+    }
+  ]
+}

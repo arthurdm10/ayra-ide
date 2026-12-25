@@ -35,7 +35,7 @@ Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography
 * **FP Control Decoders (Milestone 10):** `MXCSR` and the x87 control and status words shown as named fields. See [Debugging](docs/debugging.md#mxcsr-and-x87-controlstatus).
 * **Source Annotations (Milestone 10):** `WATCH`, `ASSERT` and `LOG` comments drive watchpoints, assertions and log lines. See [Debugging](docs/debugging.md#source-annotations).
 * **Trace Table (Milestone 15):** pick a line and see registers, flags and memory each time it runs, one row per pass. See [Debugging](docs/debugging.md#trace-table).
-* **Interactive Tutorials & Learner Tools (Milestone 13):** the **Learn** Explorer tab runs 41 embedded lessons in six packs (**First steps**, **Numbers and bits**, **Memory and data**, **Functions and the stack**, **Talking to Linux** and **Reading compiled code**) checked against real builds, tests and debugger stops (with live predictions, line highlights and panel callouts), alongside **Run Through This Line** (`Ctrl+Enter`), the scratchpad template, and two beginner-mistake build warnings. See [Tutorials](docs/tutorials.md).
+* **Interactive Tutorials & Learner Tools (Milestone 13):** the **Learn** Explorer tab runs 48 embedded lessons in seven packs (**First steps**, **Numbers and bits**, **Memory and data**, **Functions and the stack**, **Talking to Linux**, **Reading compiled code** and **Floating point and SIMD**) checked against real builds, tests and debugger stops (with live predictions, line highlights and panel callouts), alongside **Run Through This Line** (`Ctrl+Enter`), the scratchpad template, and two beginner-mistake build warnings. See [Tutorials](docs/tutorials.md).
 
 ### Accessibility Scope
 

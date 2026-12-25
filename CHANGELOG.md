@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Floating point and SIMD**, a seventh lesson pack in the Learn tab: "Numbers with a fraction", "Comparing decimals", "Four numbers at once" and "Comparing 16 bytes", then practice exercises on darts, ages on other planets and the Hamming distance of two DNA strands.
 - **Reading compiled code**, a sixth lesson pack in the Learn tab: "One function, two versions", "AT&T syntax", "Hidden branches" and "Division without div", then three puzzles in which you find the input that a compiled function accepts.
 - **Talking to Linux**, a fifth lesson pack in the Learn tab: "When a call fails", "Reading input", "Files" and "Program arguments", then three practice exercises adapted from Exercism: Two-fer, a rotational cipher and run-length encoding.
 - **Functions and the stack**, a fourth lesson pack in the Learn tab: "Room on the stack", "Keeping values across a call", "Functions that call themselves" and "Calling C", then three practice exercises adapted from Exercism: Armstrong numbers, matching brackets and filtering a list with a function.

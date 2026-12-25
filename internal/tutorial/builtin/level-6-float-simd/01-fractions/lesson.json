@@ -1,0 +1,183 @@
+{
+  "id": "fractions",
+  "title": "Numbers with a fraction",
+  "summary": "Load, convert and calculate with numbers like 2.9.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "xmm",
+      "title": "Another set of registers",
+      "body_file": "steps/01-xmm.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cut"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "convert",
+      "title": "Whole part and bits",
+      "body_file": "steps/02-convert.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cut"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@exponent"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "cut",
+          "label": "Predict the whole part of 2.9",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@cut"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@cut-done"
+            },
+            "prompt": "What will rax hold after this line?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 2. cvttsd2si cuts the fraction off and does not round. cvtsd2si, two lines down, gives 3."
+          }
+        },
+        {
+          "id": "exponent",
+          "label": "Predict the exponent field of 8.0",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@exponent"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@exponent-done"
+            },
+            "prompt": "What will rax hold after this line?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 1026, which is 3 + 1023. The sign bit is 0, and the shift pushed all 52 bits of the fraction out."
+          }
+        }
+      ],
+      "hints": [
+        "The extra t in cvttsd2si stands for truncate.",
+        "The shift by 52 leaves the sign and the exponent field. The field holds the exponent plus 1023."
+      ]
+    },
+    {
+      "id": "tip",
+      "title": "A price of 0",
+      "body_file": "steps/03-tip.md",
+      "highlights": [
+        {
+          "marker": "@load"
+        },
+        {
+          "marker": "@tip"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "tip",
+          "label": "Reach @tip with 2500 in rbx",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@tip"
+            },
+            "expr": "$rbx == 2500"
+          }
+        }
+      ],
+      "hints": [
+        "You need the conversion from a signed integer to a scalar double.",
+        "The line should be cvtsi2sd xmm0, rdi."
+      ]
+    },
+    {
+      "id": "average",
+      "title": "Average with a fraction",
+      "body_file": "steps/04-average.md",
+      "highlights": [
+        {
+          "marker": "@average"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all eight lists",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Convert each item and add it to xmm0 with addsd. The loop itself is the same as for a sum of integers.",
+        "After the loop, convert the count too: cvtsi2sd xmm1, rsi. Then divsd xmm0, xmm1."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "No licence granted beyond publishing unmodified copies; included code is 0BSD",
+      "accessed": "2026-12-25",
+      "used_for": "The fields of a double, and the exponent stored plus 1023."
+    },
+    {
+      "title": "CVTTSD2SI: Convert With Truncation Scalar Double Precision Floating-Point Value to Signed Integer (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cvttsd2si",
+      "archived": "https://web.archive.org/web/20261019224945/https://www.felixcloutier.com/x86/cvttsd2si",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Cutting the fraction off."
+    },
+    {
+      "title": "CVTSD2SI: Convert Scalar Double Precision Floating-Point Value to Doubleword Integer (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cvtsd2si",
+      "archived": "https://web.archive.org/web/20260916211746/https://www.felixcloutier.com/x86/cvtsd2si",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Rounding to an integer."
+    },
+    {
+      "title": "CVTSI2SD: Convert Doubleword Integer to Scalar Double Precision Floating-Point Value (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cvtsi2sd",
+      "archived": "https://web.archive.org/web/20260618165610/https://www.felixcloutier.com/x86/cvtsi2sd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Turning an integer into a double, from a register or from memory."
+    },
+    {
+      "title": "MOVD/MOVQ: Move Doubleword/Move Quadword (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/movd:movq",
+      "archived": "https://web.archive.org/web/20260908173625/https://www.felixcloutier.com/x86/movd:movq",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Copying bits without a conversion."
+    }
+  ]
+}

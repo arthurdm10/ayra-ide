@@ -245,6 +245,10 @@ Depends only on Milestone 19. Plan: [2026-12-25-remaining-levels.md](../plans/20
 Depends only on Milestone 20. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md).
 * **A sixth lesson pack:** four small lessons on `-O0` and `-O2` output, AT&T syntax, conditional moves and jump tables, and division without `div`, then three puzzles whose accepted input the learner works out from compiled code.
 
+### Milestone 22: Floating point and SIMD `[complete 2026-12-25]`
+Depends only on Milestone 21. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md), which this completes.
+* **A seventh lesson pack:** four small lessons on doubles and conversions, comparing doubles, four integers at once, and comparing 16 bytes of text, then three practice exercises adapted from Exercism. Only SSE and SSE2 instructions, so every x86-64 processor can run them.
+
 ---
 
 ## Parked
