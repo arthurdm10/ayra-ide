@@ -1,0 +1,54 @@
+{
+  "id": "keep-discard",
+  "title": "Practice: Keep or discard",
+  "summary": "Pass a function to a function and call it through a register.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@keep"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "An address in a register can be called: call r13. The address arrives in rdx, and a call may change rdx, so move it first.",
+        "Five values live through each call: where you read, how many are left, the test, where you write, and how many you wrote. rbx and r12 to r15 are exactly five registers.",
+        "discard is the same loop with the opposite condition. Write keep first and get its tests right, then copy it, give the labels new names and change the jump."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all five lists",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Debug with 2 3 1 2 3, which keeps the even numbers of 1, 2 and 3. Stop at the call and check that rdi goes 1, 2, 3."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: strain",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/strain",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The two operations and the five cases with integers. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

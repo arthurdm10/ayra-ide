@@ -1,0 +1,156 @@
+{
+  "id": "across-calls",
+  "title": "Keeping values across a call",
+  "summary": "See which registers survive a call, repair a loop that loses its counter, and write one that keeps everything it needs.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "who-saves",
+      "title": "Two kinds of registers",
+      "body_file": "steps/01-who-saves.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@call-1"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@call-2"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "after-call",
+      "title": "What survives",
+      "body_file": "steps/02-after-call.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@call-1"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@call-2"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "rcx",
+          "label": "Predict rcx after a call",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@call-1"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-1"
+            },
+            "prompt": "rcx holds 20. What will it hold after call times_100 returns?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is 100. The function used it without saving it, and it is allowed to. The 20 is gone."
+          }
+        },
+        {
+          "id": "rbx",
+          "label": "Predict rbx after a call",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@call-2"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-2"
+            },
+            "prompt": "rbx holds 10 and rdi holds 5. What will rbx hold after call times_100 returns?",
+            "answer": "value",
+            "expr": "$rbx",
+            "explain": "rbx is 10. The function had 500 in it for a moment, but it pushed the old value first and popped it at the end."
+          }
+        }
+      ],
+      "hints": [
+        "Look for registers that the function writes but never pushes.",
+        "The push and pop of rbx put back the value it had when the function began."
+      ]
+    },
+    {
+      "id": "counter",
+      "title": "Fix the counter",
+      "body_file": "steps/03-counter.md",
+      "highlights": [
+        {
+          "marker": "@counter"
+        },
+        {
+          "marker": "@after-square"
+        },
+        {
+          "marker": "@sum-done"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "counter-fixed",
+          "label": "Reach the end of sum_squares with 55 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@sum-done"
+            },
+            "expr": "$rax == 55"
+          }
+        }
+      ],
+      "hints": [
+        "rbx and r12 are taken. r13 is free and a call does not change it.",
+        "Use r13 in all four places where the counter is rcx.",
+        "sum_squares needs push r13 after the other pushes, and pop r13 before the other pops, because the last value pushed comes off first."
+      ]
+    },
+    {
+      "id": "total",
+      "title": "Add up the digits",
+      "body_file": "steps/04-total.md",
+      "highlights": [
+        {
+          "marker": "@total"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: 55, 13 and 123456",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Choose rbx, r12 and r13 for the address, the count and the total. Push all three first and pop them in reverse order at the end.",
+        "Before the call, load the number with mov rdi, [rbx]. After it, add rax to the total.",
+        "The loop: stop if r12 is 0, load rdi, call digits, add r13, rax, add rbx, 8, sub r12, 1, jump back. At the end copy r13 to rax before the pops."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "The table of registers that a call may change and the ones it must leave unchanged."
+    }
+  ]
+}

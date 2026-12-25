@@ -1,0 +1,169 @@
+{
+  "id": "recursion",
+  "title": "Functions that call themselves",
+  "summary": "Watch the stack fill with one frame per call, repair a factorial, and write Fibonacci.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "frames",
+      "title": "One frame for each call",
+      "body_file": "steps/01-frames.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@save"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@bottom"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "depth",
+      "title": "How deep is it?",
+      "body_file": "steps/02-depth.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@first-call"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@bottom"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@add"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "depth",
+          "label": "Predict how far the stack grows",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@first-call"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@bottom"
+            },
+            "prompt": "rsp is equal to rbx now. How many bytes below rbx will it be at the line tagged @bottom, when n is 0?",
+            "answer": "value",
+            "expr": "(long)$rbx - (long)$rsp",
+            "explain": "It is 64. There are four calls, for n = 3, 2, 1 and 0. Each has 8 bytes for the return address and 8 for the pushed n."
+          }
+        },
+        {
+          "id": "outer-n",
+          "label": "Predict the value in the frame above",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@bottom"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@looked"
+            },
+            "prompt": "What will rax hold after mov rax, [rsp + 16] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 1. Its own n is at rsp and the return address at rsp + 8. The next one up is the n of the call that is waiting for this one."
+          }
+        }
+      ],
+      "hints": [
+        "Count the calls first: sum_to(3), sum_to(2), sum_to(1), sum_to(0).",
+        "Each frame is 16 bytes, so [rsp + 16] is the same place in the frame of the call before."
+      ]
+    },
+    {
+      "id": "factorial",
+      "title": "Fix the factorial",
+      "body_file": "steps/03-factorial.md",
+      "highlights": [
+        {
+          "marker": "@keep-n"
+        },
+        {
+          "marker": "@multiply"
+        },
+        {
+          "marker": "@factorial-done"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "factorial-fixed",
+          "label": "Reach the line after the call with 120 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@factorial-done"
+            },
+            "expr": "$rax == 120"
+          }
+        }
+      ],
+      "hints": [
+        "The stack has a separate place for each call. A register has not.",
+        "Push n before the call and pop it after.",
+        "Replace mov rsi, rdi with push rdi. After the call, pop rdi and multiply with imul rax, rdi. If you get 24, the pop comes after the imul."
+      ]
+    },
+    {
+      "id": "fib",
+      "title": "Write Fibonacci",
+      "body_file": "steps/04-fib.md",
+      "highlights": [
+        {
+          "marker": "@fib"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the factorial and three Fibonacci numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Handle n <= 1 first: copy rdi to rax, compare, and jump to the ret.",
+        "Push rdi, call with n - 1, pop rdi. Then push rax, call with n - 2, and pop the first result into rcx.",
+        "After the pop, rdi is n again, so take 2 off it for the second call. The last step is add rax, rcx."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "What a call puts on the stack and which registers it may change."
+    },
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "No licence granted beyond publishing unmodified copies; included code is 0BSD",
+      "accessed": "2026-12-25",
+      "used_for": "How call, ret, push and pop use the stack."
+    }
+  ]
+}

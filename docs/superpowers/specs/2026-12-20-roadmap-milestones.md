@@ -232,6 +232,10 @@ Depends only on Milestone 13. Plan: [2026-12-24-numbers-and-bits.md](../plans/20
 Depends only on Milestone 17. Plan: [2026-12-24-memory-and-data.md](../plans/2026-12-24-memory-and-data.md).
 * **A third lesson pack:** four small lessons on arrays, `lea`, text and records, then three practice exercises adapted from Exercism.
 
+### Milestone 19: Functions and the Stack `[complete 2026-12-25]`
+Depends only on Milestone 18. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md), which also covers the three levels that follow.
+* **A fourth lesson pack:** four small lessons on stack frames, saved registers, recursion and calling C, then three practice exercises adapted from Exercism.
+
 ---
 
 ## Parked

@@ -1,0 +1,55 @@
+{
+  "id": "brackets",
+  "title": "Practice: Matching brackets",
+  "summary": "Use the stack as a list of the brackets that are still open.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@balanced"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "When you meet an opening bracket, push something that tells you later which one it was. The closing bracket that you expect is a good choice.",
+        "When you meet a closing bracket, pop the last one you pushed and compare. If they differ, the answer is 0. Every other character can be skipped.",
+        "Start with push rbp and mov rbp, rsp. Then rsp equals rbp whenever nothing is open, and mov rsp, rbp at the end throws away whatever is left."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all 21 lines",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Debug with ([{}]) and stop at the pop. The top of the stack should be the bracket that closes the last open one."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: matching-brackets",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/matching-brackets",
+      "archived": "https://web.archive.org/web/20240908081141/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/matching-brackets",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and twenty of the 21 test strings. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

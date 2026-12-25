@@ -1,0 +1,55 @@
+{
+  "id": "armstrong",
+  "title": "Practice: Armstrong numbers",
+  "summary": "Raise each digit to a power with a supplied function and add up the results.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@armstrong"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "You need the digits twice, once to count them and once to raise them to that power. Keep the number itself in a register that a call leaves alone.",
+        "Four values have to live through each call of power: the number, how many digits it has, the sum, and the digits that are left. rbx, r12, r13 and r14 can hold them, after you push them.",
+        "Each pass of the second loop divides what is left by 10. Save the quotient in r14, put the remainder in rdi and the number of digits in rsi, call power and add rax to the sum. Stop when r14 is 0."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all nine numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Debug with 153 and stop at the call of power. rdi should be 3, then 5, then 1, and rsi should be 3 each time."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: armstrong-numbers",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/armstrong-numbers",
+      "archived": "https://web.archive.org/web/20240908081008/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/armstrong-numbers",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and the nine test numbers. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "functions-stack",
+  "title": "Functions and the stack",
+  "lessons": [
+    "01-stack-room",
+    "02-across-calls",
+    "03-recursion",
+    "04-calling-c",
+    "05-armstrong",
+    "06-brackets",
+    "07-keep-discard"
+  ]
+}

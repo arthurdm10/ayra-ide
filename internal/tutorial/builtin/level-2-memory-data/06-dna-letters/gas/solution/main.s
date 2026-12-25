@@ -76,7 +76,7 @@ letters_done:
     ret
 
 # read_line: puts one line of input in text, with a zero after it.
-# Level 4 explains the system call. You can skip this part.
+# It asks Linux for the text with a system call. You can skip this part.
 read_line:
     mov rax, 0
     mov rdi, 0

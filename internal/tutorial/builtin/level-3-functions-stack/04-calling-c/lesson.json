@@ -1,0 +1,186 @@
+{
+  "id": "calling-c",
+  "title": "Calling C",
+  "summary": "Use printf and qsort from the C library, and write a function that C calls.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "libc",
+      "title": "Functions somebody else wrote",
+      "body_file": "steps/01-libc.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@adjust"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@strlen"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "aligned",
+      "title": "Check the stack",
+      "body_file": "steps/02-aligned.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@adjust"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@strlen"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "alignment",
+          "label": "Predict rsp modulo 16",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@adjust"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@aligned"
+            },
+            "prompt": "rsp modulo 16 is 8 now. What will it be after sub rsp, 8 runs?",
+            "answer": "value",
+            "expr": "(long)$rsp % 16",
+            "explain": "It is 0. The last hex digit of rsp is 0 now, and that is the quickest way to see it in the Registers panel."
+          }
+        },
+        {
+          "id": "strlen",
+          "label": "Predict the result of strlen",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@strlen"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@length"
+            },
+            "prompt": "What will rax hold after call strlen returns?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 6. The zero at the end is not counted."
+          }
+        }
+      ],
+      "hints": [
+        "Subtracting 8 from an address that is 8 over a multiple of 16 lands on the multiple.",
+        "strlen returns the number of characters before the zero."
+      ]
+    },
+    {
+      "id": "crash",
+      "title": "Fix the crash",
+      "body_file": "steps/03-crash.md",
+      "highlights": [
+        {
+          "marker": "@print-call"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "stack-aligned",
+          "label": "Reach the call of printf with rsp a multiple of 16",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@print-call"
+            },
+            "expr": "(long)$rsp % 16 == 0"
+          }
+        }
+      ],
+      "hints": [
+        "explore.s does the same thing at the start of main.",
+        "Add sub rsp, 8 as the first line of print_price.",
+        "You also need add rsp, 8 between the call and the ret. Without it, ret takes the wrong value as its address."
+      ]
+    },
+    {
+      "id": "compare",
+      "title": "Write a function that C calls",
+      "body_file": "steps/04-compare.md",
+      "highlights": [
+        {
+          "marker": "@compare"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the price and the sorted list",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Load the first item with mov ecx, [rdi] and compare it with [rsi].",
+        "Use the signed jumps jl and jg after the cmp. Each case puts its own number in eax and returns.",
+        "eax is -1 when the first item is smaller, 1 when it is larger and 0 when they are equal."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "Stack alignment at a call and the number of vector registers in al."
+    },
+    {
+      "title": "strlen(3): string length",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/strlen.3.html",
+      "archived": "https://web.archive.org/web/20260727065900/https://man7.org/linux/man-pages/man3/strlen.3.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The result of strlen."
+    },
+    {
+      "title": "printf(3): formatted output conversion",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/printf.3.html",
+      "archived": "https://web.archive.org/web/20261224082810/https://man7.org/linux/man-pages/man3/printf.3.html",
+      "license": "GPL-2.0-or-later",
+      "accessed": "2026-12-25",
+      "used_for": "The format letters s and f and the precision."
+    },
+    {
+      "title": "qsort(3): sort an array",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/qsort.3.html",
+      "archived": "https://web.archive.org/web/20260930062516/https://man7.org/linux/man-pages/man3/qsort.3.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The arguments of qsort and what the comparison function returns."
+    },
+    {
+      "title": "exit(3): cause normal process termination",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/exit.3.html",
+      "archived": "https://web.archive.org/web/20261219231143/https://man7.org/linux/man-pages/man3/exit.3.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "Text that is still held is written when the program returns from main."
+    }
+  ]
+}

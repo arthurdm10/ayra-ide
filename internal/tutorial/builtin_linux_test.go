@@ -9,6 +9,7 @@ import (
 
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/tutorial"
+	"asm-ide/internal/workspace"
 )
 
 func TestBuiltinLessonsGrade(t *testing.T) {
@@ -45,11 +46,18 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					maps.Copy(merged, v.Files)
 					maps.Copy(merged, v.Solution)
 					writeFiles(t, solDir, merged)
+					// The project file decides about libc and arguments, as it
+					// does when the learner presses Run Tests.
+					proj, warnings, err := workspace.LoadProjectConfig(solDir)
+					if err != nil || len(warnings) > 0 {
+						t.Fatalf("project file: err=%v warnings=%v", err, warnings)
+					}
 
 					entrySrc := string(merged[v.EntryFile])
 					solBR, err := backend.Build(t.Context(), toolchain.BuildRequest{
-						Source:  entrySrc,
-						WorkDir: solDir,
+						Source:   entrySrc,
+						WorkDir:  solDir,
+						LinkLibc: proj.LinkLibc,
 					})
 					if solBR != nil {
 						t.Cleanup(func() { _ = solBR.Cleanup() })
@@ -66,7 +74,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 						t.Fatalf("lesson %s has no testcases", name)
 					}
 					for _, tc := range cases {
-						res, err := toolchain.RunTestcase(t.Context(), solBR.BinaryPath, nil, tc, solDir, 5*time.Second)
+						res, err := toolchain.RunTestcase(t.Context(), solBR.BinaryPath, proj.Args, tc, solDir, 5*time.Second)
 						if err != nil || !res.Pass {
 							t.Fatalf("solution case %s failed: res=%+v err=%v", tc.Name, res, err)
 						}
@@ -95,8 +103,9 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					startDir := t.TempDir()
 					writeFiles(t, startDir, v.Files)
 					startBR, err := backend.Build(t.Context(), toolchain.BuildRequest{
-						Source:  string(v.Files[v.EntryFile]),
-						WorkDir: startDir,
+						Source:   string(v.Files[v.EntryFile]),
+						WorkDir:  startDir,
+						LinkLibc: proj.LinkLibc,
 					})
 					if startBR != nil {
 						t.Cleanup(func() { _ = startBR.Cleanup() })
@@ -104,7 +113,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					if err == nil {
 						anyFailed := false
 						for _, tc := range cases {
-							res, rErr := toolchain.RunTestcase(t.Context(), startBR.BinaryPath, nil, tc, startDir, 5*time.Second)
+							res, rErr := toolchain.RunTestcase(t.Context(), startBR.BinaryPath, proj.Args, tc, startDir, 5*time.Second)
 							if rErr != nil || !res.Pass {
 								anyFailed = true
 								break
