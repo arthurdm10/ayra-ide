@@ -144,7 +144,9 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	prefix := string(runes[start:end])
 
 	idx := s.ctrl.WorkspaceIndex()
-	items := idx.Complete(s.loadedTabID, end, prefix, s.syntaxFlavor, string(s.syntaxAsm))
+	before := string(runes[:end])
+	before = before[strings.LastIndexByte(before, '\n')+1:]
+	items := idx.Complete(before, prefix, s.syntaxFlavor, string(s.syntaxAsm))
 	out := make([]gvcode.CompletionCandidate, len(items))
 	for i, it := range items {
 		out[i] = gvcode.CompletionCandidate{

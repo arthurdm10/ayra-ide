@@ -211,14 +211,13 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	idx := lang.BuildWorkspaceIndex(files, []string{"main.asm", "inc/math.inc"})
 
 	// Instruction context.
-	items := idx.Complete("main.asm", len([]rune("%include \"inc/\"\n    mo")), "mo", lang.SyntaxIntel, "nasm")
+	items := idx.Complete("    mo", "mo", lang.SyntaxIntel, "nasm")
 	if len(items) == 0 || items[0].Label != "mov" {
 		t.Errorf("instruction completion top = %+v, want mov", items[:min(len(items), 3)])
 	}
 
 	// Intel operand context: registers without '%'.
-	intelLine := "%include \"inc/\"\n    mo\n    mov r"
-	items = idx.Complete("main.asm", len([]rune(intelLine)), "r", lang.SyntaxIntel, "nasm")
+	items = idx.Complete("    mov r", "r", lang.SyntaxIntel, "nasm")
 	labels := make([]string, 0, len(items))
 	for _, it := range items {
 		labels = append(labels, it.Label)
@@ -228,8 +227,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	}
 
 	// AT&T operand context: registers with '%'.
-	attLine := "%include \"inc/\"\n    mo\n    mov r\n    movq %r"
-	items = idx.Complete("main.asm", len([]rune(attLine)), "%r", lang.SyntaxATT, "gas")
+	items = idx.Complete("    movq %r", "%r", lang.SyntaxATT, "gas")
 	labels = labels[:0]
 	for _, it := range items {
 		labels = append(labels, it.Label)
@@ -239,8 +237,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	}
 
 	// Include path completion.
-	incLine := `%include "inc/`
-	items = idx.Complete("main.asm", len([]rune(incLine)), "inc/", lang.SyntaxIntel, "nasm")
+	items = idx.Complete(`%include "inc/`, "inc/", lang.SyntaxIntel, "nasm")
 	foundFile := false
 	for _, it := range items {
 		if it.Kind == "file" && it.Label == "inc/math.inc" {
@@ -313,7 +310,7 @@ func TestCompleteOffersGASDirectivesForClang(t *testing.T) {
 	src := ".intel_syntax noprefix\n"
 	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil)
 	labels := func(prefix string) (out []string) {
-		for _, it := range idx.Complete("main.s", len(src), prefix, lang.SyntaxIntel, "clang") {
+		for _, it := range idx.Complete("", prefix, lang.SyntaxIntel, "clang") {
 			out = append(out, it.Label)
 		}
 		return out

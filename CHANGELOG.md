@@ -115,6 +115,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The completion popup no longer puts an instruction ahead of the register you are typing (`jrcxz` for `rcx`) on a line with other lines below it.
 - Typing a character or a string such as `'a'` or `"text"` no longer leaves an extra quote after it. The editor still closes brackets for you, but not quotes.
 - A lesson step opens at the top of its page. It used to keep the scroll position of the page before it, so **Next** often opened a step partway down. **Lessons** goes back to where you were in the list.
 - Tables and code in the lessons fit the Learn panel at the default window size. The longer lines used to wrap, which broke up the columns.

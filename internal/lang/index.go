@@ -305,25 +305,13 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 	return ident, refs
 }
 
-// Complete produces ranked, dialect-aware completion candidates at runeOff in docID.
-func (idx *WorkspaceIndex) Complete(docID string, runeOff int, prefix string, flavor SyntaxFlavor, assembler string) []CompletionItem {
+// Complete produces ranked, dialect-aware completion candidates for prefix.
+// before is the caret's line up to the caret. The caller passes it because the
+// index may have been built before the last keystrokes.
+func (idx *WorkspaceIndex) Complete(before, prefix string, flavor SyntaxFlavor, assembler string) []CompletionItem {
 	if idx == nil {
 		return nil
 	}
-	src := idx.files[docID]
-	runes := []rune(src)
-	if runeOff < 0 {
-		runeOff = 0
-	}
-	if runeOff > len(runes) {
-		runeOff = len(runes)
-	}
-
-	lineStart := runeOff
-	for lineStart > 0 && runes[lineStart-1] != '\n' {
-		lineStart--
-	}
-	before := string(runes[lineStart:runeOff])
 	beforeLower := strings.ToLower(before)
 
 	// 1. Inside an include directive quote: suggest workspace files.
