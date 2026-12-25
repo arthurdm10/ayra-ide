@@ -1,0 +1,55 @@
+{
+  "id": "binary-search",
+  "title": "Practice: Binary search",
+  "summary": "Find a number in a sorted list by dropping half of it each time.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@find"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "Keep two indexes: rcx for the first item still in play and rsi for the last. They start at 0 and n - 1. When rcx is greater than rsi, nothing is left.",
+        "The middle is rcx + rsi divided by 2: a lea and then shr rax, 1. Compare edx with dword ptr [rdi + rax*4]. If they are equal, rax already holds the answer.",
+        "If the value is larger than the middle item, the new first index is the middle plus 1. If it is smaller, the new last index is the middle minus 1. A lea does each of these in one line."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all twelve searches",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Debug with 2 11 and stop at the top of the loop. rcx and rsi should be 0 and 6, then 4 and 6, then 6 and 6."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: binary-search",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/binary-search",
+      "archived": "https://web.archive.org/web/20240908081101/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/binary-search",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The method, the lists and the twelve searches. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

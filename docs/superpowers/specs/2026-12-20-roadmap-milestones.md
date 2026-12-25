@@ -228,6 +228,10 @@ Depends only on shipped milestones. Plan: [2026-12-24-clang-backend.md](../plans
 Depends only on Milestone 13. Plan: [2026-12-24-numbers-and-bits.md](../plans/2026-12-24-numbers-and-bits.md), which also lists the five levels that follow.
 * **A second lesson pack:** four small lessons on signed and unsigned numbers, sizes, masks and shifts, and division, then three practice exercises adapted from Exercism.
 
+### Milestone 18: Memory and Data `[complete 2026-12-25]`
+Depends only on Milestone 17. Plan: [2026-12-24-memory-and-data.md](../plans/2026-12-24-memory-and-data.md).
+* **A third lesson pack:** four small lessons on arrays, `lea`, text and records, then three practice exercises adapted from Exercism.
+
 ---
 
 ## Parked

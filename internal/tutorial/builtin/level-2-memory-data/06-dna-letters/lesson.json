@@ -1,0 +1,55 @@
+{
+  "id": "dna-letters",
+  "title": "Practice: Count the letters of DNA",
+  "summary": "Go through a string and keep four counters in an array.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "task",
+      "title": "The task",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@count"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [],
+      "hints": [
+        "Set the four counters to 0 first, at [rsi], [rsi + 8], [rsi + 16] and [rsi + 24]. A store of a plain number needs its size: mov qword ptr [rsi], 0.",
+        "Load one character with movzx eax, byte ptr [rdi]. Check for the zero at the end, then for 'A', 'C', 'G' and 'T'. Anything else is an error.",
+        "Give each letter an index from 0 to 3 in rcx. One line then does the counting for all four: add qword ptr [rsi + rcx*8], 1."
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Test it",
+      "body_file": "steps/02-tests.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all five strands",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Debug with G. After your function returns, the third counter should be 1 and the other three 0. Put rsi in the Memory panel before the call and watch the 32 bytes."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: nucleotide-count",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/nucleotide-count",
+      "archived": "https://web.archive.org/web/20240908081138/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/nucleotide-count",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and the five test strands. The text and the program are new.",
+      "adapted": true
+    }
+  ]
+}

@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- **Memory and data**, a third lesson pack in the Learn tab, with "Walking an array", "Arithmetic with lea", "Text ends with a zero" and "Records and byte order".
+- **Memory and data**, a third lesson pack in the Learn tab, with "Walking an array", "Arithmetic with lea", "Text ends with a zero" and "Records and byte order", then three practice exercises adapted from Exercism: reversing a string, counting the letters of DNA and binary search.
 - **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx", then three practice exercises adapted from Exercism: leap year, counting 1 bits and Collatz steps. The lesson list now has a heading above each pack.
 - Clang as a third assembler for GAS-syntax sources: choose it with **Switch Assembler**, `"assembler": "clang"` or `--assembler clang`. A Clang build warns about constants such as `len = . - msg` that Clang reads as a memory address where GAS uses the number. `--doctor` lists `clang` as optional. Switching between GAS and Clang, or opening a GAS template while Clang is active, keeps your scratch tabs. See `docs/configuration.md`.
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.

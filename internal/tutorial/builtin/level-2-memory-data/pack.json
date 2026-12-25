@@ -6,6 +6,9 @@
     "01-walking-array",
     "02-lea-arithmetic",
     "03-zero-terminated",
-    "04-records"
+    "04-records",
+    "05-reverse-string",
+    "06-dna-letters",
+    "07-binary-search"
   ]
 }

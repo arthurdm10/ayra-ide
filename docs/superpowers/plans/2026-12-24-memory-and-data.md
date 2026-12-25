@@ -36,7 +36,7 @@ As in level 1, a supplied `_start` reads the input and prints the result, and th
 
 ## Changes to the IDE
 
-None planned: no new check kind, no schema change, no new dependency. The directory is `level-2-memory-data` and the pack ID is `memory-data`.
+None planned: no new check kind, no schema change, no new dependency. Completing the lessons by hand led to two fixes: a step opens at the top of its page, and typed quotes are no longer doubled. The directory is `level-2-memory-data` and the pack ID is `memory-data`.
 
 ## Risks
 
@@ -52,6 +52,6 @@ Intel manual (addressing, `lea`, `bswap`, `movs` family), GAS manual (data direc
 
 - [x] **1. Lessons 1 and 2.** Programs and tests first, then the text.
 - [x] **2. Lessons 3 and 4.**
-- [ ] **3. Practice 5 to 7**, with Exercism's cases and its MIT notice.
-- [ ] **4. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and a Milestone 18 entry in the roadmap.
-- [ ] **5. Final checks.** `make ci`, `make check-links`, and one lesson and one exercise completed by hand in the app.
+- [x] **3. Practice 5 to 7**, with Exercism's cases and its MIT notice.
+- [x] **4. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and a Milestone 18 entry in the roadmap.
+- [x] **5. Final checks.** `make ci`, `make check-links`, and one lesson and one exercise completed by hand in the app.
