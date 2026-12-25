@@ -98,6 +98,13 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 	if strings.TrimSpace(l.Title) == "" {
 		return Lesson{}, fmt.Errorf("%s: title: must not be empty", lessonPath)
 	}
+	// Nothing renders the title or the summary, so a marker there would reach
+	// the screen as typed.
+	for _, f := range [][2]string{{"title", l.Title}, {"summary", l.Summary}} {
+		if strings.Contains(f[1], "{{") || strings.Contains(f[1], "}}") {
+			return Lesson{}, fmt.Errorf("%s: %s: has one wording for every syntax, so it takes no marker", lessonPath, f[0])
+		}
+	}
 	switch l.Difficulty {
 	case "beginner", "intermediate", "advanced":
 	default:
@@ -126,7 +133,7 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 			return Lesson{}, err
 		}
 		v.Sources = slices.Concat(l.Sources, text.Sources)
-		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, text.Replace); err != nil {
+		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v), text.Replace); err != nil {
 			return Lesson{}, err
 		}
 	}
@@ -155,16 +162,24 @@ func loadVariantText(fsys fs.FS, textPath string) (variantText, error) {
 }
 
 // loadSteps returns a copy of steps worded for v, with their pages loaded and
-// everything they refer to checked against v's files.
-func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step, replace [][2]string) ([]Step, error) {
+// everything they refer to checked against v's files. rename gives v's names
+// for the source files the text mentions.
+func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step, rename func(string) string, replace [][2]string) ([]Step, error) {
 	used := make([]bool, len(replace))
+	var markerErr error
 	reword := func(s *string) {
+		text, err := renderMarkers(*s, v.Syntax)
+		if err != nil {
+			markerErr = cmp.Or(markerErr, err)
+			return
+		}
 		for i, r := range replace {
-			if r[0] != "" && strings.Contains(*s, r[0]) {
+			if r[0] != "" && strings.Contains(text, r[0]) {
 				used[i] = true
-				*s = strings.ReplaceAll(*s, r[0], r[1])
+				text = strings.ReplaceAll(text, r[0], r[1])
 			}
 		}
+		*s = rename(text)
 	}
 	rewordAnchor := func(a *Anchor) *Anchor {
 		if a == nil {
@@ -195,6 +210,9 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		}
 		body := string(bodyBytes)
 		reword(&body)
+		if markerErr != nil {
+			return nil, fmt.Errorf("%s: steps[%d]: %w", lessonPath, i, markerErr)
+		}
 		if s.Body, err = parseBodyBlocks(body, v.Syntax); err != nil {
 			return nil, fmt.Errorf("%s: steps[%d].body_file: %w", lessonPath, i, err)
 		}
@@ -239,6 +257,9 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 			if err := validateCheck(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].objectives[%d].check", i, j), *c); err != nil {
 				return nil, err
 			}
+		}
+		if markerErr != nil {
+			return nil, fmt.Errorf("%s: steps[%d]: %w", lessonPath, i, markerErr)
 		}
 	}
 	if i := slices.Index(used, false); i >= 0 {

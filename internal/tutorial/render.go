@@ -2,7 +2,10 @@ package tutorial
 
 import (
 	"fmt"
+	"maps"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -56,4 +59,43 @@ func renderMarkers(text, syntax string) (string, error) {
 // clip shortens s for an error message.
 func clip(s string) string {
 	return s[:min(len(s), 40)]
+}
+
+// fileRenamer returns a function that rewrites mentions of first's source
+// files to the names v has for them. Lesson text names files as the first
+// variant has them (main.s). A later variant holds the same program under
+// another extension (main.asm), found by its path without the extension.
+//
+// A name that no file of v matches, or more than one, is left alone, and so is
+// a name inside a longer word.
+func fileRenamer(first, v Variant) func(string) string {
+	renames := make(map[string]string)
+	if v.Syntax != first.Syntax {
+		for name := range first.Files {
+			stem, isSource := strings.CutSuffix(name, ".s")
+			if !isSource {
+				continue
+			}
+			var partners []string
+			for other := range v.Files {
+				if strings.TrimSuffix(other, path.Ext(other)) == stem {
+					partners = append(partners, other)
+				}
+			}
+			if len(partners) == 1 {
+				renames[name] = partners[0]
+			}
+		}
+	}
+	if len(renames) == 0 {
+		return func(s string) string { return s }
+	}
+	names := slices.Sorted(maps.Keys(renames))
+	for i, name := range names {
+		names[i] = regexp.QuoteMeta(name)
+	}
+	mention := regexp.MustCompile(`\b(?:` + strings.Join(names, "|") + `)\b`)
+	return func(s string) string {
+		return mention.ReplaceAllStringFunc(s, func(name string) string { return renames[name] })
+	}
 }

@@ -48,3 +48,20 @@ func TestRenderMarkersRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestFileRenamer(t *testing.T) {
+	gas := Variant{Syntax: "gas", Files: map[string][]byte{"main.s": nil, "explore.s": nil, "notes.s": nil, "tests/a.out": nil}}
+	nasm := Variant{Syntax: "nasm", Files: map[string][]byte{"main.asm": nil, "explore.asm": nil, "tests/a.out": nil}}
+	rename := fileRenamer(gas, nasm)
+	for in, want := range map[string]string{
+		"Open main.s.":             "Open main.asm.",
+		"main.s:8: Error":          "main.asm:8: Error",
+		"explore.s and main.s":     "explore.asm and main.asm",
+		"domain.s main.so main.sx": "domain.s main.so main.sx",
+		"notes.s has no partner":   "notes.s has no partner",
+		"main.asm":                 "main.asm",
+	} {
+		assert.Equal(t, want, rename(in))
+	}
+	assert.Equal(t, "Open main.s.", fileRenamer(gas, gas)("Open main.s."))
+}

@@ -110,6 +110,53 @@ func nasmPackFS() fstest.MapFS {
 	return fsys
 }
 
+func markerPackFS() fstest.MapFS {
+	fsys := nasmPackFS()
+	const dir = "builtin/demo/01-hello/"
+	delete(fsys, dir+"nasm.json")
+	fsys[dir+"steps/01.md"] = &fstest.MapFile{Data: []byte("Open main.s. Text after a {{gas:#}}{{nasm:;}} is a comment.\n\n{{gas:}}{{nasm:Only NASM says this.}}\n\n```asm gas\nmov rax, 60 # exit\n```\n\n```asm nasm\nmov eax, 60 ; exit\n```\n")}
+	fsys[dir+"lesson.json"] = &fstest.MapFile{Data: []byte(strings.NewReplacer(
+		`"label": "Builds"`, `"label": "Builds with {{gas:as}}{{nasm:nasm}}"`,
+		`{"marker": "@here"}`, `{"file": "main.s", "marker": "@here"}`,
+	).Replace(string(minimalPackFS()[dir+"lesson.json"].Data)))}
+	return fsys
+}
+
+func TestLoadRendersEachSyntax(t *testing.T) {
+	_, lessons, err := load(markerPackFS())
+	require.NoError(t, err)
+	require.Len(t, lessons, 1)
+	require.Len(t, lessons[0].Variants, 2)
+	gas, nasm := lessons[0].Variants[0], lessons[0].Variants[1]
+
+	assert.Equal(t, []Block{
+		{Text: "Open main.s. Text after a # is a comment."},
+		{Code: true, Lang: "asm", Text: "mov rax, 60 # exit"},
+	}, gas.Steps[0].Body)
+	assert.Equal(t, []Block{
+		{Text: "Open main.asm. Text after a ; is a comment."},
+		{Text: "Only NASM says this."},
+		{Code: true, Lang: "asm", Text: "mov eax, 60 ; exit"},
+	}, nasm.Steps[0].Body)
+	assert.Equal(t, "Builds with as", gas.Steps[0].Objectives[0].Label)
+	assert.Equal(t, "Builds with nasm", nasm.Steps[0].Objectives[0].Label)
+	assert.Equal(t, "main.s", gas.Steps[0].Highlights[0].File)
+	assert.Equal(t, "main.asm", nasm.Steps[0].Highlights[0].File)
+
+	assert.Equal(t, "ok\n", string(nasm.Files["tests/ok.out"]), "test cases are shared")
+	assert.NotContains(t, nasm.Files, "main.s")
+	assert.Contains(t, string(nasm.Files[".asmide.json"]), "nasm")
+}
+
+func TestLoadRendersGASOnlyLesson(t *testing.T) {
+	fsys := minimalPackFS()
+	fsys["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("{{gas:G}}{{nasm:N}}\n\n```asm gas\nmov rax, 60\n```\n\n```asm nasm\nmov eax, 60\n```\n")}
+	_, lessons, err := load(fsys)
+	require.NoError(t, err)
+	require.Len(t, lessons, 1)
+	assert.Equal(t, []Block{{Text: "G"}, {Code: true, Lang: "asm", Text: "mov rax, 60"}}, lessons[0].Steps[0].Body)
+}
+
 func TestLoadRewordsVariant(t *testing.T) {
 	_, lessons, err := load(nasmPackFS())
 	require.NoError(t, err)
@@ -422,6 +469,29 @@ func TestLoadRejects(t *testing.T) {
 				fs["builtin/demo/01-hello/nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["gone", "x"]]}`)}
 			},
 			wantFile: "nasm.json", wantField: "replace[0]",
+		},
+		{
+			name: "marker halves apart in a page",
+			mutate: func(fs fstest.MapFS) {
+				fs["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("Text after a {{gas:#}} {{nasm:;}}.\n")}
+			},
+			wantFile: "lesson.json", wantField: "steps[0]",
+		},
+		{
+			name: "marker without its partner in a label",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"label": "Builds"`, `"label": "Builds {{gas:x}}"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "marker",
+		},
+		{
+			name: "marker in the lesson summary",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"summary": "Summary"`, `"summary": "{{gas:G}}{{nasm:N}}"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "summary",
 		},
 		{
 			name: "tagged fence without its partner",
