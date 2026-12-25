@@ -1,4 +1,4 @@
-Press Run Tests. There are eight inputs, and their names say what is special about them. You can also press Run and type a name in the Console within five seconds.
+Press Run Tests. There are eight inputs, and their names say what is special about them. You can also press Run and type a name in the Console.
 
 ```text
 Alice, then a new line

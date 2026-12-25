@@ -152,7 +152,7 @@ func RunInput(ctx context.Context, binaryPath string, args []string, workDir str
 func runCaptured(ctx context.Context, binaryPath string, args []string, workDir string, stdin io.Reader, timeout time.Duration) (*RunResult, error) {
 	stdout := &limitedBuffer{limit: maxRunOutputBytes}
 	stderr := &limitedBuffer{limit: maxRunOutputBytes}
-	res, err := run(ctx, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+	res, err := run(ctx, binaryPath, args, workDir, RunLimit{Wall: timeout}, func(cmd *exec.Cmd) error {
 		cmd.Stdin = stdin
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
@@ -166,17 +166,26 @@ func runCaptured(ctx context.Context, binaryPath string, args []string, workDir 
 	return res, err
 }
 
+// RunLimit says when a run is ended with RunResult.TimedOut set. A zero field
+// sets no limit.
+type RunLimit struct {
+	Wall time.Duration // time since the start, waiting for input included
+	// CPU is processor time, in whole seconds. It ends an endless loop but not a
+	// program that waits, for input or anything else.
+	CPU time.Duration
+}
+
 // RunConsole runs binaryPath with stdin, stdout, and stderr on tty (a pty
 // slave), so the program can prompt for and read interactive input. The
 // child becomes a session leader with tty as its controlling terminal, so
 // 0x03 written to the master interrupts it with SIGINT (reported as
-// ExitCode -1). timeout <= 0 means no limit. RunResult.Stdout and Stderr stay
-// empty: the output is on the terminal. Errors follow RunArgs.
-func RunConsole(ctx context.Context, binaryPath string, args []string, workDir string, tty *os.File, timeout time.Duration) (*RunResult, error) {
+// ExitCode -1). RunResult.Stdout and Stderr stay empty: the output is on the
+// terminal. Errors follow RunArgs.
+func RunConsole(ctx context.Context, binaryPath string, args []string, workDir string, tty *os.File, limit RunLimit) (*RunResult, error) {
 	if tty == nil {
 		return nil, errors.New("console terminal is nil")
 	}
-	return run(ctx, binaryPath, args, workDir, timeout, func(cmd *exec.Cmd) error {
+	return run(ctx, binaryPath, args, workDir, limit, func(cmd *exec.Cmd) error {
 		cmd.Stdin = tty
 		cmd.Stdout = tty
 		cmd.Stderr = tty
@@ -186,15 +195,15 @@ func RunConsole(ctx context.Context, binaryPath string, args []string, workDir s
 
 // run executes binaryPath after setup wires its stdio, mapping timeouts and
 // exit statuses into RunResult as documented on RunArgs.
-func run(parent context.Context, binaryPath string, args []string, workDir string, timeout time.Duration, setup func(*exec.Cmd) error) (*RunResult, error) {
+func run(parent context.Context, binaryPath string, args []string, workDir string, limit RunLimit, setup func(*exec.Cmd) error) (*RunResult, error) {
 	if binaryPath == "" {
 		return nil, errors.New("binary path is empty")
 	}
 
 	ctx := parent
 	var cancel context.CancelFunc
-	if timeout > 0 {
-		ctx, cancel = context.WithTimeoutCause(parent, timeout, errRunTimeout)
+	if limit.Wall > 0 {
+		ctx, cancel = context.WithTimeoutCause(parent, limit.Wall, errRunTimeout)
 		defer cancel()
 	}
 
@@ -210,7 +219,13 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 		return nil, fmt.Errorf("exec binary: %w", err)
 	}
 
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		if limit.CPU > 0 {
+			limitCPU(cmd.Process.Pid, limit.CPU)
+		}
+		err = cmd.Wait()
+	}
 	res := &RunResult{Duration: time.Since(start)}
 	if cmd.Process != nil {
 		_ = killProcessGroup(cmd) // children the program left running
@@ -220,7 +235,7 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 	}
 
 	if err != nil {
-		if errors.Is(context.Cause(ctx), errRunTimeout) {
+		if errors.Is(context.Cause(ctx), errRunTimeout) || ctx.Err() == nil && hitCPULimit(cmd.ProcessState, limit.CPU) {
 			res.TimedOut = true
 			res.ExitCode = -1
 			return res, nil

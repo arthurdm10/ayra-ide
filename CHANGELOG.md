@@ -112,7 +112,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The debugger stops at the program entry point (`_start`) with GDB `starti`, so programs without a `main` start at their first instruction. GDB now runs over MI3 with asynchronous execution (`mi-async on`) instead of MI2.
 - The GDB integration tests pass on GDB 12.1 through 18.1 (Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and on programs built with NASM. Breakpoints inside `%include` files need NASM 2.16 or newer; NASM 2.15 writes no line table for them.
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
-- `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
+- `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
 
 ### Removed
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
@@ -120,6 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
 - Stepping no longer gets slower during a long debug session. After 60 steps each one took about 0.4 seconds.
+- Run no longer ends a program while it waits for your input. `toolchain.run_timeout_sec` now limits the processor time a program uses, so the 5 seconds still end an endless loop. If you press Run, Debug or Run Tests while a program is still waiting, the Console says so and names the Stop key. Recordings and testcases keep their limit on elapsed time.
 - The `Step target` badge of a lesson no longer covers the buttons of the panel it marks, such as Zebra and Copy in the registers or Clear in the Console. It has a row of its own above the panel.
 - Breakpoints, the trace, the paused line and the marks beside the code stay on their instruction when you add or delete lines above them, also while a program is being debugged. They used to keep their line number. Deleting a line removes its breakpoint, and a breakpoint on a line you added while debugging works from the next start.
 - A negative prediction in a lesson is shown as you typed it. "You predicted 18446744073709551607" is now "You predicted -9".

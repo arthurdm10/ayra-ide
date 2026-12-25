@@ -280,7 +280,7 @@ The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-1
 ## 6. Error Handling & Testing Strategy
 
 ### Error Handling
-* **Subprocess isolation:** Every build (`10s` default) and run (`run_timeout_sec`, default `5s`) uses `context.WithTimeout` and kills the process group on timeout or Stop.
+* **Subprocess isolation:** Every build (`10s` default) and testcase (`run_timeout_sec`, default `5s`) uses `context.WithTimeout`, and Run limits the processor time by the same setting. The IDE kills the process group on timeout or Stop.
 * **Graceful degradation:** Missing `nasm` or `gdb` hides/disables only that capability with a clear tooltip; malformed `config.json` or custom theme files log a warning to Console and fall back to defaults without crashing.
 * **Atomic persistence:** `config.json` and source file saves write to a sibling `.tmp` file, `Sync()`, and `os.Rename()` so partial writes never corrupt files.
 

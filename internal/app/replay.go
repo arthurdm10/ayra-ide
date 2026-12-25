@@ -46,7 +46,7 @@ func (c *Controller) recordRun(gen uint64, rrPath string, br *toolchain.BuildRes
 	c.notify()
 
 	args := append([]string{"record", "-o", traceDir, br.BinaryPath}, plan.Args...)
-	res, err := toolchain.RunConsole(ctx, rrPath, args, plan.WorkDir, cs.slave, timeout)
+	res, err := toolchain.RunConsole(ctx, rrPath, args, plan.WorkDir, cs.slave, toolchain.RunLimit{Wall: timeout})
 
 	c.mu.Lock()
 	c.console = nil

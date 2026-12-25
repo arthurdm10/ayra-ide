@@ -1,4 +1,4 @@
-Go back to main.s. It should copy what you type to the output. Press Run (Ctrl+F5), type cat in the input line of the Console and press Enter. Run ends a program after five seconds, typing included, so be quick or start it again. You get this:
+Go back to main.s. It should copy what you type to the output. Press Run (Ctrl+F5), type cat in the input line of the Console and press Enter. You get this:
 
 ```text
 cat              what you typed

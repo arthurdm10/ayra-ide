@@ -25,8 +25,9 @@ const (
 // It is ignored while another background operation runs.
 func (c *Controller) RunTestcases(src string) {
 	c.mu.Lock()
-	if c.closed || c.busy {
+	if c.refuseBusyLocked() {
 		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	root := c.ws.Root()
@@ -176,8 +177,9 @@ func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
 // It is ignored while another background operation runs.
 func (c *Controller) ShowSizeReport(src string) {
 	c.mu.Lock()
-	if c.closed || c.busy {
+	if c.refuseBusyLocked() {
 		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	c.busy = true

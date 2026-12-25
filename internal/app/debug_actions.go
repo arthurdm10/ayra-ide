@@ -143,8 +143,9 @@ func (c *Controller) StartDebug(src string) {
 func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 	replay := opts.replay
 	c.mu.Lock()
-	if c.closed || c.busy {
+	if c.refuseBusyLocked() {
 		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	if !c.debugAvail || c.dbg == nil {

@@ -51,7 +51,7 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 
 `Record and Replay (rr)` in the Command Palette (`Ctrl+Shift+P`), available when no debug session is active, builds the program, runs it once under [rr](https://rr-project.org), and debugs that recording. Use it instead of `Rec` when you need to go back further than `Rec`'s 200,000-instruction cap, to see the same run with the same input every time, or to Reverse Continue from a bad value to the write that a watchpoint catches.
 
-> **Recordings obey the Run time limit.** `toolchain.run_timeout_sec` defaults to **5 seconds, including the time you spend typing input**. A recording that runs longer is killed and discarded. Raise it (the maximum is 120), or set it to `0` for no limit, in [`config.json`](configuration.md) before recording an interactive program.
+> **Recordings have a time limit.** It is `toolchain.run_timeout_sec`, **5 seconds by default, and unlike for Run it includes the time you spend typing input**. A recording that runs longer is killed and discarded. Raise it (the maximum is 120), or set it to `0` for no limit, in [`config.json`](configuration.md) before recording an interactive program.
 
 ### Requirements
 

@@ -25,9 +25,10 @@ import (
 // task is busy.
 func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 	c.mu.Lock()
-	if c.closed || c.busy || len(c.assemblerList) <= 1 {
+	if len(c.assemblerList) <= 1 || c.refuseBusyLocked() {
 		cur := c.currentAssemblerLocked()
 		c.mu.Unlock()
+		c.notify()
 		return cur, false
 	}
 	prev := c.currentAssemblerLocked()

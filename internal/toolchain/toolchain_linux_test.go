@@ -609,7 +609,7 @@ func TestRunConsoleInteractive(t *testing.T) {
 	}
 	res := make(chan result, 1)
 	go func() {
-		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, 5*time.Second)
+		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, toolchain.RunLimit{Wall: 5 * time.Second})
 		res <- result{rr, err}
 	}()
 	if _, err := master.WriteString("abc\n"); err != nil {
@@ -644,7 +644,7 @@ func TestRunConsoleCtrlC(t *testing.T) {
 	}
 	res := make(chan result, 1)
 	go func() {
-		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, 0)
+		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, toolchain.RunLimit{})
 		res <- result{rr, err}
 	}()
 

@@ -826,6 +826,16 @@ func (c *Controller) currentAssemblerLocked() toolchain.Kind {
 	return c.assemblerList[c.assemblerIdx]
 }
 
+// refuseBusyLocked reports whether a new background operation has to be refused.
+// Most operations end by themselves soon, but a program can wait for input
+// forever, so the log then says how to end it.
+func (c *Controller) refuseBusyLocked() bool {
+	if c.runCancel != nil && !c.closed {
+		c.appendLogLocked("[run] a program is still running: type the input it waits for, or press Stop (Shift+F5)")
+	}
+	return c.closed || c.busy
+}
+
 func (c *Controller) finishBusy() {
 	c.mu.Lock()
 	c.busy = false

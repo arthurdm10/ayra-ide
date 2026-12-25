@@ -2248,6 +2248,40 @@ _start:
 	gasSpinSrc = ".section .text\n.global _start\n_start:\n    jmp _start\n"
 )
 
+// The Run limit ends a program that computes or prints without end.
+func TestRunLimitEndsEndlessLoop(t *testing.T) {
+	for name, src := range map[string]string{"compute": gasSpinSrc, "print": gasFloodSrc} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := runGAS(t, src, 1)
+			waitUntil(t, 15*time.Second, "the limit to end the program", func() bool {
+				return strings.HasPrefix(lastLog(ctrl), "[run] stopped the program after 1s of processor time")
+			})
+			if snap := ctrl.Snapshot(); snap.StatusText != "Timed out (1s)" || snap.ProgramRunning {
+				t.Errorf("status = %q, running = %v; want timed out", snap.StatusText, snap.ProgramRunning)
+			}
+		})
+	}
+}
+
+// Time spent waiting for input does not count towards the Run limit.
+func TestRunLimitSkipsWaitingForInput(t *testing.T) {
+	t.Parallel()
+	ctrl := runGAS(t, gasReadExitSrc, 1)
+	waitUntil(t, 5*time.Second, "program running", func() bool { return ctrl.Snapshot().ProgramRunning })
+	time.Sleep(1500 * time.Millisecond)
+	ctrl.RunTestcases("")
+	if !strings.HasPrefix(lastLog(ctrl), "[run] a program is still running") {
+		t.Errorf("Run Testcases beside a waiting program logged %q, want how to end it", lastLog(ctrl))
+	}
+	if err := ctrl.SendConsoleInput("abc"); err != nil {
+		t.Fatalf("SendConsoleInput after the limit: %v", err)
+	}
+	waitUntil(t, 5*time.Second, "exit with the byte count", func() bool {
+		return strings.HasPrefix(lastLog(ctrl), "[run] exit code = 4 ")
+	})
+}
+
 func TestRunPromptWithoutNewline(t *testing.T) {
 	ctrl := runGAS(t, gasPromptSrc, 5)
 	waitUntil(t, 5*time.Second, `prompt "│ Enter: " shown before input`, func() bool {

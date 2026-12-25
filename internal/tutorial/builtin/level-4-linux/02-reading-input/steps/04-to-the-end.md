@@ -24,7 +24,7 @@ A shorter piece than you asked for does not mean the end. Run Tests sends the in
 
 copy already saves rbx for you. Keep the number of lines there, because syscall overwrites rcx and r11. The newline is the character with code 10.
 
-To try it, remove your breakpoints and press F5 twice. The debugger has no time limit, unlike Run. Type a few lines in the Console, and each one is printed again. Press Ctrl+D there to end the input, and the number of lines appears.
+To try it, press Run (Ctrl+F5). Type a few lines in the Console, and each one is printed again. Press Ctrl+D there to end the input, and the number of lines appears.
 
 Then press Run Tests:
 
