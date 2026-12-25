@@ -15,6 +15,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
+	"asm-ide/internal/ui/components"
 	uitheme "asm-ide/internal/ui/theme"
 
 	"gioui.org/f32"
@@ -571,6 +572,22 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 		router.Frame(&ops)
 	}
 
+	// choose opens d and picks the item steps rows from the current one.
+	choose := func(d *components.Dropdown, steps int) {
+		t.Helper()
+		d.Open()
+		render()
+		name := key.NameDownArrow
+		if steps < 0 {
+			name, steps = key.NameUpArrow, -steps
+		}
+		for range steps {
+			router.Queue(key.Event{Name: name, State: key.Press})
+		}
+		router.Queue(key.Event{Name: key.NameEnter, State: key.Press})
+		render()
+	}
+
 	// Open modal and verify hexEditor syncs immediately to first palette token ("bg").
 	m.SetOpen(true)
 	render()
@@ -580,12 +597,11 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 		t.Fatalf("initial hexEditor = %q, want %q for token %q", got, want, keys[0])
 	}
 
-	// 1. Theme cycling updates config, shell.th, and hexEditor on the same frame.
+	// 1. Choosing a theme updates config, shell.th, and hexEditor on the same frame.
 	initialTheme := ctrl.Snapshot().Config.Theme
-	m.btnNextTheme.Click()
-	render()
+	choose(&m.theme, 1)
 	if got := ctrl.Snapshot().Config.Theme; got == initialTheme {
-		t.Fatalf("expected NextTheme to change theme from %q", initialTheme)
+		t.Fatalf("expected the next theme to change theme from %q", initialTheme)
 	}
 	if got, want := shell.th.Palette.ID, ctrl.Snapshot().Config.Theme; got != want {
 		t.Fatalf("same-frame shell.th.Palette.ID = %q, want %q", got, want)
@@ -594,10 +610,9 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 		t.Fatalf("same-frame hexEditor after theme change = %q, want %q", got, want)
 	}
 
-	m.btnPrevTheme.Click()
-	render()
+	choose(&m.theme, -1)
 	if got := ctrl.Snapshot().Config.Theme; got != initialTheme {
-		t.Fatalf("expected PrevTheme to restore %q, got %q", initialTheme, got)
+		t.Fatalf("expected the previous theme to restore %q, got %q", initialTheme, got)
 	}
 
 	// 2. High contrast toggle.
@@ -638,12 +653,11 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 		t.Fatalf("FocusRingWidthDp after -1 = %v, want 2.0", got)
 	}
 
-	// 4. Color override: cycle token key, reject invalid hex, clear on close/reopen, apply valid hex, reset.
-	m.btnNextColorKey.Click()
-	render()
+	// 4. Color override: choose token key, reject invalid hex, clear on close/reopen, apply valid hex, reset.
+	choose(&m.colorKey, 1)
 	tokenKey := keys[1]
 	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey); got != want {
-		t.Fatalf("hexEditor after NextColorKey (%s) = %q, want %q", tokenKey, got, want)
+		t.Fatalf("hexEditor after choosing the next token (%s) = %q, want %q", tokenKey, got, want)
 	}
 
 	m.hexEditor.SetText("#zzzzzz")

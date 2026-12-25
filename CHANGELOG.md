@@ -103,6 +103,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Settings: the theme, keymap preset, palette token and font family are chosen from dropdown lists, by mouse or keyboard, instead of stepping through them with arrows. The theme is shown by its id, as in `config.json`.
 - `Up` / `Down` in the live disassembly move the selection instead of scrolling.
 - `run <args>`, `set args`, redirections and `file` typed in the GDB console no longer take effect, for source builds as well as opened binaries: the program always starts with the session's file, the `args` of `.asmide.json` (source builds only) and the **Program Input** row.
 - UI icon glyphs (toolbar Run/Debug/Stop, Explorer refresh/cancel/folder chevrons, tab close/new/dirty dot, Settings arrows/steppers, and changed-register marker) now render as vector Material Design icons via Gio `widget.Icon` instead of font glyphs, avoiding missing-glyph boxes.

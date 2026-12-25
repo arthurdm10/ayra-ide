@@ -823,7 +823,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.palette.Close()
 				s.closedModal(gtx)
 			case s.settings.Open():
-				s.settings.SetOpen(false)
+				if !s.settings.closeDropdown() {
+					s.settings.SetOpen(false)
+				}
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()

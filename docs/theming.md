@@ -48,7 +48,7 @@ Use `theme_overrides` to tweak specific tokens without creating a separate theme
 
 * **Color formats:** `#RRGGBB` (opaque, alpha `ff`) or `#RRGGBBAA` (explicit alpha). The leading `#` is optional when parsed; saved/formatted values use lowercase `#rrggbb` or `#rrggbbaa`.
 * **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—ASM-IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
-* **Live editing:** Open the Settings modal (`Ctrl+,`), cycle to any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
+* **Live editing:** Open the Settings modal (`Ctrl+,`), choose any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
 
 ## Custom JSON Theme Files
 
