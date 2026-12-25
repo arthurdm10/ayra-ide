@@ -1844,8 +1844,8 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 
-	// Read live GPRs, RIP, and RFLAGS.
-	regRec, err := s.conn.command(ctx, "-data-list-register-values --skip-unavailable x")
+	// Read live GPRs, RIP, RFLAGS and the FP control words.
+	regRec, err := s.conn.command(ctx, scalarRegsCommand(s.regNames))
 	if err != nil {
 		return snap, fmt.Errorf("read registers: %w", err)
 	}
@@ -2078,9 +2078,10 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 
 // startupCommands returns the MI commands that configure GDB before the
 // inferior runs. mi-async comes first so execution commands return at once
-// and the target can be interrupted. Failures of the style and debuginfod
-// settings are tolerated (see optionalStartup) because older GDB releases lack
-// them.
+// and the target can be interrupted. raw-values keeps GDB from looking for a
+// Python pretty-printer for each vector register: those lookups pile up, and
+// every stop of a session takes longer than the last. Failures of settings that
+// older GDB releases may lack are tolerated (see optionalStartup).
 func startupCommands(spec LaunchSpec) []string {
 	flavor := "att"
 	if spec.Syntax == "intel" {
@@ -2091,6 +2092,7 @@ func startupCommands(spec LaunchSpec) []string {
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
 		"-gdb-set print repeats 0",
+		"-gdb-set print raw-values on",
 		"-gdb-set confirm off",
 		"-gdb-set pagination off",
 		"-gdb-set disassembly-flavor " + flavor,
@@ -2133,7 +2135,8 @@ func pinShell(environ []string, shell string) (env []string, restore string) {
 func optionalStartup(mi string) bool {
 	return strings.HasPrefix(mi, "-gdb-set style ") ||
 		strings.HasPrefix(mi, "-gdb-set debuginfod ") ||
-		strings.HasPrefix(mi, "-gdb-set print repeats ")
+		strings.HasPrefix(mi, "-gdb-set print repeats ") ||
+		strings.HasPrefix(mi, "-gdb-set print raw-values ")
 }
 
 // entryCommands returns the commands that start the inferior. All but the last
@@ -2168,6 +2171,24 @@ func parseQuotedList(line string) []string {
 		res = append(res, m[1])
 	}
 	return res
+}
+
+// scalarRegs are the registers a snapshot reads besides the SIMD pieces.
+var scalarRegs = append(slices.Clone(displayRegOrder), "eflags", "mxcsr", "fctrl", "fstat")
+
+// scalarRegsCommand returns the MI command that reads scalarRegs, given GDB's
+// register names in number order. Without numbers GDB also formats every vector
+// register, which takes several times as long as the rest of a stop.
+func scalarRegsCommand(names []string) string {
+	var cmd strings.Builder
+	cmd.WriteString("-data-list-register-values --skip-unavailable x")
+	for i, name := range names {
+		if slices.Contains(scalarRegs, name) {
+			cmd.WriteByte(' ')
+			cmd.WriteString(strconv.Itoa(i))
+		}
+	}
+	return cmd.String()
 }
 
 func parseRegisterValues(line string, names []string) map[string]uint64 {
