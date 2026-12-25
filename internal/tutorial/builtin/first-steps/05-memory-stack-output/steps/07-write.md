@@ -1,10 +1,10 @@
 The program no longer crashes, but it still prints nothing. Printing takes a system call named write, which has three arguments:
 
 ```text
-rax   1, the number of the write call
-rdi   where to write: 1 is standard output
-rsi   the address of the first byte
-rdx   how many bytes to write
+rax  1, the number of write
+rdi  where: 1 is standard output
+rsi  address of the first byte
+rdx  how many bytes to write
 ```
 
 In C the call you need is:

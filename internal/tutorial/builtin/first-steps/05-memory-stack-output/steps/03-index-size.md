@@ -9,16 +9,16 @@ That is a base register, plus an index register times a scale, plus a constant. 
 The line after it is a store:
 
 ```asm
-    mov byte ptr [rip + value], 0xff
+mov byte ptr [rip + value], 0xff
 ```
 
 When one operand is a register, its size says how many bytes to move: rax means 8 and al means 1. This line has only an address and a constant, and neither has a size. You have to state it, with byte ptr for 1 byte or qword ptr for 8. If you leave it out, the assembler reports an ambiguous operand size.
 
-Before the store, value holds 0x1234, which is laid out like this:
+Before the store, value holds 0x1234, which is laid out like this, with offsets counted from the label:
 
 ```text
-address    value  +1  +2  +3  +4  +5  +6  +7
-byte          34  12  00  00  00  00  00  00
+offset   +0 +1 +2 +3 +4 +5 +6 +7
+byte     34 12 00 00 00 00 00 00
 ```
 
 Storing the lowest byte first is called little-endian order, and x86-64 always does it. One byte is about to change. The prediction asks for all eight bytes read back as one number, so type it in hexadecimal.

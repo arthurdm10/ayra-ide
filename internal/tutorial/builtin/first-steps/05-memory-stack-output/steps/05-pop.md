@@ -1,8 +1,8 @@
 A pop does the two halves of a push in the opposite order. It loads the 8 bytes at rsp into its operand, then adds 8 to rsp.
 
 ```text
-push x     rsp = rsp - 8, then store x at [rsp]
-pop  r     load r from [rsp], then rsp = rsp + 8
+push x  rsp -= 8, then [rsp] = x
+pop r   r = [rsp], then rsp += 8
 ```
 
 You should be paused on pop rax, with 7 and 9 both pushed. Predict what rax will hold and press F10.

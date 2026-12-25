@@ -4,7 +4,7 @@ The program puts 100 in al and 200 in bl, then compares them:
 
 ```asm
     mov al, 100
-    mov bl, 200        # the same bits as -56
+    mov bl, 200  # also -56
     cmp al, bl
 ```
 

@@ -5,7 +5,7 @@ long result = a;
 if (result < b) {
     result = b;
 }
-return result;     /* the exit status */
+return result;  /* the status */
 ```
 
 The values are 23 and 91, so the status should be 91. Press Run and the console reports 23. The program builds and exits normally, and the assembler has no way to tell that the answer is wrong.

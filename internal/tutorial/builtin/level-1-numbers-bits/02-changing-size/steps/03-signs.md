@@ -1,9 +1,9 @@
 The next three lines keep the sign:
 
 ```asm
-    movsx rax, byte ptr [rip + small]
-    movsx eax, byte ptr [rip + small]
-    movsxd rax, eax
+movsx rax, byte ptr [rip+small]
+movsx eax, byte ptr [rip+small]
+movsxd rax, eax
 ```
 
 The first one fills all of rax, so predict what the whole register is worth. You can type a negative number in decimal.

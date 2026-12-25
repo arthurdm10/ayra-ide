@@ -10,11 +10,14 @@ bits 0 to 7      blue
 The program has the color 0xccff8c1a, an orange with some transparency. Write the three functions that take it apart. In C, the first two are:
 
 ```c
-unsigned int red(unsigned int c) {
+unsigned int red(unsigned int c)
+{
     return (c >> 16) & 0xff;
 }
 
-unsigned int green(unsigned int c) {
+unsigned int
+green(unsigned int c)
+{
     return (c >> 8) & 0xff;
 }
 ```

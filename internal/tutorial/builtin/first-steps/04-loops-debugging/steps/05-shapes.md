@@ -14,18 +14,19 @@ The body runs ten times, with rcx going from 0 to 9. When rcx reaches 10 it is n
 Both loops so far test at the bottom, so the body always runs at least once. A C for or while loop tests before the first trip, and may run the body zero times. To get that, put the test at the top:
 
 ```c
-for (long i = 0; i < limit; i++) {
+long i;
+for (i = 0; i < limit; i++) {
     /* body */
 }
 ```
 
 ```asm
-    mov rcx, 0         # i = 0
+    mov rcx, 0    # i = 0
 check:
-    cmp rcx, rdx       # rdx holds the limit
-    jge after          # leave when i >= limit
+    cmp rcx, rdx  # rdx = limit
+    jge after     # i >= limit
     # the body goes here
-    add rcx, 1         # i++
+    add rcx, 1    # i++
     jmp check
 after:
 ```

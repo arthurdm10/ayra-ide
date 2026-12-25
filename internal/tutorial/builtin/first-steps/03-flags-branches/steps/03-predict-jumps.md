@@ -1,19 +1,21 @@
-A conditional jump tests the flags. If its condition holds, the jump is taken and execution continues at the label. Otherwise the next line runs. Read the compare and the jump together, left to right: cmp a, b followed by jg means "jump if a > b".
+A conditional jump tests the flags. If its condition holds, the jump is taken and execution continues at the label. Otherwise the next line runs. Read the compare and the jump together, left to right: cmp a, b followed by jg means "jump if a > b". These are the jumps you can use after cmp a, b:
 
 ```text
-after cmp a, b   jumps if            tests
-je               a == b              ZF = 1
-jne              a != b              ZF = 0
+jump  if      tests
+je    a == b  ZF = 1
+jne   a != b  ZF = 0
 
-jl               a < b   signed      SF != OF
-jle              a <= b  signed      ZF = 1 or SF != OF
-jg               a > b   signed      ZF = 0 and SF = OF
-jge              a >= b  signed      SF = OF
+signed
+jl    a < b   SF != OF
+jle   a <= b  ZF = 1 or SF != OF
+jg    a > b   ZF = 0 and SF = OF
+jge   a >= b  SF = OF
 
-jb               a < b   unsigned    CF = 1
-jbe              a <= b  unsigned    CF = 1 or ZF = 1
-ja               a > b   unsigned    CF = 0 and ZF = 0
-jae              a >= b  unsigned    CF = 0
+unsigned
+jb    a < b   CF = 1
+jbe   a <= b  CF = 1 or ZF = 1
+ja    a > b   CF = 0 and ZF = 0
+jae   a >= b  CF = 0
 ```
 
 Less and greater are the signed words. Below and above are the unsigned ones. You have to choose, because a register holds 64 bits and nothing records whether you meant them as signed. The value -1 has all 64 bits set, and read as unsigned the same bits are 18446744073709551615.

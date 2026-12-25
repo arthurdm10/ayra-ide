@@ -1,7 +1,8 @@
 The second array holds the temperatures of four nights: -12, -7, -30 and -9. Write largest, which returns the warmest:
 
 ```c
-long largest(const int *p, long n) {
+long largest(const int *p,
+             long n) {
     const int *end = p + n;
     long best = *p;
     for (p++; p != end; p++) {

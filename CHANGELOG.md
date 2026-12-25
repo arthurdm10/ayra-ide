@@ -115,6 +115,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Tables and code in the lessons fit the Learn panel at the default window size. The longer lines used to wrap, which broke up the columns.
 - Words are readable again when highlighted. The other places a register, a word or the selected text occurs, and the matches of Find, are outlined; the fill they had was painted over the letters.
 - Highlight boxes from the previous file no longer stay on the text of a file that has just been opened, for example after switching lessons.
 - The editor scrolls to the line where the program pauses when that line is out of view. The caret and the keyboard focus stay where they were.

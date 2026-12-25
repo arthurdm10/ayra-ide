@@ -1,7 +1,10 @@
 Go back to main.s and press Run (Ctrl+F5). It prints four lines, and all but the 21 are wrong. This step is about the first line, which should be the larger of two file sizes:
 
 ```c
-unsigned int larger(unsigned int a, unsigned int b) {
+unsigned int larger(
+    unsigned int a,
+    unsigned int b)
+{
     unsigned int result = a;
     if (result < b) {
         result = b;

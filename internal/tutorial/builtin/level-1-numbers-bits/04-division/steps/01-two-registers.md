@@ -5,9 +5,9 @@ Division is the odd one out among the arithmetic instructions. You write a singl
 ```
 
 ```text
-before    rdx:rax    the number to divide
-after     rax        the quotient
-          rdx        the remainder
+before  rdx:rax  what to divide
+after   rax      the quotient
+        rdx      the remainder
 ```
 
 The notation rdx:rax means one 128-bit number, with rdx as the upper half. This matches multiplication, where the product of two 64-bit numbers can need 128 bits.

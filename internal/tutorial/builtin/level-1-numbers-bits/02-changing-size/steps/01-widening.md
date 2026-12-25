@@ -7,10 +7,10 @@ Zeros would be wrong for a negative number. The byte 0xfb means -5 when it is si
 There is an instruction for each case:
 
 ```text
-          widens from      new bits
-movzx     8 or 16 bits     zeros
-movsx     8 or 16 bits     copies of the top bit
-movsxd    32 bits          copies of the top bit
+        from        new bits
+movzx   8, 16 bits  zeros
+movsx   8, 16 bits  the top bit
+movsxd  32 bits     the top bit
 ```
 
 You won't find a movzx from 32 bits, because any instruction that writes a 32-bit register already clears the upper half.
@@ -18,5 +18,5 @@ You won't find a movzx from 32 bits, because any instruction that writes a 32-bi
 The source can be a register or memory. When it is memory you have to give its size, since an address alone does not say how much to read:
 
 ```asm
-    movzx eax, byte ptr [rip + small]
+movzx eax, byte ptr [rip+small]
 ```

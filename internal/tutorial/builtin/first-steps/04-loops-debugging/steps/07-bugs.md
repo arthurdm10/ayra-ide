@@ -21,10 +21,12 @@ A count-down loop that starts at 0 has a similar problem. The first dec wraps rc
 If you also use GDB in a terminal, these commands match the keys in this lesson:
 
 ```text
-break *again           set a breakpoint on the first instruction after again
-run                    start, and stop at the first breakpoint
-info registers rcx     show one register, or all of them without a name
-stepi                  run one instruction
-nexti                  the same, but run a called function to its end
-continue               run to the next breakpoint
+break *again        set a stop
+run                 start
+info registers rcx  show rcx
+stepi               step into
+nexti               step over
+continue            run on
 ```
+
+The breakpoint goes on the first instruction after the label. Without a name, info registers shows all the registers. Both stepi and nexti run one instruction, but nexti runs a called function to its end. After continue, the program runs until the next breakpoint.

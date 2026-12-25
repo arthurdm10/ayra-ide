@@ -12,9 +12,9 @@ With a in rdi, b in rsi and r in rax, it becomes this:
 
 ```asm
     cmp rdi, rsi
-    jne different      # not equal: skip to the else part
+    jne different  # to the else
     mov rax, 1
-    jmp finished       # skip over the else part
+    jmp finished   # skip else
 different:
     mov rax, 2
 finished:
@@ -27,7 +27,9 @@ An if with no else is shorter. It needs one conditional jump over the body and n
 Each condition has an exact opposite. The opposite of < is >=, so equal values have to land on one side or the other:
 
 ```text
-==  and  !=      je  and  jne
-<   and  >=      jl  and  jge      (unsigned: jb and jae)
->   and  <=      jg  and  jle      (unsigned: ja and jbe)
+==  and  !=   je  and  jne
+<   and  >=   jl  and  jge
+>   and  <=   jg  and  jle
 ```
+
+Those are the signed jumps. For unsigned numbers the second row is jb and jae, and the third is ja and jbe.

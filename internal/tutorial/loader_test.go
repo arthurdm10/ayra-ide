@@ -53,6 +53,35 @@ func TestLoadEmbedded(t *testing.T) {
 	}
 }
 
+// The Learn panel shows 32 columns of code at the default window size and font.
+// A longer line wraps, and a wrapped table loses its columns.
+func TestCodeBlocksFitLearnPanel(t *testing.T) {
+	// Messages quoted from other programs keep their exact text.
+	quoted := []string{
+		"main.s:8: Error: no such instruction: `mvo rax,60'",
+		`callee-saved rbx changed across "call ..." at 0x...: 0x9b -> 0x28`,
+	}
+	_, lessons, err := LoadEmbedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lessons {
+		for _, s := range l.Steps {
+			for _, b := range s.Body {
+				if !b.Code {
+					continue
+				}
+				for line := range strings.Lines(b.Text) {
+					line = strings.TrimRight(line, "\n")
+					if n := len(line); n > 32 && !slices.Contains(quoted, line) {
+						t.Errorf("%s/%s: %d columns: %s", l.PackID, s.ID, n, line)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Two packs may be laid out next to each other in one list, so each lesson has
 // to say which pack it belongs to.
 func TestLoadGivesLessonsTheirPack(t *testing.T) {

@@ -6,7 +6,7 @@ A function in assembly is a label with code under it. Two instructions make it u
 
 ```asm
     call max3
-    mov rbx, rax       # runs after max3 returns
+    mov rbx, rax  # on return
 ```
 
 The call instruction pushes the address of the instruction after it, here the mov, and then jumps to max3. That pushed value is the return address. At the end of the function, ret pops the top of the stack and jumps to whatever address it popped.

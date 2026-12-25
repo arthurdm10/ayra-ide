@@ -1,8 +1,11 @@
 Go back to main.s. The function order_price charges 9 for each ticket and adds the delivery:
 
 ```c
-long order_price(long tickets, long delivery) {
-    return tickets * 9 + delivery;
+long order_price(long tickets,
+                 long delivery)
+{
+    long price = tickets * 9;
+    return price + delivery;
 }
 ```
 

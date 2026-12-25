@@ -4,10 +4,10 @@ Now that max2 is correct, max3 can be built from it. The third score has to surv
 max3:
     push rbx
     mov rbx, rdx
-    call max2          # the larger of a and b
+    call max2  # larger of a, b
     mov rdi, rax
     mov rsi, rbx
-    call max2          # the larger of that and c
+    call max2  # and of that, c
     pop rbx
     ret
 ```

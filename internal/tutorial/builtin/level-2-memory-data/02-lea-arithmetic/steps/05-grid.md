@@ -10,9 +10,11 @@ row 2   30  31  32  33  34
 To reach a cell you skip the full rows above it, 5 cells for each, then go along the row:
 
 ```c
-long cell(const unsigned char *grid,
-          long row, long column) {
-    return grid[row * 5 + column];
+long cell(
+    const unsigned char *grid,
+    long row, long column)
+{
+    return grid[row*5 + column];
 }
 ```
 

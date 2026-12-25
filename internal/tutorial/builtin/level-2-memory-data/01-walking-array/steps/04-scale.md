@@ -3,9 +3,8 @@ Go back to main.s. It holds the steps walked on five days: 4000, 6500, 3000, 800
 ```c
 long sum(const int *p, long n) {
     long total = 0;
-    for (long i = 0; i < n; i++) {
+    for (long i = 0; i < n; i++)
         total += p[i];
-    }
     return total;
 }
 ```

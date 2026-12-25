@@ -1,8 +1,8 @@
 Addition does not need a signed and an unsigned version. The add instruction adds the bits, and the resulting bits are right for both readings, as long as the answer fits. Whether it fits is a separate question for each reading, so there are two flags:
 
 ```text
-CF = 1     the unsigned result does not fit
-OF = 1     the signed result does not fit
+CF = 1  unsigned does not fit
+OF = 1  signed does not fit
 ```
 
 You should be paused near the second half of explore.s, which does two additions in al:

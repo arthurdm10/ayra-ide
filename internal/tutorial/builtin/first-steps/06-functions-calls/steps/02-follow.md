@@ -5,11 +5,11 @@ Now press F11. F10 would run the whole function as one step, while F11 goes insi
 Look at the top slot in the Stack panel:
 
 ```text
-rsp      ->  return address: the mov after call max3
-rsp + 8  ->  whatever was on top before the call
+rsp      return address
+rsp + 8  what was on top before
 ```
 
-The slot is on the stack, but the address in it points into your code. Find the same address in the Disassembly panel. It belongs to the instruction after the call.
+The slot is on the stack, but the address in it points into your code, at the mov after call max3. Find the same address in the Disassembly panel. It belongs to the instruction after the call.
 
 Every function starts out like this, with the return address at the top of the stack. If the function pushes something, it has to pop it again before ret, because ret does not check what it pops.
 

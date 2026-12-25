@@ -1,9 +1,9 @@
 Go back to main.s. The FAT file system, which most USB sticks and memory cards use, stores the time of day in 16 bits:
 
 ```text
-bits 11 to 15    hours
-bits 5 to 10     minutes
-bits 0 to 4      seconds, divided by 2
+bits 11 to 15  hours
+bits 5 to 10   minutes
+bits 0 to 4    seconds / 2
 ```
 
 The program holds 14:37:20 in this form. The value is 0x74aa, and in binary the three fields are:

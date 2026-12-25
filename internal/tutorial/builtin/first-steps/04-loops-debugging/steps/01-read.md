@@ -2,8 +2,8 @@ This program counts from 10 down to 0 and then exits with status 0. The loop in 
 
 ```asm
 again:
-    dec rcx            # one trip fewer to go
-    jnz again          # go back while rcx is not zero
+    dec rcx    # one trip fewer
+    jnz again  # again if not 0
 ```
 
 The processor has no instruction that means "repeat this block". You build a loop from a label and a conditional jump that goes backwards. Everything between the two is the loop body, and one pass through it is called a trip or an iteration.

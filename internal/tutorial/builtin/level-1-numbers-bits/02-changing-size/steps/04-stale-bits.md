@@ -1,11 +1,13 @@
 Go back to main.s. It adds up two lists of bytes. The first holds sensor readings from 0 to 255, and its function is finished but has a bug:
 
 ```c
-long sum_unsigned(const unsigned char *p, long n) {
+long sum_unsigned(
+    const unsigned char *p,
+    long n)
+{
     long total = 0;
-    for (long i = 0; i < n; i++) {
+    for (long i = 0; i < n; i++)
         total += p[i];
-    }
     return total;
 }
 ```
