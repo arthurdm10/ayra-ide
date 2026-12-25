@@ -46,8 +46,8 @@ func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
 				router.Frame(&ops)
 			}
 
-			for _, fmtMode := range []app.RegisterFormat{app.RegFmtHex, app.RegFmtDec, app.RegFmtUint, app.RegFmtBin} {
-				ctrl.SetRegisterFormat(fmtMode)
+			for col := range regColumnModes {
+				shell.regCols.toggle(col)
 				for _, tab := range []inspectorTab{inspectorTabStack, inspectorTabMemory, inspectorTabDisasm} {
 					shell.activeInspectorTab = tab
 					frame(1280, 800)
@@ -195,5 +195,50 @@ func TestLiveDisasmRowsStayOneLine(t *testing.T) {
 	shell.layoutDisasm(newTestLayoutContext(&ops, &router, 330, 400), snap)
 	if n := shell.disasmList.Position.Count; n < 12 {
 		t.Fatalf("%d rows fit in 400 px: their text wraps", n)
+	}
+}
+
+func TestRegisterColumns(t *testing.T) {
+	for v, want := range map[uint64]string{0: "00000000", 0x1ff: "00000001 11111111"} {
+		if got := regColumnText(regColumnBin, v); got != want {
+			t.Errorf("BIN column of %#x = %q, want %q", v, got, want)
+		}
+	}
+
+	ts := newTestShell(t, nil)
+	c := &ts.shell.regCols
+	check := func(step string, order [3]int, modes ...app.RegisterFormat) {
+		t.Helper()
+		if c.order != order {
+			t.Errorf("%s: order = %v, want %v", step, c.order, order)
+		}
+		if got := c.copyModes(); !slices.Equal(got, modes) {
+			t.Errorf("%s: copy modes = %v, want %v", step, got, modes)
+		}
+	}
+	click := func(col int) {
+		c.btns[col].Click()
+		ts.frame()
+	}
+	check("start", [3]int{0, 1, 2}, app.RegFmtHex, app.RegFmtDec)
+	click(0)
+	check("hide HEX", [3]int{1, 2, 0}, app.RegFmtDec)
+	click(2)
+	check("show BIN", [3]int{1, 2, 0}, app.RegFmtDec, app.RegFmtBin)
+	click(0)
+	check("show HEX", [3]int{0, 1, 2}, app.RegFmtHex, app.RegFmtDec, app.RegFmtBin)
+	click(1)
+	check("hide DEC", [3]int{0, 2, 1}, app.RegFmtHex, app.RegFmtBin)
+	click(0)
+	click(2)
+	check("hide all", [3]int{1, 0, 2}, app.RegFmtHex, app.RegFmtDec, app.RegFmtBin)
+
+	ts.shell.regCols = newRegColumns()
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 1280, 800)
+	regs := []debug.RegisterEntry{{Name: "RAX", Value: 1 << 63}}
+	full := ts.shell.fitRegColumns(gtx, regs, 1<<20)
+	tight := ts.shell.fitRegColumns(gtx, regs, full.w[0]+full.w[1]+2*full.gap+40)
+	if tight.w[0] != full.w[0] || tight.w[1] != full.w[1] || tight.w[2] != 40 {
+		t.Errorf("tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 	}
 }

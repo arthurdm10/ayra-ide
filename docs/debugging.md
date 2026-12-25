@@ -18,7 +18,7 @@ While your source is debugged, the **Disasm** tab shows the instructions around 
 
 A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. If no debug session is open, the program is built and run. If one is open, press Continue.
 
-Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, and the **Hit** column still counts them. The register format button changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
+Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, and the **Hit** column still counts them. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
 
 ### Columns
 

@@ -213,9 +213,6 @@ func TestSettingsModalBlocksClicksToToolbar(t *testing.T) {
 	if !shell.settings.Open() {
 		t.Fatal("scrim click should not leak through to underlying Settings button")
 	}
-	if ctrl.Snapshot().RegisterFormat != app.RegFmtHex {
-		t.Fatal("scrim click should not leak through to underlying View:HEX button")
-	}
 }
 
 func TestBreakpointGutterInteractionAndLayout(t *testing.T) {

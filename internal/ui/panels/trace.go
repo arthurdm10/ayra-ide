@@ -163,6 +163,10 @@ func (s *Shell) layoutTrace(gtx layout.Context, snap app.StateSnapshot) layout.D
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnTraceClear, "Clear", p.Text, false)
 					}),
+					gap,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnTraceFormat, snap.RegisterFormat.String(), p.Accent, false)
+					}),
 				)
 			})
 		}),

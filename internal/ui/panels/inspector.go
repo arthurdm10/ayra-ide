@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/ui/components"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 
@@ -163,7 +164,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										return components.HDivider(gtx, p.Border)
 									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutRegisters(gtx, dbg.Registers, snap.RegisterFormat, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
+										return s.layoutRegisters(gtx, dbg.Registers, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
 									}),
 								)
 							})
@@ -491,10 +492,6 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot
 					}),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegFormat, snap.RegisterFormat.String(), p.Accent, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegZebra, "Zebra", p.Text, snap.ZebraRows)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
@@ -581,7 +578,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	)
 }
 
-func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, fmtMode app.RegisterFormat, zebra, canEdit bool) layout.Dimensions {
+func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, zebra, canEdit bool) layout.Dimensions {
 	p := s.th.Palette
 	if len(regs) == 0 {
 		regs = placeholderRegEntries
@@ -620,9 +617,41 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 
 	regNameMinW := gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6))
 
-	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+	s.regCols.update(gtx)
+	list := material.List(s.th.Material, &s.regList)
+	room := gtx.Constraints.Max.X - gtx.Dp(list.Width()) - gtx.Dp(unit.Dp(8+8+12)) - regNameMinW
+	if canEdit {
+		room -= gtx.Sp(s.th.Section(config.SectionRegisters).Size) + gtx.Dp(unit.Dp(6))
+	}
+	cols := s.fitRegColumns(gtx, regs, room)
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(min(regNameMinW, gtx.Constraints.Max.X), 0)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.regCols.layout(gtx, cols, func(gtx layout.Context, col int) layout.Dimensions {
+							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), !s.regCols.hidden[col])
+						})
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.HDivider(gtx, p.Border) }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutRegisterRows(gtx, list, regs, cols, regNameMinW, zebra, canEdit)
+		}),
+	)
+}
+
+func (s *Shell) layoutRegisterRows(gtx layout.Context, list material.ListStyle, regs []debug.RegisterEntry, cols regColumnFit, regNameMinW int, zebra, canEdit bool) layout.Dimensions {
+	p := s.th.Palette
+	return list.Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
 		r := regs[i]
-		valStr := app.FormatRegisterValue(r.Value, fmtMode)
 		valColor := p.Text
 		valWeight := font.Normal
 		if r.Changed {
@@ -642,7 +671,7 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 			func(gtx layout.Context) layout.Dimensions {
 				gtx = fullWidth(gtx)
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					row := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					row := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						// Non-color change cue
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							mark := " "
@@ -665,10 +694,7 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 								return components.TextField(gtx, s.th, config.SectionRegisters, &s.regEditInput, "0x... or dec")
 							}
 							return s.regValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := s.th.Label(config.SectionRegisters, valWeight, valStr)
-								l.Color = valColor
-								l.MaxLines = 1
-								return l.Layout(gtx)
+								return s.layoutRegValue(gtx, cols, r.Value, valWeight, valColor)
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -686,10 +712,18 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return row }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := s.th.Label(config.SectionRegisters, font.Normal, "   ← "+app.FormatRegisterValue(r.PrevValue, fmtMode))
-								l.Color = p.TextMuted
-								l.MaxLines = 1
-								return l.Layout(gtx)
+								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										gtx.Constraints.Min.X = min(gtx.Dp(unit.Dp(12))+regNameMinW, gtx.Constraints.Max.X)
+										l := s.th.Label(config.SectionRegisters, font.Normal, "   ←")
+										l.Color = p.TextMuted
+										l.MaxLines = 1
+										return l.Layout(gtx)
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutRegValue(gtx, cols, r.PrevValue, font.Normal, p.TextMuted)
+									}),
+								)
 							}),
 						)
 					}

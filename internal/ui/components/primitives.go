@@ -124,6 +124,44 @@ func CompactButtonWithIcon(
 	})
 }
 
+// ColumnToggle draws a table column's heading followed by an eye icon, open while
+// the column is shown. A narrow column cuts or drops the label, never the icon.
+func ColumnToggle(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, shown bool) layout.Dimensions {
+	p := th.Palette
+	size := th.Section(sec).Size
+	id, col, action := IconShown, p.Text, "Hide "
+	if !shown {
+		id, col, action = IconHidden, p.TextMuted, "Show "
+	}
+	if btn.Hovered() {
+		col = p.Accent
+	}
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gap := gtx.Dp(unit.Dp(4))
+				gtx.Constraints.Max.X -= gtx.Sp(size) + gap
+				if gtx.Constraints.Max.X <= 0 {
+					return layout.Dimensions{}
+				}
+				l := th.Label(sec, font.Bold, label)
+				l.Color = col
+				l.MaxLines = 1
+				dims := l.Layout(gtx)
+				dims.Size.X += gap
+				return dims
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return Mark(gtx, id, size, col, action+label+" column")
+			}),
+		)
+		if gtx.Focused(btn) {
+			strokeInsetRoundedBox(gtx.Ops, dims.Size, gtx.Dp(unit.Dp(3)), max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
+		}
+		return dims
+	})
+}
+
 // buttonColors are the colors a compact button is painted with. band is zero
 // except on a focused filled button, whose ring would not stand out from the
 // fill: a band in the window background separates the two.

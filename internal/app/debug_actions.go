@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// CycleRegisterFormat cycles register display formatting through
+// CycleRegisterFormat cycles trace value formatting through
 // HEX -> DEC -> UINT -> BIN -> HEX and triggers a redraw.
 func (c *Controller) CycleRegisterFormat() {
 	c.mu.Lock()
@@ -25,7 +25,7 @@ func (c *Controller) CycleRegisterFormat() {
 	c.notify()
 }
 
-// SetRegisterFormat selects the register display formatting mode.
+// SetRegisterFormat selects the trace value formatting mode.
 func (c *Controller) SetRegisterFormat(f RegisterFormat) {
 	c.mu.Lock()
 	c.regFormat = f

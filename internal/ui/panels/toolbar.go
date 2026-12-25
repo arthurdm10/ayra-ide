@@ -70,11 +70,6 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								fmtLabel := "View: " + snap.RegisterFormat.String()
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnFormat, fmtLabel, p.Text, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnLearn, "Learn", p.Accent, s.explorer.activeTab == explorerTabLearn)
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),

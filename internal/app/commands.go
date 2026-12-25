@@ -186,7 +186,7 @@ var commands = []Command{
 	{CmdCycleAssembler, "Switch Assembler (GAS/NASM/Clang)", ""},
 	{CmdToggleSyntax, "Toggle Intel/AT&T Syntax", ""},
 	{CmdToggleDisasmMain, "Move Disassembly to/from Main Panel", ""},
-	{CmdCycleRegFormat, "Cycle Register Format", ""},
+	{CmdCycleRegFormat, "Cycle Trace Value Format", ""},
 	{CmdToggleZebra, "Toggle Zebra Striping", ""},
 	{CmdCopyRegisters, "Copy Registers as Text", ""},
 	{CmdCopyPanel, "Copy Inspector Panel as Text", ""},

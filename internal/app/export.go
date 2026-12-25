@@ -10,7 +10,7 @@ import (
 	"asm-ide/internal/toolchain"
 )
 
-// RegisterFormat selects how general-purpose register values are formatted.
+// RegisterFormat selects how register and trace values are formatted.
 type RegisterFormat uint8
 
 // Register display modes cycled by CycleRegisterFormat.
@@ -91,10 +91,31 @@ func FormatTraceValue(v uint64, bits int, f RegisterFormat) string {
 	}
 }
 
+// formatRegisterColumns writes v in each of modes, padding all but the last to
+// the longest value its mode can produce.
+func formatRegisterColumns(v uint64, modes []RegisterFormat) string {
+	var b strings.Builder
+	for i, m := range modes {
+		if i == len(modes)-1 {
+			b.WriteString(FormatRegisterValue(v, m))
+			break
+		}
+		width := len("-9223372036854775808")
+		switch m {
+		case RegFmtHex:
+			width = len("0x0000000000000000")
+		case RegFmtBin:
+			width = 64 + 7 // seven spaces between the bytes
+		}
+		fmt.Fprintf(&b, "%-*s  ", width, FormatRegisterValue(v, m))
+	}
+	return b.String()
+}
+
 // FormatRegistersText renders RFLAGS, any active Branch Explainer, and all
 // registers as deterministic plain text suitable for clipboard export or
-// headless snapshots.
-func FormatRegistersText(snap debug.Snapshot, fmtMode RegisterFormat) string {
+// headless snapshots. Each value is written once per mode, in aligned columns.
+func FormatRegistersText(snap debug.Snapshot, modes ...RegisterFormat) string {
 	var b strings.Builder
 	if len(snap.Flags) > 0 {
 		b.WriteString("RFLAGS: ")
@@ -125,9 +146,9 @@ func FormatRegistersText(snap debug.Snapshot, fmtMode RegisterFormat) string {
 		if r.Changed {
 			mark = "*"
 		}
-		fmt.Fprintf(&b, "%s %-4s %s", mark, r.Name, FormatRegisterValue(r.Value, fmtMode))
+		fmt.Fprintf(&b, "%s %-4s %s", mark, r.Name, formatRegisterColumns(r.Value, modes))
 		if r.Changed {
-			fmt.Fprintf(&b, " <- %s", FormatRegisterValue(r.PrevValue, fmtMode))
+			fmt.Fprintf(&b, " <- %s", formatRegisterColumns(r.PrevValue, modes))
 		}
 		b.WriteByte('\n')
 	}

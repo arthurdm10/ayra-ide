@@ -51,6 +51,16 @@ func TestRegisterFormatCycleAndFormatting(t *testing.T) {
 	}
 }
 
+func TestFormatRegistersTextColumns(t *testing.T) {
+	t.Parallel()
+	snap := debug.Snapshot{Registers: []debug.RegisterEntry{{Name: "RAX", Value: ^uint64(0)}, {Name: "RBX", Value: 5}}}
+	want := "  RAX  -1                    0xFFFFFFFFFFFFFFFF\n" +
+		"  RBX  5                     0x0000000000000005\n"
+	if got := FormatRegistersText(snap, RegFmtDec, RegFmtHex); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestFormatTraceValue(t *testing.T) {
 	t.Parallel()
 

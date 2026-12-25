@@ -73,7 +73,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Switch Assembler (GAS/NASM/Clang) | `toolchain.cycleAssembler` |
 | — | — | Toggle Intel/AT&T Syntax | `view.toggleSyntax` |
 | — | — | Move Disassembly to/from Main Panel | `view.toggleDisasmMain` |
-| — | — | Cycle Register Format | `inspector.cycleFormat` |
+| — | — | Cycle Trace Value Format | `inspector.cycleFormat` |
 | — | — | Toggle Zebra Striping | `inspector.toggleZebra` |
 | — | — | Copy Registers as Text | `inspector.copyRegisters` |
 | — | — | Copy Inspector Panel as Text | `inspector.copyPanel` |

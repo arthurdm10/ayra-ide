@@ -132,7 +132,6 @@ type Shell struct {
 	btnStop         widget.Clickable
 	btnAsm          widget.Clickable
 	btnSyntax       widget.Clickable
-	btnFormat       widget.Clickable
 	btnLearn        widget.Clickable
 	btnSettings     widget.Clickable
 	btnSave         widget.Clickable
@@ -147,7 +146,7 @@ type Shell struct {
 	tabsShown          inspectorTab // last active tab the strip scrolled to
 	tabsWidth          int          // width of the strip then
 	inspectorTabs      layout.List
-	btnRegFormat       widget.Clickable
+	btnTraceFormat     widget.Clickable
 	btnRegZebra        widget.Clickable
 	btnRegCopy         widget.Clickable
 	btnTabStack        widget.Clickable
@@ -203,6 +202,7 @@ type Shell struct {
 	simdEditInput widget.Editor
 	regValRows    []widget.Clickable
 	regEditBtns   []widget.Clickable
+	regCols       regColumns
 	regEditIdx    int
 	regEditName   string
 	regEditInput  widget.Editor
@@ -391,6 +391,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		bpDialog:     NewBreakpointDialog(),
+		regCols:      newRegColumns(),
 		regEditIdx:   -1,
 		simdEditLane: -1,
 		watchWidth:   8,
@@ -924,7 +925,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdToggleZebra:
 		s.ctrl.ToggleInspectorZebra()
 	case app.CmdCopyRegisters:
-		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, snap.RegisterFormat))
+		s.copyText(gtx, "registers", app.FormatRegistersText(snap.Debug, s.regCols.copyModes()...))
 		return false
 	case app.CmdCopySIMD:
 		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
@@ -1351,7 +1352,7 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnStop.Clicked(gtx), app.CmdDebugStop},
 		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},
 		{s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx), app.CmdToggleSyntax},
-		{s.btnRegFormat.Clicked(gtx) || s.btnFormat.Clicked(gtx), app.CmdCycleRegFormat},
+		{s.btnTraceFormat.Clicked(gtx), app.CmdCycleRegFormat},
 		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
 		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
