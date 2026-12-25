@@ -11,6 +11,7 @@ linters:
     - bodyclose
     - errname
     - errorlint
+    - forbidigo
     - gocritic
     - misspell
     - nilerr
@@ -18,6 +19,11 @@ linters:
     - unconvert
     - wastedassign
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^testing\.(T|B|F|TB|common)\.(Error|Errorf|Fatal|Fatalf|Fail|FailNow)$
+          msg: use testify's assert or require (see AGENTS.md)
     revive:
       rules:
         - name: exported

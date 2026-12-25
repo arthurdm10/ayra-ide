@@ -60,6 +60,9 @@ make rr-test        # rr replay suite in a debian:trixie container via scripts/r
 ./asm-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
 ```
 
+- **All tests must use `github.com/stretchr/testify`:** `require` where the test cannot continue (setup, errors, nil and length guards), `assert` for other checks. Do not call `t.Error*`, `t.Fatal*` or `t.Fail*` (`make lint` rejects them); use `require.FailNow` or `assert.Fail` for unconditional failures.
+  - testify evaluates message arguments even when the check passes, so never pass one that can panic or has side effects (`err.Error()`, `xs[0]`).
+  - Call `require` only from the test goroutine, and keep testify out of `testing.AllocsPerRun` closures and benchmark loops.
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
 - Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
 
@@ -97,6 +100,7 @@ Consult these installed skills when working on the corresponding areas of `asm-i
 | `golang-context` | Cancellation and timeouts for `as`/`nasm`/`ld`/`gdb` and background scans. |
 | `golang-error-handling` | Wrapping errors (`%w`), typed/sentinel errors, clean diagnostics propagation. |
 | `golang-testing` | Table-driven tests, `testdata/` fixtures, `-race` testing, goroutine leak checks. |
+| `golang-stretchr-testify` | Writing or changing any test: `assert` vs `require`, argument order, common misuse. |
 | `golang-lint` | Configuring `.golangci.yml` and interpreting `golangci-lint` warnings. |
 | `golang-code-style` & `golang-naming` | Idiomatic Go naming, package clarity, and clean control flow. |
 | `golang-safety` & `golang-security` | Safe `os/exec` invocation, path sanitization in workspace/themes, atomic file saves. |

@@ -91,7 +91,7 @@ func TestClassifyAgreesWithObjdump(t *testing.T) {
 		if direct != in.HasTarget {
 			assert.Fail(t, fmt.Sprintf("%#x %s %q: direct %v, HasTarget %v", in.Addr, in.Opcodes, in.Text, direct, in.HasTarget))
 			if bad++; bad == 10 {
-				t.FailNow()
+				require.FailNow(t, "too many mismatches")
 			}
 		}
 	}
