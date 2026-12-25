@@ -1,0 +1,65 @@
+{
+  "id": "one-number",
+  "title": "Puzzle: One number",
+  "summary": "Undo a calculation to find the number a compiled function accepts.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Find the number",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@accepts"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Try your answer",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@answer"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the number is accepted",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The steps are: subtract 17, xor with 90, multiply by 5, add 1000. The result has to be 6945.",
+        "sal by 2 and an add of the number itself make 5 times the number. Backwards, start with 6945 - 1000.",
+        "5945 / 5 is 1189. Then compute 1189 xor 90 and add 17. The IDE can help: in the debugger, put both numbers in registers and xor them."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Using the GNU Compiler Collection: Options That Control Optimization",
+      "author": "Free Software Foundation",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html",
+      "archived": "https://web.archive.org/web/20261223042938/https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html",
+      "license": "GNU Free Documentation License 1.3 or later",
+      "accessed": "2026-12-25",
+      "used_for": "What -O0 does to variables."
+    },
+    {
+      "title": "SAL/SAR/SHL/SHR: Shift (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/sal:sar:shl:shr",
+      "archived": "https://web.archive.org/web/20260623074623/https://www.felixcloutier.com/x86/sal:sar:shl:shr",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "sal as a multiplication by a power of 2."
+    }
+  ]
+}

@@ -241,6 +241,10 @@ Depends only on Milestone 19. Plan: [2026-12-25-remaining-levels.md](../plans/20
 * **A fifth lesson pack:** four small lessons on the results of system calls, reading input, files and program arguments, then three practice exercises adapted from Exercism, in which the learner writes the whole program.
 * **Two fixes found on the way:** negative predictions are shown as negative numbers, and Continue works after stepping over an `io64` macro.
 
+### Milestone 21: Reading compiled code `[complete 2026-12-25]`
+Depends only on Milestone 20. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md).
+* **A sixth lesson pack:** four small lessons on `-O0` and `-O2` output, AT&T syntax, conditional moves and jump tables, and division without `div`, then three puzzles whose accepted input the learner works out from compiled code.
+
 ---
 
 ## Parked

@@ -1,0 +1,188 @@
+{
+  "id": "no-div",
+  "title": "Division without div",
+  "summary": "Understand the strange constants a compiler uses instead of a division.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "magic",
+      "title": "Multiply to divide",
+      "body_file": "steps/01-magic.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@tenth"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-division",
+      "title": "Two shortcuts",
+      "body_file": "steps/02-predict-division.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@high-half"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@shift"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "high-half",
+          "label": "Predict the number after the shift by 32",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@high-half"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@high-half-done"
+            },
+            "prompt": "What will rax hold after this line?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 45, because 57 * 0.8 is 45.6. Dividing it by 8 gives 5, which is 57 / 10."
+          }
+        },
+        {
+          "id": "shift",
+          "label": "Predict -9 shifted right by 3",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@shift"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@shift-done"
+            },
+            "prompt": "What will rcx hold after this line?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is -2. The shift rounds down, and C would give -1, because a division in C drops the fraction."
+          }
+        }
+      ],
+      "hints": [
+        "57 * 0.8 is 45.6.",
+        "Which whole number is just below -1.125?"
+      ]
+    },
+    {
+      "id": "negative",
+      "title": "Round toward zero",
+      "body_file": "steps/03-negative.md",
+      "highlights": [
+        {
+          "marker": "@eighth"
+        },
+        {
+          "marker": "@minus-nine"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "minus-nine",
+          "label": "Reach @minus-nine with -1 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@minus-nine"
+            },
+            "expr": "$rax == -1"
+          }
+        }
+      ],
+      "hints": [
+        "Only negative numbers need the correction. 31 + 7 is 38, and 38 / 8 is 4, which would be wrong.",
+        "Replace the mov by the first three lines of the code above."
+      ]
+    },
+    {
+      "id": "fives",
+      "title": "Divide by five",
+      "body_file": "steps/04-fives.md",
+      "highlights": [
+        {
+          "marker": "@fives"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@tenth"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "no-div",
+          "label": "fives uses no div",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "div",
+            "negate": true
+          }
+        },
+        {
+          "id": "no-idiv",
+          "label": "fives uses no idiv",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "idiv",
+            "negate": true
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all eight numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "A shift by one place less gives twice as much.",
+        "Use shr rax, 34 for the quotient. The multiplication needs the 64-bit registers rax and rdx.",
+        "For the remainder: lea rcx, [rax + rax*4], then mov edx, edi, then sub rdx, rcx."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Division by Invariant Integers using Multiplication",
+      "author": "Torbjörn Granlund, Peter L. Montgomery",
+      "url": "https://gmplib.org/~tege/divcnst-pldi94.pdf",
+      "archived": "https://web.archive.org/web/20261223143427/https://gmplib.org/~tege/divcnst-pldi94.pdf",
+      "license": "No licence stated",
+      "accessed": "2026-12-25",
+      "used_for": "Why a multiplication and a shift give the exact quotient."
+    },
+    {
+      "title": "CMOVcc: Conditional Move (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cmovcc",
+      "archived": "https://web.archive.org/web/20261005040252/https://www.felixcloutier.com/x86/cmovcc",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The condition of cmovns."
+    },
+    {
+      "title": "SAL/SAR/SHL/SHR: Shift (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/sal:sar:shl:shr",
+      "archived": "https://web.archive.org/web/20260623074623/https://www.felixcloutier.com/x86/sal:sar:shl:shr",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "That sar rounds down and idiv toward zero."
+    }
+  ]
+}

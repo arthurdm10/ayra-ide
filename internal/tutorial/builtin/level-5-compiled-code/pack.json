@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "compiled-code",
+  "title": "Reading compiled code",
+  "lessons": [
+    "01-two-versions",
+    "02-att-syntax",
+    "03-hidden-branches",
+    "04-no-div",
+    "05-one-number",
+    "06-four-in-one",
+    "07-a-word"
+  ]
+}
