@@ -2,6 +2,7 @@ package tutorial
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,10 @@ func TestLoadEmbedded(t *testing.T) {
 		for _, s := range l.Steps {
 			objs += len(s.Objectives)
 		}
+		if assert.Len(t, l.Variants, 2, "lesson %s needs a GAS and a NASM version", l.ID) {
+			assert.Equal(t, "gas", l.Variants[0].Syntax)
+			assert.Equal(t, "nasm", l.Variants[1].Syntax)
+		}
 		for _, v := range l.Variants {
 			for p := range v.Files {
 				assert.False(t, strings.HasPrefix(p, "solution/"), "lesson %s variant %s leaked solution path %q into Files", l.ID, v.Syntax, p)
@@ -49,24 +54,77 @@ func TestCodeBlocksFitLearnPanel(t *testing.T) {
 	// Messages quoted from other programs keep their exact text.
 	quoted := []string{
 		"main.s:8: Error: no such instruction: `mvo rax,60'",
+		"main.asm:8: error: instruction expected, found `mvo rax'",
 		`callee-saved rbx changed across "call ..." at 0x...: 0x9b -> 0x28`,
 	}
 	_, lessons, err := LoadEmbedded()
 	require.NoError(t, err)
 	for _, l := range lessons {
-		for _, s := range l.Steps {
-			for _, b := range s.Body {
-				if !b.Code {
-					continue
-				}
-				for line := range strings.Lines(b.Text) {
-					line = strings.TrimRight(line, "\n")
-					n := len(line)
-					assert.False(t, n > 32 && !slices.Contains(quoted, line), "%s/%s: %d columns: %s", l.PackID, s.ID, n, line)
+		for _, v := range l.Variants {
+			for _, s := range v.Steps {
+				for _, b := range s.Body {
+					if !b.Code {
+						continue
+					}
+					for line := range strings.Lines(b.Text) {
+						line = strings.TrimRight(line, "\n")
+						n := len(line)
+						assert.False(t, n > 32 && !slices.Contains(quoted, line), "%s/%s (%s): %d columns: %s", l.PackID, s.ID, v.Syntax, n, line)
+					}
 				}
 			}
 		}
 	}
+}
+
+// A NASM learner should not be told to type something only GAS understands.
+func TestNASMLessonsQuoteNASM(t *testing.T) {
+	gasOnly := regexp.MustCompile(`\[rip|\bOFFSET\b|\.(quad|long|int|ascii|asciz|space|skip|balign|global|double|intel_syntax)\b|\b(main|explore|io64)\.s\b|(?i:ptr) \[`)
+	_, lessons, err := LoadEmbedded()
+	require.NoError(t, err)
+	for _, l := range lessons {
+		i := slices.IndexFunc(l.Variants, func(v Variant) bool { return v.Syntax == "nasm" })
+		require.GreaterOrEqual(t, i, 0, "%s has no NASM version", l.ID)
+		for _, s := range l.Variants[i].Steps {
+			texts := slices.Concat([]string{s.Title}, s.Hints)
+			for _, b := range s.Body {
+				texts = append(texts, b.Text)
+			}
+			for _, o := range s.Objectives {
+				texts = append(texts, o.Label, o.Check.Prompt, o.Check.Explain)
+			}
+			for _, text := range texts {
+				assert.NotRegexp(t, gasOnly, text, "%s/%s", l.PackID, s.ID)
+			}
+		}
+	}
+}
+
+func nasmPackFS() fstest.MapFS {
+	fsys := minimalPackFS()
+	const dir = "builtin/demo/01-hello/"
+	fsys[dir+"gas/tests/ok.out"] = &fstest.MapFile{Data: []byte("ok\n")}
+	fsys[dir+"nasm/.asmide.json"] = &fstest.MapFile{Data: []byte(`{"assembler":"nasm","entry_file":"main.asm"}`)}
+	fsys[dir+"nasm/main.asm"] = &fstest.MapFile{Data: []byte("_start:\n  mov eax, 60 ; @here\n  syscall\n")}
+	fsys[dir+"nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["mov rax", "mov eax"], ["Builds", "Builds with NASM"]]}`)}
+	return fsys
+}
+
+func TestLoadRewordsVariant(t *testing.T) {
+	_, lessons, err := load(nasmPackFS())
+	require.NoError(t, err)
+	require.Len(t, lessons, 1)
+	require.Len(t, lessons[0].Variants, 2)
+	gas, nasm := lessons[0].Variants[0], lessons[0].Variants[1]
+
+	assert.Equal(t, "mov rax, 60", gas.Steps[0].Body[1].Text)
+	assert.Equal(t, "Builds", gas.Steps[0].Objectives[0].Label)
+	assert.Equal(t, "mov eax, 60", nasm.Steps[0].Body[1].Text)
+	assert.Equal(t, "Builds with NASM", nasm.Steps[0].Objectives[0].Label)
+
+	assert.Equal(t, "ok\n", string(nasm.Files["tests/ok.out"]), "test cases are shared")
+	assert.NotContains(t, nasm.Files, "main.s")
+	assert.Contains(t, string(nasm.Files[".asmide.json"]), "nasm")
 }
 
 // Two packs may be laid out next to each other in one list, so each lesson has
@@ -321,6 +379,14 @@ func TestLoadRejects(t *testing.T) {
 				}
 			},
 			wantFile: "lesson.json", wantField: "variant",
+		},
+		{
+			name: "replacement that matches nothing",
+			mutate: func(fs fstest.MapFS) {
+				maps.Copy(fs, nasmPackFS())
+				fs["builtin/demo/01-hello/nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["gone", "x"]]}`)}
+			},
+			wantFile: "nasm.json", wantField: "replace[0]",
 		},
 		{
 			name: "bad schema_version",

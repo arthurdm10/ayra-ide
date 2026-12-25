@@ -39,7 +39,7 @@ The practice exercises have a short task page and a test page. A supplied `_star
 | 6 | Practice: Count the 1 bits | Masks, shifts, a loop | `eliuds-eggs` |
 | 7 | Practice: Collatz steps | All of the above | `collatz-conjecture` |
 
-All lessons are GAS with `.intel_syntax noprefix`, and must also build and pass with the Clang assembler. NASM variants are not included.
+All lessons are GAS with `.intel_syntax noprefix`, and must also build and pass with the Clang assembler. NASM versions came later, with Milestone 23.
 
 ## Writing style
 

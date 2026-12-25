@@ -86,6 +86,27 @@ func TestLearnStartsLesson(t *testing.T) {
 	require.True(t, ts.ctrl.Snapshot().Tutorial.Catalog[0].Started, "lesson 1 should be marked Started")
 }
 
+func TestLearnChoosesAssembler(t *testing.T) {
+	ts, lessonsDir := newLearnTestShell(t, nil)
+	ts.shell.explorer.OpenLearn()
+	ts.frame()
+	require.Equal(t, "gas", ts.ctrl.Snapshot().Tutorial.Syntax)
+
+	ts.shell.explorer.learn.btnNASM.Click()
+	ts.frame()
+	require.Equal(t, "nasm", ts.ctrl.Snapshot().Tutorial.Syntax)
+	ts.shell.explorer.learn.cardBtns[0].Click()
+	ts.frame()
+	waitUntilTrue(t, "NASM lesson started", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial.Active != nil
+	})
+	snap := ts.ctrl.Snapshot()
+	assert.Equal(t, "nasm", snap.Tutorial.Active.Syntax)
+	assert.Equal(t, "main.asm", snap.Tutorial.Active.EntryFile)
+	assert.Equal(t, filepath.Join(lessonsDir, "first-steps", "01-first-program", "nasm"), snap.WorkspaceRoot)
+}
+
 func TestLearnResetNeedsConfirm(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	ts.shell.explorer.OpenLearn()
@@ -189,8 +210,10 @@ func TestLearnRendersEveryStep(t *testing.T) {
 			ts.shell.explorer.OpenLearn()
 			ts.frame()
 
-			for _, card := range ts.ctrl.Snapshot().Tutorial.Catalog {
-				ts.ctrl.StartLesson(card.PackID, card.ID, card.Syntaxes[0])
+			for i, card := range ts.ctrl.Snapshot().Tutorial.Catalog {
+				// Both versions have the same steps; alternate to draw both.
+				syntax := []string{"gas", "nasm"}[i%2]
+				ts.ctrl.StartLesson(card.PackID, card.ID, syntax)
 				waitUntilTrue(t, "lesson active "+card.ID, func() bool {
 					ts.frame()
 					a := ts.ctrl.Snapshot().Tutorial.Active

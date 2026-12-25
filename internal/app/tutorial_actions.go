@@ -32,6 +32,7 @@ type TestResult = struct {
 type TutorialState struct {
 	LoadError bool
 	Catalog   []LessonSummary
+	Syntax    string // chosen version of the lessons, "gas" or "nasm"
 	ReturnTo  string // folder name to offer, "" when none
 	Active    *LessonView
 }
@@ -44,7 +45,7 @@ type LessonSummary struct {
 	Title      string
 	Summary    string
 	Difficulty string
-	Syntaxes   []string
+	Syntax     string // the version this card starts and reports on
 	Started    bool
 	Completed  bool
 }
@@ -186,6 +187,25 @@ func (c *Controller) StartLesson(packID, lessonID, syntax string) {
 	c.mu.Unlock()
 }
 
+// SetLessonSyntax chooses which version of the lessons the catalog starts and
+// shows the progress of, and remembers it. An open lesson stays as it is.
+func (c *Controller) SetLessonSyntax(syntax string) {
+	c.mu.Lock()
+	if c.closed || !c.tutorialLoaded || syntax != "gas" && syntax != "nasm" || syntax == c.lessonSyntaxLocked() {
+		c.mu.Unlock()
+		return
+	}
+	c.progress.Syntax = syntax
+	c.queueSaveProgressLocked()
+	c.rebuildTutorialStateLocked()
+	c.mu.Unlock()
+	c.notify()
+}
+
+func (c *Controller) lessonSyntaxLocked() string {
+	return cmp.Or(c.progress.Syntax, "gas")
+}
+
 // LessonGoto moves the active lesson to step (clamped to valid bounds),
 // evaluates objectives against already-known inputs, and saves progress.
 func (c *Controller) LessonGoto(step int) {
@@ -314,8 +334,9 @@ func (c *Controller) attachLessonLocked() {
 		c.activeLesson = &lessonCopy
 		c.activeSyntax = syn
 		for i := range c.activeLesson.Variants {
-			if c.activeLesson.Variants[i].Syntax == syn {
-				c.activeVariant = &c.activeLesson.Variants[i]
+			if v := &c.activeLesson.Variants[i]; v.Syntax == syn {
+				c.activeVariant = v
+				c.activeLesson.Steps, c.activeLesson.Sources = v.Steps, v.Sources
 				break
 			}
 		}
@@ -360,22 +381,15 @@ func (c *Controller) rebuildTutorialStateLocked() {
 	}
 	catalog := make([]LessonSummary, len(c.lessons))
 	for i, l := range c.lessons {
-		syns := make([]string, len(l.Variants))
-		started := false
-		completed := false
-		for j, v := range l.Variants {
-			syns[j] = v.Syntax
-			if lp, ok := c.progress.Lessons[tutorial.Key(l, v.Syntax)]; ok {
-				if lp.Step > 0 || len(lp.Passed) > 0 || len(lp.Predictions) > 0 || lp.Completed {
-					started = true
-				}
-				if lp.Completed {
-					completed = true
-				}
-			}
-			if c.activeLesson != nil && c.activeLesson.PackID == l.PackID && c.activeLesson.ID == l.ID && c.activeSyntax == v.Syntax {
-				started = true
-			}
+		syntax := c.lessonSyntaxLocked()
+		if !hasVariant(l, syntax) {
+			syntax = l.Variants[0].Syntax
+		}
+		lp := c.progress.Lessons[tutorial.Key(l, syntax)]
+		completed := lp.Completed
+		started := completed || lp.Step > 0 || len(lp.Passed) > 0 || len(lp.Predictions) > 0
+		if a := c.activeLesson; a != nil && a.PackID == l.PackID && a.ID == l.ID && c.activeSyntax == syntax {
+			started = true
 		}
 		catalog[i] = LessonSummary{
 			PackID:     l.PackID,
@@ -384,7 +398,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 			Title:      l.Title,
 			Summary:    l.Summary,
 			Difficulty: l.Difficulty,
-			Syntaxes:   syns,
+			Syntax:     syntax,
 			Started:    started,
 			Completed:  completed,
 		}
@@ -397,6 +411,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 
 	state := &TutorialState{
 		Catalog:  catalog,
+		Syntax:   c.lessonSyntaxLocked(),
 		ReturnTo: retName,
 	}
 
@@ -530,6 +545,7 @@ func cloneProgress(p tutorial.Progress) tutorial.Progress {
 	out := tutorial.Progress{
 		Version:  p.Version,
 		ReturnTo: p.ReturnTo,
+		Syntax:   p.Syntax,
 		Lessons:  make(map[string]tutorial.LessonProgress, len(p.Lessons)),
 	}
 	for k, lp := range p.Lessons {

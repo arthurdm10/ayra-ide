@@ -38,6 +38,8 @@ type LearnPanel struct {
 	resetShown      bool // the last layout drew all of the reset button's row
 
 	btnBackToFolder widget.Clickable
+	btnGAS          widget.Clickable
+	btnNASM         widget.Clickable
 	btnLessons      widget.Clickable
 	btnRunTests     widget.Clickable
 	btnHint         widget.Clickable
@@ -143,18 +145,20 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 	if lp.btnBackToFolder.Clicked(gtx) {
 		ctrl.LessonReturn()
 	}
+	if lp.btnGAS.Clicked(gtx) {
+		ctrl.SetLessonSyntax("gas")
+	}
+	if lp.btnNASM.Clicked(gtx) {
+		ctrl.SetLessonSyntax("nasm")
+	}
 
 	for len(lp.cardBtns) < len(ts.Catalog) {
 		lp.cardBtns = append(lp.cardBtns, widget.Clickable{})
 	}
 	for i, card := range ts.Catalog {
 		if lp.cardBtns[i].Clicked(gtx) {
-			syntax := "gas"
-			if len(card.Syntaxes) > 0 {
-				syntax = card.Syntaxes[0]
-			}
 			lp.showCatalog = false
-			ctrl.StartLesson(card.PackID, card.ID, syntax)
+			ctrl.StartLesson(card.PackID, card.ID, card.Syntax)
 		}
 	}
 
@@ -168,6 +172,9 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 			})
 		})
 	}
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return lp.layoutSyntaxChoice(gtx, th, ts.Syntax)
+	})
 	for i := range ts.Catalog {
 		card := ts.Catalog[i]
 		btn := &lp.cardBtns[i]
@@ -182,6 +189,29 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 	}
 
 	return lp.layoutRowList(gtx, th, rows)
+}
+
+// layoutSyntaxChoice draws the assembler whose version of the lessons the cards
+// below it open.
+func (lp *LearnPanel) layoutSyntaxChoice(gtx layout.Context, th *uitheme.ResolvedTheme, syntax string) layout.Dimensions {
+	p := th.Palette
+	return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := th.Label(config.SectionWorkspace, font.Normal, "Assembler")
+				l.Color = p.TextMuted
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnGAS, "GAS", p.Accent, syntax == "gas")
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnNASM, "NASM", p.Accent, syntax == "nasm")
+			}),
+		)
+	})
 }
 
 // packHeading returns the pack title to draw above catalog[i], or "" when the
@@ -217,10 +247,7 @@ func (lp *LearnPanel) layoutCatalogCard(gtx layout.Context, th *uitheme.Resolved
 		statusBadge = "In progress"
 		statusColor = p.Accent
 	}
-	meta := card.Difficulty
-	if len(card.Syntaxes) > 0 {
-		meta += " · " + strings.ToUpper(strings.Join(card.Syntaxes, ", "))
-	}
+	meta := card.Difficulty + " · " + strings.ToUpper(card.Syntax)
 
 	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,

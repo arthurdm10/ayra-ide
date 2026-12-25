@@ -1,0 +1,9 @@
+{
+  "replace": [
+    ["Both versions are in explore.s. GCC writes QWORD PTR in front of a memory operand to say that it means 8 bytes. DWORD PTR is 4 bytes and BYTE PTR is one.", "Both versions are in explore.s, rewritten for NASM. GCC writes QWORD PTR in front of a memory operand to say that it means 8 bytes. NASM writes qword. Likewise, dword is 4 bytes and byte is one."],
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["mov QWORD PTR [rbp-24], rdi", "mov qword [rbp-24], rdi"],
+    ["mov QWORD PTR [rbp-32], rsi", "mov qword [rbp-32], rsi"]
+  ]
+}

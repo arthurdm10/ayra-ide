@@ -1,0 +1,5 @@
+{
+  "replace": [
+    ["main.s", "main.asm"]
+  ]
+}

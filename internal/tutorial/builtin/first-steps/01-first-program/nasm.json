@@ -1,0 +1,35 @@
+{
+  "replace": [
+    ["Then delete the three instructions under _start, so the program has no exit call, and press Run again.", "Then put 42 back, delete the line with syscall, so the program never asks the kernel to end it, and press Run again."],
+    ["Put the three lines back before you go on", "Put the line back before you go on"],
+    ["A directive starts with a dot and is an instruction to the assembler itself.", "A directive, such as section or global, is an instruction to the assembler itself."],
+    [".intel_syntax noprefix\n```\n\nThis directive picks the notation. With it, an instruction names its destination first, so mov rax, 60 means \"put 60 in rax\".", "default rel\n```\n\nThis directive is about how a program finds its data in memory. This one has no data, so the line makes no difference here. Lesson 5 comes back to it."],
+    ["The .global line makes", "The global line makes"],
+    ["A program cannot end on its own.", "An instruction names its destination first, so mov rax, 60 means \"put 60 in rax\".\n\nA program cannot end on its own."],
+    ["Text after a # is a comment.", "Text after a ; is a comment."],
+    ["main.s:8: Error: no such instruction: `mvo rax,60'", "main.asm:8: error: instruction expected, found `mvo rax'"],
+    ["It quotes the whole instruction, not only the bad word, so you still have to work out which part is wrong.", "It quotes the start of the line, not only the bad word, so you still have to work out which part is wrong. Older versions of NASM only say that they expected an instruction."],
+    ["as -o main.o main.s\n", "nasm -f elf64 main.asm\n"],
+    ["The assembler, as, translates your text into machine code and writes it to an object file.", "The assembler, nasm, translates your text into machine code and writes it to an object file, main.o. The option -f elf64 picks the format that Linux uses."],
+    [".section .text", "section .text"],
+    [".global _start", "global _start"]
+  ],
+  "sources": [
+    {
+      "title": "NASM Manual: Layout of a NASM Source Line",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Labels, directives and comments in NASM."
+    },
+    {
+      "title": "NASM Manual: The -f Option: Output File Format",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm02.html#section-2.1.2",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The command line that makes an object file for Linux."
+    }
+  ]
+}

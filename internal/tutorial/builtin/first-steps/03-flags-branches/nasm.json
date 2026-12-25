@@ -1,0 +1,12 @@
+{
+  "replace": [
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["    cmp rax, rbx   # rax - rbx", "    cmp rax, rbx   ; rax - rbx"],
+    ["    test rax, rax  # rax AND rax", "    test rax, rax  ; rax AND rax"],
+    ["    cmp rax, rbx       # 7 - 7", "    cmp rax, rbx       ; 7 - 7"],
+    ["    cmp rax, rbx       # 5 - 7", "    cmp rax, rbx       ; 5 - 7"],
+    ["    jne different  # to the else", "    jne different  ; to the else"],
+    ["    jmp finished   # skip else", "    jmp finished   ; skip else"]
+  ]
+}

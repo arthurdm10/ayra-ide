@@ -1,0 +1,23 @@
+{
+  "replace": [
+    ["The directive .balign 8 adds bytes until the address is a multiple of 8.", "The line align 8, db 0 adds zero bytes until the address is a multiple of 8. Without the db 0, NASM fills the gap with 0x90, the code of an instruction that does nothing."],
+    ["The .balign lines", "The align lines"],
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["[rip + four]", "[rel four]"],
+    [".byte 0x12, 0x34, 0x56, 0x78", "db 0x12, 0x34, 0x56, 0x78"],
+    [".balign 8", "align 8"],
+    ["    .byte 7", "    db 7"],
+    ["    .quad 1000", "    dq 1000"]
+  ],
+  "sources": [
+    {
+      "title": "NASM Manual: ALIGN and ALIGNB: Code and Data Alignment",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm06.html#section-6.15.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Padding up to a multiple of a number, and the byte that fills the gap."
+    }
+  ]
+}

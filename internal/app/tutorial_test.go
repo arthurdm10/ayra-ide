@@ -180,6 +180,37 @@ func TestStartLessonWinsOverOlderFolderLoad(t *testing.T) {
 	require.NotEqual(t, other, snap.WorkspaceRoot, "older OpenFolder replaced lesson")
 }
 
+func TestLessonSyntaxHasItsOwnProgress(t *testing.T) {
+	progPath := filepath.Join(t.TempDir(), "progress.json")
+	ctrl, _ := newTutorialController(t, filepath.Join(t.TempDir(), "lessons"), progPath, 0, &fakeDebugEngine{available: true})
+	startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
+	ctrl.LessonGoto(1)
+	require.True(t, ctrl.Snapshot().Tutorial.Catalog[0].Started)
+
+	ctrl.SetLessonSyntax("nasm")
+	ts := ctrl.Snapshot().Tutorial
+	assert.Equal(t, "nasm", ts.Syntax)
+	assert.Equal(t, "nasm", ts.Catalog[0].Syntax)
+	assert.False(t, ts.Catalog[0].Started, "the NASM version was not started")
+	require.NotNil(t, ts.Active)
+	assert.Equal(t, "gas", ts.Active.Syntax, "the open lesson stays")
+
+	ctrl.SetLessonSyntax("masm")
+	assert.Equal(t, "nasm", ctrl.Snapshot().Tutorial.Syntax)
+	waitUntil(t, 2*time.Second, "choice saved", func() bool {
+		p, _ := tutorial.LoadProgress(progPath)
+		return p.Syntax == "nasm"
+	})
+
+	s := startLessonAndWait(t, ctrl, "first-steps", "first-program", "nasm")
+	assert.Equal(t, "main.asm", s.Tutorial.Active.EntryFile)
+	var body strings.Builder
+	for _, b := range s.Tutorial.Active.Body {
+		body.WriteString(b.Text + "\n")
+	}
+	assert.Contains(t, body.String(), "default rel")
+}
+
 func TestLessonReturn(t *testing.T) {
 	dir := t.TempDir()
 	lessonsDir := filepath.Join(dir, "lessons")

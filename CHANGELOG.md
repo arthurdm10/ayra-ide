@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **NASM versions of all 48 lessons.** The **Assembler** buttons above the lesson list switch between GAS and NASM, and the choice is remembered. Programs, solutions, hints and pages follow it, and each version keeps its own progress.
 - **Floating point and SIMD**, a seventh lesson pack in the Learn tab: "Numbers with a fraction", "Comparing decimals", "Four numbers at once" and "Comparing 16 bytes", then practice exercises on darts, ages on other planets and the Hamming distance of two DNA strands.
 - **Reading compiled code**, a sixth lesson pack in the Learn tab: "One function, two versions", "AT&T syntax", "Hidden branches" and "Division without div", then three puzzles in which you find the input that a compiled function accepts.
 - **Talking to Linux**, a fifth lesson pack in the Learn tab: "When a call fails", "Reading input", "Files" and "Program arguments", then three practice exercises adapted from Exercism: Two-fer, a rotational cipher and run-length encoding.

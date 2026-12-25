@@ -40,7 +40,7 @@
 
 ### 1. GDB/MI (what was actually verified)
 
-Originally observed on GNU GDB 18.1 only, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Since 2026-12-21 the integration tests also run in containers on GDB 12.1 to 18.1 (`make gdb-matrix`: Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and NASM-built binaries are tested. NASM 2.15 writes no `%include` line table, so breakpoints in include files need NASM 2.16 or newer. Each remaining open item is a gate below.
+Originally observed on GNU GDB 18.1 only, against one GAS-built static non-PIE `_start` binary (plus a PIE copy). Since 2026-12-21 the integration tests also run in containers on GDB 12.1 to 18.1 (`make gdb-matrix`: Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and NASM-built binaries are tested. NASM 2.15 writes no usable `%include` line table, so breakpoints in include files need NASM 2.16 or newer. Each remaining open item is a gate below.
 
 * **Never scrape GDB CLI text.** Launch with `-i=mi3` (or `mi2` plus `-fix-multi-location-breakpoint-output`); avoid `mi4`, which GDB 12 lacks. The engine launches `mi3` and sets `mi-async on`, so no `mi2` fix is needed.
 * **Startup commands before running:** `-gdb-set style enabled off` (GDB 17+ puts emoji/ANSI in `^error`), `debuginfod enabled off` (`starti` otherwise triggers a prompt), `confirm off`, `pagination off` (these two are standard but were not tested), `disassembly-flavor intel|att`, and `-inferior-tty-set <pty>` (keeps program stdin/stdout, including NUL bytes, out of the MI stream). Probe `-list-features` rather than assuming `[research]`. Milestone 3a deliberately does not probe it (plan deviation 3): no M3a behavior depends on a feature flag, so add the probe with the first feature that does.
@@ -73,7 +73,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 
 | Gate | Blocks | Why it is open |
 | --- | --- | --- |
-| ~~NASM `-g -F dwarf` line tables and `%include` resolve under GDB~~ | Any NASM debugging claim (M3a) | **Closed 2026-12-21.** Source-line breakpoints in `%include` files verified on GDB 12–18 (`TestGDBEngineBreakpointInIncludeFile`, clean and dirty builds), with NASM 2.16.01 or newer. NASM 2.15.05 (Ubuntu 22.04's package) emits no line table for `%include` files, so breakpoints there fail with `No source file named lib.inc`; NASM debugging needs 2.16 or newer for include files. |
+| ~~NASM `-g -F dwarf` line tables and `%include` resolve under GDB~~ | Any NASM debugging claim (M3a) | **Closed 2026-12-21.** Source-line breakpoints in `%include` files verified on GDB 12–18 (`TestGDBEngineBreakpointInIncludeFile`, clean and dirty builds), with NASM 2.16.01 or newer. NASM 2.15.05 (Ubuntu 22.04's package) emits no line table for `%include` files, so breakpoints there fail with `No source file named lib.inc`; NASM debugging needs 2.16 or newer for include files. Its line numbers in the main file were unusable too, and since 2026-12-25 the IDE corrects them after assembling. |
 | ~~Startup sequence executed on GDB 12–17 (`make gdb-matrix`)~~ | M3a engine | **Closed 2026-12-21.** All GDB integration tests pass with no skips on 12.1 (`ubuntu:22.04`), 13.1 (`debian:bookworm`), 14.1 (`alpine:3.19`), 15.1 (`ubuntu:24.04`), 16.3 (`debian:trixie`), 17.1 (`fedora:42`) and 18.1 (`archlinux:latest`). No gap majors. |
 | ~~Shadow-call-stack spike~~ | Step Out (M4), ABI checker (M9) | **Closed 2026-12-21.** Verified across GAS and NASM nested calls with mid-body `push` (no CFI) in `TestGDBEngineStepOutGASAndNASM`. `-exec-finish` is primary when unwinding succeeds; the single-step shadow call stack handles frameless callees; `Continue` and `Run to Cursor` invalidate the shadow stack cleanly and fall back to disabled-with-reason. |
 | ~~gvcode inlay spike~~ | History inlays (M8) | **Closed 2026-12-21.** gvcode v0.8.2 has no inlay decoration API, so the end-of-line history inlays are painted as clipped overlays right after `Editor.Layout`, anchored with `TextView.RuneCoords` and the visible paragraphs `CoverageGutter` caches each frame (no fork). A line whose text runs past the editor edge shows no inlay rather than a clipped one; see `docs/tech-debt.md`. |
@@ -248,6 +248,11 @@ Depends only on Milestone 20. Plan: [2026-12-25-remaining-levels.md](../plans/20
 ### Milestone 22: Floating point and SIMD `[complete 2026-12-25]`
 Depends only on Milestone 21. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md), which this completes.
 * **A seventh lesson pack:** four small lessons on doubles and conversions, comparing doubles, four integers at once, and comparing 16 bytes of text, then three practice exercises adapted from Exercism. Only SSE and SSE2 instructions, so every x86-64 processor can run them.
+
+### Milestone 23: NASM lessons `[complete 2026-12-25]`
+Depends only on Milestone 22.
+* **Every lesson for NASM as well:** the learner chooses GAS or NASM above the lesson list. A `nasm/` folder holds the programs, and `nasm.json` lists the words of the shared pages that differ; the loader rejects an entry that no longer matches. A test completes every lesson in the debugger with both assemblers and compares the values it is asked to predict.
+* **Two fixes found on the way:** a breakpoint on a line with a NASM `io64` macro stops there, and breakpoints work in programs built with NASM 2.15.
 
 ---
 

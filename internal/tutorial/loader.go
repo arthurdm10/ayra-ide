@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"embed"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -118,54 +119,130 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 		return Lesson{}, err
 	}
 
-	seenSteps := make(map[string]bool, len(l.Steps))
-	for i := range l.Steps {
-		s := &l.Steps[i]
+	for i := range l.Variants {
+		v := &l.Variants[i]
+		text, err := loadVariantText(fsys, path.Join(lessonDir, v.Syntax+".json"))
+		if err != nil {
+			return Lesson{}, err
+		}
+		v.Sources = slices.Concat(l.Sources, text.Sources)
+		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, text.Replace); err != nil {
+			return Lesson{}, err
+		}
+	}
+	l.Steps = l.Variants[0].Steps
+	return l, nil
+}
+
+func loadVariantText(fsys fs.FS, textPath string) (variantText, error) {
+	var text variantText
+	data, err := fs.ReadFile(fsys, textPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return text, nil
+	}
+	if err != nil {
+		return text, fmt.Errorf("%s: %w", textPath, err)
+	}
+	if err := json.Unmarshal(data, &text, json.RejectUnknownMembers(true)); err != nil {
+		return text, fmt.Errorf("%s: %w", textPath, err)
+	}
+	if len(text.Sources) > 0 {
+		if err := validateSources(textPath, text.Sources); err != nil {
+			return text, err
+		}
+	}
+	return text, nil
+}
+
+// loadSteps returns a copy of steps worded for v, with their pages loaded and
+// everything they refer to checked against v's files.
+func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step, replace [][2]string) ([]Step, error) {
+	used := make([]bool, len(replace))
+	reword := func(s *string) {
+		for i, r := range replace {
+			if r[0] != "" && strings.Contains(*s, r[0]) {
+				used[i] = true
+				*s = strings.ReplaceAll(*s, r[0], r[1])
+			}
+		}
+	}
+	rewordAnchor := func(a *Anchor) *Anchor {
+		if a == nil {
+			return nil
+		}
+		b := *a
+		reword(&b.File)
+		return &b
+	}
+
+	steps = slices.Clone(steps)
+	seenSteps := make(map[string]bool, len(steps))
+	for i := range steps {
+		s := &steps[i]
 		if strings.TrimSpace(s.ID) == "" {
-			return Lesson{}, fmt.Errorf("%s: steps[%d].id: must not be empty", lessonPath, i)
+			return nil, fmt.Errorf("%s: steps[%d].id: must not be empty", lessonPath, i)
 		}
 		if seenSteps[s.ID] {
-			return Lesson{}, fmt.Errorf("%s: steps[%d].id: duplicate step id %q", lessonPath, i, s.ID)
+			return nil, fmt.Errorf("%s: steps[%d].id: duplicate step id %q", lessonPath, i, s.ID)
 		}
 		seenSteps[s.ID] = true
 		if !isCleanRelative(s.BodyFile) {
-			return Lesson{}, fmt.Errorf("%s: steps[%d].body_file: invalid path %q", lessonPath, i, s.BodyFile)
+			return nil, fmt.Errorf("%s: steps[%d].body_file: invalid path %q", lessonPath, i, s.BodyFile)
 		}
-		bodyPath := path.Join(lessonDir, s.BodyFile)
-		bodyBytes, err := fs.ReadFile(fsys, bodyPath)
+		bodyBytes, err := fs.ReadFile(fsys, path.Join(lessonDir, s.BodyFile))
 		if err != nil {
-			return Lesson{}, fmt.Errorf("%s: steps[%d].body_file: %w", lessonPath, i, err)
+			return nil, fmt.Errorf("%s: steps[%d].body_file: %w", lessonPath, i, err)
 		}
-		s.Body = parseBodyBlocks(string(bodyBytes))
+		body := string(bodyBytes)
+		reword(&body)
+		s.Body = parseBodyBlocks(body)
+		reword(&s.Title)
+		s.Hints = slices.Clone(s.Hints)
+		for j := range s.Hints {
+			reword(&s.Hints[j])
+		}
 
 		switch s.FocusTarget {
 		case "", "editor", "registers", "stack", "memory", "console":
 		default:
-			return Lesson{}, fmt.Errorf("%s: steps[%d].focus_target: invalid value %q", lessonPath, i, s.FocusTarget)
+			return nil, fmt.Errorf("%s: steps[%d].focus_target: invalid value %q", lessonPath, i, s.FocusTarget)
 		}
 
-		for j, a := range s.Highlights {
-			if err := validateAnchor(lessonPath, lessonDir, variants, fmt.Sprintf("steps[%d].highlights[%d]", i, j), a); err != nil {
-				return Lesson{}, err
+		s.Highlights = slices.Clone(s.Highlights)
+		for j := range s.Highlights {
+			a := &s.Highlights[j]
+			reword(&a.File)
+			if err := validateAnchor(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].highlights[%d]", i, j), *a); err != nil {
+				return nil, err
 			}
 		}
 
+		s.Objectives = slices.Clone(s.Objectives)
 		seenObjs := make(map[string]bool, len(s.Objectives))
 		for j := range s.Objectives {
-			o := s.Objectives[j]
+			o := &s.Objectives[j]
 			if strings.TrimSpace(o.ID) == "" {
-				return Lesson{}, fmt.Errorf("%s: steps[%d].objectives[%d].id: must not be empty", lessonPath, i, j)
+				return nil, fmt.Errorf("%s: steps[%d].objectives[%d].id: must not be empty", lessonPath, i, j)
 			}
 			if seenObjs[o.ID] {
-				return Lesson{}, fmt.Errorf("%s: steps[%d].objectives[%d].id: duplicate objective id %q", lessonPath, i, j, o.ID)
+				return nil, fmt.Errorf("%s: steps[%d].objectives[%d].id: duplicate objective id %q", lessonPath, i, j, o.ID)
 			}
 			seenObjs[o.ID] = true
-			if err := validateCheck(lessonPath, lessonDir, variants, fmt.Sprintf("steps[%d].objectives[%d].check", i, j), o.Check); err != nil {
-				return Lesson{}, err
+			reword(&o.Label)
+			c := &o.Check
+			for _, text := range []*string{&c.Expr, &c.Prompt, &c.Explain} {
+				reword(text)
+			}
+			c.Anchor, c.AskAt, c.RevealAt = rewordAnchor(c.Anchor), rewordAnchor(c.AskAt), rewordAnchor(c.RevealAt)
+			if err := validateCheck(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].objectives[%d].check", i, j), *c); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return l, nil
+	if i := slices.Index(used, false); i >= 0 {
+		return nil, fmt.Errorf("%s: replace[%d]: %q is not in the lesson", path.Join(lessonDir, v.Syntax+".json"), i, replace[i][0])
+	}
+	return steps, nil
 }
 
 func validateSources(lessonPath string, sources []Source) error {
@@ -254,6 +331,15 @@ func loadVariants(fsys fs.FS, lessonPath, lessonDir string) ([]Variant, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Test cases, data and notices are the same in every syntax, so a later
+		// variant holds only what differs and takes the rest from the first.
+		if len(variants) > 0 {
+			for name, data := range variants[0].Files {
+				if _, own := v.Files[name]; !own && name != ".asmide.json" && path.Ext(name) != ".s" {
+					v.Files[name] = data
+				}
+			}
+		}
 		projBytes, ok := v.Files[".asmide.json"]
 		if !ok {
 			return nil, fmt.Errorf("%s: missing %s/.asmide.json", lessonPath, syntax)
@@ -280,7 +366,7 @@ func loadVariants(fsys fs.FS, lessonPath, lessonDir string) ([]Variant, error) {
 	return variants, nil
 }
 
-func validateCheck(lessonPath, lessonDir string, variants []Variant, field string, c Check) error {
+func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Check) error {
 	switch c.Kind {
 	case "builds", "tests_pass":
 		return nil
@@ -293,13 +379,13 @@ func validateCheck(lessonPath, lessonDir string, variants []Variant, field strin
 		if c.Anchor == nil {
 			return fmt.Errorf("%s: %s.anchor: required for %s", lessonPath, field, c.Kind)
 		}
-		return validateAnchor(lessonPath, lessonDir, variants, field+".anchor", *c.Anchor)
+		return validateAnchor(lessonPath, lessonDir, v, field+".anchor", *c.Anchor)
 	case "stopped_expr":
 		if strings.TrimSpace(c.Expr) == "" {
 			return fmt.Errorf("%s: %s.expr: must not be empty", lessonPath, field)
 		}
 		if c.Anchor != nil {
-			return validateAnchor(lessonPath, lessonDir, variants, field+".anchor", *c.Anchor)
+			return validateAnchor(lessonPath, lessonDir, v, field+".anchor", *c.Anchor)
 		}
 		return nil
 	case "predict":
@@ -318,11 +404,11 @@ func validateCheck(lessonPath, lessonDir string, variants []Variant, field strin
 		default:
 			return fmt.Errorf("%s: %s.answer: invalid value %q (want \"value\" or \"branch\")", lessonPath, field, c.Answer)
 		}
-		if err := validateAnchor(lessonPath, lessonDir, variants, field+".ask_at", *c.AskAt); err != nil {
+		if err := validateAnchor(lessonPath, lessonDir, v, field+".ask_at", *c.AskAt); err != nil {
 			return err
 		}
 		if c.RevealAt != nil {
-			if err := validateAnchor(lessonPath, lessonDir, variants, field+".reveal_at", *c.RevealAt); err != nil {
+			if err := validateAnchor(lessonPath, lessonDir, v, field+".reveal_at", *c.RevealAt); err != nil {
 				return err
 			}
 		}
@@ -332,7 +418,7 @@ func validateCheck(lessonPath, lessonDir string, variants []Variant, field strin
 	}
 }
 
-func validateAnchor(lessonPath, lessonDir string, variants []Variant, field string, a Anchor) error {
+func validateAnchor(lessonPath, lessonDir string, v Variant, field string, a Anchor) error {
 	if a.Marker == "" && a.Label == "" && a.Line <= 0 {
 		return fmt.Errorf("%s: %s: anchor must set marker, label, or line", lessonPath, field)
 	}
@@ -340,26 +426,24 @@ func validateAnchor(lessonPath, lessonDir string, variants []Variant, field stri
 		return fmt.Errorf("%s: %s.file: invalid path %q", lessonPath, field, a.File)
 	}
 	desc := cmp.Or(a.Marker, a.Label, fmt.Sprintf("line %d", a.Line))
-	for _, v := range variants {
-		file := cmp.Or(a.File, v.EntryFile)
-		starter, ok := v.Files[file]
-		if !ok {
-			return fmt.Errorf("%s: %s: file %q missing in %s/%s", lessonPath, field, file, lessonDir, v.Syntax)
+	file := cmp.Or(a.File, v.EntryFile)
+	starter, ok := v.Files[file]
+	if !ok {
+		return fmt.Errorf("%s: %s: file %q missing in %s/%s", lessonPath, field, file, lessonDir, v.Syntax)
+	}
+	if _, found := resolveExplicit(a, file, string(starter), v.Syntax); !found {
+		return fmt.Errorf("%s: %s: %s not found in %s/%s/%s", lessonPath, field, desc, lessonDir, v.Syntax, file)
+	}
+	solBytes, hasSol := v.Solution[file]
+	if !hasSol {
+		solBytes = starter
+	}
+	if _, found := resolveExplicit(a, file, string(solBytes), v.Syntax); !found {
+		solName := file
+		if hasSol {
+			solName = "solution/" + file
 		}
-		if _, found := resolveExplicit(a, file, string(starter), v.Syntax); !found {
-			return fmt.Errorf("%s: %s: %s not found in %s/%s/%s", lessonPath, field, desc, lessonDir, v.Syntax, file)
-		}
-		solBytes, hasSol := v.Solution[file]
-		if !hasSol {
-			solBytes = starter
-		}
-		if _, found := resolveExplicit(a, file, string(solBytes), v.Syntax); !found {
-			solName := file
-			if hasSol {
-				solName = "solution/" + file
-			}
-			return fmt.Errorf("%s: %s: %s not found in %s/%s/%s", lessonPath, field, desc, lessonDir, v.Syntax, solName)
-		}
+		return fmt.Errorf("%s: %s: %s not found in %s/%s/%s", lessonPath, field, desc, lessonDir, v.Syntax, solName)
 	}
 	return nil
 }

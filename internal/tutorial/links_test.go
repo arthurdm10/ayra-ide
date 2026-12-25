@@ -5,6 +5,7 @@ package tutorial
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -52,7 +53,11 @@ func TestLessonLinks(t *testing.T) {
 	seen := make(map[string]bool)
 	var wg sync.WaitGroup
 	for _, l := range lessons {
-		for _, s := range l.Sources {
+		sources := l.Sources
+		for _, v := range l.Variants {
+			sources = slices.Concat(sources, v.Sources)
+		}
+		for _, s := range sources {
 			for _, u := range []string{s.URL, s.Archived} {
 				if u == "" || seen[u] {
 					continue

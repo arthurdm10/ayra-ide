@@ -80,7 +80,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 						BuildOK:     true,
 						BuiltSource: entrySrc,
 					}
-					for _, step := range l.Steps {
+					for _, step := range v.Steps {
 						for _, o := range step.Objectives {
 							if o.Check.Kind != "source_uses" {
 								continue

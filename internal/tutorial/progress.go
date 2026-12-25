@@ -38,6 +38,7 @@ type LessonProgress struct {
 type Progress struct {
 	Version  int                       `json:"version"`
 	ReturnTo string                    `json:"return_to,omitempty"`
+	Syntax   string                    `json:"syntax,omitempty"` // version of the lessons to list, "gas" when empty
 	Lessons  map[string]LessonProgress `json:"lessons,omitempty"`
 }
 

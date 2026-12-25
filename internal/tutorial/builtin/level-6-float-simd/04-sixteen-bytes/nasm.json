@@ -1,0 +1,8 @@
+{
+  "replace": [
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["[rip + letters]", "[rel letters]"],
+    ["byte ptr", "byte"]
+  ]
+}

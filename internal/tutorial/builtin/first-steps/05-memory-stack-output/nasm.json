@@ -1,0 +1,41 @@
+{
+  "replace": [
+    ["C strings end with a zero byte, which is what .asciz is for. This lesson passes lengths around instead, so .ascii is enough.", "The 10 is the code of a newline. C strings end with a zero byte, which is why one of the texts has a 0 after it. This lesson passes lengths around instead, so it needs no zero.\n\nIn .bss there are no values to write down. resb 64 reserves 64 bytes there."],
+    ["The form [rip + numbers] is how 64-bit code names its own data. You don't add", "The form [rel numbers] is how 64-bit code names its own data. rel is short for \"relative to rip\", the register with the address of the next instruction. The line default rel at the top of the file makes this the normal case, so [numbers] would mean the same. You don't add"],
+    ["Each .quad takes 8 bytes", "Each number after dq takes 8 bytes"],
+    ["with byte ptr for 1 byte or qword ptr for 8. If you leave it out, the assembler reports an ambiguous operand size.", "with byte for 1 byte or qword for 8. If you leave it out, NASM 2 reports that the operation size is not specified. NASM 3 may choose 1 byte without a word, so always write the size."],
+    ["The dot means the current address, so this is the distance from msg to the end of the text. The result is a constant, so use it without brackets. Write OFFSET msg_len for the count, because the Clang assembler reads a plain msg_len as an address in memory and the program crashes. With GAS both forms mean the number.", "The $ means the current address, so this is the distance from msg to the end of the text, and equ gives that number a name. It is a constant, so use it without brackets. With brackets, NASM would read from memory at the address 10, and the program would crash."],
+    ["OFFSET msg_len", "msg_len"],
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["[rip + numbers]", "[rel numbers]"],
+    ["[rip + value]", "[rel value]"],
+    ["[rip + msg]", "[rel msg]"],
+    ["byte ptr", "byte"],
+    ["qword ptr", "qword"],
+    [".quad 10, 20   # 8 bytes each", "dq 10, 20      ; 8 bytes each"],
+    [".byte 1, 2, 3  # 1 byte each", "db 1, 2, 3     ; 1 byte each"],
+    [".ascii \"Hi\\n\"  # 3 bytes", "db \"Hi\", 10    ; 3 bytes"],
+    [".asciz \"Hi\\n\"  # 3 and a zero", "db \"Hi\", 10, 0 ; 3 and a zero"],
+    [".space 64      # 64 zero bytes", "times 64 db 0  ; 64 zero bytes"],
+    ["msg_len = . - msg", "msg_len equ $ - msg"]
+  ],
+  "sources": [
+    {
+      "title": "NASM Manual: Pseudo-Instructions",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.2",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The db, dq, resb, times and equ lines."
+    },
+    {
+      "title": "NASM Manual: REL, ABS: RIP-relative addressing",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm08.html#section-8.2.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "What default rel does to an address in brackets."
+    }
+  ]
+}

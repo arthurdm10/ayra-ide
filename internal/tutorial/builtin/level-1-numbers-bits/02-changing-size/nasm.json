@@ -1,0 +1,10 @@
+{
+  "replace": [
+    ["Don't forget byte ptr.", "Don't forget to write byte in front of the address."],
+    ["explore.s", "explore.asm"],
+    ["main.s", "main.asm"],
+    ["[rip+small]", "[rel small]"],
+    ["[rip + small]", "[rel small]"],
+    ["byte ptr", "byte"]
+  ]
+}

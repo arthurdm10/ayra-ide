@@ -1,0 +1,11 @@
+{
+  "replace": [
+    ["    dec rcx    # one trip fewer", "    dec rcx    ; one trip fewer"],
+    ["    jnz again  # again if not 0", "    jnz again  ; again if not 0"],
+    ["    # the body goes here", "    ; the body goes here"],
+    ["    mov rcx, 0    # i = 0", "    mov rcx, 0    ; i = 0"],
+    ["    cmp rcx, rdx  # rdx = limit", "    cmp rcx, rdx  ; rdx = limit"],
+    ["    jge after     # i >= limit", "    jge after     ; i >= limit"],
+    ["    add rcx, 1    # i++", "    add rcx, 1    ; i++"]
+  ]
+}

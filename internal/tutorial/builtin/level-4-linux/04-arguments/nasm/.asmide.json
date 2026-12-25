@@ -1,0 +1,9 @@
+{
+  "assembler": "nasm",
+  "entry_file": "main.asm",
+  "args": [
+    "12",
+    "-7",
+    "30"
+  ]
+}

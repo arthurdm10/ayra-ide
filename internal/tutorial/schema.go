@@ -93,6 +93,18 @@ type Variant struct {
 	EntryFile string            // from the variant's .asmide.json
 	Files     map[string][]byte // starter files, .asmide.json and tests/ included, solution/ excluded
 	Solution  map[string][]byte // files under solution/, relative to it
+	Steps     []Step            // the lesson's steps, worded for this syntax
+	Sources   []Source          // the lesson's sources, plus those of this syntax
+}
+
+// variantText is the optional <syntax>.json next to lesson.json. Lessons are
+// written once, for GAS, and it lists what reads differently in another syntax.
+type variantText struct {
+	// Replace holds {old, new} pairs, applied in order to every text and file
+	// name of the steps. A pair that matches nothing is an error, so a changed
+	// page cannot leave the other syntax behind.
+	Replace [][2]string `json:"replace"`
+	Sources []Source    `json:"sources,omitempty"`
 }
 
 // Block is one rendered unit of a step body: either a prose paragraph or a
