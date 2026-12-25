@@ -124,6 +124,7 @@ func (p *asmTriggerPolicy) ShouldCancel(_ gvcode.Trigger, kind gvcode.Completion
 type asmCompletor struct {
 	shell  *Shell
 	policy *asmTriggerPolicy
+	manual bool // the current list was opened with Ctrl+Space, not by typing
 }
 
 func (c *asmCompletor) Trigger() gvcode.Trigger {
@@ -136,6 +137,7 @@ func (c *asmCompletor) Trigger() gvcode.Trigger {
 }
 
 func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.CompletionCandidate {
+	c.manual = ctx.Input == ""
 	s := c.shell
 	rng := c.policy.PrefixRange(c.Trigger(), gvcode.AutoTrigger, ctx)
 	runes := []rune(s.editor.Text())
@@ -160,6 +162,9 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	return out
 }
 
+// FilterAndRank narrows candidates to those containing pattern. It returns none
+// when pattern is already a complete candidate, so that Enter starts a new line
+// after "push rbx" instead of accepting rbx. A list opened by hand stays.
 func (c *asmCompletor) FilterAndRank(pattern string, candidates []gvcode.CompletionCandidate) []gvcode.CompletionCandidate {
 	if pattern == "" {
 		return slices.Clone(candidates)
@@ -168,6 +173,9 @@ func (c *asmCompletor) FilterAndRank(pattern string, candidates []gvcode.Complet
 	out := make([]gvcode.CompletionCandidate, 0, len(candidates))
 	for _, cand := range candidates {
 		label := strings.ToLower(cand.Label)
+		if label == q && !c.manual {
+			return nil
+		}
 		if strings.HasPrefix(label, q) || strings.Contains(label, q) {
 			out = append(out, cand)
 		}
