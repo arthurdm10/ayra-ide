@@ -166,7 +166,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/lang/outline.go` (`codeLines`, `statements`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
 - **What was done (Milestone 16):** the source features read every `;`-separated statement and skip block comments that span lines, but they start a new statement on each line.
-- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
+- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
 - **Upgrade path:** let `statements` join such lines and map columns back to them.
 
 ## Run Through This Line re-runs the program
@@ -354,13 +354,6 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** `←Next`, `←Cont` and the reverse commands typed in the GDB console set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
 - **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
-
-## Include expansion reads a string that spans lines as code
-
-- **Where:** `internal/toolchain/include_expand.go` (`includeExpander.file`).
-- **What was done (Clang backend review):** each line is split with `lang.SplitClangStatements`, which knows whether a `/* */` comment is open but not whether a `"..."` string is. Clang accepts a string that spans lines, with a warning.
-- **Ceiling:** a line inside such a string that starts with `/*`, `.macro`, `.rept` or `.if` is counted as one. The includes after it are then left for Clang to read, which is correct but credits their code to the including file, or, if the count comes out even by accident, an include is expanded where it should not be.
-- **Upgrade path:** give `SplitClangStatements` the open quote as it has the open comment (`codeScanner.joinStrings` already reads such strings), and carry it across lines in `file`.
 
 ## The editor's own redo, undo and indent guess
 

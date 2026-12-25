@@ -145,6 +145,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Clang warning about a constant read as an address now also covers `lock` instructions, `~len`, a constant redefined from itself as in `len = len + 1`, one defined with a unary plus as in `end - +msg`, and constants defined after `. = 16`. An unfinished `.macro` without a name no longer causes warnings on label lines.
 - A source whose macros hand an argument on several times, so that it grows with each macro, can no longer make the IDE hang or run out of memory after a Clang build.
 - Building with Clang no longer fails with "unmatched .ifs or .elses" when a skipped `.if 0` block includes a file whose own conditional blocks do not pair up, and an include inside `.rept(2)`, written without a space, keeps its line numbers right.
+- Building with Clang keeps includes and line numbers right after a string that spans lines. A line of such a string that looked like the start of a comment, macro or conditional block used to be read as one.
 - With GAS, a `/` comment after a label, as in `a: / note`, is read as a comment.
 - Signature help no longer counts a comma inside a literal, as in `mov al, ','`, as the next operand.
 - With GAS or Clang, the text after a character without a closing quote, as in `movb $'a, buf(%rip) # note`, no longer counts as quoted. Rename changes the names there, Find References and the unused-label warning see them, Format Document tidies the operands and the comment, and `ASSERT`, `LOG` and `WATCH` comments work.

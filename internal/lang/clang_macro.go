@@ -97,7 +97,7 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 		used := *stmt
 		used.caller, used.args = at, bound
 		// An argument can hold a separator.
-		stmts, _ := SplitClangStatements(text, false)
+		stmts, _ := SplitClangStatements(text, ClangNothing)
 		for _, text := range stmts {
 			if s.inMacros++; s.inMacros > maxMacroStatements || s.argBytes > maxMacroArgBytes {
 				// The rest of the source must not become the body of a macro that

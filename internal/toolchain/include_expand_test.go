@@ -140,6 +140,18 @@ func TestExpandIncludes(t *testing.T) {
 			files: map[string]string{"main.s": ".include \"a.s\"\n", "a.s": ".ifdef X\nnop\n.endif\n"},
 			want:  "# 1 \"DIR/main.s\"\n# 1 \"DIR/a.s\"\n.ifdef X\nnop\n.endif\n# 2 \"DIR/main.s\"\n",
 		},
+		{
+			name: "after a string that spans lines",
+			files: map[string]string{
+				"main.s": ".ascii \"a\n/* x\n.macro m\n.if 1\nb\"\n.include \"a.s\"\nret\n", "a.s": "cld\n",
+			},
+			want: "# 1 \"DIR/main.s\"\n.ascii \"a\n/* x\n.macro m\n.if 1\nb\"\n# 1 \"DIR/a.s\"\ncld\n# 7 \"DIR/main.s\"\nret\n",
+		},
+		{
+			name:  "file that ends inside a string",
+			files: map[string]string{"main.s": ".include \"a.s\"\nret\n", "a.s": ".ascii \"a\n"},
+			want:  "# 1 \"DIR/main.s\"\n.include \"a.s\"\n# 2 \"DIR/main.s\"\nret\n",
+		},
 		// Clang skips these includes, so their text must not join the block.
 		{
 			name:  "skipped file that opens a conditional block",

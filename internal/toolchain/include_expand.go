@@ -82,7 +82,7 @@ func (e *includeExpander) mark(line int, path string) error {
 }
 
 // file writes the expansion of text, the contents of path. balanced is false
-// when the text ends inside a block comment, macro or repeat block, which
+// when the text ends inside a block comment, string, macro or repeat block, which
 // would swallow whatever is written after it, or when its conditional blocks
 // do not pair up: Clang does not read a file that is included where it skips.
 func (e *includeExpander) file(path, text string) (balanced bool, err error) {
@@ -90,9 +90,9 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 		return false, err
 	}
 	var (
-		inComment  bool
-		depth      int // open macro and repeat blocks
-		conds, low int // open conditional blocks, and the fewest there were
+		open       lang.ClangOpen // the comment or string that the lines read end inside
+		depth      int            // open macro and repeat blocks
+		conds, low int            // open conditional blocks, and the fewest there were
 		line       int
 		start, end int // the lines text[start:end] are read, not yet written
 	)
@@ -100,16 +100,17 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 		line++
 		end += len(raw)
 		var stmts []string
-		startsInComment := inComment
-		stmts, inComment = lang.SplitClangStatements(raw, inComment)
-		if inComment {
+		spans := open != lang.ClangNothing
+		stmts, open = lang.SplitClangStatements(raw, open)
+		if open != lang.ClangNothing {
 			continue
 		}
-		// A comment does not end a statement, so lines it spans are read as one.
+		// A comment or string does not end a statement, so lines it spans are
+		// read as one.
 		chunk := text[start:end]
 		start = end
-		if startsInComment {
-			stmts, _ = lang.SplitClangStatements(chunk, false)
+		if spans {
+			stmts, _ = lang.SplitClangStatements(chunk, lang.ClangNothing)
 		}
 
 		if depth == 0 && len(stmts) == 1 {
@@ -165,7 +166,7 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 	if err := e.write(text[start:]); err != nil {
 		return false, err
 	}
-	return depth == 0 && !inComment && conds == 0 && low == 0, nil
+	return depth == 0 && open == lang.ClangNothing && conds == 0 && low == 0, nil
 }
 
 // include writes the expansion of the file target names and reports whether it
