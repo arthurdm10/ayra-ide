@@ -120,6 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
 - Stepping no longer gets slower during a long debug session. After 60 steps each one took about 0.4 seconds.
+- The `Step target` badge of a lesson no longer covers the buttons of the panel it marks, such as Zebra and Copy in the registers or Clear in the Console. It has a row of its own above the panel.
 - Breakpoints, the trace, the paused line and the marks beside the code stay on their instruction when you add or delete lines above them, also while a program is being debugged. They used to keep their line number. Deleting a line removes its breakpoint, and a breakpoint on a line you added while debugging works from the next start.
 - A negative prediction in a lesson is shown as you typed it. "You predicted 18446744073709551607" is now "You predicted -9".
 - Enter starts a new line after a word you have typed in full, such as the register in `push rbx`. The completion popup used to stay open there and take the first Enter. `Ctrl+Space` still opens it.

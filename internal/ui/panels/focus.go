@@ -127,6 +127,11 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	if dimmed {
 		s.th = s.dimTh
 	}
+	callID, callout, isTarget := tutorialCalloutTarget(s.tutorialPtr)
+	isTarget = isTarget && callID == id
+	if isTarget {
+		w = s.calloutStrip(callout, w)
+	}
 	dims := w(gtx)
 	// A refreshState inside w may have installed a newer theme; keep it.
 	if dimmed && s.th == s.dimTh {
@@ -143,9 +148,8 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	}
 	if gtx.Focused(tag) || (s.th.DimUnfocused && id == s.lastPanel) {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)
-	} else if callID, label, ok := tutorialCalloutTarget(s.tutorialPtr); ok && callID == id && id != focused {
+	} else if isTarget && id != focused {
 		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(2), 1), s.th.Palette.Accent)
-		paintCalloutBadge(gtx, s.th, dims.Size, label)
 	}
 	return dims
 }

@@ -15,6 +15,7 @@ import (
 	"asm-ide/internal/debug"
 	"asm-ide/internal/tutorial"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/textstyle/decoration"
@@ -416,14 +417,57 @@ func TestPanelCallout(t *testing.T) {
 	}
 }
 
-func TestCalloutBadgeIsCompactUnderTightConstraints(t *testing.T) {
-	ts := newTestShell(t, nil)
-	gtx := newTestLayoutContext(&ts.ops, &ts.router, 700, 560)
-	gtx.Constraints.Min = image.Pt(700, 560)
-	gtx.Constraints.Max = image.Pt(700, 560)
+// The badge covers no button of the panel it marks, and a click on one works
+// although the press gives that panel the focus.
+func TestCalloutBadgeLeavesButtonsFree(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	s := ts.shell
+	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
+	waitUntilTrue(t, "lesson active", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial.Active != nil
+	})
+	ts.clickLabel("Learn", 0)
+	clearButton := func() image.Rectangle {
+		t.Helper()
+		nodes := map[input.SemanticID]input.SemanticNode{}
+		var n input.SemanticNode
+		for _, node := range ts.router.AppendSemantics(nil) {
+			nodes[node.ID] = node
+			if node.Desc.Label == "Clear" {
+				n = node
+			}
+		}
+		for n.ID != 0 && n.Desc.Gestures&input.ClickGesture == 0 {
+			n = nodes[n.ParentID]
+		}
+		if n.ID == 0 {
+			t.Fatalf("no Clear button in %q", labels(&ts.router))
+		}
+		return n.Desc.Bounds
+	}
 
-	dims := paintCalloutBadge(gtx, ts.shell.th, image.Pt(700, 560), "Step target")
-	if dims.Size.X <= 0 || dims.Size.X >= 250 || dims.Size.Y <= 0 || dims.Size.Y >= 60 {
-		t.Fatalf("callout badge size = %v, want compact pill smaller than 250x60", dims.Size)
+	ts.focus(s.editor)
+	without := clearButton() // the first step is about the editor
+	ts.ctrl.LessonGoto(1)    // about the console
+	ts.focus(s.editor)
+	before := clearButton()
+	if row := before.Min.Y - without.Min.Y; row <= 0 || row >= 60 {
+		t.Errorf("the badge moves the Clear button down by %d, want a compact row of its own", row)
+	}
+	if len(ts.ctrl.Snapshot().Logs) == 0 {
+		t.Fatal("nothing in the console to clear")
+	}
+	ts.heldFrames = 3
+	ts.clickLabel("Clear", 0)
+	ts.settle()
+	if logs := ts.ctrl.Snapshot().Logs; len(logs) != 0 {
+		t.Errorf("Clear did not work while the badge was shown: %q", logs)
+	}
+	if s.lastPanel != panelConsole {
+		t.Fatalf("focused panel = %v, want the console", s.lastPanel)
+	}
+	if after := clearButton(); after != before {
+		t.Errorf("Clear moved from %v to %v when the panel took the focus", before, after)
 	}
 }
