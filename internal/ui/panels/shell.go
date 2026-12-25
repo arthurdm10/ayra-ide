@@ -342,6 +342,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		gvcode.WithGutter(covGutter),
 		gvcode.WithGutter(listingGutter),
 		gvcode.WithGutterGap(unit.Dp(8)),
+		gvcode.WithQuotePairs(nil), // it would add a second closing quote
 	)
 
 	s := &Shell{

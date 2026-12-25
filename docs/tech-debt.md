@@ -44,6 +44,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** such a frame costs two editor layouts, and a gvcode release that renames the sources brings the fills back; `TestOccurrencesAreOutlined` fails then. The tint of a lesson's step line is also painted over its text.
 - **Upgrade path:** backgrounds painted under the text in gvcode, and a switch for its own highlights, or a fork through a `replace` directive.
 
+## Quotes are not closed automatically
+
+- **Where:** `internal/ui/panels/shell.go` (`NewShell`).
+- **What was done:** gvcode v0.8.2 adds a closing quote when you type an opening one, but takes the closing quote you type for another opening one, so `'a'` became `'a''`. Quote pairs are switched off; bracket pairs work and stay on.
+- **Ceiling:** you type both quotes yourself.
+- **Upgrade path:** a gvcode release that skips over the quote it added. Then remove `WithQuotePairs(nil)`; `TestTypedQuotesStayBalanced` shows whether it works.
+
 ## Steady caret is an overlay
 
 - **Where:** `internal/ui/panels/editor.go` (`paintSteadyCaret`), `internal/ui/components/primitives.go` (`TextField`, `SteadyCaretRect`).

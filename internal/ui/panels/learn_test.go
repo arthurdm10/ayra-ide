@@ -162,6 +162,48 @@ func TestLearnScrollsWithKeys(t *testing.T) {
 	}
 }
 
+func TestLearnOpensPagesAtTheTop(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	ts.shell.explorerSplit.Ratio = 0.20
+	ts.shell.explorer.OpenLearn()
+	ts.frame()
+	lp := &ts.shell.explorer.learn
+
+	lp.list.ScrollTo(3)
+	ts.frame()
+	inCatalog := lp.list.Position.First
+	if inCatalog == 0 {
+		t.Fatal("the lesson list did not scroll")
+	}
+	first := ts.ctrl.Snapshot().Tutorial.Catalog[0]
+	ts.ctrl.StartLesson(first.PackID, first.ID, "gas")
+	waitUntilTrue(t, "lesson open", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial.Active != nil
+	})
+	ts.frame()
+	if pos := lp.list.Position; pos.First != 0 || pos.Offset != 0 {
+		t.Errorf("lesson opened at row %d offset %d, want the top", pos.First, pos.Offset)
+	}
+
+	lp.list.ScrollTo(3)
+	ts.frame()
+	if lp.list.Position.First == 0 {
+		t.Fatal("the lesson page did not scroll")
+	}
+	ts.ctrl.LessonGoto(1)
+	ts.frame()
+	if pos := lp.list.Position; pos.First != 0 || pos.Offset != 0 {
+		t.Errorf("next step opened at row %d offset %d, want the top", pos.First, pos.Offset)
+	}
+
+	lp.showCatalog = true
+	ts.frame()
+	if got := lp.list.Position.First; got != inCatalog {
+		t.Errorf("lesson list came back at row %d, want %d", got, inCatalog)
+	}
+}
+
 func TestLearnRendersEveryStep(t *testing.T) {
 	for _, themeID := range config.ListThemes("") {
 		for _, scale := range []float32{1.0, 2.0} {

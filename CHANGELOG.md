@@ -115,6 +115,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Typing a character or a string such as `'a'` or `"text"` no longer leaves an extra quote after it. The editor still closes brackets for you, but not quotes.
+- A lesson step opens at the top of its page. It used to keep the scroll position of the page before it, so **Next** often opened a step partway down. **Lessons** goes back to where you were in the list.
 - Tables and code in the lessons fit the Learn panel at the default window size. The longer lines used to wrap, which broke up the columns.
 - Words are readable again when highlighted. The other places a register, a word or the selected text occurs, and the matches of Find, are outlined; the fill they had was painted over the letters.
 - Highlight boxes from the previous file no longer stay on the text of a file that has just been opened, for example after switching lessons.

@@ -28,6 +28,8 @@ import (
 type LearnPanel struct {
 	list        widget.List
 	showCatalog bool
+	page        learnPage
+	catalogPos  layout.Position // where the lesson list was when a lesson opened
 
 	resetArmed      bool
 	resetLessonName string
@@ -52,6 +54,29 @@ type LearnPanel struct {
 	btnPredTaken    widget.Clickable
 	btnPredNotTaken widget.Clickable
 	btnPredSubmit   widget.Clickable
+}
+
+// learnPage names what the panel shows: a step of a lesson, or the lesson list
+// when it is zero.
+type learnPage struct {
+	lesson string
+	step   int
+}
+
+// showPage starts a page other than the last one at its top. The lesson list
+// goes back to where it was.
+func (lp *LearnPanel) showPage(page learnPage) {
+	if page == lp.page {
+		return
+	}
+	if lp.page == (learnPage{}) {
+		lp.catalogPos = lp.list.Position
+	}
+	lp.page = page
+	lp.list.Position = layout.Position{}
+	if page == (learnPage{}) {
+		lp.list.Position = lp.catalogPos
+	}
 }
 
 // OpenLearn switches the Explorer sidebar to the Learn tab.
@@ -104,8 +129,10 @@ func (lp *LearnPanel) layout(gtx layout.Context, ctrl *app.Controller, th *uithe
 
 	lp.syncResetGuard(snap.Tutorial.Active)
 	if snap.Tutorial.Active == nil || lp.showCatalog {
+		lp.showPage(learnPage{})
 		return lp.layoutCatalog(gtx, ctrl, th, snap)
 	}
+	lp.showPage(learnPage{lesson: snap.Tutorial.Active.Title, step: snap.Tutorial.Active.Step})
 	return lp.layoutActive(gtx, ctrl, th, snap)
 }
 

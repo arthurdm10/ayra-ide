@@ -1397,3 +1397,22 @@ func TestConsoleFollowsNewOutputOnlyAtEnd(t *testing.T) {
 		t.Fatalf("short log position = %+v, want top-aligned", p)
 	}
 }
+
+// gvcode closes brackets as you type and skips over the one it added. For quotes
+// it adds one but never skips it, which leaves an extra quote, so that is off.
+func TestTypedQuotesStayBalanced(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.frame()
+	ts.focus(ts.shell.editor)
+	ts.frame()
+	const typed = `cmp al, 'a' "b" [c]`
+	ts.shell.editor.SetText("")
+	for _, r := range typed {
+		at, _ := ts.shell.editor.Selection()
+		ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: string(r)})
+		ts.frame()
+	}
+	if got := ts.shell.editor.Text(); got != typed {
+		t.Errorf("typed %q, editor holds %q", typed, got)
+	}
+}
