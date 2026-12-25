@@ -195,7 +195,9 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		}
 		body := string(bodyBytes)
 		reword(&body)
-		s.Body = parseBodyBlocks(body)
+		if s.Body, err = parseBodyBlocks(body, v.Syntax); err != nil {
+			return nil, fmt.Errorf("%s: steps[%d].body_file: %w", lessonPath, i, err)
+		}
 		reword(&s.Title)
 		s.Hints = slices.Clone(s.Hints)
 		for j := range s.Hints {
@@ -458,33 +460,56 @@ func isCleanRelative(p string) bool {
 	return true
 }
 
-func parseBodyBlocks(md string) []Block {
-	var blocks []Block
-	var para []string
-	var code []string
+// parseBodyBlocks splits a page into paragraphs and code blocks as syntax
+// reads it. A code block that differs between syntaxes is written twice: a
+// fence tagged gas directly followed by one tagged nasm in the same language.
+// Only the one for syntax is kept. A tagged fence without its partner is an
+// error, so one syntax cannot lose an example unnoticed.
+func parseBodyBlocks(md, syntax string) ([]Block, error) {
+	type taggedBlock struct {
+		Block
+		tag string
+	}
+	var blocks []taggedBlock
+	var para, code []string
+	var lang, tag string
 	inCode := false
 
 	flushPara := func() {
 		if len(para) == 0 {
 			return
 		}
-		blocks = append(blocks, Block{Code: false, Text: strings.Join(para, " ")})
+		blocks = append(blocks, taggedBlock{Block: Block{Text: strings.Join(para, " ")}})
 		para = nil
 	}
 	flushCode := func() {
-		blocks = append(blocks, Block{Code: true, Text: strings.Join(code, "\n")})
+		blocks = append(blocks, taggedBlock{Block: Block{Code: true, Lang: lang, Text: strings.Join(code, "\n")}, tag: tag})
 		code = nil
 	}
 
 	for raw := range strings.SplitSeq(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(raw)
-		if strings.HasPrefix(trimmed, "```") {
+		if info, isFence := strings.CutPrefix(trimmed, "```"); isFence {
 			if inCode {
 				flushCode()
 				inCode = false
-			} else {
-				flushPara()
-				inCode = true
+				continue
+			}
+			flushPara()
+			inCode = true
+			lang, tag = "", ""
+			words := strings.Fields(info)
+			if len(words) > 0 {
+				lang = words[0]
+			}
+			if len(words) > 1 {
+				tag = words[1]
+			}
+			if len(words) > 2 {
+				return nil, fmt.Errorf("fence %q: unexpected word %q", info, words[2])
+			}
+			if tag != "" && tag != "gas" && tag != "nasm" {
+				return nil, fmt.Errorf("fence %q: unknown tag %q (want gas or nasm)", info, tag)
 			}
 			continue
 		}
@@ -502,5 +527,25 @@ func parseBodyBlocks(md string) []Block {
 		flushCode()
 	}
 	flushPara()
-	return slices.Clip(blocks)
+
+	var out []Block
+	for i, b := range blocks {
+		switch b.tag {
+		case "gas":
+			if i+1 == len(blocks) || blocks[i+1].tag != "nasm" {
+				return nil, fmt.Errorf("the %s fence tagged gas needs one tagged nasm directly after it", b.Lang)
+			}
+			if next := blocks[i+1]; next.Lang != b.Lang {
+				return nil, fmt.Errorf("the fences tagged gas and nasm differ in language: %s and %s", b.Lang, next.Lang)
+			}
+		case "nasm":
+			if i == 0 || blocks[i-1].tag != "gas" {
+				return nil, fmt.Errorf("the %s fence tagged nasm needs one tagged gas directly before it", b.Lang)
+			}
+		}
+		if b.tag == "" || b.tag == syntax {
+			out = append(out, b.Block)
+		}
+	}
+	return slices.Clip(out), nil
 }

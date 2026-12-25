@@ -112,4 +112,7 @@ type variantText struct {
 type Block struct {
 	Code bool
 	Text string
+	// Lang is the language a code block's fence names, such as "asm" or "c".
+	// It lets tests find the examples that an assembler should accept.
+	Lang string
 }

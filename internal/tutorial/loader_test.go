@@ -150,6 +150,41 @@ func TestLoadGivesLessonsTheirPack(t *testing.T) {
 	}
 }
 
+func TestParseBodyBlocksPicksTaggedFence(t *testing.T) {
+	const md = "Intro.\n\n```asm gas\n.quad 5 # five\n```\n\n```asm nasm\ndq 5 ; five\n```\n\n```c\nlong x;\n```\n"
+	gas, err := parseBodyBlocks(md, "gas")
+	require.NoError(t, err)
+	nasm, err := parseBodyBlocks(md, "nasm")
+	require.NoError(t, err)
+	assert.Equal(t, []Block{
+		{Text: "Intro."},
+		{Code: true, Lang: "asm", Text: ".quad 5 # five"},
+		{Code: true, Lang: "c", Text: "long x;"},
+	}, gas)
+	assert.Equal(t, []Block{
+		{Text: "Intro."},
+		{Code: true, Lang: "asm", Text: "dq 5 ; five"},
+		{Code: true, Lang: "c", Text: "long x;"},
+	}, nasm)
+}
+
+func TestParseBodyBlocksRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ md, want string }{
+		"gas without nasm":    {"```asm gas\nx\n```\n", "nasm"},
+		"nasm without gas":    {"```asm nasm\nx\n```\n", "gas"},
+		"wrong order":         {"```asm nasm\nx\n```\n\n```asm gas\ny\n```\n", "gas"},
+		"prose between":       {"```asm gas\nx\n```\n\nText.\n\n```asm nasm\ny\n```\n", "nasm"},
+		"different languages": {"```asm gas\nx\n```\n\n```text nasm\ny\n```\n", "text"},
+		"unknown tag":         {"```asm att\nx\n```\n", "att"},
+		"three words":         {"```asm gas extra\nx\n```\n", "extra"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseBodyBlocks(tc.md, "gas")
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
 func minimalPackFS() fstest.MapFS {
 	return fstest.MapFS{
 		"builtin/demo/pack.json": &fstest.MapFile{Data: []byte(`{
@@ -387,6 +422,13 @@ func TestLoadRejects(t *testing.T) {
 				fs["builtin/demo/01-hello/nasm.json"] = &fstest.MapFile{Data: []byte(`{"replace": [["gone", "x"]]}`)}
 			},
 			wantFile: "nasm.json", wantField: "replace[0]",
+		},
+		{
+			name: "tagged fence without its partner",
+			mutate: func(fs fstest.MapFS) {
+				fs["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("```asm gas\nmov rax, 60\n```\n")}
+			},
+			wantFile: "lesson.json", wantField: "body_file",
 		},
 		{
 			name: "bad schema_version",
