@@ -23,10 +23,10 @@ size:
 ```
 
 ```asm nasm
-align 8
+align 8, db 0
 kind:
     db 7
-align 8
+align 8, db 0
 size:
     dq 1000
 ```
