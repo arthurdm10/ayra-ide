@@ -14,7 +14,7 @@ type expectedToken struct {
 func assertTokens(t *testing.T, src string, want []expectedToken) {
 	t.Helper()
 
-	got := lang.TokenizeX86(src)
+	got := lang.TokenizeX86(src, "")
 	runes := []rune(src)
 
 	// Verify structural invariants: in-bounds, non-empty, non-overlapping, ordered.
@@ -50,7 +50,7 @@ func assertTokens(t *testing.T, src string, want []expectedToken) {
 }
 
 func TestTokenizeX86_Empty(t *testing.T) {
-	got := lang.TokenizeX86("")
+	got := lang.TokenizeX86("", "")
 	if len(got) != 0 {
 		t.Fatalf("TokenizeX86(%q) returned %d tokens, want 0", "", len(got))
 	}
@@ -198,7 +198,7 @@ func TestTokenizeX86_UTF8RuneOffsets(t *testing.T) {
 	assertTokens(t, src, want)
 
 	// Explicitly verify rune offsets for tokens after multi-byte sequences.
-	got := lang.TokenizeX86(src)
+	got := lang.TokenizeX86(src, "")
 	// Line 1: `db "héllo 世界 🚀" ; café 日本語\n`
 	// Count runes before "mov":
 	wantMovStart := len([]rune("db \"héllo 世界 🚀\" ; café 日本語\n"))

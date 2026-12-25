@@ -98,7 +98,7 @@ func (c *Controller) TraceLine(src string, spec TraceSpec) error {
 	if src != "" && spec.DocID == c.ws.ActiveID() {
 		text = src
 	}
-	line, ok := lang.NextInstructionLine(text, spec.Line)
+	line, ok := lang.NextInstructionLine(text, spec.Line, string(c.currentAssemblerLocked()))
 	if !ok {
 		c.mu.Unlock()
 		return fmt.Errorf("no instruction at or below line %d", spec.Line)

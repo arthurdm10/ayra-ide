@@ -34,11 +34,14 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 		return true
 	}
 	src := p.shell.editor.Text()
-	if inAsmComment(src, ctx.Position.Runes) {
-		return false
-	}
+	assembler := string(p.shell.syntaxAsm)
 	runes := []rune(src)
 	pos := min(max(ctx.Position.Runes, 0), len(runes))
+	upToCaret := string(runes[:pos])
+	if lang.InComment(upToCaret, assembler) {
+		return false
+	}
+	inQuote := lang.HasUnclosedQuote(upToCaret, assembler)
 	lineStart := pos
 	for lineStart > 0 && runes[lineStart-1] != '\n' {
 		lineStart--
@@ -48,15 +51,15 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 	isIncludeLine := strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")
 	if isIncludeLine {
 		if ctx.Input == `"` || ctx.Input == "/" {
-			return lang.HasUnclosedQuote(before)
+			return inQuote
 		}
-		if !lang.HasUnclosedQuote(before) {
+		if !inQuote {
 			return false
 		}
 		r := []rune(ctx.Input)
 		return len(r) == 1 && (isAsmIdentStart(r[0]) || r[0] == '.' || r[0] == '_' || r[0] == '-')
 	}
-	if lang.HasUnclosedQuote(before) || ctx.Input == `"` {
+	if inQuote || ctx.Input == `"` {
 		return false
 	}
 	if ctx.Input == "." || ctx.Input == "%" || ctx.Input == "/" || ctx.Input == "_" {
@@ -84,7 +87,7 @@ func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTrig
 	}
 	before := string(runes[lineStart:pos])
 	beforeLower := strings.ToLower(before)
-	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && lang.HasUnclosedQuote(before) {
+	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && lang.HasUnclosedQuote(string(runes[:pos]), string(p.shell.syntaxAsm)) {
 		start := pos
 		for start > lineStart && runes[start-1] != '"' && runes[start-1] != '\'' {
 			start--
@@ -146,9 +149,7 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	prefix := string(runes[start:end])
 
 	idx := s.ctrl.WorkspaceIndex()
-	before := string(runes[:end])
-	before = before[strings.LastIndexByte(before, '\n')+1:]
-	items := idx.Complete(before, prefix, s.syntaxFlavor, string(s.syntaxAsm))
+	items := idx.Complete(s.loadedTabID, string(runes[:end]), prefix, s.syntaxFlavor)
 	out := make([]gvcode.CompletionCandidate, len(items))
 	for i, it := range items {
 		out[i] = gvcode.CompletionCandidate{
@@ -259,8 +260,8 @@ func (p *asmCompletionPopup) onConfirm(idx int) {
 	p.reset()
 	s := p.shell
 	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
-	s.rehighlight()
 	s.refreshSyntaxFlavor(s.syntaxAsm)
+	s.rehighlight()
 }
 
 func (p *asmCompletionPopup) Layout(gtx layout.Context, items []gvcode.CompletionCandidate) layout.Dimensions {
@@ -393,17 +394,6 @@ func completionKindColor(kind string, p config.Palette) color.NRGBA {
 	default:
 		return p.Accent
 	}
-}
-
-func inAsmComment(src string, runeOff int) bool {
-	runes := []rune(src)
-	pos := min(max(runeOff, 0), len(runes))
-	lineStart := pos
-	for lineStart > 0 && runes[lineStart-1] != '\n' {
-		lineStart--
-	}
-	before := string(runes[lineStart:pos])
-	return len(lang.StripComment(before)) < len(before)
 }
 
 func isAsmIdentStart(r rune) bool {

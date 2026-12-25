@@ -28,7 +28,7 @@ func TestTutorialDecorations(t *testing.T) {
 		{File: "other.s", Marker: "@m"},
 		{File: "main.s", Marker: "@missing"},
 	}
-	decs := tutorialDecorations(src, "main.s", anchors, p)
+	decs := tutorialDecorations(src, "main.s", "gas", anchors, p)
 	if len(decs) != 1 {
 		t.Fatalf("decs len = %d, want 1", len(decs))
 	}
@@ -39,9 +39,17 @@ func TestTutorialDecorations(t *testing.T) {
 
 	// Follows marker after an edit inserts lines above.
 	shifted := "\n\n" + src
-	decs2 := tutorialDecorations(shifted, "main.s", anchors, p)
+	decs2 := tutorialDecorations(shifted, "main.s", "gas", anchors, p)
 	if len(decs2) != 1 || decs2[0].Start <= d.Start {
 		t.Fatalf("shifted decoration did not follow marker: before=%+v after=%+v", d, decs2)
+	}
+
+	// The assembler, not the .s extension, says what is a comment.
+	separated := "nop; # @m\nmov eax, 1 ; @m\n"
+	gas := tutorialDecorations(separated, "main.s", "gas", anchors, p)
+	nasm := tutorialDecorations("mov eax, 7 # @m\nmov eax, 1 ; @m\n", "main.s", "nasm", anchors, p)
+	if len(gas) != 1 || gas[0].Start != 0 || len(nasm) != 1 || nasm[0].Start != 16 {
+		t.Fatalf("decorations = %+v (gas), %+v (nasm), want the first and the second line", gas, nasm)
 	}
 }
 

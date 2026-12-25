@@ -2,6 +2,7 @@ package lang
 
 import (
 	"cmp"
+	"iter"
 	"strings"
 	"unicode/utf8"
 )
@@ -67,132 +68,79 @@ type IncludeRef struct {
 
 // ExtractOutline scans src for sections, global/local labels, macros, and
 // numeric/constant definitions in both Intel/NASM and AT&T/GAS dialects.
-func ExtractOutline(docID, src string) []Symbol {
+// assembler decides how literals and comments are read; if it is "", docID's
+// extension does.
+func ExtractOutline(docID, src, assembler string) []Symbol {
 	if src == "" {
 		return nil
 	}
-	rules := quoteRulesOf(docID)
+	rules := dialectOf(assembler, docID)
 
 	var (
 		symbols       []Symbol
 		activeSection string
 		lastGlobal    string
 		prevComment   string
-		lineStartRune int
-		lineNum       int
 	)
 
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		lineNum++
-		lineRunes := utf8.RuneCountInString(rawLine)
-		trimmed := strings.TrimSpace(rawLine)
-
-		// Track comment-only lines so the next declaration can attach them.
-		if isCommentOnly(trimmed) {
-			prevComment = cleanCommentText(trimmed)
-			lineStartRune += lineRunes + 1
+	for ln := range codeLines(rules, src) {
+		attached := commentText(ln.comment, ln.block)
+		if ln.isBlank() {
+			// Remember a comment-only line so the next declaration can attach it.
+			// The lines of a block comment without text, such as " */", keep it, and
+			// so does the rest of a comment that may have begun beside code.
+			if !ln.goesOn && (attached != "" || !ln.block) {
+				prevComment = attached
+			}
 			continue
 		}
-
-		code, inlineComment := splitCodeAndComment(rawLine, rules)
-		codeTrim := strings.TrimSpace(code)
-		if codeTrim == "" {
-			prevComment = ""
-			lineStartRune += lineRunes + 1
-			continue
-		}
-
-		attachedComment := inlineComment
-		if attachedComment == "" {
-			attachedComment = prevComment
-		}
+		attached = cmp.Or(attached, prevComment)
 		prevComment = ""
 
-		// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
-		if secName, colOff, ok := parseSectionDirective(rawLine, code); ok {
-			activeSection = secName
-			start := lineStartRune + colOff
-			symbols = append(symbols, Symbol{
-				DocID:    docID,
-				Name:     secName,
-				Kind:     SymbolSection,
-				Section:  secName,
-				Line:     lineNum,
-				Col:      colOff + 1,
-				Start:    start,
-				End:      start + utf8.RuneCountInString(secName),
-				Comment:  attachedComment,
-				LineText: trimmed,
-			})
-			lineStartRune += lineRunes + 1
-			continue
-		}
-
-		// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
-		if name, colOff, ok := parseMacroDirective(rawLine, code); ok {
-			start := lineStartRune + colOff
-			symbols = append(symbols, Symbol{
-				DocID:    docID,
-				Name:     name,
-				Kind:     SymbolMacro,
-				Section:  activeSection,
-				Line:     lineNum,
-				Col:      colOff + 1,
-				Start:    start,
-				End:      start + utf8.RuneCountInString(name),
-				Comment:  attachedComment,
-				LineText: trimmed,
-			})
-			lineStartRune += lineRunes + 1
-			continue
-		}
-
-		// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
-		if name, colOff, ok := parseEquDirective(rawLine, code); ok {
-			start := lineStartRune + colOff
-			symbols = append(symbols, Symbol{
-				DocID:    docID,
-				Name:     name,
-				Kind:     SymbolEqu,
-				Section:  activeSection,
-				Line:     lineNum,
-				Col:      colOff + 1,
-				Start:    start,
-				End:      start + utf8.RuneCountInString(name),
-				Comment:  attachedComment,
-				LineText: trimmed,
-			})
-			lineStartRune += lineRunes + 1
-			continue
-		}
-
-		// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
-		if name, colOff, ok := parseLabelDef(code); ok {
-			kind := SymbolLabel
-			parent := ""
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@@") {
-				kind = SymbolLocalLabel
-				parent = lastGlobal
-			} else {
-				lastGlobal = name
+		for _, st := range ln.stmts {
+			// A label is followed by the rest of its statement, which can declare more.
+			for code, col, more := st.code, st.col, true; more; {
+				sym := Symbol{DocID: docID, Line: ln.num, Comment: attached, LineText: strings.TrimSpace(ln.raw)}
+				var (
+					colOff int
+					ok     bool
+				)
+				more = false
+				// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
+				// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
+				// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
+				// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
+				if sym.Name, colOff, ok = parseSectionDirective(code); ok {
+					sym.Kind = SymbolSection
+					activeSection = sym.Name
+				} else if sym.Name, colOff, ok = parseMacroDirective(code); ok {
+					sym.Kind = SymbolMacro
+				} else if sym.Name, colOff, ok = parseEquDirective(code); ok {
+					sym.Kind = SymbolEqu
+				} else if sym.Name, colOff, ok = parseLabelDef(code); ok {
+					more = true
+					if isLocalName(sym.Name) {
+						sym.Kind = SymbolLocalLabel
+						sym.Parent = lastGlobal
+					} else {
+						sym.Kind = SymbolLabel
+						lastGlobal = sym.Name
+					}
+				} else {
+					break
+				}
+				colOff += col
+				sym.Section = activeSection
+				sym.Col = colOff + 1
+				sym.Start = ln.start + colOff
+				sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
+				symbols = append(symbols, sym)
+				if more {
+					_, code, _ = strings.Cut(code, ":")
+					col = colOff + utf8.RuneCountInString(sym.Name) + 1
+				}
 			}
-			start := lineStartRune + colOff
-			symbols = append(symbols, Symbol{
-				DocID:    docID,
-				Name:     name,
-				Parent:   parent,
-				Kind:     kind,
-				Section:  activeSection,
-				Line:     lineNum,
-				Col:      colOff + 1,
-				Start:    start,
-				End:      start + utf8.RuneCountInString(name),
-				Comment:  attachedComment,
-				LineText: trimmed,
-			})
 		}
-
-		lineStartRune += lineRunes + 1
 	}
 
 	return symbols
@@ -200,21 +148,16 @@ func ExtractOutline(docID, src string) []Symbol {
 
 // ExtractIncludes scans src for GAS `.include "..."` and NASM `%include "..."`
 // / `%include '...'` directives, returning exact quote-interior rune offsets.
-func ExtractIncludes(docID, src string) []IncludeRef {
+// assembler decides how literals and comments are read, as in ExtractOutline.
+func ExtractIncludes(docID, src, assembler string) []IncludeRef {
 	if src == "" {
 		return nil
 	}
-	rules := quoteRulesOf(docID)
+	rules := dialectOf(assembler, docID)
 
-	var (
-		refs          []IncludeRef
-		lineStartRune int
-		lineNum       int
-	)
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		lineNum++
-		lineRunes := utf8.RuneCountInString(rawLine)
-		code, _ := splitCodeAndComment(rawLine, rules)
+	var refs []IncludeRef
+	for ln, st := range statements(rules, src) {
+		code := st.code
 		trimmed := strings.TrimLeft(code, " \t")
 		leadRunes := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 		lower := strings.ToLower(trimmed)
@@ -235,12 +178,12 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 				q := afterWS[0]
 				if closeIdx := strings.IndexByte(afterWS[1:], q); closeIdx > 0 {
 					target := afterWS[1 : 1+closeIdx]
-					colOff := leadRunes + kwLen + wsRunes + 1
-					start := lineStartRune + colOff
+					colOff := st.col + leadRunes + kwLen + wsRunes + 1
+					start := ln.start + colOff
 					refs = append(refs, IncludeRef{
 						DocID:  docID,
 						Target: target,
-						Line:   lineNum,
+						Line:   ln.num,
 						Col:    colOff + 1,
 						Start:  start,
 						End:    start + utf8.RuneCountInString(target),
@@ -248,43 +191,48 @@ func ExtractIncludes(docID, src string) []IncludeRef {
 				}
 			}
 		}
-		lineStartRune += lineRunes + 1
 	}
 	return refs
 }
 
-func isCommentOnly(trimmed string) bool {
-	return strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//")
-}
-
-func cleanCommentText(s string) string {
-	s = strings.TrimSpace(s)
+// commentText returns the text of comment, as found in codeLine.comment, without
+// its markers.
+func commentText(comment string, block bool) string {
+	if block {
+		return strings.Trim(comment, "/* \t\r")
+	}
+	s := strings.TrimSpace(comment)
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
+		return strings.TrimSpace(s[1:])
+	}
 	s = strings.TrimPrefix(s, "//")
 	s = strings.TrimPrefix(s, ";")
 	s = strings.TrimPrefix(s, "#")
 	return strings.TrimSpace(s)
 }
 
-// quoteRules says which dialect's literals a quoteScanner reads.
-type quoteRules uint8
+// dialect says how the assembler that builds a source reads its literals,
+// comments, statements and local labels, see dialectOf.
+type dialect uint8
 
 const (
-	quotesNeutral quoteRules = iota // the dialect is not known
-	quotesGAS                       // GAS and Clang
-	quotesNASM
+	dialectNeutral dialect = iota // no assembler given, and the name does not tell
+	dialectGAS                    // GAS and Clang
+	dialectNASM
 )
 
 // quoteScanner tracks string and character literals along one line: "...",
 // '...' and NASM's `...`. A backslash escapes the next rune inside a literal,
 // so GAS's \" does not end a string. NASM takes escapes only inside backticks,
 // so "C:\" is closed by its last quote there. In GAS a ' starts one character
-// or one escape, and the closing ' may be missing: 'a, '\n and even ” are
-// complete, so what follows them is code again. In NASM '...' is a string of
-// any length. The zero value, for an unknown dialect, assumes escapes
-// everywhere and '...' of any length: that only treats more text as quoted,
-// while the opposite guess would end a string early.
+// or one escape, and the closing ' may be missing: 'a and '\n are complete, so
+// what follows them is code again. In NASM '...' is a string of
+// any length. The zero value is for sources whose dialect neither an assembler
+// nor the name tells. It assumes escapes everywhere and '...' of any length:
+// that only treats more text as quoted, while the opposite guess would end a
+// string early.
 type quoteScanner struct {
-	rules    quoteRules
+	rules    dialect
 	quote    rune // the open literal's quote, or 0
 	esc      bool
 	mayClose bool // a GAS character has just ended, so a ' now belongs to it
@@ -295,7 +243,7 @@ type quoteScanner struct {
 func (q *quoteScanner) quoted(r rune) bool {
 	closing := q.mayClose && r == '\''
 	q.mayClose = false
-	character := q.rules == quotesGAS && q.quote == '\''
+	character := q.rules == dialectGAS && q.quote == '\''
 	switch {
 	case closing:
 	case q.quote == 0:
@@ -304,7 +252,7 @@ func (q *quoteScanner) quoted(r rune) bool {
 			return true
 		}
 		return false
-	case r == '\\' && !q.esc && (q.rules != quotesNASM || q.quote == '`'):
+	case r == '\\' && !q.esc && (q.rules != dialectNASM || q.quote == '`'):
 		q.esc = true
 	case character:
 		q.quote, q.esc, q.mayClose = 0, false, true
@@ -318,9 +266,9 @@ func (q *quoteScanner) quoted(r rune) bool {
 
 // maskLiterals replaces each character of the literals in s that start with one
 // of quotes by a 0. A character literal so becomes a number, as in GAS, whose
-// quoting rules it uses.
+// rules it uses.
 func maskLiterals(s, quotes string) string {
-	q := quoteScanner{rules: quotesGAS}
+	q := quoteScanner{rules: dialectGAS}
 	return strings.Map(func(r rune) rune {
 		quote := cmp.Or(q.quote, r)
 		if q.quoted(r) && strings.ContainsRune(quotes, quote) {
@@ -330,22 +278,340 @@ func maskLiterals(s, quotes string) string {
 	}, s)
 }
 
-// splitCodeAndComment splits line at its first comment marker (';', '#' or
-// "//") outside a literal.
-func splitCodeAndComment(line string, rules quoteRules) (code, comment string) {
-	q := quoteScanner{rules: rules}
-	for i, r := range line {
-		if q.quoted(r) {
-			continue
+// textClass is what a codeScanner takes one character for.
+type textClass uint8
+
+const (
+	textCode textClass = iota
+	textLiteral
+	textComment      // from its marker to the end of the line
+	textBlockComment // "/*", "*/" and all between, line ends included
+	textSeparator    // ends a statement
+)
+
+type blockState uint8
+
+const (
+	blockNone    blockState = iota
+	blockOpening            // the '*' of "/*" comes next
+	blockInside
+	blockClosing // the '/' of "*/" comes next
+)
+
+// codeScanner tells the code, literals, comments and statement separators of a
+// source apart. It is the only place that knows the comment and separator
+// markers of each dialect:
+//   - NASM: ';' starts a comment. '#', "//" and "/*" are code. A '\' that ends
+//     a line joins the next one to it, also inside a comment or literal.
+//   - GAS and Clang: '#' and "//" start a comment, as does a '/' that a
+//     statement would begin with; "/*" and "*/" enclose one; ';' separates
+//     statements. The two differ only on text that one of them rejects.
+//   - neutral: ';', '#' and "//" start a comment.
+//
+// Markers inside literals do not count.
+type codeScanner struct {
+	quoteScanner
+	block       blockState
+	lineComment bool
+	stmt        stmtState
+	continued   bool // the next line goes on with this one
+	// joinStrings lets a GAS "..." go on over line ends until it is closed, as
+	// the assemblers do. Only the formatter asks for it: while a string is being
+	// typed, the source below it should not turn into one.
+	joinStrings bool
+	begins      bool // the last character read was the first of a literal or comment
+}
+
+// stmtState is how far a codeScanner has read into a statement. GAS takes a '/'
+// for a comment where a statement would begin, which is also after a label.
+type stmtState uint8
+
+const (
+	stmtStart   stmtState = iota
+	stmtWord              // in the first word, which is a label if ':' follows
+	stmtWordEnd           // in the space after it
+	stmtBody              // a '/' is an operator
+)
+
+func newCodeScanner(rules dialect) codeScanner {
+	return codeScanner{quoteScanner: quoteScanner{rules: rules}}
+}
+
+// startLine forgets what ends with a line, which is all but a block comment,
+// unless the line before goes on.
+func (s *codeScanner) startLine() {
+	if s.continued {
+		s.continued = false
+		return
+	}
+	s.quoteScanner = quoteScanner{rules: s.rules}
+	s.lineComment, s.stmt = false, stmtStart
+}
+
+// endsLine reports whether next, as passed to step, ends the line.
+func endsLine(next rune) bool { return next == 0 || next == '\n' || next == '\r' }
+
+// step consumes r and classifies it. next is the character after it, or 0. A
+// caller may skip characters that are letters, digits, '_' or '.' and follow
+// another one of code.
+func (s *codeScanner) step(r, next rune) textClass {
+	s.begins = false
+	if r == '\n' {
+		s.startLine()
+		switch {
+		case s.block != blockNone:
+			return textBlockComment
+		case s.lineComment:
+			return textComment
+		case s.quote != 0:
+			return textLiteral
 		}
-		if r == ';' || r == '#' {
-			return line[:i], cleanCommentText(line[i:])
+		return textCode
+	}
+	if r == '\\' && s.rules == dialectNASM && endsLine(next) {
+		s.continued = true
+		switch {
+		case s.lineComment:
+			return textComment
+		case s.quote != 0:
+			return textLiteral // but no escape: NASM removes this '\'
 		}
-		if r == '/' && i+1 < len(line) && line[i+1] == '/' {
-			return line[:i], cleanCommentText(line[i:])
+		return textCode
+	}
+	switch {
+	case s.lineComment:
+		return textComment
+	case s.block == blockOpening:
+		s.block = blockInside
+		return textBlockComment
+	case s.block == blockClosing:
+		s.block = blockNone
+		return textBlockComment
+	case s.block == blockInside:
+		if r == '*' && next == '/' {
+			s.block = blockClosing
+		}
+		return textBlockComment
+	}
+
+	inLiteral := s.quote != 0 || s.mayClose && r == '\''
+	if s.quoted(r) {
+		s.begins, s.stmt = !inLiteral, stmtBody
+		return textLiteral
+	}
+	gas := s.rules == dialectGAS
+	switch {
+	case gas && r == ';':
+		s.stmt = stmtStart
+		return textSeparator
+	case gas && r == '/' && next == '*':
+		s.block, s.begins = blockOpening, true
+		return textBlockComment
+	case r == ';',
+		r == '#' && s.rules != dialectNASM,
+		r == '/' && next == '/' && s.rules != dialectNASM,
+		r == '/' && gas && s.stmt == stmtStart:
+		s.lineComment, s.begins = true, true
+		return textComment
+	}
+	switch {
+	case r == ' ' || r == '\t' || r == '\r':
+		if s.stmt == stmtWord {
+			s.stmt = stmtWordEnd
+		}
+	case r == ':' && (s.stmt == stmtWord || s.stmt == stmtWordEnd):
+		s.stmt = stmtStart
+	case isIdentRune(r) && s.stmt <= stmtWord:
+		s.stmt = stmtWord
+	default:
+		s.stmt = stmtBody
+	}
+	return textCode
+}
+
+// inside reports whether the characters read so far end in an open literal or
+// a comment.
+func (s *codeScanner) inside() bool {
+	return s.quote != 0 || s.lineComment || s.block != blockNone
+}
+
+// byteAfter returns the byte after the one at i as a character, or 0. That is
+// enough for codeScanner.step, whose markers are ASCII.
+func byteAfter(s string, i int) rune {
+	if i+1 < len(s) {
+		return rune(s[i+1])
+	}
+	return 0
+}
+
+// statement is one statement of a line. code is its text as written, but with a
+// space for each character of a comment, so that offsets into it stay valid.
+type statement struct {
+	code string
+	text string // code with one space for each whole comment
+	col  int    // characters before code in the line
+}
+
+// codeLine is one line of a source as codeLines reads it.
+type codeLine struct {
+	num     int         // 1-based
+	start   int         // characters before the line in the source
+	raw     string      // the whole line
+	stmts   []statement // at least one, but any may be blank; valid until the next line
+	comment string      // its last comment with markers, "" if it has none
+	block   bool        // comment is (part of) a block comment
+	// goesOn says that comment is the rest of one from the line before, so it has
+	// no marker.
+	goesOn bool
+	// fixed says that a block comment spans line ends or stands before code or
+	// another comment, so code and comment do not simply follow each other, or
+	// that the line is joined to the one before or after it.
+	fixed bool
+}
+
+// isBlank reports whether the line has no code.
+func (ln *codeLine) isBlank() bool {
+	for _, st := range ln.stmts {
+		if strings.TrimSpace(st.code) != "" {
+			return false
 		}
 	}
-	return line, ""
+	return true
+}
+
+// codeLines yields the lines of src. It keeps track of block comments that span
+// lines, so whoever reads a source line by line must read it through this.
+func codeLines(rules dialect, src string) iter.Seq[codeLine] {
+	return newCodeScanner(rules).lines(src)
+}
+
+// lines is codeLines for a scanner with options set.
+func (s codeScanner) lines(src string) iter.Seq[codeLine] {
+	return func(yield func(codeLine) bool) {
+		s := s
+		var ln codeLine
+		for raw := range strings.SplitSeq(src, "\n") {
+			ln.num++
+			s.split(&ln, raw)
+			if !yield(ln) {
+				return
+			}
+			ln.start += utf8.RuneCountInString(raw) + 1
+		}
+	}
+}
+
+// statements yields every statement of src with its line. A statement that goes
+// on after a block comment with a line end in it is yielded as two.
+func statements(rules dialect, src string) iter.Seq2[codeLine, statement] {
+	return func(yield func(codeLine, statement) bool) {
+		for ln := range codeLines(rules, src) {
+			for _, st := range ln.stmts {
+				if !yield(ln, st) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// split fills in ln, except for its place, from the line raw. s says whether raw
+// starts inside a comment or literal, and afterwards whether it ends in one.
+func (s *codeScanner) split(ln *codeLine, raw string) {
+	ln.fixed = s.block != blockNone || s.continued
+	s.startLine()
+	ln.raw, ln.stmts = raw, ln.stmts[:0]
+	ln.comment, ln.block, ln.goesOn = "", false, false
+	inLiteral := s.quote != 0 // still in the one from the line before
+	var (
+		code, text strings.Builder // the statement so far, if it has a comment in it
+		from       int             // where the statement starts in raw
+		col, start int             // characters before the current one and before from
+		blockStart int
+	)
+	flush := func(end int) {
+		st := statement{code: raw[from:end], text: raw[from:end], col: start}
+		if code.Len() > 0 {
+			st.code, st.text = code.String(), text.String()
+			code.Reset()
+			text.Reset()
+		}
+		ln.stmts = append(ln.stmts, st)
+	}
+	for i, r := range raw {
+		class := s.step(r, byteAfter(raw, i))
+		if ln.block && (class == textComment || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
+			ln.fixed = true
+		}
+		if inLiteral = inLiteral && class == textLiteral && !s.begins; inLiteral {
+			// Not code, and without its opening quote it would be read as such.
+			_, size := utf8.DecodeRuneInString(raw[i:])
+			from, start = i+size, col+1
+		}
+		switch class {
+		case textSeparator:
+			flush(i)
+			from, start = i+1, col+1
+		case textComment:
+			flush(i)
+			ln.comment, ln.block, ln.goesOn = raw[i:], false, !s.begins
+			if strings.HasSuffix(strings.TrimSuffix(raw, "\r"), `\`) {
+				s.step('\\', 0) // the rest of the comment says nothing else
+			}
+			ln.fixed = ln.fixed || s.continued
+			return
+		case textBlockComment:
+			if s.begins || !ln.block {
+				blockStart = i
+			}
+			_, size := utf8.DecodeRuneInString(raw[i:])
+			ln.block = true
+			ln.comment = raw[blockStart : i+size]
+			if code.Len() == 0 {
+				if strings.TrimSpace(raw[from:i]) == "" {
+					from, start = i+size, col+1 // nothing to blank out yet
+					break
+				}
+				code.WriteString(raw[from:i])
+				text.WriteString(raw[from:i])
+			}
+			code.WriteByte(' ')
+			if s.begins {
+				text.WriteByte(' ')
+			}
+		default:
+			if code.Len() > 0 {
+				code.WriteRune(r)
+				text.WriteRune(r)
+			}
+		}
+		col++
+	}
+	flush(len(raw))
+	if s.joinStrings && s.rules == dialectGAS && s.quote == '"' {
+		s.continued, s.esc = true, false
+	}
+	ln.fixed = ln.fixed || s.block != blockNone || s.continued
+}
+
+// lastStatement returns the code of the statement that before ends in, for a
+// caret at its end, and whether that is inside a comment.
+func lastStatement(rules dialect, before string) (code string, inComment bool) {
+	s := newCodeScanner(rules)
+	var ln codeLine
+	for raw := range strings.SplitSeq(before, "\n") {
+		s.split(&ln, raw)
+	}
+	return ln.stmts[len(ln.stmts)-1].code, s.lineComment || s.block != blockNone
+}
+
+// InComment reports whether before, a source up to the caret, ends inside a
+// comment. Pass it from the start of the source: a block comment can begin on
+// any line. Comments are those of assembler, or if it is "" those that start
+// with ';', '#' or "//".
+func InComment(before, assembler string) bool {
+	_, inComment := lastStatement(dialectOf(assembler, ""), before)
+	return inComment
 }
 
 // SplitClangStatements splits a line of GAS source as Clang reads it: into
@@ -353,77 +619,21 @@ func splitCodeAndComment(line string, rules quoteRules) (code, comment string) {
 // "/* */" comments. inBlock says the line starts inside a block comment, and
 // open that it ends inside one.
 func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool) {
-	spans, open := splitClangLine(line, inBlock)
-	for _, span := range spans {
-		stmts = append(stmts, span.text)
-	}
-	return stmts, open
-}
-
-// clangSpan is a statement and its place in the line.
-type clangSpan struct {
-	text  string // trimmed, with one space for each comment
-	raw   string // as written, with a space for each character of a comment
-	start int    // characters before raw in the line
-}
-
-// splitClangLine is SplitClangStatements with the place of each statement.
-func splitClangLine(line string, inBlock bool) (stmts []clangSpan, open bool) {
-	q := quoteScanner{rules: quotesGAS}
-	var code, raw strings.Builder
-	col, start := 0, 0 // characters read, and those before raw
-	flush := func() {
-		if s := strings.TrimSpace(code.String()); s != "" {
-			stmts = append(stmts, clangSpan{text: s, raw: raw.String(), start: start})
-		}
-		code.Reset()
-		raw.Reset()
-		start = col
-	}
-	write := func(r rune) {
-		code.WriteRune(r)
-		raw.WriteRune(r)
-	}
-	skip := 0 // end of the comment being skipped
+	s := newCodeScanner(dialectGAS)
 	if inBlock {
-		end := strings.Index(line, "*/")
-		if end < 0 {
-			return nil, true
-		}
-		skip = end + 2
+		s.block = blockInside
 	}
-	for i, r := range line {
-		col++
-		if i < skip {
-			raw.WriteByte(' ')
-			continue
-		}
-		rest := line[i:]
-		switch {
-		case q.quoted(r):
-			write(r)
-		case r == ';':
-			flush()
-		case r == '#' || strings.HasPrefix(rest, "//"):
-			flush()
-			return stmts, false
-		case strings.HasPrefix(rest, "/*"):
-			end := strings.Index(rest[2:], "*/")
-			if end < 0 {
-				flush()
-				return stmts, true
-			}
-			skip = i + 2 + end + 2
-			write(' ')
-		default:
-			write(r)
+	var ln codeLine
+	s.split(&ln, line)
+	for _, st := range ln.stmts {
+		if text := strings.TrimSpace(st.text); text != "" {
+			stmts = append(stmts, text)
 		}
 	}
-	flush()
-	return stmts, false
+	return stmts, s.block != blockNone
 }
 
-func parseSectionDirective(_, code string) (name string, colOff int, ok bool) {
+func parseSectionDirective(code string) (name string, colOff int, ok bool) {
 	trimmed := strings.TrimLeft(code, " \t")
 	lead := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 	op, rest := splitFirstWord(trimmed)
@@ -450,7 +660,7 @@ func parseSectionDirective(_, code string) (name string, colOff int, ok bool) {
 	return "", 0, false
 }
 
-func parseMacroDirective(_, code string) (name string, colOff int, ok bool) {
+func parseMacroDirective(code string) (name string, colOff int, ok bool) {
 	trimmed := strings.TrimLeft(code, " \t")
 	lead := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 	op, rest := splitFirstWord(trimmed)
@@ -477,7 +687,7 @@ func parseMacroDirective(_, code string) (name string, colOff int, ok bool) {
 	return "", 0, false
 }
 
-func parseEquDirective(_, code string) (name string, colOff int, ok bool) {
+func parseEquDirective(code string) (name string, colOff int, ok bool) {
 	trimmed := strings.TrimLeft(code, " \t")
 	lead := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
 	fields := strings.Fields(trimmed)
@@ -498,7 +708,7 @@ func parseEquDirective(_, code string) (name string, colOff int, ok bool) {
 		return rawName, col, true
 	}
 	if strings.EqualFold(fields[1], "equ") || fields[1] == "=" {
-		return fields[0], lead, true
+		return strings.TrimSuffix(fields[0], ":"), lead, true // NASM allows `len: equ 5`
 	}
 	return "", 0, false
 }

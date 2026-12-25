@@ -346,14 +346,14 @@ func validateAnchor(lessonPath, lessonDir string, variants []Variant, field stri
 		if !ok {
 			return fmt.Errorf("%s: %s: file %q missing in %s/%s", lessonPath, field, file, lessonDir, v.Syntax)
 		}
-		if _, found := resolveExplicit(a, file, string(starter)); !found {
+		if _, found := resolveExplicit(a, file, string(starter), v.Syntax); !found {
 			return fmt.Errorf("%s: %s: %s not found in %s/%s/%s", lessonPath, field, desc, lessonDir, v.Syntax, file)
 		}
 		solBytes, hasSol := v.Solution[file]
 		if !hasSol {
 			solBytes = starter
 		}
-		if _, found := resolveExplicit(a, file, string(solBytes)); !found {
+		if _, found := resolveExplicit(a, file, string(solBytes), v.Syntax); !found {
 			solName := file
 			if hasSol {
 				solName = "solution/" + file

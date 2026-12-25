@@ -11,8 +11,9 @@ import (
 // Precedence is Marker (inside a comment token, on a marker-word boundary),
 // then Label (via lang.ExtractOutline advanced to the next instruction line),
 // applying Offset to either, and finally Line clamped to src's line count.
-// It returns (0, false) when none of Marker, Label, or Line resolves.
-func Resolve(a Anchor, docID, src string) (line int, ok bool) {
+// It returns (0, false) when none of Marker, Label, or Line resolves. assembler
+// ("gas", "nasm" or "clang") decides what is a comment and a label in src.
+func Resolve(a Anchor, docID, src, assembler string) (line int, ok bool) {
 	if src == "" {
 		return 0, false
 	}
@@ -25,12 +26,12 @@ func Resolve(a Anchor, docID, src string) (line int, ok bool) {
 	}
 
 	if a.Marker != "" {
-		if l, found := findMarkerLine(src, a.Marker); found {
+		if l, found := findMarkerLine(src, a.Marker, assembler); found {
 			return clampLine(l+a.Offset, lineCount), true
 		}
 	}
 	if a.Label != "" {
-		if l, found := findLabelLine(docID, src, a.Label); found {
+		if l, found := findLabelLine(docID, src, a.Label, assembler); found {
 			return clampLine(l+a.Offset, lineCount), true
 		}
 	}
@@ -44,8 +45,8 @@ func clampLine(line, maxLine int) int {
 	return min(max(line, 1), maxLine)
 }
 
-func findMarkerLine(src, marker string) (int, bool) {
-	tokens := lang.TokenizeX86(src)
+func findMarkerLine(src, marker, assembler string) (int, bool) {
+	tokens := lang.TokenizeX86(src, assembler)
 	if len(tokens) == 0 {
 		return 0, false
 	}
@@ -76,6 +77,12 @@ func findMarkerLine(src, marker string) (int, bool) {
 			if after < len(seg) && isMarkerRune(seg[after]) {
 				continue
 			}
+			// A block comment can span lines.
+			for _, r := range seg[:i] {
+				if r == '\n' {
+					curLine++
+				}
+			}
 			return curLine, true
 		}
 	}
@@ -98,10 +105,10 @@ func isMarkerRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
 }
 
-func findLabelLine(docID, src, label string) (int, bool) {
-	for _, sym := range lang.ExtractOutline(docID, src) {
+func findLabelLine(docID, src, label, assembler string) (int, bool) {
+	for _, sym := range lang.ExtractOutline(docID, src, assembler) {
 		if (sym.Kind == lang.SymbolLabel || sym.Kind == lang.SymbolLocalLabel) && sym.Name == label {
-			if insnLine, ok := lang.NextInstructionLine(src, sym.Line); ok {
+			if insnLine, ok := lang.NextInstructionLine(src, sym.Line, assembler); ok {
 				return insnLine, true
 			}
 			return sym.Line, true
@@ -112,15 +119,15 @@ func findLabelLine(docID, src, label string) (int, bool) {
 
 // resolveExplicit returns true when a marker or label resolves without
 // falling back to a line number, used by the loader to verify authored anchors.
-func resolveExplicit(a Anchor, docID, src string) (int, bool) {
+func resolveExplicit(a Anchor, docID, src, assembler string) (int, bool) {
 	if a.Marker != "" {
-		return findMarkerLine(src, a.Marker)
+		return findMarkerLine(src, a.Marker, assembler)
 	}
 	if a.Label != "" {
-		return findLabelLine(docID, src, a.Label)
+		return findLabelLine(docID, src, a.Label, assembler)
 	}
 	if a.Line > 0 {
-		return Resolve(a, docID, src)
+		return Resolve(a, docID, src, assembler)
 	}
 	return 0, false
 }

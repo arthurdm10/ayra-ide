@@ -10,7 +10,7 @@ func TestNextInstructionLine(t *testing.T) {
 	}{
 		{1, 5, true}, {2, 5, true}, {5, 5, true}, {6, 6, true}, {7, 0, false}, {0, 5, true},
 	} {
-		got, ok := NextInstructionLine(src, tc.from)
+		got, ok := NextInstructionLine(src, tc.from, "")
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("from %d: got %d, %v; want %d, %v", tc.from, got, ok, tc.want, tc.ok)
 		}

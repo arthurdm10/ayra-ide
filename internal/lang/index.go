@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // TargetKind distinguishes symbol definitions from include files.
@@ -57,6 +56,7 @@ type CompletionItem struct {
 // WorkspaceIndex indexes symbols, includes, and workspace file paths across all
 // open and on-disk workspace assembly files. Immutable once built.
 type WorkspaceIndex struct {
+	assembler   string
 	files       map[string]string
 	allRelPaths []string
 	pathSet     map[string]bool
@@ -82,8 +82,13 @@ var (
 )
 
 // BuildWorkspaceIndex builds an immutable symbol and include index across files.
-func BuildWorkspaceIndex(files map[string]string, allRelPaths []string) *WorkspaceIndex {
+// All files are read by the rules of assembler ("gas", "nasm" or "clang"),
+// whatever their extensions, because the IDE builds them all with it. If it is
+// "", each file's extension decides. Build a new index when the assembler
+// changes.
+func BuildWorkspaceIndex(files map[string]string, allRelPaths []string, assembler string) *WorkspaceIndex {
 	idx := &WorkspaceIndex{
+		assembler:   assembler,
 		files:       maps.Clone(files),
 		allRelPaths: slices.Clone(allRelPaths),
 		pathSet:     make(map[string]bool, len(files)+len(allRelPaths)),
@@ -96,9 +101,9 @@ func BuildWorkspaceIndex(files map[string]string, allRelPaths []string) *Workspa
 	for _, docID := range slices.Sorted(maps.Keys(files)) {
 		idx.pathSet[normalizeRel(docID)] = true
 		src := files[docID]
-		syms := ExtractOutline(docID, src)
+		syms := ExtractOutline(docID, src, assembler)
 		idx.outlines[docID] = syms
-		idx.includes[docID] = ExtractIncludes(docID, src)
+		idx.includes[docID] = ExtractIncludes(docID, src, assembler)
 		for _, s := range syms {
 			if s.Kind != SymbolLocalLabel && s.Kind != SymbolSection {
 				idx.globalSyms = append(idx.globalSyms, s)
@@ -106,6 +111,11 @@ func BuildWorkspaceIndex(files map[string]string, allRelPaths []string) *Workspa
 		}
 	}
 	return idx
+}
+
+// rulesOf returns the dialect rules idx reads docID by.
+func (idx *WorkspaceIndex) rulesOf(docID string) dialect {
+	return dialectOf(idx.assembler, docID)
 }
 
 // Outline returns a copy of the extracted outline symbols for docID.
@@ -177,7 +187,8 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 	if runeOff < 0 || runeOff > len(runes) {
 		return DefTarget{}, false
 	}
-	if inCommentOrString(docID, runes, runeOff) {
+	rules := idx.rulesOf(docID)
+	if inCommentOrString(rules, runes, runeOff) {
 		return DefTarget{}, false
 	}
 
@@ -192,7 +203,7 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 		line1 := 1 + countNewlines(runes[:min(runeOff, len(runes))])
 		parent := idx.enclosingGlobalLabel(docID, line1)
 		for _, s := range idx.outlines[docID] {
-			if s.Kind == SymbolLocalLabel && s.Name == ident && localScope(docID, s.Parent) == parent {
+			if s.Kind == SymbolLocalLabel && s.Name == ident && localScope(rules, s.Parent) == parent {
 				return DefTarget{Kind: TargetSymbol, DocID: s.DocID, Name: s.Name, Line: s.Line, Col: s.Col}, true
 			}
 		}
@@ -217,7 +228,8 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		return "", nil
 	}
 	runes := []rune(src)
-	if inCommentOrString(docID, runes, runeOff) {
+	rules := idx.rulesOf(docID)
+	if inCommentOrString(rules, runes, runeOff) {
 		return "", nil
 	}
 	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
@@ -240,83 +252,46 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 
 	for _, id := range docOrder {
 		fileSrc := idx.files[id]
+		rules := idx.rulesOf(id)
 		defSet := make(map[int]bool)
 		for _, s := range idx.outlines[id] {
-			if s.Name == ident && (!isLocal || localScope(id, s.Parent) == targetParent) {
+			if s.Name == ident && (!isLocal || localScope(rules, s.Parent) == targetParent) {
 				defSet[s.Start] = true
 			}
 		}
-		lineNum := 0
-		lineStart := 0
-		curParent := ""
-		for rawLine := range strings.SplitSeq(fileSrc, "\n") {
-			lineNum++
-			code, _ := splitCodeAndComment(rawLine, quoteRulesOf(id))
-			if name, _, ok := parseLabelDef(code); ok && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@@") {
-				curParent = name
+		scanIdents(rules, fileSrc, func(o identOcc) {
+			if o.word != ident || isLocal && localScope(rules, o.parent) != targetParent {
+				return
 			}
-			if isLocal && localScope(id, curParent) != targetParent {
-				lineStart += utf8.RuneCountInString(rawLine) + 1
-				continue
-			}
-			trimmedLine := strings.TrimSpace(rawLine)
-			colStart := 0
-			q := quoteScanner{rules: quoteRulesOf(id)}
-			lineRunes := []rune(code)
-			for i := 0; i < len(lineRunes); {
-				r := lineRunes[i]
-				if q.quoted(r) {
-					i++
-					continue
-				}
-				if isIdentRune(r) {
-					j := i
-					for j < len(lineRunes) && isIdentRune(lineRunes[j]) {
-						j++
-					}
-					wi := i + immediateSkip(lineRunes[i:j])
-					word := string(lineRunes[wi:j])
-					if word == ident {
-						// Skip if preceded by '%' (register) or if it's a pure register/mnemonic unless it's a defined symbol.
-						isReg := i > 0 && lineRunes[i-1] == '%'
-						if !isReg {
-							start := lineStart + wi
-							refs = append(refs, Reference{
-								DocID:    id,
-								Name:     ident,
-								Line:     lineNum,
-								Col:      wi + 1,
-								Start:    start,
-								End:      lineStart + j,
-								LineText: trimmedLine,
-								IsDef:    defSet[start],
-							})
-						}
-					}
-					i = j
-					continue
-				}
-				i++
-				_ = colStart
-			}
-			lineStart += utf8.RuneCountInString(rawLine) + 1
-		}
+			refs = append(refs, Reference{
+				DocID:    id,
+				Name:     ident,
+				Line:     o.line,
+				Col:      o.col,
+				Start:    o.start,
+				End:      o.end,
+				LineText: o.lineText,
+				IsDef:    defSet[o.start],
+			})
+		})
 	}
 	return ident, refs
 }
 
-// Complete produces ranked, dialect-aware completion candidates for prefix.
-// before is the caret's line up to the caret. The caller passes it because the
-// index may have been built before the last keystrokes.
-func (idx *WorkspaceIndex) Complete(before, prefix string, flavor SyntaxFlavor, assembler string) []CompletionItem {
+// Complete produces ranked completion candidates for prefix, for operands in
+// flavor and the directives of the index's assembler. upToCaret is the source
+// of docID up to the caret. The caller passes it because the index may have
+// been built before the last keystroke.
+func (idx *WorkspaceIndex) Complete(docID, upToCaret, prefix string, flavor SyntaxFlavor) []CompletionItem {
 	if idx == nil {
 		return nil
 	}
+	before := upToCaret[strings.LastIndexByte(upToCaret, '\n')+1:]
 	beforeLower := strings.ToLower(before)
 
 	// 1. Inside an include directive quote: suggest workspace files.
 	if strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include") {
-		if HasUnclosedQuote(before) {
+		if HasUnclosedQuote(upToCaret, idx.assembler) {
 			q := prefix
 			if q == "" {
 				if idxQ := strings.LastIndexAny(before, "\"'`"); idxQ >= 0 {
@@ -329,6 +304,9 @@ func (idx *WorkspaceIndex) Complete(before, prefix string, flavor SyntaxFlavor, 
 
 	q := strings.ToLower(prefix)
 	// Determine whether caret is in instruction or operand position.
+	if stmt, inComment := lastStatement(idx.rulesOf(docID), upToCaret); !inComment {
+		before = stmt
+	}
 	trimmed := strings.TrimLeft(before, " \t")
 	if colon := findLabelColon(trimmed); colon >= 0 {
 		trimmed = strings.TrimLeft(trimmed[colon+1:], " \t")
@@ -384,7 +362,7 @@ func (idx *WorkspaceIndex) Complete(before, prefix string, flavor SyntaxFlavor, 
 
 	// Directives
 	dirs := nasmDirectives
-	if UsesGASSyntax(assembler) || flavor == SyntaxATT {
+	if UsesGASSyntax(idx.assembler) || flavor == SyntaxATT {
 		dirs = gasDirectives
 	}
 	for _, d := range dirs {
@@ -473,37 +451,35 @@ func (idx *WorkspaceIndex) resolveIncludePath(docID, rawTarget string) (string, 
 	return "", false
 }
 
-// localScope returns the label a local (dot-prefixed) label of docID belongs
-// to. NASM scopes a local to the global label above it. A GAS source (.s, .S)
-// has no such rule, so a local there is visible from the whole file and its
-// scope is "".
-func localScope(docID, enclosing string) string {
-	if strings.EqualFold(path.Ext(docID), ".s") {
+// localScope returns the label a local (dot-prefixed) label belongs to in a
+// source with the given rules. NASM scopes a local to the global label above
+// it. GAS has no such rule, so a local there is visible from the whole file and
+// its scope is "".
+func localScope(rules dialect, enclosing string) string {
+	if rules == dialectGAS {
 		return ""
 	}
 	return enclosing
 }
 
-// IsNASMSource reports whether docID names a NASM source (.asm, .nasm),
-// where only backtick strings take backslash escapes. Include files (.inc)
-// and other names are ambiguous and get the safe default, see quoteScanner.
-func IsNASMSource(docID string) bool {
-	switch strings.ToLower(path.Ext(docID)) {
-	case ".asm", ".nasm":
-		return true
-	}
-	return false
-}
-
-// quoteRulesOf returns the quoting rules of the source docID names.
-func quoteRulesOf(docID string) quoteRules {
+// dialectOf returns the dialect rules to read a source by, and is the only
+// place that chooses them. The assembler that builds the source decides. The
+// extension of docID is a guess for when assembler is "" or unknown; include
+// files (.inc) and other ambiguous names then get the neutral rules.
+func dialectOf(assembler, docID string) dialect {
 	switch {
-	case IsNASMSource(docID):
-		return quotesNASM
-	case strings.EqualFold(path.Ext(docID), ".s"):
-		return quotesGAS
+	case UsesGASSyntax(assembler):
+		return dialectGAS
+	case strings.EqualFold(strings.TrimSpace(assembler), "nasm"):
+		return dialectNASM
 	}
-	return quotesNeutral
+	switch strings.ToLower(path.Ext(docID)) {
+	case ".s":
+		return dialectGAS
+	case ".asm", ".nasm":
+		return dialectNASM
+	}
+	return dialectNeutral
 }
 
 // immediateSkip is the length of a leading '$' that is not part of a symbol's
@@ -527,7 +503,7 @@ func (idx *WorkspaceIndex) enclosingGlobalLabel(docID string, line1 int) string 
 			parent = s.Name
 		}
 	}
-	return localScope(docID, parent)
+	return localScope(idx.rulesOf(docID), parent)
 }
 
 func regPriorityBoost(r string) int {
@@ -578,38 +554,35 @@ func clampIdentRune(runes []rune, off int) int {
 	return off
 }
 
-// HasUnclosedQuote reports whether s ends inside a string or character
-// literal, such as a caret within %include "lib or .include "lib. Literals use
-// the dialect-neutral rules of quoteScanner.
-func HasUnclosedQuote(s string) bool {
-	var q quoteScanner
-	for _, r := range s {
-		q.quoted(r)
+// HasUnclosedQuote reports whether before, a source up to the caret, ends inside
+// a string or character literal, such as %include "lib or .include "lib. Pass it
+// from the start of the source, as for InComment. Literals follow assembler's
+// rules, or the neutral ones of quoteScanner if it is "".
+func HasUnclosedQuote(before, assembler string) bool {
+	s := newCodeScanner(dialectOf(assembler, ""))
+	for i, r := range before {
+		s.step(r, byteAfter(before, i))
 	}
-	return q.quote != 0
+	return s.quote != 0
 }
 
-// inCommentOrString reports whether rune offset runeOff of docID's runes lies
-// in a comment or a string or character literal, by docID's dialect rules
-// (see quoteScanner).
-func inCommentOrString(docID string, runes []rune, runeOff int) bool {
+// inCommentOrString reports whether rune offset runeOff of runes lies in a
+// comment or a string or character literal, by rules.
+func inCommentOrString(rules dialect, runes []rune, runeOff int) bool {
 	runeOff = min(max(runeOff, 0), len(runes))
-	start := runeOff
-	for start > 0 && runes[start-1] != '\n' {
-		start--
-	}
-	q := quoteScanner{rules: quoteRulesOf(docID)}
-	for i := start; i <= runeOff && i < len(runes) && runes[i] != '\n'; i++ {
-		r := runes[i]
-		if q.quoted(r) {
-			if i == runeOff {
-				return true
-			}
-			continue
+	s := newCodeScanner(rules)
+	class := textCode
+	for i, r := range runes[:min(runeOff+1, len(runes))] {
+		if i == runeOff && r == '\n' {
+			break // the end of the line still belongs to what is open there
 		}
-		if r == ';' || r == '#' || (r == '/' && i+1 < len(runes) && runes[i+1] == '/') {
-			return true
+		var next rune
+		if i+1 < len(runes) {
+			next = runes[i+1]
+		}
+		if c := s.step(r, next); i == runeOff {
+			class = c
 		}
 	}
-	return q.quote != 0
+	return s.inside() || class == textLiteral || class == textBlockComment
 }

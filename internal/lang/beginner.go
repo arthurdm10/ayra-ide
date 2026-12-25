@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -31,13 +32,12 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 	if !ok || src == "" {
 		return nil
 	}
-	nasm := IsNASMSource(docID)
+	rules := idx.rulesOf(docID)
 	assembler := "gas"
-	if nasm {
+	if rules == dialectNASM {
 		assembler = "nasm"
 	}
-	rules := quoteRulesOf(docID)
-	att := DetectSyntaxFlavor(src, assembler) == SyntaxATT
+	att := detectFlavor(rules, src, assembler) == SyntaxATT
 
 	var (
 		out                []Mistake
@@ -49,13 +49,11 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		lastTextMnem       string
 		lastTextWasNonInsn bool
 		clobbered          = make(map[string]bool)
-		lineNum            int
 	)
 
-	for rawLine := range strings.SplitSeq(src, "\n") {
-		lineNum++
-		code, _ := splitCodeAndComment(rawLine, rules)
-		codeTrim := strings.TrimSpace(code)
+	for ln, st := range statements(rules, src) {
+		lineNum := ln.num
+		codeTrim := strings.TrimSpace(st.code)
 		if codeTrim == "" {
 			continue
 		}
@@ -78,7 +76,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		}
 
 		// Section changes break straight-line tracking.
-		if secName, _, ok := parseSectionDirective(rawLine, code); ok {
+		if secName, _, ok := parseSectionDirective(st.code); ok {
 			activeSection = strings.ToLower(secName)
 			clear(clobbered)
 			continue
@@ -114,7 +112,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		}
 
 		// Tokenize the instruction portion (with leading whitespace preserved only for col offset).
-		tokens := TokenizeX86(rest)
+		tokens := tokenize(rules, rest)
 		if len(tokens) == 0 || tokens[0].Start != 0 || (tokens[0].Kind != TokenMnemonic && tokens[0].Kind != TokenUnusualMnemonic) {
 			// Unknown leading word (e.g. a macro invocation): treat conservatively.
 			if inText && word != "" {
@@ -126,10 +124,8 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 
 		runes := []rune(rest)
 		mnem := strings.ToLower(string(runes[tokens[0].Start:tokens[0].End]))
-		col := len(rawLine) - len(strings.TrimLeft(rawLine, " \t")) + 1
-		if idx := strings.Index(rawLine, rest); idx >= 0 {
-			col = len([]rune(rawLine[:idx])) + 1
-		}
+		// rest is the end of the statement, spaces aside.
+		col := st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]) + 1
 
 		// Handle repeat prefixes (implicitly read rcx).
 		insnRest := strings.TrimSpace(rest[len(mnem):])
@@ -138,7 +134,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 				out = append(out, Mistake{Line: lineNum, Col: col, Message: clobberMistakeMsg})
 				delete(clobbered, "rcx")
 			}
-			subToks := TokenizeX86(insnRest)
+			subToks := tokenize(rules, insnRest)
 			if len(subToks) > 0 && subToks[0].Start == 0 && (subToks[0].Kind == TokenMnemonic || subToks[0].Kind == TokenUnusualMnemonic) {
 				subRunes := []rune(insnRest)
 				mnem = strings.ToLower(string(subRunes[subToks[0].Start:subToks[0].End]))
@@ -297,7 +293,7 @@ func isStringMov(mnem string) bool {
 }
 
 // splitOperands splits s at the commas outside brackets and literals.
-func splitOperands(s string, rules quoteRules) []string {
+func splitOperands(s string, rules dialect) []string {
 	if strings.TrimSpace(s) == "" {
 		return nil
 	}
@@ -338,8 +334,8 @@ func exactRegOperand(op string) (string, bool) {
 	return info.Name, true
 }
 
-func clobberedRegInOperand(op string, clobbered map[string]bool) string {
-	tokens := TokenizeX86(op)
+func clobberedRegInOperand(op string, rules dialect, clobbered map[string]bool) string {
+	tokens := tokenize(rules, op)
 	runes := []rune(op)
 	for _, t := range tokens {
 		if t.Kind != TokenRegister {
@@ -353,7 +349,7 @@ func clobberedRegInOperand(op string, clobbered map[string]bool) string {
 	return ""
 }
 
-func checkClobberRead(mnem, insnRest string, att bool, rules quoteRules, clobbered map[string]bool) string {
+func checkClobberRead(mnem, insnRest string, att bool, rules dialect, clobbered map[string]bool) string {
 	if isImplicitRCXRead(mnem) && clobbered["rcx"] {
 		return "rcx"
 	}
@@ -374,14 +370,14 @@ func checkClobberRead(mnem, insnRest string, att bool, rules quoteRules, clobber
 		if pureWrite && i == dstIdx {
 			continue
 		}
-		if reg := clobberedRegInOperand(op, clobbered); reg != "" {
+		if reg := clobberedRegInOperand(op, rules, clobbered); reg != "" {
 			return reg
 		}
 	}
 	return ""
 }
 
-func applyClobberWrites(mnem, insnRest string, att bool, rules quoteRules, clobbered map[string]bool) {
+func applyClobberWrites(mnem, insnRest string, att bool, rules dialect, clobbered map[string]bool) {
 	ops := splitOperands(insnRest, rules)
 	if len(ops) == 0 {
 		return

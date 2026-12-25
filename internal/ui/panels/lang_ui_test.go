@@ -338,6 +338,10 @@ func TestCompletionCanStartIgnoresStringsAndClosedIncludes(t *testing.T) {
 		{"opening include quote", `%include "`, `"`, true},
 		{"inside include quote", `%include "lib`, "b", true},
 		{"normal operand", `mov r`, "r", true},
+		{"after GAS character", `movb $'a, b`, "b", true},
+		{"after GAS separator", "nop; m", "m", true},
+		{"inside a block comment", "/* it's\nm", "m", false},
+		{"after a block comment", "/* say \"hi */ m", "m", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -597,6 +601,114 @@ func TestOccurrencesAreOutlined(t *testing.T) {
 	for _, d := range (&FindBar{open: true, matches: make([]lang.TextMatch, 2)}).Decorations(s.th.Palette) {
 		if d.Background != nil || d.Border == nil {
 			t.Errorf("find match: fill %v, outline %v, want an outline only", d.Background, d.Border)
+		}
+	}
+}
+
+// TestFormatAndRenameAreOneUndoStep drives the shortcuts: undo takes back only
+// the format or rename, keeps the caret where it was, selects nothing, and
+// leaves the edits made before it to undo.
+func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
+	t.Parallel()
+	const src = "_start:\nmov $1,%eax\n  call  helper # é 'a,b'\nhelper:\n\n\n"
+	for _, tt := range []struct {
+		name        string
+		apply       func(*testShell)
+		at, atAfter string // what follows the caret, before and after
+		wants       string // in the text afterwards
+	}{
+		{"format", func(ts *testShell) { ts.press("F", key.ModShift|key.ModAlt) }, "lper #", "lper  ", "mov     $1, %eax"},
+		{"rename", func(ts *testShell) {
+			ts.press(key.NameF2, 0)
+			ts.frame()
+			ts.press(key.NameEscape, 0) // dismisses the operand hint of the call
+			ts.press(key.NameEscape, 0)
+			ts.frame()
+			ts.frame()
+			if ts.shell.explorerPromptOpen() || !ts.focused(ts.shell.editor) {
+				ts.t.Error("Escape must close the prompt and give the focus back to the editor")
+			}
+			ts.press(key.NameF2, 0)
+			ts.shell.explorer.input.SetText("worker")
+			ts.press(key.NameReturn, 0)
+		}, "lper #", "rker #", "call  worker #"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ts := newTestShell(t, nil)
+			s := ts.shell
+			content := func() string {
+				got := ts.ctrl.Snapshot().ActiveContent
+				if text := s.editor.Text(); text != got {
+					t.Fatalf("editor has %q, the tab %q", text, got)
+				}
+				return got
+			}
+			caretAt := func(when, want string) {
+				t.Helper()
+				start, end := s.editor.Selection()
+				if rest := string([]rune(content())[start:]); start != end || !strings.HasPrefix(rest, want) {
+					t.Errorf("%s: selection %d-%d, before %.12q; want no selection, before %q", when, start, end, rest, want)
+				}
+			}
+			s.editor.SetText(src)
+			s.editor.SetCaret(0, 0)
+			s.editor.Insert("# typed\n") // an earlier edit
+			s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+			before := content()
+			head, _, _ := strings.Cut(before, tt.at)
+			caret := len([]rune(head))
+			ts.focus(s.editor)
+			s.editor.SetCaret(caret, caret)
+
+			tt.apply(ts)
+			ts.frame()
+			ts.frame()
+			after := content()
+			if !strings.Contains(after, tt.wants) {
+				t.Fatalf("content = %q, want %q in it", after, tt.wants)
+			}
+			caretAt("after", tt.atAfter)
+			if !ts.focused(s.editor) {
+				t.Error("the editor lost the focus, so an undo would not reach it")
+			}
+
+			ts.press("Z", key.ModShortcut)
+			if got := content(); got != before {
+				t.Fatalf("after one undo = %q, want %q", got, before)
+			}
+			caretAt("after undo", tt.at)
+			ts.press("Z", key.ModShortcut|key.ModShift)
+			if got := content(); got != after {
+				t.Fatalf("after redo = %q, want %q", got, after)
+			}
+			if n := s.editor.SelectionLen(); n != 0 {
+				t.Errorf("redo selects %d characters, want none", n)
+			}
+			ts.press("Z", key.ModShortcut)
+			ts.press("Z", key.ModShortcut)
+			if got := content(); got != src {
+				t.Fatalf("after undoing the earlier edit = %q, want %q", got, src)
+			}
+		})
+	}
+}
+
+func TestCaretAfterRewrite(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ before, after string }{ // | is the caret
+		{"mov  a,|b\n", "    mov     a, |b\n"},
+		{"|mov a\n", "    |mov a\n"},
+		{"a\n\n|\nb", "a\n\n|\nb"},
+		{"a \n\n\n|", "a\n|"},
+		{"é: nop|\n", "é:  nop|\n"},
+		{"  |  \nb", "|\nb"},
+	} {
+		oldHead, oldTail, _ := strings.Cut(tt.before, "|")
+		head, tail, _ := strings.Cut(tt.after, "|")
+		caret, want := len([]rune(oldHead)), len([]rune(head))
+		if got := caretAfterRewrite([]rune(oldHead+oldTail), []rune(head+tail), caret); got != want {
+			t.Errorf("caretAfterRewrite(%q) = %d, want %d in %q", tt.before, got, want, tt.after)
 		}
 	}
 }

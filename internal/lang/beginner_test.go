@@ -7,7 +7,7 @@ import (
 )
 
 func beginnerMistakesFor(docID, src string) []Mistake {
-	idx := BuildWorkspaceIndex(map[string]string{docID: src}, []string{docID})
+	idx := BuildWorkspaceIndex(map[string]string{docID: src}, []string{docID}, "")
 	return idx.BeginnerMistakes(docID)
 }
 
@@ -224,46 +224,64 @@ func TestBeginnerMistakesSorted(t *testing.T) {
 	}
 }
 
-// TestSplitCodeAndComment: what GAS 2.47 was seen to read from each AT&T line,
+// TestCodeAndCommentOfALine: what GAS 2.47 was seen to read from each AT&T line,
 // and NASM strings, which can be longer than a character.
-func TestSplitCodeAndComment(t *testing.T) {
+func TestCodeAndCommentOfALine(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		rules         quoteRules
+		rules         dialect
 		code, comment string
 	}{
-		{quotesGAS, "movb $'a, %al ", "# it's"},
-		{quotesGAS, "movb $'a', %al ", "# it's"},
-		{quotesGAS, `movb $'\n, %al `, "# c"},
-		{quotesGAS, `movb $'\\, %al `, "# c"},
-		{quotesGAS, `movb $'\\', %al `, "# c"},
-		{quotesGAS, `movb $'\', %al `, "# c"},
-		{quotesGAS, `movb $'\'', %al `, "# c"},
-		{quotesGAS, "movb $'', %al ", "# c"},
-		{quotesGAS, "movb $''', %al ", "# c"},
-		{quotesGAS, "movb $' , %al ", "# c"},
-		{quotesGAS, "movb $'#, %al ", "# c"},
-		{quotesGAS, "movb $'#', %al ", "# c"},
-		{quotesGAS, "movb $';, %al ", "# c"},
-		{quotesGAS, "movb $'\", %al ", `# "`},
-		{quotesGAS, "movb $'a+'b, %al ", "# c"},
-		{quotesGAS, `.ascii "it's # \" 'x" `, "# c"},
-		{quotesNASM, "db 'hello; world', 'it' ", "; c"},
-		{quotesNASM, "db 'a;b' ", "; c"},
-		{quotesNASM, `db 'C:\', 0 `, "; c"},
-		{quotesNASM, "db `a\\`;b` ", "; c"},
-		{quotesNeutral, "db 'hello; world' ", "; c"},
-		{quotesNeutral, `mov al, '\'' `, "; c"},
+		{dialectGAS, "movb $'a, %al ", "# it's"},
+		{dialectGAS, "movb $'a', %al ", "# it's"},
+		{dialectGAS, `movb $'\n, %al `, "# c"},
+		{dialectGAS, `movb $'\\, %al `, "# c"},
+		{dialectGAS, `movb $'\\', %al `, "# c"},
+		{dialectGAS, `movb $'\', %al `, "# c"},
+		{dialectGAS, `movb $'\'', %al `, "# c"},
+		{dialectGAS, "movb $'', %al ", "# c"},
+		{dialectGAS, "movb $''', %al ", "# c"},
+		{dialectGAS, "movb $' , %al ", "# c"},
+		{dialectGAS, "movb $'#, %al ", "# c"},
+		{dialectGAS, "movb $'#', %al ", "# c"},
+		{dialectGAS, "movb $';, %al ", "# c"},
+		{dialectGAS, "movb $'\", %al ", `# "`},
+		{dialectGAS, "movb $'a+'b, %al ", "# c"},
+		{dialectGAS, `.ascii "it's # \" 'x" `, "# c"},
+		{dialectNASM, "db 'hello; world', 'it' ", "; c"},
+		{dialectNASM, "db 'a;b' ", "; c"},
+		{dialectNASM, `db 'C:\', 0 `, "; c"},
+		{dialectNASM, "db `a\\`;b` ", "; c"},
+		{dialectNeutral, "db 'hello; world' ", "; c"},
+		{dialectNeutral, `mov al, '\'' `, "; c"},
 	}
 	for _, tt := range tests {
-		code, comment := splitCodeAndComment(tt.code+tt.comment, tt.rules)
-		if code != tt.code || comment != cleanCommentText(tt.comment) {
-			t.Errorf("splitCodeAndComment(%q, %v) = %q, %q, want %q", tt.code+tt.comment, tt.rules, code, comment, tt.code)
+		for ln := range codeLines(tt.rules, tt.code+tt.comment) {
+			if len(ln.stmts) != 1 || ln.stmts[0].code != tt.code || ln.comment != tt.comment {
+				t.Errorf("codeLines(%v, %q) = %+v, want %q and %q", tt.rules, tt.code+tt.comment, ln, tt.code, tt.comment)
+			}
 		}
 	}
-	for name, want := range map[string]quoteRules{"a.s": quotesGAS, "a.S": quotesGAS, "a.asm": quotesNASM, "a.inc": quotesNeutral, "": quotesNeutral} {
-		if got := quoteRulesOf(name); got != want {
-			t.Errorf("quoteRulesOf(%q) = %v, want %v", name, got, want)
+	// The assembler decides; the extension only counts without a known one.
+	for _, tt := range []struct {
+		assembler, name string
+		want            dialect
+	}{
+		{"", "a.s", dialectGAS},
+		{"", "a.S", dialectGAS},
+		{"", "a.asm", dialectNASM},
+		{"", "a.nasm", dialectNASM},
+		{"", "a.inc", dialectNeutral},
+		{"", "", dialectNeutral},
+		{"masm", "a.asm", dialectNASM},
+		{"nasm", "a.s", dialectNASM},
+		{" NASM ", "a.inc", dialectNASM},
+		{"gas", "a.asm", dialectGAS},
+		{"gas", "a.inc", dialectGAS},
+		{"clang", "a.asm", dialectGAS},
+	} {
+		if got := dialectOf(tt.assembler, tt.name); got != tt.want {
+			t.Errorf("dialectOf(%q, %q) = %v, want %v", tt.assembler, tt.name, got, tt.want)
 		}
 	}
 }
@@ -272,7 +290,7 @@ func TestSplitOperands(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		in    string
-		rules quoteRules
+		rules dialect
 		want  []string
 	}{
 		{in: " "},
@@ -281,11 +299,11 @@ func TestSplitOperands(t *testing.T) {
 		{in: "[rbx+']'], ','", want: []string{"[rbx+']']", "','"}},
 		{in: `"a,\"[", rcx`, want: []string{`"a,\"["`, "rcx"}},
 		{in: `'\'', '[', rcx`, want: []string{`'\''`, "'['", "rcx"}},
-		{in: `'\', '[', rcx`, rules: quotesNASM, want: []string{`'\'`, "'['", "rcx"}},
-		{in: "`\\`,`, rcx", rules: quotesNASM, want: []string{"`\\`,`", "rcx"}},
+		{in: `'\', '[', rcx`, rules: dialectNASM, want: []string{`'\'`, "'['", "rcx"}},
+		{in: "`\\`,`, rcx", rules: dialectNASM, want: []string{"`\\`,`", "rcx"}},
 		// GAS needs no closing quote after a character.
-		{in: "$'a, %rcx", rules: quotesGAS, want: []string{"$'a", "%rcx"}},
-		{in: "$'é, (%rcx), %rax", rules: quotesGAS, want: []string{"$'é", "(%rcx)", "%rax"}},
+		{in: "$'a, %rcx", rules: dialectGAS, want: []string{"$'a", "%rcx"}},
+		{in: "$'é, (%rcx), %rax", rules: dialectGAS, want: []string{"$'é", "(%rcx)", "%rax"}},
 	}
 	for _, tt := range tests {
 		if got := splitOperands(tt.in, tt.rules); !slices.Equal(got, tt.want) {

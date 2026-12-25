@@ -24,15 +24,21 @@ const (
 // Clang switch modes mid-file. Without a directive, both fall back to their AT&T
 // default; for unknown assemblers the presence of '%' registers or '$'
 // immediates selects SyntaxATT. Only numeric immediates ($1, $0x10) count as
-// markers; symbolic ones such as $msg are not tokenized and are ignored. Comments and string literals are skipped by
-// the tokenizer, so text inside them never influences the result.
+// markers; symbolic ones such as $msg are not tokenized and are ignored. Comments
+// and string literals, as assembler reads them, never influence the result.
 func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
+	return detectFlavor(dialectOf(assembler, ""), src, assembler)
+}
+
+// detectFlavor is DetectSyntaxFlavor for a source read by rules, which the
+// source's name may have decided.
+func detectFlavor(rules dialect, src, assembler string) SyntaxFlavor {
 	asm := strings.ToLower(strings.TrimSpace(assembler))
 	if asm == "nasm" {
 		return SyntaxIntel
 	}
 
-	tokens := TokenizeX86(src)
+	tokens := tokenize(rules, src)
 	if len(tokens) == 0 {
 		return defaultFlavor(asm, false)
 	}

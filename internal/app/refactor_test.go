@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"asm-ide/internal/config"
+	"asm-ide/internal/toolchain"
 )
 
 func tabByID(snap StateSnapshot, id string) (TabSummary, bool) {
@@ -31,7 +32,7 @@ func mainOffset(t *testing.T, ctrl *Controller, sub string) int {
 
 func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
 	ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
-	before := ctrl.Snapshot().DocVersion
+	before := ctrl.Snapshot()
 	if _, open := tabByID(ctrl.Snapshot(), "lib.inc"); open {
 		t.Fatal("lib.inc should start closed")
 	}
@@ -52,8 +53,9 @@ func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
 	if !strings.Contains(snap.ActiveContent, "call inc_one") {
 		t.Fatalf("main.s content = %q", snap.ActiveContent)
 	}
-	if snap.DocVersion <= before {
-		t.Fatalf("DocVersion = %d, want > %d so the editor reloads", snap.DocVersion, before)
+	if snap.TextVersion <= before.TextVersion || snap.DocVersion != before.DocVersion {
+		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
+			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 	}
 	for _, name := range []string{"main.s", "lib.inc"} {
 		b, err := os.ReadFile(filepath.Join(root, name))
@@ -115,7 +117,7 @@ func TestRenameSymbolCollisionChangesNothing(t *testing.T) {
 
 func TestSymbolAt(t *testing.T) {
 	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
-	ctrl.UpdateTabContent("main.s", "_start: ; entry point\n    call add_one\n    mov rax, 1\n")
+	ctrl.UpdateTabContent("main.s", "_start: # entry point\n    call add_one\n    mov rax, 1\n")
 	content := ctrl.Snapshot().ActiveContent
 	off := func(s string) int {
 		before, _, _ := strings.Cut(content, s)
@@ -135,29 +137,30 @@ func TestSymbolAt(t *testing.T) {
 
 func TestFormatDocumentReplacesContent(t *testing.T) {
 	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
-	ctrl.UpdateTabContent("main.s", "_start:\nmov rax,1 ; one\n")
+	ctrl.UpdateTabContent("main.s", "_start:\nmov rax,1 # one\n")
 	if main, _ := tabByID(ctrl.Snapshot(), "main.s"); !main.Dirty {
 		t.Fatal("setup: main.s should be dirty after the edit")
 	}
-	before := ctrl.Snapshot().DocVersion
+	before := ctrl.Snapshot()
 
 	if !ctrl.FormatDocument("main.s") {
 		t.Fatal("FormatDocument = false on unformatted text, want true")
 	}
 	snap := ctrl.Snapshot()
-	want := "_start:\nmov     rax, 1" + strings.Repeat(" ", 26) + "; one\n"
+	want := "_start:\nmov     rax, 1" + strings.Repeat(" ", 26) + "# one\n"
 	if snap.ActiveContent != want {
 		t.Fatalf("content = %q, want %q", snap.ActiveContent, want)
 	}
-	if snap.DocVersion != before+1 {
-		t.Fatalf("DocVersion = %d, want %d so the editor reloads", snap.DocVersion, before+1)
+	if snap.TextVersion != before.TextVersion+1 || snap.DocVersion != before.DocVersion {
+		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
+			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 	}
 
 	if ctrl.FormatDocument("main.s") {
 		t.Fatal("FormatDocument = true on formatted text, want false")
 	}
-	if ctrl.Snapshot().DocVersion != snap.DocVersion {
-		t.Fatal("DocVersion changed though nothing was formatted")
+	if ctrl.Snapshot().TextVersion != snap.TextVersion {
+		t.Fatal("TextVersion changed though nothing was formatted")
 	}
 }
 
@@ -177,17 +180,47 @@ func TestFormatDocumentUsesEditorConfig(t *testing.T) {
 }
 
 func TestFormatDocumentTreatsNASMBackslashLiterally(t *testing.T) {
-	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
-	if err := ctrl.CreateFile("path.asm", ""); err != nil {
-		t.Fatalf("CreateFile: %v", err)
-	}
-	ctrl.UpdateTabContent("path.asm", "msg db \"C:\\\", 0 ; path\n")
-	ctrl.FormatDocument("path.asm")
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{
+		&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: t.TempDir()},
+	}, nil)
+	id := ctrl.Snapshot().ActiveTabID
+	ctrl.UpdateTabContent(id, "msg db \"C:\\\", 0 ; path\n")
+	ctrl.FormatDocument(id)
 	snap := ctrl.Snapshot()
-	if snap.ActiveTabID != "path.asm" {
-		t.Fatalf("active tab = %q, want path.asm", snap.ActiveTabID)
-	}
 	if strings.Contains(snap.ActiveContent, "0 ; path") {
-		t.Fatalf("content = %q: FormatDocument must format a .asm tab as NASM, so the comment after \"C:\\\" is aligned", snap.ActiveContent)
+		t.Fatalf("content = %q: FormatDocument must use NASM's rules, so the comment after \"C:\\\" is aligned", snap.ActiveContent)
+	}
+}
+
+// TestSwitchingAssemblerChangesSourceRules reads one text with two assemblers:
+// GAS ends the character before the comment, NASM leaves the string open.
+func TestSwitchingAssemblerChangesSourceRules(t *testing.T) {
+	dir := t.TempDir()
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{
+		&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: dir},
+		&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: dir},
+	}, nil)
+	const src = "msg: .byte 'a, msg # note\n"
+	id := ctrl.Snapshot().ActiveTabID
+	ctrl.UpdateTabContent(id, src)
+	for _, tt := range []struct {
+		kind    toolchain.Kind
+		comment string
+		refs    int
+	}{
+		{toolchain.KindGAS, "note", 2},
+		{toolchain.KindNASM, "", 1},
+		{toolchain.KindGAS, "note", 2},
+	} {
+		if !ctrl.SetAssembler(tt.kind) {
+			t.Fatalf("SetAssembler(%s) failed", tt.kind)
+		}
+		syms := ctrl.WorkspaceIndex().Outline(id)
+		if len(syms) != 1 || syms[0].Comment != tt.comment {
+			t.Errorf("%s: outline = %+v, want msg with comment %q", tt.kind, syms, tt.comment)
+		}
+		if got := ctrl.FindReferences(id, 0); got != tt.refs {
+			t.Errorf("%s: %d references to msg, want %d", tt.kind, got, tt.refs)
+		}
 	}
 }

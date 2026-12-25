@@ -175,15 +175,16 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
 | `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
 
-`Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
+`Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent, and is one undo step. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
 1. Labels start at column 0 and keep their colon as written. Trailing whitespace is removed, blank lines are kept, and the file ends with one newline.
 2. A statement that started at column 0 (`section`, `global`, `%include`, macro lines) stays there; any other statement gets one indent.
 3. A statement after a label starts at the indent column, or one space after a label that is as long as the indent.
 4. The mnemonic or directive is padded to 8 columns, with at least one space before the operands.
 5. A comma outside quotes has no space before it and one after it.
-6. A trailing comment starts at column 40, or one space after code that is longer; a comment-only line keeps column 0 or gets one indent.
-7. Text inside quotes is never touched. In `.asm` and `.nasm` files only backtick strings take `\` escapes, as in NASM, so `"C:\"` ends at its last quote; other files treat `\"` as an escaped quote, as in GAS.
+6. With GAS and Clang, `;` separates statements: the first is formatted as above, and each later one follows its `;` after one space, with one space before its operands.
+7. A trailing comment starts at column 40, or one space after code that is longer; a comment-only line keeps column 0 or gets one indent.
+8. Text inside quotes is never touched, nor is a line on which a `/* */` comment spans line ends or stands before code. The selected assembler decides where quotes end, whatever the file extension: with NASM only backtick strings take `\` escapes, so `"C:\"` ends at its last quote; with GAS and Clang `\"` is an escaped quote. It also decides what a comment is: `;` with NASM; `#`, `//` and `/* */` with GAS and Clang.
 
 ### `debug`
 

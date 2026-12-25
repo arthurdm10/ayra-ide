@@ -41,9 +41,10 @@ func (c *Controller) RunThroughLine(src, docID string, line0 int) {
 			source = doc.Content
 		}
 	}
+	assembler := string(c.currentAssemblerLocked())
 	c.mu.Unlock()
 
-	targetLine, ok := lang.NextInstructionLine(source, line0+1)
+	targetLine, ok := lang.NextInstructionLine(source, line0+1, assembler)
 	if !ok {
 		c.AppendLog(fmt.Sprintf("[debug] no instruction at or below line %d", line0+1))
 		return

@@ -22,16 +22,17 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 		exported   = map[string]bool{}
 	)
 	for id, src := range idx.files {
+		rules := idx.rulesOf(id)
 		defStarts := make(map[int]bool, len(idx.outlines[id]))
 		for _, s := range idx.outlines[id] {
 			defStarts[s.Start] = true
 		}
-		scanIdents(id, src, func(o identOcc) {
+		scanIdents(rules, src, func(o identOcc) {
 			if defStarts[o.start] {
 				return
 			}
 			if isLocalName(o.word) {
-				localRefs[localKey{id, localScope(id, o.parent), o.word}] = true
+				localRefs[localKey{id, localScope(rules, o.parent), o.word}] = true
 				return
 			}
 			if i := strings.IndexByte(o.word[1:], '.'); i >= 0 {
@@ -41,9 +42,8 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 			}
 			globalRefs[o.word] = true
 		})
-		for line := range strings.SplitSeq(src, "\n") {
-			code, _ := splitCodeAndComment(line, quoteRulesOf(id))
-			fields := strings.Fields(code)
+		for _, st := range statements(rules, src) {
+			fields := strings.Fields(st.code)
 			if len(fields) < 2 {
 				continue
 			}
@@ -71,7 +71,7 @@ func (idx *WorkspaceIndex) UnreferencedLabels(docID string) []Symbol {
 					continue
 				}
 			case SymbolLocalLabel:
-				if localRefs[localKey{id, localScope(id, s.Parent), s.Name}] || qualRefs[qualKey{s.Parent, s.Name}] {
+				if localRefs[localKey{id, localScope(idx.rulesOf(id), s.Parent), s.Name}] || qualRefs[qualKey{s.Parent, s.Name}] {
 					continue
 				}
 			default:

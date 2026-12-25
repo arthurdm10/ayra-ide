@@ -23,17 +23,20 @@ const (
 
 // WorkspaceIndex builds an immutable symbol and include index across open tabs
 // and cached on-disk assembly files in the active workspace without performing
-// per-call disk walks on the UI thread.
+// per-call disk walks on the UI thread. The files are read by the rules of the
+// selected assembler.
 func (c *Controller) WorkspaceIndex() *lang.WorkspaceIndex {
-	files, relPaths := c.indexInputs()
-	return lang.BuildWorkspaceIndex(files, relPaths)
+	files, relPaths, assembler := c.indexInputs()
+	return lang.BuildWorkspaceIndex(files, relPaths, assembler)
 }
 
 // indexInputs returns the document texts a WorkspaceIndex is built from: open
 // tabs by ID over the cached on-disk assembly files, plus every known
-// relative path. It may walk the disk once, outside the controller lock.
-func (c *Controller) indexInputs() (files map[string]string, relPaths []string) {
+// relative path, and the selected assembler. It may walk the disk once, outside
+// the controller lock.
+func (c *Controller) indexInputs() (files map[string]string, relPaths []string, assembler string) {
 	c.mu.Lock()
+	assembler = string(c.currentAssemblerLocked())
 	root := c.ws.Root()
 	tree := c.ws.Tree()
 	openTabs := c.ws.Tabs()
@@ -67,7 +70,7 @@ func (c *Controller) indexInputs() (files map[string]string, relPaths []string) 
 			allRelPaths = append(allRelPaths, tab.RelPath)
 		}
 	}
-	return merged, allRelPaths
+	return merged, allRelPaths, assembler
 }
 
 func (c *Controller) resetLangStateLocked() {

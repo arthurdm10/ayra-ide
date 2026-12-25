@@ -50,10 +50,11 @@ func (e *ExplorerPanel) layoutModeTabs(gtx layout.Context, th *uitheme.ResolvedT
 
 func (e *ExplorerPanel) layoutOutlineBody(gtx layout.Context, ctrl *app.Controller, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
-	if snap.ActiveTabID != e.outlineDocID || snap.ActiveContent != e.outlineContent {
+	if snap.ActiveTabID != e.outlineDocID || snap.ActiveContent != e.outlineContent || snap.Assembler != e.outlineAsm {
 		e.outlineDocID = snap.ActiveTabID
 		e.outlineContent = snap.ActiveContent
-		e.outlineSyms = lang.ExtractOutline(snap.ActiveTabID, snap.ActiveContent)
+		e.outlineAsm = snap.Assembler
+		e.outlineSyms = lang.ExtractOutline(snap.ActiveTabID, snap.ActiveContent, string(snap.Assembler))
 	}
 	if len(e.outlineSyms) == 0 {
 		return layout.Inset{Top: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -27,7 +27,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 4. **Cross-Platform Seams:**
    - V1 targets Linux x86-64 (ELF64, GAS/NASM/Clang + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain`, `internal/debug`, and `internal/pty` (using `_linux.go` / `_other.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
 5. **One Quote Scanner:**
-   - Source-text features (format, rename, lint, hover, completion) must use the dialect-aware `quoteScanner` in `internal/lang/outline.go`. NASM processes backslash escapes only inside backtick strings; GAS treats `\"` as an escaped quote.
+   - Source-text features (format, rename, lint, hover, completion) must use the dialect-aware `quoteScanner` in `internal/lang/outline.go`, and find comments and statement ends with the `codeScanner` built on it (`codeLines` and `statements` walk a source by it). `dialectOf` chooses the rules by the selected assembler. NASM processes backslash escapes only inside backtick strings; GAS treats `\"` as an escaped quote.
 
 ---
 

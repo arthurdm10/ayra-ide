@@ -68,8 +68,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
 - **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
-- **Ceiling:** there is no single undo step across tabs: reverting a rename means closing each tab without saving, or renaming back. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
-- **Upgrade path:** a workspace-level edit transaction in `internal/app` with one undo entry per rename.
+- **Ceiling:** undo reverts a rename only in the tab the editor shows, and only until another tab is shown, because the one editor loads each tab's text afresh and drops the undo history. Reverting it everywhere means renaming back, or closing each tab without saving. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
+- **Upgrade path:** an undo history per tab, then a workspace-level edit transaction in `internal/app` with one undo entry per rename.
 
 ## Machine-code bytes cover the built file only
 
@@ -155,12 +155,19 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. Removing a watchpoint while a replay runs is refused, yet GDB drops it: the Watches list keeps showing it, and it counts toward the limit of four, until it is removed again at a stop. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
 - **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; retry refused watchpoint removals as breakpoints are.
 
-## Annotations are found line by line, in the built file only
+## Annotations are found in the built file only
 
-- **Where:** `internal/lang/annotations.go` (`ParseAnnotations`), `internal/lang/outline.go` (`quoteScanner`).
-- **What was done (Milestone 10):** the built file's comments are scanned one line at a time.
-- **Ceiling:** comments in `%include` / `.include` files are not scanned; an annotation inside `/* */` still applies.
-- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do; teach the scanner block comments.
+- **Where:** `internal/lang/annotations.go` (`ParseAnnotations`).
+- **What was done (Milestone 10):** only the built file's comments are scanned.
+- **Ceiling:** comments in `%include` / `.include` files are not scanned.
+- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do.
+
+## A line end always ends a statement
+
+- **Where:** `internal/lang/outline.go` (`codeLines`, `statements`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
+- **What was done (Milestone 16):** the source features read every `;`-separated statement and skip block comments that span lines, but they start a new statement on each line.
+- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
+- **Upgrade path:** let `statements` join such lines and map columns back to them.
 
 ## Run Through This Line re-runs the program
 
@@ -175,13 +182,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 13, Task 3):** flags text sections whose last instruction is not an unconditional transfer, and straight-line reads of `rcx`/`r11` after `syscall` before they are overwritten.
 - **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
 - **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
-
-## Quoting rules come from the file extension
-
-- **Where:** `internal/lang/index.go` (`quoteRulesOf`, `HasUnclosedQuote`), `internal/lang/syscall.go` (`StripComment`).
-- **What was done (Milestone 16):** `.s` files use GAS's rules, where a character needs no closing quote (`$'a, %al`), and `.asm` and `.nasm` files NASM's. Any other name, such as `.inc`, and the syscall hints and completion popup, which do not know the file, treat `'...'` as a string of any length.
-- **Ceiling:** there, the text after a GAS character without a closing quote still counts as quoted up to the end of the line. NASM source in a `.s` file has its longer `'...'` strings read as code after the first character.
-- **Upgrade path:** pass the assembler of the build to these functions.
 
 ## The Clang constant warning is a heuristic
 

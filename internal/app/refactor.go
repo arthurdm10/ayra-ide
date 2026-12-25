@@ -7,17 +7,18 @@ import (
 	"asm-ide/internal/lang"
 )
 
-// replaceContentLocked replaces the text of open tab id and bumps DocVersion
-// so the editor reloads it. UpdateTabContent deliberately does not: it
-// records what the editor already shows. c.mu must be held.
+// replaceContentLocked replaces the text of open tab id and bumps TextVersion
+// so the editor takes it over as one undoable edit. UpdateTabContent
+// deliberately does not: it records what the editor already shows. c.mu must be
+// held.
 func (c *Controller) replaceContentLocked(id, content string) {
 	c.ws.UpdateContent(id, content)
-	c.docVersion++
+	c.textVersion++
 }
 
 // FormatDocument formats open tab id in place with the configured tab width
 // and soft-tab setting, and reports whether the text changed. A change marks
-// the tab dirty and makes the editor reload it; nothing is written to disk.
+// the tab dirty and is one undo step in the editor; nothing is written to disk.
 func (c *Controller) FormatDocument(id string) bool {
 	c.mu.Lock()
 	doc, ok := c.ws.DocumentByID(id)
@@ -26,9 +27,10 @@ func (c *Controller) FormatDocument(id string) bool {
 		return false
 	}
 	formatted := lang.FormatSource(doc.Content, lang.FormatOptions{
-		TabWidth: c.cfg.Editor.TabWidth,
-		SoftTabs: c.cfg.Editor.SoftTabs,
-		DocID:    id,
+		TabWidth:  c.cfg.Editor.TabWidth,
+		SoftTabs:  c.cfg.Editor.SoftTabs,
+		Assembler: string(c.currentAssemblerLocked()),
+		DocID:     id,
 	})
 	changed := formatted != doc.Content
 	if changed {
@@ -49,11 +51,12 @@ func (c *Controller) FormatDocument(id string) bool {
 func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 	c.mu.Lock()
 	doc, ok := c.ws.DocumentByID(docID)
+	assembler := string(c.currentAssemblerLocked())
 	c.mu.Unlock()
 	if !ok {
 		return "", false
 	}
-	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil).FindReferences(docID, runeOff)
+	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil, assembler).FindReferences(docID, runeOff)
 	if name == "" || lang.ValidateSymbolName(name) != nil {
 		return "", false
 	}
@@ -62,15 +65,15 @@ func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 
 // RenameSymbol renames the symbol at runeOff of document docID across the
 // workspace. Every affected file is opened as a tab and left unsaved; nothing
-// is written to disk. It is all or nothing: a refused rename (no symbol, bad
-// or colliding name) or a file whose text no longer matches what the index
+// is written to disk. In the tab the editor shows, it is one undo step. It is
+// all or nothing: a refused rename (no symbol, bad or colliding name) or a file whose text no longer matches what the index
 // saw changes no buffer and leaves no tab open. It reads the affected files
 // from disk, like the synchronous CreateFile and RenameFile that the Explorer
 // prompts also call from the frame loop; the first call after a workspace
 // opens may also build the file cache.
 func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) error {
-	files, relPaths := c.indexInputs()
-	idx := lang.BuildWorkspaceIndex(files, relPaths)
+	files, relPaths, assembler := c.indexInputs()
+	idx := lang.BuildWorkspaceIndex(files, relPaths, assembler)
 	oldName, edits, count, err := idx.RenameEdits(docID, runeOff, newName)
 	if err != nil {
 		return err

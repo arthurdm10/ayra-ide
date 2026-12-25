@@ -57,7 +57,7 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 		return sym.Kind.String(), fmt.Sprintf("%s:%d", sym.DocID, sym.Line), sym.Comment, sym.LineText, true
 	}
 
-	doc, ok := lang.HoverAt(text, runeOff, s.syntaxFlavor, liveRegs, symLookup)
+	doc, ok := lang.HoverAt(text, runeOff, s.syntaxFlavor, string(s.syntaxAsm), liveRegs, symLookup)
 	if !ok {
 		s.hoverActive = false
 		return
@@ -76,10 +76,11 @@ func (s *Shell) clearHover() {
 // the caret, the selection or the text changed since the last call.
 func (s *Shell) updateCaretIntelligence() (changed bool) {
 	text := s.editor.Text()
-	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor {
+	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor || s.syntaxAsm != s.syscallCacheAsm {
 		s.syscallCacheText = text
 		s.syscallCacheFlavor = s.syntaxFlavor
-		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor)
+		s.syscallCacheAsm = s.syntaxAsm
+		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor, string(s.syntaxAsm))
 	}
 
 	line0, _ := s.editor.CaretPos()
@@ -97,17 +98,15 @@ func (s *Shell) updateCaretIntelligence() (changed bool) {
 		s.lastCaretText = text
 		s.sigHelpDismissed = false
 		s.markOccurrences(text, caretStart, caretEnd)
+		// Not on every frame: it reads the source up to the caret.
+		s.sigHelp, s.sigHelpFound = lang.SignatureHelp(text, caretStart, s.syntaxFlavor, string(s.syntaxAsm))
 	}
 
 	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
 		s.sigHelpActive = false
 		return changed
 	}
-	sh, ok := lang.SignatureHelp(text, caretStart, s.syntaxFlavor)
-	s.sigHelpActive = ok
-	if ok {
-		s.sigHelp = sh
-	}
+	s.sigHelpActive = s.sigHelpFound
 	return changed
 }
 
@@ -136,7 +135,7 @@ func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
 				outline(at[0], at[1])
 			}
 		}
-	} else if fam, spans := lang.RegisterOccurrences(text, caretStart); fam != "" {
+	} else if fam, spans := lang.RegisterOccurrences(text, caretStart, string(s.syntaxAsm)); fam != "" {
 		border = gvcolor.MakeColor(s.th.Palette.Register)
 		for _, sp := range spans {
 			outline(sp.Start, sp.End)

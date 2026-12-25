@@ -2,12 +2,13 @@ package lang
 
 // NextInstructionLine returns the first 1-based line at or after line that
 // contains an x86-64 instruction mnemonic (TokenMnemonic or
-// TokenUnusualMnemonic). Values of line below 1 are treated as 1.
-func NextInstructionLine(src string, line int) (int, bool) {
+// TokenUnusualMnemonic). Values of line below 1 are treated as 1. assembler
+// decides what is a comment, as in TokenizeX86.
+func NextInstructionLine(src string, line int, assembler string) (int, bool) {
 	if line < 1 {
 		line = 1
 	}
-	tokens := TokenizeX86(src)
+	tokens := TokenizeX86(src, assembler)
 	if len(tokens) == 0 {
 		return 0, false
 	}

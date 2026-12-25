@@ -176,6 +176,10 @@ type StateSnapshot struct {
 	ActiveRelPath string
 	ActiveContent string
 	DocVersion    uint64
+	// TextVersion changes when Format Document or Rename Symbol rewrote open tabs.
+	// The documents are the same ones, so the editor can take it as an edit to
+	// undo; after a new DocVersion it must load the text afresh.
+	TextVersion uint64
 
 	// Unsaved is non-nil while an action is held back because it would
 	// discard unsaved edits; resolve it with Controller.ResolveUnsaved.
@@ -311,6 +315,7 @@ type Controller struct {
 	ws           *workspace.Manager
 	sessionPath  string
 	docVersion   uint64
+	textVersion  uint64
 	wsGen        uint64
 	treeGen      uint64
 	scratchLibc  map[string]bool
@@ -599,6 +604,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ActiveRelPath:      activeRel,
 		ActiveContent:      activeContent,
 		DocVersion:         c.docVersion,
+		TextVersion:        c.textVersion,
 		Unsaved:            c.unsavedPromptLocked(),
 
 		ProgramRunning:  c.runCancel != nil,

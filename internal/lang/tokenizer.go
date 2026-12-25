@@ -25,7 +25,8 @@ const (
 	TokenNumber
 	// TokenString identifies a single- or double-quoted string or character literal.
 	TokenString
-	// TokenComment identifies a line comment starting with ';', '#', or '//'.
+	// TokenComment identifies a line comment, or a whole block comment, which
+	// can span lines.
 	TokenComment
 	// TokenUnusualMnemonic identifies system, privileged, I/O, or trap instructions
 	// (such as SYSCALL, CPUID, RDTSC, UD2, HLT, IN/OUT, and VMX instructions).
@@ -147,8 +148,13 @@ var directives = map[string]struct{}{
 
 // TokenizeX86 scans x86-64 assembly source (Intel, GAS, or NASM syntax) and
 // returns non-overlapping tokens ordered by rune offset. Punctuation,
-// whitespace, and unrecognized identifiers are omitted.
-func TokenizeX86(src string) []Token {
+// whitespace, and unrecognized identifiers are omitted. assembler decides which
+// text is a literal or a comment; if it is "", ';', '#' and "//" all start one.
+func TokenizeX86(src, assembler string) []Token {
+	return tokenize(dialectOf(assembler, ""), src)
+}
+
+func tokenize(rules dialect, src string) []Token {
 	if src == "" {
 		return nil
 	}
@@ -157,52 +163,23 @@ func TokenizeX86(src string) []Token {
 	bytePos := 0
 	runePos := 0
 	n := len(src)
+	scan := newCodeScanner(rules)
 
 	for bytePos < n {
 		r, size := utf8.DecodeRuneInString(src[bytePos:])
 
-		// Line comment: ';', '#', or '//'
-		if r == ';' || r == '#' || (r == '/' && bytePos+1 < n && src[bytePos+1] == '/') {
-			startRune := runePos
-			for bytePos < n {
-				cr, csize := utf8.DecodeRuneInString(src[bytePos:])
-				if cr == '\n' {
-					break
+		class := scan.step(r, byteAfter(src, bytePos))
+		if class != textCode && class != textSeparator {
+			if scan.begins {
+				kind := TokenComment
+				if class == textLiteral {
+					kind = TokenString
 				}
-				bytePos += csize
-				runePos++
+				tokens = append(tokens, Token{Start: runePos, Kind: kind})
 			}
-			tokens = append(tokens, Token{Start: startRune, End: runePos, Kind: TokenComment})
-			continue
-		}
-
-		// String or character literal with backslash escapes; stops at closing quote or '\n'.
-		if r == '"' || r == '\'' || r == '`' {
-			quote := r
-			startRune := runePos
 			bytePos += size
 			runePos++
-			for bytePos < n {
-				sr, ssize := utf8.DecodeRuneInString(src[bytePos:])
-				if sr == '\n' {
-					break
-				}
-				bytePos += ssize
-				runePos++
-				if sr == '\\' && bytePos < n {
-					nr, nsize := utf8.DecodeRuneInString(src[bytePos:])
-					if nr == '\n' {
-						break
-					}
-					bytePos += nsize
-					runePos++
-					continue
-				}
-				if sr == quote {
-					break
-				}
-			}
-			tokens = append(tokens, Token{Start: startRune, End: runePos, Kind: TokenString})
+			tokens[len(tokens)-1].End = runePos
 			continue
 		}
 
@@ -249,6 +226,7 @@ func TokenizeX86(src string) []Token {
 
 			// Label definition (including local labels such as ".sum_loop:") followed immediately by ':'.
 			if bytePos < n && src[bytePos] == ':' && firstRune != '%' && word != "." {
+				scan.step(':', byteAfter(src, bytePos))
 				bytePos++
 				runePos++
 				tokens = append(tokens, Token{Start: startRune, End: runePos, Kind: TokenLabel})

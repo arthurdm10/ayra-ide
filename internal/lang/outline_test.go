@@ -24,7 +24,7 @@ _start:
 .loop:
     jmp .loop
 `
-	syms := lang.ExtractOutline("main.s", gasSrc)
+	syms := lang.ExtractOutline("main.s", gasSrc, "")
 	find := func(name string) (lang.Symbol, bool) {
 		for _, s := range syms {
 			if s.Name == name {
@@ -71,7 +71,7 @@ _start:
 .done:
     ret
 `
-	nsyms := lang.ExtractOutline("main.asm", nasmSrc)
+	nsyms := lang.ExtractOutline("main.asm", nasmSrc, "")
 	nfind := func(name string) (lang.Symbol, bool) {
 		for _, s := range nsyms {
 			if s.Name == name {
@@ -104,7 +104,7 @@ func TestExtractIncludes(t *testing.T) {
 %include 'macros.inc'
 %include "defs.inc"
 `
-	incs := lang.ExtractIncludes("main.asm", src)
+	incs := lang.ExtractIncludes("main.asm", src, "")
 	if len(incs) != 3 {
 		t.Fatalf("got %d includes, want 3 (%+v)", len(incs), incs)
 	}
@@ -145,7 +145,7 @@ sum_vec:
 		"main.asm":     mainSrc,
 		"inc/math.inc": mathSrc,
 	}
-	idx := lang.BuildWorkspaceIndex(files, []string{"main.asm", "inc/math.inc"})
+	idx := lang.BuildWorkspaceIndex(files, []string{"main.asm", "inc/math.inc"}, "")
 
 	// Include target navigation.
 	incOff := len([]rune(`%include "`)) + 2
@@ -208,16 +208,16 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 		"main.asm":     "%include \"inc/\"\n    mo\n    mov r\n    movq %r\nsec\n.sec\n",
 		"inc/math.inc": "sum_vec:\n    ret\n",
 	}
-	idx := lang.BuildWorkspaceIndex(files, []string{"main.asm", "inc/math.inc"})
+	idx := lang.BuildWorkspaceIndex(files, []string{"main.asm", "inc/math.inc"}, "nasm")
 
 	// Instruction context.
-	items := idx.Complete("    mo", "mo", lang.SyntaxIntel, "nasm")
+	items := idx.Complete("main.asm", "    mo", "mo", lang.SyntaxIntel)
 	if len(items) == 0 || items[0].Label != "mov" {
 		t.Errorf("instruction completion top = %+v, want mov", items[:min(len(items), 3)])
 	}
 
 	// Intel operand context: registers without '%'.
-	items = idx.Complete("    mov r", "r", lang.SyntaxIntel, "nasm")
+	items = idx.Complete("main.asm", "    mov r", "r", lang.SyntaxIntel)
 	labels := make([]string, 0, len(items))
 	for _, it := range items {
 		labels = append(labels, it.Label)
@@ -227,7 +227,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	}
 
 	// AT&T operand context: registers with '%'.
-	items = idx.Complete("    movq %r", "%r", lang.SyntaxATT, "gas")
+	items = idx.Complete("main.asm", "    movq %r", "%r", lang.SyntaxATT)
 	labels = labels[:0]
 	for _, it := range items {
 		labels = append(labels, it.Label)
@@ -237,7 +237,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	}
 
 	// Include path completion.
-	items = idx.Complete(`%include "inc/`, "inc/", lang.SyntaxIntel, "nasm")
+	items = idx.Complete("main.asm", `%include "inc/`, "inc/", lang.SyntaxIntel)
 	foundFile := false
 	for _, it := range items {
 		if it.Kind == "file" && it.Label == "inc/math.inc" {
@@ -252,14 +252,13 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 
 func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 	t.Parallel()
-	strip := []struct{ line, want string }{
-		{"db `a;b` ; c", "db `a;b` "},
-		{".ascii \"a\\\";b\" # c", ".ascii \"a\\\";b\" "},
-		{"mov rax, 60 ; exit", "mov rax, 60 "},
-	}
-	for _, tc := range strip {
-		if got := lang.StripComment(tc.line); got != tc.want {
-			t.Errorf("StripComment(%q) = %q, want %q", tc.line, got, tc.want)
+	for _, tc := range []struct{ code, comment string }{
+		{"db `a;b` ", "; c"},
+		{".ascii \"a\\\";b\" ", "# c"},
+		{"mov rax, 60 ", "; exit"},
+	} {
+		if lang.InComment(tc.code, "") || !lang.InComment(tc.code+tc.comment, "") {
+			t.Errorf("InComment does not see %q start after %q", tc.comment, tc.code)
 		}
 	}
 	unclosed := []struct {
@@ -272,7 +271,7 @@ func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 		{"%include 'lib", true},
 	}
 	for _, tc := range unclosed {
-		if got := lang.HasUnclosedQuote(tc.s); got != tc.want {
+		if got := lang.HasUnclosedQuote(tc.s, ""); got != tc.want {
 			t.Errorf("HasUnclosedQuote(%q) = %v, want %v", tc.s, got, tc.want)
 		}
 	}
@@ -308,9 +307,9 @@ func TestSplitClangStatements(t *testing.T) {
 func TestCompleteOffersGASDirectivesForClang(t *testing.T) {
 	t.Parallel()
 	src := ".intel_syntax noprefix\n"
-	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil)
+	idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang")
 	labels := func(prefix string) (out []string) {
-		for _, it := range idx.Complete("", prefix, lang.SyntaxIntel, "clang") {
+		for _, it := range idx.Complete("main.s", src, prefix, lang.SyntaxIntel) {
 			out = append(out, it.Label)
 		}
 		return out

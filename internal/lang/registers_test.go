@@ -60,7 +60,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	intelRunes := []rune(intelSrc)
 	// Offset of "eax" on line 2.
 	eaxOff := len([]rune("mov rax, 1 ; rax in comment\nadd "))
-	fam, spans := lang.RegisterOccurrences(intelSrc, eaxOff)
+	fam, spans := lang.RegisterOccurrences(intelSrc, eaxOff, "")
 	if fam != "rax" {
 		t.Fatalf("Intel family = %q, want rax", fam)
 	}
@@ -77,7 +77,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	attSrc := "movq %rdi, %rax\ncmpb $0, %dil\n"
 	attRunes := []rune(attSrc)
 	rdiOff := len([]rune("movq ")) + 1
-	fam, spans = lang.RegisterOccurrences(attSrc, rdiOff)
+	fam, spans = lang.RegisterOccurrences(attSrc, rdiOff, "")
 	if fam != "rdi" {
 		t.Fatalf("AT&T family = %q, want rdi", fam)
 	}
@@ -92,7 +92,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	}
 
 	// Caret on mnemonic returns empty.
-	if fam, spans := lang.RegisterOccurrences(intelSrc, 1); fam != "" || len(spans) != 0 {
+	if fam, spans := lang.RegisterOccurrences(intelSrc, 1, ""); fam != "" || len(spans) != 0 {
 		t.Errorf("caret on mnemonic returned (%q, %+v), want empty", fam, spans)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/addons/completion"
 	"github.com/oligo/gvcode/gutter/providers"
+	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
 	gvwidget "github.com/oligo/gvcode/widget"
 )
 
@@ -72,17 +73,20 @@ type Shell struct {
 	paletteChosen app.CommandID
 	// focusEditor returns focus to the editor on the next frame after a modal
 	// closes, once the background is no longer disabled.
-	focusEditor      bool
-	unsaved          unsavedPrompt
-	loadedDocVersion uint64
-	loadedTabID      string
-	diagVersion      uint64
-	revealSeq        uint64
-	followed         pausedLine
-	tutorialPtr      *app.TutorialState
-	tutorialDocID    string
-	syntaxFlavor     lang.SyntaxFlavor
-	syntaxAsm        toolchain.Kind
+	focusEditor       bool
+	unsaved           unsavedPrompt
+	loadedDocVersion  uint64
+	loadedTextVersion uint64
+	lastRewrite       rewrite
+	loadedTabID       string
+	diagVersion       uint64
+	revealSeq         uint64
+	followed          pausedLine
+	tutorialPtr       *app.TutorialState
+	tutorialDocID     string
+	syntaxFlavor      lang.SyntaxFlavor
+	syntaxAsm         toolchain.Kind
+	syntaxTokens      []gvsyntax.Token // the highlighting; the editor keeps its own copy
 
 	// Language intelligence state (Milestone 5)
 	completion         *completion.DefaultCompletion
@@ -91,7 +95,8 @@ type Shell struct {
 	hoverPos           image.Point
 	sigHelpActive      bool
 	sigHelpDismissed   bool
-	sigHelp            lang.SigHelp
+	sigHelp            lang.SigHelp // for the caret, if sigHelpFound
+	sigHelpFound       bool
 	regHighlightFamily string
 	regHighlightCount  int
 	lastCaretStart     int
@@ -99,6 +104,7 @@ type Shell struct {
 	lastCaretText      string
 	syscallCacheText   string
 	syscallCacheFlavor lang.SyntaxFlavor
+	syscallCacheAsm    toolchain.Kind
 	syscallHints       []lang.SyscallHint
 	activeSyscallLabel string
 	findBar            *FindBar
@@ -437,12 +443,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.completion = dc
 
 	s.editor.SetText(snap.ActiveContent)
-	s.loadedDocVersion = snap.DocVersion
+	s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
 	s.loadedTabID = snap.ActiveTabID
 	s.bpGutter.SetTabID(s.loadedTabID)
 	s.applyDiagnostics(snap)
-	s.rehighlight()
 	s.refreshSyntaxFlavor(snap.Assembler)
+	s.rehighlight()
 	return s
 }
 
@@ -499,8 +505,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			case gvcode.ChangeEvent:
 				text := s.editor.Text()
 				s.ctrl.UpdateTabContent(s.loadedTabID, text)
-				s.rehighlight()
+				s.restoreCaret(text)
 				s.refreshSyntaxFlavor(snap.Assembler)
+				s.rehighlight()
 				s.clearHover()
 				edChanged = true
 			case gvcode.HoverEvent:
@@ -717,18 +724,31 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		// SetText keeps every mark, including those gvcode adds to a clicked
 		// word. The new text gets its own below and in refreshState.
 		s.editor.ClearDecorations("")
-		s.loadedDocVersion = snap.DocVersion
+		s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
+		s.lastRewrite = rewrite{}
 		s.loadedTabID = snap.ActiveTabID
 		s.bpGutter.SetTabID(s.loadedTabID)
-		s.rehighlight()
 		s.refreshSyntaxFlavor(snap.Assembler)
+		s.rehighlight()
 		s.clearHover()
 		s.updateCaretIntelligence() // the info bar is laid out before the text
 		s.lastCaretText = ""        // layoutEditorText checks the new text too
 		return true
 	}
+	if snap.TextVersion != s.loadedTextVersion {
+		s.loadedTextVersion = snap.TextVersion
+		if s.rewriteText(snap.ActiveContent) {
+			s.refreshSyntaxFlavor(snap.Assembler)
+			s.rehighlight()
+			s.clearHover()
+			s.lastCaretText = ""
+			return true
+		}
+	}
 	if snap.Assembler != s.syntaxAsm {
 		s.refreshSyntaxFlavor(snap.Assembler)
+		s.rehighlight()
+		s.lastCaretText = "" // look at what is at the caret again
 	}
 	return false
 }
@@ -1549,6 +1569,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				if s.explorer.openedSource {
 					s.explorer.openedSource = false
 					s.showSource()
+				}
+				if s.explorer.closedRename {
+					s.explorer.closedRename = false
+					s.focusEditor = true
 				}
 				return dims
 			})

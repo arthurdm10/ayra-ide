@@ -94,7 +94,7 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 		// An argument can hold a separator.
 		stmts, _ := SplitClangStatements(text, false)
 		for _, text := range stmts {
-			s.statement(text, &used)
+			s.read(text, &used)
 		}
 	}
 }
@@ -143,7 +143,7 @@ func (m *clangMacro) bind(args []string) map[string]clangArg {
 // when no argument did, or when a parameter of the calling macro stands for
 // several arguments of the call.
 func (at *clangStmt) passed(part, name string) (string, int) {
-	call := at.caller.raw
+	call := at.caller.code
 	stmt, _ := stripLeadingLabels(call)
 	stmt = stmt[len(firstWord(stmt)):]
 	args := splitMacroArgs(stmt)
@@ -175,7 +175,7 @@ func splitMacroArgs(s string) []string {
 	}
 	var (
 		args  []string
-		q     = quoteScanner{rules: quotesGAS}
+		q     = quoteScanner{rules: dialectGAS}
 		depth int
 		start int
 	)
