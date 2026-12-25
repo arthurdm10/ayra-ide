@@ -102,8 +102,9 @@ func TestTraceRowsNumberedAndKeptAfterExit(t *testing.T) {
 	waitUntil(t, 2*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
 
 	rows := waitRows(t, ctrl, 2)
-	if rows[0].Hit != 3 || rows[1].Hit != 4 || rows[0].Values[0] != 5 || rows[1].Values[0] != 8 {
-		t.Errorf("rows = %+v, want hits 3 and 4 with 5 and 8", rows)
+	if assert.Equal(t, 3, rows[0].Hit, "rows = %+v", rows) && assert.Equal(t, 4, rows[1].Hit, "rows = %+v", rows) {
+		assert.Equal(t, uint64(5), rows[0].Values[0], "rows = %+v", rows)
+		assert.Equal(t, uint64(8), rows[1].Values[0], "rows = %+v", rows)
 	}
 
 	ctrl.StartDebug(throughSrc)
@@ -259,8 +260,8 @@ func TestTraceLineRejects(t *testing.T) {
 		}
 	}
 	got := ctrl.Snapshot().Trace
-	assert.Equal(t, want.ID, got.ID, "trace changed to")
-	assert.Equal(t, want.Spec, got.Spec, "trace changed to")
+	assert.Equal(t, want.ID, got.ID, "trace changed")
+	assert.Equal(t, want.Spec, got.Spec, "trace changed")
 }
 
 func TestClearTrace(t *testing.T) {

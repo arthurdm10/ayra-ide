@@ -36,9 +36,8 @@ func runJSON(t *testing.T, opts SnapshotOptions) (app.HeadlessSnapshot, int) {
 	var out, errOut bytes.Buffer
 	code := RunSnapshot(context.Background(), opts, realDeps(), &out, &errOut)
 	var h app.HeadlessSnapshot
-	if err := json.Unmarshal(out.Bytes(), &h); err != nil {
-		t.Fatalf("exit %d, bad JSON: %v\nstdout: %s\nstderr: %s", code, err, out.String(), errOut.String())
-	}
+	err := json.Unmarshal(out.Bytes(), &h)
+	require.NoError(t, err, "exit %d, bad JSON\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
 	return h, code
 }
 
@@ -162,9 +161,8 @@ _start:
 `
 	stdin := []byte(strings.Repeat(strings.Repeat("x", 63)+"\n", 2000))
 	h, code := runJSON(t, SnapshotOptions{Path: writeSource(t, "l.s", src), Stdin: stdin, Breaks: []int{14}, Timeout: 60 * time.Second})
-	if code != 0 || reg(t, h, "rbx") != app.Hex64(len(stdin)) {
-		t.Fatalf("exit %d, rbx %d, want %d; status %q", code, reg(t, h, "rbx"), len(stdin), h.Status)
-	}
+	require.Equal(t, 0, code, "status %q", h.Status)
+	require.Equal(t, app.Hex64(len(stdin)), reg(t, h, "rbx"), "rbx, status %q", h.Status)
 }
 
 // Output written just before exit is part of the final console.
@@ -192,9 +190,9 @@ func TestRunSnapshotBlankMemExpr(t *testing.T) {
 func TestRunSnapshotTextFormat(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunSnapshot(context.Background(), SnapshotOptions{Path: writeSource(t, "p.s", addProg), Format: "text"}, realDeps(), &out, &errOut)
-	if code != 0 || !strings.HasPrefix(out.String(), "assembler: gas\n") || !strings.Contains(out.String(), "== registers ==") {
-		t.Fatalf("exit %d\n%s%s", code, out.String(), errOut.String())
-	}
+	require.Equal(t, 0, code, "%s%s", out.String(), errOut.String())
+	require.True(t, strings.HasPrefix(out.String(), "assembler: gas\n"), "got %q, stderr %q", out.String(), errOut.String())
+	require.Contains(t, out.String(), "== registers ==", "stderr %q", errOut.String())
 }
 
 func TestRunSnapshotBuildError(t *testing.T) {
@@ -257,9 +255,10 @@ func TestRunSnapshotUsageErrors(t *testing.T) {
 	}
 	for name, tc := range cases {
 		var out, errOut bytes.Buffer
-		if code := RunSnapshot(context.Background(), tc.opts, tc.deps, &out, &errOut); code != 2 || out.Len() != 0 || strings.Count(errOut.String(), "\n") != 1 {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out.String(), errOut.String())
-		}
+		code := RunSnapshot(context.Background(), tc.opts, tc.deps, &out, &errOut)
+		assert.Equal(t, 2, code, "%s: stderr %q", name, errOut.String())
+		assert.Empty(t, out.String(), name)
+		assert.Equal(t, 1, strings.Count(errOut.String(), "\n"), "%s: stderr %q", name, errOut.String())
 	}
 }
 

@@ -49,9 +49,8 @@ func TestListingPublishedAfterBuild(t *testing.T) {
 	require.True(t, snap.ShowListing, "ShowListing = false after ToggleListing")
 	got := snap.Listing[3]
 	require.True(t, slices.Equal(got, wantCall), "Listing[3] = % X, want % X (continuation row joined)", got, wantCall)
-	if _, ok := snap.Listing[1]; ok {
-		t.Fatalf("Listing[1] = % X, want the included file's row dropped", snap.Listing[1])
-	}
+	_, ok := snap.Listing[1]
+	require.False(t, ok, "Listing[1] = % X, want the included file's row dropped", snap.Listing[1])
 }
 
 func TestListingClearedOnEdit(t *testing.T) {

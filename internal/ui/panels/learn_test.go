@@ -3,7 +3,6 @@ package panels
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"asm-ide/internal/app"
@@ -42,7 +41,7 @@ func TestLearnTabOpens(t *testing.T) {
 	s.explorerSplit.Ratio = 0.42
 	s.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdTutorialOpen, ts.ctrl.Snapshot())
 	ts.frame()
-	require.Equal(t, float32(0.42), s.explorerSplit.Ratio, "wider pane ratio changed to")
+	require.Equal(t, float32(0.42), s.explorerSplit.Ratio, "wider pane ratio changed")
 }
 
 func TestLearnHeadsEachPackOnce(t *testing.T) {
@@ -65,9 +64,7 @@ func TestLearnHeadsEachPackOnce(t *testing.T) {
 			titles = append(titles, h)
 		}
 	}
-	if want := []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack", "Talking to Linux", "Reading compiled code", "Floating point and SIMD"}; !slices.Equal(titles, want) {
-		t.Errorf("headings = %q, want %q", titles, want)
-	}
+	assert.Equal(t, []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack", "Talking to Linux", "Reading compiled code", "Floating point and SIMD"}, titles, "headings")
 }
 
 func TestLearnStartsLesson(t *testing.T) {

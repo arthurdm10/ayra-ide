@@ -1,6 +1,7 @@
 package lang_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,7 +39,7 @@ func assertTokens(t *testing.T, src string, want []expectedToken) {
 				kind: tok.Kind,
 			})
 		}
-		t.Fatalf("token count mismatch: got %d (%+v), want %d (%+v)", len(got), gotDesc, len(want), want)
+		require.FailNow(t, fmt.Sprintf("token count mismatch: got %d (%+v), want %d (%+v)", len(got), gotDesc, len(want), want))
 	}
 
 	for i, tok := range got {

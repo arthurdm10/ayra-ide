@@ -264,9 +264,9 @@ func TestRRReplayEndOfRecording(t *testing.T) {
 	refused()
 	// A republish of the same stop must keep the session parked.
 	require.NoError(t, eng.SetDisassemblyFlavor("att"), "flavor")
-	if snap := waitEvent(t, ch, EventStopped, rrTimeout).Snapshot; !snap.Record.AtHistoryEnd || snap.StopReason != "refresh" {
-		t.Fatalf("republish unparked the end: %q %+v", snap.StopReason, snap.Record)
-	}
+	republished := waitEvent(t, ch, EventStopped, rrTimeout).Snapshot
+	require.True(t, republished.Record.AtHistoryEnd, "republish unparked the end: %q %+v", republished.StopReason, republished.Record)
+	require.Equal(t, "refresh", republished.StopReason, "republish unparked the end: %+v", republished.Record)
 	refused()
 
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
@@ -308,9 +308,8 @@ func TestRRReplayIsReadOnly(t *testing.T) {
 func TestRRReplayWatchpointBothDirections(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	ch, _ := rrStart(t, eng, spec)
-	if _, err := eng.AddWatchpoint(WatchpointSpec{Expr: "counter", Width: 8, Kind: WatchWrite}); err != nil {
-		t.Fatalf("AddWatchpoint: %v", err)
-	}
+	_, err := eng.AddWatchpoint(WatchpointSpec{Expr: "counter", Width: 8, Kind: WatchWrite})
+	require.NoError(t, err, "AddWatchpoint")
 	inHelper := func(snap Snapshot) {
 		t.Helper()
 		lo, hi := lineOf(t, rrProgram, "inhelper"), lineOf(t, rrProgram, "popped")
@@ -423,9 +422,8 @@ func TestRRReplayCrash(t *testing.T) {
 	require.Equal(t, lineOf(t, rrCrashProgram, "call1"), snap.Line, "third reverse step = line")
 	require.NotEqual(t, uint64(7), reg(t, snap, "RBX"), "third reverse step = line")
 	stepTo(t, ch, eng.StepInstruction, line)
-	if snap = rrDo(t, ch, eng.StepInstruction); snap.Signal != "SIGSEGV" { // the fault again
-		t.Fatalf("step onto the fault = %q %q", snap.StopReason, snap.Signal)
-	}
+	snap = rrDo(t, ch, eng.StepInstruction) // the fault again
+	require.Equal(t, "SIGSEGV", snap.Signal, "step onto the fault = %q", snap.StopReason)
 	snap = rrDo(t, ch, eng.StepInstruction)
 	require.Equal(t, "replay-end", snap.StopReason, "step past the fault = %q %+v", snap.StopReason, snap.Record)
 	require.True(t, snap.Record.AtHistoryEnd, "step past the fault = %q %+v", snap.StopReason, snap.Record)
@@ -509,9 +507,7 @@ func rrRunLog(t *testing.T, ch <-chan Event, prefix string, traces *int, cmd fun
 	for deadline := time.After(rrTimeout); ; {
 		select {
 		case ev, ok := <-ch:
-			if !ok || ev.Kind == EventExited {
-				t.Fatalf("session ended while running; output:\n%s", out.String())
-			}
+			require.False(t, !ok || ev.Kind == EventExited, "session ended while running; output:\n%s", out.String())
 			if ev.Kind == EventOutput {
 				out.WriteString(ev.Text)
 			}

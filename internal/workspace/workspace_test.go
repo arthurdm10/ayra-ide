@@ -189,8 +189,9 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 
 		tree, err := workspace.ScanTree(linkRoot)
 		require.NoError(t, err, "ScanTree(linkRoot)")
-		if tree.Name != "link_ws" || !containsFile(tree, "main.s") || !containsFile(tree, "a.s") || !containsFile(tree, "abs_via_link.s") {
-			t.Errorf("ScanTree(linkRoot) missing expected entries: %+v", tree)
+		assert.Equal(t, "link_ws", tree.Name, "ScanTree(linkRoot)")
+		for _, name := range []string{"main.s", "a.s", "abs_via_link.s"} {
+			assert.True(t, containsFile(tree, name), "ScanTree(linkRoot) missing %s: %+v", name, tree)
 		}
 
 		// Non-existent root directory should still allow valid relative paths and reject traversal.
@@ -270,9 +271,10 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		cloned.Args[0] = "mutated"
 		cloned.ExtraAsmFlags[0] = "mutated"
 		cloned.ExtraLinkFlags[0] = "mutated"
-		if got.IncludePaths[0] != "." || got.Args[0] != "--flag" || got.ExtraAsmFlags[0] != "-DDEBUG=1" || got.ExtraLinkFlags[0] != "-z" {
-			t.Errorf("Clone did not deep-copy slices: %+v", got)
-		}
+		assert.Equal(t, ".", got.IncludePaths[0], "Clone did not deep-copy IncludePaths")
+		assert.Equal(t, "--flag", got.Args[0], "Clone did not deep-copy Args")
+		assert.Equal(t, "-DDEBUG=1", got.ExtraAsmFlags[0], "Clone did not deep-copy ExtraAsmFlags")
+		assert.Equal(t, "-z", got.ExtraLinkFlags[0], "Clone did not deep-copy ExtraLinkFlags")
 	})
 
 	t.Run("link_libc false is omitted via omitzero", func(t *testing.T) {
@@ -331,17 +333,13 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas"}), "SaveProjectConfig initial")
 		st, err := os.Stat(cfgPath)
 		require.NoError(t, err, "stat initial .asmide.json")
-		if st.Mode().Perm() != 0o644 {
-			t.Errorf("initial mode = %o, want 0644", st.Mode().Perm())
-		}
+		assert.Equal(t, os.FileMode(0o644), st.Mode().Perm(), "initial mode")
 
 		require.NoError(t, os.Chmod(cfgPath, 0o600), "chmod 0600")
 		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "nasm"}), "SaveProjectConfig overwrite")
 		st, err = os.Stat(cfgPath)
 		require.NoError(t, err, "stat overwritten .asmide.json")
-		if st.Mode().Perm() != 0o600 {
-			t.Errorf("overwritten mode = %o, want 0600", st.Mode().Perm())
-		}
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(), "overwritten mode")
 	})
 
 	t.Run("escaping symlink or directory .asmide.json is rejected", func(t *testing.T) {
@@ -560,13 +558,16 @@ func TestProjectConfigTestsDir(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, warnings)
 	require.Equal(t, "cases", got.TestsDir)
-	if got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: "./"}); got.TestsDir != "." || len(warnings) != 0 {
-		t.Errorf("root: %q, %v", got.TestsDir, warnings)
+	{
+		got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: "./"})
+		assert.Equal(t, ".", got.TestsDir, "root")
+		assert.Empty(t, warnings, "root")
 	}
 	for _, bad := range []string{"../x", "/etc"} {
 		got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: bad})
-		if got.TestsDir != "" || len(warnings) != 1 || !strings.Contains(warnings[0], "tests_dir") {
-			t.Errorf("%q: %q, %v", bad, got.TestsDir, warnings)
+		assert.Empty(t, got.TestsDir, "%q", bad)
+		if assert.Len(t, warnings, 1, "%q", bad) {
+			assert.Contains(t, warnings[0], "tests_dir", "%q", bad)
 		}
 	}
 }

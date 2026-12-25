@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,14 +77,12 @@ func TestDecodeSIMDLanes(t *testing.T) {
 	require.Equal(t, "11223344", hexLanes[2])
 
 	i8 := DecodeSIMDLanes(data, SIMDFmtI8)
-	if len(i8) != 16 || i8[15] != "-1" {
-		t.Fatalf("i8 lanes len=%d last=%q", len(i8), i8[len(i8)-1])
-	}
+	require.Len(t, i8, 16, "i8 lanes")
+	require.Equal(t, "-1", i8[15], "i8 lanes")
 
 	i16 := DecodeSIMDLanes(data, SIMDFmtI16)
-	if len(i16) != 8 || i16[7] != "-1" {
-		t.Fatalf("i16 lanes len=%d last=%q", len(i16), i16[len(i16)-1])
-	}
+	require.Len(t, i16, 8, "i16 lanes")
+	require.Equal(t, "-1", i16[7], "i16 lanes")
 
 	f64Data := make([]byte, 32)
 	binary.LittleEndian.PutUint64(f64Data[0:8], math.Float64bits(3.5))
@@ -95,9 +92,7 @@ func TestDecodeSIMDLanes(t *testing.T) {
 	require.Equal(t, "3.5", f64[0], "f64 lanes")
 	require.Equal(t, "-0.25", f64[3], "f64 lanes")
 	i64 := DecodeSIMDLanes(f64Data, SIMDFmtI64)
-	if !slices.Equal(i64[:1], []string{"4615063718147915776"}) {
-		t.Fatalf("i64[0] = %q", i64[0])
-	}
+	require.Equal(t, []string{"4615063718147915776"}, i64[:1], "i64[0]")
 }
 
 func TestEncodeSIMDLaneExpr(t *testing.T) {

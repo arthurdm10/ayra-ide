@@ -69,8 +69,8 @@ func TestBreakpointsFollowEdits(t *testing.T) {
 	c.mu.Unlock()
 	c.UpdateTabContent(id, "a\nX\nc\nd\n")
 	d := c.Snapshot().Diagnostics
-	if assert.Equal(t, 4, d[0].Line, "error marks at") {
-		assert.Equal(t, 5, d[1].Line, "error marks at")
+	if assert.Equal(t, 4, d[0].Line, "error marks") {
+		assert.Equal(t, 5, d[1].Line, "error marks")
 	}
 	check("delete a line with a breakpoint", 4)
 	c.UpdateTabContent(id, "")

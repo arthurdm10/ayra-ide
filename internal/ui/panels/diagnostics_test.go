@@ -108,7 +108,7 @@ func TestShellRevealMovesCaret(t *testing.T) {
 	shell.editor.SetCaret(0, 0)
 	frame()
 	line, _ = shell.editor.CaretPos()
-	require.Equal(t, 0, line, "second frame with same Seq reset caret line to")
+	require.Equal(t, 0, line, "second frame with same Seq reset caret line")
 }
 
 func TestF8DispatchesNextDiagnostic(t *testing.T) {
@@ -185,12 +185,9 @@ func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
 
 	idxMap := diagRowIndex(snap)
 	require.Len(t, idxMap, 1, "diagRowIndex len")
-	if got, ok := idxMap[occurrences[1]]; !ok || got != 0 {
-		t.Fatalf("diagRowIndex missing latest occurrence %d -> 0: %v", occurrences[1], idxMap)
-	}
-	if _, ok := idxMap[occurrences[0]]; ok {
-		t.Fatalf("diagRowIndex should not map earlier occurrence %d: %v", occurrences[0], idxMap)
-	}
+	require.Contains(t, idxMap, occurrences[1], "diagRowIndex missing latest occurrence")
+	require.Equal(t, 0, idxMap[occurrences[1]], "diagRowIndex latest occurrence %d: %v", occurrences[1], idxMap)
+	require.NotContains(t, idxMap, occurrences[0], "diagRowIndex should not map earlier occurrence")
 }
 
 func TestDiagnosticDecorations(t *testing.T) {
@@ -206,15 +203,15 @@ func TestDiagnosticDecorations(t *testing.T) {
 
 	got := diagnosticDecorations(text, diags, "main.s", p)
 	require.Len(t, got, 2, "diagnosticDecorations len")
-	require.True(t, got[0].Source == diagDecorationSource, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
+	require.Equal(t, diagDecorationSource, got[0].Source, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
 	require.Equal(t, 4, got[0].Start, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
 	require.Equal(t, 9, got[0].End, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
 	require.NotNil(t, got[0].Squiggle, "error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
-	require.True(t, got[0].Squiggle.Color == gvcolor.MakeColor(p.Danger), "error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
+	require.Equal(t, gvcolor.MakeColor(p.Danger), got[0].Squiggle.Color, "error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
 	require.Equal(t, 6, got[1].Start, "warning decoration range")
 	require.Equal(t, 9, got[1].End, "warning decoration range")
 	require.NotNil(t, got[1].Squiggle, "warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
-	require.True(t, got[1].Squiggle.Color == gvcolor.MakeColor(p.Warning), "warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
+	require.Equal(t, gvcolor.MakeColor(p.Warning), got[1].Squiggle.Color, "warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
 }
 
 func TestDiagnosticDecorationsSkipLinesPastEnd(t *testing.T) {

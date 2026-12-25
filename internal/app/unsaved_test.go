@@ -191,9 +191,9 @@ func TestUnsavedPromptOffersSaveAsForScratch(t *testing.T) {
 	id0 := ctrlNoWS.Snapshot().ActiveTabID
 	ctrlNoWS.UpdateTabContent(id0, "dirty\n")
 	ctrlNoWS.CloseTab(id0)
-	if p := ctrlNoWS.Snapshot().Unsaved; p == nil || p.SaveAsTab != "" {
-		t.Fatalf("prompt without folder = %+v, want SaveAsTab empty", p)
-	}
+	noFolder := ctrlNoWS.Snapshot().Unsaved
+	require.NotNil(t, noFolder, "prompt without folder")
+	require.Empty(t, noFolder.SaveAsTab, "prompt without folder = %+v", noFolder)
 
 	// With a folder open, SaveAsTab names the scratch tab and SaveAs resolves the prompt.
 	dir := t.TempDir()

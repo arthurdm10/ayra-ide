@@ -88,20 +88,22 @@ func TestTelescopePointerEdgeCases(t *testing.T) {
 	require.Equal(t, 12, sizes[0], "read sizes")
 
 	// Code pointers and unmapped values are not dereferenced.
-	if class, chain := TelescopePointer(0x401010, testMaps, read, none); class != "code" || chain != nil {
-		t.Fatalf("code pointer = %q %+v, want class code and no chain", class, chain)
-	}
-	if class, chain := TelescopePointer(0x1234, testMaps, read, none); class != "" || chain != nil {
-		t.Fatalf("unmapped = %q %+v, want empty", class, chain)
-	}
+	class, chain := TelescopePointer(0x401010, testMaps, read, none)
+	require.Equal(t, "code", class, "code pointer")
+	require.Nil(t, chain, "code pointer: want no chain")
+	class, chain = TelescopePointer(0x1234, testMaps, read, none)
+	require.Empty(t, class, "unmapped")
+	require.Nil(t, chain, "unmapped")
 
 	// nil resolve is accepted without panicking for direct-string and multi-hop pointers.
-	if class, chain := TelescopePointer(0x402100, testMaps, read, nil); class != "rodata" || len(chain) != 1 || chain[0].ASCII != "Hello, world!" {
-		t.Fatalf("direct string with nil resolve = %q %+v", class, chain)
-	}
-	if class, chain := TelescopePointer(0x403000, testMaps, read, nil); class != "data" || len(chain) != 1 || chain[0].Address != 0x402041 {
-		t.Fatalf("multi-hop with nil resolve = %q %+v", class, chain)
-	}
+	class, chain = TelescopePointer(0x402100, testMaps, read, nil)
+	require.Equal(t, "rodata", class, "direct string with nil resolve: %+v", chain)
+	require.Len(t, chain, 1, "direct string with nil resolve")
+	require.Equal(t, "Hello, world!", chain[0].ASCII, "direct string with nil resolve")
+	class, chain = TelescopePointer(0x403000, testMaps, read, nil)
+	require.Equal(t, "data", class, "multi-hop with nil resolve: %+v", chain)
+	require.Len(t, chain, 1, "multi-hop with nil resolve")
+	require.Equal(t, uint64(0x402041), chain[0].Address, "multi-hop with nil resolve")
 }
 
 func TestStackSlotTelescopeText(t *testing.T) {

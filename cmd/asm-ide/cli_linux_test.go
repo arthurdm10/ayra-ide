@@ -55,9 +55,11 @@ func TestRunCLIGradeCleansUpOnSIGTERM(t *testing.T) {
 
 	start := time.Now()
 	code, _, _, _, stderr := cli(t, "--grade", "--tests", tests, "--timeout", "30", programs)
-	if !<-sent || code != 2 || time.Since(start) > 15*time.Second {
-		t.Fatalf("exit %d after %s: %s", code, time.Since(start), stderr)
-	}
+	ok := <-sent
+	elapsed := time.Since(start)
+	require.True(t, ok, "exit %d after %s: %s", code, elapsed, stderr)
+	require.Equal(t, 2, code, "exit after %s: %s", elapsed, stderr)
+	require.LessOrEqual(t, elapsed, 15*time.Second, "exit %d: %s", code, stderr)
 	assert.Empty(t, running(t, tmp), "still running")
 	left, err := os.ReadDir(tmp)
 	assert.NoError(t, err, "left behind")

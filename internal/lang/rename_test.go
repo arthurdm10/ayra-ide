@@ -110,9 +110,7 @@ func TestRenameEditsLeavesBacktickAndEscapedStrings(t *testing.T) {
 	want := "_start:\n    call worker\nmsg: db `helper, ok`, `\\` helper`, 0\nworker:\n    ret\n"
 	require.Equal(t, want, edits["a.asm"])
 	require.Equal(t, 2, count)
-	if _, touched := edits["b.s"]; touched {
-		t.Fatalf("b.s edited to %q: the name is inside a GAS string", edits["b.s"])
-	}
+	require.NotContains(t, edits, "b.s", "the name is inside a GAS string")
 }
 
 func TestRenameEditsGASLocalsAreFileScoped(t *testing.T) {
@@ -145,9 +143,9 @@ func TestCaretAfterNASMBackslashStringFindsTheSymbol(t *testing.T) {
 	def, ok := idx.ResolveDefinition("a.asm", caret)
 	require.True(t, ok, "ResolveDefinition = %+v, %v; want line 1: the caret is on code after a NASM \"C:\\\" string", def, ok)
 	require.Equal(t, 1, def.Line, "ResolveDefinition = %+v, %v; want line 1: the caret is on code after a NASM \"C:\\\" string", def, ok)
-	if _, edits, count, err := idx.RenameEdits("a.asm", caret, "text"); err != nil || count != 2 {
-		t.Fatalf("RenameEdits from the use = %q, %d, %v; want 2 edits", edits["a.asm"], count, err)
-	}
+	_, useEdits, useCount, useErr := idx.RenameEdits("a.asm", caret, "text")
+	require.NoError(t, useErr, "RenameEdits from the use")
+	require.Equal(t, 2, useCount, "RenameEdits from the use = %q; want 2 edits", useEdits["a.asm"])
 	for _, off := range []int{-5, len(src) + 10} {
 		idx.FindReferences("a.asm", off) // must not panic
 	}

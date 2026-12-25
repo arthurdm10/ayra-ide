@@ -514,9 +514,7 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 					t.Skip("gdb not available on PATH")
 				}
 				t.Cleanup(eng.Stop)
-				if err := eng.SetBreakpoints(nil); !errors.Is(err, ErrNotActive) {
-					t.Fatalf("SetBreakpoints with no session = %v, want ErrNotActive", err)
-				}
+				require.ErrorIs(t, eng.SetBreakpoints(nil), ErrNotActive, "SetBreakpoints with no session")
 
 				dir, err := filepath.EvalSymlinks(t.TempDir())
 				require.NoError(t, err, "EvalSymlinks")
@@ -533,8 +531,8 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 					t.Cleanup(func() { _ = br.Cleanup() })
 				}
 				require.NoError(t, err, "Build")
-				if dirty && br.SourcePath == mainPath {
-					t.Fatalf("dirty build was not staged: SourcePath = %q", br.SourcePath)
+				if dirty {
+					require.NotEqual(t, mainPath, br.SourcePath, "dirty build was not staged")
 				}
 
 				ch, err := eng.Start(t.Context(), LaunchSpec{
@@ -555,9 +553,7 @@ func TestGDBEngineBreakpointInIncludeFile(t *testing.T) {
 						require.FailNow(t, "timed out waiting for the entry stop")
 					}
 				}
-				if !strings.Contains(out.String(), "breakpoint /nope.s:1: ") {
-					t.Fatalf("startup output %q does not report the /nope.s:1 breakpoint", out.String())
-				}
+				require.Contains(t, out.String(), "breakpoint /nope.s:1: ", "startup output does not report the /nope.s:1 breakpoint")
 
 				// 1. The breakpoint in the include file hits.
 				require.NoError(t, eng.Continue(), "Continue")
@@ -977,7 +973,7 @@ _start:
 	require.NotZero(t, sysAddr, "could not find syscall in Disasm: %+v", s1.Disasm)
 	require.NoError(t, eng.RunToAddress(sysAddr), "RunToAddress(0x%x)", sysAddr)
 	s2 := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
-	require.Equal(t, sysAddr, s2.RIP, "RunToAddress stopped at")
+	require.Equal(t, sysAddr, s2.RIP, "RunToAddress stopped")
 }
 
 func TestGDBEngineEvalConsole(t *testing.T) {
@@ -1022,9 +1018,7 @@ func TestGDBEngineReadMemoryRangeGaps(t *testing.T) {
 	for i := 16; i < 32; i++ {
 		require.True(t, reg.Valid[i], "expected mapped byte at offset %d to be valid", i)
 	}
-	if string(reg.Data[16:20]) != "\x7fELF" {
-		t.Fatalf("mapped header = %x, want 7f454c46", reg.Data[16:20])
-	}
+	require.Equal(t, "\x7fELF", string(reg.Data[16:20]), "mapped header")
 
 	zeroReg, err := eng.ReadMemoryRange(0, 16)
 	require.NoError(t, err, "ReadMemoryRange(0, 16) returned error")
@@ -1312,9 +1306,8 @@ _start:
 	}
 	require.NotNil(t, xmm0, "expected XMM0/YMM0/ZMM0 in snap.SIMD, got %d entries", len(afterLoad.SIMD))
 	lanes := DecodeSIMDLanes(xmm0.Bytes, SIMDFmtF32)
-	if len(lanes) < 4 || lanes[0] != "1" || lanes[1] != "-2.5" || lanes[2] != "3" {
-		t.Fatalf("decoded %s f32 lanes = %v, want [1 -2.5 3 ...]", xmm0.Name, lanes)
-	}
+	require.GreaterOrEqual(t, len(lanes), 4, "decoded %s f32 lanes = %v", xmm0.Name, lanes)
+	require.Equal(t, []string{"1", "-2.5", "3"}, lanes[:3], "decoded %s f32 lanes", xmm0.Name)
 
 	require.NoError(t, eng.WriteSIMDLane(xmm0.Name, string(SIMDFmtF32), 0, "2.5"), "WriteSIMDLane")
 	afterEdit := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
@@ -1325,13 +1318,11 @@ _start:
 			break
 		}
 	}
-	if edited == nil || !edited.Changed {
-		t.Fatalf("expected %s Changed=true after WriteSIMDLane, got %+v", xmm0.Name, edited)
-	}
+	require.NotNil(t, edited, "%s after WriteSIMDLane", xmm0.Name)
+	require.True(t, edited.Changed, "expected %s Changed=true after WriteSIMDLane, got %+v", xmm0.Name, edited)
 	editedLanes := DecodeSIMDLanes(edited.Bytes, SIMDFmtF32)
-	if len(editedLanes) == 0 || editedLanes[0] != "2.5" {
-		t.Fatalf("after WriteSIMDLane %s lane 0 = %v, want 2.5", xmm0.Name, editedLanes)
-	}
+	require.NotEmpty(t, editedLanes, "after WriteSIMDLane %s lanes", xmm0.Name)
+	require.Equal(t, "2.5", editedLanes[0], "after WriteSIMDLane %s lane 0", xmm0.Name)
 }
 
 func TestGDBEngineWatchpointLimitAndTrigger(t *testing.T) {
@@ -1371,7 +1362,7 @@ _start:
 	require.NoError(t, eng.RemoveWatchpoint(wps[0].ID), "RemoveWatchpoint(v0)")
 	_, err = eng.AddWatchpoint(WatchpointSpec{Expr: "v4", Width: 8, Kind: WatchWrite})
 	require.NoError(t, err, "AddWatchpoint(v4) after removing v0")
-	require.Equal(t, 4, len(eng.Watchpoints()), "len(Watchpoints)")
+	require.Len(t, eng.Watchpoints(), 4, "Watchpoints")
 }
 
 func TestGDBEngineSyscallCatchAndContinueUntil(t *testing.T) {
@@ -1435,9 +1426,7 @@ helper:
 	require.NoError(t, err, "EvalAddress(_start)")
 	require.NoError(t, eng.ContinueUntilCall(), "ContinueUntilCall")
 	stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
-	if stop.RIP != callAddr+2 { // after two 1-byte NOPs
-		t.Fatalf("stopped RIP = 0x%x, want 0x%x (call helper)", stop.RIP, callAddr+2)
-	}
+	require.Equal(t, callAddr+2, stop.RIP, "stopped RIP (call helper)") // after two 1-byte NOPs
 	sess := eng.currentSession()
 	sess.bpMu.Lock()
 	remaining := len(sess.tempCallBPs)
@@ -1682,9 +1671,8 @@ _start:
 		require.True(t, nonZero(ymm1(t, snap)), "YMM1 still zero after vpbroadcastq")
 		stepWait(t, ch, eng.ReverseStepInstruction)        // undo vpbroadcastq
 		snap = stepWait(t, ch, eng.ReverseStepInstruction) // undo vmovq
-		if nonZero(ymm1(t, snap)) {
-			t.Fatalf("YMM1 = %x after reversing vmovq, want all zero", ymm1(t, snap))
-		}
+		ymm := ymm1(t, snap)
+		require.False(t, nonZero(ymm), "YMM1 = %x after reversing vmovq, want all zero", ymm)
 	})
 
 	// Single steps look at the instruction about to run: stopping the recording
@@ -1976,9 +1964,7 @@ func TestGDBEngineBreakpointPipeline(t *testing.T) {
 			{File: br.SourcePath, Line: 8, Condition: "$rcx =="},
 			{File: br.SourcePath, Line: 9},
 		})
-		if err == nil || !strings.Contains(err.Error(), br.SourcePath+":8") {
-			t.Fatalf("SetBreakpoints error = %v, want one naming %s:8", err, br.SourcePath)
-		}
+		require.ErrorContains(t, err, br.SourcePath+":8", "SetBreakpoints")
 		snap := stepWait(t, ch, eng.Continue)
 		require.Equal(t, 9, snap.Line, "stopped at line %d, want the valid breakpoint on line 9", snap.Line)
 	})
@@ -2128,9 +2114,8 @@ _start:
 	assert.True(t, fp[2].Changed, "after fldz FSW = %+v", fp[2])
 	assert.True(t, top.Changed, "after fldz FSW = %+v", fp[2])
 	assert.Equal(t, "7", top.Text, "after fldz FSW = %+v", fp[2])
-	if fp[0].Changed || fp[1].Changed {
-		t.Errorf("after fldz MXCSR changed=%v FCW changed=%v, want neither", fp[0].Changed, fp[1].Changed)
-	}
+	assert.False(t, fp[0].Changed, "after fldz MXCSR changed")
+	assert.False(t, fp[1].Changed, "after fldz FCW changed")
 
 	fp = step() // ldmxcsr
 	rc := field(fp[0], "RC")
@@ -2143,16 +2128,12 @@ func TestGDBEngineStopNamesItsBreakpoint(t *testing.T) {
 	eng, br := gdbFixture(t, ".global _start\n_start:\n    mov $0, %rax\n1:  inc %rax\n    nop\n    cmp $3, %rax\n    jl 1b\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
 	bp := Breakpoint{File: br.SourcePath, Line: 5, Condition: "$rax == 2"}
 	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: []Breakpoint{bp}})
-	if entry.Breakpoint != nil {
-		t.Errorf("entry stop names %+v", *entry.Breakpoint)
-	}
+	assert.Nil(t, entry.Breakpoint, "entry stop names")
 	hit := stepWait(t, ch, eng.Continue)
-	require.NotNil(t, hit.Breakpoint, "stop names")
-	require.Equal(t, bp, *hit.Breakpoint, "stop names")
-	require.Equal(t, uint64(2), raxOf(t, hit), "stop names")
-	if step := stepWait(t, ch, eng.StepInstruction); step.Breakpoint != nil {
-		t.Errorf("step names %+v", *step.Breakpoint)
-	}
+	require.NotNil(t, hit.Breakpoint, "breakpoint at the stop")
+	require.Equal(t, bp, *hit.Breakpoint, "breakpoint at the stop")
+	require.Equal(t, uint64(2), raxOf(t, hit), "RAX at the hit")
+	assert.Nil(t, stepWait(t, ch, eng.StepInstruction).Breakpoint, "step names")
 	require.NoError(t, eng.Continue())
 	waitEvent(t, ch, EventExited, 5*time.Second)
 }
@@ -2211,8 +2192,9 @@ func TestGDBEngineAssertSharesStopWithWatchpoint(t *testing.T) {
 			watch()
 		}
 		hit := stepWait(t, ch, eng.Continue)
-		if hit.Line != 5 || hit.Breakpoint == nil || *hit.Breakpoint != fails {
-			t.Errorf("watch first %v: line %d reason %s names %+v", watchFirst, hit.Line, hit.StopReason, hit.Breakpoint)
+		assert.Equal(t, 5, hit.Line, "watch first %v: line, reason %s", watchFirst, hit.StopReason)
+		if assert.NotNil(t, hit.Breakpoint, "watch first %v: reason %s", watchFirst, hit.StopReason) {
+			assert.Equal(t, fails, *hit.Breakpoint, "watch first %v: reason %s", watchFirst, hit.StopReason)
 		}
 	}
 }
@@ -2594,7 +2576,7 @@ func TestGDBStartLauncherLifetime(t *testing.T) {
 	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: t.TempDir()})
 	require.Len(t, launchers(), 1, "launcher directories during the session")
 	require.NoError(t, eng.EvalConsole("starti"), "restart")
-	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped at")
+	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped")
 	require.Equal(t, 7, exitCode(t, eng, ch), "exit code after restart")
 	eng.Stop()
 	require.Empty(t, launchers(), "left after Stop")
@@ -2624,7 +2606,7 @@ func TestGDBStartPinsProgramDirectory(t *testing.T) {
 	require.NoError(t, os.Remove(link))
 	require.NoError(t, os.Symlink("b", link))
 	require.NoError(t, eng.EvalConsole("starti"), "restart")
-	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped at")
+	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped")
 	code := exitCode(t, eng, ch)
 	require.Equal(t, 7, code, "exit code %d, want 7 (9 is the retargeted directory)", code)
 }
@@ -2719,9 +2701,7 @@ func TestGDBEngineTrace(t *testing.T) {
 		cont(t, eng)
 		hits, out, stop := traceUntil(t, ch)
 		wantHits(t, hits, []uint64{3, 0}, []uint64{2, 3}, []uint64{1, 5})
-		if stop != nil {
-			t.Errorf("stopped at line %d (%s), want a straight run to exit", stop.Line, stop.StopReason)
-		}
+		assert.Nil(t, stop, "want a straight run to exit")
 		assert.NotContains(t, out, traceTag, "trace text reached the output")
 	})
 
@@ -2782,9 +2762,8 @@ func TestGDBEngineTrace(t *testing.T) {
 			assert.Contains(t, out, "Cannot access memory")
 			require.NoError(t, eng.SetBreakpoints(nil))
 			cont(t, eng)
-			if _, _, stop := traceUntil(t, ch); stop != nil {
-				t.Errorf("stopped again at line %d", stop.Line)
-			}
+			_, _, again := traceUntil(t, ch)
+			assert.Nil(t, again, "stopped again")
 		})
 	}
 
@@ -2996,18 +2975,16 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 	t.Run("record goto leaves the start", func(t *testing.T) {
 		eng, ch, entry := recorded(t)
 		stepWait(t, ch, eng.ReverseContinue)
-		if snap := stepWait(t, ch, typed(eng, "print 1")); !snap.Record.AtHistoryStart {
-			t.Fatalf("print moved the session off the start: %+v", snap.Record)
-		}
+		off := stepWait(t, ch, typed(eng, "print 1"))
+		require.True(t, off.Record.AtHistoryStart, "print moved the session off the start: %+v", off.Record)
 		snap := stepWait(t, ch, typed(eng, "record goto end"))
 		require.NotEqual(t, entry.RIP, snap.RIP, "goto end: rip=%#x %+v, want the end of the log", snap.RIP, snap.Record)
 		require.False(t, snap.Record.AtHistoryStart, "goto end: rip=%#x %+v, want the end of the log", snap.RIP, snap.Record)
 		require.Empty(t, snap.Record.Message, "goto end: rip=%#x %+v, want the end of the log", snap.RIP, snap.Record)
-		require.NotEqual(t, snap.RIP, stepWait(t, ch, typed(eng, "reverse-stepi")).RIP, "reverse-stepi stayed at")
+		require.NotEqual(t, snap.RIP, stepWait(t, ch, typed(eng, "reverse-stepi")).RIP, "reverse-stepi stayed")
 		// GDB 18.1 itself can stop one instruction late here.
-		if snap := stepWait(t, ch, eng.ReverseContinue); !snap.Record.AtHistoryStart {
-			t.Fatalf("not parked at %#x: %+v", snap.RIP, snap.Record)
-		}
+		snap = stepWait(t, ch, eng.ReverseContinue)
+		require.True(t, snap.Record.AtHistoryStart, "not parked at %#x: %+v", snap.RIP, snap.Record)
 	})
 
 	t.Run("a refused forward command stays at the start", func(t *testing.T) {

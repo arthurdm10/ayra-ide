@@ -45,9 +45,7 @@ func nasmReport(t *testing.T) toolchain.SizeReport {
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		t.Fatalf("build: %v\n%s", err, buildLog(br))
-	}
+	require.NoError(t, err, "build:\n%s", buildLog(br))
 	r, err := toolchain.AnalyzeSizes(br.BinaryPath)
 	require.NoError(t, err)
 	return r

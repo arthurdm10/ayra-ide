@@ -42,9 +42,7 @@ func readELF(t *testing.T, path string) *ELFInfo {
 func lookup(t *testing.T, e *ELFInfo, name string) ELFSymbol {
 	t.Helper()
 	s, ok := e.Lookup(name)
-	if !ok {
-		t.Fatalf("no symbol %q in %+v", name, e.Symbols)
-	}
+	require.True(t, ok, "no symbol %q in %+v", name, e.Symbols)
 	return s
 }
 
@@ -77,8 +75,10 @@ func TestReadELFInfo(t *testing.T) {
 			assert.Equal(t, tt.dynamic, e.Dynamic)
 			assert.Equal(t, tt.stripped, e.Stripped)
 			text := slices.IndexFunc(e.Sections, func(s ELFSection) bool { return s.Name == ".text" })
-			if text < 0 || !e.Sections[text].Exec || !e.Sections[text].Alloc || e.Sections[text].Write {
-				t.Errorf("sections = %+v", e.Sections)
+			if assert.GreaterOrEqual(t, text, 0, "sections = %+v", e.Sections) {
+				assert.True(t, e.Sections[text].Exec, "sections = %+v", e.Sections)
+				assert.True(t, e.Sections[text].Alloc, "sections = %+v", e.Sections)
+				assert.False(t, e.Sections[text].Write, "sections = %+v", e.Sections)
 			}
 			if tt.stripped {
 				assert.Empty(t, e.Symbols)
@@ -86,8 +86,8 @@ func TestReadELFInfo(t *testing.T) {
 			}
 			start := lookup(t, e, "_start")
 			assert.Equal(t, ".text", start.Section, "_start = %+v", start)
-			if tt.name == "static" && e.Entry != start.Addr {
-				t.Errorf("entry %#x, want %#x", e.Entry, start.Addr)
+			if tt.name == "static" {
+				assert.Equal(t, start.Addr, e.Entry, "entry")
 			}
 			seen := map[ELFSymbol]bool{}
 			for _, s := range e.Symbols {
@@ -125,9 +125,8 @@ func TestELFSymbolBinding(t *testing.T) {
 	code := "global _start, g\nglobal w:function weak\nsection .text\n_start: nop\ng: nop\nw: nop\nf: nop\nagain: nop\n.loop: ret\n"
 	require.NoError(t, os.WriteFile(src, []byte(code), 0o644))
 	for _, args := range [][]string{{"nasm", "-f", "elf64", src, "-o", obj}, {"ld", obj, "-o", nasm}} {
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 
 	for path, loop := range map[string]string{gas: "f.loop", nasm: "again.loop"} {
@@ -446,13 +445,13 @@ b: .ascii "tab\there\1"
 	want := []string{"abcd", "tab·here", strings.Repeat("x", 256), "tail"}
 	got := texts(e, ".rodata")
 	assert.True(t, slices.Equal(got, want), "strings = %q", got)
-	if got := len(texts(e, ".text")) + len(texts(e, ".bss")); got != 0 || e.StringsTruncated {
-		t.Errorf("%d strings from .text/.bss, truncated=%v", got, e.StringsTruncated)
-	}
-	if s := e.Strings[0]; s.Addr == 0 {
-		t.Errorf("no address: %+v", s)
-	} else if text, ok := e.StringAt(s.Addr); !ok || text != s.Text {
-		t.Errorf("StringAt = %q, %v", text, ok)
+	assert.Zero(t, len(texts(e, ".text"))+len(texts(e, ".bss")), "strings from .text/.bss")
+	assert.False(t, e.StringsTruncated, "truncated")
+	s := e.Strings[0]
+	if assert.NotZero(t, s.Addr, "no address: %+v", s) {
+		text, ok := e.StringAt(s.Addr)
+		assert.True(t, ok, "StringAt = %q", text)
+		assert.Equal(t, s.Text, text, "StringAt")
 	}
 
 	many := readELF(t, buildExe(t, ".globl _start\n_start: ret\n.section .rodata\n.rept 10001\n.asciz \"abcd\"\n.endr\n"))

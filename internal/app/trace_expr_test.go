@@ -46,8 +46,7 @@ func TestParseTraceColumns(t *testing.T) {
 		{"$rax * 2", "$rax * 2", 64},
 	} {
 		got, err := ParseTraceColumns(tc.in)
-		if err != nil || len(got) != 1 {
-			t.Errorf("ParseTraceColumns(%q) = %+v, %v", tc.in, got, err)
+		if !assert.NoError(t, err, "ParseTraceColumns(%q)", tc.in) || !assert.Len(t, got, 1, "ParseTraceColumns(%q)", tc.in) {
 			continue
 		}
 		assert.Equal(t, (TraceColumn{Text: tc.in, Expr: tc.expr, Bits: tc.bits}), got[0], "ParseTraceColumns(%q)", tc.in)

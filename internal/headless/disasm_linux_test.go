@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 
@@ -90,9 +89,8 @@ func TestRunDisasmSource(t *testing.T) {
 
 func TestRunDisasmSymbol(t *testing.T) {
 	r := disasmJSON(t, DisasmOptions{Path: writeSource(t, "p.s", callProg), Symbol: "f"})
-	if want := []string{"xor eax,eax", "ret"}; !slices.Equal(texts(r), want) || r.Insns[0].Label != "f" {
-		t.Fatalf("%q, want %q", texts(r), want)
-	}
+	require.Equal(t, []string{"xor eax,eax", "ret"}, texts(r))
+	require.Equal(t, "f", r.Insns[0].Label)
 }
 
 func TestRunDisasmUnknownSymbol(t *testing.T) {
@@ -115,9 +113,8 @@ func TestRunDisasmText(t *testing.T) {
 	require.Empty(t, stderr)
 	require.Contains(t, stdout, "<f>:\n")
 	require.Contains(t, stdout, "syscall")
-	if i := strings.IndexFunc(stdout, func(r rune) bool { return r < 0x20 && r != '\t' && r != '\n' }); i >= 0 {
-		t.Fatalf("control byte %#x at %d", stdout[i], i)
-	}
+	i := strings.IndexFunc(stdout, func(r rune) bool { return r < 0x20 && r != '\t' && r != '\n' })
+	require.Equal(t, -1, i, "control byte in %q", stdout)
 }
 
 // A listing past the output cap says so, and --symbol still reaches the rest.
@@ -127,9 +124,9 @@ func TestRunDisasmCap(t *testing.T) {
 	require.Equal(t, 0, code)
 	require.Contains(t, stderr, "asm-ide: listing stops at 0x")
 	require.Contains(t, stderr, "use --symbol")
-	if r := disasmJSON(t, DisasmOptions{Path: path, Symbol: "f"}); r.Truncated || !slices.Equal(texts(r), []string{"ret"}) {
-		t.Fatalf("truncated %v, %q", r.Truncated, texts(r))
-	}
+	r := disasmJSON(t, DisasmOptions{Path: path, Symbol: "f"})
+	require.False(t, r.Truncated)
+	require.Equal(t, []string{"ret"}, texts(r))
 }
 
 func TestRunDisasmTruncatedObjectTarget(t *testing.T) {

@@ -42,10 +42,8 @@ func (ts *testShell) openTrace() {
 	ts.press(key.NameF9, key.ModCtrl|key.ModShift)
 	ts.frame()
 	ts.frame()
-	if ts.shell.activeInspectorTab != inspectorTabTrace || !ts.focused(&ts.shell.traceCols) {
-		ts.t.Fatalf("tab %v, columns focused %v; want the Trace tab with its columns focused",
-			ts.shell.activeInspectorTab, ts.focused(&ts.shell.traceCols))
-	}
+	require.Equal(ts.t, inspectorTabTrace, ts.shell.activeInspectorTab, "want the Trace tab")
+	require.True(ts.t, ts.focused(&ts.shell.traceCols), "want the Trace tab with its columns focused")
 }
 
 // submitTrace types columns in the focused field and presses Enter.
@@ -80,13 +78,13 @@ func TestTracePanelSetsTrace(t *testing.T) {
 	require.Equal(t, 4, tr.Spec.Skip)
 	require.Empty(t, ts.shell.traceErr)
 	got := ts.submitTrace("counter")
-	assert.Equal(t, tr.ID, got.ID, "a refused edit changed the trace to")
-	assert.Equal(t, tr.Spec, got.Spec, "a refused edit changed the trace to")
+	assert.Equal(t, tr.ID, got.ID, "a refused edit changed the trace")
+	assert.Equal(t, tr.Spec, got.Spec, "a refused edit changed the trace")
 	assert.Contains(t, ts.shell.traceErr, "[counter]", "error = %q, want the hint about [counter]", ts.shell.traceErr)
 	ts.shell.traceSkip.SetText("99999999999999999999")
-	if got := ts.submitTrace("rcx"); got.ID != tr.ID || ts.shell.traceErr == "" {
-		t.Errorf("huge skip: trace %+v, error %q; want it refused", got.Spec, ts.shell.traceErr)
-	}
+	huge := ts.submitTrace("rcx")
+	assert.Equal(t, tr.ID, huge.ID, "huge skip: trace %+v, want it refused", huge.Spec)
+	assert.NotEmpty(t, ts.shell.traceErr, "huge skip: want it refused")
 
 	ts.shell.btnTraceClear.Click()
 	ts.frame()

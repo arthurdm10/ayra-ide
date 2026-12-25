@@ -39,8 +39,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 		{"push2 rax, rbx", "APX"},
 	} {
 		d, ok := lang.HoverAt(tc.src, 1, lang.SyntaxIntel, "", nil, nil)
-		if !ok {
-			t.Errorf("HoverAt(%q) returned !ok", tc.src)
+		if !assert.True(t, ok, "HoverAt(%q) returned !ok", tc.src) {
 			continue
 		}
 		assert.NotEmpty(t, d.Forms, "HoverAt(%q) has no forms", tc.src)
@@ -115,12 +114,10 @@ func TestHoverAtSymbolAndComment(t *testing.T) {
 	assert.Contains(t, doc.Subtitle, "math.s:12", "symbol doc")
 	assert.Contains(t, doc.Summary, "sums array", "symbol doc")
 
-	if _, ok := lang.HoverAt("mov rax, 1 ; comment\n", 15, lang.SyntaxIntel, "", nil, lookup); ok {
-		t.Error("expected no hover inside comment")
-	}
-	if _, ok := lang.HoverAt(`db "hello world"`, 7, lang.SyntaxIntel, "", nil, lookup); ok {
-		t.Error("expected no hover inside string")
-	}
+	_, inComment := lang.HoverAt("mov rax, 1 ; comment\n", 15, lang.SyntaxIntel, "", nil, lookup)
+	assert.False(t, inComment, "expected no hover inside comment")
+	_, inString := lang.HoverAt(`db "hello world"`, 7, lang.SyntaxIntel, "", nil, lookup)
+	assert.False(t, inString, "expected no hover inside string")
 }
 
 func TestSignatureHelpIntelAndATT(t *testing.T) {
@@ -151,10 +148,8 @@ func TestSignatureHelpIntelAndATT(t *testing.T) {
 	require.Equal(t, "MOV", sh.Mnemonic, "label-prefixed sighelp = %+v (ok=%v)", sh, ok)
 	require.Equal(t, 1, sh.ActiveParam, "label-prefixed sighelp = %+v (ok=%v)", sh, ok)
 
-	if _, ok := lang.SignatureHelp("; mov rax, 1", 10, lang.SyntaxIntel, ""); ok {
-		t.Error("expected no signature help inside comment")
-	}
-	if _, ok := lang.SignatureHelp("_start:", 7, lang.SyntaxIntel, ""); ok {
-		t.Error("expected no signature help on bare label")
-	}
+	_, inComment := lang.SignatureHelp("; mov rax, 1", 10, lang.SyntaxIntel, "")
+	assert.False(t, inComment, "expected no signature help inside comment")
+	_, onLabel := lang.SignatureHelp("_start:", 7, lang.SyntaxIntel, "")
+	assert.False(t, onLabel, "expected no signature help on bare label")
 }

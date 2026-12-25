@@ -249,9 +249,7 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 		}
 		return false
 	})
-	if dbg.stepOuts.Load() != 0 {
-		t.Fatalf("stepOuts = %d when disabled, want 0", dbg.stepOuts.Load())
-	}
+	require.Zero(t, dbg.stepOuts.Load(), "stepOuts when disabled")
 
 	// Ctrl+F10 triggers RunToLocation.
 	press("F10", key.ModCtrl)

@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -362,7 +363,7 @@ func TestEscapeDismissesSignatureHelpAcrossFrames(t *testing.T) {
 	r.Frame(&ops)
 	if !s.sigHelpActive {
 		sel0, sel1 := s.editor.Selection()
-		t.Fatalf("expected signature help active before Escape (flavor=%v sel=%d..%d text=%q)", s.syntaxFlavor, sel0, sel1, s.editor.Text())
+		require.FailNow(t, fmt.Sprintf("expected signature help active before Escape (flavor=%v sel=%d..%d text=%q)", s.syntaxFlavor, sel0, sel1, s.editor.Text()))
 	}
 
 	r.Queue(key.Event{Name: key.NameEscape, State: key.Press})
@@ -455,9 +456,8 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 	var r input.Router
 	gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(1280, 800))}
 	s.dispatch(gtx, app.CmdRenameSymbol, ctrl.Snapshot())
-	if !s.explorerPromptOpen() || s.explorer.mode != explorerModeRenameSymbol {
-		t.Fatalf("explorer mode = %v, want the rename-symbol prompt", s.explorer.mode)
-	}
+	require.True(t, s.explorerPromptOpen(), "explorer mode = %v, want the rename-symbol prompt", s.explorer.mode)
+	require.Equal(t, explorerModeRenameSymbol, s.explorer.mode, "want the rename-symbol prompt")
 	got := s.explorer.input.Text()
 	require.Equal(t, "helper", got, "prompt prefilled with %q, want helper", got)
 
@@ -500,8 +500,8 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 	ts.ctrl.NewScratchTab("")
 	snap, _ := s.refreshState()
 	require.Equal(t, snap.ActiveTabID, s.loadedTabID, "loaded tab")
-	require.LessOrEqual(t, len(editorMarks(s)), 0, "the new tab still has")
-	require.Equal(t, 0, s.regHighlightCount, "the new tab still has")
+	require.Empty(t, editorMarks(s), "the new tab still has marks")
+	require.Equal(t, 0, s.regHighlightCount, "the new tab still has highlights")
 }
 
 // moveCaretInto puts the caret after the first rune of the first at and lets a

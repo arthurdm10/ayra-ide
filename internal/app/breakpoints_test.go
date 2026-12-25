@@ -228,9 +228,7 @@ func TestCheckBreakpointLive(t *testing.T) {
 		ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 		defer ctrl.Close()
 		seq := ctrl.CheckBreakpointLive(BreakpointOptions{Condition: "$rax == 1"})
-		if got := ctrl.Snapshot().BreakpointCheck; got != (BreakpointCheck{Seq: seq}) {
-			t.Fatalf("valid draft: %+v, want {Seq:%d}", got, seq)
-		}
+		require.Equal(t, BreakpointCheck{Seq: seq}, ctrl.Snapshot().BreakpointCheck, "valid draft")
 		seq = ctrl.CheckBreakpointLive(BreakpointOptions{LogMessage: "{"})
 		got := ctrl.Snapshot().BreakpointCheck
 		require.Equal(t, seq, got.Seq, "invalid draft: %+v, want a static error with Seq %d", got, seq)

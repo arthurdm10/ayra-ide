@@ -210,12 +210,12 @@ func TestBuildResultCleanupNilAndEmpty(t *testing.T) {
 func TestLimitedBufferCap(t *testing.T) {
 	b := &limitedBuffer{limit: 8}
 	n, err := b.Write([]byte("hello"))
-	if err != nil || n != 5 || b.truncated {
-		t.Fatalf("unexpected first write: n=%d err=%v truncated=%v", n, err, b.truncated)
-	}
+	require.NoError(t, err, "first write")
+	require.Equal(t, 5, n, "first write")
+	require.False(t, b.truncated, "first write")
 	n, err = b.Write([]byte(" world!!!"))
-	if err != nil || n != 9 || !b.truncated {
-		t.Fatalf("unexpected second write: n=%d err=%v truncated=%v", n, err, b.truncated)
-	}
+	require.NoError(t, err, "second write")
+	require.Equal(t, 9, n, "second write")
+	require.True(t, b.truncated, "second write")
 	require.Equal(t, "hello wo", b.String())
 }

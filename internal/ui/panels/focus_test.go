@@ -47,9 +47,8 @@ func TestPanelFocusKeys(t *testing.T) {
 	require.True(t, ts.focused(&s.regFocus), "Ctrl+Shift+F6 from the Inspector did not focus Registers")
 
 	ts.press("M", key.ModCtrl|key.ModAlt)
-	if !ts.focused(&s.subFocus) || s.activeInspectorTab != inspectorTabMemory {
-		t.Errorf("Ctrl+Alt+M: subFocus=%v tab=%d, want Memory", ts.focused(&s.subFocus), s.activeInspectorTab)
-	}
+	assert.True(t, ts.focused(&s.subFocus), "Ctrl+Alt+M: subFocus")
+	assert.Equal(t, inspectorTabMemory, s.activeInspectorTab, "Ctrl+Alt+M")
 	ts.press("D", key.ModCtrl|key.ModAlt)
 	assert.Equal(t, inspectorTabDisasm, s.activeInspectorTab, "Ctrl+Alt+D tab = %d, want Disassembly", s.activeInspectorTab)
 	ts.press("K", key.ModCtrl|key.ModAlt)

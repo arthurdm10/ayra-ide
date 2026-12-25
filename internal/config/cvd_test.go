@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,8 +74,7 @@ func TestSimulateCVDKeepsGrays(t *testing.T) {
 	for name, m := range cvdMatrices {
 		got := simulateCVD(gray, m)
 		for _, d := range []int{int(got.R) - 0x80, int(got.G) - 0x80, int(got.B) - 0x80} {
-			if d < -2 || d > 2 {
-				t.Errorf("%s: gray mapped to %s", name, FormatHexColor(got))
+			if !assert.InDelta(t, 0, d, 2, "%s: gray mapped to %s", name, FormatHexColor(got)) {
 				break
 			}
 		}
@@ -104,9 +104,7 @@ func TestCVDSafeThemeDistinguishable(t *testing.T) {
 	for name, m := range cvdMatrices {
 		for _, pr := range pairs {
 			de := deltaE76(simulateCVD(pr.a, m), simulateCVD(pr.b, m))
-			if de < minDeltaE {
-				t.Errorf("%s %s: ΔE %.1f < %.0f (a=%s b=%s)", name, pr.name, de, minDeltaE, FormatHexColor(pr.a), FormatHexColor(pr.b))
-			}
+			assert.GreaterOrEqual(t, de, minDeltaE, "%s %s: ΔE (a=%s b=%s)", name, pr.name, FormatHexColor(pr.a), FormatHexColor(pr.b))
 		}
 	}
 }

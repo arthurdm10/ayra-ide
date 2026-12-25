@@ -56,9 +56,8 @@ func object(t *testing.T, kind toolchain.Kind, src string) []byte {
 	}
 	cmd.Dir = dir
 	require.NoError(t, os.Symlink(mustAbs(t, "io64"), filepath.Join(dir, "io64")))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s cannot assemble this source on its own: %v\n%s", kind, err, out)
-	}
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s cannot assemble this source on its own: %s", kind, out)
 	b, err := os.ReadFile(filepath.Join(dir, "main.o"))
 	require.NoError(t, err)
 	return b
@@ -151,9 +150,7 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 		}
 		formatted := lang.FormatSource(tpl.Source, lang.FormatOptions{TabWidth: 4, Assembler: string(tpl.Kind)})
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: formatted, LinkLibc: tpl.LinkLibc})
-		if err != nil {
-			t.Fatalf("%s: Build: %v\n%s", tpl.ID, err, br.BuildLog)
-		}
+		require.NoError(t, err, "%s: Build:\n%s", tpl.ID, br.BuildLog)
 		t.Cleanup(func() { _ = br.Cleanup() })
 		lst, err := os.ReadFile(br.ListingPath)
 		require.NoError(t, err)

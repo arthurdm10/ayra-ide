@@ -87,9 +87,7 @@ func TestPresetSwitchRebindsAtRuntime(t *testing.T) {
 	ts.press(key.NameF8, 0)
 	waitUntilTrue(t, "F8 step over under jetbrains", func() bool { ts.frame(); return ts.dbg.nexts.Load() == 2 })
 
-	if got, want := s.keyLabel("Step Over", app.CmdStepOver), "Step Over (F8)"; got != want {
-		t.Errorf("keyLabel = %q, want %q", got, want)
-	}
+	assert.Equal(t, "Step Over (F8)", s.keyLabel("Step Over", app.CmdStepOver), "keyLabel")
 }
 
 func TestGDBSingleKeysOnlyInPanels(t *testing.T) {

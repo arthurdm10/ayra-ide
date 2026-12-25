@@ -28,9 +28,7 @@ func TestProgressRoundTrip(t *testing.T) {
 	require.NoError(t, SaveProgress(path, want), "SaveProgress")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("mode = %o, want 600", perm)
-	}
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "mode")
 	got, warn := LoadProgress(path)
 	require.Empty(t, warn, "unexpected warning")
 	require.Equal(t, 1, got.Version)
@@ -58,21 +56,21 @@ func TestLoadProgressErrors(t *testing.T) {
 	// Corrupt JSON -> warning.
 	corrupt := filepath.Join(dir, "corrupt.json")
 	require.NoError(t, os.WriteFile(corrupt, []byte("{bad"), 0o600))
-	if p, warn := LoadProgress(corrupt); warn == "" || len(p.Lessons) != 0 {
-		t.Fatalf("corrupt: got %+v, warn=%q", p, warn)
-	}
+	corruptGot, corruptWarn := LoadProgress(corrupt)
+	require.NotEmpty(t, corruptWarn, "corrupt: got %+v", corruptGot)
+	require.Empty(t, corruptGot.Lessons, "corrupt: warn=%q", corruptWarn)
 
 	// Oversized file (> 1 MiB) -> warning.
 	big := filepath.Join(dir, "big.json")
 	require.NoError(t, os.WriteFile(big, []byte(strings.Repeat(" ", (1<<20)+10)), 0o600))
-	if p, warn := LoadProgress(big); warn == "" || len(p.Lessons) != 0 {
-		t.Fatalf("big: got %+v, warn=%q", p, warn)
-	}
+	bigGot, bigWarn := LoadProgress(big)
+	require.NotEmpty(t, bigWarn, "big: got %+v", bigGot)
+	require.Empty(t, bigGot.Lessons, "big: warn=%q", bigWarn)
 
 	// Unknown version -> warning.
 	badVer := filepath.Join(dir, "ver.json")
 	require.NoError(t, os.WriteFile(badVer, []byte(`{"version":99}`), 0o600))
-	if p, warn := LoadProgress(badVer); warn == "" || len(p.Lessons) != 0 {
-		t.Fatalf("bad version: got %+v, warn=%q", p, warn)
-	}
+	badVerGot, badVerWarn := LoadProgress(badVer)
+	require.NotEmpty(t, badVerWarn, "bad version: got %+v", badVerGot)
+	require.Empty(t, badVerGot.Lessons, "bad version: warn=%q", badVerWarn)
 }

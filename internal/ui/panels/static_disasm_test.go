@@ -165,9 +165,8 @@ func TestBinaryKeys(t *testing.T) {
 
 	ts.press("G", key.ModCtrl)
 	ts.frame()
-	if ts.shell.activeInspectorTab != inspectorTabDisasm || !ts.focused(&ts.shell.gotoInput) {
-		t.Fatalf("Ctrl+G: tab %v, field focused %v", ts.shell.activeInspectorTab, ts.focused(&ts.shell.gotoInput))
-	}
+	require.Equal(t, inspectorTabDisasm, ts.shell.activeInspectorTab, "Ctrl+G")
+	require.True(t, ts.focused(&ts.shell.gotoInput), "Ctrl+G: field focused")
 	ts.shell.gotoInput.SetText("nope")
 	ts.press(key.NameReturn, 0)
 	require.Equal(t, `unknown symbol "nope"`, ts.shell.gotoErr, "error = %q", ts.shell.gotoErr)
@@ -175,9 +174,9 @@ func TestBinaryKeys(t *testing.T) {
 	ts.shell.gotoInput.SetText(fmt.Sprintf("0x%x", d.Insns[from].Addr))
 	ts.press(key.NameReturn, 0)
 	ts.frame()
-	if selected() != from || ts.shell.gotoErr != "" || !ts.focused(&ts.shell.subFocus) {
-		t.Fatalf("goto: selected %d want %d, error %q", selected(), from, ts.shell.gotoErr)
-	}
+	require.Equal(t, from, selected(), "goto: selected")
+	require.Empty(t, ts.shell.gotoErr, "goto")
+	require.True(t, ts.focused(&ts.shell.subFocus), "goto: subFocus")
 	ts.press(key.NameReturn, 0) // follow
 	ts.frame()
 	require.Equal(t, to, selected(), "Enter: selected")
@@ -296,7 +295,7 @@ func TestStaticCopyPanel(t *testing.T) {
 	require.Contains(t, text, fmt.Sprintf("0x%016X", 0x401000+15_000), "copied range does not surround the selection")
 	require.NotContains(t, text, fmt.Sprintf("0x%016X", 0x401000+14_999), "copied range does not surround the selection")
 	require.Equal(t, "disassembly (10000 of 25000 instructions around the selection)", label)
-	if text, label := app.FormatListingText(testListing(3), -1); strings.Count(text, "nop") != 3 || label != "disassembly" {
-		t.Fatalf("short listing: %q, %q", label, text)
-	}
+	short, shortLabel := app.FormatListingText(testListing(3), -1)
+	require.Equal(t, 3, strings.Count(short, "nop"), "short listing: %q", short)
+	require.Equal(t, "disassembly", shortLabel, "short listing: %q", short)
 }

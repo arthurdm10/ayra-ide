@@ -84,9 +84,10 @@ func TestDebugBinaryNeedsConfirmation(t *testing.T) {
 	require.Equal(t, DebugIdle, s.DebugState)
 	ctrl.CancelDebugBinary()
 	ctrl.DebugBinary(false)
-	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || s.BinaryDebug || dbg.startCalls.Load() != 0 {
-		t.Fatalf("asked: %q, started %d", s.BinaryConfirm, dbg.startCalls.Load())
-	}
+	s = ctrl.Snapshot()
+	require.Equal(t, bin, s.BinaryConfirm, "asked")
+	require.False(t, s.BinaryDebug, "asked: debugging")
+	require.Zero(t, dbg.startCalls.Load(), "asked: started")
 	ctrl.DebugBinary(true)
 	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	s = ctrl.Snapshot()
@@ -163,14 +164,16 @@ func TestDebugBinaryStrippedBreakpoint(t *testing.T) {
 			s := waitStop(t, ctrl, 1)
 			require.False(t, name == "pie" && s.BinaryLoadBias == 0, "load bias 0x%x", s.BinaryLoadBias)
 			require.False(t, name == "static" && s.BinaryLoadBias != 0, "load bias 0x%x", s.BinaryLoadBias)
-			if !s.BinaryPCInside || s.BinaryPC != a.Info.Entry || selectedAddr(s.Analysis) != a.Info.Entry || s.Analysis.CanBack {
-				t.Fatalf("entry: pc 0x%x inside %v, selected 0x%x", s.BinaryPC, s.BinaryPCInside, selectedAddr(s.Analysis))
-			}
+			require.True(t, s.BinaryPCInside, "entry: pc 0x%x inside", s.BinaryPC)
+			require.Equal(t, a.Info.Entry, s.BinaryPC, "entry: pc")
+			require.Equal(t, a.Info.Entry, selectedAddr(s.Analysis), "entry: selected")
+			require.False(t, s.Analysis.CanBack, "entry: back")
 			ctrl.StepDebug("continue")
 			s = waitStop(t, ctrl, 2)
-			if s.BinaryPC != target || s.Debug.RIP != target+s.BinaryLoadBias || selectedAddr(s.Analysis) != target || s.Analysis.CanBack {
-				t.Fatalf("hit: pc 0x%x, selected 0x%x, logs %q", s.BinaryPC, selectedAddr(s.Analysis), s.Logs)
-			}
+			require.Equal(t, target, s.BinaryPC, "hit: pc, logs %q", s.Logs)
+			require.Equal(t, target+s.BinaryLoadBias, s.Debug.RIP, "hit: rip, logs %q", s.Logs)
+			require.Equal(t, target, selectedAddr(s.Analysis), "hit: selected, logs %q", s.Logs)
+			require.False(t, s.Analysis.CanBack, "hit: back")
 
 			// The live window's toggle and the file's breakpoints are one set.
 			ctrl.ToggleAddressBreakpoint(target + s.BinaryLoadBias)
@@ -181,9 +184,9 @@ func TestDebugBinaryStrippedBreakpoint(t *testing.T) {
 				return slices.Equal(s.AddressBreakpoints, []uint64{target + s.BinaryLoadBias})
 			})
 			ctrl.StopDebug()
-			if s := ctrl.Snapshot(); s.BinaryDebug || !slices.Equal(s.BinaryBreakpoints, []uint64{target}) {
-				t.Fatalf("after stop: %v %x", s.BinaryDebug, s.BinaryBreakpoints)
-			}
+			s = ctrl.Snapshot()
+			require.False(t, s.BinaryDebug, "after stop: debugging")
+			require.Equal(t, []uint64{target}, s.BinaryBreakpoints, "after stop")
 		})
 	}
 }
@@ -207,9 +210,8 @@ func TestBinaryBreakpointSurvivesNavigation(t *testing.T) {
 	waitStop(t, ctrl, 1)
 	ctrl.StepDebug("continue")
 	s := waitStop(t, ctrl, 2)
-	if s.BinaryPC != target || selectedAddr(s.Analysis) != target {
-		t.Fatalf("pc 0x%x, selected 0x%x, want 0x%x, logs %q", s.BinaryPC, selectedAddr(s.Analysis), target, s.Logs)
-	}
+	require.Equal(t, target, s.BinaryPC, "pc, logs %q", s.Logs)
+	require.Equal(t, target, selectedAddr(s.Analysis), "selected, logs %q", s.Logs)
 }
 
 func TestUnanchoredWindowRefusesBreakpoint(t *testing.T) {
@@ -329,9 +331,9 @@ func TestDebugBinaryRejects(t *testing.T) {
 		assert.Equal(t, DebugIdle, s.DebugState, "%s", path)
 		assert.Contains(t, s.StatusText, want, "%s", path)
 	}
-	if st, err := os.Stat(plain); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("permissions changed: %v %v", st.Mode(), err)
-	}
+	st, err := os.Stat(plain)
+	require.NoError(t, err, "permissions changed")
+	require.Equal(t, os.FileMode(0o600), st.Mode().Perm(), "permissions changed")
 	n := dbg.startCalls.Load()
 	require.Zero(t, n, "started %d times", n)
 }
@@ -389,9 +391,8 @@ func TestRebuiltBinaryLeavesSessionAlone(t *testing.T) {
 	require.True(t, waitStop(t, ctrl, 1).BinaryPCInside, "no pc before the rebuild")
 
 	rebuild(t, ctrl, bin)
-	if s := ctrl.Snapshot(); s.BinaryPCInside {
-		t.Fatalf("pc 0x%x of the old process shown in the new listing", s.BinaryPC)
-	}
+	rebuilt := ctrl.Snapshot()
+	require.False(t, rebuilt.BinaryPCInside, "pc 0x%x of the old process shown in the new listing", rebuilt.BinaryPC)
 	require.False(t, ctrl.insnStart(entry), "the new listing vouches for the old process")
 	ctrl.ToggleBinaryBreakpoint(entry)
 	s := ctrl.Snapshot()
@@ -442,9 +443,11 @@ func TestFollowDoesNotCrossIntoRebuiltBinary(t *testing.T) {
 	const far = 0x401320
 	stopSession(dbg, far)
 	s := waitStop(t, ctrl, 2)
-	if a := s.Analysis; s.BinaryPCInside || selectedAddr(a) == far || a.Listing == first.Listing || !a.Listing.Anchored {
-		t.Fatalf("pc inside %v, selected 0x%x, anchored %v", s.BinaryPCInside, selectedAddr(a), a.Listing.Anchored)
-	}
+	a := s.Analysis
+	require.False(t, s.BinaryPCInside, "pc inside")
+	require.NotEqual(t, uint64(far), selectedAddr(a), "selected the far pc")
+	require.NotSame(t, first.Listing, a.Listing, "listing not reloaded")
+	require.True(t, a.Listing.Anchored, "anchored")
 }
 
 // No name is refused: the engine starts the file itself, whatever it is called.
@@ -458,9 +461,9 @@ func TestDebugBinaryAcceptsShellName(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, image, 0o700))
 	openAndWait(t, ctrl, path)
 	ctrl.DebugBinary(false)
-	if s := ctrl.Snapshot(); s.BinaryConfirm == "" || dbg.startCalls.Load() != 0 {
-		t.Fatalf("confirm %q, started %d, status %q", s.BinaryConfirm, dbg.startCalls.Load(), s.StatusText)
-	}
+	s := ctrl.Snapshot()
+	require.NotEmpty(t, s.BinaryConfirm, "confirm, status %q", s.StatusText)
+	require.Zero(t, dbg.startCalls.Load(), "started, status %q", s.StatusText)
 }
 
 // cp -p and archive extraction keep the modification time.

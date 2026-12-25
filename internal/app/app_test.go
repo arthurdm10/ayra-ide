@@ -691,9 +691,7 @@ func TestDebugStateMachine(t *testing.T) {
 		s := ctrl.Snapshot()
 		return s.DebugState == DebugRunning && s.StatusText == "Running…"
 	})
-	if got := ctrl.Snapshot().ActiveLine; got != 0 {
-		t.Fatalf("ActiveLine while running = %d, want 0 (the old stop line is stale)", got)
-	}
+	require.Zero(t, ctrl.Snapshot().ActiveLine, "ActiveLine while running (the old stop line is stale)")
 
 	// 3. Steps are dropped while running.
 	ctrl.StepDebug("si")
@@ -993,9 +991,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 
 	ctrl.StopDebug()
 	require.Equal(t, DebugIdle, ctrl.Snapshot().DebugState, "expected DebugIdle after StopDebug")
-	if dbg.stopCalls.Load() <= stopsBefore {
-		t.Fatalf("expected StopDebug() to call dbg.Stop(), stopsBefore=%d stopsAfter=%d", stopsBefore, dbg.stopCalls.Load())
-	}
+	require.Greater(t, dbg.stopCalls.Load(), stopsBefore, "expected StopDebug() to call dbg.Stop()")
 	_, err = os.Stat(secondDir)
 	require.ErrorIs(t, err, os.ErrNotExist, "expected StopDebug() to remove tracked build WorkDir %q, err", secondDir)
 
@@ -1011,9 +1007,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	ctrl.Close()
 	ctrl.Close() // idempotent
 
-	if dbg.stopCalls.Load() <= stopsBefore {
-		t.Fatalf("expected Close() to call dbg.Stop(), stopsBefore=%d stopsAfter=%d", stopsBefore, dbg.stopCalls.Load())
-	}
+	require.Greater(t, dbg.stopCalls.Load(), stopsBefore, "expected Close() to call dbg.Stop()")
 	_, err = os.Stat(thirdDir)
 	require.ErrorIs(t, err, os.ErrNotExist, "expected Close() to remove tracked build WorkDir %q, err", thirdDir)
 	require.NotZero(t, invalidations.Load(), "expected invalidate callback to be called during debug lifecycle")
@@ -1139,9 +1133,9 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 	require.Contains(t, ctrl.Snapshot().StatusText, "unavailable", "StatusText = %q, want unavailable message", ctrl.Snapshot().StatusText)
 
 	ctrl.StartDebug("nop\n")
-	if snap := ctrl.Snapshot(); snap.StatusKind != "err" || snap.DebugState != DebugIdle {
-		t.Fatalf("StartDebug with nil debugger produced (StatusKind=%q, DebugState=%v), want (err, DebugIdle)", snap.StatusKind, snap.DebugState)
-	}
+	nilSnap := ctrl.Snapshot()
+	require.Equal(t, "err", nilSnap.StatusKind, "StartDebug with nil debugger")
+	require.Equal(t, DebugIdle, nilSnap.DebugState, "StartDebug with nil debugger")
 
 	// Case 2: unavailable backend and unavailable debugger.
 	unavailBackend := &fakeBackend{kind: toolchain.KindNASM, available: false}
@@ -1158,9 +1152,7 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 
 	require.False(t, ctrl2.Snapshot().DebugAvail, "DebugAvail = true with unavailable debugger, want false")
 	ctrl2.StartDebug("nop\n")
-	if unavailDbg.startCalls.Load() != 0 {
-		t.Fatalf("Start called %d times on unavailable debugger, want 0", unavailDbg.startCalls.Load())
-	}
+	require.Zero(t, unavailDbg.startCalls.Load(), "Start calls on unavailable debugger")
 	require.Equal(t, "err", ctrl2.Snapshot().StatusKind)
 }
 
@@ -1293,14 +1285,12 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(wsDir, "inc"), 0o755), "MkdirAll")
 	require.NoError(t, os.WriteFile(filepath.Join(wsDir, "main.asm"), []byte("; main entry\n"), 0o644), "WriteFile main.asm")
 	require.NoError(t, os.WriteFile(filepath.Join(wsDir, "inc", "defs.inc"), []byte("%define CODE 7\n"), 0o644), "WriteFile defs.inc")
-	if err := workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
+	require.NoError(t, workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
 		Assembler:    "nasm",
 		EntryFile:    "main.asm",
 		IncludePaths: []string{"inc"},
 		Args:         []string{"--flag", "1"},
-	}); err != nil {
-		t.Fatalf("SaveProjectConfig: %v", err)
-	}
+	}), "SaveProjectConfig")
 	evalWsDir, err := filepath.EvalSymlinks(wsDir)
 	require.NoError(t, err, "EvalSymlinks")
 
@@ -1340,7 +1330,7 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	// Dirty scratch tab must NOT be overwritten by CycleAssembler.
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; custom unsaved scratch\n")
 	dirtySnap := ctrl.Snapshot()
-	require.Equal(t, uint64(2), dirtySnap.DocVersion, "UpdateTabContent bumped DocVersion to")
+	require.Equal(t, uint64(2), dirtySnap.DocVersion, "UpdateTabContent bumped DocVersion")
 	require.True(t, dirtySnap.Tabs[0].Dirty, "expected scratch tab Dirty = true after UpdateTabContent")
 	next, ok = ctrl.CycleAssembler()
 	require.True(t, ok, "second CycleAssembler() = (%q, %v), want (gas, true)", next, ok)
@@ -1466,7 +1456,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(wsDir, "inc"), 0o755), "MkdirAll inc")
 	require.NoError(t, os.WriteFile(filepath.Join(wsDir, "src", "main.s"), []byte("# entry source\n"), 0o644), "WriteFile main.s")
 	require.NoError(t, os.WriteFile(filepath.Join(wsDir, "inc", "defs.inc"), []byte("# header\n"), 0o644), "WriteFile defs.inc")
-	if err := workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
+	require.NoError(t, workspace.SaveProjectConfig(wsDir, workspace.ProjectConfig{
 		Assembler:      "gas",
 		EntryFile:      "src/main.s",
 		IncludePaths:   []string{"inc", "common"},
@@ -1474,9 +1464,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 		ExtraAsmFlags:  []string{"--warn"},
 		ExtraLinkFlags: []string{"-z", "noexecstack"},
 		LinkLibc:       true,
-	}); err != nil {
-		t.Fatalf("SaveProjectConfig: %v", err)
-	}
+	}), "SaveProjectConfig")
 	evalWsDir, err := filepath.EvalSymlinks(wsDir)
 	require.NoError(t, err, "EvalSymlinks")
 
@@ -1953,9 +1941,8 @@ func TestRunLimitSkipsWaitingForInput(t *testing.T) {
 	waitUntil(t, 5*time.Second, "program running", func() bool { return ctrl.Snapshot().ProgramRunning })
 	time.Sleep(1500 * time.Millisecond)
 	ctrl.RunTestcases("")
-	if !strings.HasPrefix(lastLog(ctrl), "[run] a program is still running") {
-		t.Errorf("Run Testcases beside a waiting program logged %q, want how to end it", lastLog(ctrl))
-	}
+	last := lastLog(ctrl)
+	assert.True(t, strings.HasPrefix(last, "[run] a program is still running"), "Run Testcases beside a waiting program logged %q, want how to end it", last)
 	require.NoError(t, ctrl.SendConsoleInput("abc"), "SendConsoleInput after the limit")
 	waitUntil(t, 5*time.Second, "exit with the byte count", func() bool {
 		return strings.HasPrefix(lastLog(ctrl), "[run] exit code = 4 ")
@@ -2009,9 +1996,7 @@ func TestRunOutputFloodBounded(t *testing.T) {
 		s := ctrl.Snapshot()
 		return !s.ProgramRunning && !s.Busy
 	})
-	if !hasLogContaining(ctrl.Snapshot().Logs, "[run] stopped") {
-		t.Fatalf("expected [run] stopped, logs tail = %q", lastLog(ctrl))
-	}
+	require.True(t, hasLogContaining(ctrl.Snapshot().Logs, "[run] stopped"), "expected [run] stopped, logs tail = %q", lastLog(ctrl))
 }
 
 func TestRunInterruptAndEOF(t *testing.T) {
@@ -2062,17 +2047,13 @@ func TestAppendProgramOutputPartialLines(t *testing.T) {
 	for _, chunk := range []string{"a", "b\nc", "\n"} {
 		ctrl.appendProgramOutput(chunk)
 	}
-	if got, want := ctrl.Snapshot().Logs, []string{"│ ab", "│ c"}; !slices.Equal(got, want) {
-		t.Fatalf("logs = %q, want %q", got, want)
-	}
+	require.Equal(t, []string{"│ ab", "│ c"}, ctrl.Snapshot().Logs)
 
 	ctrl.ClearLogs()
 	ctrl.appendProgramOutput("p")
 	ctrl.AppendLog("[x]")
 	ctrl.appendProgramOutput("q")
-	if got, want := ctrl.Snapshot().Logs, []string{"│ p", "[x]", "│ q"}; !slices.Equal(got, want) {
-		t.Fatalf("AppendLog must close the open program line: logs = %q, want %q", got, want)
-	}
+	require.Equal(t, []string{"│ p", "[x]", "│ q"}, ctrl.Snapshot().Logs, "AppendLog must close the open program line")
 
 	ctrl.ClearLogs()
 	ctrl.appendProgramOutput(strings.Repeat("é", 5000))
@@ -2089,9 +2070,7 @@ func TestAppendProgramOutputPartialLines(t *testing.T) {
 	ctrl.ClearLogs()
 	ctrl.appendProgramOutput(strings.Repeat("y", maxProgramLineRunes))
 	ctrl.appendProgramOutput("\nz")
-	if got, want := ctrl.Snapshot().Logs, []string{"│ " + strings.Repeat("y", maxProgramLineRunes), "│ z"}; !slices.Equal(got, want) {
-		t.Fatalf("4096-rune line + newline gave %d lines %q..., want 2", len(got), got[len(got)-1])
-	}
+	require.Equal(t, []string{"│ " + strings.Repeat("y", maxProgramLineRunes), "│ z"}, ctrl.Snapshot().Logs, "4096-rune line + newline")
 }
 
 func TestCompleteRunePrefix(t *testing.T) {
@@ -2259,13 +2238,12 @@ func TestBreakpointsPerDocument(t *testing.T) {
 	require.NoError(t, ctrl.OpenFile("lib.inc"), "OpenFile(lib.inc)")
 	require.False(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2), "lib.inc shows main.s's breakpoint on line 3")
 	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 1) // lib.inc line 2
-	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{2}) {
-		t.Fatalf("lib.inc breakpoints = %v, want [2]", ctrl.Snapshot().Breakpoints)
-	}
+	require.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1), "lib.inc breakpoint on line 2")
+	require.Equal(t, []int{2}, ctrl.Snapshot().Breakpoints, "lib.inc breakpoints")
 	require.True(t, ctrl.SelectTab("main.s"), "SelectTab(main.s) failed")
-	if ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) || !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2) || !slices.Equal(ctrl.Snapshot().Breakpoints, []int{3}) {
-		t.Fatalf("main.s breakpoints = %v, want [3]", ctrl.Snapshot().Breakpoints)
-	}
+	require.False(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1), "main.s shows lib.inc's breakpoint")
+	require.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2), "main.s breakpoint on line 3")
+	require.Equal(t, []int{3}, ctrl.Snapshot().Breakpoints, "main.s breakpoints")
 
 	ctrl.StartDebug("")
 	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
@@ -2451,9 +2429,7 @@ func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
 	})
-	if bps := dbg.getLastSpec().Breakpoints; len(bps) != 0 {
-		t.Fatalf("LaunchSpec.Breakpoints after folder switch = %v, want none", bps)
-	}
+	require.Empty(t, dbg.getLastSpec().Breakpoints, "LaunchSpec.Breakpoints after folder switch")
 }
 
 func TestBreakpointToggleDuringStartingUpdatesEngine(t *testing.T) {
@@ -2526,9 +2502,7 @@ func TestRenameDuringDebugKeepsSessionTarget(t *testing.T) {
 	ctrl.SelectTab("lib.inc")
 	ctrl.RestartDebug("")
 	stopped("restarted session")
-	if got := filepath.Base(backend.getLastReq().SourcePath); got != "start.s" {
-		t.Fatalf("restart after rename built %q, want start.s", got)
-	}
+	require.Equal(t, "start.s", filepath.Base(backend.getLastReq().SourcePath), "restart after rename built")
 }
 
 func TestParseUintValueAndHexBytes(t *testing.T) {
@@ -2766,9 +2740,8 @@ func TestControllerSetNextInstructionAtLineFiltersFile(t *testing.T) {
 			return strings.Contains(s, "no disassembled instruction for cursor line in this file")
 		})
 	})
-	if slices.ContainsFunc(eng.getCalls(), func(c string) bool { return strings.HasPrefix(c, "set-pc:") }) {
-		t.Fatalf("SetNextInstructionAtLine jumped to another file's line: calls=%v", eng.getCalls())
-	}
+	calls := eng.getCalls()
+	require.False(t, slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "set-pc:") }), "SetNextInstructionAtLine jumped to another file's line: calls=%v", calls)
 
 	txt := FormatWatchpointsText([]debug.Watchpoint{{ID: 1, Spec: debug.WatchpointSpec{Width: 4, Kind: debug.WatchAccess}, Wrapped: "*(unsigned int*)&(x)"}})
 	require.Contains(t, txt, "#1 [RW 4B] *(unsigned int*)&(x)", "FormatWatchpointsText")
@@ -2900,7 +2873,7 @@ func TestClangKeepsGASScratch(t *testing.T) {
 
 	doc := ctrl.NewScratchTab("gas-main")
 	before := ctrl.Snapshot()
-	require.Equal(t, toolchain.KindClang, before.Assembler, "a GAS template switched Clang to")
+	require.Equal(t, toolchain.KindClang, before.Assembler, "a GAS template switched Clang")
 	got, ok := ctrl.CycleAssembler()
 	require.True(t, ok, "CycleAssembler() = %q, %v, want gas", got, ok)
 	require.Equal(t, toolchain.KindGAS, got, "CycleAssembler() = %q, %v, want gas", got, ok)

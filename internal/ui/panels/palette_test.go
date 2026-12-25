@@ -19,9 +19,8 @@ func openPalette(ts *testShell) {
 	ts.t.Helper()
 	ts.press("P", key.ModCtrl|key.ModShift)
 	ts.frame()
-	if !ts.shell.palette.IsOpen() || !ts.focused(&ts.shell.palette.input) {
-		ts.t.Fatalf("Ctrl+Shift+P: open=%v inputFocused=%v", ts.shell.palette.IsOpen(), ts.focused(&ts.shell.palette.input))
-	}
+	require.True(ts.t, ts.shell.palette.IsOpen(), "Ctrl+Shift+P: open")
+	require.True(ts.t, ts.focused(&ts.shell.palette.input), "Ctrl+Shift+P: input focused")
 }
 
 func runInPalette(ts *testShell, query string) {
@@ -100,19 +99,13 @@ func TestTabNextPrevWrap(t *testing.T) {
 	tabs := ts.ctrl.Snapshot().Tabs
 	require.Len(t, tabs, 3)
 	active := func() string { return ts.ctrl.Snapshot().ActiveTabID }
-	if active() != tabs[2].ID {
-		t.Fatalf("active tab = %q, want the last tab", active())
-	}
+	require.Equal(t, tabs[2].ID, active(), "active tab, want the last tab")
 	ts.press(key.NameTab, key.ModCtrl)
 	ts.frame()
-	if active() != tabs[0].ID {
-		t.Errorf("Ctrl+Tab from the last tab selected %q, want the first %q", active(), tabs[0].ID)
-	}
+	assert.Equal(t, tabs[0].ID, active(), "Ctrl+Tab from the last tab, want the first")
 	ts.press(key.NameTab, key.ModCtrl|key.ModShift)
 	ts.frame()
-	if active() != tabs[2].ID {
-		t.Errorf("Ctrl+Shift+Tab from the first tab selected %q, want the last %q", active(), tabs[2].ID)
-	}
+	assert.Equal(t, tabs[2].ID, active(), "Ctrl+Shift+Tab from the first tab, want the last")
 }
 
 func TestEveryCommandHasHandler(t *testing.T) {
@@ -160,7 +153,7 @@ func TestToolbarButtonsRouteThroughDispatch(t *testing.T) {
 	before := two.Snapshot().Assembler
 	shell.btnAsm.Click()
 	frame()
-	assert.NotEqual(t, before, two.Snapshot().Assembler, "assembler button left the assembler at")
+	assert.NotEqual(t, before, two.Snapshot().Assembler, "assembler button left the assembler")
 }
 
 func TestPaletteOpenResetsScroll(t *testing.T) {

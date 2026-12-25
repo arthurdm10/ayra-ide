@@ -39,10 +39,9 @@ func TestCompileAnnotations(t *testing.T) {
 	wantWatch := []debug.WatchpointSpec{{Expr: "counter", Width: 4, Kind: debug.WatchAccess}}
 	assert.True(t, slices.Equal(got.watches, wantWatch), "watches = %+v lines %v", got.watches, got.watchLines)
 	assert.Equal(t, []int{2}, got.watchLines, "watches = %+v lines %v", got.watches, got.watchLines)
-	if len(got.problems) != 2 ||
-		!strings.HasPrefix(got.problems[0], "[annotation] main.asm:8: ") ||
-		!strings.HasPrefix(got.problems[1], "[annotation] main.asm:9: ") {
-		t.Errorf("problems = %q", got.problems)
+	if assert.Len(t, got.problems, 2, "problems = %q", got.problems) {
+		assert.True(t, strings.HasPrefix(got.problems[0], "[annotation] main.asm:8: "), "problems = %q", got.problems)
+		assert.True(t, strings.HasPrefix(got.problems[1], "[annotation] main.asm:9: "), "problems = %q", got.problems)
 	}
 }
 
@@ -102,9 +101,8 @@ func TestAnnotationBreakpointsReachEngine(t *testing.T) {
 		got, _ := dbg.lastBreakpoints()
 		return slices.Equal(bpLines(got), []int{2, 3, 4})
 	})
-	if ctrl.HasBreakpoint(id, 3) || len(ctrl.Snapshot().Breakpoints) != 2 {
-		t.Errorf("gutter shows the ASSERT line: %v", ctrl.Snapshot().Breakpoints)
-	}
+	assert.False(t, ctrl.HasBreakpoint(id, 3), "gutter shows the ASSERT line")
+	assert.Len(t, ctrl.Snapshot().Breakpoints, 2, "gutter shows the ASSERT line")
 }
 
 func TestAnnotationRejectedByDebuggerIsDroppedOnce(t *testing.T) {
@@ -250,10 +248,9 @@ func TestAnnotationsDisabledByConfig(t *testing.T) {
 	dbg := &fakeDebugEngine{}
 	ctrl := startAnnotated(t, cfg, dbg, "# WATCH a\nnop # ASSERT $rax == 1\n# ASSERT\n")
 	ctrl.Close()
-	if len(dbg.getLastSpec().Breakpoints) != 0 || dbg.watchCalls != 0 || len(logsWith(ctrl, "[annotation] ")) != 0 {
-		t.Errorf("annotations applied: spec %v, watch calls %d, logs %q",
-			dbg.getLastSpec().Breakpoints, dbg.watchCalls, logsWith(ctrl, "[annotation] "))
-	}
+	assert.Empty(t, dbg.getLastSpec().Breakpoints, "annotations applied: spec")
+	assert.Zero(t, dbg.watchCalls, "annotations applied: watch calls")
+	assert.Empty(t, logsWith(ctrl, "[annotation] "), "annotations applied: logs")
 	for _, set := range dbg.bpSets {
 		assert.Empty(t, set, "SetBreakpoints list")
 	}

@@ -43,9 +43,8 @@ unused: .asciz "orphan text"
 `
 	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 	return exe
 }
@@ -89,9 +88,8 @@ func TestSymbolFilterRunsOnce(t *testing.T) {
 		frame()
 	}
 	require.Equal(t, 1, shell.filterPasses, "%d filter passes for 100 frames", shell.filterPasses)
-	if n := len(shell.binaryItems); n == 0 || !strings.Contains(ctrl.Snapshot().Analysis.Info.Symbols[shell.binaryItems[0]].Name, "start") {
-		t.Fatalf("filtered = %v", shell.binaryItems)
-	}
+	require.NotEmpty(t, shell.binaryItems, "filtered")
+	require.Contains(t, ctrl.Snapshot().Analysis.Info.Symbols[shell.binaryItems[0]].Name, "start", "filtered = %v", shell.binaryItems)
 	shell.binaryFilter.SetText("no such symbol")
 	frame()
 	require.Equal(t, 2, shell.filterPasses)
@@ -172,15 +170,15 @@ func TestReferencesAndSearchViews(t *testing.T) {
 	}
 	frame()
 	hits := ctrl.Snapshot().Analysis.Hits
-	if len(hits) != 1 || !slices.Equal(shownItems(shell), hits) {
-		t.Fatalf("hits=%v rows=%v", hits, shell.binaryShownRows)
-	}
+	require.Len(t, hits, 1, "rows=%v", shell.binaryShownRows)
+	require.Equal(t, hits, shownItems(shell), "rows=%v", shell.binaryShownRows)
 	shell.binaryRowFor(0).click.Click()
 	frame()
 	frame()
-	if a := ctrl.Snapshot().Analysis; a.Selected != hits[0] || !a.CanBack || shell.binaryView != viewListing {
-		t.Fatalf("selected=%d canBack=%v view=%d", a.Selected, a.CanBack, shell.binaryView)
-	}
+	followed := ctrl.Snapshot().Analysis
+	require.Equal(t, hits[0], followed.Selected, "selected")
+	require.True(t, followed.CanBack, "canBack")
+	require.Equal(t, viewListing, shell.binaryView)
 
 	// Only the jmp refers to _start; its row goes there.
 	ctrl.SelectInsn(0)
@@ -188,9 +186,7 @@ func TestReferencesAndSearchViews(t *testing.T) {
 	frame()
 	a := ctrl.Snapshot().Analysis
 	jmp := slices.IndexFunc(a.Listing.Insns, func(in toolchain.Insn) bool { return strings.HasPrefix(in.Text, "jmp") })
-	if !slices.Equal(shownItems(shell), []int{jmp}) {
-		t.Fatalf("rows = %v, want the jmp at %d", shownItems(shell), jmp)
-	}
+	require.Equal(t, []int{jmp}, shownItems(shell), "rows, want the jmp")
 	shell.binaryRowFor(0).click.Click()
 	frame()
 	frame()
@@ -214,9 +210,8 @@ func TestRowsFarApartAreClickable(t *testing.T) {
 	src, obj, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
 	require.NoError(t, os.WriteFile(src, []byte(code.String()), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 
 	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())

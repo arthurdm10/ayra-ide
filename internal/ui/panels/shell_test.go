@@ -216,9 +216,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	g.SetActiveLine(2)
 	g.SetTabID(ctrl.Snapshot().ActiveTabID)
 
-	if g.ID() != "asm-breakpoints" {
-		t.Errorf("ID() = %q, want asm-breakpoints", g.ID())
-	}
+	assert.Equal(t, "asm-breakpoints", g.ID(), "ID()")
 	assert.Equal(t, 200, g.Priority())
 	assert.False(t, g.HandleClick(-1, pointer.Mouse, 1, 0), "HandleClick(-1) should return false")
 	require.True(t, g.HandleClick(1, pointer.Mouse, 1, 0), "HandleClick(1) should return true")
@@ -269,9 +267,8 @@ func TestBreakpointGutterClickUsesLoadedTab(t *testing.T) {
 	g.SetTabID(loaded)
 	other := ctrl.NewScratchTab("").ID // becomes the active tab
 	g.HandleClick(2, pointer.Mouse, 1, 0)
-	if !ctrl.HasBreakpoint(loaded, 2) || ctrl.HasBreakpoint(other, 2) {
-		t.Fatalf("breakpoint on loaded %v / active %v, want true / false", ctrl.HasBreakpoint(loaded, 2), ctrl.HasBreakpoint(other, 2))
-	}
+	require.True(t, ctrl.HasBreakpoint(loaded, 2), "breakpoint on the loaded tab")
+	require.False(t, ctrl.HasBreakpoint(other, 2), "breakpoint on the active tab")
 }
 
 func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
@@ -538,14 +535,12 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	render()
 
 	keys := config.PaletteKeys()
-	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(keys[0]); got != want {
-		t.Fatalf("initial hexEditor = %q, want %q for token %q", got, want, keys[0])
-	}
+	require.Equal(t, shell.th.Palette.TokenHex(keys[0]), m.hexEditor.Text(), "initial hexEditor for token %q", keys[0])
 
 	// 1. Choosing a theme updates config, shell.th, and hexEditor on the same frame.
 	initialTheme := ctrl.Snapshot().Config.Theme
 	choose(&m.theme, 1)
-	require.NotEqual(t, initialTheme, ctrl.Snapshot().Config.Theme, "expected the next theme to change theme from")
+	require.NotEqual(t, initialTheme, ctrl.Snapshot().Config.Theme, "expected the next theme to change theme")
 	got, want := shell.th.Palette.ID, ctrl.Snapshot().Config.Theme
 	require.Equal(t, want, got, "same-frame shell.th.Palette.ID")
 	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(keys[0])
@@ -792,9 +787,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,920]).
 	tabsBeforeNew := len(ctrl.Snapshot().Tabs)
 	click(f32.Pt(904, tabY))
-	if got := len(ctrl.Snapshot().Tabs); got != tabsBeforeNew+1 {
-		t.Fatalf("expected TabBar '+' click to open new tab: got %d tabs, want %d", got, tabsBeforeNew+1)
-	}
+	require.Len(t, ctrl.Snapshot().Tabs, tabsBeforeNew+1, "expected TabBar '+' click to open new tab")
 
 	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.
 	click(f32.Pt(280, tabY))
@@ -813,9 +806,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 			break
 		}
 	}
-	if !closedFirst {
-		t.Fatalf("expected TabBar '×' click to close b.s tab, tabs remained %+v", ctrl.Snapshot().Tabs)
-	}
+	require.True(t, closedFirst, "expected TabBar '×' click to close b.s tab, tabs remained %+v", ctrl.Snapshot().Tabs)
 	require.False(t, slices.ContainsFunc(ctrl.Snapshot().Tabs, func(tb app.TabSummary) bool { return tb.ID == "b.s" }), "expected b.s to be removed after TabClose, tabs=%+v", ctrl.Snapshot().Tabs)
 }
 
@@ -981,9 +972,7 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 		Text:  "movq $1, %rax\n",
 	})
 	render()
-	if shell.syntaxFlavor != lang.SyntaxATT {
-		t.Fatalf("GAS flavor after live AT&T edit = %q, want %q (editor text=%q)", shell.syntaxFlavor, lang.SyntaxATT, shell.editor.Text())
-	}
+	require.Equal(t, lang.SyntaxATT, shell.syntaxFlavor, "GAS flavor after live AT&T edit (editor text=%q)", shell.editor.Text())
 
 	// 2. Switching to GAS AT&T source -> AT&T.
 	require.NoError(t, ctrl.OpenFile("att.s"), "OpenFile(att.s)")

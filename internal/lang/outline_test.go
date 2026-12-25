@@ -159,9 +159,8 @@ sum_vec:
 
 	// Path traversal rejected.
 	travOff := strings.Index(mainSrc, "../../etc/passwd") + 2
-	if _, ok := idx.ResolveDefinition("main.asm", travOff); ok {
-		t.Error("expected traversal include path to be rejected")
-	}
+	_, traversed := idx.ResolveDefinition("main.asm", travOff)
+	assert.False(t, traversed, "expected traversal include path to be rejected")
 
 	// Cross-file symbol goto-def.
 	callOff := strings.Index(mainSrc, "sum_vec") + 2
@@ -209,8 +208,8 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 
 	// Instruction context.
 	items := idx.Complete("main.asm", "    mo", "mo", lang.SyntaxIntel)
-	if len(items) == 0 || items[0].Label != "mov" {
-		t.Errorf("instruction completion top = %+v, want mov", items[:min(len(items), 3)])
+	if assert.NotEmpty(t, items, "instruction completion, want mov") {
+		assert.Equal(t, "mov", items[0].Label, "instruction completion top = %+v", items[:min(len(items), 3)])
 	}
 
 	// Intel operand context: registers without '%'.
@@ -219,9 +218,8 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	for _, it := range items {
 		labels = append(labels, it.Label)
 	}
-	if !slices.Contains(labels, "rax") || slices.Contains(labels, "%rax") {
-		t.Errorf("Intel operand completion = %v, want rax without %%", labels[:min(len(labels), 8)])
-	}
+	assert.Contains(t, labels, "rax", "Intel operand completion")
+	assert.NotContains(t, labels, "%rax", "Intel operand completion, want rax without %")
 
 	// AT&T operand context: registers with '%'.
 	items = idx.Complete("main.asm", "    movq %r", "%r", lang.SyntaxATT)
@@ -229,9 +227,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 	for _, it := range items {
 		labels = append(labels, it.Label)
 	}
-	if !slices.Contains(labels, "%rax") {
-		t.Errorf("AT&T operand completion = %v, want %%rax", labels[:min(len(labels), 8)])
-	}
+	assert.Contains(t, labels, "%rax", "AT&T operand completion")
 
 	// Include path completion.
 	items = idx.Complete("main.asm", `%include "inc/`, "inc/", lang.SyntaxIntel)

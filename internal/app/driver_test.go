@@ -44,9 +44,8 @@ func TestSetAssembler(t *testing.T) {
 		&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: dir},
 	}, nil)
 	for _, kind := range []toolchain.Kind{toolchain.KindNASM, toolchain.KindNASM} {
-		if !ctrl.SetAssembler(kind) || ctrl.Snapshot().Assembler != kind {
-			t.Fatalf("SetAssembler(%s) failed, now %s", kind, ctrl.Snapshot().Assembler)
-		}
+		require.True(t, ctrl.SetAssembler(kind), "SetAssembler(%s) failed", kind)
+		require.Equal(t, kind, ctrl.Snapshot().Assembler, "SetAssembler(%s)", kind)
 	}
 	only := gasFake(t, nil)
 	require.False(t, only.SetAssembler(toolchain.KindNASM), "unavailable assembler was selected")

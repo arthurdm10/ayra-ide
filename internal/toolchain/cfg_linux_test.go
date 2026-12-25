@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,7 +89,7 @@ func TestClassifyAgreesWithObjdump(t *testing.T) {
 		kind, inst := classify(in, mode)
 		direct := (kind == flowCall || kind == flowBranch || kind == flowJump) && isRel(inst)
 		if direct != in.HasTarget {
-			t.Errorf("%#x %s %q: direct %v, HasTarget %v", in.Addr, in.Opcodes, in.Text, direct, in.HasTarget)
+			assert.Fail(t, fmt.Sprintf("%#x %s %q: direct %v, HasTarget %v", in.Addr, in.Opcodes, in.Text, direct, in.HasTarget))
 			if bad++; bad == 10 {
 				t.FailNow()
 			}
@@ -165,19 +166,17 @@ int main(int argc, char **argv) { pick(argc); return 0; }
 	var detached []CFGBlock
 	for _, b := range g.Blocks {
 		if strings.HasPrefix(d.Sections[d.Insns[b.First].Section], ".plt") {
-			t.Errorf("block at %#x lies in the PLT: %s", d.Insns[b.First].Addr, dump(g))
+			assert.Fail(t, fmt.Sprintf("block at %#x lies in the PLT: %s", d.Insns[b.First].Addr, dump(g)))
 		}
 		if b.Detached {
 			detached = append(detached, b)
 		}
 	}
-	if len(detached) < 7 {
-		t.Fatalf("%d detached blocks, want the seven cases: %s", len(detached), dump(g))
-	}
+	require.GreaterOrEqual(t, len(detached), 7, "detached blocks, want the seven cases: %s", dump(g))
 	// Every instruction of the function but padding is in the graph.
 	for i := entry; i < len(d.Insns) && d.Insns[i].Addr < pick.Addr+pick.Size; i++ {
-		if _, ok := g.BlockAt(i); !ok && !strings.Contains(d.Insns[i].Text, "nop") {
-			t.Errorf("%#x %s is not in the graph", d.Insns[i].Addr, d.Insns[i].Text)
+		if _, ok := g.BlockAt(i); !ok {
+			assert.Contains(t, d.Insns[i].Text, "nop", "%#x is not in the graph", d.Insns[i].Addr)
 		}
 	}
 	for _, b := range detached {
@@ -186,7 +185,5 @@ int main(int argc, char **argv) { pick(argc); return 0; }
 			assert.Equal(t, g.Name, got.Name, "from %d", b.Last)
 		}
 	}
-	if !slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == "indirect jump: targets unknown" }) {
-		t.Errorf("no indirect jump: %s", dump(g))
-	}
+	assert.True(t, slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == "indirect jump: targets unknown" }), "no indirect jump: %s", dump(g))
 }

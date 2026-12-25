@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,9 +16,9 @@ func TestRunSizeJSON(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunSize(context.Background(), SizeOptions{Path: writeSource(t, "p.s", addProg)}, realDeps(), &out, &errOut)
 	var r toolchain.SizeReport
-	if err := json.Unmarshal(out.Bytes(), &r); err != nil || code != 0 {
-		t.Fatalf("exit %d: %v\n%s%s", code, err, out.String(), errOut.String())
-	}
+	err := json.Unmarshal(out.Bytes(), &r)
+	require.NoError(t, err, "exit %d\n%s%s", code, out.String(), errOut.String())
+	require.Equal(t, 0, code, "%s%s", out.String(), errOut.String())
 	require.Equal(t, 1, r.Schema, "%+v", r)
 	require.True(t, slices.ContainsFunc(r.Sections, func(s toolchain.SectionSize) bool { return s.Name == ".text" }), "%+v", r)
 }
@@ -27,15 +26,14 @@ func TestRunSizeJSON(t *testing.T) {
 func TestRunSizeText(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunSize(context.Background(), SizeOptions{Path: writeSource(t, "p.s", addProg), Format: "text"}, realDeps(), &out, &errOut)
-	if code != 0 || !strings.Contains(out.String(), "total ") {
-		t.Fatalf("exit %d\n%s%s", code, out.String(), errOut.String())
-	}
+	require.Equal(t, 0, code, "%s%s", out.String(), errOut.String())
+	require.Contains(t, out.String(), "total ", "stderr %q", errOut.String())
 }
 
 func TestRunSizeBuildError(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunSize(context.Background(), SizeOptions{Path: writeSource(t, "b.s", "bogus\n")}, realDeps(), &out, &errOut)
-	if code != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "bogus") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
-	}
+	require.Equal(t, 1, code, "stderr %q", errOut.String())
+	require.Empty(t, out.String())
+	require.Contains(t, errOut.String(), "bogus")
 }

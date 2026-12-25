@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -43,9 +42,8 @@ func buildProgram(t *testing.T, label string) string {
 	src, obj, bin := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, label)
 	require.NoError(t, os.WriteFile(src, []byte(exitProgram+label+":\n\tret\n"), 0o600))
 	for _, args := range [][]string{{"as", "-o", obj, src}, {"ld", "-o", bin, obj}} {
-		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 	return bin
 }
@@ -105,7 +103,7 @@ func TestNoAnalysisByDefault(t *testing.T) {
 	require.Equal(t, Analysis{Selected: -1}, ctrl.Snapshot().Analysis, "Analysis")
 	ctrl.mu.Lock()
 	defer ctrl.mu.Unlock()
-	require.Empty(t, ctrl.an.dir, "temporary copy made in")
+	require.Empty(t, ctrl.an.dir, "temporary copy made")
 }
 
 func TestAnalysisFailureIsQuiet(t *testing.T) {
@@ -188,9 +186,10 @@ func TestOpenBinaryKeepsPriority(t *testing.T) {
 	bin := buildProgram(t, "opened")
 	openAndWait(t, ctrl, bin)
 	buildAndWait(t, ctrl, exitProgram+"built:\n\tret\n")
-	if a := ctrl.Snapshot().Analysis; !a.Opened || a.Path != bin || !hasLabel(a.Listing, "opened") {
-		t.Fatalf("Analysis = %+v", a)
-	}
+	opened := ctrl.Snapshot().Analysis
+	require.True(t, opened.Opened, "Analysis = %+v", opened)
+	require.Equal(t, bin, opened.Path, "Analysis = %+v", opened)
+	require.True(t, hasLabel(opened.Listing, "opened"), "Analysis = %+v", opened)
 	ctrl.CloseBinary()
 	a := waitAnalysis(t, ctrl, "build listing", listed)
 	require.False(t, a.Opened, "Analysis = %+v", a)
@@ -216,9 +215,7 @@ func TestAnalysisFileReplaced(t *testing.T) {
 	openAndWait(t, ctrl, bin)
 	require.NoError(t, os.Rename(buildProgram(t, "new"), bin))
 	a := toggleAndWait(t, ctrl, "att")
-	if !hasLabel(a.Listing, "new") {
-		t.Fatalf("stale listing: %+v", a.Listing.Insns)
-	}
+	require.True(t, hasLabel(a.Listing, "new"), "stale listing")
 	require.NoError(t, os.Remove(bin))
 	ctrl.ToggleDisassemblyFlavor()
 	b := waitAnalysis(t, ctrl, "error", func(a Analysis) bool { return a.Err != "" })
@@ -234,7 +231,7 @@ func TestOpenBinaryNotELF(t *testing.T) {
 	tabs := len(ctrl.Snapshot().Tabs)
 	ctrl.OpenBinary(path)
 	waitAnalysis(t, ctrl, "error", func(a Analysis) bool { return strings.Contains(a.Err, "not an ELF file") })
-	require.Equal(t, tabs, len(ctrl.Snapshot().Tabs))
+	require.Len(t, ctrl.Snapshot().Tabs, tabs)
 }
 
 func TestOpenPathELF(t *testing.T) {
@@ -259,9 +256,8 @@ func TestOpenFileELF(t *testing.T) {
 	active := ctrl.Snapshot().ActiveTabID
 	require.NoError(t, ctrl.OpenFile("prog"))
 	a := waitAnalysis(t, ctrl, "listing", listed)
-	if !a.Opened || ctrl.Snapshot().ActiveTabID != active {
-		t.Fatalf("Analysis = %+v, tab %q", a, ctrl.Snapshot().ActiveTabID)
-	}
+	require.True(t, a.Opened, "Analysis = %+v", a)
+	require.Equal(t, active, ctrl.Snapshot().ActiveTabID, "Analysis = %+v", a)
 }
 
 func TestCloseDuringLoad(t *testing.T) {
@@ -297,9 +293,8 @@ func assemble(t *testing.T, src string, link bool, ldArgs ...string) string {
 		steps = append(steps, append([]string{"ld", "-o", bin, obj}, ldArgs...))
 	}
 	for _, args := range steps {
-		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 	if !link {
 		return obj
@@ -373,9 +368,9 @@ func TestGotoBinary(t *testing.T) {
 		err := ctrl.GotoBinary(tc.expr)
 		s := ctrl.Snapshot()
 		if tc.err != "" {
-			if err == nil || err.Error() != tc.err || s.StatusText != tc.err || !reflect.DeepEqual(s.Analysis, before) {
-				t.Errorf("GotoBinary(%q) = %v, status %q, analysis changed %v", tc.expr, err, s.StatusText, !reflect.DeepEqual(s.Analysis, before))
-			}
+			assert.EqualError(t, err, tc.err, "GotoBinary(%q)", tc.expr)
+			assert.Equal(t, tc.err, s.StatusText, "GotoBinary(%q)", tc.expr)
+			assert.Equal(t, before, s.Analysis, "GotoBinary(%q): analysis changed", tc.expr)
 			continue
 		}
 		if assert.NoError(t, err, "GotoBinary(%q)", tc.expr) {
@@ -394,20 +389,20 @@ func TestFollowAndBack(t *testing.T) {
 
 	ctrl.FollowInsn(0) // call f
 	a := ctrl.Snapshot().Analysis
-	if selectedAddr(a) != 0x40100e || !a.CanBack || a.CanForward {
-		t.Fatalf("follow: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
-	}
+	require.Equal(t, uint64(0x40100e), selectedAddr(a), "follow")
+	require.True(t, a.CanBack, "follow: back")
+	require.False(t, a.CanForward, "follow: forward")
 	ctrl.BinaryBack()
 	a = ctrl.Snapshot().Analysis
-	if selectedAddr(a) != 0x401000 || a.CanBack || !a.CanForward {
-		t.Fatalf("back: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
-	}
+	require.Equal(t, uint64(0x401000), selectedAddr(a), "back")
+	require.False(t, a.CanBack, "back: back")
+	require.True(t, a.CanForward, "back: forward")
 	ctrl.BinaryBack() // nothing left
 	ctrl.BinaryForward()
 	a = ctrl.Snapshot().Analysis
-	if selectedAddr(a) != 0x40100e || !a.CanBack || a.CanForward {
-		t.Fatalf("forward: selected 0x%x, back %v, forward %v", selectedAddr(a), a.CanBack, a.CanForward)
-	}
+	require.Equal(t, uint64(0x40100e), selectedAddr(a), "forward")
+	require.True(t, a.CanBack, "forward: back")
+	require.False(t, a.CanForward, "forward: forward")
 	ctrl.FollowInsn(a.Selected) // lea of msg
 	got := ctrl.Snapshot().StatusText
 	require.True(t, strings.HasSuffix(got, " is data (.data)"), "status = %q", got)
@@ -427,15 +422,15 @@ func TestSelectionSurvivesSyntaxToggle(t *testing.T) {
 	openAndWait(t, ctrl, assemble(t, navProgram, true))
 	mustGoto(t, ctrl, "f", 0x40100e)
 	a := toggleAndWait(t, ctrl, "att")
-	if selectedAddr(a) != 0x40100e || !a.CanBack {
-		t.Fatalf("selected 0x%x, back %v", selectedAddr(a), a.CanBack)
-	}
+	require.Equal(t, uint64(0x40100e), selectedAddr(a))
+	require.True(t, a.CanBack, "back")
 	ctrl.BinaryBack()
 	waitSelected(t, ctrl, 0x401000)
 	openAndWait(t, ctrl, assemble(t, navProgram, true)) // another file
-	if a := ctrl.Snapshot().Analysis; a.Selected != -1 || a.CanBack || a.CanForward {
-		t.Fatalf("new target keeps %d, back %v, forward %v", a.Selected, a.CanBack, a.CanForward)
-	}
+	a = ctrl.Snapshot().Analysis
+	require.Equal(t, -1, a.Selected, "new target keeps a selection")
+	require.False(t, a.CanBack, "new target: back")
+	require.False(t, a.CanForward, "new target: forward")
 }
 
 // openCapped opens bin with an output cap small enough to truncate it.
@@ -467,18 +462,16 @@ func TestGotoOutsideWindow(t *testing.T) {
 	require.True(t, b.CanForward, "earlier window not restored from the cache: %+v", b)
 	// _start is near enough to start at, but its window ends before this.
 	c := mustGoto(t, ctrl, "0x401320", 0x401320)
-	if c.Listing.Anchored || c.Listing.Insns[0].Addr != 0x401320 {
-		t.Fatalf("window: anchored %v, first 0x%x", c.Listing.Anchored, c.Listing.Insns[0].Addr)
-	}
+	require.False(t, c.Listing.Anchored, "window: anchored")
+	require.Equal(t, uint64(0x401320), c.Listing.Insns[0].Addr, "window: first")
 }
 
 func TestWindowAnchoring(t *testing.T) {
 	t.Parallel()
 	src := strings.Repeat("\tmov eax, 1\n", 100) + "_start:\n" + strings.Repeat("\tmov eax, 1\n", 100) + "\tret\n"
 	ctrl, a := openCapped(t, assemble(t, src, true, "-s"))
-	if !a.Listing.Anchored || len(a.Info.Symbols) != 0 {
-		t.Fatalf("first window: anchored %v, %d symbols", a.Listing.Anchored, len(a.Info.Symbols))
-	}
+	require.True(t, a.Listing.Anchored, "first window: anchored")
+	require.Empty(t, a.Info.Symbols, "first window: symbols")
 	const entry = 0x401000 + 500
 
 	// Two bytes into the 61st mov.
@@ -509,15 +502,15 @@ func TestObjectFileNavigation(t *testing.T) {
 	section := func(a Analysis) string { return a.Listing.Sections[a.Listing.Insns[a.Selected].Section] }
 
 	a := mustGoto(t, ctrl, "b", 0)
-	require.Equal(t, ".text2", section(a), "b is in")
+	require.Equal(t, ".text2", section(a), "b")
 	ctrl.FollowInsn(a.Selected)
 	a = waitSelected(t, ctrl, 3)
-	require.Equal(t, ".text2", section(a), "jump went to")
-	require.Equal(t, "ret", a.Listing.Insns[a.Selected].Text, "jump went to")
+	require.Equal(t, ".text2", section(a), "jump target")
+	require.Equal(t, "ret", a.Listing.Insns[a.Selected].Text, "jump target")
 	a = mustGoto(t, ctrl, "0x2", 2)
-	require.Equal(t, ".text2", section(a), "address resolved in")
+	require.Equal(t, ".text2", section(a), "address resolved")
 	a = mustGoto(t, ctrl, "_start", 0)
-	require.Equal(t, ".text", section(a), "_start is in")
+	require.Equal(t, ".text", section(a), "_start")
 }
 
 // waitSearch waits for the search for query to finish.
@@ -538,9 +531,9 @@ func TestSearchLatestQueryWins(t *testing.T) {
 	t.Parallel()
 	ctrl := analysisController(t, nil)
 	ctrl.SearchBinary("ret") // no listing: ignored
-	if a := ctrl.Snapshot().Analysis; a.Query != "" || a.Searching {
-		t.Fatalf("Analysis = %+v", a)
-	}
+	idle := ctrl.Snapshot().Analysis
+	require.Empty(t, idle.Query, "Analysis = %+v", idle)
+	require.False(t, idle.Searching, "Analysis = %+v", idle)
 	openAndWait(t, ctrl, assemble(t, navProgram, true))
 	ctrl.SearchBinary("call")
 	ctrl.SearchBinary("syscall")
@@ -664,9 +657,10 @@ func TestGraphOnlyWhileOpen(t *testing.T) {
 	a := waitAnalysis(t, ctrl, "build listing", listed)
 	ctrl.SelectInsn(1)
 	require.NoError(t, ctrl.GotoBinary("_start"))
-	if s := ctrl.Snapshot().Analysis; s.Graph != nil || s.GraphBusy || graphBuilds(ctrl) != 0 {
-		t.Fatalf("closed: graph %v, busy %v, builds %d", s.Graph, s.GraphBusy, graphBuilds(ctrl))
-	}
+	closed := ctrl.Snapshot().Analysis
+	require.Nil(t, closed.Graph, "closed: graph")
+	require.False(t, closed.GraphBusy, "closed: busy")
+	require.Zero(t, graphBuilds(ctrl), "closed: builds")
 
 	ctrl.SetGraphOpen(true)
 	waitGraph(t, ctrl, "graph", graphHolds)
@@ -742,9 +736,7 @@ func TestGraphLatestWins(t *testing.T) {
 	assert.Equal(t, "f", a.Graph.Name)
 	assert.Empty(t, a.GraphErr)
 	ctrl.Close() // waits for the superseded builds
-	if got := ctrl.Snapshot().Analysis.Graph; got != a.Graph {
-		t.Errorf("a superseded build replaced the graph with %q", got.Name)
-	}
+	assert.Same(t, a.Graph, ctrl.Snapshot().Analysis.Graph, "a superseded build replaced the graph")
 }
 
 func lookupSymbol(t *testing.T, a Analysis, name string) uint64 {
@@ -821,9 +813,8 @@ func TestGotoInferredMain(t *testing.T) {
 	const code = "#include <stdio.h>\nint main(int argc, char **argv) {\n\tfor (int i = 0; i < argc; i++)\n\t\tputs(argv[i]);\n\treturn 0;\n}\n"
 	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
 	for _, args := range [][]string{{"gcc", "-O2", "-o", exe, src}, {"strip", "-o", exe + ".stripped", exe}} {
-		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 	unstripped, err := toolchain.ReadELFInfo(exe)
 	require.NoError(t, err)

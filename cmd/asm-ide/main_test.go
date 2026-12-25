@@ -36,15 +36,12 @@ func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	t.Setenv("PATH", dir)
 
 	var out strings.Builder
-	if code := runDoctor(&out); code != 0 {
-		t.Fatalf("exit code = %d, want 0: %s", code, out.String())
-	}
+	code := runDoctor(&out)
+	require.Zero(t, code, "exit code: %s", out.String())
 	for _, want := range []string{
 		"opt     clang  not installed (needed only for the Clang assembler)\n",
 		"opt     rr  not installed (needed only for Record and Replay)\n",
 	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output %q lacks %q", out.String(), want)
-		}
+		assert.Contains(t, out.String(), want)
 	}
 }

@@ -90,9 +90,10 @@ func TestSaveConflictOverwriteAndReload(t *testing.T) {
 	_, err = ctrl.ResolveUnsaved(UnsavedDiscard)
 	require.NoError(t, err, "ResolveUnsaved(Discard/Reload)")
 	snap = ctrl.Snapshot()
-	if snap.DocVersion != vBefore+1 || snap.ActiveContent != "theirs2\n" || snap.Tabs[0].Dirty || snap.Tabs[0].Conflict {
-		t.Fatalf("after reload: ver=%d (was %d) content=%q tab=%+v", snap.DocVersion, vBefore, snap.ActiveContent, snap.Tabs[0])
-	}
+	require.Equal(t, vBefore+1, snap.DocVersion, "after reload: ver")
+	require.Equal(t, "theirs2\n", snap.ActiveContent, "after reload: content")
+	require.False(t, snap.Tabs[0].Dirty, "after reload: tab=%+v", snap.Tabs[0])
+	require.False(t, snap.Tabs[0].Conflict, "after reload: tab=%+v", snap.Tabs[0])
 }
 
 func TestDeletedFileKeepsEditsAndCloseAsks(t *testing.T) {
@@ -165,9 +166,9 @@ func TestResolveUnsavedSaveTransitionsToConflictPrompt(t *testing.T) {
 	rewriteFuture(t, p, "theirs\n")
 
 	require.False(t, ctrl.CloseTab("main.s"), "CloseTab on dirty main.s returned true, want held prompt")
-	if pr := ctrl.Snapshot().Unsaved; pr == nil || pr.Conflict {
-		t.Fatalf("initial Unsaved = %+v, want normal unsaved prompt", pr)
-	}
+	initial := ctrl.Snapshot().Unsaved
+	require.NotNil(t, initial, "initial Unsaved, want normal unsaved prompt")
+	require.False(t, initial.Conflict, "initial Unsaved = %+v, want normal unsaved prompt", initial)
 	quit, err := ctrl.ResolveUnsaved(UnsavedSave)
 	require.False(t, quit, "ResolveUnsaved(UnsavedSave) = (%v, %v), want (false, nil)", quit, err)
 	require.NoError(t, err, "ResolveUnsaved(UnsavedSave) = (%v, %v), want (false, nil)", quit, err)

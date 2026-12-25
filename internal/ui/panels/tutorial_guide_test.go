@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ func TestTutorialDecorations(t *testing.T) {
 	decs := tutorialDecorations(src, "main.s", "gas", anchors, p)
 	require.Len(t, decs, 1, "decs len")
 	d := decs[0]
-	require.True(t, d.Source == tutorialDecorationSource, "unexpected decoration: %+v", d)
+	require.Equal(t, tutorialDecorationSource, d.Source, "unexpected decoration: %+v", d)
 	require.NotNil(t, d.Background, "unexpected decoration: %+v", d)
 	require.NotNil(t, d.Border, "unexpected decoration: %+v", d)
 
@@ -127,8 +128,8 @@ func TestPredictionPrompt(t *testing.T) {
 		{"9223372036854775807", "9223372036854775807", "9223372036854775807 (0x7fffffffffffffff)"},
 		{"18446744073709551607", "-9", "-9 (0xfffffffffffffff7)"}, // -9 as progress stores it
 	} {
-		assert.Equal(t, c.answer, formatPrediction(c.value, false), "answer %s is shown as", c.value)
-		assert.Equal(t, c.actual, formatPrediction(c.value, true), "actual %s is shown as", c.value)
+		assert.Equal(t, c.answer, formatPrediction(c.value, false), "answer %s is shown", c.value)
+		assert.Equal(t, c.actual, formatPrediction(c.value, true), "actual %s is shown", c.value)
 	}
 
 	// Test branch prompt renders Taken / Not taken cleanly.
@@ -411,7 +412,7 @@ func TestCalloutBadgeLeavesButtonsFree(t *testing.T) {
 			n = nodes[n.ParentID]
 		}
 		if n.ID == 0 {
-			t.Fatalf("no Clear button in %q", labels(&ts.router))
+			require.FailNow(t, fmt.Sprintf("no Clear button in %q", labels(&ts.router)))
 		}
 		return n.Desc.Bounds
 	}
@@ -422,8 +423,8 @@ func TestCalloutBadgeLeavesButtonsFree(t *testing.T) {
 	ts.focus(s.editor)
 	before := clearButton()
 	row := before.Min.Y - without.Min.Y
-	assert.Positive(t, row, "the badge moves the Clear button down by")
-	assert.Less(t, row, 60, "the badge moves the Clear button down by")
+	assert.Positive(t, row, "the badge moves the Clear button down")
+	assert.Less(t, row, 60, "the badge moves the Clear button down")
 	require.NotEmpty(t, ts.ctrl.Snapshot().Logs, "nothing in the console to clear")
 	ts.heldFrames = 3
 	ts.clickLabel("Clear", 0)

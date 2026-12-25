@@ -114,7 +114,7 @@ func TestExplorerLayoutEmptyAndPopulated(t *testing.T) {
 			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "populated Explorer dims")
 			router.Frame(&ops)
 
-			require.Equal(t, 8, len(exp.visibleRows), "visibleRows")
+			require.Len(t, exp.visibleRows, 8, "visibleRows")
 
 			// Exercise every inline prompt mode with an error banner under narrow 220px width.
 			exp.OpenFolderPrompt("/tmp/demo")
@@ -173,9 +173,7 @@ func TestExplorerDirectoryCollapseAndFileOpen(t *testing.T) {
 	// Initial render populates visibleRows and rowBtns.
 	render()
 	require.True(t, hasVisibleRelPath(exp.visibleRows, "src/main.s"), "expected src/main.s in initial visible rows, got %+v", exp.visibleRows)
-	if _, ok := exp.rowBtns["src"]; !ok {
-		t.Fatal("expected clickable entry for directory src")
-	}
+	require.Contains(t, exp.rowBtns, "src", "expected clickable entry for directory src")
 
 	// Click src directory -> src/main.s disappears and its rowBtn is pruned.
 	exp.rowBtns["src"].Click()
@@ -254,9 +252,7 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 		exp.btnTemplate.Click()
 		render()
 	}
-	if !foundGasMain {
-		t.Fatalf("failed to cycle template to gas-main; stuck at %q", exp.selectedTemplateID())
-	}
+	require.True(t, foundGasMain, "failed to cycle template to gas-main; stuck at %q", exp.selectedTemplateID())
 
 	// Invalid relative path must display inline error without closing prompt.
 	exp.input.SetText("../escape.s")
@@ -500,9 +496,7 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		render()
 
 		require.Empty(t, exp.inlineErr, "expected errPickerCanceled to clear inlineErr silently")
-		if got := len(ctrl.Snapshot().Logs); got != beforeLogs {
-			t.Fatalf("expected errPickerCanceled not to log errors, logs grew from %d to %d: %v", beforeLogs, got, ctrl.Snapshot().Logs)
-		}
+		require.Len(t, ctrl.Snapshot().Logs, beforeLogs, "expected errPickerCanceled not to log errors")
 	})
 
 	t.Run("Close cancels in-flight picker cleanly", func(t *testing.T) {

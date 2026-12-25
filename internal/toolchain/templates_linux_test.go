@@ -45,9 +45,9 @@ func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
 		t.Run("template/"+tpl.ID, func(t *testing.T) {
 			idx := lang.BuildWorkspaceIndex(map[string]string{tpl.DefaultFile: tpl.Source}, []string{tpl.DefaultFile}, string(tpl.Kind))
 			got := idx.BeginnerMistakes(tpl.DefaultFile)
-			require.LessOrEqual(t, len(got), 0, "template %q produced beginner mistakes: %+v", tpl.ID, got)
+			require.Empty(t, got, "template %q produced beginner mistakes: %+v", tpl.ID, got)
 			got = idx.ClangMemoryConstants(tpl.DefaultFile)
-			require.LessOrEqual(t, len(got), 0, "template %q would misbehave with Clang: %+v", tpl.ID, got)
+			require.Empty(t, got, "template %q would misbehave with Clang: %+v", tpl.ID, got)
 		})
 	}
 	matches, err := filepath.Glob(filepath.Join("..", "tutorial", "builtin", "first-steps", "*", "gas", "solution", "main.s"))
@@ -59,7 +59,7 @@ func TestBeginnerLintSilentOnShippedCode(t *testing.T) {
 			require.NoError(t, err, "read %s", path)
 			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": string(data)}, []string{"main.s"}, "gas")
 			got := idx.BeginnerMistakes("main.s")
-			require.LessOrEqual(t, len(got), 0, "solution %s produced beginner mistakes: %+v", path, got)
+			require.Empty(t, got, "solution %s produced beginner mistakes: %+v", path, got)
 		})
 	}
 }

@@ -37,9 +37,8 @@ func runWithStdin(t *testing.T, bin, stdin string) string {
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("run %s failed: %v (stderr=%q stdout=%q)", bin, err, errBuf.String(), out.String())
-	}
+	err := cmd.Run()
+	require.NoError(t, err, "run %s failed (stderr=%q stdout=%q)", bin, errBuf.String(), out.String())
 	return out.String()
 }
 
@@ -98,15 +97,13 @@ fail:
 		if br != nil {
 			defer func() { _ = br.Cleanup() }()
 		}
-		if err != nil {
-			t.Fatalf("NASM build failed: %v\nlog:\n%s", err, br.BuildLog)
-		}
+		require.NoError(t, err, "NASM build failed\nlog:\n%s", br.BuildLog)
 		got := runWithStdin(t, br.BinaryPath, "-42\n")
 		lines := strings.Split(got, "\n")
 		require.Len(t, lines, 7, "NASM PRINT_HEX rsp mismatch")
 		require.Equal(t, lines[4], lines[3], "NASM PRINT_HEX rsp mismatch")
 		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
-		require.Equal(t, wantStdout, rebuilt, "NASM stdout = %q, want", got)
+		require.Equal(t, wantStdout, rebuilt, "NASM stdout = %q", got)
 	})
 
 	t.Run("gas", func(t *testing.T) {
@@ -160,15 +157,13 @@ fail:
 		if br != nil {
 			defer func() { _ = br.Cleanup() }()
 		}
-		if err != nil {
-			t.Fatalf("GAS build failed: %v\nlog:\n%s", err, br.BuildLog)
-		}
+		require.NoError(t, err, "GAS build failed\nlog:\n%s", br.BuildLog)
 		got := runWithStdin(t, br.BinaryPath, "-42\n")
 		lines := strings.Split(got, "\n")
 		require.Len(t, lines, 7, "GAS PRINT_HEX rsp mismatch")
 		require.Equal(t, lines[4], lines[3], "GAS PRINT_HEX rsp mismatch")
 		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
-		require.Equal(t, wantStdout, rebuilt, "GAS stdout = %q, want", got)
+		require.Equal(t, wantStdout, rebuilt, "GAS stdout = %q", got)
 	})
 }
 
@@ -244,9 +239,7 @@ _start:
 	if br != nil {
 		defer func() { _ = br.Cleanup() }()
 	}
-	if err != nil {
-		t.Fatalf("shadow build failed: %v\nlog:\n%s", err, br.BuildLog)
-	}
+	require.NoError(t, err, "shadow build failed\nlog:\n%s", br.BuildLog)
 	res, err := Run(t.Context(), br.BinaryPath, 0)
 	require.NoError(t, err, "Run failed")
 	require.Equal(t, 7, res.ExitCode, "exit code = %d, want 7 (user io64.s did not shadow bundled)", res.ExitCode)

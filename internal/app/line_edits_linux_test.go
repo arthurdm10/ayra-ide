@@ -57,8 +57,11 @@ _start:
 	got, want := c.Snapshot().ActiveLine, line0("mov eax, 1")+1
 	assert.Equal(t, want, got, "after the edit the paused line")
 	s := c.Snapshot()
-	if n := line0("mov eax, 1") + 1; !s.CoverageLines[n] || len(s.CoverageLines) != 1 || s.History[0].Line != n {
-		t.Errorf("executed lines %v and history line %d, want %d", s.CoverageLines, s.History[0].Line, n)
+	n := line0("mov eax, 1") + 1
+	assert.True(t, s.CoverageLines[n], "executed lines %v lack line %d", s.CoverageLines, n)
+	assert.Len(t, s.CoverageLines, 1, "executed lines")
+	if assert.NotEmpty(t, s.History) {
+		assert.Equal(t, n, s.History[0].Line, "history line")
 	}
 	c.ToggleBreakpoint(id, line0("nop")) // not in the program, so it cannot stop there
 	c.ToggleBreakpoint(id, line0("mov eax, 4"))
@@ -67,9 +70,10 @@ _start:
 	c.StepDebug("continue")
 	pausedAt("mov eax, 4")
 
-	if s := c.Snapshot(); !s.CoverageLines[line0("mov eax, 4")+1] || s.HistoryInlays[line0("mov eax, 4")+1] == "" {
-		t.Errorf("executed lines %v and notes %v lack line %d", s.CoverageLines, s.HistoryInlays, line0("mov eax, 4")+1)
-	}
+	s = c.Snapshot()
+	n = line0("mov eax, 4") + 1
+	assert.True(t, s.CoverageLines[n], "executed lines %v lack line %d", s.CoverageLines, n)
+	assert.NotEmpty(t, s.HistoryInlays[n], "notes %v lack line %d", s.HistoryInlays, n)
 
 	edit("    mov eax, 2\n", "")
 	c.RunToCursor(id, line0("mov eax, 60"))

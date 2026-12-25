@@ -108,8 +108,9 @@ func TestSourceFeaturesFollowAssembler(t *testing.T) {
 
 	const nasmSrc = "msg: db 'hello; world', 0 ; greeting\nptr: dq msg\n"
 	syms := ExtractOutline("main.s", nasmSrc, "nasm")
-	if len(syms) != 2 || syms[0].Comment != "greeting" || syms[1].Name != "ptr" {
-		t.Errorf("NASM outline of a .s file = %+v, want msg with the comment greeting, and ptr", syms)
+	if assert.Len(t, syms, 2, "NASM outline of a .s file, want msg with the comment greeting, and ptr") {
+		assert.Equal(t, "greeting", syms[0].Comment, "NASM outline of a .s file = %+v", syms)
+		assert.Equal(t, "ptr", syms[1].Name, "NASM outline of a .s file = %+v", syms)
 	}
 
 	// "other" appears only in a comment, so it is unused.
@@ -126,14 +127,10 @@ func TestSourceFeaturesFollowAssembler(t *testing.T) {
 	assert.Len(t, ParseAnnotations("main.asm", "movb $'a, %al # ASSERT $al == 97\n", "gas"), 1, "GAS annotations of a .asm file")
 
 	opts := FormatOptions{TabWidth: 4, SoftTabs: true, Assembler: "gas", DocID: "main.asm"}
-	if got, want := FormatSource("    movb $'a,%al\n", opts), "    movb    $'a, %al\n"; got != want {
-		t.Errorf("GAS FormatSource of a .asm file = %q, want %q", got, want)
-	}
+	assert.Equal(t, "    movb    $'a, %al\n", FormatSource("    movb $'a,%al\n", opts), "GAS FormatSource of a .asm file")
 
 	const exit = "movl $60, %eax\nmovb $'a, %bl # not, %al\nsyscall\n"
-	if got := AnalyzeSyscalls(exit, SyntaxATT, "gas"); len(got) != 1 {
-		t.Errorf("AnalyzeSyscalls = %+v, want exit", got)
-	}
+	assert.Len(t, AnalyzeSyscalls(exit, SyntaxATT, "gas"), 1, "AnalyzeSyscalls, want exit")
 }
 
 func TestLineHelpersFollowAssembler(t *testing.T) {

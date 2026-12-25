@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
@@ -59,7 +61,7 @@ func TestSymbolsAreInBuiltInFonts(t *testing.T) {
 				}
 				for _, r := range s {
 					if r > 0x7f && !drawable(r) {
-						t.Errorf("%s: %q (U+%04X) is not in the built-in fonts: use a components.IconID", fset.Position(lit.Pos()), r, r)
+						assert.Fail(t, fmt.Sprintf("%s: %q (U+%04X) is not in the built-in fonts: use a components.IconID", fset.Position(lit.Pos()), r, r))
 					}
 				}
 				return true

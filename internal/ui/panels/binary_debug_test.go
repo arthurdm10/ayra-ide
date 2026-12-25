@@ -67,11 +67,11 @@ func TestStaticDisasmFollowsRIP(t *testing.T) {
 
 	startBinary(t, ts, first)
 	got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", first)
-	require.Equal(t, want, got, "current instruction at")
+	require.Equal(t, want, got, "current instruction")
 	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: call, LoadBiasKnown: true}})
 	s := waitStops(t, ts, 2)
 	got, want = markedAddr(t, ts), fmt.Sprintf("0x%x", call)
-	require.Equal(t, want, got, "current instruction at")
+	require.Equal(t, want, got, "current instruction")
 	require.Equal(t, call, s.Analysis.Listing.Insns[s.Analysis.Selected].Addr, "selection did not follow")
 
 	// The row actions of the live window are on the listing while paused.

@@ -74,7 +74,7 @@ func (ts *testShell) clickLabel(label string, dx float32) {
 		target = nodes[target.ParentID]
 	}
 	if target.ID == 0 {
-		ts.t.Fatalf("no button %q in %q", label, labels(&ts.router))
+		require.FailNow(ts.t, fmt.Sprintf("no button %q in %q", label, labels(&ts.router)))
 	}
 	b := target.Desc.Bounds
 	at := f32.Pt(float32(b.Min.X+b.Max.X)/2, float32(b.Min.Y+b.Max.Y)/2)
@@ -97,20 +97,20 @@ const tabCloseDx = 10
 func TestMoveDisasmToMainAndBack(t *testing.T) {
 	ts := mainDisasm(t)
 	s := ts.shell
-	if s.activeInspectorTab != inspectorTabStack || !ts.focused(&s.mainFocus) {
-		t.Fatalf("inspector tab %d, main focused %v", s.activeInspectorTab, ts.focused(&s.mainFocus))
-	}
+	require.Equal(t, inspectorTabStack, s.activeInspectorTab)
+	require.True(t, ts.focused(&s.mainFocus), "main focused")
 	l := labels(&ts.router)
 	require.Contains(t, l, "Disassembly")
 	require.Contains(t, l, "Dock")
 	require.NotContains(t, l, "Disasm")
 	ts.command(app.CmdToggleDisasmMain)
-	if s.disasmMain || s.disasmFront || s.activeInspectorTab != inspectorTabDisasm || !ts.focused(&s.subFocus) {
-		t.Fatalf("after docking: main %v front %v tab %d focused %v", s.disasmMain, s.disasmFront, s.activeInspectorTab, ts.focused(&s.subFocus))
-	}
-	if l := labels(&ts.router); !slices.Contains(l, "Open in main") || slices.Contains(l, "Disassembly") {
-		t.Fatalf("labels %q", l)
-	}
+	require.False(t, s.disasmMain, "after docking: main")
+	require.False(t, s.disasmFront, "after docking: front")
+	require.Equal(t, inspectorTabDisasm, s.activeInspectorTab, "after docking: tab")
+	require.True(t, ts.focused(&s.subFocus), "after docking: focused")
+	docked := labels(&ts.router)
+	require.Contains(t, docked, "Open in main")
+	require.NotContains(t, docked, "Disassembly")
 }
 
 func TestMoveKeepsOtherInspectorTab(t *testing.T) {
@@ -129,9 +129,8 @@ func TestMoveKeepsStaticState(t *testing.T) {
 	ts.frame()
 	for range 2 { // to the main panel, then back
 		ts.command(app.CmdToggleDisasmMain)
-		if sel := ts.ctrl.Snapshot().Analysis.Selected; sel != 5 || s.binaryView != viewSymbols {
-			t.Fatalf("main %v: selected %d, view %d", s.disasmMain, sel, s.binaryView)
-		}
+		require.Equal(t, 5, ts.ctrl.Snapshot().Analysis.Selected, "main %v: selected", s.disasmMain)
+		require.Equal(t, viewSymbols, s.binaryView, "main %v: view", s.disasmMain)
 	}
 }
 
@@ -157,9 +156,8 @@ func TestMoveKeepsLiveState(t *testing.T) {
 func TestMoveFromEmptyState(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.command(app.CmdToggleDisasmMain)
-	if !ts.shell.disasmFront || !slices.Contains(labels(&ts.router), "Build, debug or open a binary to view disassembly.") {
-		t.Fatalf("front %v, labels %q", ts.shell.disasmFront, labels(&ts.router))
-	}
+	require.True(t, ts.shell.disasmFront, "disasm front")
+	require.Contains(t, labels(&ts.router), "Build, debug or open a binary to view disassembly.")
 }
 
 func TestTabCloseDocksOnce(t *testing.T) {
@@ -179,7 +177,7 @@ func TestTabCloseDocksOnce(t *testing.T) {
 			ts.ctrl.SelectInsn(1)
 			ts.frame()
 			ts.press(key.NameDownArrow, 0)
-			require.Equal(t, 2, ts.ctrl.Snapshot().Analysis.Selected, "Down moved the selection from 1 to")
+			require.Equal(t, 2, ts.ctrl.Snapshot().Analysis.Selected, "Down moved the selection from 1")
 		})
 	}
 }
@@ -198,9 +196,9 @@ func TestDisasmTabClick(t *testing.T) {
 		s.disasmFront = false
 		ts.focus(s.editor)
 		ts.clickLabel("Disassembly", 0)
-		if !s.disasmFront || ts.ctrl.Snapshot().ActiveTabID != active || !ts.focused(want) {
-			t.Fatalf("view %d: front %v, focused %v", view, s.disasmFront, ts.focused(want))
-		}
+		require.True(t, s.disasmFront, "view %d: front", view)
+		require.Equal(t, active, ts.ctrl.Snapshot().ActiveTabID, "view %d: active tab", view)
+		require.True(t, ts.focused(want), "view %d: focused", view)
 	}
 }
 
@@ -217,9 +215,9 @@ func TestLeavingGraphKeepsFocus(t *testing.T) {
 			leave(ts)
 			ts.frame()
 			ts.frame()
-			if s := ts.shell; s.binaryView == viewGraph || !s.disasmFront || !ts.focused(&s.mainFocus) {
-				t.Fatalf("view %d, front %v, focused %v", s.binaryView, s.disasmFront, ts.focused(&s.mainFocus))
-			}
+			require.NotEqual(t, viewGraph, ts.shell.binaryView)
+			require.True(t, ts.shell.disasmFront, "disasm front")
+			require.True(t, ts.focused(&ts.shell.mainFocus), "main focused")
 		})
 	}
 }
@@ -247,9 +245,9 @@ func TestEntryPointsFollowLocation(t *testing.T) {
 			s.activeInspectorTab = inspectorTabStack
 			ts.focus(s.editor)
 			ts.command(c.id)
-			if !s.disasmVisible() || s.disasmMain != inMain || (c.tag != nil && !ts.focused(c.tag)) {
-				t.Errorf("main %v, %s: visible %v, main %v, focused %v", inMain, c.id, s.disasmVisible(), s.disasmMain, c.tag != nil && ts.focused(c.tag))
-			}
+			assert.True(t, s.disasmVisible(), "main %v, %s: visible", inMain, c.id)
+			assert.Equal(t, inMain, s.disasmMain, "main %v, %s: main", inMain, c.id)
+			assert.False(t, c.tag != nil && !ts.focused(c.tag), "main %v, %s: not focused", inMain, c.id)
 		}
 	}
 }
@@ -311,9 +309,9 @@ func TestGraphInMain(t *testing.T) {
 	} {
 		end()
 		ts.settle()
-		if !s.disasmMain || !s.disasmFront || !ts.focused(&s.mainFocus) {
-			t.Fatalf("main %v front %v focused %v", s.disasmMain, s.disasmFront, ts.focused(&s.mainFocus))
-		}
+		require.True(t, s.disasmMain, "main")
+		require.True(t, s.disasmFront, "front")
+		require.True(t, ts.focused(&s.mainFocus), "focused")
 	}
 }
 
@@ -360,9 +358,10 @@ func workspaceDisasm(t *testing.T) (*testShell, string) {
 	}
 	ts.frame()
 	ts.command(app.CmdToggleDisasmMain)
-	if snap := ts.ctrl.Snapshot(); len(snap.Tabs) != 2 || snap.ActiveTabID != "a.s" || !ts.shell.disasmFront {
-		t.Fatalf("tabs %+v, active %q, front %v", snap.Tabs, snap.ActiveTabID, ts.shell.disasmFront)
-	}
+	opened := ts.ctrl.Snapshot()
+	require.Len(t, opened.Tabs, 2)
+	require.Equal(t, "a.s", opened.ActiveTabID, "active tab")
+	require.True(t, ts.shell.disasmFront, "disasm front")
 	return ts, dir
 }
 
@@ -402,9 +401,9 @@ func TestRevealBehindDisasmReachesEditor(t *testing.T) {
 	for range 4 {
 		ts.frame()
 	}
-	if line, _ := ts.shell.editor.CaretPos(); line != 2 || !ts.focused(ts.shell.editor) {
-		t.Fatalf("caret line %d, editor focused %v", line, ts.focused(ts.shell.editor))
-	}
+	line, _ := ts.shell.editor.CaretPos()
+	require.Equal(t, 2, line, "caret line")
+	require.True(t, ts.focused(ts.shell.editor), "editor focused")
 }
 
 func TestDisasmStaysInFront(t *testing.T) {
@@ -585,23 +584,21 @@ func TestEscapeInMainDisasm(t *testing.T) {
 
 	ts.focus(&s.regFocus)
 	escape()
-	if !s.disasmFront || !ts.focused(&s.cfg.tag) {
-		t.Fatalf("from Registers: front %v, graph focused %v", s.disasmFront, ts.focused(&s.cfg.tag))
-	}
+	require.True(t, s.disasmFront, "from Registers: front")
+	require.True(t, ts.focused(&s.cfg.tag), "from Registers: graph focused")
 	s.palette.Open()
 	ts.frame()
 	escape()
-	if s.palette.IsOpen() || s.binaryView != viewGraph {
-		t.Fatalf("palette open %v, view %d", s.palette.IsOpen(), s.binaryView)
-	}
+	require.False(t, s.palette.IsOpen(), "palette open")
+	require.Equal(t, viewGraph, s.binaryView)
 	escape()
 	require.Equal(t, viewListing, s.binaryView, "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
 	require.True(t, s.disasmFront, "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
 	require.True(t, ts.focused(&s.mainFocus), "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
 	escape()
-	if s.disasmFront || !s.disasmMain || !ts.focused(s.editor) {
-		t.Fatalf("from the listing: front %v, main %v, editor focused %v", s.disasmFront, s.disasmMain, ts.focused(s.editor))
-	}
+	require.False(t, s.disasmFront, "from the listing: front")
+	require.True(t, s.disasmMain, "from the listing: main")
+	require.True(t, ts.focused(s.editor), "from the listing: editor focused")
 }
 
 // Open in main takes room from the inspector's strip when Disasm is chosen.
@@ -673,9 +670,8 @@ func TestGraphRegainsFocus(t *testing.T) {
 	ts.ctrl.StopDebug()
 	waitUntilTrue(t, "session over", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugIdle })
 	ts.settle()
-	if !ts.shell.cfg.active || !ts.focused(&ts.shell.cfg.tag) {
-		t.Fatalf("graph shown %v, focused %v", ts.shell.cfg.active, ts.focused(&ts.shell.cfg.tag))
-	}
+	require.True(t, ts.shell.cfg.active, "graph shown")
+	require.True(t, ts.focused(&ts.shell.cfg.tag), "graph focused")
 }
 
 func TestWorkspaceSearchIgnoresHiddenSelection(t *testing.T) {
@@ -726,9 +722,9 @@ func TestOpenBinaryButton(t *testing.T) {
 				return a.Opened && a.Path == exe && a.Listing != nil
 			})
 			ts.settle()
-			if s := ts.shell; s.explorer.mode != explorerModeNone || !s.disasmVisible() || !ts.focused(s.disasmTag()) {
-				t.Errorf("main %v, held %d: mode %v, disassembly focused %v", inMain, held, s.explorer.mode, ts.focused(s.disasmTag()))
-			}
+			assert.Equal(t, explorerModeNone, ts.shell.explorer.mode, "main %v, held %d: mode", inMain, held)
+			assert.True(t, ts.shell.disasmVisible(), "main %v, held %d: disassembly visible", inMain, held)
+			assert.True(t, ts.focused(ts.shell.disasmTag()), "main %v, held %d: disassembly focused", inMain, held)
 		}
 	}
 
@@ -779,9 +775,9 @@ func TestOpenBinaryPickerOutcomes(t *testing.T) {
 			ts.settle()
 			e := ts.shell.explorer
 			asking := c.mode != explorerModeNone
-			if e.mode != c.mode || ts.focused(&e.input) != asking || (e.inlineErr != "") != asking {
-				t.Errorf("%s, held %d: mode %v, path field focused %v, error %q", name, held, e.mode, ts.focused(&e.input), e.inlineErr)
-			}
+			assert.Equal(t, c.mode, e.mode, "%s, held %d: mode", name, held)
+			assert.Equal(t, asking, ts.focused(&e.input), "%s, held %d: path field focused", name, held)
+			assert.Equal(t, asking, e.inlineErr != "", "%s, held %d: error %q", name, held, e.inlineErr)
 		}
 	}
 }

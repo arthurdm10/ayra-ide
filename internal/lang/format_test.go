@@ -55,9 +55,7 @@ func TestFormatSourceGolden(t *testing.T) {
 			t.Parallel()
 			opts := softTabs4
 			opts.DocID = p[0]
-			if got, want := FormatSource(readFile(t, p[0]), opts), readFile(t, p[1]); got != want {
-				t.Fatalf("formatted %s differs from %s:\n%s\nwant:\n%s", p[0], p[1], got, want)
-			}
+			require.Equal(t, readFile(t, p[1]), FormatSource(readFile(t, p[0]), opts), "formatted %s differs from %s", p[0], p[1])
 		})
 	}
 }
@@ -68,9 +66,7 @@ func TestFormatSourceIdempotent(t *testing.T) {
 		for _, opts := range []FormatOptions{softTabs4, {TabWidth: 8}, {TabWidth: 0, SoftTabs: true}} {
 			opts.DocID = p[0]
 			once := FormatSource(readFile(t, p[0]), opts)
-			if twice := FormatSource(once, opts); twice != once {
-				t.Errorf("%s with %+v is not idempotent:\n%q\nthen\n%q", p[0], opts, once, twice)
-			}
+			assert.Equal(t, once, FormatSource(once, opts), "%s with %+v is not idempotent", p[0], opts)
 		}
 	}
 }
@@ -90,9 +86,7 @@ func TestFormatSourceKeepsStringsAndTokens(t *testing.T) {
 	for _, p := range fixturePairs(t) {
 		in := readFile(t, p[0])
 		strip := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, ", ", ",")), "") }
-		if a, b := strip(in), strip(FormatSource(in, softTabs4)); a != b {
-			t.Errorf("%s: formatting changed non-whitespace text:\n%q\n%q", p[0], a, b)
-		}
+		assert.Equal(t, strip(in), strip(FormatSource(in, softTabs4)), "%s: formatting changed non-whitespace text", p[0])
 	}
 }
 

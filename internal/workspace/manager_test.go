@@ -2,7 +2,6 @@ package workspace_test
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,15 +26,11 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	require.Empty(t, m.Root(), "expected empty initial manager state, got root")
 	require.Empty(t, m.Name(), "expected empty initial manager state, got root")
 	require.Empty(t, m.ActiveID(), "expected empty initial manager state, got root")
-	if _, ok := m.Active(); ok {
-		t.Fatalf("expected no active document before opening workspace")
-	}
-	if _, err := m.OpenFile("main.s"); !errors.Is(err, workspace.ErrNoWorkspace) {
-		t.Fatalf("OpenFile without workspace: got %v, want ErrNoWorkspace", err)
-	}
-	if err := m.RefreshTree(); !errors.Is(err, workspace.ErrNoWorkspace) {
-		t.Fatalf("RefreshTree without workspace: got %v, want ErrNoWorkspace", err)
-	}
+	_, ok := m.Active()
+	require.False(t, ok, "expected no active document before opening workspace")
+	_, err := m.OpenFile("main.s")
+	require.ErrorIs(t, err, workspace.ErrNoWorkspace, "OpenFile without workspace")
+	require.ErrorIs(t, m.RefreshTree(), workspace.ErrNoWorkspace, "RefreshTree without workspace")
 
 	warnings, err := m.OpenFolder(root)
 	require.NoError(t, err, "OpenFolder")
@@ -82,9 +77,9 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 
 	// Reverting content back to SavedContent clears Dirty.
 	require.True(t, m.UpdateContent("main.s", ".global _start\n"), "expected reverting content to report change")
-	if cleanMain, ok := m.DocumentByID("main.s"); !ok || cleanMain.Dirty {
-		t.Fatalf("expected Dirty=false after reverting content, got %+v", cleanMain)
-	}
+	cleanMain, ok := m.DocumentByID("main.s")
+	require.True(t, ok, "main.s after reverting content")
+	require.False(t, cleanMain.Dirty, "expected Dirty=false after reverting content, got %+v", cleanMain)
 
 	// Edit again and SaveDocument atomically writes disk & clears Dirty.
 	const updatedSource = ".global _start\n_start:\n  mov $60, %rax\n  syscall\n"
@@ -113,9 +108,8 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	require.ErrorIs(t, err, workspace.ErrScratchDocument, "SaveDocument scratch: got %v, want ErrScratchDocument", err)
 
 	// Switch active tab and close tabs down to zero, checking neighbor selection.
-	if !m.SetActive("src/util.s") || m.ActiveID() != "src/util.s" {
-		t.Fatalf("SetActive src/util.s failed; active=%q", m.ActiveID())
-	}
+	require.True(t, m.SetActive("src/util.s"), "SetActive src/util.s failed")
+	require.Equal(t, "src/util.s", m.ActiveID(), "SetActive src/util.s")
 	require.False(t, m.SetActive("nope.s"), "SetActive nonexistent tab should return false")
 
 	// Order is [main.s, src/util.s, scratch:1]; active is index 1 (src/util.s).
@@ -125,9 +119,7 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 
 	// Order is [main.s, scratch:1]; closing last tab selects previous neighbor (main.s).
 	require.True(t, m.CloseTab(scratch.ID), "CloseTab scratch returned false")
-	if m.ActiveID() != "main.s" {
-		t.Fatalf("after closing last tab, active = %q, want main.s", m.ActiveID())
-	}
+	require.Equal(t, "main.s", m.ActiveID(), "after closing last tab, active")
 
 	// Closing remaining tab leaves 0 tabs and empty activeID.
 	require.True(t, m.CloseTab("main.s"), "CloseTab main.s returned false")
@@ -139,9 +131,8 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 func TestManagerCreateAndRenameFile(t *testing.T) {
 	root := t.TempDir()
 	m := workspace.NewManager()
-	if _, err := m.OpenFolder(root); err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
+	_, err := m.OpenFolder(root)
+	require.NoError(t, err, "OpenFolder")
 
 	// CreateFile creates nested directory, opens tab, updates tree.
 	doc, err := m.CreateFile("src/helper.s", "helper:\n  ret\n")
@@ -188,9 +179,7 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	require.True(t, renamed.Dirty, "RenameFile did not preserve unsaved edits: %+v", renamed)
 	require.Equal(t, unsaved, renamed.Content, "RenameFile did not preserve unsaved edits: %+v", renamed)
 	require.Equal(t, "helper:\n  ret\n", renamed.SavedContent, "RenameFile did not preserve unsaved edits: %+v", renamed)
-	if m.ActiveID() != "src/math.s" {
-		t.Fatalf("activeID = %q, want src/math.s", m.ActiveID())
-	}
+	require.Equal(t, "src/math.s", m.ActiveID(), "activeID")
 	_, ok := m.DocumentByID("src/helper.s")
 	require.False(t, ok, "old tab ID src/helper.s should no longer exist")
 	_, err = os.Stat(filepath.Join(root, "src", "helper.s"))
@@ -206,9 +195,7 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	require.NoError(t, err, "same-path RenameFile")
 	require.Equal(t, "src/math.s", sameDoc.ID, "unexpected same-path rename result: %+v", sameDoc)
 	require.True(t, sameDoc.Dirty, "unexpected same-path rename result: %+v", sameDoc)
-	if m.ActiveID() != "src/existing.s" {
-		t.Fatalf("same-path RenameFile changed activeID to %q, want src/existing.s", m.ActiveID())
-	}
+	require.Equal(t, "src/existing.s", m.ActiveID(), "same-path RenameFile changed activeID")
 	_, err = m.RenameFile("does-not-exist.s", "./does-not-exist.s")
 	require.ErrorIs(t, err, os.ErrNotExist, "same-path RenameFile on missing file: got %v, want os.ErrNotExist", err)
 
@@ -223,9 +210,7 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	require.Equal(t, "notes.s", movedUnopened.Title, "unexpected unopened rename metadata")
 	require.Equal(t, "docs/notes.s", movedUnopened.RelPath, "unexpected unopened rename metadata")
 	require.Equal(t, wantMovedAbs, movedUnopened.AbsPath, "unexpected unopened rename metadata")
-	if len(m.Tabs()) != tabsBefore {
-		t.Fatalf("RenameFile on unopened file should not auto-open a tab: before=%d after=%d", tabsBefore, len(m.Tabs()))
-	}
+	require.Len(t, m.Tabs(), tabsBefore, "RenameFile on unopened file should not auto-open a tab")
 	_, ok = m.DocumentByID("docs/notes.s")
 	require.False(t, ok, "unopened renamed file should not appear in open tabs")
 	_, err = os.Stat(filepath.Join(root, "docs", "notes.s"))
@@ -314,9 +299,7 @@ func TestManagerSessionStateAndRestoreTabs(t *testing.T) {
 	require.Len(t, tabs, 2, "unexpected restored tabs")
 	require.Equal(t, "a.s", tabs[0].ID, "unexpected restored tabs")
 	require.Equal(t, "src/b.s", tabs[1].ID, "unexpected restored tabs")
-	if m2.ActiveID() != "a.s" {
-		t.Fatalf("restored ActiveID = %q, want a.s", m2.ActiveID())
-	}
+	require.Equal(t, "a.s", m2.ActiveID(), "restored ActiveID")
 
 	// Re-opening another folder clears previous workspace tabs and resets activeID.
 	root2 := t.TempDir()
@@ -360,9 +343,7 @@ func TestSessionSaveLoadRoundTrip(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(sessionPath)
 		require.NoError(t, err, "stat saved session")
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("session.json mode = %#o, want 0o600", perm)
-		}
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "session.json mode")
 	}
 
 	loaded, warns, err := workspace.LoadSession(sessionPath)
@@ -412,9 +393,7 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	scan.Tree.Name = "mutated"
 	got := m.Project()
 	require.Equal(t, []string{"inc"}, got.IncludePaths, "Project() was mutated through caller input: %+v", got)
-	if got := m.Tree(); got.Name != "root" {
-		t.Fatalf("Tree() was mutated through caller input: %+v", got)
-	}
+	require.Equal(t, "root", m.Tree().Name, "Tree() was mutated through caller input")
 
 	proj2 := workspace.ProjectConfig{Assembler: "gas", Args: []string{"--flag"}}
 	m.SetProject(proj2)
@@ -425,9 +404,7 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	tree2 := &workspace.FileNode{Name: "fresh", IsDir: true}
 	m.SetTree(tree2)
 	tree2.Name = "mutated2"
-	if got := m.Tree(); got.Name != "fresh" {
-		t.Fatalf("SetTree did not clone input: %+v", got)
-	}
+	require.Equal(t, "fresh", m.Tree().Name, "SetTree did not clone input")
 
 	// RefreshTree reflects new files written on disk.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "added.s"), []byte("ret\n"), 0o644), "write added.s")
@@ -446,9 +423,7 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(filePath)
 		require.NoError(t, err, "stat main.s")
-		if perm := info.Mode().Perm(); perm != 0o640 {
-			t.Fatalf("SaveDocument changed file mode to %#o, want 0o640", perm)
-		}
+		require.Equal(t, os.FileMode(0o640), info.Mode().Perm(), "SaveDocument changed file mode")
 	}
 
 	// If main.s is replaced externally by an escaping symlink, SaveDocument refuses to write.
@@ -467,21 +442,17 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 func TestManagerSaveAs(t *testing.T) {
 	m := workspace.NewManager()
 	scratch := m.NewScratch("untitled-1.s", "x\n")
-	if _, err := m.SaveAs(scratch.ID, "new.s"); !errors.Is(err, workspace.ErrNoWorkspace) {
-		t.Fatalf("SaveAs without folder = %v, want ErrNoWorkspace", err)
-	}
+	_, err := m.SaveAs(scratch.ID, "new.s")
+	require.ErrorIs(t, err, workspace.ErrNoWorkspace, "SaveAs without folder")
 
 	root := t.TempDir()
-	if _, err := m.OpenFolder(root); err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
+	_, err = m.OpenFolder(root)
+	require.NoError(t, err, "OpenFolder")
 	scratch = m.NewScratch("untitled-1.s", "x\n")
-	if _, err := m.SaveAs(scratch.ID, "../x.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("SaveAs outside root = %v, want ErrPathOutsideRoot", err)
-	}
-	if _, err := m.SaveAs("missing", "x.s"); !errors.Is(err, workspace.ErrDocumentNotFound) {
-		t.Fatalf("SaveAs missing = %v, want ErrDocumentNotFound", err)
-	}
+	_, err = m.SaveAs(scratch.ID, "../x.s")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "SaveAs outside root")
+	_, err = m.SaveAs("missing", "x.s")
+	require.ErrorIs(t, err, workspace.ErrDocumentNotFound, "SaveAs missing")
 
 	doc, err := m.SaveAs(scratch.ID, "sub/new.s")
 	require.NoError(t, err, "SaveAs scratch")
@@ -492,9 +463,7 @@ func TestManagerSaveAs(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(m.Root(), "sub", "new.s"))
 	require.NoError(t, err, "saved file")
 	require.Equal(t, "x\n", string(data), "saved file")
-	if m.ActiveID() != "sub/new.s" {
-		t.Fatalf("ActiveID = %q, want sub/new.s", m.ActiveID())
-	}
+	require.Equal(t, "sub/new.s", m.ActiveID(), "ActiveID")
 	_, ok := m.DocumentByID(scratch.ID)
 	require.False(t, ok, "old scratch ID %q still open", scratch.ID)
 	_, err = m.SaveAs("sub/new.s", "sub/new.s")
@@ -576,9 +545,7 @@ func TestCheckDiskMarksConflictOnDirtyTab(t *testing.T) {
 	doc, _ := m.DocumentByID("a.s")
 	require.Equal(t, "mine\n", doc.Content, "doc after conflict = %+v, want mine/Conflict", doc)
 	require.True(t, doc.Conflict, "doc after conflict = %+v, want mine/Conflict", doc)
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("second CheckDisk = %+v, want nil (reported once)", ch)
-	}
+	require.Nil(t, m.CheckDisk(), "second CheckDisk, want nil (reported once)")
 	err := m.SaveDocument("a.s")
 	require.ErrorIs(t, err, workspace.ErrDiskConflict, "SaveDocument = %v, want ErrDiskConflict", err)
 	raw, _ := os.ReadFile(p)
@@ -660,9 +627,9 @@ func TestSaveDocumentRefusesOverwriteWhenExternalFileExceedsLimit(t *testing.T) 
 	require.ErrorIs(t, err, workspace.ErrDiskConflict, "SaveDocument on oversized external file = %v, want ErrDiskConflict", err)
 	doc, _ := m.DocumentByID("a.s")
 	require.True(t, doc.Conflict, "expected Conflict set on oversized external file")
-	if st, err := os.Stat(p); err != nil || st.Size() != int64(len(huge)) {
-		t.Fatalf("external file was overwritten: size=%d err=%v, want %d", st.Size(), err, len(huge))
-	}
+	st, err := os.Stat(p)
+	require.NoError(t, err, "external file was overwritten")
+	require.Equal(t, int64(len(huge)), st.Size(), "external file was overwritten")
 
 	// Fresh tab sees DiskConflict once from CheckDisk and updates its stamp so
 	// subsequent polls do not re-read the oversized file.

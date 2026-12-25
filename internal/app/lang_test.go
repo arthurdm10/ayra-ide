@@ -166,8 +166,8 @@ func TestControllerSearchDeterministicAndClearedOnFolderSwitch(t *testing.T) {
 			require.Equal(t, "a.s", got[0], "got unsorted order %v, want [a.s m.s z.s]", got)
 			require.Equal(t, "m.s", got[1], "got unsorted order %v, want [a.s m.s z.s]", got)
 			require.Equal(t, "z.s", got[2], "got unsorted order %v, want [a.s m.s z.s]", got)
-		} else if got[0] != firstOrder[0] || got[1] != firstOrder[1] || got[2] != firstOrder[2] {
-			t.Fatalf("run %d: non-deterministic order %v != %v", i, got, firstOrder)
+		} else {
+			require.Equal(t, firstOrder, got, "run %d: non-deterministic order", i)
 		}
 	}
 

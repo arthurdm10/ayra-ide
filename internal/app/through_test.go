@@ -69,10 +69,9 @@ func TestRunThroughLineFirstInstruction(t *testing.T) {
 	sendEntry(dbg, 5)
 	waitUntil(t, 2*time.Second, "ni", func() bool { return dbg.countCalls("ni") == 1 })
 
-	for _, c := range dbg.getCalls() {
-		if strings.HasPrefix(c, "run-to:") {
-			t.Fatalf("unexpected run-to call %q in %v", c, dbg.getCalls())
-		}
+	calls := dbg.getCalls()
+	for _, c := range calls {
+		require.False(t, strings.HasPrefix(c, "run-to:"), "unexpected run-to call %q in %v", c, calls)
 	}
 }
 
@@ -87,10 +86,9 @@ func TestRunThroughLineFromLabel(t *testing.T) {
 	sendEntry(dbg, 5)
 	waitUntil(t, 2*time.Second, "ni", func() bool { return dbg.countCalls("ni") == 1 })
 
-	for _, c := range dbg.getCalls() {
-		if strings.HasPrefix(c, "run-to:") {
-			t.Fatalf("unexpected run-to call %q in %v", c, dbg.getCalls())
-		}
+	calls := dbg.getCalls()
+	for _, c := range calls {
+		require.False(t, strings.HasPrefix(c, "run-to:"), "unexpected run-to call %q in %v", c, calls)
 	}
 }
 

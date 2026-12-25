@@ -19,9 +19,8 @@ func TestCoverageTracker(t *testing.T) {
 	cov.mark("main.s", 0)
 
 	require.Equal(t, 2, cov.count("main.s"))
-	if !cov.lines("main.s")[5] || !cov.lines("main.s")[7] {
-		t.Fatalf("unexpected lines(main.s): %v", cov.lines("main.s"))
-	}
+	require.True(t, cov.lines("main.s")[5], "lines(main.s): %v", cov.lines("main.s"))
+	require.True(t, cov.lines("main.s")[7], "lines(main.s): %v", cov.lines("main.s"))
 	cov.clear()
 	require.Equal(t, 0, cov.count("main.s"), "clear() did not remove all coverage marks")
 	require.Equal(t, 0, cov.count("lib.inc"), "clear() did not remove all coverage marks")
@@ -45,7 +44,7 @@ func TestControllerCoverageFollowsStops(t *testing.T) {
 	require.False(t, s.CoverageLines[9], "coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
 
 	ctrl.ClearCoverage()
-	if s := ctrl.Snapshot(); s.CoverageCount != 0 || len(s.CoverageLines) != 0 {
-		t.Fatalf("after ClearCoverage = %v (count %d), want empty", s.CoverageLines, s.CoverageCount)
-	}
+	s = ctrl.Snapshot()
+	require.Zero(t, s.CoverageCount, "after ClearCoverage")
+	require.Empty(t, s.CoverageLines, "after ClearCoverage")
 }

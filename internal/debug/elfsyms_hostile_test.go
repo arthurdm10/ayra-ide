@@ -44,9 +44,8 @@ func elfHeader(shoff uint64, shnum, shstrndx uint16) elf.Header64 {
 func TestLoadELFSymbolsPanic(t *testing.T) {
 	sections := make([]elf.Section64, 0xff00)
 	sections[0].Size = uint64(len(sections))
-	if es, _ := loadCrafted(t, elfBytes(t, elfHeader(64, 0, 0xfffe), sections)); es != nil {
-		t.Fatalf("symbols = %+v", es.syms)
-	}
+	es, _ := loadCrafted(t, elfBytes(t, elfHeader(64, 0, 0xfffe), sections))
+	require.Nil(t, es, "symbols")
 }
 
 // Every symbol gets its own copy of its name, and version tables can share one

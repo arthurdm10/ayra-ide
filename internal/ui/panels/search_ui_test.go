@@ -147,7 +147,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	layoutShellFrame(s)
-	require.Equal(t, 2, len(ctrl.Snapshot().SearchResults), "search results")
+	require.Len(t, ctrl.Snapshot().SearchResults, 2, "search results")
 }
 
 func TestReferencesTabOpensOnShiftF12(t *testing.T) {
@@ -377,9 +377,7 @@ func TestSyntaxFollowsAssembler(t *testing.T) {
 		ctrl.SetAssembler(tt.kind)
 		layoutShellFrame(s)
 		require.Equal(t, lang.SyntaxIntel, s.syntaxFlavor, "%s: flavor = %s, want Intel", tt.kind, s.syntaxFlavor)
-		if got := len(s.syntaxTokens); got != tt.tokens {
-			t.Errorf("%s: %d highlighted tokens %+v, want %d", tt.kind, got, s.syntaxTokens, tt.tokens)
-		}
+		assert.Len(t, s.syntaxTokens, tt.tokens, "%s: highlighted tokens", tt.kind)
 		got := len(s.syscallHints)
 		assert.Equal(t, tt.hints, got, "%s: %d syscall hints, want %d", tt.kind, got, tt.hints)
 		assert.Equal(t, tt.registers, s.regHighlightCount, "%s: %d highlighted registers, want %d", tt.kind, s.regHighlightCount, tt.registers)

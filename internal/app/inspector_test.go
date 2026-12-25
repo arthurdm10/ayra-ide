@@ -134,12 +134,11 @@ func TestResolveAddressExpr(t *testing.T) {
 	}
 	for _, tc := range cases {
 		addr, needsEngine, err := ResolveAddressExpr(tc.expr, snap)
-		if (err != nil) != tc.wantErr {
-			t.Errorf("ResolveAddressExpr(%q) err=%v, wantErr=%v", tc.expr, err, tc.wantErr)
+		if !assert.Equal(t, tc.wantErr, err != nil, "ResolveAddressExpr(%q) err=%v", tc.expr, err) {
 			continue
 		}
-		assert.Equal(t, tc.wantEngine, needsEngine, "ResolveAddressExpr(%q) = (0x", tc.expr)
-		assert.Equal(t, tc.wantAddr, addr, "ResolveAddressExpr(%q) = (0x", tc.expr)
+		assert.Equal(t, tc.wantEngine, needsEngine, "ResolveAddressExpr(%q)", tc.expr)
+		assert.Equal(t, tc.wantAddr, addr, "ResolveAddressExpr(%q)", tc.expr)
 	}
 }
 
@@ -251,9 +250,7 @@ func TestStepOutDisabledLogsReason(t *testing.T) {
 			break
 		}
 	}
-	if !found {
-		t.Fatalf("expected disabled reason logged, got %v", ctrl.Snapshot().Logs)
-	}
+	require.True(t, found, "expected disabled reason logged, got %v", ctrl.Snapshot().Logs)
 
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
 		StopReason: "end-stepping-range",
@@ -300,9 +297,7 @@ func TestSendGDBCommand(t *testing.T) {
 			break
 		}
 	}
-	if !found {
-		t.Fatalf("expected '(gdb) info reg' echo in logs: %v", ctrl.Snapshot().Logs)
-	}
+	require.True(t, found, "expected '(gdb) info reg' echo in logs: %v", ctrl.Snapshot().Logs)
 }
 
 func TestCopyPanelFormatters(t *testing.T) {

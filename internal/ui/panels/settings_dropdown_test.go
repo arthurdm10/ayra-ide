@@ -71,11 +71,10 @@ func TestDropdownKeyboard(t *testing.T) {
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameUpArrow, 0)
-	require.Equal(t, themes[0], ts.ctrl.Snapshot().Config.Theme, "moving the highlight changed the theme to")
+	require.Equal(t, themes[0], ts.ctrl.Snapshot().Config.Theme, "moving the highlight changed the theme")
 	ts.tap(key.NameReturn)
-	if got := ts.ctrl.Snapshot().Config.Theme; got != themes[1] || m.theme.IsOpen() {
-		t.Fatalf("after Enter theme = %q, open = %v; want %q, closed", got, m.theme.IsOpen(), themes[1])
-	}
+	require.Equal(t, themes[1], ts.ctrl.Snapshot().Config.Theme, "after Enter theme")
+	require.False(t, m.theme.IsOpen(), "after Enter: list open")
 
 	// Focus stays on the control, so the keyboard alone opens it again.
 	ts.tap(key.NameSpace)
@@ -97,12 +96,11 @@ func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
 	ts.press(key.NameDownArrow, 0)
 
 	ts.press(key.NameEscape, 0)
-	if m.theme.IsOpen() || !m.Open() {
-		t.Fatalf("first Escape: list open = %v, settings open = %v; want false, true", m.theme.IsOpen(), m.Open())
-	}
+	require.False(t, m.theme.IsOpen(), "first Escape: list open")
+	require.True(t, m.Open(), "first Escape: settings open")
 	ts.press(key.NameEscape, 0)
 	require.False(t, m.Open(), "second Escape left Settings open")
-	assert.Equal(t, before, ts.ctrl.Snapshot().Config.Theme, "Escape changed the theme to")
+	assert.Equal(t, before, ts.ctrl.Snapshot().Config.Theme, "Escape changed the theme")
 }
 
 func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
@@ -119,9 +117,8 @@ func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
 	assert.Equal(t, scroll.Offset, got.Offset, "the wheel scrolled the settings under an open list")
 
 	ts.clickAt(closeAt)
-	if m.theme.IsOpen() || !m.Open() {
-		t.Fatalf("outside click: list open = %v, settings open = %v; want false, true", m.theme.IsOpen(), m.Open())
-	}
+	require.False(t, m.theme.IsOpen(), "outside click: list open")
+	require.True(t, m.Open(), "outside click: settings open")
 }
 
 func TestDropdownClickRow(t *testing.T) {
@@ -185,7 +182,7 @@ func TestDropdownKeepsUnlistedValue(t *testing.T) {
 	ts.frame()
 	ts.clickLabel("Not Installed", 0)
 	ts.press(key.NameEscape, 0)
-	assert.Equal(t, "Not Installed", ts.ctrl.Snapshot().Config.FontFor(config.SectionMenu).Family, "opening and dismissing the list changed the font to")
+	assert.Equal(t, "Not Installed", ts.ctrl.Snapshot().Config.FontFor(config.SectionMenu).Family, "opening and dismissing the list changed the font")
 }
 
 // The control shows a theme by its name but saves its id, and names the

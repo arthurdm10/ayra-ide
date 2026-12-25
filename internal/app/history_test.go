@@ -166,7 +166,7 @@ func TestSnapshotHistoryIsSharedAndRaceFree(t *testing.T) {
 	for range maxStopHistory + 5 {
 		h.push(StopHistoryEntry{})
 	}
-	require.Len(t, a, 1, "an earlier view changed length to")
+	require.Len(t, a, 1, "an earlier view changed length")
 	view := h.entries()
 	done := make(chan struct{})
 	go func() {

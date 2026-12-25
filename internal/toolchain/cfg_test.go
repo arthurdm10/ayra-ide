@@ -121,7 +121,7 @@ func (p *testProg) graph(t testing.TB, insn int) *CFG {
 	g, err := ControlFlow(context.Background(), p.d, p.info, insn)
 	require.NoError(t, err)
 	if _, ok := g.BlockAt(insn); !ok {
-		t.Fatalf("graph does not contain instruction %d: %s", insn, dump(g))
+		require.FailNow(t, fmt.Sprintf("graph does not contain instruction %d: %s", insn, dump(g)))
 	}
 	return g
 }
@@ -321,9 +321,7 @@ func TestControlFlowExitSyscall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newProg(t, append(tc.lines, opRet)...).graph(t, 0)
-			if g.Blocks[0].Exit != tc.want {
-				t.Errorf("graph = %q, want exit %q", dump(g), tc.want)
-			}
+			assert.Equal(t, tc.want, g.Blocks[0].Exit, "graph = %q", dump(g))
 		})
 	}
 	// The jump into the block is found after the block was walked, then before.
@@ -340,9 +338,9 @@ func TestControlFlowWindowEdges(t *testing.T) {
 	p.info.Sections[0].Addr -= 16
 	p.info.Sections[0].Size += 16
 	p.info.Entry = 0
-	if g := p.graph(t, 2); g.Name != "0x1003" || g.Blocks[0].First != 2 {
-		t.Errorf("name %q, graph %q: a start was invented", g.Name, dump(g))
-	}
+	g := p.graph(t, 2)
+	assert.Equal(t, "0x1003", g.Name, "graph %q: a start was invented", dump(g))
+	assert.Equal(t, 2, g.Blocks[0].First, "graph %q: a start was invented", dump(g))
 
 	cut := newProg(t, "f: "+opNop, opNop)
 	cut.info.Sections[0].Size += 16
@@ -371,21 +369,17 @@ func TestControlFlowGetPC(t *testing.T) {
 
 func TestControlFlowUnreachable(t *testing.T) {
 	p := newProg(t, "f: "+opJmpR, "c: "+opNop, opRet)
-	if g := p.graph(t, 2); g.Name != "c" {
-		t.Errorf("name %q, want c: %s", g.Name, dump(g))
-	}
+	first := p.graph(t, 2)
+	assert.Equal(t, "c", first.Name, "graph: %s", dump(first))
 
 	p = newProg(t, "start: "+opRet, "g: "+opNop, "g.loop: "+opNop, opJne+" -> g.loop", opRet)
 	g := p.graph(t, 3)
-	if g.Name != "g" {
-		t.Errorf("name %q, want g: %s", g.Name, dump(g))
-	}
+	assert.Equal(t, "g", g.Name, "graph: %s", dump(g))
 
 	p = newProg(t, opRet, opNop, opRet)
 	g = p.graph(t, 2)
-	if g.Name != "0x1002" || g.Blocks[0].First != 2 {
-		t.Errorf("name %q: %s", g.Name, dump(g))
-	}
+	assert.Equal(t, "0x1002", g.Name, "graph: %s", dump(g))
+	assert.Equal(t, 2, g.Blocks[0].First, "graph: %s", dump(g))
 }
 
 func TestControlFlowObjectSections(t *testing.T) {
@@ -523,9 +517,9 @@ func TestInferredMain(t *testing.T) {
 	}
 	p := newProg(t, lea...)
 	p.info.imports = imports
-	if g := p.graph(t, 2); g.Name != "main (inferred)" || g.Blocks[0].First != 2 {
-		t.Errorf("name %q: %s", g.Name, dump(g))
-	}
+	g := p.graph(t, 2)
+	assert.Equal(t, "main (inferred)", g.Name, "graph: %s", dump(g))
+	assert.Equal(t, 2, g.Blocks[0].First, "graph: %s", dump(g))
 }
 
 func chain(t testing.TB, n int) *testProg {
@@ -546,9 +540,11 @@ func chain(t testing.TB, n int) *testProg {
 func TestControlFlowLimit(t *testing.T) {
 	p := chain(t, 2000)
 	g := p.graph(t, 0)
-	if len(g.Blocks) != maxCFGBlocks || !g.Partial || g.Name != "f" || g.Blocks[maxCFGBlocks-1].Exit != "not shown" {
-		t.Errorf("blocks %d, partial %v, name %q, last exit %q", len(g.Blocks), g.Partial, g.Name, g.Blocks[len(g.Blocks)-1].Exit)
+	if assert.Len(t, g.Blocks, maxCFGBlocks) {
+		assert.Equal(t, "not shown", g.Blocks[maxCFGBlocks-1].Exit, "last exit")
 	}
+	assert.True(t, g.Partial, "partial")
+	assert.Equal(t, "f", g.Name)
 	const sel = 1499
 	g = p.graph(t, sel)
 	want := fmt.Sprintf("f+0x%x", sel*2)
@@ -601,7 +597,7 @@ func TestControlFlowContainsSelection(t *testing.T) {
 			require.Equal(t, dump(g), dump(p.graph(t, i)), "two runs differ")
 			for _, e := range g.Edges {
 				if e.From < 0 || e.From >= len(g.Blocks) || e.To < 0 || e.To >= len(g.Blocks) {
-					t.Fatalf("edge out of range: %s", dump(g))
+					require.FailNow(t, "edge out of range: "+dump(g))
 				}
 			}
 		}
@@ -667,9 +663,7 @@ func checkLayout(t *testing.T, g *CFG) {
 	t.Helper()
 	inside := func(x, y int) bool { return x >= 0 && x <= g.W && y >= 0 && y <= g.H }
 	for i, a := range g.Blocks {
-		if a.W <= 0 || a.H <= 0 || !inside(a.X, a.Y) || !inside(a.X+a.W, a.Y+a.H) {
-			t.Fatalf("block %d %+v outside %d×%d", i, a, g.W, g.H)
-		}
+		require.False(t, a.W <= 0 || a.H <= 0 || !inside(a.X, a.Y) || !inside(a.X+a.W, a.Y+a.H), "block %d %+v outside %d×%d", i, a, g.W, g.H)
 		for j, b := range g.Blocks[:i] {
 			require.False(t, a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H, "blocks %d %+v and %d %+v overlap", j, b, i, a)
 		}
@@ -683,19 +677,19 @@ func checkLayout(t *testing.T, g *CFG) {
 			}
 		}
 		if b.Detached && near >= 0 && b.Y < g.Blocks[near].Y+g.Blocks[near].H {
-			t.Fatalf("block %d at %d is not below the jump %+v: %s", i, b.Y, g.Blocks[near], dump(g))
+			require.FailNow(t, fmt.Sprintf("block %d at %d is not below the jump %+v: %s", i, b.Y, g.Blocks[near], dump(g)))
 		}
 	}
 	for i, e := range g.Edges {
 		require.GreaterOrEqual(t, len(e.Points), 2, "edge %d has %d points", i, len(e.Points))
 		from, to := g.Blocks[e.From], g.Blocks[e.To]
 		first, last := e.Points[0], e.Points[len(e.Points)-1]
-		require.Equal(t, from.Y+from.H, first.Y, "edge %d starts at", i)
-		require.Greater(t, first.X, from.X, "edge %d starts at", i)
-		require.Less(t, first.X, from.X+from.W, "edge %d starts at", i)
-		require.Equal(t, to.Y, last.Y, "edge %d ends at", i)
-		require.Greater(t, last.X, to.X, "edge %d ends at", i)
-		require.Less(t, last.X, to.X+to.W, "edge %d ends at", i)
+		require.Equal(t, from.Y+from.H, first.Y, "edge %d starts", i)
+		require.Greater(t, first.X, from.X, "edge %d starts", i)
+		require.Less(t, first.X, from.X+from.W, "edge %d starts", i)
+		require.Equal(t, to.Y, last.Y, "edge %d ends", i)
+		require.Greater(t, last.X, to.X, "edge %d ends", i)
+		require.Less(t, last.X, to.X+to.W, "edge %d ends", i)
 		require.Greater(t, e.Points[1].Y, first.Y, "edge %d does not leave downwards and arrive from above: %v", i, e.Points)
 		require.Less(t, e.Points[len(e.Points)-2].Y, last.Y, "edge %d does not leave downwards and arrive from above: %v", i, e.Points)
 		for j, q := range e.Points[1:] {
@@ -762,11 +756,11 @@ func TestCFGBlockLines(t *testing.T) {
 					insns = append(insns, insn)
 				}
 			}
-			if b.H != g.LineCount(i) || b.W != (widest+1)&^1+2*CFGPadCols {
-				t.Errorf("%s block %d is %d×%d, its %d lines are %d wide", name, i, b.W, b.H, g.LineCount(i), widest)
-			}
-			if len(insns) != b.Last-b.First+1 || insns[0] != b.First || insns[len(insns)-1] != b.Last {
-				t.Errorf("%s block %d %d-%d shows instructions %v", name, i, b.First, b.Last, insns)
+			assert.Equal(t, g.LineCount(i), b.H, "%s block %d height", name, i)
+			assert.Equal(t, (widest+1)&^1+2*CFGPadCols, b.W, "%s block %d width, its lines are %d wide", name, i, widest)
+			if assert.Len(t, insns, b.Last-b.First+1, "%s block %d %d-%d shows instructions %v", name, i, b.First, b.Last, insns) {
+				assert.Equal(t, b.First, insns[0], "%s block %d %d-%d shows instructions %v", name, i, b.First, b.Last, insns)
+				assert.Equal(t, b.Last, insns[len(insns)-1], "%s block %d %d-%d shows instructions %v", name, i, b.First, b.Last, insns)
 			}
 		}
 	}
@@ -788,9 +782,7 @@ func TestCFGLayoutIrreducible(t *testing.T) {
 	p := newProg(t, opJne+" -> b", "a: "+opNop, "b: "+opJne+" -> a", opRet)
 	g := p.graph(t, 0)
 	checkLayout(t, g)
-	if n := strings.Count(dump(g), "^"); n != 1 {
-		t.Errorf("%d back edges: %s", n, dump(g))
-	}
+	assert.Equal(t, 1, strings.Count(dump(g), "^"), "back edges: %s", dump(g))
 }
 
 // sharedExit is a chain of n blocks that each also jump to the last one.
@@ -855,9 +847,8 @@ func TestCFGLayoutDetached(t *testing.T) {
 				assert.False(t, slices.ContainsFunc(g.Edges, func(e CFGEdge) bool { return e.From == jump && e.To == i }), "edge from the jump to block %d", i)
 			}
 			// Every block but the jump's is detached.
-			if detached == 0 || detached != len(g.Blocks)-1-jump {
-				t.Errorf("%d detached blocks: %s", detached, dump(g))
-			}
+			assert.NotZero(t, detached, "detached blocks: %s", dump(g))
+			assert.Equal(t, len(g.Blocks)-1-jump, detached, "detached blocks: %s", dump(g))
 		})
 	}
 }

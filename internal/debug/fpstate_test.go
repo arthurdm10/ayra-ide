@@ -45,9 +45,8 @@ func TestDecodeFPControlChanged(t *testing.T) {
 		changed bool
 		fields  []string
 	}{{true, []string{"RC=up"}}, {false, nil}, {true, []string{"TOP=7"}}} {
-		if regs[i].Changed != want.changed || !slices.Equal(changed(regs[i]), want.fields) {
-			t.Errorf("%s changed=%v %v, want %v %v", regs[i].Name, regs[i].Changed, changed(regs[i]), want.changed, want.fields)
-		}
+		assert.Equal(t, want.changed, regs[i].Changed, "%s changed", regs[i].Name)
+		assert.True(t, slices.Equal(changed(regs[i]), want.fields), "%s changed fields %v, want %v", regs[i].Name, changed(regs[i]), want.fields)
 	}
 	for _, r := range DecodeFPControl(0x5f80, 0x37f, 0x3800, [3]uint64{}, false) {
 		if assert.False(t, r.Changed, "%s marked changed without a previous stop", r.Name) {

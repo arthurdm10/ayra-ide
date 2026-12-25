@@ -61,9 +61,11 @@ func TestRunTestcasePassAndFail(t *testing.T) {
 func TestRunTestcaseTimesOut(t *testing.T) {
 	start := time.Now()
 	res := runCase(t, ".global _start\n_start: jmp _start\n", toolchain.Testcase{}, 300*time.Millisecond)
-	if !res.TimedOut || res.Pass || res.Diff != "timed out after 300ms" || time.Since(start) > 3*time.Second {
-		t.Fatalf("%+v after %s", res, time.Since(start))
-	}
+	elapsed := time.Since(start)
+	require.True(t, res.TimedOut, "%+v after %s", res, elapsed)
+	require.False(t, res.Pass, "%+v after %s", res, elapsed)
+	require.Equal(t, "timed out after 300ms", res.Diff, "%+v after %s", res, elapsed)
+	require.LessOrEqual(t, elapsed, 3*time.Second, "%+v", res)
 }
 
 // 1 MiB + 1 newline of output: the capped capture equals the expected text.

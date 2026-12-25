@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/config"
@@ -73,26 +74,21 @@ func TestRunTestcasesLogsResults(t *testing.T) {
 
 func TestRunTestcasesAllPassStatusOK(t *testing.T) {
 	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{"tests/good.out": "hi\n"}))
-	if s.StatusKind != statusOk || s.StatusText != "Testcases: 1/1 passed" {
-		t.Fatalf("status = %s %q %q", s.StatusKind, s.StatusText, testLines(s.Logs))
-	}
+	require.Equal(t, statusOk, s.StatusKind, "lines = %q", testLines(s.Logs))
+	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
 
 func TestRunTestcasesNoFolder(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, nil)
 	s := runTestcases(t, ctrl)
-	if want := []string{"[test] open a folder to run testcases (expects a tests/ directory)"}; !slices.Equal(testLines(s.Logs), want) {
-		t.Fatalf("lines = %q", testLines(s.Logs))
-	}
+	require.Equal(t, []string{"[test] open a folder to run testcases (expects a tests/ directory)"}, testLines(s.Logs))
 }
 
 func TestRunTestcasesNoCases(t *testing.T) {
 	for name, files := range map[string]map[string]string{"missing": {}, "empty": {"tests/readme": ""}} {
 		s := runTestcases(t, testWorkspace(t, sayHi, files))
 		want := []string{"[test] no testcases in tests/ (add NAME.out, optional NAME.in and NAME.exit)"}
-		if !slices.Equal(testLines(s.Logs), want) {
-			t.Errorf("%s: lines = %q", name, testLines(s.Logs))
-		}
+		assert.Equal(t, want, testLines(s.Logs), "%s", name)
 	}
 }
 
@@ -101,9 +97,7 @@ func TestRunTestcasesUsesTestsDir(t *testing.T) {
 		".asmide.json": `{"tests_dir":"cases"}`,
 		"cases/c.out":  "hi\n",
 	}))
-	if s.StatusText != "Testcases: 1/1 passed" {
-		t.Fatalf("status = %q %q", s.StatusText, testLines(s.Logs))
-	}
+	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
 
 func TestRunTestcasesBuildErrorReportsDiagnostics(t *testing.T) {
@@ -131,9 +125,7 @@ func TestShowSizeReportLogsTables(t *testing.T) {
 
 func TestRunTestcasesInWorkspaceRoot(t *testing.T) {
 	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{".asmide.json": `{"tests_dir":"."}`, "c.out": "hi\n"}))
-	if s.StatusText != "Testcases: 1/1 passed" {
-		t.Fatalf("status = %q %q", s.StatusText, testLines(s.Logs))
-	}
+	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
 
 func TestRunTestcasesPassesProjectArgs(t *testing.T) {
@@ -143,9 +135,7 @@ func TestRunTestcasesPassesProjectArgs(t *testing.T) {
 		"tests/a.out":  "",
 		"tests/a.exit": "3",
 	}))
-	if s.StatusText != "Testcases: 1/1 passed" {
-		t.Fatalf("status = %q %q", s.StatusText, testLines(s.Logs))
-	}
+	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
 
 func TestStopDebugEndsTestcases(t *testing.T) {
@@ -157,14 +147,16 @@ func TestStopDebugEndsTestcases(t *testing.T) {
 		built, _ := filepath.Glob(filepath.Join(tmp, "*", "main"))
 		return len(built) > 0
 	})
-	if s := ctrl.Snapshot(); !s.TestsRunning || s.ProgramRunning {
-		t.Fatalf("TestsRunning %v, ProgramRunning %v", s.TestsRunning, s.ProgramRunning)
+	{
+		s := ctrl.Snapshot()
+		require.True(t, s.TestsRunning, "TestsRunning")
+		require.False(t, s.ProgramRunning, "ProgramRunning")
 	}
 	ctrl.InterruptDebug() // no terminal to interrupt
 	ctrl.StopDebug()
 	waitUntil(t, 5*time.Second, "batch stopped", func() bool { return !ctrl.Snapshot().Busy })
 	s := ctrl.Snapshot()
-	if s.TestsRunning || s.StatusText != "Testcases stopped" || !slices.Equal(testLines(s.Logs), []string{"[test] stopped"}) {
-		t.Fatalf("TestsRunning %v, status %q, lines %q", s.TestsRunning, s.StatusText, testLines(s.Logs))
-	}
+	require.False(t, s.TestsRunning, "TestsRunning")
+	require.Equal(t, "Testcases stopped", s.StatusText)
+	require.Equal(t, []string{"[test] stopped"}, testLines(s.Logs))
 }

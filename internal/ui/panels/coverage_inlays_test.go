@@ -76,9 +76,7 @@ func TestHistoryInlaysUseRealEditorGeometry(t *testing.T) {
 	require.Len(t, places, 1)
 	require.Equal(t, 1, places[0].line1)
 	firstLine, _, _ := strings.Cut(s.editor.Text(), "\n")
-	if firstLine != "" && places[0].pos.X <= gutterW+16 {
-		t.Fatalf("inlay x = %d, want right of the %q text (gutter %d)", places[0].pos.X, firstLine, gutterW)
-	}
+	require.False(t, firstLine != "" && places[0].pos.X <= gutterW+16, "inlay x = %d, want right of the %q text (gutter %d)", places[0].pos.X, firstLine, gutterW)
 
 	snap := ts.ctrl.Snapshot()
 	snap.ShowInlays = true

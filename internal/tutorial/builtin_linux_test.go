@@ -38,7 +38,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 						if as.name == "clang" {
 							t.Skip("clang is not installed")
 						}
-						t.Fatalf("backend %s unavailable", as.name)
+						require.FailNow(t, "backend "+as.name+" unavailable")
 					}
 
 					// Materialize solution = starter overlaid with solution.
@@ -51,7 +51,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					// does when the learner presses Run Tests.
 					proj, warnings, err := workspace.LoadProjectConfig(solDir)
 					require.NoError(t, err, "project file: err=%v warnings=%v", err, warnings)
-					require.LessOrEqual(t, len(warnings), 0, "project file: err=%v warnings=%v", err, warnings)
+					require.Empty(t, warnings, "project file: err=%v warnings=%v", err, warnings)
 
 					entrySrc := string(merged[v.EntryFile])
 					solBR, err := backend.Build(t.Context(), toolchain.BuildRequest{

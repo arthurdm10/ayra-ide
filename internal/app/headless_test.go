@@ -91,7 +91,7 @@ func TestHeadlessSnapshotIdleHasNoNulls(t *testing.T) {
 	for _, want := range []string{`"registers":[]`, `"console":[]`, `"schema":1`} {
 		assert.Contains(t, s, want, "missing %s in %s", want, s)
 	}
-	assert.NotContains(t, s, "null", "null in")
+	assert.NotContains(t, s, "null", "null")
 }
 
 func TestFormatHeadlessText(t *testing.T) {

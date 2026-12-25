@@ -49,9 +49,8 @@ f:
 `
 	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
-		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v: %s", args[0], err, out)
-		}
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
 	}
 	return exe
 }
@@ -206,9 +205,8 @@ func TestCFGViewKeys(t *testing.T) {
 	a := openGraph(t, ts, buildCFGBinary(t))
 	d := a.Listing
 	selected := func() int { return ts.ctrl.Snapshot().Analysis.Selected }
-	if ts.shell.binaryView != viewGraph || !ts.focused(&ts.shell.cfg.tag) {
-		t.Fatalf("view %v, canvas focused %v", ts.shell.binaryView, ts.focused(&ts.shell.cfg.tag))
-	}
+	require.Equal(t, viewGraph, ts.shell.binaryView)
+	require.True(t, ts.focused(&ts.shell.cfg.tag), "canvas focused")
 
 	ts.press(key.NameDownArrow, 0)
 	require.Equal(t, a.Graph.Blocks[0].First, selected(), "first arrow selected")
@@ -237,9 +235,9 @@ func TestCFGViewKeys(t *testing.T) {
 
 	ts.press(key.NameEscape, 0)
 	ts.frame()
-	if ts.shell.binaryView != viewListing || selected() != call || !ts.focused(&ts.shell.subFocus) {
-		t.Fatalf("Escape: view %v, selected %d", ts.shell.binaryView, selected())
-	}
+	require.Equal(t, viewListing, ts.shell.binaryView, "Escape")
+	require.Equal(t, call, selected(), "Escape")
+	require.True(t, ts.focused(&ts.shell.subFocus), "Escape")
 	require.Nil(t, ts.ctrl.Snapshot().Analysis.Graph, "a graph is still kept with the view closed")
 
 	ts.shell.paletteChosen = app.CmdBinaryGraph
@@ -267,9 +265,8 @@ func TestCFGViewStopsBuilding(t *testing.T) {
 	ts.frame()
 	ts.startDebugSession()
 	ts.frame()
-	if graph() || !ts.shell.disasmFront {
-		t.Fatalf("debug session: graph %v, front %v", graph(), ts.shell.disasmFront)
-	}
+	require.False(t, graph(), "debug session: graph")
+	require.True(t, ts.shell.disasmFront, "debug session: front")
 }
 
 func TestCFGViewDetachedMark(t *testing.T) {

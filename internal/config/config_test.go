@@ -4,7 +4,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,9 +110,7 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 	// Verify unknown FontSection fallback behavior.
 	unknown := FontSection("custom-unknown")
 	assert.Equal(t, "custom-unknown", unknown.Label())
-	if def.FontFor(unknown) != def.Fonts.Editor {
-		t.Errorf("FontFor(unknown) = %+v, want editor font %+v", def.FontFor(unknown), def.Fonts.Editor)
-	}
+	assert.Equal(t, def.Fonts.Editor, def.FontFor(unknown), "FontFor(unknown), want editor font")
 	unchanged := def.Clone()
 	unchanged.SetFont(unknown, FontConfig{Family: "Ignored", Size: 30, LineHeight: 2.0})
 	assert.Equal(t, def, unchanged, "SetFont(unknown) mutated config")
@@ -131,9 +128,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	gotMissing, warnings, err := Load(missingPath)
 	require.NoError(t, err, "Load(missing) returned error")
 	require.Empty(t, warnings, "Load(missing) returned unexpected warnings")
-	if !reflect.DeepEqual(gotMissing, DefaultConfig()) {
-		t.Fatalf("Load(missing) = %+v, want DefaultConfig() %+v", gotMissing, DefaultConfig())
-	}
+	require.Equal(t, DefaultConfig(), gotMissing, "Load(missing)")
 
 	cfg := DefaultConfig()
 	cfg.Theme = "gruvbox-dark"
@@ -175,9 +170,7 @@ func TestLoadCorruptedJSONFallsBackToDefaults(t *testing.T) {
 	got, warnings, err := Load(path)
 	require.NoError(t, err, "Load(corrupted) returned error")
 	require.NotEmpty(t, warnings, "Load(corrupted) returned no warnings, want at least one")
-	if !reflect.DeepEqual(got, DefaultConfig()) {
-		t.Fatalf("Load(corrupted) = %+v, want DefaultConfig() %+v", got, DefaultConfig())
-	}
+	require.Equal(t, DefaultConfig(), got, "Load(corrupted)")
 }
 
 func TestLoadPartialJSONPreservesDefaults(t *testing.T) {
@@ -240,9 +233,7 @@ func TestLoadDirectoryReturnsError(t *testing.T) {
 	got, warnings, err := Load(dir)
 	require.Error(t, err, "Load(dir) returned nil error, want non-nil I/O error")
 	require.Empty(t, warnings, "Load(dir) returned unexpected warnings")
-	if !reflect.DeepEqual(got, DefaultConfig()) {
-		t.Fatalf("Load(dir) = %+v, want DefaultConfig() %+v", got, DefaultConfig())
-	}
+	require.Equal(t, DefaultConfig(), got, "Load(dir)")
 }
 
 func TestDefaultPaths(t *testing.T) {
@@ -384,6 +375,6 @@ func TestNormalizeAssembler(t *testing.T) {
 	} {
 		cfg := DefaultConfig()
 		cfg.Toolchain.DefaultAssembler = tt.in
-		assert.Equal(t, tt.want, Normalize(cfg).Toolchain.DefaultAssembler, "DefaultAssembler %q normalized to", tt.in)
+		assert.Equal(t, tt.want, Normalize(cfg).Toolchain.DefaultAssembler, "DefaultAssembler %q normalized", tt.in)
 	}
 }

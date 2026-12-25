@@ -151,8 +151,8 @@ func TestRecordAndReplayRecordingFails(t *testing.T) {
 			require.Equal(t, "Recording failed", snap.StatusText, "start calls")
 			if trace, err := os.ReadFile(traceFile); err == nil {
 				assertGone(t, string(trace))
-			} else if !hasLogContaining(snap.Logs, "rr: cannot record") {
-				t.Fatalf("rr's message is missing: %q", snap.Logs)
+			} else {
+				require.True(t, hasLogContaining(snap.Logs, "rr: cannot record"), "rr's message is missing: %q", snap.Logs)
 			}
 		})
 	}

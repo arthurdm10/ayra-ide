@@ -140,7 +140,6 @@ func TestLogpointStopRecord(t *testing.T) {
 	require.Equal(t, "/w/t.s", extractField(line, "fullname"), "logpointStopRecord(stopped) = %q, %v", line, ok)
 	require.Equal(t, "9", extractField(line, "line"), "logpointStopRecord(stopped) = %q, %v", line, ok)
 	running := strings.Replace(stopped, `state="stopped"`, `state="running"`, 1)
-	if _, ok := logpointStopRecord(running); ok {
-		t.Fatal("a running thread produced a stop record")
-	}
+	_, ok = logpointStopRecord(running)
+	require.False(t, ok, "a running thread produced a stop record")
 }

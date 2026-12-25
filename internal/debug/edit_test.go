@@ -27,8 +27,7 @@ func TestValidateWritableRegister(t *testing.T) {
 	}
 	for _, tc := range accepted {
 		got, err := validateWritableRegister(tc.in)
-		if err != nil {
-			t.Errorf("validateWritableRegister(%q) unexpected error: %v", tc.in, err)
+		if !assert.NoError(t, err, "validateWritableRegister(%q)", tc.in) {
 			continue
 		}
 		assert.Equal(t, tc.want, got, "validateWritableRegister(%q)", tc.in)

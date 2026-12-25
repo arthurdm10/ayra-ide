@@ -160,9 +160,9 @@ func TestStartupCommands(t *testing.T) {
 		`-inferior-tty-set "/dev/pts/7"`,
 	}
 	require.True(t, slices.Equal(got, want), "got %q\nwant %q", got, want)
-	if got := startupCommands(LaunchSpec{BinaryPath: "/b"}); slices.Contains(got, `-inferior-tty-set ""`) || !slices.Contains(got, "-gdb-set disassembly-flavor att") {
-		t.Fatalf("defaults wrong: %q", got)
-	}
+	defaults := startupCommands(LaunchSpec{BinaryPath: "/b"})
+	require.NotContains(t, defaults, `-inferior-tty-set ""`, "defaults wrong")
+	require.Contains(t, defaults, "-gdb-set disassembly-flavor att", "defaults wrong")
 }
 
 func TestPinShell(t *testing.T) {

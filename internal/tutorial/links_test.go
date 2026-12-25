@@ -29,8 +29,7 @@ func TestLessonLinks(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-		if err != nil {
-			t.Errorf("%s: %s: build request: %v", lessonID, rawURL, err)
+		if !assert.NoError(t, err, "%s: %s: build request", lessonID, rawURL) {
 			return
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; link-check)")
@@ -41,8 +40,7 @@ func TestLessonLinks(t *testing.T) {
 			time.Sleep(5 * time.Second)
 			resp, err = client.Do(req)
 		}
-		if err != nil {
-			t.Errorf("%s: %s: request failed: %v", lessonID, rawURL, err)
+		if !assert.NoError(t, err, "%s: %s: request failed", lessonID, rawURL) {
 			return
 		}
 		_ = resp.Body.Close()

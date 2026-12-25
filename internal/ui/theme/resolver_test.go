@@ -73,31 +73,22 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 			hasMenuWarn = true
 		}
 	}
-	if !hasEditorWarn {
-		t.Errorf("expected warning for missing SectionEditor font fallback to Go Mono, got warnings: %v", res.Warnings)
-	}
-	if !hasMenuWarn {
-		t.Errorf("expected warning for missing SectionMenu font fallback to Go, got warnings: %v", res.Warnings)
-	}
+	assert.True(t, hasEditorWarn, "expected warning for missing SectionEditor font fallback to Go Mono, got warnings: %v", res.Warnings)
+	assert.True(t, hasMenuWarn, "expected warning for missing SectionMenu font fallback to Go, got warnings: %v", res.Warnings)
 
 	// Verify EditorColorScheme uses Tokyo Night palette and non-zero colors.
 	cs := res.EditorColorScheme()
 	assert.Equal(t, "Tokyo Night", cs.Name, "EditorColorScheme().Name")
-	if !cs.Foreground.IsSet() || cs.Foreground.NRGBA() != res.Palette.Text {
-		t.Errorf("EditorColorScheme Foreground = %+v (set=%v), want %+v", cs.Foreground.NRGBA(), cs.Foreground.IsSet(), res.Palette.Text)
-	}
-	if !cs.Background.IsSet() || cs.Background.NRGBA() != res.Palette.EditorBg {
-		t.Errorf("EditorColorScheme Background = %+v (set=%v), want %+v", cs.Background.NRGBA(), cs.Background.IsSet(), res.Palette.EditorBg)
-	}
-	if !cs.SelectColor.IsSet() || cs.SelectColor.NRGBA() != res.Palette.SelectionBg {
-		t.Errorf("EditorColorScheme SelectColor = %+v (set=%v), want %+v", cs.SelectColor.NRGBA(), cs.SelectColor.IsSet(), res.Palette.SelectionBg)
-	}
-	if !cs.LineColor.IsSet() || cs.LineColor.NRGBA() != res.Palette.ActiveLineBg {
-		t.Errorf("EditorColorScheme LineColor = %+v (set=%v), want %+v", cs.LineColor.NRGBA(), cs.LineColor.IsSet(), res.Palette.ActiveLineBg)
-	}
-	if !cs.LineNumberColor.IsSet() || cs.LineNumberColor.NRGBA() != res.Palette.LineNum {
-		t.Errorf("EditorColorScheme LineNumberColor = %+v (set=%v), want %+v", cs.LineNumberColor.NRGBA(), cs.LineNumberColor.IsSet(), res.Palette.LineNum)
-	}
+	assert.True(t, cs.Foreground.IsSet(), "EditorColorScheme Foreground set")
+	assert.Equal(t, res.Palette.Text, cs.Foreground.NRGBA(), "EditorColorScheme Foreground")
+	assert.True(t, cs.Background.IsSet(), "EditorColorScheme Background set")
+	assert.Equal(t, res.Palette.EditorBg, cs.Background.NRGBA(), "EditorColorScheme Background")
+	assert.True(t, cs.SelectColor.IsSet(), "EditorColorScheme SelectColor set")
+	assert.Equal(t, res.Palette.SelectionBg, cs.SelectColor.NRGBA(), "EditorColorScheme SelectColor")
+	assert.True(t, cs.LineColor.IsSet(), "EditorColorScheme LineColor set")
+	assert.Equal(t, res.Palette.ActiveLineBg, cs.LineColor.NRGBA(), "EditorColorScheme LineColor")
+	assert.True(t, cs.LineNumberColor.IsSet(), "EditorColorScheme LineNumberColor set")
+	assert.Equal(t, res.Palette.LineNum, cs.LineNumberColor.NRGBA(), "EditorColorScheme LineNumberColor")
 
 	// Verify ScopeForToken maps all 7 lang.TokenKind constants and returns "" for 0.
 	tokenKinds := []struct {

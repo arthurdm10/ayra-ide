@@ -329,7 +329,7 @@ func TestBuildReportsUnreferencedLabel(t *testing.T) {
 	require.Equal(t, "label 'dead' is never referenced", d.Message, "last diagnostic")
 	require.Equal(t, 4, d.Line, "last diagnostic")
 	require.Equal(t, "main.s", d.DocID, "last diagnostic")
-	if want := "main.s:4: warning: label 'dead' is never referenced"; d.Row != want || !slices.Contains(snap.Logs, want) {
-		t.Fatalf("Row = %q (logged: %v), want %q", d.Row, slices.Contains(snap.Logs, want), want)
-	}
+	want := "main.s:4: warning: label 'dead' is never referenced"
+	require.Equal(t, want, d.Row, "Row")
+	require.Contains(t, snap.Logs, want, "Row not logged")
 }

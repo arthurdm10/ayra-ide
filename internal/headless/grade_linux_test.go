@@ -22,9 +22,7 @@ func grade(t *testing.T, opts GradeOptions) (stdout string, code int) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	code = RunGrade(context.Background(), opts, realDeps(), &out, &errOut)
-	if code == 2 {
-		t.Fatalf("usage error: %s", errOut.String())
-	}
+	require.NotEqual(t, 2, code, "usage error: %s", errOut.String())
 	return out.String(), code
 }
 
@@ -130,16 +128,18 @@ func TestRunGradeUsageErrors(t *testing.T) {
 	}
 	for name, opts := range cases {
 		var out, errOut bytes.Buffer
-		if code := RunGrade(context.Background(), opts, realDeps(), &out, &errOut); code != 2 || out.Len() != 0 || errOut.Len() == 0 {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out.String(), errOut.String())
-		}
+		code := RunGrade(context.Background(), opts, realDeps(), &out, &errOut)
+		assert.Equal(t, 2, code, "%s: stderr %q", name, errOut.String())
+		assert.Empty(t, out.String(), name)
+		assert.NotEmpty(t, errOut.String(), name)
 	}
 	noEngine := realDeps()
 	noEngine.Engine = nil
 	var out, errOut bytes.Buffer
-	if code := RunGrade(context.Background(), GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests, Dump: true}, noEngine, &out, &errOut); code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "debugger") {
-		t.Errorf("dump without debugger: exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
-	}
+	code := RunGrade(context.Background(), GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests, Dump: true}, noEngine, &out, &errOut)
+	assert.Equal(t, 2, code, "dump without debugger: stderr %q", errOut.String())
+	assert.Empty(t, out.String(), "dump without debugger")
+	assert.Contains(t, errOut.String(), "debugger", "dump without debugger")
 }
 
 func TestRunGradeCanceledContext(t *testing.T) {
@@ -147,9 +147,9 @@ func TestRunGradeCanceledContext(t *testing.T) {
 	cancel()
 	var out, errOut bytes.Buffer
 	code := RunGrade(ctx, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests}, realDeps(), &out, &errOut)
-	if code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "context canceled") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
-	}
+	require.Equal(t, 2, code, "stderr %q", errOut.String())
+	require.Empty(t, out.String())
+	require.Contains(t, errOut.String(), "context canceled")
 }
 
 func TestRunGradeListsEverySubmission(t *testing.T) {
@@ -164,9 +164,7 @@ func TestRunGradeListsEverySubmission(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunGrade(t.Context(), GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"}, realDeps(), &out, &errOut)
 	for _, want := range []string{"UPPER.ASM  BUILD FAILED\n", "gone.s  BUILD FAILED\n", "link.s  2/2  PASS\n", "2/4 programs passed\n"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("missing %q in:\n%s", want, out.String())
-		}
+		assert.Contains(t, out.String(), want)
 	}
 	if assert.Equal(t, 1, code) {
 		assert.Contains(t, errOut.String(), "skipped folder.s")
@@ -176,6 +174,6 @@ func TestRunGradeListsEverySubmission(t *testing.T) {
 func TestRunGradeTextShowsAssemblerError(t *testing.T) {
 	dir := filepath.Dir(writeSource(t, "bad.s", "nop\nfrobnicate %rax\n"))
 	out, _ := grade(t, GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"})
-	require.Contains(t, out, "bad.s:2: ", "no error line in")
-	require.Contains(t, out, "frobnicate", "no error line in")
+	require.Contains(t, out, "bad.s:2: ", "no error line")
+	require.Contains(t, out, "frobnicate", "no error line")
 }

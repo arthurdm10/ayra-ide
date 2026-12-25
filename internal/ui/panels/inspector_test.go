@@ -228,7 +228,7 @@ func TestRegisterColumns(t *testing.T) {
 	regs := []debug.RegisterEntry{{Name: "RAX", Value: 1 << 63}}
 	full := ts.shell.fitRegColumns(gtx, regs, 1<<20)
 	tight := ts.shell.fitRegColumns(gtx, regs, full.w[0]+full.w[1]+2*full.gap+40)
-	if tight.w[0] != full.w[0] || tight.w[1] != full.w[1] || tight.w[2] != 40 {
-		t.Errorf("tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
-	}
+	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 }

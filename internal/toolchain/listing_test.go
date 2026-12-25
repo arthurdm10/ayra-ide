@@ -58,9 +58,7 @@ func TestParseListingNASM(t *testing.T) {
 			wantBytes(t, got, 11, "48 BF 88 77 66 55 44 33 22 11") // continuation joined
 			wantBytes(t, got, 12, "48 8D 35 00 00 00 00")          // relocation brackets stripped
 			wantBytes(t, got, 13, "00")                            // <rep 4h> keeps the bytes once
-			if _, ok := got[10]; ok {
-				t.Errorf("label-only line 10 has bytes % X", got[10])
-			}
+			assert.NotContains(t, got, 10, "label-only line 10 has bytes")
 		})
 	}
 }
@@ -109,9 +107,7 @@ func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 
 	edited := strings.Replace(gasSrc, "mov eax, 60", "mov eax, 61", 1)
 	got := ParseListing(KindGAS, fixture(t, "gas.lst"), edited)
-	if _, ok := got[8]; ok {
-		t.Errorf("edited line 8 still has bytes % X", got[8])
-	}
+	assert.NotContains(t, got, 8, "edited line 8 still has bytes")
 	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
 	wantBytes(t, got, 11, "0F 05")
 }

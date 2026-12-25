@@ -55,10 +55,11 @@ func TestDisasmFrontNeverTouchesSource(t *testing.T) {
 				assert.Equal(t, text, s.editor.Text(), "%s changed the source or its caret", id)
 				assert.Equal(t, text, snap.ActiveContent, "%s changed the source or its caret", id)
 				assert.Equal(t, caret, at, "%s changed the source or its caret", id)
-				if len(snap.Breakpoints) != 0 || s.bpDialog.IsOpen() || s.findBar.Open() || s.explorerPromptOpen() || snap.RefVersion != refs {
-					t.Errorf("%s acted on the source: breakpoints %v, dialog %v, find bar %v, prompt %v", id,
-						snap.Breakpoints, s.bpDialog.IsOpen(), s.findBar.Open(), s.explorerPromptOpen())
-				}
+				assert.Empty(t, snap.Breakpoints, "%s acted on the source: breakpoints", id)
+				assert.False(t, s.bpDialog.IsOpen(), "%s acted on the source: dialog open", id)
+				assert.False(t, s.findBar.Open(), "%s acted on the source: find bar open", id)
+				assert.False(t, s.explorerPromptOpen(), "%s acted on the source: prompt open", id)
+				assert.Equal(t, refs, snap.RefVersion, "%s acted on the source: RefVersion", id)
 				require.True(t, s.disasmFront, "%s brought the source to the front", id)
 				if name == "live" && snap.DebugState != app.DebugStopped { // Run to Cursor resumed it
 					pushStop(t, ts, liveSnap(0x401005), len(snap.History)+1)
@@ -91,9 +92,9 @@ func TestFindSearchesStaticDisasm(t *testing.T) {
 	ts := mainDisasm(t)
 	ts.press("F", key.ModCtrl)
 	ts.frame()
-	if s := ts.shell; s.binaryView != viewSearch || !ts.focused(&s.binaryFilter) || s.findBar.Open() {
-		t.Fatalf("view %d, filter focused %v, find bar %v", s.binaryView, ts.focused(&s.binaryFilter), s.findBar.Open())
-	}
+	require.Equal(t, viewSearch, ts.shell.binaryView)
+	require.True(t, ts.focused(&ts.shell.binaryFilter), "filter focused")
+	require.False(t, ts.shell.findBar.Open(), "find bar open")
 }
 
 // Only the listing and the graph show which instruction is selected.
@@ -109,11 +110,11 @@ func TestStaticCommandsNeedVisibleSelection(t *testing.T) {
 		ts.command(app.CmdToggleBreakpoint)
 		bps := ts.ctrl.Snapshot().BinaryBreakpoints
 		if v == viewListing || v == viewGraph {
-			if len(bps) == before || (len(bps) == 1 && bps[0] != addr) {
-				t.Errorf("%s: breakpoints %x", viewNames[v], bps)
-			}
-		} else if len(bps) != before || ts.lastLog() != "[disasm] select an instruction first" {
-			t.Errorf("%s: breakpoints %x, log %q", viewNames[v], bps, ts.lastLog())
+			assert.NotEqual(t, before, len(bps), "%s: breakpoints %x", viewNames[v], bps)
+			assert.False(t, len(bps) == 1 && bps[0] != addr, "%s: breakpoints %x", viewNames[v], bps)
+		} else {
+			assert.Len(t, bps, before, "%s: breakpoints", viewNames[v])
+			assert.Equal(t, "[disasm] select an instruction first", ts.lastLog(), "%s: log", viewNames[v])
 		}
 	}
 }
@@ -145,9 +146,9 @@ func TestLiveBreakpointOnSourceLine(t *testing.T) {
 	ts.frame()
 	selectLive(t, ts, 0x401007)
 	ts.press(key.NameF9, 0)
-	if snap := ts.ctrl.Snapshot(); !slices.Equal(snap.Breakpoints, []int{4}) || len(snap.AddressBreakpoints) != 0 {
-		t.Fatalf("source breakpoints %v, address breakpoints %x", snap.Breakpoints, snap.AddressBreakpoints)
-	}
+	pressed := ts.ctrl.Snapshot()
+	require.Equal(t, []int{4}, pressed.Breakpoints, "source breakpoints")
+	require.Empty(t, pressed.AddressBreakpoints, "address breakpoints")
 }
 
 func TestDisasmCommandMessages(t *testing.T) {

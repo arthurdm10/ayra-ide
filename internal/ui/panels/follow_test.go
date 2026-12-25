@@ -50,9 +50,7 @@ func TestEditorFollowsPausedLine(t *testing.T) {
 	// A stop on a line already in view must not move the text.
 	before := ed.TextView().ScrollOff()
 	stop(151, 0x401011)
-	if got := ed.TextView().ScrollOff(); got != before {
-		t.Errorf("stepping to a visible line scrolled from %v to %v", before, got)
-	}
+	assert.Equal(t, before, ed.TextView().ScrollOff(), "stepping to a visible line scrolled")
 
 	// Reading elsewhere while paused is left alone until the next stop,
 	// even one on the same line.

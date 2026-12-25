@@ -295,9 +295,7 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 	ctrl.ReverseStepDebug("rcontinue")
 	snap = stopAfter(snap.StopSeq, "reverse continue")
 	require.Equal(t, line("afterspin"), snap.Debug.Line, "reverse continue stopped on line %d (%s)", snap.Debug.Line, snap.StatusText)
-	if n := logCount("is running"); n != 0 {
-		t.Errorf("raw refusals logged:\n%s", strings.Join(ctrl.Snapshot().Logs, "\n"))
-	}
+	assert.Zero(t, logCount("is running"), "raw refusals logged:\n%s", strings.Join(ctrl.Snapshot().Logs, "\n"))
 	n := logCount("rax is 0x5")
 	assert.Equal(t, 1, n, "LOG printed %d times", n)
 }

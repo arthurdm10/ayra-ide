@@ -84,8 +84,8 @@ func TestExplainBranch(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantMnem, info.Mnemonic)
 			assert.Equal(t, tc.wantTaken, info.Taken)
-			assert.NotEmpty(t, info.Condition, "missing condition/flagState in")
-			assert.NotEmpty(t, info.FlagState, "missing condition/flagState in")
+			assert.NotEmpty(t, info.Condition, "missing condition/flagState")
+			assert.NotEmpty(t, info.FlagState, "missing condition/flagState")
 		})
 	}
 }
@@ -113,9 +113,7 @@ func TestParseMemoryRegionsWithGaps(t *testing.T) {
 		for i := 16; i < 32; i++ {
 			require.True(t, reg.Valid[i], "Valid[%d] = false, want true", i)
 		}
-		if !bytes.Equal(reg.Data[16:20], []byte("\x7fELF")) {
-			t.Fatalf("Data[16:20] = %x, want 7f454c46", reg.Data[16:20])
-		}
+		require.Equal(t, []byte("\x7fELF"), reg.Data[16:20], "Data[16:20]")
 	})
 
 	t.Run("disjoint blocks with middle gap", func(t *testing.T) {
@@ -126,9 +124,10 @@ func TestParseMemoryRegionsWithGaps(t *testing.T) {
 		for i, want := range wantValid {
 			assert.Equal(t, want, reg.Valid[i], "Valid[%d]", i)
 		}
-		if reg.Data[0] != 0xaa || reg.Data[1] != 0xbb || reg.Data[4] != 0xcc || reg.Data[5] != 0xdd {
-			t.Errorf("unexpected Data: %x", reg.Data)
-		}
+		assert.Equal(t, byte(0xaa), reg.Data[0], "Data: %x", reg.Data)
+		assert.Equal(t, byte(0xbb), reg.Data[1], "Data: %x", reg.Data)
+		assert.Equal(t, byte(0xcc), reg.Data[4], "Data: %x", reg.Data)
+		assert.Equal(t, byte(0xdd), reg.Data[5], "Data: %x", reg.Data)
 	})
 }
 

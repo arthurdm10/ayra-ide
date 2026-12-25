@@ -50,8 +50,7 @@ func TestParseObjdump(t *testing.T) {
 	}
 	for _, tt := range tests {
 		_, insns := parseString(t, objHead+tt.line+"\n", allSymbols)
-		if len(insns) != 1 {
-			t.Errorf("%q: %d instructions", tt.line, len(insns))
+		if !assert.Len(t, insns, 1, "%q: instructions", tt.line) {
 			continue
 		}
 		in := insns[0]

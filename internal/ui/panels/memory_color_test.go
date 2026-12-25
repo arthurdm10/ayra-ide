@@ -53,7 +53,6 @@ func TestMemRowSegments(t *testing.T) {
 
 	mem.Valid[5] = false
 	segs, _, gap = memRowSegments(mem, 0, 16, 4, snap)
-	if !gap || segs[1].text != "00??0000 00000000 " {
-		t.Fatalf("unreadable byte: gap = %v segs[1] = %q, want ?? placeholder", gap, segs[1].text)
-	}
+	require.True(t, gap, "unreadable byte: gap")
+	require.Equal(t, "00??0000 00000000 ", segs[1].text, "unreadable byte, want ?? placeholder")
 }

@@ -12,9 +12,7 @@ import (
 
 func TestFormatStackTextTelescopeAndVMMapText(t *testing.T) {
 	plain := debug.Snapshot{Stack: []debug.StackSlot{{Offset: 0, Address: 0x7ffe1000, Value: 5, Symbol: "x"}}}
-	if got, want := FormatStackText(plain), "[rsp+0x00] 0x000000007FFE1000  0x0000000000000005  <x>\n"; got != want {
-		t.Fatalf("plain slot changed: %q, want %q", got, want)
-	}
+	require.Equal(t, "[rsp+0x00] 0x000000007FFE1000  0x0000000000000005  <x>\n", FormatStackText(plain), "plain slot changed")
 
 	rich := debug.Snapshot{Stack: []debug.StackSlot{{
 		Offset: 8, Address: 0x7ffe1008, Value: 0x403000, Class: "data",

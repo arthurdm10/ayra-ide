@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -169,9 +170,7 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
 					ratio := contrastRatio(tc.fg, tc.bg)
-					if ratio < tc.min {
-						t.Errorf("%s/%s: %.2f < %.2f (fg=%s bg=%s)", id, tc.name, ratio, tc.min, FormatHexColor(tc.fg), FormatHexColor(tc.bg))
-					}
+					assert.GreaterOrEqual(t, ratio, tc.min, "%s/%s (fg=%s bg=%s)", id, tc.name, FormatHexColor(tc.fg), FormatHexColor(tc.bg))
 				})
 			}
 		})

@@ -199,9 +199,7 @@ func TestBuiltinPalettesAndCustomEdgeCases(t *testing.T) {
 	require.Empty(t, warns, "ResolvePalette(paper_custom) warnings = %v, want none", warns)
 	paper, _ := BuiltinPalette("paper-light")
 	assert.Equal(t, paper.Bg, pal.Bg, "paper_custom Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
-	if pal.TokenHex("accent") != "#123456" {
-		t.Errorf("paper_custom accent = %q, want #123456", pal.TokenHex("accent"))
-	}
+	assert.Equal(t, "#123456", pal.TokenHex("accent"), "paper_custom accent")
 
 	brokenCfg := DefaultConfig()
 	brokenCfg.Theme = "broken"
@@ -281,9 +279,7 @@ func TestCustomThemeFallbacksHighContrastAndListThemes(t *testing.T) {
 	assert.False(t, pal.Dark, "pal.Dark = true, want false")
 	paper, _ := BuiltinPalette("paper-light")
 	assert.Equal(t, paper.Bg, pal.Bg, "light_fallback Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
-	if pal.TokenHex("accent") != "#114488" {
-		t.Errorf("light_fallback accent = %q, want #114488", pal.TokenHex("accent"))
-	}
+	assert.Equal(t, "#114488", pal.TokenHex("accent"), "light_fallback accent")
 	assert.Len(t, warns, 2, "light_fallback warnings count = %d (%v), want 2 (unknown base + invalid color)", len(warns), warns)
 
 	// HighContrast: true on light custom theme switches to high-contrast-light.

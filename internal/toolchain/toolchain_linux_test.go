@@ -35,13 +35,7 @@ func TestGASBackendBuildAndRun(t *testing.T) {
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		logText := ""
-		if br != nil {
-			logText = br.BuildLog
-		}
-		t.Fatalf("GASBackend.Build failed: %v\nlog:\n%s", err, logText)
-	}
+	require.NoError(t, err, "GASBackend.Build failed\nlog:\n%s", buildLog(br))
 	require.Equal(t, toolchain.KindGAS, br.Assembler, "expected assembler")
 	require.Positive(t, br.BinarySize, "expected positive ELF binary size")
 
@@ -65,13 +59,7 @@ func TestNASMBackendBuildAndRun(t *testing.T) {
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		logText := ""
-		if br != nil {
-			logText = br.BuildLog
-		}
-		t.Fatalf("NASMBackend.Build failed: %v\nlog:\n%s", err, logText)
-	}
+	require.NoError(t, err, "NASMBackend.Build failed\nlog:\n%s", buildLog(br))
 
 	rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
 	require.NoError(t, err, "Run failed")
@@ -89,12 +77,10 @@ func TestGASBackendBuildErrorCleansUpWorkDir(t *testing.T) {
 	br, err := backend.Build(t.Context(), toolchain.BuildRequest{
 		Source: ".intel_syntax noprefix\n.global _start\n_start:\n    not_a_real_opcode rax, rbx\n",
 	})
-	if err == nil {
-		if br != nil {
-			_ = br.Cleanup()
-		}
-		t.Fatalf("expected build error for invalid assembly, got nil")
+	if err == nil && br != nil {
+		_ = br.Cleanup()
 	}
+	require.Error(t, err, "expected build error for invalid assembly")
 	require.NotNil(t, br, "expected non-empty BuildLog on assembly error")
 	require.NotEmpty(t, br.BuildLog, "expected non-empty BuildLog on assembly error")
 	require.Empty(t, br.WorkDir, "expected WorkDir cleared after failed build, got WorkDir")
@@ -134,9 +120,7 @@ func TestRunTimeoutAndParentCancel(t *testing.T) {
 func TestNewLinuxBackends(t *testing.T) {
 	backends := toolchain.NewLinuxBackends()
 	for _, b := range backends {
-		if !b.Available() {
-			t.Fatalf("NewLinuxBackends returned unavailable backend %q", b.Kind())
-		}
+		require.True(t, b.Available(), "NewLinuxBackends returned unavailable backend %q", b.Kind())
 	}
 	if (toolchain.ClangBackend{}).Available() {
 		last := backends[len(backends)-1].Kind()
@@ -159,9 +143,7 @@ func TestBuildKeepsUnsavedSource(t *testing.T) {
 				t.Parallel()
 				src := sources[backend.Kind()]
 				br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: src, SourcePath: name})
-				if err != nil {
-					t.Fatalf("Build: %v\nlog:\n%s", err, buildLog(br))
-				}
+				require.NoError(t, err, "Build\nlog:\n%s", buildLog(br))
 				t.Cleanup(func() { _ = br.Cleanup() })
 				got, err := os.ReadFile(br.SourcePath)
 				assert.NoError(t, err, "source after the build = %q", got)
@@ -182,9 +164,7 @@ func buildClang(t *testing.T, req toolchain.BuildRequest) *toolchain.BuildResult
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		t.Fatalf("ClangBackend.Build failed: %v\nlog:\n%s", err, buildLog(br))
-	}
+	require.NoError(t, err, "ClangBackend.Build failed\nlog:\n%s", buildLog(br))
 	return br
 }
 
@@ -230,8 +210,8 @@ func TestClangBuildError(t *testing.T) {
 	br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: "bad eax\n"})
 	if err == nil {
 		_ = br.Cleanup()
-		t.Fatal("Build accepted an unknown instruction")
 	}
+	require.Error(t, err, "Build accepted an unknown instruction")
 	require.NotNil(t, br)
 	require.Empty(t, br.WorkDir)
 	first, _, _ := strings.Cut(br.BuildLog, "\n")
@@ -268,8 +248,8 @@ func TestClangLateErrorWithInclude(t *testing.T) {
 			br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: filepath.Join(dir, "main.s")})
 			if err == nil {
 				_ = br.Cleanup()
-				t.Fatal("Build accepted an undefined symbol in a subtraction")
 			}
+			require.Error(t, err, "Build accepted an undefined symbol in a subtraction")
 			first, _, _ := strings.Cut(br.BuildLog, "\n")
 			got, ok := toolchain.ParseDiagnostic(first)
 			require.True(t, ok, "ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
@@ -300,9 +280,7 @@ func TestGASBuildStartAndMainTemplates(t *testing.T) {
 		if br != nil {
 			t.Cleanup(func() { _ = br.Cleanup() })
 		}
-		if err != nil {
-			t.Fatalf("build gas-start failed: %v\nlog:\n%s", err, buildLog(br))
-		}
+		require.NoError(t, err, "build gas-start failed\nlog:\n%s", buildLog(br))
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
 		require.NoError(t, err, "run gas-start failed")
 		require.False(t, rr.TimedOut, "unexpected gas-start result: %+v", rr)
@@ -320,9 +298,7 @@ func TestGASBuildStartAndMainTemplates(t *testing.T) {
 		if br != nil {
 			t.Cleanup(func() { _ = br.Cleanup() })
 		}
-		if err != nil {
-			t.Fatalf("build gas-main failed: %v\nlog:\n%s", err, buildLog(br))
-		}
+		require.NoError(t, err, "build gas-main failed\nlog:\n%s", buildLog(br))
 		require.NotContains(t, strings.ToLower(br.BuildLog), "executable stack", "unexpected executable-stack warning in gas-main BuildLog:\n%s", br.BuildLog)
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
 		require.NoError(t, err, "run gas-main failed")
@@ -368,9 +344,7 @@ _start:
 		if br != nil {
 			t.Cleanup(func() { _ = br.Cleanup() })
 		}
-		if err != nil {
-			t.Fatalf("build on-disk source failed: %v\nlog:\n%s", err, buildLog(br))
-		}
+		require.NoError(t, err, "build on-disk source failed\nlog:\n%s", buildLog(br))
 		require.Equal(t, srcPath, br.SourcePath, "expected SourcePath")
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
 		require.NoError(t, err, "run failed")
@@ -387,9 +361,7 @@ _start:
 		if br != nil {
 			t.Cleanup(func() { _ = br.Cleanup() })
 		}
-		if err != nil {
-			t.Fatalf("build unsaved source failed: %v\nlog:\n%s", err, buildLog(br))
-		}
+		require.NoError(t, err, "build unsaved source failed\nlog:\n%s", buildLog(br))
 		require.NotEqual(t, srcPath, br.SourcePath, "expected temp SourcePath distinct from on-disk")
 		require.Equal(t, "main.s", filepath.Base(br.SourcePath), "expected temp source filename main.s, got %q", br.SourcePath)
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
@@ -399,12 +371,10 @@ _start:
 
 	t.Run("empty_source_and_source_path_fails", func(t *testing.T) {
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{})
-		if err == nil {
-			if br != nil {
-				_ = br.Cleanup()
-			}
-			t.Fatalf("expected error when both Source and SourcePath are empty")
+		if err == nil && br != nil {
+			_ = br.Cleanup()
 		}
+		require.Error(t, err, "expected error when both Source and SourcePath are empty")
 	})
 }
 
@@ -452,9 +422,7 @@ func buildGAS(t *testing.T, src string) *toolchain.BuildResult {
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		t.Fatalf("build fixture failed: %v\nlog:\n%s", err, buildLog(br))
-	}
+	require.NoError(t, err, "build fixture failed\nlog:\n%s", buildLog(br))
 	return br
 }
 
@@ -619,12 +587,10 @@ func TestBuildDiagnosticsFromRealTools(t *testing.T) {
 			}
 
 			res, err := tc.backend.Build(t.Context(), toolchain.BuildRequest{Source: tc.src})
-			if err == nil {
-				if res != nil {
-					_ = res.Cleanup()
-				}
-				t.Fatalf("expected build failure, got nil")
+			if err == nil && res != nil {
+				_ = res.Cleanup()
 			}
+			require.Error(t, err, "expected build failure")
 			require.NotNil(t, res, "expected res.SourcePath set on failure")
 			require.NotEmpty(t, res.SourcePath, "expected res.SourcePath set on failure")
 			require.Empty(t, res.WorkDir, "expected res.WorkDir empty on failure")
@@ -641,10 +607,8 @@ func TestBuildDiagnosticsFromRealTools(t *testing.T) {
 					break
 				}
 			}
-			if !matched {
-				t.Fatalf("no diagnostic matched File=%q Line=%d contain=%q in log:\n%s",
-					res.SourcePath, tc.wantLine, tc.wantContain, res.BuildLog)
-			}
+			require.True(t, matched, "no diagnostic matched File=%q Line=%d contain=%q in log:\n%s",
+				res.SourcePath, tc.wantLine, tc.wantContain, res.BuildLog)
 		})
 	}
 }
@@ -657,9 +621,7 @@ func TestBuildWritesListing(t *testing.T) {
 			}
 			src := toolchain.DefaultSource(backend.Kind())
 			br, err := backend.Build(t.Context(), toolchain.BuildRequest{Source: src})
-			if err != nil {
-				t.Fatalf("Build: %v\n%s", err, br.BuildLog)
-			}
+			require.NoError(t, err, "Build:\n%s", br.BuildLog)
 			t.Cleanup(func() { _ = br.Cleanup() })
 
 			require.NotEmpty(t, br.ListingPath)
@@ -716,11 +678,11 @@ func lineRows(t *testing.T, binary string) map[string][]int {
 		}
 		var entry dwarf.LineEntry
 		for {
-			if err := lr.Next(&entry); errors.Is(err, io.EOF) {
+			err := lr.Next(&entry)
+			if errors.Is(err, io.EOF) {
 				break
-			} else if err != nil {
-				t.Fatal(err)
 			}
+			require.NoError(t, err)
 			if !entry.EndSequence {
 				// Clang files an absolute name under directory 0, which debug/dwarf
 				// joins to it. GDB and objdump take the name as it is.
@@ -779,8 +741,8 @@ func TestClangIncludes(t *testing.T) {
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: path})
 		if err == nil {
 			_ = br.Cleanup()
-			t.Fatal("Build succeeded")
 		}
+		require.Error(t, err, "Build succeeded")
 		for line := range strings.Lines(br.BuildLog) {
 			if d, ok := toolchain.ParseDiagnostic(strings.TrimSuffix(line, "\n")); ok {
 				return d
@@ -810,9 +772,11 @@ func TestClangIncludes(t *testing.T) {
 		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
 		first, _, _ := strings.Cut(br.BuildLog, "\n")
 		d, ok := toolchain.ParseDiagnostic(first)
-		if !ok || d.File != path || d.Line != 7 || d.Severity != toolchain.SeverityWarning || !strings.HasPrefix(d.Message, "careful") {
-			t.Fatalf("build log %q, want a warning at %s:7", br.BuildLog, path)
-		}
+		require.True(t, ok, "build log %q, want a warning at %s:7", br.BuildLog, path)
+		require.Equal(t, path, d.File, "build log %q, want a warning at %s:7", br.BuildLog, path)
+		require.Equal(t, 7, d.Line, "build log %q", br.BuildLog)
+		require.Equal(t, toolchain.SeverityWarning, d.Severity, "build log %q", br.BuildLog)
+		require.True(t, strings.HasPrefix(d.Message, "careful"), "build log %q", br.BuildLog)
 	})
 	t.Run("unclosed macro in an included file", func(t *testing.T) {
 		dir := t.TempDir()
@@ -821,8 +785,8 @@ func TestClangIncludes(t *testing.T) {
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: path})
 		if err == nil {
 			_ = br.Cleanup()
-			t.Fatal("Build succeeded")
 		}
+		require.Error(t, err, "Build succeeded")
 		require.Contains(t, br.BuildLog, "Included from "+path+":2:", "build log %q, want it to name %s:2", br.BuildLog, path)
 		require.NotContains(t, br.BuildLog, "asm-ide-expanded", "build log %q, want it to name %s:2", br.BuildLog, path)
 	})
@@ -864,8 +828,8 @@ func TestClangIncludes(t *testing.T) {
 		br, err := backend.Build(ctx, toolchain.BuildRequest{SourcePath: path})
 		if err == nil {
 			_ = br.Cleanup()
-			t.Fatal("Build succeeded")
 		}
+		require.Error(t, err, "Build succeeded")
 		require.NotNil(t, br)
 		require.Empty(t, br.WorkDir)
 		took := time.Since(start)
@@ -888,9 +852,10 @@ func TestClangIncludes(t *testing.T) {
 		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
 		first, _, _ := strings.Cut(br.BuildLog, "\n")
 		d, ok := toolchain.ParseDiagnostic(first)
-		if !ok || d.File != path || d.Severity != toolchain.SeverityWarning || !strings.Contains(d.Message, "more than 16 MiB") {
-			t.Fatalf("build log %q, want a warning about the includes", br.BuildLog)
-		}
+		require.True(t, ok, "build log %q, want a warning about the includes", br.BuildLog)
+		require.Equal(t, path, d.File, "build log %q, want a warning about the includes", br.BuildLog)
+		require.Equal(t, toolchain.SeverityWarning, d.Severity, "build log %q, want a warning about the includes", br.BuildLog)
+		require.Contains(t, d.Message, "more than 16 MiB", "build log %q, want a warning about the includes", br.BuildLog)
 	})
 }
 
@@ -913,13 +878,11 @@ func TestClangIncludeFromCurrentDir(t *testing.T) {
 			t.Skipf("%s not available on PATH", backend.Kind())
 		}
 		br, err := backend.Build(t.Context(), req)
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", backend.Kind(), err, buildLog(br))
-		}
+		require.NoError(t, err, "%s\n%s", backend.Kind(), buildLog(br))
 		t.Cleanup(func() { _ = br.Cleanup() })
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if err != nil || rr.ExitCode != 2 {
-			t.Errorf("%s: exit code %+v, %v, want 2", backend.Kind(), rr, err)
+		if assert.NoError(t, err, "%s", backend.Kind()) {
+			assert.Equal(t, 2, rr.ExitCode, "%s: exit code %+v", backend.Kind(), rr)
 		}
 	}
 }

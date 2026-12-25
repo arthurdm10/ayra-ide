@@ -72,18 +72,14 @@ func disasm(t *testing.T, path string, opts DisasmOptions) *Disassembly {
 func byLabel(t *testing.T, d *Disassembly, label string) Insn {
 	t.Helper()
 	i := slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == label })
-	if i < 0 {
-		t.Fatalf("no instruction labelled %q in %+v", label, d.Insns)
-	}
+	require.GreaterOrEqual(t, i, 0, "no instruction labelled %q in %+v", label, d.Insns)
 	return d.Insns[i]
 }
 
 func firstCall(t *testing.T, d *Disassembly) Insn {
 	t.Helper()
 	i := slices.IndexFunc(d.Insns, func(in Insn) bool { return strings.HasPrefix(in.Text, "call") })
-	if i < 0 {
-		t.Fatalf("no call in %+v", d.Insns)
-	}
+	require.GreaterOrEqual(t, i, 0, "no call in %+v", d.Insns)
 	return d.Insns[i]
 }
 
@@ -205,9 +201,10 @@ func TestDisassembleRejects(t *testing.T) {
 		assert.False(t, path == text && !errors.Is(err, ErrNotELF), "text file: %v, want ErrNotELF", err)
 		cancel()
 	}
-	if IsELF(text) || IsELF(dir) || IsELF(fifo) || !IsELF(buildExe(t, disasmSrc)) {
-		t.Error("IsELF misclassified a file")
-	}
+	assert.False(t, IsELF(text), "IsELF misclassified the text file")
+	assert.False(t, IsELF(dir), "IsELF misclassified the directory")
+	assert.False(t, IsELF(fifo), "IsELF misclassified the FIFO")
+	assert.True(t, IsELF(buildExe(t, disasmSrc)), "IsELF misclassified the executable")
 
 	arm := patchELF(t, buildExe(t, disasmSrc), func(b []byte) {
 		binary.LittleEndian.PutUint16(b[0x12:], 0xb7) // e_machine

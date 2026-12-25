@@ -84,7 +84,7 @@ func TestLiveSelectionByClickAndArrows(t *testing.T) {
 	require.GreaterOrEqual(t, pos.First+pos.Count, 40, "selection off screen: %+v", pos)
 	ts.press(key.NameReturn, 0)
 	wantLive(t, ts, 0x401027)
-	require.Equal(t, app.DebugStopped, ts.ctrl.Snapshot().DebugState, "Enter changed the state to")
+	require.Equal(t, app.DebugStopped, ts.ctrl.Snapshot().DebugState, "Enter changed the state")
 }
 
 func TestLiveSelectionFollowsEachStop(t *testing.T) {

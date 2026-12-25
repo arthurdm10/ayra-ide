@@ -32,13 +32,12 @@ func TestLookupRegisterAndSubRegisters(t *testing.T) {
 	}
 	for _, tc := range cases {
 		val, bits, parent, ok := lang.ExtractSubRegister(tc.name, parentVal)
-		if !ok {
-			t.Errorf("ExtractSubRegister(%q) returned !ok", tc.name)
+		if !assert.True(t, ok, "ExtractSubRegister(%q) returned !ok", tc.name) {
 			continue
 		}
-		assert.Equal(t, tc.wantVal, val, "ExtractSubRegister(%q) = (0x", tc.name)
-		assert.Equal(t, tc.wantBits, bits, "ExtractSubRegister(%q) = (0x", tc.name)
-		assert.Equal(t, tc.wantParent, parent, "ExtractSubRegister(%q) = (0x", tc.name)
+		assert.Equal(t, tc.wantVal, val, "ExtractSubRegister(%q)", tc.name)
+		assert.Equal(t, tc.wantBits, bits, "ExtractSubRegister(%q)", tc.name)
+		assert.Equal(t, tc.wantParent, parent, "ExtractSubRegister(%q)", tc.name)
 	}
 
 	// Verify AVX-512 mask registers and APX GPRs are registered.
@@ -79,7 +78,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	}
 
 	// Caret on mnemonic returns empty.
-	if fam, spans := lang.RegisterOccurrences(intelSrc, 1, ""); fam != "" || len(spans) != 0 {
-		t.Errorf("caret on mnemonic returned (%q, %+v), want empty", fam, spans)
-	}
+	mnemonicFam, mnemonicSpans := lang.RegisterOccurrences(intelSrc, 1, "")
+	assert.Empty(t, mnemonicFam, "caret on mnemonic")
+	assert.Empty(t, mnemonicSpans, "caret on mnemonic")
 }

@@ -93,7 +93,7 @@ func TestReferencesFollowStatements(t *testing.T) {
 		for _, r := range refs {
 			lines = append(lines, r.Line)
 			line := []rune(strings.Split(tt.src, "\n")[r.Line-1])
-			assert.Equal(t, r.Name, string(line[r.Col-1:r.Col-1+r.End-r.Start]), "%s (%s): reference %+v is at", tt.name, tt.assembler, r)
+			assert.Equal(t, r.Name, string(line[r.Col-1:r.Col-1+r.End-r.Start]), "%s (%s): reference %+v", tt.name, tt.assembler, r)
 		}
 		assert.True(t, slices.Equal(lines, tt.lines), "%s (%s): references on lines %v, want %v", tt.name, tt.assembler, lines, tt.lines)
 		var unused []string

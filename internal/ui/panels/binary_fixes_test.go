@@ -31,9 +31,9 @@ func TestCFGViewCallersFromMainGraph(t *testing.T) {
 	ts.shell.cfg.btnCallers.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.disasmFront || ts.shell.binaryView != viewRefs || !ts.focused(&ts.shell.mainFocus) {
-		t.Fatalf("front %v, view %d, focused %v", ts.shell.disasmFront, ts.shell.binaryView, ts.focused(&ts.shell.mainFocus))
-	}
+	require.True(t, ts.shell.disasmFront, "disasm front")
+	require.Equal(t, viewRefs, ts.shell.binaryView)
+	require.True(t, ts.focused(&ts.shell.mainFocus), "main focused")
 }
 
 func TestDismissReturnsFocusToMainDisasm(t *testing.T) {
@@ -59,9 +59,8 @@ func TestDismissReturnsFocusToMainDisasm(t *testing.T) {
 			ts := mainGraph(t)
 			dismiss(ts)
 			ts.frame()
-			if !ts.shell.disasmFront || !ts.focused(&ts.shell.cfg.tag) {
-				t.Fatalf("front %v, graph focused %v", ts.shell.disasmFront, ts.focused(&ts.shell.cfg.tag))
-			}
+			require.True(t, ts.shell.disasmFront, "disasm front")
+			require.True(t, ts.focused(&ts.shell.cfg.tag), "graph focused")
 		})
 	}
 }
@@ -96,9 +95,8 @@ func TestStaticHeaderPartialAndBusy(t *testing.T) {
 	ts.shell.layoutStaticDisasm(newTestLayoutContext(&ops, &ts.router, 500, 600), snap)
 	ts.router.Frame(&ops)
 
-	if !slices.ContainsFunc(labels(&ts.router), func(l string) bool { return strings.HasSuffix(l, "instructions · partial") }) {
-		t.Errorf("header does not say partial: %q", labels(&ts.router))
-	}
+	header := labels(&ts.router)
+	assert.True(t, slices.ContainsFunc(header, func(l string) bool { return strings.HasSuffix(l, "instructions · partial") }), "header does not say partial: %q", header)
 	title := cfgTitle(snap.Analysis)
 	assert.True(t, strings.HasSuffix(title, "partial"), "graph title = %q", title)
 	var has func(n input.SemanticNode) bool

@@ -19,8 +19,7 @@ func TestWrapWatchExpr(t *testing.T) {
 	}
 	for _, tc := range okCases {
 		got, err := wrapWatchExpr(tc.spec)
-		if err != nil {
-			t.Errorf("wrapWatchExpr(%+v) unexpected error: %v", tc.spec, err)
+		if !assert.NoError(t, err, "wrapWatchExpr(%+v)", tc.spec) {
 			continue
 		}
 		assert.Equal(t, tc.want, got, "wrapWatchExpr(%+v)", tc.spec)
