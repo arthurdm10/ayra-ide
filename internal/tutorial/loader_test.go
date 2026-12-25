@@ -77,9 +77,34 @@ func TestCodeBlocksFitLearnPanel(t *testing.T) {
 	}
 }
 
+var (
+	// gasOnly matches what only GAS reads: an address relative to rip, OFFSET,
+	// ptr after a size, and a source file with the GAS extension.
+	gasOnly = regexp.MustCompile(`\[rip|\bOFFSET\b|\bptr\b|(?i:ptr) \[|\b[\w-]+\.s\b`)
+	// dotWord matches a word that starts with a dot, which is how GAS writes a
+	// directive.
+	dotWord = regexp.MustCompile(`(?:^|[^\w.])(\.[a-z_]\w*)`)
+	// nasmDotWords are the dot-words NASM text may hold: section names and the
+	// project file. A NASM local label such as .loop belongs here once a page
+	// shows one.
+	nasmDotWords = []string{".text", ".data", ".bss", ".rodata", ".asmide"}
+)
+
+// gasForms returns the pieces of text that a NASM learner could not type. It
+// allows the few dot-words NASM has instead of listing GAS directives, so a
+// directive nobody thought of is still found.
+func gasForms(text string) []string {
+	found := gasOnly.FindAllString(text, -1)
+	for _, m := range dotWord.FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(nasmDotWords, m[1]) {
+			found = append(found, m[1])
+		}
+	}
+	return found
+}
+
 // A NASM learner should not be told to type something only GAS understands.
 func TestNASMLessonsQuoteNASM(t *testing.T) {
-	gasOnly := regexp.MustCompile(`\[rip|\bOFFSET\b|\.(quad|long|int|ascii|asciz|space|skip|balign|global|double|intel_syntax)\b|\b(main|explore|io64)\.s\b|(?i:ptr) \[`)
 	_, lessons, err := LoadEmbedded()
 	require.NoError(t, err)
 	for _, l := range lessons {
@@ -94,9 +119,27 @@ func TestNASMLessonsQuoteNASM(t *testing.T) {
 				texts = append(texts, o.Label, o.Check.Prompt, o.Check.Explain)
 			}
 			for _, text := range texts {
-				assert.NotRegexp(t, gasOnly, text, "%s/%s", l.PackID, s.ID)
+				assert.Empty(t, gasForms(text), "%s/%s", l.PackID, s.ID)
 			}
 		}
+	}
+}
+
+func TestGASForms(t *testing.T) {
+	for in, want := range map[string][]string{
+		".byte 1, 2":                {".byte"},
+		"x:\n    .quad 5":           {".quad"},
+		"Don't forget byte ptr.":    {"ptr"},
+		"movzx eax, BYTE PTR [rdi]": {"PTR ["},
+		"mov rax, [rip + x]":        {"[rip"},
+		"mov rsi, OFFSET msg":       {"OFFSET"},
+		"Open notes.s first.":       {"notes.s"},
+		"section .data":             nil,
+		"Keep .asmide.json as is.":  nil,
+		"GCC writes QWORD PTR.":     nil,
+		"jmp .Lloop and %.2f":       nil,
+	} {
+		assert.Equal(t, want, gasForms(in), in)
 	}
 }
 
