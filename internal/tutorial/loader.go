@@ -144,15 +144,17 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 		return Lesson{}, err
 	}
 	l.Variants = variants
-	if err := requireLicenseFiles(lessonPath, l); err != nil {
-		return Lesson{}, err
-	}
-
 	for i := range l.Variants {
 		v := &l.Variants[i]
 		v.Sources = slices.DeleteFunc(slices.Clone(l.Sources), func(s Source) bool {
 			return s.Syntax != "" && s.Syntax != v.Syntax
 		})
+		if len(v.Sources) == 0 {
+			return Lesson{}, fmt.Errorf("%s: sources: none for %s", lessonPath, v.Syntax)
+		}
+		if err := requireLicenseFile(lessonPath, l.Variants[0], *v); err != nil {
+			return Lesson{}, err
+		}
 		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v)); err != nil {
 			return Lesson{}, err
 		}
@@ -177,14 +179,18 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 			markerErr = cmp.Or(markerErr, err)
 			return
 		}
+		if strings.TrimSpace(text) == "" && strings.TrimSpace(*s) != "" {
+			markerErr = cmp.Or(markerErr, fmt.Errorf("marker leaves no text for %s in %q", v.Syntax, clip(*s)))
+			return
+		}
 		*s = rename(text)
 	}
-	rewordAnchor := func(a *Anchor) *Anchor {
+	renameAnchor := func(a *Anchor) *Anchor {
 		if a == nil {
 			return nil
 		}
 		b := *a
-		reword(&b.File)
+		b.File = rename(b.File)
 		return &b
 	}
 
@@ -214,6 +220,9 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		if s.Body, err = parseBodyBlocks(body, v.Syntax); err != nil {
 			return nil, fmt.Errorf("%s: steps[%d].body_file %s: %w", lessonPath, i, s.BodyFile, err)
 		}
+		if len(s.Body) == 0 {
+			return nil, fmt.Errorf("%s: steps[%d].body_file %s: nothing to show for %s", lessonPath, i, s.BodyFile, v.Syntax)
+		}
 		reword(&s.Title)
 		s.Hints = slices.Clone(s.Hints)
 		for j := range s.Hints {
@@ -229,7 +238,7 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		s.Highlights = slices.Clone(s.Highlights)
 		for j := range s.Highlights {
 			a := &s.Highlights[j]
-			reword(&a.File)
+			a.File = rename(a.File)
 			if err := validateAnchor(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].highlights[%d]", i, j), *a); err != nil {
 				return nil, err
 			}
@@ -251,7 +260,7 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 			for _, text := range []*string{&c.Expr, &c.Prompt, &c.Explain} {
 				reword(text)
 			}
-			c.Anchor, c.AskAt, c.RevealAt = rewordAnchor(c.Anchor), rewordAnchor(c.AskAt), rewordAnchor(c.RevealAt)
+			c.Anchor, c.AskAt, c.RevealAt = renameAnchor(c.Anchor), renameAnchor(c.AskAt), renameAnchor(c.RevealAt)
 			if err := validateCheck(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].objectives[%d].check", i, j), *c); err != nil {
 				return nil, err
 			}
@@ -301,20 +310,22 @@ func validateSources(lessonPath string, sources []Source) error {
 	return nil
 }
 
-// requireLicenseFiles checks that a lesson adapted from someone else's work
-// carries that work's notice in every variant folder, which is what the
-// learner receives a copy of.
-func requireLicenseFiles(lessonPath string, l Lesson) error {
-	if !slices.ContainsFunc(l.Sources, func(s Source) bool { return s.Adapted }) {
-		return nil
-	}
-	for _, v := range l.Variants {
-		found := false
-		for name := range v.Files {
-			found = found || !strings.Contains(name, "/") && strings.HasSuffix(name, "-LICENSE.txt")
+// requireLicenseFile checks that a variant adapted from someone else's work
+// carries that work's notice in its folder, which is what the learner receives
+// a copy of. A notice that v shares with first does not cover a source only v
+// has.
+func requireLicenseFile(lessonPath string, first, v Variant) error {
+	var found, own bool
+	for name, data := range v.Files {
+		if strings.Contains(name, "/") || !strings.HasSuffix(name, "-LICENSE.txt") {
+			continue
 		}
-		if !found {
-			return fmt.Errorf("%s: an adapted source needs its notice in %s/*-LICENSE.txt", lessonPath, v.Syntax)
+		found = true
+		own = own || v.Syntax == first.Syntax || !bytes.Equal(data, first.Files[name])
+	}
+	for _, s := range v.Sources {
+		if s.Adapted && (!found || s.Syntax != "" && !own) {
+			return fmt.Errorf("%s: adapted source %q needs its notice in %s/*-LICENSE.txt", lessonPath, s.Title, v.Syntax)
 		}
 	}
 	return nil
@@ -445,7 +456,7 @@ func validateAnchor(lessonPath, lessonDir string, v Variant, field string, a Anc
 	if a.Marker == "" && a.Label == "" && a.Line <= 0 {
 		return fmt.Errorf("%s: %s: anchor must set marker, label, or line", lessonPath, field)
 	}
-	if a.File != "" && !isCleanRelative(a.File) {
+	if a.File != "" && (!isCleanRelative(a.File) || strings.ContainsAny(a.File, "{}")) {
 		return fmt.Errorf("%s: %s.file: invalid path %q", lessonPath, field, a.File)
 	}
 	desc := cmp.Or(a.Marker, a.Label, fmt.Sprintf("line %d", a.Line))
@@ -484,8 +495,9 @@ func isCleanRelative(p string) bool {
 // parseBodyBlocks splits a page into paragraphs and code blocks as syntax
 // reads it. A code block that differs between syntaxes is written twice: a
 // fence tagged gas directly followed by one tagged nasm in the same language.
-// Only the one for syntax is kept. A tagged fence without its partner is an
-// error, so one syntax cannot lose an example unnoticed.
+// Only the one for syntax is kept, and an empty one leaves no block. A tagged
+// fence without its partner is an error, so one syntax cannot lose an example
+// unnoticed.
 func parseBodyBlocks(md, syntax string) ([]Block, error) {
 	type taggedBlock struct {
 		Block
@@ -493,7 +505,7 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 	}
 	var blocks []taggedBlock
 	var para, code []string
-	var lang, tag string
+	var lang, tag, open string
 	inCode := false
 
 	flushPara := func() {
@@ -512,13 +524,16 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 		trimmed := strings.TrimSpace(raw)
 		if info, isFence := strings.CutPrefix(trimmed, "```"); isFence {
 			if inCode {
+				if info != "" {
+					return nil, fmt.Errorf("fence %q is not closed before fence %q", open, info)
+				}
 				flushCode()
 				inCode = false
 				continue
 			}
 			flushPara()
 			inCode = true
-			lang, tag = "", ""
+			lang, tag, open = "", "", info
 			words := strings.Fields(info)
 			if len(words) > 0 {
 				lang = words[0]
@@ -529,9 +544,13 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 			if len(words) > 2 {
 				return nil, fmt.Errorf("fence %q: unexpected word %q", info, words[2])
 			}
-			// Read as a language, it would show the block to both syntaxes.
-			if lang == "gas" || lang == "nasm" {
-				return nil, fmt.Errorf("fence %q: %s is not a language; write it after one, as in \"asm %s\"", info, lang, lang)
+			// A mistyped language would hide an example from the test that
+			// assembles them, and a syntax in its place would show the block to
+			// both syntaxes.
+			switch lang {
+			case "asm", "att", "c", "sh", "text":
+			default:
+				return nil, fmt.Errorf("fence %q: unknown language %q (want asm, att, c, sh or text, then any gas or nasm tag)", info, lang)
 			}
 			if tag != "" && tag != "gas" && tag != "nasm" {
 				return nil, fmt.Errorf("fence %q: unknown tag %q (want gas or nasm)", info, tag)
@@ -549,26 +568,35 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 		para = append(para, trimmed)
 	}
 	if inCode {
-		flushCode()
+		return nil, fmt.Errorf("fence %q is not closed", open)
 	}
 	flushPara()
 
 	var out []Block
 	for i, b := range blocks {
+		empty := b.Code && strings.TrimSpace(b.Text) == ""
 		switch b.tag {
+		case "":
+			if empty {
+				return nil, fmt.Errorf("block %d of the page: the %s fence is empty", i+1, b.Lang)
+			}
 		case "gas":
 			if i+1 == len(blocks) || blocks[i+1].tag != "nasm" {
-				return nil, fmt.Errorf("the %s fence tagged gas needs one tagged nasm directly after it", b.Lang)
+				return nil, fmt.Errorf("block %d of the page: the %s fence tagged gas needs one tagged nasm directly after it, near %q", i+1, b.Lang, clip(b.Text))
 			}
-			if next := blocks[i+1]; next.Lang != b.Lang {
-				return nil, fmt.Errorf("the fences tagged gas and nasm differ in language: %s and %s", b.Lang, next.Lang)
+			next := blocks[i+1]
+			if next.Lang != b.Lang {
+				return nil, fmt.Errorf("block %d of the page: the fences tagged gas and nasm differ in language: %s and %s, near %q", i+1, b.Lang, next.Lang, clip(b.Text))
+			}
+			if empty && strings.TrimSpace(next.Text) == "" {
+				return nil, fmt.Errorf("block %d of the page: the fences tagged gas and nasm are both empty", i+1)
 			}
 		case "nasm":
 			if i == 0 || blocks[i-1].tag != "gas" {
-				return nil, fmt.Errorf("the %s fence tagged nasm needs one tagged gas directly before it", b.Lang)
+				return nil, fmt.Errorf("block %d of the page: the %s fence tagged nasm needs one tagged gas directly before it, near %q", i+1, b.Lang, clip(b.Text))
 			}
 		}
-		if b.tag == "" || b.tag == syntax {
+		if !empty && (b.tag == "" || b.tag == syntax) {
 			out = append(out, b.Block)
 		}
 	}

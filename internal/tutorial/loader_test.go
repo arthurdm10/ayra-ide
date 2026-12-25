@@ -219,6 +219,24 @@ func TestLoadGivesEachSyntaxItsSources(t *testing.T) {
 	assert.Equal(t, []string{"Ref"}, titles(lessons[0].Sources))
 }
 
+// The learner gets a copy of the variant folder, so the notice of work adapted
+// for one syntax belongs in that folder. Another work's notice, which the NASM
+// folder inherits from the GAS one, does not stand in for it.
+func TestLoadWantsNoticeWhereSourceIsUsed(t *testing.T) {
+	fsys := nasmPackFS()
+	const dir = "builtin/demo/01-hello/"
+	fsys[dir+"lesson.json"] = &fstest.MapFile{Data: []byte(strings.Replace(string(fsys[dir+"lesson.json"].Data), `"sources": [`,
+		`"sources": [{"title": "N", "author": "A", "url": "https://example.com/nasm", "license": "MIT", "accessed": "2026-12-25", "used_for": "U", "adapted": true, "syntax": "nasm"},`, 1))}
+	_, _, err := load(fsys)
+	require.ErrorContains(t, err, "nasm/*-LICENSE.txt")
+	fsys[dir+"gas/g-LICENSE.txt"] = &fstest.MapFile{Data: []byte("Another work\n")}
+	_, _, err = load(fsys)
+	require.ErrorContains(t, err, "nasm/*-LICENSE.txt")
+	fsys[dir+"nasm/n-LICENSE.txt"] = &fstest.MapFile{Data: []byte("MIT\n")}
+	_, _, err = load(fsys)
+	assert.NoError(t, err)
+}
+
 // Two packs may be laid out next to each other in one list, so each lesson has
 // to say which pack it belongs to.
 func TestLoadGivesLessonsTheirPack(t *testing.T) {
@@ -260,6 +278,17 @@ func TestParseBodyBlocksPicksTaggedFence(t *testing.T) {
 	}, nasm)
 }
 
+// An empty tagged fence gives one syntax an example the other has no use for.
+func TestParseBodyBlocksDropsEmptyTaggedFence(t *testing.T) {
+	const md = "```asm gas\n```\n\n```asm nasm\nalign 8, db 0\n```\n"
+	gas, err := parseBodyBlocks(md, "gas")
+	require.NoError(t, err)
+	nasm, err := parseBodyBlocks(md, "nasm")
+	require.NoError(t, err)
+	assert.Empty(t, gas)
+	assert.Equal(t, []Block{{Code: true, Lang: "asm", Text: "align 8, db 0"}}, nasm)
+}
+
 func TestParseBodyBlocksRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ md, want string }{
 		"gas without nasm":     {"```asm gas\nx\n```\n", "nasm"},
@@ -269,8 +298,18 @@ func TestParseBodyBlocksRejects(t *testing.T) {
 		"different languages":  {"```asm gas\nx\n```\n\n```text nasm\ny\n```\n", "text"},
 		"unknown tag":          {"```asm att\nx\n```\n", "att"},
 		"three words":          {"```asm gas extra\nx\n```\n", "extra"},
-		"gas as the language":  {"```gas\nx\n```\n\n```nasm\ny\n```\n", "not a language"},
-		"nasm as the language": {"```nasm\ny\n```\n", "not a language"},
+		"gas as the language":  {"```gas\nx\n```\n\n```nasm\ny\n```\n", `unknown language "gas"`},
+		"nasm as the language": {"```nasm\ny\n```\n", `unknown language "nasm"`},
+		"mistyped language":    {"```asn\nx\n```\n", `unknown language "asn"`},
+		"no language":          {"```\nx\n```\n", `unknown language ""`},
+		"empty block":          {"```asm\n\n```\n", "empty"},
+		"empty pair":           {"```asm gas\n```\n\n```asm nasm\n```\n", "empty"},
+		"which empty block":    {"Text.\n\n```asm gas\n```\n", "block 2"},
+		"never closed":         {"```asm\nmov rax, 1\n", "not closed"},
+		"opened inside":        {"```asm\nx\n\n```text\ny\n```\n", "not closed"},
+		"which gas block":      {"```asm gas\nmov rax, 1\n```\n", "mov rax, 1"},
+		"which nasm block":     {"```asm nasm\nmov rax, 2\n```\n", "mov rax, 2"},
+		"which language pair":  {"```asm gas\nmov rax, 3\n```\n```text nasm\ny\n```\n", "mov rax, 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseBodyBlocks(tc.md, "gas")
@@ -564,6 +603,37 @@ func TestLoadRejects(t *testing.T) {
 				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"used_for": "Background."`, `"used_for": "Background.", "syntax": "clang"`, 1))}
 			},
 			wantFile: "lesson.json", wantField: "sources[0].syntax",
+		},
+		{
+			name: "marker in an anchor file",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `{"marker": "@here"}`, `{"file": "{{gas:main.s}}{{nasm:main.asm}}", "marker": "@here"}`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "steps[0].highlights[0].file: invalid path",
+		},
+		{
+			name: "label empty for one syntax",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"label": "Builds"`, `"label": "{{gas:}}{{nasm:Builds}}"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "leaves no text for gas",
+		},
+		{
+			name: "page empty for one syntax",
+			mutate: func(fs fstest.MapFS) {
+				fs["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("```asm gas\n```\n\n```asm nasm\nmov eax, 60\n```\n")}
+			},
+			wantFile: "lesson.json", wantField: "steps/01.md: nothing to show for gas",
+		},
+		{
+			name: "no source left for a syntax",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"used_for": "Background."`, `"used_for": "Background.", "syntax": "nasm"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "sources: none for gas",
 		},
 		{
 			name: "tagged fence without its partner",

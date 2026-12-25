@@ -1,6 +1,7 @@
 package tutorial
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,22 @@ func TestRenderMarkers(t *testing.T) {
 	}
 }
 
+// Only a line that starts with three backquotes is a fence.
+func TestRenderMarkersCountsFenceLines(t *testing.T) {
+	out, err := renderMarkers("A block opens with ``` here. The {{gas:a}}{{nasm:b}} line.", "gas")
+	require.NoError(t, err)
+	assert.Equal(t, "A block opens with ``` here. The a line.", out)
+
+	_, err = renderMarkers("```sh\necho '```'\nmov {{gas:#}}{{nasm:;}} y\n```\n", "gas")
+	require.ErrorContains(t, err, "inside a code block")
+	_, err = renderMarkers("```asm\nx\n\nThe {{gas:a}}{{nasm:b}} line.", "gas")
+	assert.ErrorContains(t, err, "close the fence")
+}
+
+func TestClipKeepsWholeCharacters(t *testing.T) {
+	assert.Equal(t, strings.Repeat("a", 39), clip(strings.Repeat("a", 39)+"’s"))
+}
+
 func TestRenderMarkersRejects(t *testing.T) {
 	for name, in := range map[string]string{
 		"gas alone":         "a {{gas:x}} b",
@@ -39,6 +56,8 @@ func TestRenderMarkersRejects(t *testing.T) {
 		"stray braces":      "int a[1][1] = {{1}};",
 		"spans a fence":     "{{gas:a\n```\nb}}{{nasm:c}}",
 		"gas before a pair": "{{gas:x}} and {{gas:a}}{{nasm:b}}",
+		"brace after":       "{{gas:a}}{{nasm:%{1}}}",
+		"inside a fence":    "Text.\n\n```asm\nmov rax, 1 {{gas:#}}{{nasm:;}} one\n```\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, syntax := range []string{"gas", "nasm"} {
@@ -60,6 +79,8 @@ func TestFileRenamer(t *testing.T) {
 		"domain.s main.so main.sx": "domain.s main.so main.sx",
 		"notes.s has no partner":   "notes.s has no partner",
 		"main.asm":                 "main.asm",
+		"my-main.s, main.s.bak":    "my-main.s, main.s.bak",
+		"tests/main.s ./main.s":    "tests/main.s ./main.asm",
 	} {
 		assert.Equal(t, want, rename(in))
 	}

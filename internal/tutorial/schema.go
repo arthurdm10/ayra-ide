@@ -11,16 +11,20 @@
 // both versions sit next to each other:
 //
 //   - {{gas:...}}{{nasm:...}} holds the two wordings. The halves are adjacent,
-//     in that order, and either may be empty. A page takes markers, and so do
-//     a step's title and hints and an objective's label, expr, prompt and
-//     explain. Every other string in lesson.json and pack.json rejects them.
+//     in that order, and either may be empty, but not the whole text. A page
+//     takes markers, and so do a step's title and hints and an objective's
+//     label, expr, prompt and explain. Every other string in lesson.json and
+//     pack.json rejects them, and so does a code block. A "}" may not follow a
+//     marker directly.
 //   - A code block that differs is written twice: a fence tagged gas directly
 //     followed by one tagged nasm in the same language ("```asm gas", then
-//     "```asm nasm"). The tag follows the language and never replaces it.
+//     "```asm nasm"). The tag follows the language and never replaces it. An
+//     empty one shows nothing, for an example only the other assembler needs.
 //   - File names are written as GAS has them (main.s). The loader renames them
-//     to the file with the same stem in the other variant's folder.
+//     to the file with the same stem in the other variant's folder. A wording
+//     for NASM alone may use its own names (main.asm).
 //   - A source in lesson.json with "syntax" set is listed for that assembler
-//     only.
+//     only. Each assembler needs at least one.
 //
 // Double braces are reserved for markers: a stray "{{" or "}}" fails the load.
 package tutorial

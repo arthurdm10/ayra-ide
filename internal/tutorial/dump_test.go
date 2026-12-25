@@ -1,6 +1,7 @@
 package tutorial
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,15 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDumpLessonText writes every text a learner can see, per lesson and
-// syntax, into the directory named by LESSON_DUMP. Comparing two dumps shows
-// what an edit changed for each assembler. It returns instead of skipping,
-// because make ci fails on a skipped test.
+// TestDumpLessonText writes every text that can differ by syntax, per lesson and
+// syntax, into the directory named by LESSON_DUMP, or a temporary one. Comparing
+// two dumps shows what an edit changed for each assembler.
 func TestDumpLessonText(t *testing.T) {
-	dir := os.Getenv("LESSON_DUMP")
-	if dir == "" {
-		return
-	}
+	dir := cmp.Or(os.Getenv("LESSON_DUMP"), t.TempDir())
 	_, lessons, err := LoadEmbedded()
 	require.NoError(t, err)
 	for _, l := range lessons {

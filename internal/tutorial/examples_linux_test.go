@@ -29,8 +29,10 @@ func TestLessonExamplesAssemble(t *testing.T) {
 		ext, pre string
 	}
 	tools := map[string]tool{
-		"gas":  {[]string{"as", "-o", os.DevNull}, ".s", ".intel_syntax noprefix\n"},
-		"nasm": {[]string{"nasm", "-f", "elf64", "-o", os.DevNull}, ".asm", "bits 64\ndefault rel\n"},
+		"gas": {[]string{"as", "-o", os.DevNull}, ".s", ".intel_syntax noprefix\n"},
+		// NASM reads an unknown word alone on a line, such as the directive
+		// .data, as a label and only warns.
+		"nasm": {[]string{"nasm", "-w+error=label-orphan", "-f", "elf64", "-o", os.DevNull}, ".asm", "bits 64\ndefault rel\n"},
 		// The AT&T lesson shows what compilers print; only GAS reads it.
 		"att": {[]string{"as", "-o", os.DevNull}, ".s", ""},
 	}
