@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Talking to Linux**, a fifth lesson pack in the Learn tab: "When a call fails", "Reading input", "Files" and "Program arguments", then three practice exercises adapted from Exercism: Two-fer, a rotational cipher and run-length encoding.
 - **Functions and the stack**, a fourth lesson pack in the Learn tab: "Room on the stack", "Keeping values across a call", "Functions that call themselves" and "Calling C", then three practice exercises adapted from Exercism: Armstrong numbers, matching brackets and filtering a list with a function.
 - **Memory and data**, a third lesson pack in the Learn tab, with "Walking an array", "Arithmetic with lea", "Text ends with a zero" and "Records and byte order", then three practice exercises adapted from Exercism: reversing a string, counting the letters of DNA and binary search.
 - **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx", then three practice exercises adapted from Exercism: leap year, counting 1 bits and Collatz steps. The lesson list now has a heading above each pack.
@@ -117,6 +118,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
+- A negative prediction in a lesson is shown as you typed it. "You predicted 18446744073709551607" is now "You predicted -9".
 - Enter starts a new line after a word you have typed in full, such as the register in `push rbx`. The completion popup used to stay open there and take the first Enter. `Ctrl+Space` still opens it.
 - The completion popup no longer puts an instruction ahead of the register you are typing (`jrcxz` for `rcx`) on a line with other lines below it.
 - Typing a character or a string such as `'a'` or `"text"` no longer leaves an extra quote after it. The editor still closes brackets for you, but not quotes.

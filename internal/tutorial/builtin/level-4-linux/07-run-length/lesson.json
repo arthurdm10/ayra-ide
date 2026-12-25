@@ -1,0 +1,57 @@
+{
+  "id": "run-length",
+  "title": "Practice: Run-length encoding",
+  "summary": "Write repeated characters as a count, and keep track of where you are.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Count the repeats",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@encode"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "tests",
+      "title": "Run the tests",
+      "body_file": "steps/02-tests.md",
+      "highlights": [
+        {
+          "marker": "@encode"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all ten lines",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Use two loops. The outer one goes from run to run, and the inner one counts how many characters equal the first one.",
+        "Keep the address of the run in rbx and the count in r12. Neither is changed by syscall.",
+        "After printing a run, add r12 to rbx. Stop when the byte at rbx is 10 or 0. To print one character, call write with its address and a length of 1."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: run-length-encoding",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/run-length-encoding",
+      "archived": "https://web.archive.org/web/20240908081202/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/run-length-encoding",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and the encoding test cases.",
+      "adapted": true
+    }
+  ]
+}

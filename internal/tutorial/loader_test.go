@@ -13,11 +13,11 @@ func TestLoadEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadEmbedded failed: %v", err)
 	}
-	if len(packs) != 4 {
-		t.Fatalf("packs = %d, want 4", len(packs))
+	if len(packs) != 5 {
+		t.Fatalf("packs = %d, want 5", len(packs))
 	}
-	if len(lessons) != 27 {
-		t.Fatalf("lessons = %d, want 27", len(lessons))
+	if len(lessons) != 34 {
+		t.Fatalf("lessons = %d, want 34", len(lessons))
 	}
 	var want, got []string
 	for _, p := range packs {
@@ -45,11 +45,11 @@ func TestLoadEmbedded(t *testing.T) {
 			}
 		}
 	}
-	if steps != 111 {
-		t.Errorf("steps = %d, want 111", steps)
+	if steps != 133 {
+		t.Errorf("steps = %d, want 133", steps)
 	}
-	if objs != 121 {
-		t.Errorf("objectives = %d, want 121", objs)
+	if objs != 140 {
+		t.Errorf("objectives = %d, want 140", objs)
 	}
 }
 

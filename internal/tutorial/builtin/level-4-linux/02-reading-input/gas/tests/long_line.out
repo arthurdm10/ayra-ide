@@ -1,0 +1,2 @@
+A single line that is longer than the buffer, so it takes the loop two reads before the newline arrives.
+lines: 1

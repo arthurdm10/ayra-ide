@@ -1,0 +1,177 @@
+{
+  "id": "files",
+  "title": "Files",
+  "summary": "Open a file, read it to its end, close it, and notice when it is not there.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "open",
+      "title": "Open, read, close",
+      "body_file": "steps/01-open.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@open"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@read-again"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "tide",
+      "title": "Follow a small file",
+      "body_file": "steps/02-tide.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@open"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@read-again"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "first-descriptor",
+          "label": "Predict the descriptor",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@open"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@opened"
+            },
+            "prompt": "What will open return in rax?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 3, the lowest number that was free."
+          }
+        },
+        {
+          "id": "at-the-end",
+          "label": "Predict a read at the end of the file",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@read-again"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@read-end"
+            },
+            "prompt": "The first read got all 21 bytes. What will this one return in rax?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0. The first read left the position at the end of the file, and 0 is how read says that nothing follows."
+          }
+        }
+      ],
+      "hints": [
+        "0, 1 and 2 are taken.",
+        "read goes on from where the last one stopped. How many bytes are left?"
+      ]
+    },
+    {
+      "id": "wrong-number",
+      "title": "Look for the first failure",
+      "body_file": "steps/03-wrong-number.md",
+      "highlights": [
+        {
+          "marker": "@path"
+        },
+        {
+          "marker": "@descriptor"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "file-opened",
+          "label": "Reach @descriptor with a descriptor in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@descriptor"
+            },
+            "expr": "(long)$rax >= 0"
+          }
+        }
+      ],
+      "hints": [
+        "Read the name at the label path letter by letter.",
+        "Two letters in timetabel.txt are in the wrong order.",
+        "The file is called timetable.txt."
+      ]
+    },
+    {
+      "id": "whole-file",
+      "title": "Print the whole file",
+      "body_file": "steps/04-whole-file.md",
+      "highlights": [
+        {
+          "marker": "@descriptor"
+        },
+        {
+          "marker": "@piece"
+        },
+        {
+          "marker": "@finish"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the file, both results and the next descriptor",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Three things are missing: a check after open, a loop around read and write, and a call to close.",
+        "After open: compare rax with 0 and use jl to jump to a label in front of pop r12. rax already holds the value to return.",
+        "After read: use jle to leave the loop. At that label, put 3 in rax and rbx in rdi for close, and only then copy r12 to rax."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "open(2): open and possibly create a file",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/open.2.html",
+      "archived": "https://web.archive.org/web/20261221143819/https://man7.org/linux/man-pages/man2/open.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "What open returns, and which descriptor it picks."
+    },
+    {
+      "title": "read(2): read from a file descriptor",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/read.2.html",
+      "archived": "https://web.archive.org/web/20261220133443/https://man7.org/linux/man-pages/man2/read.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The file position and the result at the end of a file."
+    },
+    {
+      "title": "Linux 64-bit system call numbers and entry vectors",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "archived": "https://web.archive.org/web/20261030102923/https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The numbers of open and close."
+    }
+  ]
+}

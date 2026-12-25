@@ -124,11 +124,18 @@ func TestPredictionPrompt(t *testing.T) {
 	})
 
 	// Format helper check for revealed row.
-	if got := formatPredictionActual("47"); got != "47 (0x2f)" {
-		t.Fatalf("formatPredictionActual(47) = %q, want %q", got, "47 (0x2f)")
-	}
-	if got := formatPredictionActual("taken"); got != "taken" {
-		t.Fatalf("formatPredictionActual(taken) = %q, want taken", got)
+	for _, c := range []struct{ value, answer, actual string }{
+		{"47", "47", "47 (0x2f)"},
+		{"taken", "taken", "taken"},
+		{"9223372036854775807", "9223372036854775807", "9223372036854775807 (0x7fffffffffffffff)"},
+		{"18446744073709551607", "-9", "-9 (0xfffffffffffffff7)"}, // -9 as progress stores it
+	} {
+		if got := formatPrediction(c.value, false); got != c.answer {
+			t.Errorf("answer %s is shown as %q, want %q", c.value, got, c.answer)
+		}
+		if got := formatPrediction(c.value, true); got != c.actual {
+			t.Errorf("actual %s is shown as %q, want %q", c.value, got, c.actual)
+		}
 	}
 
 	// Test branch prompt renders Taken / Not taken cleanly.

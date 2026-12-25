@@ -114,7 +114,7 @@
             "prompt": "rax holds -7. What will rdx hold after cqo runs?",
             "answer": "value",
             "expr": "$rdx",
-            "explain": "rdx is -1, shown above as unsigned. The top bit of rax is 1, so all 64 bits of rdx became 1."
+            "explain": "rdx is -1. The top bit of rax is 1, so all 64 bits of rdx became 1."
           }
         },
         {
@@ -133,7 +133,7 @@
             "prompt": "rdx:rax holds -7 and rcx holds 2. What will rax hold after idiv rcx runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -3, shown above as unsigned. The exact answer is -3.5, and idiv rounds toward zero. The remainder in rdx is -1, because -3 * 2 - 1 = -7."
+            "explain": "rax is -3. The exact answer is -3.5, and idiv rounds toward zero. The remainder in rdx is -1, because -3 * 2 - 1 = -7."
           }
         },
         {
@@ -152,7 +152,7 @@
             "prompt": "rax holds -7. What will it hold after sar rax, 1 runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -4, shown above as unsigned. A right shift rounds down, and the whole number below -3.5 is -4."
+            "explain": "rax is -4. A right shift rounds down, and the whole number below -3.5 is -4."
           }
         }
       ],

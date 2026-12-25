@@ -675,8 +675,8 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 				if o.Result == nil {
 					return layout.Dimensions{}
 				}
-				actualText := formatPredictionActual(o.Result.Actual)
-				summary := fmt.Sprintf("You predicted %s. Actual: %s", o.Result.Answer, actualText)
+				summary := fmt.Sprintf("You predicted %s. Actual: %s",
+					formatPrediction(o.Result.Answer, false), formatPrediction(o.Result.Actual, true))
 				return layout.Inset{Left: unit.Dp(18), Top: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -699,11 +699,18 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 	})
 }
 
-func formatPredictionActual(actual string) string {
-	if v, err := strconv.ParseUint(actual, 10, 64); err == nil {
-		return fmt.Sprintf("%d (0x%x)", v, v)
+// formatPrediction shows a stored prediction value as a signed number, so a
+// typed -9 is not read back as 18446744073709551607. Text such as "taken" is
+// returned as it is.
+func formatPrediction(value string, withHex bool) string {
+	v, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return value
 	}
-	return actual
+	if withHex {
+		return fmt.Sprintf("%d (0x%x)", int64(v), v)
+	}
+	return strconv.FormatInt(int64(v), 10)
 }
 
 func (lp *LearnPanel) layoutPredictionPrompt(gtx layout.Context, th *uitheme.ResolvedTheme, pr app.PredictionView) layout.Dimensions {
