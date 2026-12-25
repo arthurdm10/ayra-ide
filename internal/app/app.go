@@ -301,8 +301,11 @@ type Controller struct {
 	debugBuiltID   string
 	debugBuiltPath string
 	debugRoot      string
-	bpSyncMu       sync.Mutex // orders breakpoint updates sent to the engine
-	watchSyncMu    sync.Mutex // makes reading the engine's watchpoint list and storing it one step; taken before mu
+	// builtLines maps the lines of documents edited since the last debug start
+	// to the lines that were built; see builtLineLocked.
+	builtLines  map[string][]int // document -> built line of each line, 0 for an added one
+	bpSyncMu    sync.Mutex       // orders breakpoint updates sent to the engine
+	watchSyncMu sync.Mutex       // makes reading the engine's watchpoint list and storing it one step; taken before mu
 
 	// console is the terminal of the live Run or Debug session, where
 	// console input goes. While runCancel is non-nil it belongs to the Run or

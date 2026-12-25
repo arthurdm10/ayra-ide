@@ -518,6 +518,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		if edChanged {
 			snap, _ = s.refreshState()
+			s.bpGutter.SetActiveLine(snap.ActiveLine)
+			s.followed.line1 = snap.ActiveLine // an edit moved it, not the debugger: do not scroll
 		}
 	}
 

@@ -328,9 +328,10 @@ func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 		if mapped {
 			_, mapped = c.ws.DocumentByID(docID)
 		}
+		line0 := c.editorLineLocked(docID, line.Line) - 1
 		c.mu.Unlock()
-		if mapped {
-			c.ToggleBreakpoint(docID, line.Line-1)
+		if mapped && line0 >= 0 {
+			c.ToggleBreakpoint(docID, line0)
 			return
 		}
 	}
@@ -355,7 +356,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 			continue
 		}
 		if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok {
-			loc := srcLoc{docID: docID, line: dl.Line}
+			loc := srcLoc{docID: docID, line: c.editorLineLocked(docID, dl.Line)}
 			addrToLoc[dl.Address] = loc
 			if _, exists := firstAddrForLoc[loc]; !exists {
 				firstAddrForLoc[loc] = dl.Address
@@ -421,10 +422,7 @@ func (c *Controller) sendBreakpoints(gen uint64) {
 	}
 	want := c.bpWant
 	dbg := c.dbg
-	bps := launchBreakpoints(c.breakpoints, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
-	if bp, ok := c.trace.breakpoint(c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok {
-		bps = append(bps, bp)
-	}
+	bps := c.sourceBreakpointsLocked(c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 	user := len(bps)
 	for _, bp := range c.debugAnn.breakpoints {
 		if !slices.Contains(bps[:user], bp) {
@@ -494,13 +492,27 @@ func (c *Controller) applyPending(gen uint64) bool {
 	return !c.closed && c.debugGen == gen
 }
 
+// sourceBreakpointsLocked returns the user's breakpoints and the trace for the
+// program built from the last debug start's text. The arguments are those of
+// launchFile.
+func (c *Controller) sourceBreakpointsLocked(builtID, builtPath, root string) []debug.Breakpoint {
+	out := launchBreakpoints(c.breakpoints, c.builtLineLocked, builtID, builtPath, root)
+	if bp, ok := c.trace.breakpoint(builtID, builtPath, root); ok {
+		if bp.Line = c.builtLineLocked(c.trace.Spec.DocID, bp.Line); bp.Line > 0 {
+			out = append(out, bp)
+		}
+	}
+	return out
+}
+
 // launchBreakpoints turns per-document breakpoints into debugger file:line
 // breakpoints. The built document builtID maps to builtPath, the file the
 // assembler compiled (a staged temp copy when the tab was dirty). Other
 // workspace documents map to their file under root, where an included file
 // is read from. Scratch documents other than builtID are not part of the
-// program and are skipped. The result is sorted by File, then Line.
-func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtID, builtPath, root string) []debug.Breakpoint {
+// program and are skipped. builtLine gives the line that was built, or 0 to skip
+// one added since. The result is sorted by File, then Line.
+func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtLine func(id string, line int) int, builtID, builtPath, root string) []debug.Breakpoint {
 	var out []debug.Breakpoint
 	for id, lines := range bps {
 		file, ok := launchFile(id, builtID, builtPath, root)
@@ -508,6 +520,9 @@ func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtID, builtP
 			continue
 		}
 		for line, opts := range lines {
+			if line = builtLine(id, line); line == 0 {
+				continue
+			}
 			bp := opts.debugBreakpoint()
 			bp.File, bp.Line = file, line
 			out = append(out, bp)

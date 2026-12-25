@@ -12,7 +12,9 @@ import (
 // deliberately does not: it records what the editor already shows. c.mu must be
 // held.
 func (c *Controller) replaceContentLocked(id, content string) {
+	doc, _ := c.ws.DocumentByID(id)
 	c.ws.UpdateContent(id, content)
+	c.linesEditedLocked(id, doc.Content, content)
 	c.textVersion++
 }
 

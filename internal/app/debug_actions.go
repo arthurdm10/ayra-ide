@@ -169,6 +169,7 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
 	plan := c.prepareBuildLocked(src, targetID)
+	c.builtLines = make(map[string][]int)
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
 	annotate := c.cfg.Debug.Annotations
@@ -257,11 +258,9 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 			// Read after the build and recording so toggles made during them are
 			// included.
 			c.mu.Lock()
-			launchBPs := launchBreakpoints(c.breakpoints, plan.DocID, br.SourcePath, root)
-			// Not left to the sync after the launch, which an early pass could beat.
-			if bp, ok := c.trace.breakpoint(plan.DocID, br.SourcePath, root); ok {
-				launchBPs = append(launchBPs, bp)
-			}
+			// The trace is not left to the sync after the launch, which an early
+			// pass could beat.
+			launchBPs := c.sourceBreakpointsLocked(plan.DocID, br.SourcePath, root)
 			syntax := c.disasmFlavor
 			var stdinPath string
 			if !replay {
@@ -501,12 +500,17 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
 			c.stopDocID = docID
+			if mapped {
+				c.activeLine = c.editorLineLocked(docID, snap.Line)
+			}
 			if snap.StopReason != "refresh" {
 				c.stopSeq++
-				c.history.push(makeHistoryEntry(docID, snap))
+				entry := makeHistoryEntry(docID, snap)
+				entry.Line = c.activeLine
+				c.history.push(entry)
 				c.historyCursor = -1
-				if mapped && snap.Line > 0 {
-					c.coverage.mark(docID, snap.Line)
+				if mapped {
+					c.coverage.mark(docID, c.activeLine)
 				}
 				// An opened binary is not the lesson's program.
 				if c.bin.session != nil {
@@ -527,7 +531,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			c.statusKind = statusWarn
 			if mapped {
-				c.statusText = fmt.Sprintf("%s @ line %d (RIP 0x%x)", verb, snap.Line, snap.RIP)
+				c.statusText = fmt.Sprintf("%s @ line %d (RIP 0x%x)", verb, c.activeLine, snap.RIP)
 			} else {
 				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
 			}
@@ -546,7 +550,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {
 					doMemRefresh = false
 				}
-				if c.traceRun && !c.stopsAtLocked(docID, snap.Line) {
+				if c.traceRun && !c.stopsAtLocked(docID, c.activeLine) {
 					doMemRefresh = false
 					c.launchThroughStepLocked(gen, debug.Engine.Continue)
 				}
@@ -761,10 +765,16 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 		c.AppendLog("[debug] run to cursor: file is not part of the running build")
 		return
 	}
+	line := c.builtLineLocked(docID, line0+1)
+	if line == 0 {
+		c.mu.Unlock()
+		c.AppendLog("[debug] run to cursor: this line was added after the program was built; restart to use it")
+		return
+	}
 	c.debugState = DebugRunning
 	dbg := c.dbg
 	gen := c.debugGen
-	bp := debug.Breakpoint{File: file, Line: line0 + 1}
+	bp := debug.Breakpoint{File: file, Line: line}
 	c.wg.Go(func() {
 		if !c.applyPending(gen) {
 			return
@@ -881,7 +891,7 @@ func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
 		c.AppendLog("[debug] set next instruction requires the live paused debug session (return to Live to edit)")
 		return
 	}
-	targetLine := line0 + 1
+	targetLine := c.builtLineLocked(docID, line0+1)
 	var targetAddr uint64
 	for _, dl := range c.debugSnap.Disasm {
 		if dl.Line != targetLine || dl.Address == 0 {
@@ -1172,6 +1182,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.bin.session = nil
 	c.activeLine = 0
 	c.stopDocID = ""
+	c.builtLines = nil
 	c.debugSnap = debug.Snapshot{}
 	c.history.reset()
 	c.historyCursor = -1

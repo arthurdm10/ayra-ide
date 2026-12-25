@@ -361,3 +361,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What happens (Milestone 20):** after a single step over `popfq`, the trap flag stays set in the program, so `Continue` stops with `SIGTRAP` after every instruction.
 - **Ceiling:** a learner who writes `popfq` and steps over it has to restart the debug session. Programs that use only the `io64` macros are not affected.
 - **Upgrade path:** clear bit 8 of `$eflags` after a step over `popfq` or `iretq`, and in the value that a stepped `pushfq` leaves on the stack.
+
+## Lines edited in two places at once are one edit
+
+- **Where:** `diffLines` in `internal/app/line_edits.go`.
+- **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. One change of the text counts as one edit from its first to its last changed line.
+- **Ceiling:** when a file is reloaded from disk with lines added in two places, a breakpoint between them keeps its line number. Undo brings a deleted line back without its breakpoint.
+- **Upgrade path:** use a real line diff for changes that do not come from typing.

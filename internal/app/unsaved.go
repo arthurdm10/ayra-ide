@@ -171,6 +171,8 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 			if err = c.ws.ReloadDocument(p.arg); err != nil {
 				err = fmt.Errorf("reload %s: %w", doc.Title, err)
 			} else {
+				after, _ := c.ws.DocumentByID(p.arg)
+				c.linesEditedLocked(p.arg, doc.Content, after.Content)
 				c.docVersion++
 				c.pending = nil
 				logLine = fmt.Sprintf("[workspace] reloaded %s from disk", doc.RelPath)
