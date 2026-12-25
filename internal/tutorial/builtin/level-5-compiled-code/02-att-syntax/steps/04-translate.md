@@ -12,7 +12,7 @@ Three things may look new. testq %rsi, %rsi sets the flags like a comparison wit
 
 Take care with the comparison:
 
-```asm
+```att
 cmpl (%rdi), %ecx
 ```
 

@@ -1,6 +1,6 @@
 Go back to main.s. gap returns the difference between two neighbours in a list. The original is in the comment above it:
 
-```asm
+```att
 movl 4(%rdi,%rsi,4), %eax
 subl (%rdi,%rsi,4), %eax
 ret
