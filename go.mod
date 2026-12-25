@@ -21,3 +21,5 @@ require (
 	golang.org/x/net v0.61.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
+
+replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode v0.0.0-20261225165126-558fcff9e1ee

@@ -774,6 +774,29 @@ func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
 	})
 }
 
+// TestRedoOfDeletionSelectsNothing: the editor used to select the text that
+// took the place of what a redo deleted again, so the next key replaced it.
+// The gvcode that go.mod names puts the caret there.
+func TestRedoOfDeletionSelectsNothing(t *testing.T) {
+	t.Parallel()
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.editor.SetText("abcdefgh\n")
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	ts.focus(s.editor)
+	s.editor.SetCaret(1, 3)
+	ts.press(key.NameDeleteBackward, 0)
+	ts.press("Z", key.ModShortcut)
+	if got := s.editor.SelectedText(); got != "bc" {
+		t.Fatalf("after undo %q is selected, want the deleted text", got)
+	}
+	ts.press("Z", key.ModShortcut|key.ModShift)
+	start, end := s.editor.Selection()
+	if got, want := ts.ctrl.Snapshot().ActiveContent, "adefgh\n"; got != want || start != 1 || end != 1 {
+		t.Fatalf("after redo: content %q, selection %d-%d; want %q and the caret at 1", got, start, end, want)
+	}
+}
+
 // TestRenameButtonGivesFocusBackToEditor: a click that goes down and up within
 // one frame must not leave the focus on the panel that held the prompt.
 func TestRenameButtonGivesFocusBackToEditor(t *testing.T) {

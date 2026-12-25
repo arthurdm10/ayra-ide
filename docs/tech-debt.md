@@ -355,9 +355,9 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
-## Redo of a deletion leaves text selected
+## The editor component comes from a fork
 
-- **Where:** `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`), `github.com/oligo/gvcode` (`Editor.undo`, `Editor.redo`).
-- **What was done (Clang backend review):** `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges the first into earlier typing and mishandles the selection of both on undo and redo.
-- **Ceiling:** redo of an ordinary deletion still leaves selected as many characters as were deleted, starting where they were: select `bc` in `abcdefgh`, delete, undo, redo, and `de` is selected. The next key replaces it.
-- **Upgrade path:** fix `redo` upstream to put the caret at the start of a deletion.
+- **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
+- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that one fix. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
+- **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
+- **Upgrade path:** send the fix upstream, and drop the `replace` line once a release has it.

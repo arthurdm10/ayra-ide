@@ -90,9 +90,9 @@ func (s *Shell) rewriteText(content string) bool {
 		end++
 	}
 	// The editor adds a lone insertion to the typing before it, so that one undo
-	// takes both back, does not select it on undo, which restoreCaret looks for,
-	// and selects what follows a lone deletion on redo. Replacing one character
-	// more by itself makes the edit one that both removes and adds.
+	// takes both back, and does not select it on undo, which restoreCaret looks
+	// for. Replacing one character more by itself makes the edit one that both
+	// removes and adds.
 	if (start == len(old)-end && len(old) > 0) || (start == len(text)-end && len(text) > 0) {
 		if start > 0 {
 			start--
