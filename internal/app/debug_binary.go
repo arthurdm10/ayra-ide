@@ -128,7 +128,7 @@ func (c *Controller) debugBinary(t binaryTarget, confirmed bool) {
 	c.mu.Lock()
 	defer c.notify()
 	defer c.mu.Unlock()
-	if c.closed || c.busy {
+	if c.refuseBusyLocked() {
 		return
 	}
 	if statErr != nil {

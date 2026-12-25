@@ -18,6 +18,16 @@ func TestParseQuotedList(t *testing.T) {
 	}
 }
 
+// The read at every stop must name its registers, and leave out the vector ones
+// that GDB is slow to format.
+func TestScalarRegsCommand(t *testing.T) {
+	names := []string{"rax", "", "ymm0", "eflags", "xmm0", "zmm0", "mxcsr", "ymm0h", "k0"}
+	want := "-data-list-register-values --skip-unavailable x 0 3 6"
+	if got := scalarRegsCommand(names); got != want {
+		t.Errorf("scalarRegsCommand = %q, want %q", got, want)
+	}
+}
+
 func TestParseRegisterValues(t *testing.T) {
 	names := []string{"rax", "rbx", "", "rcx", "eflags"}
 	line := `^done,register-values=[{number="0",value="0x0"},{number="1",value="0x1234abcd"},{number="2",value="0xff"},{number="3",value="0x5"},{number="4",value="0x246"},{number="99",value="0x1"}]`
@@ -169,6 +179,7 @@ func TestStartupCommands(t *testing.T) {
 		"-gdb-set style enabled off",
 		"-gdb-set debuginfod enabled off",
 		"-gdb-set print repeats 0",
+		"-gdb-set print raw-values on",
 		"-gdb-set confirm off",
 		"-gdb-set pagination off",
 		"-gdb-set disassembly-flavor intel",

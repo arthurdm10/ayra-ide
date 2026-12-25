@@ -1,0 +1,9 @@
+{
+  "assembler": "gas",
+  "entry_file": "main.s",
+  "args": [
+    "12",
+    "-7",
+    "30"
+  ]
+}

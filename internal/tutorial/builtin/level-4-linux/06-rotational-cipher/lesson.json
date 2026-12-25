@@ -1,0 +1,57 @@
+{
+  "id": "rotational-cipher",
+  "title": "Practice: Rotational cipher",
+  "summary": "Shift the letters of a text of any length.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Move the alphabet",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@cipher"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "tests",
+      "title": "Run the tests",
+      "body_file": "steps/02-tests.md",
+      "highlights": [
+        {
+          "marker": "@cipher"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all 14 texts",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Start from the loop in \"Reading input\". Replace the part that counts lines with one that changes each byte.",
+        "For a small letter: subtract 'a', add the key, subtract 26 if the result is 26 or more, and add 'a' again.",
+        "Capitals work the same way from the letter A. A function that gets the character and the key and returns the new character keeps the loop short."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: rotational-cipher",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/rotational-cipher",
+      "archived": "https://web.archive.org/web/20240908081021/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/rotational-cipher",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task and eleven of the test cases.",
+      "adapted": true
+    }
+  ]
+}

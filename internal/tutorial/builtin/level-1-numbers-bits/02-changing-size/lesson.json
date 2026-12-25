@@ -114,7 +114,7 @@
             "prompt": "The byte in memory is -5. What will rax hold after movsx rax, byte ptr [rip + small] runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -5 (0xfffffffffffffffb). The top bit of 0xfb is 1, so all the new bits are 1. The value above is the same 64 bits read as unsigned."
+            "explain": "rax is -5 (0xfffffffffffffffb). The top bit of 0xfb is 1, so all the new bits are 1."
           }
         },
         {
@@ -152,7 +152,7 @@
             "prompt": "What will rax hold after movsxd rax, eax runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -5 again, shown above as unsigned. movsxd copied the top bit of eax, which is 1, into the upper 32 bits."
+            "explain": "rax is -5 again. movsxd copied the top bit of eax, which is 1, into the upper 32 bits."
           }
         }
       ],

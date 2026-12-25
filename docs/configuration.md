@@ -165,9 +165,9 @@ Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboa
 | Key | Type | Default | Valid Values / Bounds | Description |
 | --- | --- | --- | --- | --- |
 | `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"`, `"clang"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). |
-| `run_timeout_sec` | `int` | `5` | `[0, 120]` | Maximum execution time in seconds for assembled programs launched via Run. It also limits a Record and Replay recording, typing time included. `0` means no limit, so a program waiting for input is not killed; Stop ends it, and Interrupt sends `Ctrl+C`. |
+| `run_timeout_sec` | `int` | `5` | `[0, 120]` | Processor time in seconds that a program started with Run may use. It ends an endless loop; time a program spends waiting, for input or in a sleep, does not count. `0` means no limit. Stop ends a program at any time, and Interrupt sends `Ctrl+C`. A Record and Replay recording and each testcase are limited by elapsed time instead, typing included. |
 
-Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. Set `run_timeout_sec` to `0` for programs that wait for input.
+Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. A program can wait for input as long as it likes; Stop ends it.
 
 ### `editor`
 
@@ -270,11 +270,11 @@ Both files define the same 5 macros (guarded to emit helpers once per assembly u
 
 | Macro | Behavior | Register / Flag Preservation |
 | --- | --- | --- |
-| `PRINT_DEC reg` | Writes signed 64-bit decimal value of `reg` to stdout (no newline). | Preserves all GPRs and `RFLAGS`. |
-| `PRINT_HEX reg` | Writes `0x`-prefixed 16-digit uppercase hex value of `reg`. | Preserves all GPRs and `RFLAGS`. |
-| `PRINT_STRING label` | Writes NUL-terminated string at `label` to stdout. | Preserves all GPRs and `RFLAGS`. |
-| `GET_DEC reg` | Reads optional whitespace, optional `+`/`-`, and decimal digits from stdin (1 byte per `read` syscall) into `reg`. | Preserves all other GPRs and `RFLAGS`. |
-| `NEWLINE` | Writes `\n` to stdout. | Preserves all GPRs and `RFLAGS`. |
+| `PRINT_DEC reg` | Writes signed 64-bit decimal value of `reg` to stdout (no newline). | Preserves all GPRs and the arithmetic flags. |
+| `PRINT_HEX reg` | Writes `0x`-prefixed 16-digit uppercase hex value of `reg`. | Preserves all GPRs and the arithmetic flags. |
+| `PRINT_STRING label` | Writes NUL-terminated string at `label` to stdout. | Preserves all GPRs and the arithmetic flags. |
+| `GET_DEC reg` | Reads optional whitespace, optional `+`/`-`, and decimal digits from stdin (1 byte per `read` syscall) into `reg`. | Preserves all other GPRs and the arithmetic flags. |
+| `NEWLINE` | Writes `\n` to stdout. | Preserves all GPRs and the arithmetic flags. |
 
 ## Session Persistence & CLI Startup
 

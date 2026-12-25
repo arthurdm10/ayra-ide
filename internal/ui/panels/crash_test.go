@@ -32,6 +32,7 @@ func TestCrashLabel(t *testing.T) {
 	}{
 		"replay, address unknown": {debug.CrashInfo{Signal: "SIGSEGV"}, "SIGSEGV"},
 		"live null dereference":   {debug.CrashInfo{Signal: "SIGSEGV", Code: 1, CodeName: "SEGV_MAPERR"}, "SIGSEGV / SEGV_MAPERR @ 0x0"},
+		"kernel, no address":      {debug.CrashInfo{Signal: "SIGSEGV", Code: 0x80, CodeName: "SI_KERNEL"}, "SIGSEGV / SI_KERNEL"},
 		"fault address":           {debug.CrashInfo{Signal: "SIGBUS", FaultAddr: 0x10}, "SIGBUS @ 0x10"},
 	} {
 		if got := crashLabel(&tc.cr); got != tc.want {

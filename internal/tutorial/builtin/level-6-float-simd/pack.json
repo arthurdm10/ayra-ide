@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "float-simd",
+  "title": "Floating point and SIMD",
+  "lessons": [
+    "01-fractions",
+    "02-comparing",
+    "03-four-at-once",
+    "04-sixteen-bytes",
+    "05-darts",
+    "06-space-age",
+    "07-hamming"
+  ]
+}

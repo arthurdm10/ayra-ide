@@ -66,7 +66,7 @@ func TestLaunchBreakpoints(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := launchBreakpoints(tt.bps, tt.builtID, tt.builtPath, root)
+			got := launchBreakpoints(tt.bps, sameLine, tt.builtID, tt.builtPath, root)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("launchBreakpoints() = %v, want %v", got, tt.want)
 			}
@@ -110,7 +110,7 @@ func TestLaunchBreakpointsCopiesOptions(t *testing.T) {
 	bps := map[string]map[int]BreakpointOptions{"main.s": {
 		4: {Disabled: true, Condition: "$rcx == 2", IgnoreCount: 3, LogMessage: "n={$rax}"},
 	}}
-	got := launchBreakpoints(bps, "main.s", "/tmp/x/main.s", "/ws")
+	got := launchBreakpoints(bps, sameLine, "main.s", "/tmp/x/main.s", "/ws")
 	want := []debug.Breakpoint{{File: "/tmp/x/main.s", Line: 4, Disabled: true, Condition: "$rcx == 2", IgnoreCount: 3, LogMessage: "n={$rax}"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("launchBreakpoints() = %+v, want %+v", got, want)
@@ -298,3 +298,5 @@ func TestCheckBreakpointLive(t *testing.T) {
 		}
 	})
 }
+
+func sameLine(_ string, line int) int { return line }

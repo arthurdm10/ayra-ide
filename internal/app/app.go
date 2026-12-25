@@ -301,8 +301,11 @@ type Controller struct {
 	debugBuiltID   string
 	debugBuiltPath string
 	debugRoot      string
-	bpSyncMu       sync.Mutex // orders breakpoint updates sent to the engine
-	watchSyncMu    sync.Mutex // makes reading the engine's watchpoint list and storing it one step; taken before mu
+	// builtLines maps the lines of documents edited since the last debug start
+	// to the lines that were built; see builtLineLocked.
+	builtLines  map[string][]int // document -> built line of each line, 0 for an added one
+	bpSyncMu    sync.Mutex       // orders breakpoint updates sent to the engine
+	watchSyncMu sync.Mutex       // makes reading the engine's watchpoint list and storing it one step; taken before mu
 
 	// console is the terminal of the live Run or Debug session, where
 	// console input goes. While runCancel is non-nil it belongs to the Run or
@@ -821,6 +824,16 @@ func (c *Controller) currentAssemblerLocked() toolchain.Kind {
 		return toolchain.KindGAS
 	}
 	return c.assemblerList[c.assemblerIdx]
+}
+
+// refuseBusyLocked reports whether a new background operation has to be refused.
+// Most operations end by themselves soon, but a program can wait for input
+// forever, so the log then says how to end it.
+func (c *Controller) refuseBusyLocked() bool {
+	if c.runCancel != nil && !c.closed {
+		c.appendLogLocked("[run] a program is still running: type the input it waits for, or press Stop (Shift+F5)")
+	}
+	return c.closed || c.busy
 }
 
 func (c *Controller) finishBusy() {

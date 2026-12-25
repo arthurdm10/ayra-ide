@@ -1,0 +1,59 @@
+{
+  "id": "a-word",
+  "title": "Puzzle: A word",
+  "summary": "Read a loop that checks a text letter by letter.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Five letters",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@accepts"
+        },
+        {
+          "marker": "@answer"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Try your word",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@answer"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the word is accepted",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The first letter is combined with 1, the second with 2, and so on up to 5.",
+        "xor undoes itself, so your letter is the letter of key xor its position, counted from 1.",
+        "s is 115, and 115 xor 1 is 114, which is r."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "SETcc: Set Byte on Condition (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/setcc",
+      "archived": "https://web.archive.org/web/20261224114233/https://www.felixcloutier.com/x86/setcc",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "How sete turns the last comparison into 0 or 1."
+    }
+  ]
+}

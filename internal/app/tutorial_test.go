@@ -316,6 +316,41 @@ func TestLessonBuildTicksObjective(t *testing.T) {
 	})
 }
 
+// A saved file is built from disk, without its text in the build request.
+func TestLessonSourceChecksReadSavedFile(t *testing.T) {
+	for _, tc := range []struct {
+		pack, lesson, objective string
+		step                    int
+		added                   string
+		want                    bool
+	}{
+		{"float-simd", "four-at-once", "paddd", 3, "paddd xmm0, xmm1", true},
+		{"compiled-code", "no-div", "no-div", 3, "div rcx", false},
+	} {
+		t.Run(tc.lesson, func(t *testing.T) {
+			dir := t.TempDir()
+			ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "progress.json"), 0, &fakeDebugEngine{available: true})
+			startLessonAndWait(t, ctrl, tc.pack, tc.lesson, "gas")
+			ctrl.LessonGoto(tc.step)
+
+			s := ctrl.Snapshot()
+			ctrl.UpdateTabContent(s.ActiveTabID, s.ActiveContent+"\n    "+tc.added+"\n")
+			if err := ctrl.SaveActiveTab(); err != nil {
+				t.Fatal(err)
+			}
+			ctrl.RunBuildAndExec("")
+			waitUntil(t, 2*time.Second, "program finished", func() bool {
+				s := ctrl.Snapshot()
+				return !s.Busy && strings.Contains(strings.Join(s.Logs, "\n"), "exit code")
+			})
+			o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, tc.objective)
+			if !ok || o.Passed != tc.want {
+				t.Errorf("%s with %q in the saved file = %+v (%v), want passed %v", tc.objective, tc.added, o, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestLessonTestsBuildEntryFile(t *testing.T) {
 	dir := t.TempDir()
 	lessonsDir := filepath.Join(dir, "lessons")

@@ -251,7 +251,7 @@ func (c *Controller) stageBuildAnalysis(plan buildPlan, br *toolchain.BuildResul
 	if b.err == nil {
 		b.path, b.err = copyToDir(dir, br.BinaryPath)
 	}
-	if lang.DetectSyntaxFlavor(debugSyntaxSource(plan.Req.Source, br.SourcePath), string(br.Assembler)) == lang.SyntaxIntel {
+	if lang.DetectSyntaxFlavor(builtSourceText(plan.Req.Source, br.SourcePath), string(br.Assembler)) == lang.SyntaxIntel {
 		b.syntax = "intel"
 	}
 	return b

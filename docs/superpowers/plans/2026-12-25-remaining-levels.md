@@ -135,8 +135,8 @@ System V x86-64 ABI, Intel manual, GAS manual, Linux man-pages and the kernel's 
 Each level is finished, checked and shown before the next one starts.
 
 - [x] **Level 3.** a. Grading test follows `.asmide.json`. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 19. f. Final checks.
-- [ ] **Level 4.** a. Negative predictions. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 20. f. Final checks.
-- [ ] **Level 5.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Puzzles 5 to 7. d. Docs and Milestone 21. e. Final checks.
-- [ ] **Level 6.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Practice 5 to 7. d. Docs and Milestone 22. e. Final checks.
+- [x] **Level 4.** a. Negative predictions. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 20. f. Final checks.
+- [x] **Level 5.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Puzzles 5 to 7. d. Docs and Milestone 21. e. Final checks.
+- [x] **Level 6.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Practice 5 to 7. d. Docs and Milestone 22. e. Final checks.
 
 Programs and tests come before text. For each program, the mistakes a learner is likely to make are run as well, and a mistake that passes every test means the test data is improved. Final checks are the parts of `make ci`, `make check-links`, and one lesson and one exercise completed by hand in the app.

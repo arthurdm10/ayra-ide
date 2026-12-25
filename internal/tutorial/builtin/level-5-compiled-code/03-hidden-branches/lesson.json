@@ -1,0 +1,161 @@
+{
+  "id": "hidden-branches",
+  "title": "Hidden branches",
+  "summary": "Recognise an if without a jump and a switch that jumps through a table.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "no-jump",
+      "title": "A choice without a jump",
+      "body_file": "steps/01-no-jump.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cmov"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "table",
+      "title": "One jump, many targets",
+      "body_file": "steps/02-table.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@cmov"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@jump"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@table"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "cmov",
+          "label": "Predict what cmovle leaves in rax",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@cmov"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@cmov-done"
+            },
+            "prompt": "What will rax hold after this line?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 50. 70 is not less than or equal to 50, so nothing was moved and rax kept the limit."
+          }
+        },
+        {
+          "id": "jump",
+          "label": "Predict the result of the switch",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@jump"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@pick-done"
+            },
+            "prompt": "What will rax hold when pick returns?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 18. Entry 2 is block_e, which computes a - b."
+          }
+        }
+      ],
+      "hints": [
+        "Compare 70 with 50. Would jle jump?",
+        "The entries are number 0, 1, 2 and so on from the top. Entry 2 is the third line of the table."
+      ]
+    },
+    {
+      "id": "range-check",
+      "title": "A jump into nowhere",
+      "body_file": "steps/03-range-check.md",
+      "highlights": [
+        {
+          "marker": "@hours-jump"
+        },
+        {
+          "marker": "@closed"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "closed",
+          "label": "Reach @closed with 9 in rdi",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@closed"
+            },
+            "expr": "$rdi == 9"
+          }
+        }
+      ],
+      "hints": [
+        "The last valid day is 3.",
+        "Write cmp rdi, 3 and ja closed above the jmp."
+      ]
+    },
+    {
+      "id": "apply",
+      "title": "Build a table",
+      "body_file": "steps/04-apply.md",
+      "highlights": [
+        {
+          "marker": "@apply"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all nine codes",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The table has six entries, for the codes 0 to 5.",
+        "Start apply with cmp rdi, 5, then ja to the default, then jmp [apply_table + rdi*8].",
+        "To compute -x, use mov rax, rsi and neg rax."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "CMOVcc: Conditional Move (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cmovcc",
+      "archived": "https://web.archive.org/web/20261005040252/https://www.felixcloutier.com/x86/cmovcc",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "When cmov moves and that it leaves the flags alone."
+    },
+    {
+      "title": "JMP: Jump (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/jmp",
+      "archived": "https://web.archive.org/web/20261128050405/https://www.felixcloutier.com/x86/jmp",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "A jump to an address read from memory."
+    }
+  ]
+}

@@ -236,6 +236,19 @@ Depends only on Milestone 17. Plan: [2026-12-24-memory-and-data.md](../plans/202
 Depends only on Milestone 18. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md), which also covers the three levels that follow.
 * **A fourth lesson pack:** four small lessons on stack frames, saved registers, recursion and calling C, then three practice exercises adapted from Exercism.
 
+### Milestone 20: Talking to Linux `[complete 2026-12-25]`
+Depends only on Milestone 19. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md).
+* **A fifth lesson pack:** four small lessons on the results of system calls, reading input, files and program arguments, then three practice exercises adapted from Exercism, in which the learner writes the whole program.
+* **Two fixes found on the way:** negative predictions are shown as negative numbers, and Continue works after stepping over an `io64` macro.
+
+### Milestone 21: Reading compiled code `[complete 2026-12-25]`
+Depends only on Milestone 20. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md).
+* **A sixth lesson pack:** four small lessons on `-O0` and `-O2` output, AT&T syntax, conditional moves and jump tables, and division without `div`, then three puzzles whose accepted input the learner works out from compiled code.
+
+### Milestone 22: Floating point and SIMD `[complete 2026-12-25]`
+Depends only on Milestone 21. Plan: [2026-12-25-remaining-levels.md](../plans/2026-12-25-remaining-levels.md), which this completes.
+* **A seventh lesson pack:** four small lessons on doubles and conversions, comparing doubles, four integers at once, and comparing 16 bytes of text, then three practice exercises adapted from Exercism. Only SSE and SSE2 instructions, so every x86-64 processor can run them.
+
 ---
 
 ## Parked

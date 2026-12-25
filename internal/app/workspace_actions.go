@@ -25,9 +25,10 @@ import (
 // task is busy.
 func (c *Controller) CycleAssembler() (toolchain.Kind, bool) {
 	c.mu.Lock()
-	if c.closed || c.busy || len(c.assemblerList) <= 1 {
+	if len(c.assemblerList) <= 1 || c.refuseBusyLocked() {
 		cur := c.currentAssemblerLocked()
 		c.mu.Unlock()
+		c.notify()
 		return cur, false
 	}
 	prev := c.currentAssemblerLocked()
@@ -510,6 +511,10 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 		delete(c.breakpoints, oldID)
 		c.breakpoints[newID] = set
 	}
+	if lines, ok := c.builtLines[oldID]; ok {
+		delete(c.builtLines, oldID)
+		c.builtLines[newID] = lines
+	}
 	if c.debugBuiltID == oldID {
 		c.debugBuiltID = newID
 	}
@@ -651,6 +656,7 @@ func (c *Controller) CheckDisk() {
 		c.mu.Unlock()
 		return
 	}
+	before := c.ws.Tabs()
 	changes := c.ws.ApplyDiskProbes(probes)
 	if len(changes) == 0 {
 		c.mu.Unlock()
@@ -661,6 +667,10 @@ func (c *Controller) CheckDisk() {
 	for _, ch := range changes {
 		switch ch.Kind {
 		case workspace.DiskReloaded:
+			if i := slices.IndexFunc(before, func(d workspace.Document) bool { return d.ID == ch.ID }); i >= 0 {
+				after, _ := c.ws.DocumentByID(ch.ID)
+				c.linesEditedLocked(ch.ID, before[i].Content, after.Content)
+			}
 			if ch.ID == activeID {
 				c.docVersion++
 			}
@@ -726,6 +736,7 @@ func (c *Controller) UpdateTabContent(id, content string) {
 	}
 	wasDirty := doc.Dirty
 	c.ws.UpdateContent(id, content)
+	c.linesEditedLocked(id, doc.Content, content)
 	updated, _ := c.ws.DocumentByID(id)
 	dirtyFlipped := updated.Dirty != wasDirty
 	c.mu.Unlock()
@@ -745,6 +756,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	c.resetLangStateLocked()
 	clear(c.scratchLibc)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
+	c.builtLines = nil
 	c.trace = TraceState{}
 	c.diags = nil
 	c.diagCursor = -1

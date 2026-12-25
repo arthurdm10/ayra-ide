@@ -8,6 +8,7 @@ import (
 const (
 	segvMapErr     = 1
 	segvAccErr     = 2
+	siKernel       = 0x80 // general protection fault; si_addr is always 0
 	fpeIntDiv      = 1
 	fpeIntOvf      = 2
 	nullPageEnd    = 4096
@@ -114,6 +115,10 @@ func ExplainCrash(sig string, siCode int, faultAddr, rip uint64, insn string, ma
 				info.Summary = fmt.Sprintf("Memory permission fault at 0x%x", faultAddr)
 				info.Hint = "The operation is not permitted for the target memory page."
 			}
+		case siKernel:
+			info.CodeName = "SI_KERNEL"
+			info.Summary = "Memory access the CPU does not allow (it reports no address)"
+			info.Hint = "Check the memory operand: movdqa, movaps and SSE arithmetic need an address that is a multiple of 16. A 64-bit address outside the valid range, or a privileged instruction, also ends here."
 		default:
 			info.Summary = fmt.Sprintf("Segmentation fault (si_code=%d) at 0x%x", siCode, faultAddr)
 			info.Hint = "Inspect registers and memory operands on the faulting instruction."

@@ -1,0 +1,171 @@
+{
+  "id": "call-results",
+  "title": "When a call fails",
+  "summary": "Read the result of a system call, and end the program when something went wrong.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "results",
+      "title": "Linux always answers",
+      "body_file": "steps/01-results.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@good-write"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@bad-write"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-results",
+      "title": "Two writes, two results",
+      "body_file": "steps/02-predict-results.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@good-write"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@bad-write"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "good-write",
+          "label": "Predict the result of a good write",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@good-write"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@good-result"
+            },
+            "prompt": "What will rax hold after this write to descriptor 1?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 6: the five letters of ready and the newline. All of them were written."
+          }
+        },
+        {
+          "id": "bad-write",
+          "label": "Predict the result of a bad write",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@bad-write"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@bad-result"
+            },
+            "prompt": "What will rax hold after this write to descriptor 99?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -9, which is EBADF. Nothing was written, and the program went on to the next line."
+          }
+        }
+      ],
+      "hints": [
+        "write returns how many bytes it wrote.",
+        "The text has five letters and a newline. For the second call, look for \"bad descriptor\" in the table."
+      ]
+    },
+    {
+      "id": "silent",
+      "title": "A call that failed quietly",
+      "body_file": "steps/03-silent.md",
+      "highlights": [
+        {
+          "marker": "@title"
+        },
+        {
+          "marker": "@title-result"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "title-written",
+          "label": "Reach @title-result with 12 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@title-result"
+            },
+            "expr": "$rax == 12"
+          }
+        }
+      ],
+      "hints": [
+        "Compare how rsi is filled for the title with how it is filled for the other texts.",
+        "mov with square brackets loads what is stored at the address. lea gives the address itself.",
+        "The line should be lea rsi, [rip + title]."
+      ]
+    },
+    {
+      "id": "check",
+      "title": "Stop when something fails",
+      "body_file": "steps/04-check.md",
+      "highlights": [
+        {
+          "marker": "@check"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: two lines and exit code 1",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Compare rdi with 0. Return if it is 0 or more.",
+        "The signed jump for \"less than\" is jl. Let it jump to a label below the ret, where the exit call is.",
+        "At that label: mov rdi, 1, then mov rax, 60, then syscall."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "write(2): write to a file descriptor",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/write.2.html",
+      "archived": "https://web.archive.org/web/20261223054814/https://man7.org/linux/man-pages/man2/write.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The result of write and the reasons it can fail."
+    },
+    {
+      "title": "errno(3): number of last error",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/errno.3.html",
+      "archived": "https://web.archive.org/web/20261220043315/https://man7.org/linux/man-pages/man3/errno.3.html",
+      "license": "GPL-2.0-or-later",
+      "accessed": "2026-12-25",
+      "used_for": "The names and meanings of the error numbers."
+    },
+    {
+      "title": "Linux 64-bit system call numbers and entry vectors",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "archived": "https://web.archive.org/web/20261030102923/https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The numbers of write and exit."
+    }
+  ]
+}

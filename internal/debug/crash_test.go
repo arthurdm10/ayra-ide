@@ -40,6 +40,12 @@ func TestExplainCrash(t *testing.T) {
 		t.Fatalf("nullCrash = %+v", nullCrash)
 	}
 
+	// The CPU gives no address for a misaligned movdqa, so 0 is not a null pointer.
+	misaligned := ExplainCrash("SIGSEGV", 0x80, 0, 0x401000, "movdqa xmm0, [rdi]", maps)
+	if misaligned == nil || misaligned.CodeName != "SI_KERNEL" || strings.Contains(misaligned.Summary, "0x0") || !strings.Contains(misaligned.Hint, "multiple of 16") {
+		t.Fatalf("misaligned = %+v", misaligned)
+	}
+
 	// Stack overflow / guard page hint (just below [stack] start)
 	stackCrash := ExplainCrash("SIGSEGV", 1, 0x7ffffffddff0, 0x401000, "push rax", maps)
 	if stackCrash == nil || !strings.Contains(strings.ToLower(stackCrash.Hint), "stack") {

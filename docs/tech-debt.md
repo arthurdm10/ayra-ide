@@ -355,6 +355,20 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
+## Stepping over `popfq` leaves the trap flag set
+
+- **Where:** a debugged program's own `pushfq` or `popfq`, seen with GDB 18 on Linux 7.3. The `io64` macros avoid both instructions for this reason.
+- **What happens (Milestone 20):** after a single step over `popfq`, the trap flag stays set in the program, so `Continue` stops with `SIGTRAP` after every instruction.
+- **Ceiling:** a learner who writes `popfq` and steps over it has to restart the debug session. Programs that use only the `io64` macros are not affected.
+- **Upgrade path:** clear bit 8 of `$eflags` after a step over `popfq` or `iretq`, and in the value that a stepped `pushfq` leaves on the stack.
+
+## Lines edited in two places at once are one edit
+
+- **Where:** `diffLines` in `internal/app/line_edits.go`.
+- **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. One change of the text counts as one edit from its first to its last changed line.
+- **Ceiling:** when a file is reloaded from disk with lines added in two places, a breakpoint between them keeps its line number. Undo brings a deleted line back without its breakpoint.
+- **Upgrade path:** use a real line diff for changes that do not come from typing.
+
 ## The editor component comes from a fork
 
 - **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).

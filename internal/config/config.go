@@ -141,7 +141,7 @@ type AccessibilityConfig struct {
 // ToolchainConfig holds default assembler selection and program execution limits.
 type ToolchainConfig struct {
 	DefaultAssembler string `json:"default_assembler"`
-	RunTimeoutSec    int    `json:"run_timeout_sec"` // seconds a Run may execute; 0 = no limit
+	RunTimeoutSec    int    `json:"run_timeout_sec"` // processor seconds a Run may use; 0 = no limit
 }
 
 // EditorConfig controls indentation behavior in the assembly code editor.

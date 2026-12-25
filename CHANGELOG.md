@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Floating point and SIMD**, a seventh lesson pack in the Learn tab: "Numbers with a fraction", "Comparing decimals", "Four numbers at once" and "Comparing 16 bytes", then practice exercises on darts, ages on other planets and the Hamming distance of two DNA strands.
+- **Reading compiled code**, a sixth lesson pack in the Learn tab: "One function, two versions", "AT&T syntax", "Hidden branches" and "Division without div", then three puzzles in which you find the input that a compiled function accepts.
+- **Talking to Linux**, a fifth lesson pack in the Learn tab: "When a call fails", "Reading input", "Files" and "Program arguments", then three practice exercises adapted from Exercism: Two-fer, a rotational cipher and run-length encoding.
 - **Functions and the stack**, a fourth lesson pack in the Learn tab: "Room on the stack", "Keeping values across a call", "Functions that call themselves" and "Calling C", then three practice exercises adapted from Exercism: Armstrong numbers, matching brackets and filtering a list with a function.
 - **Memory and data**, a third lesson pack in the Learn tab, with "Walking an array", "Arithmetic with lea", "Text ends with a zero" and "Records and byte order", then three practice exercises adapted from Exercism: reversing a string, counting the letters of DNA and binary search.
 - **Numbers and bits**, a second lesson pack in the Learn tab: "Signed or unsigned?", "Changing size", "Masks and shifts" and "Division and rdx", then three practice exercises adapted from Exercism: leap year, counting 1 bits and Collatz steps. The lesson list now has a heading above each pack.
@@ -111,12 +114,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The debugger stops at the program entry point (`_start`) with GDB `starti`, so programs without a `main` start at their first instruction. GDB now runs over MI3 with asynchronous execution (`mi-async on`) instead of MI2.
 - The GDB integration tests pass on GDB 12.1 through 18.1 (Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and on programs built with NASM. Breakpoints inside `%include` files need NASM 2.16 or newer; NASM 2.15 writes no line table for them.
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
-- `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`), so a program waiting for input is not killed.
+- `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
 
 ### Removed
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The crash explanation of an SSE load from an address that is not a multiple of 16 names that cause. It used to say "Segmentation fault (si_code=128) at 0x0", an address that the program never used.
+- Lesson objectives such as "uses `imul`" or "uses no `div`" read the source of a saved file. After `Ctrl+S` they used to see an empty text, so the first kind never passed and the second kind always did.
+- Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
+- Stepping no longer gets slower during a long debug session. After 60 steps each one took about 0.4 seconds.
+- Run no longer ends a program while it waits for your input. `toolchain.run_timeout_sec` now limits the processor time a program uses, so the 5 seconds still end an endless loop. If you press Run, Debug or Run Tests while a program is still waiting, the Console says so and names the Stop key. Recordings and testcases keep their limit on elapsed time.
+- The `Step target` badge of a lesson no longer covers the buttons of the panel it marks, such as Zebra and Copy in the registers or Clear in the Console. It has a row of its own above the panel.
+- Breakpoints, the trace, the paused line and the marks beside the code stay on their instruction when you add or delete lines above them, also while a program is being debugged. They used to keep their line number. Deleting a line removes its breakpoint, and a breakpoint on a line you added while debugging works from the next start.
+- A negative prediction in a lesson is shown as you typed it. "You predicted 18446744073709551607" is now "You predicted -9".
 - Enter starts a new line after a word you have typed in full, such as the register in `push rbx`. The completion popup used to stay open there and take the first Enter. `Ctrl+Space` still opens it.
 - The completion popup no longer puts an instruction ahead of the register you are typing (`jrcxz` for `rcx`) on a line with other lines below it.
 - Typing a character or a string such as `'a'` or `"text"` no longer leaves an extra quote after it. The editor still closes brackets for you, but not quotes.

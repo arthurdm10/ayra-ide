@@ -71,7 +71,7 @@ func TestLearnHeadsEachPackOnce(t *testing.T) {
 			titles = append(titles, h)
 		}
 	}
-	if want := []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack"}; !slices.Equal(titles, want) {
+	if want := []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack", "Talking to Linux", "Reading compiled code", "Floating point and SIMD"}; !slices.Equal(titles, want) {
 		t.Errorf("headings = %q, want %q", titles, want)
 	}
 }

@@ -1,0 +1,56 @@
+{
+  "id": "four-in-one",
+  "title": "Puzzle: Four in one",
+  "summary": "Work out four small numbers that are packed into one.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "Four digits",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@accepts"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Try your digits",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@answer"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the number is accepted",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The first two conditions are a + b = 9 and a - b = 5.",
+        "a is 7 and b is 2. The third condition is c = a xor b.",
+        "The last condition is d * 3 = c + 1, with c = 5."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "SETcc: Set Byte on Condition (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/setcc",
+      "archived": "https://web.archive.org/web/20261224114233/https://www.felixcloutier.com/x86/setcc",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "How sete turns the last comparison into 0 or 1."
+    }
+  ]
+}

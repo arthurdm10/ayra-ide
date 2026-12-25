@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "linux",
+  "title": "Talking to Linux",
+  "lessons": [
+    "01-call-results",
+    "02-reading-input",
+    "03-files",
+    "04-arguments",
+    "05-two-fer",
+    "06-rotational-cipher",
+    "07-run-length"
+  ]
+}

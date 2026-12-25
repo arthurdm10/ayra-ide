@@ -1,0 +1,161 @@
+{
+  "id": "arguments",
+  "title": "Program arguments",
+  "summary": "Find the words given on the command line and turn text into a number.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "stack",
+      "title": "What a program starts with",
+      "body_file": "steps/01-stack.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@count"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@first-byte"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "look",
+      "title": "Look at the list",
+      "body_file": "steps/02-look.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@count"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@first-byte"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "argc",
+          "label": "Predict argc",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@count"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@counted"
+            },
+            "prompt": "The arguments are 12, -7 and 30. What will rbx hold?",
+            "answer": "value",
+            "expr": "$rbx",
+            "explain": "rbx is 4. The name of the program is counted as well."
+          }
+        },
+        {
+          "id": "first-byte",
+          "label": "Predict a byte of argv[1]",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@first-byte"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@first-byte-read"
+            },
+            "prompt": "What will ecx hold after this movzx?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "ecx is 49, the code of the character '1'. The 12 is text until a program turns it into a number."
+          }
+        }
+      ],
+      "hints": [
+        "Count argv[0] too.",
+        "argv[1] is the text 12. Its first character comes right after '0' in the table."
+      ]
+    },
+    {
+      "id": "skip-name",
+      "title": "One argument too many",
+      "body_file": "steps/03-skip-name.md",
+      "highlights": [
+        {
+          "marker": "@start-index"
+        },
+        {
+          "marker": "@listed"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "three-arguments",
+          "label": "Reach @listed with 3 in r14",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@listed"
+            },
+            "expr": "$r14 == 3 && $rbx == 4"
+          }
+        }
+      ],
+      "hints": [
+        "The index 0 stands for the name of the program.",
+        "rbx should start at 1. The end of the loop is already right, because argc counts the name too."
+      ]
+    },
+    {
+      "id": "parse",
+      "title": "Turn text into a number",
+      "body_file": "steps/04-parse.md",
+      "highlights": [
+        {
+          "marker": "@parse"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: the list, the sum and seven typed numbers",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Start with 0 in rax. Compare byte ptr [rdi] with '-', and if it matches, remember it in a register and add 1 to rdi.",
+        "In the loop: movzx ecx, byte ptr [rdi]. Leave if ecx is below '0' or above '9'. Otherwise subtract '0', multiply rax by 10 and add rcx.",
+        "After the loop, use neg rax if there was a minus sign."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "execve(2): execute program",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/execve.2.html",
+      "archived": "https://web.archive.org/web/20261220133439/https://man7.org/linux/man-pages/man2/execve.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "How arguments reach a new program, and what argv[0] is."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "What the stack holds when a program starts."
+    }
+  ]
+}

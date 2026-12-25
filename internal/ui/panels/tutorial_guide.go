@@ -1,18 +1,15 @@
 package panels
 
 import (
-	"image"
 	"strings"
 
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/tutorial"
 	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
 
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
+	"gioui.org/unit"
 	gvcolor "github.com/oligo/gvcode/color"
 	"github.com/oligo/gvcode/textstyle/decoration"
 )
@@ -134,20 +131,28 @@ func tutorialCalloutTarget(tut *app.TutorialState) (panelID, string, bool) {
 	}
 }
 
-func paintCalloutBadge(gtx layout.Context, th *uitheme.ResolvedTheme, size image.Point, text string) layout.Dimensions {
-	if size.X <= 0 || size.Y <= 0 || text == "" {
-		return layout.Dimensions{}
+// calloutStrip puts a row with the badge text above panel w, where it covers none
+// of the panel's buttons. The caller keeps the row while the panel holds the
+// focus: if it went away, a click would move the button from under the pointer.
+func (s *Shell) calloutStrip(text string, w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return fillMinRect(gtx, s.th.Palette.HeaderBg)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						gtx = fullWidth(gtx)
+						return layout.Inset{Top: unit.Dp(4), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return components.Pill(gtx, s.th, config.SectionMenu, text, s.th.Palette.Accent, s.th.Palette.Bg)
+							})
+						})
+					},
+				)
+			}),
+			layout.Flexed(1, w),
+		)
 	}
-	badgeGtx := gtx
-	badgeGtx.Constraints.Min = image.Point{}
-	badgeGtx.Constraints.Max = size
-	rec := op.Record(gtx.Ops)
-	dims := components.Pill(badgeGtx, th, config.SectionMenu, text, th.Palette.Accent, th.Palette.Bg)
-	call := rec.Stop()
-	x := max(size.X-dims.Size.X-gtx.Dp(6), 0)
-	y := gtx.Dp(4)
-	defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
-	defer clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
-	return dims
 }

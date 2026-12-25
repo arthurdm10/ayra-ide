@@ -21,12 +21,14 @@ import (
 // directory is always cleaned up when execution finishes. The program runs on
 // a pseudo-terminal: its output streams into the Console log as "│ " lines,
 // SendConsoleInput feeds its stdin, InterruptDebug sends it ^C, and StopDebug
-// ends it. toolchain.run_timeout_sec 0 means no time limit. Calls made while
+// ends it. toolchain.run_timeout_sec limits the processor time it uses, so a
+// program that waits for input is not ended; 0 means no limit. Calls made while
 // another background operation is in progress or after Close are ignored.
 func (c *Controller) RunBuildAndExec(src string) {
 	c.mu.Lock()
-	if c.closed || c.busy {
+	if c.refuseBusyLocked() {
 		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	c.busy = true
@@ -104,7 +106,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 		c.mu.Unlock()
 		c.notify()
 
-		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, plan.Args, plan.WorkDir, cs.slave, runTimeout)
+		rr, err := toolchain.RunConsole(runCtx, br.BinaryPath, plan.Args, plan.WorkDir, cs.slave, toolchain.RunLimit{CPU: runTimeout})
 		stopped := runCtx.Err() != nil
 		c.mu.Lock()
 		c.console = nil
@@ -130,7 +132,7 @@ func (c *Controller) RunBuildAndExec(src string) {
 
 		if rr.TimedOut {
 			c.setStatus(statusErr, fmt.Sprintf("Timed out (%v)", runTimeout))
-			c.AppendLog(fmt.Sprintf("[run] killed after %v timeout", runTimeout))
+			c.AppendLog(fmt.Sprintf("[run] stopped the program after %v of processor time: it may be in an endless loop (toolchain.run_timeout_sec; 0 = no limit)", runTimeout))
 			return
 		}
 

@@ -1,0 +1,66 @@
+{
+  "id": "space-age",
+  "title": "Practice: Space age",
+  "summary": "Work out how old someone is on another planet.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "task",
+      "title": "A year on Mars",
+      "body_file": "steps/01-task.md",
+      "highlights": [
+        {
+          "marker": "@age"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "check",
+      "title": "Try a planet",
+      "body_file": "steps/02-check.md",
+      "highlights": [
+        {
+          "marker": "@age"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all twelve ages",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Check the planet first. One unsigned comparison with 7 also catches the negative numbers.",
+        "Convert rsi with cvtsi2sd and divide by a constant 31557600.0 that you add to .rodata.",
+        "Load the address of years into a register with lea, and then divide by [rax + rdi*8]."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Exercism x86-64 assembly track: space-age",
+      "author": "Exercism and contributors",
+      "url": "https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/space-age",
+      "archived": "https://web.archive.org/web/20240907033719/https://github.com/exercism/x86-64-assembly/tree/main/exercises/practice/space-age",
+      "license": "MIT (see EXERCISM-LICENSE.txt)",
+      "accessed": "2026-12-25",
+      "used_for": "The task, the table and eight of the test cases, here with the age in hundredths.",
+      "adapted": true
+    },
+    {
+      "title": "CVTSI2SD: Convert Doubleword Integer to Scalar Double Precision Floating-Point Value (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/cvtsi2sd",
+      "archived": "https://web.archive.org/web/20260618165610/https://www.felixcloutier.com/x86/cvtsi2sd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Converting a 64-bit integer."
+    }
+  ]
+}

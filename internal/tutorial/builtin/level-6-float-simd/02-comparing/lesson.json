@@ -1,0 +1,155 @@
+{
+  "id": "comparing",
+  "title": "Comparing decimals",
+  "summary": "Find out why 0.1 + 0.2 is not 0.3, and which jumps work with doubles.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "nearly",
+      "title": "Nearly equal",
+      "body_file": "steps/01-nearly.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@before-je"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "flags",
+      "title": "Predict the flags",
+      "body_file": "steps/02-flags.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@before-je"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@flags"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "je",
+          "label": "Predict the jump after 0.1 + 0.2",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@before-je"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@equal"
+            },
+            "prompt": "xmm0 holds 0.1 + 0.2. Will the je on the next line be taken?",
+            "answer": "branch",
+            "explain": "The jump is not taken. The sum is 0.30000000000000004, and the number stored for 0.3 is slightly less than 0.3. They are neighbours, but they are not equal."
+          }
+        },
+        {
+          "id": "carry",
+          "label": "Predict CF after comisd",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@flags"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@flags-done"
+            },
+            "prompt": "xmm1 holds 2.5 and is compared with 4.0. What will CF be, 0 or 1?",
+            "answer": "value",
+            "expr": "$eflags & 1",
+            "explain": "CF is 1, because 2.5 is less than 4.0. ja would not jump here, and jb would."
+          }
+        }
+      ],
+      "hints": [
+        "Neither 0.1 nor 0.2 is stored exactly. The addition also rounds.",
+        "Look up a < b in the table on the previous page."
+      ]
+    },
+    {
+      "id": "larger",
+      "title": "The wrong jump",
+      "body_file": "steps/03-larger.md",
+      "highlights": [
+        {
+          "marker": "@larger"
+        },
+        {
+          "marker": "@first"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "larger",
+          "label": "Reach @first with 40 in rbx",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@first"
+            },
+            "expr": "$rbx == 40"
+          }
+        }
+      ],
+      "hints": [
+        "Which jump means greater for unsigned numbers?",
+        "The line should be ja keep."
+      ]
+    },
+    {
+      "id": "largest",
+      "title": "The largest of many",
+      "body_file": "steps/04-largest.md",
+      "highlights": [
+        {
+          "marker": "@largest"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all eight lists",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Load the first item into xmm0 and start the index at 1.",
+        "If xmm0 is above or equal to the item, jae skips the load. Otherwise movsd takes the new item."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "What Every Computer Scientist Should Know About Floating-Point Arithmetic",
+      "author": "David Goldberg",
+      "url": "https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html",
+      "archived": "https://web.archive.org/web/20261211112711/https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html",
+      "license": "Copyright 1991 Association for Computing Machinery, reprinted by permission",
+      "accessed": "2026-12-25",
+      "used_for": "Why 0.1 is not stored exactly, and why a sum is rounded."
+    },
+    {
+      "title": "COMISD: Compare Scalar Ordered Double Precision Floating-Point Values and Set EFLAGS (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/comisd",
+      "archived": "https://web.archive.org/web/20260916211814/https://www.felixcloutier.com/x86/comisd",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "The flags for greater, less and equal, and that OF and SF are set to 0."
+    }
+  ]
+}
