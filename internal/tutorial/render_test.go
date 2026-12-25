@@ -64,4 +64,9 @@ func TestFileRenamer(t *testing.T) {
 		assert.Equal(t, want, rename(in))
 	}
 	assert.Equal(t, "Open main.s.", fileRenamer(gas, gas)("Open main.s."))
+
+	// A later variant inherits the first one's other files, and one of those
+	// may share the stem: the C source next to the assembly.
+	gas.Files["main.c"], nasm.Files["main.c"] = nil, nil
+	assert.Equal(t, "main.asm and main.c", fileRenamer(gas, nasm)("main.s and main.c"))
 }

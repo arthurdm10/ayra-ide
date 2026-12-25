@@ -262,13 +262,15 @@ func TestParseBodyBlocksPicksTaggedFence(t *testing.T) {
 
 func TestParseBodyBlocksRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ md, want string }{
-		"gas without nasm":    {"```asm gas\nx\n```\n", "nasm"},
-		"nasm without gas":    {"```asm nasm\nx\n```\n", "gas"},
-		"wrong order":         {"```asm nasm\nx\n```\n\n```asm gas\ny\n```\n", "gas"},
-		"prose between":       {"```asm gas\nx\n```\n\nText.\n\n```asm nasm\ny\n```\n", "nasm"},
-		"different languages": {"```asm gas\nx\n```\n\n```text nasm\ny\n```\n", "text"},
-		"unknown tag":         {"```asm att\nx\n```\n", "att"},
-		"three words":         {"```asm gas extra\nx\n```\n", "extra"},
+		"gas without nasm":     {"```asm gas\nx\n```\n", "nasm"},
+		"nasm without gas":     {"```asm nasm\nx\n```\n", "gas"},
+		"wrong order":          {"```asm nasm\nx\n```\n\n```asm gas\ny\n```\n", "gas"},
+		"prose between":        {"```asm gas\nx\n```\n\nText.\n\n```asm nasm\ny\n```\n", "nasm"},
+		"different languages":  {"```asm gas\nx\n```\n\n```text nasm\ny\n```\n", "text"},
+		"unknown tag":          {"```asm att\nx\n```\n", "att"},
+		"three words":          {"```asm gas extra\nx\n```\n", "extra"},
+		"gas as the language":  {"```gas\nx\n```\n\n```nasm\ny\n```\n", "not a language"},
+		"nasm as the language": {"```nasm\ny\n```\n", "not a language"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseBodyBlocks(tc.md, "gas")
@@ -512,7 +514,7 @@ func TestLoadRejects(t *testing.T) {
 			mutate: func(fs fstest.MapFS) {
 				fs["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("Text after a {{gas:#}} {{nasm:;}}.\n")}
 			},
-			wantFile: "lesson.json", wantField: "steps[0]",
+			wantFile: "lesson.json", wantField: "body_file steps/01.md: unpaired marker",
 		},
 		{
 			name: "marker without its partner in a label",
@@ -531,6 +533,31 @@ func TestLoadRejects(t *testing.T) {
 			wantFile: "lesson.json", wantField: "summary",
 		},
 		{
+			name: "marker in a source title",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"title": "Ref"`, `"title": "{{gas:GAS}}{{nasm:NASM}} manual"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "/sources/0/title: \"{{gas:GAS}}{{nasm:NASM}} manual\" takes no marker",
+		},
+		{
+			name: "marker in a mnemonic",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `{"kind": "builds"}`, `{"kind": "source_uses", "mnemonic": "{{gas:movabs}}{{nasm:mov}}"}`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "/steps/0/objectives/0/check/mnemonic: \"{{gas:movabs}}{{nasm:mov}}\" takes no marker",
+		},
+		{
+			name: "marker in the pack title",
+			mutate: func(fs fstest.MapFS) {
+				fs["builtin/demo/pack.json"] = &fstest.MapFile{Data: []byte(`{
+					"schema_version": 1, "id": "demo", "title": "{{gas:GAS}}{{nasm:NASM}} demo", "lessons": ["01-hello"]
+				}`)}
+			},
+			wantFile: "pack.json", wantField: "/title: \"{{gas:GAS}}{{nasm:NASM}} demo\" takes no marker",
+		},
+		{
 			name: "source for an unknown syntax",
 			mutate: func(fs fstest.MapFS) {
 				const p = "builtin/demo/01-hello/lesson.json"
@@ -543,7 +570,7 @@ func TestLoadRejects(t *testing.T) {
 			mutate: func(fs fstest.MapFS) {
 				fs["builtin/demo/01-hello/steps/01.md"] = &fstest.MapFile{Data: []byte("```asm gas\nmov rax, 60\n```\n")}
 			},
-			wantFile: "lesson.json", wantField: "body_file",
+			wantFile: "lesson.json", wantField: "body_file steps/01.md: ",
 		},
 		{
 			name: "bad schema_version",

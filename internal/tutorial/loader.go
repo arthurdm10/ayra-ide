@@ -1,10 +1,14 @@
 package tutorial
 
 import (
+	"bytes"
 	"cmp"
 	"embed"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -74,7 +78,33 @@ func loadPack(fsys fs.FS, packPath string) (Pack, error) {
 	if len(p.Lessons) == 0 {
 		return Pack{}, fmt.Errorf("%s: lessons: must not be empty", packPath)
 	}
-	return p, nil
+	return p, strayBraces(packPath, p)
+}
+
+// strayBraces rejects double braces in any string of v as JSON holds it. By
+// the time the loader asks, it has rendered every text that takes a marker,
+// so what is left would reach the screen, or a check, as typed.
+func strayBraces(file string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if tok.Kind() != '"' {
+			continue
+		}
+		if s := tok.String(); strings.Contains(s, "{{") || strings.Contains(s, "}}") {
+			return fmt.Errorf("%s: %s: %q takes no marker", file, dec.StackPointer(), s)
+		}
+	}
 }
 
 func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error) {
@@ -96,13 +126,6 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 	}
 	if strings.TrimSpace(l.Title) == "" {
 		return Lesson{}, fmt.Errorf("%s: title: must not be empty", lessonPath)
-	}
-	// Nothing renders the title or the summary, so a marker there would reach
-	// the screen as typed.
-	for _, f := range [][2]string{{"title", l.Title}, {"summary", l.Summary}} {
-		if strings.Contains(f[1], "{{") || strings.Contains(f[1], "}}") {
-			return Lesson{}, fmt.Errorf("%s: %s: has one wording for every syntax, so it takes no marker", lessonPath, f[0])
-		}
 	}
 	switch l.Difficulty {
 	case "beginner", "intermediate", "advanced":
@@ -131,6 +154,11 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 			return s.Syntax != "" && s.Syntax != v.Syntax
 		})
 		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v)); err != nil {
+			return Lesson{}, err
+		}
+		shown := l
+		shown.Steps, shown.Sources = v.Steps, v.Sources
+		if err := strayBraces(lessonPath, shown); err != nil {
 			return Lesson{}, err
 		}
 	}
@@ -181,10 +209,10 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		body := string(bodyBytes)
 		reword(&body)
 		if markerErr != nil {
-			return nil, fmt.Errorf("%s: steps[%d]: %w", lessonPath, i, markerErr)
+			return nil, fmt.Errorf("%s: steps[%d].body_file %s: %w", lessonPath, i, s.BodyFile, markerErr)
 		}
 		if s.Body, err = parseBodyBlocks(body, v.Syntax); err != nil {
-			return nil, fmt.Errorf("%s: steps[%d].body_file: %w", lessonPath, i, err)
+			return nil, fmt.Errorf("%s: steps[%d].body_file %s: %w", lessonPath, i, s.BodyFile, err)
 		}
 		reword(&s.Title)
 		s.Hints = slices.Clone(s.Hints)
@@ -500,6 +528,10 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 			}
 			if len(words) > 2 {
 				return nil, fmt.Errorf("fence %q: unexpected word %q", info, words[2])
+			}
+			// Read as a language, it would show the block to both syntaxes.
+			if lang == "gas" || lang == "nasm" {
+				return nil, fmt.Errorf("fence %q: %s is not a language; write it after one, as in \"asm %s\"", info, lang, lang)
 			}
 			if tag != "" && tag != "gas" && tag != "nasm" {
 				return nil, fmt.Errorf("fence %q: unknown tag %q (want gas or nasm)", info, tag)

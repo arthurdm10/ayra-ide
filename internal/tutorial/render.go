@@ -66,6 +66,9 @@ func clip(s string) string {
 // variant has them (main.s). A later variant holds the same program under
 // another extension (main.asm), found by its path without the extension.
 //
+// A file both variants hold under one name is not a partner: v inherits first's
+// other files, and one of them may share the path (main.c next to main.s).
+//
 // A name that no file of v matches, or more than one, is left alone, and so is
 // a name inside a longer word.
 func fileRenamer(first, v Variant) func(string) string {
@@ -78,6 +81,9 @@ func fileRenamer(first, v Variant) func(string) string {
 			}
 			var partners []string
 			for other := range v.Files {
+				if _, shared := first.Files[other]; shared {
+					continue
+				}
 				if strings.TrimSuffix(other, path.Ext(other)) == stem {
 					partners = append(partners, other)
 				}

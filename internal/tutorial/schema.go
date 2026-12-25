@@ -10,10 +10,13 @@
 // Lesson text is written once for both assemblers. Where the wording differs,
 // both versions sit next to each other:
 //
-//   - In prose and in lesson.json strings, {{gas:...}}{{nasm:...}} holds the two
-//     wordings. The halves are adjacent, in that order, and either may be empty.
+//   - {{gas:...}}{{nasm:...}} holds the two wordings. The halves are adjacent,
+//     in that order, and either may be empty. A page takes markers, and so do
+//     a step's title and hints and an objective's label, expr, prompt and
+//     explain. Every other string in lesson.json and pack.json rejects them.
 //   - A code block that differs is written twice: a fence tagged gas directly
-//     followed by one tagged nasm ("```asm gas", then "```asm nasm").
+//     followed by one tagged nasm in the same language ("```asm gas", then
+//     "```asm nasm"). The tag follows the language and never replaces it.
 //   - File names are written as GAS has them (main.s). The loader renames them
 //     to the file with the same stem in the other variant's folder.
 //   - A source in lesson.json with "syntax" set is listed for that assembler
