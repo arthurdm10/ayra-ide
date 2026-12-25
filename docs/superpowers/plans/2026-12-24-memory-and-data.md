@@ -50,7 +50,7 @@ Intel manual (addressing, `lea`, `bswap`, `movs` family), GAS manual (data direc
 
 ## Tasks
 
-- [ ] **1. Lessons 1 and 2.** Programs and tests first, then the text.
+- [x] **1. Lessons 1 and 2.** Programs and tests first, then the text.
 - [ ] **2. Lessons 3 and 4.**
 - [ ] **3. Practice 5 to 7**, with Exercism's cases and its MIT notice.
 - [ ] **4. Docs.** `docs/tutorials.md`, `README.md`, `CHANGELOG.md`, and a Milestone 18 entry in the roadmap.

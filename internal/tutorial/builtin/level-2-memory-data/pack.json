@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "memory-data",
+  "title": "Memory and data",
+  "lessons": [
+    "01-walking-array",
+    "02-lea-arithmetic"
+  ]
+}

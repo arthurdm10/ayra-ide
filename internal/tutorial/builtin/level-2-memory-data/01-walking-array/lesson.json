@@ -1,0 +1,256 @@
+{
+  "id": "walking-array",
+  "title": "Walking an array",
+  "summary": "Reach array items by index and by pointer, then fix a sum that reads the wrong ones and find the largest of a list.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "items",
+      "title": "One item after another",
+      "body_file": "steps/01-items.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@data"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "index",
+      "title": "Index and scale",
+      "body_file": "steps/02-index.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@index"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@scale8"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@load8"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "index",
+          "label": "Predict eax after [rbx + rcx*4]",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@index"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@scale8"
+            },
+            "prompt": "rcx is 1 and the array holds 5, 10, 15, 20. What will eax hold after mov eax, [rbx + rcx*4] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 10. The address is 1 * 4 = 4 bytes past the start, and that is where numbers[1] is."
+          }
+        },
+        {
+          "id": "scale8",
+          "label": "Predict eax after [rbx + rcx*8]",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@scale8"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@load8"
+            },
+            "prompt": "rcx is still 1. What will eax hold after mov eax, [rbx + rcx*8] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 15. The address is 8 bytes past the start, which is two items of 4 bytes. The wrong scale skipped numbers[1]."
+          }
+        },
+        {
+          "id": "load8",
+          "label": "Predict rax after an 8-byte load",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@load8"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@step"
+            },
+            "prompt": "What will rax hold after mov rax, [rbx + rcx*4] runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0xf0000000a. The load took two items at once: 10 (0xa) in the lower half and 15 (0xf) in the upper half."
+          }
+        }
+      ],
+      "hints": [
+        "Multiply rcx by the scale to get the distance from the start in bytes. Items start at 0, 4, 8 and 12.",
+        "The third load starts at numbers[1] and also covers numbers[2]. The item at the lower address goes in the lower half.",
+        "The answers are 10, then 15, then 0x0000000f0000000a."
+      ]
+    },
+    {
+      "id": "pointer",
+      "title": "Move the pointer",
+      "body_file": "steps/03-pointer.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@step"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@pointer"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@left"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "pointer",
+          "label": "Predict eax after the pointer moved twice",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@pointer"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@left"
+            },
+            "prompt": "rbx started at the first item and moved 4 bytes twice. What will eax hold after mov eax, [rbx] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 15. rbx is 8 bytes past the start, the address of numbers[2]."
+          }
+        },
+        {
+          "id": "left",
+          "label": "Predict the distance to the end",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@left"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "rdx holds the address just after the array. What will it hold after sub rdx, rbx runs?",
+            "answer": "value",
+            "expr": "$rdx",
+            "explain": "rdx is 8. The array is 16 bytes long and rbx is 8 bytes into it, so two items of 4 bytes are left."
+          }
+        }
+      ],
+      "hints": [
+        "Each add moves the pointer one item, because an item is 4 bytes.",
+        "The whole array is 16 bytes. How far into it is rbx?",
+        "The answers are 15 and 8."
+      ]
+    },
+    {
+      "id": "scale",
+      "title": "Fix the sum of steps",
+      "body_file": "steps/04-scale.md",
+      "highlights": [
+        {
+          "marker": "@load"
+        },
+        {
+          "marker": "@add"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "sum-fixed",
+          "label": "Reach the end of sum with 26500 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@sum-done"
+            },
+            "expr": "$rax == 26500"
+          }
+        }
+      ],
+      "hints": [
+        "How many bytes does each .int take, and how many does the loop move for each count of rcx?",
+        "The scale in the address must be the size of one item.",
+        "On the line tagged @load, change rcx*8 to rcx*4."
+      ]
+    },
+    {
+      "id": "largest",
+      "title": "Find the warmest night",
+      "body_file": "steps/05-largest.md",
+      "highlights": [
+        {
+          "marker": "@largest"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "totals",
+          "label": "Run Tests passes: the results are 26500 and -7",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Load the first item into rax before the loop. Then work out the end address and keep it in a register.",
+        "In the loop, add 4 to rdi and compare it with the end address. If they are equal you are done. Otherwise load the item into rdx and compare it with rax.",
+        "The end address is lea rsi, [rdi + rsi*4]. After cmp rdx, rax, a jle back to the top of the loop skips the items that are not larger."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "Base, index, scale and displacement as the parts of an address, and scaling an index by the item size (3.7.5)."
+    },
+    {
+      "title": "Using as: Memory References",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/i386_002dMemory.html",
+      "archived": "https://web.archive.org/web/20261103122232/https://sourceware.org/binutils/docs/as/i386_002dMemory.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-24",
+      "used_for": "The [base + index*scale + disp] form in Intel syntax and the four scales."
+    },
+    {
+      "title": "Using as: .int expressions",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/Int.html",
+      "archived": "https://web.archive.org/web/20261001112608/https://sourceware.org/binutils/docs/as/Int.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-24",
+      "used_for": "The .int directive."
+    }
+  ]
+}

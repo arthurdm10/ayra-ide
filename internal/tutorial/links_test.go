@@ -5,6 +5,7 @@ package tutorial
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -19,18 +20,12 @@ func TestLessonLinks(t *testing.T) {
 		t.Fatalf("LoadEmbedded: %v", err)
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
-	seen := make(map[string]bool)
-
 	check := func(lessonID, rawURL string) {
-		if rawURL == "" || seen[rawURL] {
-			return
-		}
-		seen[rawURL] = true
 		if reason, ok := linkAllowlist[rawURL]; ok {
 			t.Logf("allowlisted %s (%s): %s", lessonID, rawURL, reason)
 			return
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
@@ -39,6 +34,12 @@ func TestLessonLinks(t *testing.T) {
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; link-check)")
 		resp, err := client.Do(req)
+		if err == nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+			// The site is busy, which says nothing about the page.
+			_ = resp.Body.Close()
+			time.Sleep(5 * time.Second)
+			resp, err = client.Do(req)
+		}
 		if err != nil {
 			t.Errorf("%s: %s: request failed: %v", lessonID, rawURL, err)
 			return
@@ -49,10 +50,25 @@ func TestLessonLinks(t *testing.T) {
 		}
 	}
 
+	// Most of the links are on one site, web.archive.org, so few at a time.
+	slots := make(chan struct{}, 4)
+	seen := make(map[string]bool)
+	var wg sync.WaitGroup
 	for _, l := range lessons {
 		for _, s := range l.Sources {
-			check(l.ID, s.URL)
-			check(l.ID, s.Archived)
+			for _, u := range []string{s.URL, s.Archived} {
+				if u == "" || seen[u] {
+					continue
+				}
+				seen[u] = true
+				slots <- struct{}{}
+				wg.Go(func() {
+					defer func() { <-slots }()
+					check(l.ID, u)
+				})
+			}
 		}
 	}
+	wg.Wait()
+	t.Logf("checked %d links", len(seen))
 }
