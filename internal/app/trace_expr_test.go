@@ -2,8 +2,10 @@ package app
 
 import (
 	"slices"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseTraceColumns(t *testing.T) {
@@ -48,9 +50,7 @@ func TestParseTraceColumns(t *testing.T) {
 			t.Errorf("ParseTraceColumns(%q) = %+v, %v", tc.in, got, err)
 			continue
 		}
-		if want := (TraceColumn{Text: tc.in, Expr: tc.expr, Bits: tc.bits}); got[0] != want {
-			t.Errorf("ParseTraceColumns(%q) = %+v, want %+v", tc.in, got[0], want)
-		}
+		assert.Equal(t, (TraceColumn{Text: tc.in, Expr: tc.expr, Bits: tc.bits}), got[0], "ParseTraceColumns(%q)", tc.in)
 	}
 }
 
@@ -58,16 +58,13 @@ func TestParseTraceColumnsSplits(t *testing.T) {
 	t.Parallel()
 
 	got, err := ParseTraceColumns("rcx, 8(%rsi,%rcx,4) , [rsi]")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var texts []string
 	for _, c := range got {
 		texts = append(texts, c.Text)
 	}
-	if want := []string{"rcx", "8(%rsi,%rcx,4)", "[rsi]"}; !slices.Equal(texts, want) {
-		t.Errorf("columns = %q, want %q", texts, want)
-	}
+	want := []string{"rcx", "8(%rsi,%rcx,4)", "[rsi]"}
+	assert.True(t, slices.Equal(texts, want), "columns = %q, want %q", texts, want)
 }
 
 func TestParseTraceColumnsRejects(t *testing.T) {
@@ -102,8 +99,8 @@ func TestParseTraceColumnsRejects(t *testing.T) {
 		{"rax\nrcx", "single line"},
 	} {
 		got, err := ParseTraceColumns(tc.in)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("ParseTraceColumns(%q) = %+v, %v; want an error containing %q", tc.in, got, err, tc.want)
+		if assert.Error(t, err, "ParseTraceColumns(%q) = %+v", tc.in, got) {
+			assert.Contains(t, err.Error(), tc.want, "ParseTraceColumns(%q) = %+v", tc.in, got)
 		}
 	}
 }

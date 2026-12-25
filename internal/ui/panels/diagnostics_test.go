@@ -16,6 +16,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	gvcolor "github.com/oligo/gvcode/color"
+	"github.com/stretchr/testify/require"
 )
 
 type failingBuildBackend struct {
@@ -55,9 +56,7 @@ func TestLineColOffsetClamps(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := lineColOffset(tc.text, tc.line, tc.col); got != tc.want {
-				t.Fatalf("lineColOffset(%q, %d, %d) = %d, want %d", tc.text, tc.line, tc.col, got, tc.want)
-			}
+			require.Equal(t, tc.want, lineColOffset(tc.text, tc.line, tc.col), "lineColOffset(%q, %d, %d)", tc.text, tc.line, tc.col)
 		})
 	}
 }
@@ -66,9 +65,7 @@ func setupFailingWorkspace(t *testing.T, src string, logLine func(srcPath string
 	t.Helper()
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.s")
-	if err := os.WriteFile(mainPath, []byte(src), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte(src), 0o600), "WriteFile")
 	backend := failingBuildBackend{
 		kind: toolchain.KindGAS,
 		log:  func(req toolchain.BuildRequest) string { return logLine(req.SourcePath) },
@@ -104,16 +101,14 @@ func TestShellRevealMovesCaret(t *testing.T) {
 
 	ctrl.GotoDiagnostic(0)
 	frame()
-	if line, _ := shell.editor.CaretPos(); line != 3 {
-		t.Fatalf("after reveal CaretPos line = %d, want 3", line)
-	}
+	line, _ := shell.editor.CaretPos()
+	require.Equal(t, 3, line, "after reveal CaretPos line")
 
 	// Same Reveal.Seq on the next frame must not overwrite a moved caret.
 	shell.editor.SetCaret(0, 0)
 	frame()
-	if line, _ := shell.editor.CaretPos(); line != 0 {
-		t.Fatalf("second frame with same Seq reset caret line to %d, want 0", line)
-	}
+	line, _ = shell.editor.CaretPos()
+	require.Equal(t, 0, line, "second frame with same Seq reset caret line to")
 }
 
 func TestF8DispatchesNextDiagnostic(t *testing.T) {
@@ -137,12 +132,10 @@ func TestF8DispatchesNextDiagnostic(t *testing.T) {
 	seqBefore := ctrl.Snapshot().Reveal.Seq
 	router.Queue(key.Event{Name: "F8", State: key.Press})
 	frame()
-	if got := ctrl.Snapshot().Reveal.Seq; got <= seqBefore {
-		t.Fatalf("F8 did not advance Reveal.Seq (%d -> %d)", seqBefore, got)
-	}
-	if line, _ := shell.editor.CaretPos(); line != 3 {
-		t.Fatalf("after F8 CaretPos line = %d, want 3", line)
-	}
+	got := ctrl.Snapshot().Reveal.Seq
+	require.Greater(t, got, seqBefore, "F8 did not advance Reveal.Seq (%d -> %d)", seqBefore, got)
+	line, _ := shell.editor.CaretPos()
+	require.Equal(t, 3, line, "after F8 CaretPos line")
 }
 
 func TestConsoleDiagnosticRowClick(t *testing.T) {
@@ -160,18 +153,14 @@ func TestConsoleDiagnosticRowClick(t *testing.T) {
 	}
 
 	frame()
-	if len(shell.diagRows) < 1 {
-		t.Fatalf("diagRows len = %d, want >= 1", len(shell.diagRows))
-	}
+	require.GreaterOrEqual(t, len(shell.diagRows), 1, "diagRows len = %d, want >= 1", len(shell.diagRows))
 	seqBefore := ctrl.Snapshot().Reveal.Seq
 	shell.diagRows[0].Click()
 	frame()
-	if got := ctrl.Snapshot().Reveal.Seq; got <= seqBefore {
-		t.Fatalf("clicking diagRows[0] did not reveal diagnostic (Seq %d -> %d)", seqBefore, got)
-	}
-	if line, _ := shell.editor.CaretPos(); line != 3 {
-		t.Fatalf("after row click CaretPos line = %d, want 3", line)
-	}
+	got := ctrl.Snapshot().Reveal.Seq
+	require.Greater(t, got, seqBefore, "clicking diagRows[0] did not reveal diagnostic (Seq %d -> %d)", seqBefore, got)
+	line, _ := shell.editor.CaretPos()
+	require.Equal(t, 3, line, "after row click CaretPos line")
 }
 
 func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
@@ -183,9 +172,7 @@ func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
 		return !ctrl.Snapshot().Busy
 	})
 	snap := ctrl.Snapshot()
-	if len(snap.Diagnostics) != 1 {
-		t.Fatalf("Diagnostics len = %d, want 1", len(snap.Diagnostics))
-	}
+	require.Len(t, snap.Diagnostics, 1, "Diagnostics len")
 	wantRow := snap.Diagnostics[0].Row
 
 	var occurrences []int
@@ -194,14 +181,10 @@ func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
 			occurrences = append(occurrences, i)
 		}
 	}
-	if len(occurrences) != 2 {
-		t.Fatalf("expected 2 occurrences of %q in logs, got %d: %v", wantRow, len(occurrences), snap.Logs)
-	}
+	require.Len(t, occurrences, 2, "expected 2 occurrences of %q in logs, got %d: %v", wantRow, len(occurrences), snap.Logs)
 
 	idxMap := diagRowIndex(snap)
-	if len(idxMap) != 1 {
-		t.Fatalf("diagRowIndex len = %d, want 1 (%v)", len(idxMap), idxMap)
-	}
+	require.Len(t, idxMap, 1, "diagRowIndex len")
 	if got, ok := idxMap[occurrences[1]]; !ok || got != 0 {
 		t.Fatalf("diagRowIndex missing latest occurrence %d -> 0: %v", occurrences[1], idxMap)
 	}
@@ -222,21 +205,16 @@ func TestDiagnosticDecorations(t *testing.T) {
 	}
 
 	got := diagnosticDecorations(text, diags, "main.s", p)
-	if len(got) != 2 {
-		t.Fatalf("diagnosticDecorations len = %d, want 2 (%+v)", len(got), got)
-	}
-	if got[0].Source != diagDecorationSource || got[0].Start != 4 || got[0].End != 9 {
-		t.Fatalf("error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
-	}
-	if got[0].Squiggle == nil || got[0].Squiggle.Color != gvcolor.MakeColor(p.Danger) {
-		t.Fatalf("error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
-	}
-	if got[1].Start != 6 || got[1].End != 9 {
-		t.Fatalf("warning decoration range = %d..%d, want 6..9", got[1].Start, got[1].End)
-	}
-	if got[1].Squiggle == nil || got[1].Squiggle.Color != gvcolor.MakeColor(p.Warning) {
-		t.Fatalf("warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
-	}
+	require.Len(t, got, 2, "diagnosticDecorations len")
+	require.True(t, got[0].Source == diagDecorationSource, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
+	require.Equal(t, 4, got[0].Start, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
+	require.Equal(t, 9, got[0].End, "error decoration = %+v, want Source=%q Start=4 End=9", got[0], diagDecorationSource)
+	require.NotNil(t, got[0].Squiggle, "error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
+	require.True(t, got[0].Squiggle.Color == gvcolor.MakeColor(p.Danger), "error squiggle = %+v, want %v", got[0].Squiggle, p.Danger)
+	require.Equal(t, 6, got[1].Start, "warning decoration range")
+	require.Equal(t, 9, got[1].End, "warning decoration range")
+	require.NotNil(t, got[1].Squiggle, "warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
+	require.True(t, got[1].Squiggle.Color == gvcolor.MakeColor(p.Warning), "warning squiggle = %+v, want %v", got[1].Squiggle, p.Warning)
 }
 
 func TestDiagnosticDecorationsSkipLinesPastEnd(t *testing.T) {
@@ -247,9 +225,7 @@ func TestDiagnosticDecorationsSkipLinesPastEnd(t *testing.T) {
 		{DocID: "main.s", Line: 9, Col: 0, Severity: toolchain.SeverityError, Message: "past end"},
 		{DocID: "main.s", Line: 2, Col: 0, Severity: toolchain.SeverityError, Message: "empty line"},
 	}
-	if got := diagnosticDecorations(text, diags, "main.s", p); len(got) != 0 {
-		t.Fatalf("diagnosticDecorations = %+v, want empty", got)
-	}
+	require.Empty(t, diagnosticDecorations(text, diags, "main.s", p), "diagnosticDecorations")
 }
 
 func TestDiagnosticGutterMarks(t *testing.T) {
@@ -263,18 +239,14 @@ func TestDiagnosticGutterMarks(t *testing.T) {
 		{DocID: "other.s", Line: 1, Severity: toolchain.SeverityError, Message: "other"},
 	}, "main.s")
 
-	if h := g.HandleHover(0); h != nil {
-		t.Fatalf("HandleHover(0) = %+v, want nil", h)
-	}
-	if h := g.HandleHover(2); h == nil || h.Text != "warn on 3\nerr on 3" {
-		t.Fatalf("HandleHover(2) = %+v, want both messages joined by newline", h)
-	}
-	if m := g.marks[2]; m.severity != toolchain.SeverityError {
-		t.Fatalf("line 3 mark severity = %v, want error", m.severity)
-	}
-	if h := g.HandleHover(4); h == nil || h.Text != "warn on 5" {
-		t.Fatalf("HandleHover(4) = %+v, want warn on 5", h)
-	}
+	require.Nil(t, g.HandleHover(0), "HandleHover(0)")
+	h := g.HandleHover(2)
+	require.NotNil(t, h)
+	require.Equal(t, "warn on 3\nerr on 3", h.Text)
+	require.Equal(t, toolchain.SeverityError, g.marks[2].severity, "line 3 mark severity")
+	h = g.HandleHover(4)
+	require.NotNil(t, h)
+	require.Equal(t, "warn on 5", h.Text)
 }
 
 func TestConflictPromptLabels(t *testing.T) {
@@ -285,23 +257,16 @@ func TestConflictPromptLabels(t *testing.T) {
 		CanSave:  true,
 		Conflict: true,
 	}
-	if got := u.title(p); got != "File changed on disk" {
-		t.Fatalf("title = %q, want %q", got, "File changed on disk")
-	}
+	require.Equal(t, "File changed on disk", u.title(p), "title")
 	wantMsg := "main.s changed on disk and has unsaved edits here. Overwrite the file with your edits, or reload it and lose them?"
-	if got := u.message(p); got != wantMsg {
-		t.Fatalf("message = %q, want %q", got, wantMsg)
-	}
-	if got := u.defaultFocus(p); got != &u.btnCancel {
-		t.Fatalf("defaultFocus on conflict = %p, want btnCancel %p", got, &u.btnCancel)
-	}
+	require.Equal(t, wantMsg, u.message(p), "message")
+	got := u.defaultFocus(p)
+	require.Same(t, &u.btnCancel, got, "defaultFocus on conflict = %p, want btnCancel %p", got, &u.btnCancel)
 }
 
 func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o600), "WriteFile")
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
@@ -310,9 +275,7 @@ func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
 	})
 	scratch := ctrl.NewScratchTab("")
 	ctrl.UpdateTabContent(scratch.ID, "keep me\n")
-	if ctrl.CloseTab(scratch.ID) {
-		t.Fatal("CloseTab on dirty scratch tab returned true, want held prompt")
-	}
+	require.False(t, ctrl.CloseTab(scratch.ID), "CloseTab on dirty scratch tab returned true, want held prompt")
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
 	t.Cleanup(shell.Close)
@@ -331,10 +294,6 @@ func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
 	frame()
 	frame()
 
-	if !shell.explorerPromptOpen() {
-		t.Fatal("expected Save As prompt to be open in explorer")
-	}
-	if !router.Source().Focused(&shell.explorer.input) {
-		t.Fatal("expected explorer Save As input to hold keyboard focus after modal dismissal")
-	}
+	require.True(t, shell.explorerPromptOpen(), "expected Save As prompt to be open in explorer")
+	require.True(t, router.Source().Focused(&shell.explorer.input), "expected explorer Save As input to hold keyboard focus after modal dismissal")
 }

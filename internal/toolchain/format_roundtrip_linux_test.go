@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 	"asm-ide/internal/toolchain"
 )
@@ -25,9 +28,7 @@ func shippedSources(t *testing.T) []shipped {
 	}
 	for name, kind := range map[string]toolchain.Kind{"io64/io64.inc": toolchain.KindNASM, "io64/io64.s": toolchain.KindGAS} {
 		b, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		src := string(b)
 		if kind == toolchain.KindGAS {
 			src = ".intel_syntax noprefix\n" + src // the include expects its includer to set the syntax
@@ -44,39 +45,29 @@ func object(t *testing.T, kind toolchain.Kind, src string) []byte {
 	dir := t.TempDir()
 	var cmd *exec.Cmd
 	if kind == toolchain.KindNASM {
-		if err := os.WriteFile(filepath.Join(dir, "main.asm"), []byte(src), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.asm"), []byte(src), 0o600))
 		cmd = exec.Command("nasm", "-f", "elf64", "-I", "io64/", "-o", "main.o", "main.asm")
 	} else {
-		if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600))
 		cmd = exec.Command("as", "--64", "-I", "io64/", "-o", "main.o", "main.s")
 		if kind == toolchain.KindClang {
 			cmd = exec.Command("clang", "-c", "-o", "main.o", "main.s")
 		}
 	}
 	cmd.Dir = dir
-	if err := os.Symlink(mustAbs(t, "io64"), filepath.Join(dir, "io64")); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Symlink(mustAbs(t, "io64"), filepath.Join(dir, "io64")))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s cannot assemble this source on its own: %v\n%s", kind, err, out)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "main.o"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return b
 }
 
 func mustAbs(t *testing.T, p string) string {
 	t.Helper()
 	abs, err := filepath.Abs(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return abs
 }
 
@@ -87,9 +78,7 @@ func TestFormatKeepsTheProgram(t *testing.T) {
 	for _, s := range shippedSources(t) {
 		for _, soft := range []bool{true, false} {
 			formatted := lang.FormatSource(s.src, lang.FormatOptions{TabWidth: 4, SoftTabs: soft, Assembler: string(s.kind), DocID: s.name})
-			if string(object(t, s.kind, s.src)) != string(object(t, s.kind, formatted)) {
-				t.Errorf("%s (soft tabs %v): formatting changed the assembled program:\n%s", s.name, soft, formatted)
-			}
+			assert.Equal(t, string(object(t, s.kind, formatted)), string(object(t, s.kind, s.src)), "%s (soft tabs %v): formatting changed the assembled program:\n%s", s.name, soft, formatted)
 		}
 	}
 }
@@ -143,9 +132,7 @@ func TestFormatKeepsWhatEachAssemblerReads(t *testing.T) {
 					continue // GAS refuses the \r after the character
 				}
 				formatted := lang.FormatSource(in, lang.FormatOptions{TabWidth: 4, Assembler: string(kind)})
-				if string(object(t, kind, in)) != string(object(t, kind, formatted)) {
-					t.Errorf("%s: formatting changed what %q assembles to: %q", kind, in, formatted)
-				}
+				assert.Equal(t, string(object(t, kind, formatted)), string(object(t, kind, in)), "%s: formatting changed what %q assembles to: %q", kind, in, formatted)
 			}
 		}
 	}
@@ -169,12 +156,8 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = br.Cleanup() })
 		lst, err := os.ReadFile(br.ListingPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := toolchain.ParseListing(tpl.Kind, string(lst), formatted); len(got) == 0 {
-			t.Errorf("%s: no listing bytes for the formatted source:\n%s", tpl.ID, lst)
-		}
+		require.NoError(t, err)
+		assert.NotEmpty(t, toolchain.ParseListing(tpl.Kind, string(lst), formatted), "%s: no listing bytes for the formatted source:\n%s", tpl.ID, lst)
 	}
 }
 
@@ -183,8 +166,6 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 func TestShippedTemplatesLintClean(t *testing.T) {
 	for _, tpl := range toolchain.Templates() {
 		idx := lang.BuildWorkspaceIndex(map[string]string{"main": tpl.Source}, nil, string(tpl.Kind))
-		if got := idx.UnreferencedLabels("main"); len(got) != 0 {
-			t.Errorf("%s: unexpected unreferenced labels %+v", tpl.ID, got)
-		}
+		assert.Empty(t, idx.UnreferencedLabels("main"), "%s: unexpected unreferenced labels", tpl.ID)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // tap presses and releases a key, which is what a focused button needs.
@@ -42,9 +44,7 @@ func (ts *testShell) lastBounds(label string) image.Rectangle {
 	for target.ID != 0 && target.Desc.Gestures&input.ClickGesture == 0 {
 		target = nodes[target.ParentID]
 	}
-	if target.ID == 0 {
-		ts.t.Fatalf("no clickable %q on screen", label)
-	}
+	require.NotZero(ts.t, target.ID, "no clickable %q on screen", label)
 	return target.Desc.Bounds
 }
 
@@ -64,20 +64,14 @@ func openSettings(t *testing.T) (*testShell, *SettingsModal) {
 func TestDropdownKeyboard(t *testing.T) {
 	ts, m := openSettings(t)
 	themes := config.ListThemes("")
-	if got := ts.ctrl.Snapshot().Config.Theme; got != themes[0] {
-		t.Fatalf("starting theme = %q, want %q", got, themes[0])
-	}
+	require.Equal(t, themes[0], ts.ctrl.Snapshot().Config.Theme, "starting theme")
 
 	ts.clickLabel("Tokyo Night", 0)
-	if !m.theme.IsOpen() {
-		t.Fatal("click did not open the theme list")
-	}
+	require.True(t, m.theme.IsOpen(), "click did not open the theme list")
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameUpArrow, 0)
-	if got := ts.ctrl.Snapshot().Config.Theme; got != themes[0] {
-		t.Fatalf("moving the highlight changed the theme to %q", got)
-	}
+	require.Equal(t, themes[0], ts.ctrl.Snapshot().Config.Theme, "moving the highlight changed the theme to")
 	ts.tap(key.NameReturn)
 	if got := ts.ctrl.Snapshot().Config.Theme; got != themes[1] || m.theme.IsOpen() {
 		t.Fatalf("after Enter theme = %q, open = %v; want %q, closed", got, m.theme.IsOpen(), themes[1])
@@ -85,20 +79,15 @@ func TestDropdownKeyboard(t *testing.T) {
 
 	// Focus stays on the control, so the keyboard alone opens it again.
 	ts.tap(key.NameSpace)
-	if !m.theme.IsOpen() {
-		t.Fatal("Space did not reopen the list")
-	}
+	require.True(t, m.theme.IsOpen(), "Space did not reopen the list")
 	ts.press(key.NameEnd, 0)
 	ts.press(key.NameEnter, 0)
-	if got, want := ts.ctrl.Snapshot().Config.Theme, themes[len(themes)-1]; got != want {
-		t.Fatalf("after End and keypad Enter theme = %q, want %q", got, want)
-	}
+	got, want := ts.ctrl.Snapshot().Config.Theme, themes[len(themes)-1]
+	require.Equal(t, want, got, "after End and keypad Enter theme")
 
 	ts.tap(key.NameSpace)
 	ts.press(key.NameTab, 0)
-	if m.theme.IsOpen() {
-		t.Error("Tab left the list open")
-	}
+	assert.False(t, m.theme.IsOpen(), "Tab left the list open")
 }
 
 func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
@@ -112,12 +101,8 @@ func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
 		t.Fatalf("first Escape: list open = %v, settings open = %v; want false, true", m.theme.IsOpen(), m.Open())
 	}
 	ts.press(key.NameEscape, 0)
-	if m.Open() {
-		t.Fatal("second Escape left Settings open")
-	}
-	if got := ts.ctrl.Snapshot().Config.Theme; got != before {
-		t.Errorf("Escape changed the theme to %q", got)
-	}
+	require.False(t, m.Open(), "second Escape left Settings open")
+	assert.Equal(t, before, ts.ctrl.Snapshot().Config.Theme, "Escape changed the theme to")
 }
 
 func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
@@ -129,9 +114,9 @@ func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
 	ts.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(400, 500), Scroll: f32.Pt(0, 200)})
 	ts.frame()
 	ts.frame()
-	if got := m.list.Position; got.First != scroll.First || got.Offset != scroll.Offset {
-		t.Error("the wheel scrolled the settings under an open list")
-	}
+	got := m.list.Position
+	assert.Equal(t, scroll.First, got.First, "the wheel scrolled the settings under an open list")
+	assert.Equal(t, scroll.Offset, got.Offset, "the wheel scrolled the settings under an open list")
 
 	ts.clickAt(closeAt)
 	if m.theme.IsOpen() || !m.Open() {
@@ -143,9 +128,7 @@ func TestDropdownClickRow(t *testing.T) {
 	ts, _ := openSettings(t)
 	ts.clickLabel("VS Code", 0)
 	ts.clickAt(center(ts.lastBounds("GDB")))
-	if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != config.KeymapGDB {
-		t.Fatalf("preset = %q, want %q", got, config.KeymapGDB)
-	}
+	require.Equal(t, config.KeymapGDB, ts.ctrl.Snapshot().Config.KeymapPreset, "preset")
 }
 
 // The font of the last section sits at the bottom of the dialog, so its list
@@ -165,17 +148,13 @@ func TestDropdownAtBottomStaysInWindow(t *testing.T) {
 		fam := &m.sectionCtrls[len(sections)-1].family
 		at := center(ts.lastBounds(ts.ctrl.Snapshot().Config.FontFor(last).Family))
 		ts.clickAt(at)
-		if !fam.IsOpen() {
-			t.Fatalf("scale %v: list did not open", scale)
-		}
+		require.True(t, fam.IsOpen(), "scale %v: list did not open", scale)
 		b := ts.lastBounds("Go")
-		if !b.In(image.Rect(0, 0, ts.w, ts.h)) || float32(b.Max.Y) > at.Y {
-			t.Errorf("scale %v: row at %v, want it in the window and above y=%v", scale, b, at.Y)
-		}
+		assert.True(t, b.In(image.Rect(0, 0, ts.w, ts.h)), "scale %v: row at %v, want it in the window and above y=%v", scale, b, at.Y)
+		assert.LessOrEqual(t, float32(b.Max.Y), at.Y, "scale %v: row at %v, want it in the window and above y=%v", scale, b, at.Y)
 		ts.clickAt(center(b))
-		if got := ts.ctrl.Snapshot().Config.FontFor(last).Family; got != "Go" {
-			t.Errorf("scale %v: family = %q, want Go", scale, got)
-		}
+		got := ts.ctrl.Snapshot().Config.FontFor(last).Family
+		assert.Equal(t, "Go", got, "scale %v: family = %q, want Go", scale, got)
 	}
 }
 
@@ -186,14 +165,12 @@ func TestDropdownLongListKeepsHighlightVisible(t *testing.T) {
 	for _, k := range keys[1:] {
 		ts.press(key.NameDownArrow, 0)
 		ts.frame()
-		if b := ts.lastBounds(config.PaletteKeyName(k)); b.Dy() < 10 {
-			t.Fatalf("highlighted %q is cut off: %v", k, b)
-		}
+		b := ts.lastBounds(config.PaletteKeyName(k))
+		require.GreaterOrEqual(t, b.Dy(), 10, "highlighted %q is cut off: %v", k, b)
 	}
 	ts.tap(key.NameReturn)
-	if got := keys[m.colorKeyIdx]; got != keys[len(keys)-1] {
-		t.Fatalf("token = %q, want the last one", got)
-	}
+	got := keys[m.colorKeyIdx]
+	require.Equal(t, keys[len(keys)-1], got, "token = %q, want the last one", got)
 }
 
 func TestDropdownKeepsUnlistedValue(t *testing.T) {
@@ -208,9 +185,7 @@ func TestDropdownKeepsUnlistedValue(t *testing.T) {
 	ts.frame()
 	ts.clickLabel("Not Installed", 0)
 	ts.press(key.NameEscape, 0)
-	if got := ts.ctrl.Snapshot().Config.FontFor(config.SectionMenu).Family; got != "Not Installed" {
-		t.Errorf("opening and dismissing the list changed the font to %q", got)
-	}
+	assert.Equal(t, "Not Installed", ts.ctrl.Snapshot().Config.FontFor(config.SectionMenu).Family, "opening and dismissing the list changed the font to")
 }
 
 // The control shows a theme by its name but saves its id, and names the
@@ -219,13 +194,11 @@ func TestThemeDropdownShowsNames(t *testing.T) {
 	ts, m := openSettings(t)
 	ts.clickLabel("Tokyo Night", 0)
 	ts.clickAt(center(ts.lastBounds("Gruvbox Dark")))
-	if got := ts.ctrl.Snapshot().Config.Theme; got != "gruvbox-dark" {
-		t.Fatalf("saved theme = %q, want the id gruvbox-dark", got)
-	}
+	got := ts.ctrl.Snapshot().Config.Theme
+	require.Equal(t, "gruvbox-dark", got, "saved theme = %q, want the id gruvbox-dark", got)
 	m.btnHighContrast.Click()
 	ts.frame()
 	ts.lastBounds("Gruvbox Dark") // fails when absent
-	if got := m.currentTheme("gone").Label; got != "gone" {
-		t.Errorf("label of an unlisted theme = %q, want its id", got)
-	}
+	got = m.currentTheme("gone").Label
+	assert.Equal(t, "gone", got, "label of an unlisted theme = %q, want its id", got)
 }

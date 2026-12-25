@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/debug"
 )
 
@@ -24,25 +26,17 @@ func TestStopHistoryRingBufferAndInlays(t *testing.T) {
 		})
 	}
 	entries := h.entries()
-	if len(entries) != maxStopHistory {
-		t.Fatalf("len(entries) = %d, want %d", len(entries), maxStopHistory)
-	}
-	if entries[0].Seq != 11 {
-		t.Fatalf("oldest Seq = %d, want 11 after ring wrap", entries[0].Seq)
-	}
+	require.Len(t, entries, maxStopHistory)
+	require.Equal(t, uint64(11), entries[0].Seq, "oldest Seq = %d, want 11 after ring wrap", entries[0].Seq)
 
 	inlays := h.inlaysForDoc("main.s")
-	if got := inlays[maxStopHistory+10]; !strings.Contains(got, "RAX") {
-		t.Fatalf("inlay for latest line = %q, want RAX diff", got)
-	}
-	if _, ok := inlays[1]; ok {
-		t.Fatal("evicted entry must not appear in inlays")
-	}
+	got := inlays[maxStopHistory+10]
+	require.Contains(t, got, "RAX", "inlay for latest line = %q, want RAX diff", got)
+	_, ok := inlays[1]
+	require.False(t, ok, "evicted entry must not appear in inlays")
 
 	text := FormatHistoryText(entries[len(entries)-2:])
-	if !strings.Contains(text, fmt.Sprintf("#%d", maxStopHistory+10)) {
-		t.Fatalf("FormatHistoryText missing latest seq:\n%s", text)
-	}
+	require.Contains(t, text, fmt.Sprintf("#%d", maxStopHistory+10), "FormatHistoryText missing latest seq")
 }
 
 func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
@@ -51,9 +45,7 @@ func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
 	}}}
 	ctrl, _ := startStoppedSession(t, dbg)
 	base := len(ctrl.Snapshot().History)
-	if base != 1 {
-		t.Fatalf("entry stop recorded %d history entries, want 1", base)
-	}
+	require.Equal(t, 1, base, "entry stop recorded %d history entries, want 1", base)
 
 	stop := func(line int, rip uint64, rax uint64) {
 		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
@@ -64,39 +56,33 @@ func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
 	stop(3, 0x401003, 3)
 	stop(4, 0x401004, 4)
 	waitUntil(t, 2*time.Second, "two stops recorded", func() bool { return len(ctrl.Snapshot().History) == base+2 })
-	if s := ctrl.Snapshot(); s.HistoryCursor != -1 || s.Debug.RIP != 0x401004 || !s.ShowInlays {
-		t.Fatalf("live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
-	}
+	s := ctrl.Snapshot()
+	require.Equal(t, -1, s.HistoryCursor, "live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
+	require.Equal(t, uint64(0x401004), s.Debug.RIP, "live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
+	require.True(t, s.ShowInlays, "live state = cursor %d rip 0x%x inlays %v, want -1, 0x401004, true", s.HistoryCursor, s.Debug.RIP, s.ShowInlays)
 
 	// The newest entry is the live stop itself, so the first Back skips it.
 	ctrl.HistoryStepBack()
-	if s := ctrl.Snapshot(); s.HistoryCursor != base || s.Debug.RIP != 0x401003 || s.ActiveLine != 3 {
-		t.Fatalf("first back = cursor %d rip 0x%x active line %d, want entry %d at 0x401003 line 3", s.HistoryCursor, s.Debug.RIP, s.ActiveLine, base)
-	}
-	if got := ctrl.Snapshot().History[base].Snapshot.RIP; got != 0x401003 {
-		t.Fatalf("history entry snapshot RIP = 0x%x, want 0x401003", got)
-	}
+	s = ctrl.Snapshot()
+	require.Equal(t, base, s.HistoryCursor, "first back = cursor")
+	require.Equal(t, uint64(0x401003), s.Debug.RIP, "first back = cursor")
+	require.Equal(t, 3, s.ActiveLine, "first back = cursor")
+	require.Equal(t, uint64(0x401003), ctrl.Snapshot().History[base].Snapshot.RIP, "history entry snapshot RIP")
 	ctrl.HistoryStepBack()
-	if s := ctrl.Snapshot(); s.HistoryCursor != 0 || s.Debug.RIP != 0x401000 {
-		t.Fatalf("second back = cursor %d rip 0x%x, want the entry stop", s.HistoryCursor, s.Debug.RIP)
-	}
+	s = ctrl.Snapshot()
+	require.Equal(t, 0, s.HistoryCursor, "second back = cursor")
+	require.Equal(t, uint64(0x401000), s.Debug.RIP, "second back = cursor")
 	ctrl.HistoryStepBack() // already at the oldest stop
-	if got := ctrl.Snapshot().HistoryCursor; got != 0 {
-		t.Fatalf("back past the oldest = cursor %d, want 0", got)
-	}
+	require.Equal(t, 0, ctrl.Snapshot().HistoryCursor, "back past the oldest = cursor")
 	ctrl.HistoryStepForward()
-	if got := ctrl.Snapshot().HistoryCursor; got != base {
-		t.Fatalf("forward from 0 = cursor %d, want %d", got, base)
-	}
+	require.Equal(t, base, ctrl.Snapshot().HistoryCursor, "forward from 0 = cursor")
 	ctrl.HistoryStepForward() // the next stop is the live one
-	if s := ctrl.Snapshot(); s.HistoryCursor != -1 || s.Debug.RIP != 0x401004 {
-		t.Fatalf("forward into the live stop = cursor %d rip 0x%x, want live", s.HistoryCursor, s.Debug.RIP)
-	}
+	s = ctrl.Snapshot()
+	require.Equal(t, -1, s.HistoryCursor, "forward into the live stop = cursor")
+	require.Equal(t, uint64(0x401004), s.Debug.RIP, "forward into the live stop = cursor")
 
 	ctrl.HistorySelect(base)
-	if got := ctrl.Snapshot().HistoryCursor; got != base {
-		t.Fatalf("HistorySelect cursor = %d, want %d", got, base)
-	}
+	require.Equal(t, base, ctrl.Snapshot().HistoryCursor, "HistorySelect cursor")
 	stop(5, 0x401005, 5) // a new stop leaves history browsing
 	waitUntil(t, 2*time.Second, "cursor reset by new stop", func() bool { return ctrl.Snapshot().HistoryCursor == -1 })
 
@@ -104,14 +90,11 @@ func TestHistoryBrowsingProjectsReadOnlyStop(t *testing.T) {
 	n := len(ctrl.Snapshot().History)
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "refresh", RIP: 0x401005}})
 	waitUntil(t, 2*time.Second, "refresh applied", func() bool { return ctrl.Snapshot().Debug.StopReason == "refresh" })
-	if got := len(ctrl.Snapshot().History); got != n {
-		t.Fatalf("refresh grew history from %d to %d", n, got)
-	}
+	got := len(ctrl.Snapshot().History)
+	require.Equal(t, n, got, "refresh grew history from %d to %d", n, got)
 
 	ctrl.ToggleHistoryInlays()
-	if ctrl.Snapshot().ShowInlays {
-		t.Fatal("ToggleHistoryInlays left inlays on")
-	}
+	require.False(t, ctrl.Snapshot().ShowInlays, "ToggleHistoryInlays left inlays on")
 }
 
 // With a single recorded stop there is nothing older to inspect, so Back must
@@ -122,9 +105,8 @@ func TestHistoryBackWithOneStopStaysLive(t *testing.T) {
 	}}}
 	ctrl, _ := startStoppedSession(t, dbg)
 	ctrl.HistoryStepBack()
-	if got := ctrl.Snapshot().HistoryCursor; got != -1 {
-		t.Fatalf("Back with one stop = cursor %d, want -1 (live)", got)
-	}
+	got := ctrl.Snapshot().HistoryCursor
+	require.Equal(t, -1, got, "Back with one stop = cursor %d, want -1 (live)", got)
 }
 
 // A past stop is shown read-only, so an edit must never reach the live process
@@ -137,9 +119,7 @@ func TestHistoryBrowsingBlocksLiveEdits(t *testing.T) {
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: 0x401001}})
 	waitUntil(t, 2*time.Second, "second stop", func() bool { return len(ctrl.Snapshot().History) == 2 })
 	ctrl.HistoryStepBack()
-	if got := ctrl.Snapshot().HistoryCursor; got != 0 {
-		t.Fatalf("cursor = %d, want 0", got)
-	}
+	require.Equal(t, 0, ctrl.Snapshot().HistoryCursor, "cursor")
 
 	ctrl.WriteRegister("rax", 5)
 	ctrl.ToggleFlag("ZF")
@@ -149,14 +129,11 @@ func TestHistoryBrowsingBlocksLiveEdits(t *testing.T) {
 	ctrl.SetNextInstruction(0x401004)
 	ctrl.SetNextInstructionAtLine(ctrl.Snapshot().ActiveTabID, 1)
 	time.Sleep(50 * time.Millisecond)
-	if calls := dbg.getCalls(); slices.ContainsFunc(calls, func(c string) bool {
+	calls := dbg.getCalls()
+	require.False(t, slices.ContainsFunc(calls, func(c string) bool {
 		return strings.HasPrefix(c, "write-") || strings.HasPrefix(c, "toggle-") || strings.HasPrefix(c, "set-pc")
-	}) {
-		t.Fatalf("edits reached the live process while browsing history: %v", calls)
-	}
-	if logs := strings.Join(ctrl.Snapshot().Logs, "\n"); !strings.Contains(logs, "Live") {
-		t.Fatalf("refused edit gave no hint to return to Live; logs:\n%s", logs)
-	}
+	}), "edits reached the live process while browsing history: %v", calls)
+	require.Contains(t, strings.Join(ctrl.Snapshot().Logs, "\n"), "Live", "refused edit gave no hint to return to Live; logs")
 
 	ctrl.HistoryReturnToLive()
 	ctrl.WriteRegister("rax", 5)
@@ -172,13 +149,10 @@ func TestHistorySelectNewestMeansLive(t *testing.T) {
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: 0x401001}})
 	waitUntil(t, 2*time.Second, "second stop", func() bool { return len(ctrl.Snapshot().History) == 2 })
 	ctrl.HistorySelect(1)
-	if got := ctrl.Snapshot().HistoryCursor; got != -1 {
-		t.Fatalf("selecting the newest entry = cursor %d, want -1 (live)", got)
-	}
+	got := ctrl.Snapshot().HistoryCursor
+	require.Equal(t, -1, got, "selecting the newest entry = cursor %d, want -1 (live)", got)
 	ctrl.HistorySelect(0)
-	if got := ctrl.Snapshot().HistoryCursor; got != 0 {
-		t.Fatalf("selecting an older entry = cursor %d, want 0", got)
-	}
+	require.Equal(t, 0, ctrl.Snapshot().HistoryCursor, "selecting an older entry = cursor")
 }
 
 // Snapshot is called several times per frame, so it must not copy the 256-entry
@@ -188,15 +162,11 @@ func TestSnapshotHistoryIsSharedAndRaceFree(t *testing.T) {
 	h.push(StopHistoryEntry{})
 	a := h.entries()
 	b := h.entries()
-	if &a[0] != &b[0] {
-		t.Fatal("entries() copied the ring instead of sharing the immutable backing array")
-	}
+	require.Same(t, &b[0], &a[0], "entries() copied the ring instead of sharing the immutable backing array")
 	for range maxStopHistory + 5 {
 		h.push(StopHistoryEntry{})
 	}
-	if len(a) != 1 {
-		t.Fatalf("an earlier view changed length to %d", len(a))
-	}
+	require.Len(t, a, 1, "an earlier view changed length to")
 	view := h.entries()
 	done := make(chan struct{})
 	go func() {
@@ -211,9 +181,8 @@ func TestSnapshotHistoryIsSharedAndRaceFree(t *testing.T) {
 		h.push(StopHistoryEntry{})
 	}
 	<-done
-	if got := len(h.entries()); got != maxStopHistory {
-		t.Fatalf("ring holds %d entries, want %d", got, maxStopHistory)
-	}
+	got := len(h.entries())
+	require.Equal(t, maxStopHistory, got, "ring holds %d entries, want %d", got, maxStopHistory)
 }
 
 func TestHistoryBrowsingProjectsHistoricalSyscall(t *testing.T) {
@@ -233,21 +202,24 @@ func TestHistoryBrowsingProjectsHistoricalSyscall(t *testing.T) {
 	waitUntil(t, 2*time.Second, "second syscall stop", func() bool { return len(ctrl.Snapshot().History) == 2 })
 
 	ctrl.HistoryStepBack()
-	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "write" || sc.Number != 1 {
-		t.Fatalf("browsing write stop with live read stop: LastSyscall = %+v, want write (1)", sc)
-	}
+	sc := ctrl.Snapshot().LastSyscall
+	require.NotNil(t, sc, "browsing write stop with live read stop")
+	require.Equal(t, "write", sc.Name, "browsing write stop with live read stop")
+	require.Equal(t, 1, sc.Number, "browsing write stop with live read stop")
 	ctrl.HistoryReturnToLive()
-	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "read" || sc.Number != 0 {
-		t.Fatalf("live stop: LastSyscall = %+v, want read (0)", sc)
-	}
+	sc = ctrl.Snapshot().LastSyscall
+	require.NotNil(t, sc, "live stop")
+	require.Equal(t, "read", sc.Name, "live stop")
+	require.Equal(t, 0, sc.Number, "live stop")
 
 	// Live stop is not a syscall: browsing back to stop 0 must still enrich write.
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 3, RIP: 0x401004}})
 	waitUntil(t, 2*time.Second, "non-syscall stop", func() bool { return len(ctrl.Snapshot().History) == 3 })
 	ctrl.HistorySelect(0)
-	if sc := ctrl.Snapshot().LastSyscall; sc == nil || sc.Name != "write" || len(sc.ArgNames) == 0 {
-		t.Fatalf("browsing write stop with non-syscall live stop: LastSyscall = %+v, want enriched write", sc)
-	}
+	sc = ctrl.Snapshot().LastSyscall
+	require.NotNil(t, sc, "browsing write stop with non-syscall live stop")
+	require.Equal(t, "write", sc.Name, "browsing write stop with non-syscall live stop")
+	require.NotEmpty(t, sc.ArgNames, "browsing write stop with non-syscall live stop")
 	// Browsing a non-syscall stop while live is unchanged must project nil LastSyscall.
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
 		Line: 4, RIP: 0x401006,
@@ -255,7 +227,5 @@ func TestHistoryBrowsingProjectsHistoricalSyscall(t *testing.T) {
 	}})
 	waitUntil(t, 2*time.Second, "live syscall stop", func() bool { return len(ctrl.Snapshot().History) == 4 })
 	ctrl.HistorySelect(2)
-	if sc := ctrl.Snapshot().LastSyscall; sc != nil {
-		t.Fatalf("browsing non-syscall stop with live syscall stop: LastSyscall = %+v, want nil", sc)
-	}
+	require.Nil(t, ctrl.Snapshot().LastSyscall, "browsing non-syscall stop with live syscall stop: LastSyscall")
 }

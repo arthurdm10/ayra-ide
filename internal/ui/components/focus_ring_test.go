@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"asm-ide/internal/config"
 )
 
@@ -36,13 +38,9 @@ func TestFocusedButtonRingIsVisible(t *testing.T) {
 					inner := c.bg
 					if c.band.A != 0 {
 						inner = c.band
-						if r := contrast(c.band, c.bg); r < 3 {
-							t.Errorf("%s filled=%v hovered=%v: band against fill %.2f", id, filled, hovered, r)
-						}
+						assert.GreaterOrEqual(t, contrast(c.band, c.bg), float64(3), "%s filled=%v hovered=%v: band against fill", id, filled, hovered)
 					}
-					if r := contrast(c.border, inner); r < 3 {
-						t.Errorf("%s filled=%v hovered=%v: ring against what is inside it %.2f", id, filled, hovered, r)
-					}
+					assert.GreaterOrEqual(t, contrast(c.border, inner), float64(3), "%s filled=%v hovered=%v: ring against what is inside it", id, filled, hovered)
 				}
 			}
 		}

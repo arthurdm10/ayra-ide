@@ -1,6 +1,11 @@
 package app
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 func TestFilterCommands(t *testing.T) {
 	t.Parallel()
@@ -13,26 +18,22 @@ func TestFilterCommands(t *testing.T) {
 		}
 		return out
 	}
-	if got := FilterCommands(all, ""); len(got) != len(all) {
-		t.Errorf("empty query = %d commands, want %d", len(got), len(all))
-	}
+	got := FilterCommands(all, "")
+	assert.Len(t, got, len(all), "empty query = %d commands, want %d", len(got), len(all))
 	step := titles(FilterCommands(all, "step"))
 	want := []string{"Step Over (ni)", "Step Into (si)", "Step Out", "Reverse Step Into (rsi)", "Reverse Step Over (rni)", "Next Lesson Step", "Previous Lesson Step"}
-	if len(step) != len(want) {
-		t.Fatalf(`"step" = %v, want %v`, step, want)
-	}
+	require.Len(t, step, len(want), `"step" = %v, want %v`, step, want)
 	for i := range want {
-		if step[i] != want[i] {
-			t.Errorf(`"step"[%d] = %q, want %q`, i, step[i], want[i])
-		}
+		assert.Equal(t, want[i], step[i], `"step"[%d]`, i)
 	}
-	if got := FilterCommands(all, "DEBUG.STOP"); len(got) != 1 || got[0].ID != CmdDebugStop {
-		t.Errorf(`"DEBUG.STOP" = %v, want Stop only`, got)
+	got = FilterCommands(all, "DEBUG.STOP")
+	if assert.Len(t, got, 1) {
+		assert.Equal(t, CmdDebugStop, got[0].ID)
 	}
-	if got := FilterCommands(all, "zoom out"); len(got) != 1 || got[0].ID != CmdZoomOut {
-		t.Errorf(`"zoom out" = %v, want Zoom Out only`, got)
+	got = FilterCommands(all, "zoom out")
+	if assert.Len(t, got, 1) {
+		assert.Equal(t, CmdZoomOut, got[0].ID)
 	}
-	if got := FilterCommands(all, "zzz"); len(got) != 0 {
-		t.Errorf(`"zzz" = %v, want none`, got)
-	}
+	got = FilterCommands(all, "zzz")
+	assert.Empty(t, got, `"zzz" = %v, want none`, got)
 }

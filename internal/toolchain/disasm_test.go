@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const objHead = "\nDisassembly of section .text:\n\n0000000000401000 <_start>:\n"
@@ -16,9 +19,8 @@ func allSymbols(string, uint64) bool { return true }
 func parseString(t *testing.T, s string, isSymbol func(string, uint64) bool) ([]string, []Insn) {
 	t.Helper()
 	sections, insns, truncated, err := parseObjdump(strings.NewReader(s), 1<<20, isSymbol)
-	if err != nil || truncated {
-		t.Fatalf("parseObjdump: truncated=%v err=%v", truncated, err)
-	}
+	require.NoError(t, err, "parseObjdump: truncated=%v err=%v", truncated, err)
+	require.False(t, truncated, "parseObjdump: truncated=%v err=%v", truncated, err)
 	return sections, insns
 }
 
@@ -54,13 +56,10 @@ func TestParseObjdump(t *testing.T) {
 		}
 		in := insns[0]
 		got := want{in.Text, in.Symbol, in.Target, in.Ref, in.HasTarget, in.HasRef}
-		if got != tt.want {
-			t.Errorf("%q:\n got %+v\nwant %+v", tt.line, got, tt.want)
-		}
+		assert.Equal(t, tt.want, got, "%q", tt.line)
 		opcodes := strings.TrimSpace(strings.Split(tt.line, "\t")[1])
-		if in.Opcodes != opcodes || int(in.Size) != len(strings.Fields(opcodes)) {
-			t.Errorf("%q: opcodes %q size %d", tt.line, in.Opcodes, in.Size)
-		}
+		assert.Equal(t, opcodes, in.Opcodes, "%q: opcodes %q size %d", tt.line, in.Opcodes, in.Size)
+		assert.Equal(t, len(strings.Fields(opcodes)), int(in.Size), "%q: opcodes %q size %d", tt.line, in.Opcodes, in.Size)
 	}
 }
 
@@ -68,17 +67,13 @@ func TestParseObjdumpLabelsAndSections(t *testing.T) {
 	sections, insns := parseString(t, objHead+
 		"  401000:\t90\tnop\n  401001:\t90\tnop\n"+
 		"\nDisassembly of section .text2:\n\n0000000000402000 <g>:\n  402000:\t90\tnop\n  402001:\t90\tnop\n", allSymbols)
-	if !slices.Equal(sections, []string{".text", ".text2"}) {
-		t.Fatalf("sections = %q", sections)
-	}
+	require.Equal(t, []string{".text", ".text2"}, sections)
 	var got []string
 	for _, in := range insns {
 		got = append(got, fmt.Sprintf("%x/%d/%s", in.Addr, in.Section, in.Label))
 	}
 	want := []string{"401000/0/_start", "401001/0/", "402000/1/g", "402001/1/"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("insns = %q, want %q", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "insns = %q, want %q", got, want)
 }
 
 func TestParseObjdumpDropsNonSymbolHeadings(t *testing.T) {
@@ -92,9 +87,8 @@ func TestParseObjdumpDropsNonSymbolHeadings(t *testing.T) {
 	for _, in := range insns {
 		got = append(got, in.Label)
 	}
-	if want := []string{"", "", "", "odd name>"}; !slices.Equal(got, want) {
-		t.Fatalf("labels = %q, want %q", got, want)
-	}
+	want := []string{"", "", "", "odd name>"}
+	require.True(t, slices.Equal(got, want), "labels = %q, want %q", got, want)
 }
 
 func TestParseObjdumpLimit(t *testing.T) {
@@ -108,22 +102,22 @@ func TestParseObjdumpLimit(t *testing.T) {
 		fmt.Fprintf(&b, "  %x:\t90                   \tnop\n", 0x401000+i)
 	}
 	_, insns, truncated, err := parseObjdump(strings.NewReader(b.String()), int64(limit), allSymbols)
-	if err != nil || !truncated || len(insns) != 50 {
-		t.Fatalf("len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
-	}
+	require.NoError(t, err, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
+	require.True(t, truncated, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
+	require.Len(t, insns, 50, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
 	// A limit equal to the input size cuts nothing.
 	_, insns, truncated, err = parseObjdump(strings.NewReader(b.String()), int64(b.Len()), allSymbols)
-	if err != nil || truncated || len(insns) != 100 {
-		t.Fatalf("len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
-	}
+	require.NoError(t, err, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
+	require.False(t, truncated, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
+	require.Len(t, insns, 100, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
 }
 
 func TestParseObjdumpSkipsHugeLine(t *testing.T) {
 	_, insns := parseString(t, objHead+"  401000:\t90\tnop\n  401001:\t90\t"+
 		strings.Repeat("a", 100<<10)+"\n  401002:\t90\tnop\n", allSymbols)
-	if len(insns) != 2 || insns[0].Addr != 0x401000 || insns[1].Addr != 0x401002 {
-		t.Fatalf("insns = %+v", insns)
-	}
+	require.Len(t, insns, 2)
+	require.Equal(t, uint64(0x401000), insns[0].Addr)
+	require.Equal(t, uint64(0x401002), insns[1].Addr)
 }
 
 func TestParseObjdumpSanitizes(t *testing.T) {
@@ -131,9 +125,8 @@ func TestParseObjdumpSanitizes(t *testing.T) {
 		"  401000:\te8 00 00 00 00\tcall   401000 <a\x1b[31mb\u202ec>\n", allSymbols)
 	in := insns[0]
 	for _, s := range []string{in.Label, in.Text, in.Symbol} {
-		if s == "" || strings.ContainsAny(s, "\x1b\u202e") {
-			t.Errorf("unsanitized or empty: %q", s)
-		}
+		assert.NotEmpty(t, s, "unsanitized or empty: %q", s)
+		assert.False(t, strings.ContainsAny(s, "\x1b\u202e"), "unsanitized or empty: %q", s)
 	}
 }
 
@@ -155,9 +148,9 @@ func TestFindOverlappingSections(t *testing.T) {
 		{6, -1, 0, false},
 	}
 	for _, tt := range tests {
-		if got, ok := d.Find(tt.addr, tt.prefer); got != tt.want || ok != tt.ok {
-			t.Errorf("Find(%d, %d) = %d, %v; want %d, %v", tt.addr, tt.prefer, got, ok, tt.want, tt.ok)
-		}
+		got, ok := d.Find(tt.addr, tt.prefer)
+		assert.Equal(t, tt.want, got, "Find(%d, %d)", tt.addr, tt.prefer)
+		assert.Equal(t, tt.ok, ok, "Find(%d, %d)", tt.addr, tt.prefer)
 	}
 }
 
@@ -188,13 +181,11 @@ func TestDisassemblyHeapBudget(t *testing.T) {
 	d.buildXrefs(false)
 	runtime.GC()
 	runtime.ReadMemStats(&after)
-	if err != nil || !truncated || len(insns) == 0 {
-		t.Fatalf("len=%d truncated=%v err=%v", len(insns), truncated, err)
-	}
+	require.NoError(t, err, "len=%d truncated=%v err=%v", len(insns), truncated, err)
+	require.True(t, truncated, "len=%d truncated=%v err=%v", len(insns), truncated, err)
+	require.NotEmpty(t, insns, "len=%d truncated=%v err=%v", len(insns), truncated, err)
 	used := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 	t.Logf("%d instructions retain %d MiB", len(insns), used>>20)
-	if used > 160<<20 {
-		t.Errorf("retained %d MiB, budget is 160 MiB", used>>20)
-	}
+	assert.LessOrEqual(t, used, int64(160<<20), "retained %d MiB, budget is 160 MiB", used>>20)
 	runtime.KeepAlive(d)
 }

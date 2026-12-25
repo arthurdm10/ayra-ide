@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 )
@@ -67,12 +69,8 @@ func TestLaunchBreakpoints(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := launchBreakpoints(tt.bps, sameLine, tt.builtID, tt.builtPath, root)
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("launchBreakpoints() = %v, want %v", got, tt.want)
-			}
-			if tt.want == nil && got != nil {
-				t.Fatalf("launchBreakpoints() = %#v, want nil", got)
-			}
+			require.True(t, slices.Equal(got, tt.want), "launchBreakpoints() = %v, want %v", got, tt.want)
+			require.False(t, tt.want == nil && got != nil, "launchBreakpoints() = %#v, want nil", got)
 		})
 	}
 }
@@ -99,9 +97,8 @@ func TestDocForFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			id, ok := docForFile(tt.file, builtID, builtPath, root)
-			if id != tt.wantID || ok != tt.wantOK {
-				t.Fatalf("docForFile(%q) = (%q, %v), want (%q, %v)", tt.file, id, ok, tt.wantID, tt.wantOK)
-			}
+			require.Equal(t, tt.wantID, id, "docForFile(%q)", tt.file)
+			require.Equal(t, tt.wantOK, ok, "docForFile(%q)", tt.file)
 		})
 	}
 }
@@ -112,9 +109,7 @@ func TestLaunchBreakpointsCopiesOptions(t *testing.T) {
 	}}
 	got := launchBreakpoints(bps, sameLine, "main.s", "/tmp/x/main.s", "/ws")
 	want := []debug.Breakpoint{{File: "/tmp/x/main.s", Line: 4, Disabled: true, Condition: "$rcx == 2", IgnoreCount: 3, LogMessage: "n={$rax}"}}
-	if !slices.Equal(got, want) {
-		t.Fatalf("launchBreakpoints() = %+v, want %+v", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "launchBreakpoints() = %+v, want %+v", got, want)
 }
 
 // startBreakpointSession starts a debug session on a scratch tab and returns
@@ -133,32 +128,24 @@ func TestSetBreakpointOptionsSyncsEngine(t *testing.T) {
 	id := ctrl.Snapshot().ActiveTabID
 
 	opts := BreakpointOptions{Condition: "$rcx == 2", IgnoreCount: 1}
-	if err := ctrl.SetBreakpointOptions(id, 4, opts); err != nil {
-		t.Fatalf("SetBreakpointOptions: %v", err)
-	}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 4, opts), "SetBreakpointOptions")
 	want := []debug.Breakpoint{{File: filepath.Join(backend.lastWorkDir(), "main.s"), Line: 5, Condition: "$rcx == 2", IgnoreCount: 1}}
 	waitUntil(t, 2*time.Second, "engine receives the options", func() bool {
 		got, _ := dbg.lastBreakpoints()
 		return slices.Equal(got, want)
 	})
-	if got, ok := ctrl.BreakpointAt(id, 4); !ok || got != opts {
-		t.Fatalf("BreakpointAt = %+v, %v; want %+v", got, ok, opts)
-	}
-	if got := ctrl.Snapshot().BreakpointOpts[5]; got != opts {
-		t.Fatalf("Snapshot().BreakpointOpts[5] = %+v, want %+v", got, opts)
-	}
+	got, ok := ctrl.BreakpointAt(id, 4)
+	require.True(t, ok, "BreakpointAt = %+v, %v; want %+v", got, ok, opts)
+	require.Equal(t, opts, got, "BreakpointAt = %+v, %v; want %+v", got, ok, opts)
+	require.Equal(t, opts, ctrl.Snapshot().BreakpointOpts[5], "Snapshot().BreakpointOpts[5]")
 }
 
 func TestSetBreakpointOptionsCreatesBreakpoint(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
 	id := ctrl.Snapshot().ActiveTabID
-	if err := ctrl.SetBreakpointOptions(id, 2, BreakpointOptions{Condition: "1"}); err != nil {
-		t.Fatalf("SetBreakpointOptions: %v", err)
-	}
-	if !ctrl.HasBreakpoint(id, 2) {
-		t.Fatal("no breakpoint was created on the line")
-	}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 2, BreakpointOptions{Condition: "1"}), "SetBreakpointOptions")
+	require.True(t, ctrl.HasBreakpoint(id, 2), "no breakpoint was created on the line")
 }
 
 func TestSetBreakpointOptionsRejectsInvalid(t *testing.T) {
@@ -166,15 +153,10 @@ func TestSetBreakpointOptionsRejectsInvalid(t *testing.T) {
 	defer ctrl.Close()
 	id := ctrl.Snapshot().ActiveTabID
 	good := BreakpointOptions{Condition: "$rax == 1"}
-	if err := ctrl.SetBreakpointOptions(id, 2, good); err != nil {
-		t.Fatalf("SetBreakpointOptions: %v", err)
-	}
-	if err := ctrl.SetBreakpointOptions(id, 2, BreakpointOptions{LogMessage: "{"}); err == nil {
-		t.Fatal("SetBreakpointOptions accepted an unclosed log placeholder")
-	}
-	if got, _ := ctrl.BreakpointAt(id, 2); got != good {
-		t.Fatalf("stored options = %+v after a rejected save, want %+v", got, good)
-	}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 2, good), "SetBreakpointOptions")
+	require.Error(t, ctrl.SetBreakpointOptions(id, 2, BreakpointOptions{LogMessage: "{"}), "SetBreakpointOptions accepted an unclosed log placeholder")
+	got, _ := ctrl.BreakpointAt(id, 2)
+	require.Equal(t, good, got, "stored options = %+v after a rejected save, want %+v", got, good)
 }
 
 func TestToggleBreakpointEnabled(t *testing.T) {
@@ -183,38 +165,30 @@ func TestToggleBreakpointEnabled(t *testing.T) {
 	id := ctrl.Snapshot().ActiveTabID
 
 	ctrl.ToggleBreakpointEnabled(id, 3) // no breakpoint: no-op
-	if ctrl.HasBreakpoint(id, 3) {
-		t.Fatal("ToggleBreakpointEnabled created a breakpoint")
-	}
+	require.False(t, ctrl.HasBreakpoint(id, 3), "ToggleBreakpointEnabled created a breakpoint")
 	opts := BreakpointOptions{Condition: "$rax", IgnoreCount: 2}
-	if err := ctrl.SetBreakpointOptions(id, 3, opts); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 3, opts))
 	ctrl.ToggleBreakpointEnabled(id, 3)
-	if got, _ := ctrl.BreakpointAt(id, 3); !got.Disabled || got.Condition != "$rax" || got.IgnoreCount != 2 {
-		t.Fatalf("after disable = %+v", got)
-	}
+	got, _ := ctrl.BreakpointAt(id, 3)
+	require.True(t, got.Disabled, "after disable = %+v", got)
+	require.Equal(t, "$rax", got.Condition, "after disable = %+v", got)
+	require.Equal(t, 2, got.IgnoreCount, "after disable = %+v", got)
 	ctrl.ToggleBreakpointEnabled(id, 3)
-	if got, _ := ctrl.BreakpointAt(id, 3); got != opts {
-		t.Fatalf("after enable = %+v, want %+v", got, opts)
-	}
+	got, _ = ctrl.BreakpointAt(id, 3)
+	require.Equal(t, opts, got, "after enable")
 }
 
 func TestToggleBreakpointDropsOptions(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
 	id := ctrl.Snapshot().ActiveTabID
-	if err := ctrl.SetBreakpointOptions(id, 1, BreakpointOptions{Condition: "$rax"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 1, BreakpointOptions{Condition: "$rax"}))
 	ctrl.ToggleBreakpoint(id, 1)
-	if ctrl.HasBreakpoint(id, 1) {
-		t.Fatal("ToggleBreakpoint did not remove the breakpoint")
-	}
+	require.False(t, ctrl.HasBreakpoint(id, 1), "ToggleBreakpoint did not remove the breakpoint")
 	ctrl.ToggleBreakpoint(id, 1)
-	if got, ok := ctrl.BreakpointAt(id, 1); !ok || got != (BreakpointOptions{}) {
-		t.Fatalf("re-created breakpoint = %+v, %v; want zero options", got, ok)
-	}
+	got, ok := ctrl.BreakpointAt(id, 1)
+	require.True(t, ok, "re-created breakpoint = %+v, %v; want zero options", got, ok)
+	require.Equal(t, BreakpointOptions{}, got, "re-created breakpoint = %+v, %v; want zero options", got, ok)
 }
 
 func TestDisabledBreakpointExcludedFromEffectiveAddrs(t *testing.T) {
@@ -230,31 +204,23 @@ func TestDisabledBreakpointExcludedFromEffectiveAddrs(t *testing.T) {
 		Disasm:          []debug.DisasmLine{{Address: 0x401004, File: src, Line: 5}},
 	}})
 	waitUntil(t, 2*time.Second, "stop delivered", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401004 })
-	if got := ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Equal(got, []uint64{0x401004}) {
-		t.Fatalf("BreakpointAddrs = %v, want the enabled breakpoint", got)
-	}
+	got := ctrl.Snapshot().Debug.BreakpointAddrs
+	require.Equal(t, []uint64{0x401004}, got, "BreakpointAddrs = %v, want the enabled breakpoint", got)
 	ctrl.ToggleBreakpointEnabled(id, 4)
-	if got := ctrl.Snapshot().Debug.BreakpointAddrs; len(got) != 0 {
-		t.Fatalf("BreakpointAddrs = %v, want none for a disabled breakpoint", got)
-	}
+	got = ctrl.Snapshot().Debug.BreakpointAddrs
+	require.Empty(t, got, "BreakpointAddrs = %v, want none for a disabled breakpoint", got)
 }
 
 func TestRenameFileKeepsBreakpointOptions(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _, _ := newBreakpointWorkspace(t, dbg)
 	opts := BreakpointOptions{Condition: "$rax == 1", IgnoreCount: 2, LogMessage: "x"}
-	if err := ctrl.OpenFile("lib.inc"); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.SetBreakpointOptions("lib.inc", 1, opts); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.RenameFile("lib.inc", "util.inc"); err != nil {
-		t.Fatalf("RenameFile: %v", err)
-	}
-	if got, ok := ctrl.BreakpointAt("util.inc", 1); !ok || got != opts {
-		t.Fatalf("BreakpointAt after rename = %+v, %v; want %+v", got, ok, opts)
-	}
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.NoError(t, ctrl.SetBreakpointOptions("lib.inc", 1, opts))
+	require.NoError(t, ctrl.RenameFile("lib.inc", "util.inc"), "RenameFile")
+	got, ok := ctrl.BreakpointAt("util.inc", 1)
+	require.True(t, ok, "BreakpointAt after rename = %+v, %v; want %+v", got, ok, opts)
+	require.Equal(t, opts, got, "BreakpointAt after rename = %+v, %v; want %+v", got, ok, opts)
 }
 
 func TestCheckBreakpointLive(t *testing.T) {
@@ -267,9 +233,9 @@ func TestCheckBreakpointLive(t *testing.T) {
 		}
 		seq = ctrl.CheckBreakpointLive(BreakpointOptions{LogMessage: "{"})
 		got := ctrl.Snapshot().BreakpointCheck
-		if got.Seq != seq || got.Err == "" || got.Live {
-			t.Fatalf("invalid draft: %+v, want a static error with Seq %d", got, seq)
-		}
+		require.Equal(t, seq, got.Seq, "invalid draft: %+v, want a static error with Seq %d", got, seq)
+		require.NotEmpty(t, got.Err, "invalid draft: %+v, want a static error with Seq %d", got, seq)
+		require.False(t, got.Live, "invalid draft: %+v, want a static error with Seq %d", got, seq)
 	})
 
 	t.Run("stopped", func(t *testing.T) {
@@ -285,17 +251,15 @@ func TestCheckBreakpointLive(t *testing.T) {
 		waitUntil(t, 2*time.Second, "live check answers", func() bool {
 			return ctrl.Snapshot().BreakpointCheck.Seq == seq && ctrl.Snapshot().BreakpointCheck.Live
 		})
-		if got := ctrl.Snapshot().BreakpointCheck; !strings.Contains(got.Err, "nosuch") {
-			t.Fatalf("Err = %q, want the engine's message", got.Err)
-		}
+		got := ctrl.Snapshot().BreakpointCheck
+		require.Contains(t, got.Err, "nosuch", "Err = %q, want the engine's message", got.Err)
 
 		seq = ctrl.CheckBreakpointLive(BreakpointOptions{Condition: "$rcx == 2"})
 		waitUntil(t, 2*time.Second, "live check passes", func() bool {
 			return ctrl.Snapshot().BreakpointCheck.Seq == seq && ctrl.Snapshot().BreakpointCheck.Live
 		})
-		if got := ctrl.Snapshot().BreakpointCheck; got.Err != "" {
-			t.Fatalf("Err = %q for a valid condition", got.Err)
-		}
+		got = ctrl.Snapshot().BreakpointCheck
+		require.Empty(t, got.Err, "Err = %q for a valid condition", got.Err)
 	})
 }
 

@@ -3,7 +3,6 @@ package panels
 import (
 	"fmt"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/require"
 )
 
 // testListing builds a listing of n instructions at consecutive addresses, with
@@ -58,9 +58,8 @@ func waitAnalysis(t *testing.T, ctrl *app.Controller) {
 	for ctrl.Snapshot().Analysis.Busy && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if a := ctrl.Snapshot().Analysis; a.Listing == nil {
-		t.Fatalf("no listing: %q", a.Err)
-	}
+	a := ctrl.Snapshot().Analysis
+	require.NotNil(t, a.Listing, "no listing: %q", a.Err)
 }
 
 func staticFrame(s *Shell, snap app.StateSnapshot) func() {
@@ -92,24 +91,16 @@ func TestStaticDisasmShownWhenIdle(t *testing.T) {
 		for ctrl.Snapshot().DebugState != want && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}
-		if got := ctrl.Snapshot().DebugState; got != want {
-			t.Fatalf("debug state = %v, want %v", got, want)
-		}
+		require.Equal(t, want, ctrl.Snapshot().DebugState, "debug state")
 	}
 
-	if !staticShown() {
-		t.Fatal("idle: static listing not shown")
-	}
+	require.True(t, staticShown(), "idle: static listing not shown")
 	ctrl.StartDebug("nop")
 	waitState(app.DebugStopped)
-	if staticShown() {
-		t.Fatal("stopped session: static listing still shown")
-	}
+	require.False(t, staticShown(), "stopped session: static listing still shown")
 	ctrl.StopDebug()
 	waitState(app.DebugIdle)
-	if !staticShown() {
-		t.Fatal("after stop: static listing not shown again")
-	}
+	require.True(t, staticShown(), "after stop: static listing not shown again")
 }
 
 func TestStaticRowPoolBounded(t *testing.T) {
@@ -121,14 +112,11 @@ func TestStaticRowPoolBounded(t *testing.T) {
 	frame()
 	frame()
 
-	if got := len(shell.staticRows); got != staticRowPool {
-		t.Fatalf("pool holds %d slots, want %d", got, staticRowPool)
-	}
+	got := len(shell.staticRows)
+	require.Equal(t, staticRowPool, got, "pool holds %d slots, want %d", got, staticRowPool)
 	shown := shell.staticShownRows
 	// The list may lay rows out backwards, so shown is not ordered.
-	if !slices.Contains(shown, n-1) {
-		t.Fatalf("last instruction not shown after scrolling to the end: %v", shown)
-	}
+	require.Contains(t, shown, n-1, "last instruction not shown after scrolling to the end")
 }
 
 func TestStaticRowClickSelects(t *testing.T) {
@@ -138,9 +126,7 @@ func TestStaticRowClickSelects(t *testing.T) {
 	frame()
 	shell.staticRowFor(2).click.Click()
 	frame()
-	if got := ctrl.Snapshot().Analysis.Selected; got != 2 {
-		t.Fatalf("selected %d, want 2", got)
-	}
+	require.Equal(t, 2, ctrl.Snapshot().Analysis.Selected, "selected")
 }
 
 func TestStaticRowSlotReset(t *testing.T) {
@@ -153,12 +139,10 @@ func TestStaticRowSlotReset(t *testing.T) {
 	old.click.Click()
 	old.follow.Click()
 	r := shell.staticRowFor(3 + staticRowPool)
-	if r != old || r.index != 3+staticRowPool {
-		t.Fatalf("slot = %p index %d, want the slot of row 3 owned by row %d", r, r.index, 3+staticRowPool)
-	}
-	if r.click.Clicked(gtx) || r.follow.Clicked(gtx) {
-		t.Fatal("stale click delivered to the new row")
-	}
+	require.Same(t, old, r)
+	require.Equal(t, 3+staticRowPool, r.index)
+	require.False(t, r.click.Clicked(gtx), "stale click delivered to the new row")
+	require.False(t, r.follow.Clicked(gtx), "stale click delivered to the new row")
 }
 
 func TestBinaryKeys(t *testing.T) {
@@ -186,9 +170,8 @@ func TestBinaryKeys(t *testing.T) {
 	}
 	ts.shell.gotoInput.SetText("nope")
 	ts.press(key.NameReturn, 0)
-	if ts.shell.gotoErr != `unknown symbol "nope"` || !ts.focused(&ts.shell.gotoInput) {
-		t.Fatalf("error = %q", ts.shell.gotoErr)
-	}
+	require.Equal(t, `unknown symbol "nope"`, ts.shell.gotoErr, "error = %q", ts.shell.gotoErr)
+	require.True(t, ts.focused(&ts.shell.gotoInput), "error = %q", ts.shell.gotoErr)
 	ts.shell.gotoInput.SetText(fmt.Sprintf("0x%x", d.Insns[from].Addr))
 	ts.press(key.NameReturn, 0)
 	ts.frame()
@@ -197,40 +180,28 @@ func TestBinaryKeys(t *testing.T) {
 	}
 	ts.press(key.NameReturn, 0) // follow
 	ts.frame()
-	if selected() != to {
-		t.Fatalf("Enter: selected %d, want %d", selected(), to)
-	}
-	if pos := ts.shell.staticList.Position; to < pos.First || to >= pos.First+pos.Count {
-		t.Fatalf("destination %d not in view: %d+%d", to, pos.First, pos.Count)
-	}
+	require.Equal(t, to, selected(), "Enter: selected")
+	pos := ts.shell.staticList.Position
+	require.GreaterOrEqual(t, to, pos.First, "destination %d not in view: %d+%d", to, pos.First, pos.Count)
+	require.Less(t, to, pos.First+pos.Count, "destination %d not in view: %d+%d", to, pos.First, pos.Count)
 	ts.press(key.NameLeftArrow, key.ModAlt)
 	ts.frame()
-	if selected() != from {
-		t.Fatalf("Alt+Left: selected %d, want %d", selected(), from)
-	}
+	require.Equal(t, from, selected(), "Alt+Left: selected")
 	ts.press(key.NameRightArrow, key.ModAlt)
 	ts.frame()
-	if selected() != to {
-		t.Fatalf("Alt+Right: selected %d, want %d", selected(), to)
-	}
+	require.Equal(t, to, selected(), "Alt+Right: selected")
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameUpArrow, 0)
-	if selected() != to+1 {
-		t.Fatalf("arrows: selected %d, want %d", selected(), to+1)
-	}
+	require.Equal(t, to+1, selected(), "arrows: selected")
 	ts.press("G", key.ModCtrl)
 	ts.press(key.NameEscape, 0)
 	ts.frame()
-	if !ts.focused(ts.shell.editor) {
-		t.Fatal("Escape did not return to the editor")
-	}
+	require.True(t, ts.focused(ts.shell.editor), "Escape did not return to the editor")
 
 	ts.ctrl.CloseBinary()
 	ts.frame()
-	if ts.shell.staticFile != "" {
-		t.Fatalf("closed binary still remembered: %q", ts.shell.staticFile)
-	}
+	require.Empty(t, ts.shell.staticFile, "closed binary still remembered")
 }
 
 func TestOpenBinaryPrompt(t *testing.T) {
@@ -239,22 +210,18 @@ func TestOpenBinaryPrompt(t *testing.T) {
 	var ops op.Ops
 	shell.explorer.OpenBinaryPrompt()
 	shell.explorer.submitPrompt(ctrl, "")
-	if shell.explorer.inlineErr != "Enter a file path." {
-		t.Fatalf("inline error = %q", shell.explorer.inlineErr)
-	}
+	require.Equal(t, "Enter a file path.", shell.explorer.inlineErr, "inline error")
 	shell.explorer.submitPrompt(ctrl, "/bin/true")
-	if shell.explorer.mode != explorerModeNone {
-		t.Fatalf("prompt still open: %v", shell.explorer.mode)
-	}
+	require.Equal(t, explorerModeNone, shell.explorer.mode, "prompt still open")
 	waitAnalysis(t, ctrl)
-	if a := ctrl.Snapshot().Analysis; !a.Opened || a.Name != "true" {
-		t.Fatalf("analysis = %+v", a)
-	}
+	a := ctrl.Snapshot().Analysis
+	require.True(t, a.Opened, "analysis = %+v", a)
+	require.Equal(t, "true", a.Name, "analysis = %+v", a)
 
 	shell.dispatch(newTestLayoutContext(&ops, &router, 1280, 800), app.CmdCloseBinary, ctrl.Snapshot())
-	if a := ctrl.Snapshot().Analysis; a.Opened || a.Listing != nil {
-		t.Fatalf("binary still open: %+v", a)
-	}
+	a = ctrl.Snapshot().Analysis
+	require.False(t, a.Opened, "binary still open: %+v", a)
+	require.Nil(t, a.Listing, "binary still open: %+v", a)
 }
 
 func TestStaticDisasmRendersAcrossThemes(t *testing.T) {
@@ -317,24 +284,18 @@ func TestStaticDisasmFrameAllocs(t *testing.T) {
 	}
 	small := measure(1000)
 	large := measure(500_000)
-	if large > small+5 {
-		t.Fatalf("allocations grew with the listing: %v -> %v", small, large)
-	}
+	require.LessOrEqual(t, large, small+5, "allocations grew with the listing: %v ->", small)
 	t.Logf("allocations per frame: %v, %v", small, large)
 }
 
 func TestStaticCopyPanel(t *testing.T) {
 	text, label := app.FormatListingText(testListing(25_000), 20_000)
-	if got := strings.Count(text, "nop"); got != 10_000 {
-		t.Fatalf("copied %d instructions, want 10000", got)
-	}
+	got := strings.Count(text, "nop")
+	require.Equal(t, 10_000, got, "copied %d instructions, want 10000", got)
 	// 20000 sits in the middle of the copied range.
-	if !strings.Contains(text, fmt.Sprintf("0x%016X", 0x401000+15_000)) || strings.Contains(text, fmt.Sprintf("0x%016X", 0x401000+14_999)) {
-		t.Fatal("copied range does not surround the selection")
-	}
-	if label != "disassembly (10000 of 25000 instructions around the selection)" {
-		t.Fatalf("label = %q", label)
-	}
+	require.Contains(t, text, fmt.Sprintf("0x%016X", 0x401000+15_000), "copied range does not surround the selection")
+	require.NotContains(t, text, fmt.Sprintf("0x%016X", 0x401000+14_999), "copied range does not surround the selection")
+	require.Equal(t, "disassembly (10000 of 25000 instructions around the selection)", label)
 	if text, label := app.FormatListingText(testListing(3), -1); strings.Count(text, "nop") != 3 || label != "disassembly" {
 		t.Fatalf("short listing: %q, %q", label, text)
 	}

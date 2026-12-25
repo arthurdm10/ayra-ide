@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 )
 
@@ -23,9 +26,8 @@ func TestDiffOutput(t *testing.T) {
 		{"a\nb\nc", "a\nb", `stdout line 2: expected "b\n", got "b"`},
 	}
 	for _, c := range cases {
-		if got := toolchain.DiffOutput([]byte(c.want), []byte(c.got)); got != c.diff {
-			t.Errorf("DiffOutput(%q, %q) = %q, want %q", c.want, c.got, got, c.diff)
-		}
+		got := toolchain.DiffOutput([]byte(c.want), []byte(c.got))
+		assert.Equal(t, c.diff, got, "DiffOutput(%q, %q)", c.want, c.got)
 	}
 }
 
@@ -33,48 +35,42 @@ func writeFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	}
 	return dir
 }
 
 func TestLoadTestcases(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"b.out": "B", "a.out": "A", "a.in": "in", "a.exit": "3\n", "notes.txt": "x"})
-	if err := os.Mkdir(filepath.Join(dir, "sub.out"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub.out"), 0o755))
 	cases, err := toolchain.LoadTestcases(dir)
-	if err != nil || len(cases) != 2 {
-		t.Fatalf("got %+v, %v", cases, err)
-	}
+	require.NoError(t, err)
+	require.Len(t, cases, 2)
 	a, b := cases[0], cases[1]
-	if a.Name != "a" || string(a.Stdin) != "in" || string(a.WantStdout) != "A" || a.WantExit != 3 {
-		t.Errorf("a = %+v", a)
-	}
-	if b.Name != "b" || len(b.Stdin) != 0 || b.WantExit != 0 {
-		t.Errorf("b = %+v", b)
-	}
+	assert.Equal(t, "a", a.Name)
+	assert.Equal(t, "in", string(a.Stdin))
+	assert.Equal(t, "A", string(a.WantStdout))
+	assert.Equal(t, 3, a.WantExit)
+	assert.Equal(t, "b", b.Name)
+	assert.Empty(t, b.Stdin)
+	assert.Equal(t, 0, b.WantExit)
 }
 
 func TestLoadTestcasesBadExit(t *testing.T) {
 	for _, bad := range []string{"x", "256", "-1"} {
 		_, err := toolchain.LoadTestcases(writeFiles(t, map[string]string{"a.out": "", "a.exit": bad}))
-		if err == nil || !strings.Contains(err.Error(), "a.exit: exit code must be 0-255") {
-			t.Errorf("%q: err = %v", bad, err)
+		if assert.Error(t, err, "%q", bad) {
+			assert.Contains(t, err.Error(), "a.exit: exit code must be 0-255", "%q", bad)
 		}
 	}
 }
 
 func TestLoadTestcasesEmptyDir(t *testing.T) {
 	cases, err := toolchain.LoadTestcases(t.TempDir())
-	if err != nil || len(cases) != 0 {
-		t.Fatalf("got %+v, %v", cases, err)
-	}
-	if _, err := toolchain.LoadTestcases(filepath.Join(t.TempDir(), "nope")); err == nil {
-		t.Fatal("missing directory: want error")
-	}
+	require.NoError(t, err)
+	require.Empty(t, cases)
+	_, err = toolchain.LoadTestcases(filepath.Join(t.TempDir(), "nope"))
+	require.Error(t, err, "missing directory: want error")
 }
 
 func TestDiffOutputCutsLongLines(t *testing.T) {
@@ -86,8 +82,7 @@ func TestDiffOutputCutsLongLines(t *testing.T) {
 		"newline": {zeros + "\n", zeros + "\nx", `got "x"`},
 	} {
 		d := toolchain.DiffOutput([]byte(c.want), []byte(c.got))
-		if len(d) > 2000 || !strings.Contains(d, c.show) {
-			t.Errorf("%s: %d bytes, lacks %q: %.300s", name, len(d), c.show, d)
-		}
+		assert.LessOrEqual(t, len(d), 2000, "%s", name)
+		assert.Contains(t, d, c.show, "%s", name)
 	}
 }

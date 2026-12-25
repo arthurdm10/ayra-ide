@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // blockSource has a block comment that spans lines and names foo, a label, a
@@ -58,9 +60,7 @@ func TestTokenizeFollowsAssembler(t *testing.T) {
 		for _, tok := range TokenizeX86(tt.src, tt.assembler) {
 			got = append(got, names[tok.Kind]+" "+string(runes[tok.Start:tok.End]))
 		}
-		if !slices.Equal(got, tt.want) {
-			t.Errorf("%s: TokenizeX86(%q) = %q, want %q", tt.assembler, tt.src, got, tt.want)
-		}
+		assert.True(t, slices.Equal(got, tt.want), "%s: TokenizeX86(%q) = %q, want %q", tt.assembler, tt.src, got, tt.want)
 	}
 }
 
@@ -93,20 +93,14 @@ func TestReferencesFollowStatements(t *testing.T) {
 		for _, r := range refs {
 			lines = append(lines, r.Line)
 			line := []rune(strings.Split(tt.src, "\n")[r.Line-1])
-			if got := string(line[r.Col-1 : r.Col-1+r.End-r.Start]); got != r.Name {
-				t.Errorf("%s (%s): reference %+v is at %q", tt.name, tt.assembler, r, got)
-			}
+			assert.Equal(t, r.Name, string(line[r.Col-1:r.Col-1+r.End-r.Start]), "%s (%s): reference %+v is at", tt.name, tt.assembler, r)
 		}
-		if !slices.Equal(lines, tt.lines) {
-			t.Errorf("%s (%s): references on lines %v, want %v", tt.name, tt.assembler, lines, tt.lines)
-		}
+		assert.True(t, slices.Equal(lines, tt.lines), "%s (%s): references on lines %v, want %v", tt.name, tt.assembler, lines, tt.lines)
 		var unused []string
 		for _, s := range idx.UnreferencedLabels("a.inc") {
 			unused = append(unused, s.Name)
 		}
-		if !slices.Equal(unused, tt.unused) {
-			t.Errorf("%s (%s): unreferenced labels %q, want %q", tt.name, tt.assembler, unused, tt.unused)
-		}
+		assert.True(t, slices.Equal(unused, tt.unused), "%s (%s): unreferenced labels %q, want %q", tt.name, tt.assembler, unused, tt.unused)
 	}
 }
 
@@ -115,16 +109,14 @@ func TestSymbolsInsideCommentsAreNone(t *testing.T) {
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": blockSource}, nil, "gas")
 	for _, sub := range []string{"foo\nbar", "bar:", "foo\n# WATCH", "foo\n*/"} {
 		off := offsetOf(t, blockSource, sub, 0)
-		if name, _ := idx.FindReferences("a.s", off); name != "" {
-			t.Errorf("FindReferences at %q = %q, want none", sub, name)
-		}
-		if def, ok := idx.ResolveDefinition("a.s", off); ok {
-			t.Errorf("ResolveDefinition at %q = %+v, want none", sub, def)
-		}
+		name, _ := idx.FindReferences("a.s", off)
+		assert.Empty(t, name, "FindReferences at %q = %q, want none", sub, name)
+		def, ok := idx.ResolveDefinition("a.s", off)
+		assert.False(t, ok, "ResolveDefinition at %q = %+v, want none", sub, def)
 	}
-	if def, ok := idx.ResolveDefinition("a.s", offsetOf(t, blockSource, "foo: ret", 0)); !ok || def.Line != 7 {
-		t.Errorf("ResolveDefinition after the comment = %+v, %v, want line 7", def, ok)
-	}
+	def, ok := idx.ResolveDefinition("a.s", offsetOf(t, blockSource, "foo: ret", 0))
+	assert.True(t, ok, "ResolveDefinition after the comment = %+v, %v, want line 7", def, ok)
+	assert.Equal(t, 7, def.Line, "ResolveDefinition after the comment = %+v, %v, want line 7", def, ok)
 }
 
 func TestRenameSkipsBlockComments(t *testing.T) {
@@ -132,9 +124,9 @@ func TestRenameSkipsBlockComments(t *testing.T) {
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": blockSource}, nil, "gas")
 	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, blockSource, "foo: ret", 0), "baz")
 	want := strings.NewReplacer("foo: ret", "baz: ret", "call foo", "call baz").Replace(blockSource)
-	if err != nil || count != 2 || edits["a.s"] != want {
-		t.Errorf("RenameEdits = %q, %d, %v, want %q", edits["a.s"], count, err, want)
-	}
+	assert.NoError(t, err)
+	assert.Equal(t, 2, count)
+	assert.Equal(t, want, edits["a.s"])
 }
 
 func TestOutlineFollowsAssembler(t *testing.T) {
@@ -164,18 +156,17 @@ func TestOutlineFollowsAssembler(t *testing.T) {
 		runes := []rune(tt.src)
 		for _, s := range ExtractOutline("a.inc", tt.src, tt.assembler) {
 			got = append(got, fmt.Sprintf("%s@%d:%d %s", s.Name, s.Line, s.Col, s.Comment))
-			if text := string(runes[s.Start:s.End]); text != s.Name {
-				t.Errorf("%s: %q spans %q", tt.assembler, s.Name, text)
-			}
+			text := string(runes[s.Start:s.End])
+			assert.Equal(t, s.Name, text, "%s: %q spans %q", tt.assembler, s.Name, text)
 		}
-		if !slices.Equal(got, tt.want) {
-			t.Errorf("%s: outline of %q = %q, want %q", tt.assembler, tt.src, got, tt.want)
-		}
+		assert.True(t, slices.Equal(got, tt.want), "%s: outline of %q = %q, want %q", tt.assembler, tt.src, got, tt.want)
 	}
 
 	incs := ExtractIncludes("a.s", "/*\n.include \"no.s\"\n*/ nop; .include \"yes.s\"\n", "gas")
-	if len(incs) != 1 || incs[0].Target != "yes.s" || incs[0].Line != 3 || incs[0].Col != 19 {
-		t.Errorf("ExtractIncludes = %+v, want yes.s at 3:19", incs)
+	if assert.Len(t, incs, 1) {
+		assert.Equal(t, "yes.s", incs[0].Target)
+		assert.Equal(t, 3, incs[0].Line)
+		assert.Equal(t, 19, incs[0].Col)
 	}
 }
 
@@ -194,13 +185,10 @@ func TestAnnotationsFollowAssembler(t *testing.T) {
 		var lines []int
 		for _, a := range ParseAnnotations("a.inc", tt.src, tt.assembler) {
 			lines = append(lines, a.Line)
-			if a.Err != "" || a.Kind == AnnotationLog && len(a.Text) != 1 {
-				t.Errorf("%s: annotation %+v", tt.assembler, a)
-			}
+			assert.Empty(t, a.Err, "%s: annotation %+v", tt.assembler, a)
+			assert.False(t, a.Kind == AnnotationLog && len(a.Text) != 1, "%s: annotation %+v", tt.assembler, a)
 		}
-		if !slices.Equal(lines, tt.lines) {
-			t.Errorf("%s: annotations of %q on lines %v, want %v", tt.assembler, tt.src, lines, tt.lines)
-		}
+		assert.True(t, slices.Equal(lines, tt.lines), "%s: annotations of %q on lines %v, want %v", tt.assembler, tt.src, lines, tt.lines)
 	}
 }
 
@@ -218,9 +206,8 @@ func TestBeginnerMistakesReadEveryStatement(t *testing.T) {
 		{"after a block comment", "gas", " ret /* é\n é */ nop\n", []Mistake{{Line: 2, Col: 7, Message: pastEndMistakeMsg}}},
 	} {
 		idx := BuildWorkspaceIndex(map[string]string{"a.s": tt.src}, nil, tt.assembler)
-		if got := idx.BeginnerMistakes("a.s"); !slices.Equal(got, tt.want) {
-			t.Errorf("%s: BeginnerMistakes = %+v, want %+v", tt.name, got, tt.want)
-		}
+		got := idx.BeginnerMistakes("a.s")
+		assert.True(t, slices.Equal(got, tt.want), "%s: BeginnerMistakes = %+v, want %+v", tt.name, got, tt.want)
 	}
 }
 
@@ -241,9 +228,7 @@ func TestSyscallsReadEveryStatement(t *testing.T) {
 		for _, h := range AnalyzeSyscalls(tt.src, SyntaxATT, tt.assembler) {
 			got = append(got, h.LoadLine, h.SyscallLine)
 		}
-		if !slices.Equal(got, tt.want) {
-			t.Errorf("%s: AnalyzeSyscalls(%q) = %v, want %v", tt.assembler, tt.src, got, tt.want)
-		}
+		assert.True(t, slices.Equal(got, tt.want), "%s: AnalyzeSyscalls(%q) = %v, want %v", tt.assembler, tt.src, got, tt.want)
 	}
 }
 
@@ -264,9 +249,9 @@ func TestSignatureHelpReadsStatementAndLiterals(t *testing.T) {
 		{"nasm", "mov eax, 7 // 2, ", "MOV", 2},
 	} {
 		got, ok := SignatureHelp(tt.before, len([]rune(tt.before)), SyntaxIntel, tt.assembler)
-		if ok != (tt.mnemonic != "") || got.Mnemonic != tt.mnemonic || got.ActiveParam != tt.param {
-			t.Errorf("%s: SignatureHelp(%q) = %s param %d, want %s param %d", tt.assembler, tt.before, got.Mnemonic, got.ActiveParam, tt.mnemonic, tt.param)
-		}
+		assert.Equal(t, tt.mnemonic != "", ok, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
+		assert.Equal(t, tt.mnemonic, got.Mnemonic, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
+		assert.Equal(t, tt.param, got.ActiveParam, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
 	}
 }
 
@@ -276,12 +261,10 @@ func TestCompleteReadsStatement(t *testing.T) {
 		items := BuildWorkspaceIndex(map[string]string{"a.inc": src}, nil, assembler).Complete("a.inc", src, "", SyntaxATT)
 		return items[0].Kind
 	}
-	if got := first("gas", "nop; "); got != "mnemonic" {
-		t.Errorf("first completion after a separator is a %s, want a mnemonic", got)
-	}
-	if got := first("gas", "mov /* x */ "); got != "register" {
-		t.Errorf("first completion for an operand is a %s, want a register", got)
-	}
+	got := first("gas", "nop; ")
+	assert.Equal(t, CompletionKind("mnemonic"), got, "first completion after a separator is a %s, want a mnemonic", got)
+	got = first("gas", "mov /* x */ ")
+	assert.Equal(t, CompletionKind("register"), got, "first completion for an operand is a %s, want a register", got)
 }
 
 func TestInCommentSeesOpenBlock(t *testing.T) {
@@ -301,12 +284,8 @@ func TestInCommentSeesOpenBlock(t *testing.T) {
 		{"nop ; a \\\nb\n", "nasm", false, false},
 		{"db 'a\\\n b", "nasm", false, true},
 	} {
-		if got := InComment(tt.before, tt.assembler); got != tt.inComment {
-			t.Errorf("%s: InComment(%q) = %v", tt.assembler, tt.before, got)
-		}
-		if got := HasUnclosedQuote(tt.before, tt.assembler); got != tt.unclosed {
-			t.Errorf("%s: HasUnclosedQuote(%q) = %v", tt.assembler, tt.before, got)
-		}
+		assert.Equal(t, tt.inComment, InComment(tt.before, tt.assembler), "%s: InComment(%q)", tt.assembler, tt.before)
+		assert.Equal(t, tt.unclosed, HasUnclosedQuote(tt.before, tt.assembler), "%s: HasUnclosedQuote(%q)", tt.assembler, tt.before)
 	}
 }
 
@@ -341,27 +320,20 @@ func TestFormatFollowsAssembler(t *testing.T) {
 	} {
 		opts := FormatOptions{TabWidth: 4, SoftTabs: true, Assembler: tt.assembler}
 		got := FormatSource(tt.in, opts)
-		if got != tt.want {
-			t.Errorf("%s: FormatSource(%q) =\n%q, want\n%q", tt.name, tt.in, got, tt.want)
-		}
-		if again := FormatSource(got, opts); again != got {
-			t.Errorf("%s: formatting again gives %q, want %q", tt.name, again, got)
-		}
+		assert.Equal(t, tt.want, got, "%s: FormatSource(%q)", tt.name, tt.in)
+		assert.Equal(t, got, FormatSource(got, opts), "%s: formatting again gives", tt.name)
 	}
 }
 
 func TestHoverIgnoresBlockComment(t *testing.T) {
 	t.Parallel()
-	if doc, ok := HoverAt(blockSource, offsetOf(t, blockSource, "mov", 0), SyntaxATT, "gas", nil, nil); ok {
-		t.Errorf("HoverAt inside a block comment = %+v, want none", doc)
-	}
-	if fam, _ := RegisterOccurrences(blockSource, offsetOf(t, blockSource, "rcx", 0), "gas"); fam != "" {
-		t.Errorf("RegisterOccurrences inside a block comment = %q, want none", fam)
-	}
-	if line, ok := NextInstructionLine(blockSource, 4, "gas"); !ok || line != 7 {
-		t.Errorf("NextInstructionLine = %d, %v, want 7", line, ok)
-	}
-	if got := DetectSyntaxFlavor("/*\n.intel_syntax\n*/\nnop\n", "gas"); got != SyntaxATT {
-		t.Errorf("DetectSyntaxFlavor = %s, want the default", got)
-	}
+	doc, ok := HoverAt(blockSource, offsetOf(t, blockSource, "mov", 0), SyntaxATT, "gas", nil, nil)
+	assert.False(t, ok, "HoverAt inside a block comment = %+v, want none", doc)
+	fam, _ := RegisterOccurrences(blockSource, offsetOf(t, blockSource, "rcx", 0), "gas")
+	assert.Empty(t, fam, "RegisterOccurrences inside a block comment = %q, want none", fam)
+	line, ok := NextInstructionLine(blockSource, 4, "gas")
+	assert.True(t, ok, "NextInstructionLine = %d, %v, want 7", line, ok)
+	assert.Equal(t, 7, line, "NextInstructionLine = %d, %v, want 7", line, ok)
+	got := DetectSyntaxFlavor("/*\n.intel_syntax\n*/\nnop\n", "gas")
+	assert.Equal(t, SyntaxATT, got, "DetectSyntaxFlavor = %s, want the default", got)
 }

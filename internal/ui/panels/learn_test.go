@@ -10,6 +10,8 @@ import (
 	"asm-ide/internal/config"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newLearnTestShell(t *testing.T, mutate func(*config.Config)) (*testShell, string) {
@@ -33,20 +35,14 @@ func TestLearnTabOpens(t *testing.T) {
 
 	s.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdTutorialOpen, ts.ctrl.Snapshot())
 	ts.frame()
-	if s.explorer.activeTab != explorerTabLearn {
-		t.Fatalf("activeTab = %v, want explorerTabLearn", s.explorer.activeTab)
-	}
-	if s.explorerSplit.Ratio < 0.30 {
-		t.Fatalf("explorerSplit.Ratio = %v, want >= 0.30", s.explorerSplit.Ratio)
-	}
+	require.Equal(t, explorerTabLearn, s.explorer.activeTab, "activeTab = %v, want explorerTabLearn", s.explorer.activeTab)
+	require.GreaterOrEqual(t, s.explorerSplit.Ratio, float32(0.30), "explorerSplit.Ratio = %v, want >= 0.30", s.explorerSplit.Ratio)
 
 	// Wider pane stays untouched.
 	s.explorerSplit.Ratio = 0.42
 	s.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdTutorialOpen, ts.ctrl.Snapshot())
 	ts.frame()
-	if s.explorerSplit.Ratio != 0.42 {
-		t.Fatalf("wider pane ratio changed to %v, want 0.42", s.explorerSplit.Ratio)
-	}
+	require.Equal(t, float32(0.42), s.explorerSplit.Ratio, "wider pane ratio changed to")
 }
 
 func TestLearnHeadsEachPackOnce(t *testing.T) {
@@ -58,9 +54,7 @@ func TestLearnHeadsEachPackOnce(t *testing.T) {
 	}
 	want := []string{"First", "", "Second", ""}
 	for i := range catalog {
-		if got := packHeading(catalog, i); got != want[i] {
-			t.Errorf("packHeading(%d) = %q, want %q", i, got, want[i])
-		}
+		assert.Equal(t, want[i], packHeading(catalog, i), "packHeading(%d)", i)
 	}
 
 	ts, _ := newLearnTestShell(t, nil)
@@ -92,9 +86,7 @@ func TestLearnStartsLesson(t *testing.T) {
 	// Return to catalog and verify card 0 reads Continue.
 	ts.shell.explorer.learn.btnLessons.Click()
 	ts.frame()
-	if !ts.ctrl.Snapshot().Tutorial.Catalog[0].Started {
-		t.Fatal("lesson 1 should be marked Started")
-	}
+	require.True(t, ts.ctrl.Snapshot().Tutorial.Catalog[0].Started, "lesson 1 should be marked Started")
 }
 
 func TestLearnResetNeedsConfirm(t *testing.T) {
@@ -109,33 +101,25 @@ func TestLearnResetNeedsConfirm(t *testing.T) {
 		return snap.Tutorial != nil && snap.Tutorial.Active != nil
 	})
 	mainPath := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "main.s")
-	if err := os.WriteFile(mainPath, []byte("# edited by learner\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte("# edited by learner\n"), 0o644))
 
 	// First press arms confirmation and leaves the edited file untouched.
 	ts.shell.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdTutorialReset, ts.ctrl.Snapshot())
 	ts.frame()
-	if !ts.shell.explorer.learn.resetArmed {
-		t.Fatal("first Reset press should arm confirmation")
-	}
-	if got, err := os.ReadFile(mainPath); err != nil || string(got) != "# edited by learner\n" {
-		t.Fatalf("first Reset press modified main.s: %q (%v)", got, err)
-	}
+	require.True(t, ts.shell.explorer.learn.resetArmed, "first Reset press should arm confirmation")
+	got, err := os.ReadFile(mainPath)
+	require.NoError(t, err, "first Reset press modified main.s: %q", got)
+	require.Equal(t, "# edited by learner\n", string(got), "first Reset press modified main.s: %q", got)
 
 	// Opening another step cancels confirmation.
 	ts.ctrl.LessonGoto(1)
 	ts.frame()
-	if ts.shell.explorer.learn.resetArmed {
-		t.Fatal("step change should cancel reset confirmation")
-	}
+	require.False(t, ts.shell.explorer.learn.resetArmed, "step change should cancel reset confirmation")
 
 	// Pressing twice resets the file.
 	ts.shell.explorer.learn.btnReset.Click()
 	ts.frame()
-	if !ts.shell.explorer.learn.resetArmed {
-		t.Fatal("button first press should arm confirmation")
-	}
+	require.True(t, ts.shell.explorer.learn.resetArmed, "button first press should arm confirmation")
 	ts.shell.explorer.learn.btnReset.Click()
 	ts.frame()
 	waitUntilTrue(t, "lesson reset restored main.s", func() bool {
@@ -157,9 +141,7 @@ func TestLearnScrollsWithKeys(t *testing.T) {
 	ts.press(key.NamePageDown, 0)
 	ts.frame()
 	after := ts.shell.explorer.learn.list.Position
-	if after == before {
-		t.Fatalf("Page Down did not move Learn list (pos stayed %+v)", after)
-	}
+	require.NotEqual(t, before, after, "Page Down did not move Learn list (pos stayed")
 }
 
 func TestLearnOpensPagesAtTheTop(t *testing.T) {
@@ -172,9 +154,7 @@ func TestLearnOpensPagesAtTheTop(t *testing.T) {
 	lp.list.ScrollTo(3)
 	ts.frame()
 	inCatalog := lp.list.Position.First
-	if inCatalog == 0 {
-		t.Fatal("the lesson list did not scroll")
-	}
+	require.NotEqual(t, 0, inCatalog, "the lesson list did not scroll")
 	first := ts.ctrl.Snapshot().Tutorial.Catalog[0]
 	ts.ctrl.StartLesson(first.PackID, first.ID, "gas")
 	waitUntilTrue(t, "lesson open", func() bool {
@@ -182,26 +162,22 @@ func TestLearnOpensPagesAtTheTop(t *testing.T) {
 		return ts.ctrl.Snapshot().Tutorial.Active != nil
 	})
 	ts.frame()
-	if pos := lp.list.Position; pos.First != 0 || pos.Offset != 0 {
-		t.Errorf("lesson opened at row %d offset %d, want the top", pos.First, pos.Offset)
-	}
+	pos := lp.list.Position
+	assert.Equal(t, 0, pos.First, "lesson opened at row")
+	assert.Equal(t, 0, pos.Offset, "lesson opened at row")
 
 	lp.list.ScrollTo(3)
 	ts.frame()
-	if lp.list.Position.First == 0 {
-		t.Fatal("the lesson page did not scroll")
-	}
+	require.NotEqual(t, 0, lp.list.Position.First, "the lesson page did not scroll")
 	ts.ctrl.LessonGoto(1)
 	ts.frame()
-	if pos := lp.list.Position; pos.First != 0 || pos.Offset != 0 {
-		t.Errorf("next step opened at row %d offset %d, want the top", pos.First, pos.Offset)
-	}
+	pos = lp.list.Position
+	assert.Equal(t, 0, pos.First, "next step opened at row")
+	assert.Equal(t, 0, pos.Offset, "next step opened at row")
 
 	lp.showCatalog = true
 	ts.frame()
-	if got := lp.list.Position.First; got != inCatalog {
-		t.Errorf("lesson list came back at row %d, want %d", got, inCatalog)
-	}
+	assert.Equal(t, inCatalog, lp.list.Position.First, "lesson list came back at row")
 }
 
 func TestLearnRendersEveryStep(t *testing.T) {

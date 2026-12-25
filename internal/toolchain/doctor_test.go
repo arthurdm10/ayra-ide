@@ -5,20 +5,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCheckToolMissing(t *testing.T) {
 	st := checkTool(context.Background(), "asm-ide-no-such-tool", "--version")
-	if st.Err == nil || st.Path != "" {
-		t.Fatalf("got %+v, want Err set and empty Path", st)
-	}
+	require.Error(t, st.Err)
+	require.Empty(t, st.Path)
 }
 
 func TestCheckToolFound(t *testing.T) {
 	st := checkTool(context.Background(), "go", "version")
-	if st.Err != nil || !strings.HasPrefix(st.Version, "go version") {
-		t.Fatalf("got %+v, want Version starting with %q", st, "go version")
-	}
+	require.NoError(t, st.Err, "got %+v, want Version starting with %q", st, "go version")
+	require.True(t, strings.HasPrefix(st.Version, "go version"), "got %+v, want Version starting with %q", st, "go version")
 }
 
 func TestDoctorOrder(t *testing.T) {
@@ -29,12 +30,9 @@ func TestDoctorOrder(t *testing.T) {
 			optional = append(optional, st.Name)
 		}
 	}
-	if want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr"}; !slices.Equal(names, want) {
-		t.Fatalf("names = %v, want %v", names, want)
-	}
-	if !slices.Equal(optional, []string{"clang", "rr"}) {
-		t.Fatalf("optional = %v, want clang and rr", optional)
-	}
+	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr"}
+	require.True(t, slices.Equal(names, want), "names = %v, want %v", names, want)
+	require.Equal(t, []string{"clang", "rr"}, optional, "optional = %v, want clang and rr", optional)
 }
 
 func TestStatusWord(t *testing.T) {
@@ -48,8 +46,6 @@ func TestStatusWord(t *testing.T) {
 		{"as", "GNU assembler 2.4", "ok"},
 	}
 	for _, tt := range tests {
-		if got := StatusWord(ToolStatus{Name: tt.name, Version: tt.version}); got != tt.want {
-			t.Errorf("StatusWord(%s %q) = %q, want %q", tt.name, tt.version, got, tt.want)
-		}
+		assert.Equal(t, tt.want, StatusWord(ToolStatus{Name: tt.name, Version: tt.version}), "StatusWord(%s %q)", tt.name, tt.version)
 	}
 }

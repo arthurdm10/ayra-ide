@@ -1,6 +1,10 @@
 package toolchain
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestParseDiagnostic(t *testing.T) {
 	t.Parallel()
@@ -128,12 +132,8 @@ func TestParseDiagnostic(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, ok := ParseDiagnostic(tc.line)
-			if ok != tc.ok {
-				t.Fatalf("ParseDiagnostic(%q) ok = %v, want %v (got %+v)", tc.line, ok, tc.ok, got)
-			}
-			if ok && got != tc.want {
-				t.Fatalf("ParseDiagnostic(%q) = %+v, want %+v", tc.line, got, tc.want)
-			}
+			require.Equal(t, tc.ok, ok, "ParseDiagnostic(%q) ok = %v, want %v (got %+v)", tc.line, ok, tc.ok, got)
+			require.False(t, ok && got != tc.want, "ParseDiagnostic(%q) = %+v, want %+v", tc.line, got, tc.want)
 		})
 	}
 }

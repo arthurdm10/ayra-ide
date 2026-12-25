@@ -3,9 +3,11 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/toolchain"
@@ -24,49 +26,34 @@ func mainOffset(t *testing.T, ctrl *Controller, sub string) int {
 	t.Helper()
 	content := ctrl.Snapshot().ActiveContent
 	i := strings.Index(content, sub)
-	if i < 0 {
-		t.Fatalf("%q not in active content %q", sub, content)
-	}
+	require.GreaterOrEqual(t, i, 0, "%q not in active content %q", sub, content)
 	return len([]rune(content[:i]))
 }
 
 func TestRenameSymbolOpensAffectedFilesAsDirtyTabs(t *testing.T) {
 	ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	before := ctrl.Snapshot()
-	if _, open := tabByID(ctrl.Snapshot(), "lib.inc"); open {
-		t.Fatal("lib.inc should start closed")
-	}
+	_, open := tabByID(ctrl.Snapshot(), "lib.inc")
+	require.False(t, open, "lib.inc should start closed")
 
-	if err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"); err != nil {
-		t.Fatalf("RenameSymbol: %v", err)
-	}
+	require.NoError(t, ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"), "RenameSymbol")
 	snap := ctrl.Snapshot()
 	for _, id := range []string{"main.s", "lib.inc"} {
 		tab, open := tabByID(snap, id)
-		if !open || !tab.Dirty {
-			t.Fatalf("tab %s open=%v dirty=%v, want an open dirty tab", id, open, tab.Dirty)
-		}
+		require.True(t, open, "tab %s open=%v dirty=%v, want an open dirty tab", id, open, tab.Dirty)
+		require.True(t, tab.Dirty, "tab %s open=%v dirty=%v, want an open dirty tab", id, open, tab.Dirty)
 	}
-	if snap.ActiveTabID != "main.s" {
-		t.Fatalf("active tab = %q, want main.s", snap.ActiveTabID)
-	}
-	if !strings.Contains(snap.ActiveContent, "call inc_one") {
-		t.Fatalf("main.s content = %q", snap.ActiveContent)
-	}
-	if snap.TextVersion <= before.TextVersion || snap.DocVersion != before.DocVersion {
-		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
-			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
-	}
+	require.Equal(t, "main.s", snap.ActiveTabID, "active tab = %q, want main.s", snap.ActiveTabID)
+	require.Contains(t, snap.ActiveContent, "call inc_one", "main.s content")
+	require.Greater(t, snap.TextVersion, before.TextVersion, "TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it", before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
+	require.Equal(t, before.DocVersion, snap.DocVersion, "TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it", before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 	for _, name := range []string{"main.s", "lib.inc"} {
 		b, err := os.ReadFile(filepath.Join(root, name))
-		if err != nil || !strings.Contains(string(b), "add_one") {
-			t.Fatalf("%s on disk = %q, %v; want the old name untouched", name, b, err)
-		}
+		require.NoError(t, err, "%s on disk = %q", name, b)
+		require.Contains(t, string(b), "add_one", "%s on disk = %q", name, b)
 	}
 	want := "[rename] add_one → inc_one: 2 occurrences in 2 files (1 opened); save the modified tabs to write them to disk"
-	if !slices.Contains(snap.Logs, want) {
-		t.Fatalf("Logs missing %q: %v", want, snap.Logs)
-	}
+	require.Contains(t, snap.Logs, want, "Logs missing")
 }
 
 func TestRenameSymbolAbortsOnStaleDiskFile(t *testing.T) {
@@ -76,43 +63,36 @@ func TestRenameSymbolAbortsOnStaleDiskFile(t *testing.T) {
 	mainBefore := ctrl.Snapshot().ActiveContent
 
 	err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one")
-	if err == nil || !strings.Contains(err.Error(), "changed on disk") {
-		t.Fatalf("err = %v, want one saying the file changed on disk", err)
-	}
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "changed on disk")
 	snap := ctrl.Snapshot()
-	if main, _ := tabByID(snap, "main.s"); main.Dirty || snap.ActiveContent != mainBefore {
-		t.Fatalf("main.s changed: dirty=%v content=%q", main.Dirty, snap.ActiveContent)
-	}
-	if _, open := tabByID(snap, "lib.inc"); open {
-		t.Fatal("lib.inc was left open after the abort")
-	}
-	if snap.ActiveTabID != "main.s" {
-		t.Fatalf("active tab = %q, want main.s", snap.ActiveTabID)
-	}
-	if b, _ := os.ReadFile(filepath.Join(root, "lib.inc")); string(b) != "add_one:\n    nop\n    ret\n" {
-		t.Fatalf("lib.inc on disk was written: %q", b)
-	}
+	main, _ := tabByID(snap, "main.s")
+	require.False(t, main.Dirty, "main.s changed: dirty=%v content=%q", main.Dirty, snap.ActiveContent)
+	require.Equal(t, mainBefore, snap.ActiveContent, "main.s changed: dirty=%v content=%q", main.Dirty, snap.ActiveContent)
+	_, open := tabByID(snap, "lib.inc")
+	require.False(t, open, "lib.inc was left open after the abort")
+	require.Equal(t, "main.s", snap.ActiveTabID, "active tab = %q, want main.s", snap.ActiveTabID)
+	b, _ := os.ReadFile(filepath.Join(root, "lib.inc"))
+	require.Equal(t, "add_one:\n    nop\n    ret\n", string(b), "lib.inc on disk was written: %q", b)
 
 	// The message says to retry, so a plain retry must work.
-	if err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"); err != nil {
-		t.Fatalf("retry after the abort: %v", err)
-	}
-	if lib, open := tabByID(ctrl.Snapshot(), "lib.inc"); !open || !lib.Dirty {
-		t.Fatalf("retry did not open lib.inc as an unsaved tab: open=%v dirty=%v", open, lib.Dirty)
-	}
+	require.NoError(t, ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"), "retry after the abort")
+	lib, open := tabByID(ctrl.Snapshot(), "lib.inc")
+	require.True(t, open, "retry did not open lib.inc as an unsaved tab: open=%v dirty=%v", open, lib.Dirty)
+	require.True(t, lib.Dirty, "retry did not open lib.inc as an unsaved tab: open=%v dirty=%v", open, lib.Dirty)
 }
 
 func TestRenameSymbolCollisionChangesNothing(t *testing.T) {
 	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	before := ctrl.Snapshot()
 	err := ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "_start")
-	if err == nil || !strings.Contains(err.Error(), "already defined") {
-		t.Fatalf("err = %v, want a collision error", err)
-	}
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already defined")
 	snap := ctrl.Snapshot()
-	if tab, _ := tabByID(snap, "main.s"); tab.Dirty || snap.ActiveContent != before.ActiveContent || len(snap.Tabs) != len(before.Tabs) {
-		t.Fatalf("a refused rename changed state: tabs %d -> %d dirty=%v", len(before.Tabs), len(snap.Tabs), tab.Dirty)
-	}
+	tab, _ := tabByID(snap, "main.s")
+	require.False(t, tab.Dirty, "a refused rename changed state: tabs %d -> %d dirty=%v", len(before.Tabs), len(snap.Tabs), tab.Dirty)
+	require.Equal(t, before.ActiveContent, snap.ActiveContent, "a refused rename changed state: tabs %d -> %d dirty=%v", len(before.Tabs), len(snap.Tabs), tab.Dirty)
+	require.Len(t, snap.Tabs, len(before.Tabs), "a refused rename changed state: tabs %d -> %d dirty=%v", len(before.Tabs), len(snap.Tabs), tab.Dirty)
 }
 
 func TestSymbolAt(t *testing.T) {
@@ -124,59 +104,41 @@ func TestSymbolAt(t *testing.T) {
 		return len([]rune(before))
 	}
 
-	if got, ok := ctrl.SymbolAt("main.s", off("add_one")+2); !ok || got != "add_one" {
-		t.Fatalf("SymbolAt(label) = %q, %v", got, ok)
-	}
-	if _, ok := ctrl.SymbolAt("main.s", off("entry")); ok {
-		t.Fatal("SymbolAt inside a comment returned a symbol")
-	}
-	if _, ok := ctrl.SymbolAt("main.s", off("rax")); ok {
-		t.Fatal("SymbolAt on a register returned a symbol")
-	}
+	got, ok := ctrl.SymbolAt("main.s", off("add_one")+2)
+	require.True(t, ok, "SymbolAt(label) = %q, %v", got, ok)
+	require.Equal(t, "add_one", got, "SymbolAt(label) = %q, %v", got, ok)
+	_, ok = ctrl.SymbolAt("main.s", off("entry"))
+	require.False(t, ok, "SymbolAt inside a comment returned a symbol")
+	_, ok = ctrl.SymbolAt("main.s", off("rax"))
+	require.False(t, ok, "SymbolAt on a register returned a symbol")
 }
 
 func TestFormatDocumentReplacesContent(t *testing.T) {
 	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	ctrl.UpdateTabContent("main.s", "_start:\nmov rax,1 # one\n")
-	if main, _ := tabByID(ctrl.Snapshot(), "main.s"); !main.Dirty {
-		t.Fatal("setup: main.s should be dirty after the edit")
-	}
+	main, _ := tabByID(ctrl.Snapshot(), "main.s")
+	require.True(t, main.Dirty, "setup: main.s should be dirty after the edit")
 	before := ctrl.Snapshot()
 
-	if !ctrl.FormatDocument("main.s") {
-		t.Fatal("FormatDocument = false on unformatted text, want true")
-	}
+	require.True(t, ctrl.FormatDocument("main.s"), "FormatDocument = false on unformatted text, want true")
 	snap := ctrl.Snapshot()
 	want := "_start:\nmov     rax, 1" + strings.Repeat(" ", 26) + "# one\n"
-	if snap.ActiveContent != want {
-		t.Fatalf("content = %q, want %q", snap.ActiveContent, want)
-	}
-	if snap.TextVersion != before.TextVersion+1 || snap.DocVersion != before.DocVersion {
-		t.Fatalf("TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it",
-			before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
-	}
+	require.Equal(t, want, snap.ActiveContent)
+	require.Equal(t, before.TextVersion+1, snap.TextVersion, "TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it", before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
+	require.Equal(t, before.DocVersion, snap.DocVersion, "TextVersion %d -> %d, DocVersion %d -> %d; want only TextVersion to change so the editor can undo it", before.TextVersion, snap.TextVersion, before.DocVersion, snap.DocVersion)
 
-	if ctrl.FormatDocument("main.s") {
-		t.Fatal("FormatDocument = true on formatted text, want false")
-	}
-	if ctrl.Snapshot().TextVersion != snap.TextVersion {
-		t.Fatal("TextVersion changed though nothing was formatted")
-	}
+	require.False(t, ctrl.FormatDocument("main.s"), "FormatDocument = true on formatted text, want false")
+	require.Equal(t, snap.TextVersion, ctrl.Snapshot().TextVersion, "TextVersion changed though nothing was formatted")
 }
 
 func TestFormatDocumentUsesEditorConfig(t *testing.T) {
 	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	ctrl.UpdateConfig(func(cfg *config.Config) { cfg.Editor.SoftTabs = false })
 	ctrl.UpdateTabContent("main.s", "_start:\n    ret\n")
-	if !ctrl.FormatDocument("main.s") {
-		t.Fatal("FormatDocument = false, want true when soft tabs are off and the indent is spaces")
-	}
-	if got, want := ctrl.Snapshot().ActiveContent, "_start:\n\tret\n"; got != want {
-		t.Fatalf("content = %q, want %q", got, want)
-	}
-	if ctrl.FormatDocument("missing.s") {
-		t.Fatal("FormatDocument on an unknown tab returned true")
-	}
+	require.True(t, ctrl.FormatDocument("main.s"), "FormatDocument = false, want true when soft tabs are off and the indent is spaces")
+	got, want := ctrl.Snapshot().ActiveContent, "_start:\n\tret\n"
+	require.Equal(t, want, got, "content")
+	require.False(t, ctrl.FormatDocument("missing.s"), "FormatDocument on an unknown tab returned true")
 }
 
 func TestFormatDocumentTreatsNASMBackslashLiterally(t *testing.T) {
@@ -187,9 +149,7 @@ func TestFormatDocumentTreatsNASMBackslashLiterally(t *testing.T) {
 	ctrl.UpdateTabContent(id, "msg db \"C:\\\", 0 ; path\n")
 	ctrl.FormatDocument(id)
 	snap := ctrl.Snapshot()
-	if strings.Contains(snap.ActiveContent, "0 ; path") {
-		t.Fatalf("content = %q: FormatDocument must use NASM's rules, so the comment after \"C:\\\" is aligned", snap.ActiveContent)
-	}
+	require.NotContains(t, snap.ActiveContent, "0 ; path", "content = %q: FormatDocument must use NASM's rules, so the comment after \"C:\\\" is aligned", snap.ActiveContent)
 }
 
 // TestSwitchingAssemblerChangesSourceRules reads one text with two assemblers:
@@ -212,15 +172,12 @@ func TestSwitchingAssemblerChangesSourceRules(t *testing.T) {
 		{toolchain.KindNASM, "", 1},
 		{toolchain.KindGAS, "note", 2},
 	} {
-		if !ctrl.SetAssembler(tt.kind) {
-			t.Fatalf("SetAssembler(%s) failed", tt.kind)
-		}
+		require.True(t, ctrl.SetAssembler(tt.kind), "SetAssembler(%s) failed", tt.kind)
 		syms := ctrl.WorkspaceIndex().Outline(id)
-		if len(syms) != 1 || syms[0].Comment != tt.comment {
-			t.Errorf("%s: outline = %+v, want msg with comment %q", tt.kind, syms, tt.comment)
+		if assert.Len(t, syms, 1, "%s", tt.kind) {
+			assert.Equal(t, tt.comment, syms[0].Comment, "%s", tt.kind)
 		}
-		if got := ctrl.FindReferences(id, 0); got != tt.refs {
-			t.Errorf("%s: %d references to msg, want %d", tt.kind, got, tt.refs)
-		}
+		got := ctrl.FindReferences(id, 0)
+		assert.Equal(t, tt.refs, got, "%s: %d references to msg, want %d", tt.kind, got, tt.refs)
 	}
 }

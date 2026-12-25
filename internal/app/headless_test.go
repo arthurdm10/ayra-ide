@@ -3,9 +3,11 @@ package app
 import (
 	"encoding/json"
 	"math"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -14,39 +16,30 @@ import (
 func TestHex64JSON(t *testing.T) {
 	for v, want := range map[Hex64]string{0: `"0x0000000000000000"`, math.MaxUint64: `"0xffffffffffffffff"`} {
 		b, err := json.Marshal(v)
-		if err != nil || string(b) != want {
-			t.Fatalf("Marshal(%d) = %s, %v; want %s", v, b, err, want)
-		}
+		require.NoError(t, err, "Marshal(%d) = %s", v, b)
+		require.Equal(t, want, string(b), "Marshal(%d) = %s", v, b)
 		var got Hex64
-		if err := json.Unmarshal(b, &got); err != nil || got != v {
-			t.Fatalf("Unmarshal(%s) = %d, %v", b, got, err)
-		}
+		require.NoError(t, json.Unmarshal(b, &got), "Unmarshal(%s)", b)
+		require.Equal(t, v, got, "Unmarshal(%s)", b)
 	}
 	for _, bad := range []string{`"12"`, `"0xzz"`, `17`} {
 		var got Hex64
-		if err := json.Unmarshal([]byte(bad), &got); err == nil {
-			t.Errorf("Unmarshal(%s): want error", bad)
-		}
+		assert.Error(t, json.Unmarshal([]byte(bad), &got), "Unmarshal(%s): want error", bad)
 	}
 }
 
 func TestHexBytesJSON(t *testing.T) {
 	in := HexBytes{Data: []byte{0x48, 0, 0xff}, Valid: []bool{true, false, true}}
 	b, err := json.Marshal(in)
-	if err != nil || string(b) != `"48??ff"` {
-		t.Fatalf("Marshal = %s, %v", b, err)
-	}
+	require.NoError(t, err, "Marshal = %s", b)
+	require.Equal(t, `"48??ff"`, string(b), "Marshal = %s", b)
 	var out HexBytes
-	if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
-		t.Fatalf("Unmarshal = %+v, %v", out, err)
-	}
-	if err := json.Unmarshal([]byte(`""`), &out); err != nil || len(out.Data) != 0 {
-		t.Fatalf("empty = %+v, %v", out, err)
-	}
+	require.NoError(t, json.Unmarshal(b, &out))
+	require.Equal(t, out, in)
+	require.NoError(t, json.Unmarshal([]byte(`""`), &out))
+	require.Empty(t, out.Data)
 	for _, bad := range []string{`"488"`, `"4?"`} {
-		if err := json.Unmarshal([]byte(bad), &out); err == nil {
-			t.Errorf("Unmarshal(%s): want error", bad)
-		}
+		assert.Error(t, json.Unmarshal([]byte(bad), &out), "Unmarshal(%s): want error", bad)
 	}
 }
 
@@ -75,43 +68,30 @@ func stoppedState() StateSnapshot {
 
 func TestHeadlessSnapshotRoundTrip(t *testing.T) {
 	want := NewHeadlessSnapshot(stoppedState())
-	if want.Diagnostics[0].Severity != "error" {
-		t.Fatalf("severity = %q", want.Diagnostics[0].Severity)
-	}
-	if want.Registers[0].Name != "rax" || want.File != "prog.s" || want.Line != 3 || want.Syntax != "intel" || want.State != "stopped" {
-		t.Fatalf("mapping: %+v", want)
-	}
+	require.Equal(t, "error", want.Diagnostics[0].Severity)
+	require.Equal(t, "rax", want.Registers[0].Name)
+	require.Equal(t, "prog.s", want.File)
+	require.Equal(t, 3, want.Line)
+	require.Equal(t, "intel", want.Syntax)
+	require.Equal(t, "stopped", want.State)
 	b, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var got HeadlessSnapshot
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(want, got) {
-		t.Fatalf("round trip differs:\n%+v\n%+v", want, got)
-	}
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.Equal(t, want, got, "round trip differs")
 	again, err := json.Marshal(got)
-	if err != nil || string(again) != string(b) {
-		t.Fatalf("second marshal differs: %v\n%s\n%s", err, b, again)
-	}
+	require.NoError(t, err, "second marshal differs: %v\n%s\n%s", err, b, again)
+	require.Equal(t, string(b), string(again), "second marshal differs: %v\n%s\n%s", err, b, again)
 }
 
 func TestHeadlessSnapshotIdleHasNoNulls(t *testing.T) {
 	b, err := json.Marshal(NewHeadlessSnapshot(StateSnapshot{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	s := string(b)
 	for _, want := range []string{`"registers":[]`, `"console":[]`, `"schema":1`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %s in %s", want, s)
-		}
+		assert.Contains(t, s, want, "missing %s in %s", want, s)
 	}
-	if strings.Contains(s, "null") {
-		t.Errorf("null in %s", s)
-	}
+	assert.NotContains(t, s, "null", "null in")
 }
 
 func TestFormatHeadlessText(t *testing.T) {
@@ -119,22 +99,19 @@ func TestFormatHeadlessText(t *testing.T) {
 	last := -1
 	for _, want := range []string{"assembler: gas\n", "syntax: intel\n", "state: stopped\n", "status: Paused @ line 3\n", "stop: prog.s:3 breakpoint-hit\n", "== registers ==\n", "== stack ==\n", "== memory rsp ==\n", "== diagnostics ==\nprog.s:2: error: bad\n", "== console ==\none\ntwo\n"} {
 		i := strings.Index(out, want)
-		if i <= last {
-			t.Fatalf("%q missing or out of order in:\n%s", want, out)
-		}
+		require.Greater(t, i, last, "%q missing or out of order in:\n%s", want, out)
 		last = i
 	}
 	idle := FormatHeadlessText(StateSnapshot{Diagnostics: []Diagnostic{{Row: "x.s:1: error: y"}}})
-	if !strings.Contains(idle, "== diagnostics ==") || strings.Count(idle, "==") != 2 || strings.Contains(idle, "stop:") {
-		t.Fatalf("idle output:\n%s", idle)
-	}
+	require.Contains(t, idle, "== diagnostics ==", "idle output")
+	require.Equal(t, 2, strings.Count(idle, "=="), "idle output")
+	require.NotContains(t, idle, "stop:", "idle output")
 	unmapped := stoppedState()
 	unmapped.ActiveLine = 0
 	unmapped.Debug.RIP = 0x401000
 	unmappedOut := FormatHeadlessText(unmapped)
-	if !strings.Contains(unmappedOut, "stop: 0x401000 breakpoint-hit\n") || strings.Contains(unmappedOut, "prog.s:0") {
-		t.Fatalf("unmapped output:\n%s", unmappedOut)
-	}
+	require.Contains(t, unmappedOut, "stop: 0x401000 breakpoint-hit\n", "unmapped output")
+	require.NotContains(t, unmappedOut, "prog.s:0", "unmapped output")
 }
 
 // A failed read keeps the previous region in the state; it must not be
@@ -143,7 +120,8 @@ func TestHeadlessSnapshotMemoryErrorHasNoBytes(t *testing.T) {
 	s := stoppedState()
 	s.MemoryExpr, s.MemoryError = "nosuch", "no symbol"
 	m := NewHeadlessSnapshot(s).Memory
-	if m == nil || m.Error != "no symbol" || m.Address != 0 || len(m.Bytes.Data) != 0 {
-		t.Fatalf("memory = %+v", m)
-	}
+	require.NotNil(t, m)
+	require.Equal(t, "no symbol", m.Error)
+	require.Zero(t, m.Address)
+	require.Empty(t, m.Bytes.Data)
 }

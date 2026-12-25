@@ -6,10 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/workspace"
 )
@@ -18,20 +19,14 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	root := t.TempDir()
 	mainPath := filepath.Join(root, "main.s")
 	utilPath := filepath.Join(root, "src", "util.s")
-	if err := os.MkdirAll(filepath.Dir(utilPath), 0o755); err != nil {
-		t.Fatalf("mkdir src: %v", err)
-	}
-	if err := os.WriteFile(mainPath, []byte(".global _start\n"), 0o644); err != nil {
-		t.Fatalf("write main.s: %v", err)
-	}
-	if err := os.WriteFile(utilPath, []byte("nop\n"), 0o644); err != nil {
-		t.Fatalf("write util.s: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(utilPath), 0o755), "mkdir src")
+	require.NoError(t, os.WriteFile(mainPath, []byte(".global _start\n"), 0o644), "write main.s")
+	require.NoError(t, os.WriteFile(utilPath, []byte("nop\n"), 0o644), "write util.s")
 
 	m := workspace.NewManager()
-	if m.Root() != "" || m.Name() != "" || m.ActiveID() != "" {
-		t.Fatalf("expected empty initial manager state, got root=%q name=%q active=%q", m.Root(), m.Name(), m.ActiveID())
-	}
+	require.Empty(t, m.Root(), "expected empty initial manager state, got root")
+	require.Empty(t, m.Name(), "expected empty initial manager state, got root")
+	require.Empty(t, m.ActiveID(), "expected empty initial manager state, got root")
 	if _, ok := m.Active(); ok {
 		t.Fatalf("expected no active document before opening workspace")
 	}
@@ -43,81 +38,50 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	}
 
 	warnings, err := m.OpenFolder(root)
-	if err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
-	if len(warnings) != 0 {
-		t.Fatalf("unexpected OpenFolder warnings: %v", warnings)
-	}
+	require.NoError(t, err, "OpenFolder")
+	require.Empty(t, warnings, "unexpected OpenFolder warnings")
 	evalRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatalf("eval root: %v", err)
-	}
-	if m.Root() != evalRoot {
-		t.Fatalf("Root() = %q, want %q", m.Root(), evalRoot)
-	}
-	if m.Name() != filepath.Base(evalRoot) {
-		t.Fatalf("Name() = %q, want %q", m.Name(), filepath.Base(evalRoot))
-	}
-	if m.Tree() == nil {
-		t.Fatalf("expected non-nil Tree() after OpenFolder")
-	}
+	require.NoError(t, err, "eval root")
+	require.Equal(t, evalRoot, m.Root())
+	require.Equal(t, filepath.Base(evalRoot), m.Name())
+	require.NotNil(t, m.Tree(), "expected non-nil Tree() after OpenFolder")
 
 	// Open two files.
 	docMain, err := m.OpenFile("main.s")
-	if err != nil {
-		t.Fatalf("OpenFile main.s: %v", err)
-	}
-	if docMain.ID != "main.s" || docMain.Title != "main.s" || docMain.RelPath != "main.s" || docMain.Dirty || docMain.Scratch {
-		t.Fatalf("unexpected docMain: %+v", docMain)
-	}
-	if docMain.Content != ".global _start\n" || docMain.SavedContent != ".global _start\n" {
-		t.Fatalf("unexpected docMain content: %+v", docMain)
-	}
+	require.NoError(t, err, "OpenFile main.s")
+	require.Equal(t, "main.s", docMain.ID, "unexpected docMain: %+v", docMain)
+	require.Equal(t, "main.s", docMain.Title, "unexpected docMain: %+v", docMain)
+	require.Equal(t, "main.s", docMain.RelPath, "unexpected docMain: %+v", docMain)
+	require.False(t, docMain.Dirty, "unexpected docMain: %+v", docMain)
+	require.False(t, docMain.Scratch, "unexpected docMain: %+v", docMain)
+	require.Equal(t, ".global _start\n", docMain.Content, "unexpected docMain content")
+	require.Equal(t, ".global _start\n", docMain.SavedContent, "unexpected docMain content")
 
 	docUtil, err := m.OpenFile("src/util.s")
-	if err != nil {
-		t.Fatalf("OpenFile src/util.s: %v", err)
-	}
-	if docUtil.ID != "src/util.s" || docUtil.Title != "util.s" || m.ActiveID() != "src/util.s" {
-		t.Fatalf("unexpected docUtil or activeID: doc=%+v active=%q", docUtil, m.ActiveID())
-	}
+	require.NoError(t, err, "OpenFile src/util.s")
+	require.Equal(t, "src/util.s", docUtil.ID, "unexpected docUtil or activeID")
+	require.Equal(t, "util.s", docUtil.Title, "unexpected docUtil or activeID")
+	require.Equal(t, "src/util.s", m.ActiveID(), "unexpected docUtil or activeID")
 
 	// Edit main.s and verify Dirty toggles cleanly.
-	if !m.UpdateContent("main.s", ".global _start\n_start:\n  ret\n") {
-		t.Fatalf("expected UpdateContent to report change")
-	}
-	if m.UpdateContent("main.s", ".global _start\n_start:\n  ret\n") {
-		t.Fatalf("expected identical UpdateContent to report no change")
-	}
-	if m.UpdateContent("missing.s", "x") {
-		t.Fatalf("expected UpdateContent on missing tab to return false")
-	}
+	require.True(t, m.UpdateContent("main.s", ".global _start\n_start:\n  ret\n"), "expected UpdateContent to report change")
+	require.False(t, m.UpdateContent("main.s", ".global _start\n_start:\n  ret\n"), "expected identical UpdateContent to report no change")
+	require.False(t, m.UpdateContent("missing.s", "x"), "expected UpdateContent on missing tab to return false")
 
 	editedMain, ok := m.DocumentByID("main.s")
-	if !ok || !editedMain.Dirty {
-		t.Fatalf("expected main.s to be dirty, got ok=%v doc=%+v", ok, editedMain)
-	}
+	require.True(t, ok, "expected main.s to be dirty, got ok=%v doc=%+v", ok, editedMain)
+	require.True(t, editedMain.Dirty, "expected main.s to be dirty, got ok=%v doc=%+v", ok, editedMain)
 
 	// Re-opening main.s focuses it without clobbering unsaved edits.
 	reopenedMain, err := m.OpenFile("./main.s")
-	if err != nil {
-		t.Fatalf("re-open main.s: %v", err)
-	}
-	if m.ActiveID() != "main.s" {
-		t.Fatalf("expected active tab main.s, got %q", m.ActiveID())
-	}
-	if !reopenedMain.Dirty || reopenedMain.Content != ".global _start\n_start:\n  ret\n" {
-		t.Fatalf("re-opening clobbered unsaved edits: %+v", reopenedMain)
-	}
-	if len(m.Tabs()) != 2 {
-		t.Fatalf("expected 2 tabs, got %d", len(m.Tabs()))
-	}
+	require.NoError(t, err, "re-open main.s")
+	require.Equal(t, "main.s", m.ActiveID(), "expected active tab main.s")
+	require.True(t, reopenedMain.Dirty, "re-opening clobbered unsaved edits: %+v", reopenedMain)
+	require.Equal(t, ".global _start\n_start:\n  ret\n", reopenedMain.Content, "re-opening clobbered unsaved edits: %+v", reopenedMain)
+	require.Len(t, m.Tabs(), 2, "expected 2 tabs")
 
 	// Reverting content back to SavedContent clears Dirty.
-	if !m.UpdateContent("main.s", ".global _start\n") {
-		t.Fatalf("expected reverting content to report change")
-	}
+	require.True(t, m.UpdateContent("main.s", ".global _start\n"), "expected reverting content to report change")
 	if cleanMain, ok := m.DocumentByID("main.s"); !ok || cleanMain.Dirty {
 		t.Fatalf("expected Dirty=false after reverting content, got %+v", cleanMain)
 	}
@@ -125,72 +89,51 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	// Edit again and SaveDocument atomically writes disk & clears Dirty.
 	const updatedSource = ".global _start\n_start:\n  mov $60, %rax\n  syscall\n"
 	m.UpdateContent("main.s", updatedSource)
-	if err := m.SaveDocument("main.s"); err != nil {
-		t.Fatalf("SaveDocument main.s: %v", err)
-	}
+	require.NoError(t, m.SaveDocument("main.s"), "SaveDocument main.s")
 	savedMain, ok := m.DocumentByID("main.s")
-	if !ok || savedMain.Dirty || savedMain.SavedContent != updatedSource || savedMain.Content != updatedSource {
-		t.Fatalf("unexpected state after SaveDocument: %+v", savedMain)
-	}
+	require.True(t, ok, "unexpected state after SaveDocument: %+v", savedMain)
+	require.False(t, savedMain.Dirty, "unexpected state after SaveDocument: %+v", savedMain)
+	require.Equal(t, updatedSource, savedMain.SavedContent, "unexpected state after SaveDocument: %+v", savedMain)
+	require.Equal(t, updatedSource, savedMain.Content, "unexpected state after SaveDocument: %+v", savedMain)
 	diskBytes, err := os.ReadFile(mainPath)
-	if err != nil {
-		t.Fatalf("read saved main.s: %v", err)
-	}
-	if string(diskBytes) != updatedSource {
-		t.Fatalf("disk content = %q, want %q", string(diskBytes), updatedSource)
-	}
+	require.NoError(t, err, "read saved main.s")
+	require.Equal(t, updatedSource, string(diskBytes), "disk content")
 
-	if err := m.SaveDocument("nonexistent.s"); !errors.Is(err, workspace.ErrDocumentNotFound) {
-		t.Fatalf("SaveDocument missing: got %v, want ErrDocumentNotFound", err)
-	}
+	err = m.SaveDocument("nonexistent.s")
+	require.ErrorIs(t, err, workspace.ErrDocumentNotFound, "SaveDocument missing: got %v, want ErrDocumentNotFound", err)
 
 	// Scratch document cannot be saved without a file path.
 	scratch := m.NewScratch("", "xor %eax, %eax\n")
-	if !scratch.Scratch || scratch.ID != "scratch:1" || scratch.Title != "untitled-1.s" || scratch.Dirty {
-		t.Fatalf("unexpected scratch doc: %+v", scratch)
-	}
-	if m.ActiveID() != scratch.ID {
-		t.Fatalf("expected active tab %q, got %q", scratch.ID, m.ActiveID())
-	}
-	if err := m.SaveDocument(scratch.ID); !errors.Is(err, workspace.ErrScratchDocument) {
-		t.Fatalf("SaveDocument scratch: got %v, want ErrScratchDocument", err)
-	}
+	require.True(t, scratch.Scratch, "unexpected scratch doc: %+v", scratch)
+	require.Equal(t, "scratch:1", scratch.ID, "unexpected scratch doc: %+v", scratch)
+	require.Equal(t, "untitled-1.s", scratch.Title, "unexpected scratch doc: %+v", scratch)
+	require.False(t, scratch.Dirty, "unexpected scratch doc: %+v", scratch)
+	require.Equal(t, scratch.ID, m.ActiveID(), "expected active tab")
+	err = m.SaveDocument(scratch.ID)
+	require.ErrorIs(t, err, workspace.ErrScratchDocument, "SaveDocument scratch: got %v, want ErrScratchDocument", err)
 
 	// Switch active tab and close tabs down to zero, checking neighbor selection.
 	if !m.SetActive("src/util.s") || m.ActiveID() != "src/util.s" {
 		t.Fatalf("SetActive src/util.s failed; active=%q", m.ActiveID())
 	}
-	if m.SetActive("nope.s") {
-		t.Fatalf("SetActive nonexistent tab should return false")
-	}
+	require.False(t, m.SetActive("nope.s"), "SetActive nonexistent tab should return false")
 
 	// Order is [main.s, src/util.s, scratch:1]; active is index 1 (src/util.s).
 	// Closing index 1 selects neighbor at index 1 (scratch:1).
-	if !m.CloseTab("src/util.s") {
-		t.Fatalf("CloseTab src/util.s returned false")
-	}
-	if m.ActiveID() != scratch.ID {
-		t.Fatalf("after closing middle tab, active = %q, want %q", m.ActiveID(), scratch.ID)
-	}
+	require.True(t, m.CloseTab("src/util.s"), "CloseTab src/util.s returned false")
+	require.Equal(t, scratch.ID, m.ActiveID(), "after closing middle tab, active")
 
 	// Order is [main.s, scratch:1]; closing last tab selects previous neighbor (main.s).
-	if !m.CloseTab(scratch.ID) {
-		t.Fatalf("CloseTab scratch returned false")
-	}
+	require.True(t, m.CloseTab(scratch.ID), "CloseTab scratch returned false")
 	if m.ActiveID() != "main.s" {
 		t.Fatalf("after closing last tab, active = %q, want main.s", m.ActiveID())
 	}
 
 	// Closing remaining tab leaves 0 tabs and empty activeID.
-	if !m.CloseTab("main.s") {
-		t.Fatalf("CloseTab main.s returned false")
-	}
-	if m.CloseTab("main.s") {
-		t.Fatalf("closing already-closed tab should return false")
-	}
-	if len(m.Tabs()) != 0 || m.ActiveID() != "" {
-		t.Fatalf("expected 0 tabs and empty activeID, got tabs=%d active=%q", len(m.Tabs()), m.ActiveID())
-	}
+	require.True(t, m.CloseTab("main.s"), "CloseTab main.s returned false")
+	require.False(t, m.CloseTab("main.s"), "closing already-closed tab should return false")
+	require.Empty(t, m.Tabs(), "expected 0 tabs and empty activeID, got tabs")
+	require.Empty(t, m.ActiveID(), "expected 0 tabs and empty activeID, got tabs")
 }
 
 func TestManagerCreateAndRenameFile(t *testing.T) {
@@ -202,31 +145,23 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 
 	// CreateFile creates nested directory, opens tab, updates tree.
 	doc, err := m.CreateFile("src/helper.s", "helper:\n  ret\n")
-	if err != nil {
-		t.Fatalf("CreateFile: %v", err)
-	}
-	if doc.ID != "src/helper.s" || doc.Title != "helper.s" || doc.RelPath != "src/helper.s" || doc.Dirty {
-		t.Fatalf("unexpected created doc: %+v", doc)
-	}
-	if m.ActiveID() != "src/helper.s" {
-		t.Fatalf("expected active tab src/helper.s, got %q", m.ActiveID())
-	}
-	if !treeContainsRel(m.Tree(), "src/helper.s") {
-		t.Fatalf("expected workspace tree to contain src/helper.s after CreateFile")
-	}
+	require.NoError(t, err, "CreateFile")
+	require.Equal(t, "src/helper.s", doc.ID, "unexpected created doc: %+v", doc)
+	require.Equal(t, "helper.s", doc.Title, "unexpected created doc: %+v", doc)
+	require.Equal(t, "src/helper.s", doc.RelPath, "unexpected created doc: %+v", doc)
+	require.False(t, doc.Dirty, "unexpected created doc: %+v", doc)
+	require.Equal(t, "src/helper.s", m.ActiveID(), "expected active tab src/helper.s")
+	require.True(t, treeContainsRel(m.Tree(), "src/helper.s"), "expected workspace tree to contain src/helper.s after CreateFile")
 
 	// Refuse overwrite and traversal.
-	if _, err := m.CreateFile("src/helper.s", "overwrite"); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("CreateFile existing: got %v, want os.ErrExist", err)
-	}
-	if _, err := m.CreateFile("../escape.s", "bad"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("CreateFile traversal: got %v, want ErrPathOutsideRoot", err)
-	}
+	_, err = m.CreateFile("src/helper.s", "overwrite")
+	require.ErrorIs(t, err, os.ErrExist, "CreateFile existing: got %v, want os.ErrExist", err)
+	_, err = m.CreateFile("../escape.s", "bad")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "CreateFile traversal: got %v, want ErrPathOutsideRoot", err)
 
 	// Create another file to test rename collision refusal.
-	if _, err := m.CreateFile("src/existing.s", "nop\n"); err != nil {
-		t.Fatalf("CreateFile existing.s: %v", err)
-	}
+	_, err = m.CreateFile("src/existing.s", "nop\n")
+	require.NoError(t, err, "CreateFile existing.s")
 	m.SetActive("src/helper.s")
 
 	// Make unsaved edits on src/helper.s before renaming.
@@ -234,229 +169,161 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	m.UpdateContent("src/helper.s", unsaved)
 
 	// Rename refuses overwrite and traversal.
-	if _, err := m.RenameFile("src/helper.s", "src/existing.s"); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("RenameFile onto existing: got %v, want os.ErrExist", err)
-	}
-	if _, err := m.RenameFile("src/helper.s", "../outside.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("RenameFile traversal dst: got %v, want ErrPathOutsideRoot", err)
-	}
-	if _, err := m.RenameFile("../outside.s", "src/math.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("RenameFile traversal src: got %v, want ErrPathOutsideRoot", err)
-	}
+	_, err = m.RenameFile("src/helper.s", "src/existing.s")
+	require.ErrorIs(t, err, os.ErrExist, "RenameFile onto existing: got %v, want os.ErrExist", err)
+	_, err = m.RenameFile("src/helper.s", "../outside.s")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "RenameFile traversal dst: got %v, want ErrPathOutsideRoot", err)
+	_, err = m.RenameFile("../outside.s", "src/math.s")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "RenameFile traversal src: got %v, want ErrPathOutsideRoot", err)
 
 	// Rename src/helper.s -> src/math.s preserves unsaved edits and Dirty: true.
 	renamed, err := m.RenameFile("src/helper.s", "src/math.s")
-	if err != nil {
-		t.Fatalf("RenameFile: %v", err)
-	}
+	require.NoError(t, err, "RenameFile")
 	evalRoot, _ := filepath.EvalSymlinks(root)
 	wantAbs := filepath.Join(evalRoot, "src", "math.s")
-	if renamed.ID != "src/math.s" || renamed.Title != "math.s" || renamed.RelPath != "src/math.s" || renamed.AbsPath != wantAbs {
-		t.Fatalf("unexpected renamed doc metadata: %+v", renamed)
-	}
-	if !renamed.Dirty || renamed.Content != unsaved || renamed.SavedContent != "helper:\n  ret\n" {
-		t.Fatalf("RenameFile did not preserve unsaved edits: %+v", renamed)
-	}
+	require.Equal(t, "src/math.s", renamed.ID, "unexpected renamed doc metadata")
+	require.Equal(t, "math.s", renamed.Title, "unexpected renamed doc metadata")
+	require.Equal(t, "src/math.s", renamed.RelPath, "unexpected renamed doc metadata")
+	require.Equal(t, wantAbs, renamed.AbsPath, "unexpected renamed doc metadata")
+	require.True(t, renamed.Dirty, "RenameFile did not preserve unsaved edits: %+v", renamed)
+	require.Equal(t, unsaved, renamed.Content, "RenameFile did not preserve unsaved edits: %+v", renamed)
+	require.Equal(t, "helper:\n  ret\n", renamed.SavedContent, "RenameFile did not preserve unsaved edits: %+v", renamed)
 	if m.ActiveID() != "src/math.s" {
 		t.Fatalf("activeID = %q, want src/math.s", m.ActiveID())
 	}
-	if _, ok := m.DocumentByID("src/helper.s"); ok {
-		t.Fatalf("old tab ID src/helper.s should no longer exist")
-	}
-	if _, err := os.Stat(filepath.Join(root, "src", "helper.s")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected old file on disk to be moved, stat err=%v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "src", "math.s")); err != nil {
-		t.Fatalf("expected renamed file on disk: %v", err)
-	}
-	if !treeContainsRel(m.Tree(), "src/math.s") || treeContainsRel(m.Tree(), "src/helper.s") {
-		t.Fatalf("tree was not updated after RenameFile")
-	}
+	_, ok := m.DocumentByID("src/helper.s")
+	require.False(t, ok, "old tab ID src/helper.s should no longer exist")
+	_, err = os.Stat(filepath.Join(root, "src", "helper.s"))
+	require.ErrorIs(t, err, os.ErrNotExist, "expected old file on disk to be moved, stat err")
+	_, err = os.Stat(filepath.Join(root, "src", "math.s"))
+	require.NoError(t, err, "expected renamed file on disk")
+	require.True(t, treeContainsRel(m.Tree(), "src/math.s"), "tree was not updated after RenameFile")
+	require.False(t, treeContainsRel(m.Tree(), "src/helper.s"), "tree was not updated after RenameFile")
 
 	// Same-path rename is a clean no-op without forcing active tab focus.
 	m.SetActive("src/existing.s")
 	sameDoc, err := m.RenameFile("src/math.s", "./src/math.s")
-	if err != nil {
-		t.Fatalf("same-path RenameFile: %v", err)
-	}
-	if sameDoc.ID != "src/math.s" || !sameDoc.Dirty {
-		t.Fatalf("unexpected same-path rename result: %+v", sameDoc)
-	}
+	require.NoError(t, err, "same-path RenameFile")
+	require.Equal(t, "src/math.s", sameDoc.ID, "unexpected same-path rename result: %+v", sameDoc)
+	require.True(t, sameDoc.Dirty, "unexpected same-path rename result: %+v", sameDoc)
 	if m.ActiveID() != "src/existing.s" {
 		t.Fatalf("same-path RenameFile changed activeID to %q, want src/existing.s", m.ActiveID())
 	}
-	if _, err := m.RenameFile("does-not-exist.s", "./does-not-exist.s"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("same-path RenameFile on missing file: got %v, want os.ErrNotExist", err)
-	}
+	_, err = m.RenameFile("does-not-exist.s", "./does-not-exist.s")
+	require.ErrorIs(t, err, os.ErrNotExist, "same-path RenameFile on missing file: got %v, want os.ErrNotExist", err)
 
 	// Rename an unopened file moves it on disk and returns metadata without auto-opening a tab.
 	unopenedPath := filepath.Join(root, "notes.s")
-	if err := os.WriteFile(unopenedPath, []byte("; notes\n"), 0o644); err != nil {
-		t.Fatalf("write notes.s: %v", err)
-	}
+	require.NoError(t, os.WriteFile(unopenedPath, []byte("; notes\n"), 0o644), "write notes.s")
 	tabsBefore := len(m.Tabs())
 	movedUnopened, err := m.RenameFile("notes.s", "docs/notes.s")
-	if err != nil {
-		t.Fatalf("RenameFile unopened: %v", err)
-	}
+	require.NoError(t, err, "RenameFile unopened")
 	wantMovedAbs := filepath.Join(evalRoot, "docs", "notes.s")
-	if movedUnopened.ID != "docs/notes.s" || movedUnopened.Title != "notes.s" || movedUnopened.RelPath != "docs/notes.s" || movedUnopened.AbsPath != wantMovedAbs {
-		t.Fatalf("unexpected unopened rename metadata: %+v", movedUnopened)
-	}
+	require.Equal(t, "docs/notes.s", movedUnopened.ID, "unexpected unopened rename metadata")
+	require.Equal(t, "notes.s", movedUnopened.Title, "unexpected unopened rename metadata")
+	require.Equal(t, "docs/notes.s", movedUnopened.RelPath, "unexpected unopened rename metadata")
+	require.Equal(t, wantMovedAbs, movedUnopened.AbsPath, "unexpected unopened rename metadata")
 	if len(m.Tabs()) != tabsBefore {
 		t.Fatalf("RenameFile on unopened file should not auto-open a tab: before=%d after=%d", tabsBefore, len(m.Tabs()))
 	}
-	if _, ok := m.DocumentByID("docs/notes.s"); ok {
-		t.Fatalf("unopened renamed file should not appear in open tabs")
-	}
-	if _, err := os.Stat(filepath.Join(root, "docs", "notes.s")); err != nil {
-		t.Fatalf("expected renamed unopened file on disk: %v", err)
-	}
+	_, ok = m.DocumentByID("docs/notes.s")
+	require.False(t, ok, "unopened renamed file should not appear in open tabs")
+	_, err = os.Stat(filepath.Join(root, "docs", "notes.s"))
+	require.NoError(t, err, "expected renamed unopened file on disk")
 
 	// If a stale tab already occupies the destination ID, renaming closes the stale tab.
-	if _, err := m.CreateFile("stale.s", "old\n"); err != nil {
-		t.Fatalf("CreateFile stale.s: %v", err)
-	}
-	if err := os.Remove(filepath.Join(root, "stale.s")); err != nil {
-		t.Fatalf("remove stale.s externally: %v", err)
-	}
-	if _, err := m.RenameFile("docs/notes.s", "stale.s"); err != nil {
-		t.Fatalf("RenameFile onto stale tab ID: %v", err)
-	}
-	if _, ok := m.DocumentByID("stale.s"); ok {
-		t.Fatalf("expected stale destination tab to be closed on unopened rename")
-	}
+	_, err = m.CreateFile("stale.s", "old\n")
+	require.NoError(t, err, "CreateFile stale.s")
+	require.NoError(t, os.Remove(filepath.Join(root, "stale.s")), "remove stale.s externally")
+	_, err = m.RenameFile("docs/notes.s", "stale.s")
+	require.NoError(t, err, "RenameFile onto stale tab ID")
+	_, ok = m.DocumentByID("stale.s")
+	require.False(t, ok, "expected stale destination tab to be closed on unopened rename")
 }
 
 func TestManagerOpenFileRejectsOversizedAndDirectories(t *testing.T) {
 	root := t.TempDir()
 	subDir := filepath.Join(root, "subdir")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatalf("mkdir subdir: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(subDir, 0o755), "mkdir subdir")
 	bigFile := filepath.Join(root, "huge.s")
-	if err := os.WriteFile(bigFile, bytes.Repeat([]byte("a"), (4<<20)+1), 0o644); err != nil {
-		t.Fatalf("write huge.s: %v", err)
-	}
+	require.NoError(t, os.WriteFile(bigFile, bytes.Repeat([]byte("a"), (4<<20)+1), 0o644), "write huge.s")
 	// Also create both relative and absolute in-root symlinks to confirm OpenFile supports both.
 	realFile := filepath.Join(root, "subdir", "real.s")
-	if err := os.WriteFile(realFile, []byte("nop\n"), 0o644); err != nil {
-		t.Fatalf("write real.s: %v", err)
-	}
-	if err := os.Symlink(filepath.Join("subdir", "real.s"), filepath.Join(root, "link.s")); err != nil {
-		t.Fatalf("symlink link.s: %v", err)
-	}
+	require.NoError(t, os.WriteFile(realFile, []byte("nop\n"), 0o644), "write real.s")
+	require.NoError(t, os.Symlink(filepath.Join("subdir", "real.s"), filepath.Join(root, "link.s")), "symlink link.s")
 	evalRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatalf("eval root: %v", err)
-	}
-	if err := os.Symlink(filepath.Join(evalRoot, "subdir", "real.s"), filepath.Join(root, "abs_link.s")); err != nil {
-		t.Fatalf("symlink abs_link.s: %v", err)
-	}
+	require.NoError(t, err, "eval root")
+	require.NoError(t, os.Symlink(filepath.Join(evalRoot, "subdir", "real.s"), filepath.Join(root, "abs_link.s")), "symlink abs_link.s")
 
 	m := workspace.NewManager()
-	if _, err := m.OpenFolder(root); err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
+	_, err = m.OpenFolder(root)
+	require.NoError(t, err, "OpenFolder")
 
-	if _, err := m.OpenFile("huge.s"); !errors.Is(err, workspace.ErrFileTooLarge) {
-		t.Fatalf("OpenFile huge.s: got %v, want ErrFileTooLarge", err)
-	}
-	if _, err := m.OpenFile("subdir"); err == nil {
-		t.Fatalf("OpenFile directory should return an error")
-	}
-	if _, err := m.OpenFile("../outside.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("OpenFile traversal: got %v, want ErrPathOutsideRoot", err)
-	}
+	_, err = m.OpenFile("huge.s")
+	require.ErrorIs(t, err, workspace.ErrFileTooLarge, "OpenFile huge.s: got %v, want ErrFileTooLarge", err)
+	_, err = m.OpenFile("subdir")
+	require.Error(t, err, "OpenFile directory should return an error")
+	_, err = m.OpenFile("../outside.s")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "OpenFile traversal: got %v, want ErrPathOutsideRoot", err)
 	doc, err := m.OpenFile("link.s")
-	if err != nil {
-		t.Fatalf("OpenFile in-root relative symlink: %v", err)
-	}
-	if doc.Content != "nop\n" {
-		t.Fatalf("in-root relative symlink content = %q, want %q", doc.Content, "nop\n")
-	}
+	require.NoError(t, err, "OpenFile in-root relative symlink")
+	require.Equal(t, "nop\n", doc.Content, "in-root relative symlink content")
 	absDoc, err := m.OpenFile("abs_link.s")
-	if err != nil {
-		t.Fatalf("OpenFile in-root absolute symlink: %v", err)
-	}
-	if absDoc.Content != "nop\n" {
-		t.Fatalf("in-root absolute symlink content = %q, want %q", absDoc.Content, "nop\n")
-	}
+	require.NoError(t, err, "OpenFile in-root absolute symlink")
+	require.Equal(t, "nop\n", absDoc.Content, "in-root absolute symlink content")
 }
 
 func TestManagerSessionStateAndRestoreTabs(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{"a.s", "src/b.s", "c.s"} {
 		full := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(full, []byte("; "+rel+"\n"), 0o644); err != nil {
-			t.Fatalf("write %s: %v", rel, err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755), "mkdir")
+		require.NoError(t, os.WriteFile(full, []byte("; "+rel+"\n"), 0o644), "write %s", rel)
 	}
 
 	m := workspace.NewManager()
-	if _, err := m.OpenFolder(root); err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
-	if _, err := m.OpenFile("a.s"); err != nil {
-		t.Fatalf("OpenFile a.s: %v", err)
-	}
+	_, err := m.OpenFolder(root)
+	require.NoError(t, err, "OpenFolder")
+	_, err = m.OpenFile("a.s")
+	require.NoError(t, err, "OpenFile a.s")
 	scratch := m.NewScratch("scratch.s", "ret\n")
-	if _, err := m.OpenFile("src/b.s"); err != nil {
-		t.Fatalf("OpenFile src/b.s: %v", err)
-	}
+	_, err = m.OpenFile("src/b.s")
+	require.NoError(t, err, "OpenFile src/b.s")
 	m.SetActive(scratch.ID)
 
 	// When active tab is scratch, ActiveTab in SessionState must be empty and scratch excluded.
 	state := m.SessionState()
-	if state.LastFolder != m.Root() {
-		t.Fatalf("LastFolder = %q, want %q", state.LastFolder, m.Root())
-	}
-	if !slices.Equal(state.OpenTabs, []string{"a.s", "src/b.s"}) {
-		t.Fatalf("OpenTabs = %v, want [a.s src/b.s]", state.OpenTabs)
-	}
-	if state.ActiveTab != "" {
-		t.Fatalf("ActiveTab = %q, want empty when scratch is active", state.ActiveTab)
-	}
+	require.Equal(t, m.Root(), state.LastFolder)
+	require.Equal(t, []string{"a.s", "src/b.s"}, state.OpenTabs, "OpenTabs = %v, want [a.s src/b.s]", state.OpenTabs)
+	require.Empty(t, state.ActiveTab, "ActiveTab = %q, want empty when scratch is active", state.ActiveTab)
 
 	// Switch active to a.s and verify ActiveTab is captured.
 	m.SetActive("a.s")
 	state = m.SessionState()
-	if state.ActiveTab != "a.s" {
-		t.Fatalf("ActiveTab = %q, want a.s", state.ActiveTab)
-	}
+	require.Equal(t, "a.s", state.ActiveTab, "ActiveTab = %q, want a.s", state.ActiveTab)
 
 	// Simulate deleting c.s before restoring tabs in a fresh manager.
-	if err := os.Remove(filepath.Join(root, "c.s")); err != nil {
-		t.Fatalf("remove c.s: %v", err)
-	}
+	require.NoError(t, os.Remove(filepath.Join(root, "c.s")), "remove c.s")
 
 	m2 := workspace.NewManager()
-	if _, err := m2.OpenFolder(root); err != nil {
-		t.Fatalf("m2.OpenFolder: %v", err)
-	}
+	_, err = m2.OpenFolder(root)
+	require.NoError(t, err, "m2.OpenFolder")
 	warns := m2.RestoreTabs([]string{"a.s", "c.s", "../escape.s", "src/b.s"}, "a.s")
-	if len(warns) != 2 {
-		t.Fatalf("expected 2 warnings for missing/invalid restored tabs, got %d: %v", len(warns), warns)
-	}
+	require.Len(t, warns, 2, "expected 2 warnings for missing/invalid restored tabs")
 	tabs := m2.Tabs()
-	if len(tabs) != 2 || tabs[0].ID != "a.s" || tabs[1].ID != "src/b.s" {
-		t.Fatalf("unexpected restored tabs: %+v", tabs)
-	}
+	require.Len(t, tabs, 2, "unexpected restored tabs")
+	require.Equal(t, "a.s", tabs[0].ID, "unexpected restored tabs")
+	require.Equal(t, "src/b.s", tabs[1].ID, "unexpected restored tabs")
 	if m2.ActiveID() != "a.s" {
 		t.Fatalf("restored ActiveID = %q, want a.s", m2.ActiveID())
 	}
 
 	// Re-opening another folder clears previous workspace tabs and resets activeID.
 	root2 := t.TempDir()
-	if _, err := m2.OpenFolder(root2); err != nil {
-		t.Fatalf("OpenFolder root2: %v", err)
-	}
-	if len(m2.Tabs()) != 0 || m2.ActiveID() != "" {
-		t.Fatalf("expected tabs cleared after opening new folder, got tabs=%d active=%q", len(m2.Tabs()), m2.ActiveID())
-	}
+	_, err = m2.OpenFolder(root2)
+	require.NoError(t, err, "OpenFolder root2")
+	require.Empty(t, m2.Tabs(), "expected tabs cleared after opening new folder, got tabs")
+	require.Empty(t, m2.ActiveID(), "expected tabs cleared after opening new folder, got tabs")
 }
 
 func TestSessionSaveLoadRoundTrip(t *testing.T) {
@@ -465,30 +332,22 @@ func TestSessionSaveLoadRoundTrip(t *testing.T) {
 
 	// Missing file returns zero state with no warnings or error.
 	got, warns, err := workspace.LoadSession(sessionPath)
-	if err != nil {
-		t.Fatalf("LoadSession missing: %v", err)
-	}
-	if len(warns) != 0 || got.LastFolder != "" || len(got.OpenTabs) != 0 || got.ActiveTab != "" {
-		t.Fatalf("unexpected missing session result: state=%+v warns=%v", got, warns)
-	}
+	require.NoError(t, err, "LoadSession missing")
+	require.Empty(t, warns, "unexpected missing session result")
+	require.Empty(t, got.LastFolder, "unexpected missing session result")
+	require.Empty(t, got.OpenTabs, "unexpected missing session result")
+	require.Empty(t, got.ActiveTab, "unexpected missing session result")
 
 	// Malformed JSON returns warning without error so startup is never blocked.
-	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(sessionPath, []byte("{broken json"), 0o644); err != nil {
-		t.Fatalf("write malformed session: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755), "mkdir")
+	require.NoError(t, os.WriteFile(sessionPath, []byte("{broken json"), 0o644), "write malformed session")
 	got, warns, err = workspace.LoadSession(sessionPath)
-	if err != nil {
-		t.Fatalf("LoadSession malformed: expected nil error, got %v", err)
-	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "parse") {
-		t.Fatalf("expected 1 parse warning, got %v", warns)
-	}
-	if got.LastFolder != "" || len(got.OpenTabs) != 0 || got.ActiveTab != "" {
-		t.Fatalf("expected zero state on malformed JSON, got %+v", got)
-	}
+	require.NoError(t, err, "LoadSession malformed: expected nil error")
+	require.Len(t, warns, 1, "expected 1 parse warning")
+	require.Contains(t, warns[0], "parse", "expected 1 parse warning")
+	require.Empty(t, got.LastFolder, "expected zero state on malformed JSON")
+	require.Empty(t, got.OpenTabs, "expected zero state on malformed JSON")
+	require.Empty(t, got.ActiveTab, "expected zero state on malformed JSON")
 
 	// Valid save & load round-trip with deduplication and 0600 permissions.
 	want := workspace.SessionState{
@@ -496,57 +355,36 @@ func TestSessionSaveLoadRoundTrip(t *testing.T) {
 		OpenTabs:   []string{"main.s", " ", "src/util.s", "main.s", "src/math.s", "src/util.s"},
 		ActiveTab:  " src/util.s ",
 	}
-	if err := workspace.SaveSession(sessionPath, want); err != nil {
-		t.Fatalf("SaveSession: %v", err)
-	}
+	require.NoError(t, workspace.SaveSession(sessionPath, want), "SaveSession")
 
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(sessionPath)
-		if err != nil {
-			t.Fatalf("stat saved session: %v", err)
-		}
+		require.NoError(t, err, "stat saved session")
 		if perm := info.Mode().Perm(); perm != 0o600 {
 			t.Fatalf("session.json mode = %#o, want 0o600", perm)
 		}
 	}
 
 	loaded, warns, err := workspace.LoadSession(sessionPath)
-	if err != nil {
-		t.Fatalf("LoadSession round-trip: %v", err)
-	}
-	if len(warns) != 0 {
-		t.Fatalf("unexpected warnings on valid session: %v", warns)
-	}
-	if loaded.LastFolder != "/tmp/project" {
-		t.Fatalf("LastFolder = %q, want /tmp/project", loaded.LastFolder)
-	}
-	if !slices.Equal(loaded.OpenTabs, []string{"main.s", "src/util.s", "src/math.s"}) {
-		t.Fatalf("OpenTabs = %v, want [main.s src/util.s src/math.s]", loaded.OpenTabs)
-	}
-	if loaded.ActiveTab != "src/util.s" {
-		t.Fatalf("ActiveTab = %q, want src/util.s", loaded.ActiveTab)
-	}
+	require.NoError(t, err, "LoadSession round-trip")
+	require.Empty(t, warns, "unexpected warnings on valid session")
+	require.Equal(t, "/tmp/project", loaded.LastFolder, "LastFolder = %q, want /tmp/project", loaded.LastFolder)
+	require.Equal(t, []string{"main.s", "src/util.s", "src/math.s"}, loaded.OpenTabs, "OpenTabs = %v, want [main.s src/util.s src/math.s]", loaded.OpenTabs)
+	require.Equal(t, "src/util.s", loaded.ActiveTab, "ActiveTab = %q, want src/util.s", loaded.ActiveTab)
 
 	// DefaultSessionPath returns a path ending in asm-ide/session.json.
 	defPath, err := workspace.DefaultSessionPath()
-	if err != nil {
-		t.Fatalf("DefaultSessionPath: %v", err)
-	}
-	if filepath.Base(defPath) != "session.json" || filepath.Base(filepath.Dir(defPath)) != "asm-ide" {
-		t.Fatalf("unexpected DefaultSessionPath: %q", defPath)
-	}
+	require.NoError(t, err, "DefaultSessionPath")
+	require.Equal(t, "session.json", filepath.Base(defPath), "unexpected DefaultSessionPath: %q", defPath)
+	require.Equal(t, "asm-ide", filepath.Base(filepath.Dir(defPath)), "unexpected DefaultSessionPath: %q", defPath)
 
 	// Oversized session.json returns ErrFileTooLarge and directories are rejected.
 	bigSession := filepath.Join(dir, "huge-session.json")
-	if err := os.WriteFile(bigSession, bytes.Repeat([]byte(" "), (1<<20)+1), 0o600); err != nil {
-		t.Fatalf("write huge session: %v", err)
-	}
-	if _, _, err := workspace.LoadSession(bigSession); !errors.Is(err, workspace.ErrFileTooLarge) {
-		t.Fatalf("LoadSession oversized: got %v, want ErrFileTooLarge", err)
-	}
-	if _, _, err := workspace.LoadSession(dir); err == nil {
-		t.Fatalf("LoadSession directory should fail")
-	}
+	require.NoError(t, os.WriteFile(bigSession, bytes.Repeat([]byte(" "), (1<<20)+1), 0o600), "write huge session")
+	_, _, err = workspace.LoadSession(bigSession)
+	require.ErrorIs(t, err, workspace.ErrFileTooLarge, "LoadSession oversized: got %v, want ErrFileTooLarge", err)
+	_, _, err = workspace.LoadSession(dir)
+	require.Error(t, err, "LoadSession directory should fail")
 }
 
 func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
@@ -554,19 +392,14 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	outside := t.TempDir()
 
 	subDir := filepath.Join(root, "sub")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatalf("mkdir sub: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(subDir, 0o755), "mkdir sub")
 	filePath := filepath.Join(root, "main.s")
-	if err := os.WriteFile(filePath, []byte("nop\n"), 0o640); err != nil {
-		t.Fatalf("write main.s: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filePath, []byte("nop\n"), 0o640), "write main.s")
 
 	m := workspace.NewManager()
 	scan, warns, err := workspace.ScanFolder(root)
-	if err != nil || len(warns) != 0 {
-		t.Fatalf("ScanFolder: err=%v warns=%v", err, warns)
-	}
+	require.NoError(t, err, "ScanFolder")
+	require.Empty(t, warns, "ScanFolder")
 	scan.Project = workspace.ProjectConfig{
 		Assembler:    "nasm",
 		IncludePaths: []string{"inc"},
@@ -577,9 +410,8 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	// Mutating inputs after ApplyFolderScan/SetProject/SetTree must not affect Manager.
 	scan.Project.IncludePaths[0] = "mutated"
 	scan.Tree.Name = "mutated"
-	if got := m.Project(); !slices.Equal(got.IncludePaths, []string{"inc"}) {
-		t.Fatalf("Project() was mutated through caller input: %+v", got)
-	}
+	got := m.Project()
+	require.Equal(t, []string{"inc"}, got.IncludePaths, "Project() was mutated through caller input: %+v", got)
 	if got := m.Tree(); got.Name != "root" {
 		t.Fatalf("Tree() was mutated through caller input: %+v", got)
 	}
@@ -587,9 +419,8 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	proj2 := workspace.ProjectConfig{Assembler: "gas", Args: []string{"--flag"}}
 	m.SetProject(proj2)
 	proj2.Args[0] = "changed"
-	if got := m.Project(); !slices.Equal(got.Args, []string{"--flag"}) {
-		t.Fatalf("SetProject did not clone input: %+v", got)
-	}
+	got = m.Project()
+	require.Equal(t, []string{"--flag"}, got.Args, "SetProject did not clone input: %+v", got)
 
 	tree2 := &workspace.FileNode{Name: "fresh", IsDir: true}
 	m.SetTree(tree2)
@@ -599,61 +430,38 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	}
 
 	// RefreshTree reflects new files written on disk.
-	if err := os.WriteFile(filepath.Join(root, "added.s"), []byte("ret\n"), 0o644); err != nil {
-		t.Fatalf("write added.s: %v", err)
-	}
-	if err := m.RefreshTree(); err != nil {
-		t.Fatalf("RefreshTree: %v", err)
-	}
-	if !treeContainsRel(m.Tree(), "added.s") {
-		t.Fatalf("expected RefreshTree to include added.s")
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "added.s"), []byte("ret\n"), 0o644), "write added.s")
+	require.NoError(t, m.RefreshTree(), "RefreshTree")
+	require.True(t, treeContainsRel(m.Tree(), "added.s"), "expected RefreshTree to include added.s")
 
 	// RenameFile rejects non-regular sources (directory).
-	if _, err := m.RenameFile("sub", "sub2"); err == nil {
-		t.Fatalf("RenameFile should reject directory source")
-	}
+	_, err = m.RenameFile("sub", "sub2")
+	require.Error(t, err, "RenameFile should reject directory source")
 
 	// Open and save preserves existing file mode, and re-checks SafeJoin before save.
-	if _, err := m.OpenFile("main.s"); err != nil {
-		t.Fatalf("OpenFile main.s: %v", err)
-	}
+	_, err = m.OpenFile("main.s")
+	require.NoError(t, err, "OpenFile main.s")
 	m.UpdateContent("main.s", "ret\n")
-	if err := m.SaveDocument("main.s"); err != nil {
-		t.Fatalf("SaveDocument main.s: %v", err)
-	}
+	require.NoError(t, m.SaveDocument("main.s"), "SaveDocument main.s")
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(filePath)
-		if err != nil {
-			t.Fatalf("stat main.s: %v", err)
-		}
+		require.NoError(t, err, "stat main.s")
 		if perm := info.Mode().Perm(); perm != 0o640 {
 			t.Fatalf("SaveDocument changed file mode to %#o, want 0o640", perm)
 		}
 	}
 
 	// If main.s is replaced externally by an escaping symlink, SaveDocument refuses to write.
-	if err := os.Remove(filePath); err != nil {
-		t.Fatalf("remove main.s: %v", err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "pwn.s"), filePath); err != nil {
-		t.Fatalf("symlink escaping main.s: %v", err)
-	}
+	require.NoError(t, os.Remove(filePath), "remove main.s")
+	require.NoError(t, os.Symlink(filepath.Join(outside, "pwn.s"), filePath), "symlink escaping main.s")
 	m.UpdateContent("main.s", "evil\n")
-	if err := m.SaveDocument("main.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-		t.Fatalf("SaveDocument through escaping symlink: got %v, want ErrPathOutsideRoot", err)
-	}
+	err = m.SaveDocument("main.s")
+	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "SaveDocument through escaping symlink: got %v, want ErrPathOutsideRoot", err)
 
 	// If main.s is replaced externally by a directory, SaveDocument fails fast without creating a temp file.
-	if err := os.Remove(filePath); err != nil {
-		t.Fatalf("remove symlink main.s: %v", err)
-	}
-	if err := os.Mkdir(filePath, 0o755); err != nil {
-		t.Fatalf("mkdir main.s: %v", err)
-	}
-	if err := m.SaveDocument("main.s"); err == nil {
-		t.Fatalf("SaveDocument onto directory target should fail")
-	}
+	require.NoError(t, os.Remove(filePath), "remove symlink main.s")
+	require.NoError(t, os.Mkdir(filePath, 0o755), "mkdir main.s")
+	require.Error(t, m.SaveDocument("main.s"), "SaveDocument onto directory target should fail")
 }
 
 func TestManagerSaveAs(t *testing.T) {
@@ -676,69 +484,53 @@ func TestManagerSaveAs(t *testing.T) {
 	}
 
 	doc, err := m.SaveAs(scratch.ID, "sub/new.s")
-	if err != nil {
-		t.Fatalf("SaveAs scratch: %v", err)
-	}
-	if doc.ID != "sub/new.s" || doc.Scratch || doc.Dirty || doc.SavedContent != "x\n" {
-		t.Fatalf("SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
-	}
+	require.NoError(t, err, "SaveAs scratch")
+	require.Equal(t, "sub/new.s", doc.ID, "SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
+	require.False(t, doc.Scratch, "SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
+	require.False(t, doc.Dirty, "SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
+	require.Equal(t, "x\n", doc.SavedContent, "SaveAs doc = %+v, want sub/new.s clean non-scratch", doc)
 	data, err := os.ReadFile(filepath.Join(m.Root(), "sub", "new.s"))
-	if err != nil || string(data) != "x\n" {
-		t.Fatalf("saved file = %q (err=%v), want %q", string(data), err, "x\n")
-	}
+	require.NoError(t, err, "saved file")
+	require.Equal(t, "x\n", string(data), "saved file")
 	if m.ActiveID() != "sub/new.s" {
 		t.Fatalf("ActiveID = %q, want sub/new.s", m.ActiveID())
 	}
-	if _, ok := m.DocumentByID(scratch.ID); ok {
-		t.Fatalf("old scratch ID %q still open", scratch.ID)
-	}
-	if _, err := m.SaveAs("sub/new.s", "sub/new.s"); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("SaveAs onto existing file = %v, want ErrExist", err)
-	}
+	_, ok := m.DocumentByID(scratch.ID)
+	require.False(t, ok, "old scratch ID %q still open", scratch.ID)
+	_, err = m.SaveAs("sub/new.s", "sub/new.s")
+	require.ErrorIs(t, err, os.ErrExist, "SaveAs onto existing file = %v, want ErrExist", err)
 
 	// Saving a file tab as a new path leaves the original untouched.
-	if _, err := m.CreateFile("a.s", "orig\n"); err != nil {
-		t.Fatalf("CreateFile(a.s): %v", err)
-	}
+	_, err = m.CreateFile("a.s", "orig\n")
+	require.NoError(t, err, "CreateFile(a.s)")
 	m.UpdateContent("a.s", "edited\n")
 	docB, err := m.SaveAs("a.s", "b.s")
-	if err != nil {
-		t.Fatalf("SaveAs(a.s -> b.s): %v", err)
-	}
-	if docB.ID != "b.s" || docB.Dirty || docB.Content != "edited\n" {
-		t.Fatalf("SaveAs b.s = %+v", docB)
-	}
+	require.NoError(t, err, "SaveAs(a.s -> b.s)")
+	require.Equal(t, "b.s", docB.ID, "SaveAs b.s = %+v", docB)
+	require.False(t, docB.Dirty, "SaveAs b.s = %+v", docB)
+	require.Equal(t, "edited\n", docB.Content, "SaveAs b.s = %+v", docB)
 	origData, err := os.ReadFile(filepath.Join(m.Root(), "a.s"))
-	if err != nil || string(origData) != "orig\n" {
-		t.Fatalf("original a.s = %q (err=%v), want unchanged %q", string(origData), err, "orig\n")
-	}
+	require.NoError(t, err, "original a.s")
+	require.Equal(t, "orig\n", string(origData), "original a.s")
 }
 
 func writeWithFutureMtime(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("WriteFile(%s): %v", path, err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600), "WriteFile(%s)", path)
 	future := time.Now().Add(time.Minute)
-	if err := os.Chtimes(path, future, future); err != nil {
-		t.Fatalf("Chtimes(%s): %v", path, err)
-	}
+	require.NoError(t, os.Chtimes(path, future, future), "Chtimes(%s)", path)
 }
 
 func openTestManagerWithFile(t *testing.T, name, content string) (*workspace.Manager, string) {
 	t.Helper()
 	root := t.TempDir()
 	p := filepath.Join(root, name)
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(p, []byte(content), 0o600), "WriteFile")
 	m := workspace.NewManager()
-	if _, err := m.OpenFolder(root); err != nil {
-		t.Fatalf("OpenFolder: %v", err)
-	}
-	if _, err := m.OpenFile(name); err != nil {
-		t.Fatalf("OpenFile: %v", err)
-	}
+	_, err := m.OpenFolder(root)
+	require.NoError(t, err, "OpenFolder")
+	_, err = m.OpenFile(name)
+	require.NoError(t, err, "OpenFile")
 	return m, filepath.Join(m.Root(), name)
 }
 
@@ -746,15 +538,9 @@ func TestCheckDiskIgnoresOwnSave(t *testing.T) {
 	m, _ := openTestManagerWithFile(t, "a.s", "one\n")
 	m.NewScratch("untitled-1.s", "scratch\n")
 	m.UpdateContent("a.s", "two\n")
-	if err := m.SaveDocument("a.s"); err != nil {
-		t.Fatalf("SaveDocument: %v", err)
-	}
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("CheckDisk after own save = %+v, want nil", ch)
-	}
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("second CheckDisk = %+v, want nil", ch)
-	}
+	require.NoError(t, m.SaveDocument("a.s"), "SaveDocument")
+	require.Nil(t, m.CheckDisk(), "CheckDisk after own save")
+	require.Nil(t, m.CheckDisk(), "second CheckDisk")
 }
 
 func TestCheckDiskReloadsCleanTab(t *testing.T) {
@@ -762,27 +548,21 @@ func TestCheckDiskReloadsCleanTab(t *testing.T) {
 	writeWithFutureMtime(t, p, "new\n")
 
 	ch := m.CheckDisk()
-	if len(ch) != 1 || ch[0].ID != "a.s" || ch[0].Kind != workspace.DiskReloaded {
-		t.Fatalf("CheckDisk = %+v, want [{a.s DiskReloaded}]", ch)
-	}
+	require.Len(t, ch, 1)
+	require.Equal(t, "a.s", ch[0].ID)
+	require.Equal(t, workspace.DiskReloaded, ch[0].Kind)
 	doc, _ := m.DocumentByID("a.s")
-	if doc.Content != "new\n" || doc.SavedContent != "new\n" || doc.Dirty {
-		t.Fatalf("doc after reload = %+v, want new/clean", doc)
-	}
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("second CheckDisk = %+v, want nil", ch)
-	}
+	require.Equal(t, "new\n", doc.Content, "doc after reload = %+v, want new/clean", doc)
+	require.Equal(t, "new\n", doc.SavedContent, "doc after reload = %+v, want new/clean", doc)
+	require.False(t, doc.Dirty, "doc after reload = %+v, want new/clean", doc)
+	require.Nil(t, m.CheckDisk(), "second CheckDisk")
 }
 
 func TestCheckDiskTouchOnlyIsNoChange(t *testing.T) {
 	m, p := openTestManagerWithFile(t, "a.s", "same\n")
 	future := time.Now().Add(time.Minute)
-	if err := os.Chtimes(p, future, future); err != nil {
-		t.Fatalf("Chtimes: %v", err)
-	}
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("CheckDisk after touch-only = %+v, want nil", ch)
-	}
+	require.NoError(t, os.Chtimes(p, future, future), "Chtimes")
+	require.Nil(t, m.CheckDisk(), "CheckDisk after touch-only")
 }
 
 func TestCheckDiskMarksConflictOnDirtyTab(t *testing.T) {
@@ -791,32 +571,24 @@ func TestCheckDiskMarksConflictOnDirtyTab(t *testing.T) {
 	writeWithFutureMtime(t, p, "theirs\n")
 
 	ch := m.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
-		t.Fatalf("CheckDisk = %+v, want DiskConflict", ch)
-	}
+	require.Len(t, ch, 1)
+	require.Equal(t, workspace.DiskConflict, ch[0].Kind)
 	doc, _ := m.DocumentByID("a.s")
-	if doc.Content != "mine\n" || !doc.Conflict {
-		t.Fatalf("doc after conflict = %+v, want mine/Conflict", doc)
-	}
+	require.Equal(t, "mine\n", doc.Content, "doc after conflict = %+v, want mine/Conflict", doc)
+	require.True(t, doc.Conflict, "doc after conflict = %+v, want mine/Conflict", doc)
 	if ch := m.CheckDisk(); ch != nil {
 		t.Fatalf("second CheckDisk = %+v, want nil (reported once)", ch)
 	}
-	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
-		t.Fatalf("SaveDocument = %v, want ErrDiskConflict", err)
-	}
-	if raw, _ := os.ReadFile(p); string(raw) != "theirs\n" {
-		t.Fatalf("disk content overwritten: %q", string(raw))
-	}
-	if err := m.OverwriteDocument("a.s"); err != nil {
-		t.Fatalf("OverwriteDocument: %v", err)
-	}
+	err := m.SaveDocument("a.s")
+	require.ErrorIs(t, err, workspace.ErrDiskConflict, "SaveDocument = %v, want ErrDiskConflict", err)
+	raw, _ := os.ReadFile(p)
+	require.Equal(t, "theirs\n", string(raw), "disk content overwritten")
+	require.NoError(t, m.OverwriteDocument("a.s"), "OverwriteDocument")
 	doc, _ = m.DocumentByID("a.s")
-	if doc.Conflict || doc.Dirty {
-		t.Fatalf("doc after OverwriteDocument = %+v, want clean/no conflict", doc)
-	}
-	if raw, _ := os.ReadFile(p); string(raw) != "mine\n" {
-		t.Fatalf("disk content after overwrite = %q, want mine", string(raw))
-	}
+	require.False(t, doc.Conflict, "doc after OverwriteDocument = %+v, want clean/no conflict", doc)
+	require.False(t, doc.Dirty, "doc after OverwriteDocument = %+v, want clean/no conflict", doc)
+	raw, _ = os.ReadFile(p)
+	require.Equal(t, "mine\n", string(raw), "disk content after overwrite = %q, want mine", string(raw))
 }
 
 func TestSaveDetectsChangeBetweenPolls(t *testing.T) {
@@ -824,13 +596,10 @@ func TestSaveDetectsChangeBetweenPolls(t *testing.T) {
 	m.UpdateContent("a.s", "mine\n")
 	writeWithFutureMtime(t, p, "theirs\n")
 
-	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
-		t.Fatalf("SaveDocument = %v, want ErrDiskConflict", err)
-	}
+	err := m.SaveDocument("a.s")
+	require.ErrorIs(t, err, workspace.ErrDiskConflict, "SaveDocument = %v, want ErrDiskConflict", err)
 	doc, _ := m.DocumentByID("a.s")
-	if !doc.Conflict {
-		t.Fatalf("expected Conflict set on SaveDocument")
-	}
+	require.True(t, doc.Conflict, "expected Conflict set on SaveDocument")
 }
 
 func TestReloadDocumentTakesDiskText(t *testing.T) {
@@ -839,63 +608,45 @@ func TestReloadDocumentTakesDiskText(t *testing.T) {
 	writeWithFutureMtime(t, p, "theirs\n")
 	_ = m.CheckDisk()
 
-	if err := m.ReloadDocument("a.s"); err != nil {
-		t.Fatalf("ReloadDocument: %v", err)
-	}
+	require.NoError(t, m.ReloadDocument("a.s"), "ReloadDocument")
 	doc, _ := m.DocumentByID("a.s")
-	if doc.Content != "theirs\n" || doc.SavedContent != "theirs\n" || doc.Dirty || doc.Conflict {
-		t.Fatalf("doc after ReloadDocument = %+v", doc)
-	}
+	require.Equal(t, "theirs\n", doc.Content, "doc after ReloadDocument = %+v", doc)
+	require.Equal(t, "theirs\n", doc.SavedContent, "doc after ReloadDocument = %+v", doc)
+	require.False(t, doc.Dirty, "doc after ReloadDocument = %+v", doc)
+	require.False(t, doc.Conflict, "doc after ReloadDocument = %+v", doc)
 
-	if err := os.Remove(p); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
-	if err := m.ReloadDocument("a.s"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ReloadDocument deleted file = %v, want ErrNotExist", err)
-	}
+	require.NoError(t, os.Remove(p), "Remove")
+	err := m.ReloadDocument("a.s")
+	require.ErrorIs(t, err, os.ErrNotExist, "ReloadDocument deleted file = %v, want ErrNotExist", err)
 }
 
 func TestCheckDiskDeletedFile(t *testing.T) {
 	m, p := openTestManagerWithFile(t, "a.s", "orig\n")
-	if err := os.Remove(p); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
+	require.NoError(t, os.Remove(p), "Remove")
 	ch := m.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskDeleted {
-		t.Fatalf("CheckDisk = %+v, want DiskDeleted", ch)
-	}
+	require.Len(t, ch, 1)
+	require.Equal(t, workspace.DiskDeleted, ch[0].Kind)
 	doc, _ := m.DocumentByID("a.s")
-	if !doc.Deleted || !doc.Dirty {
-		t.Fatalf("doc after delete = %+v, want Deleted and Dirty", doc)
-	}
-	if ch := m.CheckDisk(); ch != nil {
-		t.Fatalf("second CheckDisk = %+v, want nil", ch)
-	}
-	if err := m.SaveDocument("a.s"); err != nil {
-		t.Fatalf("SaveDocument to recreate: %v", err)
-	}
+	require.True(t, doc.Deleted, "doc after delete = %+v, want Deleted and Dirty", doc)
+	require.True(t, doc.Dirty, "doc after delete = %+v, want Deleted and Dirty", doc)
+	require.Nil(t, m.CheckDisk(), "second CheckDisk")
+	require.NoError(t, m.SaveDocument("a.s"), "SaveDocument to recreate")
 	doc, _ = m.DocumentByID("a.s")
-	if doc.Deleted || doc.Dirty {
-		t.Fatalf("doc after recreate save = %+v, want clean", doc)
-	}
-	if raw, _ := os.ReadFile(p); string(raw) != "orig\n" {
-		t.Fatalf("recreated file = %q, want orig", string(raw))
-	}
+	require.False(t, doc.Deleted, "doc after recreate save = %+v, want clean", doc)
+	require.False(t, doc.Dirty, "doc after recreate save = %+v, want clean", doc)
+	raw, _ := os.ReadFile(p)
+	require.Equal(t, "orig\n", string(raw), "recreated file = %q, want orig", string(raw))
 
 	// Restored variant: writing the same text back emits DiskRestored.
-	if err := os.Remove(p); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
+	require.NoError(t, os.Remove(p), "Remove")
 	_ = m.CheckDisk()
 	writeWithFutureMtime(t, p, "orig\n")
 	ch = m.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskRestored {
-		t.Fatalf("CheckDisk after restore = %+v, want DiskRestored", ch)
-	}
+	require.Len(t, ch, 1, "CheckDisk after restore")
+	require.Equal(t, workspace.DiskRestored, ch[0].Kind, "CheckDisk after restore")
 	doc, _ = m.DocumentByID("a.s")
-	if doc.Deleted || doc.Dirty {
-		t.Fatalf("doc after restore = %+v, want clean", doc)
-	}
+	require.False(t, doc.Deleted, "doc after restore = %+v, want clean", doc)
+	require.False(t, doc.Dirty, "doc after restore = %+v, want clean", doc)
 }
 
 func TestSaveDocumentRefusesOverwriteWhenExternalFileExceedsLimit(t *testing.T) {
@@ -905,13 +656,10 @@ func TestSaveDocumentRefusesOverwriteWhenExternalFileExceedsLimit(t *testing.T) 
 	huge := strings.Repeat("x", (4<<20)+1)
 	writeWithFutureMtime(t, p, huge)
 
-	if err := m.SaveDocument("a.s"); !errors.Is(err, workspace.ErrDiskConflict) {
-		t.Fatalf("SaveDocument on oversized external file = %v, want ErrDiskConflict", err)
-	}
+	err := m.SaveDocument("a.s")
+	require.ErrorIs(t, err, workspace.ErrDiskConflict, "SaveDocument on oversized external file = %v, want ErrDiskConflict", err)
 	doc, _ := m.DocumentByID("a.s")
-	if !doc.Conflict {
-		t.Fatalf("expected Conflict set on oversized external file")
-	}
+	require.True(t, doc.Conflict, "expected Conflict set on oversized external file")
 	if st, err := os.Stat(p); err != nil || st.Size() != int64(len(huge)) {
 		t.Fatalf("external file was overwritten: size=%d err=%v, want %d", st.Size(), err, len(huge))
 	}
@@ -921,12 +669,9 @@ func TestSaveDocumentRefusesOverwriteWhenExternalFileExceedsLimit(t *testing.T) 
 	m2, p2 := openTestManagerWithFile(t, "b.s", "orig\n")
 	writeWithFutureMtime(t, p2, huge)
 	ch := m2.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
-		t.Fatalf("CheckDisk on oversized file = %+v, want DiskConflict", ch)
-	}
-	if ch := m2.CheckDisk(); ch != nil {
-		t.Fatalf("second CheckDisk on unchanged oversized file = %+v, want nil", ch)
-	}
+	require.Len(t, ch, 1, "CheckDisk on oversized file")
+	require.Equal(t, workspace.DiskConflict, ch[0].Kind, "CheckDisk on oversized file")
+	require.Nil(t, m2.CheckDisk(), "second CheckDisk on unchanged oversized file")
 }
 
 func TestCheckDiskClearsConflictWhenRevertedToSavedContent(t *testing.T) {
@@ -935,28 +680,19 @@ func TestCheckDiskClearsConflictWhenRevertedToSavedContent(t *testing.T) {
 
 	writeWithFutureMtime(t, p, "theirs\n")
 	ch := m.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskConflict {
-		t.Fatalf("CheckDisk = %+v, want DiskConflict", ch)
-	}
+	require.Len(t, ch, 1)
+	require.Equal(t, workspace.DiskConflict, ch[0].Kind)
 
 	writeWithFutureMtime(t, p, "orig\n")
 	ch = m.CheckDisk()
-	if len(ch) != 1 || ch[0].Kind != workspace.DiskRestored {
-		t.Fatalf("CheckDisk after revert = %+v, want DiskRestored", ch)
-	}
+	require.Len(t, ch, 1, "CheckDisk after revert")
+	require.Equal(t, workspace.DiskRestored, ch[0].Kind, "CheckDisk after revert")
 	doc, _ := m.DocumentByID("a.s")
-	if doc.Conflict {
-		t.Fatalf("expected Conflict cleared after disk reverted to SavedContent")
-	}
-	if !doc.Dirty {
-		t.Fatalf("expected tab to remain Dirty because local edits are unsaved")
-	}
-	if err := m.SaveDocument("a.s"); err != nil {
-		t.Fatalf("SaveDocument after revert failed: %v", err)
-	}
-	if raw, _ := os.ReadFile(p); string(raw) != "mine\n" {
-		t.Fatalf("disk after save = %q, want mine", string(raw))
-	}
+	require.False(t, doc.Conflict, "expected Conflict cleared after disk reverted to SavedContent")
+	require.True(t, doc.Dirty, "expected tab to remain Dirty because local edits are unsaved")
+	require.NoError(t, m.SaveDocument("a.s"), "SaveDocument after revert failed")
+	raw, _ := os.ReadFile(p)
+	require.Equal(t, "mine\n", string(raw), "disk after save = %q, want mine", string(raw))
 }
 
 func treeContainsRel(node *workspace.FileNode, target string) bool {

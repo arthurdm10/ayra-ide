@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 )
@@ -16,9 +19,7 @@ import (
 func setTrace(t *testing.T, ctrl *Controller, line int, columns string, skip int) TraceState {
 	t.Helper()
 	id := ctrl.Snapshot().ActiveTabID
-	if err := ctrl.TraceLine(throughSrc, TraceSpec{DocID: id, Line: line, Columns: columns, Skip: skip}); err != nil {
-		t.Fatalf("TraceLine(%d, %q): %v", line, columns, err)
-	}
+	require.NoError(t, ctrl.TraceLine(throughSrc, TraceSpec{DocID: id, Line: line, Columns: columns, Skip: skip}), "TraceLine(%d, %q)", line, columns)
 	return ctrl.Snapshot().Trace
 }
 
@@ -47,9 +48,7 @@ func waitRows(t *testing.T, ctrl *Controller, n int) []TraceRow {
 	t.Helper()
 	waitUntil(t, 5*time.Second, "trace rows", func() bool { return len(ctrl.Snapshot().Trace.Rows) >= n })
 	rows := ctrl.Snapshot().Trace.Rows
-	if len(rows) != n {
-		t.Fatalf("%d rows, want %d", len(rows), n)
-	}
+	require.Len(t, rows, n, "%d rows, want %d", len(rows), n)
 	return rows
 }
 
@@ -57,14 +56,14 @@ func TestTraceLineStartsAndContinues(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newThroughController(t, dbg)
 	tr := setTrace(t, ctrl, 4, "rax, ZF", 2) // the _start: label
-	if tr.Spec.Line != 5 {
-		t.Errorf("trace line = %d, want 5, the instruction after the label", tr.Spec.Line)
-	}
+	assert.Equal(t, 5, tr.Spec.Line, "trace line = %d, want 5, the instruction after the label", tr.Spec.Line)
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	got := traceBPs(dbg.getLastSpec().Breakpoints)
-	if len(got) != 1 || got[0].Line != 5 || got[0].IgnoreCount != 2 || got[0].TraceID != tr.ID ||
-		got[0].TraceExprs != "(long)$rax\n$eflags>>6&1" {
-		t.Errorf("launch traces = %+v", got)
+	if assert.Len(t, got, 1, "launch traces") {
+		assert.Equal(t, 5, got[0].Line, "launch traces")
+		assert.Equal(t, 2, got[0].IgnoreCount, "launch traces")
+		assert.Equal(t, tr.ID, got[0].TraceID, "launch traces")
+		assert.Equal(t, "(long)$rax\n$eflags>>6&1", got[0].TraceExprs, "launch traces")
 	}
 	sendEntry(dbg, 5)
 	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
@@ -72,9 +71,8 @@ func TestTraceLineStartsAndContinues(t *testing.T) {
 	sendStop(dbg, 6)
 	waitStopped(t, ctrl)
 	time.Sleep(50 * time.Millisecond)
-	if n := dbg.countCalls("continue"); n != 1 {
-		t.Errorf("%d continues, want 1", n)
-	}
+	n := dbg.countCalls("continue")
+	assert.Equal(t, 1, n, "%d continues, want 1", n)
 }
 
 func TestTraceLineInLiveSessionDoesNotResume(t *testing.T) {
@@ -90,8 +88,8 @@ func TestTraceLineInLiveSessionDoesNotResume(t *testing.T) {
 		bps, _ := dbg.lastBreakpoints()
 		return len(traceBPs(bps)) == 1
 	})
-	if n := dbg.countCalls("continue"); n != 0 || dbg.startCalls.Load() != 1 {
-		t.Errorf("continues = %d, starts = %d; want 0 and 1", n, dbg.startCalls.Load())
+	if assert.Equal(t, 0, dbg.countCalls("continue")) {
+		assert.Equal(t, int32(1), dbg.startCalls.Load())
 	}
 }
 
@@ -110,9 +108,9 @@ func TestTraceRowsNumberedAndKeptAfterExit(t *testing.T) {
 
 	ctrl.StartDebug(throughSrc)
 	tr := ctrl.Snapshot().Trace
-	if len(tr.Rows) != 0 || tr.ID == 0 || tr.Spec.Columns != "rax" {
-		t.Errorf("after a new start: %+v, want the trace without rows", tr)
-	}
+	assert.Empty(t, tr.Rows, "after a new start")
+	assert.NotZero(t, tr.ID, "after a new start")
+	assert.Equal(t, "rax", tr.Spec.Columns, "after a new start")
 }
 
 func TestTraceStopsAtLimit(t *testing.T) {
@@ -129,8 +127,9 @@ func TestTraceStopsAtLimit(t *testing.T) {
 	// The extra hit has been handled once a later event has.
 	sendStop(dbg, 7)
 	waitStopped(t, ctrl)
-	if rows := ctrl.Snapshot().Trace.Rows; len(rows) != MaxTraceRows || rows[MaxTraceRows-1].Values[0] != MaxTraceRows-1 {
-		t.Errorf("%d rows, want the first %d", len(rows), MaxTraceRows)
+	rows := ctrl.Snapshot().Trace.Rows
+	if assert.Len(t, rows, MaxTraceRows) {
+		assert.Equal(t, uint64(MaxTraceRows-1), rows[MaxTraceRows-1].Values[0])
 	}
 }
 
@@ -142,9 +141,9 @@ func TestTraceDropsHitsOfReplacedTrace(t *testing.T) {
 	cur := setTrace(t, ctrl, 6, "rcx", 0).ID
 	sendHit(dbg, old, 2)
 	sendHit(dbg, cur, 3)
-	if rows := waitRows(t, ctrl, 1); rows[0].Values[0] != 3 || rows[0].Hit != 1 {
-		t.Errorf("rows = %+v, want only the new trace's", rows)
-	}
+	rows := waitRows(t, ctrl, 1)
+	assert.Equal(t, uint64(3), rows[0].Values[0], "rows = %+v, want only the new trace's", rows)
+	assert.Equal(t, 1, rows[0].Hit, "rows = %+v, want only the new trace's", rows)
 }
 
 // sendTraceFailure is what the engine reports when trace id cannot be evaluated.
@@ -165,15 +164,15 @@ func TestTraceUnreadableKeepsTrace(t *testing.T) {
 	sendTraceStop(dbg, 6)
 	waitStopped(t, ctrl)
 	tr := ctrl.Snapshot().Trace
-	if len(tr.Rows) != 2 || len(tr.Rows[1].Values) != 1 || tr.Err != "" {
-		t.Errorf("trace = %+v, want a short second row and no error", tr)
+	if assert.Len(t, tr.Rows, 2) {
+		assert.Len(t, tr.Rows[1].Values, 1)
+		assert.Empty(t, tr.Err)
 	}
 	_, before := dbg.lastBreakpoints()
 	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 6)
 	waitUntil(t, 2*time.Second, "next set", func() bool { _, n := dbg.lastBreakpoints(); return n > before })
-	if bps, _ := dbg.lastBreakpoints(); len(traceBPs(bps)) != 1 {
-		t.Errorf("the trace left the set after an unreadable value: %+v", bps)
-	}
+	bps, _ := dbg.lastBreakpoints()
+	assert.Len(t, traceBPs(bps), 1, "the trace left the set after an unreadable value: %+v", bps)
 }
 
 func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
@@ -183,14 +182,14 @@ func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
 		bps, n := dbg.lastBreakpoints()
 		return n > 0 && len(traceBPs(bps)) == 0
 	})
-	if got, want := ctrl.Snapshot().Trace.Err, `the trace is off: No symbol "nosuch" in current context.`; got != want {
-		t.Errorf("Err = %q, want %q", got, want)
-	}
+	got, want := ctrl.Snapshot().Trace.Err, `the trace is off: No symbol "nosuch" in current context.`
+	assert.Equal(t, want, got, "Err")
 	// Another run tries again: the program may have the name now.
 	ctrl.StartDebug(throughSrc)
 	waitUntil(t, 2*time.Second, "restart", func() bool { return dbg.startCalls.Load() == 2 })
-	if bps := dbg.getLastSpec().Breakpoints; len(traceBPs(bps)) != 1 || ctrl.Snapshot().Trace.Err != "" {
-		t.Errorf("after a restart: traces %+v, Err %q", bps, ctrl.Snapshot().Trace.Err)
+	bps := dbg.getLastSpec().Breakpoints
+	if assert.Len(t, traceBPs(bps), 1, "after a restart: traces %+v, Err", bps) {
+		assert.Empty(t, ctrl.Snapshot().Trace.Err, "after a restart: traces %+v, Err", bps)
 	}
 }
 
@@ -202,9 +201,10 @@ func TestTraceSurvivesFailuresOfOthers(t *testing.T) {
 	setTrace(t, ctrl, 6, "rcx", 0)
 	sendTraceFailure(dbg, old)
 	waitStopped(t, ctrl)
-	if tr := ctrl.Snapshot().Trace; tr.Err != "" || tr.ID == old || len(tr.Rows) != 0 {
-		t.Errorf("trace = %+v, want the new one untouched", tr)
-	}
+	tr := ctrl.Snapshot().Trace
+	assert.Empty(t, tr.Err)
+	assert.NotEqual(t, old, tr.ID)
+	assert.Empty(t, tr.Rows)
 }
 
 func TestTraceStartStopsAtEntryBreakpoint(t *testing.T) {
@@ -220,9 +220,7 @@ func TestTraceStartStopsAtEntryBreakpoint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dbg := &fakeDebugEngine{available: true}
 			ctrl := newThroughController(t, dbg)
-			if err := ctrl.SetBreakpointOptions(ctrl.Snapshot().ActiveTabID, 4, tc.opts); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, ctrl.SetBreakpointOptions(ctrl.Snapshot().ActiveTabID, 4, tc.opts))
 			setTrace(t, ctrl, 6, "rcx", 0)
 			waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 			sendEntry(dbg, 5)
@@ -232,9 +230,8 @@ func TestTraceStartStopsAtEntryBreakpoint(t *testing.T) {
 			}
 			waitStopped(t, ctrl)
 			time.Sleep(50 * time.Millisecond)
-			if n := dbg.countCalls("continue"); n != 0 {
-				t.Errorf("%d continues, want the program left at the breakpoint", n)
-			}
+			n := dbg.countCalls("continue")
+			assert.Equal(t, 0, n, "%d continues, want the program left at the breakpoint", n)
 		})
 	}
 }
@@ -256,13 +253,14 @@ func TestTraceLineRejects(t *testing.T) {
 		"closed tab":     {TraceSpec{DocID: "gone.s", Line: 6, Columns: "rax"}, "not open"},
 		"too long":       {TraceSpec{DocID: id, Line: 6, Columns: "$" + strings.Repeat("a", 250) + strings.Repeat(",$"+strings.Repeat("a", 250), 4)}, "too long"},
 	} {
-		if err := ctrl.TraceLine(throughSrc, tc.spec); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.want)
+		err := ctrl.TraceLine(throughSrc, tc.spec)
+		if assert.Error(t, err, "%s", name) {
+			assert.Contains(t, err.Error(), tc.want, "%s", name)
 		}
 	}
-	if got := ctrl.Snapshot().Trace; got.ID != want.ID || got.Spec != want.Spec {
-		t.Errorf("trace changed to %+v", got)
-	}
+	got := ctrl.Snapshot().Trace
+	assert.Equal(t, want.ID, got.ID, "trace changed to")
+	assert.Equal(t, want.Spec, got.Spec, "trace changed to")
 }
 
 func TestClearTrace(t *testing.T) {
@@ -270,9 +268,10 @@ func TestClearTrace(t *testing.T) {
 	sendHit(dbg, ctrl.Snapshot().Trace.ID, 1)
 	waitRows(t, ctrl, 1)
 	ctrl.ClearTrace()
-	if tr := ctrl.Snapshot().Trace; tr.ID != 0 || len(tr.Rows) != 0 || len(tr.Columns) != 0 {
-		t.Errorf("trace = %+v, want none", tr)
-	}
+	tr := ctrl.Snapshot().Trace
+	assert.Zero(t, tr.ID)
+	assert.Empty(t, tr.Rows)
+	assert.Empty(t, tr.Columns)
 	waitUntil(t, 2*time.Second, "trace removed", func() bool {
 		bps, n := dbg.lastBreakpoints()
 		return n > 0 && len(traceBPs(bps)) == 0
@@ -281,9 +280,7 @@ func TestClearTrace(t *testing.T) {
 
 func TestTraceFollowsRenameAndWorkspace(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.s"), []byte(throughSrc), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), []byte(throughSrc), 0o600))
 	ctrl := newTestController(t, config.DefaultConfig(), nil, nil)
 	open := func(dir string) {
 		t.Helper()
@@ -291,22 +288,14 @@ func TestTraceFollowsRenameAndWorkspace(t *testing.T) {
 		waitUntil(t, 5*time.Second, "folder", func() bool { return ctrl.Snapshot().WorkspaceRoot == dir })
 	}
 	open(dir)
-	if err := ctrl.OpenFile("a.s"); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.TraceLine(throughSrc, TraceSpec{DocID: "a.s", Line: 6, Columns: "rax"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctrl.RenameFile("a.s", "b.s"); err != nil {
-		t.Fatal(err)
-	}
-	if got := ctrl.Snapshot().Trace.Spec.DocID; got != "b.s" {
-		t.Errorf("DocID after the rename = %q, want b.s", got)
-	}
+	require.NoError(t, ctrl.OpenFile("a.s"))
+	require.NoError(t, ctrl.TraceLine(throughSrc, TraceSpec{DocID: "a.s", Line: 6, Columns: "rax"}))
+	require.NoError(t, ctrl.RenameFile("a.s", "b.s"))
+	got := ctrl.Snapshot().Trace.Spec.DocID
+	assert.Equal(t, "b.s", got, "DocID after the rename = %q, want b.s", got)
 	open(t.TempDir())
-	if tr := ctrl.Snapshot().Trace; tr.ID != 0 {
-		t.Errorf("trace after opening another folder = %+v, want none", tr)
-	}
+	tr := ctrl.Snapshot().Trace
+	assert.Zero(t, tr.ID, "trace after opening another folder = %+v, want none", tr)
 }
 
 func TestTraceSnapshotRowsAreStable(t *testing.T) {
@@ -327,12 +316,12 @@ func TestTraceSnapshotRowsAreStable(t *testing.T) {
 	}
 	waitRows(t, ctrl, 5)
 	for i, r := range rows {
-		if r.Hit != i+1 || r.Values[0] != uint64(i) {
-			t.Errorf("row %d of the old snapshot = %+v", i, r)
+		if assert.Equal(t, i+1, r.Hit, "row %d of the old snapshot", i) {
+			assert.Equal(t, uint64(i), r.Values[0], "row %d of the old snapshot", i)
 		}
 	}
-	if len(rows) != 5 || cap(rows) != 5 {
-		t.Errorf("len %d cap %d, want 5 and 5", len(rows), cap(rows))
+	if assert.Len(t, rows, 5) {
+		assert.Equal(t, 5, cap(rows))
 	}
 }
 
@@ -340,15 +329,10 @@ func TestFormatTraceText(t *testing.T) {
 	t.Parallel()
 
 	cols, err := ParseTraceColumns("rcx, dword [rsi]")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	tr := TraceState{ID: 1, Columns: cols, Rows: []TraceRow{{Hit: 1, Values: []uint64{5, 0xfffffff9}}, {Hit: 2, Values: []uint64{4}}}}
 	want := "Hit\trcx\tdword [rsi]\n1\t5\t-7\n2\t4\tunreadable\n"
-	if got := FormatTraceText(tr, RegFmtDec); got != want {
-		t.Errorf("FormatTraceText = %q, want %q", got, want)
-	}
-	if got := FormatTraceText(TraceState{}, RegFmtDec); got != "" {
-		t.Errorf("no trace: %q, want nothing", got)
-	}
+	assert.Equal(t, want, FormatTraceText(tr, RegFmtDec), "FormatTraceText")
+	got := FormatTraceText(TraceState{}, RegFmtDec)
+	assert.Empty(t, got, "no trace: %q, want nothing", got)
 }

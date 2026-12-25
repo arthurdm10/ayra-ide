@@ -3,6 +3,9 @@ package lang_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -14,48 +17,42 @@ mov rdi, 0
 syscall
 `
 	hints := lang.AnalyzeSyscalls(src, lang.SyntaxIntel, "")
-	if len(hints) != 1 {
-		t.Fatalf("got %d hints, want 1 (%+v)", len(hints), hints)
-	}
+	require.Len(t, hints, 1, "got %d hints, want 1 (%+v)", len(hints), hints)
 	h := hints[0]
-	if h.SyscallLine != 3 || h.LoadLine != 1 || h.Spec.Name != "exit" || h.Spec.ShortLabel != "exit(rdi)" {
-		t.Errorf("got hint %+v, want syscall line 3, load line 1, exit(rdi)", h)
-	}
+	assert.Equal(t, 3, h.SyscallLine, "got hint")
+	assert.Equal(t, 1, h.LoadLine, "got hint")
+	assert.Equal(t, "exit", h.Spec.Name, "got hint")
+	assert.Equal(t, "exit(rdi)", h.Spec.ShortLabel, "got hint")
 
 	writeSrc := "mov rax, 1\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(writeSrc, lang.SyntaxIntel, "")
-	if len(hints) != 1 || hints[0].Spec.ShortLabel != "write(rdi, rsi, rdx)" {
-		t.Errorf("write hint = %+v, want write(rdi, rsi, rdx)", hints)
+	if assert.Len(t, hints, 1, "write hint") {
+		assert.Equal(t, "write(rdi, rsi, rdx)", hints[0].Spec.ShortLabel, "write hint")
 	}
 
 	readSrc := "xor eax, eax\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(readSrc, lang.SyntaxIntel, "")
-	if len(hints) != 1 || hints[0].Spec.Name != "read" || hints[0].Spec.Number != 0 {
-		t.Errorf("read hint = %+v, want read (0)", hints)
+	if assert.Len(t, hints, 1, "read hint") {
+		assert.Equal(t, "read", hints[0].Spec.Name, "read hint")
+		assert.Equal(t, 0, hints[0].Spec.Number, "read hint")
 	}
 
 	equSrc := "SYS_EXIT equ 60\nmov eax, SYS_EXIT\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(equSrc, lang.SyntaxIntel, "")
-	if len(hints) != 1 || hints[0].Spec.Name != "exit" {
-		t.Errorf("equ hint = %+v, want exit", hints)
+	if assert.Len(t, hints, 1, "equ hint") {
+		assert.Equal(t, "exit", hints[0].Spec.Name, "equ hint")
 	}
 
 	clobberSrc := "mov eax, 60\ncall helper\nsyscall\n"
-	if got := lang.AnalyzeSyscalls(clobberSrc, lang.SyntaxIntel, ""); len(got) != 0 {
-		t.Errorf("expected no hint after call clobber, got %+v", got)
-	}
+	assert.Empty(t, lang.AnalyzeSyscalls(clobberSrc, lang.SyntaxIntel, ""), "expected no hint after call clobber")
 
 	for _, instr := range []string{"cpuid", "rdtsc", "rdtscp"} {
 		src := "mov eax, 60\n" + instr + "\nsyscall\n"
-		if got := lang.AnalyzeSyscalls(src, lang.SyntaxIntel, ""); len(got) != 0 {
-			t.Errorf("expected no hint after %s clobber, got %+v", instr, got)
-		}
+		assert.Empty(t, lang.AnalyzeSyscalls(src, lang.SyntaxIntel, ""), "expected no hint after %s clobber", instr)
 	}
 
 	labelSrc := "mov eax, 60\nlabel:\nsyscall\n"
-	if got := lang.AnalyzeSyscalls(labelSrc, lang.SyntaxIntel, ""); len(got) != 0 {
-		t.Errorf("expected no hint across label boundary, got %+v", got)
-	}
+	assert.Empty(t, lang.AnalyzeSyscalls(labelSrc, lang.SyntaxIntel, ""), "expected no hint across label boundary")
 }
 
 func TestAnalyzeSyscallsATT(t *testing.T) {
@@ -66,25 +63,26 @@ xorl %edi, %edi
 syscall
 `
 	hints := lang.AnalyzeSyscalls(src, lang.SyntaxATT, "")
-	if len(hints) != 1 || hints[0].Spec.Name != "exit" || hints[0].Spec.ShortLabel != "exit(rdi)" {
-		t.Fatalf("ATT exit hint = %+v, want exit(rdi)", hints)
-	}
+	require.Len(t, hints, 1, "ATT exit hint")
+	require.Equal(t, "exit", hints[0].Spec.Name, "ATT exit hint")
+	require.Equal(t, "exit(rdi)", hints[0].Spec.ShortLabel, "ATT exit hint")
 
 	writeSrc := "movq $1, %rax\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(writeSrc, lang.SyntaxATT, "")
-	if len(hints) != 1 || hints[0].Spec.ShortLabel != "write(rdi, rsi, rdx)" {
-		t.Errorf("ATT write hint = %+v, want write(rdi, rsi, rdx)", hints)
+	if assert.Len(t, hints, 1, "ATT write hint") {
+		assert.Equal(t, "write(rdi, rsi, rdx)", hints[0].Spec.ShortLabel, "ATT write hint")
 	}
 
 	equSrc := ".equ SYS_WRITE, 1\nmovq $SYS_WRITE, %rax\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(equSrc, lang.SyntaxATT, "")
-	if len(hints) != 1 || hints[0].Spec.Name != "write" {
-		t.Errorf("ATT equ hint = %+v, want write", hints)
+	if assert.Len(t, hints, 1, "ATT equ hint") {
+		assert.Equal(t, "write", hints[0].Spec.Name, "ATT equ hint")
 	}
 
 	readSrc := "xorl %eax, %eax\nsyscall\n"
 	hints = lang.AnalyzeSyscalls(readSrc, lang.SyntaxATT, "")
-	if len(hints) != 1 || hints[0].Spec.Name != "read" || hints[0].Spec.Number != 0 {
-		t.Errorf("ATT read hint = %+v, want read (0)", hints)
+	if assert.Len(t, hints, 1, "ATT read hint") {
+		assert.Equal(t, "read", hints[0].Spec.Name, "ATT read hint")
+		assert.Equal(t, 0, hints[0].Spec.Number, "ATT read hint")
 	}
 }

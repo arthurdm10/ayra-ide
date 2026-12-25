@@ -3,6 +3,8 @@ package panels
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/app"
 	"asm-ide/internal/debug"
 )
@@ -24,22 +26,12 @@ func TestABIBannerShownOnlyWithViolations(t *testing.T) {
 		return ts.shell.layoutABIBanner(gtx, vs).Size.Y
 	}
 
-	if got := abiBannerViolations(abiTestSnap(true, v)); len(got) != 1 {
-		t.Fatalf("abiBannerViolations with check on = %+v, want the violation", got)
-	}
-	if got := abiBannerViolations(abiTestSnap(false, v)); got != nil {
-		t.Fatalf("abiBannerViolations with check off = %+v, want nil", got)
-	}
-	if got := abiBannerViolations(abiTestSnap(true)); got != nil {
-		t.Fatalf("abiBannerViolations without violations = %+v, want nil", got)
-	}
-	if h := draw([]debug.ABIViolation{v}); h == 0 {
-		t.Fatal("banner drew nothing for one violation")
-	}
-	if h := draw(nil); h != 0 {
-		t.Fatalf("banner height = %d with no violations, want 0", h)
-	}
-	if got := abiBannerTitle([]debug.ABIViolation{v}); got != "ABI violation" {
-		t.Fatalf("abiBannerTitle = %q, want %q", got, "ABI violation")
-	}
+	got := abiBannerViolations(abiTestSnap(true, v))
+	require.Len(t, got, 1, "abiBannerViolations with check on = %+v, want the violation", got)
+	require.Nil(t, abiBannerViolations(abiTestSnap(false, v)), "abiBannerViolations with check off")
+	require.Nil(t, abiBannerViolations(abiTestSnap(true)), "abiBannerViolations without violations")
+	require.NotEqual(t, 0, draw([]debug.ABIViolation{v}), "banner drew nothing for one violation")
+	h := draw(nil)
+	require.Equal(t, 0, h, "banner height = %d with no violations, want 0", h)
+	require.Equal(t, "ABI violation", abiBannerTitle([]debug.ABIViolation{v}), "abiBannerTitle")
 }

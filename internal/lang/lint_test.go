@@ -1,8 +1,9 @@
 package lang
 
 import (
-	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func names(syms []Symbol) []string {
@@ -33,9 +34,7 @@ exported:
 `
 	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	got := names(idx.UnreferencedLabels("a.asm"))
-	if !slices.Equal(got, []string{"dead"}) {
-		t.Fatalf("UnreferencedLabels = %v, want [dead]", got)
-	}
+	require.Equal(t, []string{"dead"}, got, "UnreferencedLabels = %v, want [dead]", got)
 }
 
 func TestUnreferencedLabelsFollowsIncludes(t *testing.T) {
@@ -47,9 +46,8 @@ func TestUnreferencedLabelsFollowsIncludes(t *testing.T) {
 	}
 	idx := BuildWorkspaceIndex(files, nil, "")
 	got := idx.UnreferencedLabels("main.asm")
-	if !slices.Equal(names(got), []string{"orphan"}) || got[0].DocID != "lib.inc" {
-		t.Fatalf("UnreferencedLabels = %+v, want only lib.inc's orphan", got)
-	}
+	require.Equal(t, []string{"orphan"}, names(got), "UnreferencedLabels = %+v, want only lib.inc's orphan", got)
+	require.Equal(t, "lib.inc", got[0].DocID, "UnreferencedLabels = %+v, want only lib.inc's orphan", got)
 }
 
 func TestUnreferencedLabelsLocalScope(t *testing.T) {
@@ -63,9 +61,8 @@ func TestUnreferencedLabelsLocalScope(t *testing.T) {
 			local = append(local, s)
 		}
 	}
-	if len(local) != 1 || local[0].Parent != "b" {
-		t.Fatalf("unreferenced locals = %+v, want only .done under b", local)
-	}
+	require.Len(t, local, 1, "unreferenced locals")
+	require.Equal(t, "b", local[0].Parent, "unreferenced locals")
 }
 
 func TestUnreferencedLabelsQualifiedReference(t *testing.T) {
@@ -73,9 +70,8 @@ func TestUnreferencedLabelsQualifiedReference(t *testing.T) {
 	src := "_start:\n    jmp helper.tail\nhelper:\n.tail:\n    ret\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
 	for _, s := range idx.UnreferencedLabels("a.asm") {
-		if s.Name == "helper" || s.Name == ".tail" {
-			t.Fatalf("%s reported though helper.tail refers to it", s.Name)
-		}
+		require.NotEqual(t, "helper", s.Name)
+		require.NotEqual(t, ".tail", s.Name)
 	}
 }
 
@@ -84,18 +80,16 @@ func TestUnreferencedLabelsIgnoresNamesInsideStrings(t *testing.T) {
 	src := "_start:\n    mov rsi, msg\n    ret\ndead:\n    ret\nmsg: db `dead`, `\\` dead`, 0\n"
 	gas := "s: .ascii \"\\\" dead\"\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src, "b.s": gas}, nil, "")
-	if got := names(idx.UnreferencedLabels("a.asm")); !slices.Equal(got, []string{"dead"}) {
-		t.Fatalf("UnreferencedLabels = %v, want [dead]: a name inside a string is not a reference", got)
-	}
+	got := names(idx.UnreferencedLabels("a.asm"))
+	require.Equal(t, []string{"dead"}, got, "UnreferencedLabels = %v, want [dead]: a name inside a string is not a reference", got)
 }
 
 func TestUnreferencedLabelsATTImmediateAndMemoryOperands(t *testing.T) {
 	t.Parallel()
 	src := ".text\n_start:\n    mov $msg, %rsi\n    lea buf(%rip), %rdi\n    movq $table+8, %rax\n    ret\n.data\nmsg: .ascii \"x\"\nbuf: .zero 8\ntable: .quad 0\nunused: .quad 0\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
-	if got := names(idx.UnreferencedLabels("a.s")); !slices.Equal(got, []string{"unused"}) {
-		t.Fatalf("UnreferencedLabels = %v, want [unused]: $msg, buf(%%rip) and $table+8 are references", got)
-	}
+	got := names(idx.UnreferencedLabels("a.s"))
+	require.Equal(t, []string{"unused"}, got, "UnreferencedLabels = %v, want [unused]: $msg, buf(%%rip) and $table+8 are references", got)
 }
 
 func TestRenameEditsATTImmediate(t *testing.T) {
@@ -103,13 +97,10 @@ func TestRenameEditsATTImmediate(t *testing.T) {
 	src := ".text\n_start:\n    mov $msg, %rsi\n    movq $msg+1, %rax\n.data\nmsg: .ascii \"x\"\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
 	_, edits, count, err := idx.RenameEdits("a.s", offsetOf(t, src, "msg:", 0), "text")
-	if err != nil {
-		t.Fatalf("RenameEdits: %v", err)
-	}
+	require.NoError(t, err, "RenameEdits")
 	want := ".text\n_start:\n    mov $text, %rsi\n    movq $text+1, %rax\n.data\ntext: .ascii \"x\"\n"
-	if edits["a.s"] != want || count != 3 {
-		t.Fatalf("got %q (count %d), want %q (count 3)", edits["a.s"], count, want)
-	}
+	require.Equal(t, want, edits["a.s"])
+	require.Equal(t, 3, count)
 }
 
 func TestUnreferencedLabelsGASFileScopedLocalLabels(t *testing.T) {
@@ -117,9 +108,7 @@ func TestUnreferencedLabelsGASFileScopedLocalLabels(t *testing.T) {
 	src := "a:\n    jmp .Lshared\nb:\n.Lshared:\n    ret\n.Lunused:\n    ret\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
 	for _, s := range idx.UnreferencedLabels("a.s") {
-		if s.Name == ".Lshared" {
-			t.Fatalf(".Lshared reported, but a GAS .L label is file-scoped and a jumps to it")
-		}
+		require.NotEqual(t, ".Lshared", s.Name, ".Lshared reported, but a GAS .L label is file-scoped and a jumps to it")
 	}
 }
 
@@ -127,16 +116,14 @@ func TestUnreferencedLabelsNASMBackslashEndsNoString(t *testing.T) {
 	t.Parallel()
 	src := "_start:\n    mov rsi, ptrs\n    ret\nmsg: db 0\nptrs: dq \"C:\\\", msg\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "")
-	if got := names(idx.UnreferencedLabels("a.asm")); len(got) != 0 {
-		t.Fatalf("UnreferencedLabels = %v, want none: msg is used after the \"C:\\\" string", got)
-	}
+	got := names(idx.UnreferencedLabels("a.asm"))
+	require.Empty(t, got, "UnreferencedLabels = %v, want none: msg is used after the \"C:\\\" string", got)
 }
 
 func TestUnreferencedLabelsDottedNames(t *testing.T) {
 	t.Parallel()
 	src := ".text\n_start:\n    lea .L.str(%rip), %rsi\n    call helper.cold\n    ret\nhelper.cold:\n    ret\n.data\n.L.str:\n    .ascii \"hi\"\n.L.dead:\n    .ascii \"bye\"\n"
 	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "")
-	if got := names(idx.UnreferencedLabels("a.s")); !slices.Equal(got, []string{".L.dead"}) {
-		t.Fatalf("UnreferencedLabels = %v, want [.L.dead]", got)
-	}
+	got := names(idx.UnreferencedLabels("a.s"))
+	require.Equal(t, []string{".L.dead"}, got, "UnreferencedLabels = %v, want [.L.dead]", got)
 }

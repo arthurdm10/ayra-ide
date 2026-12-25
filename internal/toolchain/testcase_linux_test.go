@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 )
 
@@ -27,33 +29,33 @@ _start:
 func TestRunInputFeedsStdin(t *testing.T) {
 	br := buildGAS(t, echoNumber)
 	res, err := toolchain.RunInput(t.Context(), br.BinaryPath, nil, "", []byte("42\n"), 5*time.Second)
-	if err != nil || res.Stdout != "42\n" || res.ExitCode != 0 || res.Truncated {
-		t.Fatalf("res %+v, %v", res, err)
-	}
+	require.NoError(t, err, "res %+v, %v", res, err)
+	require.Equal(t, "42\n", res.Stdout, "res %+v, %v", res, err)
+	require.Equal(t, 0, res.ExitCode, "res %+v, %v", res, err)
+	require.False(t, res.Truncated, "res %+v, %v", res, err)
 }
 
 func runCase(t *testing.T, src string, tc toolchain.Testcase, timeout time.Duration) toolchain.TestResult {
 	t.Helper()
 	res, err := toolchain.RunTestcase(t.Context(), buildGAS(t, src).BinaryPath, nil, tc, "", timeout)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return res
 }
 
 func TestRunTestcasePassAndFail(t *testing.T) {
 	tc := toolchain.Testcase{Name: "n", Stdin: []byte("42\n"), WantStdout: []byte("42\n")}
-	if res := runCase(t, echoNumber, tc, 5*time.Second); !res.Pass || res.Diff != "" || res.Name != "n" {
-		t.Fatalf("pass: %+v", res)
-	}
+	res := runCase(t, echoNumber, tc, 5*time.Second)
+	require.True(t, res.Pass, "pass: %+v", res)
+	require.Empty(t, res.Diff, "pass: %+v", res)
+	require.Equal(t, "n", res.Name, "pass: %+v", res)
 	tc.WantStdout = []byte("43\n")
-	if res := runCase(t, echoNumber, tc, 5*time.Second); res.Pass || res.Diff != `stdout line 1: expected "43", got "42"` {
-		t.Fatalf("stdout: %+v", res)
-	}
+	res = runCase(t, echoNumber, tc, 5*time.Second)
+	require.False(t, res.Pass, "stdout: %+v", res)
+	require.Equal(t, `stdout line 1: expected "43", got "42"`, res.Diff, "stdout: %+v", res)
 	tc.WantStdout, tc.WantExit = []byte("42\n"), 2
-	if res := runCase(t, echoNumber, tc, 5*time.Second); res.Pass || res.Diff != "exit code: expected 2, got 0" {
-		t.Fatalf("exit: %+v", res)
-	}
+	res = runCase(t, echoNumber, tc, 5*time.Second)
+	require.False(t, res.Pass, "exit: %+v", res)
+	require.Equal(t, "exit code: expected 2, got 0", res.Diff, "exit: %+v", res)
 }
 
 func TestRunTestcaseTimesOut(t *testing.T) {
@@ -83,16 +85,15 @@ _start:
 nl: .byte 10
 `
 	res := runCase(t, src, toolchain.Testcase{WantStdout: []byte(strings.Repeat("\n", 1<<20))}, 30*time.Second)
-	if !res.Truncated || res.Pass || !strings.HasPrefix(res.Diff, "output exceeded 1 MiB") {
-		t.Fatalf("truncated %v pass %v diff %.80q", res.Truncated, res.Pass, res.Diff)
-	}
+	require.True(t, res.Truncated, "truncated %v pass %v diff %.80q", res.Truncated, res.Pass, res.Diff)
+	require.False(t, res.Pass, "truncated %v pass %v diff %.80q", res.Truncated, res.Pass, res.Diff)
+	require.True(t, strings.HasPrefix(res.Diff, "output exceeded 1 MiB"), "truncated %v pass %v diff %.80q", res.Truncated, res.Pass, res.Diff)
 }
 
 func TestRunTestcaseSignalExit(t *testing.T) {
 	res := runCase(t, ".global _start\n_start: ud2\n", toolchain.Testcase{}, 5*time.Second)
-	if res.Pass || !strings.Contains(res.Diff, "got -1 (killed by a signal)") {
-		t.Fatalf("%+v", res)
-	}
+	require.False(t, res.Pass, "%+v", res)
+	require.Contains(t, res.Diff, "got -1 (killed by a signal)", "%+v", res)
 }
 
 // The parent exits 0 at once; its child would run until killed.
@@ -109,9 +110,8 @@ _start:
     syscall
 `)
 	res, err := toolchain.RunTestcase(t.Context(), br.BinaryPath, nil, toolchain.Testcase{Name: "fork"}, "", 5*time.Second)
-	if err != nil || !res.Pass {
-		t.Fatalf("%+v, %v", res, err)
-	}
+	require.NoError(t, err, "%+v, %v", res, err)
+	require.True(t, res.Pass, "%+v, %v", res, err)
 	// Killing is asynchronous in the kernel.
 	for range 100 {
 		if !isRunning(t, br.BinaryPath) {
@@ -119,15 +119,13 @@ _start:
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("the forked child is still running")
+	require.FailNow(t, "the forked child is still running")
 }
 
 func isRunning(t *testing.T, binary string) bool {
 	t.Helper()
 	links, err := filepath.Glob("/proc/[0-9]*/exe")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return slices.ContainsFunc(links, func(l string) bool {
 		target, err := os.Readlink(l)
 		return err == nil && target == binary

@@ -1,6 +1,10 @@
 package components
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestDropdownPlacement(t *testing.T) {
 	t.Parallel()
@@ -22,9 +26,8 @@ func TestDropdownPlacement(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			rows, above := dropdownPlacement(tt.n, 20, 10, tt.room)
-			if rows != tt.wantRows || above != tt.wantAbove {
-				t.Errorf("got (%d, %v), want (%d, %v)", rows, above, tt.wantRows, tt.wantAbove)
-			}
+			assert.Equal(t, tt.wantRows, rows)
+			assert.Equal(t, tt.wantAbove, above)
 		})
 	}
 }

@@ -3,6 +3,8 @@ package panels
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/app"
 	"asm-ide/internal/debug"
 )
@@ -13,17 +15,14 @@ func TestWatchpointsPanelAddRemoveAndLimit(t *testing.T) {
 	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
 
 	runInPalette(ts, "focus watchpoints")
-	if s.activeInspectorTab != inspectorTabWatch {
-		t.Fatalf("activeInspectorTab = %v, want inspectorTabWatch", s.activeInspectorTab)
-	}
+	require.Equal(t, inspectorTabWatch, s.activeInspectorTab, "activeInspectorTab = %v, want inspectorTabWatch", s.activeInspectorTab)
 	ts.frame()
 
 	s.btnWatchW4.Click()
 	s.btnWatchKA.Click()
 	ts.frame()
-	if s.watchWidth != 4 || s.watchKind != debug.WatchAccess {
-		t.Fatalf("width=%d kind=%v, want 4 WatchAccess", s.watchWidth, s.watchKind)
-	}
+	require.Equal(t, 4, s.watchWidth)
+	require.Equal(t, debug.WatchAccess, s.watchKind)
 
 	s.watchExprInput.SetText("counter")
 	s.btnWatchAdd.Click()
@@ -32,9 +31,7 @@ func TestWatchpointsPanelAddRemoveAndLimit(t *testing.T) {
 		ts.frame()
 		return len(ts.ctrl.Snapshot().Watchpoints) == 1
 	})
-	if ts.ctrl.Snapshot().DebugState != app.DebugStopped {
-		t.Fatalf("expected DebugStopped")
-	}
+	require.Equal(t, app.DebugStopped, ts.ctrl.Snapshot().DebugState, "expected DebugStopped")
 
 	s.watchRemoveBtns[0].Click()
 	ts.frame()

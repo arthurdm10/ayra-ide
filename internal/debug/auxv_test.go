@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"os"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestParseAuxvEntry(t *testing.T) {
@@ -29,17 +31,16 @@ func TestParseAuxvEntry(t *testing.T) {
 		{"empty", nil, 0, false},
 	}
 	for _, tc := range tests {
-		if got, ok := parseAuxvEntry(tc.raw); got != tc.want || ok != tc.ok {
-			t.Errorf("%s: parseAuxvEntry = 0x%x, %v; want 0x%x, %v", tc.name, got, ok, tc.want, tc.ok)
-		}
+		got, ok := parseAuxvEntry(tc.raw)
+		assert.Equal(t, tc.want, got, "%s", tc.name)
+		assert.Equal(t, tc.ok, ok, "%s", tc.name)
 	}
 }
 
 func TestReadAuxvEntry(t *testing.T) {
-	if got, err := readAuxvEntry(os.Getpid()); err != nil || got == 0 {
-		t.Errorf("readAuxvEntry(self) = 0x%x, %v; want a non-zero entry", got, err)
-	}
-	if _, err := readAuxvEntry(0); err == nil {
-		t.Error("readAuxvEntry(0) = nil error, want one")
-	}
+	got, err := readAuxvEntry(os.Getpid())
+	assert.NoError(t, err)
+	assert.NotZero(t, got)
+	_, err = readAuxvEntry(0)
+	assert.Error(t, err, "readAuxvEntry(0) = nil error, want one")
 }

@@ -1,6 +1,11 @@
 package debug
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 func TestParseInfoRecord(t *testing.T) {
 	raw := `Active record target: record-full
@@ -11,15 +16,12 @@ Log contains 5 instructions.
 Max logged instructions is 6.
 `
 	info := parseInfoRecord(raw)
-	if !info.active {
-		t.Fatal("active = false, want true")
-	}
-	if info.lowest != 3 || info.highest != 7 || info.logged != 5 || info.max != 6 {
-		t.Fatalf("got %+v, want lowest=3 highest=7 logged=5 max=6", info)
-	}
-	if !info.atCap() {
-		t.Fatal("atCap() = false, want true when lowest > 1")
-	}
+	require.True(t, info.active, "active = false, want true")
+	require.Equal(t, 3, info.lowest)
+	require.Equal(t, 7, info.highest)
+	require.Equal(t, 5, info.logged)
+	require.Equal(t, 6, info.max)
+	require.True(t, info.atCap(), "atCap() = false, want true when lowest > 1")
 
 	okInfo := parseInfoRecord(`Active record target: record-full
 Lowest recorded instruction number is 1.
@@ -27,9 +29,7 @@ Highest recorded instruction number is 4.
 Log contains 4 instructions.
 Max logged instructions is 200000.
 `)
-	if okInfo.atCap() {
-		t.Fatal("atCap() = true, want false below cap")
-	}
+	require.False(t, okInfo.atCap(), "atCap() = true, want false below cap")
 
 	hitMax := parseInfoRecord(`Active record target: record-full
 Lowest recorded instruction number is 1.
@@ -37,14 +37,11 @@ Highest recorded instruction number is 6.
 Log contains 6 instructions.
 Max logged instructions is 6.
 `)
-	if !hitMax.atCap() {
-		t.Fatal("atCap() = false, want true when logged >= max")
-	}
+	require.True(t, hitMax.atCap(), "atCap() = false, want true when logged >= max")
 
 	inactive := parseInfoRecord("No active record target.\n")
-	if inactive.active || inactive.atCap() {
-		t.Fatalf("unexpected inactive info: %+v", inactive)
-	}
+	require.False(t, inactive.active, "unexpected inactive info: %+v", inactive)
+	require.False(t, inactive.atCap(), "unexpected inactive info: %+v", inactive)
 }
 
 func TestRecordStreamMatchers(t *testing.T) {
@@ -54,41 +51,29 @@ func TestRecordStreamMatchers(t *testing.T) {
 		"No more reverse-execution history.\n",
 	}
 	for _, s := range noHistCases {
-		if !isNoHistoryMsg(s) {
-			t.Errorf("isNoHistoryMsg(%q) = false, want true", s)
-		}
+		assert.True(t, isNoHistoryMsg(s), "isNoHistoryMsg(%q) = false, want true", s)
 	}
-	if isNoHistoryMsg("Following forward execution will be added to history.\n") {
-		t.Error("forward replay boundary must not match isNoHistoryMsg")
-	}
+	assert.False(t, isNoHistoryMsg("Following forward execution will be added to history.\n"), "forward replay boundary must not match isNoHistoryMsg")
 
 	unsupCases := []string{
 		"Process record does not support VEX instruction 0xa8 at address 0x401007.\n",
 		"Process record: failed to record execution log.",
 	}
 	for _, s := range unsupCases {
-		if !isRecordUnsupportedMsg(s) {
-			t.Errorf("isRecordUnsupportedMsg(%q) = false, want true", s)
-		}
+		assert.True(t, isRecordUnsupportedMsg(s), "isRecordUnsupportedMsg(%q) = false, want true", s)
 	}
-	if isRecordUnsupportedMsg("Continuing.\n") {
-		t.Error("ordinary text matched isRecordUnsupportedMsg")
-	}
+	assert.False(t, isRecordUnsupportedMsg("Continuing.\n"), "ordinary text matched isRecordUnsupportedMsg")
 }
 
 func TestRecordModeString(t *testing.T) {
-	if got := RecordOff.String(); got != "off" {
-		t.Errorf("RecordOff.String() = %q, want off", got)
-	}
-	if got := RecordFull.String(); got != "full" {
-		t.Errorf("RecordFull.String() = %q, want full", got)
-	}
-	if got := RecordReadOnly.String(); got != "readonly" {
-		t.Errorf("RecordReadOnly.String() = %q, want readonly", got)
-	}
-	if got := RecordReplay.String(); got != "replay" {
-		t.Errorf("RecordReplay.String() = %q, want replay", got)
-	}
+	got := RecordOff.String()
+	assert.Equal(t, "off", got, "RecordOff.String() = %q, want off", got)
+	got = RecordFull.String()
+	assert.Equal(t, "full", got, "RecordFull.String() = %q, want full", got)
+	got = RecordReadOnly.String()
+	assert.Equal(t, "readonly", got, "RecordReadOnly.String() = %q, want readonly", got)
+	got = RecordReplay.String()
+	assert.Equal(t, "replay", got, "RecordReplay.String() = %q, want replay", got)
 }
 
 func TestUnrecordableInsn(t *testing.T) {
@@ -101,9 +86,7 @@ func TestUnrecordableInsn(t *testing.T) {
 		"lock add [rax],1":              false,
 		"":                              false,
 	} {
-		if got := unrecordableInsn(insn); got != want {
-			t.Errorf("unrecordableInsn(%q) = %v, want %v", insn, got, want)
-		}
+		assert.Equal(t, want, unrecordableInsn(insn), "unrecordableInsn(%q)", insn)
 	}
 }
 
@@ -116,8 +99,6 @@ func TestIsReverseExec(t *testing.T) {
 		"rc_info": false, "rs2": false, "rc.x": false, "reverse-find": false, "reverse-cool": false, "reverse-": false,
 		"help reverse-continue": false, "print rc": false, "stepi": false, "": false,
 	} {
-		if got := isReverseExec(cmd); got != want {
-			t.Errorf("isReverseExec(%q) = %v, want %v", cmd, got, want)
-		}
+		assert.Equal(t, want, isReverseExec(cmd), "isReverseExec(%q)", cmd)
 	}
 }

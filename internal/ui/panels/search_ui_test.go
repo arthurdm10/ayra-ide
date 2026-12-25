@@ -18,6 +18,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestReplaceAllIsSingleUndoStep(t *testing.T) {
@@ -41,12 +43,8 @@ func TestReplaceAllIsSingleUndoStep(t *testing.T) {
 	})
 
 	want := "mov rax, bar\nadd rbx, bar\nbar:\n"
-	if got := s.editor.Text(); got != want {
-		t.Fatalf("after ReplaceAll editor = %q, want %q", got, want)
-	}
-	if got := ctrl.Snapshot().ActiveContent; got != want {
-		t.Fatalf("after ReplaceAll snapshot = %q, want %q", got, want)
-	}
+	require.Equal(t, want, s.editor.Text(), "after ReplaceAll editor")
+	require.Equal(t, want, ctrl.Snapshot().ActiveContent, "after ReplaceAll snapshot")
 
 	// Single Ctrl+Z reverts all 3 replacements in one undo step.
 	var ops op.Ops
@@ -74,9 +72,7 @@ func TestReplaceAllIsSingleUndoStep(t *testing.T) {
 			break
 		}
 	}
-	if got := s.editor.Text(); got != orig {
-		t.Fatalf("after single Ctrl+Z got %q, want %q", got, orig)
-	}
+	require.Equal(t, orig, s.editor.Text(), "after single Ctrl+Z")
 }
 
 func TestFindBarNextPrevRegexErrorAndEscape(t *testing.T) {
@@ -93,32 +89,22 @@ func TestFindBarNextPrevRegexErrorAndEscape(t *testing.T) {
 
 	s.findBar.OpenFind("foo")
 	s.findBar.Refresh(src)
-	if len(s.findBar.matches) != 2 {
-		t.Fatalf("matches len = %d, want 2", len(s.findBar.matches))
-	}
+	require.Len(t, s.findBar.matches, 2, "matches len")
 	s.findBar.NextMatch(s.editor)
-	if s.findBar.activeIdx != 1 {
-		t.Fatalf("after Next activeIdx = %d, want 1", s.findBar.activeIdx)
-	}
+	require.Equal(t, 1, s.findBar.activeIdx, "after Next activeIdx")
 	s.findBar.PrevMatch(s.editor)
-	if s.findBar.activeIdx != 0 {
-		t.Fatalf("after Prev activeIdx = %d, want 0", s.findBar.activeIdx)
-	}
+	require.Equal(t, 0, s.findBar.activeIdx, "after Prev activeIdx")
 
 	// Invalid regex sets error without panicking.
 	s.findBar.regex = true
 	s.findBar.findInput.SetText("[bad")
 	s.findBar.Refresh(src)
-	if s.findBar.errMsg == "" {
-		t.Fatal("expected error message for invalid regex")
-	}
+	require.NotEmpty(t, s.findBar.errMsg, "expected error message for invalid regex")
 	layoutShellFrame(s)
 
 	// Close via Escape behavior.
 	s.findBar.Close()
-	if s.findBar.Open() {
-		t.Fatal("expected find bar closed")
-	}
+	require.False(t, s.findBar.Open(), "expected find bar closed")
 }
 
 func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
@@ -127,12 +113,8 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 	dir := t.TempDir()
 	mainSrc := "section .text\n_start:\n    call helper\n"
 	libSrc := "helper:\n    ret\n"
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644))
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
@@ -144,9 +126,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := ctrl.OpenFile("main.s"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)
 	t.Cleanup(s.Close)
@@ -154,9 +134,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 	// Outline renders sections and labels without panicking.
 	s.explorer.activeTab = explorerTabOutline
 	layoutShellFrame(s)
-	if len(s.explorer.outlineSyms) < 2 {
-		t.Fatalf("expected outline symbols, got %+v", s.explorer.outlineSyms)
-	}
+	require.GreaterOrEqual(t, len(s.explorer.outlineSyms), 2, "expected outline symbols, got %+v", s.explorer.outlineSyms)
 
 	// Workspace search tab renders results across files.
 	s.explorer.OpenSearch("helper")
@@ -169,9 +147,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	layoutShellFrame(s)
-	if got := len(ctrl.Snapshot().SearchResults); got != 2 {
-		t.Fatalf("search results = %d, want 2", got)
-	}
+	require.Equal(t, 2, len(ctrl.Snapshot().SearchResults), "search results")
 }
 
 func TestReferencesTabOpensOnShiftF12(t *testing.T) {
@@ -180,12 +156,8 @@ func TestReferencesTabOpensOnShiftF12(t *testing.T) {
 	dir := t.TempDir()
 	mainSrc := "call helper\n"
 	libSrc := "helper:\n    ret\n"
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644))
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
@@ -197,9 +169,7 @@ func TestReferencesTabOpensOnShiftF12(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := ctrl.OpenFile("main.s"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)
 	t.Cleanup(s.Close)
@@ -216,13 +186,9 @@ func TestReferencesTabOpensOnShiftF12(t *testing.T) {
 		Constraints: layout.Exact(image.Pt(1280, 800)),
 	}
 	s.dispatch(gtx, app.CmdFindReferences, ctrl.Snapshot())
-	if s.activeConsoleTab != consoleTabRefs {
-		t.Fatalf("expected consoleTabRefs active, got %d", s.activeConsoleTab)
-	}
+	require.Equal(t, consoleTabRefs, s.activeConsoleTab, "expected consoleTabRefs active")
 	layoutShellFrame(s)
-	if len(ctrl.Snapshot().References) != 2 {
-		t.Fatalf("expected 2 references, got %+v", ctrl.Snapshot().References)
-	}
+	require.Len(t, ctrl.Snapshot().References, 2, "expected 2 references")
 }
 
 func TestFindBarEnterSelectsFirstMatchThenSecond(t *testing.T) {
@@ -259,24 +225,20 @@ func TestFindBarEnterSelectsFirstMatchThenSecond(t *testing.T) {
 	ops.Reset()
 	s.findBar.Layout(newGtx(), s.th, s.editor, nil)
 	r.Frame(&ops)
-	if s.findBar.activeIdx != 0 {
-		t.Fatalf("after first Enter activeIdx = %d, want 0", s.findBar.activeIdx)
-	}
-	if start, end := s.editor.Selection(); start != firstStart || end != firstStart+3 {
-		t.Fatalf("after first Enter selection = (%d, %d), want (%d, %d)", start, end, firstStart, firstStart+3)
-	}
+	require.Equal(t, 0, s.findBar.activeIdx, "after first Enter activeIdx")
+	start, end := s.editor.Selection()
+	require.Equal(t, firstStart, start, "after first Enter selection")
+	require.Equal(t, firstStart+3, end, "after first Enter selection")
 
 	// Second Enter advances to match 1.
 	r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
 	ops.Reset()
 	s.findBar.Layout(newGtx(), s.th, s.editor, nil)
 	r.Frame(&ops)
-	if s.findBar.activeIdx != 1 {
-		t.Fatalf("after second Enter activeIdx = %d, want 1", s.findBar.activeIdx)
-	}
-	if start, end := s.editor.Selection(); start != secondStart || end != secondStart+3 {
-		t.Fatalf("after second Enter selection = (%d, %d), want (%d, %d)", start, end, secondStart, secondStart+3)
-	}
+	require.Equal(t, 1, s.findBar.activeIdx, "after second Enter activeIdx")
+	start, end = s.editor.Selection()
+	require.Equal(t, secondStart, start, "after second Enter selection")
+	require.Equal(t, secondStart+3, end, "after second Enter selection")
 }
 
 func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
@@ -287,27 +249,19 @@ func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
 
 	e.activeTab = explorerTabOutline
 	e.OpenFolderPrompt("/tmp")
-	if e.activeTab != explorerTabFiles {
-		t.Fatalf("OpenFolderPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-	}
+	require.Equal(t, explorerTabFiles, e.activeTab, "OpenFolderPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 
 	e.activeTab = explorerTabSearch
 	e.OpenNewFilePrompt()
-	if e.activeTab != explorerTabFiles {
-		t.Fatalf("OpenNewFilePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-	}
+	require.Equal(t, explorerTabFiles, e.activeTab, "OpenNewFilePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 
 	e.activeTab = explorerTabOutline
 	e.OpenRenamePrompt("main.s")
-	if e.activeTab != explorerTabFiles {
-		t.Fatalf("OpenRenamePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-	}
+	require.Equal(t, explorerTabFiles, e.activeTab, "OpenRenamePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 
 	e.activeTab = explorerTabSearch
 	e.OpenSaveAsPrompt("scratch-1", "main.s")
-	if e.activeTab != explorerTabFiles {
-		t.Fatalf("OpenSaveAsPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-	}
+	require.Equal(t, explorerTabFiles, e.activeTab, "OpenSaveAsPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 }
 
 func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
@@ -358,9 +312,7 @@ func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
 			t.Cleanup(e.Close)
 			e.activeTab = explorerTabLearn
 			tc.run(e)
-			if e.activeTab != tc.want {
-				t.Errorf("activeTab = %d, want %d", e.activeTab, tc.want)
-			}
+			assert.Equal(t, tc.want, e.activeTab)
 		})
 	}
 }
@@ -374,9 +326,7 @@ func TestFilesClickOutlivesPrompt(t *testing.T) {
 	ts.settle()
 	ts.clickLabel("Files", 0)
 	e.ClosePrompt()
-	if e.activeTab != explorerTabFiles {
-		t.Fatalf("activeTab = %d, want explorerTabFiles", e.activeTab)
-	}
+	require.Equal(t, explorerTabFiles, e.activeTab, "activeTab = %d, want explorerTabFiles", e.activeTab)
 }
 
 func TestOutlineRefreshesWhenAssemblerChanges(t *testing.T) {
@@ -396,8 +346,9 @@ func TestOutlineRefreshesWhenAssemblerChanges(t *testing.T) {
 	}{{toolchain.KindGAS, "note"}, {toolchain.KindNASM, ""}, {toolchain.KindGAS, "note"}} {
 		ctrl.SetAssembler(tt.kind)
 		layoutShellFrame(s)
-		if got := s.explorer.outlineSyms; len(got) != 1 || got[0].Comment != tt.comment {
-			t.Errorf("%s: outline = %+v, want msg with comment %q", tt.kind, got, tt.comment)
+		got := s.explorer.outlineSyms
+		if assert.Len(t, got, 1, "%s", tt.kind) {
+			assert.Equal(t, tt.comment, got[0].Comment, "%s", tt.kind)
 		}
 	}
 }
@@ -425,17 +376,12 @@ func TestSyntaxFollowsAssembler(t *testing.T) {
 	}{{toolchain.KindGAS, 9, 1, 2}, {toolchain.KindNASM, 6, 0, 1}, {toolchain.KindGAS, 9, 1, 2}} {
 		ctrl.SetAssembler(tt.kind)
 		layoutShellFrame(s)
-		if s.syntaxFlavor != lang.SyntaxIntel {
-			t.Fatalf("%s: flavor = %s, want Intel", tt.kind, s.syntaxFlavor)
-		}
+		require.Equal(t, lang.SyntaxIntel, s.syntaxFlavor, "%s: flavor = %s, want Intel", tt.kind, s.syntaxFlavor)
 		if got := len(s.syntaxTokens); got != tt.tokens {
 			t.Errorf("%s: %d highlighted tokens %+v, want %d", tt.kind, got, s.syntaxTokens, tt.tokens)
 		}
-		if got := len(s.syscallHints); got != tt.hints {
-			t.Errorf("%s: %d syscall hints, want %d", tt.kind, got, tt.hints)
-		}
-		if s.regHighlightCount != tt.registers {
-			t.Errorf("%s: %d highlighted registers, want %d", tt.kind, s.regHighlightCount, tt.registers)
-		}
+		got := len(s.syscallHints)
+		assert.Equal(t, tt.hints, got, "%s: %d syscall hints, want %d", tt.kind, got, tt.hints)
+		assert.Equal(t, tt.registers, s.regHighlightCount, "%s: %d highlighted registers, want %d", tt.kind, s.regHighlightCount, tt.registers)
 	}
 }

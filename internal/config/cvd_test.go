@@ -4,6 +4,8 @@ import (
 	"image/color"
 	"math"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Machado, Oliveira & Fernandes 2009, severity 1.0, applied to linear RGB.
@@ -83,9 +85,7 @@ func TestCVDSafeThemeDistinguishable(t *testing.T) {
 	t.Parallel()
 
 	p, ok := BuiltinPalette("cvd-safe-dark")
-	if !ok {
-		t.Fatal(`BuiltinPalette("cvd-safe-dark") returned false`)
-	}
+	require.True(t, ok, `BuiltinPalette("cvd-safe-dark") returned false`)
 
 	type pair struct {
 		name string

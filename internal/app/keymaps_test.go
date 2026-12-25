@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"asm-ide/internal/config"
 )
 
@@ -34,16 +36,11 @@ func TestPresetsHaveNoConflicts(t *testing.T) {
 	for _, preset := range config.KeymapPresets() {
 		seen := map[string]CommandID{}
 		for _, b := range Bindings(preset) {
-			if prev, dup := seen[b.Key]; dup {
-				t.Errorf("%s: key %q bound to both %s and %s", preset, b.Key, prev, b.ID)
-			}
+			prev, dup := seen[b.Key]
+			assert.False(t, dup, "%s: key %q bound to both %s and %s", preset, b.Key, prev, b.ID)
 			seen[b.Key] = b.ID
-			if reserved[b.Key] {
-				t.Errorf("%s: %s uses reserved chord %q", preset, b.ID, b.Key)
-			}
-			if !strings.Contains(b.Key, "+") && len([]rune(b.Key)) == 1 && !b.PanelOnly {
-				t.Errorf("%s: %s binds bare key %q outside a panel", preset, b.ID, b.Key)
-			}
+			assert.False(t, reserved[b.Key], "%s: %s uses reserved chord %q", preset, b.ID, b.Key)
+			assert.False(t, !strings.Contains(b.Key, "+") && len([]rune(b.Key)) == 1 && !b.PanelOnly, "%s: %s binds bare key %q outside a panel", preset, b.ID, b.Key)
 		}
 	}
 }
@@ -58,18 +55,14 @@ func TestJetBrainsPresetKeys(t *testing.T) {
 		CmdFileSave:         "Ctrl+S", // inherited from VS Code
 		CmdDebugContinue:    "F9",
 	} {
-		if got := KeyFor(config.KeymapJetBrains, id); got != want {
-			t.Errorf("KeyFor(jetbrains, %s) = %q, want %q", id, got, want)
-		}
+		assert.Equal(t, want, KeyFor(config.KeymapJetBrains, id), "KeyFor(jetbrains, %s)", id)
 	}
 }
 
 func TestUnknownPresetFallsBackToVSCode(t *testing.T) {
 	t.Parallel()
 
-	if !slices.Equal(Bindings("emacs"), Bindings(config.KeymapVSCode)) {
-		t.Error(`Bindings("emacs") differs from Bindings("vscode")`)
-	}
+	assert.True(t, slices.Equal(Bindings("emacs"), Bindings(config.KeymapVSCode)), `Bindings("emacs") differs from Bindings("vscode")`)
 }
 
 func TestGDBPresetAddsPanelLetters(t *testing.T) {
@@ -81,10 +74,7 @@ func TestGDBPresetAddsPanelLetters(t *testing.T) {
 			extra++
 		}
 	}
-	if extra != 4 {
-		t.Errorf("gdb panel-only bindings = %d, want 4", extra)
-	}
-	if got := KeyFor(config.KeymapGDB, CmdStepOver); got != "F10" {
-		t.Errorf("KeyFor(gdb, StepOver) = %q, want the VS Code F10", got)
-	}
+	assert.Equal(t, 4, extra, "gdb panel-only bindings")
+	got := KeyFor(config.KeymapGDB, CmdStepOver)
+	assert.Equal(t, "F10", got, "KeyFor(gdb, StepOver) = %q, want the VS Code F10", got)
 }

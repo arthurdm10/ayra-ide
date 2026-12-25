@@ -19,6 +19,8 @@ import (
 	"gioui.org/io/key"
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/textstyle/decoration"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTutorialDecorations(t *testing.T) {
@@ -30,28 +32,26 @@ func TestTutorialDecorations(t *testing.T) {
 		{File: "main.s", Marker: "@missing"},
 	}
 	decs := tutorialDecorations(src, "main.s", "gas", anchors, p)
-	if len(decs) != 1 {
-		t.Fatalf("decs len = %d, want 1", len(decs))
-	}
+	require.Len(t, decs, 1, "decs len")
 	d := decs[0]
-	if d.Source != tutorialDecorationSource || d.Background == nil || d.Border == nil {
-		t.Fatalf("unexpected decoration: %+v", d)
-	}
+	require.True(t, d.Source == tutorialDecorationSource, "unexpected decoration: %+v", d)
+	require.NotNil(t, d.Background, "unexpected decoration: %+v", d)
+	require.NotNil(t, d.Border, "unexpected decoration: %+v", d)
 
 	// Follows marker after an edit inserts lines above.
 	shifted := "\n\n" + src
 	decs2 := tutorialDecorations(shifted, "main.s", "gas", anchors, p)
-	if len(decs2) != 1 || decs2[0].Start <= d.Start {
-		t.Fatalf("shifted decoration did not follow marker: before=%+v after=%+v", d, decs2)
-	}
+	require.Len(t, decs2, 1, "shifted decoration did not follow marker")
+	require.Greater(t, decs2[0].Start, d.Start, "shifted decoration did not follow marker")
 
 	// The assembler, not the .s extension, says what is a comment.
 	separated := "nop; # @m\nmov eax, 1 ; @m\n"
 	gas := tutorialDecorations(separated, "main.s", "gas", anchors, p)
 	nasm := tutorialDecorations("mov eax, 7 # @m\nmov eax, 1 ; @m\n", "main.s", "nasm", anchors, p)
-	if len(gas) != 1 || gas[0].Start != 0 || len(nasm) != 1 || nasm[0].Start != 16 {
-		t.Fatalf("decorations = %+v (gas), %+v (nasm), want the first and the second line", gas, nasm)
-	}
+	require.Len(t, gas, 1)
+	require.Equal(t, 0, gas[0].Start)
+	require.Len(t, nasm, 1)
+	require.Equal(t, 16, nasm[0].Start)
 }
 
 func TestTutorialHighlightsClear(t *testing.T) {
@@ -76,9 +76,7 @@ func TestTutorialHighlightsClear(t *testing.T) {
 	})
 	// Ensure clearing tutorial highlights does not panic and leaves diag/find clearing intact.
 	s.applyTutorialHighlights(ts.ctrl.Snapshot())
-	if s.tutorialPtr.Active != nil {
-		t.Fatal("expected nil Active after leaving lesson")
-	}
+	require.Nil(t, s.tutorialPtr.Active, "expected nil Active after leaving lesson")
 }
 
 func TestPredictionPrompt(t *testing.T) {
@@ -108,12 +106,10 @@ func TestPredictionPrompt(t *testing.T) {
 	s.explorer.learn.predInput.SetText("abc")
 	s.explorer.learn.btnPredSubmit.Click()
 	ts.frame()
-	if s.explorer.learn.predErr == "" {
-		t.Fatal("expected inline error for abc")
-	}
-	if p := ts.ctrl.Snapshot().Tutorial.Active.Prediction; p == nil || p.State != app.PredictionAsk {
-		t.Fatalf("expected Ask state after bad input, got %+v", p)
-	}
+	require.NotEmpty(t, s.explorer.learn.predErr, "expected inline error for abc")
+	p := ts.ctrl.Snapshot().Tutorial.Active.Prediction
+	require.NotNil(t, p, "expected Ask state after bad input")
+	require.Equal(t, app.PredictionAsk, p.State, "expected Ask state after bad input")
 
 	// Valid hex submits and transitions to Waiting.
 	s.explorer.learn.predInput.SetText("0x2a")
@@ -131,12 +127,8 @@ func TestPredictionPrompt(t *testing.T) {
 		{"9223372036854775807", "9223372036854775807", "9223372036854775807 (0x7fffffffffffffff)"},
 		{"18446744073709551607", "-9", "-9 (0xfffffffffffffff7)"}, // -9 as progress stores it
 	} {
-		if got := formatPrediction(c.value, false); got != c.answer {
-			t.Errorf("answer %s is shown as %q, want %q", c.value, got, c.answer)
-		}
-		if got := formatPrediction(c.value, true); got != c.actual {
-			t.Errorf("actual %s is shown as %q, want %q", c.value, got, c.actual)
-		}
+		assert.Equal(t, c.answer, formatPrediction(c.value, false), "answer %s is shown as", c.value)
+		assert.Equal(t, c.actual, formatPrediction(c.value, true), "actual %s is shown as", c.value)
 	}
 
 	// Test branch prompt renders Taken / Not taken cleanly.
@@ -175,15 +167,12 @@ func TestPredictionInputCountsAsExplorerFocus(t *testing.T) {
 
 	ts.focus(&s.explorer.learn.predInput)
 	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
-	if got := s.focusedPanel(gtx); got != panelExplorer {
-		t.Fatalf("focusedPanel = %v, want panelExplorer", got)
-	}
+	got := s.focusedPanel(gtx)
+	require.Equal(t, panelExplorer, got, "focusedPanel = %v, want panelExplorer", got)
 	// Ctrl+F6 cycles from Explorer to Editor.
 	ts.press(key.NameF6, key.ModCtrl)
 	ts.frame()
-	if !ts.focused(s.editor) {
-		t.Fatal("Ctrl+F6 from prediction input should focus Editor")
-	}
+	require.True(t, ts.focused(s.editor), "Ctrl+F6 from prediction input should focus Editor")
 }
 
 // drawnHighlights counts the lesson highlights the editor holds. gvcode offers no
@@ -191,13 +180,11 @@ func TestPredictionInputCountsAsExplorerFocus(t *testing.T) {
 func drawnHighlights(t *testing.T, ed *gvcode.Editor) int {
 	t.Helper()
 	view := reflect.ValueOf(ed).Elem().FieldByName("text")
-	if !view.IsValid() || view.IsNil() {
-		t.Fatal("gvcode.Editor has no text view: update drawnHighlights")
-	}
+	require.True(t, view.IsValid(), "gvcode.Editor has no text view: update drawnHighlights")
+	require.False(t, view.IsNil(), "gvcode.Editor has no text view: update drawnHighlights")
 	field := view.Elem().FieldByName("decorations")
-	if !field.IsValid() || field.Type() != reflect.TypeFor[*decoration.DecorationTree]() {
-		t.Fatal("gvcode's text view has no decoration tree: update drawnHighlights")
-	}
+	require.True(t, field.IsValid(), "gvcode's text view has no decoration tree: update drawnHighlights")
+	require.True(t, field.Type() == reflect.TypeFor[*decoration.DecorationTree](), "gvcode's text view has no decoration tree: update drawnHighlights")
 	tree := *(**decoration.DecorationTree)(unsafe.Pointer(field.UnsafeAddr()))
 	if tree == nil {
 		return 0
@@ -218,9 +205,8 @@ func TestLessonHighlightsLeaveTheEditor(t *testing.T) {
 	ts.startLesson("first-program", "Your first program") // step 0 highlights _start
 	want := func(when string, n int) {
 		t.Helper()
-		if got := drawnHighlights(t, s.editor); got != n {
-			t.Fatalf("%s: %d highlights in the editor, want %d", when, got, n)
-		}
+		got := drawnHighlights(t, s.editor)
+		require.Equal(t, n, got, "%s: %d highlights in the editor, want %d", when, got, n)
 	}
 	want("Files tab at startup", 0)
 	ts.clickLabel("Learn", 0)
@@ -267,20 +253,15 @@ func TestLessonCommandsShowTheLesson(t *testing.T) {
 			ts.settle()
 
 			ts.command(tc.id)
-			if e.activeTab != explorerTabLearn || e.learn.showCatalog {
-				t.Errorf("%s, catalog %v: the lesson is not on display", tc.id, catalog)
-			}
-			if got := ts.ctrl.Snapshot().Tutorial.Active.Step; got != tc.wantStep {
-				t.Errorf("%s, catalog %v: step = %d, want %d", tc.id, catalog, got, tc.wantStep)
-			}
+			assert.Equal(t, explorerTabLearn, e.activeTab, "%s, catalog %v: the lesson is not on display", tc.id, catalog)
+			assert.False(t, e.learn.showCatalog, "%s, catalog %v: the lesson is not on display", tc.id, catalog)
+			assert.Equal(t, tc.wantStep, ts.ctrl.Snapshot().Tutorial.Active.Step, "%s, catalog %v: step", tc.id, catalog)
 		}
 	}
 
 	ts, _ := newLearnTestShell(t, nil)
 	ts.command(app.CmdTutorialNext)
-	if ts.shell.explorer.activeTab != explorerTabFiles {
-		t.Error("a lesson command without a lesson switched the Explorer tab")
-	}
+	assert.Equal(t, explorerTabFiles, ts.shell.explorer.activeTab, "a lesson command without a lesson switched the Explorer tab")
 }
 
 // Reset deletes the learner's work, so the command must not go through while its
@@ -292,13 +273,9 @@ func TestResetCommandNeedsVisibleConfirmation(t *testing.T) {
 	ts.startLesson("memory-stack-output", "Memory, the stack and output")
 	mainPath := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "main.s")
 	const edit = "# edited by learner\n"
-	if err := os.WriteFile(mainPath, []byte(edit), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte(edit), 0o644))
 	ts.command(app.CmdTutorialOpen)
-	if slices.Contains(labels(&ts.router), "Reset Lesson") {
-		t.Fatal("the step is too short to hide the Reset button")
-	}
+	require.NotContains(t, labels(&ts.router), "Reset Lesson", "the step is too short to hide the Reset button")
 
 	// Each round but the last hides the confirmation after arming, so none may reset.
 	for _, leave := range []func(){
@@ -308,12 +285,10 @@ func TestResetCommandNeedsVisibleConfirmation(t *testing.T) {
 		func() {},
 	} {
 		ts.command(app.CmdTutorialReset)
-		if !slices.Contains(labels(&ts.router), confirm) {
-			t.Fatal("the confirmation is not on screen")
-		}
-		if got, err := os.ReadFile(mainPath); err != nil || string(got) != edit {
-			t.Fatalf("reset without a visible confirmation: %q (%v)", got, err)
-		}
+		require.Contains(t, labels(&ts.router), confirm, "the confirmation is not on screen")
+		got, err := os.ReadFile(mainPath)
+		require.NoError(t, err, "reset without a visible confirmation: %q", got)
+		require.Equal(t, edit, string(got), "reset without a visible confirmation: %q", got)
 		leave()
 		ts.settle()
 	}
@@ -336,9 +311,8 @@ func TestContinueOpenLessonKeepsSession(t *testing.T) {
 	ts.startDebugSession()
 	ts.settle()
 	before := ts.ctrl.Snapshot()
-	if len(before.Breakpoints) != 1 || before.DebugState == app.DebugIdle {
-		t.Fatalf("setup: breakpoints %v, debug state %v", before.Breakpoints, before.DebugState)
-	}
+	require.Len(t, before.Breakpoints, 1, "setup")
+	require.NotEqual(t, app.DebugIdle, before.DebugState, "setup")
 
 	ts.clickLabel("Lessons", 0)
 	s.explorer.learn.cardBtns[0].Click()
@@ -346,12 +320,9 @@ func TestContinueOpenLessonKeepsSession(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // a reload would run in the background
 	ts.settle()
 	after := ts.ctrl.Snapshot()
-	if s.explorer.learn.showCatalog {
-		t.Error("Continue did not return to the lesson")
-	}
-	if len(after.Breakpoints) != 1 || after.DebugState == app.DebugIdle {
-		t.Errorf("Continue reloaded the open lesson: breakpoints %v, debug state %v", after.Breakpoints, after.DebugState)
-	}
+	assert.False(t, s.explorer.learn.showCatalog, "Continue did not return to the lesson")
+	assert.Len(t, after.Breakpoints, 1, "Continue reloaded the open lesson")
+	assert.NotEqual(t, app.DebugIdle, after.DebugState, "Continue reloaded the open lesson")
 }
 
 // The IDE reopens the last folder at startup, so a lesson can be active while the
@@ -365,9 +336,9 @@ func TestLessonGuidesOnlyWithLessonInLearnTab(t *testing.T) {
 	}
 	want := func(when string, shown bool) {
 		t.Helper()
-		if badge, highlights := guides(); badge != shown || highlights != shown {
-			t.Fatalf("%s: badge = %v, highlights = %v, want both %v", when, badge, highlights, shown)
-		}
+		badge, highlights := guides()
+		require.Equal(t, shown, badge, "%s", when)
+		require.Equal(t, shown, highlights, "%s", when)
 	}
 
 	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
@@ -380,9 +351,7 @@ func TestLessonGuidesOnlyWithLessonInLearnTab(t *testing.T) {
 	want("Files tab at startup", false)
 	ts.ctrl.LessonGoto(0) // about the editor
 	ts.settle()
-	if !s.disasmFront {
-		t.Fatal("a step of a lesson not on display hid the disassembly")
-	}
+	require.True(t, s.disasmFront, "a step of a lesson not on display hid the disassembly")
 	ts.ctrl.LessonGoto(1)
 	ts.settle()
 
@@ -411,9 +380,9 @@ func TestPanelCallout(t *testing.T) {
 	} {
 		tut := &app.TutorialState{Active: &app.LessonView{FocusTarget: tc.target}}
 		gotPanel, gotLabel, ok := tutorialCalloutTarget(tut)
-		if !ok || gotPanel != tc.wantPanel || gotLabel != tc.wantLabel {
-			t.Errorf("%q: got (%v, %q, %v), want (%v, %q, true)", tc.target, gotPanel, gotLabel, ok, tc.wantPanel, tc.wantLabel)
-		}
+		assert.True(t, ok, "%q: got (%v, %q, %v), want (%v, %q, true)", tc.target, gotPanel, gotLabel, ok, tc.wantPanel, tc.wantLabel)
+		assert.Equal(t, tc.wantPanel, gotPanel, "%q: got (%v, %q, %v), want (%v, %q, true)", tc.target, gotPanel, gotLabel, ok, tc.wantPanel, tc.wantLabel)
+		assert.Equal(t, tc.wantLabel, gotLabel, "%q: got (%v, %q, %v), want (%v, %q, true)", tc.target, gotPanel, gotLabel, ok, tc.wantPanel, tc.wantLabel)
 	}
 }
 
@@ -452,22 +421,15 @@ func TestCalloutBadgeLeavesButtonsFree(t *testing.T) {
 	ts.ctrl.LessonGoto(1)    // about the console
 	ts.focus(s.editor)
 	before := clearButton()
-	if row := before.Min.Y - without.Min.Y; row <= 0 || row >= 60 {
-		t.Errorf("the badge moves the Clear button down by %d, want a compact row of its own", row)
-	}
-	if len(ts.ctrl.Snapshot().Logs) == 0 {
-		t.Fatal("nothing in the console to clear")
-	}
+	row := before.Min.Y - without.Min.Y
+	assert.Positive(t, row, "the badge moves the Clear button down by")
+	assert.Less(t, row, 60, "the badge moves the Clear button down by")
+	require.NotEmpty(t, ts.ctrl.Snapshot().Logs, "nothing in the console to clear")
 	ts.heldFrames = 3
 	ts.clickLabel("Clear", 0)
 	ts.settle()
-	if logs := ts.ctrl.Snapshot().Logs; len(logs) != 0 {
-		t.Errorf("Clear did not work while the badge was shown: %q", logs)
-	}
-	if s.lastPanel != panelConsole {
-		t.Fatalf("focused panel = %v, want the console", s.lastPanel)
-	}
-	if after := clearButton(); after != before {
-		t.Errorf("Clear moved from %v to %v when the panel took the focus", before, after)
-	}
+	assert.Empty(t, ts.ctrl.Snapshot().Logs, "Clear did not work while the badge was shown")
+	require.Equal(t, panelConsole, s.lastPanel, "focused panel = %v, want the console", s.lastPanel)
+	after := clearButton()
+	assert.Equal(t, before, after, "Clear moved from %v to %v when the panel took the focus", before, after)
 }

@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // linkAllowlist lists URLs known to block automated GET requests while opening
@@ -16,9 +19,7 @@ var linkAllowlist = map[string]string{}
 
 func TestLessonLinks(t *testing.T) {
 	_, lessons, err := LoadEmbedded()
-	if err != nil {
-		t.Fatalf("LoadEmbedded: %v", err)
-	}
+	require.NoError(t, err, "LoadEmbedded")
 	client := &http.Client{Timeout: 20 * time.Second}
 	check := func(lessonID, rawURL string) {
 		if reason, ok := linkAllowlist[rawURL]; ok {
@@ -45,9 +46,7 @@ func TestLessonLinks(t *testing.T) {
 			return
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			t.Errorf("%s: %s: HTTP %d", lessonID, rawURL, resp.StatusCode)
-		}
+		assert.Less(t, resp.StatusCode, 400, "%s: %s: HTTP", lessonID, rawURL)
 	}
 
 	// Most of the links are on one site, web.archive.org, so few at a time.

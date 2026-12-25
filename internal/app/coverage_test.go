@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/debug"
 )
 
@@ -16,16 +18,13 @@ func TestCoverageTracker(t *testing.T) {
 	cov.mark("", 1)
 	cov.mark("main.s", 0)
 
-	if cov.count("main.s") != 2 {
-		t.Fatalf("count(main.s) = %d, want 2", cov.count("main.s"))
-	}
+	require.Equal(t, 2, cov.count("main.s"))
 	if !cov.lines("main.s")[5] || !cov.lines("main.s")[7] {
 		t.Fatalf("unexpected lines(main.s): %v", cov.lines("main.s"))
 	}
 	cov.clear()
-	if cov.count("main.s") != 0 || cov.count("lib.inc") != 0 {
-		t.Fatal("clear() did not remove all coverage marks")
-	}
+	require.Equal(t, 0, cov.count("main.s"), "clear() did not remove all coverage marks")
+	require.Equal(t, 0, cov.count("lib.inc"), "clear() did not remove all coverage marks")
 }
 
 func TestControllerCoverageFollowsStops(t *testing.T) {
@@ -40,9 +39,10 @@ func TestControllerCoverageFollowsStops(t *testing.T) {
 	waitUntil(t, 2*time.Second, "refresh applied", func() bool { return ctrl.Snapshot().Debug.StopReason == "refresh" })
 
 	s := ctrl.Snapshot()
-	if s.CoverageCount != 2 || !s.CoverageLines[1] || !s.CoverageLines[3] || s.CoverageLines[9] {
-		t.Fatalf("coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
-	}
+	require.Equal(t, 2, s.CoverageCount, "coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
+	require.True(t, s.CoverageLines[1], "coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
+	require.True(t, s.CoverageLines[3], "coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
+	require.False(t, s.CoverageLines[9], "coverage = %v (count %d), want lines {1,3} only", s.CoverageLines, s.CoverageCount)
 
 	ctrl.ClearCoverage()
 	if s := ctrl.Snapshot(); s.CoverageCount != 0 || len(s.CoverageLines) != 0 {

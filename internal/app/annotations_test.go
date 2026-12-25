@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -30,16 +33,12 @@ func TestCompileAnnotations(t *testing.T) {
 
 	bp4 := debug.Breakpoint{File: file, Line: 4, Condition: "!($rax == 1)"}
 	want := []debug.Breakpoint{bp4, {File: file, Line: 6, LogMessage: "rax={$rax}"}}
-	if !slices.Equal(got.breakpoints, want) {
-		t.Errorf("breakpoints = %+v, want %+v", got.breakpoints, want)
-	}
-	if len(got.asserts) != 1 || got.asserts[bp4] != "$rax == 1" {
-		t.Errorf("asserts = %v", got.asserts)
-	}
+	assert.True(t, slices.Equal(got.breakpoints, want), "breakpoints = %+v, want %+v", got.breakpoints, want)
+	assert.Len(t, got.asserts, 1)
+	assert.Equal(t, "$rax == 1", got.asserts[bp4])
 	wantWatch := []debug.WatchpointSpec{{Expr: "counter", Width: 4, Kind: debug.WatchAccess}}
-	if !slices.Equal(got.watches, wantWatch) || !slices.Equal(got.watchLines, []int{2}) {
-		t.Errorf("watches = %+v lines %v", got.watches, got.watchLines)
-	}
+	assert.True(t, slices.Equal(got.watches, wantWatch), "watches = %+v lines %v", got.watches, got.watchLines)
+	assert.Equal(t, []int{2}, got.watchLines, "watches = %+v lines %v", got.watches, got.watchLines)
 	if len(got.problems) != 2 ||
 		!strings.HasPrefix(got.problems[0], "[annotation] main.asm:8: ") ||
 		!strings.HasPrefix(got.problems[1], "[annotation] main.asm:9: ") {
@@ -92,13 +91,11 @@ func TestAnnotationBreakpointsReachEngine(t *testing.T) {
 	dbg := &fakeDebugEngine{}
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop # ASSERT $rax == 1\nnop\n", 2)
 
-	if got := bpLines(dbg.getLastSpec().Breakpoints); !slices.Equal(got, []int{2}) {
-		t.Errorf("launch spec lines = %v, want [2]", got)
-	}
+	got := bpLines(dbg.getLastSpec().Breakpoints)
+	assert.Equal(t, []int{2}, got, "launch spec lines = %v, want [2]", got)
 	first, _ := dbg.lastBreakpoints()
-	if got := bpLines(first); !slices.Equal(got, []int{2, 4}) {
-		t.Errorf("first sync lines = %v, want [2 4]", got)
-	}
+	got = bpLines(first)
+	assert.Equal(t, []int{2, 4}, got, "first sync lines = %v, want [2 4]", got)
 	id := ctrl.Snapshot().ActiveTabID
 	ctrl.ToggleBreakpoint(id, 2)
 	waitUntil(t, 2*time.Second, "sync after toggle", func() bool {
@@ -139,17 +136,12 @@ func TestAnnotationRejectedByDebuggerIsDroppedOnce(t *testing.T) {
 		return slices.Equal(bpLines(got), []int{2, 3, 4})
 	})
 	ctrl.Close() // waits for the sync to finish logging
-	if got := logsWith(ctrl, "[annotation] "); !slices.Equal(got, []string{want}) {
-		t.Errorf("annotation lines = %q, want %q", got, want)
-	}
+	got := logsWith(ctrl, "[annotation] ")
+	assert.Equal(t, []string{want}, got, "annotation lines = %q, want %q", got, want)
 	for _, l := range logsWith(ctrl, "[debug] breakpoint ") {
-		if !strings.HasSuffix(l, ":2: No line 2") {
-			t.Errorf("unexpected breakpoint line %q", l)
-		}
+		assert.True(t, strings.HasSuffix(l, ":2: No line 2"), "unexpected breakpoint line %q", l)
 	}
-	if len(logsWith(ctrl, "[debug] breakpoint ")) == 0 {
-		t.Error("the user breakpoint's error was not logged")
-	}
+	assert.NotEmpty(t, logsWith(ctrl, "[debug] breakpoint "), "the user breakpoint's error was not logged")
 }
 
 // A refusal that may belong to the user's breakpoint keeps the annotation.
@@ -170,25 +162,18 @@ func TestAnnotationOnUserBreakpointLineIsKept(t *testing.T) {
 		got, _ := dbg.lastBreakpoints()
 		return slices.Equal(bpLines(got), []int{1, 2, 2})
 	})
-	if got := logsWith(ctrl, "[annotation] "); len(got) != 0 {
-		t.Errorf("annotation lines = %q", got)
-	}
+	assert.Empty(t, logsWith(ctrl, "[annotation] "), "annotation lines")
 }
 
 func TestAnnotationProblemsDoNotBlockLaunch(t *testing.T) {
 	dbg := &fakeDebugEngine{}
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop # ASSERT ($rax == 1\n")
 	ctrl.Close()
-	if dbg.startCalls.Load() != 1 {
-		t.Fatalf("Start calls = %d", dbg.startCalls.Load())
-	}
-	if got := logsWith(ctrl, "[annotation] "); len(got) != 1 {
-		t.Errorf("annotation lines = %q, want one", got)
-	}
+	require.Equal(t, int32(1), dbg.startCalls.Load(), "Start calls")
+	got := logsWith(ctrl, "[annotation] ")
+	assert.Len(t, got, 1, "annotation lines = %q, want one", got)
 	for _, set := range dbg.bpSets {
-		if len(set) != 0 {
-			t.Errorf("SetBreakpoints list = %+v, want empty", set)
-		}
+		assert.Empty(t, set, "SetBreakpoints list")
 	}
 }
 
@@ -204,20 +189,16 @@ func TestAnnotationWatchLimit(t *testing.T) {
 	ctrl.Close()
 
 	added := logsWith(ctrl, "[watch] added ")
-	if len(added) != 4 {
-		t.Fatalf("added = %q", added)
-	}
+	require.Len(t, added, 4)
 	for i, l := range added {
-		if want := fmt.Sprintf("(WATCH, line %d)", i+1); !strings.HasSuffix(l, want) {
-			t.Errorf("added[%d] = %q, want suffix %q", i, l, want)
-		}
+		want := fmt.Sprintf("(WATCH, line %d)", i+1)
+		assert.True(t, strings.HasSuffix(l, want), "added[%d] = %q, want suffix %q", i, l, want)
 	}
-	if got := logsWith(ctrl, "[annotation] "); len(got) != 1 || !strings.Contains(got[0], ":5: ") {
-		t.Errorf("annotation lines = %q", got)
+	got := logsWith(ctrl, "[annotation] ")
+	if assert.Len(t, got, 1, "annotation lines") {
+		assert.Contains(t, got[0], ":5: ", "annotation lines")
 	}
-	if dbg.watchCalls != 5 {
-		t.Errorf("AddWatchpoint calls = %d, want 5", dbg.watchCalls)
-	}
+	assert.Equal(t, 5, dbg.watchCalls, "AddWatchpoint calls")
 }
 
 // An install that finishes after the program exited must not bring the
@@ -231,25 +212,21 @@ func TestAnnotationWatchAfterExitIsIgnored(t *testing.T) {
 	waitUntil(t, 2*time.Second, "exit", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
 	close(gate)
 	ctrl.Close()
-	if got := ctrl.Snapshot().Watchpoints; len(got) != 0 {
-		t.Errorf("watchpoints = %+v", got)
-	}
-	if got := logsWith(ctrl, "[watch] "); len(got) != 0 {
-		t.Errorf("watch lines = %q", got)
-	}
+	assert.Empty(t, ctrl.Snapshot().Watchpoints, "watchpoints")
+	assert.Empty(t, logsWith(ctrl, "[watch] "), "watch lines")
 }
 
 func TestAssertFailureIsReported(t *testing.T) {
 	dbg := &fakeDebugEngine{}
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop\nnop\nnop # ASSERT $rax == 1\nnop\n", 4)
 	set, _ := dbg.lastBreakpoints()
-	user, assert := set[0], set[1]
+	user, asserted := set[0], set[1]
 	if user.Condition != "" {
-		user, assert = assert, user
+		user, asserted = asserted, user
 	}
 
 	// A comment-only ASSERT stops on a later line than it names.
-	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 5, RIP: 0x401000, Breakpoint: &assert}})
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 5, RIP: 0x401000, Breakpoint: &asserted}})
 	waitUntil(t, 2*time.Second, "assert status", func() bool {
 		return ctrl.Snapshot().StatusText == "Assertion failed @ line 4 (RIP 0x401000)"
 	})
@@ -261,12 +238,10 @@ func TestAssertFailureIsReported(t *testing.T) {
 	waitUntil(t, 2*time.Second, "user breakpoint stop", func() bool {
 		return ctrl.Snapshot().StatusText == "Paused @ line 4 (RIP 0x401008)"
 	})
-	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "refresh", Line: 4, RIP: 0x401010, Breakpoint: &assert}})
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "refresh", Line: 4, RIP: 0x401010, Breakpoint: &asserted}})
 	waitUntil(t, 2*time.Second, "refresh", func() bool { return ctrl.Snapshot().StatusText == "Paused @ line 4 (RIP 0x401010)" })
 	ctrl.Close()
-	if got := logsWith(ctrl, "[assert] "); len(got) != 1 {
-		t.Errorf("assert lines = %q", got)
-	}
+	assert.Len(t, logsWith(ctrl, "[assert] "), 1, "assert lines")
 }
 
 func TestAnnotationsDisabledByConfig(t *testing.T) {
@@ -280,9 +255,7 @@ func TestAnnotationsDisabledByConfig(t *testing.T) {
 			dbg.getLastSpec().Breakpoints, dbg.watchCalls, logsWith(ctrl, "[annotation] "))
 	}
 	for _, set := range dbg.bpSets {
-		if len(set) != 0 {
-			t.Errorf("SetBreakpoints list = %+v, want empty", set)
-		}
+		assert.Empty(t, set, "SetBreakpoints list")
 	}
 }
 
@@ -324,7 +297,7 @@ func await(t *testing.T, ch <-chan struct{}, what string) {
 	select {
 	case <-ch:
 	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
+		require.FailNow(t, fmt.Sprintf("timed out waiting for %s", what))
 	}
 }
 
@@ -347,9 +320,8 @@ func setCount(dbg *fakeDebugEngine) int {
 func assertNoRefusalLogged(t *testing.T, ctrl *Controller) {
 	t.Helper()
 	for _, l := range ctrl.Snapshot().Logs {
-		if strings.Contains(l, "is running") || strings.HasPrefix(l, "[annotation] ") {
-			t.Errorf("logged %q", l)
-		}
+		assert.NotContains(t, l, "is running", "logged %q", l)
+		assert.False(t, strings.HasPrefix(l, "[annotation] "), "logged %q", l)
 	}
 }
 
@@ -366,14 +338,12 @@ func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
 	refuse.Store(false)
 	stopAt(t, ctrl, dbg, 1)
 	waitUntil(t, 2*time.Second, "accepted", func() bool { return accepted.Load() == 1 })
-	if got, _ := dbg.lastBreakpoints(); !slices.Equal(bpLines(got), []int{2}) {
-		t.Errorf("breakpoints = %+v", got)
-	}
+	got, _ := dbg.lastBreakpoints()
+	assert.Equal(t, []int{2}, bpLines(got), "breakpoints = %+v", got)
 	stopAt(t, ctrl, dbg, 1)
 	ctrl.Close()
-	if n := setCount(dbg); n != 3 {
-		t.Errorf("SetBreakpoints calls = %d, want no retry once accepted", n)
-	}
+	n := setCount(dbg)
+	assert.Equal(t, 3, n, "SetBreakpoints calls = %d, want no retry once accepted", n)
 	assertNoRefusalLogged(t, ctrl)
 }
 
@@ -393,9 +363,8 @@ func TestBreakpointToggledWhileRunningIsInstalledAtALaterStop(t *testing.T) {
 	refuse.Store(false)
 	stopAt(t, ctrl, dbg, 2)
 	waitUntil(t, 2*time.Second, "installed", func() bool { return accepted.Load() == n+1 })
-	if got, _ := dbg.lastBreakpoints(); !slices.Equal(bpLines(got), []int{2}) {
-		t.Errorf("breakpoints = %+v", got)
-	}
+	got, _ := dbg.lastBreakpoints()
+	assert.Equal(t, []int{2}, bpLines(got), "breakpoints = %+v", got)
 	assertNoRefusalLogged(t, ctrl)
 }
 
@@ -440,9 +409,7 @@ func TestResumeWaitsForThePendingRetry(t *testing.T) {
 	await(t, entered, "the sync")
 	ctrl.StepDebug("continue")
 	time.Sleep(50 * time.Millisecond)
-	if n := dbg.countCalls("continue"); n != 0 {
-		t.Errorf("continued before the retry finished")
-	}
+	assert.Equal(t, 0, dbg.countCalls("continue"), "continued before the retry finished")
 	close(release)
 	waitUntil(t, 2*time.Second, "continue", func() bool { return dbg.countCalls("continue") == 1 })
 }
@@ -472,9 +439,9 @@ func TestResumeWaitsForAToggleJustMade(t *testing.T) {
 			want = "set-bp[2]"
 		}
 		calls := dbg.getCalls()[before:]
-		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
-			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
-		}
+		at := slices.Index(calls, want)
+		require.GreaterOrEqual(t, at, 0, "round %d: calls = %q, want %s before continue", i, calls, want)
+		require.LessOrEqual(t, at, slices.Index(calls, "continue"), "round %d: calls = %q, want %s before continue", i, calls, want)
 	}
 }
 
@@ -518,9 +485,9 @@ func TestResumeWaitsForToggleMadeDuringInFlightSync(t *testing.T) {
 			want = "set-bp[2 3]"
 		}
 		calls := dbg.getCalls()[before:]
-		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
-			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
-		}
+		at := slices.Index(calls, want)
+		require.GreaterOrEqual(t, at, 0, "round %d: calls = %q, want %s before continue", i, calls, want)
+		require.LessOrEqual(t, at, slices.Index(calls, "continue"), "round %d: calls = %q, want %s before continue", i, calls, want)
 	}
 }
 
@@ -563,9 +530,9 @@ func TestResumeWaitsForAddrToggleMadeDuringInFlightSync(t *testing.T) {
 			want = "set-addr[0x401000 0x401004]"
 		}
 		calls := dbg.getCalls()[before:]
-		if at := slices.Index(calls, want); at < 0 || at > slices.Index(calls, "continue") {
-			t.Fatalf("round %d: calls = %q, want %s before continue", i, calls, want)
-		}
+		at := slices.Index(calls, want)
+		require.GreaterOrEqual(t, at, 0, "round %d: calls = %q, want %s before continue", i, calls, want)
+		require.LessOrEqual(t, at, slices.Index(calls, "continue"), "round %d: calls = %q, want %s before continue", i, calls, want)
 	}
 }
 
@@ -591,9 +558,8 @@ func TestResumeAfterStopDuringSyncIsDropped(t *testing.T) {
 	ctrl.StopDebug()
 	close(release)
 	ctrl.Close()
-	if n := dbg.countCalls("continue"); n != 0 {
-		t.Errorf("continue calls = %d after Stop", n)
-	}
+	n := dbg.countCalls("continue")
+	assert.Equal(t, 0, n, "continue calls = %d after Stop", n)
 }
 
 // A refused WATCH is retried alone, and installed once.
@@ -615,9 +581,7 @@ func TestAnnotationWatchRefusedWhileRunningIsRetried(t *testing.T) {
 	waitUntil(t, 2*time.Second, "second watch", func() bool { return len(ctrl.Snapshot().Watchpoints) == 2 })
 	stopAt(t, ctrl, dbg, 3)
 	ctrl.Close()
-	if got := logsWith(ctrl, "[watch] added "); len(got) != 2 {
-		t.Errorf("added = %q", got)
-	}
+	assert.Len(t, logsWith(ctrl, "[watch] added "), 2, "added")
 	assertNoRefusalLogged(t, ctrl)
 }
 
@@ -634,9 +598,7 @@ func TestAddressBreakpointRefusedWhileRunningIsRetried(t *testing.T) {
 	stopAt(t, ctrl, dbg, 1)
 	waitUntil(t, 2*time.Second, "resent", func() bool { return dbg.countCalls("set-addr-bp") == 2 })
 	ctrl.Close()
-	if got := dbg.addrSets[len(dbg.addrSets)-1]; !slices.Equal(got, []uint64{0x401000}) {
-		t.Errorf("address breakpoints = %#x", got)
-	}
+	assert.Equal(t, []uint64{0x401000}, dbg.addrSets[len(dbg.addrSets)-1], "address breakpoints")
 	assertNoRefusalLogged(t, ctrl)
 }
 
@@ -676,9 +638,8 @@ func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
 	for src, reason := range bad {
 		got := compileAnnotations("; "+src+"\n", "/x/main.asm", "nasm")
 		want := []string{"[annotation] main.asm:1: " + reason}
-		if !slices.Equal(got.problems, want) || len(got.breakpoints)+len(got.watches)+len(got.asserts) != 0 {
-			t.Errorf("%s: problems %q, breakpoints %v, watches %v", src, got.problems, got.breakpoints, got.watches)
-		}
+		assert.True(t, slices.Equal(got.problems, want), "%s: problems %q, breakpoints %v, watches %v", src, got.problems, got.breakpoints, got.watches)
+		assert.Equal(t, 0, len(got.breakpoints)+len(got.watches)+len(got.asserts), "%s: problems %q, breakpoints %v, watches %v", src, got.problems, got.breakpoints, got.watches)
 	}
 	for _, src := range []string{
 		"ASSERT $rax == 1", "ASSERT $rax != 1", "ASSERT $rax <= 1", "ASSERT $rax >= 1",
@@ -687,9 +648,8 @@ func TestCompileAnnotationsRefusesSideEffects(t *testing.T) {
 		"ASSERT $_shellx == 1", "LOG a = {$rax}", "LOG i++ $_shell {$al}", "WATCH counter", "WATCH *(long*)$rsp",
 	} {
 		got := compileAnnotations("; "+src+"\n", "/x/main.asm", "nasm")
-		if len(got.problems) != 0 || len(got.breakpoints)+len(got.watches) != 1 {
-			t.Errorf("%s: problems %q", src, got.problems)
-		}
+		assert.Empty(t, got.problems, "%s", src)
+		assert.Equal(t, 1, len(got.breakpoints)+len(got.watches), "%s", src)
 	}
 }
 
@@ -702,7 +662,7 @@ func TestAnnotationAssignmentIsReportedOnce(t *testing.T) {
 		return len(got) == 1 && got[0].Condition == ""
 	})
 	ctrl.Close()
-	if dbg.startCalls.Load() != 1 || len(logsWith(ctrl, "[annotation] ")) != 1 {
-		t.Errorf("start calls %d, annotation lines %q", dbg.startCalls.Load(), logsWith(ctrl, "[annotation] "))
+	if assert.Equal(t, int32(1), dbg.startCalls.Load(), "start calls") {
+		assert.Len(t, logsWith(ctrl, "[annotation] "), 1, "start calls")
 	}
 }

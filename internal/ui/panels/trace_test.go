@@ -10,6 +10,8 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const traceSrc = ".text\n.globl _start\n_start:\n    mov $3, %rcx\nagain:\n    dec %rcx\n    jnz again\n"
@@ -63,9 +65,7 @@ func TestTraceLineCommandOpensPanel(t *testing.T) {
 			ts.openTrace()
 			snap := ts.ctrl.Snapshot()
 			want := tabTitleByID(snap, snap.ActiveTabID) + ":6 · values just before the line runs"
-			if got := ts.shell.traceWhere(snap); got != want {
-				t.Errorf("traceWhere = %q, want %q", got, want)
-			}
+			assert.Equal(t, want, ts.shell.traceWhere(snap), "traceWhere")
 		})
 	}
 }
@@ -75,16 +75,14 @@ func TestTracePanelSetsTrace(t *testing.T) {
 	ts.openTrace()
 	ts.shell.traceSkip.SetText("4")
 	tr := ts.submitTrace("rcx, [rsi]")
-	if tr.Spec.Columns != "rcx, [rsi]" || tr.Spec.Line != 6 || tr.Spec.Skip != 4 || ts.shell.traceErr != "" {
-		t.Fatalf("trace = %+v, error %q", tr.Spec, ts.shell.traceErr)
-	}
+	require.Equal(t, "rcx, [rsi]", tr.Spec.Columns)
+	require.Equal(t, 6, tr.Spec.Line)
+	require.Equal(t, 4, tr.Spec.Skip)
+	require.Empty(t, ts.shell.traceErr)
 	got := ts.submitTrace("counter")
-	if got.ID != tr.ID || got.Spec != tr.Spec {
-		t.Errorf("a refused edit changed the trace to %+v", got.Spec)
-	}
-	if !strings.Contains(ts.shell.traceErr, "[counter]") {
-		t.Errorf("error = %q, want the hint about [counter]", ts.shell.traceErr)
-	}
+	assert.Equal(t, tr.ID, got.ID, "a refused edit changed the trace to")
+	assert.Equal(t, tr.Spec, got.Spec, "a refused edit changed the trace to")
+	assert.Contains(t, ts.shell.traceErr, "[counter]", "error = %q, want the hint about [counter]", ts.shell.traceErr)
 	ts.shell.traceSkip.SetText("99999999999999999999")
 	if got := ts.submitTrace("rcx"); got.ID != tr.ID || ts.shell.traceErr == "" {
 		t.Errorf("huge skip: trace %+v, error %q; want it refused", got.Spec, ts.shell.traceErr)
@@ -92,8 +90,8 @@ func TestTracePanelSetsTrace(t *testing.T) {
 
 	ts.shell.btnTraceClear.Click()
 	ts.frame()
-	if tr := ts.ctrl.Snapshot().Trace; tr.ID != 0 || ts.shell.traceErr != "" {
-		t.Errorf("after Clear: trace %+v, error %q", tr, ts.shell.traceErr)
+	if assert.Zero(t, ts.ctrl.Snapshot().Trace.ID, "after Clear") {
+		assert.Empty(t, ts.shell.traceErr, "after Clear")
 	}
 }
 
@@ -106,9 +104,9 @@ func TestTraceShortcutOnSameLineKeepsColumns(t *testing.T) {
 	ts.shell.traceSkip.SetText("")
 	ts.caretTo(6)
 	ts.openTrace()
-	if cols, skip := ts.shell.traceCols.Text(), ts.shell.traceSkip.Text(); cols != "rcx, ZF" || skip != "2" {
-		t.Errorf("fields = %q and %q, want the trace's own", cols, skip)
-	}
+	cols, skip := ts.shell.traceCols.Text(), ts.shell.traceSkip.Text()
+	assert.Equal(t, "rcx, ZF", cols)
+	assert.Equal(t, "2", skip)
 }
 
 // tracedRows gives the running session n rows of one column.
@@ -133,20 +131,17 @@ func TestTraceCopyPanel(t *testing.T) {
 	tr := tracedRows(t, ts, 2)
 	runInPalette(ts, "Copy Inspector Panel")
 	want := app.FormatTraceText(tr, ts.ctrl.Snapshot().RegisterFormat)
-	if _, got, ok := ts.router.WriteClipboard(); !ok || string(got) != want || strings.Count(want, "\n") != 3 {
-		t.Errorf("clipboard = %q, %v; want %q", got, ok, want)
-	}
+	_, got, ok := ts.router.WriteClipboard()
+	assert.True(t, ok, "clipboard = %q, %v; want %q", got, ok, want)
+	assert.Equal(t, want, string(got), "clipboard = %q, %v; want %q", got, ok, want)
+	assert.Equal(t, 3, strings.Count(want, "\n"), "clipboard = %q, %v; want %q", got, ok, want)
 }
 
 func TestTraceNeedsSourceTab(t *testing.T) {
 	ts := mainDisasm(t)
 	ts.command(app.CmdTraceLine)
-	if got := ts.lastLog(); got != "[disasm] Trace This Line… needs a source tab" {
-		t.Errorf("log = %q", got)
-	}
-	if ts.shell.activeInspectorTab == inspectorTabTrace {
-		t.Error("the Trace tab opened for a line the user cannot see")
-	}
+	assert.Equal(t, "[disasm] Trace This Line… needs a source tab", ts.lastLog(), "log")
+	assert.NotEqual(t, inspectorTabTrace, ts.shell.activeInspectorTab, "the Trace tab opened for a line the user cannot see")
 }
 
 func TestTracePanelFocusCycles(t *testing.T) {
@@ -155,9 +150,8 @@ func TestTracePanelFocusCycles(t *testing.T) {
 	for name, ed := range map[string]any{"columns": &ts.shell.traceCols, "skip": &ts.shell.traceSkip} {
 		ts.focus(ed)
 		ts.shell.lastPanel = panelEditor
-		if got := ts.shell.focusedPanel(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)); got != panelInspector {
-			t.Errorf("%s focused: panel %v, want the inspector", name, got)
-		}
+		got := ts.shell.focusedPanel(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h))
+		assert.Equal(t, panelInspector, got, "%s focused: panel %v, want the inspector", name, got)
 	}
 }
 
@@ -165,12 +159,11 @@ func TestTraceLayoutWithManyRows(t *testing.T) {
 	ts := traceShell(t, 6)
 	tracedRows(t, ts, app.MaxTraceRows)
 	ts.frame()
-	if n := ts.shell.traceList.Position.Count; n == 0 || n >= 200 {
-		t.Errorf("%d rows laid out, want only the visible ones", n)
-	}
-	if got, want := ts.shell.traceStatus(ts.ctrl.Snapshot()), "First 10000 rows. Raise Skip to see later ones."; got != want {
-		t.Errorf("status = %q, want %q", got, want)
-	}
+	n := ts.shell.traceList.Position.Count
+	assert.NotEqual(t, 0, n)
+	assert.Less(t, n, 200)
+	got, want := ts.shell.traceStatus(ts.ctrl.Snapshot()), "First 10000 rows. Raise Skip to see later ones."
+	assert.Equal(t, want, got, "status")
 }
 
 func TestTraceStatus(t *testing.T) {
@@ -179,17 +172,14 @@ func TestTraceStatus(t *testing.T) {
 	snap.Trace = app.TraceState{ID: 1, Spec: app.TraceSpec{DocID: snap.ActiveTabID, Line: 6}}
 	for n, want := range map[int]string{0: "No rows yet. A row is added each time the line is reached.", 1: "1 row", 2: "2 rows"} {
 		snap.Trace.Rows = make([]app.TraceRow, n)
-		if got := ts.shell.traceStatus(snap); got != want {
-			t.Errorf("%d rows: %q, want %q", n, got, want)
-		}
+		assert.Equal(t, want, ts.shell.traceStatus(snap), "%d rows", n)
 	}
 
 	// With another line chosen but not traced yet, the rows are still line 6's.
 	snap.Trace.Rows = make([]app.TraceRow, 2)
 	ts.shell.traceDoc, ts.shell.traceLine = snap.ActiveTabID, 4
-	if got, want := ts.shell.traceStatus(snap), tabTitleByID(snap, snap.ActiveTabID)+":6 · 2 rows"; got != want {
-		t.Errorf("another line chosen: %q, want %q", got, want)
-	}
+	got, want := ts.shell.traceStatus(snap), tabTitleByID(snap, snap.ActiveTabID)+":6 · 2 rows"
+	assert.Equal(t, want, got, "another line chosen")
 }
 
 func TestTraceRendersAcrossThemes(t *testing.T) {

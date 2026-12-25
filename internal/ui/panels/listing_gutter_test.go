@@ -12,21 +12,20 @@ import (
 	"gioui.org/unit"
 	gvcolor "github.com/oligo/gvcode/color"
 	"github.com/oligo/gvcode/gutter"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/image/math/fixed"
 )
 
 func TestListingGutterFormatsBytes(t *testing.T) {
 	t.Parallel()
-	if got, want := FormatListingBytes([]byte{0x48, 0xFF, 0xC3}), "48 FF C3"; got != want {
-		t.Errorf("3 bytes = %q, want %q", got, want)
-	}
+	got, want := FormatListingBytes([]byte{0x48, 0xFF, 0xC3}), "48 FF C3"
+	assert.Equal(t, want, got, "3 bytes")
 	ten := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
-	if got, want := FormatListingBytes(ten), "00 01 02 03 04 05 06 07 …"; got != want {
-		t.Errorf("10 bytes = %q, want %q", got, want)
-	}
-	if got, want := FormatListingBytes(ten[:8]), "00 01 02 03 04 05 06 07"; got != want {
-		t.Errorf("exactly 8 bytes = %q, want %q (no ellipsis)", got, want)
-	}
+	got, want = FormatListingBytes(ten), "00 01 02 03 04 05 06 07 …"
+	assert.Equal(t, want, got, "10 bytes")
+	got, want = FormatListingBytes(ten[:8]), "00 01 02 03 04 05 06 07"
+	assert.Equal(t, want, got, "exactly 8 bytes = %q, want %q (no ellipsis)", got, want)
 }
 
 func TestListingGutterWidth(t *testing.T) {
@@ -39,20 +38,15 @@ func TestListingGutterWidth(t *testing.T) {
 
 	g := NewListingGutter()
 	g.SetListing(false, lines)
-	if w := g.Width(gtx, shaper, params, 2); w != 0 {
-		t.Errorf("hidden width = %v, want 0", w)
-	}
+	assert.Equal(t, unit.Dp(0), g.Width(gtx, shaper, params, 2), "hidden width")
 	g.SetListing(true, nil)
-	if w := g.Width(gtx, shaper, params, 2); w != 0 {
-		t.Errorf("empty width = %v, want 0", w)
-	}
+	assert.Equal(t, unit.Dp(0), g.Width(gtx, shaper, params, 2), "empty width")
 	g.SetListing(true, lines)
 	w3 := g.Width(gtx, shaper, params, 2)
 	g.SetListing(true, map[int][]byte{1: {0x90}})
 	w1 := g.Width(gtx, shaper, params, 2)
-	if w1 <= listingPadDp || w3 <= w1 {
-		t.Errorf("widths 1 byte = %v, 3 bytes = %v, want 0 < pad < 1 byte < 3 bytes", w1, w3)
-	}
+	assert.Greater(t, w1, unit.Dp(listingPadDp), "widths 1 byte")
+	assert.Greater(t, w3, w1, "widths 1 byte")
 }
 
 func TestListingGutterPaintsOnlyVisibleLinesWithBytes(t *testing.T) {
@@ -75,18 +69,16 @@ func TestListingGutterPaintsOnlyVisibleLinesWithBytes(t *testing.T) {
 
 	g := NewListingGutter()
 	g.SetListing(false, lines)
-	if rows := g.visibleRows(ctx); len(rows) != 0 {
-		t.Fatalf("hidden gutter has rows %v", rows)
-	}
+	require.Empty(t, g.visibleRows(ctx), "hidden gutter has rows")
 	g.SetListing(true, lines)
 	rows := g.visibleRows(ctx)
-	if len(rows) != 2 || rows[0].y != 0 || rows[1].y != 32 || len(rows[1].b) != 2 {
-		t.Fatalf("rows = %+v, want line 6 at y=0 and line 8 at y=32", rows)
-	}
+	require.Len(t, rows, 2)
+	require.Equal(t, 0, rows[0].y)
+	require.Equal(t, 32, rows[1].y)
+	require.Len(t, rows[1].b, 2)
 
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(100, 100))}
-	if dims := g.Layout(gtx, ctx); dims.Size != image.Pt(100, 100) {
-		t.Fatalf("Layout size = %v, want the full constraint", dims.Size)
-	}
+	dims := g.Layout(gtx, ctx)
+	require.Equal(t, image.Pt(100, 100), dims.Size, "Layout size = %v, want the full constraint", dims.Size)
 }

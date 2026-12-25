@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // writeFiles creates files below dir, keyed by slash-separated relative path.
@@ -14,12 +17,8 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, text := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 }
 
@@ -181,9 +180,9 @@ func TestExpandIncludes(t *testing.T) {
 				want = src
 			}
 			got, changed, err := expandIncludes(filepath.Join(dir, "main.s"), src, dirs)
-			if err != nil || changed != wantChanged || got != want {
-				t.Fatalf("changed = %v, err = %v, got:\n%s\nwant changed = %v:\n%s", changed, err, got, wantChanged, want)
-			}
+			require.NoError(t, err)
+			require.Equal(t, wantChanged, changed)
+			require.Equal(t, want, got)
 		})
 	}
 }
@@ -199,15 +198,15 @@ func TestExpandIncludesUnquotablePath(t *testing.T) {
 		writeFiles(t, dir, map[string]string{"main.s": ""})
 
 		got, _, err := expandIncludes(main, ".include \"a.s\"\n", []string{odd})
-		if err != nil || !strings.Contains(got, `.include "a.s"`) || strings.Contains(got, "cld") {
-			t.Errorf("include below %q: got %q, %v, want the directive kept", name, got, err)
-		}
+		assert.NoError(t, err, "include below %q", name)
+		assert.Contains(t, got, `.include "a.s"`, "include below %q", name)
+		assert.NotContains(t, got, "cld", "include below %q", name)
 
 		src := ".include \"a.s\"\n"
 		got, changed, err := expandIncludes(filepath.Join(odd, "main.s"), src, []string{odd})
-		if err != nil || changed || got != src {
-			t.Errorf("main file below %q: got %q, %v, %v, want it unchanged", name, got, changed, err)
-		}
+		assert.NoError(t, err, "main file below %q: got %q, %v, %v, want it unchanged", name, got, changed, err)
+		assert.False(t, changed, "main file below %q: got %q, %v, %v, want it unchanged", name, got, changed, err)
+		assert.Equal(t, src, got, "main file below %q: got %q, %v, %v, want it unchanged", name, got, changed, err)
 	}
 }
 
@@ -221,9 +220,8 @@ func TestExpandIncludesSymlinkCycle(t *testing.T) {
 		t.Skip(err)
 	}
 	got, _, err := expandIncludes(filepath.Join(dir, "main.s"), src, []string{dir})
-	if err != nil || strings.Count(got, ".include") != 1 {
-		t.Fatalf("got %q, %v, want the directive kept once", got, err)
-	}
+	require.NoError(t, err, "got %q", got)
+	require.Equal(t, 1, strings.Count(got, ".include"), "got %q", got)
 }
 
 func TestExpandIncludesLimit(t *testing.T) {
@@ -237,8 +235,8 @@ func TestExpandIncludesLimit(t *testing.T) {
 	writeFiles(t, dir, files)
 	for _, first := range []string{"f0.s", "big.s"} {
 		_, _, err := expandIncludes(filepath.Join(dir, "main.s"), ".include \""+first+"\"\n", []string{dir})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: err = %v, want %q", first, err, want)
+		if assert.Error(t, err, "%s", first) {
+			assert.Contains(t, err.Error(), want, "%s", first)
 		}
 	}
 }
@@ -254,17 +252,14 @@ func TestExpandIncludesLimitCountsIncludesOnly(t *testing.T) {
 		changed bool
 	}{{large, false}, {large + ".include \"a.s\"\n", true}} {
 		_, changed, err := expandIncludes(filepath.Join(dir, "main.s"), tt.src, []string{dir})
-		if err != nil || changed != tt.changed {
-			t.Errorf("changed = %v, err = %v, want %v and no error", changed, err, tt.changed)
-		}
+		assert.NoError(t, err)
+		assert.Equal(t, tt.changed, changed)
 	}
 }
 
 func TestExtraIncludeDirs(t *testing.T) {
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	tests := []struct {
 		args string // separated by spaces
 		want []string
@@ -287,9 +282,8 @@ func TestExtraIncludeDirs(t *testing.T) {
 			}
 			want = append(want, dir)
 		}
-		if got := extraIncludeDirs(strings.Fields(tt.args)); !slices.Equal(got, want) {
-			t.Errorf("extraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
-		}
+		got := extraIncludeDirs(strings.Fields(tt.args))
+		assert.True(t, slices.Equal(got, want), "extraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
 	}
 }
 
@@ -323,8 +317,6 @@ func TestRelocateClangLog(t *testing.T) {
 		{"included from elsewhere", "Included from /p/z.s:5:\n", "Included from /p/z.s:5:\n"},
 	}
 	for _, tt := range tests {
-		if got := relocateClangLog(tt.log, "/tmp/w/e.s", expanded); got != tt.want {
-			t.Errorf("%s: got:\n%s\nwant:\n%s", tt.name, got, tt.want)
-		}
+		assert.Equal(t, tt.want, relocateClangLog(tt.log, "/tmp/w/e.s", expanded), "%s", tt.name)
 	}
 }

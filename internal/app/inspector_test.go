@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
@@ -24,31 +26,19 @@ func newTestController(t *testing.T, cfg config.Config, backends []toolchain.Bac
 
 func TestRegisterFormatCycleAndFormatting(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), nil, nil)
-	if ctrl.Snapshot().RegisterFormat != RegFmtHex {
-		t.Fatalf("initial RegisterFormat = %v, want HEX", ctrl.Snapshot().RegisterFormat)
-	}
+	require.Equal(t, RegFmtHex, ctrl.Snapshot().RegisterFormat, "initial RegisterFormat = %v, want HEX", ctrl.Snapshot().RegisterFormat)
 	wantOrder := []RegisterFormat{RegFmtDec, RegFmtUint, RegFmtBin, RegFmtHex}
 	for _, want := range wantOrder {
 		ctrl.CycleRegisterFormat()
-		if got := ctrl.Snapshot().RegisterFormat; got != want {
-			t.Fatalf("after cycle got %v, want %v", got, want)
-		}
+		require.Equal(t, want, ctrl.Snapshot().RegisterFormat, "after cycle")
 	}
 
 	const allOnes = ^uint64(0)
-	if got := FormatRegisterValue(allOnes, RegFmtHex); got != "0xFFFFFFFFFFFFFFFF" {
-		t.Errorf("HEX = %q", got)
-	}
-	if got := FormatRegisterValue(allOnes, RegFmtDec); got != "-1" {
-		t.Errorf("DEC = %q", got)
-	}
-	if got := FormatRegisterValue(allOnes, RegFmtUint); got != "18446744073709551615" {
-		t.Errorf("UINT = %q", got)
-	}
+	assert.Equal(t, "0xFFFFFFFFFFFFFFFF", FormatRegisterValue(allOnes, RegFmtHex), "HEX")
+	assert.Equal(t, "-1", FormatRegisterValue(allOnes, RegFmtDec), "DEC")
+	assert.Equal(t, "18446744073709551615", FormatRegisterValue(allOnes, RegFmtUint), "UINT")
 	wantBin := "11111111 11111111 11111111 11111111 11111111 11111111 11111111 11111111"
-	if got := FormatRegisterValue(allOnes, RegFmtBin); got != wantBin {
-		t.Errorf("BIN = %q, want %q", got, wantBin)
-	}
+	assert.Equal(t, wantBin, FormatRegisterValue(allOnes, RegFmtBin))
 }
 
 func TestFormatRegistersTextColumns(t *testing.T) {
@@ -56,9 +46,7 @@ func TestFormatRegistersTextColumns(t *testing.T) {
 	snap := debug.Snapshot{Registers: []debug.RegisterEntry{{Name: "RAX", Value: ^uint64(0)}, {Name: "RBX", Value: 5}}}
 	want := "  RAX  -1                    0xFFFFFFFFFFFFFFFF\n" +
 		"  RBX  5                     0x0000000000000005\n"
-	if got := FormatRegistersText(snap, RegFmtDec, RegFmtHex); got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
+	assert.Equal(t, want, FormatRegistersText(snap, RegFmtDec, RegFmtHex))
 }
 
 func TestFormatTraceValue(t *testing.T) {
@@ -80,9 +68,7 @@ func TestFormatTraceValue(t *testing.T) {
 		{5, 64, RegFmtBin, "0b101"},
 		{0, 64, RegFmtHex, "0x0"},
 	} {
-		if got := FormatTraceValue(tc.v, tc.bits, tc.f); got != tc.want {
-			t.Errorf("FormatTraceValue(%#x, %d, %v) = %q, want %q", tc.v, tc.bits, tc.f, got, tc.want)
-		}
+		assert.Equal(t, tc.want, FormatTraceValue(tc.v, tc.bits, tc.f), "FormatTraceValue(%#x, %d, %v)", tc.v, tc.bits, tc.f)
 	}
 }
 
@@ -100,9 +86,7 @@ func TestStepDeltaLogAppendedOnStop(t *testing.T) {
 	}})
 	waitUntil(t, 2*time.Second, "entry stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 	for _, ln := range ctrl.Snapshot().Logs {
-		if strings.HasPrefix(ln, "[step]") {
-			t.Fatalf("unexpected [step] log on entry stop: %q", ln)
-		}
+		require.False(t, strings.HasPrefix(ln, "[step]"), "unexpected [step] log on entry stop: %q", ln)
 	}
 
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
@@ -154,9 +138,8 @@ func TestResolveAddressExpr(t *testing.T) {
 			t.Errorf("ResolveAddressExpr(%q) err=%v, wantErr=%v", tc.expr, err, tc.wantErr)
 			continue
 		}
-		if needsEngine != tc.wantEngine || addr != tc.wantAddr {
-			t.Errorf("ResolveAddressExpr(%q) = (0x%x, %v), want (0x%x, %v)", tc.expr, addr, needsEngine, tc.wantAddr, tc.wantEngine)
-		}
+		assert.Equal(t, tc.wantEngine, needsEngine, "ResolveAddressExpr(%q) = (0x", tc.expr)
+		assert.Equal(t, tc.wantAddr, addr, "ResolveAddressExpr(%q) = (0x", tc.expr)
 	}
 }
 
@@ -164,9 +147,7 @@ func TestMemoryFollowsRSPOnEveryStop(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	if ctrl.Snapshot().MemoryExpr != "rsp" {
-		t.Fatalf("default MemoryExpr = %q, want rsp", ctrl.Snapshot().MemoryExpr)
-	}
+	require.Equal(t, "rsp", ctrl.Snapshot().MemoryExpr, "default MemoryExpr = %q, want rsp", ctrl.Snapshot().MemoryExpr)
 
 	ctrl.StartDebug("nop")
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
@@ -221,14 +202,10 @@ func TestControllerAddressBreakpointsClearedOnEnd(t *testing.T) {
 		}
 		return false
 	})
-	if slices.Contains(ctrl.Snapshot().AddressBreakpoints, 0x40100d) {
-		t.Fatal("mid-instruction address should not be kept in AddressBreakpoints")
-	}
+	require.NotContains(t, ctrl.Snapshot().AddressBreakpoints, uint64(0x40100d), "mid-instruction address should not be kept in AddressBreakpoints")
 
 	ctrl.StopDebug()
-	if len(ctrl.Snapshot().AddressBreakpoints) != 0 {
-		t.Fatalf("AddressBreakpoints not cleared on StopDebug: %v", ctrl.Snapshot().AddressBreakpoints)
-	}
+	require.Empty(t, ctrl.Snapshot().AddressBreakpoints, "AddressBreakpoints not cleared on StopDebug")
 }
 
 func TestToggleDisasmBreakpointUnified(t *testing.T) {
@@ -245,9 +222,7 @@ func TestToggleDisasmBreakpointUnified(t *testing.T) {
 		File:    dbg.srcFile,
 		Line:    4,
 	})
-	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 3) {
-		t.Fatal("expected mapped disassembly line to toggle source BP at line 4 (0-based 3)")
-	}
+	require.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 3), "expected mapped disassembly line to toggle source BP at line 4 (0-based 3)")
 
 	ctrl.ToggleDisasmBreakpoint(debug.DisasmLine{Address: 0x7fff1234})
 	waitUntil(t, 2*time.Second, "unmapped disasm line toggles address BP", func() bool {
@@ -268,9 +243,7 @@ func TestStepOutDisabledLogsReason(t *testing.T) {
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	ctrl.StepOutDebug()
-	if dbg.countCalls("stepout") != 0 {
-		t.Fatal("StepOut must not be called when Disabled")
-	}
+	require.Equal(t, 0, dbg.countCalls("stepout"), "StepOut must not be called when Disabled")
 	found := false
 	for _, ln := range ctrl.Snapshot().Logs {
 		if strings.Contains(ln, "step out unavailable") {
@@ -310,18 +283,15 @@ func TestSendGDBCommand(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	if err := ctrl.SendGDBCommand("info reg"); !errors.Is(err, debug.ErrNotActive) {
-		t.Fatalf("idle SendGDBCommand = %v, want ErrNotActive", err)
-	}
+	err := ctrl.SendGDBCommand("info reg")
+	require.ErrorIs(t, err, debug.ErrNotActive, "idle SendGDBCommand = %v, want ErrNotActive", err)
 
 	ctrl.StartDebug("nop")
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
-	if err := ctrl.SendGDBCommand("info reg"); err != nil {
-		t.Fatalf("SendGDBCommand: %v", err)
-	}
+	require.NoError(t, ctrl.SendGDBCommand("info reg"), "SendGDBCommand")
 	waitUntil(t, 2*time.Second, "evalConsole called", func() bool { return dbg.countCalls("eval-console") == 1 })
 	found := false
 	for _, ln := range ctrl.Snapshot().Logs {
@@ -358,14 +328,12 @@ func TestCopyPanelFormatters(t *testing.T) {
 	}
 
 	regText := FormatRegistersText(snap, RegFmtHex)
-	if !strings.Contains(regText, "*ZF=1") || !strings.Contains(regText, "BRANCH:") || !strings.Contains(regText, "<- 0x0000000000000000") {
-		t.Errorf("unexpected FormatRegistersText:\n%s", regText)
-	}
+	assert.Contains(t, regText, "*ZF=1", "unexpected FormatRegistersText")
+	assert.Contains(t, regText, "BRANCH:", "unexpected FormatRegistersText")
+	assert.Contains(t, regText, "<- 0x0000000000000000", "unexpected FormatRegistersText")
 
 	stackText := FormatStackText(snap)
-	if !strings.Contains(stackText, "<_start+0x5>") {
-		t.Errorf("unexpected FormatStackText:\n%s", stackText)
-	}
+	assert.Contains(t, stackText, "<_start+0x5>", "unexpected FormatStackText")
 
 	mem := debug.MemoryRegion{
 		Address: 0x400000,
@@ -373,16 +341,13 @@ func TestCopyPanelFormatters(t *testing.T) {
 		Valid:   []bool{false, true, true, true},
 	}
 	memText := FormatMemoryText(mem, 2, true)
-	if !strings.Contains(memText, "??45 4C46") || !strings.Contains(memText, "?ELF") {
-		t.Errorf("unexpected FormatMemoryText:\n%s", memText)
-	}
+	assert.Contains(t, memText, "??45 4C46", "unexpected FormatMemoryText")
+	assert.Contains(t, memText, "?ELF", "unexpected FormatMemoryText")
 
 	disasmText := FormatDisassemblyText([]debug.DisasmLine{
 		{Address: 0x401000, Opcodes: "48 31 c0", Text: "xor rax, rax"},
 	}, 0x401000, []uint64{0x401000})
-	if !strings.Contains(disasmText, "●▶") {
-		t.Errorf("unexpected FormatDisassemblyText:\n%s", disasmText)
-	}
+	assert.Contains(t, disasmText, "●▶", "unexpected FormatDisassemblyText")
 }
 
 func TestLiveBreakpointAddrsUpdatedWhilePaused(t *testing.T) {
@@ -408,42 +373,28 @@ func TestLiveBreakpointAddrsUpdatedWhilePaused(t *testing.T) {
 	// Source breakpoint line 1 was not set locally yet, so reconciliation removes 0x401000.
 	activeID := ctrl.Snapshot().ActiveTabID
 	ctrl.ToggleBreakpoint(activeID, 0)
-	if !slices.Contains(ctrl.Snapshot().Debug.BreakpointAddrs, 0x401000) {
-		t.Fatalf("expected source BP line 1 to add 0x401000, got %v", ctrl.Snapshot().Debug.BreakpointAddrs)
-	}
+	require.Contains(t, ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401000), "expected source BP line 1 to add 0x401000")
 	ctrl.ToggleBreakpoint(activeID, 0)
-	if slices.Contains(ctrl.Snapshot().Debug.BreakpointAddrs, 0x401000) {
-		t.Fatalf("expected removing source BP line 1 to clear 0x401000, got %v", ctrl.Snapshot().Debug.BreakpointAddrs)
-	}
+	require.NotContains(t, ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401000), "expected removing source BP line 1 to clear 0x401000")
 
 	ctrl.ToggleAddressBreakpoint(0x401001)
-	if !slices.Contains(ctrl.Snapshot().Debug.BreakpointAddrs, 0x401001) {
-		t.Fatalf("expected address BP add to appear in Debug.BreakpointAddrs, got %v", ctrl.Snapshot().Debug.BreakpointAddrs)
-	}
+	require.Contains(t, ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401001), "expected address BP add to appear in Debug.BreakpointAddrs")
 	ctrl.ToggleAddressBreakpoint(0x401001)
-	if slices.Contains(ctrl.Snapshot().Debug.BreakpointAddrs, 0x401001) {
-		t.Fatalf("expected address BP remove to clear Debug.BreakpointAddrs, got %v", ctrl.Snapshot().Debug.BreakpointAddrs)
-	}
+	require.NotContains(t, ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401001), "expected address BP remove to clear Debug.BreakpointAddrs")
 }
 
 func TestToggleDisasmBreakpointUnopenedFileFallsBackToAddress(t *testing.T) {
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.s")
-	if err := os.WriteFile(mainPath, []byte("nop\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte("nop\n"), 0o600))
 	incPath := filepath.Join(dir, "helper.inc")
-	if err := os.WriteFile(incPath, []byte("nop\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(incPath, []byte("nop\n"), 0o600))
 
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 	ctrl.OpenFolder(dir)
 	waitUntil(t, 2*time.Second, "folder opened", func() bool { return ctrl.Snapshot().WorkspaceRoot != "" })
-	if err := ctrl.OpenFile("main.s"); err != nil {
-		t.Fatalf("OpenFile: %v", err)
-	}
+	require.NoError(t, ctrl.OpenFile("main.s"), "OpenFile")
 
 	ctrl.StartDebug("")
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
@@ -466,22 +417,18 @@ func TestDisasmFlavorForwardedAndResetOnSessionEnd(t *testing.T) {
 
 	// Toggle while idle -> should be forwarded into LaunchSpec.Syntax.
 	ctrl.ToggleDisassemblyFlavor()
-	if got := ctrl.Snapshot().DisasmFlavor; got != "intel" {
-		t.Fatalf("idle DisasmFlavor = %q, want intel", got)
-	}
+	got := ctrl.Snapshot().DisasmFlavor
+	require.Equal(t, "intel", got, "idle DisasmFlavor = %q, want intel", got)
 
 	ctrl.StartDebug(".att_syntax\nnop\n")
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
-	if got := dbg.getLastSpec().Syntax; got != "intel" {
-		t.Fatalf("LaunchSpec.Syntax = %q, want intel", got)
-	}
+	got = dbg.getLastSpec().Syntax
+	require.Equal(t, "intel", got, "LaunchSpec.Syntax = %q, want intel", got)
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", DisasmFlavor: "intel"}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	ctrl.StopDebug()
-	if got := ctrl.Snapshot().DisasmFlavor; got != "" {
-		t.Fatalf("DisasmFlavor after StopDebug = %q, want empty", got)
-	}
+	require.Empty(t, ctrl.Snapshot().DisasmFlavor, "DisasmFlavor after StopDebug")
 }
 
 func TestRefreshMemorySequencePreventsStaleOverwrite(t *testing.T) {
@@ -513,9 +460,7 @@ func TestRefreshMemorySequencePreventsStaleOverwrite(t *testing.T) {
 
 	close(releaseFirst)
 	time.Sleep(50 * time.Millisecond)
-	if got := ctrl.Snapshot().MemoryRegion.Address; got != 0x3000 {
-		t.Fatalf("stale read overwrote MemoryRegion.Address: got 0x%x, want 0x3000", got)
-	}
+	require.Equal(t, uint64(0x3000), ctrl.Snapshot().MemoryRegion.Address, "stale read overwrote MemoryRegion.Address")
 }
 
 func TestAddressBreakpointCoalescedRollbackUsesFailedAddress(t *testing.T) {
@@ -546,12 +491,8 @@ func TestAddressBreakpointCoalescedRollbackUsesFailedAddress(t *testing.T) {
 		return false
 	})
 	bps := ctrl.Snapshot().AddressBreakpoints
-	if !slices.Contains(bps, 0x40100b) {
-		t.Fatalf("valid address 0x40100b was wrongly rolled back: %v", bps)
-	}
-	if slices.Contains(bps, 0x40100d) {
-		t.Fatalf("failed address 0x40100d should be rolled back: %v", bps)
-	}
+	require.Contains(t, bps, uint64(0x40100b), "valid address 0x40100b was wrongly rolled back")
+	require.NotContains(t, bps, uint64(0x40100d), "failed address 0x40100d should be rolled back")
 }
 
 func TestFormatFPControlLine(t *testing.T) {
@@ -560,26 +501,18 @@ func TestFormatFPControlLine(t *testing.T) {
 		"* MXCSR 0x00005f80  IM DM ZM OM UM PM RC=up",
 		"  FCW   0x037f  IM DM ZM OM UM PM PC=64-bit RC=nearest",
 	} {
-		if got := FormatFPControlLine(regs[i]); got != want {
-			t.Errorf("FormatFPControlLine = %q, want %q", got, want)
-		}
+		assert.Equal(t, want, FormatFPControlLine(regs[i]), "FormatFPControlLine")
 	}
 }
 
 func TestFormatSIMDTextIncludesFPControl(t *testing.T) {
 	fp := debug.DecodeFPControl(0x1f80, 0x37f, 0, [3]uint64{}, false)
 	lines := FormatFPControlLine(fp[0]) + "\n" + FormatFPControlLine(fp[1]) + "\n" + FormatFPControlLine(fp[2]) + "\n\n"
-	if got := FormatSIMDText(nil, fp, debug.SIMDFmtF32); got != lines {
-		t.Errorf("FormatSIMDText without vectors = %q, want %q", got, lines)
-	}
+	assert.Equal(t, lines, FormatSIMDText(nil, fp, debug.SIMDFmtF32), "FormatSIMDText without vectors")
 	regs := []debug.SIMDRegister{{Name: "XMM0", Width: 16, Bytes: make([]byte, 16)}}
 	vec := FormatSIMDText(regs, nil, debug.SIMDFmtF32)
-	if !strings.HasPrefix(vec, "  XMM0") {
-		t.Errorf("FormatSIMDText without fp = %q", vec)
-	}
-	if got := FormatSIMDText(regs, fp, debug.SIMDFmtF32); got != lines+vec {
-		t.Errorf("FormatSIMDText = %q, want %q", got, lines+vec)
-	}
+	assert.True(t, strings.HasPrefix(vec, "  XMM0"), "FormatSIMDText without fp = %q", vec)
+	assert.Equal(t, lines+vec, FormatSIMDText(regs, fp, debug.SIMDFmtF32), "FormatSIMDText")
 }
 
 func TestCloneDebugSnapshotCopiesFPControl(t *testing.T) {
@@ -587,7 +520,6 @@ func TestCloneDebugSnapshotCopiesFPControl(t *testing.T) {
 	clone := cloneDebugSnapshot(orig)
 	clone.FPControl[0].Fields[0].Name = "mutated"
 	clone.FPControl[1].Name = "mutated"
-	if orig.FPControl[0].Fields[0].Name != "IE" || orig.FPControl[1].Name != "FCW" {
-		t.Fatalf("clone shares FPControl with the original: %+v", orig.FPControl)
-	}
+	require.Equal(t, "IE", orig.FPControl[0].Fields[0].Name, "clone shares FPControl with the original: %+v", orig.FPControl)
+	require.Equal(t, "FCW", orig.FPControl[1].Name, "clone shares FPControl with the original: %+v", orig.FPControl)
 }

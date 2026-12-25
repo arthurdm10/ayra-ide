@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // miServer is the fake GDB end of a miConn pipe pair.
@@ -28,9 +32,7 @@ func newTestMIConn(t *testing.T) (*miConn, *miServer) {
 func (s *miServer) readCmd(t *testing.T) string {
 	t.Helper()
 	line, err := s.cmds.ReadString('\n')
-	if err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		t.Errorf("server read command: %v", err)
-	}
+	assert.False(t, err != nil && !errors.Is(err, io.ErrClosedPipe), "server read command: %v", err)
 	return strings.TrimSuffix(line, "\n")
 }
 
@@ -67,9 +69,8 @@ func TestParseMILine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got, ok := parseMILine(tt.line)
-		if ok != tt.ok || got != tt.want {
-			t.Errorf("parseMILine(%q) = %+v, %v; want %+v, %v", tt.line, got, ok, tt.want, tt.ok)
-		}
+		assert.Equal(t, tt.ok, ok, "parseMILine(%q)", tt.line)
+		assert.Equal(t, tt.want, got, "parseMILine(%q)", tt.line)
 	}
 }
 
@@ -77,22 +78,17 @@ func TestMIConnRoutesResultByToken(t *testing.T) {
 	c, srv := newTestMIConn(t)
 	go func() {
 		cmd := srv.readCmd(t)
-		if cmd != "1-exec-continue" {
-			t.Errorf("command line = %q", cmd)
-		}
+		assert.Equal(t, "1-exec-continue", cmd, "command line")
 		srv.send(t, `*running,thread-id="all"`, `=thread-group-added,id="i1"`, "1^running", "(gdb)")
 	}()
 	rec, err := c.command(t.Context(), "-exec-continue")
-	if err != nil {
-		t.Fatalf("command: %v", err)
-	}
-	if rec.Class != "running" || rec.Token != 1 {
-		t.Fatalf("rec = %+v", rec)
-	}
+	require.NoError(t, err, "command")
+	require.Equal(t, "running", rec.Class)
+	require.Equal(t, 1, rec.Token)
 	async, ok := c.next()
-	if !ok || async.Kind != '*' || async.Class != "running" {
-		t.Fatalf("next() = %+v, %v", async, ok)
-	}
+	require.True(t, ok, "next() = %+v, %v", async, ok)
+	require.Equal(t, byte('*'), async.Kind, "next() = %+v, %v", async, ok)
+	require.Equal(t, "running", async.Class, "next() = %+v, %v", async, ok)
 }
 
 func TestMIConnErrorResult(t *testing.T) {
@@ -103,12 +99,9 @@ func TestMIConnErrorResult(t *testing.T) {
 	}()
 	_, err := c.command(t.Context(), "-data-evaluate-expression x")
 	me, ok := errors.AsType[*MIError](err)
-	if !ok {
-		t.Fatalf("err = %v, want *MIError", err)
-	}
-	if me.Msg != `No symbol "x"` || me.Error() != me.Msg {
-		t.Fatalf("Msg = %q", me.Msg)
-	}
+	require.True(t, ok, "err = %v, want *MIError", err)
+	require.Equal(t, `No symbol "x"`, me.Msg)
+	require.Equal(t, me.Msg, me.Error())
 }
 
 func TestMIConnEOF(t *testing.T) {
@@ -118,17 +111,14 @@ func TestMIConnEOF(t *testing.T) {
 		_ = srv.out.Close()
 	}()
 	_, err := c.command(t.Context(), "-exec-continue")
-	if !errors.Is(err, ErrNotActive) {
-		t.Fatalf("err = %v, want ErrNotActive", err)
-	}
+	require.ErrorIs(t, err, ErrNotActive, "err = %v, want ErrNotActive", err)
 	select {
 	case <-c.done():
 	case <-time.After(2 * time.Second):
-		t.Fatal("done() not closed")
+		require.FailNow(t, "done() not closed")
 	}
-	if rec, ok := c.next(); ok {
-		t.Fatalf("next() = %+v, want false", rec)
-	}
+	rec, ok := c.next()
+	require.False(t, ok, "next() = %+v, want false", rec)
 }
 
 func TestMIConnCommandAfterEOF(t *testing.T) {
@@ -136,18 +126,14 @@ func TestMIConnCommandAfterEOF(t *testing.T) {
 	_ = srv.out.Close()
 	<-c.done()
 	_, err := c.command(t.Context(), "-exec-continue")
-	if !errors.Is(err, ErrNotActive) {
-		t.Fatalf("err = %v, want ErrNotActive", err)
-	}
+	require.ErrorIs(t, err, ErrNotActive, "err = %v, want ErrNotActive", err)
 }
 
 func TestMIConnWriteFailure(t *testing.T) {
 	c, srv := newTestMIConn(t)
 	_ = srv.in.Close() // gdb stdin gone: writes fail
 	_, err := c.command(t.Context(), "-exec-continue")
-	if !errors.Is(err, ErrNotActive) {
-		t.Fatalf("err = %v, want ErrNotActive", err)
-	}
+	require.ErrorIs(t, err, ErrNotActive, "err = %v, want ErrNotActive", err)
 }
 
 func TestMIConnNextDrainsQueueAfterEOF(t *testing.T) {
@@ -157,13 +143,11 @@ func TestMIConnNextDrainsQueueAfterEOF(t *testing.T) {
 	<-c.done()
 	for _, want := range []string{"a", "b"} {
 		rec, ok := c.next()
-		if !ok || rec.Text != want {
-			t.Fatalf("next() = %+v, %v; want %q", rec, ok, want)
-		}
+		require.True(t, ok, "next() = %+v, %v; want %q", rec, ok, want)
+		require.Equal(t, want, rec.Text, "next() = %+v, %v; want %q", rec, ok, want)
 	}
-	if _, ok := c.next(); ok {
-		t.Fatal("next() = true after drain")
-	}
+	_, ok := c.next()
+	require.False(t, ok, "next() = true after drain")
 }
 
 func TestMIConnContextTimeout(t *testing.T) {
@@ -172,9 +156,7 @@ func TestMIConnContextTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	_, err := c.command(ctx, "-exec-continue")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want DeadlineExceeded", err)
-	}
+	require.ErrorIs(t, err, context.DeadlineExceeded, "err = %v, want DeadlineExceeded", err)
 }
 
 func TestMIConnLateResultDropped(t *testing.T) {
@@ -184,22 +166,17 @@ func TestMIConnLateResultDropped(t *testing.T) {
 		srv.readCmd(t)
 		<-abandoned
 		srv.send(t, "1^done") // late answer to the abandoned command
-		if cmd := srv.readCmd(t); cmd != "2-second" {
-			t.Errorf("second command line = %q", cmd)
-		}
+		assert.Equal(t, "2-second", srv.readCmd(t), "second command line")
 		srv.send(t, "2^running")
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	_, err := c.command(ctx, "-first")
 	close(abandoned)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("first err = %v", err)
-	}
+	require.ErrorIs(t, err, context.DeadlineExceeded, "first err")
 	rec, err := c.command(t.Context(), "-second")
-	if err != nil || rec.Class != "running" {
-		t.Fatalf("second = %+v, %v", rec, err)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "running", rec.Class)
 }
 
 func TestMIConnSerializesCommands(t *testing.T) {
@@ -217,16 +194,14 @@ func TestMIConnSerializesCommands(t *testing.T) {
 	first := <-lines
 	select {
 	case extra := <-lines:
-		t.Fatalf("second command %q written before first result", extra)
+		require.FailNow(t, fmt.Sprintf("second command %q written before first result", extra))
 	case <-time.After(50 * time.Millisecond):
 	}
 	srv.send(t, first[:1]+"^done")
 	second := <-lines
 	srv.send(t, second[:1]+"^done")
 	for range 2 {
-		if err := <-errs; err != nil {
-			t.Fatalf("command: %v", err)
-		}
+		require.NoError(t, <-errs, "command")
 	}
 }
 
@@ -241,13 +216,12 @@ func TestMIConnAsyncNeverBlocksReader(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if _, err := c.command(ctx, "-gdb-version"); err != nil {
-		t.Fatalf("command: %v", err)
-	}
+	_, err := c.command(ctx, "-gdb-version")
+	require.NoError(t, err, "command")
 	for i := range 10000 {
-		if rec, ok := c.next(); !ok || rec.Text != "x" {
-			t.Fatalf("next #%d = %+v, %v", i, rec, ok)
-		}
+		rec, ok := c.next()
+		require.True(t, ok, "next #%d = %+v, %v", i, rec, ok)
+		require.Equal(t, "x", rec.Text, "next #%d = %+v, %v", i, rec, ok)
 	}
 }
 
@@ -259,9 +233,8 @@ func TestMIConnOversizedLineEndsReader(t *testing.T) {
 	select {
 	case <-c.done():
 	case <-time.After(2 * time.Second):
-		t.Fatal("done() not closed after oversized line")
+		require.FailNow(t, "done() not closed after oversized line")
 	}
-	if _, err := c.command(t.Context(), "-x"); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("err = %v", err)
-	}
+	_, err := c.command(t.Context(), "-x")
+	require.ErrorIs(t, err, ErrNotActive)
 }

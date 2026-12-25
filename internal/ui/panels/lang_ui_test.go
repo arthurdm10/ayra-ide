@@ -22,6 +22,8 @@ import (
 	"gioui.org/unit"
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/textstyle/decoration"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func layoutShellFrame(s *Shell) {
@@ -60,9 +62,7 @@ func TestCompletionTriggersAndInsertsIntelAndATT(t *testing.T) {
 			break
 		}
 	}
-	if !found {
-		t.Errorf("Intel completion missing clean rax edit; got %d candidates", len(cands))
-	}
+	assert.True(t, found, "Intel completion missing clean rax edit; got %d candidates", len(cands))
 
 	// AT&T completion: "movq %r" -> "%rax" replacing "%r" (no doubled "%%rax")
 	s.editor.SetText("movq %r")
@@ -79,9 +79,7 @@ func TestCompletionTriggersAndInsertsIntelAndATT(t *testing.T) {
 			break
 		}
 	}
-	if !foundATT {
-		t.Errorf("AT&T completion missing clean %%rax edit; got %d candidates", len(cands))
-	}
+	assert.True(t, foundATT, "AT&T completion missing clean %%rax edit; got %d candidates", len(cands))
 
 	// Render popup without panicking.
 	popup := newAsmCompletionPopup(s, s.completion)
@@ -111,15 +109,12 @@ func TestClickedRegisterHighlightsFamily(t *testing.T) {
 	eaxOff := strings.Index(src, "eax") + 1
 	s.editor.SetCaret(eaxOff, eaxOff)
 	s.updateCaretIntelligence()
-	if s.regHighlightFamily != "rax" || s.regHighlightCount != 2 {
-		t.Fatalf("got family=%q count=%d, want (rax, 2)", s.regHighlightFamily, s.regHighlightCount)
-	}
+	require.Equal(t, "rax", s.regHighlightFamily, "got family")
+	require.Equal(t, 2, s.regHighlightCount, "got family")
 
 	s.editor.SetCaret(1, 1) // on "mov"
 	s.updateCaretIntelligence()
-	if s.regHighlightCount != 0 {
-		t.Fatalf("expected 0 highlights on mnemonic, got %d", s.regHighlightCount)
-	}
+	require.Equal(t, 0, s.regHighlightCount, "expected 0 highlights on mnemonic")
 }
 
 func TestHoverCardWithLivePausedRegister(t *testing.T) {
@@ -144,12 +139,10 @@ func TestHoverCardWithLivePausedRegister(t *testing.T) {
 		Pos:      gvcode.Position{Runes: 5},
 		PixelOff: image.Pt(40, 10),
 	}, snap)
-	if !s.hoverActive || !strings.Contains(s.hoverDoc.Title, "EAX") || !strings.Contains(s.hoverDoc.LiveValue, "0x0000002a") {
-		t.Fatalf("unexpected hover state: active=%v doc=%+v", s.hoverActive, s.hoverDoc)
-	}
-	if !strings.Contains(s.hoverDoc.SyscallHint, "exit(rdi)") {
-		t.Fatalf("expected syscall hint exit(rdi) in hover, got %q", s.hoverDoc.SyscallHint)
-	}
+	require.True(t, s.hoverActive, "unexpected hover state: active=%v doc=%+v", s.hoverActive, s.hoverDoc)
+	require.Contains(t, s.hoverDoc.Title, "EAX", "unexpected hover state: active=%v doc=%+v", s.hoverActive, s.hoverDoc)
+	require.Contains(t, s.hoverDoc.LiveValue, "0x0000002a", "unexpected hover state: active=%v doc=%+v", s.hoverActive, s.hoverDoc)
+	require.Contains(t, s.hoverDoc.SyscallHint, "exit(rdi)", "expected syscall hint exit(rdi) in hover")
 	layoutShellFrame(s)
 }
 
@@ -167,9 +160,9 @@ func TestSignatureHelpOverlayUpdatesActiveParam(t *testing.T) {
 	layoutShellFrame(s)
 	s.editor.SetCaret(len(src), len(src))
 	s.updateCaretIntelligence()
-	if !s.sigHelpActive || s.sigHelp.Mnemonic != "MOV" || s.sigHelp.ActiveParam != 1 {
-		t.Fatalf("sigHelp active=%v %+v, want MOV param 1", s.sigHelpActive, s.sigHelp)
-	}
+	require.True(t, s.sigHelpActive, "sigHelp active=%v %+v, want MOV param 1", s.sigHelpActive, s.sigHelp)
+	require.Equal(t, "MOV", s.sigHelp.Mnemonic, "sigHelp active=%v %+v, want MOV param 1", s.sigHelpActive, s.sigHelp)
+	require.Equal(t, 1, s.sigHelp.ActiveParam, "sigHelp active=%v %+v, want MOV param 1", s.sigHelpActive, s.sigHelp)
 	layoutShellFrame(s)
 }
 
@@ -187,16 +180,12 @@ func TestStaticSyscallPillInEditorInfoBar(t *testing.T) {
 
 	s.editor.SetCaret(1, 1)
 	s.updateCaretIntelligence()
-	if s.activeSyscallLabel != "syscall 60 → exit(rdi)" {
-		t.Fatalf("load line pill = %q, want %q", s.activeSyscallLabel, "syscall 60 → exit(rdi)")
-	}
+	require.Equal(t, "syscall 60 → exit(rdi)", s.activeSyscallLabel, "load line pill")
 
 	scOff := strings.Index(src, "syscall") + 1
 	s.editor.SetCaret(scOff, scOff)
 	s.updateCaretIntelligence()
-	if s.activeSyscallLabel != "syscall 60 → exit(rdi)" {
-		t.Fatalf("syscall line pill = %q, want %q", s.activeSyscallLabel, "syscall 60 → exit(rdi)")
-	}
+	require.Equal(t, "syscall 60 → exit(rdi)", s.activeSyscallLabel, "syscall line pill")
 }
 
 func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
@@ -205,12 +194,8 @@ func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
 	dir := t.TempDir()
 	mainSrc := ".include \"lib.s\"\ncall helper\n"
 	libSrc := "helper:\n    ret\n"
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(mainSrc), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.s"), []byte(libSrc), 0o644))
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
@@ -222,9 +207,7 @@ func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := ctrl.OpenFile("main.s"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)
 	t.Cleanup(s.Close)
@@ -242,9 +225,8 @@ func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
 		Constraints: layout.Exact(image.Pt(1280, 800)),
 	}
 	s.dispatch(gtx, app.CmdGotoDefinition, ctrl.Snapshot())
-	if got := ctrl.Snapshot().ActiveTabID; got != "lib.s" {
-		t.Fatalf("after F12 active tab = %q, want lib.s", got)
-	}
+	got := ctrl.Snapshot().ActiveTabID
+	require.Equal(t, "lib.s", got, "after F12 active tab = %q, want lib.s", got)
 }
 
 func TestCompletionOnConfirmMultiLineIntelAndATT(t *testing.T) {
@@ -277,13 +259,10 @@ func TestCompletionOnConfirmMultiLineIntelAndATT(t *testing.T) {
 			break
 		}
 	}
-	if raxIdx < 0 {
-		t.Fatalf("Intel candidates missing rax (%d total)", len(cands))
-	}
+	require.GreaterOrEqual(t, raxIdx, 0, "Intel candidates missing rax (%d total)", len(cands))
 	s.completion.OnConfirm(raxIdx)
-	if got, want := s.editor.Text(), "section .text\nmov rax"; got != want {
-		t.Fatalf("Intel OnConfirm text = %q, want %q", got, want)
-	}
+	got, want := s.editor.Text(), "section .text\nmov rax"
+	require.Equal(t, want, got, "Intel OnConfirm text")
 	s.completion.Cancel()
 
 	// AT&T: replace "%r" on line 2 without doubling '%' or jumping to offset 0.
@@ -307,13 +286,10 @@ func TestCompletionOnConfirmMultiLineIntelAndATT(t *testing.T) {
 			break
 		}
 	}
-	if attIdx < 0 {
-		t.Fatalf("AT&T candidates missing %%rax (%d total)", len(cands))
-	}
+	require.GreaterOrEqual(t, attIdx, 0, "AT&T candidates missing %%rax (%d total)", len(cands))
 	s.completion.OnConfirm(attIdx)
-	if got, want := s.editor.Text(), ".text\nmovq %rax"; got != want {
-		t.Fatalf("AT&T OnConfirm text = %q, want %q", got, want)
-	}
+	got, want = s.editor.Text(), ".text\nmovq %rax"
+	require.Equal(t, want, got, "AT&T OnConfirm text")
 	s.completion.Cancel()
 }
 
@@ -350,9 +326,7 @@ func TestCompletionCanStartIgnoresStringsAndClosedIncludes(t *testing.T) {
 				Input:    tc.input,
 				Position: gvcode.Position{Runes: len([]rune(tc.src))},
 			})
-			if got != tc.want {
-				t.Errorf("CanStart(%q, %q) = %v, want %v", tc.src, tc.input, got, tc.want)
-			}
+			assert.Equal(t, tc.want, got, "CanStart(%q, %q)", tc.src, tc.input)
 		})
 	}
 }
@@ -395,25 +369,21 @@ func TestEscapeDismissesSignatureHelpAcrossFrames(t *testing.T) {
 	ops.Reset()
 	s.Layout(newGtx())
 	r.Frame(&ops)
-	if s.sigHelpActive || !s.sigHelpDismissed {
-		t.Fatalf("after Escape: active=%v dismissed=%v, want (false, true)", s.sigHelpActive, s.sigHelpDismissed)
-	}
+	require.False(t, s.sigHelpActive, "after Escape: active=%v dismissed=%v, want (false, true)", s.sigHelpActive, s.sigHelpDismissed)
+	require.True(t, s.sigHelpDismissed, "after Escape: active=%v dismissed=%v, want (false, true)", s.sigHelpActive, s.sigHelpDismissed)
 
 	// Must remain dismissed across subsequent frames while caret/text are unchanged.
 	ops.Reset()
 	s.Layout(newGtx())
-	if s.sigHelpActive {
-		t.Fatal("signature help reappeared after Escape without caret/text change")
-	}
+	require.False(t, s.sigHelpActive, "signature help reappeared after Escape without caret/text change")
 
 	// Editing text clears dismissal and allows signature help again.
 	nextSrc := "add rax, "
 	s.editor.SetText(nextSrc)
 	s.editor.SetCaret(len(nextSrc), len(nextSrc))
 	s.updateCaretIntelligence()
-	if !s.sigHelpActive || s.sigHelpDismissed {
-		t.Fatalf("after edit: active=%v dismissed=%v, want (true, false)", s.sigHelpActive, s.sigHelpDismissed)
-	}
+	require.True(t, s.sigHelpActive, "after edit: active=%v dismissed=%v, want (true, false)", s.sigHelpActive, s.sigHelpDismissed)
+	require.False(t, s.sigHelpDismissed, "after edit: active=%v dismissed=%v, want (true, false)", s.sigHelpActive, s.sigHelpDismissed)
 }
 
 func TestCompletionRanksGPRsBeforeR8AndFlushesOnConfirm(t *testing.T) {
@@ -444,9 +414,9 @@ func TestCompletionRanksGPRsBeforeR8AndFlushesOnConfirm(t *testing.T) {
 			r8Idx = i
 		}
 	}
-	if raxIdx < 0 || r8Idx < 0 || raxIdx >= r8Idx {
-		t.Fatalf("expected rax before r8; got raxIdx=%d r8Idx=%d", raxIdx, r8Idx)
-	}
+	require.GreaterOrEqual(t, raxIdx, 0, "expected rax before r8; got raxIdx")
+	require.GreaterOrEqual(t, r8Idx, 0, "expected rax before r8; got raxIdx")
+	require.Less(t, raxIdx, r8Idx, "expected rax before r8; got raxIdx")
 
 	// Confirm via asmCompletionPopup.onConfirm and verify tab content is flushed.
 	s.completion.OnText(gvcode.CompletionContext{
@@ -456,9 +426,7 @@ func TestCompletionRanksGPRsBeforeR8AndFlushesOnConfirm(t *testing.T) {
 	popup := newAsmCompletionPopup(s, s.completion)
 	popup.active = true
 	popup.onConfirm(raxIdx)
-	if got := ctrl.Snapshot().ActiveContent; got != "mov rax" {
-		t.Fatalf("after onConfirm ActiveContent = %q, want %q", got, "mov rax")
-	}
+	require.Equal(t, "mov rax", ctrl.Snapshot().ActiveContent, "after onConfirm ActiveContent")
 }
 
 func TestRenameSymbolPromptAppliesRename(t *testing.T) {
@@ -468,17 +436,13 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 	mainSrc := ".include \"lib.s\"\n_start:\n    call helper\n    ret\n"
 	libSrc := "helper:\n    ret\n"
 	for name, src := range map[string]string{"main.s": mainSrc, "lib.s": libSrc} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644))
 	}
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
 	waitUntilTrue(t, "tree scanned", func() bool { return ctrl.Snapshot().FileTree != nil })
-	if err := ctrl.OpenFile("main.s"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)
 	t.Cleanup(s.Close)
@@ -494,34 +458,27 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 	if !s.explorerPromptOpen() || s.explorer.mode != explorerModeRenameSymbol {
 		t.Fatalf("explorer mode = %v, want the rename-symbol prompt", s.explorer.mode)
 	}
-	if got := s.explorer.input.Text(); got != "helper" {
-		t.Fatalf("prompt prefilled with %q, want helper", got)
-	}
+	got := s.explorer.input.Text()
+	require.Equal(t, "helper", got, "prompt prefilled with %q, want helper", got)
 
 	// An invalid name keeps the prompt open and changes nothing.
 	s.explorer.input.SetText("rax")
 	s.explorer.submitPrompt(ctrl, "rax")
-	if s.explorer.inlineErr == "" || s.explorer.mode != explorerModeRenameSymbol {
-		t.Fatalf("invalid name: inlineErr=%q mode=%v, want an error and the prompt open", s.explorer.inlineErr, s.explorer.mode)
-	}
+	require.NotEmpty(t, s.explorer.inlineErr, "invalid name")
+	require.Equal(t, explorerModeRenameSymbol, s.explorer.mode, "invalid name")
 
 	s.explorer.submitPrompt(ctrl, "worker")
-	if s.explorer.mode != explorerModeNone || s.explorer.inlineErr != "" {
-		t.Fatalf("after a valid rename: mode=%v inlineErr=%q, want the prompt closed", s.explorer.mode, s.explorer.inlineErr)
-	}
+	require.Equal(t, explorerModeNone, s.explorer.mode, "after a valid rename")
+	require.Empty(t, s.explorer.inlineErr, "after a valid rename")
 	snap := ctrl.Snapshot()
-	if !strings.Contains(snap.ActiveContent, "call worker") {
-		t.Fatalf("active content = %q, want call worker", snap.ActiveContent)
-	}
+	require.Contains(t, snap.ActiveContent, "call worker", "active content = %q, want call worker", snap.ActiveContent)
 	dirty := 0
 	for _, tab := range snap.Tabs {
 		if tab.Dirty {
 			dirty++
 		}
 	}
-	if dirty != 2 {
-		t.Fatalf("%d dirty tabs, want 2 (main.s and lib.s)", dirty)
-	}
+	require.Equal(t, 2, dirty, "%d dirty tabs, want 2 (main.s and lib.s)", dirty)
 }
 
 // editorMarks lists the decorations in the editor. gvcode adds some of its own
@@ -537,18 +494,14 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
 	ts.moveCaretInto("rax, rax")
-	if len(editorMarks(s)) == 0 || s.regHighlightCount == 0 {
-		t.Fatal("no marks with the caret on rax")
-	}
+	require.NotEmpty(t, editorMarks(s), "no marks with the caret on rax")
+	require.NotEqual(t, 0, s.regHighlightCount, "no marks with the caret on rax")
 
 	ts.ctrl.NewScratchTab("")
 	snap, _ := s.refreshState()
-	if s.loadedTabID != snap.ActiveTabID {
-		t.Fatalf("loaded tab %q, want %q", s.loadedTabID, snap.ActiveTabID)
-	}
-	if got := editorMarks(s); len(got) > 0 || s.regHighlightCount != 0 {
-		t.Fatalf("the new tab still has %d marks and %d register highlights", len(got), s.regHighlightCount)
-	}
+	require.Equal(t, snap.ActiveTabID, s.loadedTabID, "loaded tab")
+	require.LessOrEqual(t, len(editorMarks(s)), 0, "the new tab still has")
+	require.Equal(t, 0, s.regHighlightCount, "the new tab still has")
 }
 
 // moveCaretInto puts the caret after the first rune of the first at and lets a
@@ -556,9 +509,7 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 func (ts *testShell) moveCaretInto(at string) {
 	ts.t.Helper()
 	before, _, ok := strings.Cut(ts.shell.editor.Text(), at)
-	if !ok {
-		ts.t.Fatalf("the program has no %q", at)
-	}
+	require.True(ts.t, ok, "the program has no %q", at)
 	caret := utf8.RuneCountInString(before)
 	ts.shell.editor.SetCaret(caret, caret)
 	ts.focus(ts.shell.editor)
@@ -574,16 +525,10 @@ func TestOccurrencesAreOutlined(t *testing.T) {
 		t.Helper()
 		marks := editorMarks(s)
 		for _, d := range marks {
-			if d.Background != nil {
-				t.Errorf("%s: %v fills %d-%d over the text", what, d.Source, d.Start, d.End)
-			}
-			if d.Border == nil {
-				t.Errorf("%s: %v does not outline %d-%d", what, d.Source, d.Start, d.End)
-			}
+			assert.Nil(t, d.Background, "%s: %v fills %d-%d over the text", what, d.Source, d.Start, d.End)
+			assert.NotNil(t, d.Border, "%s: %v does not outline %d-%d", what, d.Source, d.Start, d.End)
 		}
-		if len(marks) != want {
-			t.Errorf("%s: %d marks, want %d", what, len(marks), want)
-		}
+		assert.Len(t, marks, want, "%s: %d marks, want %d", what, len(marks), want)
 	}
 	text := s.editor.Text()
 
@@ -599,9 +544,8 @@ func TestOccurrencesAreOutlined(t *testing.T) {
 	check("selection", strings.Count(text, s.editor.SelectedText())-1)
 
 	for _, d := range (&FindBar{open: true, matches: make([]lang.TextMatch, 2)}).Decorations(s.th.Palette) {
-		if d.Background != nil || d.Border == nil {
-			t.Errorf("find match: fill %v, outline %v, want an outline only", d.Background, d.Border)
-		}
+		assert.Nil(t, d.Background, "find match")
+		assert.NotNil(t, d.Border, "find match")
 	}
 }
 
@@ -625,8 +569,8 @@ func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
 			ts.press(key.NameEscape, 0)
 			ts.frame()
 			ts.frame()
-			if ts.shell.explorerPromptOpen() || !ts.focused(ts.shell.editor) {
-				ts.t.Error("Escape must close the prompt and give the focus back to the editor")
+			if assert.False(ts.t, ts.shell.explorerPromptOpen(), "Escape must close the prompt and give the focus back to the editor") {
+				assert.True(ts.t, ts.focused(ts.shell.editor), "Escape must close the prompt and give the focus back to the editor")
 			}
 			ts.press(key.NameF2, 0)
 			ts.shell.explorer.input.SetText("worker")
@@ -639,17 +583,16 @@ func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
 			s := ts.shell
 			content := func() string {
 				got := ts.ctrl.Snapshot().ActiveContent
-				if text := s.editor.Text(); text != got {
-					t.Fatalf("editor has %q, the tab %q", text, got)
-				}
+				text := s.editor.Text()
+				require.Equal(t, got, text, "editor has %q, the tab %q", text, got)
 				return got
 			}
 			caretAt := func(when, want string) {
 				t.Helper()
 				start, end := s.editor.Selection()
-				if rest := string([]rune(content())[start:]); start != end || !strings.HasPrefix(rest, want) {
-					t.Errorf("%s: selection %d-%d, before %.12q; want no selection, before %q", when, start, end, rest, want)
-				}
+				rest := string([]rune(content())[start:])
+				assert.Equal(t, end, start, "%s: selection %d-%d, before %.12q; want no selection, before %q", when, start, end, rest, want)
+				assert.True(t, strings.HasPrefix(rest, want), "%s: selection %d-%d, before %.12q; want no selection, before %q", when, start, end, rest, want)
 			}
 			s.editor.SetText(src)
 			s.editor.SetCaret(0, 0)
@@ -665,31 +608,20 @@ func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
 			ts.frame()
 			ts.frame()
 			after := content()
-			if !strings.Contains(after, tt.wants) {
-				t.Fatalf("content = %q, want %q in it", after, tt.wants)
-			}
+			require.Contains(t, after, tt.wants, "content = %q, want %q in it", after, tt.wants)
 			caretAt("after", tt.atAfter)
-			if !ts.focused(s.editor) {
-				t.Error("the editor lost the focus, so an undo would not reach it")
-			}
+			assert.True(t, ts.focused(s.editor), "the editor lost the focus, so an undo would not reach it")
 
 			ts.press("Z", key.ModShortcut)
-			if got := content(); got != before {
-				t.Fatalf("after one undo = %q, want %q", got, before)
-			}
+			require.Equal(t, before, content(), "after one undo")
 			caretAt("after undo", tt.at)
 			ts.press("Z", key.ModShortcut|key.ModShift)
-			if got := content(); got != after {
-				t.Fatalf("after redo = %q, want %q", got, after)
-			}
-			if n := s.editor.SelectionLen(); n != 0 {
-				t.Errorf("redo selects %d characters, want none", n)
-			}
+			require.Equal(t, after, content(), "after redo")
+			n := s.editor.SelectionLen()
+			assert.Equal(t, 0, n, "redo selects %d characters, want none", n)
 			ts.press("Z", key.ModShortcut)
 			ts.press("Z", key.ModShortcut)
-			if got := content(); got != src {
-				t.Fatalf("after undoing the earlier edit = %q, want %q", got, src)
-			}
+			require.Equal(t, src, content(), "after undoing the earlier edit")
 		})
 	}
 }
@@ -719,14 +651,12 @@ func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
 		before := strings.Replace(formatted, "%eax", "  %eax", 1)
 		ts, content := setup(t, before)
 		format(ts)
-		if got := content(); got != formatted {
-			t.Fatalf("formatted = %q, want %q", got, formatted)
-		}
+		require.Equal(t, formatted, content())
 		ts.press("Z", key.ModShortcut)
 		ts.press("Z", key.ModShortcut|key.ModShift)
-		if got, n := content(), ts.shell.editor.SelectionLen(); got != formatted || n != 0 {
-			t.Fatalf("after undo and redo = %q with %d characters selected, want %q and none", got, n, formatted)
-		}
+		got, n := content(), ts.shell.editor.SelectionLen()
+		require.Equal(t, formatted, got, "after undo and redo")
+		require.Equal(t, 0, n, "after undo and redo")
 	})
 
 	t.Run("format adds a space", func(t *testing.T) {
@@ -736,13 +666,12 @@ func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
 		caret := strings.Index(before, "ret") + 1
 		ts.shell.editor.SetCaret(caret, caret)
 		format(ts)
-		if got := content(); got != formatted {
-			t.Fatalf("formatted = %q, want %q", got, formatted)
-		}
+		require.Equal(t, formatted, content())
 		ts.press("Z", key.ModShortcut)
-		if start, end := ts.shell.editor.Selection(); content() != before || start != caret || end != caret {
-			t.Fatalf("after undo = %q with selection %d-%d, want %q and the caret at %d", content(), start, end, before, caret)
-		}
+		start, end := ts.shell.editor.Selection()
+		require.Equal(t, before, content(), "after undo")
+		require.Equal(t, caret, start, "after undo")
+		require.Equal(t, caret, end, "after undo")
 	})
 
 	t.Run("rename adds to a name just typed", func(t *testing.T) {
@@ -763,14 +692,11 @@ func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
 		ts.press(key.NameReturn, 0)
 		ts.frame()
 		ts.frame()
-		if got, want := content(), ".macro foo2\n.endm\n"; got != want {
-			t.Fatalf("renamed = %q, want %q", got, want)
-		}
+		got, want := content(), ".macro foo2\n.endm\n"
+		require.Equal(t, want, got, "renamed")
 		ts.focus(s.editor)
 		ts.press("Z", key.ModShortcut)
-		if got := content(); got != typed {
-			t.Fatalf("after one undo = %q, want %q", got, typed)
-		}
+		require.Equal(t, typed, content(), "after one undo")
 	})
 }
 
@@ -787,14 +713,14 @@ func TestRedoOfDeletionSelectsNothing(t *testing.T) {
 	s.editor.SetCaret(1, 3)
 	ts.press(key.NameDeleteBackward, 0)
 	ts.press("Z", key.ModShortcut)
-	if got := s.editor.SelectedText(); got != "bc" {
-		t.Fatalf("after undo %q is selected, want the deleted text", got)
-	}
+	got := s.editor.SelectedText()
+	require.Equal(t, "bc", got, "after undo %q is selected, want the deleted text", got)
 	ts.press("Z", key.ModShortcut|key.ModShift)
 	start, end := s.editor.Selection()
-	if got, want := ts.ctrl.Snapshot().ActiveContent, "adefgh\n"; got != want || start != 1 || end != 1 {
-		t.Fatalf("after redo: content %q, selection %d-%d; want %q and the caret at 1", got, start, end, want)
-	}
+	got, want := ts.ctrl.Snapshot().ActiveContent, "adefgh\n"
+	require.Equal(t, want, got, "after redo")
+	require.Equal(t, 1, start, "after redo")
+	require.Equal(t, 1, end, "after redo")
 }
 
 // TestRenameButtonGivesFocusBackToEditor: a click that goes down and up within
@@ -812,21 +738,16 @@ func TestRenameButtonGivesFocusBackToEditor(t *testing.T) {
 		s.editor.SetCaret(caret, caret)
 		ts.press(key.NameF2, 0)
 		ts.frame()
-		if !s.explorerPromptOpen() {
-			t.Fatal("F2 opened no prompt")
-		}
+		require.True(t, s.explorerPromptOpen(), "F2 opened no prompt")
 		s.explorer.input.SetText("worker")
 		ts.frame()
 		ts.heldFrames = held
 		ts.clickLabel("Rename", 0)
 		ts.frame()
 		ts.frame()
-		if got := ts.ctrl.Snapshot().ActiveContent; !strings.Contains(got, "call worker") {
-			t.Fatalf("held %d frames: content = %q, want the symbol renamed", held, got)
-		}
-		if !ts.focused(s.editor) {
-			t.Errorf("held %d frames: the editor has no focus after the click", held)
-		}
+		got := ts.ctrl.Snapshot().ActiveContent
+		require.Contains(t, got, "call worker", "held %d frames: content = %q, want the symbol renamed", held, got)
+		assert.True(t, ts.focused(s.editor), "held %d frames: the editor has no focus after the click", held)
 	}
 }
 
@@ -844,9 +765,9 @@ func TestEditorIndent(t *testing.T) {
 		{"spaces keep their own width", "a:\n  nop\n  ret\n", true, 2},
 		{"mostly tabs", "\ta\n\tb\n  c\n", false, 8},
 	} {
-		if soft, width := editorIndent(tt.text, cfg); soft != tt.soft || width != tt.width {
-			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", tt.name, soft, width, tt.soft, tt.width)
-		}
+		soft, width := editorIndent(tt.text, cfg)
+		assert.Equal(t, tt.soft, soft, "%s", tt.name)
+		assert.Equal(t, tt.width, width, "%s", tt.name)
 	}
 }
 
@@ -858,14 +779,12 @@ func TestEditorKeepsConfiguredTabWidth(t *testing.T) {
 	ts := newTestShell(t, func(cfg *config.Config) { cfg.Editor.TabWidth, cfg.Editor.SoftTabs = 8, true })
 	indent := func(when string, soft bool, width int) {
 		t.Helper()
-		if view := ts.shell.editor.TextView(); view.SoftTab != soft || view.TabWidth != width {
-			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", when, view.SoftTab, view.TabWidth, soft, width)
-		}
+		view := ts.shell.editor.TextView()
+		assert.Equal(t, soft, view.SoftTab, "%s", when)
+		assert.Equal(t, width, view.TabWidth, "%s", when)
 	}
 	file := filepath.Join(t.TempDir(), "main.s")
-	if err := os.WriteFile(file, []byte("_start:\n\tmov $1,%eax\n\tret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(file, []byte("_start:\n\tmov $1,%eax\n\tret\n"), 0o644))
 	ts.ctrl.OpenPath(file)
 	waitUntilTrue(t, "file open", func() bool { ts.frame(); return ts.ctrl.Snapshot().ActiveTabID == "main.s" })
 	ts.frame()
@@ -875,9 +794,8 @@ func TestEditorKeepsConfiguredTabWidth(t *testing.T) {
 	ts.press("F", key.ModShift|key.ModAlt)
 	ts.frame()
 	ts.frame()
-	if got, want := ts.shell.editor.Text(), "        mov     $1, %eax"; !strings.Contains(got, want) {
-		t.Fatalf("formatted = %q, want %q in it", got, want)
-	}
+	got, want := ts.shell.editor.Text(), "        mov     $1, %eax"
+	require.Contains(t, got, want, "formatted = %q, want %q in it", got, want)
 	indent("formatted with spaces", true, 8)
 
 	ts.ctrl.UpdateConfig(func(cfg *config.Config) { cfg.Editor.SoftTabs = false })
@@ -898,8 +816,7 @@ func TestCaretAfterRewrite(t *testing.T) {
 		oldHead, oldTail, _ := strings.Cut(tt.before, "|")
 		head, tail, _ := strings.Cut(tt.after, "|")
 		caret, want := len([]rune(oldHead)), len([]rune(head))
-		if got := caretAfterRewrite([]rune(oldHead+oldTail), []rune(head+tail), caret); got != want {
-			t.Errorf("caretAfterRewrite(%q) = %d, want %d in %q", tt.before, got, want, tt.after)
-		}
+		got := caretAfterRewrite([]rune(oldHead+oldTail), []rune(head+tail), caret)
+		assert.Equal(t, want, got, "caretAfterRewrite(%q) = %d, want %d in %q", tt.before, got, want, tt.after)
 	}
 }

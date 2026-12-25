@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestValidateWritableRegister(t *testing.T) {
@@ -28,9 +31,7 @@ func TestValidateWritableRegister(t *testing.T) {
 			t.Errorf("validateWritableRegister(%q) unexpected error: %v", tc.in, err)
 			continue
 		}
-		if got != tc.want {
-			t.Errorf("validateWritableRegister(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+		assert.Equal(t, tc.want, got, "validateWritableRegister(%q)", tc.in)
 	}
 
 	rejected := []string{
@@ -47,9 +48,8 @@ func TestValidateWritableRegister(t *testing.T) {
 		"rax\x00",
 	}
 	for _, in := range rejected {
-		if got, err := validateWritableRegister(in); err == nil {
-			t.Errorf("validateWritableRegister(%q) = %q, want error", in, got)
-		}
+		got, err := validateWritableRegister(in)
+		assert.Error(t, err, "validateWritableRegister(%q) = %q, want error", in, got)
 	}
 }
 
@@ -65,38 +65,28 @@ func TestFlagBitByName(t *testing.T) {
 	}
 	for name, wantBit := range want {
 		bit, err := flagBitByName(name)
-		if err != nil || bit != wantBit {
-			t.Errorf("flagBitByName(%q) = (%d, %v), want (%d, nil)", name, bit, err, wantBit)
-		}
+		assert.NoError(t, err, "flagBitByName(%q)", name)
+		assert.Equal(t, wantBit, bit, "flagBitByName(%q)", name)
 		bit, err = flagBitByName(strings.ToLower(name))
-		if err != nil || bit != wantBit {
-			t.Errorf("flagBitByName(%q) = (%d, %v), want (%d, nil)", strings.ToLower(name), bit, err, wantBit)
-		}
+		assert.NoError(t, err, "flagBitByName(%q)", strings.ToLower(name))
+		assert.Equal(t, wantBit, bit, "flagBitByName(%q)", strings.ToLower(name))
 	}
 	for _, bad := range []string{"", "IF", "TF", "RF", "ZF\n"} {
-		if _, err := flagBitByName(bad); err == nil {
-			t.Errorf("flagBitByName(%q) succeeded, want error", bad)
-		}
+		_, err := flagBitByName(bad)
+		assert.Error(t, err, "flagBitByName(%q) succeeded, want error", bad)
 	}
 }
 
 func TestFormatWriteMemoryBytes(t *testing.T) {
 	got, err := formatWriteMemoryBytes(0x402000, []byte{0xde, 0xad, 0x01})
-	if err != nil {
-		t.Fatalf("formatWriteMemoryBytes unexpected error: %v", err)
-	}
+	require.NoError(t, err, "formatWriteMemoryBytes unexpected error")
 	const want = `-data-write-memory-bytes 0x402000 "dead01"`
-	if got != want {
-		t.Errorf("formatWriteMemoryBytes = %q, want %q", got, want)
-	}
+	assert.Equal(t, want, got, "formatWriteMemoryBytes")
 
-	if _, err := formatWriteMemoryBytes(0x402000, nil); err == nil {
-		t.Error("expected error for empty byte slice")
-	}
-	if _, err := formatWriteMemoryBytes(0x402000, slices.Repeat([]byte{0xaa}, 65)); err == nil {
-		t.Error("expected error for 65-byte slice")
-	}
-	if _, err := formatWriteMemoryBytes(0x402000, slices.Repeat([]byte{0x55}, 64)); err != nil {
-		t.Errorf("unexpected error for 64-byte slice: %v", err)
-	}
+	_, err = formatWriteMemoryBytes(0x402000, nil)
+	assert.Error(t, err, "expected error for empty byte slice")
+	_, err = formatWriteMemoryBytes(0x402000, slices.Repeat([]byte{0xaa}, 65))
+	assert.Error(t, err, "expected error for 65-byte slice")
+	_, err = formatWriteMemoryBytes(0x402000, slices.Repeat([]byte{0x55}, 64))
+	assert.NoError(t, err, "unexpected error for 64-byte slice")
 }

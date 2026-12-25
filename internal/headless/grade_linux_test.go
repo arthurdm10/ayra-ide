@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -29,9 +32,8 @@ func gradeJSON(t *testing.T, opts GradeOptions) (GradeReport, int) {
 	t.Helper()
 	out, code := grade(t, opts)
 	var r GradeReport
-	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		t.Fatalf("bad JSON: %v\n%s", err, out)
-	}
+	err := json.Unmarshal([]byte(out), &r)
+	require.NoError(t, err, "bad JSON: %v\n%s", err, out)
 	return r, code
 }
 
@@ -39,86 +41,79 @@ func gradeJSON(t *testing.T, opts GradeOptions) (GradeReport, int) {
 func onlyOK(t *testing.T) string {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(gradePrograms, "ok.s"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return filepath.Dir(writeSource(t, "ok.s", string(src)))
 }
 
 func TestRunGradeFolder(t *testing.T) {
 	r, code := gradeJSON(t, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests})
-	if code != 1 || r.Schema != 1 || r.TotalPrograms != 3 || r.PassedPrograms != 1 {
-		t.Fatalf("exit %d, %+v", code, r)
-	}
+	require.Equal(t, 1, code)
+	require.Equal(t, 1, r.Schema)
+	require.Equal(t, 3, r.TotalPrograms)
+	require.Equal(t, 1, r.PassedPrograms)
 	broken, ok, wrong := r.Programs[0], r.Programs[1], r.Programs[2]
-	if broken.File != "broken.s" || ok.File != "ok.s" || wrong.File != "wrong.asm" || wrong.Assembler != "nasm" {
-		t.Fatalf("order: %+v", r.Programs)
-	}
-	if !ok.BuildOK || ok.Passed != 2 || wrong.Passed != 1 {
-		t.Fatalf("ok %+v\nwrong %+v", ok, wrong)
-	}
-	if got := wrong.Cases[0]; got.Name != "double" || got.Diff != `stdout line 1: expected "42", got "43"` {
-		t.Fatalf("wrong case: %+v", got)
-	}
+	require.Equal(t, "broken.s", broken.File, "order: %+v", r.Programs)
+	require.Equal(t, "ok.s", ok.File, "order: %+v", r.Programs)
+	require.Equal(t, "wrong.asm", wrong.File, "order: %+v", r.Programs)
+	require.Equal(t, "nasm", wrong.Assembler, "order: %+v", r.Programs)
+	require.True(t, ok.BuildOK, "ok %+v\nwrong %+v", ok, wrong)
+	require.Equal(t, 2, ok.Passed, "ok %+v\nwrong %+v", ok, wrong)
+	require.Equal(t, 1, wrong.Passed, "ok %+v\nwrong %+v", ok, wrong)
+	got := wrong.Cases[0]
+	require.Equal(t, "double", got.Name, "wrong case")
+	require.Equal(t, `stdout line 1: expected "42", got "43"`, got.Diff, "wrong case")
 }
 
 func TestRunGradeContinuesAfterBuildFailure(t *testing.T) {
 	r, _ := gradeJSON(t, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests})
 	broken := r.Programs[0]
-	if broken.BuildOK || broken.BuildLog == "" || broken.Total != 2 || broken.Passed != 0 || broken.Cases == nil || len(broken.Cases) != 0 {
-		t.Fatalf("broken: %+v", broken)
-	}
-	if !r.Programs[1].BuildOK || len(r.Programs[2].Cases) != 2 {
-		t.Fatalf("later programs not graded: %+v", r.Programs)
-	}
+	require.False(t, broken.BuildOK, "broken: %+v", broken)
+	require.NotEmpty(t, broken.BuildLog, "broken: %+v", broken)
+	require.Equal(t, 2, broken.Total, "broken: %+v", broken)
+	require.Equal(t, 0, broken.Passed, "broken: %+v", broken)
+	require.NotNil(t, broken.Cases, "broken: %+v", broken)
+	require.Empty(t, broken.Cases, "broken: %+v", broken)
+	require.True(t, r.Programs[1].BuildOK, "later programs not graded: %+v", r.Programs)
+	require.Len(t, r.Programs[2].Cases, 2, "later programs not graded: %+v", r.Programs)
 }
 
 func TestRunGradeAllPassExitsZero(t *testing.T) {
-	if _, code := gradeJSON(t, GradeOptions{ProgramsDir: onlyOK(t), TestsDir: gradeTests}); code != 0 {
-		t.Fatalf("exit %d", code)
-	}
+	_, code := gradeJSON(t, GradeOptions{ProgramsDir: onlyOK(t), TestsDir: gradeTests})
+	require.Equal(t, 0, code, "exit")
 }
 
 func TestRunGradeTextFormat(t *testing.T) {
 	out, code := grade(t, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests, Format: "text"})
 	for _, want := range []string{"broken.s  BUILD FAILED\n  ", "ok.s  2/2  PASS\n  PASS double (", "wrong.asm  1/2  FAIL\n  FAIL double: stdout line 1: "} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q in:\n%s", want, out)
-		}
+		assert.Contains(t, out, want, "missing %q in:\n%s", want, out)
 	}
-	if code != 1 || !strings.HasSuffix(out, "\n1/3 programs passed\n") {
-		t.Fatalf("exit %d:\n%s", code, out)
-	}
+	require.Equal(t, 1, code, "exit %d:\n%s", code, out)
+	require.True(t, strings.HasSuffix(out, "\n1/3 programs passed\n"), "exit %d:\n%s", code, out)
 }
 
 func TestRunGradeDumpAddsFinalState(t *testing.T) {
 	opts := GradeOptions{ProgramsDir: onlyOK(t), TestsDir: gradeTests, Dump: true}
 	r, code := gradeJSON(t, opts)
-	if code != 0 {
-		t.Fatalf("exit %d, %+v", code, r)
-	}
+	require.Equal(t, 0, code, "exit %d, %+v", code, r)
 	for i, want := range map[int]uint64{0: 0, 1: 3} {
 		c := r.Programs[0].Cases[i]
-		if c.Final == nil || c.FinalError != "" || c.Final.StopReason != "syscall-entry" || uint64(reg(t, *c.Final, "rdi")) != want {
-			t.Fatalf("case %s: %+v", c.Name, c)
-		}
+		require.NotNil(t, c.Final, "case %s", c.Name)
+		require.Empty(t, c.FinalError, "case %s", c.Name)
+		require.Equal(t, "syscall-entry", c.Final.StopReason, "case %s", c.Name)
+		require.Equal(t, want, uint64(reg(t, *c.Final, "rdi")), "case %s", c.Name)
 	}
 	opts.Format = "text"
-	if out, _ := grade(t, opts); !strings.Contains(out, "\n    assembler: gas\n") {
-		t.Fatalf("no indented dump:\n%s", out)
-	}
+	out, _ := grade(t, opts)
+	require.Contains(t, out, "\n    assembler: gas\n", "no indented dump")
 }
 
 func TestRunGradeReportRoundTrips(t *testing.T) {
 	out, _ := grade(t, GradeOptions{ProgramsDir: gradePrograms, TestsDir: gradeTests})
 	var r GradeReport
-	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal([]byte(out), &r))
 	var again bytes.Buffer
-	if err := writeJSON(&again, r); err != nil || again.String() != out {
-		t.Fatalf("differs: %v\n%s\n%s", err, out, again.String())
-	}
+	require.NoError(t, writeJSON(&again, r))
+	require.Equal(t, out, again.String())
 }
 
 func TestRunGradeUsageErrors(t *testing.T) {
@@ -160,20 +155,12 @@ func TestRunGradeCanceledContext(t *testing.T) {
 func TestRunGradeListsEverySubmission(t *testing.T) {
 	dir := onlyOK(t)
 	target, err := filepath.Abs(filepath.Join(gradePrograms, "ok.s"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for name, to := range map[string]string{"link.s": target, "gone.s": filepath.Join(dir, "nope")} {
-		if err := os.Symlink(to, filepath.Join(dir, name)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.Symlink(to, filepath.Join(dir, name)))
 	}
-	if err := os.WriteFile(filepath.Join(dir, "UPPER.ASM"), []byte("bogus rax\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, "folder.s"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "UPPER.ASM"), []byte("bogus rax\n"), 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "folder.s"), 0o755))
 	var out, errOut bytes.Buffer
 	code := RunGrade(t.Context(), GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"}, realDeps(), &out, &errOut)
 	for _, want := range []string{"UPPER.ASM  BUILD FAILED\n", "gone.s  BUILD FAILED\n", "link.s  2/2  PASS\n", "2/4 programs passed\n"} {
@@ -181,15 +168,14 @@ func TestRunGradeListsEverySubmission(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}
 	}
-	if code != 1 || !strings.Contains(errOut.String(), "skipped folder.s") {
-		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	if assert.Equal(t, 1, code) {
+		assert.Contains(t, errOut.String(), "skipped folder.s")
 	}
 }
 
 func TestRunGradeTextShowsAssemblerError(t *testing.T) {
 	dir := filepath.Dir(writeSource(t, "bad.s", "nop\nfrobnicate %rax\n"))
 	out, _ := grade(t, GradeOptions{ProgramsDir: dir, TestsDir: gradeTests, Format: "text"})
-	if !strings.Contains(out, "bad.s:2: ") || !strings.Contains(out, "frobnicate") {
-		t.Fatalf("no error line in:\n%s", out)
-	}
+	require.Contains(t, out, "bad.s:2: ", "no error line in")
+	require.Contains(t, out, "frobnicate", "no error line in")
 }

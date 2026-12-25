@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The fixtures under testdata/listing were produced by assembling the
@@ -24,9 +27,7 @@ var nasmListings = []string{"nasm.lst", "nasm-2.15.lst"}
 func fixture(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/listing/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return string(b)
 }
 
@@ -44,9 +45,8 @@ func hexBytes(s string) []byte {
 
 func wantBytes(t *testing.T, got map[int][]byte, line int, hex string) {
 	t.Helper()
-	if want := hexBytes(hex); !slices.Equal(got[line], want) {
-		t.Errorf("line %d = % X, want % X", line, got[line], want)
-	}
+	want := hexBytes(hex)
+	assert.True(t, slices.Equal(got[line], want), "line %d = % X, want % X", line, got[line], want)
 }
 
 func TestParseListingNASM(t *testing.T) {
@@ -70,12 +70,9 @@ func TestParseListingGAS(t *testing.T) {
 	got := ParseListing(KindGAS, fixture(t, "gas.lst"), fixture(t, "gas.s"))
 	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
 	wantBytes(t, got, 8, "B8 3C 00 00 00")
-	if want := []byte("012345678901234567890123456789"); !slices.Equal(got[9], want) {
-		t.Errorf("line 9 = %q, want the 30 ascii bytes %q", got[9], want)
-	}
-	if len(got[3]) != 40 {
-		t.Errorf("line 3 has %d bytes, want 40 (continuation rows joined)", len(got[3]))
-	}
+	want := []byte("012345678901234567890123456789")
+	assert.True(t, slices.Equal(got[9], want), "line 9 = %q, want the 30 ascii bytes %q", got[9], want)
+	assert.Len(t, got[3], 40, "line 3 has %d bytes, want 40 (continuation rows joined)", len(got[3]))
 	wantBytes(t, got, 11, "0F 05")
 }
 
@@ -86,9 +83,8 @@ func TestParseListingMacroBytesGoToInvocation(t *testing.T) {
 			got := ParseListing(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
 			wantBytes(t, got, 15, "B8 3C 00 00 00 BF 00 00 00 00 0F 05")
 			for _, line := range []int{2, 3, 4} {
-				if b, ok := got[line]; ok {
-					t.Errorf("macro definition line %d has bytes % X, want none", line, b)
-				}
+				b, ok := got[line]
+				assert.False(t, ok, "macro definition line %d has bytes % X, want none", line, b)
 			}
 		})
 	}
@@ -100,14 +96,13 @@ func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 	parsed := map[string]map[int][]byte{"gas.lst": ParseListing(KindGAS, fixture(t, "gas.lst"), gasSrc)}
 	for _, lst := range nasmListings {
 		parsed[lst] = ParseListing(KindNASM, fixture(t, lst), nasmSrc)
-		if _, ok := parsed[lst][14]; ok {
-			t.Errorf("%s: %%include line 14 has bytes", lst)
-		}
+		_, ok := parsed[lst][14]
+		assert.False(t, ok, "%s: %%include line 14 has bytes", lst)
 	}
 	for name, m := range parsed {
 		for line, b := range m {
-			if slices.Equal(b, []byte{0x90}) || slices.Equal(b, hexBytes("B8 07 00 00 00")) {
-				t.Errorf("%s line %d = % X, which belongs to the included file", name, line, b)
+			if assert.False(t, slices.Equal(b, []byte{0x90}), "%s line %d = % X, which belongs to the included file", name, line, b) {
+				assert.False(t, slices.Equal(b, hexBytes("B8 07 00 00 00")), "%s line %d = % X, which belongs to the included file", name, line, b)
 			}
 		}
 	}
@@ -124,13 +119,11 @@ func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 func TestParseListingEmpty(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{KindNASM, KindGAS} {
-		if got := ParseListing(kind, "", "ret\n"); got == nil || len(got) != 0 {
-			t.Errorf("%s: empty listing = %v, want an empty map", kind, got)
-		}
+		got := ParseListing(kind, "", "ret\n")
+		assert.NotNil(t, got, "%s", kind)
+		assert.Empty(t, got, "%s", kind)
 		junk := "     1 0000\n   7 0000 48BF88\nabc\n\n     3 00000000 48B\n   9      zz\n"
-		if got := ParseListing(kind, junk, "ret\n"); len(got) != 0 {
-			t.Errorf("%s: truncated rows produced %v", kind, got)
-		}
+		assert.Empty(t, ParseListing(kind, junk, "ret\n"), "%s: truncated rows produced", kind)
 	}
 }
 

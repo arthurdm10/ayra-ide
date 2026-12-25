@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"debug/elf"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func flagsFromBits(zf, cf, sf, of, pf bool) []FlagEntry {
@@ -75,18 +78,14 @@ func TestExplainBranch(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			info, ok := ExplainBranch(tc.inst, tc.flags, tc.regs)
-			if ok != tc.wantOK {
-				t.Fatalf("ok = %v, want %v (info=%+v)", ok, tc.wantOK, info)
-			}
+			require.Equal(t, tc.wantOK, ok, "ok = %v, want %v (info=%+v)", ok, tc.wantOK, info)
 			if !ok {
 				return
 			}
-			if info.Mnemonic != tc.wantMnem || info.Taken != tc.wantTaken {
-				t.Errorf("got %+v, want mnem=%s taken=%v", info, tc.wantMnem, tc.wantTaken)
-			}
-			if info.Condition == "" || info.FlagState == "" {
-				t.Errorf("missing condition/flagState in %+v", info)
-			}
+			assert.Equal(t, tc.wantMnem, info.Mnemonic)
+			assert.Equal(t, tc.wantTaken, info.Taken)
+			assert.NotEmpty(t, info.Condition, "missing condition/flagState in")
+			assert.NotEmpty(t, info.FlagState, "missing condition/flagState in")
 		})
 	}
 }
@@ -97,34 +96,22 @@ func TestParseMemoryRegionsWithGaps(t *testing.T) {
 	t.Run("full block", func(t *testing.T) {
 		line := `^done,memory=[{begin="0x400000",offset="0x0000000000000000",end="0x400004",contents="7f454c46"}]`
 		reg, err := parseMemoryRegion(line, 0x400000, 4)
-		if err != nil {
-			t.Fatalf("parseMemoryRegion: %v", err)
-		}
-		if !bytes.Equal(reg.Data, []byte("\x7fELF")) {
-			t.Fatalf("Data = %x, want 7f454c46", reg.Data)
-		}
+		require.NoError(t, err, "parseMemoryRegion")
+		require.True(t, bytes.Equal(reg.Data, []byte("\x7fELF")), "Data = %x, want 7f454c46", reg.Data)
 		for i, v := range reg.Valid {
-			if !v {
-				t.Fatalf("Valid[%d] = false, want true", i)
-			}
+			require.True(t, v, "Valid[%d] = false, want true", i)
 		}
 	})
 
 	t.Run("partial block with leading gap", func(t *testing.T) {
 		line := `^done,memory=[{begin="0x3ffff0",offset="0x0000000000000010",end="0x400010",contents="7f454c46020101000000000000000000"}]`
 		reg, err := parseMemoryRegion(line, 0x3ffff0, 32)
-		if err != nil {
-			t.Fatalf("parseMemoryRegion: %v", err)
-		}
+		require.NoError(t, err, "parseMemoryRegion")
 		for i := range 16 {
-			if reg.Valid[i] {
-				t.Fatalf("Valid[%d] = true, want false", i)
-			}
+			require.False(t, reg.Valid[i], "Valid[%d] = true, want false", i)
 		}
 		for i := 16; i < 32; i++ {
-			if !reg.Valid[i] {
-				t.Fatalf("Valid[%d] = false, want true", i)
-			}
+			require.True(t, reg.Valid[i], "Valid[%d] = false, want true", i)
 		}
 		if !bytes.Equal(reg.Data[16:20], []byte("\x7fELF")) {
 			t.Fatalf("Data[16:20] = %x, want 7f454c46", reg.Data[16:20])
@@ -134,14 +121,10 @@ func TestParseMemoryRegionsWithGaps(t *testing.T) {
 	t.Run("disjoint blocks with middle gap", func(t *testing.T) {
 		line := `^done,memory=[{offset="0x0",contents="aabb"},{offset="0x4",contents="ccdd"}]`
 		reg, err := parseMemoryRegion(line, 0x1000, 6)
-		if err != nil {
-			t.Fatalf("parseMemoryRegion: %v", err)
-		}
+		require.NoError(t, err, "parseMemoryRegion")
 		wantValid := []bool{true, true, false, false, true, true}
 		for i, want := range wantValid {
-			if reg.Valid[i] != want {
-				t.Errorf("Valid[%d] = %v, want %v", i, reg.Valid[i], want)
-			}
+			assert.Equal(t, want, reg.Valid[i], "Valid[%d]", i)
 		}
 		if reg.Data[0] != 0xaa || reg.Data[1] != 0xbb || reg.Data[4] != 0xcc || reg.Data[5] != 0xdd {
 			t.Errorf("unexpected Data: %x", reg.Data)
@@ -169,21 +152,15 @@ func TestELFSymbolResolve(t *testing.T) {
 	}
 	es.applyBias(0x555555555000)
 
-	if got := es.resolve(0x555555555040); got != "helper" {
-		t.Errorf("resolve(helper) = %q, want helper", got)
-	}
-	if got := es.resolve(0x555555555005); got != "_start+0x5" {
-		t.Errorf("resolve(_start+0x5) = %q, want _start+0x5", got)
-	}
-	if got := es.resolve(1); got != "" {
-		t.Errorf("resolve(1) = %q, want empty", got)
-	}
-	if got := es.resolve(0x7fffffffde00); got != "" {
-		t.Errorf("resolve(stack) = %q, want empty", got)
-	}
-	if addr, ok := es.lookup("counter"); !ok || addr != 0x555555556000 {
-		t.Errorf("lookup(counter) = (0x%x, %v), want (0x555555556000, true)", addr, ok)
-	}
+	got := es.resolve(0x555555555040)
+	assert.Equal(t, "helper", got, "resolve(helper) = %q, want helper", got)
+	got = es.resolve(0x555555555005)
+	assert.Equal(t, "_start+0x5", got, "resolve(_start+0x5) = %q, want _start+0x5", got)
+	assert.Empty(t, es.resolve(1), "resolve(1)")
+	assert.Empty(t, es.resolve(0x7fffffffde00), "resolve(stack)")
+	addr, ok := es.lookup("counter")
+	assert.True(t, ok, "lookup(counter) = (0x%x, %v), want (0x555555556000, true)", addr, ok)
+	assert.Equal(t, uint64(0x555555556000), addr, "lookup(counter) = (0x%x, %v), want (0x555555556000, true)", addr, ok)
 	_ = elf.ET_DYN
 }
 
@@ -198,19 +175,14 @@ func TestELFSymbolsUnbiasedAndUnderflowGuard(t *testing.T) {
 		byName: map[string]uint64{"_start": 0x1000},
 	}
 
-	if got := es.resolve(0x1000); got != "" {
-		t.Errorf("unbiased resolve(0x1000) = %q, want empty", got)
-	}
-	if addr, ok := es.lookup("_start"); ok || addr != 0 {
-		t.Errorf("unbiased lookup(_start) = (0x%x, %v), want (0, false)", addr, ok)
-	}
+	assert.Empty(t, es.resolve(0x1000), "unbiased resolve(0x1000)")
+	addr, ok := es.lookup("_start")
+	assert.False(t, ok, "unbiased lookup(_start) = (0x%x, %v), want (0, false)", addr, ok)
+	assert.Zero(t, addr, "unbiased lookup(_start) = (0x%x, %v), want (0, false)", addr, ok)
 
 	// Underflow runtimeEntry < entry must be ignored.
 	es.applyBias(0x500)
-	if _, ok := es.loadBias(); ok {
-		t.Fatal("applyBias(0x500) should ignore runtimeEntry < entry")
-	}
-	if got := es.resolve(0x1000); got != "" {
-		t.Errorf("after rejected underflow resolve(0x1000) = %q, want empty", got)
-	}
+	_, ok = es.loadBias()
+	require.False(t, ok, "applyBias(0x500) should ignore runtimeEntry < entry")
+	assert.Empty(t, es.resolve(0x1000), "after rejected underflow resolve(0x1000)")
 }

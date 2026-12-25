@@ -3,6 +3,8 @@ package tutorial
 import (
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestEvaluate(t *testing.T) {
@@ -107,9 +109,7 @@ func TestEvaluate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Evaluate(step, tc.in, tc.passed)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("got %v, want %v", got, tc.want)
-			}
+			require.True(t, slices.Equal(got, tc.want), "got %v, want %v", got, tc.want)
 		})
 	}
 }
@@ -126,7 +126,5 @@ func TestExprs(t *testing.T) {
 	in := Inputs{EntryFile: "main.s", Text: map[string]string{"main.s": src}, Stopped: true, StopDoc: "main.s", StopLine: 3}
 	got := Exprs(step, in, nil, "p1")
 	want := []string{"$rcx == 0", "$rax == 1", "$rbx"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("Exprs = %v, want %v", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "Exprs = %v, want %v", got, want)
 }

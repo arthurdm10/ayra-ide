@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const cfgSrc = `.intel_syntax noprefix
@@ -31,18 +34,14 @@ f:
 func controlFlow(t *testing.T, d *Disassembly, info *ELFInfo, insn int) *CFG {
 	t.Helper()
 	g, err := ControlFlow(t.Context(), d, info, insn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return g
 }
 
 func findAddr(t *testing.T, d *Disassembly, addr uint64) int {
 	t.Helper()
 	i, ok := d.Find(addr, -1)
-	if !ok {
-		t.Fatalf("no instruction at %#x", addr)
-	}
+	require.True(t, ok, "no instruction at %#x", addr)
 	return i
 }
 
@@ -67,9 +66,7 @@ func TestControlFlowBuild(t *testing.T) {
 					checkDump(t, controlFlow(t, d, info, 0), tc.start)
 					g := controlFlow(t, d, info, len(d.Insns)-1) // f's ret
 					checkDump(t, g, tc.f)
-					if g.Name != wantName {
-						t.Errorf("name = %q, want %q", g.Name, wantName)
-					}
+					assert.Equal(t, wantName, g.Name)
 				}
 			}
 		})
@@ -78,9 +75,7 @@ func TestControlFlowBuild(t *testing.T) {
 
 func TestClassifyAgreesWithObjdump(t *testing.T) {
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	d := disasm(t, exe, DisasmOptions{Syntax: "intel"})
 	info := readELF(t, exe)
 	mode := 64
@@ -106,16 +101,12 @@ func buildC(t *testing.T, src string, flags ...string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	c, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p")
-	if err := os.WriteFile(c, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(c, []byte(src), 0o644))
 	ctx := context.Background()
-	if out, err := exec.CommandContext(ctx, "gcc", append(flags, c, "-o", exe)...).CombinedOutput(); err != nil {
-		t.Fatalf("gcc: %v: %s", err, out)
-	}
-	if out, err := exec.CommandContext(ctx, "strip", "-o", exe+".stripped", exe).CombinedOutput(); err != nil {
-		t.Fatalf("strip: %v: %s", err, out)
-	}
+	out, err := exec.CommandContext(ctx, "gcc", append(flags, c, "-o", exe)...).CombinedOutput()
+	require.NoError(t, err, "gcc: %v: %s", err, out)
+	out, err = exec.CommandContext(ctx, "strip", "-o", exe+".stripped", exe).CombinedOutput()
+	require.NoError(t, err, "strip: %v: %s", err, out)
 	return exe, exe + ".stripped"
 }
 
@@ -141,12 +132,9 @@ int main(int argc, char **argv) {
 			want := lookup(t, readELF(t, exe), "main").Addr
 			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
 			got, ok := InferredMain(d, info)
-			if !ok || got != want {
-				t.Fatalf("InferredMain = %#x, %v, want %#x", got, ok, want)
-			}
-			if g := controlFlow(t, d, info, findAddr(t, d, want)); g.Name != "main (inferred)" {
-				t.Errorf("name = %q", g.Name)
-			}
+			require.True(t, ok, "InferredMain = %#x, %v, want %#x", got, ok, want)
+			require.Equal(t, want, got, "InferredMain = %#x, %v, want %#x", got, ok, want)
+			assert.Equal(t, "main (inferred)", controlFlow(t, d, info, findAddr(t, d, want)).Name)
 		})
 	}
 }
@@ -193,8 +181,9 @@ int main(int argc, char **argv) { pick(argc); return 0; }
 		}
 	}
 	for _, b := range detached {
-		if got := controlFlow(t, d, info, b.Last); dump(got) != dump(g) || got.Name != g.Name {
-			t.Errorf("from %d: %q %s", b.Last, got.Name, dump(got))
+		got := controlFlow(t, d, info, b.Last)
+		if assert.Equal(t, dump(g), dump(got), "from %d", b.Last) {
+			assert.Equal(t, g.Name, got.Name, "from %d", b.Last)
 		}
 	}
 	if !slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == "indirect jump: targets unknown" }) {

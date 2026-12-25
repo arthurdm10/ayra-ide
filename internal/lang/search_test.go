@@ -3,6 +3,9 @@ package lang_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -10,26 +13,24 @@ func TestFindMatchesBasicAndCase(t *testing.T) {
 	t.Parallel()
 
 	matches, err := lang.FindMatches("aaaa", "aa", lang.SearchOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 2 || matches[0].Start != 0 || matches[0].End != 2 || matches[1].Start != 2 || matches[1].End != 4 {
-		t.Fatalf("non-overlapping matches = %+v", matches)
-	}
+	require.NoError(t, err)
+	require.Len(t, matches, 2, "non-overlapping matches")
+	require.Equal(t, 0, matches[0].Start, "non-overlapping matches")
+	require.Equal(t, 2, matches[0].End, "non-overlapping matches")
+	require.Equal(t, 2, matches[1].Start, "non-overlapping matches")
+	require.Equal(t, 4, matches[1].End, "non-overlapping matches")
 
 	mInsens, err := lang.FindMatches("MOV mov Mov", "mov", lang.SearchOptions{CaseSensitive: false})
-	if err != nil || len(mInsens) != 3 {
-		t.Fatalf("case-insensitive = %+v (err=%v), want 3", mInsens, err)
-	}
+	require.NoError(t, err)
+	require.Len(t, mInsens, 3)
 	mSens, err := lang.FindMatches("MOV mov Mov", "mov", lang.SearchOptions{CaseSensitive: true})
-	if err != nil || len(mSens) != 1 || mSens[0].Start != 4 {
-		t.Fatalf("case-sensitive = %+v (err=%v), want 1 at 4", mSens, err)
-	}
+	require.NoError(t, err)
+	require.Len(t, mSens, 1)
+	require.Equal(t, 4, mSens[0].Start)
 
 	empty, err := lang.FindMatches("hello", "", lang.SearchOptions{})
-	if err != nil || len(empty) != 0 {
-		t.Fatalf("empty query = %+v (err=%v), want nil, nil", empty, err)
-	}
+	require.NoError(t, err, "empty query")
+	require.Empty(t, empty, "empty query")
 }
 
 func TestFindMatchesWholeWord(t *testing.T) {
@@ -37,14 +38,10 @@ func TestFindMatchesWholeWord(t *testing.T) {
 
 	src := "mov rax, 1\nmov %rax, %rbx\nmy_rax:\nrax2:\n"
 	matches, err := lang.FindMatches(src, "rax", lang.SearchOptions{WholeWord: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 2 {
-		t.Fatalf("whole-word matches = %+v, want 2", matches)
-	}
-	if matches[0].Line != 1 || matches[1].Line != 2 {
-		t.Errorf("match lines = %d, %d; want 1, 2", matches[0].Line, matches[1].Line)
+	require.NoError(t, err)
+	require.Len(t, matches, 2, "whole-word matches")
+	if assert.Equal(t, 1, matches[0].Line, "match lines") {
+		assert.Equal(t, 2, matches[1].Line, "match lines")
 	}
 }
 
@@ -52,21 +49,15 @@ func TestFindMatchesRegexAndInvalid(t *testing.T) {
 	t.Parallel()
 
 	matches, err := lang.FindMatches("mov rax, rbx", `r(ax|bx)`, lang.SearchOptions{Regex: true})
-	if err != nil || len(matches) != 2 {
-		t.Fatalf("regex matches = %+v (err=%v), want 2", matches, err)
-	}
+	require.NoError(t, err, "regex matches")
+	require.Len(t, matches, 2, "regex matches")
 
-	if _, err := lang.FindMatches("abc", "[unclosed", lang.SearchOptions{Regex: true}); err == nil {
-		t.Fatal("expected error for invalid regex")
-	}
+	_, err = lang.FindMatches("abc", "[unclosed", lang.SearchOptions{Regex: true})
+	require.Error(t, err, "expected error for invalid regex")
 
 	zw, err := lang.FindMatches("a\nb\n", "^", lang.SearchOptions{Regex: true})
-	if err != nil {
-		t.Fatalf("zero-width regex err = %v", err)
-	}
-	if len(zw) > 4 {
-		t.Fatalf("zero-width regex returned too many matches: %d", len(zw))
-	}
+	require.NoError(t, err, "zero-width regex err")
+	require.LessOrEqual(t, len(zw), 4, "zero-width regex returned too many matches")
 }
 
 func TestFindMatchesUTF8RuneOffsets(t *testing.T) {
@@ -75,17 +66,11 @@ func TestFindMatchesUTF8RuneOffsets(t *testing.T) {
 	src := "# héllo 世界\nmov rax, 1\n"
 	runes := []rune(src)
 	matches, err := lang.FindMatches(src, "rax", lang.SearchOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(matches) != 1 {
-		t.Fatalf("got %d matches, want 1", len(matches))
-	}
+	require.NoError(t, err)
+	require.Len(t, matches, 1, "got %d matches, want 1", len(matches))
 	m := matches[0]
-	if got := string(runes[m.Start:m.End]); got != "rax" {
-		t.Errorf("rune slice = %q, want rax (offsets %d..%d)", got, m.Start, m.End)
-	}
-	if m.Line != 2 || m.Col != 5 {
-		t.Errorf("pos = %d:%d, want 2:5", m.Line, m.Col)
-	}
+	got := string(runes[m.Start:m.End])
+	assert.Equal(t, "rax", got, "rune slice = %q, want rax (offsets %d..%d)", got, m.Start, m.End)
+	assert.Equal(t, 2, m.Line)
+	assert.Equal(t, 5, m.Col)
 }

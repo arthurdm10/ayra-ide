@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"strings"
 	"testing"
 
 	"asm-ide/internal/app"
@@ -12,6 +11,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func openPalette(ts *testShell) {
@@ -31,18 +32,15 @@ func runInPalette(ts *testShell, query string) {
 	ts.press(key.NameReturn, 0)
 	ts.frame()
 	ts.frame()
-	if ts.shell.palette.IsOpen() {
-		ts.t.Fatalf("palette still open after running %q", query)
-	}
+	require.False(ts.t, ts.shell.palette.IsOpen(), "palette still open after running %q", query)
 }
 
 func TestPaletteListsEveryCommand(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.focus(ts.shell.editor)
 	openPalette(ts)
-	if got, want := len(ts.shell.palette.matches), len(app.Commands()); got != want {
-		t.Errorf("palette rows = %d, want %d (every command)", got, want)
-	}
+	got, want := len(ts.shell.palette.matches), len(app.Commands())
+	assert.Equal(t, want, got, "palette rows = %d, want %d (every command)", got, want)
 }
 
 func TestPaletteRunsCommand(t *testing.T) {
@@ -51,22 +49,16 @@ func TestPaletteRunsCommand(t *testing.T) {
 	ts.focus(s.editor)
 
 	runInPalette(ts, "zoom in")
-	if got := ts.scale(); got < 1.09 || got > 1.11 {
-		t.Errorf("UIScale after palette Zoom In = %v, want 1.1", got)
-	}
-	if !ts.focused(s.editor) {
-		t.Error("editor lost focus after a command that does not move focus")
-	}
+	got := ts.scale()
+	assert.GreaterOrEqual(t, got, float32(1.09), "UIScale after palette Zoom In")
+	assert.LessOrEqual(t, got, float32(1.11), "UIScale after palette Zoom In")
+	assert.True(t, ts.focused(s.editor), "editor lost focus after a command that does not move focus")
 
 	runInPalette(ts, "focus memory")
-	if !ts.focused(&s.subFocus) {
-		t.Error(`palette "focus memory" did not focus the Inspector`)
-	}
+	assert.True(t, ts.focused(&s.subFocus), `palette "focus memory" did not focus the Inspector`)
 
 	runInPalette(ts, "find in file")
-	if !ts.focused(&s.findBar.findInput) {
-		t.Error(`palette "find in file" did not focus the find input`)
-	}
+	assert.True(t, ts.focused(&s.findBar.findInput), `palette "find in file" did not focus the find input`)
 
 	before := ts.scale()
 	openPalette(ts)
@@ -74,12 +66,8 @@ func TestPaletteRunsCommand(t *testing.T) {
 	ts.frame()
 	ts.press(key.NameEscape, 0)
 	ts.frame()
-	if s.palette.IsOpen() {
-		t.Error("Escape did not close the palette")
-	}
-	if ts.scale() != before {
-		t.Error("Escape ran the highlighted command")
-	}
+	assert.False(t, s.palette.IsOpen(), "Escape did not close the palette")
+	assert.Equal(t, before, ts.scale(), "Escape ran the highlighted command")
 }
 
 func TestPaletteArrowKeysMoveSelection(t *testing.T) {
@@ -88,15 +76,11 @@ func TestPaletteArrowKeysMoveSelection(t *testing.T) {
 	p := ts.shell.palette
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NameDownArrow, 0)
-	if p.selected != 2 {
-		t.Errorf("selected after two Down = %d, want 2", p.selected)
-	}
+	assert.Equal(t, 2, p.selected, "selected after two Down")
 	for range 3 {
 		ts.press(key.NameUpArrow, 0)
 	}
-	if p.selected != 0 {
-		t.Errorf("selected after Up past the top = %d, want clamped 0", p.selected)
-	}
+	assert.Equal(t, 0, p.selected, "selected after Up past the top = %d, want clamped 0", p.selected)
 }
 
 func TestPaletteBlocksOtherShortcuts(t *testing.T) {
@@ -104,9 +88,7 @@ func TestPaletteBlocksOtherShortcuts(t *testing.T) {
 	ts.focus(ts.shell.editor)
 	openPalette(ts)
 	ts.press(key.NameF9, 0)
-	if ts.ctrl.HasBreakpoint(ts.ctrl.Snapshot().ActiveTabID, 0) {
-		t.Error("F9 toggled a breakpoint while the palette was open")
-	}
+	assert.False(t, ts.ctrl.HasBreakpoint(ts.ctrl.Snapshot().ActiveTabID, 0), "F9 toggled a breakpoint while the palette was open")
 }
 
 func TestTabNextPrevWrap(t *testing.T) {
@@ -116,9 +98,7 @@ func TestTabNextPrevWrap(t *testing.T) {
 	ts.ctrl.NewScratchTab("")
 	ts.frame()
 	tabs := ts.ctrl.Snapshot().Tabs
-	if len(tabs) != 3 {
-		t.Fatalf("tabs = %d, want 3", len(tabs))
-	}
+	require.Len(t, tabs, 3)
 	active := func() string { return ts.ctrl.Snapshot().ActiveTabID }
 	if active() != tabs[2].ID {
 		t.Fatalf("active tab = %q, want the last tab", active())
@@ -143,9 +123,7 @@ func TestEveryCommandHasHandler(t *testing.T) {
 			gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
 			ts.shell.dispatch(gtx, c.ID, ts.ctrl.Snapshot())
 			for _, ln := range ts.ctrl.Snapshot().Logs {
-				if strings.Contains(ln, "no handler for command") {
-					t.Fatalf("dispatch has no handler for %s: %s", c.ID, ln)
-				}
+				require.NotContains(t, ln, "no handler for command", "dispatch has no handler for %s", c.ID)
 			}
 		})
 	}
@@ -158,14 +136,11 @@ func TestToolbarButtonsRouteThroughDispatch(t *testing.T) {
 
 	s.btnClearLogs.Click()
 	ts.frame()
-	if n := len(ts.ctrl.Snapshot().Logs); n != 0 {
-		t.Errorf("Clear button left %d log lines", n)
-	}
+	n := len(ts.ctrl.Snapshot().Logs)
+	assert.Equal(t, 0, n, "Clear button left %d log lines", n)
 	s.btnConsoleMode.Click()
 	ts.frame()
-	if !s.gdbConsoleMode {
-		t.Error("GDB console mode button did not toggle the mode")
-	}
+	assert.True(t, s.gdbConsoleMode, "GDB console mode button did not toggle the mode")
 
 	// The assembler button cycles exactly once per click.
 	two := app.NewController(config.DefaultConfig(), "", "",
@@ -185,9 +160,7 @@ func TestToolbarButtonsRouteThroughDispatch(t *testing.T) {
 	before := two.Snapshot().Assembler
 	shell.btnAsm.Click()
 	frame()
-	if after := two.Snapshot().Assembler; after == before {
-		t.Errorf("assembler button left the assembler at %v", before)
-	}
+	assert.NotEqual(t, before, two.Snapshot().Assembler, "assembler button left the assembler at")
 }
 
 func TestPaletteOpenResetsScroll(t *testing.T) {
@@ -197,16 +170,13 @@ func TestPaletteOpenResetsScroll(t *testing.T) {
 
 	p.list.ScrollTo(10)
 	ts.frame()
-	if p.list.Position.First == 0 {
-		t.Fatalf("expected scrolled palette list before reopen, got First=0")
-	}
+	require.NotEqual(t, 0, p.list.Position.First, "expected scrolled palette list before reopen, got First=0")
 
 	p.Close()
 	p.Open()
 	ts.frame()
-	if p.selected != 0 || p.list.Position.First != 0 {
-		t.Fatalf("Open() did not reset selection/scroll: selected=%d First=%d", p.selected, p.list.Position.First)
-	}
+	require.Equal(t, 0, p.selected, "Open() did not reset selection/scroll")
+	require.Equal(t, 0, p.list.Position.First, "Open() did not reset selection/scroll")
 }
 
 func TestPaletteSameFrameEditAndEnterPicksNewMatch(t *testing.T) {
@@ -221,10 +191,8 @@ func TestPaletteSameFrameEditAndEnterPicksNewMatch(t *testing.T) {
 	)
 	ts.frame()
 	ts.frame()
-	if s.palette.IsOpen() {
-		t.Fatal("palette still open after EditEvent + Return")
-	}
-	if got := ts.scale(); got < 0.89 || got > 0.91 {
-		t.Fatalf("UIScale after same-frame 'zoom out' + Enter = %v, want 0.9", got)
-	}
+	require.False(t, s.palette.IsOpen(), "palette still open after EditEvent + Return")
+	got := ts.scale()
+	require.GreaterOrEqual(t, got, float32(0.89), "UIScale after same-frame 'zoom out' + Enter")
+	require.LessOrEqual(t, got, float32(0.91), "UIScale after same-frame 'zoom out' + Enter")
 }

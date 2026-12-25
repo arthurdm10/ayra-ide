@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/pty"
 	"asm-ide/internal/toolchain"
 )
@@ -39,27 +42,15 @@ func TestGASBackendBuildAndRun(t *testing.T) {
 		}
 		t.Fatalf("GASBackend.Build failed: %v\nlog:\n%s", err, logText)
 	}
-	if br.Assembler != toolchain.KindGAS {
-		t.Fatalf("expected assembler %q, got %q", toolchain.KindGAS, br.Assembler)
-	}
-	if br.BinarySize <= 0 {
-		t.Fatalf("expected positive ELF binary size, got %d", br.BinarySize)
-	}
+	require.Equal(t, toolchain.KindGAS, br.Assembler, "expected assembler")
+	require.Positive(t, br.BinarySize, "expected positive ELF binary size")
 
 	rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if rr.TimedOut {
-		t.Fatalf("binary unexpectedly timed out")
-	}
+	require.NoError(t, err, "Run failed")
+	require.False(t, rr.TimedOut, "binary unexpectedly timed out")
 	const wantStdout = "Hello from x86-64 Assembly!\n"
-	if rr.Stdout != wantStdout {
-		t.Fatalf("unexpected stdout: got %q, want %q", rr.Stdout, wantStdout)
-	}
-	if rr.ExitCode != 15 {
-		t.Fatalf("expected exit code 15, got %d", rr.ExitCode)
-	}
+	require.Equal(t, wantStdout, rr.Stdout, "unexpected stdout")
+	require.Equal(t, 15, rr.ExitCode, "expected exit code 15")
 }
 
 func TestNASMBackendBuildAndRun(t *testing.T) {
@@ -83,18 +74,10 @@ func TestNASMBackendBuildAndRun(t *testing.T) {
 	}
 
 	rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if rr.TimedOut {
-		t.Fatalf("binary unexpectedly timed out")
-	}
-	if rr.Stdout != "Hello from x86-64 Assembly!\n" {
-		t.Fatalf("unexpected stdout: %q", rr.Stdout)
-	}
-	if rr.ExitCode != 15 {
-		t.Fatalf("expected exit code 15, got %d", rr.ExitCode)
-	}
+	require.NoError(t, err, "Run failed")
+	require.False(t, rr.TimedOut, "binary unexpectedly timed out")
+	require.Equal(t, "Hello from x86-64 Assembly!\n", rr.Stdout, "unexpected stdout")
+	require.Equal(t, 15, rr.ExitCode, "expected exit code 15")
 }
 
 func TestGASBackendBuildErrorCleansUpWorkDir(t *testing.T) {
@@ -112,15 +95,10 @@ func TestGASBackendBuildErrorCleansUpWorkDir(t *testing.T) {
 		}
 		t.Fatalf("expected build error for invalid assembly, got nil")
 	}
-	if br == nil || br.BuildLog == "" {
-		t.Fatalf("expected non-empty BuildLog on assembly error, got %+v", br)
-	}
-	if br.WorkDir != "" {
-		t.Fatalf("expected WorkDir cleared after failed build, got WorkDir=%q", br.WorkDir)
-	}
-	if br.SourcePath == "" {
-		t.Fatalf("expected SourcePath retained after failed build so diagnostics can map to the source tab")
-	}
+	require.NotNil(t, br, "expected non-empty BuildLog on assembly error")
+	require.NotEmpty(t, br.BuildLog, "expected non-empty BuildLog on assembly error")
+	require.Empty(t, br.WorkDir, "expected WorkDir cleared after failed build, got WorkDir")
+	require.NotEmpty(t, br.SourcePath, "expected SourcePath retained after failed build so diagnostics can map to the source tab")
 }
 
 func TestRunTimeoutAndParentCancel(t *testing.T) {
@@ -135,21 +113,13 @@ func TestRunTimeoutAndParentCancel(t *testing.T) {
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		t.Fatalf("build infinite-loop fixture failed: %v", err)
-	}
+	require.NoError(t, err, "build infinite-loop fixture failed")
 
 	t.Run("timeout", func(t *testing.T) {
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 150*time.Millisecond)
-		if err != nil {
-			t.Fatalf("Run returned unexpected error on timeout: %v", err)
-		}
-		if !rr.TimedOut {
-			t.Fatalf("expected TimedOut=true, got %+v", rr)
-		}
-		if rr.ExitCode != -1 {
-			t.Fatalf("expected ExitCode=-1 on timeout, got %d", rr.ExitCode)
-		}
+		require.NoError(t, err, "Run returned unexpected error on timeout")
+		require.True(t, rr.TimedOut, "expected TimedOut=true, got %+v", rr)
+		require.Equal(t, -1, rr.ExitCode, "expected ExitCode=-1 on timeout")
 	})
 
 	t.Run("parent_cancel", func(t *testing.T) {
@@ -157,9 +127,7 @@ func TestRunTimeoutAndParentCancel(t *testing.T) {
 		time.AfterFunc(80*time.Millisecond, cancel)
 
 		_, err := toolchain.Run(parent, br.BinaryPath, 5*time.Second)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled on parent cancellation, got %v", err)
-		}
+		require.ErrorIs(t, err, context.Canceled, "expected context.Canceled on parent cancellation")
 	})
 }
 
@@ -171,9 +139,8 @@ func TestNewLinuxBackends(t *testing.T) {
 		}
 	}
 	if (toolchain.ClangBackend{}).Available() {
-		if last := backends[len(backends)-1].Kind(); last != toolchain.KindClang {
-			t.Fatalf("last backend = %q, want clang: it is never a default", last)
-		}
+		last := backends[len(backends)-1].Kind()
+		require.Equal(t, toolchain.KindClang, last, "last backend = %q, want clang: it is never a default", last)
 	}
 }
 
@@ -196,9 +163,9 @@ func TestBuildKeepsUnsavedSource(t *testing.T) {
 					t.Fatalf("Build: %v\nlog:\n%s", err, buildLog(br))
 				}
 				t.Cleanup(func() { _ = br.Cleanup() })
-				if got, err := os.ReadFile(br.SourcePath); err != nil || string(got) != src {
-					t.Errorf("source after the build = %q, %v, want %q", got, err, src)
-				}
+				got, err := os.ReadFile(br.SourcePath)
+				assert.NoError(t, err, "source after the build = %q", got)
+				assert.Equal(t, src, string(got), "source after the build = %q", got)
 			})
 		}
 	}
@@ -226,9 +193,7 @@ func TestClangBackendBuildAndRun(t *testing.T) {
 	libc, _ := toolchain.TemplateByID("gas-main")
 	onDisk := func(name, src string) string {
 		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
 		return path
 	}
 	tests := []struct {
@@ -246,16 +211,13 @@ func TestClangBackendBuildAndRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			br := buildClang(t, tt.req)
-			if br.Assembler != toolchain.KindClang || br.ListingPath != "" {
-				t.Errorf("Assembler = %q, ListingPath = %q, want clang and no listing", br.Assembler, br.ListingPath)
-			}
+			assert.Equal(t, toolchain.KindClang, br.Assembler)
+			assert.Empty(t, br.ListingPath)
 			rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if rr.TimedOut || rr.ExitCode != tt.wantExit || rr.Stdout != "Hello from x86-64 Assembly!\n" {
-				t.Fatalf("got %+v, want exit code %d and the greeting", rr, tt.wantExit)
-			}
+			require.NoError(t, err)
+			require.False(t, rr.TimedOut, "got %+v, want exit code %d and the greeting", rr, tt.wantExit)
+			require.Equal(t, tt.wantExit, rr.ExitCode, "got %+v, want exit code %d and the greeting", rr, tt.wantExit)
+			require.Equal(t, "Hello from x86-64 Assembly!\n", rr.Stdout, "got %+v, want exit code %d and the greeting", rr, tt.wantExit)
 		})
 	}
 }
@@ -270,18 +232,16 @@ func TestClangBuildError(t *testing.T) {
 		_ = br.Cleanup()
 		t.Fatal("Build accepted an unknown instruction")
 	}
-	if br == nil || br.WorkDir != "" {
-		t.Fatalf("got %+v, want a result with an empty WorkDir", br)
-	}
+	require.NotNil(t, br)
+	require.Empty(t, br.WorkDir)
 	first, _, _ := strings.Cut(br.BuildLog, "\n")
 	got, ok := toolchain.ParseDiagnostic(first)
 	want := toolchain.Diagnostic{
 		File: br.SourcePath, Line: 1, Col: 1,
 		Severity: toolchain.SeverityError, Message: "invalid instruction mnemonic 'bad'",
 	}
-	if !ok || got != want {
-		t.Fatalf("ParseDiagnostic(%q) = %+v, %v, want %+v", first, got, ok, want)
-	}
+	require.True(t, ok, "ParseDiagnostic(%q) = %+v, %v, want %+v", first, got, ok, want)
+	require.Equal(t, want, got, "ParseDiagnostic(%q) = %+v, %v, want %+v", first, got, ok, want)
 }
 
 // TestClangLateErrorWithInclude: Clang ignores line markers for errors it finds
@@ -303,9 +263,7 @@ func TestClangLateErrorWithInclude(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for name, src := range map[string]string{"main.s": tt.main, "inc.s": tt.inc} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600))
 			}
 			br, err := backend.Build(t.Context(), toolchain.BuildRequest{SourcePath: filepath.Join(dir, "main.s")})
 			if err == nil {
@@ -314,9 +272,9 @@ func TestClangLateErrorWithInclude(t *testing.T) {
 			}
 			first, _, _ := strings.Cut(br.BuildLog, "\n")
 			got, ok := toolchain.ParseDiagnostic(first)
-			if !ok || got.File != filepath.Join(dir, tt.wantFile) || got.Line != tt.wantLine {
-				t.Fatalf("ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
-			}
+			require.True(t, ok, "ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
+			require.Equal(t, filepath.Join(dir, tt.wantFile), got.File, "ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
+			require.Equal(t, tt.wantLine, got.Line, "ParseDiagnostic(%q) = %+v, %v, want %s:%d", first, got, ok, tt.wantFile, tt.wantLine)
 		})
 	}
 }
@@ -334,9 +292,7 @@ func TestGASBuildStartAndMainTemplates(t *testing.T) {
 
 	t.Run("gas-start", func(t *testing.T) {
 		tmpl, ok := toolchain.TemplateByID("gas-start")
-		if !ok {
-			t.Fatalf("missing gas-start template")
-		}
+		require.True(t, ok, "missing gas-start template")
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{
 			Source:   tmpl.Source,
 			LinkLibc: tmpl.LinkLibc,
@@ -348,19 +304,15 @@ func TestGASBuildStartAndMainTemplates(t *testing.T) {
 			t.Fatalf("build gas-start failed: %v\nlog:\n%s", err, buildLog(br))
 		}
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if err != nil {
-			t.Fatalf("run gas-start failed: %v", err)
-		}
-		if rr.TimedOut || rr.ExitCode != 15 || rr.Stdout != wantStdout {
-			t.Fatalf("unexpected gas-start result: %+v", rr)
-		}
+		require.NoError(t, err, "run gas-start failed")
+		require.False(t, rr.TimedOut, "unexpected gas-start result: %+v", rr)
+		require.Equal(t, 15, rr.ExitCode, "unexpected gas-start result: %+v", rr)
+		require.Equal(t, wantStdout, rr.Stdout, "unexpected gas-start result: %+v", rr)
 	})
 
 	t.Run("gas-main", func(t *testing.T) {
 		tmpl, ok := toolchain.TemplateByID("gas-main")
-		if !ok {
-			t.Fatalf("missing gas-main template")
-		}
+		require.True(t, ok, "missing gas-main template")
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{
 			Source:   tmpl.Source,
 			LinkLibc: tmpl.LinkLibc,
@@ -371,16 +323,12 @@ func TestGASBuildStartAndMainTemplates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build gas-main failed: %v\nlog:\n%s", err, buildLog(br))
 		}
-		if strings.Contains(strings.ToLower(br.BuildLog), "executable stack") {
-			t.Fatalf("unexpected executable-stack warning in gas-main BuildLog:\n%s", br.BuildLog)
-		}
+		require.NotContains(t, strings.ToLower(br.BuildLog), "executable stack", "unexpected executable-stack warning in gas-main BuildLog:\n%s", br.BuildLog)
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if err != nil {
-			t.Fatalf("run gas-main failed: %v", err)
-		}
-		if rr.TimedOut || rr.ExitCode != 0 || rr.Stdout != wantStdout {
-			t.Fatalf("unexpected gas-main result: %+v", rr)
-		}
+		require.NoError(t, err, "run gas-main failed")
+		require.False(t, rr.TimedOut, "unexpected gas-main result: %+v", rr)
+		require.Equal(t, 0, rr.ExitCode, "unexpected gas-main result: %+v", rr)
+		require.Equal(t, wantStdout, rr.Stdout, "unexpected gas-main result: %+v", rr)
 	})
 }
 
@@ -393,17 +341,11 @@ func TestGASBuildWithIncludePathsAndSourcePath(t *testing.T) {
 	projDir := t.TempDir()
 	incDir := filepath.Join(projDir, "inc")
 	srcDir := filepath.Join(projDir, "src")
-	if err := os.MkdirAll(incDir, 0o755); err != nil {
-		t.Fatalf("mkdir inc: %v", err)
-	}
-	if err := os.MkdirAll(srcDir, 0o755); err != nil {
-		t.Fatalf("mkdir src: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(incDir, 0o755), "mkdir inc")
+	require.NoError(t, os.MkdirAll(srcDir, 0o755), "mkdir src")
 
 	const incSrc = ".equ EXIT_VAL, 42\n"
-	if err := os.WriteFile(filepath.Join(incDir, "consts.inc"), []byte(incSrc), 0o600); err != nil {
-		t.Fatalf("write consts.inc: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(incDir, "consts.inc"), []byte(incSrc), 0o600), "write consts.inc")
 
 	const mainSrc = `.intel_syntax noprefix
 .include "consts.inc"
@@ -415,9 +357,7 @@ _start:
     syscall
 `
 	srcPath := filepath.Join(srcDir, "main.s")
-	if err := os.WriteFile(srcPath, []byte(mainSrc), 0o600); err != nil {
-		t.Fatalf("write main.s: %v", err)
-	}
+	require.NoError(t, os.WriteFile(srcPath, []byte(mainSrc), 0o600), "write main.s")
 
 	t.Run("on_disk_source_path", func(t *testing.T) {
 		br, err := backend.Build(t.Context(), toolchain.BuildRequest{
@@ -431,16 +371,10 @@ _start:
 		if err != nil {
 			t.Fatalf("build on-disk source failed: %v\nlog:\n%s", err, buildLog(br))
 		}
-		if br.SourcePath != srcPath {
-			t.Fatalf("expected SourcePath %q, got %q", srcPath, br.SourcePath)
-		}
+		require.Equal(t, srcPath, br.SourcePath, "expected SourcePath")
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if err != nil {
-			t.Fatalf("run failed: %v", err)
-		}
-		if rr.ExitCode != 42 {
-			t.Fatalf("expected exit code 42, got %d", rr.ExitCode)
-		}
+		require.NoError(t, err, "run failed")
+		require.Equal(t, 42, rr.ExitCode, "expected exit code 42")
 	})
 
 	t.Run("unsaved_source_with_source_path", func(t *testing.T) {
@@ -456,19 +390,11 @@ _start:
 		if err != nil {
 			t.Fatalf("build unsaved source failed: %v\nlog:\n%s", err, buildLog(br))
 		}
-		if br.SourcePath == srcPath {
-			t.Fatalf("expected temp SourcePath distinct from on-disk %q", srcPath)
-		}
-		if filepath.Base(br.SourcePath) != "main.s" {
-			t.Fatalf("expected temp source filename main.s, got %q", br.SourcePath)
-		}
+		require.NotEqual(t, srcPath, br.SourcePath, "expected temp SourcePath distinct from on-disk")
+		require.Equal(t, "main.s", filepath.Base(br.SourcePath), "expected temp source filename main.s, got %q", br.SourcePath)
 		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if err != nil {
-			t.Fatalf("run failed: %v", err)
-		}
-		if rr.ExitCode != 42 {
-			t.Fatalf("expected exit code 42, got %d", rr.ExitCode)
-		}
+		require.NoError(t, err, "run failed")
+		require.Equal(t, 42, rr.ExitCode, "expected exit code 42")
 	})
 
 	t.Run("empty_source_and_source_path_fails", func(t *testing.T) {
@@ -485,36 +411,26 @@ _start:
 func TestRunArgsPassesArgumentsAndWorkDir(t *testing.T) {
 	t.Run("arguments", func(t *testing.T) {
 		echoBin, err := exec.LookPath("echo")
-		if err != nil {
-			t.Fatalf("echo not available on PATH: %v", err)
-		}
+		require.NoError(t, err, "echo not available on PATH")
 		rr, err := toolchain.RunArgs(t.Context(), echoBin, []string{"alpha", "beta gamma"}, "", 5*time.Second)
-		if err != nil {
-			t.Fatalf("RunArgs(echo) failed: %v", err)
-		}
-		if rr.ExitCode != 0 || rr.Stdout != "alpha beta gamma\n" {
-			t.Fatalf("unexpected echo result: %+v", rr)
-		}
+		require.NoError(t, err, "RunArgs(echo) failed")
+		require.Equal(t, 0, rr.ExitCode, "unexpected echo result")
+		require.Equal(t, "alpha beta gamma\n", rr.Stdout, "unexpected echo result")
 	})
 
 	t.Run("workdir", func(t *testing.T) {
 		pwdBin, err := exec.LookPath("pwd")
-		if err != nil {
-			t.Fatalf("pwd not available on PATH: %v", err)
-		}
+		require.NoError(t, err, "pwd not available on PATH")
 		dir := t.TempDir()
 		resolvedDir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			resolvedDir = dir
 		}
 		rr, err := toolchain.RunArgs(t.Context(), pwdBin, nil, dir, 5*time.Second)
-		if err != nil {
-			t.Fatalf("RunArgs(pwd) failed: %v", err)
-		}
+		require.NoError(t, err, "RunArgs(pwd) failed")
 		got := strings.TrimSpace(rr.Stdout)
-		if rr.ExitCode != 0 || got != resolvedDir {
-			t.Fatalf("expected pwd %q, got %q (exit=%d)", resolvedDir, got, rr.ExitCode)
-		}
+		require.Equal(t, 0, rr.ExitCode, "expected pwd")
+		require.Equal(t, resolvedDir, got, "expected pwd")
 	})
 }
 
@@ -547,9 +463,7 @@ func buildGAS(t *testing.T, src string) *toolchain.BuildResult {
 func openConsole(t *testing.T) (master, slave *os.File, output func() string) {
 	t.Helper()
 	master, slave, err := pty.Open()
-	if err != nil {
-		t.Fatalf("pty.Open: %v", err)
-	}
+	require.NoError(t, err, "pty.Open")
 	var mu sync.Mutex
 	var out strings.Builder
 	done := make(chan struct{})
@@ -612,26 +526,24 @@ func TestRunConsoleInteractive(t *testing.T) {
 		rr, err := toolchain.RunConsole(t.Context(), br.BinaryPath, nil, "", slave, toolchain.RunLimit{Wall: 5 * time.Second})
 		res <- result{rr, err}
 	}()
-	if _, err := master.WriteString("abc\n"); err != nil {
-		t.Fatalf("master write: %v", err)
-	}
+	_, err := master.WriteString("abc\n")
+	require.NoError(t, err, "master write")
 
 	var r result
 	select {
 	case r = <-res:
 	case <-time.After(5 * time.Second):
-		t.Fatal("RunConsole did not return")
+		require.FailNow(t, "RunConsole did not return")
 	}
-	if r.err != nil || r.rr.ExitCode != 0 || r.rr.TimedOut {
-		t.Fatalf("RunConsole = %+v, %v; want exit 0", r.rr, r.err)
-	}
+	require.NoError(t, r.err, "RunConsole = %+v, %v; want exit 0", r.rr, r.err)
+	require.Equal(t, 0, r.rr.ExitCode, "RunConsole = %+v, %v; want exit 0", r.rr, r.err)
+	require.False(t, r.rr.TimedOut, "RunConsole = %+v, %v; want exit 0", r.rr, r.err)
 	deadline := time.Now().Add(2 * time.Second)
 	for strings.Count(output(), "abc") < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := output(); strings.Count(got, "abc") != 2 {
-		t.Fatalf("master output %q, want \"abc\" twice (echo + program)", got)
-	}
+	got := output()
+	require.Equal(t, 2, strings.Count(got, "abc"), "master output %q, want \"abc\" twice (echo + program)", got)
 }
 
 func TestRunConsoleCtrlC(t *testing.T) {
@@ -656,14 +568,14 @@ func TestRunConsoleCtrlC(t *testing.T) {
 	for {
 		select {
 		case r := <-res:
-			if r.err != nil || r.rr.ExitCode != -1 || r.rr.TimedOut {
-				t.Fatalf("RunConsole after ^C = %+v, %v; want ExitCode -1", r.rr, r.err)
-			}
+			require.NoError(t, r.err, "RunConsole after ^C = %+v, %v; want ExitCode -1", r.rr, r.err)
+			require.Equal(t, -1, r.rr.ExitCode, "RunConsole after ^C = %+v, %v; want ExitCode -1", r.rr, r.err)
+			require.False(t, r.rr.TimedOut, "RunConsole after ^C = %+v, %v; want ExitCode -1", r.rr, r.err)
 			return
 		case <-tick.C:
 			_, _ = master.WriteString("\x03")
 		case <-deadline:
-			t.Fatal("^C did not end the run within 2s")
+			require.FailNow(t, "^C did not end the run within 2s")
 		}
 	}
 }
@@ -713,12 +625,9 @@ func TestBuildDiagnosticsFromRealTools(t *testing.T) {
 				}
 				t.Fatalf("expected build failure, got nil")
 			}
-			if res == nil || res.SourcePath == "" {
-				t.Fatalf("expected res.SourcePath set on failure, got %+v", res)
-			}
-			if res.WorkDir != "" {
-				t.Fatalf("expected res.WorkDir empty on failure, got %q", res.WorkDir)
-			}
+			require.NotNil(t, res, "expected res.SourcePath set on failure")
+			require.NotEmpty(t, res.SourcePath, "expected res.SourcePath set on failure")
+			require.Empty(t, res.WorkDir, "expected res.WorkDir empty on failure")
 
 			var matched bool
 			for line := range strings.SplitSeq(res.BuildLog, "\n") {
@@ -753,22 +662,15 @@ func TestBuildWritesListing(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = br.Cleanup() })
 
-			if br.ListingPath == "" || filepath.Dir(br.ListingPath) != br.WorkDir {
-				t.Fatalf("ListingPath = %q, want a file inside WorkDir %q", br.ListingPath, br.WorkDir)
-			}
+			require.NotEmpty(t, br.ListingPath)
+			require.Equal(t, br.WorkDir, filepath.Dir(br.ListingPath))
 			text, err := os.ReadFile(br.ListingPath)
-			if err != nil || len(text) == 0 {
-				t.Fatalf("listing unreadable or empty: %v", err)
-			}
-			if got := toolchain.ParseListing(backend.Kind(), string(text), src); len(got) == 0 {
-				t.Fatalf("ParseListing found no bytes in the listing:\n%s", text)
-			}
-			if err := br.Cleanup(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(br.ListingPath); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("listing survived Cleanup: %v", err)
-			}
+			require.NoError(t, err, "listing unreadable or empty")
+			require.NotEmpty(t, text, "listing unreadable or empty")
+			require.NotEmpty(t, toolchain.ParseListing(backend.Kind(), string(text), src), "ParseListing found no bytes in the listing:\n%s", text)
+			require.NoError(t, br.Cleanup())
+			_, err = os.Stat(br.ListingPath)
+			require.ErrorIs(t, err, os.ErrNotExist, "listing survived Cleanup")
 		})
 	}
 }
@@ -793,32 +695,22 @@ _start:
 func lineRows(t *testing.T, binary string) map[string][]int {
 	t.Helper()
 	f, err := elf.Open(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 	d, err := f.DWARF()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	rows := make(map[string][]int)
 	for r := d.Reader(); ; {
 		cu, err := r.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if cu == nil {
 			return rows
 		}
 		r.SkipChildren()
 		lr, err := d.LineReader(cu)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if lr == nil {
 			continue
 		}
@@ -846,13 +738,9 @@ func TestClangIncludes(t *testing.T) {
 	}
 	write := func(t *testing.T, dir, name, text string) string {
 		t.Helper()
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(dir, 0o755))
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 		return path
 	}
 
@@ -860,33 +748,28 @@ func TestClangIncludes(t *testing.T) {
 		t.Run("io64 in "+sub, func(t *testing.T) {
 			path := write(t, filepath.Join(t.TempDir(), sub), "prog.s", clangIO64)
 			br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
-			if br.SourcePath != path {
-				t.Errorf("SourcePath = %q, want %q", br.SourcePath, path)
-			}
+			assert.Equal(t, path, br.SourcePath)
 			rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := "-42\n0xFFFFFFFFFFFFFFD6\n"; rr.Stdout != want || rr.ExitCode != 0 {
-				t.Fatalf("got %+v, want stdout %q", rr, want)
-			}
+			require.NoError(t, err)
+			want := "-42\n0xFFFFFFFFFFFFFFD6\n"
+			require.Equal(t, want, rr.Stdout)
+			require.Equal(t, 0, rr.ExitCode)
 			var lib int
 			for file, lines := range lineRows(t, br.BinaryPath) {
 				switch {
 				case file == path:
 					// 11 is `mov eax, 60`: nothing after the include is shifted.
-					if lo, hi := slices.Min(lines), slices.Max(lines); lo != 6 || hi != 13 || !slices.Contains(lines, 11) {
-						t.Errorf("main file lines = %v, want 6 to 13", lines)
-					}
+					lo, hi := slices.Min(lines), slices.Max(lines)
+					assert.Equal(t, 6, lo, "main file lines")
+					assert.Equal(t, 13, hi, "main file lines")
+					assert.Contains(t, lines, 11, "main file lines")
 				case filepath.Base(file) == "io64.s":
 					lib += len(lines)
 				default:
-					t.Errorf("line table names %q", file)
+					assert.Fail(t, fmt.Sprintf("line table names %q", file))
 				}
 			}
-			if lib == 0 {
-				t.Error("line table has no rows for io64.s")
-			}
+			assert.NotEqual(t, 0, lib, "line table has no rows for io64.s")
 		})
 	}
 
@@ -903,24 +786,24 @@ func TestClangIncludes(t *testing.T) {
 				return d
 			}
 		}
-		t.Fatalf("no diagnostic in %q", br.BuildLog)
+		require.FailNow(t, fmt.Sprintf("no diagnostic in %q", br.BuildLog))
 		return toolchain.Diagnostic{}
 	}
 	t.Run("error in an included file", func(t *testing.T) {
 		dir := t.TempDir()
 		lib := write(t, dir, "lib.s", "nop\nnop\nbad eax\n")
 		d := firstDiagnostic(t, write(t, dir, "prog.s", "nop\n.include \"lib.s\"\n"))
-		if d.File != lib || d.Line != 3 {
-			t.Fatalf("got %+v, want %s:3", d, lib)
-		}
+		require.Equal(t, lib, d.File)
+		require.Equal(t, 3, d.Line)
 	})
 	t.Run("error in a macro", func(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, "lib.s", ".macro inner x\n bad \\x\n.endm\n.macro outer x\n inner \\x\n.endm\n")
 		path := write(t, dir, "prog.s", ".include \"lib.s\"\nnop\n outer 5\n")
-		if d := firstDiagnostic(t, path); d.File != path || d.Line != 3 || !strings.Contains(d.Message, "`bad 5`") {
-			t.Fatalf("got %+v, want %s:3 about `bad 5`", d, path)
-		}
+		d := firstDiagnostic(t, path)
+		require.Equal(t, path, d.File)
+		require.Equal(t, 3, d.Line)
+		require.Contains(t, d.Message, "`bad 5`")
 	})
 	t.Run("warning in a macro", func(t *testing.T) {
 		path := write(t, t.TempDir(), "prog.s", ".macro m\n.warning \"careful\"\n.endm\n.globl _start\n_start:\n nop\n m\n")
@@ -940,9 +823,8 @@ func TestClangIncludes(t *testing.T) {
 			_ = br.Cleanup()
 			t.Fatal("Build succeeded")
 		}
-		if !strings.Contains(br.BuildLog, "Included from "+path+":2:") || strings.Contains(br.BuildLog, "asm-ide-expanded") {
-			t.Fatalf("build log %q, want it to name %s:2", br.BuildLog, path)
-		}
+		require.Contains(t, br.BuildLog, "Included from "+path+":2:", "build log %q, want it to name %s:2", br.BuildLog, path)
+		require.NotContains(t, br.BuildLog, "asm-ide-expanded", "build log %q, want it to name %s:2", br.BuildLog, path)
 	})
 	t.Run("include found through extra flags", func(t *testing.T) {
 		dir := t.TempDir()
@@ -950,23 +832,21 @@ func TestClangIncludes(t *testing.T) {
 		path := write(t, dir, "prog.s", ".globl _start\n_start:\n.include \"lib.s\"\n nop\n")
 		br := buildClang(t, toolchain.BuildRequest{SourcePath: path, ExtraAsm: []string{"-Wa,-I", "-Wa," + filepath.Dir(lib)}})
 		rows := lineRows(t, br.BinaryPath)
-		if !slices.Equal(rows[lib], []int{1, 2}) || !slices.Equal(rows[path], []int{4}) {
-			t.Fatalf("line rows = %v, want 1, 2 of %s and 4 of %s", rows, lib, path)
-		}
+		require.Equal(t, []int{1, 2}, rows[lib], "line rows = %v, want 1, 2 of %s and 4 of %s", rows, lib, path)
+		require.Equal(t, []int{4}, rows[path], "line rows = %v, want 1, 2 of %s and 4 of %s", rows, lib, path)
 	})
 	t.Run("missing include", func(t *testing.T) {
 		path := write(t, t.TempDir(), "prog.s", "nop\n.include \"none.s\"\n")
-		if d := firstDiagnostic(t, path); d.File != path || d.Line != 2 {
-			t.Fatalf("got %+v, want %s:2", d, path)
-		}
+		d := firstDiagnostic(t, path)
+		require.Equal(t, path, d.File)
+		require.Equal(t, 2, d.Line)
 	})
 	t.Run("guarded self-include", func(t *testing.T) {
 		path := write(t, t.TempDir(), "prog.s",
 			".ifndef G\n.set G, 1\n.include \"prog.s\"\n.globl _start\n_start:\n nop\n.endif\n")
 		br := buildClang(t, toolchain.BuildRequest{SourcePath: path})
-		if rows := lineRows(t, br.BinaryPath); !slices.Equal(rows[path], []int{6}) {
-			t.Fatalf("line rows = %v, want line 6 of %s", rows, path)
-		}
+		rows := lineRows(t, br.BinaryPath)
+		require.Equal(t, []int{6}, rows[path], "line rows = %v, want line 6 of %s", rows, path)
 	})
 	t.Run("include in a macro", func(t *testing.T) {
 		dir := t.TempDir()
@@ -986,12 +866,10 @@ func TestClangIncludes(t *testing.T) {
 			_ = br.Cleanup()
 			t.Fatal("Build succeeded")
 		}
-		if br == nil || br.WorkDir != "" {
-			t.Fatalf("got %+v, want a result with an empty WorkDir", br)
-		}
-		if took := time.Since(start); took > 5*time.Second {
-			t.Fatalf("Build returned after %v, want at most 5s", took)
-		}
+		require.NotNil(t, br)
+		require.Empty(t, br.WorkDir)
+		took := time.Since(start)
+		require.LessOrEqual(t, took, 5*time.Second, "Build returned after %v, want at most 5s", took)
 	})
 	// GAS and plain Clang read each guarded header once, but expansion copies it
 	// once per path to it. The build must still work, with a warning.
@@ -1026,9 +904,7 @@ func TestClangIncludeFromCurrentDir(t *testing.T) {
 		filepath.Join(dir, "code.s"): " mov $1, %edi\n",
 		filepath.Join(cwd, "code.s"): " mov $2, %edi\n",
 	} {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 	}
 	t.Chdir(cwd)
 	req := toolchain.BuildRequest{SourcePath: filepath.Join(dir, "prog.s")}

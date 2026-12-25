@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func relativeLuminance(c color.NRGBA) float64 {
@@ -54,9 +56,7 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 			t.Parallel()
 
 			p, ok := BuiltinPalette(id)
-			if !ok {
-				t.Fatalf("BuiltinPalette(%q) returned false", id)
-			}
+			require.True(t, ok, "BuiltinPalette(%q) returned false", id)
 
 			textMin := 4.5
 			if strings.HasPrefix(id, "high-contrast-") {

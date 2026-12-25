@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/debug"
 	"asm-ide/internal/headless"
@@ -30,17 +32,15 @@ func TestRunCLIWindowMode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		_, handled, path, _, _ := cli(t, tc.args...)
-		if handled || path != tc.want {
-			t.Errorf("%v: handled %v, path %q, want %q", tc.args, handled, path, tc.want)
-		}
+		assert.False(t, handled, "%v: handled %v, path %q, want %q", tc.args, handled, path, tc.want)
+		assert.Equal(t, tc.want, path, "%v: handled %v, path %q, want %q", tc.args, handled, path, tc.want)
 	}
 }
 
 func TestRunCLIDoctor(t *testing.T) {
 	_, handled, _, stdout, _ := cli(t, "--doctor")
-	if !handled || !strings.Contains(stdout, "gdb") {
-		t.Fatalf("handled %v: %s", handled, stdout)
-	}
+	require.True(t, handled, "handled %v: %s", handled, stdout)
+	require.Contains(t, stdout, "gdb", "handled %v: %s", handled, stdout)
 }
 
 func TestRunCLIUsageErrors(t *testing.T) {
@@ -67,42 +67,38 @@ func TestRunCLIUsageErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		code, handled, _, stdout, stderr := cli(t, tc.args...)
-		if code != 2 || !handled || stdout != "" {
-			t.Errorf("%v: code %d handled %v stdout %q", tc.args, code, handled, stdout)
-		}
+		assert.Equal(t, 2, code, "%v: code %d handled %v stdout %q", tc.args, code, handled, stdout)
+		assert.True(t, handled, "%v: code %d handled %v stdout %q", tc.args, code, handled, stdout)
+		assert.Empty(t, stdout, "%v: code %d handled %v stdout %q", tc.args, code, handled, stdout)
 		for _, w := range tc.want {
-			if !strings.Contains(stderr, w) {
-				t.Errorf("%v: stderr %q lacks %q", tc.args, stderr, w)
-			}
+			assert.Contains(t, stderr, w, "%v: stderr %q lacks %q", tc.args, stderr, w)
 		}
 	}
 }
 
 func TestRunCLIGradeNeedsTests(t *testing.T) {
 	code, _, _, _, stderr := cli(t, "--grade", "dir")
-	if code != 2 || !strings.Contains(stderr, "--tests") {
-		t.Fatalf("code %d, %q", code, stderr)
-	}
+	require.Equal(t, 2, code)
+	require.Contains(t, stderr, "--tests")
 }
 
 func TestRunCLIGradeDispatches(t *testing.T) {
 	const fixtures = "../../internal/headless/testdata/grade"
 	code, handled, _, stdout, stderr := cli(t, "--grade", "--tests", fixtures+"/tests", fixtures+"/programs")
-	if code != 1 || !handled || !strings.Contains(stdout, `"total_programs": 3`) {
-		t.Fatalf("code %d handled %v\n%s%s", code, handled, stdout, stderr)
-	}
+	require.Equal(t, 1, code, "code %d handled %v\n%s%s", code, handled, stdout, stderr)
+	require.True(t, handled, "code %d handled %v\n%s%s", code, handled, stdout, stderr)
+	require.Contains(t, stdout, `"total_programs": 3`, "code %d handled %v\n%s%s", code, handled, stdout, stderr)
 }
 
 func TestRunCLIRejectsOptionOfAnotherMode(t *testing.T) {
 	code, _, _, _, stderr := cli(t, "--grade", "--break", "3", "--tests", "t", "dir")
-	if code != 2 || !strings.Contains(stderr, "--break") {
-		t.Fatalf("code %d, %q", code, stderr)
-	}
+	require.Equal(t, 2, code)
+	require.Contains(t, stderr, "--break")
 }
 
 func TestRunCLISizeNeedsFile(t *testing.T) {
 	code, handled, _, _, stderr := cli(t, "--size")
-	if code != 2 || !handled || !strings.Contains(stderr, "file") {
-		t.Fatalf("code %d, %q", code, stderr)
-	}
+	require.Equal(t, 2, code, "code %d, %q", code, stderr)
+	require.True(t, handled, "code %d, %q", code, stderr)
+	require.Contains(t, stderr, "file", "code %d, %q", code, stderr)
 }

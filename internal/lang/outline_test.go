@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -34,30 +37,33 @@ _start:
 		return lang.Symbol{}, false
 	}
 
-	if s, ok := find(".data"); !ok || s.Kind != lang.SymbolSection || s.Line != 1 {
-		t.Errorf(".data symbol = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := find("msg"); !ok || s.Kind != lang.SymbolLabel || s.Section != ".data" || !strings.Contains(s.Comment, "greeting") {
-		t.Errorf("msg symbol = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := find("BUF_LEN"); !ok || s.Kind != lang.SymbolEqu {
-		t.Errorf("BUF_LEN symbol = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := find("SAVE_REGS"); !ok || s.Kind != lang.SymbolMacro {
-		t.Errorf("SAVE_REGS symbol = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := find("_start"); !ok || s.Kind != lang.SymbolLabel || s.Section != ".text" {
-		t.Errorf("_start symbol = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := find(".loop"); !ok || s.Kind != lang.SymbolLocalLabel || s.Parent != "_start" {
-		t.Errorf(".loop symbol = %+v (ok=%v)", s, ok)
-	}
-	if _, ok := find("fake"); ok {
-		t.Error("should ignore label inside string literal")
-	}
-	if _, ok := find("other"); ok {
-		t.Error("should ignore label inside comment")
-	}
+	s, ok := find(".data")
+	assert.True(t, ok, ".data symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolSection, s.Kind, ".data symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, 1, s.Line, ".data symbol = %+v (ok=%v)", s, ok)
+	s, ok = find("msg")
+	assert.True(t, ok, "msg symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolLabel, s.Kind, "msg symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, ".data", s.Section, "msg symbol = %+v (ok=%v)", s, ok)
+	assert.Contains(t, s.Comment, "greeting", "msg symbol = %+v (ok=%v)", s, ok)
+	s, ok = find("BUF_LEN")
+	assert.True(t, ok, "BUF_LEN symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolEqu, s.Kind, "BUF_LEN symbol = %+v (ok=%v)", s, ok)
+	s, ok = find("SAVE_REGS")
+	assert.True(t, ok, "SAVE_REGS symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolMacro, s.Kind, "SAVE_REGS symbol = %+v (ok=%v)", s, ok)
+	s, ok = find("_start")
+	assert.True(t, ok, "_start symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolLabel, s.Kind, "_start symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, ".text", s.Section, "_start symbol = %+v (ok=%v)", s, ok)
+	s, ok = find(".loop")
+	assert.True(t, ok, ".loop symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolLocalLabel, s.Kind, ".loop symbol = %+v (ok=%v)", s, ok)
+	assert.Equal(t, "_start", s.Parent, ".loop symbol = %+v (ok=%v)", s, ok)
+	_, ok = find("fake")
+	assert.False(t, ok, "should ignore label inside string literal")
+	_, ok = find("other")
+	assert.False(t, ok, "should ignore label inside comment")
 
 	nasmSrc := `section .bss
 buf: resb 64
@@ -80,21 +86,23 @@ _start:
 		}
 		return lang.Symbol{}, false
 	}
-	if s, ok := nfind(".bss"); !ok || s.Kind != lang.SymbolSection {
-		t.Errorf("NASM .bss = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := nfind("buf"); !ok || s.Kind != lang.SymbolLabel || s.Section != ".bss" {
-		t.Errorf("NASM buf = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := nfind("SYS_EXIT"); !ok || s.Kind != lang.SymbolMacro {
-		t.Errorf("NASM SYS_EXIT = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := nfind("PUSH_ALL"); !ok || s.Kind != lang.SymbolMacro {
-		t.Errorf("NASM PUSH_ALL = %+v (ok=%v)", s, ok)
-	}
-	if s, ok := nfind(".done"); !ok || s.Kind != lang.SymbolLocalLabel || s.Parent != "_start" {
-		t.Errorf("NASM .done = %+v (ok=%v)", s, ok)
-	}
+	s, ok = nfind(".bss")
+	assert.True(t, ok, "NASM .bss = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolSection, s.Kind, "NASM .bss = %+v (ok=%v)", s, ok)
+	s, ok = nfind("buf")
+	assert.True(t, ok, "NASM buf = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolLabel, s.Kind, "NASM buf = %+v (ok=%v)", s, ok)
+	assert.Equal(t, ".bss", s.Section, "NASM buf = %+v (ok=%v)", s, ok)
+	s, ok = nfind("SYS_EXIT")
+	assert.True(t, ok, "NASM SYS_EXIT = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolMacro, s.Kind, "NASM SYS_EXIT = %+v (ok=%v)", s, ok)
+	s, ok = nfind("PUSH_ALL")
+	assert.True(t, ok, "NASM PUSH_ALL = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolMacro, s.Kind, "NASM PUSH_ALL = %+v (ok=%v)", s, ok)
+	s, ok = nfind(".done")
+	assert.True(t, ok, "NASM .done = %+v (ok=%v)", s, ok)
+	assert.Equal(t, lang.SymbolLocalLabel, s.Kind, "NASM .done = %+v (ok=%v)", s, ok)
+	assert.Equal(t, "_start", s.Parent, "NASM .done = %+v (ok=%v)", s, ok)
 }
 
 func TestExtractIncludes(t *testing.T) {
@@ -105,18 +113,12 @@ func TestExtractIncludes(t *testing.T) {
 %include "defs.inc"
 `
 	incs := lang.ExtractIncludes("main.asm", src, "")
-	if len(incs) != 3 {
-		t.Fatalf("got %d includes, want 3 (%+v)", len(incs), incs)
-	}
+	require.Len(t, incs, 3, "got %d includes, want 3 (%+v)", len(incs), incs)
 	wants := []string{"lib/io.s", "macros.inc", "defs.inc"}
 	runes := []rune(src)
 	for i, w := range wants {
-		if incs[i].Target != w {
-			t.Errorf("inc[%d].Target = %q, want %q", i, incs[i].Target, w)
-		}
-		if got := string(runes[incs[i].Start:incs[i].End]); got != w {
-			t.Errorf("inc[%d] slice = %q, want %q", i, got, w)
-		}
+		assert.Equal(t, w, incs[i].Target, "inc[%d].Target", i)
+		assert.Equal(t, w, string(runes[incs[i].Start:incs[i].End]), "inc[%d] slice", i)
 	}
 }
 
@@ -150,9 +152,10 @@ sum_vec:
 	// Include target navigation.
 	incOff := len([]rune(`%include "`)) + 2
 	target, ok := idx.ResolveDefinition("main.asm", incOff)
-	if !ok || target.Kind != lang.TargetInclude || target.DocID != "inc/math.inc" || target.Line != 1 {
-		t.Fatalf("include goto-def = %+v (ok=%v)", target, ok)
-	}
+	require.True(t, ok, "include goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, lang.TargetInclude, target.Kind, "include goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, "inc/math.inc", target.DocID, "include goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, 1, target.Line, "include goto-def = %+v (ok=%v)", target, ok)
 
 	// Path traversal rejected.
 	travOff := strings.Index(mainSrc, "../../etc/passwd") + 2
@@ -163,30 +166,25 @@ sum_vec:
 	// Cross-file symbol goto-def.
 	callOff := strings.Index(mainSrc, "sum_vec") + 2
 	target, ok = idx.ResolveDefinition("main.asm", callOff)
-	if !ok || target.Kind != lang.TargetSymbol || target.DocID != "inc/math.inc" || target.Line != 2 {
-		t.Fatalf("sum_vec goto-def = %+v (ok=%v)", target, ok)
-	}
+	require.True(t, ok, "sum_vec goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, lang.TargetSymbol, target.Kind, "sum_vec goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, "inc/math.inc", target.DocID, "sum_vec goto-def = %+v (ok=%v)", target, ok)
+	require.Equal(t, 2, target.Line, "sum_vec goto-def = %+v (ok=%v)", target, ok)
 
 	// Local label scoping: .done inside _start vs .done inside helper.
 	firstJmpDone := strings.Index(mainSrc, "jmp .done") + 5
 	t1, ok := idx.ResolveDefinition("main.asm", firstJmpDone)
-	if !ok || t1.Line != 7 {
-		t.Errorf("_start .done goto-def = %+v (ok=%v), want line 7", t1, ok)
-	}
+	assert.True(t, ok, "_start .done goto-def = %+v (ok=%v), want line 7", t1, ok)
+	assert.Equal(t, 7, t1.Line, "_start .done goto-def = %+v (ok=%v), want line 7", t1, ok)
 	secondJmpDone := strings.LastIndex(mainSrc, "jmp .done") + 5
 	t2, ok := idx.ResolveDefinition("main.asm", secondJmpDone)
-	if !ok || t2.Line != 11 {
-		t.Errorf("helper .done goto-def = %+v (ok=%v), want line 11", t2, ok)
-	}
+	assert.True(t, ok, "helper .done goto-def = %+v (ok=%v), want line 11", t2, ok)
+	assert.Equal(t, 11, t2.Line, "helper .done goto-def = %+v (ok=%v), want line 11", t2, ok)
 
 	// Find references for sum_vec.
 	sym, refs := idx.FindReferences("main.asm", callOff)
-	if sym != "sum_vec" {
-		t.Fatalf("FindReferences sym = %q, want sum_vec", sym)
-	}
-	if len(refs) != 2 {
-		t.Fatalf("FindReferences len = %d (%+v), want 2", len(refs), refs)
-	}
+	require.Equal(t, "sum_vec", sym, "FindReferences sym = %q, want sum_vec", sym)
+	require.Len(t, refs, 2, "FindReferences len")
 	hasDef, hasUse := false, false
 	for _, r := range refs {
 		if r.DocID == "inc/math.inc" && r.IsDef {
@@ -196,9 +194,8 @@ sum_vec:
 			hasUse = true
 		}
 	}
-	if !hasDef || !hasUse {
-		t.Errorf("expected def in inc/math.inc and use in main.asm, got %+v", refs)
-	}
+	assert.True(t, hasDef, "expected def in inc/math.inc and use in main.asm, got %+v", refs)
+	assert.True(t, hasUse, "expected def in inc/math.inc and use in main.asm, got %+v", refs)
 }
 
 func TestWorkspaceIndexComplete(t *testing.T) {
@@ -245,9 +242,7 @@ func TestWorkspaceIndexComplete(t *testing.T) {
 			break
 		}
 	}
-	if !foundFile {
-		t.Errorf("include completion missing inc/math.inc, got %+v", items)
-	}
+	assert.True(t, foundFile, "include completion missing inc/math.inc, got %+v", items)
 }
 
 func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
@@ -257,8 +252,8 @@ func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 		{".ascii \"a\\\";b\" ", "# c"},
 		{"mov rax, 60 ", "; exit"},
 	} {
-		if lang.InComment(tc.code, "") || !lang.InComment(tc.code+tc.comment, "") {
-			t.Errorf("InComment does not see %q start after %q", tc.comment, tc.code)
+		if assert.False(t, lang.InComment(tc.code, ""), "InComment does not see %q start after %q", tc.comment, tc.code) {
+			assert.True(t, lang.InComment(tc.code+tc.comment, ""), "InComment does not see %q start after %q", tc.comment, tc.code)
 		}
 	}
 	unclosed := []struct {
@@ -271,9 +266,7 @@ func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 		{"%include 'lib", true},
 	}
 	for _, tc := range unclosed {
-		if got := lang.HasUnclosedQuote(tc.s, ""); got != tc.want {
-			t.Errorf("HasUnclosedQuote(%q) = %v, want %v", tc.s, got, tc.want)
-		}
+		assert.Equal(t, tc.want, lang.HasUnclosedQuote(tc.s, ""), "HasUnclosedQuote(%q)", tc.s)
 	}
 }
 
@@ -305,9 +298,8 @@ func TestSplitClangStatements(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got, open := lang.SplitClangStatements(tt.line, tt.in)
-		if !slices.Equal(got, tt.want) || open != tt.open {
-			t.Errorf("SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.in, got, open, tt.want, tt.open)
-		}
+		assert.True(t, slices.Equal(got, tt.want), "SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.in, got, open, tt.want, tt.open)
+		assert.Equal(t, tt.open, open, "SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.in, got, open, tt.want, tt.open)
 	}
 }
 
@@ -321,10 +313,8 @@ func TestCompleteOffersGASDirectivesForClang(t *testing.T) {
 		}
 		return out
 	}
-	if got := labels(".glo"); !slices.Contains(got, ".globl") {
-		t.Errorf("completions for .glo = %q, want .globl", got)
-	}
-	if got := labels("%ma"); slices.Contains(got, "%macro") {
-		t.Errorf("completions for %%ma = %q, want no NASM directive", got)
-	}
+	got := labels(".glo")
+	assert.Contains(t, got, ".globl", "completions for .glo = %q, want .globl", got)
+	got = labels("%ma")
+	assert.NotContains(t, got, "%macro", "completions for %%ma = %q, want no NASM directive", got)
 }

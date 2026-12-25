@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 	"asm-ide/internal/tutorial"
 	"asm-ide/internal/workspace"
@@ -14,9 +17,7 @@ import (
 
 func TestBuiltinLessonsGrade(t *testing.T) {
 	_, lessons, err := tutorial.LoadEmbedded()
-	if err != nil {
-		t.Fatalf("LoadEmbedded: %v", err)
-	}
+	require.NoError(t, err, "LoadEmbedded")
 	type assembler struct {
 		name    string
 		backend toolchain.Backend
@@ -49,9 +50,8 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					// The project file decides about libc and arguments, as it
 					// does when the learner presses Run Tests.
 					proj, warnings, err := workspace.LoadProjectConfig(solDir)
-					if err != nil || len(warnings) > 0 {
-						t.Fatalf("project file: err=%v warnings=%v", err, warnings)
-					}
+					require.NoError(t, err, "project file: err=%v warnings=%v", err, warnings)
+					require.LessOrEqual(t, len(warnings), 0, "project file: err=%v warnings=%v", err, warnings)
 
 					entrySrc := string(merged[v.EntryFile])
 					solBR, err := backend.Build(t.Context(), toolchain.BuildRequest{
@@ -62,22 +62,15 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					if solBR != nil {
 						t.Cleanup(func() { _ = solBR.Cleanup() })
 					}
-					if err != nil {
-						t.Fatalf("solution build failed: %v", err)
-					}
+					require.NoError(t, err, "solution build failed")
 
 					cases, err := toolchain.LoadTestcases(filepath.Join(solDir, "tests"))
-					if err != nil {
-						t.Fatalf("load solution tests: %v", err)
-					}
-					if len(cases) == 0 {
-						t.Fatalf("lesson %s has no testcases", name)
-					}
+					require.NoError(t, err, "load solution tests")
+					require.NotEmpty(t, cases, "lesson %s has no testcases", name)
 					for _, tc := range cases {
 						res, err := toolchain.RunTestcase(t.Context(), solBR.BinaryPath, proj.Args, tc, solDir, 5*time.Second)
-						if err != nil || !res.Pass {
-							t.Fatalf("solution case %s failed: res=%+v err=%v", tc.Name, res, err)
-						}
+						require.NoError(t, err, "solution case %s failed: res=%+v err=%v", tc.Name, res, err)
+						require.True(t, res.Pass, "solution case %s failed: res=%+v err=%v", tc.Name, res, err)
 					}
 
 					// Every source_uses objective passes on the solution entry file.
@@ -93,8 +86,8 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 								continue
 							}
 							got := tutorial.Evaluate(tutorial.Step{Objectives: []tutorial.Objective{o}}, in, nil)
-							if len(got) != 1 || got[0] != o.ID {
-								t.Errorf("solution failed source_uses %s/%s (mnemonic=%s, negate=%v)", step.ID, o.ID, o.Check.Mnemonic, o.Check.Negate)
+							if assert.Len(t, got, 1, "solution failed source_uses %s/%s (mnemonic=%s, negate=%v)", step.ID, o.ID, o.Check.Mnemonic, o.Check.Negate) {
+								assert.Equal(t, o.ID, got[0], "solution failed source_uses %s/%s (mnemonic=%s, negate=%v)", step.ID, o.ID, o.Check.Mnemonic, o.Check.Negate)
 							}
 						}
 					}
@@ -119,9 +112,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 								break
 							}
 						}
-						if !anyFailed {
-							t.Fatalf("untouched starter unexpectedly passed all test cases")
-						}
+						require.True(t, anyFailed, "untouched starter unexpectedly passed all test cases")
 					}
 				})
 			}
@@ -133,11 +124,7 @@ func writeFiles(t *testing.T, root string, files map[string][]byte) {
 	t.Helper()
 	for rel, data := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, data, 0o644))
 	}
 }

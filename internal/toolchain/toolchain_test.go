@@ -4,48 +4,38 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultSourceNonEmpty(t *testing.T) {
-	if !strings.Contains(DefaultSource(KindGAS), ".intel_syntax noprefix") {
-		t.Fatalf("expected GAS default source to use Intel syntax")
-	}
-	if !strings.Contains(DefaultSource(KindNASM), "section .text") {
-		t.Fatalf("expected NASM default source to declare section .text")
-	}
+	require.Contains(t, DefaultSource(KindGAS), ".intel_syntax noprefix", "expected GAS default source to use Intel syntax")
+	require.Contains(t, DefaultSource(KindNASM), "section .text", "expected NASM default source to declare section .text")
 }
 
 func TestTemplatesCatalog(t *testing.T) {
 	got := Templates()
-	if len(got) != 6 {
-		t.Fatalf("expected 6 templates, got %d", len(got))
-	}
+	require.Len(t, got, 6, "expected 6 templates")
 
 	seenIDs := make(map[string]struct{}, len(got))
 	for _, tmpl := range got {
-		if tmpl.ID == "" || tmpl.Name == "" || tmpl.Source == "" || tmpl.DefaultFile == "" {
-			t.Fatalf("template has empty required field: %+v", tmpl)
-		}
-		if _, dup := seenIDs[tmpl.ID]; dup {
-			t.Fatalf("duplicate template ID %q", tmpl.ID)
-		}
+		require.NotEmpty(t, tmpl.ID, "template has empty required field")
+		require.NotEmpty(t, tmpl.Name, "template has empty required field")
+		require.NotEmpty(t, tmpl.Source, "template has empty required field")
+		require.NotEmpty(t, tmpl.DefaultFile, "template has empty required field")
+		_, dup := seenIDs[tmpl.ID]
+		require.False(t, dup, "duplicate template ID %q", tmpl.ID)
 		seenIDs[tmpl.ID] = struct{}{}
 
 		lookedUp, ok := TemplateByID(tmpl.ID)
-		if !ok {
-			t.Fatalf("TemplateByID(%q) returned ok=false", tmpl.ID)
-		}
-		if lookedUp != tmpl {
-			t.Fatalf("TemplateByID(%q) mismatch: got %+v, want %+v", tmpl.ID, lookedUp, tmpl)
-		}
+		require.True(t, ok, "TemplateByID(%q) returned ok=false", tmpl.ID)
+		require.Equal(t, tmpl, lookedUp, "TemplateByID(%q) mismatch", tmpl.ID)
 	}
 
-	if _, ok := TemplateByID("does-not-exist"); ok {
-		t.Fatalf("expected TemplateByID for unknown ID to return false")
-	}
+	_, ok := TemplateByID("does-not-exist")
+	require.False(t, ok, "expected TemplateByID for unknown ID to return false")
 
 	expectations := []struct {
 		id          string
@@ -63,33 +53,25 @@ func TestTemplatesCatalog(t *testing.T) {
 	}
 	for _, exp := range expectations {
 		tmpl, ok := TemplateByID(exp.id)
-		if !ok {
-			t.Fatalf("missing expected template %q", exp.id)
-		}
-		if tmpl.Kind != exp.kind || tmpl.EntrySymbol != exp.entrySymbol || tmpl.LinkLibc != exp.linkLibc || tmpl.DefaultFile != exp.defaultFile {
-			t.Fatalf("template %q metadata mismatch: got %+v, want %+v", exp.id, tmpl, exp)
-		}
+		require.True(t, ok, "missing expected template %q", exp.id)
+		require.Equal(t, exp.kind, tmpl.Kind, "template %q metadata mismatch", exp.id)
+		require.Equal(t, exp.entrySymbol, tmpl.EntrySymbol, "template %q metadata mismatch", exp.id)
+		require.Equal(t, exp.linkLibc, tmpl.LinkLibc, "template %q metadata mismatch", exp.id)
+		require.Equal(t, exp.defaultFile, tmpl.DefaultFile, "template %q metadata mismatch", exp.id)
 	}
 
 	gasStart, _ := TemplateByID("gas-start")
 	nasmStart, _ := TemplateByID("nasm-start")
-	if DefaultSource(KindGAS) != gasStart.Source {
-		t.Fatalf("DefaultSource(KindGAS) does not match gas-start template")
-	}
-	if DefaultSource(KindNASM) != nasmStart.Source {
-		t.Fatalf("DefaultSource(KindNASM) does not match nasm-start template")
-	}
-	if DefaultSource(Kind("unknown")) != gasStart.Source {
-		t.Fatalf("DefaultSource fallback does not match gas-start template")
-	}
+	require.Equal(t, gasStart.Source, DefaultSource(KindGAS), "DefaultSource(KindGAS) does not match gas-start template")
+	require.Equal(t, nasmStart.Source, DefaultSource(KindNASM), "DefaultSource(KindNASM) does not match nasm-start template")
+	require.Equal(t, gasStart.Source, DefaultSource(Kind("unknown")), "DefaultSource fallback does not match gas-start template")
 
 	// Verify Templates() returns a defensive copy.
 	got[0].ID = "mutated"
 	got[0].Source = "mutated"
 	fresh := Templates()
-	if fresh[0].ID == "mutated" || fresh[0].Source == "mutated" {
-		t.Fatalf("Templates() did not return a defensive copy")
-	}
+	require.NotEqual(t, "mutated", fresh[0].ID, "Templates() did not return a defensive copy")
+	require.NotEqual(t, "mutated", fresh[0].Source, "Templates() did not return a defensive copy")
 }
 
 func TestResolveIncludeDirs(t *testing.T) {
@@ -141,9 +123,7 @@ func TestResolveIncludeDirs(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := resolveIncludeDirs(tc.req)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("resolveIncludeDirs: got %#v, want %#v", got, tc.want)
-			}
+			require.True(t, slices.Equal(got, tc.want), "resolveIncludeDirs: got %#v, want %#v", got, tc.want)
 		})
 	}
 }
@@ -182,9 +162,7 @@ func TestFormatIncludeArgs(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := formatIncludeArgs(tc.kind, tc.dirs)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("formatIncludeArgs(%q): got %#v, want %#v", tc.kind, got, tc.want)
-			}
+			require.True(t, slices.Equal(got, tc.want), "formatIncludeArgs(%q): got %#v, want %#v", tc.kind, got, tc.want)
 		})
 	}
 }
@@ -213,27 +191,20 @@ func TestTempSourceName(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tempSourceName(tc.sourcePath, tc.ext); got != tc.want {
-				t.Fatalf("tempSourceName(%q, %q): got %q, want %q", tc.sourcePath, tc.ext, got, tc.want)
-			}
+			require.Equal(t, tc.want, tempSourceName(tc.sourcePath, tc.ext), "tempSourceName(%q, %q)", tc.sourcePath, tc.ext)
 		})
 	}
 }
 
 func TestRunEmptyBinaryPath(t *testing.T) {
-	if _, err := Run(t.Context(), "", time.Second); err == nil {
-		t.Fatalf("expected error for empty binary path")
-	}
+	_, err := Run(t.Context(), "", time.Second)
+	require.Error(t, err, "expected error for empty binary path")
 }
 
 func TestBuildResultCleanupNilAndEmpty(t *testing.T) {
 	var nilRes *BuildResult
-	if err := nilRes.Cleanup(); err != nil {
-		t.Fatalf("nil Cleanup returned error: %v", err)
-	}
-	if err := (&BuildResult{}).Cleanup(); err != nil {
-		t.Fatalf("empty WorkDir Cleanup returned error: %v", err)
-	}
+	require.NoError(t, nilRes.Cleanup(), "nil Cleanup returned error")
+	require.NoError(t, (&BuildResult{}).Cleanup(), "empty WorkDir Cleanup returned error")
 }
 
 func TestLimitedBufferCap(t *testing.T) {
@@ -246,7 +217,5 @@ func TestLimitedBufferCap(t *testing.T) {
 	if err != nil || n != 9 || !b.truncated {
 		t.Fatalf("unexpected second write: n=%d err=%v truncated=%v", n, err, b.truncated)
 	}
-	if got := b.String(); got != "hello wo" {
-		t.Fatalf("got %q, want %q", got, "hello wo")
-	}
+	require.Equal(t, "hello wo", b.String())
 }

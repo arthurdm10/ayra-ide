@@ -3,6 +3,7 @@ package panels
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -31,7 +34,7 @@ func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond fun
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", desc)
+	require.FailNow(t, fmt.Sprintf("timed out waiting for %s", desc))
 }
 
 func hasVisibleRelPath(rows []explorerRow, rel string) bool {
@@ -95,9 +98,7 @@ func TestExplorerLayoutEmptyAndPopulated(t *testing.T) {
 			emptySnap := ctrl.Snapshot()
 			ops.Reset()
 			dims := exp.Layout(newTestLayoutContext(&ops, &router, panelW, panelH), ctrl, th, emptySnap)
-			if dims.Size != image.Pt(panelW, panelH) {
-				t.Fatalf("empty Explorer dims = %v, want (%d,%d)", dims.Size, panelW, panelH)
-			}
+			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "empty Explorer dims")
 			router.Frame(&ops)
 
 			// Populated tree with nested dirs, .s/.S/.asm/.inc/.txt, and entry badge.
@@ -110,39 +111,29 @@ func TestExplorerLayoutEmptyAndPopulated(t *testing.T) {
 
 			ops.Reset()
 			dims = exp.Layout(newTestLayoutContext(&ops, &router, panelW, panelH), ctrl, th, popSnap)
-			if dims.Size != image.Pt(panelW, panelH) {
-				t.Fatalf("populated Explorer dims = %v, want (%d,%d)", dims.Size, panelW, panelH)
-			}
+			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "populated Explorer dims")
 			router.Frame(&ops)
 
-			if got := len(exp.visibleRows); got != 8 {
-				t.Fatalf("visibleRows = %d, want 8", got)
-			}
+			require.Equal(t, 8, len(exp.visibleRows), "visibleRows")
 
 			// Exercise every inline prompt mode with an error banner under narrow 220px width.
 			exp.OpenFolderPrompt("/tmp/demo")
 			exp.inlineErr = "sample error"
 			ops.Reset()
 			dims = exp.Layout(newTestLayoutContext(&ops, &router, panelW, panelH), ctrl, th, popSnap)
-			if dims.Size != image.Pt(panelW, panelH) {
-				t.Fatalf("open-folder prompt dims = %v, want (%d,%d)", dims.Size, panelW, panelH)
-			}
+			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "open-folder prompt dims")
 			router.Frame(&ops)
 
 			exp.OpenNewFilePrompt()
 			ops.Reset()
 			dims = exp.Layout(newTestLayoutContext(&ops, &router, panelW, panelH), ctrl, th, popSnap)
-			if dims.Size != image.Pt(panelW, panelH) {
-				t.Fatalf("new-file prompt dims = %v, want (%d,%d)", dims.Size, panelW, panelH)
-			}
+			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "new-file prompt dims")
 			router.Frame(&ops)
 
 			exp.OpenRenamePrompt("src/main.s")
 			ops.Reset()
 			dims = exp.Layout(newTestLayoutContext(&ops, &router, panelW, panelH), ctrl, th, popSnap)
-			if dims.Size != image.Pt(panelW, panelH) {
-				t.Fatalf("rename prompt dims = %v, want (%d,%d)", dims.Size, panelW, panelH)
-			}
+			require.Equal(t, image.Pt(panelW, panelH), dims.Size, "rename prompt dims")
 			router.Frame(&ops)
 		})
 	}
@@ -152,18 +143,10 @@ func TestExplorerDirectoryCollapseAndFileOpen(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "inc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "src", "main.s"), []byte(".global _start\n_start:\n    ret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "inc", "defs.inc"), []byte(".equ SYS_EXIT, 60\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "inc"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "src", "main.s"), []byte(".global _start\n_start:\n    ret\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "inc", "defs.inc"), []byte(".equ SYS_EXIT, 60\n"), 0o644))
 
 	cfg := config.DefaultConfig()
 	ctrl := app.NewController(cfg, "", "", nil, nil, nil)
@@ -189,9 +172,7 @@ func TestExplorerDirectoryCollapseAndFileOpen(t *testing.T) {
 
 	// Initial render populates visibleRows and rowBtns.
 	render()
-	if !hasVisibleRelPath(exp.visibleRows, "src/main.s") {
-		t.Fatalf("expected src/main.s in initial visible rows, got %+v", exp.visibleRows)
-	}
+	require.True(t, hasVisibleRelPath(exp.visibleRows, "src/main.s"), "expected src/main.s in initial visible rows, got %+v", exp.visibleRows)
 	if _, ok := exp.rowBtns["src"]; !ok {
 		t.Fatal("expected clickable entry for directory src")
 	}
@@ -199,39 +180,28 @@ func TestExplorerDirectoryCollapseAndFileOpen(t *testing.T) {
 	// Click src directory -> src/main.s disappears and its rowBtn is pruned.
 	exp.rowBtns["src"].Click()
 	render()
-	if hasVisibleRelPath(exp.visibleRows, "src/main.s") {
-		t.Fatal("expected src/main.s to disappear after collapsing src")
-	}
-	if _, exists := exp.rowBtns["src/main.s"]; exists {
-		t.Fatal("expected collapsed row button src/main.s to be pruned from rowBtns")
-	}
+	require.False(t, hasVisibleRelPath(exp.visibleRows, "src/main.s"), "expected src/main.s to disappear after collapsing src")
+	_, exists := exp.rowBtns["src/main.s"]
+	require.False(t, exists, "expected collapsed row button src/main.s to be pruned from rowBtns")
 
 	// Click src directory again -> src/main.s reappears.
 	exp.rowBtns["src"].Click()
 	render()
-	if !hasVisibleRelPath(exp.visibleRows, "src/main.s") {
-		t.Fatal("expected src/main.s to reappear after expanding src")
-	}
+	require.True(t, hasVisibleRelPath(exp.visibleRows, "src/main.s"), "expected src/main.s to reappear after expanding src")
 
 	// Click inc/defs.inc -> opens as active tab.
 	incBtn, ok := exp.rowBtns["inc/defs.inc"]
-	if !ok {
-		t.Fatal("expected clickable entry for inc/defs.inc")
-	}
+	require.True(t, ok, "expected clickable entry for inc/defs.inc")
 	incBtn.Click()
 	render()
-	if got := ctrl.Snapshot().ActiveRelPath; got != "inc/defs.inc" {
-		t.Fatalf("ActiveRelPath = %q, want %q", got, "inc/defs.inc")
-	}
+	require.Equal(t, "inc/defs.inc", ctrl.Snapshot().ActiveRelPath, "ActiveRelPath")
 }
 
 func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "starter.s"), []byte(".global _start\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "starter.s"), []byte(".global _start\n"), 0o644))
 	evalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		evalRoot = root
@@ -258,30 +228,22 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 	render()
 	exp.btnOpen.Click()
 	render()
-	if exp.mode != explorerModeOpenFolder {
-		t.Fatalf("mode after clicking Open = %v, want explorerModeOpenFolder", exp.mode)
-	}
+	require.Equal(t, explorerModeOpenFolder, exp.mode, "mode after clicking Open = %v, want explorerModeOpenFolder", exp.mode)
 	exp.input.SetText(root)
 	exp.btnSubmit.Click()
 	render()
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected Open Folder prompt to close on submit, got mode %v", exp.mode)
-	}
+	require.Equal(t, explorerModeNone, exp.mode, "expected Open Folder prompt to close on submit, got mode")
 
 	waitForCondition(t, 3*time.Second, "WorkspaceRoot after inline Open Folder", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot != ""
 	})
-	if got := ctrl.Snapshot().WorkspaceRoot; got != evalRoot {
-		t.Fatalf("WorkspaceRoot = %q, want %q", got, evalRoot)
-	}
+	require.Equal(t, evalRoot, ctrl.Snapshot().WorkspaceRoot, "WorkspaceRoot")
 
 	// 2. Open inline New File prompt, cycle template to gas-main.
 	render()
 	exp.btnNewFile.Click()
 	render()
-	if exp.mode != explorerModeNewFile {
-		t.Fatalf("mode after clicking +File = %v, want explorerModeNewFile", exp.mode)
-	}
+	require.Equal(t, explorerModeNewFile, exp.mode, "mode after clicking +File = %v, want explorerModeNewFile", exp.mode)
 
 	foundGasMain := false
 	for range 10 {
@@ -300,75 +262,45 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 	exp.input.SetText("../escape.s")
 	exp.btnSubmit.Click()
 	render()
-	if exp.inlineErr == "" {
-		t.Fatal("expected inline error for path traversal ../escape.s")
-	}
-	if exp.mode != explorerModeNewFile {
-		t.Fatalf("expected New File prompt to stay open on invalid path, got mode %v", exp.mode)
-	}
+	require.NotEmpty(t, exp.inlineErr, "expected inline error for path traversal ../escape.s")
+	require.Equal(t, explorerModeNewFile, exp.mode, "expected New File prompt to stay open on invalid path, got mode")
 
 	// Create valid demo.s using gas-main template.
 	exp.input.SetText("demo.s")
 	exp.btnSubmit.Click()
 	render()
-	if exp.inlineErr != "" {
-		t.Fatalf("unexpected inlineErr creating demo.s: %q", exp.inlineErr)
-	}
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected New File prompt to close on success, got mode %v", exp.mode)
-	}
+	require.Empty(t, exp.inlineErr, "unexpected inlineErr creating demo.s")
+	require.Equal(t, explorerModeNone, exp.mode, "expected New File prompt to close on success, got mode")
 
 	demoBytes, err := os.ReadFile(filepath.Join(root, "demo.s"))
-	if err != nil {
-		t.Fatalf("expected demo.s on disk: %v", err)
-	}
-	if !strings.Contains(string(demoBytes), "puts") {
-		t.Fatalf("expected demo.s to contain gas-main puts template, got:\n%s", string(demoBytes))
-	}
-	if got := ctrl.Snapshot().ActiveRelPath; got != "demo.s" {
-		t.Fatalf("ActiveRelPath after CreateFile = %q, want %q", got, "demo.s")
-	}
+	require.NoError(t, err, "expected demo.s on disk")
+	require.Contains(t, string(demoBytes), "puts", "expected demo.s to contain gas-main puts template")
+	require.Equal(t, "demo.s", ctrl.Snapshot().ActiveRelPath, "ActiveRelPath after CreateFile")
 
 	// 3. Open inline Rename prompt, test invalid target, then rename demo.s -> renamed.s.
 	render()
 	exp.btnRename.Click()
 	render()
-	if exp.mode != explorerModeRename {
-		t.Fatalf("mode after clicking Ren = %v, want explorerModeRename", exp.mode)
-	}
-	if got := exp.input.Text(); got != "demo.s" {
-		t.Fatalf("rename prompt initial text = %q, want %q", got, "demo.s")
-	}
+	require.Equal(t, explorerModeRename, exp.mode, "mode after clicking Ren = %v, want explorerModeRename", exp.mode)
+	require.Equal(t, "demo.s", exp.input.Text(), "rename prompt initial text")
 
 	exp.input.SetText("../escape.s")
 	exp.btnSubmit.Click()
 	render()
-	if exp.inlineErr == "" {
-		t.Fatal("expected inline error for invalid rename path ../escape.s")
-	}
-	if exp.mode != explorerModeRename {
-		t.Fatalf("expected Rename prompt to stay open on invalid path, got mode %v", exp.mode)
-	}
+	require.NotEmpty(t, exp.inlineErr, "expected inline error for invalid rename path ../escape.s")
+	require.Equal(t, explorerModeRename, exp.mode, "expected Rename prompt to stay open on invalid path, got mode")
 
 	exp.input.SetText("renamed.s")
 	exp.btnSubmit.Click()
 	render()
-	if exp.inlineErr != "" {
-		t.Fatalf("unexpected inlineErr renaming demo.s: %q", exp.inlineErr)
-	}
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected Rename prompt to close on success, got mode %v", exp.mode)
-	}
+	require.Empty(t, exp.inlineErr, "unexpected inlineErr renaming demo.s")
+	require.Equal(t, explorerModeNone, exp.mode, "expected Rename prompt to close on success, got mode")
 
-	if _, err := os.Stat(filepath.Join(root, "renamed.s")); err != nil {
-		t.Fatalf("expected renamed.s on disk: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "demo.s")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected demo.s to no longer exist after rename, stat err = %v", err)
-	}
-	if got := ctrl.Snapshot().ActiveRelPath; got != "renamed.s" {
-		t.Fatalf("ActiveRelPath after RenameFile = %q, want %q", got, "renamed.s")
-	}
+	_, err = os.Stat(filepath.Join(root, "renamed.s"))
+	require.NoError(t, err, "expected renamed.s on disk")
+	_, err = os.Stat(filepath.Join(root, "demo.s"))
+	require.ErrorIs(t, err, os.ErrNotExist, "expected demo.s to no longer exist after rename, stat err")
+	require.Equal(t, "renamed.s", ctrl.Snapshot().ActiveRelPath, "ActiveRelPath after RenameFile")
 
 	// 4. Pressing Enter (widget.SubmitEvent) submits the inline prompt, and × cancels it.
 	exp.OpenNewFilePrompt()
@@ -376,25 +308,18 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 	exp.input.SetText("enter_created.s")
 	router.Queue(key.Event{Name: key.NameReturn, State: key.Press})
 	render()
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected Enter to submit and close New File prompt, got mode %v (err=%q)", exp.mode, exp.inlineErr)
-	}
-	if _, err := os.Stat(filepath.Join(root, "enter_created.s")); err != nil {
-		t.Fatalf("expected enter_created.s created via Enter key: %v", err)
-	}
+	require.Equal(t, explorerModeNone, exp.mode, "expected Enter to submit and close New File prompt, got mode %v (err=%q)", exp.mode, exp.inlineErr)
+	_, err = os.Stat(filepath.Join(root, "enter_created.s"))
+	require.NoError(t, err, "expected enter_created.s created via Enter key")
 
 	exp.OpenFolderPrompt(root)
 	render()
 	exp.btnCancel.Click()
 	render()
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected Cancel (×) to close prompt, got mode %v", exp.mode)
-	}
+	require.Equal(t, explorerModeNone, exp.mode, "expected Cancel (×) to close prompt, got mode")
 
 	// 5. Refresh (↻) rescans newly added files on disk.
-	if err := os.WriteFile(filepath.Join(root, "external.asm"), []byte("section .text\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "external.asm"), []byte("section .text\n"), 0o644))
 	exp.btnRefresh.Click()
 	render()
 	waitForCondition(t, 3*time.Second, "workspace refresh to include external.asm", func() bool {
@@ -404,9 +329,7 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 
 	// 6. Switching workspace root dismisses open workspace-scoped prompts (Rename / NewFile).
 	secondRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(secondRoot, "other.s"), []byte(".global _start\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(secondRoot, "other.s"), []byte(".global _start\n"), 0o644))
 	evalSecond, err := filepath.EvalSymlinks(secondRoot)
 	if err != nil {
 		evalSecond = secondRoot
@@ -414,31 +337,23 @@ func TestExplorerInlineOpenFolderNewFileAndRename(t *testing.T) {
 
 	exp.OpenRenamePrompt("renamed.s")
 	render()
-	if exp.mode != explorerModeRename {
-		t.Fatalf("expected explorerModeRename before workspace switch, got %v", exp.mode)
-	}
+	require.Equal(t, explorerModeRename, exp.mode, "expected explorerModeRename before workspace switch")
 	ctrl.OpenFolder(secondRoot)
 	waitForCondition(t, 3*time.Second, "switch to secondRoot", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot == evalSecond
 	})
 	render()
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected workspace switch to close Rename prompt, got mode %v", exp.mode)
-	}
+	require.Equal(t, explorerModeNone, exp.mode, "expected workspace switch to close Rename prompt, got mode")
 
 	exp.OpenNewFilePrompt()
 	render()
-	if exp.mode != explorerModeNewFile {
-		t.Fatalf("expected explorerModeNewFile before switching back, got %v", exp.mode)
-	}
+	require.Equal(t, explorerModeNewFile, exp.mode, "expected explorerModeNewFile before switching back")
 	ctrl.OpenFolder(root)
 	waitForCondition(t, 3*time.Second, "switch back to root", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot == evalRoot
 	})
 	render()
-	if exp.mode != explorerModeNone {
-		t.Fatalf("expected workspace switch to close New File prompt, got mode %v", exp.mode)
-	}
+	require.Equal(t, explorerModeNone, exp.mode, "expected workspace switch to close New File prompt, got mode")
 }
 
 func TestExplorerAsyncBrowsePicker(t *testing.T) {
@@ -448,9 +363,7 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		t.Parallel()
 
 		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, "main.s"), []byte(".global _start\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.s"), []byte(".global _start\n"), 0o644))
 		evalRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			evalRoot = root
@@ -497,9 +410,7 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		// Repeated Browse click while picker is in-flight must be a no-op.
 		exp.btnBrowse.Click()
 		render()
-		if got := calls.Load(); got != 1 {
-			t.Fatalf("picker calls while busy = %d, want 1", got)
-		}
+		require.Equal(t, int32(1), calls.Load(), "picker calls while busy")
 
 		close(release)
 		waitForCondition(t, 3*time.Second, "async Browse folder open", func() bool {
@@ -508,12 +419,8 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 
 		// Next frame drains asyncResult and closes prompt without error.
 		render()
-		if exp.mode != explorerModeNone {
-			t.Fatalf("expected Open Folder prompt to close after Browse success, got mode %v", exp.mode)
-		}
-		if exp.inlineErr != "" {
-			t.Fatalf("unexpected inlineErr after Browse success: %q", exp.inlineErr)
-		}
+		require.Equal(t, explorerModeNone, exp.mode, "expected Open Folder prompt to close after Browse success, got mode")
+		require.Empty(t, exp.inlineErr, "unexpected inlineErr after Browse success")
 
 		exp.Close()
 	})
@@ -551,14 +458,10 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		})
 		render()
 
-		if !strings.Contains(exp.inlineErr, "no native folder picker found") {
-			t.Fatalf("inlineErr = %q, want picker error message", exp.inlineErr)
-		}
-		if !slices.ContainsFunc(ctrl.Snapshot().Logs, func(l string) bool {
+		require.Contains(t, exp.inlineErr, "no native folder picker found", "inlineErr = %q, want picker error message", exp.inlineErr)
+		require.True(t, slices.ContainsFunc(ctrl.Snapshot().Logs, func(l string) bool {
 			return strings.Contains(l, "no native folder picker found")
-		}) {
-			t.Fatalf("expected picker error in controller logs, got %v", ctrl.Snapshot().Logs)
-		}
+		}), "expected picker error in controller logs, got %v", ctrl.Snapshot().Logs)
 	})
 
 	t.Run("cancel stays quiet without inline error", func(t *testing.T) {
@@ -596,9 +499,7 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		})
 		render()
 
-		if exp.inlineErr != "" {
-			t.Fatalf("expected errPickerCanceled to clear inlineErr silently, got %q", exp.inlineErr)
-		}
+		require.Empty(t, exp.inlineErr, "expected errPickerCanceled to clear inlineErr silently")
 		if got := len(ctrl.Snapshot().Logs); got != beforeLogs {
 			t.Fatalf("expected errPickerCanceled not to log errors, logs grew from %d to %d: %v", beforeLogs, got, ctrl.Snapshot().Logs)
 		}
@@ -641,16 +542,14 @@ func TestExplorerAsyncBrowsePicker(t *testing.T) {
 		select {
 		case <-canceled:
 		case <-time.After(2 * time.Second):
-			t.Fatal("expected Close() to cancel in-flight picker context")
+			require.FailNow(t, "expected Close() to cancel in-flight picker context")
 		}
 	})
 }
 
 func TestSaveAsPromptSavesScratch(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o644))
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
 	ctrl.OpenFolder(dir)
@@ -676,27 +575,18 @@ func TestSaveAsPromptSavesScratch(t *testing.T) {
 
 	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl | key.ModShift, State: key.Press})
 	frame()
-	if shell.explorer.mode != explorerModeSaveAs {
-		t.Fatalf("explorer mode = %v, want explorerModeSaveAs", shell.explorer.mode)
-	}
-	if got := shell.explorer.input.Text(); got != "main.s" {
-		t.Fatalf("prefilled Save As text = %q, want %q", got, "main.s")
-	}
+	require.Equal(t, explorerModeSaveAs, shell.explorer.mode, "explorer mode = %v, want explorerModeSaveAs", shell.explorer.mode)
+	require.Equal(t, "main.s", shell.explorer.input.Text(), "prefilled Save As text")
 
 	shell.explorer.setInputText("kept.s")
 	shell.explorer.btnSubmit.Click()
 	frame()
 
-	if shell.explorer.mode != explorerModeNone {
-		t.Fatalf("expected Save As prompt closed, got mode %v (err=%q)", shell.explorer.mode, shell.explorer.inlineErr)
-	}
-	if ctrl.Snapshot().ActiveTabID != "kept.s" {
-		t.Fatalf("ActiveTabID = %q, want kept.s", ctrl.Snapshot().ActiveTabID)
-	}
+	require.Equal(t, explorerModeNone, shell.explorer.mode, "expected Save As prompt closed, got mode %v (err=%q)", shell.explorer.mode, shell.explorer.inlineErr)
+	require.Equal(t, "kept.s", ctrl.Snapshot().ActiveTabID, "ActiveTabID = %q, want kept.s", ctrl.Snapshot().ActiveTabID)
 	data, err := os.ReadFile(filepath.Join(ctrl.Snapshot().WorkspaceRoot, "kept.s"))
-	if err != nil || string(data) != "kept content\n" {
-		t.Fatalf("kept.s = %q (err=%v), want %q", string(data), err, "kept content\n")
-	}
+	require.NoError(t, err)
+	require.Equal(t, "kept content\n", string(data))
 }
 
 func TestExplorerErrorSwitchesToFilesTab(t *testing.T) {
@@ -719,12 +609,8 @@ func TestExplorerErrorSwitchesToFilesTab(t *testing.T) {
 			exp.activeTab = tc.start
 
 			tc.call(exp)
-			if exp.activeTab != explorerTabFiles {
-				t.Errorf("activeTab = %d, want explorerTabFiles (%d)", exp.activeTab, explorerTabFiles)
-			}
-			if exp.inlineErr == "" {
-				t.Error("expected non-empty inlineErr")
-			}
+			assert.Equal(t, explorerTabFiles, exp.activeTab, "activeTab = %d, want explorerTabFiles (%d)", exp.activeTab, explorerTabFiles)
+			assert.NotEmpty(t, exp.inlineErr, "expected non-empty inlineErr")
 		})
 	}
 }

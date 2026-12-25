@@ -13,6 +13,8 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCyclePanelWraps(t *testing.T) {
@@ -28,9 +30,7 @@ func TestCyclePanelWraps(t *testing.T) {
 		{panelEditor, 1, panelRegisters},
 		{panelRegisters, -1, panelEditor},
 	} {
-		if got := cyclePanel(tc.cur, tc.dir); got != tc.want {
-			t.Errorf("cyclePanel(%d, %d) = %d, want %d", tc.cur, tc.dir, got, tc.want)
-		}
+		assert.Equal(t, tc.want, cyclePanel(tc.cur, tc.dir), "cyclePanel(%d, %d)", tc.cur, tc.dir)
 	}
 }
 
@@ -40,38 +40,24 @@ func TestPanelFocusKeys(t *testing.T) {
 	ts.focus(s.editor)
 
 	ts.press(key.NameF6, key.ModCtrl)
-	if !ts.focused(&s.regFocus) {
-		t.Fatal("Ctrl+F6 from the editor did not focus Registers")
-	}
+	require.True(t, ts.focused(&s.regFocus), "Ctrl+F6 from the editor did not focus Registers")
 	ts.press(key.NameF6, key.ModCtrl)
-	if !ts.focused(&s.subFocus) {
-		t.Fatal("Ctrl+F6 from Registers did not focus the Inspector")
-	}
+	require.True(t, ts.focused(&s.subFocus), "Ctrl+F6 from Registers did not focus the Inspector")
 	ts.press(key.NameF6, key.ModCtrl|key.ModShift)
-	if !ts.focused(&s.regFocus) {
-		t.Fatal("Ctrl+Shift+F6 from the Inspector did not focus Registers")
-	}
+	require.True(t, ts.focused(&s.regFocus), "Ctrl+Shift+F6 from the Inspector did not focus Registers")
 
 	ts.press("M", key.ModCtrl|key.ModAlt)
 	if !ts.focused(&s.subFocus) || s.activeInspectorTab != inspectorTabMemory {
 		t.Errorf("Ctrl+Alt+M: subFocus=%v tab=%d, want Memory", ts.focused(&s.subFocus), s.activeInspectorTab)
 	}
 	ts.press("D", key.ModCtrl|key.ModAlt)
-	if s.activeInspectorTab != inspectorTabDisasm {
-		t.Errorf("Ctrl+Alt+D tab = %d, want Disassembly", s.activeInspectorTab)
-	}
+	assert.Equal(t, inspectorTabDisasm, s.activeInspectorTab, "Ctrl+Alt+D tab = %d, want Disassembly", s.activeInspectorTab)
 	ts.press("K", key.ModCtrl|key.ModAlt)
-	if s.activeInspectorTab != inspectorTabStack {
-		t.Errorf("Ctrl+Alt+K tab = %d, want Stack", s.activeInspectorTab)
-	}
+	assert.Equal(t, inspectorTabStack, s.activeInspectorTab, "Ctrl+Alt+K tab = %d, want Stack", s.activeInspectorTab)
 	ts.press("G", key.ModCtrl|key.ModAlt)
-	if !ts.focused(&s.regFocus) {
-		t.Error("Ctrl+Alt+G did not focus Registers")
-	}
+	assert.True(t, ts.focused(&s.regFocus), "Ctrl+Alt+G did not focus Registers")
 	ts.press(key.NameEscape, 0)
-	if !ts.focused(s.editor) {
-		t.Error("Escape from a panel did not return focus to the editor")
-	}
+	assert.True(t, ts.focused(s.editor), "Escape from a panel did not return focus to the editor")
 }
 
 func TestGlobalKeysFromEveryFocusTarget(t *testing.T) {
@@ -97,13 +83,10 @@ func TestGlobalKeysFromEveryFocusTarget(t *testing.T) {
 	for name, tag := range targets {
 		before := ts.scale()
 		ts.focus(tag)
-		if !ts.focused(tag) {
-			t.Fatalf("%s: focus did not move", name)
-		}
+		require.True(t, ts.focused(tag), "%s: focus did not move", name)
 		ts.press("=", key.ModCtrl)
-		if got := ts.scale(); got <= before {
-			t.Errorf("%s: Ctrl+= left UIScale at %v (was %v)", name, got, before)
-		}
+		got := ts.scale()
+		assert.Greater(t, got, before, "%s: Ctrl+= left UIScale at %v (was %v)", name, got, before)
 	}
 
 	// A debugger step key reaches the debugger from a panel region.
@@ -126,14 +109,10 @@ func TestFocusedPanelScrollsWithKeys(t *testing.T) {
 
 	ts.press(key.NamePageDown, 0)
 	ts.frame()
-	if s.consoleList.Position.First <= 0 {
-		t.Fatalf("PageDown left the console at First=%d", s.consoleList.Position.First)
-	}
+	require.Positive(t, s.consoleList.Position.First, "PageDown left the console at First")
 	ts.press(key.NameHome, 0)
 	ts.frame()
-	if s.consoleList.Position.First != 0 {
-		t.Errorf("Home left the console at First=%d, want 0", s.consoleList.Position.First)
-	}
+	assert.Equal(t, 0, s.consoleList.Position.First, "Home left the console at First")
 }
 
 func TestEscapeOrderKeepsExplorerPrompt(t *testing.T) {
@@ -144,16 +123,10 @@ func TestEscapeOrderKeepsExplorerPrompt(t *testing.T) {
 	ts.focus(&s.regFocus)
 
 	ts.press(key.NameEscape, 0)
-	if s.explorerPromptOpen() {
-		t.Fatal("first Escape did not close the explorer prompt")
-	}
-	if ts.focused(s.editor) {
-		t.Fatal("first Escape moved focus to the editor instead of closing the prompt")
-	}
+	require.False(t, s.explorerPromptOpen(), "first Escape did not close the explorer prompt")
+	require.False(t, ts.focused(s.editor), "first Escape moved focus to the editor instead of closing the prompt")
 	ts.press(key.NameEscape, 0)
-	if !ts.focused(s.editor) {
-		t.Error("second Escape did not focus the editor")
-	}
+	assert.True(t, ts.focused(s.editor), "second Escape did not focus the editor")
 }
 
 func TestDimUnfocusedConfig(t *testing.T) {
@@ -163,13 +136,11 @@ func TestDimUnfocusedConfig(t *testing.T) {
 
 	ts.shell.settings.btnDimUnfocused.Click()
 	ts.frame()
-	if !ts.ctrl.Snapshot().Config.Accessibility.DimUnfocused || !ts.shell.th.DimUnfocused {
-		t.Fatal("Settings toggle did not enable DimUnfocused in the config and theme")
-	}
+	require.True(t, ts.ctrl.Snapshot().Config.Accessibility.DimUnfocused, "Settings toggle did not enable DimUnfocused in the config and theme")
+	require.True(t, ts.shell.th.DimUnfocused, "Settings toggle did not enable DimUnfocused in the config and theme")
 	saved, _, err := config.Load(ts.cfgPath)
-	if err != nil || !saved.Accessibility.DimUnfocused {
-		t.Fatalf("dim_unfocused did not round-trip through config.json: %v, %+v", err, saved.Accessibility)
-	}
+	require.NoError(t, err, "dim_unfocused did not round-trip through config.json: %v, %+v", err, saved.Accessibility)
+	require.True(t, saved.Accessibility.DimUnfocused, "dim_unfocused did not round-trip through config.json: %v, %+v", err, saved.Accessibility)
 }
 
 func TestDimThemeFollowsThemeChange(t *testing.T) {
@@ -178,15 +149,9 @@ func TestDimThemeFollowsThemeChange(t *testing.T) {
 	ts.frame()
 
 	s := ts.shell
-	if s.th.Palette.ID != "gruvbox-dark" {
-		t.Fatalf("theme = %q, want gruvbox-dark", s.th.Palette.ID)
-	}
-	if s.dimTh.Palette.HeaderBg != s.th.Palette.Bg {
-		t.Errorf("dimTh HeaderBg = %v, want Bg %v", s.dimTh.Palette.HeaderBg, s.th.Palette.Bg)
-	}
-	if s.th == s.dimTh {
-		t.Error("s.th was left pointing at the dimmed theme")
-	}
+	require.Equal(t, "gruvbox-dark", s.th.Palette.ID, "theme = %q, want gruvbox-dark", s.th.Palette.ID)
+	assert.Equal(t, s.th.Palette.Bg, s.dimTh.Palette.HeaderBg, "dimTh HeaderBg = %v, want Bg %v", s.dimTh.Palette.HeaderBg, s.th.Palette.Bg)
+	assert.NotSame(t, s.dimTh, s.th, "s.th was left pointing at the dimmed theme")
 }
 
 func TestPointerPressFocusesPanel(t *testing.T) {
@@ -202,12 +167,8 @@ func TestPointerPressFocusesPanel(t *testing.T) {
 	ts.frame()
 	ts.frame()
 	ts.frame()
-	if ts.focused(ts.shell.editor) {
-		t.Fatal("click on a side panel left focus in the editor")
-	}
-	if got := ts.shell.lastPanel; got == panelEditor {
-		t.Errorf("lastPanel = editor after clicking a side panel")
-	}
+	require.False(t, ts.focused(ts.shell.editor), "click on a side panel left focus in the editor")
+	assert.NotEqual(t, panelEditor, ts.shell.lastPanel, "lastPanel = editor after clicking a side panel")
 }
 
 func TestPanelFramePassesPointerEventsToChild(t *testing.T) {
@@ -237,9 +198,7 @@ func TestPanelFramePassesPointerEventsToChild(t *testing.T) {
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
 	)
 	render()
-	if !clicked {
-		t.Fatal("pointer click inside panelFrame did not reach child widget")
-	}
+	require.True(t, clicked, "pointer click inside panelFrame did not reach child widget")
 }
 
 func TestScrollEmptyPanelDoesNotCorruptOffset(t *testing.T) {
@@ -248,12 +207,9 @@ func TestScrollEmptyPanelDoesNotCorruptOffset(t *testing.T) {
 	s.activeInspectorTab = inspectorTabStack
 	ts.focus(&s.subFocus)
 
-	if s.stackList.Position.Count != 0 {
-		t.Fatalf("expected empty stack list, got Count=%d", s.stackList.Position.Count)
-	}
+	require.Equal(t, 0, s.stackList.Position.Count, "expected empty stack list, got Count")
 	ts.press(key.NameDownArrow, 0)
 	ts.press(key.NamePageDown, 0)
-	if s.stackList.Position.Offset != 0 || s.stackList.Position.First != 0 {
-		t.Fatalf("scrolling empty list corrupted position: %+v", s.stackList.Position)
-	}
+	require.Equal(t, 0, s.stackList.Position.Offset, "scrolling empty list corrupted position")
+	require.Equal(t, 0, s.stackList.Position.First, "scrolling empty list corrupted position")
 }

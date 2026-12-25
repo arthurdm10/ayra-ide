@@ -3,6 +3,9 @@ package lang_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -20,12 +23,10 @@ func assertTokens(t *testing.T, src string, want []expectedToken) {
 	// Verify structural invariants: in-bounds, non-empty, non-overlapping, ordered.
 	prevEnd := 0
 	for i, tok := range got {
-		if tok.Start < 0 || tok.End > len(runes) || tok.Start >= tok.End {
-			t.Fatalf("token[%d] = %+v out of bounds for rune len %d", i, tok, len(runes))
-		}
-		if tok.Start < prevEnd {
-			t.Fatalf("token[%d] = %+v overlaps previous end %d", i, tok, prevEnd)
-		}
+		require.GreaterOrEqual(t, tok.Start, 0, "token[%d]", i)
+		require.LessOrEqual(t, tok.End, len(runes), "token[%d]", i)
+		require.Less(t, tok.Start, tok.End, "token[%d]", i)
+		require.GreaterOrEqual(t, tok.Start, prevEnd, "token[%d] = %+v overlaps previous end", i, tok)
 		prevEnd = tok.End
 	}
 
@@ -42,18 +43,14 @@ func assertTokens(t *testing.T, src string, want []expectedToken) {
 
 	for i, tok := range got {
 		gotText := string(runes[tok.Start:tok.End])
-		if gotText != want[i].text || tok.Kind != want[i].kind {
-			t.Errorf("token[%d]: got (%q, kind=%d) at [%d:%d], want (%q, kind=%d)",
-				i, gotText, tok.Kind, tok.Start, tok.End, want[i].text, want[i].kind)
-		}
+		assert.Equal(t, want[i].text, gotText, "token[%d]: got (%q, kind=%d) at [%d:%d], want (%q, kind=%d)", i, gotText, tok.Kind, tok.Start, tok.End, want[i].text, want[i].kind)
+		assert.Equal(t, want[i].kind, tok.Kind, "token[%d]: got (%q, kind=%d) at [%d:%d], want (%q, kind=%d)", i, gotText, tok.Kind, tok.Start, tok.End, want[i].text, want[i].kind)
 	}
 }
 
 func TestTokenizeX86_Empty(t *testing.T) {
 	got := lang.TokenizeX86("", "")
-	if len(got) != 0 {
-		t.Fatalf("TokenizeX86(%q) returned %d tokens, want 0", "", len(got))
-	}
+	require.Empty(t, got, "TokenizeX86(%q) returned %d tokens, want 0", "", len(got))
 }
 
 func TestTokenizeX86_IntelSyntax(t *testing.T) {
@@ -203,13 +200,9 @@ func TestTokenizeX86_UTF8RuneOffsets(t *testing.T) {
 	// Count runes before "mov":
 	wantMovStart := len([]rune("db \"héllo 世界 🚀\" ; café 日本語\n"))
 	movTok := got[3]
-	if movTok.Start != wantMovStart || movTok.End != wantMovStart+3 {
-		t.Fatalf("mov token rune range = [%d:%d], want [%d:%d] (total runes=%d, total bytes=%d)",
-			movTok.Start, movTok.End, wantMovStart, wantMovStart+3, len(runes), len(src))
-	}
-	if gotMov := string(runes[movTok.Start:movTok.End]); gotMov != "mov" {
-		t.Fatalf("runes[%d:%d] = %q, want %q", movTok.Start, movTok.End, gotMov, "mov")
-	}
+	require.Equal(t, wantMovStart, movTok.Start, "mov token rune range = [%d:%d], want [%d:%d] (total runes=%d, total bytes=%d)", movTok.Start, movTok.End, wantMovStart, wantMovStart+3, len(runes), len(src))
+	require.Equal(t, wantMovStart+3, movTok.End, "mov token rune range = [%d:%d], want [%d:%d] (total runes=%d, total bytes=%d)", movTok.Start, movTok.End, wantMovStart, wantMovStart+3, len(runes), len(src))
+	require.Equal(t, "mov", string(runes[movTok.Start:movTok.End]), "runes[%d:%d]", movTok.Start, movTok.End)
 }
 
 func TestTokenizeX86_EdgeCases(t *testing.T) {

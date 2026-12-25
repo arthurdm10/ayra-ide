@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -32,9 +35,7 @@ _start:
 	id := c.NewScratchTab("").ID
 	edit := func(old, new string) {
 		t.Helper()
-		if strings.Count(src, old) != 1 {
-			t.Fatalf("%q is not in the source once", old)
-		}
+		require.Equal(t, 1, strings.Count(src, old), "%q is not in the source once", old)
 		src = strings.Replace(src, old, new, 1)
 		c.UpdateTabContent(id, src)
 	}
@@ -43,9 +44,8 @@ _start:
 	pausedAt := func(text string) {
 		t.Helper()
 		stops++
-		if got, want := waitStop(t, c, stops).ActiveLine, line0(text)+1; got != want {
-			t.Fatalf("paused at line %d, want %d (%s)", got, want, text)
-		}
+		got, want := waitStop(t, c, stops).ActiveLine, line0(text)+1
+		require.Equal(t, want, got, "paused at line %d, want %d (%s)", got, want, text)
 	}
 
 	c.UpdateTabContent(id, src)
@@ -54,9 +54,8 @@ _start:
 	pausedAt("mov eax, 1")
 
 	edit("_start:\n", "# a comment\n\n_start:\n    nop\n")
-	if got, want := c.Snapshot().ActiveLine, line0("mov eax, 1")+1; got != want {
-		t.Errorf("after the edit the paused line is %d, want %d", got, want)
-	}
+	got, want := c.Snapshot().ActiveLine, line0("mov eax, 1")+1
+	assert.Equal(t, want, got, "after the edit the paused line")
 	s := c.Snapshot()
 	if n := line0("mov eax, 1") + 1; !s.CoverageLines[n] || len(s.CoverageLines) != 1 || s.History[0].Line != n {
 		t.Errorf("executed lines %v and history line %d, want %d", s.CoverageLines, s.History[0].Line, n)

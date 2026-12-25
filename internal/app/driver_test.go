@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -47,9 +49,8 @@ func TestSetAssembler(t *testing.T) {
 		}
 	}
 	only := gasFake(t, nil)
-	if only.SetAssembler(toolchain.KindNASM) || only.Snapshot().Assembler != toolchain.KindGAS {
-		t.Fatal("unavailable assembler was selected")
-	}
+	require.False(t, only.SetAssembler(toolchain.KindNASM), "unavailable assembler was selected")
+	require.Equal(t, toolchain.KindGAS, only.Snapshot().Assembler, "unavailable assembler was selected")
 }
 
 func TestSetMemoryLengthClamps(t *testing.T) {
@@ -63,15 +64,11 @@ func TestSetMemoryLengthClamps(t *testing.T) {
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry"}})
 	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
-	if got := <-lengths; got != 128 {
-		t.Fatalf("default read = %d, want 128", got)
-	}
+	require.Equal(t, 128, <-lengths, "default read")
 	for in, want := range map[int]int{0: 1, 5000: 4096} {
 		ctrl.SetMemoryLength(in)
 		ctrl.JumpMemory("0x1000")
-		if got := <-lengths; got != want {
-			t.Fatalf("SetMemoryLength(%d): read %d, want %d", in, got, want)
-		}
+		require.Equal(t, want, <-lengths, "SetMemoryLength(%d): read", in)
 		waitUntil(t, 2*time.Second, "memory committed", func() bool { return !ctrl.Snapshot().MemoryPending })
 	}
 }
@@ -92,18 +89,12 @@ func TestMemoryPendingUntilNewRegionRead(t *testing.T) {
 	}
 	dbg.mu.Unlock()
 	ctrl.JumpMemory("0x1000")
-	if !ctrl.Snapshot().MemoryPending {
-		t.Fatal("stale region reported as current")
-	}
+	require.True(t, ctrl.Snapshot().MemoryPending, "stale region reported as current")
 	close(gate)
 	waitUntil(t, 2*time.Second, "committed", func() bool { return !ctrl.Snapshot().MemoryPending })
 
 	ctrl.StopDebug()
-	if ctrl.Snapshot().MemoryPending {
-		t.Fatal("MemoryPending stayed true after StopDebug")
-	}
+	require.False(t, ctrl.Snapshot().MemoryPending, "MemoryPending stayed true after StopDebug")
 	ctrl.JumpMemory("0x2000")
-	if ctrl.Snapshot().MemoryPending {
-		t.Fatal("MemoryPending became true while idle")
-	}
+	require.False(t, ctrl.Snapshot().MemoryPending, "MemoryPending became true while idle")
 }

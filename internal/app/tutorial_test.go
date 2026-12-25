@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -21,9 +24,7 @@ func newTutorialController(t *testing.T, lessonsDir, progressPath string, exitCo
 	t.Helper()
 	binPath := filepath.Join(t.TempDir(), "prog")
 	script := fmt.Sprintf("#!/bin/sh\nexit %d\n", exitCode)
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(binPath, []byte(script), 0o755))
 	fb := &fakeBackend{
 		kind:      toolchain.KindGAS,
 		available: true,
@@ -87,15 +88,9 @@ func TestStartLessonOpensFolder(t *testing.T) {
 		return s.Tutorial != nil && s.Tutorial.Active != nil
 	})
 	snap := ctrl.Snapshot()
-	if snap.Tutorial.Active.Title != "Your first program" {
-		t.Fatalf("Active.Title = %q, want %q", snap.Tutorial.Active.Title, "Your first program")
-	}
-	if !strings.HasPrefix(snap.WorkspaceRoot, lessonsDir) {
-		t.Fatalf("WorkspaceRoot = %q, want under %q", snap.WorkspaceRoot, lessonsDir)
-	}
-	if snap.ActiveRelPath != "main.s" {
-		t.Fatalf("ActiveRelPath = %q, want main.s", snap.ActiveRelPath)
-	}
+	require.Equal(t, "Your first program", snap.Tutorial.Active.Title)
+	require.True(t, strings.HasPrefix(snap.WorkspaceRoot, lessonsDir), "WorkspaceRoot = %q, want under %q", snap.WorkspaceRoot, lessonsDir)
+	require.Equal(t, "main.s", snap.ActiveRelPath, "ActiveRelPath = %q, want main.s", snap.ActiveRelPath)
 }
 
 func TestStartLessonKeepsEdits(t *testing.T) {
@@ -106,18 +101,15 @@ func TestStartLessonKeepsEdits(t *testing.T) {
 
 	s1 := startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
 	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
-	if err := os.WriteFile(mainPath, []byte("# learner edit\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte("# learner edit\n"), 0o644))
 
 	other := t.TempDir()
 	waitForWorkspaceOpen(t, ctrl, other)
 
 	startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
 	got, err := os.ReadFile(mainPath)
-	if err != nil || string(got) != "# learner edit\n" {
-		t.Fatalf("main.s = %q (%v), want learner edit preserved", got, err)
-	}
+	require.NoError(t, err, "main.s = %q", got)
+	require.Equal(t, "# learner edit\n", string(got), "main.s = %q", got)
 }
 
 // Continue on the lesson that is already open must not reload its folder, which
@@ -135,9 +127,7 @@ func TestStartLessonAlreadyOpen(t *testing.T) {
 	ctrl.mu.Lock()
 	reloading := ctrl.wsGen != gen
 	ctrl.mu.Unlock()
-	if reloading {
-		t.Fatal("StartLesson reloads the lesson that is already open")
-	}
+	require.False(t, reloading, "StartLesson reloads the lesson that is already open")
 
 	ctrl.StartLesson("first-steps", "registers-arithmetic", "gas")
 	waitUntil(t, 2*time.Second, "unsaved prompt for another lesson", func() bool {
@@ -152,9 +142,7 @@ func TestStartLessonHeldByUnsavedEdits(t *testing.T) {
 	ctrl, _ := newTutorialController(t, lessonsDir, progPath, 42, &fakeDebugEngine{available: true})
 
 	proj := t.TempDir()
-	if err := os.WriteFile(filepath.Join(proj, "app.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "app.s"), []byte("_start:\n  ret\n"), 0o644))
 	waitForWorkspaceOpen(t, ctrl, proj)
 	ctrl.UpdateTabContent("app.s", "_start:\n  nop\n")
 
@@ -162,13 +150,10 @@ func TestStartLessonHeldByUnsavedEdits(t *testing.T) {
 	waitUntil(t, 2*time.Second, "unsaved prompt shown", func() bool {
 		return ctrl.Snapshot().Unsaved != nil
 	})
-	if ctrl.Snapshot().Tutorial.Active != nil {
-		t.Fatal("Active should remain nil while held by unsaved prompt")
-	}
+	require.Nil(t, ctrl.Snapshot().Tutorial.Active, "Active should remain nil while held by unsaved prompt")
 
-	if _, err := ctrl.ResolveUnsaved(UnsavedDiscard); err != nil {
-		t.Fatalf("ResolveUnsaved: %v", err)
-	}
+	_, err := ctrl.ResolveUnsaved(UnsavedDiscard)
+	require.NoError(t, err, "ResolveUnsaved")
 	waitUntil(t, 2*time.Second, "lesson active after discard", func() bool {
 		s := ctrl.Snapshot()
 		return s.Tutorial != nil && s.Tutorial.Active != nil
@@ -182,9 +167,7 @@ func TestStartLessonWinsOverOlderFolderLoad(t *testing.T) {
 	ctrl, _ := newTutorialController(t, lessonsDir, progPath, 42, &fakeDebugEngine{available: true})
 
 	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "other.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(other, "other.s"), []byte("_start:\n  ret\n"), 0o644))
 	ctrl.OpenFolder(other)
 	ctrl.StartLesson("first-steps", "first-program", "gas")
 	waitUntil(t, 2*time.Second, "lesson active", func() bool {
@@ -192,9 +175,9 @@ func TestStartLessonWinsOverOlderFolderLoad(t *testing.T) {
 		return s.Tutorial != nil && s.Tutorial.Active != nil
 	})
 	time.Sleep(50 * time.Millisecond)
-	if snap := ctrl.Snapshot(); snap.Tutorial.Active == nil || snap.WorkspaceRoot == other {
-		t.Fatalf("older OpenFolder replaced lesson: root=%q active=%v", snap.WorkspaceRoot, snap.Tutorial.Active)
-	}
+	snap := ctrl.Snapshot()
+	require.NotNil(t, snap.Tutorial.Active, "older OpenFolder replaced lesson")
+	require.NotEqual(t, other, snap.WorkspaceRoot, "older OpenFolder replaced lesson")
 }
 
 func TestLessonReturn(t *testing.T) {
@@ -204,24 +187,18 @@ func TestLessonReturn(t *testing.T) {
 	ctrl, _ := newTutorialController(t, lessonsDir, progPath, 42, &fakeDebugEngine{available: true})
 
 	proj := t.TempDir()
-	if err := os.WriteFile(filepath.Join(proj, "app.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(proj, "app.s"), []byte("_start:\n  ret\n"), 0o644))
 	waitForWorkspaceOpen(t, ctrl, proj)
 
 	startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
-	if got := ctrl.Snapshot().Tutorial.ReturnTo; got != filepath.Base(proj) {
-		t.Fatalf("ReturnTo = %q, want %q", got, filepath.Base(proj))
-	}
+	require.Equal(t, filepath.Base(proj), ctrl.Snapshot().Tutorial.ReturnTo, "ReturnTo")
 
 	ctrl.StartLesson("first-steps", "registers-arithmetic", "gas")
 	waitUntil(t, 2*time.Second, "lesson 2 active", func() bool {
 		s := ctrl.Snapshot()
 		return s.Tutorial.Active != nil && s.Tutorial.Active.Title == "Registers and arithmetic"
 	})
-	if got := ctrl.Snapshot().Tutorial.ReturnTo; got != filepath.Base(proj) {
-		t.Fatalf("ReturnTo changed across lessons: got %q, want %q", got, filepath.Base(proj))
-	}
+	require.Equal(t, filepath.Base(proj), ctrl.Snapshot().Tutorial.ReturnTo, "ReturnTo changed across lessons")
 
 	ctrl.LessonReturn()
 	waitUntil(t, 2*time.Second, "returned to original folder", func() bool {
@@ -235,13 +212,9 @@ func TestLessonAttachesAfterLateLoad(t *testing.T) {
 	progPath := filepath.Join(dir, "tutorials_progress.json")
 
 	_, lessons, err := tutorial.LoadEmbedded()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	lessonDir, err := tutorial.Materialize(lessonsDir, lessons[0], "gas")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, nil)
 	waitForWorkspaceOpen(t, ctrl, lessonDir)
@@ -271,12 +244,11 @@ func TestLessonResumesStep(t *testing.T) {
 	ctrl2, _ := newTutorialController(t, lessonsDir, progPath, 42, &fakeDebugEngine{available: true})
 	waitForWorkspaceOpen(t, ctrl2, s1.WorkspaceRoot)
 	snap := ctrl2.Snapshot()
-	if snap.Tutorial.Active == nil || snap.Tutorial.Active.Step != 1 {
-		t.Fatalf("resumed step = %+v, want step 1", snap.Tutorial.Active)
-	}
-	if o, ok := objectiveByID(snap.Tutorial.Active, "builds"); !ok || !o.Passed {
-		t.Fatalf("resumed objective builds = %+v (%v), want passed", o, ok)
-	}
+	require.NotNil(t, snap.Tutorial.Active, "resumed step")
+	require.Equal(t, 1, snap.Tutorial.Active.Step, "resumed step")
+	o, ok := objectiveByID(snap.Tutorial.Active, "builds")
+	require.True(t, ok, "resumed objective builds = %+v (%v), want passed", o, ok)
+	require.True(t, o.Passed, "resumed objective builds = %+v (%v), want passed", o, ok)
 }
 
 func TestLessonBuildTicksObjective(t *testing.T) {
@@ -294,18 +266,16 @@ func TestLessonBuildTicksObjective(t *testing.T) {
 	}
 	ctrl.RunBuildAndExec("")
 	waitUntil(t, 2*time.Second, "failed build done", func() bool { return !ctrl.Snapshot().Busy })
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds"); o.Passed {
-		t.Fatal("failed build should not tick builds")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
+	require.False(t, o.Passed, "failed build should not tick builds")
 
 	// Building a scratch tab should not tick builds either.
 	fb.buildFn = origFn
 	ctrl.NewScratchTab("gas-scratch")
 	ctrl.RunBuildAndExec("")
 	waitUntil(t, 2*time.Second, "scratch build done", func() bool { return !ctrl.Snapshot().Busy })
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds"); o.Passed {
-		t.Fatal("scratch tab build should not tick builds")
-	}
+	o, _ = objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
+	require.False(t, o.Passed, "scratch tab build should not tick builds")
 
 	// Building the lesson's entry file ticks builds.
 	ctrl.SelectTab("main.s")
@@ -335,18 +305,15 @@ func TestLessonSourceChecksReadSavedFile(t *testing.T) {
 
 			s := ctrl.Snapshot()
 			ctrl.UpdateTabContent(s.ActiveTabID, s.ActiveContent+"\n    "+tc.added+"\n")
-			if err := ctrl.SaveActiveTab(); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, ctrl.SaveActiveTab())
 			ctrl.RunBuildAndExec("")
 			waitUntil(t, 2*time.Second, "program finished", func() bool {
 				s := ctrl.Snapshot()
 				return !s.Busy && strings.Contains(strings.Join(s.Logs, "\n"), "exit code")
 			})
 			o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, tc.objective)
-			if !ok || o.Passed != tc.want {
-				t.Errorf("%s with %q in the saved file = %+v (%v), want passed %v", tc.objective, tc.added, o, ok, tc.want)
-			}
+			assert.True(t, ok, "%s with %q in the saved file = %+v (%v), want passed %v", tc.objective, tc.added, o, ok, tc.want)
+			assert.Equal(t, tc.want, o.Passed, "%s with %q in the saved file = %+v (%v), want passed %v", tc.objective, tc.added, o, ok, tc.want)
 		})
 	}
 }
@@ -358,22 +325,18 @@ func TestLessonTestsBuildEntryFile(t *testing.T) {
 	ctrl, fb := newTutorialController(t, lessonsDir, progPath, 50, &fakeDebugEngine{available: true})
 
 	startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
-	if err := ctrl.OpenFile("explore.s"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.OpenFile("explore.s"))
 	ctrl.RunTestcases("")
 	waitUntil(t, 5*time.Second, "tests finished", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.Tests != nil
 	})
 	req := fb.getLastReq()
-	if !strings.HasSuffix(req.SourcePath, "main.s") {
-		t.Fatalf("RunTestcases built %q, want main.s", req.SourcePath)
-	}
+	require.True(t, strings.HasSuffix(req.SourcePath, "main.s"), "RunTestcases built %q, want main.s", req.SourcePath)
 	tests := ctrl.Snapshot().Tests
-	if tests.Total != 1 || tests.Passed != 1 || len(tests.Results) != 1 {
-		t.Fatalf("unexpected Tests: %+v", tests)
-	}
+	require.Equal(t, 1, tests.Total, "unexpected Tests")
+	require.Equal(t, 1, tests.Passed, "unexpected Tests")
+	require.Len(t, tests.Results, 1, "unexpected Tests")
 }
 
 func TestLessonStepCountsEarlierWork(t *testing.T) {
@@ -392,9 +355,8 @@ func TestLessonStepCountsEarlierWork(t *testing.T) {
 	// Step 2 (status) has tests_pass; opening it now should count the earlier run.
 	ctrl.LessonGoto(2)
 	o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "exit-42")
-	if !ok || !o.Passed {
-		t.Fatalf("exit-42 = %+v (%v), want passed from earlier test run", o, ok)
-	}
+	require.True(t, ok, "exit-42 = %+v (%v), want passed from earlier test run", o, ok)
+	require.True(t, o.Passed, "exit-42 = %+v (%v), want passed from earlier test run", o, ok)
 }
 
 func TestLessonReset(t *testing.T) {
@@ -406,9 +368,7 @@ func TestLessonReset(t *testing.T) {
 	s1 := startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
 	mainPath := filepath.Join(s1.WorkspaceRoot, "main.s")
 	origBytes, err := os.ReadFile(mainPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctrl.LessonGoto(1)
 	ctrl.RunBuildAndExec("")
 	waitUntil(t, 2*time.Second, "builds ticked", func() bool {
@@ -428,15 +388,14 @@ func TestLessonReset(t *testing.T) {
 		s := ctrl.Snapshot()
 		return s.Unsaved == nil && s.Tutorial.Active != nil && s.Tutorial.Active.Step == 0 && s.ActiveContent == string(origBytes)
 	})
-	if got, err := os.ReadFile(mainPath); err != nil || string(got) != string(origBytes) {
-		t.Fatalf("main.s not restored: %q (%v)", got, err)
-	}
+	got, err := os.ReadFile(mainPath)
+	require.NoError(t, err, "main.s not restored: %q", got)
+	require.Equal(t, string(origBytes), string(got), "main.s not restored: %q", got)
 	ctrl.mu.Lock()
 	otherProg, hasOther := ctrl.progress.Lessons["first-steps/other/gas"]
 	ctrl.mu.Unlock()
-	if !hasOther || !otherProg.Completed {
-		t.Fatalf("other lesson progress lost: %+v (%v)", otherProg, hasOther)
-	}
+	require.True(t, hasOther, "other lesson progress lost: %+v (%v)", otherProg, hasOther)
+	require.True(t, otherProg.Completed, "other lesson progress lost: %+v (%v)", otherProg, hasOther)
 }
 
 func TestLessonSolutionOpensScratch(t *testing.T) {
@@ -451,18 +410,12 @@ func TestLessonSolutionOpensScratch(t *testing.T) {
 
 	ctrl.LessonShowSolution()
 	s2 := ctrl.Snapshot()
-	if len(s2.Tabs) != beforeTabs+1 {
-		t.Fatalf("tabs = %d, want %d", len(s2.Tabs), beforeTabs+1)
-	}
-	if !strings.HasPrefix(s2.ActiveTabID, "scratch:") {
-		t.Fatalf("ActiveTabID = %q, want scratch tab", s2.ActiveTabID)
-	}
-	if strings.Contains(s2.ActiveContent, "mvo ") {
-		t.Fatalf("solution scratch tab still has starter typo: %s", s2.ActiveContent)
-	}
-	if got, err := os.ReadFile(filepath.Join(s1.WorkspaceRoot, "main.s")); err != nil || string(got) != beforeMain {
-		t.Fatalf("lesson main.s was modified: %q (%v)", got, err)
-	}
+	require.Len(t, s2.Tabs, beforeTabs+1)
+	require.True(t, strings.HasPrefix(s2.ActiveTabID, "scratch:"), "ActiveTabID = %q, want scratch tab", s2.ActiveTabID)
+	require.NotContains(t, s2.ActiveContent, "mvo ", "solution scratch tab still has starter typo")
+	got, err := os.ReadFile(filepath.Join(s1.WorkspaceRoot, "main.s"))
+	require.NoError(t, err, "lesson main.s was modified: %q", got)
+	require.Equal(t, beforeMain, string(got), "lesson main.s was modified: %q", got)
 }
 
 func TestSnapshotSharesTutorialState(t *testing.T) {
@@ -473,9 +426,8 @@ func TestSnapshotSharesTutorialState(t *testing.T) {
 
 	s1 := ctrl.Snapshot()
 	s2 := ctrl.Snapshot()
-	if s1.Tutorial == nil || s1.Tutorial != s2.Tutorial {
-		t.Fatalf("expected identical Tutorial pointer across snapshots: %p vs %p", s1.Tutorial, s2.Tutorial)
-	}
+	require.NotNil(t, s1.Tutorial, "expected identical Tutorial pointer across snapshots")
+	require.Same(t, s2.Tutorial, s1.Tutorial, "expected identical Tutorial pointer across snapshots")
 }
 
 func startLessonDebug(t *testing.T, ctrl *Controller, dbg *fakeDebugEngine, file string) {
@@ -501,9 +453,8 @@ func TestLessonBreakpointObjective(t *testing.T) {
 
 	ctrl.ToggleBreakpoint("main.s", 11)
 	o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "set-loop")
-	if !ok || !o.Passed {
-		t.Fatalf("set-loop = %+v (%v), want passed", o, ok)
-	}
+	require.True(t, ok, "set-loop = %+v (%v), want passed", o, ok)
+	require.True(t, o.Passed, "set-loop = %+v (%v), want passed", o, ok)
 }
 
 func TestLessonStopObjective(t *testing.T) {
@@ -519,9 +470,8 @@ func TestLessonStopObjective(t *testing.T) {
 	// A "refresh" stop must tick nothing.
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "refresh", File: mainPath, Line: 12, RIP: 0x401000})
 	waitStopped(t, ctrl)
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "stop-loop"); o.Passed {
-		t.Fatal("refresh stop should not tick stop-loop")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "stop-loop")
+	require.False(t, o.Passed, "refresh stop should not tick stop-loop")
 
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 12, RIP: 0x401010})
 	waitUntil(t, 2*time.Second, "stop-loop passed", func() bool {
@@ -543,9 +493,8 @@ func TestLessonCrashObjective(t *testing.T) {
 	// Ordinary stop on @store must NOT tick at-store.
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 16, RIP: 0x401020})
 	waitStopped(t, ctrl)
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "at-store"); o.Passed {
-		t.Fatal("ordinary stop should not tick SIGSEGV crash objective")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "at-store")
+	require.False(t, o.Passed, "ordinary stop should not tick SIGSEGV crash objective")
 
 	// SIGSEGV crash stop on @store ticks at-store.
 	sendLessonStop(dbg, debug.Snapshot{
@@ -588,9 +537,8 @@ func TestLessonExprObjective(t *testing.T) {
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401001})
 	waitStopped(t, ctrl)
 	time.Sleep(30 * time.Millisecond)
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
-		t.Fatal("eval error should not tick zero-after")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after")
+	require.False(t, o.Passed, "eval error should not tick zero-after")
 
 	// 0 does not tick.
 	mu.Lock()
@@ -599,9 +547,8 @@ func TestLessonExprObjective(t *testing.T) {
 	mu.Unlock()
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: mainPath, Line: 14, RIP: 0x401002})
 	time.Sleep(30 * time.Millisecond)
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
-		t.Fatal("eval 0 should not tick zero-after")
-	}
+	o, _ = objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after")
+	require.False(t, o.Passed, "eval 0 should not tick zero-after")
 
 	// 1 ticks.
 	mu.Lock()
@@ -649,9 +596,8 @@ func TestLessonStaleEvalIgnored(t *testing.T) {
 	close(gate)
 	time.Sleep(40 * time.Millisecond)
 
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after"); o.Passed {
-		t.Fatal("stale eval from stop 1 unexpectedly ticked zero-after")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "zero-after")
+	require.False(t, o.Passed, "stale eval from stop 1 unexpectedly ticked zero-after")
 }
 
 func TestPredictionAskAnswerReveal(t *testing.T) {
@@ -673,12 +619,11 @@ func TestPredictionAskAnswerReveal(t *testing.T) {
 		return p != nil && p.ObjectiveID == "predict-mov" && p.State == PredictionAsk
 	})
 
-	if err := ctrl.LessonAnswer("predict-mov", "5"); err != nil {
-		t.Fatalf("LessonAnswer: %v", err)
-	}
-	if p := ctrl.Snapshot().Tutorial.Active.Prediction; p == nil || p.State != PredictionWaiting || p.Answer != "5" {
-		t.Fatalf("after LessonAnswer Prediction = %+v, want Waiting with answer 5", p)
-	}
+	require.NoError(t, ctrl.LessonAnswer("predict-mov", "5"), "LessonAnswer")
+	p := ctrl.Snapshot().Tutorial.Active.Prediction
+	require.NotNil(t, p, "after LessonAnswer Prediction")
+	require.Equal(t, PredictionWaiting, p.State, "after LessonAnswer Prediction")
+	require.Equal(t, "5", p.Answer, "after LessonAnswer Prediction")
 
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
 	waitUntil(t, 2*time.Second, "predict-mov revealed", func() bool {
@@ -686,12 +631,10 @@ func TestPredictionAskAnswerReveal(t *testing.T) {
 		return ok && o.Passed && o.Result != nil
 	})
 	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
-	if o.Result.Answer != "5" || o.Result.Actual != "5" || !o.Result.Right {
-		t.Fatalf("Result = %+v, want 5/5/true", o.Result)
-	}
-	if ctrl.Snapshot().Tutorial.Active.PredictedRight != 1 {
-		t.Fatalf("PredictedRight = %d, want 1", ctrl.Snapshot().Tutorial.Active.PredictedRight)
-	}
+	require.Equal(t, "5", o.Result.Answer, "Result = %+v, want 5/5/true", o.Result)
+	require.Equal(t, "5", o.Result.Actual, "Result = %+v, want 5/5/true", o.Result)
+	require.True(t, o.Result.Right, "Result = %+v, want 5/5/true", o.Result)
+	require.Equal(t, 1, ctrl.Snapshot().Tutorial.Active.PredictedRight)
 }
 
 // The stop that reveals one prediction can be the line where the next is asked.
@@ -716,14 +659,12 @@ func TestPredictionAsksNextAtRevealStop(t *testing.T) {
 	}
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 13, RIP: 0x401013})
 	waitUntil(t, 2*time.Second, "predict-al asked", asked("predict-al"))
-	if err := ctrl.LessonAnswer("predict-al", "1"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.LessonAnswer("predict-al", "1"))
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 14, RIP: 0x401014})
 	waitUntil(t, 2*time.Second, "predict-eax asked at the stop that revealed predict-al", asked("predict-eax"))
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-al"); !o.Passed || o.Result == nil {
-		t.Fatalf("predict-al = %+v, want it revealed", o)
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-al")
+	require.True(t, o.Passed, "predict-al = %+v, want it revealed", o)
+	require.NotNil(t, o.Result, "predict-al = %+v, want it revealed", o)
 }
 
 func TestPredictionWrongStillPasses(t *testing.T) {
@@ -744,9 +685,7 @@ func TestPredictionWrongStillPasses(t *testing.T) {
 		p := ctrl.Snapshot().Tutorial.Active.Prediction
 		return p != nil && p.State == PredictionAsk
 	})
-	if err := ctrl.LessonAnswer("predict-mov", "99"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.LessonAnswer("predict-mov", "99"))
 	sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
 	waitUntil(t, 2*time.Second, "revealed", func() bool {
 		o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
@@ -754,12 +693,11 @@ func TestPredictionWrongStillPasses(t *testing.T) {
 	})
 	active := ctrl.Snapshot().Tutorial.Active
 	o, _ := objectiveByID(active, "predict-mov")
-	if o.Result.Right || o.Result.Answer != "99" || o.Result.Actual != "47" {
-		t.Fatalf("Result = %+v, want 99/47/false", o.Result)
-	}
-	if active.PredictedRight != 0 || active.Predicted != 1 {
-		t.Fatalf("tally = %d/%d, want 0/1", active.PredictedRight, active.Predicted)
-	}
+	require.False(t, o.Result.Right, "Result = %+v, want 99/47/false", o.Result)
+	require.Equal(t, "99", o.Result.Answer, "Result = %+v, want 99/47/false", o.Result)
+	require.Equal(t, "47", o.Result.Actual, "Result = %+v, want 99/47/false", o.Result)
+	require.Equal(t, 0, active.PredictedRight)
+	require.Equal(t, 1, active.Predicted)
 }
 
 func TestPredictionSameLineReveal(t *testing.T) {
@@ -786,13 +724,10 @@ func TestPredictionSameLineReveal(t *testing.T) {
 		p := ctrl.Snapshot().Tutorial.Active.Prediction
 		return p != nil && p.State == PredictionAsk
 	})
-	if err := ctrl.LessonAnswer("predict-rcx", "9"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.LessonAnswer("predict-rcx", "9"))
 	time.Sleep(30 * time.Millisecond)
-	if o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-rcx"); o.Passed {
-		t.Fatal("same stop should not reveal predict-rcx")
-	}
+	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-rcx")
+	require.False(t, o.Passed, "same stop should not reveal predict-rcx")
 
 	mu.Lock()
 	rcxVal = 9
@@ -838,9 +773,7 @@ func TestPredictionMissed(t *testing.T) {
 	})
 
 	// Ending the session while Waiting -> Missed.
-	if err := ctrl.LessonAnswer("predict-mov", "5"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.LessonAnswer("predict-mov", "5"))
 	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 0})
 	waitUntil(t, 2*time.Second, "Missed after exit", func() bool {
 		p := ctrl.Snapshot().Tutorial.Active.Prediction
@@ -864,12 +797,10 @@ func TestPredictionBadInput(t *testing.T) {
 		return p != nil && p.State == PredictionAsk
 	})
 
-	if err := ctrl.LessonAnswer("predict-mov", "abc"); err == nil {
-		t.Fatal("expected error for invalid input")
-	}
-	if p := ctrl.Snapshot().Tutorial.Active.Prediction; p == nil || p.State != PredictionAsk {
-		t.Fatalf("state changed after bad input: %+v", p)
-	}
+	require.Error(t, ctrl.LessonAnswer("predict-mov", "abc"), "expected error for invalid input")
+	p := ctrl.Snapshot().Tutorial.Active.Prediction
+	require.NotNil(t, p, "state changed after bad input")
+	require.Equal(t, PredictionAsk, p.State, "state changed after bad input")
 }
 
 func TestPredictionAskOnStepOpen(t *testing.T) {
@@ -886,7 +817,7 @@ func TestPredictionAskOnStepOpen(t *testing.T) {
 
 	ctrl.LessonGoto(1)
 	p := ctrl.Snapshot().Tutorial.Active.Prediction
-	if p == nil || p.ObjectiveID != "predict-mov" || p.State != PredictionAsk {
-		t.Fatalf("opening step while paused on @mov gave Prediction = %+v, want Ask", p)
-	}
+	require.NotNil(t, p, "opening step while paused on @mov gave Prediction")
+	require.Equal(t, "predict-mov", p.ObjectiveID, "opening step while paused on @mov gave Prediction")
+	require.Equal(t, PredictionAsk, p.State, "opening step while paused on @mov gave Prediction")
 }

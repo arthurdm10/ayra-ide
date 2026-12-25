@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLauncherScript(t *testing.T) {
@@ -30,19 +33,14 @@ func TestLauncherScript(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := launcherScript(tc.program, tc.args, tc.stdin)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != launcherHeader+tc.want+"\n" {
-				t.Fatalf("got %q\nwant the line %q", got, tc.want)
-			}
+			require.NoError(t, err)
+			require.Equal(t, launcherHeader+tc.want+"\n", got, "got %q\nwant the line %q", got, tc.want)
 		})
 	}
 
 	for _, bad := range [][3]string{{"/a\x00", "", ""}, {"/p", "a\x00", ""}, {"/p", "", "/in\x00"}} {
-		if got, err := launcherScript(bad[0], []string{bad[1]}, bad[2]); err == nil {
-			t.Errorf("%q: NUL accepted: %q", bad, got)
-		}
+		got, err := launcherScript(bad[0], []string{bad[1]}, bad[2])
+		assert.Error(t, err, "%q: NUL accepted: %q", bad, got)
 	}
 }
 
@@ -59,22 +57,15 @@ func TestLauncherScriptIsReadByteForByte(t *testing.T) {
 	}
 	args := []string{every.String(), "", "-n", "a'\\''b", "\n"}
 	script, err := launcherScript("/usr/bin/printf", append([]string{`%s\0`}, args...), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dir, path, err := writeLauncher(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	// Run through sh, not executed: a parallel test's fork can hold it open.
 	out, err := exec.CommandContext(t.Context(), sh, path, "-c", "exec /usr/bin/false").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, args) {
-		t.Fatalf("got %q\nwant %q", got, args)
-	}
+	require.NoError(t, err)
+	got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	require.True(t, slices.Equal(got, args), "got %q\nwant %q", got, args)
 }
 
 // What is not a program start goes to /bin/sh.
@@ -85,16 +76,11 @@ func TestLauncherPassesShellCommandsOn(t *testing.T) {
 		t.Skip("sh not available")
 	}
 	script, err := launcherScript("/usr/bin/false", nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dir, path, err := writeLauncher(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	out, err := exec.CommandContext(t.Context(), sh, path, "-c", `echo "$SHELL"`).Output()
-	if err != nil || string(out) != "/bin/sh\n" {
-		t.Fatalf("got %q, %v", out, err)
-	}
+	require.NoError(t, err, "got %q", out)
+	require.Equal(t, "/bin/sh\n", string(out), "got %q", out)
 }

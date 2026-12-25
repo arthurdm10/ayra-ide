@@ -11,26 +11,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestBundledIncludeAPI(t *testing.T) {
 	names := BundledIncludeNames()
 	want := []string{"io64.inc", "io64.s"}
-	if !slices.Equal(names, want) {
-		t.Fatalf("BundledIncludeNames() = %v, want %v", names, want)
-	}
+	require.True(t, slices.Equal(names, want), "BundledIncludeNames() = %v, want %v", names, want)
 	for _, n := range want {
 		content, ok := BundledInclude(n)
-		if !ok || strings.TrimSpace(content) == "" {
-			t.Fatalf("BundledInclude(%q) = (len=%d, ok=%v), want non-empty true", n, len(content), ok)
-		}
+		require.True(t, ok, "BundledInclude(%q) = (len=%d, ok=%v), want non-empty true", n, len(content), ok)
+		require.NotEmpty(t, strings.TrimSpace(content), "BundledInclude(%q) = (len=%d, ok=%v), want non-empty true", n, len(content), ok)
 	}
-	if _, ok := BundledInclude("../secret"); ok {
-		t.Fatal("BundledInclude(../secret) returned true, want false")
-	}
-	if _, ok := BundledInclude("missing.inc"); ok {
-		t.Fatal("BundledInclude(missing.inc) returned true, want false")
-	}
+	_, ok := BundledInclude("../secret")
+	require.False(t, ok, "BundledInclude(../secret) returned true, want false")
+	_, ok = BundledInclude("missing.inc")
+	require.False(t, ok, "BundledInclude(missing.inc) returned true, want false")
 }
 
 func runWithStdin(t *testing.T, bin, stdin string) string {
@@ -106,13 +103,10 @@ fail:
 		}
 		got := runWithStdin(t, br.BinaryPath, "-42\n")
 		lines := strings.Split(got, "\n")
-		if len(lines) != 7 || lines[3] != lines[4] {
-			t.Fatalf("NASM PRINT_HEX rsp mismatch: lines = %q", lines)
-		}
+		require.Len(t, lines, 7, "NASM PRINT_HEX rsp mismatch")
+		require.Equal(t, lines[4], lines[3], "NASM PRINT_HEX rsp mismatch")
 		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
-		if rebuilt != wantStdout {
-			t.Fatalf("NASM stdout = %q, want %q", got, wantStdout)
-		}
+		require.Equal(t, wantStdout, rebuilt, "NASM stdout = %q, want", got)
 	})
 
 	t.Run("gas", func(t *testing.T) {
@@ -171,13 +165,10 @@ fail:
 		}
 		got := runWithStdin(t, br.BinaryPath, "-42\n")
 		lines := strings.Split(got, "\n")
-		if len(lines) != 7 || lines[3] != lines[4] {
-			t.Fatalf("GAS PRINT_HEX rsp mismatch: lines = %q", lines)
-		}
+		require.Len(t, lines, 7, "GAS PRINT_HEX rsp mismatch")
+		require.Equal(t, lines[4], lines[3], "GAS PRINT_HEX rsp mismatch")
 		rebuilt := strings.Join([]string{lines[0], lines[1], lines[2], lines[5]}, "\n") + "\n"
-		if rebuilt != wantStdout {
-			t.Fatalf("GAS stdout = %q, want %q", got, wantStdout)
-		}
+		require.Equal(t, wantStdout, rebuilt, "GAS stdout = %q, want", got)
 	})
 }
 
@@ -222,12 +213,9 @@ fail:
 			if br != nil {
 				defer func() { _ = br.Cleanup() }()
 			}
-			if err != nil {
-				t.Fatalf("build: %v", err)
-			}
-			if got, want := runWithStdin(t, br.BinaryPath, "5\n6\n"), "000x00000000000000000x0000000000000000okok\n\n"; got != want {
-				t.Fatalf("stdout = %q, want %q", got, want)
-			}
+			require.NoError(t, err, "build")
+			got, want := runWithStdin(t, br.BinaryPath, "5\n6\n"), "000x00000000000000000x0000000000000000okok\n\n"
+			require.Equal(t, want, got, "stdout")
 		})
 	}
 }
@@ -242,9 +230,7 @@ func TestUserIncludeShadowsBundled(t *testing.T) {
     mov edi, 7
 .endm
 `
-	if err := os.WriteFile(filepath.Join(dir, "io64.s"), []byte(custom), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "io64.s"), []byte(custom), 0o600))
 	const src = `.intel_syntax noprefix
 .include "io64.s"
 .text
@@ -262,10 +248,6 @@ _start:
 		t.Fatalf("shadow build failed: %v\nlog:\n%s", err, br.BuildLog)
 	}
 	res, err := Run(t.Context(), br.BinaryPath, 0)
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if res.ExitCode != 7 {
-		t.Fatalf("exit code = %d, want 7 (user io64.s did not shadow bundled)", res.ExitCode)
-	}
+	require.NoError(t, err, "Run failed")
+	require.Equal(t, 7, res.ExitCode, "exit code = %d, want 7 (user io64.s did not shadow bundled)", res.ExitCode)
 }

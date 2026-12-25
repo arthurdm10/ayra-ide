@@ -14,6 +14,8 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
@@ -52,16 +54,11 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 	}
 
 	dims := render()
-	if dims.Size != image.Pt(totalW, totalH) {
-		t.Fatalf("SplitPane dims = %v, want (%d,%d)", dims.Size, totalW, totalH)
-	}
+	require.Equal(t, image.Pt(totalW, totalH), dims.Size, "SplitPane dims")
 	barPx := 5
-	if got := firstSize.X + barPx + secondSize.X; got != totalW {
-		t.Fatalf("firstW(%d) + bar(%d) + secondW(%d) = %d, want %d", firstSize.X, barPx, secondSize.X, got, totalW)
-	}
-	if firstSize.Y != totalH || secondSize.Y != totalH {
-		t.Fatalf("child heights = (%d, %d), want (%d, %d)", firstSize.Y, secondSize.Y, totalH, totalH)
-	}
+	require.Equal(t, totalW, firstSize.X+barPx+secondSize.X, "firstW(%d) + bar(%d) + secondW(%d)", firstSize.X, barPx, secondSize.X)
+	require.Equal(t, totalH, firstSize.Y, "child heights")
+	require.Equal(t, totalH, secondSize.Y, "child heights")
 
 	// Hover over divider at x=500, y=300.
 	router.Queue(pointer.Event{
@@ -70,9 +67,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(500, 300),
 	})
 	render()
-	if !sp.hovered {
-		t.Errorf("expected SplitPane divider to be hovered after pointer.Move at (500,300)")
-	}
+	assert.True(t, sp.hovered, "expected SplitPane divider to be hovered after pointer.Move at (500,300)")
 
 	// Press on divider at (500, 300).
 	router.Queue(pointer.Event{
@@ -82,9 +77,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(500, 300),
 	})
 	render()
-	if !sp.dragging {
-		t.Fatalf("expected SplitPane to enter dragging state on pointer.Press")
-	}
+	require.True(t, sp.dragging, "expected SplitPane to enter dragging state on pointer.Press")
 
 	// Drag to (700, 300) -> Ratio should move to ~0.70.
 	router.Queue(pointer.Event{
@@ -94,12 +87,8 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(700, 300),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.70)) > 0.01 {
-		t.Errorf("Ratio after drag to x=700 = %.4f, want ~0.70", sp.Ratio)
-	}
-	if got := firstSize.X + barPx + secondSize.X; got != totalW {
-		t.Errorf("after drag: firstW(%d) + bar(%d) + secondW(%d) = %d, want %d", firstSize.X, barPx, secondSize.X, got, totalW)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.70)), 0.01, "Ratio after drag to x=700 = %.4f, want ~0.70", sp.Ratio)
+	assert.Equal(t, totalW, firstSize.X+barPx+secondSize.X, "after drag: firstW(%d) + bar(%d) + secondW(%d)", firstSize.X, barPx, secondSize.X)
 
 	// Drag to (995, 300) -> clamps to MaxRatio (0.88) and keeps resize cursor steady.
 	router.Queue(pointer.Event{
@@ -109,12 +98,8 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(995, 300),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.88)) > 0.001 {
-		t.Errorf("Ratio after drag to x=995 = %.4f, want 0.88", sp.Ratio)
-	}
-	if got := router.Cursor(); got != pointer.CursorColResize {
-		t.Errorf("cursor while dragging past MaxRatio = %v, want %v", got, pointer.CursorColResize)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.88)), 0.001, "Ratio after drag to x=995 = %.4f, want 0.88", sp.Ratio)
+	assert.Equal(t, pointer.CursorColResize, router.Cursor(), "cursor while dragging past MaxRatio")
 
 	// Drag back to (500, 300) after clamping -> must cleanly return to ~0.50 without drift.
 	router.Queue(pointer.Event{
@@ -124,9 +109,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(500, 300),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.50)) > 0.01 {
-		t.Errorf("Ratio after dragging back to x=500 = %.4f, want ~0.50", sp.Ratio)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.50)), 0.01, "Ratio after dragging back to x=500 = %.4f, want ~0.50", sp.Ratio)
 
 	// Drag to (5, 300) -> clamps to MinRatio (0.12).
 	router.Queue(pointer.Event{
@@ -136,9 +119,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(5, 300),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.12)) > 0.001 {
-		t.Errorf("Ratio after drag to x=5 = %.4f, want 0.12", sp.Ratio)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.12)), 0.001, "Ratio after drag to x=5 = %.4f, want 0.12", sp.Ratio)
 
 	// Release ends drag.
 	router.Queue(pointer.Event{
@@ -147,9 +128,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(5, 300),
 	})
 	render()
-	if sp.dragging {
-		t.Errorf("expected SplitPane dragging to be false after pointer.Release")
-	}
+	assert.False(t, sp.dragging, "expected SplitPane dragging to be false after pointer.Release")
 
 	// Move pointer away from divider -> clears hover.
 	router.Queue(pointer.Event{
@@ -158,9 +137,7 @@ func TestSplitPaneHorizontalDragAndClamp(t *testing.T) {
 		Position: f32.Pt(10, 10),
 	})
 	render()
-	if sp.hovered {
-		t.Errorf("expected SplitPane hovered to be false after moving pointer away")
-	}
+	assert.False(t, sp.hovered, "expected SplitPane hovered to be false after moving pointer away")
 }
 
 func TestSplitPaneVerticalDrag(t *testing.T) {
@@ -199,16 +176,11 @@ func TestSplitPaneVerticalDrag(t *testing.T) {
 	}
 
 	dims := render()
-	if dims.Size != image.Pt(totalW, totalH) {
-		t.Fatalf("SplitPane dims = %v, want (%d,%d)", dims.Size, totalW, totalH)
-	}
+	require.Equal(t, image.Pt(totalW, totalH), dims.Size, "SplitPane dims")
 	barPx := 5
-	if got := firstSize.Y + barPx + secondSize.Y; got != totalH {
-		t.Fatalf("firstH(%d) + bar(%d) + secondH(%d) = %d, want %d", firstSize.Y, barPx, secondSize.Y, got, totalH)
-	}
-	if firstSize.X != totalW || secondSize.X != totalW {
-		t.Fatalf("child widths = (%d, %d), want (%d, %d)", firstSize.X, secondSize.X, totalW, totalW)
-	}
+	require.Equal(t, totalH, firstSize.Y+barPx+secondSize.Y, "firstH(%d) + bar(%d) + secondH(%d)", firstSize.Y, barPx, secondSize.Y)
+	require.Equal(t, totalW, firstSize.X, "child widths")
+	require.Equal(t, totalW, secondSize.X, "child widths")
 
 	// Press at (400, 500) and drag up to (400, 300) -> Ratio ~ 0.30.
 	router.Queue(
@@ -226,12 +198,8 @@ func TestSplitPaneVerticalDrag(t *testing.T) {
 		},
 	)
 	render()
-	if math.Abs(float64(sp.Ratio-0.30)) > 0.01 {
-		t.Errorf("vertical Ratio after drag to y=300 = %.4f, want ~0.30", sp.Ratio)
-	}
-	if got := firstSize.Y + barPx + secondSize.Y; got != totalH {
-		t.Errorf("after vertical drag: firstH(%d) + bar(%d) + secondH(%d) = %d, want %d", firstSize.Y, barPx, secondSize.Y, got, totalH)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.30)), 0.01, "vertical Ratio after drag to y=300 = %.4f, want ~0.30", sp.Ratio)
+	assert.Equal(t, totalH, firstSize.Y+barPx+secondSize.Y, "after vertical drag: firstH(%d) + bar(%d) + secondH(%d)", firstSize.Y, barPx, secondSize.Y)
 
 	// Drag to bottom edge -> clamps to 0.88.
 	router.Queue(pointer.Event{
@@ -241,9 +209,7 @@ func TestSplitPaneVerticalDrag(t *testing.T) {
 		Position: f32.Pt(400, 995),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.88)) > 0.001 {
-		t.Errorf("vertical Ratio after drag to y=995 = %.4f, want 0.88", sp.Ratio)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.88)), 0.001, "vertical Ratio after drag to y=995 = %.4f, want 0.88", sp.Ratio)
 
 	// Drag to top edge -> clamps to 0.12.
 	router.Queue(pointer.Event{
@@ -253,9 +219,7 @@ func TestSplitPaneVerticalDrag(t *testing.T) {
 		Position: f32.Pt(400, 5),
 	})
 	render()
-	if math.Abs(float64(sp.Ratio-0.12)) > 0.001 {
-		t.Errorf("vertical Ratio after drag to y=5 = %.4f, want 0.12", sp.Ratio)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.12)), 0.001, "vertical Ratio after drag to y=5 = %.4f, want 0.12", sp.Ratio)
 
 	// Release.
 	router.Queue(pointer.Event{
@@ -264,9 +228,7 @@ func TestSplitPaneVerticalDrag(t *testing.T) {
 		Position: f32.Pt(400, 5),
 	})
 	render()
-	if sp.dragging {
-		t.Errorf("expected vertical SplitPane dragging to be false after release")
-	}
+	assert.False(t, sp.dragging, "expected vertical SplitPane dragging to be false after release")
 }
 
 func TestSplitPaneDefaultsAndNilChildren(t *testing.T) {
@@ -282,12 +244,8 @@ func TestSplitPaneDefaultsAndNilChildren(t *testing.T) {
 	dims := sp.Layout(gtx, th, nil, nil)
 	router.Frame(&ops)
 
-	if dims.Size != image.Pt(600, 400) {
-		t.Errorf("zero-value SplitPane dims = %v, want (600,400)", dims.Size)
-	}
-	if math.Abs(float64(sp.Ratio-0.5)) > 0.001 {
-		t.Errorf("zero-value SplitPane Ratio = %.4f, want 0.5", sp.Ratio)
-	}
+	assert.Equal(t, image.Pt(600, 400), dims.Size, "zero-value SplitPane dims")
+	assert.LessOrEqual(t, math.Abs(float64(sp.Ratio-0.5)), 0.001, "zero-value SplitPane Ratio = %.4f, want 0.5", sp.Ratio)
 
 	// Out-of-bounds ratios and tiny/zero viewports must clamp safely without panicking.
 	for _, r := range []float32{-0.5, 0, 0.02, 0.99, 1.5} {
@@ -296,12 +254,9 @@ func TestSplitPaneDefaultsAndNilChildren(t *testing.T) {
 			ops.Reset()
 			gtx := newTestContext(&ops, &router, sz.X, sz.Y, 1.0)
 			d := sp2.Layout(gtx, th, nil, nil)
-			if d.Size != sz {
-				t.Errorf("SplitPane(ratio=%.2f, sz=%v) dims = %v, want %v", r, sz, d.Size, sz)
-			}
-			if sp2.Ratio < 0.12 || sp2.Ratio > 0.88 {
-				t.Errorf("SplitPane(ratio=%.2f) clamped Ratio = %.4f, outside [0.12, 0.88]", r, sp2.Ratio)
-			}
+			assert.Equal(t, sz, d.Size, "SplitPane(ratio=%.2f, sz=%v) dims = %v, want %v", r, sz, d.Size, sz)
+			assert.GreaterOrEqual(t, sp2.Ratio, float32(0.12), "SplitPane(ratio=%.2f) clamped Ratio", r)
+			assert.LessOrEqual(t, sp2.Ratio, float32(0.88), "SplitPane(ratio=%.2f) clamped Ratio", r)
 		}
 	}
 
@@ -337,9 +292,7 @@ func TestSplitPaneDefaultsAndNilChildren(t *testing.T) {
 		gtx.Constraints = tc.cs
 		spCase := SplitPane{Axis: tc.axis}
 		d := spCase.Layout(gtx, th, nil, nil)
-		if d.Size != tc.want {
-			t.Errorf("SplitPane(%s) dims = %v, want %v", tc.name, d.Size, tc.want)
-		}
+		assert.Equal(t, tc.want, d.Size, "SplitPane(%s) dims", tc.name)
 	}
 }
 
@@ -384,18 +337,11 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 
 	// Initial layout spans full width and compact height.
 	dims, act := render(items)
-	if dims.Size.X != viewportW {
-		t.Fatalf("TabBar width = %d, want %d", dims.Size.X, viewportW)
-	}
-	if dims.Size.Y <= 0 || dims.Size.Y >= viewportH {
-		t.Fatalf("TabBar height = %d, want (0, %d)", dims.Size.Y, viewportH)
-	}
-	if act.Kind != TabNone {
-		t.Fatalf("initial TabAction = %+v, want TabNone", act)
-	}
-	if len(tb.btns) != 2 {
-		t.Fatalf("len(tb.btns) = %d, want 2", len(tb.btns))
-	}
+	require.Equal(t, viewportW, dims.Size.X, "TabBar width")
+	require.Positive(t, dims.Size.Y, "TabBar height")
+	require.Less(t, dims.Size.Y, viewportH, "TabBar height")
+	require.Equal(t, TabNone, act.Kind, "initial TabAction = %+v, want TabNone", act)
+	require.Len(t, tb.btns, 2)
 
 	// Verify keyboard focus ring paths on select, close, and new buttons.
 	for _, tag := range []any{&tb.btns["a.s"].selectBtn, &tb.btns["a.s"].closeBtn, &tb.newBtn} {
@@ -407,9 +353,7 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 
 		ops.Reset()
 		gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
-		if !gtx.Focused(tag) {
-			t.Errorf("expected button %T to receive focus", tag)
-		}
+		assert.True(t, gtx.Focused(tag), "expected button %T to receive focus", tag)
 		_, _ = tb.Layout(gtx, th, items)
 		router.Frame(&ops)
 	}
@@ -417,44 +361,31 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 	// Select b.s.
 	tb.btns["b.s"].selectBtn.Click()
 	_, act = render(items)
-	if act != (TabAction{Kind: TabSelect, ID: "b.s"}) {
-		t.Errorf("select action = %+v, want {TabSelect b.s}", act)
-	}
+	assert.Equal(t, TabAction{Kind: TabSelect, ID: "b.s"}, act, "select action = %+v, want {TabSelect b.s}", act)
 
 	// Close a.s.
 	tb.btns["a.s"].closeBtn.Click()
 	_, act = render(items)
-	if act != (TabAction{Kind: TabClose, ID: "a.s"}) {
-		t.Errorf("close action = %+v, want {TabClose a.s}", act)
-	}
+	assert.Equal(t, TabAction{Kind: TabClose, ID: "a.s"}, act, "close action = %+v, want {TabClose a.s}", act)
 
 	// Close takes precedence over select if both fire on the same tab.
 	tb.btns["a.s"].selectBtn.Click()
 	tb.btns["a.s"].closeBtn.Click()
 	_, act = render(items)
-	if act != (TabAction{Kind: TabClose, ID: "a.s"}) {
-		t.Errorf("close-vs-select precedence action = %+v, want {TabClose a.s}", act)
-	}
+	assert.Equal(t, TabAction{Kind: TabClose, ID: "a.s"}, act, "close-vs-select precedence action = %+v, want {TabClose a.s}", act)
 
 	// New tab via + button.
 	tb.newBtn.Click()
 	_, act = render(items)
-	if act != (TabAction{Kind: TabNew}) {
-		t.Errorf("new tab action = %+v, want {TabNew}", act)
-	}
+	assert.Equal(t, TabAction{Kind: TabNew}, act, "new tab action = %+v, want {TabNew}", act)
 
 	// Removing a.s must prune its button state from tb.btns.
 	remaining := items[1:]
 	_, act = render(remaining)
-	if act.Kind != TabNone {
-		t.Errorf("post-prune action = %+v, want TabNone", act)
-	}
-	if _, exists := tb.btns["a.s"]; exists {
-		t.Errorf("expected closed tab \"a.s\" to be pruned from tb.btns")
-	}
-	if len(tb.btns) != 1 {
-		t.Errorf("len(tb.btns) after prune = %d, want 1", len(tb.btns))
-	}
+	assert.Equal(t, TabNone, act.Kind, "post-prune action = %+v, want TabNone", act)
+	_, exists := tb.btns["a.s"]
+	assert.False(t, exists, "expected closed tab \"a.s\" to be pruned from tb.btns")
+	assert.Len(t, tb.btns, 1, "len(tb.btns) after prune")
 
 	// Zero-value TabBar with empty items must work safely without panicking
 	// and match the uniform row height of a populated TabBar.
@@ -463,23 +394,16 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 	gtx := newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 	zDims, zAct := zeroTB.Layout(gtx, th, nil)
 	router.Frame(&ops)
-	if zDims.Size.X != viewportW || zDims.Size.Y <= 0 {
-		t.Errorf("zero-value empty TabBar dims = %v, want (%d, >0)", zDims.Size, viewportW)
-	}
-	if zDims.Size.Y != dims.Size.Y {
-		t.Errorf("empty TabBar height = %d, want uniform height %d", zDims.Size.Y, dims.Size.Y)
-	}
-	if zAct.Kind != TabNone {
-		t.Errorf("zero-value empty TabBar action = %+v, want TabNone", zAct)
-	}
+	assert.Equal(t, viewportW, zDims.Size.X, "zero-value empty TabBar dims")
+	assert.Positive(t, zDims.Size.Y, "zero-value empty TabBar dims")
+	assert.Equal(t, dims.Size.Y, zDims.Size.Y, "empty TabBar height = %d, want uniform height %d", zDims.Size.Y, dims.Size.Y)
+	assert.Equal(t, TabNone, zAct.Kind, "zero-value empty TabBar action = %+v, want TabNone", zAct)
 
 	// Tabs without ENTRY badge must have the exact same row height as tabs with ENTRY.
 	plainDims, _ := render([]TabItem{
 		{ID: "plain.s", Title: "plain.s", Active: true},
 	})
-	if plainDims.Size.Y != dims.Size.Y {
-		t.Errorf("plain TabBar height = %d, want %d (matching ENTRY tab bar)", plainDims.Size.Y, dims.Size.Y)
-	}
+	assert.Equal(t, dims.Size.Y, plainDims.Size.Y, "plain TabBar height = %d, want %d (matching ENTRY tab bar)", plainDims.Size.Y, dims.Size.Y)
 }
 
 func TestTabBarPointerHitRouting(t *testing.T) {
@@ -521,9 +445,8 @@ func TestTabBarPointerHitRouting(t *testing.T) {
 	mGtx.Constraints.Min.Y = rowH
 	tabBDims := tb.layoutTab(mGtx, th, items[1], &tabButtons{})
 
-	if tabADims.Size.Y != rowH || tabBDims.Size.Y != rowH {
-		t.Fatalf("tab heights = (%d, %d), want both equal to TabBar height %d", tabADims.Size.Y, tabBDims.Size.Y, rowH)
-	}
+	require.Equal(t, rowH, tabADims.Size.Y, "tab heights")
+	require.Equal(t, rowH, tabBDims.Size.Y, "tab heights")
 
 	clickAt := func(x, y float32) TabAction {
 		pt := f32.Pt(x, y)
@@ -548,21 +471,18 @@ func TestTabBarPointerHitRouting(t *testing.T) {
 
 	// Click tab b.s title area -> TabSelect("b.s").
 	selectX := float32(tabADims.Size.X) + float32(tabBDims.Size.X)/3
-	if got := clickAt(selectX, midY); got != (TabAction{Kind: TabSelect, ID: "b.s"}) {
-		t.Errorf("pointer click on b.s title at (%.1f, %.1f) = %+v, want {TabSelect b.s}", selectX, midY, got)
-	}
+	got := clickAt(selectX, midY)
+	assert.Equal(t, TabAction{Kind: TabSelect, ID: "b.s"}, got, "pointer click on b.s title at (%.1f, %.1f) = %+v, want {TabSelect b.s}", selectX, midY, got)
 
 	// Click tab a.s close button ("×") near its right edge -> TabClose("a.s").
 	closeX := float32(tabADims.Size.X) - 12
-	if got := clickAt(closeX, midY); got != (TabAction{Kind: TabClose, ID: "a.s"}) {
-		t.Errorf("pointer click on a.s close button at (%.1f, %.1f) = %+v, want {TabClose a.s}", closeX, midY, got)
-	}
+	got = clickAt(closeX, midY)
+	assert.Equal(t, TabAction{Kind: TabClose, ID: "a.s"}, got, "pointer click on a.s close button at (%.1f, %.1f) = %+v, want {TabClose a.s}", closeX, midY, got)
 
 	// Click trailing "+" button near the right edge of the TabBar -> TabNew.
 	newX := float32(viewportW) - 16
-	if got := clickAt(newX, midY); got != (TabAction{Kind: TabNew}) {
-		t.Errorf("pointer click on + button at (%.1f, %.1f) = %+v, want {TabNew}", newX, midY, got)
-	}
+	got = clickAt(newX, midY)
+	assert.Equal(t, TabAction{Kind: TabNew}, got, "pointer click on + button at (%.1f, %.1f) = %+v, want {TabNew}", newX, midY, got)
 }
 
 func TestTabBarReveal(t *testing.T) {
@@ -586,8 +506,9 @@ func TestTabBarReveal(t *testing.T) {
 		tb.Reveal(items[i].ID)
 		render()
 		render()
-		if pos := tb.list.Position; i < pos.First || i >= pos.First+pos.Count || (i == pos.First && pos.Offset != 0) {
-			t.Errorf("tab %d is not in view: %+v", i, pos)
-		}
+		pos := tb.list.Position
+		assert.GreaterOrEqual(t, i, pos.First, "tab %d is not in view: %+v", i, pos)
+		assert.Less(t, i, pos.First+pos.Count, "tab %d is not in view: %+v", i, pos)
+		assert.False(t, i == pos.First && pos.Offset != 0, "tab %d is not in view: %+v", i, pos)
 	}
 }

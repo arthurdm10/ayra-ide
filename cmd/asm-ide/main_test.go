@@ -5,32 +5,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestDoctorReportsBrokenTool: a tool found on PATH whose version command
 // fails is reported with its error, not as missing.
 func TestDoctorReportsBrokenTool(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "nasm"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nasm"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
 	t.Setenv("PATH", dir)
 
 	var out strings.Builder
-	if code := runDoctor(&out); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
+	require.Equal(t, 1, runDoctor(&out), "exit code")
 	got := out.String()
 	want := "BROKEN  nasm  " + filepath.Join(dir, "nasm") + ": nasm -v: exit status 1\n"
-	if !strings.Contains(got, want) {
-		t.Errorf("output %q lacks %q", got, want)
-	}
-	if !strings.Contains(got, "MISSING as  install as and make sure it is on PATH\n") {
-		t.Errorf("output %q lacks the MISSING line for as", got)
-	}
-	if !strings.Contains(got, "MISSING objdump  install binutils and make sure it is on PATH\n") {
-		t.Errorf("output %q does not name the package of objdump", got)
-	}
+	assert.Contains(t, got, want, "output %q lacks %q", got, want)
+	assert.Contains(t, got, "MISSING as  install as and make sure it is on PATH\n", "output %q lacks the MISSING line for as", got)
+	assert.Contains(t, got, "MISSING objdump  install binutils and make sure it is on PATH\n", "output %q does not name the package of objdump", got)
 }
 
 // TestDoctorOptionalToolDoesNotFail: one feature each needs clang and rr, so
@@ -38,9 +31,7 @@ func TestDoctorReportsBrokenTool(t *testing.T) {
 func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	dir := t.TempDir()
 	for _, tool := range []string{"as", "ld", "objdump", "gcc", "gdb", "nasm"} {
-		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho "+tool+" 99\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho "+tool+" 99\n"), 0o755))
 	}
 	t.Setenv("PATH", dir)
 

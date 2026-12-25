@@ -11,6 +11,8 @@ import (
 	"gioui.org/font"
 	"gioui.org/unit"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/lang"
@@ -40,49 +42,27 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 	reg := NewFontRegistry()
 	res := Resolve(cfg, "", reg)
 
-	if res == nil {
-		t.Fatal("Resolve returned nil")
-	}
-	if res.Shaper == nil {
-		t.Fatal("ResolvedTheme.Shaper is nil")
-	}
-	if res.Material == nil {
-		t.Fatal("ResolvedTheme.Material is nil")
-	}
-	if res.UIScale != 1.5 {
-		t.Fatalf("UIScale = %v, want 1.5", res.UIScale)
-	}
-	if res.FocusRingWidth != unit.Dp(2.0) {
-		t.Fatalf("FocusRingWidth = %v, want 2dp", res.FocusRingWidth)
-	}
+	require.NotNil(t, res, "Resolve returned nil")
+	require.NotNil(t, res.Shaper, "ResolvedTheme.Shaper is nil")
+	require.NotNil(t, res.Material, "ResolvedTheme.Material is nil")
+	require.Equal(t, float32(1.5), res.UIScale)
+	require.Equal(t, unit.Dp(2.0), res.FocusRingWidth, "FocusRingWidth = %v, want 2dp", res.FocusRingWidth)
 
 	// Verify unscaled metrics on SectionRegisters: 12sp, line height = 12 * 1.4 (UIScale lives in the Gio metric).
 	regStyle := res.Section(config.SectionRegisters)
-	if regStyle.Font.Typeface != "Go Mono" {
-		t.Errorf("SectionRegisters typeface = %q, want %q", regStyle.Font.Typeface, "Go Mono")
-	}
-	if regStyle.Size != unit.Sp(12) {
-		t.Errorf("SectionRegisters size = %v, want %v", regStyle.Size, unit.Sp(12))
-	}
+	assert.Equal(t, font.Typeface("Go Mono"), regStyle.Font.Typeface, "SectionRegisters typeface")
+	assert.Equal(t, unit.Sp(12), regStyle.Size, "SectionRegisters size")
 	wantLH := unit.Sp(12 * 1.4)
-	if math.Abs(float64(regStyle.LineHeight-wantLH)) > 1e-4 {
-		t.Errorf("SectionRegisters line height = %v, want %v", regStyle.LineHeight, wantLH)
-	}
-	if regStyle.Scale != 1.4 {
-		t.Errorf("SectionRegisters scale = %v, want 1.4", regStyle.Scale)
-	}
+	assert.LessOrEqual(t, math.Abs(float64(regStyle.LineHeight-wantLH)), 1e-4, "SectionRegisters line height = %v, want %v", regStyle.LineHeight, wantLH)
+	assert.Equal(t, float32(1.4), regStyle.Scale, "SectionRegisters scale")
 
 	// Missing monospace section font falls back to "Go Mono" with warning.
 	edStyle := res.Section(config.SectionEditor)
-	if edStyle.Font.Typeface != "Go Mono" {
-		t.Errorf("SectionEditor fallback typeface = %q, want %q", edStyle.Font.Typeface, "Go Mono")
-	}
+	assert.Equal(t, font.Typeface("Go Mono"), edStyle.Font.Typeface, "SectionEditor fallback typeface")
 
 	// Missing proportional section font falls back to "Go" with warning.
 	menuStyle := res.Section(config.SectionMenu)
-	if menuStyle.Font.Typeface != "Go" {
-		t.Errorf("SectionMenu fallback typeface = %q, want %q", menuStyle.Font.Typeface, "Go")
-	}
+	assert.Equal(t, font.Typeface("Go"), menuStyle.Font.Typeface, "SectionMenu fallback typeface")
 
 	var hasEditorWarn, hasMenuWarn bool
 	for _, w := range res.Warnings {
@@ -102,9 +82,7 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 
 	// Verify EditorColorScheme uses Tokyo Night palette and non-zero colors.
 	cs := res.EditorColorScheme()
-	if cs.Name != "Tokyo Night" {
-		t.Errorf("EditorColorScheme().Name = %q, want %q", cs.Name, "Tokyo Night")
-	}
+	assert.Equal(t, "Tokyo Night", cs.Name, "EditorColorScheme().Name")
 	if !cs.Foreground.IsSet() || cs.Foreground.NRGBA() != res.Palette.Text {
 		t.Errorf("EditorColorScheme Foreground = %+v (set=%v), want %+v", cs.Foreground.NRGBA(), cs.Foreground.IsSet(), res.Palette.Text)
 	}
@@ -137,47 +115,25 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 	}
 	for _, tc := range tokenKinds {
 		got := ScopeForToken(tc.kind)
-		if got == "" {
-			t.Errorf("ScopeForToken(%d) returned empty scope", tc.kind)
-		}
-		if got != tc.scope {
-			t.Errorf("ScopeForToken(%d) = %q, want %q", tc.kind, got, tc.scope)
-		}
+		assert.NotEmpty(t, got, "ScopeForToken(%d) returned empty scope", tc.kind)
+		assert.Equal(t, tc.scope, got, "ScopeForToken(%d)", tc.kind)
 		style := cs.GetTokenStyle(got)
-		if fg := cs.GetColor(style.Foreground()); !fg.IsSet() {
-			t.Errorf("EditorColorScheme missing foreground color for scope %q", got)
-		}
+		assert.True(t, cs.GetColor(style.Foreground()).IsSet(), "EditorColorScheme missing foreground color for scope %q", got)
 	}
-	if got := ScopeForToken(0); got != "" {
-		t.Errorf("ScopeForToken(0) = %q, want empty string", got)
-	}
-	if got := ScopeForToken(lang.TokenKind(255)); got != "" {
-		t.Errorf("ScopeForToken(255) = %q, want empty string", got)
-	}
+	got := ScopeForToken(0)
+	assert.Empty(t, got, "ScopeForToken(0) = %q, want empty string", got)
+	got = ScopeForToken(lang.TokenKind(255))
+	assert.Empty(t, got, "ScopeForToken(255) = %q, want empty string", got)
 
 	// Verify Label helper matches Section(SectionRegisters).
 	lbl := res.Label(config.SectionRegisters, font.Bold, "RAX")
-	if lbl.Text != "RAX" {
-		t.Errorf("Label.Text = %q, want %q", lbl.Text, "RAX")
-	}
-	if lbl.Font.Typeface != regStyle.Font.Typeface {
-		t.Errorf("Label.Font.Typeface = %q, want %q", lbl.Font.Typeface, regStyle.Font.Typeface)
-	}
-	if lbl.Font.Weight != font.Bold {
-		t.Errorf("Label.Font.Weight = %v, want %v", lbl.Font.Weight, font.Bold)
-	}
-	if lbl.TextSize != regStyle.Size {
-		t.Errorf("Label.TextSize = %v, want %v", lbl.TextSize, regStyle.Size)
-	}
-	if lbl.LineHeight != regStyle.LineHeight {
-		t.Errorf("Label.LineHeight = %v, want %v", lbl.LineHeight, regStyle.LineHeight)
-	}
-	if lbl.Shaper != res.Shaper {
-		t.Errorf("Label.Shaper does not match ResolvedTheme.Shaper")
-	}
-	if lbl.Color != res.Palette.Text {
-		t.Errorf("Label.Color = %+v, want %+v", lbl.Color, res.Palette.Text)
-	}
+	assert.Equal(t, "RAX", lbl.Text, "Label.Text")
+	assert.Equal(t, regStyle.Font.Typeface, lbl.Font.Typeface, "Label.Font.Typeface")
+	assert.Equal(t, font.Bold, lbl.Font.Weight, "Label.Font.Weight")
+	assert.Equal(t, regStyle.Size, lbl.TextSize, "Label.TextSize")
+	assert.Equal(t, regStyle.LineHeight, lbl.LineHeight, "Label.LineHeight")
+	assert.Same(t, res.Shaper, lbl.Shaper, "Label.Shaper does not match ResolvedTheme.Shaper")
+	assert.Equal(t, res.Palette.Text, lbl.Color, "Label.Color")
 }
 
 func TestFontRegistryParseFontconfig(t *testing.T) {
@@ -206,39 +162,24 @@ func TestFontRegistryParseFontconfig(t *testing.T) {
 		"/usr/share/fonts/TTF/JetBrainsMono-Bold.ttf",
 		"/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
 	}
-	if !slices.Equal(parsed["JetBrains Mono"], wantJB) {
-		t.Errorf("JetBrains Mono paths = %v, want %v", parsed["JetBrains Mono"], wantJB)
-	}
-	if !slices.Equal(parsed["JetBrains Mono NL"], []string{"/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"}) {
-		t.Errorf("JetBrains Mono NL paths = %v", parsed["JetBrains Mono NL"])
-	}
-	if !slices.Equal(parsed["Fira Code"], []string{"/usr/share/fonts/OTF/FiraCode-Regular.OTF"}) {
-		t.Errorf("Fira Code paths = %v", parsed["Fira Code"])
-	}
-	if !slices.Equal(parsed["Noto Sans CJK"], []string{"/usr/share/fonts/noto/NotoSansCJK-Regular.ttc"}) {
-		t.Errorf("Noto Sans CJK paths = %v", parsed["Noto Sans CJK"])
-	}
-	if !slices.Equal(parsed["Iosevka"], []string{"/usr/share/fonts/Iosevka.ttf"}) {
-		t.Errorf("Iosevka paths = %v", parsed["Iosevka"])
-	}
+	assert.True(t, slices.Equal(parsed["JetBrains Mono"], wantJB), "JetBrains Mono paths = %v, want %v", parsed["JetBrains Mono"], wantJB)
+	assert.Equal(t, []string{"/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"}, parsed["JetBrains Mono NL"], "JetBrains Mono NL paths")
+	assert.Equal(t, []string{"/usr/share/fonts/OTF/FiraCode-Regular.OTF"}, parsed["Fira Code"], "Fira Code paths")
+	assert.Equal(t, []string{"/usr/share/fonts/noto/NotoSansCJK-Regular.ttc"}, parsed["Noto Sans CJK"], "Noto Sans CJK paths")
+	assert.Equal(t, []string{"/usr/share/fonts/Iosevka.ttf"}, parsed["Iosevka"], "Iosevka paths")
 
 	for _, rejected := range []string{"BitmapFont", "WebFont", "RelativeFont", "NullByteFont", "EmptyPath", ""} {
-		if paths, ok := parsed[rejected]; ok {
-			t.Errorf("expected family %q to be skipped, got %v", rejected, paths)
-		}
+		paths, ok := parsed[rejected]
+		assert.False(t, ok, "expected family %q to be skipped, got %v", rejected, paths)
 	}
 
 	reg := NewFontRegistry()
 	initial := reg.Families()
-	if !slices.Equal(initial, []string{"Go", "Go Mono"}) {
-		t.Fatalf("initial Families() = %v, want [Go, Go Mono]", initial)
-	}
+	require.Equal(t, []string{"Go", "Go Mono"}, initial, "initial Families() = %v, want [Go, Go Mono]", initial)
 
 	// Verify defensive clone on initial Families().
 	initial[0] = "Mutated"
-	if got := reg.Families(); !slices.Equal(got, []string{"Go", "Go Mono"}) {
-		t.Fatalf("Families() mutated through returned slice: %v", got)
-	}
+	require.Equal(t, []string{"Go", "Go Mono"}, reg.Families(), "Families() mutated through returned slice")
 
 	reg.applyDiscovered(parsed)
 	got := reg.Families()
@@ -251,15 +192,12 @@ func TestFontRegistryParseFontconfig(t *testing.T) {
 		"JetBrains Mono NL",
 		"Noto Sans CJK",
 	}
-	if !slices.Equal(got, wantFamilies) {
-		t.Fatalf("discovered Families() = %v, want %v", got, wantFamilies)
-	}
+	require.True(t, slices.Equal(got, wantFamilies), "discovered Families() = %v, want %v", got, wantFamilies)
 
 	// Verify defensive clone after discovery.
 	got[2] = "Mutated"
-	if after := reg.Families(); !slices.Equal(after, wantFamilies) {
-		t.Fatalf("Families() mutated after discovery: %v", after)
-	}
+	after := reg.Families()
+	require.True(t, slices.Equal(after, wantFamilies), "Families() mutated after discovery: %v", after)
 }
 
 func TestFontRegistryEnsureFamiliesCachingAndCorruptFiles(t *testing.T) {
@@ -267,13 +205,9 @@ func TestFontRegistryEnsureFamiliesCachingAndCorruptFiles(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	corruptPath := filepath.Join(tmpDir, "Corrupt.ttf")
-	if err := os.WriteFile(corruptPath, []byte("not a valid opentype font"), 0o600); err != nil {
-		t.Fatalf("write corrupt font: %v", err)
-	}
+	require.NoError(t, os.WriteFile(corruptPath, []byte("not a valid opentype font"), 0o600), "write corrupt font")
 	dirPath := filepath.Join(tmpDir, "DirAsFont.ttf")
-	if err := os.Mkdir(dirPath, 0o700); err != nil {
-		t.Fatalf("mkdir fake font dir: %v", err)
-	}
+	require.NoError(t, os.Mkdir(dirPath, 0o700), "mkdir fake font dir")
 
 	reg := NewFontRegistry()
 	reg.applyDiscovered(map[string][]string{
@@ -282,45 +216,30 @@ func TestFontRegistryEnsureFamiliesCachingAndCorruptFiles(t *testing.T) {
 	})
 
 	shaper1, avail1, warns1 := reg.EnsureFamilies([]string{"Go", "Go Mono"})
-	if shaper1 == nil {
-		t.Fatal("EnsureFamilies returned nil shaper")
-	}
-	if !avail1["Go"] || !avail1["Go Mono"] {
-		t.Fatalf("expected built-in fonts available, got %v", avail1)
-	}
-	if len(warns1) != 0 {
-		t.Errorf("unexpected warnings for built-ins: %v", warns1)
-	}
+	require.NotNil(t, shaper1, "EnsureFamilies returned nil shaper")
+	require.True(t, avail1["Go"], "expected built-in fonts available, got %v", avail1)
+	require.True(t, avail1["Go Mono"], "expected built-in fonts available, got %v", avail1)
+	assert.Empty(t, warns1, "unexpected warnings for built-ins")
 
 	shaper2, _, _ := reg.EnsureFamilies([]string{"Go Mono", "Go"})
-	if shaper1 != shaper2 {
-		t.Errorf("expected Shaper pointer to be reused when active external family set is unchanged")
-	}
+	assert.Same(t, shaper2, shaper1, "expected Shaper pointer to be reused when active external family set is unchanged")
 
 	_, availBad, warnsBad := reg.EnsureFamilies([]string{"CorruptFont", "DirFont"})
-	if availBad["CorruptFont"] {
-		t.Errorf("CorruptFont should not be marked available")
-	}
-	if availBad["DirFont"] {
-		t.Errorf("DirFont should not be marked available")
-	}
-	if len(warnsBad) < 2 {
-		t.Errorf("expected warnings for CorruptFont and DirFont, got %v", warnsBad)
-	}
+	assert.False(t, availBad["CorruptFont"], "CorruptFont should not be marked available")
+	assert.False(t, availBad["DirFont"], "DirFont should not be marked available")
+	assert.GreaterOrEqual(t, len(warnsBad), 2, "expected warnings for CorruptFont and DirFont, got %v", warnsBad)
 }
 
 func TestResolveNilRegistryAndUnknownSection(t *testing.T) {
 	t.Parallel()
 
 	res := Resolve(config.DefaultConfig(), "", nil)
-	if res == nil || res.Shaper == nil || res.Material == nil {
-		t.Fatalf("Resolve with nil registry returned incomplete theme: %+v", res)
-	}
+	require.NotNil(t, res, "Resolve with nil registry returned incomplete theme")
+	require.NotNil(t, res.Shaper, "Resolve with nil registry returned incomplete theme")
+	require.NotNil(t, res.Material, "Resolve with nil registry returned incomplete theme")
 	ed := res.Section(config.SectionEditor)
 	unk := res.Section(config.FontSection("nonexistent"))
-	if unk != ed {
-		t.Errorf("unknown section style = %+v, want editor fallback %+v", unk, ed)
-	}
+	assert.Equal(t, ed, unk, "unknown section style = %+v, want editor fallback %+v", unk, ed)
 }
 
 func TestFontRegistryDiscoverAsync(t *testing.T) {
@@ -341,22 +260,20 @@ func TestFontRegistryDiscoverAsync(t *testing.T) {
 	<-done
 
 	fams := reg.Families()
-	if len(fams) < 2 || fams[0] != "Go" || fams[1] != "Go Mono" {
-		t.Fatalf("Families() after DiscoverAsync = %v, want prefix [Go, Go Mono]", fams)
-	}
+	require.GreaterOrEqual(t, len(fams), 2, "Families() after DiscoverAsync = %v, want prefix [Go, Go Mono]", fams)
+	require.Equal(t, "Go", fams[0], "Families() after DiscoverAsync = %v, want prefix [Go, Go Mono]", fams)
+	require.Equal(t, "Go Mono", fams[1], "Families() after DiscoverAsync = %v, want prefix [Go, Go Mono]", fams)
 }
 
 func TestScaleMetric(t *testing.T) {
 	t.Parallel()
 
 	base := unit.Metric{PxPerDp: 1.5, PxPerSp: 1.5}
-	if got := ScaleMetric(base, 2); got != (unit.Metric{PxPerDp: 3, PxPerSp: 3}) {
-		t.Errorf("ScaleMetric(base, 2) = %+v, want {3 3}", got)
-	}
+	got := ScaleMetric(base, 2)
+	assert.Equal(t, unit.Metric{PxPerDp: 3, PxPerSp: 3}, got, "ScaleMetric(base, 2) = %+v, want {3 3}", got)
 	for _, bad := range []float32{0, -1, float32(math.NaN()), float32(math.Inf(1))} {
-		if got := ScaleMetric(base, bad); got != base {
-			t.Errorf("ScaleMetric(base, %v) = %+v, want unchanged", bad, got)
-		}
+		got := ScaleMetric(base, bad)
+		assert.Equal(t, base, got, "ScaleMetric(base, %v) = %+v, want unchanged", bad, got)
 	}
 }
 
@@ -364,11 +281,7 @@ func TestResolveCarriesReduceMotion(t *testing.T) {
 	t.Parallel()
 
 	cfg := config.DefaultConfig()
-	if Resolve(cfg, "", nil).ReduceMotion {
-		t.Error("ReduceMotion = true by default, want false")
-	}
+	assert.False(t, Resolve(cfg, "", nil).ReduceMotion, "ReduceMotion = true by default, want false")
 	cfg.Accessibility.ReduceMotion = true
-	if !Resolve(cfg, "", nil).ReduceMotion {
-		t.Error("ReduceMotion = false, want true after enabling it in the config")
-	}
+	assert.True(t, Resolve(cfg, "", nil).ReduceMotion, "ReduceMotion = false, want true after enabling it in the config")
 }

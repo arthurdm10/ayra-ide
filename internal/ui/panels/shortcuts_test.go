@@ -19,6 +19,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // stubDebugEngine counts the debugger calls the shortcuts trigger. Steps and
@@ -216,9 +218,7 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
 		for !cond() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
+			require.False(t, time.Now().After(deadline), "timed out waiting for %s", what)
 			time.Sleep(5 * time.Millisecond)
 			frame()
 		}
@@ -230,20 +230,14 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 	frame()
 	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
 	frame()
-	if !router.Source().Focused(shell.editor) {
-		t.Fatal("code editor did not take focus")
-	}
+	require.True(t, router.Source().Focused(shell.editor), "code editor did not take focus")
 
 	press("F9", 0)
-	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 0) {
-		t.Error("F9 did not toggle a breakpoint on the caret line")
-	}
+	assert.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 0), "F9 did not toggle a breakpoint on the caret line")
 
 	press("F5", 0)
 	waitFor("F5 to start a session", inState(app.DebugStopped))
-	if dbg.starts.Load() != 1 {
-		t.Fatalf("starts = %d, want 1", dbg.starts.Load())
-	}
+	require.Equal(t, int32(1), dbg.starts.Load(), "starts")
 
 	// Shift+F11 when StepOut is Disabled logs the reason and does not call StepOut.
 	press("F11", key.ModShift)
@@ -269,9 +263,7 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 	waitFor("F10 next", func() bool { return dbg.nexts.Load() == 1 && inState(app.DebugStopped)() })
 
 	press("`", key.ModCtrl)
-	if !router.Source().Focused(&shell.consoleInput) {
-		t.Error("Ctrl+` did not focus Program Input")
-	}
+	assert.True(t, router.Source().Focused(&shell.consoleInput), "Ctrl+` did not focus Program Input")
 	router.Source().Execute(key.FocusCmd{Tag: shell.editor})
 	frame()
 
@@ -321,18 +313,14 @@ func waitUntilTrue(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
+		require.False(t, time.Now().After(deadline), "timed out waiting for %s", what)
 		time.Sleep(5 * time.Millisecond)
 	}
 }
 
 func TestFormatDocumentCommandFormatsLoadedTab(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\nmov rax,1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\nmov rax,1\n"), 0o600))
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
@@ -350,17 +338,12 @@ func TestFormatDocumentCommandFormatsLoadedTab(t *testing.T) {
 	frame()
 
 	gtx := newTestLayoutContext(&ops, &router, 1280, 800)
-	if !shell.dispatch(gtx, app.CmdFormatDocument, ctrl.Snapshot()) {
-		t.Fatal("dispatch(CmdFormatDocument) = false, want true after changing text")
-	}
+	require.True(t, shell.dispatch(gtx, app.CmdFormatDocument, ctrl.Snapshot()), "dispatch(CmdFormatDocument) = false, want true after changing text")
 	frame()
 	want := "_start:\nmov     rax, 1\n"
-	if got := ctrl.Snapshot().ActiveContent; got != want {
-		t.Fatalf("controller content = %q, want %q", got, want)
-	}
-	if got := shell.editor.Text(); got != want {
-		t.Fatalf("editor text = %q, want %q (the editor must reload)", got, want)
-	}
+	require.Equal(t, want, ctrl.Snapshot().ActiveContent, "controller content")
+	got := shell.editor.Text()
+	require.Equal(t, want, got, "editor text = %q, want %q (the editor must reload)", got, want)
 }
 
 func TestToggleMachineCodeCommandTogglesListing(t *testing.T) {
@@ -373,13 +356,9 @@ func TestToggleMachineCodeCommandTogglesListing(t *testing.T) {
 	var ops op.Ops
 	gtx := newTestLayoutContext(&ops, &router, 1280, 800)
 	shell.dispatch(gtx, app.CmdToggleListing, ctrl.Snapshot())
-	if !ctrl.Snapshot().ShowListing {
-		t.Fatal("ShowListing = false after Toggle Machine-Code Bytes")
-	}
+	require.True(t, ctrl.Snapshot().ShowListing, "ShowListing = false after Toggle Machine-Code Bytes")
 	shell.dispatch(gtx, app.CmdToggleListing, ctrl.Snapshot())
-	if ctrl.Snapshot().ShowListing {
-		t.Fatal("ShowListing = true after toggling twice")
-	}
+	require.False(t, ctrl.Snapshot().ShowListing, "ShowListing = true after toggling twice")
 }
 
 // TestWorkflowShortcutsFireWithEditorFocused sends the Milestone 9a chords
@@ -388,9 +367,7 @@ func TestToggleMachineCodeCommandTogglesListing(t *testing.T) {
 func TestWorkflowShortcutsFireWithEditorFocused(t *testing.T) {
 	dir := t.TempDir()
 	src := "_start:\nmov rax,1\n    jmp _start\n"
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600))
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
@@ -414,18 +391,15 @@ func TestWorkflowShortcutsFireWithEditorFocused(t *testing.T) {
 		frame()
 		shell.editor.SetCaret(caret, caret)
 		frame()
-		if !router.Source().Focused(shell.editor) {
-			t.Fatal("code editor did not take focus")
-		}
+		require.True(t, router.Source().Focused(shell.editor), "code editor did not take focus")
 	}
 	frame()
 
 	// F2 with the caret on _start (line 3) opens the rename prompt.
 	focusEditor(len("_start:\nmov rax,1\n    jmp ") + 2)
 	press("F2", 0)
-	if shell.explorer.mode != explorerModeRenameSymbol || shell.explorer.symbolName != "_start" {
-		t.Fatalf("F2: explorer mode %v, symbol %q; want the rename prompt for _start", shell.explorer.mode, shell.explorer.symbolName)
-	}
+	require.Equal(t, explorerModeRenameSymbol, shell.explorer.mode, "F2")
+	require.Equal(t, "_start", shell.explorer.symbolName, "F2")
 	router.Source().Execute(key.FocusCmd{Tag: &shell.regFocus}) // as in TestEscapeOrderKeepsExplorerPrompt
 	frame()
 	frame()
@@ -435,33 +409,25 @@ func TestWorkflowShortcutsFireWithEditorFocused(t *testing.T) {
 			break
 		}
 	}
-	if shell.explorerPromptOpen() {
-		t.Fatal("Escape did not close the rename prompt")
-	}
+	require.False(t, shell.explorerPromptOpen(), "Escape did not close the rename prompt")
 
 	// Shift+Alt+F formats the document.
 	focusEditor(0)
 	press("F", key.ModShift|key.ModAlt)
-	if want := "_start:\nmov     rax, 1\n    jmp     _start\n"; ctrl.Snapshot().ActiveContent != want {
-		t.Fatalf("Shift+Alt+F: content %q, want %q", ctrl.Snapshot().ActiveContent, want)
-	}
+	want := "_start:\nmov     rax, 1\n    jmp     _start\n"
+	require.Equal(t, want, ctrl.Snapshot().ActiveContent, "Shift+Alt+F: content")
 
 	// Alt+F9 opens the breakpoint dialog on the caret line; Escape closes it.
 	focusEditor(len("_start:\n"))
 	press("F9", key.ModAlt)
-	if !shell.bpDialog.IsOpen() {
-		t.Fatal("Alt+F9 did not open the breakpoint dialog")
-	}
+	require.True(t, shell.bpDialog.IsOpen(), "Alt+F9 did not open the breakpoint dialog")
 	press(key.NameEscape, 0) // a modal dialog takes the first Escape
-	if shell.bpDialog.IsOpen() {
-		t.Fatal("Escape did not close the breakpoint dialog")
-	}
+	require.False(t, shell.bpDialog.IsOpen(), "Escape did not close the breakpoint dialog")
 
 	// Ctrl+F9 disables the breakpoint on the caret line.
 	ctrl.ToggleBreakpoint("main.s", 1)
 	focusEditor(len("_start:\n"))
 	press("F9", key.ModCtrl)
-	if opts := ctrl.Snapshot().BreakpointOpts[2]; !opts.Disabled {
-		t.Fatalf("Ctrl+F9: options on line 2 = %+v, want Disabled", opts)
-	}
+	opts := ctrl.Snapshot().BreakpointOpts[2]
+	require.True(t, opts.Disabled, "Ctrl+F9: options on line 2 = %+v, want Disabled", opts)
 }

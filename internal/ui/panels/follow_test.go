@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/debug"
 )
 
@@ -19,9 +22,7 @@ func TestEditorFollowsPausedLine(t *testing.T) {
 	ts := newTestShell(t, nil)
 	src := strings.Repeat("nop\n", 200)
 	file := filepath.Join(t.TempDir(), "main.s")
-	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(file, []byte(src), 0o644))
 	ts.ctrl.OpenPath(file)
 	waitUntilTrue(t, "file open", func() bool { ts.frame(); return ts.ctrl.Snapshot().ActiveTabID == "main.s" })
 	ed := ts.shell.editor
@@ -40,18 +41,11 @@ func TestEditorFollowsPausedLine(t *testing.T) {
 	caret, _ := ed.Selection()
 
 	stop(150, 0x401010)
-	if got := ts.ctrl.Snapshot().ActiveLine; got != 150 {
-		t.Fatalf("ActiveLine = %d, want 150", got)
-	}
-	if !lineInView(ts, 150) {
-		t.Fatal("the program paused at line 150 but the editor does not show it")
-	}
-	if got, _ := ed.Selection(); got != caret {
-		t.Errorf("the caret moved from %d to %d", caret, got)
-	}
-	if !ts.router.Source().Focused(&ts.shell.consoleInput) {
-		t.Error("a stop took the focus from the program input row")
-	}
+	require.Equal(t, 150, ts.ctrl.Snapshot().ActiveLine, "ActiveLine")
+	require.True(t, lineInView(ts, 150), "the program paused at line 150 but the editor does not show it")
+	got, _ := ed.Selection()
+	assert.Equal(t, caret, got, "the caret moved from %d to %d", caret, got)
+	assert.True(t, ts.router.Source().Focused(&ts.shell.consoleInput), "a stop took the focus from the program input row")
 
 	// A stop on a line already in view must not move the text.
 	before := ed.TextView().ScrollOff()
@@ -65,11 +59,8 @@ func TestEditorFollowsPausedLine(t *testing.T) {
 	ed.TextView().ScrollRel(0, -1<<20)
 	ts.frame()
 	ts.frame()
-	if y := ed.TextView().ScrollOff().Y; y != 0 {
-		t.Errorf("the editor scrolled back to %d without a new stop", y)
-	}
+	y := ed.TextView().ScrollOff().Y
+	assert.Equal(t, 0, y, "the editor scrolled back to %d without a new stop", y)
 	stop(151, 0x401012)
-	if !lineInView(ts, 151) {
-		t.Error("a new stop on the same line did not bring it back into view")
-	}
+	assert.True(t, lineInView(ts, 151), "a new stop on the same line did not bring it back into view")
 }

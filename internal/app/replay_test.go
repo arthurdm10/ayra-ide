@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -26,9 +29,7 @@ const (
 func installFakeRR(t *testing.T, script string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "rr"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "rr"), []byte("#!/bin/sh\n"+script+"\n"), 0o700))
 	traceFile := filepath.Join(dir, "trace-path")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_RR_TRACE", traceFile)
@@ -68,9 +69,8 @@ func waitRecording(t *testing.T, ctrl *Controller, traceFile string) string {
 
 func assertGone(t *testing.T, path string) {
 	t.Helper()
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("trace directory %s still exists (err %v)", path, err)
-	}
+	_, err := os.Stat(path)
+	assert.True(t, os.IsNotExist(err), "trace directory %s still exists (err %v)", path, err)
 }
 
 func TestRecordAndReplayLaunchesReplay(t *testing.T) {
@@ -83,12 +83,10 @@ func TestRecordAndReplayLaunchesReplay(t *testing.T) {
 	waitUntil(t, 5*time.Second, "debugger start", func() bool { return dbg.startCalls.Load() == 1 })
 
 	spec := dbg.getLastSpec()
-	if filepath.Base(spec.ReplayTrace) != "rr-trace" || spec.TTY == "" {
-		t.Fatalf("spec ReplayTrace = %q, TTY = %q", spec.ReplayTrace, spec.TTY)
-	}
-	if _, err := os.Stat(filepath.Join(spec.ReplayTrace, "version")); err != nil {
-		t.Fatalf("trace version file: %v", err)
-	}
+	require.Equal(t, "rr-trace", filepath.Base(spec.ReplayTrace), "spec ReplayTrace = %q, TTY", spec.ReplayTrace)
+	require.NotEmpty(t, spec.TTY, "spec ReplayTrace = %q, TTY", spec.ReplayTrace)
+	_, err := os.Stat(filepath.Join(spec.ReplayTrace, "version"))
+	require.NoError(t, err, "trace version file")
 }
 
 func TestRecordAndReplayStartTimeoutExcludesRecording(t *testing.T) {
@@ -104,9 +102,8 @@ func TestRecordAndReplayStartTimeoutExcludesRecording(t *testing.T) {
 	})
 	dbg.mu.Lock()
 	defer dbg.mu.Unlock()
-	if left := time.Until(dbg.startDeadline); left < defaultDebugStartDelay-time.Second {
-		t.Fatalf("start deadline is %v away, want at least %v", left, defaultDebugStartDelay-time.Second)
-	}
+	left := time.Until(dbg.startDeadline)
+	require.GreaterOrEqual(t, left, defaultDebugStartDelay-time.Second, "start deadline is %v away, want at least %v", left, defaultDebugStartDelay-time.Second)
 }
 
 func TestRecordAndReplayLogsSignalExit(t *testing.T) {
@@ -129,12 +126,10 @@ func TestRecordAndReplayWithoutRR(t *testing.T) {
 	waitIdle(t, ctrl)
 
 	snap := ctrl.Snapshot()
-	if dbg.startCalls.Load() != 0 || snap.StatusText != "rr not installed" {
-		t.Fatalf("start calls = %d, status = %q", dbg.startCalls.Load(), snap.StatusText)
-	}
-	if hasLogContaining(snap.Logs, "[build]") || hasLogContaining(snap.Logs, "Built ") {
-		t.Fatalf("built without rr: %q", snap.Logs)
-	}
+	require.Zero(t, dbg.startCalls.Load(), "start calls")
+	require.Equal(t, "rr not installed", snap.StatusText, "start calls")
+	require.False(t, hasLogContaining(snap.Logs, "[build]"), "built without rr: %q", snap.Logs)
+	require.False(t, hasLogContaining(snap.Logs, "Built "), "built without rr: %q", snap.Logs)
 }
 
 func TestRecordAndReplayRecordingFails(t *testing.T) {
@@ -152,9 +147,8 @@ func TestRecordAndReplayRecordingFails(t *testing.T) {
 			waitIdle(t, ctrl)
 
 			snap := ctrl.Snapshot()
-			if dbg.startCalls.Load() != 0 || snap.StatusText != "Recording failed" {
-				t.Fatalf("start calls = %d, status = %q", dbg.startCalls.Load(), snap.StatusText)
-			}
+			require.Zero(t, dbg.startCalls.Load(), "start calls")
+			require.Equal(t, "Recording failed", snap.StatusText, "start calls")
 			if trace, err := os.ReadFile(traceFile); err == nil {
 				assertGone(t, string(trace))
 			} else if !hasLogContaining(snap.Logs, "rr: cannot record") {
@@ -187,9 +181,7 @@ func TestRecordAndReplayStopDuringRecording(t *testing.T) {
 
 			waitIdle(t, ctrl)
 			assertGone(t, trace)
-			if n := dbg.startCalls.Load(); n != 0 {
-				t.Fatalf("start calls = %d, want 0", n)
-			}
+			require.Zero(t, dbg.startCalls.Load(), "start calls")
 			if name != "close" {
 				waitLog(t, ctrl, "[rr] recording stopped")
 			}
@@ -215,9 +207,9 @@ func TestRecordAndReplayStopDuringBuild(t *testing.T) {
 	ctrl.StopDebug()
 	close(release)
 	waitIdle(t, ctrl)
-	if _, err := os.Stat(traceFile); err == nil || dbg.startCalls.Load() != 0 {
-		t.Fatalf("recorded or started after Stop (start calls %d)", dbg.startCalls.Load())
-	}
+	_, err := os.Stat(traceFile)
+	require.Error(t, err, "recorded or started after Stop (start calls")
+	require.Zero(t, dbg.startCalls.Load(), "recorded or started after Stop (start calls")
 }
 
 func TestRecordAndReplayStopWhileReplayStarts(t *testing.T) {
@@ -233,13 +225,10 @@ func TestRecordAndReplayStopWhileReplayStarts(t *testing.T) {
 	waitIdle(t, ctrl)
 
 	// Stop once from StopDebug and again for the session it could not see.
-	if n := dbg.stopCalls.Load(); n < 2 {
-		t.Fatalf("stop calls = %d, want the late session stopped", n)
-	}
+	n := dbg.stopCalls.Load()
+	require.GreaterOrEqual(t, n, int32(2), "stop calls = %d, want the late session stopped", n)
 	trace, err := os.ReadFile(traceFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	assertGone(t, string(trace))
 }
 
@@ -253,9 +242,7 @@ func TestRecordAndReplayInterruptReplaysWhatRan(t *testing.T) {
 	ctrl.InterruptDebug()
 
 	waitUntil(t, 5*time.Second, "debugger start", func() bool { return dbg.startCalls.Load() == 1 })
-	if got := dbg.getLastSpec().ReplayTrace; got != trace {
-		t.Fatalf("ReplayTrace = %q, want %q", got, trace)
-	}
+	require.Equal(t, trace, dbg.getLastSpec().ReplayTrace, "ReplayTrace")
 }
 
 func TestRestartKeepsReplayMode(t *testing.T) {
@@ -269,9 +256,7 @@ func TestRestartKeepsReplayMode(t *testing.T) {
 	})
 	ctrl.RestartDebug("")
 	waitUntil(t, 15*time.Second, "second start", func() bool { return dbg.startCalls.Load() == 2 })
-	if dbg.getLastSpec().ReplayTrace == "" {
-		t.Fatal("restart of a replay did not replay")
-	}
+	require.NotEmpty(t, dbg.getLastSpec().ReplayTrace, "restart of a replay did not replay")
 
 	// A plain session restarts as a plain one.
 	waitUntil(t, 15*time.Second, "replay launched", func() bool { return !ctrl.Snapshot().Busy })
@@ -280,9 +265,7 @@ func TestRestartKeepsReplayMode(t *testing.T) {
 	waitUntil(t, 15*time.Second, "plain start", func() bool { return dbg.startCalls.Load() == 3 && !ctrl.Snapshot().Busy })
 	ctrl.RestartDebug("")
 	waitUntil(t, 15*time.Second, "plain restart", func() bool { return dbg.startCalls.Load() == 4 })
-	if got := dbg.getLastSpec().ReplayTrace; got != "" {
-		t.Fatalf("plain restart replayed %q", got)
-	}
+	require.Empty(t, dbg.getLastSpec().ReplayTrace, "plain restart replayed")
 }
 
 // A session that ended by itself leaves no build to restart, only its mode.
@@ -304,9 +287,7 @@ func TestRestartAfterTheSessionEndedKeepsItsMode(t *testing.T) {
 		t.Helper()
 		ctrl.RestartDebug(src)
 		starts(n)
-		if got := dbg.getLastSpec().ReplayTrace != ""; got != replay {
-			t.Fatalf("restart %d replayed = %v, want %v", n, got, replay)
-		}
+		require.Equal(t, replay, dbg.getLastSpec().ReplayTrace != "", "restart %d replayed", n)
 	}
 
 	ctrl.RecordAndReplay(src)
@@ -353,18 +334,14 @@ func TestReverseStepAllowedInReplay(t *testing.T) {
 	ctrl, dbg := startFakeReplay(t)
 	ctrl.ReverseStepDebug("rsi")
 	waitUntil(t, 5*time.Second, "reverse step", func() bool { return dbg.countCalls("rsi") == 1 })
-	if hasLogContaining(ctrl.Snapshot().Logs, "enable recording") {
-		t.Fatalf("logs: %q", ctrl.Snapshot().Logs)
-	}
+	require.False(t, hasLogContaining(ctrl.Snapshot().Logs, "enable recording"), "logs: %q", ctrl.Snapshot().Logs)
 }
 
 func TestToggleRecordingInReplayIsRefused(t *testing.T) {
 	ctrl, dbg := startFakeReplay(t)
 	ctrl.ToggleRecording()
 	waitLog(t, ctrl, "[record] an rr replay is always recorded")
-	if calls := strings.Join(dbg.getCalls(), " "); strings.Contains(calls, "record:") {
-		t.Fatalf("SetRecording was called: %s", calls)
-	}
+	require.NotContains(t, strings.Join(dbg.getCalls(), " "), "record:", "SetRecording was called")
 }
 
 func TestReplayEndStatus(t *testing.T) {
@@ -385,9 +362,8 @@ func TestReplayEndStatus(t *testing.T) {
 	waitUntil(t, 5*time.Second, "refresh snapshot", func() bool {
 		return ctrl.Snapshot().Debug.StopReason == "refresh"
 	})
-	if got := ctrl.Snapshot().StatusText; !strings.HasPrefix(got, "End of recording @ 0x401074") {
-		t.Fatalf("status after refresh = %q, want prefix %q", got, "End of recording @ 0x401074")
-	}
+	got := ctrl.Snapshot().StatusText
+	require.True(t, strings.HasPrefix(got, "End of recording @ 0x401074"), "status after refresh = %q, want prefix %q", got, "End of recording @ 0x401074")
 }
 
 func TestReplayExitIsNotAnExitCode(t *testing.T) {
@@ -395,9 +371,8 @@ func TestReplayExitIsNotAnExitCode(t *testing.T) {
 	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 0})
 	waitLog(t, ctrl, "[debug] replay ended")
 	snap := ctrl.Snapshot()
-	if snap.StatusText != "Replay ended" || hasLogContaining(snap.Logs, "exited with code") {
-		t.Fatalf("status = %q, logs = %q", snap.StatusText, snap.Logs)
-	}
+	require.Equal(t, "Replay ended", snap.StatusText, "status = %q, logs = %q", snap.StatusText, snap.Logs)
+	require.False(t, hasLogContaining(snap.Logs, "exited with code"), "status = %q, logs = %q", snap.StatusText, snap.Logs)
 }
 
 func TestRecordAndReplayTimesOut(t *testing.T) {
@@ -410,13 +385,10 @@ func TestRecordAndReplayTimesOut(t *testing.T) {
 	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
 	waitLog(t, ctrl, "[rr] recording killed after 1s (toolchain.run_timeout_sec; 0 = no limit)")
 	waitIdle(t, ctrl)
-	if got := ctrl.Snapshot().StatusText; got != "Recording timed out" || dbg.startCalls.Load() != 0 {
-		t.Fatalf("status = %q, start calls = %d", got, dbg.startCalls.Load())
-	}
+	require.Equal(t, "Recording timed out", ctrl.Snapshot().StatusText)
+	require.Zero(t, dbg.startCalls.Load())
 	trace, err := os.ReadFile(traceFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	assertGone(t, string(trace))
 }
 
@@ -428,7 +400,6 @@ func TestSupersededStartKeepsTheStopStatus(t *testing.T) {
 	ctrl.mu.Unlock()
 	ctrl.StopDebug()
 	ctrl.setDebugStatus(gen, statusWarn, "Starting debugger...")
-	if got := ctrl.Snapshot().StatusText; got != "Debug stopped" {
-		t.Fatalf("status = %q, want the Stop's", got)
-	}
+	got := ctrl.Snapshot().StatusText
+	require.Equal(t, "Debug stopped", got, "status = %q, want the Stop's", got)
 }

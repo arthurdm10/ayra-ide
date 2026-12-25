@@ -1,6 +1,10 @@
 package debug
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestWrapWatchExpr(t *testing.T) {
 	okCases := []struct {
@@ -19,23 +23,13 @@ func TestWrapWatchExpr(t *testing.T) {
 			t.Errorf("wrapWatchExpr(%+v) unexpected error: %v", tc.spec, err)
 			continue
 		}
-		if got != tc.want {
-			t.Errorf("wrapWatchExpr(%+v) = %q, want %q", tc.spec, got, tc.want)
-		}
+		assert.Equal(t, tc.want, got, "wrapWatchExpr(%+v)", tc.spec)
 	}
 
-	if got := watchInsertCmd(WatchpointSpec{Kind: WatchWrite}, "*(unsigned long*)&(x)"); got != `-break-watch "*(unsigned long*)&(x)"` {
-		t.Errorf("WatchWrite cmd = %q", got)
-	}
-	if got := watchInsertCmd(WatchpointSpec{Kind: WatchRead}, "*(unsigned long*)&(x)"); got != `-break-watch -r "*(unsigned long*)&(x)"` {
-		t.Errorf("WatchRead cmd = %q", got)
-	}
-	if got := watchInsertCmd(WatchpointSpec{Kind: WatchAccess}, "*(unsigned long*)&(x)"); got != `-break-watch -a "*(unsigned long*)&(x)"` {
-		t.Errorf("WatchAccess cmd = %q", got)
-	}
-	if got := watchInsertCmd(WatchpointSpec{Kind: WatchWrite}, "*(long*)&x"); got != `-break-watch *(long*)&x` {
-		t.Errorf("WatchWrite no-space cmd = %q", got)
-	}
+	assert.Equal(t, `-break-watch "*(unsigned long*)&(x)"`, watchInsertCmd(WatchpointSpec{Kind: WatchWrite}, "*(unsigned long*)&(x)"), "WatchWrite cmd")
+	assert.Equal(t, `-break-watch -r "*(unsigned long*)&(x)"`, watchInsertCmd(WatchpointSpec{Kind: WatchRead}, "*(unsigned long*)&(x)"), "WatchRead cmd")
+	assert.Equal(t, `-break-watch -a "*(unsigned long*)&(x)"`, watchInsertCmd(WatchpointSpec{Kind: WatchAccess}, "*(unsigned long*)&(x)"), "WatchAccess cmd")
+	assert.Equal(t, `-break-watch *(long*)&x`, watchInsertCmd(WatchpointSpec{Kind: WatchWrite}, "*(long*)&x"), "WatchWrite no-space cmd")
 
 	badCases := []WatchpointSpec{
 		{Expr: "counter", Width: 3, Kind: WatchWrite},
@@ -51,20 +45,13 @@ func TestWrapWatchExpr(t *testing.T) {
 		{Expr: "*(long*)$rsp", Width: 8, Kind: WatchWrite},
 	}
 	for _, bad := range badCases {
-		if got, err := wrapWatchExpr(bad); err == nil {
-			t.Errorf("wrapWatchExpr(%+v) = %q, want error", bad, got)
-		}
+		got, err := wrapWatchExpr(bad)
+		assert.Error(t, err, "wrapWatchExpr(%+v) = %q, want error", bad, got)
 	}
 }
 
 func TestIsWatchpointLimitMsg(t *testing.T) {
-	if !isWatchpointLimitMsg("Could not insert hardware watchpoint 5.\n") {
-		t.Error("expected match for 'Could not insert hardware watchpoint'")
-	}
-	if !isWatchpointLimitMsg("You may have requested too many hardware breakpoints/watchpoints.\n") {
-		t.Error("expected match for 'too many hardware breakpoints/watchpoints'")
-	}
-	if isWatchpointLimitMsg("Warning: unrelated message\n") {
-		t.Error("unexpected match for unrelated warning")
-	}
+	assert.True(t, isWatchpointLimitMsg("Could not insert hardware watchpoint 5.\n"), "expected match for 'Could not insert hardware watchpoint'")
+	assert.True(t, isWatchpointLimitMsg("You may have requested too many hardware breakpoints/watchpoints.\n"), "expected match for 'too many hardware breakpoints/watchpoints'")
+	assert.False(t, isWatchpointLimitMsg("Warning: unrelated message\n"), "unexpected match for unrelated warning")
 }

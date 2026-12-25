@@ -11,6 +11,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func mainGraph(t *testing.T) *testShell {
@@ -20,9 +22,7 @@ func mainGraph(t *testing.T) *testShell {
 	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.disasmFront {
-		t.Fatal("not in the main panel")
-	}
+	require.True(t, ts.shell.disasmFront, "not in the main panel")
 	return ts
 }
 
@@ -69,14 +69,10 @@ func TestDismissReturnsFocusToMainDisasm(t *testing.T) {
 func TestGraphViewReleasesGraph(t *testing.T) {
 	ts := newTestShell(t, nil)
 	openGraph(t, ts, buildCFGBinary(t))
-	if ts.shell.cfg.shown == nil {
-		t.Fatal("no graph drawn")
-	}
+	require.NotNil(t, ts.shell.cfg.shown, "no graph drawn")
 	ts.ctrl.CloseBinary()
 	ts.frame()
-	if ts.shell.cfg.shown != nil {
-		t.Fatal("the closed listing's graph is still held")
-	}
+	require.Nil(t, ts.shell.cfg.shown, "the closed listing's graph is still held")
 }
 
 func TestNavigationClearsGoToError(t *testing.T) {
@@ -85,9 +81,7 @@ func TestNavigationClearsGoToError(t *testing.T) {
 	ts.shell.gotoErr = "no such symbol"
 	a.NavSeq++
 	ts.shell.syncStaticListing(a)
-	if ts.shell.gotoErr != "" {
-		t.Fatalf("gotoErr = %q", ts.shell.gotoErr)
-	}
+	require.Empty(t, ts.shell.gotoErr)
 }
 
 func TestStaticHeaderPartialAndBusy(t *testing.T) {
@@ -105,28 +99,19 @@ func TestStaticHeaderPartialAndBusy(t *testing.T) {
 	if !slices.ContainsFunc(labels(&ts.router), func(l string) bool { return strings.HasSuffix(l, "instructions · partial") }) {
 		t.Errorf("header does not say partial: %q", labels(&ts.router))
 	}
-	if title := cfgTitle(snap.Analysis); !strings.HasSuffix(title, "partial") {
-		t.Errorf("graph title = %q", title)
-	}
+	title := cfgTitle(snap.Analysis)
+	assert.True(t, strings.HasSuffix(title, "partial"), "graph title = %q", title)
 	var has func(n input.SemanticNode) bool
 	has = func(n input.SemanticNode) bool {
 		return n.Desc.Label == "Debug Binary" || slices.ContainsFunc(n.Children, has)
 	}
-	if !slices.Contains(labels(&ts.router), "Debug Binary") {
-		t.Fatal("no Debug Binary button")
-	}
-	if !slices.ContainsFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool { return n.Desc.Disabled && has(n) }) {
-		t.Error("Debug Binary is enabled while the IDE is busy")
-	}
+	require.Contains(t, labels(&ts.router), "Debug Binary", "no Debug Binary button")
+	assert.True(t, slices.ContainsFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool { return n.Desc.Disabled && has(n) }), "Debug Binary is enabled while the IDE is busy")
 }
 
 func TestOverviewCanaryUnknownWithoutSections(t *testing.T) {
 	without := overviewLines(&toolchain.ELFInfo{Type: "DYN"})
-	if !slices.Contains(without, "Stack canary: unknown") {
-		t.Errorf("no sections: %q", without)
-	}
+	assert.Contains(t, without, "Stack canary: unknown", "no sections")
 	with := overviewLines(&toolchain.ELFInfo{Type: "DYN", Sections: []toolchain.ELFSection{{Name: ".text"}}})
-	if !slices.Contains(with, "Stack canary: off") {
-		t.Errorf("with sections: %q", with)
-	}
+	assert.Contains(t, with, "Stack canary: off", "with sections")
 }

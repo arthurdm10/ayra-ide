@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"github.com/stretchr/testify/require"
 )
 
 func openBreakpointDialog(ts *testShell, line0 int, opts app.BreakpointOptions) string {
@@ -28,12 +29,9 @@ func TestBreakpointDialogSaveAppliesOptions(t *testing.T) {
 	ts.press(key.NameReturn, 0)
 
 	got, ok := ts.ctrl.BreakpointAt(id, 2)
-	if !ok || got != (app.BreakpointOptions{Condition: "$rcx == 2", IgnoreCount: 2}) {
-		t.Fatalf("BreakpointAt = %+v, %v", got, ok)
-	}
-	if d.IsOpen() {
-		t.Fatal("dialog still open after saving")
-	}
+	require.True(t, ok, "BreakpointAt = %+v, %v", got, ok)
+	require.Equal(t, app.BreakpointOptions{Condition: "$rcx == 2", IgnoreCount: 2}, got, "BreakpointAt = %+v, %v", got, ok)
+	require.False(t, d.IsOpen(), "dialog still open after saving")
 }
 
 func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
@@ -43,17 +41,12 @@ func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
 
 	d.logMsg.SetText("{")
 	ts.frame()
-	if d.statusKind != statusError || d.status == "" {
-		t.Fatalf("status = %q, kind %d, want an error", d.status, d.statusKind)
-	}
+	require.Equal(t, statusError, d.statusKind)
+	require.NotEmpty(t, d.status)
 	ts.focus(&d.logMsg)
 	ts.press(key.NameReturn, 0)
-	if !d.IsOpen() {
-		t.Fatal("dialog closed despite an invalid log message")
-	}
-	if ts.ctrl.HasBreakpoint(id, 2) {
-		t.Fatal("an invalid draft created a breakpoint")
-	}
+	require.True(t, d.IsOpen(), "dialog closed despite an invalid log message")
+	require.False(t, ts.ctrl.HasBreakpoint(id, 2), "an invalid draft created a breakpoint")
 }
 
 func TestBreakpointDialogEscCancels(t *testing.T) {
@@ -61,20 +54,15 @@ func TestBreakpointDialogEscCancels(t *testing.T) {
 	d := ts.shell.bpDialog
 	id := ts.ctrl.Snapshot().ActiveTabID
 	orig := app.BreakpointOptions{Condition: "$rax == 1"}
-	if err := ts.ctrl.SetBreakpointOptions(id, 2, orig); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 2, orig))
 	openBreakpointDialog(ts, 2, orig)
 	d.cond.SetText("$rax == 99")
 	ts.frame()
 	ts.press(key.NameEscape, 0)
 
-	if d.IsOpen() {
-		t.Fatal("Esc did not close the dialog")
-	}
-	if got, _ := ts.ctrl.BreakpointAt(id, 2); got != orig {
-		t.Fatalf("options = %+v after Esc, want %+v", got, orig)
-	}
+	require.False(t, d.IsOpen(), "Esc did not close the dialog")
+	got, _ := ts.ctrl.BreakpointAt(id, 2)
+	require.Equal(t, orig, got, "options = %+v after Esc, want %+v", got, orig)
 }
 
 func TestBreakpointDialogRemove(t *testing.T) {
@@ -86,12 +74,8 @@ func TestBreakpointDialogRemove(t *testing.T) {
 
 	d.btnRemove.Click()
 	ts.frame()
-	if ts.ctrl.HasBreakpoint(id, 2) {
-		t.Fatal("Remove left the breakpoint in place")
-	}
-	if d.IsOpen() {
-		t.Fatal("dialog still open after Remove")
-	}
+	require.False(t, ts.ctrl.HasBreakpoint(id, 2), "Remove left the breakpoint in place")
+	require.False(t, d.IsOpen(), "dialog still open after Remove")
 }
 
 func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
@@ -133,41 +117,28 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 func TestBreakpointGutterDisabledHover(t *testing.T) {
 	ts := newTestShell(t, nil)
 	id := ts.ctrl.Snapshot().ActiveTabID
-	if err := ts.ctrl.SetBreakpointOptions(id, 2, app.BreakpointOptions{Disabled: true, Condition: "$rcx == 2"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 2, app.BreakpointOptions{Disabled: true, Condition: "$rcx == 2"}))
 	ts.frame()
 	hi := ts.shell.bpGutter.HandleHover(2)
-	if hi == nil || hi.Text != "Breakpoint (disabled) · if $rcx == 2" {
-		t.Fatalf("HandleHover = %+v, want %q", hi, "Breakpoint (disabled) · if $rcx == 2")
-	}
+	require.NotNil(t, hi)
+	require.Equal(t, "Breakpoint (disabled) · if $rcx == 2", hi.Text)
 
-	if err := ts.ctrl.SetBreakpointOptions(id, 3, app.BreakpointOptions{IgnoreCount: 4, LogMessage: "n={$rax}"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 3, app.BreakpointOptions{IgnoreCount: 4, LogMessage: "n={$rax}"}))
 	hi = ts.shell.bpGutter.HandleHover(3)
-	if hi == nil || hi.Text != "Breakpoint · skip 4 · log: n={$rax}" {
-		t.Fatalf("HandleHover = %+v", hi)
-	}
+	require.NotNil(t, hi)
+	require.Equal(t, "Breakpoint · skip 4 · log: n={$rax}", hi.Text)
 }
 
 func TestBreakpointGutterCtrlClickOpensDialog(t *testing.T) {
 	ts := newTestShell(t, nil)
 	id := ts.ctrl.Snapshot().ActiveTabID
 	g := ts.shell.bpGutter
-	if !g.HandleClick(2, pointer.Mouse, 1, key.ModCtrl) {
-		t.Fatal("Ctrl+click was not handled")
-	}
-	if !ts.shell.bpDialog.IsOpen() {
-		t.Fatal("Ctrl+click did not open the dialog")
-	}
-	if ts.ctrl.HasBreakpoint(id, 2) {
-		t.Fatal("Ctrl+click toggled the breakpoint")
-	}
+	require.True(t, g.HandleClick(2, pointer.Mouse, 1, key.ModCtrl), "Ctrl+click was not handled")
+	require.True(t, ts.shell.bpDialog.IsOpen(), "Ctrl+click did not open the dialog")
+	require.False(t, ts.ctrl.HasBreakpoint(id, 2), "Ctrl+click toggled the breakpoint")
 	ts.shell.bpDialog.Close()
-	if !g.HandleClick(2, pointer.Mouse, 1, 0) || !ts.ctrl.HasBreakpoint(id, 2) {
-		t.Fatal("a plain click should still toggle the breakpoint")
-	}
+	require.True(t, g.HandleClick(2, pointer.Mouse, 1, 0), "a plain click should still toggle the breakpoint")
+	require.True(t, ts.ctrl.HasBreakpoint(id, 2), "a plain click should still toggle the breakpoint")
 }
 
 func TestEditBreakpointCommandOpensDialogOnCaretLine(t *testing.T) {
@@ -175,17 +146,14 @@ func TestEditBreakpointCommandOpensDialogOnCaretLine(t *testing.T) {
 	snap := ts.ctrl.Snapshot()
 	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
 	ts.shell.dispatch(gtx, app.CmdEditBreakpoint, snap)
-	if !ts.shell.bpDialog.IsOpen() {
-		t.Fatal("CmdEditBreakpoint did not open the dialog")
-	}
+	require.True(t, ts.shell.bpDialog.IsOpen(), "CmdEditBreakpoint did not open the dialog")
 	ts.shell.bpDialog.Close()
 
 	id := snap.ActiveTabID
 	ts.ctrl.ToggleBreakpoint(id, 0)
 	ts.shell.dispatch(gtx, app.CmdToggleBreakpointEnabled, snap)
-	if got, _ := ts.ctrl.BreakpointAt(id, 0); !got.Disabled {
-		t.Fatalf("CmdToggleBreakpointEnabled left the breakpoint enabled: %+v", got)
-	}
+	got, _ := ts.ctrl.BreakpointAt(id, 0)
+	require.True(t, got.Disabled, "CmdToggleBreakpointEnabled left the breakpoint enabled: %+v", got)
 }
 
 func TestBreakpointDialogCancelAndRemoveRestoreBackground(t *testing.T) {
@@ -203,19 +171,13 @@ func TestBreakpointDialogCancelAndRemoveRestoreBackground(t *testing.T) {
 
 			tc.click(d)
 			ts.frame()
-			if d.IsOpen() {
-				t.Fatalf("%s did not close the dialog", tc.name)
-			}
+			require.False(t, d.IsOpen(), "%s did not close the dialog", tc.name)
 			// Execute FocusCmd + InvalidateCmd queued by Shell.Layout.
 			ts.frame()
-			if !ts.focused(ts.shell.editor) {
-				t.Fatalf("editor did not regain focus after %s", tc.name)
-			}
+			require.True(t, ts.focused(ts.shell.editor), "editor did not regain focus after %s", tc.name)
 			id := ts.ctrl.Snapshot().ActiveTabID
 			ts.press(key.Name("F9"), 0)
-			if !ts.ctrl.HasBreakpoint(id, 0) {
-				t.Fatalf("F9 did not toggle breakpoint after %s", tc.name)
-			}
+			require.True(t, ts.ctrl.HasBreakpoint(id, 0), "F9 did not toggle breakpoint after %s", tc.name)
 		})
 	}
 }

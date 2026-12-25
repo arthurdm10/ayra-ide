@@ -6,6 +6,7 @@ import (
 	"asm-ide/internal/lang"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestInCommentSkipsEveryLiteral(t *testing.T) {
@@ -17,9 +18,7 @@ func TestInCommentSkipsEveryLiteral(t *testing.T) {
 		{".ascii \"\\\";\" ", false},
 		{"db 0 ; c", true},
 	} {
-		if got := lang.InComment(tc.line, ""); got != tc.want {
-			t.Errorf("InComment(%q) = %v, want %v", tc.line, got, tc.want)
-		}
+		assert.Equal(t, tc.want, lang.InComment(tc.line, ""), "InComment(%q)", tc.line)
 	}
 }
 
@@ -41,9 +40,8 @@ func TestOperandSuggestsRegisterAboveOtherLines(t *testing.T) {
 		ts.frame()
 	}
 	ts.press(key.NameReturn, 0)
-	if got, want := ts.shell.editor.Text(), before+"div rcx"+after; got != want {
-		t.Errorf("accepting the first suggestion gives %q, want %q", got, want)
-	}
+	got, want := ts.shell.editor.Text(), before+"div rcx"+after
+	assert.Equal(t, want, got, "accepting the first suggestion gives")
 }
 
 func TestEnterAfterCompleteWordStartsNewLine(t *testing.T) {
@@ -80,9 +78,7 @@ func TestEnterAfterCompleteWordStartsNewLine(t *testing.T) {
 				ts.frame()
 			}
 			ts.press(key.NameReturn, 0)
-			if got := ts.shell.editor.Text(); got != tc.before+tc.want {
-				t.Errorf("editor holds %q, want %q", got, tc.before+tc.want)
-			}
+			assert.Equal(t, tc.before+tc.want, ts.shell.editor.Text(), "editor holds")
 		})
 	}
 }

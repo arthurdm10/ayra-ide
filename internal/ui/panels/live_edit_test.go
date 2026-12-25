@@ -7,6 +7,7 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/require"
 )
 
 func startStoppedWithRichSnap(t *testing.T, ts *testShell, snap debug.Snapshot) {
@@ -65,13 +66,10 @@ func TestLiveEditControls(t *testing.T) {
 	startStoppedWithRichSnap(t, ts, snap)
 	s.regEditBtns[0].Click()
 	ts.frame()
-	if s.regEditIdx != 0 {
-		t.Fatalf("regEditIdx = %d, want 0", s.regEditIdx)
-	}
+	require.Equal(t, 0, s.regEditIdx)
 	ts.press(key.NameEscape, 0)
-	if s.regEditIdx != -1 || ts.dbg.writeRegs.Load() != 0 {
-		t.Fatalf("after Escape: regEditIdx=%d writeRegs=%d, want -1 and 0", s.regEditIdx, ts.dbg.writeRegs.Load())
-	}
+	require.Equal(t, -1, s.regEditIdx, "after Escape")
+	require.Zero(t, ts.dbg.writeRegs.Load(), "after Escape")
 
 	// 3. Open inline register edit, submit with Enter.
 	s.regEditBtns[1].Click()

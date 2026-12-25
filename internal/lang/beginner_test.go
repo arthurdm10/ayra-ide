@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func beginnerMistakesFor(docID, src string) []Mistake {
@@ -197,13 +200,10 @@ func TestBeginnerMistakes(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := beginnerMistakesFor(tc.docID, tc.src)
-			if len(got) != len(tc.want) {
-				t.Fatalf("got %+v, want %+v", got, tc.want)
-			}
+			require.Len(t, got, len(tc.want), "got %+v, want %+v", got, tc.want)
 			for i := range tc.want {
-				if got[i].Line != tc.want[i].Line || got[i].Message != tc.want[i].Message {
-					t.Errorf("mistake[%d] = %+v, want %+v", i, got[i], tc.want[i])
-				}
+				assert.Equal(t, tc.want[i].Line, got[i].Line, "mistake[%d]", i)
+				assert.Equal(t, tc.want[i].Message, got[i].Message, "mistake[%d]", i)
 			}
 		})
 	}
@@ -219,9 +219,9 @@ func TestBeginnerMistakesSorted(t *testing.T) {
 		"    mov rdi, 0",
 	}, "\n")
 	got := beginnerMistakesFor("main.s", src)
-	if len(got) != 2 || got[0].Line != 5 || got[1].Line != 6 {
-		t.Fatalf("got %+v, want mistakes on lines 5 and 6", got)
-	}
+	require.Len(t, got, 2)
+	require.Equal(t, 5, got[0].Line)
+	require.Equal(t, 6, got[1].Line)
 }
 
 // TestCodeAndCommentOfALine: what GAS 2.47 was seen to read from each AT&T line,
@@ -257,8 +257,9 @@ func TestCodeAndCommentOfALine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		for ln := range codeLines(tt.rules, tt.code+tt.comment) {
-			if len(ln.stmts) != 1 || ln.stmts[0].code != tt.code || ln.comment != tt.comment {
-				t.Errorf("codeLines(%v, %q) = %+v, want %q and %q", tt.rules, tt.code+tt.comment, ln, tt.code, tt.comment)
+			if assert.Len(t, ln.stmts, 1, "codeLines(%v, %q)", tt.rules, tt.code+tt.comment) {
+				assert.Equal(t, tt.code, ln.stmts[0].code, "codeLines(%v, %q)", tt.rules, tt.code+tt.comment)
+				assert.Equal(t, tt.comment, ln.comment, "codeLines(%v, %q)", tt.rules, tt.code+tt.comment)
 			}
 		}
 	}
@@ -280,9 +281,7 @@ func TestCodeAndCommentOfALine(t *testing.T) {
 		{"gas", "a.inc", dialectGAS},
 		{"clang", "a.asm", dialectGAS},
 	} {
-		if got := dialectOf(tt.assembler, tt.name); got != tt.want {
-			t.Errorf("dialectOf(%q, %q) = %v, want %v", tt.assembler, tt.name, got, tt.want)
-		}
+		assert.Equal(t, tt.want, dialectOf(tt.assembler, tt.name), "dialectOf(%q, %q)", tt.assembler, tt.name)
 	}
 }
 
@@ -306,8 +305,7 @@ func TestSplitOperands(t *testing.T) {
 		{in: "$'é, (%rcx), %rax", rules: dialectGAS, want: []string{"$'é", "(%rcx)", "%rax"}},
 	}
 	for _, tt := range tests {
-		if got := splitOperands(tt.in, tt.rules); !slices.Equal(got, tt.want) {
-			t.Errorf("splitOperands(%q, %v) = %q, want %q", tt.in, tt.rules, got, tt.want)
-		}
+		got := splitOperands(tt.in, tt.rules)
+		assert.True(t, slices.Equal(got, tt.want), "splitOperands(%q, %v) = %q, want %q", tt.in, tt.rules, got, tt.want)
 	}
 }

@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
@@ -61,7 +65,7 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, debug.NewGDBEngine())
 	fail := func(what string) {
 		snap := ctrl.Snapshot()
-		t.Fatalf("timed out waiting for %s: status %q, logs:\n%s", what, snap.StatusText, strings.Join(snap.Logs, "\n"))
+		require.FailNow(t, fmt.Sprintf("timed out waiting for %s: status %q, logs:\n%s", what, snap.StatusText, strings.Join(snap.Logs, "\n")))
 	}
 	wait := func(what string, cond func(StateSnapshot) bool) StateSnapshot {
 		t.Helper()
@@ -76,9 +80,7 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 
 	ctrl.RecordAndReplay(rrProgram)
 	wait("the recording", func(s StateSnapshot) bool { return s.ProgramRunning })
-	if err := ctrl.SendConsoleInput("abc\n"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.SendConsoleInput("abc\n"))
 	wait("the replay", func(s StateSnapshot) bool {
 		return s.DebugState == DebugStopped && s.RecordStatus.Mode == debug.RecordReplay && !s.Busy
 	})
@@ -97,34 +99,26 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 	for range 3 {
 		snap = stop(ctrl.StepDebug, "continue")
 	}
-	if !strings.HasPrefix(snap.StatusText, "End of recording") {
-		t.Fatalf("status after the third continue = %q", snap.StatusText)
-	}
+	require.True(t, strings.HasPrefix(snap.StatusText, "End of recording"), "status after the third continue = %q", snap.StatusText)
 
 	snap = stop(ctrl.ReverseStepDebug, "rcontinue")
-	if snap.Debug.StopReason != "watchpoint-trigger" {
-		t.Fatalf("stop reason going backward = %q", snap.Debug.StopReason)
-	}
+	require.Equal(t, "watchpoint-trigger", snap.Debug.StopReason, "stop reason going backward")
 	i := slices.IndexFunc(snap.Debug.Registers, func(r debug.RegisterEntry) bool { return strings.EqualFold(r.Name, "r12") })
-	if i < 0 || snap.Debug.Registers[i].Value != 4 {
-		t.Fatalf("r12 is not the length of the line typed while recording: %+v", snap.Debug.Registers)
-	}
+	require.GreaterOrEqual(t, i, 0, "r12 is not the length of the line typed while recording: %+v", snap.Debug.Registers)
+	require.Equal(t, uint64(4), snap.Debug.Registers[i].Value, "r12 is not the length of the line typed while recording: %+v", snap.Debug.Registers)
 
 	for range 2 {
 		snap = stop(ctrl.StepDebug, "continue")
 	}
-	if !strings.HasPrefix(snap.StatusText, "End of recording") || snap.DebugState != DebugStopped {
-		t.Fatalf("state %v, status %q", snap.DebugState, snap.StatusText)
-	}
+	require.True(t, strings.HasPrefix(snap.StatusText, "End of recording"), "state %v, status %q", snap.DebugState, snap.StatusText)
+	require.Equal(t, DebugStopped, snap.DebugState, "state %v, status %q", snap.DebugState, snap.StatusText)
 }
 
 // processArgs returns the argument list of every live process, by pid.
 func processArgs(t *testing.T) map[int][]string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	out := map[int][]string{}
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -246,16 +240,12 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 				return i + 1
 			}
 		}
-		t.Fatalf("no line marked %q", marker)
+		require.FailNow(t, fmt.Sprintf("no line marked %q", marker))
 		return 0
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(rrLibcProgram), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := workspace.SaveProjectConfig(dir, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: true}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(rrLibcProgram), 0o644))
+	require.NoError(t, workspace.SaveProjectConfig(dir, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: true}))
 	spy := &installSpy{GDBEngine: debug.NewGDBEngine()}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, spy)
 	wait := func(what string, cond func(StateSnapshot) bool) StateSnapshot {
@@ -266,7 +256,7 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 			}
 		}
 		snap := ctrl.Snapshot()
-		t.Fatalf("timed out waiting for %s: status %q, logs:\n%s", what, snap.StatusText, strings.Join(snap.Logs, "\n"))
+		require.FailNow(t, fmt.Sprintf("timed out waiting for %s: status %q, logs:\n%s", what, snap.StatusText, strings.Join(snap.Logs, "\n")))
 		return snap
 	}
 	stopAfter := func(seq uint64, what string) StateSnapshot {
@@ -290,35 +280,26 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 
 	ctrl.StepDebug("continue")
 	snap = stopAfter(snap.StopSeq, "the watched write")
-	if snap.Debug.StopReason != "watchpoint-trigger" {
-		t.Fatalf("stop reason = %q, status %q", snap.Debug.StopReason, snap.StatusText)
-	}
+	require.Equal(t, "watchpoint-trigger", snap.Debug.StopReason, "stop reason = %q, status %q", snap.Debug.StopReason, snap.StatusText)
 	ctrl.StepDebug("continue")
 	snap = stopAfter(snap.StopSeq, "the assertion")
-	if !strings.HasPrefix(snap.StatusText, "Assertion failed") {
-		t.Fatalf("status = %q", snap.StatusText)
-	}
+	require.True(t, strings.HasPrefix(snap.StatusText, "Assertion failed"), "status = %q", snap.StatusText)
 	wait("the log line", func(StateSnapshot) bool { return logCount("rax is 0x5") == 1 })
 
 	ctrl.StepDebug("continue")
 	wait("running", func(s StateSnapshot) bool { return s.StatusText == "Running…" }) // GDB reported it
 	ctrl.ToggleBreakpoint("main.s", line("afterspin")-1)
 	snap = stopAfter(snap.StopSeq, "the end of the recording")
-	if !strings.HasPrefix(snap.StatusText, "End of recording") {
-		t.Fatalf("status = %q", snap.StatusText)
-	}
+	require.True(t, strings.HasPrefix(snap.StatusText, "End of recording"), "status = %q", snap.StatusText)
 	wait("the toggled breakpoint", func(StateSnapshot) bool { return spy.has(line("afterspin")) })
 	ctrl.ReverseStepDebug("rcontinue")
 	snap = stopAfter(snap.StopSeq, "reverse continue")
-	if snap.Debug.Line != line("afterspin") {
-		t.Fatalf("reverse continue stopped on line %d (%s)", snap.Debug.Line, snap.StatusText)
-	}
+	require.Equal(t, line("afterspin"), snap.Debug.Line, "reverse continue stopped on line %d (%s)", snap.Debug.Line, snap.StatusText)
 	if n := logCount("is running"); n != 0 {
 		t.Errorf("raw refusals logged:\n%s", strings.Join(ctrl.Snapshot().Logs, "\n"))
 	}
-	if n := logCount("rax is 0x5"); n != 1 {
-		t.Errorf("LOG printed %d times", n)
-	}
+	n := logCount("rax is 0x5")
+	assert.Equal(t, 1, n, "LOG printed %d times", n)
 }
 
 func TestRRTraceInReplay(t *testing.T) {
@@ -343,16 +324,14 @@ again:
 			}
 		}
 		snap := ctrl.Snapshot()
-		t.Fatalf("timed out waiting for %s: status %q, trace %+v, logs:\n%s", what, snap.StatusText, snap.Trace, strings.Join(snap.Logs, "\n"))
+		require.FailNow(t, fmt.Sprintf("timed out waiting for %s: status %q, trace %+v, logs:\n%s", what, snap.StatusText, snap.Trace, strings.Join(snap.Logs, "\n")))
 		return snap
 	}
 	ctrl.RecordAndReplay(src)
 	wait("the replay", func(s StateSnapshot) bool {
 		return s.DebugState == DebugStopped && s.RecordStatus.Mode == debug.RecordReplay && !s.Busy
 	})
-	if err := ctrl.TraceLine(src, TraceSpec{DocID: ctrl.Snapshot().ActiveTabID, Line: 7, Columns: "rcx"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.TraceLine(src, TraceSpec{DocID: ctrl.Snapshot().ActiveTabID, Line: 7, Columns: "rcx"}))
 	for _, step := range []struct {
 		resume func(string)
 		action string
@@ -369,8 +348,6 @@ again:
 		for _, r := range snap.Trace.Rows {
 			got = append(got, r.Values...)
 		}
-		if !slices.Equal(got, step.want) {
-			t.Fatalf("rcx after %s = %v, want %v; status %q", step.action, got, step.want, snap.StatusText)
-		}
+		require.True(t, slices.Equal(got, step.want), "rcx after %s = %v, want %v; status %q", step.action, got, step.want, snap.StatusText)
 	}
 }

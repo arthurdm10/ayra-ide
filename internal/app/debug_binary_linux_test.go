@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
 	"asm-ide/internal/toolchain"
@@ -50,7 +53,7 @@ func waitStop(t *testing.T, ctrl *Controller, n uint64) StateSnapshot {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("no stop %d: state %v, stops %d, logs %q", n, s.DebugState, s.StopSeq, s.Logs)
+	require.FailNow(t, fmt.Sprintf("no stop %d: state %v, stops %d, logs %q", n, s.DebugState, s.StopSeq, s.Logs))
 	return s
 }
 
@@ -63,9 +66,7 @@ func debugAgreed(t *testing.T, ctrl *Controller) {
 func insnWithPrefix(t *testing.T, a Analysis, prefix string) uint64 {
 	t.Helper()
 	i := slices.IndexFunc(a.Listing.Insns, func(in toolchain.Insn) bool { return strings.HasPrefix(in.Text, prefix) })
-	if i < 0 {
-		t.Fatalf("no %q instruction", prefix)
-	}
+	require.GreaterOrEqual(t, i, 0, "no %q instruction", prefix)
 	return a.Listing.Insns[i].Addr
 }
 
@@ -78,9 +79,9 @@ func TestDebugBinaryNeedsConfirmation(t *testing.T) {
 
 	// An answer nobody was asked for runs nothing.
 	ctrl.DebugBinary(true)
-	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || s.DebugState != DebugIdle {
-		t.Fatalf("confirm %q, state %v", s.BinaryConfirm, s.DebugState)
-	}
+	s := ctrl.Snapshot()
+	require.Equal(t, bin, s.BinaryConfirm)
+	require.Equal(t, DebugIdle, s.DebugState)
 	ctrl.CancelDebugBinary()
 	ctrl.DebugBinary(false)
 	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || s.BinaryDebug || dbg.startCalls.Load() != 0 {
@@ -88,12 +89,14 @@ func TestDebugBinaryNeedsConfirmation(t *testing.T) {
 	}
 	ctrl.DebugBinary(true)
 	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
-	if s := ctrl.Snapshot(); s.BinaryConfirm != "" || !s.BinaryDebug || s.BinaryName != "confirm" {
-		t.Fatalf("after agreeing: %q %v %q", s.BinaryConfirm, s.BinaryDebug, s.BinaryName)
-	}
-	if spec := dbg.getLastSpec(); spec.BinaryPath != bin || spec.WorkDir != filepath.Dir(bin) || len(spec.Args) != 0 {
-		t.Fatalf("spec %+v", spec)
-	}
+	s = ctrl.Snapshot()
+	require.Empty(t, s.BinaryConfirm, "after agreeing: %q %v %q", s.BinaryConfirm, s.BinaryDebug, s.BinaryName)
+	require.True(t, s.BinaryDebug, "after agreeing: %q %v %q", s.BinaryConfirm, s.BinaryDebug, s.BinaryName)
+	require.Equal(t, "confirm", s.BinaryName, "after agreeing: %q %v %q", s.BinaryConfirm, s.BinaryDebug, s.BinaryName)
+	spec := dbg.getLastSpec()
+	require.Equal(t, bin, spec.BinaryPath)
+	require.Equal(t, filepath.Dir(bin), spec.WorkDir)
+	require.Empty(t, spec.Args)
 
 	ctrl.StopDebug()
 	ctrl.DebugBinary(false) // agreed for this version of the file
@@ -101,18 +104,15 @@ func TestDebugBinaryNeedsConfirmation(t *testing.T) {
 	ctrl.StopDebug()
 
 	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(bin, later, later); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Chtimes(bin, later, later))
 	ctrl.DebugBinary(false) // changed: reloads instead of running
-	if s := ctrl.Snapshot(); s.DebugState != DebugIdle || !strings.Contains(s.StatusText, "changed on disk") {
-		t.Fatalf("status %q, state %v", s.StatusText, s.DebugState)
-	}
+	s = ctrl.Snapshot()
+	require.Equal(t, DebugIdle, s.DebugState)
+	require.Contains(t, s.StatusText, "changed on disk")
 	waitAnalysis(t, ctrl, "reload", listed)
 	ctrl.DebugBinary(false)
-	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || dbg.startCalls.Load() != 2 {
-		t.Fatalf("new mtime not asked about: %q", s.BinaryConfirm)
-	}
+	require.Equal(t, bin, ctrl.Snapshot().BinaryConfirm, "new mtime not asked about")
+	require.Equal(t, int32(2), dbg.startCalls.Load(), "new mtime not asked about")
 }
 
 func TestDebugBinaryKeepsFile(t *testing.T) {
@@ -123,9 +123,8 @@ func TestDebugBinaryKeepsFile(t *testing.T) {
 	openAndWait(t, ctrl, bin)
 	exists := func(after string) {
 		t.Helper()
-		if _, err := os.Stat(bin); err != nil {
-			t.Fatalf("file gone after %s: %v", after, err)
-		}
+		_, err := os.Stat(bin)
+		require.NoError(t, err, "file gone after %s", after)
 	}
 	started := func(n int32) {
 		t.Helper()
@@ -157,18 +156,13 @@ func TestDebugBinaryStrippedBreakpoint(t *testing.T) {
 			target := insnWithPrefix(t, a, "mov")
 
 			ctrl.ToggleBinaryBreakpoint(target + 1)
-			if bps := ctrl.Snapshot().BinaryBreakpoints; len(bps) != 0 {
-				t.Fatalf("mid-instruction breakpoint accepted: %x", bps)
-			}
+			require.Empty(t, ctrl.Snapshot().BinaryBreakpoints, "mid-instruction breakpoint accepted")
 			ctrl.ToggleBinaryBreakpoint(target)
-			if bps := ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{target}) {
-				t.Fatalf("breakpoints %x", bps)
-			}
+			require.Equal(t, []uint64{target}, ctrl.Snapshot().BinaryBreakpoints, "breakpoints")
 			debugAgreed(t, ctrl)
 			s := waitStop(t, ctrl, 1)
-			if name == "pie" && s.BinaryLoadBias == 0 || name == "static" && s.BinaryLoadBias != 0 {
-				t.Fatalf("load bias 0x%x", s.BinaryLoadBias)
-			}
+			require.False(t, name == "pie" && s.BinaryLoadBias == 0, "load bias 0x%x", s.BinaryLoadBias)
+			require.False(t, name == "static" && s.BinaryLoadBias != 0, "load bias 0x%x", s.BinaryLoadBias)
 			if !s.BinaryPCInside || s.BinaryPC != a.Info.Entry || selectedAddr(s.Analysis) != a.Info.Entry || s.Analysis.CanBack {
 				t.Fatalf("entry: pc 0x%x inside %v, selected 0x%x", s.BinaryPC, s.BinaryPCInside, selectedAddr(s.Analysis))
 			}
@@ -222,13 +216,11 @@ func TestUnanchoredWindowRefusesBreakpoint(t *testing.T) {
 	t.Parallel()
 	ctrl, _ := openCapped(t, assemble(t, longProgram, true, "-s"))
 	a := mustGoto(t, ctrl, "0x401320", 0x401320)
-	if a.Listing.Anchored {
-		t.Fatal("window is anchored")
-	}
+	require.False(t, a.Listing.Anchored, "window is anchored")
 	ctrl.ToggleBinaryBreakpoint(0x401320)
-	if s := ctrl.Snapshot(); len(s.BinaryBreakpoints) != 0 || !strings.Contains(s.StatusText, "not a known instruction start") {
-		t.Fatalf("breakpoints %x, status %q", s.BinaryBreakpoints, s.StatusText)
-	}
+	s := ctrl.Snapshot()
+	require.Empty(t, s.BinaryBreakpoints)
+	require.Contains(t, s.StatusText, "not a known instruction start")
 }
 
 // recordingEngine notes how many stops had been published when the address
@@ -264,31 +256,27 @@ func TestDebugBinaryDynamicStopsAtEntry(t *testing.T) {
 
 	debugAgreed(t, ctrl)
 	s := waitStop(t, ctrl, 1)
-	if s.StopSeq != 1 || len(s.History) != 1 || s.Debug.RIP-s.BinaryLoadBias != a.Info.Entry || s.Debug.StopReason != "entry" {
-		t.Fatalf("first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
-	}
+	require.Equal(t, uint64(1), s.StopSeq, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
+	require.Len(t, s.History, 1, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
+	require.Equal(t, a.Info.Entry, s.Debug.RIP-s.BinaryLoadBias, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
+	require.Equal(t, "entry", s.Debug.StopReason, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
 	for _, line := range s.Logs {
-		if strings.HasPrefix(line, "[gdb]") || strings.HasPrefix(line, "[abi]") {
-			t.Errorf("loader stop reached the console: %q", line)
-		}
+		assert.False(t, strings.HasPrefix(line, "[gdb]"), "loader stop reached the console: %q", line)
+		assert.False(t, strings.HasPrefix(line, "[abi]"), "loader stop reached the console: %q", line)
 	}
 	select {
 	case n := <-sentAt:
-		if n != 1 {
-			t.Fatalf("breakpoints sent after %d stops", n)
-		}
+		require.Equal(t, uint64(1), n, "breakpoints sent after %d stops", n)
 	case <-time.After(5 * time.Second):
-		t.Fatal("breakpoints never sent")
+		require.FailNow(t, "breakpoints never sent")
 	}
 	ctrl.StepDebug("continue")
-	if s = waitStop(t, ctrl, 2); s.BinaryPC != second {
-		t.Fatalf("pc 0x%x, want 0x%x, logs %q", s.BinaryPC, second, s.Logs)
-	}
+	s = waitStop(t, ctrl, 2)
+	require.Equal(t, second, s.BinaryPC, "pc 0x%x, want 0x%x, logs %q", s.BinaryPC, second, s.Logs)
 	// Later output must not flush anything held back from the loader stop.
 	for _, line := range s.Logs {
-		if strings.Contains(line, "Program stopped") || strings.Contains(line, "Temporary breakpoint") {
-			t.Errorf("loader hop reached the console: %q", line)
-		}
+		assert.NotContains(t, line, "Program stopped", "loader hop reached the console")
+		assert.NotContains(t, line, "Temporary breakpoint", "loader hop reached the console")
 	}
 }
 
@@ -302,9 +290,8 @@ func TestDebugBinaryHopFailure(t *testing.T) {
 	}
 	debugAgreed(t, ctrl)
 	s := waitStop(t, ctrl, 1)
-	if !hasLogContaining(s.Logs, "stopped in the program loader") || s.BinaryPCInside {
-		t.Fatalf("logs %q", s.Logs)
-	}
+	require.True(t, hasLogContaining(s.Logs, "stopped in the program loader"), "logs %q", s.Logs)
+	require.False(t, s.BinaryPCInside, "logs %q", s.Logs)
 }
 
 func TestDebugBinaryRejects(t *testing.T) {
@@ -312,27 +299,20 @@ func TestDebugBinaryRejects(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	run := func(args ...string) {
 		t.Helper()
-		if out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v: %s", args, err, out)
-		}
+		out, err := exec.CommandContext(context.Background(), args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%v: %v: %s", args, err, out)
 	}
 	requireBinutils(t)
 	dir := t.TempDir()
 	shared := filepath.Join(dir, "lib.so")
 	run("ld", "-shared", "-o", shared, assemble(t, "_start:\n\tret\n", false))
-	if err := os.Chmod(shared, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Chmod(shared, 0o700))
 	src, obj32, bin32 := filepath.Join(dir, "p.s"), filepath.Join(dir, "p32.o"), filepath.Join(dir, "p32")
-	if err := os.WriteFile(src, []byte(".globl _start\n_start:\n\tret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(src, []byte(".globl _start\n_start:\n\tret\n"), 0o600))
 	run("as", "--32", "-o", obj32, src)
 	run("ld", "-m", "elf_i386", "-o", bin32, obj32)
 	plain := buildProgram(t, "noexec")
-	if err := os.Chmod(plain, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Chmod(plain, 0o600))
 
 	for path, want := range map[string]string{
 		assemble(t, "_start:\n\tret\n", false): "object file",
@@ -344,16 +324,16 @@ func TestDebugBinaryRejects(t *testing.T) {
 		openAndWait(t, ctrl, path)
 		ctrl.DebugBinary(false)
 		ctrl.DebugBinary(true)
-		if s := ctrl.Snapshot(); s.BinaryConfirm != "" || s.DebugState != DebugIdle || !strings.Contains(s.StatusText, want) {
-			t.Errorf("%s: confirm %q, status %q, want %q", path, s.BinaryConfirm, s.StatusText, want)
-		}
+		s := ctrl.Snapshot()
+		assert.Empty(t, s.BinaryConfirm, "%s", path)
+		assert.Equal(t, DebugIdle, s.DebugState, "%s", path)
+		assert.Contains(t, s.StatusText, want, "%s", path)
 	}
 	if st, err := os.Stat(plain); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("permissions changed: %v %v", st.Mode(), err)
 	}
-	if n := dbg.startCalls.Load(); n != 0 {
-		t.Fatalf("started %d times", n)
-	}
+	n := dbg.startCalls.Load()
+	require.Zero(t, n, "started %d times", n)
 }
 
 func TestRestartDebugBinary(t *testing.T) {
@@ -370,18 +350,14 @@ func TestRestartDebugBinary(t *testing.T) {
 	// The source argument is ignored while a binary is debugged.
 	ctrl.RestartDebug(exitProgram)
 	s := waitStop(t, ctrl, 3)
-	if !s.BinaryDebug || s.BinaryPC != a.Info.Entry {
-		t.Fatalf("restart: binary %v, pc 0x%x, logs %q", s.BinaryDebug, s.BinaryPC, s.Logs)
-	}
+	require.True(t, s.BinaryDebug, "restart: binary %v, pc 0x%x, logs %q", s.BinaryDebug, s.BinaryPC, s.Logs)
+	require.Equal(t, a.Info.Entry, s.BinaryPC, "restart: binary %v, pc 0x%x, logs %q", s.BinaryDebug, s.BinaryPC, s.Logs)
 	ctrl.StepDebug("continue")
-	if s = waitStop(t, ctrl, 4); s.BinaryPC != target {
-		t.Fatalf("breakpoint lost: pc 0x%x", s.BinaryPC)
-	}
+	s = waitStop(t, ctrl, 4)
+	require.Equal(t, target, s.BinaryPC, "breakpoint lost: pc")
 	ctrl.StepDebug("continue")
 	waitIdle(t, ctrl)
-	if ctrl.Snapshot().BinaryDebug {
-		t.Fatal("still debugging after exit")
-	}
+	require.False(t, ctrl.Snapshot().BinaryDebug, "still debugging after exit")
 }
 
 // rebuild stands for a build outside the IDE: the session keeps running the old
@@ -389,9 +365,7 @@ func TestRestartDebugBinary(t *testing.T) {
 func rebuild(t *testing.T, ctrl *Controller, bin string) Analysis {
 	t.Helper()
 	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(bin, later, later); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Chtimes(bin, later, later))
 	old := ctrl.Snapshot().Analysis.Listing
 	ctrl.OpenBinary(bin)
 	return waitAnalysis(t, ctrl, "rebuilt listing", func(a Analysis) bool { return listed(a) && a.Listing != old })
@@ -412,32 +386,23 @@ func TestRebuiltBinaryLeavesSessionAlone(t *testing.T) {
 	debugAgreed(t, ctrl)
 	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	stopSession(dbg, entry)
-	if s := waitStop(t, ctrl, 1); !s.BinaryPCInside {
-		t.Fatal("no pc before the rebuild")
-	}
+	require.True(t, waitStop(t, ctrl, 1).BinaryPCInside, "no pc before the rebuild")
 
 	rebuild(t, ctrl, bin)
 	if s := ctrl.Snapshot(); s.BinaryPCInside {
 		t.Fatalf("pc 0x%x of the old process shown in the new listing", s.BinaryPC)
 	}
-	if ctrl.insnStart(entry) {
-		t.Fatal("the new listing vouches for the old process")
-	}
+	require.False(t, ctrl.insnStart(entry), "the new listing vouches for the old process")
 	ctrl.ToggleBinaryBreakpoint(entry)
 	s := ctrl.Snapshot()
-	if !slices.Equal(s.BinaryBreakpoints, []uint64{entry}) || len(s.AddressBreakpoints) != 0 {
-		t.Fatalf("breakpoints %x, sent %x", s.BinaryBreakpoints, s.AddressBreakpoints)
-	}
-	if ctrl.insnStart(entry) {
-		t.Fatal("the new file's breakpoint vouches for the old process")
-	}
+	require.Equal(t, []uint64{entry}, s.BinaryBreakpoints)
+	require.Empty(t, s.AddressBreakpoints)
+	require.False(t, ctrl.insnStart(entry), "the new file's breakpoint vouches for the old process")
 
 	// The live window belongs to the old process: it leaves the new file alone.
 	ctrl.ToggleAddressBreakpoint(entry)
 	ctrl.ToggleAddressBreakpoint(entry)
-	if bps := ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{entry}) {
-		t.Fatalf("live window changed the new file's breakpoints: %x", bps)
-	}
+	require.Equal(t, []uint64{entry}, ctrl.Snapshot().BinaryBreakpoints, "live window changed the new file's breakpoints")
 }
 
 func TestRebuiltBinaryBreakpointsNotSentAtFirstStop(t *testing.T) {
@@ -453,9 +418,8 @@ func TestRebuiltBinaryBreakpointsNotSentAtFirstStop(t *testing.T) {
 	ctrl.ToggleBinaryBreakpoint(entry)
 	stopSession(dbg, entry)
 	s := waitStop(t, ctrl, 1)
-	if len(s.AddressBreakpoints) != 0 || s.BinaryPCInside {
-		t.Fatalf("sent %x, pc inside %v", s.AddressBreakpoints, s.BinaryPCInside)
-	}
+	require.Empty(t, s.AddressBreakpoints, "sent %x, pc inside %v", s.AddressBreakpoints, s.BinaryPCInside)
+	require.False(t, s.BinaryPCInside, "sent %x, pc inside %v", s.AddressBreakpoints, s.BinaryPCInside)
 }
 
 // A window loaded to follow RIP can be the first to read the rebuilt file.
@@ -474,9 +438,7 @@ func TestFollowDoesNotCrossIntoRebuiltBinary(t *testing.T) {
 	waitStop(t, ctrl, 1)
 
 	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(bin, later, later); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Chtimes(bin, later, later))
 	const far = 0x401320
 	stopSession(dbg, far)
 	s := waitStop(t, ctrl, 2)
@@ -491,13 +453,9 @@ func TestDebugBinaryAcceptsShellName(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := analysisController(t, dbg)
 	image, err := os.ReadFile(buildProgram(t, "shell"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "Lab #3 x[1]")
-	if err := os.WriteFile(path, image, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, image, 0o700))
 	openAndWait(t, ctrl, path)
 	ctrl.DebugBinary(false)
 	if s := ctrl.Snapshot(); s.BinaryConfirm == "" || dbg.startCalls.Load() != 0 {
@@ -512,32 +470,23 @@ func TestDebugBinaryAsksAgainForSameMtime(t *testing.T) {
 	ctrl := analysisController(t, dbg)
 	bin := buildProgram(t, "agreed")
 	before, err := os.Stat(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	openAndWait(t, ctrl, bin)
 	debugAgreed(t, ctrl)
 	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	ctrl.StopDebug()
 
 	other, err := os.ReadFile(buildProgram(t, "a_much_longer_replacement_label"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if int64(len(other)) == before.Size() {
-		t.Fatal("same size: the fixture proves nothing")
-	}
-	if err := os.WriteFile(bin, other, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(bin, before.ModTime(), before.ModTime()); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NotEqual(t, before.Size(), int64(len(other)), "same size: the fixture proves nothing")
+	require.NoError(t, os.WriteFile(bin, other, 0o700))
+	require.NoError(t, os.Chtimes(bin, before.ModTime(), before.ModTime()))
 	old := ctrl.Snapshot().Analysis.Listing
 	ctrl.OpenBinary(bin)
 	waitAnalysis(t, ctrl, "reload", func(a Analysis) bool { return listed(a) && a.Listing != old })
 	ctrl.DebugBinary(false)
-	if s := ctrl.Snapshot(); s.BinaryConfirm != bin || s.DebugState != DebugIdle || dbg.startCalls.Load() != 1 {
-		t.Fatalf("replacement not asked about: %q, state %v", s.BinaryConfirm, s.DebugState)
-	}
+	s := ctrl.Snapshot()
+	require.Equal(t, bin, s.BinaryConfirm, "replacement not asked about")
+	require.Equal(t, DebugIdle, s.DebugState, "replacement not asked about")
+	require.Equal(t, int32(1), dbg.startCalls.Load(), "replacement not asked about")
 }

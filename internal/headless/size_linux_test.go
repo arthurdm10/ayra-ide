@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 )
 
@@ -18,9 +20,8 @@ func TestRunSizeJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil || code != 0 {
 		t.Fatalf("exit %d: %v\n%s%s", code, err, out.String(), errOut.String())
 	}
-	if r.Schema != 1 || !slices.ContainsFunc(r.Sections, func(s toolchain.SectionSize) bool { return s.Name == ".text" }) {
-		t.Fatalf("%+v", r)
-	}
+	require.Equal(t, 1, r.Schema, "%+v", r)
+	require.True(t, slices.ContainsFunc(r.Sections, func(s toolchain.SectionSize) bool { return s.Name == ".text" }), "%+v", r)
 }
 
 func TestRunSizeText(t *testing.T) {

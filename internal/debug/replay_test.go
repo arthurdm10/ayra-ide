@@ -4,26 +4,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRRReplayArgs(t *testing.T) {
-	if got, want := rrReplayArgs("/t/tr", "/dev/pts/3"), []string{"replay", "-s", "0", "--tty", "/dev/pts/3", "/t/tr"}; !slices.Equal(got, want) {
-		t.Errorf("with tty = %q, want %q", got, want)
-	}
-	if got, want := rrReplayArgs("/t/tr", ""), []string{"replay", "-s", "0", "/t/tr"}; !slices.Equal(got, want) {
-		t.Errorf("without tty = %q, want %q", got, want)
-	}
+	got, want := rrReplayArgs("/t/tr", "/dev/pts/3"), []string{"replay", "-s", "0", "--tty", "/dev/pts/3", "/t/tr"}
+	assert.True(t, slices.Equal(got, want), "with tty = %q, want %q", got, want)
+	got, want = rrReplayArgs("/t/tr", ""), []string{"replay", "-s", "0", "/t/tr"}
+	assert.True(t, slices.Equal(got, want), "without tty = %q, want %q", got, want)
 }
 
 func TestParseRRDebugAddr(t *testing.T) {
 	addr, ok := parseRRDebugAddr(`  'gdb' '-l' '10000' '-ex' 'set sysroot /' '-ex' 'target extended-remote 127.0.0.1:4316' '/t/traces/m-0/mmap_clone_4_m'`)
-	if addr != "127.0.0.1:4316" || !ok {
-		t.Errorf("launch line = %q, %v", addr, ok)
-	}
+	assert.Equal(t, "127.0.0.1:4316", addr, "launch line = %q, %v", addr, ok)
+	assert.True(t, ok, "launch line = %q, %v", addr, ok)
 	for _, line := range []string{"Launch debugger with", "On Zen CPUs, rr will not work reliably unless you disable the hardware SpecLockMap optimization.", ""} {
-		if addr, ok := parseRRDebugAddr(line); ok {
-			t.Errorf("parseRRDebugAddr(%q) = %q, true", line, addr)
-		}
+		addr, ok := parseRRDebugAddr(line)
+		assert.False(t, ok, "parseRRDebugAddr(%q) = %q, true", line, addr)
 	}
 }
 
@@ -35,9 +34,9 @@ func TestReplayStopReason(t *testing.T) {
 		{`*stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x0000000000401000"}`, "breakpoint-hit", ""},
 		{`*stopped,reason="signal-received",signal-name="SIGSEGV",signal-meaning="Segmentation fault",frame={addr="0x0000000000401000"}`, "signal-received", "SIGSEGV"},
 	} {
-		if reason, signal := replayStopReason(tc.line); reason != tc.reason || signal != tc.signal {
-			t.Errorf("replayStopReason(%q) = %q, %q; want %q, %q", tc.line, reason, signal, tc.reason, tc.signal)
-		}
+		reason, signal := replayStopReason(tc.line)
+		assert.Equal(t, tc.reason, reason, "replayStopReason(%q)", tc.line)
+		assert.Equal(t, tc.signal, signal, "replayStopReason(%q)", tc.line)
 	}
 }
 
@@ -51,17 +50,12 @@ func TestParseInfoProcMappings(t *testing.T) {
 		"  0x00007ffd5c3f9000 0x00007ffd5c41a000 0x21000            0x0                rw-p  [stack] \n" +
 		"  0xffffffffff600000 0xffffffffff601000 0x1000             0x0                --xp  [vsyscall] \n"
 	got := parseInfoProcMappings(text)
-	if len(got) != 5 {
-		t.Fatalf("got %d maps, want 5: %+v", len(got), got)
-	}
-	if want := (ProcMap{Start: 0x401000, End: 0x402000, Perms: "r-xp", Path: "/t/p"}); got[0] != want {
-		t.Errorf("code row = %+v, want %+v", got[0], want)
-	}
-	if got[1].Perms != "rwxp" || got[1].Path != "" {
-		t.Errorf("file-less row = %+v", got[1])
-	}
-	if got[3].Path != "[stack]" || got[4].Start != 0xffffffffff600000 {
-		t.Errorf("stack/vsyscall rows = %+v, %+v", got[3], got[4])
+	require.Len(t, got, 5, "got %d maps, want 5: %+v", len(got), got)
+	assert.Equal(t, (ProcMap{Start: 0x401000, End: 0x402000, Perms: "r-xp", Path: "/t/p"}), got[0], "code row")
+	assert.Equal(t, "rwxp", got[1].Perms, "file-less row")
+	assert.Empty(t, got[1].Path, "file-less row")
+	if assert.Equal(t, "[stack]", got[3].Path, "stack/vsyscall rows") {
+		assert.Equal(t, uint64(0xffffffffff600000), got[4].Start, "stack/vsyscall rows")
 	}
 }
 
@@ -76,7 +70,7 @@ func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
 	for ev := range s.events {
 		out.WriteString(ev.Text)
 	}
-	if got, want := out.String(), zen+"rr: later\n"; got != want || <-ready != "127.0.0.1:4316" {
-		t.Errorf("output = %q, want %q", got, want)
-	}
+	got, want := out.String(), zen+"rr: later\n"
+	assert.Equal(t, want, got)
+	assert.Equal(t, "127.0.0.1:4316", <-ready)
 }

@@ -7,44 +7,29 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseAndFormatHexColor(t *testing.T) {
 	c6, err := ParseHexColor("#7aa2f7")
-	if err != nil {
-		t.Fatalf("ParseHexColor(#7aa2f7) failed: %v", err)
-	}
+	require.NoError(t, err, "ParseHexColor(#7aa2f7) failed")
 	want6 := color.NRGBA{R: 0x7a, G: 0xa2, B: 0xf7, A: 0xff}
-	if c6 != want6 {
-		t.Fatalf("ParseHexColor(#7aa2f7) = %+v, want %+v", c6, want6)
-	}
-	if got := FormatHexColor(c6); got != "#7aa2f7" {
-		t.Errorf("FormatHexColor(%+v) = %q, want %q", c6, got, "#7aa2f7")
-	}
+	require.Equal(t, want6, c6, "ParseHexColor(#7aa2f7)")
+	assert.Equal(t, "#7aa2f7", FormatHexColor(c6), "FormatHexColor(%+v)", c6)
 
 	// Verify optional leading '#' and uppercase hex digits are accepted.
 	cNoHash, err := ParseHexColor("7AA2F7")
-	if err != nil {
-		t.Fatalf("ParseHexColor(7AA2F7) failed: %v", err)
-	}
-	if cNoHash != want6 {
-		t.Errorf("ParseHexColor(7AA2F7) = %+v, want %+v", cNoHash, want6)
-	}
+	require.NoError(t, err, "ParseHexColor(7AA2F7) failed")
+	assert.Equal(t, want6, cNoHash, "ParseHexColor(7AA2F7)")
 
 	c8, err := ParseHexColor("#33467cc0")
-	if err != nil {
-		t.Fatalf("ParseHexColor(#33467cc0) failed: %v", err)
-	}
+	require.NoError(t, err, "ParseHexColor(#33467cc0) failed")
 	want8 := color.NRGBA{R: 0x33, G: 0x46, B: 0x7c, A: 0xc0}
-	if c8 != want8 {
-		t.Fatalf("ParseHexColor(#33467cc0) = %+v, want %+v", c8, want8)
-	}
-	if c8.A != 0xc0 {
-		t.Errorf("ParseHexColor(#33467cc0).A = 0x%02x, want 0xc0", c8.A)
-	}
-	if got := FormatHexColor(c8); got != "#33467cc0" {
-		t.Errorf("FormatHexColor(%+v) = %q, want %q", c8, got, "#33467cc0")
-	}
+	require.Equal(t, want8, c8, "ParseHexColor(#33467cc0)")
+	assert.Equal(t, uint8(0xc0), c8.A, "ParseHexColor(#33467cc0).A")
+	assert.Equal(t, "#33467cc0", FormatHexColor(c8), "FormatHexColor(%+v)", c8)
 
 	invalid := []string{
 		"",
@@ -58,9 +43,8 @@ func TestParseAndFormatHexColor(t *testing.T) {
 		"##112233",
 	}
 	for _, s := range invalid {
-		if _, err := ParseHexColor(s); err == nil {
-			t.Errorf("ParseHexColor(%q) succeeded, want error", s)
-		}
+		_, err := ParseHexColor(s)
+		assert.Error(t, err, "ParseHexColor(%q) succeeded, want error", s)
 	}
 }
 
@@ -70,15 +54,9 @@ func TestResolvePaletteHighContrastAndOverrides(t *testing.T) {
 	lightCfg.Theme = "paper-light"
 	lightCfg.Accessibility.HighContrast = true
 	lightPal, lightWarn := ResolvePalette(lightCfg, "")
-	if len(lightWarn) != 0 {
-		t.Fatalf("ResolvePalette(paper-light + HC) warnings = %v, want none", lightWarn)
-	}
-	if lightPal.ID != "high-contrast-light" {
-		t.Errorf("paper-light + HC ID = %q, want %q", lightPal.ID, "high-contrast-light")
-	}
-	if lightPal.Dark {
-		t.Errorf("high-contrast-light Dark = true, want false")
-	}
+	require.Empty(t, lightWarn, "ResolvePalette(paper-light + HC) warnings = %v, want none", lightWarn)
+	assert.Equal(t, "high-contrast-light", lightPal.ID, "paper-light + HC ID")
+	assert.False(t, lightPal.Dark, "high-contrast-light Dark = true, want false")
 
 	// tokyo-night + HighContrast -> high-contrast-dark (Dark: true).
 	darkCfg := DefaultConfig()
@@ -88,25 +66,14 @@ func TestResolvePaletteHighContrastAndOverrides(t *testing.T) {
 		"accent": "#ff00aa",
 	}
 	darkPal, darkWarn := ResolvePalette(darkCfg, "")
-	if len(darkWarn) != 0 {
-		t.Fatalf("ResolvePalette(tokyo-night + HC + accent) warnings = %v, want none", darkWarn)
-	}
-	if darkPal.ID != "high-contrast-dark" {
-		t.Errorf("tokyo-night + HC ID = %q, want %q", darkPal.ID, "high-contrast-dark")
-	}
-	if !darkPal.Dark {
-		t.Errorf("high-contrast-dark Dark = false, want true")
-	}
+	require.Empty(t, darkWarn, "ResolvePalette(tokyo-night + HC + accent) warnings = %v, want none", darkWarn)
+	assert.Equal(t, "high-contrast-dark", darkPal.ID, "tokyo-night + HC ID")
+	assert.True(t, darkPal.Dark, "high-contrast-dark Dark = false, want true")
 	wantAccent := color.NRGBA{R: 0xff, G: 0x00, B: 0xaa, A: 0xff}
-	if darkPal.Accent != wantAccent {
-		t.Errorf("Accent after override = %+v, want %+v", darkPal.Accent, wantAccent)
-	}
-	if got := darkPal.TokenHex("accent"); got != "#ff00aa" {
-		t.Errorf("TokenHex(accent) = %q, want %q", got, "#ff00aa")
-	}
-	if got := darkPal.TokenHex("unknown"); got != "" {
-		t.Errorf("TokenHex(unknown) = %q, want empty string", got)
-	}
+	assert.Equal(t, wantAccent, darkPal.Accent, "Accent after override")
+	assert.Equal(t, "#ff00aa", darkPal.TokenHex("accent"), "TokenHex(accent)")
+	got := darkPal.TokenHex("unknown")
+	assert.Empty(t, got, "TokenHex(unknown) = %q, want empty string", got)
 
 	// Invalid override key or hex string appends warnings without failing.
 	badOverridesCfg := DefaultConfig()
@@ -117,38 +84,23 @@ func TestResolvePaletteHighContrastAndOverrides(t *testing.T) {
 		"success":     "#00ff00",
 	}
 	badPal, badWarn := ResolvePalette(badOverridesCfg, "")
-	if badPal.ID != "gruvbox-dark" {
-		t.Errorf("badOverrides ID = %q, want %q", badPal.ID, "gruvbox-dark")
-	}
-	if len(badWarn) != 2 {
-		t.Errorf("badOverrides warnings count = %d (%v), want 2", len(badWarn), badWarn)
-	}
-	if got := badPal.TokenHex("success"); got != "#00ff00" {
-		t.Errorf("valid override alongside invalid ones failed: TokenHex(success) = %q, want #00ff00", got)
-	}
+	assert.Equal(t, "gruvbox-dark", badPal.ID, "badOverrides ID")
+	assert.Len(t, badWarn, 2, "badOverrides warnings count")
+	got = badPal.TokenHex("success")
+	assert.Equal(t, "#00ff00", got, "valid override alongside invalid ones failed: TokenHex(success) = %q, want #00ff00", got)
 }
 
 func TestCustomThemeFileAndPathTraversalGuard(t *testing.T) {
 	themesDir := t.TempDir()
 
 	solarJSON := `{"name":"Solar","dark":true,"colors":{"bg":"#002b36","accent":"#268bd2"}}`
-	if err := os.WriteFile(filepath.Join(themesDir, "solar.json"), []byte(solarJSON), 0o600); err != nil {
-		t.Fatalf("WriteFile(solar.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "solar.json"), []byte(solarJSON), 0o600), "WriteFile(solar.json) failed")
 	// Also place a second theme to check sorting, a built-in name collision to check dedup,
 	// and non-json / unsafe filenames to verify filtering.
-	if err := os.WriteFile(filepath.Join(themesDir, "amber.json"), []byte(`{"name":"Amber","dark":false,"colors":{}}`), 0o600); err != nil {
-		t.Fatalf("WriteFile(amber.json) failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(themesDir, "tokyo-night.json"), []byte(`{"name":"Dup","dark":true}`), 0o600); err != nil {
-		t.Fatalf("WriteFile(tokyo-night.json) failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(themesDir, "bad name.json"), []byte(`{}`), 0o600); err != nil {
-		t.Fatalf("WriteFile(bad name.json) failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(themesDir, "notes.txt"), []byte("ignore"), 0o600); err != nil {
-		t.Fatalf("WriteFile(notes.txt) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "amber.json"), []byte(`{"name":"Amber","dark":false,"colors":{}}`), 0o600), "WriteFile(amber.json) failed")
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "tokyo-night.json"), []byte(`{"name":"Dup","dark":true}`), 0o600), "WriteFile(tokyo-night.json) failed")
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "bad name.json"), []byte(`{}`), 0o600), "WriteFile(bad name.json) failed")
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "notes.txt"), []byte("ignore"), 0o600), "WriteFile(notes.txt) failed")
 
 	gotThemes := ListThemes(themesDir)
 	wantThemes := []string{
@@ -161,26 +113,20 @@ func TestCustomThemeFileAndPathTraversalGuard(t *testing.T) {
 		"amber",
 		"solar",
 	}
-	if !slices.Equal(gotThemes, wantThemes) {
-		t.Fatalf("ListThemes(%q) = %v, want %v", themesDir, gotThemes, wantThemes)
-	}
+	require.True(t, slices.Equal(gotThemes, wantThemes), "ListThemes(%q) = %v, want %v", themesDir, gotThemes, wantThemes)
 
 	// Custom theme solar resolves cleanly with zero warnings.
 	solarCfg := DefaultConfig()
 	solarCfg.Theme = "solar"
 	solarPal, solarWarn := ResolvePalette(solarCfg, themesDir)
-	if len(solarWarn) != 0 {
-		t.Fatalf("ResolvePalette(solar) warnings = %v, want none", solarWarn)
-	}
-	if solarPal.ID != "solar" || solarPal.Name != "Solar" || !solarPal.Dark {
-		t.Errorf("ResolvePalette(solar) metadata = {ID:%q Name:%q Dark:%v}, want {solar Solar true}", solarPal.ID, solarPal.Name, solarPal.Dark)
-	}
-	if got := solarPal.TokenHex("bg"); got != "#002b36" {
-		t.Errorf("solar TokenHex(bg) = %q, want #002b36", got)
-	}
-	if got := solarPal.TokenHex("accent"); got != "#268bd2" {
-		t.Errorf("solar TokenHex(accent) = %q, want #268bd2", got)
-	}
+	require.Empty(t, solarWarn, "ResolvePalette(solar) warnings = %v, want none", solarWarn)
+	assert.Equal(t, "solar", solarPal.ID, "ResolvePalette(solar) metadata = {ID:%q Name:%q Dark:%v}, want {solar Solar true}", solarPal.ID, solarPal.Name, solarPal.Dark)
+	assert.Equal(t, "Solar", solarPal.Name, "ResolvePalette(solar) metadata = {ID:%q Name:%q Dark:%v}, want {solar Solar true}", solarPal.ID, solarPal.Name, solarPal.Dark)
+	assert.True(t, solarPal.Dark, "ResolvePalette(solar) metadata = {ID:%q Name:%q Dark:%v}, want {solar Solar true}", solarPal.ID, solarPal.Name, solarPal.Dark)
+	got := solarPal.TokenHex("bg")
+	assert.Equal(t, "#002b36", got, "solar TokenHex(bg) = %q, want #002b36", got)
+	got = solarPal.TokenHex("accent")
+	assert.Equal(t, "#268bd2", got, "solar TokenHex(accent) = %q, want #268bd2", got)
 
 	// Path traversal theme IDs produce a warning and safely fall back to tokyo-night.
 	traversalIDs := []string{"../etc/passwd", "foo/bar", `a\b`, ".."}
@@ -188,19 +134,13 @@ func TestCustomThemeFileAndPathTraversalGuard(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.Theme = id
 		pal, warns := ResolvePalette(cfg, themesDir)
-		if pal.ID != "tokyo-night" {
-			t.Errorf("ResolvePalette(%q) ID = %q, want tokyo-night", id, pal.ID)
-		}
-		if len(warns) == 0 {
-			t.Errorf("ResolvePalette(%q) returned no warnings, want at least one", id)
-		}
+		assert.Equal(t, "tokyo-night", pal.ID, "ResolvePalette(%q) ID = %q, want tokyo-night", id, pal.ID)
+		assert.NotEmpty(t, warns, "ResolvePalette(%q) returned no warnings, want at least one", id)
 	}
 
 	// All 29 keys returned by PaletteKeys() are round-trippable via ThemeOverrides and TokenHex.
 	keys := PaletteKeys()
-	if len(keys) != 29 {
-		t.Fatalf("len(PaletteKeys()) = %d, want 29", len(keys))
-	}
+	require.Len(t, keys, 29, "len(PaletteKeys())")
 
 	overrides := make(map[string]string, len(keys))
 	for i, k := range keys {
@@ -218,14 +158,10 @@ func TestCustomThemeFileAndPathTraversalGuard(t *testing.T) {
 	rtCfg := DefaultConfig()
 	rtCfg.ThemeOverrides = overrides
 	rtPal, rtWarn := ResolvePalette(rtCfg, themesDir)
-	if len(rtWarn) != 0 {
-		t.Fatalf("round-trip overrides warnings = %v, want none", rtWarn)
-	}
+	require.Empty(t, rtWarn, "round-trip overrides warnings = %v, want none", rtWarn)
 	for _, k := range keys {
 		wantHex := overrides[k]
-		if gotHex := rtPal.TokenHex(k); gotHex != wantHex {
-			t.Errorf("round-trip key %q: TokenHex = %q, want %q", k, gotHex, wantHex)
-		}
+		assert.Equal(t, wantHex, rtPal.TokenHex(k), "round-trip key %q: TokenHex", k)
 	}
 }
 
@@ -240,46 +176,29 @@ func TestBuiltinPalettesAndCustomEdgeCases(t *testing.T) {
 	}
 	for _, id := range builtins {
 		pal, ok := BuiltinPalette(id)
-		if !ok {
-			t.Fatalf("BuiltinPalette(%q) ok = false, want true", id)
-		}
-		if pal.ID != id {
-			t.Errorf("BuiltinPalette(%q).ID = %q, want %q", id, pal.ID, id)
-		}
-		if pal.Name == "" {
-			t.Errorf("BuiltinPalette(%q).Name is empty", id)
-		}
+		require.True(t, ok, "BuiltinPalette(%q) ok = false, want true", id)
+		assert.Equal(t, id, pal.ID, "BuiltinPalette(%q).ID = %q, want %q", id, pal.ID, id)
+		assert.NotEmpty(t, pal.Name, "BuiltinPalette(%q).Name is empty", id)
 		for _, k := range PaletteKeys() {
-			if pal.TokenHex(k) == "" {
-				t.Errorf("BuiltinPalette(%q).TokenHex(%q) is empty", id, k)
-			}
+			assert.NotEmpty(t, pal.TokenHex(k), "BuiltinPalette(%q).TokenHex(%q) is empty", id, k)
 		}
 	}
-	if _, ok := BuiltinPalette("does-not-exist"); ok {
-		t.Errorf("BuiltinPalette(does-not-exist) ok = true, want false")
-	}
+	_, ok := BuiltinPalette("does-not-exist")
+	assert.False(t, ok, "BuiltinPalette(does-not-exist) ok = true, want false")
 
 	// Custom theme with base inheritance and malformed JSON recovery.
 	themesDir := t.TempDir()
 	baseTheme := `{"name":"Paper Custom","dark":false,"base":"paper-light","colors":{"accent":"#123456"}}`
-	if err := os.WriteFile(filepath.Join(themesDir, "paper_custom.json"), []byte(baseTheme), 0o600); err != nil {
-		t.Fatalf("WriteFile(paper_custom.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "paper_custom.json"), []byte(baseTheme), 0o600), "WriteFile(paper_custom.json) failed")
 	brokenTheme := `{not valid json`
-	if err := os.WriteFile(filepath.Join(themesDir, "broken.json"), []byte(brokenTheme), 0o600); err != nil {
-		t.Fatalf("WriteFile(broken.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "broken.json"), []byte(brokenTheme), 0o600), "WriteFile(broken.json) failed")
 
 	cfg := DefaultConfig()
 	cfg.Theme = "paper_custom"
 	pal, warns := ResolvePalette(cfg, themesDir)
-	if len(warns) != 0 {
-		t.Fatalf("ResolvePalette(paper_custom) warnings = %v, want none", warns)
-	}
+	require.Empty(t, warns, "ResolvePalette(paper_custom) warnings = %v, want none", warns)
 	paper, _ := BuiltinPalette("paper-light")
-	if pal.Bg != paper.Bg {
-		t.Errorf("paper_custom Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
-	}
+	assert.Equal(t, paper.Bg, pal.Bg, "paper_custom Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
 	if pal.TokenHex("accent") != "#123456" {
 		t.Errorf("paper_custom accent = %q, want #123456", pal.TokenHex("accent"))
 	}
@@ -287,12 +206,8 @@ func TestBuiltinPalettesAndCustomEdgeCases(t *testing.T) {
 	brokenCfg := DefaultConfig()
 	brokenCfg.Theme = "broken"
 	brokenPal, brokenWarns := ResolvePalette(brokenCfg, themesDir)
-	if brokenPal.ID != "tokyo-night" {
-		t.Errorf("ResolvePalette(broken) ID = %q, want tokyo-night", brokenPal.ID)
-	}
-	if len(brokenWarns) == 0 {
-		t.Errorf("ResolvePalette(broken) returned no warnings, want at least one")
-	}
+	assert.Equal(t, "tokyo-night", brokenPal.ID, "ResolvePalette(broken) ID = %q, want tokyo-night", brokenPal.ID)
+	assert.NotEmpty(t, brokenWarns, "ResolvePalette(broken) returned no warnings, want at least one")
 }
 
 func TestCustomThemeSecurityAndSizeCaps(t *testing.T) {
@@ -301,60 +216,36 @@ func TestCustomThemeSecurityAndSizeCaps(t *testing.T) {
 
 	// Oversized custom theme file (> 1 MiB) is rejected with a warning.
 	oversized := append([]byte(`{"name":"Huge","dark":true,"colors":{"bg":"#000000"}}`), bytes.Repeat([]byte(" "), maxCustomThemeBytes+16)...)
-	if err := os.WriteFile(filepath.Join(themesDir, "huge.json"), oversized, 0o600); err != nil {
-		t.Fatalf("WriteFile(huge.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "huge.json"), oversized, 0o600), "WriteFile(huge.json) failed")
 	hugeCfg := DefaultConfig()
 	hugeCfg.Theme = "huge"
 	hugePal, hugeWarns := ResolvePalette(hugeCfg, themesDir)
-	if hugePal.ID != "tokyo-night" {
-		t.Errorf("ResolvePalette(huge) ID = %q, want tokyo-night", hugePal.ID)
-	}
-	if len(hugeWarns) == 0 {
-		t.Errorf("ResolvePalette(huge) returned no warnings, want size cap warning")
-	}
+	assert.Equal(t, "tokyo-night", hugePal.ID, "ResolvePalette(huge) ID = %q, want tokyo-night", hugePal.ID)
+	assert.NotEmpty(t, hugeWarns, "ResolvePalette(huge) returned no warnings, want size cap warning")
 
 	// Symlink escaping themesDir is rejected safely by both ListThemes and ResolvePalette.
 	outsideTheme := filepath.Join(outsideDir, "secret.json")
-	if err := os.WriteFile(outsideTheme, []byte(`{"name":"Escaped","dark":true,"colors":{"bg":"#112233"}}`), 0o600); err != nil {
-		t.Fatalf("WriteFile(outside secret.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(outsideTheme, []byte(`{"name":"Escaped","dark":true,"colors":{"bg":"#112233"}}`), 0o600), "WriteFile(outside secret.json) failed")
 	escapeLink := filepath.Join(themesDir, "escape.json")
-	if err := os.Symlink(outsideTheme, escapeLink); err != nil {
-		t.Fatalf("Symlink failed: %v", err)
-	}
+	require.NoError(t, os.Symlink(outsideTheme, escapeLink), "Symlink failed")
 
 	escapeCfg := DefaultConfig()
 	escapeCfg.Theme = "escape"
 	escapePal, escapeWarns := ResolvePalette(escapeCfg, themesDir)
-	if escapePal.ID != "tokyo-night" {
-		t.Errorf("ResolvePalette(escape symlink) ID = %q, want tokyo-night", escapePal.ID)
-	}
-	if len(escapeWarns) == 0 {
-		t.Errorf("ResolvePalette(escape symlink) returned no warnings, want symlink rejection warning")
-	}
+	assert.Equal(t, "tokyo-night", escapePal.ID, "ResolvePalette(escape symlink) ID = %q, want tokyo-night", escapePal.ID)
+	assert.NotEmpty(t, escapeWarns, "ResolvePalette(escape symlink) returned no warnings, want symlink rejection warning")
 
 	// Directory named subdir.json/ is ignored by ListThemes and rejected by ResolvePalette.
-	if err := os.Mkdir(filepath.Join(themesDir, "subdir.json"), 0o755); err != nil {
-		t.Fatalf("Mkdir(subdir.json) failed: %v", err)
-	}
+	require.NoError(t, os.Mkdir(filepath.Join(themesDir, "subdir.json"), 0o755), "Mkdir(subdir.json) failed")
 	subdirCfg := DefaultConfig()
 	subdirCfg.Theme = "subdir"
 	subdirPal, subdirWarns := ResolvePalette(subdirCfg, themesDir)
-	if subdirPal.ID != "tokyo-night" {
-		t.Errorf("ResolvePalette(subdir.json dir) ID = %q, want tokyo-night", subdirPal.ID)
-	}
-	if len(subdirWarns) == 0 {
-		t.Errorf("ResolvePalette(subdir.json dir) returned no warnings, want non-regular file warning")
-	}
+	assert.Equal(t, "tokyo-night", subdirPal.ID, "ResolvePalette(subdir.json dir) ID = %q, want tokyo-night", subdirPal.ID)
+	assert.NotEmpty(t, subdirWarns, "ResolvePalette(subdir.json dir) returned no warnings, want non-regular file warning")
 
 	listed := ListThemes(themesDir)
-	if slices.Contains(listed, "escape") {
-		t.Errorf("ListThemes(%q) included symlink %q: %v", themesDir, "escape", listed)
-	}
-	if slices.Contains(listed, "subdir") {
-		t.Errorf("ListThemes(%q) included directory %q: %v", themesDir, "subdir", listed)
-	}
+	assert.NotContains(t, listed, "escape", "ListThemes(%q) included symlink", themesDir)
+	assert.NotContains(t, listed, "subdir", "ListThemes(%q) included directory", themesDir)
 }
 
 func TestCustomThemeFallbacksHighContrastAndListThemes(t *testing.T) {
@@ -367,70 +258,50 @@ func TestCustomThemeFallbacksHighContrastAndListThemes(t *testing.T) {
 		"high-contrast-dark",
 		"high-contrast-light",
 	}
-	if got := ListThemes(""); !slices.Equal(got, wantBuiltins) {
-		t.Errorf("ListThemes(\"\") = %v, want %v", got, wantBuiltins)
-	}
+	got := ListThemes("")
+	assert.True(t, slices.Equal(got, wantBuiltins), "ListThemes(\"\") = %v, want %v", got, wantBuiltins)
 	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
-	if got := ListThemes(missingDir); !slices.Equal(got, wantBuiltins) {
-		t.Errorf("ListThemes(nonexistent) = %v, want %v", got, wantBuiltins)
-	}
+	got = ListThemes(missingDir)
+	assert.True(t, slices.Equal(got, wantBuiltins), "ListThemes(nonexistent) = %v, want %v", got, wantBuiltins)
 
 	themesDir := t.TempDir()
 
 	// Unknown base + dark: false -> inherits paper-light, empty name defaults to ID,
 	// invalid color in colors produces warning while valid color still applies.
 	lightCustomJSON := `{"name":"","dark":false,"base":"no-such-base","colors":{"accent":"#114488","bg":"not-hex"}}`
-	if err := os.WriteFile(filepath.Join(themesDir, "light_fallback.json"), []byte(lightCustomJSON), 0o600); err != nil {
-		t.Fatalf("WriteFile(light_fallback.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "light_fallback.json"), []byte(lightCustomJSON), 0o600), "WriteFile(light_fallback.json) failed")
 	darkCustomJSON := `{"name":"Midnight","dark":true,"colors":{"accent":"#abcdef"}}`
-	if err := os.WriteFile(filepath.Join(themesDir, "midnight.json"), []byte(darkCustomJSON), 0o600); err != nil {
-		t.Fatalf("WriteFile(midnight.json) failed: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(themesDir, "midnight.json"), []byte(darkCustomJSON), 0o600), "WriteFile(midnight.json) failed")
 
 	cfg := DefaultConfig()
 	cfg.Theme = "light_fallback"
 	pal, warns := ResolvePalette(cfg, themesDir)
-	if pal.ID != "light_fallback" {
-		t.Errorf("pal.ID = %q, want %q", pal.ID, "light_fallback")
-	}
-	if pal.Name != "light_fallback" {
-		t.Errorf("empty name should default to ID: pal.Name = %q, want %q", pal.Name, "light_fallback")
-	}
-	if pal.Dark {
-		t.Errorf("pal.Dark = true, want false")
-	}
+	assert.Equal(t, "light_fallback", pal.ID)
+	assert.Equal(t, "light_fallback", pal.Name, "empty name should default to ID: pal.Name")
+	assert.False(t, pal.Dark, "pal.Dark = true, want false")
 	paper, _ := BuiltinPalette("paper-light")
-	if pal.Bg != paper.Bg {
-		t.Errorf("light_fallback Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
-	}
+	assert.Equal(t, paper.Bg, pal.Bg, "light_fallback Bg = %+v, want inherited paper-light Bg %+v", pal.Bg, paper.Bg)
 	if pal.TokenHex("accent") != "#114488" {
 		t.Errorf("light_fallback accent = %q, want #114488", pal.TokenHex("accent"))
 	}
-	if len(warns) != 2 {
-		t.Errorf("light_fallback warnings count = %d (%v), want 2 (unknown base + invalid color)", len(warns), warns)
-	}
+	assert.Len(t, warns, 2, "light_fallback warnings count = %d (%v), want 2 (unknown base + invalid color)", len(warns), warns)
 
 	// HighContrast: true on light custom theme switches to high-contrast-light.
 	hcLightCfg := DefaultConfig()
 	hcLightCfg.Theme = "light_fallback"
 	hcLightCfg.Accessibility.HighContrast = true
 	hcLightPal, _ := ResolvePalette(hcLightCfg, themesDir)
-	if hcLightPal.ID != "high-contrast-light" || hcLightPal.Dark {
-		t.Errorf("light custom + HC = {ID:%q Dark:%v}, want {high-contrast-light false}", hcLightPal.ID, hcLightPal.Dark)
-	}
+	assert.Equal(t, "high-contrast-light", hcLightPal.ID, "light custom + HC = {ID:%q Dark:%v}, want {high-contrast-light false}", hcLightPal.ID, hcLightPal.Dark)
+	assert.False(t, hcLightPal.Dark, "light custom + HC = {ID:%q Dark:%v}, want {high-contrast-light false}", hcLightPal.ID, hcLightPal.Dark)
 
 	// HighContrast: true on dark custom theme switches to high-contrast-dark.
 	hcDarkCfg := DefaultConfig()
 	hcDarkCfg.Theme = "midnight"
 	hcDarkCfg.Accessibility.HighContrast = true
 	hcDarkPal, hcDarkWarns := ResolvePalette(hcDarkCfg, themesDir)
-	if len(hcDarkWarns) != 0 {
-		t.Errorf("midnight + HC warnings = %v, want none", hcDarkWarns)
-	}
-	if hcDarkPal.ID != "high-contrast-dark" || !hcDarkPal.Dark {
-		t.Errorf("dark custom + HC = {ID:%q Dark:%v}, want {high-contrast-dark true}", hcDarkPal.ID, hcDarkPal.Dark)
-	}
+	assert.Empty(t, hcDarkWarns, "midnight + HC warnings = %v, want none", hcDarkWarns)
+	assert.Equal(t, "high-contrast-dark", hcDarkPal.ID, "dark custom + HC = {ID:%q Dark:%v}, want {high-contrast-dark true}", hcDarkPal.ID, hcDarkPal.Dark)
+	assert.True(t, hcDarkPal.Dark, "dark custom + HC = {ID:%q Dark:%v}, want {high-contrast-dark true}", hcDarkPal.ID, hcDarkPal.Dark)
 }
 
 func TestListThemeInfoNamesAreUnique(t *testing.T) {
@@ -442,9 +313,7 @@ func TestListThemeInfoNamesAreUnique(t *testing.T) {
 		"nord":    `{"name": " Nord ASM ", "dark": true}`,
 		"unnamed": `{"dark": false}`,
 	} {
-		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o600))
 	}
 	got := map[string]string{}
 	for _, info := range ListThemeInfo(dir) {
@@ -458,9 +327,7 @@ func TestListThemeInfoNamesAreUnique(t *testing.T) {
 		"unnamed":      "unnamed",
 		"broken":       "broken",
 	} {
-		if got[id] != want {
-			t.Errorf("name of %q = %q, want %q", id, got[id], want)
-		}
+		assert.Equal(t, want, got[id], "name of %q", id)
 	}
 }
 
@@ -469,12 +336,9 @@ func TestEveryPaletteKeyHasItsOwnName(t *testing.T) {
 	seen := map[string]string{}
 	for _, k := range PaletteKeys() {
 		name := PaletteKeyName(k)
-		if name == k {
-			t.Errorf("token %q has no display name", k)
-		}
-		if other, dup := seen[name]; dup {
-			t.Errorf("tokens %q and %q share the name %q", other, k, name)
-		}
+		assert.NotEqual(t, k, name, "token %q has no display name", k)
+		other, dup := seen[name]
+		assert.False(t, dup, "tokens %q and %q share the name %q", other, k, name)
 		seen[name] = k
 	}
 }

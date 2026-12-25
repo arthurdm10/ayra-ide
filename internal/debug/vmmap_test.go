@@ -3,6 +3,9 @@ package debug
 import (
 	"encoding/binary"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testMaps = []ProcMap{
@@ -15,21 +18,15 @@ var testMaps = []ProcMap{
 func TestTelescopePointerAndClassify(t *testing.T) {
 	maps := testMaps
 
-	if got := ClassifyPointer(0x401010, maps); got != "code" {
-		t.Errorf("code ptr class = %q, want code", got)
-	}
-	if got := ClassifyPointer(0x402010, maps); got != "rodata" {
-		t.Errorf("rodata ptr class = %q, want rodata", got)
-	}
-	if got := ClassifyPointer(0x403010, maps); got != "data" {
-		t.Errorf("data ptr class = %q, want data", got)
-	}
-	if got := ClassifyPointer(0x7fffffffe000, maps); got != "stack" {
-		t.Errorf("stack ptr class = %q, want stack", got)
-	}
-	if got := ClassifyPointer(0x1234, maps); got != "" {
-		t.Errorf("unmapped ptr class = %q, want empty", got)
-	}
+	got := ClassifyPointer(0x401010, maps)
+	assert.Equal(t, "code", got, "code ptr class = %q, want code", got)
+	got = ClassifyPointer(0x402010, maps)
+	assert.Equal(t, "rodata", got, "rodata ptr class = %q, want rodata", got)
+	got = ClassifyPointer(0x403010, maps)
+	assert.Equal(t, "data", got, "data ptr class = %q, want data", got)
+	got = ClassifyPointer(0x7fffffffe000, maps)
+	assert.Equal(t, "stack", got, "stack ptr class = %q, want stack", got)
+	assert.Empty(t, ClassifyPointer(0x1234, maps), "unmapped ptr class")
 
 	mem := map[uint64][]byte{
 		0x403000: makeQword(0x402000),
@@ -48,17 +45,13 @@ func TestTelescopePointerAndClassify(t *testing.T) {
 		return ""
 	}
 	class, chain := TelescopePointer(0x403000, maps, read, resolve)
-	if class != "data" {
-		t.Fatalf("class = %q, want data", class)
-	}
-	if len(chain) != 1 || chain[0].Symbol != "greeting" || chain[0].ASCII != "hello world" {
-		t.Fatalf("unexpected chain: %+v", chain)
-	}
+	require.Equal(t, "data", class, "class = %q, want data", class)
+	require.Len(t, chain, 1, "unexpected chain")
+	require.Equal(t, "greeting", chain[0].Symbol, "unexpected chain")
+	require.Equal(t, "hello world", chain[0].ASCII, "unexpected chain")
 
 	_, cyc := TelescopePointer(0x403010, maps, read, resolve)
-	if len(cyc) > 2 {
-		t.Fatalf("cyclic chain did not terminate within maxDepth=2: %+v", cyc)
-	}
+	require.LessOrEqual(t, len(cyc), 2, "cyclic chain did not terminate within maxDepth=2: %+v", cyc)
 }
 
 func TestTelescopePointerEdgeCases(t *testing.T) {
@@ -79,21 +72,20 @@ func TestTelescopePointerEdgeCases(t *testing.T) {
 	none := func(uint64) string { return "" }
 
 	_, chain := TelescopePointer(0x403000, testMaps, read, none)
-	if len(chain) != 1 || chain[0].Address != 0x402041 || chain[0].ASCII != "tail" {
-		t.Fatalf("pointer with printable low bytes mis-read as text: %+v", chain)
-	}
+	require.Len(t, chain, 1, "pointer with printable low bytes mis-read as text")
+	require.Equal(t, uint64(0x402041), chain[0].Address, "pointer with printable low bytes mis-read as text")
+	require.Equal(t, "tail", chain[0].ASCII, "pointer with printable low bytes mis-read as text")
 
 	_, chain = TelescopePointer(0x402100, testMaps, read, none)
-	if len(chain) != 1 || chain[0].Address != 0x402100 || chain[0].ASCII != "Hello, world!" {
-		t.Fatalf("direct string pointer chain = %+v, want one hop with prefix %q", chain, "Hello, world!")
-	}
+	require.Len(t, chain, 1, "direct string pointer chain")
+	require.Equal(t, uint64(0x402100), chain[0].Address, "direct string pointer chain")
+	require.Equal(t, "Hello, world!", chain[0].ASCII, "direct string pointer chain")
 
 	// Reads never run past the end of the containing mapping.
 	sizes = nil
 	TelescopePointer(0x7ffffffff000-12, testMaps, read, none)
-	if len(sizes) == 0 || sizes[0] != 12 {
-		t.Fatalf("read sizes = %v, want first read clamped to the 12 bytes left in [stack]", sizes)
-	}
+	require.NotEmpty(t, sizes, "read sizes")
+	require.Equal(t, 12, sizes[0], "read sizes")
 
 	// Code pointers and unmapped values are not dereferenced.
 	if class, chain := TelescopePointer(0x401010, testMaps, read, none); class != "code" || chain != nil {
@@ -131,9 +123,7 @@ func TestStackSlotTelescopeText(t *testing.T) {
 		}}, " [data] → 0x403010 → 0x401000 <main>"},
 	}
 	for _, tc := range cases {
-		if got := tc.slot.TelescopeText(); got != tc.want {
-			t.Errorf("%s: TelescopeText() = %q, want %q", tc.name, got, tc.want)
-		}
+		assert.Equal(t, tc.want, tc.slot.TelescopeText(), "%s: TelescopeText()", tc.name)
 	}
 }
 

@@ -20,6 +20,8 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // buildCFGBinary links a program with a loop and two calls to f.
@@ -45,9 +47,7 @@ f:
 	nop
 	ret
 `
-	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
 		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v: %s", args[0], err, out)
@@ -64,9 +64,7 @@ func waitGraph(t *testing.T, ctrl *app.Controller) app.Analysis {
 		if a.Graph != nil && !a.GraphBusy {
 			return a
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no graph: %q", a.GraphErr)
-		}
+		require.False(t, time.Now().After(deadline), "no graph: %q", a.GraphErr)
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -99,9 +97,7 @@ func labels(router *input.Router) []string {
 func insnWith(t *testing.T, d *toolchain.Disassembly, prefix string) int {
 	t.Helper()
 	i := slices.IndexFunc(d.Insns, func(in toolchain.Insn) bool { return strings.HasPrefix(in.Text, prefix) })
-	if i < 0 {
-		t.Fatalf("no %q instruction", prefix)
-	}
+	require.GreaterOrEqual(t, i, 0, "no %q instruction", prefix)
 	return i
 }
 
@@ -162,9 +158,7 @@ func TestCFGViewHitTest(t *testing.T) {
 				router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(5, 5), Scroll: scroll, Modifiers: mods})
 				draw()
 				draw()
-				if shell.cfg.off != scroll {
-					t.Fatalf("zoom %v: offset %v after scrolling %v", zoom, shell.cfg.off, scroll)
-				}
+				require.Equal(t, scroll, shell.cfg.off, "zoom %v: offset %v after scrolling %v", zoom, shell.cfg.off, scroll)
 			}
 			clicks := 0
 			for b, block := range g.Blocks {
@@ -181,15 +175,11 @@ func TestCFGViewHitTest(t *testing.T) {
 					click(&router, at)
 					draw()
 					draw() // the release follows the focus command of the press
-					if got := ctrl.Snapshot().Analysis.Selected; got != insn {
-						t.Fatalf("zoom %v scroll %v block %d row %d: selected %d, want %d", zoom, scroll, b, row, got, insn)
-					}
+					require.Equal(t, insn, ctrl.Snapshot().Analysis.Selected, "zoom %v scroll %v block %d row %d: selected", zoom, scroll, b, row)
 					clicks++
 				}
 			}
-			if clicks == 0 {
-				t.Fatalf("zoom %v scroll %v: no line was clicked", zoom, scroll)
-			}
+			require.NotEqual(t, 0, clicks, "zoom %v scroll %v: no line was clicked", zoom, scroll)
 		}
 	}
 
@@ -207,12 +197,8 @@ func TestCFGViewHitTest(t *testing.T) {
 	)
 	frame()
 	frame()
-	if shell.cfg.off == before {
-		t.Fatal("dragging did not pan")
-	}
-	if got := ctrl.Snapshot().Analysis.Selected; got != 0 {
-		t.Fatalf("a drag selected %d", got)
-	}
+	require.NotEqual(t, before, shell.cfg.off, "dragging did not pan")
+	require.Equal(t, 0, ctrl.Snapshot().Analysis.Selected, "a drag selected")
 }
 
 func TestCFGViewKeys(t *testing.T) {
@@ -225,44 +211,36 @@ func TestCFGViewKeys(t *testing.T) {
 	}
 
 	ts.press(key.NameDownArrow, 0)
-	if selected() != a.Graph.Blocks[0].First {
-		t.Fatalf("first arrow selected %d", selected())
-	}
+	require.Equal(t, a.Graph.Blocks[0].First, selected(), "first arrow selected")
 	call := insnWith(t, d, "call")
 	for range call {
 		ts.press(key.NameDownArrow, 0) // across the blocks, in address order
 	}
-	if selected() != call {
-		t.Fatalf("Down: selected %d, want %d", selected(), call)
-	}
+	require.Equal(t, call, selected(), "Down: selected")
 	ts.press(key.NameUpArrow, 0)
 	ts.press(key.NameDownArrow, 0)
-	if selected() != call {
-		t.Fatalf("Up, Down: selected %d, want %d", selected(), call)
-	}
+	require.Equal(t, call, selected(), "Up, Down: selected")
 
 	ts.press(key.NameReturn, 0)
 	followed := waitGraph(t, ts.ctrl)
 	ts.frame()
 	f := insnWith(t, d, "nop")
-	if followed.Selected != f || followed.Graph.Name != "f" || ts.shell.binaryView != viewGraph {
-		t.Fatalf("Enter: selected %d, graph %q, view %v", followed.Selected, followed.Graph.Name, ts.shell.binaryView)
-	}
+	require.Equal(t, f, followed.Selected, "Enter")
+	require.Equal(t, "f", followed.Graph.Name, "Enter")
+	require.Equal(t, viewGraph, ts.shell.binaryView, "Enter")
 	ts.press(key.NameLeftArrow, key.ModAlt)
 	back := waitGraph(t, ts.ctrl)
 	ts.frame()
-	if back.Selected != call || back.Graph.Name != "_start" || ts.shell.binaryView != viewGraph {
-		t.Fatalf("Alt+Left: selected %d, graph %q, view %v", back.Selected, back.Graph.Name, ts.shell.binaryView)
-	}
+	require.Equal(t, call, back.Selected, "Alt+Left")
+	require.Equal(t, "_start", back.Graph.Name, "Alt+Left")
+	require.Equal(t, viewGraph, ts.shell.binaryView, "Alt+Left")
 
 	ts.press(key.NameEscape, 0)
 	ts.frame()
 	if ts.shell.binaryView != viewListing || selected() != call || !ts.focused(&ts.shell.subFocus) {
 		t.Fatalf("Escape: view %v, selected %d", ts.shell.binaryView, selected())
 	}
-	if a := ts.ctrl.Snapshot().Analysis; a.Graph != nil {
-		t.Fatal("a graph is still kept with the view closed")
-	}
+	require.Nil(t, ts.ctrl.Snapshot().Analysis.Graph, "a graph is still kept with the view closed")
 
 	ts.shell.paletteChosen = app.CmdBinaryGraph
 	ts.frame()
@@ -270,9 +248,7 @@ func TestCFGViewKeys(t *testing.T) {
 	// The window moves focus on a Tab that no handler claims.
 	ts.router.MoveFocus(key.FocusForward)
 	ts.frame()
-	if ts.focused(&ts.shell.cfg.tag) {
-		t.Fatal("Tab did not leave the canvas")
-	}
+	require.False(t, ts.focused(&ts.shell.cfg.tag), "Tab did not leave the canvas")
 }
 
 func TestCFGViewStopsBuilding(t *testing.T) {
@@ -282,9 +258,7 @@ func TestCFGViewStopsBuilding(t *testing.T) {
 
 	ts.shell.activeInspectorTab = inspectorTabStack
 	ts.frame()
-	if graph() {
-		t.Fatal("graph kept behind another tab")
-	}
+	require.False(t, graph(), "graph kept behind another tab")
 	ts.shell.activeInspectorTab = inspectorTabDisasm
 	ts.frame()
 	waitGraph(t, ts.ctrl)
@@ -312,13 +286,9 @@ func TestCFGViewDetachedMark(t *testing.T) {
 		frame()
 		return slices.Contains(labels(&router), "via indirect jump")
 	}
-	if !mark(nil) {
-		t.Fatal("a detached block without a predecessor is not marked")
-	}
+	require.True(t, mark(nil), "a detached block without a predecessor is not marked")
 	edge := toolchain.CFGEdge{From: 0, To: 1, Kind: toolchain.EdgeNext, Points: []toolchain.CFGPoint{{X: 10, Y: 4}, {X: 10, Y: 7}}}
-	if mark([]toolchain.CFGEdge{edge}) {
-		t.Fatal("a block with an incoming edge is marked")
-	}
+	require.False(t, mark([]toolchain.CFGEdge{edge}), "a block with an incoming edge is marked")
 }
 
 func TestCFGViewCallers(t *testing.T) {
@@ -328,18 +298,13 @@ func TestCFGViewCallers(t *testing.T) {
 	ts.ctrl.SelectInsn(f)
 	a = waitGraph(t, ts.ctrl)
 	ts.frame()
-	if !slices.Contains(labels(&ts.router), "called from 2 places") {
-		t.Fatalf("labels = %q", labels(&ts.router))
-	}
+	require.Contains(t, labels(&ts.router), "called from 2 places", "labels")
 	ts.shell.cfg.btnCallers.Click()
 	ts.frame()
 	ts.frame()
-	if ts.shell.binaryView != viewRefs || ts.ctrl.Snapshot().Analysis.Selected != f {
-		t.Fatalf("view %v, selected %d", ts.shell.binaryView, ts.ctrl.Snapshot().Analysis.Selected)
-	}
-	if !slices.Contains(labels(&ts.router), fmt.Sprintf("2 references to 0x%x", a.Listing.Insns[f].Addr)) {
-		t.Fatalf("labels = %q", labels(&ts.router))
-	}
+	require.Equal(t, viewRefs, ts.shell.binaryView)
+	require.Equal(t, f, ts.ctrl.Snapshot().Analysis.Selected)
+	require.Contains(t, labels(&ts.router), fmt.Sprintf("2 references to 0x%x", a.Listing.Insns[f].Addr), "labels")
 }
 
 func TestCFGViewInMainKeepsEditor(t *testing.T) {
@@ -357,25 +322,23 @@ func TestCFGViewInMainKeepsEditor(t *testing.T) {
 	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.disasmFront || !ts.focused(&ts.shell.cfg.tag) {
-		t.Fatal("not in the main panel")
-	}
+	require.True(t, ts.shell.disasmFront, "not in the main panel")
+	require.True(t, ts.focused(&ts.shell.cfg.tag), "not in the main panel")
 	ts.press(key.NameDownArrow, 0)
 	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if ts.shell.disasmMain || ts.shell.binaryView != viewGraph || !ts.focused(&ts.shell.cfg.tag) {
-		t.Fatalf("docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
-	}
+	require.False(t, ts.shell.disasmMain, "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
+	require.Equal(t, viewGraph, ts.shell.binaryView, "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
+	require.True(t, ts.focused(&ts.shell.cfg.tag), "docked: main %v, view %v", ts.shell.disasmMain, ts.shell.binaryView)
 	ts.focus(ed)
-	if s, e := ed.Selection(); ed.Text() != text || s != start || e != end {
-		t.Fatalf("editor changed: %q %d-%d", ed.Text(), s, e)
-	}
+	s, e := ed.Selection()
+	require.Equal(t, text, ed.Text(), "editor changed")
+	require.Equal(t, start, s, "editor changed")
+	require.Equal(t, end, e, "editor changed")
 	ts.press("Z", key.ModCtrl)
 	ts.frame()
-	if ed.Text() != before {
-		t.Fatalf("undo lost: %q", ed.Text())
-	}
+	require.Equal(t, before, ed.Text(), "undo lost")
 }
 
 // chainCFG is a real graph of the given number of blocks, each but the last
@@ -398,12 +361,8 @@ func chainCFG(t *testing.T, blocks, lines int) (app.Analysis, *toolchain.CFG) {
 	}
 	add("c3", "ret")
 	g, err := toolchain.ControlFlow(t.Context(), d, &toolchain.ELFInfo{Machine: "EM_X86_64"}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(g.Blocks) != blocks {
-		t.Fatalf("%d blocks, want %d", len(g.Blocks), blocks)
-	}
+	require.NoError(t, err)
+	require.Len(t, g.Blocks, blocks, "%d blocks, want %d", len(g.Blocks), blocks)
 	a := testStaticSnapshot(d).Analysis
 	a.Graph = g
 	return a, g
@@ -421,9 +380,7 @@ func TestCFGViewFrameAllocs(t *testing.T) {
 		frame := cfgFrame(shell, &router, a)
 		frame()
 		frame()
-		if !slices.Contains(labels(&router), "nop") {
-			t.Fatal("nothing was drawn")
-		}
+		require.Contains(t, labels(&router), "nop", "nothing was drawn")
 		return testing.AllocsPerRun(50, frame)
 	}
 	for _, tc := range []struct {
@@ -434,9 +391,7 @@ func TestCFGViewFrameAllocs(t *testing.T) {
 		{"lines", 1, 100, 1, 5000},
 	} {
 		small, large := measure(tc.blocks, tc.lines), measure(tc.more, tc.big)
-		if large > small+10 {
-			t.Errorf("%s: allocations grew with the graph: %v -> %v", tc.name, small, large)
-		}
+		assert.LessOrEqual(t, large, small+10, "%s: allocations grew with the graph: %v ->", tc.name, small)
 		t.Logf("%s: %v, %v", tc.name, small, large)
 	}
 }
@@ -460,9 +415,7 @@ func TestCFGViewRender(t *testing.T) {
 						ts.frame()
 						ts.frame()
 					}
-					if !slices.Contains(labels(&ts.router), "Fit") {
-						t.Fatalf("%v main %v: no graph header", size, inMain)
-					}
+					require.Contains(t, labels(&ts.router), "Fit", "%v main %v: no graph header", size, inMain)
 				}
 				// In the inspector the graph is larger than the canvas at full zoom.
 				ts.shell.disasmMain, ts.shell.disasmFront = false, false
@@ -471,9 +424,9 @@ func TestCFGViewRender(t *testing.T) {
 				ts.frame()
 				ts.shell.cfg.btnFit.Click()
 				ts.frame()
-				if z := ts.shell.cfg.zoom; z < 0.25 || z >= 1.5 {
-					t.Fatalf("%v: Fit gave zoom %v", size, z)
-				}
+				z := ts.shell.cfg.zoom
+				require.GreaterOrEqual(t, z, float32(0.25), "%v", size)
+				require.Less(t, z, float32(1.5), "%v", size)
 			}
 		})
 	}
@@ -488,9 +441,7 @@ func TestCFGViewShowsLeftOfWideEntry(t *testing.T) {
 		{Addr: 0x401001, Size: 1, Opcodes: "c3", Text: "ret"},
 	}}
 	g, err := toolchain.ControlFlow(t.Context(), d, &toolchain.ELFInfo{Machine: "EM_X86_64"}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a := testStaticSnapshot(d).Analysis
 	a.Graph = g
 	const width = 150
@@ -498,10 +449,9 @@ func TestCFGViewShowsLeftOfWideEntry(t *testing.T) {
 	var ops op.Ops
 	shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, width, 300), a)
 	entry := g.Blocks[0]
-	if w := float32(entry.W) * shell.cfg.cw; w <= width {
-		t.Fatalf("the block is %v px wide: not wider than the canvas", w)
-	}
-	if left := shell.cfg.screen(float32(entry.X), 0).X; left < 0 || left > width/2 {
-		t.Fatalf("the block starts at x=%v in a canvas %d px wide", left, width)
-	}
+	w := float32(entry.W) * shell.cfg.cw
+	require.Greater(t, w, float32(width), "the block is %v px wide: not wider than the canvas", w)
+	left := shell.cfg.screen(float32(entry.X), 0).X
+	require.GreaterOrEqual(t, left, float32(0), "the block starts at x")
+	require.LessOrEqual(t, left, float32(width/2), "the block starts at x")
 }

@@ -3,6 +3,9 @@ package lang_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -33,24 +36,20 @@ func TestLookupRegisterAndSubRegisters(t *testing.T) {
 			t.Errorf("ExtractSubRegister(%q) returned !ok", tc.name)
 			continue
 		}
-		if val != tc.wantVal || bits != tc.wantBits || parent != tc.wantParent {
-			t.Errorf("ExtractSubRegister(%q) = (0x%x, %d, %q), want (0x%x, %d, %q)",
-				tc.name, val, bits, parent, tc.wantVal, tc.wantBits, tc.wantParent)
-		}
+		assert.Equal(t, tc.wantVal, val, "ExtractSubRegister(%q) = (0x", tc.name)
+		assert.Equal(t, tc.wantBits, bits, "ExtractSubRegister(%q) = (0x", tc.name)
+		assert.Equal(t, tc.wantParent, parent, "ExtractSubRegister(%q) = (0x", tc.name)
 	}
 
 	// Verify AVX-512 mask registers and APX GPRs are registered.
 	for _, reg := range []string{"k0", "k7", "r16", "r31", "r31d", "r20w", "r19b", "xmm0", "ymm0", "zmm0"} {
-		if _, ok := lang.LookupRegister(reg); !ok {
-			t.Errorf("LookupRegister(%q) returned !ok", reg)
-		}
+		_, ok := lang.LookupRegister(reg)
+		assert.True(t, ok, "LookupRegister(%q) returned !ok", reg)
 	}
-	if fam := lang.RegisterFamily("xmm3"); fam != "zmm3" {
-		t.Errorf("RegisterFamily(xmm3) = %q, want zmm3", fam)
-	}
-	if fam := lang.RegisterFamily("ymm3"); fam != "zmm3" {
-		t.Errorf("RegisterFamily(ymm3) = %q, want zmm3", fam)
-	}
+	fam := lang.RegisterFamily("xmm3")
+	assert.Equal(t, "zmm3", fam, "RegisterFamily(xmm3) = %q, want zmm3", fam)
+	fam = lang.RegisterFamily("ymm3")
+	assert.Equal(t, "zmm3", fam, "RegisterFamily(ymm3) = %q, want zmm3", fam)
 }
 
 func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
@@ -61,34 +60,22 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	// Offset of "eax" on line 2.
 	eaxOff := len([]rune("mov rax, 1 ; rax in comment\nadd "))
 	fam, spans := lang.RegisterOccurrences(intelSrc, eaxOff, "")
-	if fam != "rax" {
-		t.Fatalf("Intel family = %q, want rax", fam)
-	}
-	if len(spans) != 3 {
-		t.Fatalf("Intel spans len = %d, want 3 (%+v)", len(spans), spans)
-	}
+	require.Equal(t, "rax", fam, "Intel family = %q, want rax", fam)
+	require.Len(t, spans, 3, "Intel spans len")
 	for i, want := range []string{"rax", "eax", "al"} {
 		got := string(intelRunes[spans[i].Start:spans[i].End])
-		if got != want {
-			t.Errorf("Intel span[%d] = %q, want %q", i, got, want)
-		}
+		assert.Equal(t, want, got, "Intel span[%d]", i)
 	}
 
 	attSrc := "movq %rdi, %rax\ncmpb $0, %dil\n"
 	attRunes := []rune(attSrc)
 	rdiOff := len([]rune("movq ")) + 1
 	fam, spans = lang.RegisterOccurrences(attSrc, rdiOff, "")
-	if fam != "rdi" {
-		t.Fatalf("AT&T family = %q, want rdi", fam)
-	}
-	if len(spans) != 2 {
-		t.Fatalf("AT&T spans len = %d, want 2 (%+v)", len(spans), spans)
-	}
+	require.Equal(t, "rdi", fam, "AT&T family = %q, want rdi", fam)
+	require.Len(t, spans, 2, "AT&T spans len")
 	for i, want := range []string{"%rdi", "%dil"} {
 		got := string(attRunes[spans[i].Start:spans[i].End])
-		if got != want {
-			t.Errorf("AT&T span[%d] = %q, want %q", i, got, want)
-		}
+		assert.Equal(t, want, got, "AT&T span[%d]", i)
 	}
 
 	// Caret on mnemonic returns empty.

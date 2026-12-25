@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // craftedSection is one section of a craftELF file; name indexes the section
@@ -51,14 +53,10 @@ func craftELF(t *testing.T, names []byte, sections ...craftedSection) string {
 	h.Ident[elf.EI_CLASS], h.Ident[elf.EI_DATA], h.Ident[elf.EI_VERSION] = byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT)
 	var out bytes.Buffer
 	for _, part := range []any{h, data.Bytes(), headers} {
-		if err := binary.Write(&out, binary.LittleEndian, part); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, binary.Write(&out, binary.LittleEndian, part))
 	}
 	path := filepath.Join(t.TempDir(), "crafted")
-	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, out.Bytes(), 0o600))
 	return path
 }
 
@@ -76,9 +74,7 @@ func symbols(t *testing.T, n int) []byte {
 		syms[i+1] = elf.Sym64{Name: 1, Info: elf.ST_INFO(elf.STB_GLOBAL, elf.STT_FUNC), Shndx: 1, Value: uint64(i)}
 	}
 	var b bytes.Buffer
-	if err := binary.Write(&b, binary.LittleEndian, syms); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, binary.Write(&b, binary.LittleEndian, syms))
 	return b.Bytes()
 }
 
@@ -93,9 +89,8 @@ func readBoth(t *testing.T, path string) (info *ELFInfo, infoErr, listErr error)
 	info, infoErr = ReadELFInfo(path)
 	_, listErr = Disassemble(ctx, path, DisasmOptions{}) // objdump may reject the file
 	runtime.ReadMemStats(&after)
-	if got := (after.TotalAlloc - before.TotalAlloc) >> 20; got > 64 {
-		t.Errorf("allocated %d MiB", got)
-	}
+	got := (after.TotalAlloc - before.TotalAlloc) >> 20
+	assert.LessOrEqual(t, got, uint64(64), "allocated %d MiB", got)
 	return info, infoErr, listErr
 }
 
@@ -113,14 +108,12 @@ func TestELFExtendedCountPanic(t *testing.T) {
 	le.PutUint16(b[0x3e:], 0xfffe)   // e_shstrndx
 	le.PutUint64(b[64+0x20:], count) // sh_size of section 0
 	path := filepath.Join(t.TempDir(), "panic")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, b, 0o600))
 	_, infoErr := ReadELFInfo(path)
 	_, listErr := Disassemble(t.Context(), path, DisasmOptions{})
 	for _, err := range []error{infoErr, listErr} {
-		if err == nil || !strings.Contains(err.Error(), "malformed ELF") {
-			t.Errorf("err = %v", err)
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), "malformed ELF")
 		}
 	}
 }
@@ -131,9 +124,8 @@ func TestELFLongSymbolNames(t *testing.T) {
 			craftedSection{typ: elf.SHT_STRTAB, data: longName()},
 			craftedSection{typ: typ, link: 1, data: symbols(t, 2000)})
 		info, err, _ := readBoth(t, path)
-		if err != nil || len(info.Symbols) != 0 {
-			t.Fatalf("%v: %v", typ, err)
-		}
+		require.NoError(t, err, "%v", typ)
+		require.Empty(t, info.Symbols, "%v", typ)
 	}
 }
 
@@ -145,14 +137,12 @@ func TestELFLongSectionNames(t *testing.T) {
 	path := craftELF(t, longName(), sections...)
 	_, infoErr, listErr := readBoth(t, path)
 	for _, err := range []error{infoErr, listErr} {
-		if err == nil || !strings.Contains(err.Error(), "malformed ELF: section names") {
-			t.Errorf("err = %v", err)
+		if assert.Error(t, err) {
+			assert.Contains(t, err.Error(), "malformed ELF: section names")
 		}
 	}
 	// It is still an ELF file, so that opening it reports why it cannot be read.
-	if !IsELF(path) {
-		t.Error("IsELF = false")
-	}
+	assert.True(t, IsELF(path), "IsELF = false")
 }
 
 // A section name with a control character is copied when made safe to show,
@@ -167,9 +157,8 @@ func TestELFSymbolsShareSectionName(t *testing.T) {
 		craftedSection{typ: elf.SHT_STRTAB, data: strtab},
 		craftedSection{typ: elf.SHT_SYMTAB, link: 2, data: syms})
 	info, err, _ := readBoth(t, path)
-	if err != nil || len(info.Symbols) != 2000 {
-		t.Fatalf("%v", err)
-	}
+	require.NoError(t, err)
+	require.Len(t, info.Symbols, 2000)
 }
 
 // Every version-need entry can point at the same 65535-long chain, which
@@ -196,7 +185,6 @@ func TestELFSharedVersionChain(t *testing.T) {
 		craftedSection{typ: elf.SHT_GNU_VERSYM, link: 2, data: make([]byte, 4)},
 		craftedSection{typ: elf.SHT_GNU_VERNEED, link: 1, data: need})
 	info, err, _ := readBoth(t, path)
-	if err != nil || len(info.Symbols) != 1 {
-		t.Fatalf("%v", err)
-	}
+	require.NoError(t, err)
+	require.Len(t, info.Symbols, 1)
 }

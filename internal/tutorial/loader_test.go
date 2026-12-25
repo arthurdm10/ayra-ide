@@ -6,19 +6,16 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadEmbedded(t *testing.T) {
 	packs, lessons, err := LoadEmbedded()
-	if err != nil {
-		t.Fatalf("LoadEmbedded failed: %v", err)
-	}
-	if len(packs) != 7 {
-		t.Fatalf("packs = %d, want 7", len(packs))
-	}
-	if len(lessons) != 48 {
-		t.Fatalf("lessons = %d, want 48", len(lessons))
-	}
+	require.NoError(t, err, "LoadEmbedded failed")
+	require.Len(t, packs, 7)
+	require.Len(t, lessons, 48)
 	var want, got []string
 	for _, p := range packs {
 		for _, dir := range p.Lessons {
@@ -28,9 +25,7 @@ func TestLoadEmbedded(t *testing.T) {
 	for _, l := range lessons {
 		got = append(got, l.PackID+"/"+l.Dir)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("lesson order = %q, want %q", got, want)
-	}
+	assert.True(t, slices.Equal(got, want), "lesson order = %q, want %q", got, want)
 	steps, objs := 0, 0
 	for _, l := range lessons {
 		steps += len(l.Steps)
@@ -39,18 +34,13 @@ func TestLoadEmbedded(t *testing.T) {
 		}
 		for _, v := range l.Variants {
 			for p := range v.Files {
-				if strings.HasPrefix(p, "solution/") || p == "solution" {
-					t.Errorf("lesson %s variant %s leaked solution path %q into Files", l.ID, v.Syntax, p)
-				}
+				assert.False(t, strings.HasPrefix(p, "solution/"), "lesson %s variant %s leaked solution path %q into Files", l.ID, v.Syntax, p)
+				assert.NotEqual(t, "solution", p, "lesson %s variant %s leaked solution path %q into Files", l.ID, v.Syntax, p)
 			}
 		}
 	}
-	if steps != 177 {
-		t.Errorf("steps = %d, want 177", steps)
-	}
-	if objs != 183 {
-		t.Errorf("objectives = %d, want 183", objs)
-	}
+	assert.Equal(t, 177, steps)
+	assert.Equal(t, 183, objs, "objectives")
 }
 
 // The Learn panel shows 32 columns of code at the default window size and font.
@@ -62,9 +52,7 @@ func TestCodeBlocksFitLearnPanel(t *testing.T) {
 		`callee-saved rbx changed across "call ..." at 0x...: 0x9b -> 0x28`,
 	}
 	_, lessons, err := LoadEmbedded()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, l := range lessons {
 		for _, s := range l.Steps {
 			for _, b := range s.Body {
@@ -73,9 +61,8 @@ func TestCodeBlocksFitLearnPanel(t *testing.T) {
 				}
 				for line := range strings.Lines(b.Text) {
 					line = strings.TrimRight(line, "\n")
-					if n := len(line); n > 32 && !slices.Contains(quoted, line) {
-						t.Errorf("%s/%s: %d columns: %s", l.PackID, s.ID, n, line)
-					}
+					n := len(line)
+					assert.False(t, n > 32 && !slices.Contains(quoted, line), "%s/%s: %d columns: %s", l.PackID, s.ID, n, line)
 				}
 			}
 		}
@@ -96,16 +83,12 @@ func TestLoadGivesLessonsTheirPack(t *testing.T) {
 		"lessons": ["01-hello"]
 	}`)}
 	_, lessons, err := load(fsys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(lessons) != 2 {
-		t.Fatalf("lessons = %d, want 2", len(lessons))
-	}
+	require.NoError(t, err)
+	require.Len(t, lessons, 2)
 	for i, want := range []Pack{{ID: "demo", Title: "Demo"}, {ID: "extra", Title: "Extra"}} {
-		if l := lessons[i]; l.PackID != want.ID || l.PackTitle != want.Title {
-			t.Errorf("lessons[%d] pack = %q %q, want %q %q", i, l.PackID, l.PackTitle, want.ID, want.Title)
-		}
+		l := lessons[i]
+		assert.Equal(t, want.ID, l.PackID, "lessons[%d] pack", i)
+		assert.Equal(t, want.Title, l.PackTitle, "lessons[%d] pack", i)
 	}
 }
 
@@ -355,13 +338,10 @@ func TestLoadRejects(t *testing.T) {
 			fsys := cloneFS()
 			tc.mutate(fsys)
 			_, _, err := load(fsys)
-			if err == nil {
-				t.Fatalf("expected error naming %q and %q, got nil", tc.wantFile, tc.wantField)
-			}
+			require.Error(t, err, "expected error naming %q and %q, got nil", tc.wantFile, tc.wantField)
 			msg := err.Error()
-			if !strings.Contains(msg, tc.wantFile) || !strings.Contains(msg, tc.wantField) {
-				t.Errorf("error %q does not contain file %q and field %q", msg, tc.wantFile, tc.wantField)
-			}
+			assert.Contains(t, msg, tc.wantFile)
+			assert.Contains(t, msg, tc.wantField)
 		})
 	}
 }

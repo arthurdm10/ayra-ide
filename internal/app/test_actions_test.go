@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/toolchain"
 )
@@ -39,12 +41,8 @@ func testWorkspace(t *testing.T, src string, files map[string]string) *Controlle
 	files["prog.s"] = src
 	for name, content := range files {
 		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
 	}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, nil)
 	waitForWorkspaceOpen(t, ctrl, root)
@@ -65,15 +63,12 @@ func testLines(logs []string) []string {
 func TestRunTestcasesLogsResults(t *testing.T) {
 	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{"tests/bad.out": "no\n", "tests/good.out": "hi\n"}))
 	lines := testLines(s.Logs)
-	if len(lines) != 3 ||
-		lines[0] != `[test] FAIL bad: stdout line 1: expected "no", got "hi"` ||
-		!strings.HasPrefix(lines[1], "[test] PASS good (") ||
-		lines[2] != "[test] 1/2 testcases passed" {
-		t.Fatalf("lines = %q", lines)
-	}
-	if s.StatusKind != statusErr || s.StatusText != "Testcases: 1/2 passed" {
-		t.Fatalf("status = %s %q", s.StatusKind, s.StatusText)
-	}
+	require.Len(t, lines, 3, "lines = %q", lines)
+	require.Equal(t, `[test] FAIL bad: stdout line 1: expected "no", got "hi"`, lines[0], "lines = %q", lines)
+	require.True(t, strings.HasPrefix(lines[1], "[test] PASS good ("), "lines = %q", lines)
+	require.Equal(t, "[test] 1/2 testcases passed", lines[2], "lines = %q", lines)
+	require.Equal(t, statusErr, s.StatusKind)
+	require.Equal(t, "Testcases: 1/2 passed", s.StatusText)
 }
 
 func TestRunTestcasesAllPassStatusOK(t *testing.T) {
@@ -113,9 +108,9 @@ func TestRunTestcasesUsesTestsDir(t *testing.T) {
 
 func TestRunTestcasesBuildErrorReportsDiagnostics(t *testing.T) {
 	s := runTestcases(t, testWorkspace(t, "bogus\n", map[string]string{"tests/good.out": "hi\n"}))
-	if len(testLines(s.Logs)) != 0 || len(s.Diagnostics) == 0 || s.StatusKind != statusErr {
-		t.Fatalf("lines %q diags %v status %s", testLines(s.Logs), s.Diagnostics, s.StatusKind)
-	}
+	require.Empty(t, testLines(s.Logs))
+	require.NotEmpty(t, s.Diagnostics)
+	require.Equal(t, statusErr, s.StatusKind)
 }
 
 func TestShowSizeReportLogsTables(t *testing.T) {
@@ -127,12 +122,11 @@ func TestShowSizeReportLogsTables(t *testing.T) {
 
 	lines := slices.DeleteFunc(slices.Clone(ctrl.Snapshot().Logs), func(l string) bool { return !strings.HasPrefix(l, "[size] ") })
 	out := strings.Join(lines, "\n")
-	if !strings.Contains(out, "[size] .text ") || !strings.Contains(out, "[size] total ") {
-		t.Fatalf("lines = %q", lines)
-	}
-	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
-		t.Fatalf("build directory left behind: %v, %v", left, err)
-	}
+	require.Contains(t, out, "[size] .text ", "lines = %q", lines)
+	require.Contains(t, out, "[size] total ", "lines = %q", lines)
+	left, err := os.ReadDir(tmp)
+	require.NoError(t, err, "build directory left behind")
+	require.Empty(t, left, "build directory left behind")
 }
 
 func TestRunTestcasesInWorkspaceRoot(t *testing.T) {

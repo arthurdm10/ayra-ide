@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var softTabs4 = FormatOptions{TabWidth: 4, SoftTabs: true}
@@ -23,17 +26,14 @@ func TestFormatSourceWorkedExample(t *testing.T) {
 		"    jnz     .loop\n" +
 		"    ; done\n" +
 		"    syscall\n"
-	if got := FormatSource(in, softTabs4); got != want {
-		t.Fatalf("FormatSource =\n%q\nwant\n%q", got, want)
-	}
+	require.Equal(t, want, FormatSource(in, softTabs4), "FormatSource")
 }
 
 func fixturePairs(t *testing.T) [][2]string {
 	t.Helper()
 	ins, err := filepath.Glob("testdata/format/*.in.*")
-	if err != nil || len(ins) == 0 {
-		t.Fatalf("no format fixtures: %v", err)
-	}
+	require.NoError(t, err, "no format fixtures")
+	require.NotEmpty(t, ins, "no format fixtures")
 	var pairs [][2]string
 	for _, in := range ins {
 		pairs = append(pairs, [2]string{in, strings.Replace(in, ".in.", ".golden.", 1)})
@@ -44,9 +44,7 @@ func fixturePairs(t *testing.T) [][2]string {
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return string(b)
 }
 
@@ -80,17 +78,15 @@ func TestFormatSourceIdempotent(t *testing.T) {
 func TestFormatSourceHardTabs(t *testing.T) {
 	t.Parallel()
 	got := FormatSource("_start:\n    mov rax,1\nx: ret\n", FormatOptions{TabWidth: 4})
-	if want := "_start:\n\tmov     rax, 1\nx:\tret\n"; got != want {
-		t.Fatalf("FormatSource = %q, want %q", got, want)
-	}
+	want := "_start:\n\tmov     rax, 1\nx:\tret\n"
+	require.Equal(t, want, got, "FormatSource")
 }
 
 func TestFormatSourceKeepsStringsAndTokens(t *testing.T) {
 	t.Parallel()
 	got := FormatSource("  db \"a,b;c\",'x'\n", softTabs4)
-	if want := "    db      \"a,b;c\", 'x'\n"; got != want {
-		t.Fatalf("FormatSource = %q, want %q", got, want)
-	}
+	want := "    db      \"a,b;c\", 'x'\n"
+	require.Equal(t, want, got, "FormatSource")
 	for _, p := range fixturePairs(t) {
 		in := readFile(t, p[0])
 		strip := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, ", ", ",")), "") }
@@ -102,15 +98,9 @@ func TestFormatSourceKeepsStringsAndTokens(t *testing.T) {
 
 func TestFormatSourceEmptyAndNoTrailingNewline(t *testing.T) {
 	t.Parallel()
-	if got := FormatSource("", softTabs4); got != "" {
-		t.Errorf(`FormatSource("") = %q, want ""`, got)
-	}
-	if got := FormatSource("ret", softTabs4); got != "ret\n" {
-		t.Errorf(`FormatSource("ret") = %q, want "ret\n"`, got)
-	}
-	if got := FormatSource("a:\r\n  ret  \r\n\r\n\r\n", softTabs4); got != "a:\r\n    ret\r\n" {
-		t.Errorf("CRLF: got %q", got)
-	}
+	assert.Empty(t, FormatSource("", softTabs4), `FormatSource("")`)
+	assert.Equal(t, "ret\n", FormatSource("ret", softTabs4), `FormatSource("ret")`)
+	assert.Equal(t, "a:\r\n    ret\r\n", FormatSource("a:\r\n  ret  \r\n\r\n\r\n", softTabs4), "CRLF")
 }
 
 // quotedSpans lists the string and character literals of src the way an
@@ -156,14 +146,11 @@ func TestFormatSourceKeepsEveryQuotedSpanExactly(t *testing.T) {
 	}
 	for _, in := range cases {
 		out := FormatSource(in, softTabs4)
-		if a, b := quotedSpans(in), quotedSpans(out); !slices.Equal(a, b) {
-			t.Errorf("quoted text changed:\nin  %q\nout %q\nspans %q\n   -> %q", in, out, a, b)
-		}
+		a, b := quotedSpans(in), quotedSpans(out)
+		assert.True(t, slices.Equal(a, b), "quoted text changed:\nin  %q\nout %q\nspans %q\n   -> %q", in, out, a, b)
 	}
 	got := FormatSource("  db `a,b;c`,0 ; note\n", softTabs4)
-	if want := "    db      `a,b;c`, 0" + strings.Repeat(" ", 18) + "; note\n"; got != want {
-		t.Errorf("backtick string: got %q, want %q", got, want)
-	}
+	assert.Equal(t, "    db      `a,b;c`, 0"+strings.Repeat(" ", 18)+"; note\n", got, "backtick string")
 }
 
 // TestFormatSourceUnclosedCharacter: the space in $' , is the character.
@@ -171,9 +158,8 @@ func TestFormatSourceUnclosedCharacter(t *testing.T) {
 	t.Parallel()
 	opts := FormatOptions{TabWidth: 4, SoftTabs: true, DocID: "main.s"}
 	got := FormatSource("  movb $'a ,%al # a,b\n  movb $' ,%al # it's\n", opts)
-	if want := "    movb    $'a, %al                    # a,b\n    movb    $' , %al                    # it's\n"; got != want {
-		t.Fatalf("got\n%s\nwant\n%s", got, want)
-	}
+	want := "    movb    $'a, %al                    # a,b\n    movb    $' , %al                    # it's\n"
+	require.Equal(t, want, got)
 }
 
 func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
@@ -181,9 +167,7 @@ func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
 	opts := FormatOptions{TabWidth: 4, SoftTabs: true, DocID: "main.asm"}
 	got := FormatSource("msg db \"C:\\\", 0 ; path\n", opts)
 	want := strings.ReplaceAll(FormatSource("msg db \"C:x\", 0 ; path\n", opts), "C:x", `C:\`)
-	if got != want {
-		t.Fatalf("got %q, want %q: NASM \"...\" strings take no escapes, so the comment must still be aligned", got, want)
-	}
+	require.Equal(t, want, got, "got %q, want %q: NASM \"...\" strings take no escapes, so the comment must still be aligned", got, want)
 }
 
 // TestFormatSourceKeepsText: text that is no plain statement must come out as
@@ -201,9 +185,7 @@ func TestFormatSourceKeepsText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := FormatSource(tt.in, FormatOptions{Assembler: tt.asm}); got != tt.want {
-				t.Fatalf("got %q, want %q", got, tt.want)
-			}
+			require.Equal(t, tt.want, FormatSource(tt.in, FormatOptions{Assembler: tt.asm}))
 		})
 	}
 }

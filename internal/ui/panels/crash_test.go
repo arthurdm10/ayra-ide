@@ -3,6 +3,8 @@ package panels
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"asm-ide/internal/debug"
 )
 
@@ -35,8 +37,6 @@ func TestCrashLabel(t *testing.T) {
 		"kernel, no address":      {debug.CrashInfo{Signal: "SIGSEGV", Code: 0x80, CodeName: "SI_KERNEL"}, "SIGSEGV / SI_KERNEL"},
 		"fault address":           {debug.CrashInfo{Signal: "SIGBUS", FaultAddr: 0x10}, "SIGBUS @ 0x10"},
 	} {
-		if got := crashLabel(&tc.cr); got != tc.want {
-			t.Errorf("%s: crashLabel = %q, want %q", name, got, tc.want)
-		}
+		assert.Equal(t, tc.want, crashLabel(&tc.cr), "%s: crashLabel", name)
 	}
 }

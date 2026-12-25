@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 	"asm-ide/internal/toolchain"
 )
@@ -39,30 +42,18 @@ func TestBuildDiagnosticsMapStagedSourceToTab(t *testing.T) {
 	before := ctrl.Snapshot().DiagVersion
 	snap := runBuildAndWait(t, ctrl)
 
-	if snap.DiagVersion != before+1 {
-		t.Fatalf("DiagVersion = %d, want %d", snap.DiagVersion, before+1)
-	}
-	if len(snap.Diagnostics) != 1 {
-		t.Fatalf("Diagnostics len = %d, want 1 (%+v)", len(snap.Diagnostics), snap.Diagnostics)
-	}
+	require.Equal(t, before+1, snap.DiagVersion)
+	require.Len(t, snap.Diagnostics, 1, "Diagnostics len")
 	d := snap.Diagnostics[0]
-	if d.DocID != "main.s" || d.Line != 3 || d.Severity != toolchain.SeverityError {
-		t.Fatalf("unexpected diagnostic: %+v", d)
-	}
+	require.Equal(t, "main.s", d.DocID, "unexpected diagnostic")
+	require.Equal(t, 3, d.Line, "unexpected diagnostic")
+	require.Equal(t, toolchain.SeverityError, d.Severity, "unexpected diagnostic")
 	wantRow := "main.s:3: error: no such instruction: `foo'"
-	if d.Row != wantRow {
-		t.Fatalf("Row = %q, want %q", d.Row, wantRow)
-	}
-	if !slices.Contains(snap.Logs, wantRow) {
-		t.Fatalf("Logs missing %q: %v", wantRow, snap.Logs)
-	}
-	if !slices.Contains(snap.Logs, "main.s: Assembler messages:") {
-		t.Fatalf("Logs missing rewritten header: %v", snap.Logs)
-	}
+	require.Equal(t, wantRow, d.Row)
+	require.Contains(t, snap.Logs, wantRow, "Logs missing")
+	require.Contains(t, snap.Logs, "main.s: Assembler messages:", "Logs missing rewritten header")
 	for _, line := range snap.Logs {
-		if strings.Contains(line, staged) {
-			t.Fatalf("log leaked staged path %q: %q", staged, line)
-		}
+		require.NotContains(t, line, staged, "log leaked staged path")
 	}
 }
 
@@ -85,16 +76,10 @@ func TestBuildDiagnosticsScratchTab(t *testing.T) {
 	scratch := ctrl.NewScratchTab("")
 	snap := runBuildAndWait(t, ctrl)
 
-	if len(snap.Diagnostics) != 1 {
-		t.Fatalf("Diagnostics len = %d, want 1", len(snap.Diagnostics))
-	}
+	require.Len(t, snap.Diagnostics, 1, "Diagnostics len")
 	d := snap.Diagnostics[0]
-	if d.DocID != scratch.ID {
-		t.Fatalf("DocID = %q, want %q", d.DocID, scratch.ID)
-	}
-	if !strings.HasPrefix(d.Row, scratch.Title+":") {
-		t.Fatalf("Row = %q, want prefix %q", d.Row, scratch.Title+":")
-	}
+	require.Equal(t, scratch.ID, d.DocID)
+	require.True(t, strings.HasPrefix(d.Row, scratch.Title+":"), "Row = %q, want prefix %q", d.Row, scratch.Title+":")
 }
 
 func TestGotoDiagnosticOpensIncludeFile(t *testing.T) {
@@ -112,12 +97,10 @@ func TestGotoDiagnosticOpensIncludeFile(t *testing.T) {
 	ctrl.GotoDiagnostic(0)
 	after := ctrl.Snapshot()
 
-	if after.ActiveTabID != "lib.inc" {
-		t.Fatalf("ActiveTabID = %q, want %q", after.ActiveTabID, "lib.inc")
-	}
-	if after.Reveal.DocID != "lib.inc" || after.Reveal.Line != 2 || after.Reveal.Seq <= before.Reveal.Seq {
-		t.Fatalf("Reveal = %+v (prev seq %d), want lib.inc:2 with higher seq", after.Reveal, before.Reveal.Seq)
-	}
+	require.Equal(t, "lib.inc", after.ActiveTabID)
+	require.Equal(t, "lib.inc", after.Reveal.DocID)
+	require.Equal(t, 2, after.Reveal.Line)
+	require.Greater(t, after.Reveal.Seq, before.Reveal.Seq)
 }
 
 func TestReportBuildListsBeginnerMistakes(t *testing.T) {
@@ -125,9 +108,7 @@ func TestReportBuildListsBeginnerMistakes(t *testing.T) {
 	src := ".intel_syntax noprefix\n.section .text\n.global _start\n_start:\n    mov rax, 5\n"
 	ctrl.UpdateTabContent("main.s", src)
 	binPath := filepath.Join(t.TempDir(), "prog")
-	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755), "WriteFile")
 	backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
 		return &toolchain.BuildResult{
 			Assembler:  toolchain.KindGAS,
@@ -137,9 +118,7 @@ func TestReportBuildListsBeginnerMistakes(t *testing.T) {
 	}
 
 	snap := runBuildAndWait(t, ctrl)
-	if snap.StatusKind != statusOk {
-		t.Fatalf("StatusKind = %q (%q), want ok", snap.StatusKind, snap.StatusText)
-	}
+	require.Equal(t, statusOk, snap.StatusKind, "StatusKind = %q (%q), want ok", snap.StatusKind, snap.StatusText)
 	var found bool
 	for _, d := range snap.Diagnostics {
 		if d.DocID == "main.s" && d.Line == 5 && d.Severity == toolchain.SeverityWarning &&
@@ -148,9 +127,7 @@ func TestReportBuildListsBeginnerMistakes(t *testing.T) {
 			break
 		}
 	}
-	if !found {
-		t.Fatalf("diagnostics missing beginner warning on line 5: %+v", snap.Diagnostics)
-	}
+	require.True(t, found, "diagnostics missing beginner warning on line 5: %+v", snap.Diagnostics)
 }
 
 // TestReportBuildWarnsAboutClangMemoryConstants: only Clang reads the constant
@@ -162,9 +139,7 @@ func TestReportBuildWarnsAboutClangMemoryConstants(t *testing.T) {
 			ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 			ctrl.UpdateTabContent("main.s", src)
 			binPath := filepath.Join(t.TempDir(), "prog")
-			if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755))
 			backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
 				return &toolchain.BuildResult{Assembler: kind, SourcePath: filepath.Join(root, "main.s"), BinaryPath: binPath}, nil
 			}
@@ -173,9 +148,7 @@ func TestReportBuildWarnsAboutClangMemoryConstants(t *testing.T) {
 				return d.DocID == "main.s" && d.Line == 8 && d.Col == 14 &&
 					d.Severity == toolchain.SeverityWarning && strings.Contains(d.Message, "OFFSET len")
 			})
-			if got != want {
-				t.Fatalf("warning shown = %v, want %v: %+v", got, want, snap.Diagnostics)
-			}
+			require.Equal(t, want, got, "warning shown = %v, want %v: %+v", got, want, snap.Diagnostics)
 		})
 	}
 }
@@ -195,13 +168,9 @@ func TestReportBuildReadsSourceAsBuilt(t *testing.T) {
 		return nil, errors.New("build failed")
 	}
 	snap := runBuildAndWait(t, ctrl)
-	if snap.Assembler != toolchain.KindNASM {
-		t.Fatalf("assembler = %s, want nasm", snap.Assembler)
-	}
+	require.Equal(t, toolchain.KindNASM, snap.Assembler, "assembler = %s, want nasm", snap.Assembler)
 	for _, d := range snap.Diagnostics {
-		if strings.Contains(d.Message, "never referenced") {
-			t.Errorf("unexpected %q", d.Row)
-		}
+		assert.NotContains(t, d.Message, "never referenced", "unexpected %q", d.Row)
 	}
 }
 
@@ -211,9 +180,8 @@ func TestNextDiagnosticWrapsAndSkipsUnmapped(t *testing.T) {
 	// No diagnostics: Reveal.Seq unchanged.
 	seq0 := ctrl.Snapshot().Reveal.Seq
 	ctrl.NextDiagnostic(1)
-	if got := ctrl.Snapshot().Reveal.Seq; got != seq0 {
-		t.Fatalf("NextDiagnostic with empty list bumped Seq %d -> %d", seq0, got)
-	}
+	got := ctrl.Snapshot().Reveal.Seq
+	require.Equal(t, seq0, got, "NextDiagnostic with empty list bumped Seq %d -> %d", seq0, got)
 
 	mainPath := filepath.Join(root, "main.s")
 	incPath := filepath.Join(root, "lib.inc")
@@ -229,21 +197,21 @@ func TestNextDiagnosticWrapsAndSkipsUnmapped(t *testing.T) {
 	runBuildAndWait(t, ctrl)
 
 	ctrl.NextDiagnostic(1)
-	if r := ctrl.Snapshot().Reveal; r.DocID != "main.s" || r.Line != 1 {
-		t.Fatalf("first NextDiagnostic(+1) = %+v, want main.s:1", r)
-	}
+	r := ctrl.Snapshot().Reveal
+	require.Equal(t, "main.s", r.DocID, "first NextDiagnostic(+1)")
+	require.Equal(t, 1, r.Line, "first NextDiagnostic(+1)")
 	ctrl.NextDiagnostic(1)
-	if r := ctrl.Snapshot().Reveal; r.DocID != "lib.inc" || r.Line != 2 {
-		t.Fatalf("second NextDiagnostic(+1) = %+v, want lib.inc:2", r)
-	}
+	r = ctrl.Snapshot().Reveal
+	require.Equal(t, "lib.inc", r.DocID, "second NextDiagnostic(+1)")
+	require.Equal(t, 2, r.Line, "second NextDiagnostic(+1)")
 	ctrl.NextDiagnostic(1)
-	if r := ctrl.Snapshot().Reveal; r.DocID != "main.s" || r.Line != 1 {
-		t.Fatalf("wrapped NextDiagnostic(+1) = %+v, want main.s:1", r)
-	}
+	r = ctrl.Snapshot().Reveal
+	require.Equal(t, "main.s", r.DocID, "wrapped NextDiagnostic(+1)")
+	require.Equal(t, 1, r.Line, "wrapped NextDiagnostic(+1)")
 	ctrl.NextDiagnostic(-1)
-	if r := ctrl.Snapshot().Reveal; r.DocID != "lib.inc" || r.Line != 2 {
-		t.Fatalf("wrapped NextDiagnostic(-1) = %+v, want lib.inc:2", r)
-	}
+	r = ctrl.Snapshot().Reveal
+	require.Equal(t, "lib.inc", r.DocID, "wrapped NextDiagnostic(-1)")
+	require.Equal(t, 2, r.Line, "wrapped NextDiagnostic(-1)")
 }
 
 func TestBuildDiagnosticsWarningsOnSuccess(t *testing.T) {
@@ -259,18 +227,15 @@ func TestBuildDiagnosticsWarningsOnSuccess(t *testing.T) {
 	}
 
 	snap := runBuildAndWait(t, ctrl)
-	if len(snap.Diagnostics) != 1 {
-		t.Fatalf("Diagnostics len = %d, want 1", len(snap.Diagnostics))
-	}
+	require.Len(t, snap.Diagnostics, 1, "Diagnostics len")
 	d := snap.Diagnostics[0]
-	if d.Severity != toolchain.SeverityWarning || d.DocID != "main.s" || d.Line != 2 {
-		t.Fatalf("unexpected warning diagnostic: %+v", d)
-	}
+	require.Equal(t, toolchain.SeverityWarning, d.Severity, "unexpected warning diagnostic")
+	require.Equal(t, "main.s", d.DocID, "unexpected warning diagnostic")
+	require.Equal(t, 2, d.Line, "unexpected warning diagnostic")
 	builtIdx := slices.IndexFunc(snap.Logs, func(s string) bool { return strings.HasPrefix(s, "── Built ") })
 	rowIdx := slices.Index(snap.Logs, d.Row)
-	if builtIdx < 0 || rowIdx <= builtIdx {
-		t.Fatalf("expected warning row %q after Built line (built=%d row=%d): %v", d.Row, builtIdx, rowIdx, snap.Logs)
-	}
+	require.GreaterOrEqual(t, builtIdx, 0, "expected warning row %q after Built line (built=%d row=%d): %v", d.Row, builtIdx, rowIdx, snap.Logs)
+	require.Greater(t, rowIdx, builtIdx, "expected warning row %q after Built line (built=%d row=%d): %v", d.Row, builtIdx, rowIdx, snap.Logs)
 }
 
 func TestSuccessfulBuildClearsDiagnostics(t *testing.T) {
@@ -285,9 +250,7 @@ func TestSuccessfulBuildClearsDiagnostics(t *testing.T) {
 	}
 
 	v0 := ctrl.Snapshot().DiagVersion
-	if snap := runBuildAndWait(t, ctrl); len(snap.Diagnostics) != 1 {
-		t.Fatalf("expected 1 diagnostic after failing build, got %+v", snap.Diagnostics)
-	}
+	require.Len(t, runBuildAndWait(t, ctrl).Diagnostics, 1, "expected 1 diagnostic after failing build")
 
 	backend.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
 		return &toolchain.BuildResult{
@@ -296,12 +259,8 @@ func TestSuccessfulBuildClearsDiagnostics(t *testing.T) {
 		}, nil
 	}
 	snap := runBuildAndWait(t, ctrl)
-	if len(snap.Diagnostics) != 0 {
-		t.Fatalf("Diagnostics = %+v, want empty", snap.Diagnostics)
-	}
-	if snap.DiagVersion != v0+2 {
-		t.Fatalf("DiagVersion = %d, want %d", snap.DiagVersion, v0+2)
-	}
+	require.Empty(t, snap.Diagnostics)
+	require.Equal(t, v0+2, snap.DiagVersion)
 }
 
 func TestOpenFolderClearsDiagnostics(t *testing.T) {
@@ -315,25 +274,17 @@ func TestOpenFolderClearsDiagnostics(t *testing.T) {
 		}, errors.New("assemble failed")
 	}
 	s1 := runBuildAndWait(t, ctrl)
-	if len(s1.Diagnostics) != 1 {
-		t.Fatalf("expected 1 diagnostic, got %+v", s1.Diagnostics)
-	}
+	require.Len(t, s1.Diagnostics, 1, "expected 1 diagnostic")
 
 	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "other.s"), []byte("_start:\n  ret\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(other, "other.s"), []byte("_start:\n  ret\n"), 0o644), "WriteFile")
 	ctrl.OpenFolder(other)
 	waitUntil(t, 2*time.Second, "other folder opened", func() bool {
 		return ctrl.Snapshot().ActiveTabID == "other.s"
 	})
 	s2 := ctrl.Snapshot()
-	if len(s2.Diagnostics) != 0 {
-		t.Fatalf("Diagnostics after OpenFolder = %+v, want empty", s2.Diagnostics)
-	}
-	if s2.DiagVersion <= s1.DiagVersion {
-		t.Fatalf("DiagVersion did not advance (%d -> %d)", s1.DiagVersion, s2.DiagVersion)
-	}
+	require.Empty(t, s2.Diagnostics, "Diagnostics after OpenFolder")
+	require.Greater(t, s2.DiagVersion, s1.DiagVersion, "DiagVersion did not advance (%d -> %d)", s1.DiagVersion, s2.DiagVersion)
 }
 
 func TestGotoDiagnosticMissingTabDoesNotArmReveal(t *testing.T) {
@@ -354,18 +305,13 @@ func TestGotoDiagnosticMissingTabDoesNotArmReveal(t *testing.T) {
 
 	scratch := ctrl.NewScratchTab("")
 	before := runBuildAndWait(t, ctrl)
-	if len(before.Diagnostics) != 1 || before.Diagnostics[0].DocID != scratch.ID {
-		t.Fatalf("expected scratch diagnostic, got %+v", before.Diagnostics)
-	}
-	if !ctrl.CloseTab(scratch.ID) {
-		t.Fatalf("CloseTab(%s) returned false", scratch.ID)
-	}
+	require.Len(t, before.Diagnostics, 1, "expected scratch diagnostic")
+	require.Equal(t, scratch.ID, before.Diagnostics[0].DocID, "expected scratch diagnostic")
+	require.True(t, ctrl.CloseTab(scratch.ID), "CloseTab(%s) returned false", scratch.ID)
 
 	ctrl.GotoDiagnostic(0)
 	after := ctrl.Snapshot()
-	if after.Reveal.Seq != before.Reveal.Seq {
-		t.Fatalf("Reveal.Seq advanced %d -> %d for closed scratch tab", before.Reveal.Seq, after.Reveal.Seq)
-	}
+	require.Equal(t, before.Reveal.Seq, after.Reveal.Seq, "Reveal.Seq advanced %d -> %d for closed scratch tab", before.Reveal.Seq, after.Reveal.Seq)
 }
 
 func TestBuildReportsUnreferencedLabel(t *testing.T) {
@@ -377,13 +323,12 @@ func TestBuildReportsUnreferencedLabel(t *testing.T) {
 	}
 
 	snap := runBuildAndWait(t, ctrl)
-	if len(snap.Diagnostics) == 0 {
-		t.Fatal("no diagnostics after building a file with an uncalled label")
-	}
+	require.NotEmpty(t, snap.Diagnostics, "no diagnostics after building a file with an uncalled label")
 	d := snap.Diagnostics[len(snap.Diagnostics)-1]
-	if d.Severity != toolchain.SeverityWarning || d.Message != "label 'dead' is never referenced" || d.Line != 4 || d.DocID != "main.s" {
-		t.Fatalf("last diagnostic = %+v, want the dead-label warning on line 4", d)
-	}
+	require.Equal(t, toolchain.SeverityWarning, d.Severity, "last diagnostic")
+	require.Equal(t, "label 'dead' is never referenced", d.Message, "last diagnostic")
+	require.Equal(t, 4, d.Line, "last diagnostic")
+	require.Equal(t, "main.s", d.DocID, "last diagnostic")
 	if want := "main.s:4: warning: label 'dead' is never referenced"; d.Row != want || !slices.Contains(snap.Logs, want) {
 		t.Fatalf("Row = %q (logged: %v), want %q", d.Row, slices.Contains(snap.Logs, want), want)
 	}

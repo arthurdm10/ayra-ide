@@ -11,6 +11,7 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/require"
 )
 
 // startBinary debugs exe, already open, with its entry stop at entry.
@@ -33,9 +34,7 @@ func waitStops(t *testing.T, ts *testShell, n uint64) app.StateSnapshot {
 			ts.frame()
 			return ts.ctrl.Snapshot()
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no stop %d: state %v, stops %d, logs %q", n, s.DebugState, s.StopSeq, s.Logs)
-		}
+		require.False(t, time.Now().After(deadline), "no stop %d: state %v, stops %d, logs %q", n, s.DebugState, s.StopSeq, s.Logs)
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -45,9 +44,8 @@ func markedAddr(t *testing.T, ts *testShell) string {
 	t.Helper()
 	l := labels(&ts.router)
 	i := slices.Index(l, "Current instruction")
-	if i < 0 || i+1 >= len(l) {
-		t.Fatalf("no current instruction mark in %q", l)
-	}
+	require.GreaterOrEqual(t, i, 0, "no current instruction mark in %q", l)
+	require.Less(t, i+1, len(l), "no current instruction mark in %q", l)
 	return strings.TrimSpace(l[i+1])
 }
 
@@ -64,41 +62,30 @@ func TestStaticDisasmFollowsRIP(t *testing.T) {
 	ts.shell.staticRowFor(1).bp.Click()
 	ts.frame()
 	ts.frame()
-	if bps := ts.ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{d.Insns[1].Addr}) {
-		t.Fatalf("breakpoints %x", bps)
-	}
-	if !slices.Contains(labels(&ts.router), "●") {
-		t.Fatal("no breakpoint mark")
-	}
+	require.Equal(t, []uint64{d.Insns[1].Addr}, ts.ctrl.Snapshot().BinaryBreakpoints, "breakpoints")
+	require.Contains(t, labels(&ts.router), "●", "no breakpoint mark")
 
 	startBinary(t, ts, first)
-	if got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", first); got != want {
-		t.Fatalf("current instruction at %s, want %s", got, want)
-	}
+	got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", first)
+	require.Equal(t, want, got, "current instruction at")
 	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: call, LoadBiasKnown: true}})
 	s := waitStops(t, ts, 2)
-	if got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", call); got != want {
-		t.Fatalf("current instruction at %s, want %s", got, want)
-	}
-	if s.Analysis.Listing.Insns[s.Analysis.Selected].Addr != call {
-		t.Fatal("selection did not follow")
-	}
+	got, want = markedAddr(t, ts), fmt.Sprintf("0x%x", call)
+	require.Equal(t, want, got, "current instruction at")
+	require.Equal(t, call, s.Analysis.Listing.Insns[s.Analysis.Selected].Addr, "selection did not follow")
 
 	// The row actions of the live window are on the listing while paused.
 	ts.shell.staticRowFor(s.Analysis.Selected).run.Click()
 	ts.frame()
 	for deadline := time.Now().Add(5 * time.Second); ts.dbg.ranTo.Load() != call; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("run to here not sent")
-		}
+		require.False(t, time.Now().After(deadline), "run to here not sent")
 	}
 
 	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: 0x7f0000001000, LoadBiasKnown: true}})
 	waitStops(t, ts, 3)
 	l := labels(&ts.router)
-	if !slices.Contains(l, "Outside g") || slices.Contains(l, "Debug Binary") {
-		t.Fatalf("outside the file the live window says so: %q", l)
-	}
+	require.Contains(t, l, "Outside g", "outside the file the live window says so")
+	require.NotContains(t, l, "Debug Binary", "outside the file the live window says so")
 }
 
 func TestGraphFollowsRIP(t *testing.T) {
@@ -119,15 +106,13 @@ func TestGraphFollowsRIP(t *testing.T) {
 		ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: at, LoadBiasKnown: true}})
 		s = waitStops(t, ts, uint64(i+2))
 	}
-	if s.Analysis.CanBack != before.CanBack || before.CanBack {
-		t.Fatalf("stepping filled the history: %v", s.Analysis.CanBack)
-	}
-	if g := s.Analysis.Graph; g == nil || g.Name != "f" || ts.shell.binaryView != viewGraph {
-		t.Fatalf("graph did not follow: %+v", g)
-	}
-	if !slices.Contains(labels(&ts.router), "Current instruction") {
-		t.Fatal("no current instruction mark in the graph")
-	}
+	require.Equal(t, before.CanBack, s.Analysis.CanBack, "stepping filled the history: %v", s.Analysis.CanBack)
+	require.False(t, before.CanBack, "stepping filled the history: %v", s.Analysis.CanBack)
+	g := s.Analysis.Graph
+	require.NotNil(t, g, "graph did not follow")
+	require.Equal(t, "f", g.Name, "graph did not follow")
+	require.Equal(t, viewGraph, ts.shell.binaryView, "graph did not follow")
+	require.Contains(t, labels(&ts.router), "Current instruction", "no current instruction mark in the graph")
 }
 
 func TestBinaryConfirmDefaultsToCancel(t *testing.T) {
@@ -148,26 +133,22 @@ func TestBinaryConfirmDefaultsToCancel(t *testing.T) {
 		release(key.NameReturn)
 		ts.frame()
 		ts.frame()
-		if ts.ctrl.Snapshot().BinaryConfirm != exe || !ts.focused(&ts.shell.binaryPrompt.btnCancel) {
-			t.Fatal("asked without Cancel focused")
-		}
-		if !slices.Contains(labels(&ts.router), ts.shell.binaryPrompt.message(exe)) {
-			t.Fatal("the question is not drawn")
-		}
+		require.Equal(t, exe, ts.ctrl.Snapshot().BinaryConfirm, "asked without Cancel focused")
+		require.True(t, ts.focused(&ts.shell.binaryPrompt.btnCancel), "asked without Cancel focused")
+		require.Contains(t, labels(&ts.router), ts.shell.binaryPrompt.message(exe), "the question is not drawn")
 	}
 	refused := func(how string) {
 		t.Helper()
 		ts.frame()
-		if s := ts.ctrl.Snapshot(); s.BinaryConfirm != "" || s.DebugState != app.DebugIdle || ts.dbg.starts.Load() != 0 {
-			t.Fatalf("after %s: confirm %q, started %d", how, s.BinaryConfirm, ts.dbg.starts.Load())
-		}
+		s := ts.ctrl.Snapshot()
+		require.Empty(t, s.BinaryConfirm, "after %s", how)
+		require.Equal(t, app.DebugIdle, s.DebugState, "after %s", how)
+		require.Zero(t, ts.dbg.starts.Load(), "after %s", how)
 	}
 
 	ask()
 	release(key.NameReturn) // the key that asked, released late
-	if ts.ctrl.Snapshot().BinaryConfirm == "" {
-		t.Fatal("a stray release answered")
-	}
+	require.NotEmpty(t, ts.ctrl.Snapshot().BinaryConfirm, "a stray release answered")
 	ts.press(key.NameReturn, 0)
 	ts.press(key.NameReturn, 0) // held down
 	release(key.NameReturn)
@@ -188,14 +169,11 @@ func TestBinaryConfirmDefaultsToCancel(t *testing.T) {
 	ts.shell.binaryPrompt.btnRun.Click()
 	ts.frame()
 	waitStops(t, ts, 1)
-	if ts.dbg.starts.Load() != 1 {
-		t.Fatalf("started %d", ts.dbg.starts.Load())
-	}
+	require.Equal(t, int32(1), ts.dbg.starts.Load(), "started")
 }
 
 func TestBinaryPromptMessageIsOneLine(t *testing.T) {
 	got := (&binaryPrompt{}).message("/tmp/a\n\u202eb")
-	if want := "Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run /tmp/a??b?"; got != want {
-		t.Fatalf("%q", got)
-	}
+	want := "Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run /tmp/a??b?"
+	require.Equal(t, want, got)
 }

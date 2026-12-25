@@ -1,13 +1,15 @@
 package workspace_test
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/workspace"
 )
@@ -18,92 +20,52 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 
 	// Create valid nested directory/file inside root and a target file outside root.
 	subDir := filepath.Join(root, "src", "arch")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatalf("mkdir subDir: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(subDir, 0o755), "mkdir subDir")
 	mainFile := filepath.Join(subDir, "main.s")
-	if err := os.WriteFile(mainFile, []byte(".global _start\n"), 0o644); err != nil {
-		t.Fatalf("write mainFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(mainFile, []byte(".global _start\n"), 0o644), "write mainFile")
 	outsideFile := filepath.Join(outside, "secret.txt")
-	if err := os.WriteFile(outsideFile, []byte("secret"), 0o644); err != nil {
-		t.Fatalf("write outsideFile: %v", err)
-	}
+	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o644), "write outsideFile")
 	outsideSub := filepath.Join(outside, "sub")
-	if err := os.MkdirAll(outsideSub, 0o755); err != nil {
-		t.Fatalf("mkdir outsideSub: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(outsideSub, 0o755), "mkdir outsideSub")
 
 	// Symlink inside root pointing inside root.
 	goodLink := filepath.Join(root, "entry.s")
-	if err := os.Symlink(filepath.Join("src", "arch", "main.s"), goodLink); err != nil {
-		t.Fatalf("symlink goodLink: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join("src", "arch", "main.s"), goodLink), "symlink goodLink")
 	// Multi-level in-root symlink chain (chain_a -> chain_b -> src/arch/main.s).
-	if err := os.Symlink(filepath.Join("src", "arch", "main.s"), filepath.Join(root, "chain_b")); err != nil {
-		t.Fatalf("symlink chain_b: %v", err)
-	}
-	if err := os.Symlink("chain_b", filepath.Join(root, "chain_a")); err != nil {
-		t.Fatalf("symlink chain_a: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join("src", "arch", "main.s"), filepath.Join(root, "chain_b")), "symlink chain_b")
+	require.NoError(t, os.Symlink("chain_b", filepath.Join(root, "chain_a")), "symlink chain_a")
 	// Symlink pointing outside root (existing target).
 	escapeLink := filepath.Join(root, "escape.s")
-	if err := os.Symlink(outsideFile, escapeLink); err != nil {
-		t.Fatalf("symlink escapeLink: %v", err)
-	}
+	require.NoError(t, os.Symlink(outsideFile, escapeLink), "symlink escapeLink")
 	// Symlink directory pointing outside root (<outside>/sub).
 	escapeDirLink := filepath.Join(root, "escape_dir")
-	if err := os.Symlink(outsideSub, escapeDirLink); err != nil {
-		t.Fatalf("symlink escapeDirLink: %v", err)
-	}
+	require.NoError(t, os.Symlink(outsideSub, escapeDirLink), "symlink escapeDirLink")
 	// Relative <symlink>/.. escape: pwn -> escape_dir/../secret.txt.
-	if err := os.Symlink("escape_dir/../secret.txt", filepath.Join(root, "pwn")); err != nil {
-		t.Fatalf("symlink pwn: %v", err)
-	}
+	require.NoError(t, os.Symlink("escape_dir/../secret.txt", filepath.Join(root, "pwn")), "symlink pwn")
 	// Absolute <root>/<symlink>/.. escape: pwn2 -> <root>/escape_dir/../secret.txt.
-	if err := os.Symlink(filepath.Join(root, "escape_dir")+"/../secret.txt", filepath.Join(root, "pwn2")); err != nil {
-		t.Fatalf("symlink pwn2: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join(root, "escape_dir")+"/../secret.txt", filepath.Join(root, "pwn2")), "symlink pwn2")
 	// Self-referencing symlink + escape via ..: self -> ., pwn3 -> self/../outside.txt.
-	if err := os.Symlink(".", filepath.Join(root, "self")); err != nil {
-		t.Fatalf("symlink self: %v", err)
-	}
-	if err := os.Symlink("self/../outside.txt", filepath.Join(root, "pwn3")); err != nil {
-		t.Fatalf("symlink pwn3: %v", err)
-	}
+	require.NoError(t, os.Symlink(".", filepath.Join(root, "self")), "symlink self")
+	require.NoError(t, os.Symlink("self/../outside.txt", filepath.Join(root, "pwn3")), "symlink pwn3")
 	// Broken symlink pointing outside root (absolute).
 	brokenAbsEscape := filepath.Join(root, "broken_abs.s")
-	if err := os.Symlink(filepath.Join(outside, "does-not-exist.s"), brokenAbsEscape); err != nil {
-		t.Fatalf("symlink brokenAbsEscape: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join(outside, "does-not-exist.s"), brokenAbsEscape), "symlink brokenAbsEscape")
 	// Broken symlink pointing outside root (relative).
 	brokenRelEscape := filepath.Join(root, "broken_rel.s")
-	if err := os.Symlink(filepath.Join("..", "does-not-exist.s"), brokenRelEscape); err != nil {
-		t.Fatalf("symlink brokenRelEscape: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join("..", "does-not-exist.s"), brokenRelEscape), "symlink brokenRelEscape")
 	// Broken symlink using non-existent dir followed by escaping ..
-	if err := os.Symlink("nonexistent/../../outside.txt", filepath.Join(root, "broken_dotdot.s")); err != nil {
-		t.Fatalf("symlink broken_dotdot.s: %v", err)
-	}
+	require.NoError(t, os.Symlink("nonexistent/../../outside.txt", filepath.Join(root, "broken_dotdot.s")), "symlink broken_dotdot.s")
 	// Broken symlink pointing inside root (allowed since target stays within root).
 	brokenInside := filepath.Join(root, "broken_inside.s")
-	if err := os.Symlink(filepath.Join("src", "future.s"), brokenInside); err != nil {
-		t.Fatalf("symlink brokenInside: %v", err)
-	}
+	require.NoError(t, os.Symlink(filepath.Join("src", "future.s"), brokenInside), "symlink brokenInside")
 	// Symlink loop inside root.
 	loopA := filepath.Join(root, "loop_a")
 	loopB := filepath.Join(root, "loop_b")
-	if err := os.Symlink("loop_b", loopA); err != nil {
-		t.Fatalf("symlink loopA: %v", err)
-	}
-	if err := os.Symlink("loop_a", loopB); err != nil {
-		t.Fatalf("symlink loopB: %v", err)
-	}
+	require.NoError(t, os.Symlink("loop_b", loopA), "symlink loopA")
+	require.NoError(t, os.Symlink("loop_a", loopB), "symlink loopB")
 
 	evalRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatalf("eval root: %v", err)
-	}
+	require.NoError(t, err, "eval root")
 
 	t.Run("valid paths", func(t *testing.T) {
 		tests := []struct {
@@ -153,15 +115,9 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				gotAbs, gotRel, err := workspace.SafeJoin(root, tc.rel)
-				if err != nil {
-					t.Fatalf("SafeJoin(%q, %q) unexpected error: %v", root, tc.rel, err)
-				}
-				if gotRel != tc.wantRel {
-					t.Errorf("cleanRel = %q, want %q", gotRel, tc.wantRel)
-				}
-				if gotAbs != tc.wantPath {
-					t.Errorf("absPath = %q, want %q", gotAbs, tc.wantPath)
-				}
+				require.NoError(t, err, "SafeJoin(%q, %q) unexpected error", root, tc.rel)
+				assert.Equal(t, tc.wantRel, gotRel, "cleanRel")
+				assert.Equal(t, tc.wantPath, gotAbs, "absPath")
 			})
 		}
 	})
@@ -201,10 +157,7 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				gotAbs, gotRel, err := workspace.SafeJoin(tc.root, tc.rel)
-				if !errors.Is(err, workspace.ErrPathOutsideRoot) {
-					t.Fatalf("SafeJoin(%q, %q) = (%q, %q, %v), want error wrapping ErrPathOutsideRoot",
-						tc.root, tc.rel, gotAbs, gotRel, err)
-				}
+				require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "SafeJoin(%q, %q) = (%q, %q, %v), want error wrapping ErrPathOutsideRoot", tc.root, tc.rel, gotAbs, gotRel, err)
 			})
 		}
 	})
@@ -212,52 +165,30 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 	t.Run("symlinked workspace root and non-existent root", func(t *testing.T) {
 		parent := t.TempDir()
 		realRoot := filepath.Join(parent, "real_ws")
-		if err := os.MkdirAll(filepath.Join(realRoot, "sub"), 0o755); err != nil {
-			t.Fatalf("mkdir realRoot/sub: %v", err)
-		}
-		if err := os.WriteFile(filepath.Join(realRoot, "main.s"), []byte("nop\n"), 0o644); err != nil {
-			t.Fatalf("write main.s: %v", err)
-		}
-		if err := os.WriteFile(filepath.Join(realRoot, "sub", "a.s"), []byte("ret\n"), 0o644); err != nil {
-			t.Fatalf("write sub/a.s: %v", err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Join(realRoot, "sub"), 0o755), "mkdir realRoot/sub")
+		require.NoError(t, os.WriteFile(filepath.Join(realRoot, "main.s"), []byte("nop\n"), 0o644), "write main.s")
+		require.NoError(t, os.WriteFile(filepath.Join(realRoot, "sub", "a.s"), []byte("ret\n"), 0o644), "write sub/a.s")
 
 		linkRoot := filepath.Join(parent, "link_ws")
-		if err := os.Symlink(realRoot, linkRoot); err != nil {
-			t.Fatalf("symlink linkRoot: %v", err)
-		}
+		require.NoError(t, os.Symlink(realRoot, linkRoot), "symlink linkRoot")
 		// Absolute symlink pointing through linkRoot into sub/a.s.
-		if err := os.Symlink(filepath.Join(linkRoot, "sub", "a.s"), filepath.Join(realRoot, "abs_via_link.s")); err != nil {
-			t.Fatalf("symlink abs_via_link.s: %v", err)
-		}
+		require.NoError(t, os.Symlink(filepath.Join(linkRoot, "sub", "a.s"), filepath.Join(realRoot, "abs_via_link.s")), "symlink abs_via_link.s")
 
 		evalRealRoot, err := filepath.EvalSymlinks(realRoot)
-		if err != nil {
-			t.Fatalf("eval realRoot: %v", err)
-		}
+		require.NoError(t, err, "eval realRoot")
 
 		gotAbs, gotRel, err := workspace.SafeJoin(linkRoot, "main.s")
-		if err != nil {
-			t.Fatalf("SafeJoin(linkRoot, main.s): %v", err)
-		}
-		if gotAbs != filepath.Join(evalRealRoot, "main.s") || gotRel != "main.s" {
-			t.Errorf("SafeJoin(linkRoot, main.s) = (%q, %q), want (%q, %q)",
-				gotAbs, gotRel, filepath.Join(evalRealRoot, "main.s"), "main.s")
-		}
+		require.NoError(t, err, "SafeJoin(linkRoot, main.s)")
+		assert.Equal(t, filepath.Join(evalRealRoot, "main.s"), gotAbs, "SafeJoin(linkRoot, main.s)")
+		assert.Equal(t, "main.s", gotRel, "SafeJoin(linkRoot, main.s)")
 
 		gotAbs, gotRel, err = workspace.SafeJoin(linkRoot, "abs_via_link.s")
-		if err != nil {
-			t.Fatalf("SafeJoin(linkRoot, abs_via_link.s): %v", err)
-		}
-		if gotAbs != filepath.Join(evalRealRoot, "abs_via_link.s") || gotRel != "abs_via_link.s" {
-			t.Errorf("SafeJoin(linkRoot, abs_via_link.s) = (%q, %q), want (%q, %q)",
-				gotAbs, gotRel, filepath.Join(evalRealRoot, "abs_via_link.s"), "abs_via_link.s")
-		}
+		require.NoError(t, err, "SafeJoin(linkRoot, abs_via_link.s)")
+		assert.Equal(t, filepath.Join(evalRealRoot, "abs_via_link.s"), gotAbs, "SafeJoin(linkRoot, abs_via_link.s)")
+		assert.Equal(t, "abs_via_link.s", gotRel, "SafeJoin(linkRoot, abs_via_link.s)")
 
 		tree, err := workspace.ScanTree(linkRoot)
-		if err != nil {
-			t.Fatalf("ScanTree(linkRoot): %v", err)
-		}
+		require.NoError(t, err, "ScanTree(linkRoot)")
 		if tree.Name != "link_ws" || !containsFile(tree, "main.s") || !containsFile(tree, "a.s") || !containsFile(tree, "abs_via_link.s") {
 			t.Errorf("ScanTree(linkRoot) missing expected entries: %+v", tree)
 		}
@@ -265,21 +196,14 @@ func TestSafeJoinPreventsTraversal(t *testing.T) {
 		// Non-existent root directory should still allow valid relative paths and reject traversal.
 		missingRoot := filepath.Join(parent, "does-not-exist-yet")
 		evalParent, err := filepath.EvalSymlinks(parent)
-		if err != nil {
-			t.Fatalf("eval parent: %v", err)
-		}
+		require.NoError(t, err, "eval parent")
 		gotAbs, gotRel, err = workspace.SafeJoin(missingRoot, "src/main.s")
-		if err != nil {
-			t.Fatalf("SafeJoin(missingRoot, src/main.s): %v", err)
-		}
+		require.NoError(t, err, "SafeJoin(missingRoot, src/main.s)")
 		wantMissingAbs := filepath.Join(evalParent, "does-not-exist-yet", "src", "main.s")
-		if gotAbs != wantMissingAbs || gotRel != "src/main.s" {
-			t.Errorf("SafeJoin(missingRoot, src/main.s) = (%q, %q), want (%q, %q)",
-				gotAbs, gotRel, wantMissingAbs, "src/main.s")
-		}
-		if _, _, err := workspace.SafeJoin(missingRoot, "../escape.s"); !errors.Is(err, workspace.ErrPathOutsideRoot) {
-			t.Errorf("SafeJoin(missingRoot, ../escape.s) err = %v, want ErrPathOutsideRoot", err)
-		}
+		assert.Equal(t, wantMissingAbs, gotAbs, "SafeJoin(missingRoot, src/main.s)")
+		assert.Equal(t, "src/main.s", gotRel, "SafeJoin(missingRoot, src/main.s)")
+		_, _, err = workspace.SafeJoin(missingRoot, "../escape.s")
+		assert.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "SafeJoin(missingRoot, ../escape.s) err = %v, want ErrPathOutsideRoot", err)
 	})
 }
 
@@ -287,42 +211,29 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 	t.Run("missing file returns empty config without error or warnings", func(t *testing.T) {
 		root := t.TempDir()
 		cfg, warnings, err := workspace.LoadProjectConfig(root)
-		if err != nil {
-			t.Fatalf("LoadProjectConfig missing file error: %v", err)
-		}
-		if len(warnings) != 0 {
-			t.Errorf("warnings = %v, want none", warnings)
-		}
-		if cfg.Assembler != "" || cfg.EntryFile != "" || cfg.LinkLibc || len(cfg.IncludePaths) != 0 || len(cfg.Args) != 0 {
-			t.Errorf("unexpected non-zero config: %+v", cfg)
-		}
+		require.NoError(t, err, "LoadProjectConfig missing file error")
+		assert.Empty(t, warnings, "warnings = %v, want none", warnings)
+		assert.Empty(t, cfg.Assembler, "unexpected non-zero config: %+v", cfg)
+		assert.Empty(t, cfg.EntryFile, "unexpected non-zero config: %+v", cfg)
+		assert.False(t, cfg.LinkLibc, "unexpected non-zero config: %+v", cfg)
+		assert.Empty(t, cfg.IncludePaths, "unexpected non-zero config: %+v", cfg)
+		assert.Empty(t, cfg.Args, "unexpected non-zero config: %+v", cfg)
 	})
 
 	t.Run("malformed JSON returns warning without error", func(t *testing.T) {
 		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte("{bad json"), 0o644); err != nil {
-			t.Fatalf("write malformed config: %v", err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte("{bad json"), 0o644), "write malformed config")
 		cfg, warnings, err := workspace.LoadProjectConfig(root)
-		if err != nil {
-			t.Fatalf("LoadProjectConfig malformed JSON returned error %v, want nil", err)
-		}
-		if len(warnings) == 0 {
-			t.Fatalf("expected non-empty warnings for malformed JSON")
-		}
-		if cfg.Assembler != "" || cfg.EntryFile != "" {
-			t.Errorf("expected zero config on malformed JSON, got %+v", cfg)
-		}
+		require.NoError(t, err, "LoadProjectConfig malformed JSON returned error")
+		require.NotEmpty(t, warnings, "expected non-empty warnings for malformed JSON")
+		assert.Empty(t, cfg.Assembler, "expected zero config on malformed JSON")
+		assert.Empty(t, cfg.EntryFile, "expected zero config on malformed JSON")
 	})
 
 	t.Run("valid save and load round-trip with deterministic indented JSON", func(t *testing.T) {
 		root := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
-			t.Fatalf("mkdir src: %v", err)
-		}
-		if err := os.MkdirAll(filepath.Join(root, "inc"), 0o755); err != nil {
-			t.Fatalf("mkdir inc: %v", err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755), "mkdir src")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "inc"), 0o755), "mkdir inc")
 
 		want := workspace.ProjectConfig{
 			Assembler:      "NASM",
@@ -334,50 +245,24 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 			LinkLibc:       true,
 		}
 
-		if err := workspace.SaveProjectConfig(root, want); err != nil {
-			t.Fatalf("SaveProjectConfig: %v", err)
-		}
+		require.NoError(t, workspace.SaveProjectConfig(root, want), "SaveProjectConfig")
 
 		raw, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
-		if err != nil {
-			t.Fatalf("read saved .asmide.json: %v", err)
-		}
+		require.NoError(t, err, "read saved .asmide.json")
 		text := string(raw)
-		if !strings.HasSuffix(text, "\n") {
-			t.Errorf("saved JSON missing trailing newline")
-		}
-		if !strings.Contains(text, "\n  \"assembler\": \"nasm\"") {
-			t.Errorf("saved JSON not indented or assembler not normalized:\n%s", text)
-		}
+		assert.True(t, strings.HasSuffix(text, "\n"), "saved JSON missing trailing newline")
+		assert.Contains(t, text, "\n  \"assembler\": \"nasm\"", "saved JSON not indented or assembler not normalized")
 
 		got, warnings, err := workspace.LoadProjectConfig(root)
-		if err != nil {
-			t.Fatalf("LoadProjectConfig: %v", err)
-		}
-		if len(warnings) != 0 {
-			t.Errorf("unexpected warnings: %v", warnings)
-		}
-		if got.Assembler != "nasm" {
-			t.Errorf("Assembler = %q, want %q", got.Assembler, "nasm")
-		}
-		if got.EntryFile != "src/main.asm" {
-			t.Errorf("EntryFile = %q, want %q", got.EntryFile, "src/main.asm")
-		}
-		if !slices.Equal(got.IncludePaths, []string{".", "inc"}) {
-			t.Errorf("IncludePaths = %v, want [. inc]", got.IncludePaths)
-		}
-		if !slices.Equal(got.Args, []string{"--flag", "", "value"}) {
-			t.Errorf("Args = %v, want [--flag \"\" value]", got.Args)
-		}
-		if !slices.Equal(got.ExtraAsmFlags, []string{"-DDEBUG=1"}) {
-			t.Errorf("ExtraAsmFlags = %v, want [-DDEBUG=1]", got.ExtraAsmFlags)
-		}
-		if !slices.Equal(got.ExtraLinkFlags, []string{"-z", "noexecstack"}) {
-			t.Errorf("ExtraLinkFlags = %v, want [-z noexecstack]", got.ExtraLinkFlags)
-		}
-		if !got.LinkLibc {
-			t.Errorf("LinkLibc = false, want true")
-		}
+		require.NoError(t, err, "LoadProjectConfig")
+		assert.Empty(t, warnings, "unexpected warnings")
+		assert.Equal(t, "nasm", got.Assembler)
+		assert.Equal(t, "src/main.asm", got.EntryFile)
+		assert.Equal(t, []string{".", "inc"}, got.IncludePaths, "IncludePaths = %v, want [. inc]", got.IncludePaths)
+		assert.Equal(t, []string{"--flag", "", "value"}, got.Args, "Args = %v, want [--flag \"\" value]", got.Args)
+		assert.Equal(t, []string{"-DDEBUG=1"}, got.ExtraAsmFlags, "ExtraAsmFlags = %v, want [-DDEBUG=1]", got.ExtraAsmFlags)
+		assert.Equal(t, []string{"-z", "noexecstack"}, got.ExtraLinkFlags, "ExtraLinkFlags = %v, want [-z noexecstack]", got.ExtraLinkFlags)
+		assert.True(t, got.LinkLibc, "LinkLibc = false, want true")
 
 		// Verify Clone creates independent slices.
 		cloned := got.Clone()
@@ -392,16 +277,10 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 
 	t.Run("link_libc false is omitted via omitzero", func(t *testing.T) {
 		root := t.TempDir()
-		if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas", LinkLibc: false}); err != nil {
-			t.Fatalf("SaveProjectConfig: %v", err)
-		}
+		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas", LinkLibc: false}), "SaveProjectConfig")
 		raw, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
-		if err != nil {
-			t.Fatalf("read saved .asmide.json: %v", err)
-		}
-		if strings.Contains(string(raw), "link_libc") {
-			t.Errorf("expected link_libc=false to be omitted, got:\n%s", string(raw))
-		}
+		require.NoError(t, err, "read saved .asmide.json")
+		assert.NotContains(t, string(raw), "link_libc", "expected link_libc=false to be omitted")
 	})
 
 	t.Run("invalid assembler and escaping paths produce warnings and are sanitized", func(t *testing.T) {
@@ -411,26 +290,14 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
   "entry_file": "../outside.s",
   "include_paths": [".", "../escape", "/etc", "inc", "inc"]
 }`
-		if err := os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte(rawJSON), 0o644); err != nil {
-			t.Fatalf("write .asmide.json: %v", err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte(rawJSON), 0o644), "write .asmide.json")
 
 		cfg, warnings, err := workspace.LoadProjectConfig(root)
-		if err != nil {
-			t.Fatalf("LoadProjectConfig: %v", err)
-		}
-		if cfg.Assembler != "" {
-			t.Errorf("Assembler = %q, want empty", cfg.Assembler)
-		}
-		if cfg.EntryFile != "" {
-			t.Errorf("EntryFile = %q, want empty", cfg.EntryFile)
-		}
-		if !slices.Equal(cfg.IncludePaths, []string{".", "inc"}) {
-			t.Errorf("IncludePaths = %v, want [. inc]", cfg.IncludePaths)
-		}
-		if len(warnings) < 4 {
-			t.Errorf("expected at least 4 warnings (assembler, entry_file, 2 bad includes), got %d: %v", len(warnings), warnings)
-		}
+		require.NoError(t, err, "LoadProjectConfig")
+		assert.Empty(t, cfg.Assembler)
+		assert.Empty(t, cfg.EntryFile)
+		assert.Equal(t, []string{".", "inc"}, cfg.IncludePaths, "IncludePaths = %v, want [. inc]", cfg.IncludePaths)
+		assert.GreaterOrEqual(t, len(warnings), 4, "expected at least 4 warnings (assembler, entry_file, 2 bad includes), got %d: %v", len(warnings), warnings)
 	})
 
 	t.Run("normalize with empty root still rejects escaping paths", func(t *testing.T) {
@@ -439,18 +306,10 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 			EntryFile:    "../bad.s",
 			IncludePaths: []string{".", "inc", "/abs", "../up"},
 		})
-		if cfg.Assembler != "gas" {
-			t.Errorf("Assembler = %q, want gas", cfg.Assembler)
-		}
-		if cfg.EntryFile != "" {
-			t.Errorf("EntryFile = %q, want empty", cfg.EntryFile)
-		}
-		if !slices.Equal(cfg.IncludePaths, []string{".", "inc"}) {
-			t.Errorf("IncludePaths = %v, want [. inc]", cfg.IncludePaths)
-		}
-		if len(warnings) < 3 {
-			t.Errorf("expected at least 3 warnings, got %v", warnings)
-		}
+		assert.Equal(t, "gas", cfg.Assembler, "Assembler = %q, want gas", cfg.Assembler)
+		assert.Empty(t, cfg.EntryFile)
+		assert.Equal(t, []string{".", "inc"}, cfg.IncludePaths, "IncludePaths = %v, want [. inc]", cfg.IncludePaths)
+		assert.GreaterOrEqual(t, len(warnings), 3, "expected at least 3 warnings, got %v", warnings)
 	})
 
 	t.Run("oversized .asmide.json is rejected with ErrFileTooLarge", func(t *testing.T) {
@@ -459,41 +318,27 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		for i := range oversized {
 			oversized[i] = ' '
 		}
-		if err := os.WriteFile(filepath.Join(root, workspace.ProjectFileName), oversized, 0o644); err != nil {
-			t.Fatalf("write oversized config: %v", err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, workspace.ProjectFileName), oversized, 0o644), "write oversized config")
 
 		_, _, err := workspace.LoadProjectConfig(root)
-		if !errors.Is(err, workspace.ErrFileTooLarge) {
-			t.Fatalf("LoadProjectConfig oversized err = %v, want ErrFileTooLarge", err)
-		}
+		require.ErrorIs(t, err, workspace.ErrFileTooLarge, "LoadProjectConfig oversized err = %v, want ErrFileTooLarge", err)
 	})
 
 	t.Run("save preserves existing regular file permissions and defaults to 0644", func(t *testing.T) {
 		root := t.TempDir()
 		cfgPath := filepath.Join(root, workspace.ProjectFileName)
 
-		if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas"}); err != nil {
-			t.Fatalf("SaveProjectConfig initial: %v", err)
-		}
+		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas"}), "SaveProjectConfig initial")
 		st, err := os.Stat(cfgPath)
-		if err != nil {
-			t.Fatalf("stat initial .asmide.json: %v", err)
-		}
+		require.NoError(t, err, "stat initial .asmide.json")
 		if st.Mode().Perm() != 0o644 {
 			t.Errorf("initial mode = %o, want 0644", st.Mode().Perm())
 		}
 
-		if err := os.Chmod(cfgPath, 0o600); err != nil {
-			t.Fatalf("chmod 0600: %v", err)
-		}
-		if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "nasm"}); err != nil {
-			t.Fatalf("SaveProjectConfig overwrite: %v", err)
-		}
+		require.NoError(t, os.Chmod(cfgPath, 0o600), "chmod 0600")
+		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "nasm"}), "SaveProjectConfig overwrite")
 		st, err = os.Stat(cfgPath)
-		if err != nil {
-			t.Fatalf("stat overwritten .asmide.json: %v", err)
-		}
+		require.NoError(t, err, "stat overwritten .asmide.json")
 		if st.Mode().Perm() != 0o600 {
 			t.Errorf("overwritten mode = %o, want 0600", st.Mode().Perm())
 		}
@@ -503,23 +348,15 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		root := t.TempDir()
 		outside := t.TempDir()
 		outsideCfg := filepath.Join(outside, "external.json")
-		if err := os.WriteFile(outsideCfg, []byte(`{"assembler":"gas"}`), 0o644); err != nil {
-			t.Fatalf("write outsideCfg: %v", err)
-		}
-		if err := os.Symlink(outsideCfg, filepath.Join(root, workspace.ProjectFileName)); err != nil {
-			t.Fatalf("symlink .asmide.json: %v", err)
-		}
-		if _, _, err := workspace.LoadProjectConfig(root); err == nil {
-			t.Errorf("LoadProjectConfig accepted escaping symlink .asmide.json, want error")
-		}
+		require.NoError(t, os.WriteFile(outsideCfg, []byte(`{"assembler":"gas"}`), 0o644), "write outsideCfg")
+		require.NoError(t, os.Symlink(outsideCfg, filepath.Join(root, workspace.ProjectFileName)), "symlink .asmide.json")
+		_, _, err := workspace.LoadProjectConfig(root)
+		assert.Error(t, err, "LoadProjectConfig accepted escaping symlink .asmide.json, want error")
 
 		dirRoot := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dirRoot, workspace.ProjectFileName), 0o755); err != nil {
-			t.Fatalf("mkdir .asmide.json: %v", err)
-		}
-		if _, _, err := workspace.LoadProjectConfig(dirRoot); err == nil {
-			t.Errorf("LoadProjectConfig accepted directory .asmide.json, want error")
-		}
+		require.NoError(t, os.Mkdir(filepath.Join(dirRoot, workspace.ProjectFileName), 0o755), "mkdir .asmide.json")
+		_, _, err = workspace.LoadProjectConfig(dirRoot)
+		assert.Error(t, err, "LoadProjectConfig accepted directory .asmide.json, want error")
 	})
 }
 
@@ -543,9 +380,7 @@ func TestIsAssemblyFile(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		if got := workspace.IsAssemblyFile(tc.name); got != tc.want {
-			t.Errorf("IsAssemblyFile(%q) = %v, want %v", tc.name, got, tc.want)
-		}
+		assert.Equal(t, tc.want, workspace.IsAssemblyFile(tc.name), "IsAssemblyFile(%q)", tc.name)
 	}
 }
 
@@ -557,19 +392,13 @@ func TestScanTreeOrderingFiltersAndBounds(t *testing.T) {
 		// Ignored directories should not appear.
 		for _, ignored := range []string{".git", ".hg", ".svn", "node_modules", ".cache", "target", "dist", "__pycache__"} {
 			dir := filepath.Join(root, ignored)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatalf("mkdir %s: %v", ignored, err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "ignored.s"), []byte(""), 0o644); err != nil {
-				t.Fatalf("write ignored file: %v", err)
-			}
+			require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir %s", ignored)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "ignored.s"), []byte(""), 0o644), "write ignored file")
 		}
 
 		// Regular subdirectories and files to verify dirs-first & case-insensitive sort.
 		for _, dir := range []string{"zeta", "Alpha", "beta"} {
-			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-				t.Fatalf("mkdir %s: %v", dir, err)
-			}
+			require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755), "mkdir %s", dir)
 		}
 		files := map[string]string{
 			"README.md":        "# docs",
@@ -582,99 +411,63 @@ func TestScanTreeOrderingFiltersAndBounds(t *testing.T) {
 		}
 		for rel, content := range files {
 			full := filepath.Join(root, filepath.FromSlash(rel))
-			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-				t.Fatalf("write %s: %v", rel, err)
-			}
+			require.NoError(t, os.WriteFile(full, []byte(content), 0o644), "write %s", rel)
 		}
 
 		// Outside files & dirs for symlink safety tests.
 		outsideFile := filepath.Join(outside, "secret.s")
-		if err := os.WriteFile(outsideFile, []byte("secret"), 0o644); err != nil {
-			t.Fatalf("write outsideFile: %v", err)
-		}
-		if err := os.Symlink(outsideFile, filepath.Join(root, "escape_file.s")); err != nil {
-			t.Fatalf("symlink escape_file.s: %v", err)
-		}
-		if err := os.Symlink(outside, filepath.Join(root, "escape_dir")); err != nil {
-			t.Fatalf("symlink escape_dir: %v", err)
-		}
-		if err := os.Symlink(filepath.Join(outside, "missing.s"), filepath.Join(root, "broken_escape.s")); err != nil {
-			t.Fatalf("symlink broken_escape.s: %v", err)
-		}
+		require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o644), "write outsideFile")
+		require.NoError(t, os.Symlink(outsideFile, filepath.Join(root, "escape_file.s")), "symlink escape_file.s")
+		require.NoError(t, os.Symlink(outside, filepath.Join(root, "escape_dir")), "symlink escape_dir")
+		require.NoError(t, os.Symlink(filepath.Join(outside, "missing.s"), filepath.Join(root, "broken_escape.s")), "symlink broken_escape.s")
 		// Symlinked directory pointing inside root (cycle/alias) must NOT be descended into.
-		if err := os.Symlink(filepath.Join(root, "Alpha"), filepath.Join(root, "beta", "link_to_alpha")); err != nil {
-			t.Fatalf("symlink link_to_alpha: %v", err)
-		}
+		require.NoError(t, os.Symlink(filepath.Join(root, "Alpha"), filepath.Join(root, "beta", "link_to_alpha")), "symlink link_to_alpha")
 		// Symlinked file pointing inside root is safe to include.
-		if err := os.Symlink(filepath.Join(root, "main.s"), filepath.Join(root, "link_main.s")); err != nil {
-			t.Fatalf("symlink link_main.s: %v", err)
-		}
+		require.NoError(t, os.Symlink(filepath.Join(root, "main.s"), filepath.Join(root, "link_main.s")), "symlink link_main.s")
 
 		tree, err := workspace.ScanTree(root)
-		if err != nil {
-			t.Fatalf("ScanTree: %v", err)
-		}
-		if tree.Name != filepath.Base(root) {
-			t.Errorf("root Name = %q, want %q", tree.Name, filepath.Base(root))
-		}
-		if tree.RelPath != "" {
-			t.Errorf("root RelPath = %q, want empty", tree.RelPath)
-		}
-		if !tree.IsDir {
-			t.Errorf("root IsDir = false, want true")
-		}
+		require.NoError(t, err, "ScanTree")
+		assert.Equal(t, filepath.Base(root), tree.Name, "root Name")
+		assert.Empty(t, tree.RelPath, "root RelPath")
+		assert.True(t, tree.IsDir, "root IsDir = false, want true")
 
 		gotTopNames := make([]string, len(tree.Children))
 		for i, c := range tree.Children {
 			gotTopNames[i] = c.Name
 		}
 		wantTopNames := []string{"Alpha", "beta", "zeta", "alpha.asm", "link_main.s", "main.s", "README.md"}
-		if !slices.Equal(gotTopNames, wantTopNames) {
-			t.Fatalf("top-level children = %v, want %v", gotTopNames, wantTopNames)
-		}
+		require.True(t, slices.Equal(gotTopNames, wantTopNames), "top-level children = %v, want %v", gotTopNames, wantTopNames)
 
 		// Verify Alpha children, RelPath forward slashes, and IsAsm flags.
 		alphaNode := tree.Children[0]
-		if !alphaNode.IsDir || alphaNode.RelPath != "Alpha" {
-			t.Fatalf("Alpha node = %+v, want dir with RelPath Alpha", alphaNode)
-		}
-		if len(alphaNode.Children) != 2 {
-			t.Fatalf("Alpha children count = %d, want 2", len(alphaNode.Children))
-		}
-		if alphaNode.Children[0].RelPath != "Alpha/entry.S" || !alphaNode.Children[0].IsAsm {
-			t.Errorf("Alpha child 0 = %+v, want Alpha/entry.S IsAsm=true", alphaNode.Children[0])
-		}
-		if alphaNode.Children[1].RelPath != "Alpha/macros.INC" || !alphaNode.Children[1].IsAsm {
-			t.Errorf("Alpha child 1 = %+v, want Alpha/macros.INC IsAsm=true", alphaNode.Children[1])
-		}
+		require.True(t, alphaNode.IsDir, "Alpha node = %+v, want dir with RelPath Alpha", alphaNode)
+		require.Equal(t, "Alpha", alphaNode.RelPath, "Alpha node = %+v, want dir with RelPath Alpha", alphaNode)
+		require.Len(t, alphaNode.Children, 2, "Alpha children count")
+		assert.Equal(t, "Alpha/entry.S", alphaNode.Children[0].RelPath, "Alpha child 0 = %+v, want Alpha/entry.S IsAsm=true", alphaNode.Children[0])
+		assert.True(t, alphaNode.Children[0].IsAsm, "Alpha child 0 = %+v, want Alpha/entry.S IsAsm=true", alphaNode.Children[0])
+		assert.Equal(t, "Alpha/macros.INC", alphaNode.Children[1].RelPath, "Alpha child 1 = %+v, want Alpha/macros.INC IsAsm=true", alphaNode.Children[1])
+		assert.True(t, alphaNode.Children[1].IsAsm, "Alpha child 1 = %+v, want Alpha/macros.INC IsAsm=true", alphaNode.Children[1])
 
 		// Verify beta/link_to_alpha was NOT descended into.
 		betaNode := tree.Children[1]
 		for _, child := range betaNode.Children {
-			if child.Name == "link_to_alpha" && len(child.Children) > 0 {
-				t.Errorf("symlinked directory link_to_alpha was descended into: %+v", child.Children)
-			}
-			if child.Name == "helper.c" && child.IsAsm {
-				t.Errorf("helper.c should have IsAsm=false")
-			}
+			assert.False(t, child.Name == "link_to_alpha" && len(child.Children) > 0, "symlinked directory link_to_alpha was descended into: %+v", child.Children)
+			assert.False(t, child.Name == "helper.c" && child.IsAsm, "helper.c should have IsAsm=false")
 		}
 
 		// Verify README.md IsAsm == false.
 		readmeNode := tree.Children[len(tree.Children)-1]
-		if readmeNode.Name != "README.md" || readmeNode.IsAsm {
-			t.Errorf("README.md node = %+v, want IsAsm=false", readmeNode)
-		}
+		assert.Equal(t, "README.md", readmeNode.Name, "README.md node = %+v, want IsAsm=false", readmeNode)
+		assert.False(t, readmeNode.IsAsm, "README.md node = %+v, want IsAsm=false", readmeNode)
 
 		// Verify Clone is nil-safe and deeply independent.
 		var nilNode *workspace.FileNode
-		if nilNode.Clone() != nil {
-			t.Errorf("nil.Clone() != nil")
-		}
+		assert.Nil(t, nilNode.Clone(), "nil.Clone() != nil")
 		cloned := tree.Clone()
 		cloned.Children[0].Name = "mutated"
 		cloned.Children[0].Children[0].Name = "mutated_child"
-		if tree.Children[0].Name != "Alpha" || tree.Children[0].Children[0].Name != "entry.S" {
-			t.Errorf("Clone did not deep-copy tree")
+		if assert.Equal(t, "Alpha", tree.Children[0].Name, "Clone did not deep-copy tree") {
+			assert.Equal(t, "entry.S", tree.Children[0].Children[0].Name, "Clone did not deep-copy tree")
 		}
 	})
 
@@ -683,66 +476,43 @@ func TestScanTreeOrderingFiltersAndBounds(t *testing.T) {
 		cur := root
 		for i := range 16 {
 			cur = filepath.Join(cur, fmt.Sprintf("d%02d", i))
-			if err := os.MkdirAll(cur, 0o755); err != nil {
-				t.Fatalf("mkdir depth %d: %v", i, err)
-			}
+			require.NoError(t, os.MkdirAll(cur, 0o755), "mkdir depth %d", i)
 		}
-		if err := os.WriteFile(filepath.Join(cur, "too_deep.s"), []byte(""), 0o644); err != nil {
-			t.Fatalf("write too_deep.s: %v", err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(cur, "too_deep.s"), []byte(""), 0o644), "write too_deep.s")
 
 		tree, err := workspace.ScanTree(root)
-		if err != nil {
-			t.Fatalf("ScanTree: %v", err)
-		}
+		require.NoError(t, err, "ScanTree")
 		maxDepth := measureDepth(tree)
-		if maxDepth > 12 {
-			t.Errorf("scanned depth = %d, want <= 12", maxDepth)
-		}
-		if containsFile(tree, "too_deep.s") {
-			t.Errorf("file beyond max depth was scanned")
-		}
+		assert.LessOrEqual(t, maxDepth, 12, "scanned depth = %d, want <= 12", maxDepth)
+		assert.False(t, containsFile(tree, "too_deep.s"), "file beyond max depth was scanned")
 	})
 
 	t.Run("max entries bound caps total nodes", func(t *testing.T) {
 		root := t.TempDir()
 		for i := range 2050 {
 			name := fmt.Sprintf("f%04d.s", i)
-			if err := os.WriteFile(filepath.Join(root, name), nil, 0o644); err != nil {
-				t.Fatalf("write %s: %v", name, err)
-			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, name), nil, 0o644), "write %s", name)
 		}
 
 		tree, err := workspace.ScanTree(root)
-		if err != nil {
-			t.Fatalf("ScanTree: %v", err)
-		}
+		require.NoError(t, err, "ScanTree")
 		total := countNodes(tree) - 1 // exclude root
-		if total > 2000 {
-			t.Errorf("scanned entries = %d, want <= 2000", total)
-		}
-		if total != 2000 {
-			t.Errorf("scanned entries = %d, want 2000", total)
-		}
+		assert.LessOrEqual(t, total, 2000, "scanned entries = %d, want <= 2000", total)
+		assert.Equal(t, 2000, total, "scanned entries")
 	})
 
 	t.Run("non-existent or file-as-root returns error", func(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "does-not-exist")
-		if _, err := workspace.ScanTree(missing); err == nil {
-			t.Errorf("ScanTree(%q) succeeded, want error", missing)
-		}
+		_, err := workspace.ScanTree(missing)
+		assert.Error(t, err, "ScanTree(%q) succeeded, want error", missing)
 
 		fileRoot := filepath.Join(t.TempDir(), "file.s")
-		if err := os.WriteFile(fileRoot, []byte(""), 0o644); err != nil {
-			t.Fatalf("write fileRoot: %v", err)
-		}
-		if _, err := workspace.ScanTree(fileRoot); err == nil {
-			t.Errorf("ScanTree(file) succeeded, want error")
-		}
+		require.NoError(t, os.WriteFile(fileRoot, []byte(""), 0o644), "write fileRoot")
+		_, err = workspace.ScanTree(fileRoot)
+		assert.Error(t, err, "ScanTree(file) succeeded, want error")
 
-		if _, err := workspace.ScanTree(""); err == nil {
-			t.Errorf("ScanTree(\"\") succeeded, want error")
-		}
+		_, err = workspace.ScanTree("")
+		assert.Error(t, err, "ScanTree(\"\") succeeded, want error")
 	})
 }
 
@@ -785,13 +555,11 @@ func countNodes(n *workspace.FileNode) int {
 
 func TestProjectConfigTestsDir(t *testing.T) {
 	root := t.TempDir()
-	if err := workspace.SaveProjectConfig(root, workspace.ProjectConfig{TestsDir: "cases"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{TestsDir: "cases"}))
 	got, warnings, err := workspace.LoadProjectConfig(root)
-	if err != nil || len(warnings) != 0 || got.TestsDir != "cases" {
-		t.Fatalf("got %+v, %v, %v", got, warnings, err)
-	}
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+	require.Equal(t, "cases", got.TestsDir)
 	if got, warnings := workspace.NormalizeProjectConfig(root, workspace.ProjectConfig{TestsDir: "./"}); got.TestsDir != "." || len(warnings) != 0 {
 		t.Errorf("root: %q, %v", got.TestsDir, warnings)
 	}
@@ -814,8 +582,7 @@ func TestNormalizeProjectAssembler(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got, warnings := workspace.NormalizeProjectConfig(t.TempDir(), workspace.ProjectConfig{Assembler: tt.in})
-		if got.Assembler != tt.want || (len(warnings) > 0) != tt.warns {
-			t.Errorf("assembler %q: got %q, warnings %q, want %q, warning %v", tt.in, got.Assembler, warnings, tt.want, tt.warns)
-		}
+		assert.Equal(t, tt.want, got.Assembler, "assembler %q: got %q, warnings %q, want %q, warning %v", tt.in, got.Assembler, warnings, tt.want, tt.warns)
+		assert.Equal(t, tt.warns, len(warnings) > 0, "assembler %q: got %q, warnings %q, want %q, warning %v", tt.in, got.Assembler, warnings, tt.want, tt.warns)
 	}
 }

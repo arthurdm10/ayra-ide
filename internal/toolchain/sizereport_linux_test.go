@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 )
 
@@ -46,9 +49,7 @@ func nasmReport(t *testing.T) toolchain.SizeReport {
 		t.Fatalf("build: %v\n%s", err, buildLog(br))
 	}
 	r, err := toolchain.AnalyzeSizes(br.BinaryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return r
 }
 
@@ -66,36 +67,27 @@ func stripAddrs(r toolchain.SizeReport) (sections, symbols []string) {
 func TestAnalyzeSizesNASM(t *testing.T) {
 	r := nasmReport(t)
 	sections, symbols := stripAddrs(r)
-	if want := []string{".text code 48", ".data data 7"}; !slices.Equal(sections, want) {
-		t.Errorf("sections = %q", sections)
-	}
+	assert.True(t, slices.Equal(sections, []string{".text code 48", ".data data 7"}), "sections = %q", sections)
 	want := []string{"_start .text 37", "helper .text 11", "buf .data 4", "msg .data 3"}
-	if !slices.Equal(symbols, want) {
-		t.Errorf("symbols = %q", symbols)
-	}
-	if r.Total != 55 || r.Schema != 1 {
-		t.Errorf("total %d schema %d", r.Total, r.Schema)
-	}
+	assert.True(t, slices.Equal(symbols, want), "symbols = %q", symbols)
+	assert.Equal(t, uint64(55), r.Total)
+	assert.Equal(t, 1, r.Schema)
 }
 
 func TestAnalyzeSizesGASWithBSS(t *testing.T) {
 	br := buildGAS(t, ".global _start\n.bss\nbuf: .space 64\n.text\n_start: ret\n")
 	r, err := toolchain.AnalyzeSizes(br.BinaryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sections, symbols := stripAddrs(r)
-	if !slices.Contains(sections, ".bss bss 64") || !slices.Contains(symbols, "buf .bss 64") {
-		t.Fatalf("sections %q symbols %q", sections, symbols)
-	}
+	require.Contains(t, sections, ".bss bss 64")
+	require.Contains(t, symbols, "buf .bss 64")
 }
 
 func TestAnalyzeSizesNotELF(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"a.txt": "hello"})
 	for _, p := range []string{filepath.Join(dir, "a.txt"), filepath.Join(dir, "nope")} {
-		if _, err := toolchain.AnalyzeSizes(p); err == nil {
-			t.Errorf("%s: want error", p)
-		}
+		_, err := toolchain.AnalyzeSizes(p)
+		assert.Error(t, err, "%s: want error", p)
 	}
 }
 
@@ -105,29 +97,22 @@ func TestFormatSizeReport(t *testing.T) {
 		return slices.ContainsFunc(lines, func(l string) bool { return match(strings.Fields(l)) })
 	}
 	for _, header := range []string{"section kind addr size", "symbol section size"} {
-		if !has(func(f []string) bool { return strings.Join(f, " ") == header }) {
-			t.Errorf("no header %q in %q", header, lines)
-		}
+		assert.True(t, has(func(f []string) bool { return strings.Join(f, " ") == header }), "no header %q in %q", header, lines)
 	}
-	if !has(func(f []string) bool { return len(f) == 3 && f[0] == "_start" && f[2] == "37" }) {
-		t.Errorf("no _start row in %q", lines)
-	}
-	if lines[len(lines)-2] != "total 55 bytes" || lines[len(lines)-1] != "" {
-		t.Errorf("tail = %q", lines)
+	assert.True(t, has(func(f []string) bool { return len(f) == 3 && f[0] == "_start" && f[2] == "37" }), "no _start row in %q", lines)
+	if assert.Equal(t, "total 55 bytes", lines[len(lines)-2], "tail = %q", lines) {
+		assert.Empty(t, lines[len(lines)-1], "tail = %q", lines)
 	}
 }
 
 func TestAnalyzeSizesSkipsLinkerSymbols(t *testing.T) {
 	br := buildGAS(t, ".bss\nbuf: .space 64\n.data\nd: .byte 1\n.text\n.global _start\n_start: nop\n_end: nop\n")
 	r, err := toolchain.AnalyzeSizes(br.BinaryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var names []string
 	for _, s := range r.Symbols {
 		names = append(names, s.Name)
 	}
-	if slices.Sort(names); !slices.Equal(names, []string{"_end", "_start", "buf", "d"}) {
-		t.Fatalf("symbols = %q", names)
-	}
+	slices.Sort(names)
+	require.Equal(t, []string{"_end", "_start", "buf", "d"}, names, "symbols")
 }

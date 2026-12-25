@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/app"
 	"asm-ide/internal/config"
 	"asm-ide/internal/debug"
@@ -15,9 +17,7 @@ func TestVMMapFormattingAndTab(t *testing.T) {
 		{Start: 0x7ffffffde000, End: 0x7ffffffff000, Perms: "rw-p", Path: "[stack]"},
 	}
 	out := app.FormatVMMapText(maps)
-	if out == "" {
-		t.Fatal("FormatVMMapText returned empty output")
-	}
+	require.NotEmpty(t, out, "FormatVMMapText returned empty output")
 	ts := newTestShell(t, nil)
 	ts.shell.activeInspectorTab = inspectorTabVMMap
 	ts.frame()

@@ -8,6 +8,8 @@ import (
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // startDebugSession starts a stub debug session and waits until it stops.
@@ -45,21 +47,17 @@ func TestEveryBindingRoutesFromEveryFocusTarget(t *testing.T) {
 		}
 		for name, tag := range targets {
 			ts.focus(tag)
-			if !ts.focused(tag) {
-				t.Fatalf("%s/%s: focus did not move", preset, name)
-			}
+			require.True(t, ts.focused(tag), "%s/%s: focus did not move", preset, name)
 			for _, b := range app.Bindings(preset) {
 				if b.PanelOnly {
 					continue
 				}
 				keyName, mods, err := parseKey(b.Key)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				got = got[:0]
 				ts.press(keyName, mods)
-				if len(got) != 1 || got[0] != b.ID {
-					t.Errorf("%s/%s: %s routed %v, want [%s]", preset, name, b.Key, got, b.ID)
+				if assert.Len(t, got, 1, "%s/%s: %s routed", preset, name, b.Key) {
+					assert.Equal(t, b.ID, got[0], "%s/%s: %s routed", preset, name, b.Key)
 				}
 				// Keep the focus target: a chord must not have moved it away.
 				if !ts.focused(tag) {
@@ -84,9 +82,8 @@ func TestPresetSwitchRebindsAtRuntime(t *testing.T) {
 	waitUntilTrue(t, "stopped", func() bool { ts.frame(); return ts.ctrl.Snapshot().DebugState == app.DebugStopped })
 	ts.press(key.NameF10, 0)
 	ts.frame()
-	if got := ts.dbg.nexts.Load(); got != 1 {
-		t.Fatalf("F10 under jetbrains stepped over (nexts=%d), want it unbound", got)
-	}
+	got := ts.dbg.nexts.Load()
+	require.Equal(t, int32(1), got, "F10 under jetbrains stepped over (nexts=%d), want it unbound", got)
 	ts.press(key.NameF8, 0)
 	waitUntilTrue(t, "F8 step over under jetbrains", func() bool { ts.frame(); return ts.dbg.nexts.Load() == 2 })
 
@@ -110,9 +107,8 @@ func TestGDBSingleKeysOnlyInPanels(t *testing.T) {
 	waitUntilTrue(t, "stopped", func() bool { ts.frame(); return ts.ctrl.Snapshot().DebugState == app.DebugStopped })
 	ts.press("F", 0) // no caller frame: the disabled reason is logged, StepOut is not called
 	ts.frame()
-	if got := ts.dbg.stepOuts.Load(); got != 0 {
-		t.Errorf("F stepOuts = %d, want 0 while Step Out is disabled", got)
-	}
+	got := ts.dbg.stepOuts.Load()
+	assert.Zero(t, got, "F stepOuts = %d, want 0 while Step Out is disabled", got)
 	ts.press("C", 0)
 	waitUntilTrue(t, "C continues", func() bool { ts.frame(); return ts.dbg.continues.Load() == 1 })
 
@@ -134,16 +130,13 @@ func TestGDBSingleKeysOnlyInPanels(t *testing.T) {
 		"findInput":    &s.findBar.findInput,
 	} {
 		ts.focus(tag)
-		if !ts.focused(tag) {
-			t.Fatalf("%s: focus did not move", name)
-		}
+		require.True(t, ts.focused(tag), "%s: focus did not move", name)
 		for _, k := range []key.Name{"I", "O", "C", "F"} {
 			ts.press(k, 0)
 		}
 		ts.frame()
-		if after := counters(); after != before {
-			t.Errorf("%s: letters dispatched debugger commands: %v -> %v", name, before, after)
-		}
+		after := counters()
+		assert.Equal(t, before, after, "%s: letters dispatched debugger commands: %v -> %v", name, before, after)
 	}
 }
 
@@ -157,9 +150,7 @@ func TestSettingsSelectsKeymapPreset(t *testing.T) {
 	for _, want := range []string{config.KeymapJetBrains, config.KeymapGDB, config.KeymapVSCode} {
 		ts.clickLabel(config.KeymapPresetName(cur), 0)
 		ts.clickAt(center(ts.lastBounds(config.KeymapPresetName(want))))
-		if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != want {
-			t.Fatalf("preset after choosing %q = %q", want, got)
-		}
+		require.Equal(t, want, ts.ctrl.Snapshot().Config.KeymapPreset, "preset after choosing")
 		cur = want
 	}
 }
@@ -169,16 +160,12 @@ func TestCtrlEnterRunsThroughLineWithoutEditing(t *testing.T) {
 	s := ts.shell
 	before := s.editor.Text()
 	ts.focus(s.editor)
-	if !ts.focused(s.editor) {
-		t.Fatal("editor did not gain focus")
-	}
+	require.True(t, ts.focused(s.editor), "editor did not gain focus")
 
 	ts.press(key.NameReturn, key.ModCtrl)
 	waitUntilTrue(t, "debug session started", func() bool {
 		ts.frame()
 		return ts.dbg.starts.Load() == 1
 	})
-	if got := s.editor.Text(); got != before {
-		t.Fatalf("editor text changed after Ctrl+Enter:\ngot:\n%s\nwant:\n%s", got, before)
-	}
+	require.Equal(t, before, s.editor.Text(), "editor text changed after Ctrl+Enter")
 }

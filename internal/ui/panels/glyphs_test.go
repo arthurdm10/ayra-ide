@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
@@ -23,9 +24,7 @@ func TestSymbolsAreInBuiltInFonts(t *testing.T) {
 	var fonts []*sfnt.Font
 	for _, ttf := range [][]byte{gomono.TTF, gomonobold.TTF, goregular.TTF, gobold.TTF} {
 		f, err := sfnt.Parse(ttf)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		fonts = append(fonts, f)
 	}
 	var buf sfnt.Buffer
@@ -41,18 +40,14 @@ func TestSymbolsAreInBuiltInFonts(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, dir := range []string{".", "../components"} {
 		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, e := range entries {
 			name := e.Name()
 			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
 			file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			ast.Inspect(file, func(n ast.Node) bool {
 				lit, ok := n.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {

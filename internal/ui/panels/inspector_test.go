@@ -15,6 +15,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
@@ -87,11 +89,9 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 		Flags:     []debug.FlagEntry{{Name: "ZF", Set: true, Changed: true}},
 	}, app.RegFmtHex)
 	shell.copyText(gtx, "registers", regText)
-	if !slices.ContainsFunc(ctrl.Snapshot().Logs, func(ln string) bool {
+	require.True(t, slices.ContainsFunc(ctrl.Snapshot().Logs, func(ln string) bool {
 		return strings.Contains(ln, "[copy] copied registers")
-	}) {
-		t.Fatalf("expected [copy] log entry, got %v", ctrl.Snapshot().Logs)
-	}
+	}), "expected [copy] log entry, got %v", ctrl.Snapshot().Logs)
 
 	// Switch console to (gdb) mode and submit a command.
 	shell.gdbConsoleMode = true
@@ -99,16 +99,12 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 	router.Queue(key.Event{Name: key.NameReturn, State: key.Press})
 	frame()
 
-	if err := ctrl.SendGDBCommand("info registers"); err != nil {
-		t.Fatalf("SendGDBCommand: %v", err)
-	}
+	require.NoError(t, ctrl.SendGDBCommand("info registers"), "SendGDBCommand")
 	deadline = time.Now().Add(2 * time.Second)
 	for !slices.Contains(ctrl.Snapshot().Logs, "(gdb) info registers") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !slices.Contains(ctrl.Snapshot().Logs, "(gdb) info registers") {
-		t.Fatalf("expected '(gdb) info registers' echo in logs, got %v", ctrl.Snapshot().Logs)
-	}
+	require.Contains(t, ctrl.Snapshot().Logs, "(gdb) info registers", "expected '(gdb) info registers' echo in logs")
 
 	// Render Memory tab with gaps & grouping options.
 	shell.activeInspectorTab = inspectorTabMemory
@@ -193,28 +189,22 @@ func TestLiveDisasmRowsStayOneLine(t *testing.T) {
 	var router input.Router
 	var ops op.Ops
 	shell.layoutDisasm(newTestLayoutContext(&ops, &router, 330, 400), snap)
-	if n := shell.disasmList.Position.Count; n < 12 {
-		t.Fatalf("%d rows fit in 400 px: their text wraps", n)
-	}
+	n := shell.disasmList.Position.Count
+	require.GreaterOrEqual(t, n, 12, "%d rows fit in 400 px: their text wraps", n)
 }
 
 func TestRegisterColumns(t *testing.T) {
 	for v, want := range map[uint64]string{0: "00000000", 0x1ff: "00000001 11111111"} {
-		if got := regColumnText(regColumnBin, v); got != want {
-			t.Errorf("BIN column of %#x = %q, want %q", v, got, want)
-		}
+		assert.Equal(t, want, regColumnText(regColumnBin, v), "BIN column of %#x", v)
 	}
 
 	ts := newTestShell(t, nil)
 	c := &ts.shell.regCols
 	check := func(step string, order [3]int, modes ...app.RegisterFormat) {
 		t.Helper()
-		if c.order != order {
-			t.Errorf("%s: order = %v, want %v", step, c.order, order)
-		}
-		if got := c.copyModes(); !slices.Equal(got, modes) {
-			t.Errorf("%s: copy modes = %v, want %v", step, got, modes)
-		}
+		assert.Equal(t, order, c.order, "%s: order", step)
+		got := c.copyModes()
+		assert.True(t, slices.Equal(got, modes), "%s: copy modes = %v, want %v", step, got, modes)
 	}
 	click := func(col int) {
 		c.btns[col].Click()

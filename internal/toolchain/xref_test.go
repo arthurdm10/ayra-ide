@@ -4,10 +4,13 @@ package toolchain
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // xrefSrc: f is called twice, jumped to once and its address taken once.
@@ -34,7 +37,7 @@ func indexOf(t *testing.T, d *Disassembly, prefix string, n int) int {
 			n--
 		}
 	}
-	t.Fatalf("no instruction %q in %+v", prefix, d.Insns)
+	require.FailNow(t, fmt.Sprintf("no instruction %q in %+v", prefix, d.Insns))
 	return 0
 }
 
@@ -47,17 +50,12 @@ func TestXrefs(t *testing.T) {
 		{indexOf(t, d, "lea", 0), XrefData},
 		{indexOf(t, d, "jmp", 0), XrefJump},
 	}
-	if got := d.XrefsTo(f.Addr, f.Section); !slices.Equal(got, want) {
-		t.Fatalf("XrefsTo(f) = %v, want %v", got, want)
-	}
+	got := d.XrefsTo(f.Addr, f.Section)
+	require.True(t, slices.Equal(got, want), "XrefsTo(f) = %v, want %v", got, want)
 	// A linked file has one address space: the section does not matter.
-	if got := d.XrefsTo(f.Addr, 7); len(got) != len(want) {
-		t.Fatalf("XrefsTo with another section = %v", got)
-	}
+	require.Len(t, d.XrefsTo(f.Addr, 7), len(want), "XrefsTo with another section")
 	for _, addr := range []uint64{0, f.Addr + 1, ^uint64(0)} {
-		if got := d.XrefsTo(addr, 0); len(got) != 0 {
-			t.Errorf("XrefsTo(0x%x) = %v", addr, got)
-		}
+		assert.Empty(t, d.XrefsTo(addr, 0), "XrefsTo(0x%x)", addr)
 	}
 }
 
@@ -69,9 +67,8 @@ func TestXrefsObjectSections(t *testing.T) {
 		section int32
 		from    int
 	}{{a.Section, indexOf(t, d, "jmp", 0)}, {b.Section, indexOf(t, d, "jmp", 1)}} {
-		if got := d.XrefsTo(0, tt.section); !slices.Equal(got, []Xref{{tt.from, XrefJump}}) {
-			t.Errorf("XrefsTo(0, %d) = %v, want from %d", tt.section, got, tt.from)
-		}
+		got := d.XrefsTo(0, tt.section)
+		assert.Equal(t, []Xref{{tt.from, XrefJump}}, got, "XrefsTo(0, %d) = %v, want from %d", tt.section, got, tt.from)
 	}
 }
 
@@ -89,9 +86,7 @@ f:
 func search(t *testing.T, d *Disassembly, query string, limit int) []int {
 	t.Helper()
 	hits, _, err := d.Search(t.Context(), query, limit)
-	if err != nil {
-		t.Fatalf("Search(%q): %v", query, err)
-	}
+	require.NoError(t, err, "Search(%q)", query)
 	return hits
 }
 
@@ -106,16 +101,15 @@ func TestSearchText(t *testing.T) {
 		"zzz":          nil,
 		"   ":          nil,
 	} {
-		if got := search(t, d, query, 10); !slices.Equal(got, want) {
-			t.Errorf("Search(%q) = %v, want %v", query, got, want)
-		}
+		got := search(t, d, query, 10)
+		assert.True(t, slices.Equal(got, want), "Search(%q) = %v, want %v", query, got, want)
 	}
 	for limit, more := range map[int]bool{len(d.Insns) - 1: true, len(d.Insns): false} {
 		// "??" matches every instruction.
 		hits, got, err := d.Search(t.Context(), "hex:??", limit)
-		if err != nil || got != more || len(hits) != limit {
-			t.Errorf("limit %d: %d hits, more=%v, err=%v", limit, len(hits), got, err)
-		}
+		assert.NoError(t, err)
+		assert.Equal(t, more, got)
+		assert.Len(t, hits, limit)
 	}
 }
 
@@ -130,20 +124,16 @@ func TestSearchBytes(t *testing.T) {
 		"hex:05 c3 00":    nil,
 		"hex:":            nil,
 	} {
-		if got := search(t, d, query, 10); !slices.Equal(got, want) {
-			t.Errorf("Search(%q) = %v, want %v", query, got, want)
-		}
+		got := search(t, d, query, 10)
+		assert.True(t, slices.Equal(got, want), "Search(%q) = %v, want %v", query, got, want)
 	}
 	for _, query := range []string{"hex:0f 0", "hex:zz", "hex:?f"} {
-		if _, _, err := d.Search(t.Context(), query, 10); err == nil {
-			t.Errorf("Search(%q): no error", query)
-		}
+		_, _, err := d.Search(t.Context(), query, 10)
+		assert.Error(t, err, "Search(%q): no error", query)
 	}
 	// Bytes of different sections are not adjacent, whatever their addresses.
 	o := disasm(t, buildObject(t, "\tnop\n.section .text2,\"ax\"\n\tret\n"), DisasmOptions{})
-	if got := search(t, o, "hex:90 c3", 10); len(got) != 0 {
-		t.Errorf("matched across sections: %v", got)
-	}
+	assert.Empty(t, search(t, o, "hex:90 c3", 10), "matched across sections")
 }
 
 func TestSearchCancelled(t *testing.T) {
@@ -151,8 +141,7 @@ func TestSearchCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, query := range []string{"ret", "hex:c3"} {
-		if _, _, err := d.Search(ctx, query, 10); !errors.Is(err, context.Canceled) {
-			t.Errorf("Search(%q) err = %v", query, err)
-		}
+		_, _, err := d.Search(ctx, query, 10)
+		assert.ErrorIs(t, err, context.Canceled, "Search(%q) err", query)
 	}
 }

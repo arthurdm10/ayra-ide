@@ -9,15 +9,15 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/unit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHistoryTabAndReverseCommands(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.shell.activeInspectorTab = inspectorTabHistory
 	ts.frame()
-	if ts.shell.activeInspectorTab != inspectorTabHistory {
-		t.Fatal("History tab did not stay active")
-	}
+	require.Equal(t, inspectorTabHistory, ts.shell.activeInspectorTab, "History tab did not stay active")
 	for _, id := range []app.CommandID{
 		app.CmdToggleRecord, app.CmdReverseStepInto, app.CmdReverseStepOver,
 		app.CmdReverseContinue, app.CmdHistoryBack, app.CmdHistoryForward,
@@ -57,47 +57,32 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	cursor := func() int { return ts.ctrl.Snapshot().HistoryCursor }
 
 	run(app.CmdHistoryBack)
-	if cursor() != 1 {
-		t.Fatalf("after CmdHistoryBack cursor = %d, want 1", cursor())
-	}
+	require.Equal(t, 1, cursor(), "after CmdHistoryBack cursor")
 	run(app.CmdHistoryBack)
 	run(app.CmdHistoryForward)
-	if cursor() != 1 {
-		t.Fatalf("after Back, Back, Forward cursor = %d, want 1", cursor())
-	}
+	require.Equal(t, 1, cursor(), "after Back, Back, Forward cursor")
 	run(app.CmdHistoryLive)
-	if cursor() != -1 {
-		t.Fatalf("after CmdHistoryLive cursor = %d, want -1", cursor())
-	}
+	require.Equal(t, -1, cursor(), "after CmdHistoryLive cursor")
 
 	s.activeInspectorTab = inspectorTabHistory
 	ts.frame()
 	s.btnHistPrev.Click()
 	ts.frame()
-	if cursor() != 1 {
-		t.Fatalf("◀ button: cursor = %d, want 1", cursor())
-	}
+	require.Equal(t, 1, cursor(), "◀ button: cursor")
 	s.btnHistLive.Click()
 	ts.frame()
-	if cursor() != -1 {
-		t.Fatalf("Live button: cursor = %d, want -1", cursor())
-	}
+	require.Equal(t, -1, cursor(), "Live button: cursor")
 
 	run(app.CmdFocusHistory)
-	if s.activeInspectorTab != inspectorTabHistory {
-		t.Fatalf("CmdFocusHistory tab = %v", s.activeInspectorTab)
-	}
+	require.Equal(t, inspectorTabHistory, s.activeInspectorTab, "CmdFocusHistory tab")
 	run(app.CmdFocusVMMap)
-	if s.activeInspectorTab != inspectorTabVMMap {
-		t.Fatalf("CmdFocusVMMap tab = %v", s.activeInspectorTab)
-	}
+	require.Equal(t, inspectorTabVMMap, s.activeInspectorTab, "CmdFocusVMMap tab")
 
 	// Recording off: the reverse commands refuse and never reach the engine.
 	run(app.CmdReverseStepInto)
 	time.Sleep(50 * time.Millisecond)
-	if n := ts.dbg.steps.Load(); n != 0 {
-		t.Fatalf("reverse step reached the engine %d times with recording off", n)
-	}
+	n := ts.dbg.steps.Load()
+	require.Zero(t, n, "reverse step reached the engine %d times with recording off", n)
 	// Recording on: ←Step, ←Next and ←Cont each call their engine method.
 	pushStop(t, ts, debug.Snapshot{Line: 4, RIP: 0x401003, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 4)
 	run(app.CmdReverseStepInto)
@@ -145,9 +130,8 @@ func TestInspectorTabBarStaysOneRowWhenNarrow(t *testing.T) {
 		ts.ops.Reset()
 		gtx := newTestLayoutContext(&ts.ops, &ts.router, w, 800)
 		dims := ts.shell.layoutInspectorTabBar(gtx, ts.ctrl.Snapshot())
-		if limit := gtx.Dp(unit.Dp(48)); dims.Size.Y > limit {
-			t.Errorf("width %d: tab bar is %dpx tall, want one row (<= %d)", w, dims.Size.Y, limit)
-		}
+		limit := gtx.Dp(unit.Dp(48))
+		assert.LessOrEqual(t, dims.Size.Y, limit, "width %d: tab bar is %dpx tall, want one row (<= %d)", w, dims.Size.Y, limit)
 	}
 }
 
@@ -163,8 +147,6 @@ func TestRecordStatusTextReplay(t *testing.T) {
 		{start, "Start of the recording"},
 		{end, "End of the recording: step backward, or restart to record a new run"},
 	} {
-		if got := recordStatusText(tt.rec); got != tt.want {
-			t.Errorf("recordStatusText(%+v) = %q, want %q", tt.rec, got, tt.want)
-		}
+		assert.Equal(t, tt.want, recordStatusText(tt.rec), "recordStatusText(%+v)", tt.rec)
 	}
 }

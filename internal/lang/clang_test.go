@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/lang"
 )
 
@@ -135,16 +138,15 @@ f:
 			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": defs + tt.insn + "\nlate = . - f\n"}, nil, "clang")
 			got := idx.ClangMemoryConstants("main.s")
 			if tt.want == "" {
-				if len(got) != 0 {
-					t.Fatalf("got %+v, want no warning", got)
-				}
+				require.Empty(t, got, "got %+v, want no warning", got)
 				return
 			}
 			col := strings.LastIndex(tt.insn, tt.want) + 1
-			if len(got) != 1 || got[0].Line != 18 || got[0].Col != col || got[0].DocID != "main.s" ||
-				!strings.Contains(got[0].Message, "`"+tt.want+"`") {
-				t.Fatalf("got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
-			}
+			require.Len(t, got, 1, "got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
+			require.Equal(t, 18, got[0].Line, "got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
+			require.Equal(t, col, got[0].Col, "got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
+			require.Equal(t, "main.s", got[0].DocID, "got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
+			require.Contains(t, got[0].Message, "`"+tt.want+"`", "got %+v, want one warning at 18:%d about `%s`", got, col, tt.want)
 		})
 	}
 }
@@ -158,16 +160,11 @@ func TestClangMemoryConstantsAcrossIncludes(t *testing.T) {
 	var got []string
 	for _, m := range idx.ClangMemoryConstants("main.s") {
 		got = append(got, m.DocID)
-		if m.Line != 4 {
-			t.Errorf("warning at line %d, want 4", m.Line)
-		}
+		assert.Equal(t, 4, m.Line, "warning at line")
 	}
-	if want := []string{"lib.s", "main.s"}; !slices.Equal(got, want) {
-		t.Fatalf("warnings in %v, want %v", got, want)
-	}
-	if got := idx.ClangMemoryConstants("none.s"); got != nil {
-		t.Fatalf("unknown document: got %+v", got)
-	}
+	want := []string{"lib.s", "main.s"}
+	require.True(t, slices.Equal(got, want), "warnings in %v, want %v", got, want)
+	require.Nil(t, idx.ClangMemoryConstants("none.s"), "unknown document")
 }
 
 // TestClangMemoryConstantsAdvice: each suggestion was checked to assemble to
@@ -211,9 +208,9 @@ func TestClangMemoryConstantsAdvice(t *testing.T) {
 			t.Parallel()
 			src := ".intel_syntax noprefix\nmsg: .ascii \"abcd\"\nlen = . - msg\n" + tt.insn + "\n"
 			got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang").ClangMemoryConstants("main.s")
-			if len(got) != 1 || got[0].Line != 4 || !strings.Contains(got[0].Message, tt.want) {
-				t.Fatalf("got %+v, want one warning containing %q", got, tt.want)
-			}
+			require.Len(t, got, 1)
+			require.Equal(t, 4, got[0].Line)
+			require.Contains(t, got[0].Message, tt.want)
 		})
 	}
 }
@@ -292,9 +289,7 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 			for _, m := range idx.ClangMemoryConstants("main.s") {
 				got = append(got, fmt.Sprintf("%d:%d", m.Line-1, m.Col))
 			}
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("warnings at %v, want %v", got, tt.want)
-			}
+			require.True(t, slices.Equal(got, tt.want), "warnings at %v, want %v", got, tt.want)
 		})
 	}
 }
@@ -306,13 +301,14 @@ func TestClangMemoryConstantsMacroPlaces(t *testing.T) {
 		"lib.s":  ".macro own\n mov rdx, len\n.endm\n.macro load x\n mov rdx, \\x\n.endm\n",
 	}, nil, "clang")
 	got := idx.ClangMemoryConstants("main.s")
-	if len(got) != 2 || got[0].DocID != "lib.s" || got[0].Line != 2 || got[1].DocID != "main.s" || got[1].Line != 6 {
-		t.Fatalf("got %+v, want lib.s:2 and main.s:6", got)
-	}
+	require.Len(t, got, 2)
+	require.Equal(t, "lib.s", got[0].DocID)
+	require.Equal(t, 2, got[0].Line)
+	require.Equal(t, "main.s", got[1].DocID)
+	require.Equal(t, 6, got[1].Line)
 	// Quotes around `OFFSET len` would be lost on the way to a nested macro.
-	if want := "`mov rax, OFFSET len`"; !strings.Contains(got[1].Message, want) {
-		t.Errorf("message %q, want it to suggest %s", got[1].Message, want)
-	}
+	want := "`mov rax, OFFSET len`"
+	assert.Contains(t, got[1].Message, want, "message %q, want it to suggest %s", got[1].Message, want)
 }
 
 // TestClangMemoryConstantsMacroBound: macros that double at each level must
@@ -334,7 +330,7 @@ func TestClangMemoryConstantsMacroBound(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("still running after 5s")
+		require.FailNow(t, "still running after 5s")
 	}
 }
 
@@ -360,9 +356,8 @@ func TestClangMemoryConstantsMacroArgumentBound(t *testing.T) {
 			}
 			fmt.Fprintf(&src, ".macro m%d x\n \\x\n.endm\nm0 nop\nw\n", tt.depth-1)
 			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil, "clang")
-			if got := idx.ClangMemoryConstants("main.s"); len(got) != 0 {
-				t.Fatalf("got %+v, want the scan to have stopped reading macros", got)
-			}
+			got := idx.ClangMemoryConstants("main.s")
+			require.Empty(t, got, "got %+v, want the scan to have stopped reading macros", got)
 		})
 	}
 }
@@ -377,9 +372,9 @@ func TestClangMemoryConstantsIncludesOnOneLine(t *testing.T) {
 		"intel.s": " mov rdx, len\n",
 	}, nil, "clang")
 	got := idx.ClangMemoryConstants("main.s")
-	if len(got) != 1 || got[0].DocID != "intel.s" || got[0].Line != 1 {
-		t.Fatalf("got %+v, want one warning at intel.s:1", got)
-	}
+	require.Len(t, got, 1)
+	require.Equal(t, "intel.s", got[0].DocID)
+	require.Equal(t, 1, got[0].Line)
 }
 
 // TestClangMemoryConstantsAfterMacroBound: reaching the bound inside a macro
@@ -394,8 +389,8 @@ func TestClangMemoryConstantsAfterMacroBound(t *testing.T) {
 		}
 		fmt.Fprintf(&src, ".macro m%d\n.macro inner\n nop\n.endm\n.endm\nm0\nmov rdx, len\n", macros-1)
 		got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil, "clang").ClangMemoryConstants("main.s")
-		if want := strings.Count(src.String(), "\n"); len(got) != 1 || got[0].Line != want {
-			t.Errorf("%d macros: got %+v, want one warning at line %d", macros, got, want)
+		if assert.Len(t, got, 1, "%d macros", macros) {
+			assert.Equal(t, strings.Count(src.String(), "\n"), got[0].Line, "%d macros", macros)
 		}
 	}
 }
@@ -407,9 +402,8 @@ func TestClangMemoryConstantsMacroAddressAdvice(t *testing.T) {
 	t.Parallel()
 	const src = ".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.macro m a\n mov al, [rbp-\\a]\n.endm\nm len\n"
 	got := lang.BuildWorkspaceIndex(map[string]string{"main.s": src}, nil, "clang").ClangMemoryConstants("main.s")
-	if len(got) != 1 || got[0].Line != 7 ||
-		!strings.Contains(got[0].Message, "`len` in an address inside this macro") ||
-		!strings.Contains(got[0].Message, "in the macro, give the whole value its own name first, such as `n = -\\x` for a parameter `x`, and add that.") {
-		t.Fatalf("got %+v, want a warning at line 7 about the macro", got)
-	}
+	require.Len(t, got, 1)
+	require.Equal(t, 7, got[0].Line)
+	require.Contains(t, got[0].Message, "`len` in an address inside this macro")
+	require.Contains(t, got[0].Message, "in the macro, give the whole value its own name first, such as `n = -\\x` for a parameter `x`, and add that.")
 }

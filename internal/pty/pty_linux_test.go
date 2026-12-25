@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func openPair(t *testing.T) (master, slave io.ReadWriteCloser, name string) {
 	t.Helper()
 	m, s, err := Open()
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	require.NoError(t, err, "Open")
 	t.Cleanup(func() {
 		_ = s.Close()
 		_ = m.Close()
@@ -22,12 +22,9 @@ func openPair(t *testing.T) (master, slave io.ReadWriteCloser, name string) {
 
 func TestOpenRoundTrip(t *testing.T) {
 	m, s, name := openPair(t)
-	if !strings.HasPrefix(name, "/dev/pts/") {
-		t.Fatalf("slave name = %q, want /dev/pts/N", name)
-	}
-	if _, err := s.Write([]byte("hi\n")); err != nil {
-		t.Fatalf("slave write: %v", err)
-	}
+	require.True(t, strings.HasPrefix(name, "/dev/pts/"), "slave name = %q, want /dev/pts/N", name)
+	_, err := s.Write([]byte("hi\n"))
+	require.NoError(t, err, "slave write")
 
 	got := make(chan string, 1)
 	go func() {
@@ -44,11 +41,9 @@ func TestOpenRoundTrip(t *testing.T) {
 	}()
 	select {
 	case out := <-got:
-		if out != "hi\r\n" {
-			t.Fatalf("master read %q, want %q", out, "hi\r\n")
-		}
+		require.Equal(t, "hi\r\n", out, "master read")
 	case <-time.After(2 * time.Second):
-		t.Fatal("master read timed out")
+		require.FailNow(t, "master read timed out")
 	}
 }
 
@@ -63,10 +58,8 @@ func TestCloseUnblocksRead(t *testing.T) {
 	_ = m.Close()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("read after Close returned no error")
-		}
+		require.Error(t, err, "read after Close returned no error")
 	case <-time.After(time.Second):
-		t.Fatal("master.Close did not unblock a pending Read within 1s")
+		require.FailNow(t, "master.Close did not unblock a pending Read within 1s")
 	}
 }

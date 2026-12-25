@@ -10,6 +10,8 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // liveMain is liveShell with the panel in the main panel.
@@ -49,16 +51,15 @@ func TestDisasmFrontNeverTouchesSource(t *testing.T) {
 			}, sourceOnly...) {
 				ts.command(id)
 				snap := ts.ctrl.Snapshot()
-				if at, _ := s.editor.Selection(); s.editor.Text() != text || snap.ActiveContent != text || at != caret {
-					t.Errorf("%s changed the source or its caret", id)
-				}
+				at, _ := s.editor.Selection()
+				assert.Equal(t, text, s.editor.Text(), "%s changed the source or its caret", id)
+				assert.Equal(t, text, snap.ActiveContent, "%s changed the source or its caret", id)
+				assert.Equal(t, caret, at, "%s changed the source or its caret", id)
 				if len(snap.Breakpoints) != 0 || s.bpDialog.IsOpen() || s.findBar.Open() || s.explorerPromptOpen() || snap.RefVersion != refs {
 					t.Errorf("%s acted on the source: breakpoints %v, dialog %v, find bar %v, prompt %v", id,
 						snap.Breakpoints, s.bpDialog.IsOpen(), s.findBar.Open(), s.explorerPromptOpen())
 				}
-				if !s.disasmFront {
-					t.Fatalf("%s brought the source to the front", id)
-				}
+				require.True(t, s.disasmFront, "%s brought the source to the front", id)
 				if name == "live" && snap.DebugState != app.DebugStopped { // Run to Cursor resumed it
 					pushStop(t, ts, liveSnap(0x401005), len(snap.History)+1)
 					ts.frame()
@@ -74,9 +75,8 @@ func TestStaticCommandsUseSelection(t *testing.T) {
 	ts.ctrl.SelectInsn(3)
 	ts.frame()
 	ts.press(key.NameF9, 0)
-	if bps := ts.ctrl.Snapshot().BinaryBreakpoints; !slices.Equal(bps, []uint64{insns[3].Addr}) {
-		t.Fatalf("F9 set %x, want 0x%x", bps, insns[3].Addr)
-	}
+	bps := ts.ctrl.Snapshot().BinaryBreakpoints
+	require.Equal(t, []uint64{insns[3].Addr}, bps, "F9 set %x, want 0x%x", bps, insns[3].Addr)
 	startBinary(t, ts, insns[0].Addr)
 	ts.ctrl.SelectInsn(3)
 	ts.command(app.CmdRunToCursor)
@@ -122,15 +122,11 @@ func TestLiveCommandsUseSelection(t *testing.T) {
 	ts := liveMain(t)
 	ts.press(key.NameF9, 0) // right after the stop: the current instruction
 	ts.frame()
-	if bps := ts.ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Equal(bps, []uint64{0x401005}) {
-		t.Fatalf("breakpoints %x", bps)
-	}
+	require.Equal(t, []uint64{0x401005}, ts.ctrl.Snapshot().Debug.BreakpointAddrs, "breakpoints")
 	selectLive(t, ts, 0x401007)
 	ts.press(key.NameF9, 0)
 	ts.frame()
-	if bps := ts.ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Contains(bps, 0x401007) {
-		t.Fatalf("breakpoints %x", bps)
-	}
+	require.Contains(t, ts.ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401007), "breakpoints")
 	ts.command(app.CmdRunToCursor)
 	waitUntilTrue(t, "run to the selection", func() bool { return ts.dbg.ranTo.Load() == 0x401007 })
 	pushStop(t, ts, liveSnap(0x401007), len(ts.ctrl.Snapshot().History)+1)
@@ -158,9 +154,7 @@ func TestDisasmCommandMessages(t *testing.T) {
 	want := func(t *testing.T, ts *testShell, id app.CommandID, msg string) {
 		t.Helper()
 		ts.command(id)
-		if got := ts.lastLog(); got != msg {
-			t.Errorf("%s: %q, want %q", id, got, msg)
-		}
+		assert.Equal(t, msg, ts.lastLog(), "%s", id)
 	}
 	ts := mainDisasm(t)
 	for _, id := range sourceOnly {
@@ -184,9 +178,7 @@ func TestBreakpointInBuildListing(t *testing.T) {
 	snap := ts.ctrl.Snapshot()
 	snap.Analysis.Opened, snap.Analysis.Selected = false, 3
 	ts.shell.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdToggleBreakpoint, snap)
-	if got := ts.lastLog(); got != "[disasm] open the binary to set breakpoints in its listing" {
-		t.Fatalf("log %q", got)
-	}
+	require.Equal(t, "[disasm] open the binary to set breakpoints in its listing", ts.lastLog(), "log")
 }
 
 func TestCopyWithMainDisasm(t *testing.T) {
@@ -198,9 +190,7 @@ func TestCopyWithMainDisasm(t *testing.T) {
 	ts.frame()
 	copied := func(what, how string) {
 		t.Helper()
-		if got := ts.lastLog(); got != "[copy] copied "+what+" to clipboard" {
-			t.Errorf("%s: %q", how, got)
-		}
+		assert.Equal(t, "[copy] copied "+what+" to clipboard", ts.lastLog(), "%s", how)
 		ts.ctrl.AppendLog("-")
 	}
 	ts.command(app.CmdCopyPanel)
@@ -222,12 +212,8 @@ func TestStatusBarHidesCaret(t *testing.T) {
 	shown := func() bool {
 		return slices.ContainsFunc(labels(&ts.router), func(l string) bool { return strings.HasPrefix(l, "Ln ") })
 	}
-	if shown() {
-		t.Error("the caret of the hidden source is shown")
-	}
+	assert.False(t, shown(), "the caret of the hidden source is shown")
 	ts.shell.disasmFront = false
 	ts.frame()
-	if !shown() {
-		t.Error("the caret is not shown with the source in front")
-	}
+	assert.True(t, shown(), "the caret is not shown with the source in front")
 }

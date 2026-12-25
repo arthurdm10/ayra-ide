@@ -9,6 +9,8 @@ import (
 	"asm-ide/internal/debug"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // liveSnap is a stop at rip inside a window of 40 one-byte instructions from 0x401000.
@@ -34,12 +36,8 @@ func wantLive(t *testing.T, ts *testShell, addr uint64) {
 	t.Helper()
 	snap := ts.ctrl.Snapshot()
 	i, ok := ts.shell.liveSelected(snap)
-	if !ok {
-		t.Fatalf("nothing selected, want 0x%x", addr)
-	}
-	if got := snap.Debug.Disasm[i].Address; got != addr {
-		t.Fatalf("selected 0x%x, want 0x%x", got, addr)
-	}
+	require.True(t, ok, "nothing selected, want 0x%x", addr)
+	require.Equal(t, addr, snap.Debug.Disasm[i].Address, "selected")
 }
 
 // selectLive clicks the row of addr.
@@ -71,9 +69,7 @@ func TestLiveSelectionByClickAndArrows(t *testing.T) {
 	ts := liveShell(t)
 	s := ts.shell
 	selectLive(t, ts, 0x401007)
-	if !ts.focused(&s.subFocus) {
-		t.Fatal("a row click does not focus the panel")
-	}
+	require.True(t, ts.focused(&s.subFocus), "a row click does not focus the panel")
 	ts.press(key.NameDownArrow, 0)
 	wantLive(t, ts, 0x401008)
 	ts.press(key.NameUpArrow, 0)
@@ -84,14 +80,11 @@ func TestLiveSelectionByClickAndArrows(t *testing.T) {
 	}
 	ts.frame()
 	wantLive(t, ts, 0x401027)
-	if pos := s.disasmList.Position; pos.First+pos.Count < 40 {
-		t.Fatalf("selection off screen: %+v", pos)
-	}
+	pos := s.disasmList.Position
+	require.GreaterOrEqual(t, pos.First+pos.Count, 40, "selection off screen: %+v", pos)
 	ts.press(key.NameReturn, 0)
 	wantLive(t, ts, 0x401027)
-	if st := ts.ctrl.Snapshot().DebugState; st != app.DebugStopped {
-		t.Fatalf("Enter changed the state to %v", st)
-	}
+	require.Equal(t, app.DebugStopped, ts.ctrl.Snapshot().DebugState, "Enter changed the state to")
 }
 
 func TestLiveSelectionFollowsEachStop(t *testing.T) {
@@ -113,9 +106,8 @@ func TestLiveSelectionSurvivesRefresh(t *testing.T) {
 
 	snap.Disasm = snap.Disasm[10:]
 	refreshStop(t, ts, snap)
-	if i, ok := ts.shell.liveSelected(ts.ctrl.Snapshot()); ok {
-		t.Fatalf("row %d selected after its address left the window", i)
-	}
+	i, ok := ts.shell.liveSelected(ts.ctrl.Snapshot())
+	require.False(t, ok, "row %d selected after its address left the window", i)
 }
 
 func TestLiveSelectionFollowsHistory(t *testing.T) {
@@ -140,24 +132,18 @@ func TestLiveRowButtonsSelectTheirRow(t *testing.T) {
 	ts.frame()
 	ts.frame()
 	wantLive(t, ts, 0x401003)
-	if bps := ts.ctrl.Snapshot().Debug.BreakpointAddrs; !slices.Contains(bps, 0x401003) {
-		t.Fatalf("breakpoints %x", bps)
-	}
+	require.Contains(t, ts.ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401003), "breakpoints")
 	s.disasmAddrRows[4].Click()
 	ts.frame()
 	ts.frame()
 	wantLive(t, ts, 0x401004)
-	if s.activeInspectorTab != inspectorTabMemory {
-		t.Fatalf("tab %d, want Memory", s.activeInspectorTab)
-	}
+	require.Equal(t, inspectorTabMemory, s.activeInspectorTab, "tab %d, want Memory", s.activeInspectorTab)
 }
 
 func TestLiveRowMarks(t *testing.T) {
 	ts := liveShell(t)
 	l := labels(&ts.router)
 	for _, want := range []string{"›", "Current instruction", fmt.Sprintf("0x%x  ", 0x401005)} {
-		if !slices.Contains(l, want) {
-			t.Errorf("no %q in %q", want, l)
-		}
+		assert.Contains(t, l, want, "no %q in %q", want, l)
 	}
 }

@@ -16,6 +16,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newTestContext(ops *op.Ops, router *input.Router, maxW, maxH int, pxPerDp float32) layout.Context {
@@ -57,9 +59,7 @@ func TestPrimitivesSmokeAcrossThemes(t *testing.T) {
 			t.Parallel()
 
 			th := resolveTestTheme(tc.id, 1.0)
-			if th.Palette.Dark != tc.wantDark {
-				t.Fatalf("theme %q Dark = %v, want %v", tc.id, th.Palette.Dark, tc.wantDark)
-			}
+			require.Equal(t, tc.wantDark, th.Palette.Dark, "theme %q Dark", tc.id)
 
 			var router input.Router
 			var ops op.Ops
@@ -73,38 +73,32 @@ func TestPrimitivesSmokeAcrossThemes(t *testing.T) {
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			hDims := HDivider(gtx, th.Palette.Border)
-			if hDims.Size.X != viewportW || hDims.Size.Y <= 0 {
-				t.Errorf("HDivider dims = %v, want (%d, >0)", hDims.Size, viewportW)
-			}
+			assert.Equal(t, viewportW, hDims.Size.X, "HDivider dims")
+			assert.Positive(t, hDims.Size.Y, "HDivider dims")
 
 			// VDivider
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			vDims := VDivider(gtx, th.Palette.Border)
-			if vDims.Size.X <= 0 || vDims.Size.Y != viewportH {
-				t.Errorf("VDivider dims = %v, want (>0, %d)", vDims.Size, viewportH)
-			}
+			assert.Positive(t, vDims.Size.X, "VDivider dims")
+			assert.Equal(t, viewportH, vDims.Size.Y, "VDivider dims")
 
 			// CompactButton (filled) — unfocused and focused
 			var btnFilled widget.Clickable
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			bfDims := CompactButton(gtx, th, config.SectionMenu, &btnFilled, "Run", th.Palette.Success, true)
-			if bfDims.Size.X <= 0 || bfDims.Size.Y <= 0 {
-				t.Errorf("CompactButton(filled) dims = %v, want non-zero", bfDims.Size)
-			}
+			assert.Positive(t, bfDims.Size.X, "CompactButton(filled) dims")
+			assert.Positive(t, bfDims.Size.Y, "CompactButton(filled) dims")
 			gtx.Execute(key.FocusCmd{Tag: &btnFilled})
 			router.Frame(&ops)
 
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
-			if !gtx.Focused(&btnFilled) {
-				t.Errorf("expected filled CompactButton to receive focus after FocusCmd")
-			}
+			assert.True(t, gtx.Focused(&btnFilled), "expected filled CompactButton to receive focus after FocusCmd")
 			bfFocusedDims := CompactButton(gtx, th, config.SectionMenu, &btnFilled, "Run", th.Palette.Success, true)
-			if bfFocusedDims.Size.X <= 0 || bfFocusedDims.Size.Y <= 0 {
-				t.Errorf("CompactButton(filled, focused) dims = %v, want non-zero", bfFocusedDims.Size)
-			}
+			assert.Positive(t, bfFocusedDims.Size.X, "CompactButton(filled, focused) dims")
+			assert.Positive(t, bfFocusedDims.Size.Y, "CompactButton(filled, focused) dims")
 			router.Frame(&ops)
 
 			// CompactButton (outlined)
@@ -112,58 +106,48 @@ func TestPrimitivesSmokeAcrossThemes(t *testing.T) {
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			boDims := CompactButton(gtx, th, config.SectionMenu, &btnOutlined, "Step", th.Palette.Accent, false)
-			if boDims.Size.X <= 0 || boDims.Size.Y <= 0 {
-				t.Errorf("CompactButton(outlined) dims = %v, want non-zero", boDims.Size)
-			}
+			assert.Positive(t, boDims.Size.X, "CompactButton(outlined) dims")
+			assert.Positive(t, boDims.Size.Y, "CompactButton(outlined) dims")
 			router.Frame(&ops)
 
 			// Pill
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			pillDims := Pill(gtx, th, config.SectionRegisters, "ZF", th.Palette.FlagOnBg, th.Palette.FlagOnFg)
-			if pillDims.Size.X <= 0 || pillDims.Size.Y <= 0 {
-				t.Errorf("Pill dims = %v, want non-zero", pillDims.Size)
-			}
+			assert.Positive(t, pillDims.Size.X)
+			assert.Positive(t, pillDims.Size.Y)
 
 			// PanelHeader (with and without subtitle)
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			hdrDims := PanelHeader(gtx, th, config.SectionRegisters, "REGISTERS", "x86-64")
-			if hdrDims.Size.X != viewportW || hdrDims.Size.Y <= 0 {
-				t.Errorf("PanelHeader(with subtitle) dims = %v, want (%d, >0)", hdrDims.Size, viewportW)
-			}
+			assert.Equal(t, viewportW, hdrDims.Size.X, "PanelHeader(with subtitle) dims")
+			assert.Positive(t, hdrDims.Size.Y, "PanelHeader(with subtitle) dims")
 
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 			hdrNoSubDims := PanelHeader(gtx, th, config.SectionConsole, "CONSOLE", "")
-			if hdrNoSubDims.Size.X != viewportW || hdrNoSubDims.Size.Y <= 0 {
-				t.Errorf("PanelHeader(empty subtitle) dims = %v, want (%d, >0)", hdrNoSubDims.Size, viewportW)
-			}
+			assert.Equal(t, viewportW, hdrNoSubDims.Size.X, "PanelHeader(empty subtitle) dims")
+			assert.Positive(t, hdrNoSubDims.Size.Y, "PanelHeader(empty subtitle) dims")
 
 			// TextField — unfocused (hint) and focused (with text)
 			var ed widget.Editor
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, 200, viewportH, 1.0)
 			tfHintDims := TextField(gtx, th, config.SectionConsole, &ed, "#7aa2f7")
-			if tfHintDims.Size.X <= 0 || tfHintDims.Size.Y <= 0 {
-				t.Errorf("TextField(hint) dims = %v, want non-zero", tfHintDims.Size)
-			}
-			if !ed.SingleLine {
-				t.Errorf("TextField did not enforce ed.SingleLine = true")
-			}
+			assert.Positive(t, tfHintDims.Size.X, "TextField(hint) dims")
+			assert.Positive(t, tfHintDims.Size.Y, "TextField(hint) dims")
+			assert.True(t, ed.SingleLine, "TextField did not enforce ed.SingleLine = true")
 			gtx.Execute(key.FocusCmd{Tag: &ed})
 			router.Frame(&ops)
 
 			ed.SetText("#ff9e64")
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, 200, viewportH, 1.0)
-			if !gtx.Focused(&ed) {
-				t.Errorf("expected TextField editor to receive focus after FocusCmd")
-			}
+			assert.True(t, gtx.Focused(&ed), "expected TextField editor to receive focus after FocusCmd")
 			tfFocusedDims := TextField(gtx, th, config.SectionConsole, &ed, "#7aa2f7")
-			if tfFocusedDims.Size.X <= 0 || tfFocusedDims.Size.Y <= 0 {
-				t.Errorf("TextField(focused) dims = %v, want non-zero", tfFocusedDims.Size)
-			}
+			assert.Positive(t, tfFocusedDims.Size.X, "TextField(focused) dims")
+			assert.Positive(t, tfFocusedDims.Size.Y, "TextField(focused) dims")
 			router.Frame(&ops)
 		})
 	}
@@ -182,16 +166,14 @@ func TestPanelHeaderFullWidthFlexAlignment(t *testing.T) {
 	ops.Reset()
 	gtx := newTestContext(&ops, &router, headerW, 100, 1.0)
 	fgDims := panelHeaderContent(gtx, th, config.SectionRegisters, "REGISTERS", "x86-64")
-	if fgDims.Size.X != headerW || fgDims.Size.Y <= 0 {
-		t.Fatalf("panelHeaderContent dims = %v, want (%d, >0)", fgDims.Size, headerW)
-	}
+	require.Equal(t, headerW, fgDims.Size.X, "panelHeaderContent dims")
+	require.Positive(t, fgDims.Size.Y, "panelHeaderContent dims")
 
 	ops.Reset()
 	gtx = newTestContext(&ops, &router, headerW, 100, 1.0)
 	fgNoSubDims := panelHeaderContent(gtx, th, config.SectionConsole, "CONSOLE", "")
-	if fgNoSubDims.Size.X != headerW || fgNoSubDims.Size.Y <= 0 {
-		t.Fatalf("panelHeaderContent(no subtitle) dims = %v, want (%d, >0)", fgNoSubDims.Size, headerW)
-	}
+	require.Equal(t, headerW, fgNoSubDims.Size.X, "panelHeaderContent(no subtitle) dims")
+	require.Positive(t, fgNoSubDims.Size.Y, "panelHeaderContent(no subtitle) dims")
 }
 
 func TestCompactButtonHoverAndClick(t *testing.T) {
@@ -210,9 +192,8 @@ func TestCompactButtonHoverAndClick(t *testing.T) {
 			ops.Reset()
 			gtx := newTestContext(&ops, &router, 400, 200, 1.0)
 			dims := CompactButton(gtx, th, config.SectionMenu, &btn, "Debug", th.Palette.Accent, false)
-			if dims.Size.X <= 0 || dims.Size.Y <= 0 {
-				t.Fatalf("CompactButton dims = %v, want non-zero", dims.Size)
-			}
+			require.Positive(t, dims.Size.X, "CompactButton dims")
+			require.Positive(t, dims.Size.Y, "CompactButton dims")
 			router.Frame(&ops)
 
 			center := f32.Pt(float32(dims.Size.X)/2, float32(dims.Size.Y)/2)
@@ -226,9 +207,7 @@ func TestCompactButtonHoverAndClick(t *testing.T) {
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, 400, 200, 1.0)
 			_ = CompactButton(gtx, th, config.SectionMenu, &btn, "Debug", th.Palette.Accent, false)
-			if !btn.Hovered() {
-				t.Errorf("expected CompactButton to be hovered after pointer.Move inside bounds")
-			}
+			assert.True(t, btn.Hovered(), "expected CompactButton to be hovered after pointer.Move inside bounds")
 			router.Frame(&ops)
 
 			// Press and release to trigger a click.
@@ -247,9 +226,7 @@ func TestCompactButtonHoverAndClick(t *testing.T) {
 			)
 			ops.Reset()
 			gtx = newTestContext(&ops, &router, 400, 200, 1.0)
-			if !btn.Clicked(gtx) {
-				t.Errorf("expected CompactButton.Clicked(gtx) to return true after press+release")
-			}
+			assert.True(t, btn.Clicked(gtx), "expected CompactButton.Clicked(gtx) to return true after press+release")
 			_ = CompactButton(gtx, th, config.SectionMenu, &btn, "Debug", th.Palette.Accent, false)
 			router.Frame(&ops)
 		})
@@ -272,15 +249,10 @@ func TestTextFieldSelectionAndZeroEdgeCases(t *testing.T) {
 	ops.Reset()
 	gtx := newTestContext(&ops, &router, 200, 100, 1.0)
 	selDims := TextField(gtx, th, config.SectionConsole, &ed, "#000000")
-	if selDims.Size.X <= 0 || selDims.Size.Y <= 0 {
-		t.Errorf("TextField(selected) dims = %v, want non-zero", selDims.Size)
-	}
-	if !ed.SingleLine {
-		t.Errorf("TextField should enforce ed.SingleLine = true")
-	}
-	if ed.SelectionLen() != 7 {
-		t.Errorf("SelectionLen = %d, want 7", ed.SelectionLen())
-	}
+	assert.Positive(t, selDims.Size.X, "TextField(selected) dims")
+	assert.Positive(t, selDims.Size.Y, "TextField(selected) dims")
+	assert.True(t, ed.SingleLine, "TextField should enforce ed.SingleLine = true")
+	assert.Equal(t, 7, ed.SelectionLen())
 	router.Frame(&ops)
 
 	// Zero-size and tiny constraints across all primitives must not panic.
@@ -295,16 +267,14 @@ func TestTextFieldSelectionAndZeroEdgeCases(t *testing.T) {
 		ops.Reset()
 		gtx = newTestContext(&ops, &router, sz.X, sz.Y, 1.0)
 		hDims := HDivider(gtx, th.Palette.Border)
-		if hDims.Size.X > sz.X || hDims.Size.Y > sz.Y {
-			t.Errorf("HDivider(%v) exceeded constraints: %v", sz, hDims.Size)
-		}
+		assert.LessOrEqual(t, hDims.Size.X, sz.X)
+		assert.LessOrEqual(t, hDims.Size.Y, sz.Y)
 
 		ops.Reset()
 		gtx = newTestContext(&ops, &router, sz.X, sz.Y, 1.0)
 		vDims := VDivider(gtx, th.Palette.Border)
-		if vDims.Size.X > sz.X || vDims.Size.Y > sz.Y {
-			t.Errorf("VDivider(%v) exceeded constraints: %v", sz, vDims.Size)
-		}
+		assert.LessOrEqual(t, vDims.Size.X, sz.X)
+		assert.LessOrEqual(t, vDims.Size.Y, sz.Y)
 
 		ops.Reset()
 		gtx = newTestContext(&ops, &router, sz.X, sz.Y, 1.0)
@@ -329,31 +299,25 @@ func TestAdjustHoverDarkAndLightContrast(t *testing.T) {
 
 	darkTh := resolveTestTheme("tokyo-night", 1.0)
 	darkHover := adjustHover(darkTh.Palette.HeaderBg, darkTh.Palette.Dark, hoverContrastDelta)
-	if darkHover.R <= darkTh.Palette.HeaderBg.R || darkHover.G <= darkTh.Palette.HeaderBg.G || darkHover.B <= darkTh.Palette.HeaderBg.B {
-		t.Errorf("dark hover %+v should be lighter than HeaderBg %+v", darkHover, darkTh.Palette.HeaderBg)
-	}
-	if darkHover.A != darkTh.Palette.HeaderBg.A {
-		t.Errorf("dark hover alpha = %d, want %d", darkHover.A, darkTh.Palette.HeaderBg.A)
-	}
+	assert.Greater(t, darkHover.R, darkTh.Palette.HeaderBg.R)
+	assert.Greater(t, darkHover.G, darkTh.Palette.HeaderBg.G)
+	assert.Greater(t, darkHover.B, darkTh.Palette.HeaderBg.B)
+	assert.Equal(t, darkTh.Palette.HeaderBg.A, darkHover.A, "dark hover alpha")
 
 	lightTh := resolveTestTheme("high-contrast-light", 1.0)
 	lightHover := adjustHover(lightTh.Palette.HeaderBg, lightTh.Palette.Dark, hoverContrastDelta)
-	if lightHover.R >= lightTh.Palette.HeaderBg.R || lightHover.G >= lightTh.Palette.HeaderBg.G || lightHover.B >= lightTh.Palette.HeaderBg.B {
-		t.Errorf("light hover %+v should be darker than HeaderBg %+v", lightHover, lightTh.Palette.HeaderBg)
-	}
-	if lightHover.A != lightTh.Palette.HeaderBg.A {
-		t.Errorf("light hover alpha = %d, want %d", lightHover.A, lightTh.Palette.HeaderBg.A)
-	}
+	assert.Less(t, lightHover.R, lightTh.Palette.HeaderBg.R)
+	assert.Less(t, lightHover.G, lightTh.Palette.HeaderBg.G)
+	assert.Less(t, lightHover.B, lightTh.Palette.HeaderBg.B)
+	assert.Equal(t, lightTh.Palette.HeaderBg.A, lightHover.A, "light hover alpha")
 
 	// Verify channel clamping at 255 and 0.
 	white := color.NRGBA{R: 250, G: 255, B: 245, A: 0x80}
-	if got := adjustHover(white, true, 20); got != (color.NRGBA{R: 255, G: 255, B: 255, A: 0x80}) {
-		t.Errorf("lighten clamp = %+v, want {255 255 255 128}", got)
-	}
+	got := adjustHover(white, true, 20)
+	assert.Equal(t, color.NRGBA{R: 255, G: 255, B: 255, A: 0x80}, got, "lighten clamp = %+v, want {255 255 255 128}", got)
 	black := color.NRGBA{R: 5, G: 0, B: 10, A: 0x80}
-	if got := adjustHover(black, false, 20); got != (color.NRGBA{R: 0, G: 0, B: 0, A: 0x80}) {
-		t.Errorf("darken clamp = %+v, want {0 0 0 128}", got)
-	}
+	got = adjustHover(black, false, 20)
+	assert.Equal(t, color.NRGBA{R: 0, G: 0, B: 0, A: 0x80}, got, "darken clamp = %+v, want {0 0 0 128}", got)
 }
 
 func TestPrimitivesRespondToUIScale(t *testing.T) {
@@ -389,18 +353,10 @@ func TestPrimitivesRespondToUIScale(t *testing.T) {
 	b1, p1, h1, t1 := measure(1.0)
 	b2, p2, h2, t2 := measure(1.5)
 
-	if b2 <= b1 {
-		t.Errorf("CompactButton height did not scale with UIScale: 1.0=%d, 1.5=%d", b1, b2)
-	}
-	if p2 <= p1 {
-		t.Errorf("Pill height did not scale with UIScale: 1.0=%d, 1.5=%d", p1, p2)
-	}
-	if h2 <= h1 {
-		t.Errorf("PanelHeader height did not scale with UIScale: 1.0=%d, 1.5=%d", h1, h2)
-	}
-	if t2 <= t1 {
-		t.Errorf("TextField height did not scale with UIScale: 1.0=%d, 1.5=%d", t1, t2)
-	}
+	assert.Greater(t, b2, b1, "CompactButton height did not scale with UIScale: 1.0")
+	assert.Greater(t, p2, p1, "Pill height did not scale with UIScale: 1.0")
+	assert.Greater(t, h2, h1, "PanelHeader height did not scale with UIScale: 1.0")
+	assert.Greater(t, t2, t1, "TextField height did not scale with UIScale: 1.0")
 }
 
 func TestVectorIconsDecodeAndRender(t *testing.T) {
@@ -432,25 +388,25 @@ func TestVectorIconsDecodeAndRender(t *testing.T) {
 			var localOps op.Ops
 			var localRouter input.Router
 			gtx := newTestContext(&localOps, &localRouter, 200, 100, 1.0)
-			if dims := DrawIcon(gtx, id, 16, th.Palette.Accent); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-				t.Errorf("DrawIcon(%d) dims = %v, want positive size", id, dims.Size)
-			}
+			dims := DrawIcon(gtx, id, 16, th.Palette.Accent)
+			assert.Positive(t, dims.Size.X, "DrawIcon(%d) dims", id)
+			assert.Positive(t, dims.Size.Y, "DrawIcon(%d) dims", id)
 		})
 	}
 
 	var iconBtn, withIconBtn widget.Clickable
 	ops.Reset()
-	if d := CompactIconButton(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionWorkspace, &iconBtn, IconRefresh, th.Palette.Accent, false); d.Size.X <= 0 || d.Size.Y <= 0 {
-		t.Errorf("CompactIconButton dims = %v, want positive size", d.Size)
-	}
+	d := CompactIconButton(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionWorkspace, &iconBtn, IconRefresh, th.Palette.Accent, false)
+	assert.Positive(t, d.Size.X, "CompactIconButton dims")
+	assert.Positive(t, d.Size.Y, "CompactIconButton dims")
 	ops.Reset()
-	if d := CompactButtonWithIcon(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionMenu, &withIconBtn, IconPlay, "Run", th.Palette.Success, true); d.Size.X <= 0 || d.Size.Y <= 0 {
-		t.Errorf("CompactButtonWithIcon dims = %v, want positive size", d.Size)
-	}
+	d = CompactButtonWithIcon(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionMenu, &withIconBtn, IconPlay, "Run", th.Palette.Success, true)
+	assert.Positive(t, d.Size.X, "CompactButtonWithIcon dims")
+	assert.Positive(t, d.Size.Y, "CompactButtonWithIcon dims")
 	ops.Reset()
-	if d := IconPill(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionRegisters, IconDelta, th.Palette.HeaderBg, th.Palette.RegChanged); d.Size.X <= 0 || d.Size.Y <= 0 {
-		t.Errorf("IconPill dims = %v, want positive size", d.Size)
-	}
+	d = IconPill(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionRegisters, IconDelta, th.Palette.HeaderBg, th.Palette.RegChanged)
+	assert.Positive(t, d.Size.X, "IconPill dims")
+	assert.Positive(t, d.Size.Y, "IconPill dims")
 }
 
 func TestDrawIconUsesSpScalingAndRespectsZeroBounds(t *testing.T) {
@@ -475,15 +431,12 @@ func TestDrawIconUsesSpScalingAndRespectsZeroBounds(t *testing.T) {
 	d1 := DrawIcon(makeGtx(200, 100, 1.0, 1.0), IconPlay, unit.Sp(16), th.Palette.Accent)
 	ops.Reset()
 	d2 := DrawIcon(makeGtx(200, 100, 1.0, 2.0), IconPlay, unit.Sp(16), th.Palette.Accent)
-	if d1.Size != image.Pt(16, 16) || d2.Size != image.Pt(32, 32) {
-		t.Fatalf("DrawIcon Sp scaling = %v and %v, want (16,16) and (32,32)", d1.Size, d2.Size)
-	}
+	require.Equal(t, image.Pt(16, 16), d1.Size, "DrawIcon Sp scaling")
+	require.Equal(t, image.Pt(32, 32), d2.Size, "DrawIcon Sp scaling")
 
 	for _, maxSz := range []image.Point{{0, 100}, {100, 0}, {0, 0}} {
 		ops.Reset()
-		if d := DrawIcon(makeGtx(maxSz.X, maxSz.Y, 1.0, 1.0), IconPlay, unit.Sp(16), th.Palette.Accent); d.Size != (image.Point{}) {
-			t.Errorf("DrawIcon with max=%v returned %v, want (0,0)", maxSz, d.Size)
-		}
+		assert.Equal(t, image.Point{}, DrawIcon(makeGtx(maxSz.X, maxSz.Y, 1.0, 1.0), IconPlay, unit.Sp(16), th.Palette.Accent).Size, "DrawIcon with max=%v", maxSz)
 	}
 }
 
@@ -491,7 +444,5 @@ func TestSteadyCaretRect(t *testing.T) {
 	t.Parallel()
 
 	got := SteadyCaretRect(f32.Pt(10.4, 20), 14, 1)
-	if want := image.Rect(9, 6, 11, 25); got != want {
-		t.Errorf("SteadyCaretRect = %v, want %v", got, want)
-	}
+	assert.Equal(t, image.Rect(9, 6, 11, 25), got, "SteadyCaretRect")
 }

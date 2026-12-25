@@ -19,6 +19,8 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // buildViewsBinary links a program with a string that an instruction refers to,
@@ -39,9 +41,7 @@ _start:
 used: .asciz "referenced"
 unused: .asciz "orphan text"
 `
-	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
 		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v: %s", args[0], err, out)
@@ -71,9 +71,7 @@ func TestBinaryViewsRender(t *testing.T) {
 				shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 				router.Frame(&ops)
 				if view == viewSymbols || view == viewStrings {
-					if len(shell.binaryShownRows) == 0 {
-						t.Errorf("view %d: no rows", view)
-					}
+					assert.NotEmpty(t, shell.binaryShownRows, "view %d: no rows", view)
 				}
 			}
 		})
@@ -90,17 +88,14 @@ func TestSymbolFilterRunsOnce(t *testing.T) {
 	for range 100 {
 		frame()
 	}
-	if shell.filterPasses != 1 {
-		t.Fatalf("%d filter passes for 100 frames", shell.filterPasses)
-	}
+	require.Equal(t, 1, shell.filterPasses, "%d filter passes for 100 frames", shell.filterPasses)
 	if n := len(shell.binaryItems); n == 0 || !strings.Contains(ctrl.Snapshot().Analysis.Info.Symbols[shell.binaryItems[0]].Name, "start") {
 		t.Fatalf("filtered = %v", shell.binaryItems)
 	}
 	shell.binaryFilter.SetText("no such symbol")
 	frame()
-	if shell.filterPasses != 2 || len(shell.binaryItems) != 0 {
-		t.Fatalf("passes=%d items=%v", shell.filterPasses, shell.binaryItems)
-	}
+	require.Equal(t, 2, shell.filterPasses)
+	require.Empty(t, shell.binaryItems)
 }
 
 func TestStringJumpsToUser(t *testing.T) {
@@ -127,35 +122,30 @@ func TestStringJumpsToUser(t *testing.T) {
 				return
 			}
 		}
-		t.Fatalf("no string %q", text)
+		require.FailNow(t, fmt.Sprintf("no string %q", text))
 	}
 
 	click("orphan text")
-	if shell.binaryMsg != "no direct reference found" || shell.binaryView != viewStrings {
-		t.Fatalf("msg=%q view=%d", shell.binaryMsg, shell.binaryView)
-	}
+	require.Equal(t, "no direct reference found", shell.binaryMsg)
+	require.Equal(t, viewStrings, shell.binaryView)
 	click("referenced")
 	a := ctrl.Snapshot().Analysis
-	if a.Selected < 0 || !strings.HasPrefix(a.Listing.Insns[a.Selected].Text, "lea") || !a.CanBack {
-		t.Fatalf("selected=%d canBack=%v", a.Selected, a.CanBack)
-	}
-	if shell.binaryView != viewListing {
-		t.Fatalf("view = %d, want the listing", shell.binaryView)
-	}
+	require.GreaterOrEqual(t, a.Selected, 0, "selected=%d canBack=%v", a.Selected, a.CanBack)
+	require.True(t, strings.HasPrefix(a.Listing.Insns[a.Selected].Text, "lea"), "selected=%d canBack=%v", a.Selected, a.CanBack)
+	require.True(t, a.CanBack, "selected=%d canBack=%v", a.Selected, a.CanBack)
+	require.Equal(t, viewListing, shell.binaryView, "view = %d, want the listing", shell.binaryView)
 }
 
 func TestImportJumpsToCaller(t *testing.T) {
 	ctrl, _ := newStaticTestShell(t, config.DefaultConfig())
 	ctrl.OpenBinary("/usr/bin/true")
 	waitAnalysis(t, ctrl)
-	if err := ctrl.GotoImport("__cxa_finalize"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ctrl.GotoImport("__cxa_finalize"))
 	a := ctrl.Snapshot().Analysis
 	in := a.Listing.Insns[a.Selected]
-	if name, _ := a.Info.ImportAt(in.Ref); name != "__cxa_finalize" || !strings.HasPrefix(in.Text, "call") {
-		t.Fatalf("selected %q <%s>", in.Text, in.Symbol)
-	}
+	name, _ := a.Info.ImportAt(in.Ref)
+	require.Equal(t, "__cxa_finalize", name, "selected %q <%s>", in.Text, in.Symbol)
+	require.True(t, strings.HasPrefix(in.Text, "call"), "selected %q <%s>", in.Text, in.Symbol)
 }
 
 // TestReferencesAndSearchViews goes from a search hit to what refers to it.
@@ -172,9 +162,8 @@ func TestReferencesAndSearchViews(t *testing.T) {
 		router.Frame(&ops)
 	}
 	shell.dispatch(newTestLayoutContext(&ops, &router, 500, 600), app.CmdBinarySearch, ctrl.Snapshot())
-	if shell.binaryView != viewSearch || shell.activeInspectorTab != inspectorTabDisasm {
-		t.Fatalf("view %d tab %v", shell.binaryView, shell.activeInspectorTab)
-	}
+	require.Equal(t, viewSearch, shell.binaryView)
+	require.Equal(t, inspectorTabDisasm, shell.activeInspectorTab)
 	shell.binaryFilter.SetText("RET")
 	frame()
 	deadline := time.Now().Add(10 * time.Second)
@@ -205,9 +194,8 @@ func TestReferencesAndSearchViews(t *testing.T) {
 	shell.binaryRowFor(0).click.Click()
 	frame()
 	frame()
-	if a := ctrl.Snapshot().Analysis; a.Selected != jmp || shell.binaryView != viewListing {
-		t.Fatalf("selected=%d view=%d", a.Selected, shell.binaryView)
-	}
+	require.Equal(t, jmp, ctrl.Snapshot().Analysis.Selected)
+	require.Equal(t, viewListing, shell.binaryView)
 }
 
 // TestRowsFarApartAreClickable clicks, with pointer events, two visible rows
@@ -224,9 +212,7 @@ func TestRowsFarApartAreClickable(t *testing.T) {
 	code.WriteString(".section .rodata\ns1: .asciz \"zzfirst\"\n" + data.String() + "s2: .asciz \"zzsecond\"\n")
 	dir := t.TempDir()
 	src, obj, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
-	if err := os.WriteFile(src, []byte(code.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(src, []byte(code.String()), 0o600))
 	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
 		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v: %s", args[0], err, out)
@@ -277,18 +263,14 @@ func TestRowsFarApartAreClickable(t *testing.T) {
 			}
 			frame()
 			found := rows()
-			if len(found) != 2 {
-				t.Fatalf("%s: %d rows, want 2", tc.name, len(found))
-			}
+			require.Len(t, found, 2, "%s: %d rows, want 2", tc.name, len(found))
 			at := f32.Pt(float32(found[row].Min.X+20), float32(found[row].Min.Y+found[row].Max.Y)/2)
 			router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
 			frame()
 			router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
 			frame()
 			frame()
-			if got := ctrl.Snapshot().Analysis.Selected; got != want {
-				t.Errorf("%s row %d: selected %d, want %d", tc.name, row, got, want)
-			}
+			assert.Equal(t, want, ctrl.Snapshot().Analysis.Selected, "%s row %d: selected", tc.name, row)
 		}
 	}
 }
@@ -311,9 +293,7 @@ func TestPartialCoverageNoted(t *testing.T) {
 			noted := slices.ContainsFunc(router.AppendSemantics(nil), func(n input.SemanticNode) bool {
 				return strings.Contains(n.Desc.Label, "only the loaded part is covered")
 			})
-			if noted != partial {
-				t.Errorf("view %d, partial %v: noted %v", view, partial, noted)
-			}
+			assert.Equal(t, partial, noted, "view %d, partial %v: noted %v", view, partial, noted)
 		}
 	}
 }

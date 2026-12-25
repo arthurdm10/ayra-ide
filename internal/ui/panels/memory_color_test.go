@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/debug"
 )
 
@@ -17,19 +19,11 @@ func TestMatchRegPointers(t *testing.T) {
 		},
 	}
 	hits := matchRegPointers(0x7fff0000, 8, snap)
-	if !slices.Equal(hits, []string{"RSP", "RSI"}) {
-		t.Fatalf("hits at 0x7fff0000 = %v, want [RSP RSI]", hits)
-	}
+	require.Equal(t, []string{"RSP", "RSI"}, hits, "hits at 0x7fff0000 = %v, want [RSP RSI]", hits)
 	hitsRDI := matchRegPointers(0x7fff0020, 8, snap)
-	if !slices.Equal(hitsRDI, []string{"RDI"}) {
-		t.Fatalf("hits at 0x7fff0020 = %v, want [RDI]", hitsRDI)
-	}
-	if empty := matchRegPointers(0x7fff0100, 8, snap); len(empty) != 0 {
-		t.Fatalf("unexpected hits: %v", empty)
-	}
-	if null := matchRegPointers(0, 8, debug.Snapshot{}); len(null) != 0 {
-		t.Fatalf("a zero register must not match address 0: %v", null)
-	}
+	require.Equal(t, []string{"RDI"}, hitsRDI, "hits at 0x7fff0020 = %v, want [RDI]", hitsRDI)
+	require.Empty(t, matchRegPointers(0x7fff0100, 8, snap), "unexpected hits")
+	require.Empty(t, matchRegPointers(0, 8, debug.Snapshot{}), "a zero register must not match address 0")
 }
 
 func TestMemRowSegments(t *testing.T) {
@@ -49,17 +43,13 @@ func TestMemRowSegments(t *testing.T) {
 		{text: "00000000 00000000 ", hits: nil},
 		{text: "00000000 ", hits: []string{"RDI"}},
 	}
-	if len(segs) != len(want) {
-		t.Fatalf("segments = %+v, want %+v", segs, want)
-	}
+	require.Len(t, segs, len(want), "segments = %+v, want %+v", segs, want)
 	for i := range want {
-		if segs[i].text != want[i].text || !slices.Equal(segs[i].hits, want[i].hits) {
-			t.Fatalf("segment %d = %+v, want %+v", i, segs[i], want[i])
-		}
+		require.Equal(t, want[i].text, segs[i].text, "segment %d = %+v, want %+v", i, segs[i], want[i])
+		require.True(t, slices.Equal(segs[i].hits, want[i].hits), "segment %d = %+v, want %+v", i, segs[i], want[i])
 	}
-	if !slices.Equal(tags, []string{"RSP", "RDI"}) || gap {
-		t.Fatalf("tags = %v gap = %v, want [RSP RDI] false", tags, gap)
-	}
+	require.Equal(t, []string{"RSP", "RDI"}, tags, "tags = %v gap = %v, want [RSP RDI] false", tags, gap)
+	require.False(t, gap, "tags = %v gap = %v, want [RSP RDI] false", tags, gap)
 
 	mem.Valid[5] = false
 	segs, _, gap = memRowSegments(mem, 0, 16, 4, snap)

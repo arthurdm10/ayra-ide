@@ -1,9 +1,11 @@
 package lang_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/lang"
 )
@@ -12,39 +14,19 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 	t.Parallel()
 
 	doc, ok := lang.HoverAt("mov rax, 1\n", 1, lang.SyntaxIntel, "", nil, nil)
-	if !ok {
-		t.Fatal("expected hover doc for mov")
-	}
-	if doc.Title != "MOV" {
-		t.Errorf("Title = %q, want MOV", doc.Title)
-	}
-	if doc.Summary == "" {
-		t.Error("Summary is empty")
-	}
-	if len(doc.Forms) == 0 {
-		t.Error("expected Intel forms")
-	}
-	if doc.Flags != "none" {
-		t.Errorf("Flags = %q, want none", doc.Flags)
-	}
-	if doc.DocURL != "https://www.felixcloutier.com/x86/mov" {
-		t.Errorf("DocURL = %q", doc.DocURL)
-	}
+	require.True(t, ok, "expected hover doc for mov")
+	assert.Equal(t, "MOV", doc.Title, "Title = %q, want MOV", doc.Title)
+	assert.NotEmpty(t, doc.Summary, "Summary is empty")
+	assert.NotEmpty(t, doc.Forms, "expected Intel forms")
+	assert.Equal(t, "none", doc.Flags, "Flags = %q, want none", doc.Flags)
+	assert.Equal(t, "https://www.felixcloutier.com/x86/mov", doc.DocURL)
 
 	doc, ok = lang.HoverAt("addq $1, %rax\n", 2, lang.SyntaxATT, "", nil, nil)
-	if !ok {
-		t.Fatal("expected hover doc for addq")
-	}
-	if doc.Title != "ADD" {
-		t.Errorf("addq Title = %q, want ADD", doc.Title)
-	}
-	if !strings.Contains(doc.Subtitle, "addq") {
-		t.Errorf("addq Subtitle = %q, expected mention of addq", doc.Subtitle)
-	}
+	require.True(t, ok, "expected hover doc for addq")
+	assert.Equal(t, "ADD", doc.Title, "addq Title = %q, want ADD", doc.Title)
+	assert.Contains(t, doc.Subtitle, "addq", "addq Subtitle = %q, expected mention of addq", doc.Subtitle)
 	for _, flag := range []string{"OF", "SF", "ZF", "AF", "PF", "CF"} {
-		if !strings.Contains(doc.Flags, flag) {
-			t.Errorf("addq Flags = %q, missing %s", doc.Flags, flag)
-		}
+		assert.Contains(t, doc.Flags, flag, "addq Flags = %q, missing %s", doc.Flags, flag)
 	}
 
 	for _, tc := range []struct {
@@ -61,9 +43,7 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 			t.Errorf("HoverAt(%q) returned !ok", tc.src)
 			continue
 		}
-		if len(d.Forms) == 0 {
-			t.Errorf("HoverAt(%q) has no forms", tc.src)
-		}
+		assert.NotEmpty(t, d.Forms, "HoverAt(%q) has no forms", tc.src)
 		hasBadge := false
 		for _, b := range d.Badges {
 			if strings.Contains(b, tc.wantBadge) {
@@ -71,52 +51,38 @@ func TestHoverAtMnemonicIntelAndATT(t *testing.T) {
 				break
 			}
 		}
-		if !hasBadge {
-			t.Errorf("HoverAt(%q) badges = %v, want badge containing %q", tc.src, d.Badges, tc.wantBadge)
-		}
+		assert.True(t, hasBadge, "HoverAt(%q) badges = %v, want badge containing %q", tc.src, d.Badges, tc.wantBadge)
 	}
 
 	vmDoc, ok := lang.HoverAt("vmcall", 1, lang.SyntaxIntel, "", nil, nil)
-	if !ok || !slices.Contains(vmDoc.Badges, "RING 0") {
-		t.Errorf("vmcall badges = %v, want RING 0", vmDoc.Badges)
-	}
+	assert.True(t, ok, "vmcall badges = %v, want RING 0", vmDoc.Badges)
+	assert.Contains(t, vmDoc.Badges, "RING 0", "vmcall badges = %v, want RING 0", vmDoc.Badges)
 }
 
 func TestHoverAtRegisterLiveAndIdle(t *testing.T) {
 	t.Parallel()
 
 	doc, ok := lang.HoverAt("movl $1, %eax", 10, lang.SyntaxATT, "", nil, nil)
-	if !ok {
-		t.Fatal("expected hover doc for eax register")
-	}
-	if !strings.Contains(doc.Title, "EAX") || !strings.Contains(doc.Title, "RAX") {
-		t.Errorf("Title = %q, want EAX ... RAX", doc.Title)
-	}
-	if doc.LiveValue != "" {
-		t.Errorf("idle LiveValue = %q, want empty", doc.LiveValue)
-	}
+	require.True(t, ok, "expected hover doc for eax register")
+	assert.Contains(t, doc.Title, "EAX")
+	assert.Contains(t, doc.Title, "RAX")
+	assert.Empty(t, doc.LiveValue, "idle LiveValue")
 
 	live := map[string]lang.LiveRegister{
 		"rax": {Value: 0x11223344fffffffe, PrevValue: 0, Changed: true},
 	}
 	doc, ok = lang.HoverAt("mov eax, 1", 5, lang.SyntaxIntel, "", live, nil)
-	if !ok {
-		t.Fatal("expected live hover doc for eax")
-	}
-	if !strings.Contains(doc.LiveValue, "0xfffffffe") || !strings.Contains(doc.LiveValue, "-2") || !strings.Contains(doc.LiveValue, "4294967294") {
-		t.Errorf("eax LiveValue = %q", doc.LiveValue)
-	}
-	if !slices.Contains(doc.Badges, "CHANGED") {
-		t.Errorf("eax Badges = %v, want CHANGED", doc.Badges)
-	}
+	require.True(t, ok, "expected live hover doc for eax")
+	assert.Contains(t, doc.LiveValue, "0xfffffffe", "eax LiveValue")
+	assert.Contains(t, doc.LiveValue, "-2", "eax LiveValue")
+	assert.Contains(t, doc.LiveValue, "4294967294", "eax LiveValue")
+	assert.Contains(t, doc.Badges, "CHANGED", "eax Badges = %v, want CHANGED", doc.Badges)
 
 	doc, ok = lang.HoverAt("mov ah, 1", 5, lang.SyntaxIntel, "", live, nil)
-	if !ok {
-		t.Fatal("expected live hover doc for ah")
-	}
-	if !strings.Contains(doc.LiveValue, "0xff") || !strings.Contains(doc.LiveValue, "-1") || !strings.Contains(doc.LiveValue, "255") {
-		t.Errorf("ah LiveValue = %q", doc.LiveValue)
-	}
+	require.True(t, ok, "expected live hover doc for ah")
+	assert.Contains(t, doc.LiveValue, "0xff", "ah LiveValue")
+	assert.Contains(t, doc.LiveValue, "-1", "ah LiveValue")
+	assert.Contains(t, doc.LiveValue, "255", "ah LiveValue")
 }
 
 func TestHoverAtSyscallSite(t *testing.T) {
@@ -125,17 +91,12 @@ func TestHoverAtSyscallSite(t *testing.T) {
 	src := "mov eax, 60\nmov rdi, 0\nsyscall\n"
 	syscallOff := len([]rune("mov eax, 60\nmov rdi, 0\n")) + 2
 	doc, ok := lang.HoverAt(src, syscallOff, lang.SyntaxIntel, "", nil, nil)
-	if !ok {
-		t.Fatal("expected hover doc for syscall")
-	}
-	if !strings.Contains(doc.SyscallHint, "exit(rdi)") {
-		t.Errorf("syscall SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
-	}
+	require.True(t, ok, "expected hover doc for syscall")
+	assert.Contains(t, doc.SyscallHint, "exit(rdi)", "syscall SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
 
 	doc, ok = lang.HoverAt(src, 1, lang.SyntaxIntel, "", nil, nil)
-	if !ok || !strings.Contains(doc.SyscallHint, "exit(rdi)") {
-		t.Errorf("load line SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
-	}
+	assert.True(t, ok, "load line SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
+	assert.Contains(t, doc.SyscallHint, "exit(rdi)", "load line SyscallHint = %q, want exit(rdi)", doc.SyscallHint)
 }
 
 func TestHoverAtSymbolAndComment(t *testing.T) {
@@ -149,12 +110,10 @@ func TestHoverAtSymbolAndComment(t *testing.T) {
 	}
 
 	doc, ok := lang.HoverAt("call sum_loop ; ignore\n", 7, lang.SyntaxIntel, "", nil, lookup)
-	if !ok {
-		t.Fatal("expected hover doc for sum_loop")
-	}
-	if !strings.Contains(doc.Title, "sum_loop") || !strings.Contains(doc.Subtitle, "math.s:12") || !strings.Contains(doc.Summary, "sums array") {
-		t.Errorf("symbol doc = %+v", doc)
-	}
+	require.True(t, ok, "expected hover doc for sum_loop")
+	assert.Contains(t, doc.Title, "sum_loop", "symbol doc")
+	assert.Contains(t, doc.Subtitle, "math.s:12", "symbol doc")
+	assert.Contains(t, doc.Summary, "sums array", "symbol doc")
 
 	if _, ok := lang.HoverAt("mov rax, 1 ; comment\n", 15, lang.SyntaxIntel, "", nil, lookup); ok {
 		t.Error("expected no hover inside comment")
@@ -168,29 +127,29 @@ func TestSignatureHelpIntelAndATT(t *testing.T) {
 	t.Parallel()
 
 	sh, ok := lang.SignatureHelp("mov rax, ", 9, lang.SyntaxIntel, "")
-	if !ok || sh.Mnemonic != "MOV" || sh.ActiveParam != 1 || len(sh.Forms) == 0 {
-		t.Fatalf("mov sighelp = %+v (ok=%v)", sh, ok)
-	}
+	require.True(t, ok, "mov sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, "MOV", sh.Mnemonic, "mov sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, 1, sh.ActiveParam, "mov sighelp = %+v (ok=%v)", sh, ok)
+	require.NotEmpty(t, sh.Forms, "mov sighelp = %+v (ok=%v)", sh, ok)
 
 	sh, ok = lang.SignatureHelp("mov rax, [rbx + rcx*4, ", 23, lang.SyntaxIntel, "")
-	if !ok || sh.ActiveParam != 1 {
-		t.Fatalf("bracket comma sighelp = %+v (ok=%v), want ActiveParam=1", sh, ok)
-	}
+	require.True(t, ok, "bracket comma sighelp = %+v (ok=%v), want ActiveParam=1", sh, ok)
+	require.Equal(t, 1, sh.ActiveParam, "bracket comma sighelp = %+v (ok=%v), want ActiveParam=1", sh, ok)
 
 	sh, ok = lang.SignatureHelp("vfmadd213pd ymm0, ymm1, ", 24, lang.SyntaxIntel, "")
-	if !ok || sh.ActiveParam != 2 {
-		t.Fatalf("vfmadd sighelp = %+v (ok=%v), want ActiveParam=2", sh, ok)
-	}
+	require.True(t, ok, "vfmadd sighelp = %+v (ok=%v), want ActiveParam=2", sh, ok)
+	require.Equal(t, 2, sh.ActiveParam, "vfmadd sighelp = %+v (ok=%v), want ActiveParam=2", sh, ok)
 
 	sh, ok = lang.SignatureHelp("addq $1, ", 9, lang.SyntaxATT, "")
-	if !ok || sh.Mnemonic != "ADD" || sh.ActiveParam != 1 || len(sh.Forms) == 0 {
-		t.Fatalf("ATT addq sighelp = %+v (ok=%v)", sh, ok)
-	}
+	require.True(t, ok, "ATT addq sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, "ADD", sh.Mnemonic, "ATT addq sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, 1, sh.ActiveParam, "ATT addq sighelp = %+v (ok=%v)", sh, ok)
+	require.NotEmpty(t, sh.Forms, "ATT addq sighelp = %+v (ok=%v)", sh, ok)
 
 	sh, ok = lang.SignatureHelp("_start: mov rax, ", 17, lang.SyntaxIntel, "")
-	if !ok || sh.Mnemonic != "MOV" || sh.ActiveParam != 1 {
-		t.Fatalf("label-prefixed sighelp = %+v (ok=%v)", sh, ok)
-	}
+	require.True(t, ok, "label-prefixed sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, "MOV", sh.Mnemonic, "label-prefixed sighelp = %+v (ok=%v)", sh, ok)
+	require.Equal(t, 1, sh.ActiveParam, "label-prefixed sighelp = %+v (ok=%v)", sh, ok)
 
 	if _, ok := lang.SignatureHelp("; mov rax, 1", 10, lang.SyntaxIntel, ""); ok {
 		t.Error("expected no signature help inside comment")

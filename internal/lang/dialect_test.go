@@ -1,6 +1,10 @@
 package lang
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestDetectSyntaxFlavor(t *testing.T) {
 	t.Parallel()
@@ -42,9 +46,7 @@ func TestDetectSyntaxFlavor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := DetectSyntaxFlavor(tt.src, tt.assembler); got != tt.want {
-				t.Errorf("DetectSyntaxFlavor(%q, %q) = %q, want %q", tt.src, tt.assembler, got, tt.want)
-			}
+			assert.Equal(t, tt.want, DetectSyntaxFlavor(tt.src, tt.assembler), "DetectSyntaxFlavor(%q, %q)", tt.src, tt.assembler)
 		})
 	}
 }
@@ -95,9 +97,8 @@ func TestRenameFollowsAssembler(t *testing.T) {
 			}
 			idx := BuildWorkspaceIndex(map[string]string{tt.docID: tt.src}, nil, tt.assembler)
 			_, edits, _, err := idx.RenameEdits(tt.docID, 0, newName)
-			if err != nil || edits[tt.docID] != tt.want {
-				t.Errorf("RenameEdits = %q, %v, want %q", edits[tt.docID], err, tt.want)
-			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, edits[tt.docID])
 		})
 	}
 }
@@ -115,16 +116,14 @@ func TestSourceFeaturesFollowAssembler(t *testing.T) {
 	idx := BuildWorkspaceIndex(map[string]string{
 		"lib.inc": "buf: .byte 0\nother: movb $'a, buf(%rip)  # see other\n",
 	}, nil, "gas")
-	if got := idx.UnreferencedLabels("lib.inc"); len(got) != 1 || got[0].Name != "other" {
-		t.Errorf("GAS UnreferencedLabels of a .inc file = %+v, want other", got)
+	got := idx.UnreferencedLabels("lib.inc")
+	if assert.Len(t, got, 1, "GAS UnreferencedLabels of a .inc file") {
+		assert.Equal(t, "other", got[0].Name, "GAS UnreferencedLabels of a .inc file")
 	}
-	if _, refs := idx.FindReferences("lib.inc", 0); len(refs) != 2 {
-		t.Errorf("GAS references to buf in a .inc file = %+v, want 2", refs)
-	}
+	_, refs := idx.FindReferences("lib.inc", 0)
+	assert.Len(t, refs, 2, "GAS references to buf in a .inc file")
 
-	if got := ParseAnnotations("main.asm", "movb $'a, %al # ASSERT $al == 97\n", "gas"); len(got) != 1 {
-		t.Errorf("GAS annotations of a .asm file = %+v, want 1", got)
-	}
+	assert.Len(t, ParseAnnotations("main.asm", "movb $'a, %al # ASSERT $al == 97\n", "gas"), 1, "GAS annotations of a .asm file")
 
 	opts := FormatOptions{TabWidth: 4, SoftTabs: true, Assembler: "gas", DocID: "main.asm"}
 	if got, want := FormatSource("    movb $'a,%al\n", opts), "    movb    $'a, %al\n"; got != want {
@@ -149,11 +148,9 @@ func TestLineHelpersFollowAssembler(t *testing.T) {
 		{"nasm", `db 'C:\', 0 `, "; c", false},
 		{"", "movb $'a, # c", "", true},
 	} {
-		if InComment(tt.code, tt.assembler) || InComment(tt.code+tt.comment, tt.assembler) != (tt.comment != "") {
-			t.Errorf("%s: InComment does not see %q start after %q", tt.assembler, tt.comment, tt.code)
+		if assert.False(t, InComment(tt.code, tt.assembler), "%s: InComment does not see %q start after %q", tt.assembler, tt.comment, tt.code) {
+			assert.Equal(t, tt.comment != "", InComment(tt.code+tt.comment, tt.assembler), "%s: InComment does not see %q start after %q", tt.assembler, tt.comment, tt.code)
 		}
-		if got := HasUnclosedQuote(tt.code, tt.assembler); got != tt.unclosed {
-			t.Errorf("HasUnclosedQuote(%q, %q) = %v, want %v", tt.code, tt.assembler, got, tt.unclosed)
-		}
+		assert.Equal(t, tt.unclosed, HasUnclosedQuote(tt.code, tt.assembler), "HasUnclosedQuote(%q, %q)", tt.code, tt.assembler)
 	}
 }

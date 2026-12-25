@@ -4,22 +4,21 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCommandsUnique(t *testing.T) {
 	ids := map[CommandID]bool{}
 	keys := map[string]bool{}
 	for _, c := range Commands() {
-		if ids[c.ID] {
-			t.Errorf("duplicate command ID %q", c.ID)
-		}
+		assert.False(t, ids[c.ID], "duplicate command ID %q", c.ID)
 		ids[c.ID] = true
 		if c.Key == "" {
 			continue // palette-only command
 		}
-		if keys[c.Key] {
-			t.Errorf("duplicate key %q", c.Key)
-		}
+		assert.False(t, keys[c.Key], "duplicate key %q", c.Key)
 		keys[c.Key] = true
 	}
 }
@@ -27,9 +26,7 @@ func TestCommandsUnique(t *testing.T) {
 func TestCommandsReturnsCopy(t *testing.T) {
 	cmds := Commands()
 	cmds[0].Key = "changed"
-	if Commands()[0].Key == "changed" {
-		t.Fatal("Commands exposed the internal table")
-	}
+	require.NotEqual(t, "changed", Commands()[0].Key, "Commands exposed the internal table")
 }
 
 // codeSpan renders s as a Markdown code span; text containing a backtick
@@ -51,22 +48,14 @@ func keyCell(key string) string {
 
 func TestShortcutsDocMatchesTable(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/shortcuts.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	doc := string(raw)
-	if !strings.Contains(doc, "| VS Code (default) | JetBrains | Command | ID |") {
-		t.Error("docs/shortcuts.md lacks the preset table header")
-	}
+	assert.Contains(t, doc, "| VS Code (default) | JetBrains | Command | ID |", "docs/shortcuts.md lacks the preset table header")
 	for _, c := range Commands() {
 		row := "| " + keyCell(KeyFor("vscode", c.ID)) + " | " + keyCell(KeyFor("jetbrains", c.ID)) + " | " + c.Title + " | `" + string(c.ID) + "` |"
-		if !strings.Contains(doc, row) {
-			t.Errorf("docs/shortcuts.md lacks row %q", row)
-		}
+		assert.Contains(t, doc, row, "docs/shortcuts.md lacks row")
 	}
-	if !strings.Contains(doc, "## GDB preset") {
-		t.Error("docs/shortcuts.md lacks the GDB preset section")
-	}
+	assert.Contains(t, doc, "## GDB preset", "docs/shortcuts.md lacks the GDB preset section")
 	for _, b := range GDBPanelBindings() {
 		title := ""
 		for _, c := range Commands() {
@@ -75,9 +64,7 @@ func TestShortcutsDocMatchesTable(t *testing.T) {
 			}
 		}
 		row := "| " + codeSpan(b.Key) + " | " + title + " | `" + string(b.ID) + "` |"
-		if !strings.Contains(doc, row) {
-			t.Errorf("docs/shortcuts.md lacks GDB row %q", row)
-		}
+		assert.Contains(t, doc, row, "docs/shortcuts.md lacks GDB row")
 	}
 	rows := 0
 	for line := range strings.SplitSeq(doc, "\n") {
@@ -85,7 +72,6 @@ func TestShortcutsDocMatchesTable(t *testing.T) {
 			rows++
 		}
 	}
-	if want := len(Commands()) + len(GDBPanelBindings()); rows != want {
-		t.Errorf("docs/shortcuts.md has %d command rows, want %d", rows, want)
-	}
+	want := len(Commands()) + len(GDBPanelBindings())
+	assert.Equal(t, want, rows, "docs/shortcuts.md has %d command rows, want %d", rows, want)
 }

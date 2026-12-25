@@ -8,14 +8,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func loadCrafted(t *testing.T, b []byte) (es *elfSymbols, mib uint64) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "crafted")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, b, 0o600))
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	es = loadELFSymbols(path)
@@ -27,9 +28,7 @@ func elfBytes(t *testing.T, parts ...any) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	for _, p := range parts {
-		if err := binary.Write(&out, binary.LittleEndian, p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, binary.Write(&out, binary.LittleEndian, p))
 	}
 	return out.Bytes()
 }
@@ -103,8 +102,9 @@ func TestLoadELFSymbolsBounded(t *testing.T) {
 		), 1},
 	} {
 		es, mib := loadCrafted(t, tt.b)
-		if es == nil || len(es.syms) != tt.want || mib > 64 {
-			t.Errorf("%s: loaded %v, allocated %d MiB", name, es != nil, mib)
+		if assert.NotNil(t, es, "%s: loaded %v, allocated", name, es != nil) {
+			assert.Len(t, es.syms, tt.want, "%s: loaded %v, allocated", name, es != nil)
+			assert.LessOrEqual(t, mib, uint64(64), "%s: loaded %v, allocated", name, es != nil)
 		}
 	}
 }

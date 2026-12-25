@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"asm-ide/internal/pty"
 	"asm-ide/internal/toolchain"
@@ -78,7 +82,7 @@ func lineOf(t *testing.T, src, marker string) int {
 			return i + 1
 		}
 	}
-	t.Fatalf("no line marked %q", marker)
+	require.FailNow(t, fmt.Sprintf("no line marked %q", marker))
 	return 0
 }
 
@@ -90,17 +94,14 @@ func rrFixture(t *testing.T, src, stdin string, libc bool) (*GDBEngine, LaunchSp
 	if br != nil {
 		t.Cleanup(func() { _ = br.Cleanup() })
 	}
-	if err != nil {
-		t.Fatalf("rr tests need as, ld and gcc: %v", err)
-	}
+	require.NoError(t, err, "rr tests need as, ld and gcc")
 	trace := filepath.Join(t.TempDir(), "trace")
 	rec := exec.Command("rr", "record", "-o", trace, br.BinaryPath)
 	rec.Stdin = strings.NewReader(stdin)
 	// The program's own status (non-zero exit, fatal signal) is not a failure.
 	out, recErr := rec.CombinedOutput()
-	if _, err := os.Stat(filepath.Join(trace, "version")); err != nil {
-		t.Fatalf("rr tests need rr on PATH (run make rr-test): rr record: %v\n%s", recErr, out)
-	}
+	_, err = os.Stat(filepath.Join(trace, "version"))
+	require.NoError(t, err, "rr tests need rr on PATH (run make rr-test): rr record: %v\n%s", recErr, out)
 	eng := NewGDBEngine()
 	t.Cleanup(eng.Stop)
 	return eng, LaunchSpec{BinaryPath: br.BinaryPath, ReplayTrace: trace, Syntax: "intel"}
@@ -109,18 +110,14 @@ func rrFixture(t *testing.T, src, stdin string, libc bool) (*GDBEngine, LaunchSp
 func rrStart(t *testing.T, eng *GDBEngine, spec LaunchSpec) (<-chan Event, Snapshot) {
 	t.Helper()
 	ch, err := eng.Start(t.Context(), spec)
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	require.NoError(t, err, "Start")
 	return ch, waitEvent(t, ch, EventStopped, rrTimeout).Snapshot
 }
 
 // rrDo runs an execution command and returns the stop it produces.
 func rrDo(t *testing.T, ch <-chan Event, cmd func() error) Snapshot {
 	t.Helper()
-	if err := cmd(); err != nil {
-		t.Fatalf("command: %v", err)
-	}
+	require.NoError(t, cmd(), "command")
 	return waitEvent(t, ch, EventStopped, rrTimeout).Snapshot
 }
 
@@ -132,16 +129,14 @@ func stepTo(t *testing.T, ch <-chan Event, cmd func() error, line int) Snapshot 
 			return snap
 		}
 	}
-	t.Fatalf("line %d not reached", line)
+	require.FailNow(t, fmt.Sprintf("line %d not reached", line))
 	return Snapshot{}
 }
 
 func reg(t *testing.T, snap Snapshot, name string) uint64 {
 	t.Helper()
 	r, ok := regValue(snap, name)
-	if !ok {
-		t.Fatalf("no register %s", name)
-	}
+	require.True(t, ok, "no register %s", name)
 	return r.Value
 }
 
@@ -149,55 +144,45 @@ func reg(t *testing.T, snap Snapshot, name string) uint64 {
 func counterAddr(t *testing.T, eng *GDBEngine) uint64 {
 	t.Helper()
 	addr, err := eng.EvalAddress("&counter")
-	if err != nil {
-		t.Fatalf("address of counter: %v", err)
-	}
+	require.NoError(t, err, "address of counter")
 	return addr
 }
 
 func wantAt(t *testing.T, snap Snapshot, reason string, line int) {
 	t.Helper()
-	if snap.StopReason != reason || snap.Line != line {
-		t.Fatalf("stop = %q at line %d, want %q at line %d", snap.StopReason, snap.Line, reason, line)
-	}
+	require.Equal(t, reason, snap.StopReason)
+	require.Equal(t, line, snap.Line)
 }
 
 func TestRRReplayEntryAndReverseAcrossCall(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	ch, snap := rrStart(t, eng, spec)
 	wantAt(t, snap, "entry", lineOf(t, rrProgram, "entry"))
-	if snap.Record.Mode != RecordReplay || !snap.Record.AtHistoryStart || snap.Record.Max != 0 || snap.Record.Logged != 0 {
-		t.Fatalf("entry record status = %+v", snap.Record)
-	}
-	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
-		t.Fatalf("reverse at entry = %v, want ErrNoHistory", err)
-	}
+	require.Equal(t, RecordReplay, snap.Record.Mode, "entry record status = %+v", snap.Record)
+	require.True(t, snap.Record.AtHistoryStart, "entry record status = %+v", snap.Record)
+	require.Equal(t, 0, snap.Record.Max, "entry record status = %+v", snap.Record)
+	require.Equal(t, 0, snap.Record.Logged, "entry record status = %+v", snap.Record)
+	err := eng.ReverseStepInstruction()
+	require.ErrorIs(t, err, ErrNoHistory, "reverse at entry = %v, want ErrNoHistory", err)
 	// A republish is not a new stop, and the start stays parked.
-	if err := eng.SetDisassemblyFlavor("att"); err != nil {
-		t.Fatalf("flavor: %v", err)
-	}
-	if re := waitEvent(t, ch, EventStopped, rrTimeout).Snapshot; re.StopReason != "refresh" || !re.Record.AtHistoryStart || re.Record.Message != "" {
-		t.Fatalf("republish at entry = %q %+v", re.StopReason, re.Record)
-	}
+	require.NoError(t, eng.SetDisassemblyFlavor("att"), "flavor")
+	re := waitEvent(t, ch, EventStopped, rrTimeout).Snapshot
+	require.Equal(t, "refresh", re.StopReason, "republish at entry = %q %+v", re.StopReason, re.Record)
+	require.True(t, re.Record.AtHistoryStart, "republish at entry = %q %+v", re.StopReason, re.Record)
+	require.Empty(t, re.Record.Message, "republish at entry = %q %+v", re.StopReason, re.Record)
 
 	after := stepTo(t, ch, eng.NextInstruction, lineOf(t, rrProgram, "aftersaved"))
-	if got := reg(t, after, "R12"); got != 4 {
-		t.Fatalf("r12 = %d, want 4", got)
-	}
+	require.Equal(t, uint64(4), reg(t, after, "R12"), "r12")
 	before := stepTo(t, ch, eng.NextInstruction, lineOf(t, rrProgram, "call1"))
-	if got := reg(t, before, "R12"); got != 4 {
-		t.Fatalf("r12 = %d, want 4", got)
-	}
+	require.Equal(t, uint64(4), reg(t, before, "R12"), "r12")
 	rrDo(t, ch, eng.NextInstruction) // over call1
 	back := rrDo(t, ch, eng.ReverseNextInstruction)
-	if back.Line != before.Line || back.RSP != before.RSP || reg(t, back, "RBX") != reg(t, before, "RBX") {
-		t.Fatalf("reverse next: line %d rsp %#x rbx %d, want line %d rsp %#x rbx %d",
-			back.Line, back.RSP, reg(t, back, "RBX"), before.Line, before.RSP, reg(t, before, "RBX"))
-	}
+	require.Equal(t, before.Line, back.Line, "reverse next")
+	require.Equal(t, before.RSP, back.RSP, "reverse next")
+	require.Equal(t, reg(t, before, "RBX"), reg(t, back, "RBX"), "reverse next")
 	back = rrDo(t, ch, eng.ReverseStepInstruction) // back to aftersaved
-	if got := reg(t, back, "R12"); got != 4 || back.Line != after.Line {
-		t.Fatalf("backward: r12 = %d at line %d, want 4 at %d", got, back.Line, after.Line)
-	}
+	require.Equal(t, uint64(4), reg(t, back, "R12"), "backward")
+	require.Equal(t, after.Line, back.Line, "backward")
 }
 
 func TestRRReplayStartOfHistoryIsParked(t *testing.T) {
@@ -205,57 +190,48 @@ func TestRRReplayStartOfHistoryIsParked(t *testing.T) {
 	ch, entry := rrStart(t, eng, spec)
 	rrDo(t, ch, eng.StepInstruction)
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
-	if snap.StopReason != "no-history" || !snap.Record.AtHistoryStart || snap.RIP != entry.RIP {
-		t.Fatalf("stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
-	}
-	if err := eng.ReverseStepInstruction(); !errors.Is(err, ErrNoHistory) {
-		t.Fatalf("reverse while parked = %v, want ErrNoHistory", err)
-	}
+	require.Equal(t, "no-history", snap.StopReason, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	require.True(t, snap.Record.AtHistoryStart, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	require.Equal(t, entry.RIP, snap.RIP, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	err := eng.ReverseStepInstruction()
+	require.ErrorIs(t, err, ErrNoHistory, "reverse while parked = %v, want ErrNoHistory", err)
 	for quiet := time.After(200 * time.Millisecond); ; {
 		select {
 		case ev, ok := <-ch:
-			if !ok || ev.Kind == EventStopped || ev.Kind == EventExited {
-				t.Fatalf("event after refused command: %+v (channel open: %v)", ev.Kind, ok)
-			}
+			require.True(t, ok, "event after refused command: %+v (channel open: %v)", ev.Kind, ok)
+			require.NotEqual(t, EventStopped, ev.Kind, "event after refused command: %+v (channel open: %v)", ev.Kind, ok)
+			require.NotEqual(t, EventExited, ev.Kind, "event after refused command: %+v (channel open: %v)", ev.Kind, ok)
 			continue
 		case <-quiet:
 		}
 		break
 	}
-	if err := eng.StepInstruction(); err != nil {
-		t.Fatalf("step after parking: %v", err)
-	}
+	require.NoError(t, eng.StepInstruction(), "step after parking")
 	for deadline := time.After(rrTimeout); ; {
 		select {
 		case ev, ok := <-ch:
-			if !ok || ev.Kind == EventExited {
-				t.Fatal("session exited")
-			}
+			require.True(t, ok, "session exited")
+			require.NotEqual(t, EventExited, ev.Kind, "session exited")
 			if ev.Kind != EventStopped {
 				continue
 			}
-			if ev.Snapshot.Record.AtHistoryStart || ev.Snapshot.Record.Message != "" {
-				t.Fatalf("still parked after a forward step: %+v", ev.Snapshot.Record)
-			}
+			require.False(t, ev.Snapshot.Record.AtHistoryStart, "still parked after a forward step: %+v", ev.Snapshot.Record)
+			require.Empty(t, ev.Snapshot.Record.Message, "still parked after a forward step: %+v", ev.Snapshot.Record)
 		case <-deadline:
-			t.Fatal("no stop after the step")
+			require.FailNow(t, "no stop after the step")
 		}
 		break
 	}
 
 	write := lineOf(t, rrProgram, "write")
 	bp := Breakpoint{File: entry.File, Line: write}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
 	wantAt(t, rrDo(t, ch, eng.Continue), "breakpoint-hit", write)
-	if err := eng.SetBreakpoints(nil); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
+	require.NoError(t, eng.SetBreakpoints(nil), "SetBreakpoints")
 	snap = rrDo(t, ch, eng.ReverseContinue)
-	if snap.StopReason != "no-history" || !snap.Record.AtHistoryStart || snap.RIP != entry.RIP {
-		t.Fatalf("reverse continue = %q %+v rip=%#x", snap.StopReason, snap.Record, snap.RIP)
-	}
+	require.Equal(t, "no-history", snap.StopReason, "reverse continue = %q %+v rip=%#x", snap.StopReason, snap.Record, snap.RIP)
+	require.True(t, snap.Record.AtHistoryStart, "reverse continue = %q %+v rip=%#x", snap.StopReason, snap.Record, snap.RIP)
+	require.Equal(t, entry.RIP, snap.RIP, "reverse continue = %q %+v rip=%#x", snap.StopReason, snap.Record, snap.RIP)
 }
 
 func TestRRReplayEndOfRecording(t *testing.T) {
@@ -263,9 +239,11 @@ func TestRRReplayEndOfRecording(t *testing.T) {
 	ch, _ := rrStart(t, eng, spec)
 	atEnd := func(snap Snapshot) {
 		t.Helper()
-		if snap.StopReason != "replay-end" || snap.Signal != "" || snap.Crash != nil || !snap.Record.AtHistoryEnd || snap.Record.Message != ErrReplayEnd.Error() {
-			t.Fatalf("stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
-		}
+		require.Equal(t, "replay-end", snap.StopReason, "stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
+		require.Empty(t, snap.Signal, "stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
+		require.Nil(t, snap.Crash, "stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
+		require.True(t, snap.Record.AtHistoryEnd, "stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
+		require.Equal(t, ErrReplayEnd.Error(), snap.Record.Message, "stop = %q signal %q crash %v record %+v, want the end of the recording", snap.StopReason, snap.Signal, snap.Crash, snap.Record)
 	}
 	refused := func() {
 		t.Helper()
@@ -278,26 +256,22 @@ func TestRRReplayEndOfRecording(t *testing.T) {
 			"RunToAddress":      func() error { return eng.RunToAddress(0x401000) },
 			"RunToLocation":     func() error { return eng.RunToLocation(Breakpoint{File: "x.s", Line: 1}) },
 		} {
-			if err := cmd(); !errors.Is(err, ErrReplayEnd) {
-				t.Fatalf("%s at the end = %v, want ErrReplayEnd", name, err)
-			}
+			err := cmd()
+			require.ErrorIs(t, err, ErrReplayEnd, "%s at the end = %v, want ErrReplayEnd", name, err)
 		}
 	}
 	atEnd(rrDo(t, ch, eng.Continue))
 	refused()
 	// A republish of the same stop must keep the session parked.
-	if err := eng.SetDisassemblyFlavor("att"); err != nil {
-		t.Fatalf("flavor: %v", err)
-	}
+	require.NoError(t, eng.SetDisassemblyFlavor("att"), "flavor")
 	if snap := waitEvent(t, ch, EventStopped, rrTimeout).Snapshot; !snap.Record.AtHistoryEnd || snap.StopReason != "refresh" {
 		t.Fatalf("republish unparked the end: %q %+v", snap.StopReason, snap.Record)
 	}
 	refused()
 
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
-	if snap.Record.AtHistoryEnd || snap.Record.Message != "" {
-		t.Fatalf("still parked after a reverse step: %+v", snap.Record)
-	}
+	require.False(t, snap.Record.AtHistoryEnd, "still parked after a reverse step: %+v", snap.Record)
+	require.Empty(t, snap.Record.Message, "still parked after a reverse step: %+v", snap.Record)
 	atEnd(rrDo(t, ch, eng.Continue))
 }
 
@@ -312,28 +286,23 @@ func TestRRReplayIsReadOnly(t *testing.T) {
 		"SetNextInstruction": eng.SetNextInstruction(entry.RIP),
 		"WriteSIMDLane":      eng.WriteSIMDLane("xmm0", "int32", 0, "1"),
 	} {
-		if !errors.Is(err, ErrReplayReadOnly) {
-			t.Errorf("%s = %v, want ErrReplayReadOnly", name, err)
-		}
+		assert.ErrorIs(t, err, ErrReplayReadOnly, "%s = %v, want ErrReplayReadOnly", name, err)
 	}
 	for name, err := range map[string]error{
 		"SetSyscallCatch":      eng.SetSyscallCatch(true),
 		"ContinueUntilSyscall": eng.ContinueUntilSyscall(),
 		"ContinueUntilExit":    eng.ContinueUntilExit(),
 	} {
-		if !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "syscall catchpoints are not available in an rr replay") {
-			t.Errorf("%s = %v, want ErrUnsupported", name, err)
+		if assert.ErrorIs(t, err, errors.ErrUnsupported, "%s", name) {
+			assert.Contains(t, err.Error(), "syscall catchpoints are not available in an rr replay", "%s", name)
 		}
 	}
 	for _, on := range []bool{true, false} {
-		if err := eng.SetRecording(on); err == nil {
-			t.Errorf("SetRecording(%v) succeeded", on)
-		}
+		assert.Error(t, eng.SetRecording(on), "SetRecording(%v) succeeded", on)
 	}
 	snap := rrDo(t, ch, eng.StepInstruction) // mov rax, 0: does not write rbx
-	if got := reg(t, snap, "RBX"); got != 0 {
-		t.Fatalf("rbx = %d, want 0: the refused write went through", got)
-	}
+	got := reg(t, snap, "RBX")
+	require.Zero(t, got, "rbx = %d, want 0: the refused write went through", got)
 }
 
 func TestRRReplayWatchpointBothDirections(t *testing.T) {
@@ -345,37 +314,30 @@ func TestRRReplayWatchpointBothDirections(t *testing.T) {
 	inHelper := func(snap Snapshot) {
 		t.Helper()
 		lo, hi := lineOf(t, rrProgram, "inhelper"), lineOf(t, rrProgram, "popped")
-		if snap.StopReason != "watchpoint-trigger" || snap.Line < lo || snap.Line > hi {
-			t.Fatalf("stop = %q at line %d, want a watchpoint in helper", snap.StopReason, snap.Line)
-		}
+		require.Equal(t, "watchpoint-trigger", snap.StopReason)
+		require.GreaterOrEqual(t, snap.Line, lo)
+		require.LessOrEqual(t, snap.Line, hi)
 	}
 	inHelper(rrDo(t, ch, eng.Continue))
 	inHelper(rrDo(t, ch, eng.Continue))
-	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
-		t.Fatalf("third continue = %q", snap.StopReason)
-	}
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason, "third continue")
 	back := rrDo(t, ch, eng.ReverseContinue)
 	inHelper(back)
 	got, err := eng.ReadMemory(counterAddr(t, eng), 8)
-	if err != nil || !bytes.Equal(got, []byte{1, 0, 0, 0, 0, 0, 0, 0}) {
-		t.Fatalf("counter = %v, %v, want 1", got, err)
-	}
+	require.NoError(t, err, "counter = %v, %v, want 1", got, err)
+	require.True(t, bytes.Equal(got, []byte{1, 0, 0, 0, 0, 0, 0, 0}), "counter = %v, %v, want 1", got, err)
 }
 
 func TestRRReplayVMMapComesFromGDB(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	_, snap := rrStart(t, eng, spec)
 	has := func(f func(ProcMap) bool) bool { return slices.ContainsFunc(snap.VMMap, f) }
-	if !has(func(m ProcMap) bool {
+	assert.True(t, has(func(m ProcMap) bool {
 		return m.Perms == "r-xp" && filepath.Base(m.Path) == filepath.Base(spec.BinaryPath)
-	}) {
-		t.Errorf("no code mapping of the binary in %+v", snap.VMMap)
-	}
-	if !has(func(m ProcMap) bool { return m.Path == "[stack]" }) {
-		t.Errorf("no [stack] mapping in %+v", snap.VMMap)
-	}
-	if len(snap.Stack) == 0 || ClassifyPointer(snap.Stack[0].Address, snap.VMMap) != "stack" {
-		t.Errorf("first stack slot not classified as stack")
+	}), "no code mapping of the binary in %+v", snap.VMMap)
+	assert.True(t, has(func(m ProcMap) bool { return m.Path == "[stack]" }), "no [stack] mapping in %+v", snap.VMMap)
+	if assert.NotEmpty(t, snap.Stack, "first stack slot not classified as stack") {
+		assert.Equal(t, "stack", ClassifyPointer(snap.Stack[0].Address, snap.VMMap), "first stack slot not classified as stack")
 	}
 }
 
@@ -385,28 +347,23 @@ func TestRRReplayStopAtMain(t *testing.T) {
 	spec.StopAtMain = true
 	ch, snap := rrStart(t, eng, spec)
 	wantAt(t, snap, "breakpoint-hit", lineOf(t, src, "first"))
-	if snap.Record.Mode != RecordReplay || snap.Record.AtHistoryStart {
-		t.Fatalf("record = %+v", snap.Record)
-	}
+	require.Equal(t, RecordReplay, snap.Record.Mode, "record = %+v", snap.Record)
+	require.False(t, snap.Record.AtHistoryStart, "record = %+v", snap.Record)
 	select {
 	case ev := <-ch:
-		if ev.Kind == EventStopped {
-			t.Fatalf("second stop event: %q", ev.Snapshot.StopReason)
-		}
+		require.NotEqual(t, EventStopped, ev.Kind, "second stop event: %q", ev.Snapshot.StopReason)
 	case <-time.After(300 * time.Millisecond):
 	}
 	// The recording starts in the dynamic loader.
-	if snap = rrDo(t, ch, eng.ReverseContinue); snap.StopReason != "no-history" || !snap.Record.AtHistoryStart {
-		t.Fatalf("reverse from main = %q %+v, want the start", snap.StopReason, snap.Record)
-	}
+	snap = rrDo(t, ch, eng.ReverseContinue)
+	require.Equal(t, "no-history", snap.StopReason, "reverse from main = %q %+v, want the start", snap.StopReason, snap.Record)
+	require.True(t, snap.Record.AtHistoryStart, "reverse from main = %q %+v, want the start", snap.StopReason, snap.Record)
 }
 
 func TestRRReplayOutputGoesToTTY(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	master, slave, err := pty.Open()
-	if err != nil {
-		t.Fatalf("pty: %v", err)
-	}
+	require.NoError(t, err, "pty")
 	t.Cleanup(func() { _ = slave.Close(); _ = master.Close() })
 	spec.TTY = slave.Name()
 	ch, _ := rrStart(t, eng, spec)
@@ -415,16 +372,13 @@ func TestRRReplayOutputGoesToTTY(t *testing.T) {
 		line, _ := bufio.NewReader(master).ReadString('\n')
 		got <- line
 	}()
-	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
-		t.Fatalf("continue = %q, want replay-end", snap.StopReason)
-	}
+	snap := rrDo(t, ch, eng.Continue)
+	require.Equal(t, "replay-end", snap.StopReason, "continue = %q, want replay-end", snap.StopReason)
 	select {
 	case line := <-got:
-		if strings.TrimRight(line, "\r\n") != "hi" {
-			t.Fatalf("tty output = %q", line)
-		}
+		require.Equal(t, "hi", strings.TrimRight(line, "\r\n"), "tty output = %q", line)
 	case <-time.After(rrTimeout):
-		t.Fatal("no output on the tty")
+		require.FailNow(t, "no output on the tty")
 	}
 }
 
@@ -440,14 +394,10 @@ func TestRRReplayStopKillsServer(t *testing.T) {
 		}
 		return false
 	}
-	if !running() {
-		t.Fatal("rr replay not running during the session")
-	}
+	require.True(t, running(), "rr replay not running during the session")
 	eng.Stop()
 	waitClosed(t, ch, rrTimeout)
-	if running() {
-		t.Fatal("a process still holds the trace directory")
-	}
+	require.False(t, running(), "a process still holds the trace directory")
 }
 
 func TestRRReplayCrash(t *testing.T) {
@@ -455,33 +405,30 @@ func TestRRReplayCrash(t *testing.T) {
 	ch, _ := rrStart(t, eng, spec)
 	fault := rrDo(t, ch, eng.Continue)
 	line := lineOf(t, rrCrashProgram, "fault")
-	if fault.Signal != "SIGSEGV" || fault.Line != line || fault.Crash == nil || fault.Record.AtHistoryEnd {
-		t.Fatalf("fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
-	}
-	if fault.Crash.FaultAddr != 0 || fault.Crash.Code != 0 || !strings.Contains(fault.Crash.Summary, "does not report the fault address") {
-		t.Fatalf("crash = %+v", fault.Crash)
-	}
+	require.Equal(t, "SIGSEGV", fault.Signal, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
+	require.Equal(t, line, fault.Line, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
+	require.NotNil(t, fault.Crash, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
+	require.False(t, fault.Record.AtHistoryEnd, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
+	require.Zero(t, fault.Crash.FaultAddr)
+	require.Equal(t, 0, fault.Crash.Code)
+	require.Contains(t, fault.Crash.Summary, "does not report the fault address")
 	// Ruling 14: the first reverse step answers with the same fault.
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
-	if snap.RIP != fault.RIP || snap.Signal != "SIGSEGV" {
-		t.Fatalf("first reverse step = %#x %q", snap.RIP, snap.Signal)
-	}
+	require.Equal(t, fault.RIP, snap.RIP, "first reverse step")
+	require.Equal(t, "SIGSEGV", snap.Signal, "first reverse step")
 	snap = rrDo(t, ch, eng.ReverseStepInstruction)
-	if snap.Signal != "" || snap.Line != lineOf(t, rrCrashProgram, "inhelper") {
-		t.Fatalf("second reverse step = %q line %d", snap.Signal, snap.Line)
-	}
+	require.Empty(t, snap.Signal, "second reverse step")
+	require.Equal(t, lineOf(t, rrCrashProgram, "inhelper"), snap.Line, "second reverse step")
 	snap = rrDo(t, ch, eng.ReverseStepInstruction)
-	if snap.Line != lineOf(t, rrCrashProgram, "call1") || reg(t, snap, "RBX") == 7 {
-		t.Fatalf("third reverse step = line %d rbx %d", snap.Line, reg(t, snap, "RBX"))
-	}
+	require.Equal(t, lineOf(t, rrCrashProgram, "call1"), snap.Line, "third reverse step = line")
+	require.NotEqual(t, uint64(7), reg(t, snap, "RBX"), "third reverse step = line")
 	stepTo(t, ch, eng.StepInstruction, line)
 	if snap = rrDo(t, ch, eng.StepInstruction); snap.Signal != "SIGSEGV" { // the fault again
 		t.Fatalf("step onto the fault = %q %q", snap.StopReason, snap.Signal)
 	}
 	snap = rrDo(t, ch, eng.StepInstruction)
-	if snap.StopReason != "replay-end" || !snap.Record.AtHistoryEnd {
-		t.Fatalf("step past the fault = %q %+v", snap.StopReason, snap.Record)
-	}
+	require.Equal(t, "replay-end", snap.StopReason, "step past the fault = %q %+v", snap.StopReason, snap.Record)
+	require.True(t, snap.Record.AtHistoryEnd, "step past the fault = %q %+v", snap.StopReason, snap.Record)
 	eng.Stop()
 
 	eng2 := NewGDBEngine()
@@ -489,14 +436,13 @@ func TestRRReplayCrash(t *testing.T) {
 	ch, _ = rrStart(t, eng2, spec)
 	rrDo(t, ch, eng2.Continue)
 	// Continuing past the fault parks at the end instead of ending the session.
-	if snap = rrDo(t, ch, eng2.Continue); snap.StopReason != "replay-end" || !snap.Record.AtHistoryEnd {
-		t.Fatalf("continue past the fault = %q %+v", snap.StopReason, snap.Record)
-	}
+	snap = rrDo(t, ch, eng2.Continue)
+	require.Equal(t, "replay-end", snap.StopReason, "continue past the fault = %q %+v", snap.StopReason, snap.Record)
+	require.True(t, snap.Record.AtHistoryEnd, "continue past the fault = %q %+v", snap.StopReason, snap.Record)
 	select {
 	case ev, open := <-ch:
-		if !open || ev.Kind == EventExited {
-			t.Fatalf("session ended: open=%v %+v", open, ev)
-		}
+		require.True(t, open, "session ended: open=%v %+v", open, ev)
+		require.NotEqual(t, EventExited, ev.Kind, "session ended: open=%v %+v", open, ev)
 	case <-time.After(300 * time.Millisecond):
 	}
 }
@@ -505,8 +451,9 @@ func TestRRReplayMissingTrace(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	for _, dir := range []string{t.TempDir(), "relative/trace"} {
 		spec.ReplayTrace = dir
-		if _, err := eng.Start(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "no rr recording at "+dir) {
-			t.Errorf("Start(%q) = %v, want no rr recording", dir, err)
+		_, err := eng.Start(t.Context(), spec)
+		if assert.Error(t, err, "Start(%q)", dir) {
+			assert.Contains(t, err.Error(), "no rr recording at "+dir, "Start(%q)", dir)
 		}
 	}
 }
@@ -534,30 +481,22 @@ spin:
 	for range 3 { // past the breakpoint's line
 		rrDo(t, ch, eng.StepInstruction)
 	}
-	if err := eng.SetBreakpoints(bps); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.Continue(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, eng.SetBreakpoints(bps))
+	require.NoError(t, eng.Continue())
 	waitEvent(t, ch, EventRunning, rrTimeout)
 	for _, want := range [][]Breakpoint{nil, bps} {
-		if err := eng.SetBreakpoints(want); err == nil || !strings.Contains(err.Error(), "target is running") {
-			t.Fatalf("SetBreakpoints(%v) while running = %v", want, err)
-		}
+		err := eng.SetBreakpoints(want)
+		require.Error(t, err, "SetBreakpoints(%v) while running", want)
+		require.Contains(t, err.Error(), "target is running", "SetBreakpoints(%v) while running", want)
 	}
 	waitEvent(t, ch, EventStopped, rrTimeout)
-	if err := eng.SetBreakpoints(bps); err != nil {
-		t.Fatalf("retry at the stop: %v", err)
-	}
+	require.NoError(t, eng.SetBreakpoints(bps), "retry at the stop")
 	rec, err := eng.currentSession().conn.command(t.Context(), "-break-list")
-	if err != nil || strings.Count(rec.Line, "bkpt={") != 1 {
-		t.Fatalf("GDB holds %q (%v), want the one breakpoint", rec.Line, err)
-	}
-	if snap := rrDo(t, ch, eng.ReverseContinue); snap.Line != line || snap.Breakpoint == nil {
-		t.Fatalf("reverse continue stopped on line %d (%s, breakpoint %v), want the breakpoint on %d",
-			snap.Line, snap.StopReason, snap.Breakpoint, line)
-	}
+	require.NoError(t, err, "GDB holds %q", rec.Line)
+	require.Equal(t, 1, strings.Count(rec.Line, "bkpt={"), "GDB holds %q", rec.Line)
+	snap := rrDo(t, ch, eng.ReverseContinue)
+	require.Equal(t, line, snap.Line, "reverse continue stopped on line %d (%s, breakpoint %v), want the breakpoint on %d", snap.Line, snap.StopReason, snap.Breakpoint, line)
+	require.NotNil(t, snap.Breakpoint, "reverse continue stopped on line %d (%s, breakpoint %v), want the breakpoint on %d", snap.Line, snap.StopReason, snap.Breakpoint, line)
 }
 
 // rrRunLog runs an execution command and returns the stop it produces with the
@@ -565,9 +504,7 @@ spin:
 // arrive meanwhile to traces, unless that is nil.
 func rrRunLog(t *testing.T, ch <-chan Event, prefix string, traces *int, cmd func() error) (Snapshot, []string) {
 	t.Helper()
-	if err := cmd(); err != nil {
-		t.Fatalf("command: %v", err)
-	}
+	require.NoError(t, cmd(), "command")
 	var out strings.Builder
 	for deadline := time.After(rrTimeout); ; {
 		select {
@@ -592,16 +529,16 @@ func rrRunLog(t *testing.T, ch <-chan Event, prefix string, traces *int, cmd fun
 			}
 			return ev.Snapshot, lines
 		case <-deadline:
-			t.Fatalf("no stop; output:\n%s", out.String())
+			require.FailNow(t, fmt.Sprintf("no stop; output:\n%s", out.String()))
 		}
 	}
 }
 
 func wantRRStart(t *testing.T, snap, entry Snapshot) {
 	t.Helper()
-	if snap.StopReason != "no-history" || !snap.Record.AtHistoryStart || snap.RIP != entry.RIP {
-		t.Fatalf("stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
-	}
+	require.Equal(t, "no-history", snap.StopReason, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	require.True(t, snap.Record.AtHistoryStart, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
+	require.Equal(t, entry.RIP, snap.RIP, "stop = %q start=%v rip=%#x, want no-history at %#x", snap.StopReason, snap.Record.AtHistoryStart, snap.RIP, entry.RIP)
 }
 
 // Going backward, GDB steps off a breakpoint it does not stop at and resumes.
@@ -625,18 +562,15 @@ func TestRRLogPrintsBackwardToTheStart(t *testing.T) {
 	eng, spec := rrFixture(t, rrCountdown, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "second"), LogMessage: "rcx={$rcx:d}"}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
 	for round := range 2 {
 		snap, got := rrRunLog(t, ch, "rcx=", nil, eng.Continue)
-		if want := []string{"rcx=3", "rcx=2", "rcx=1"}; snap.StopReason != "replay-end" || !slices.Equal(got, want) {
-			t.Fatalf("round %d: forward = %q %v, want replay-end %v", round, snap.StopReason, got, want)
-		}
+		want := []string{"rcx=3", "rcx=2", "rcx=1"}
+		require.Equal(t, "replay-end", snap.StopReason, "round %d: forward = %q %v, want replay-end %v", round, snap.StopReason, got, want)
+		require.True(t, slices.Equal(got, want), "round %d: forward = %q %v, want replay-end %v", round, snap.StopReason, got, want)
 		snap, got = rrRunLog(t, ch, "rcx=", nil, eng.ReverseContinue)
-		if want := []string{"rcx=1", "rcx=2", "rcx=3"}; !slices.Equal(got, want) {
-			t.Fatalf("round %d: backward = %v, want %v", round, got, want)
-		}
+		want = []string{"rcx=1", "rcx=2", "rcx=3"}
+		require.True(t, slices.Equal(got, want), "round %d: backward = %v, want %v", round, got, want)
 		wantRRStart(t, snap, entry)
 	}
 }
@@ -645,17 +579,13 @@ func TestRRSkippedBreakpointBackwardToTheStart(t *testing.T) {
 	eng, spec := rrFixture(t, rrCountdown, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "second"), IgnoreCount: 100}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
-	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
-		t.Fatalf("continue = %q", snap.StopReason)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason, "continue")
 	snap, got := rrRunLog(t, ch, "", nil, eng.ReverseContinue)
 	wantRRStart(t, snap, entry)
-	if out := strings.Join(got, "\n"); !strings.Contains(out, "Reached start of recorded history") || strings.Contains(out, "Breakpoint ") {
-		t.Fatalf("the Console names the engine's own breakpoint:\n%s", out)
-	}
+	out := strings.Join(got, "\n")
+	require.Contains(t, out, "Reached start of recorded history", "the Console names the engine's own breakpoint")
+	require.NotContains(t, out, "Breakpoint ", "the Console names the engine's own breakpoint")
 }
 
 // rrLoopToEntry passes the address where the recording starts, with the same
@@ -679,20 +609,15 @@ func TestRRLogBackwardThroughLoopToEntry(t *testing.T) {
 	eng, spec := rrFixture(t, rrLoopToEntry, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrLoopToEntry, "second"), LogMessage: "n={*(long*)&counter:d}"}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
-	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
-		t.Fatalf("continue = %q", snap.StopReason)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason, "continue")
 	snap, got := rrRunLog(t, ch, "n=", nil, eng.ReverseContinue)
-	if want := []string{"n=3", "n=2", "n=1"}; !slices.Equal(got, want) {
-		t.Fatalf("backward = %v, want %v", got, want)
-	}
+	want := []string{"n=3", "n=2", "n=1"}
+	require.True(t, slices.Equal(got, want), "backward = %v, want %v", got, want)
 	wantRRStart(t, snap, entry)
-	if n, err := eng.ReadMemory(counterAddr(t, eng), 8); err != nil || !bytes.Equal(n, make([]byte, 8)) {
-		t.Fatalf("counter at the start = %v, %v, want 0", n, err)
-	}
+	n, err := eng.ReadMemory(counterAddr(t, eng), 8)
+	require.NoError(t, err, "counter at the start = %v, %v, want 0", n, err)
+	require.True(t, bytes.Equal(n, make([]byte, 8)), "counter at the start = %v, %v, want 0", n, err)
 }
 
 func TestRRLaterPassOverEntryIsNotTheStart(t *testing.T) {
@@ -705,21 +630,18 @@ func TestRRLaterPassOverEntryIsNotTheStart(t *testing.T) {
 	}
 	wantAt(t, rrDo(t, ch, eng.ReverseStepInstruction), "end-stepping-range", first)
 
-	if err := eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: first}}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: first}}), "SetBreakpoints")
 	for rrDo(t, ch, eng.Continue).StopReason != "replay-end" {
 	}
 	for _, want := range []byte{2, 1, 0} {
 		snap := rrDo(t, ch, eng.ReverseContinue)
 		n, err := eng.ReadMemory(counterAddr(t, eng), 1)
-		if err != nil || n[0] != want || snap.Record.AtHistoryStart != (want == 0) {
-			t.Fatalf("counter = %v (%v), at start = %v; want counter %d", n, err, snap.Record.AtHistoryStart, want)
-		}
+		require.NoError(t, err, "counter = %v", n)
+		require.Equal(t, want, n[0], "counter = %v", n)
+		require.Equal(t, want == 0, snap.Record.AtHistoryStart, "counter = %v", n)
 	}
-	if err := eng.ReverseContinue(); !errors.Is(err, ErrNoHistory) {
-		t.Fatalf("reverse at the start = %v, want ErrNoHistory", err)
-	}
+	err := eng.ReverseContinue()
+	require.ErrorIs(t, err, ErrNoHistory, "reverse at the start = %v, want ErrNoHistory", err)
 }
 
 func TestRRLogBackwardOverFirstCall(t *testing.T) {
@@ -738,16 +660,10 @@ f:
 	eng, spec := rrFixture(t, src, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	bp := Breakpoint{File: entry.File, Line: lineOf(t, src, "second"), LogMessage: "f"}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
-	if snap := rrDo(t, ch, eng.NextInstruction); snap.Line != lineOf(t, src, "aftercall") {
-		t.Fatalf("next stopped at line %d", snap.Line)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
+	require.Equal(t, lineOf(t, src, "aftercall"), rrDo(t, ch, eng.NextInstruction).Line, "next stopped at line")
 	snap, got := rrRunLog(t, ch, "f", nil, eng.ReverseNextInstruction)
-	if !slices.Equal(got, []string{"f"}) {
-		t.Fatalf("backward = %v, want [f]", got)
-	}
+	require.Equal(t, []string{"f"}, got, "backward = %v, want [f]", got)
 	wantRRStart(t, snap, entry)
 }
 
@@ -755,42 +671,33 @@ func TestRRUserBreakpointAtTheStart(t *testing.T) {
 	eng, spec := rrFixture(t, rrCountdown, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	bp := Breakpoint{File: entry.File, Line: lineOf(t, rrCountdown, "first")}
-	if err := eng.SetBreakpoints([]Breakpoint{bp}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
-	if snap := rrDo(t, ch, eng.Continue); snap.StopReason != "replay-end" {
-		t.Fatalf("continue = %q", snap.StopReason)
-	}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{bp}), "SetBreakpoints")
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason, "continue")
 	snap := rrDo(t, ch, eng.ReverseContinue)
 	wantRRStart(t, snap, entry)
-	if snap.Breakpoint == nil || *snap.Breakpoint != bp {
-		t.Fatalf("breakpoint = %+v, want %+v", snap.Breakpoint, bp)
-	}
+	require.NotNil(t, snap.Breakpoint)
+	require.Equal(t, bp, *snap.Breakpoint)
 }
 
 func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 	eng, spec := rrFixture(t, rrCountdown, "", false)
 	ch, entry := rrStart(t, eng, spec)
 	second := lineOf(t, rrCountdown, "second")
-	if err := eng.SetBreakpoints([]Breakpoint{
+	err := eng.SetBreakpoints([]Breakpoint{
 		{File: entry.File, Line: second, LogMessage: "rcx={$rcx:d}"},
 		{File: entry.File, Line: second, TraceID: 1, TraceExprs: "$rcx"},
-	}); err != nil {
-		t.Fatalf("SetBreakpoints: %v", err)
-	}
+	})
+	require.NoError(t, err, "SetBreakpoints")
 	traces := 0
 	rrRunLog(t, ch, "", &traces, eng.Continue)
-	if traces != 3 {
-		t.Fatalf("%d trace rows forward, want 3", traces)
-	}
+	require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
 	traces = 0
 	typed := func() error { return eng.EvalConsole("reverse-continue") }
 	snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
-	if want := []string{"rcx=1", "rcx=2", "rcx=3"}; !slices.Equal(got, want) || traces != 0 {
-		t.Fatalf("backward = %v with %d trace rows, want %v and none", got, traces, want)
-	}
+	want := []string{"rcx=1", "rcx=2", "rcx=3"}
+	require.True(t, slices.Equal(got, want), "backward = %v with %d trace rows, want %v and none", got, traces, want)
+	require.Equal(t, 0, traces, "backward = %v with %d trace rows, want %v and none", got, traces, want)
 	wantRRStart(t, snap, entry)
-	if err := typed(); !errors.Is(err, ErrNoHistory) {
-		t.Fatalf("typed at the start = %v, want ErrNoHistory", err)
-	}
+	err = typed()
+	require.ErrorIs(t, err, ErrNoHistory, "typed at the start = %v, want ErrNoHistory", err)
 }

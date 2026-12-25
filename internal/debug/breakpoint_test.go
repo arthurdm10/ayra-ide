@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCompileLogMessage(t *testing.T) {
@@ -22,19 +25,15 @@ func TestCompileLogMessage(t *testing.T) {
 	for _, tc := range ok {
 		t.Run(tc.name, func(t *testing.T) {
 			format, args, err := CompileLogMessage(tc.msg)
-			if err != nil {
-				t.Fatalf("CompileLogMessage(%q): %v", tc.msg, err)
-			}
-			if format != tc.format || !slices.Equal(args, tc.args) {
-				t.Fatalf("CompileLogMessage(%q) = %q, %q; want %q, %q", tc.msg, format, args, tc.format, tc.args)
-			}
+			require.NoError(t, err, "CompileLogMessage(%q)", tc.msg)
+			require.Equal(t, tc.format, format, "CompileLogMessage(%q) = %q, %q; want %q, %q", tc.msg, format, args, tc.format, tc.args)
+			require.True(t, slices.Equal(args, tc.args), "CompileLogMessage(%q) = %q, %q; want %q, %q", tc.msg, format, args, tc.format, tc.args)
 		})
 	}
 
 	for _, msg := range []string{"{", "}", "{}", "{$rax:x}", "{\"a\"}", "{$rax\n}", "a\nb", "{ }"} {
-		if _, _, err := CompileLogMessage(msg); err == nil {
-			t.Errorf("CompileLogMessage(%q) succeeded, want an error", msg)
-		}
+		_, _, err := CompileLogMessage(msg)
+		assert.Error(t, err, "CompileLogMessage(%q) succeeded, want an error", msg)
 	}
 }
 
@@ -49,9 +48,7 @@ func TestValidateBreakpoint(t *testing.T) {
 		{TraceID: 1, TraceExprs: strings.Repeat("$rax\n", 7) + "$rax", IgnoreCount: 5},
 	}
 	for _, bp := range good {
-		if err := ValidateBreakpoint(bp); err != nil {
-			t.Errorf("ValidateBreakpoint(%+v) = %v, want nil", bp, err)
-		}
+		assert.NoError(t, ValidateBreakpoint(bp), "ValidateBreakpoint(%+v)", bp)
 	}
 	bad := []Breakpoint{
 		{Condition: "($rcx == 2"},
@@ -74,9 +71,7 @@ func TestValidateBreakpoint(t *testing.T) {
 		{TraceID: 1, TraceExprs: strings.Repeat("x", 1025)},
 	}
 	for _, bp := range bad {
-		if err := ValidateBreakpoint(bp); err == nil {
-			t.Errorf("ValidateBreakpoint(%+v) = nil, want an error", bp)
-		}
+		assert.Error(t, ValidateBreakpoint(bp), "ValidateBreakpoint(%+v) = nil, want an error", bp)
 	}
 }
 
@@ -103,13 +98,11 @@ func TestBreakInsertCommand(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got, err := breakInsertCommand(tc.bp)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: breakInsertCommand = %q, %v; want %q", tc.name, got, err, tc.want)
-		}
+		assert.NoError(t, err, "%s", tc.name)
+		assert.Equal(t, tc.want, got, "%s", tc.name)
 	}
-	if _, err := breakInsertCommand(Breakpoint{File: file, Line: 7, Condition: "a\nb"}); err == nil {
-		t.Error("breakInsertCommand accepted a condition containing a newline")
-	}
+	_, err := breakInsertCommand(Breakpoint{File: file, Line: 7, Condition: "a\nb"})
+	assert.Error(t, err, "breakInsertCommand accepted a condition containing a newline")
 }
 
 func TestTraceReader(t *testing.T) {
@@ -118,30 +111,23 @@ func TestTraceReader(t *testing.T) {
 	var r traceReader
 	check := func(what string, hit TraceHit, ok bool, want ...uint64) {
 		t.Helper()
-		if ok != (want != nil) || ok && (hit.ID != 3 || !slices.Equal(hit.Values, want)) {
-			t.Errorf("%s = %+v, %v; want values %v", what, hit, ok, want)
-		}
+		assert.Equal(t, want != nil, ok, "%s = %+v, %v; want values %v", what, hit, ok, want)
+		assert.False(t, ok && (hit.ID != 3 || !slices.Equal(hit.Values, want)), "%s = %+v, %v; want values %v", what, hit, ok, want)
 	}
-	if r.owns("ordinary text\n") {
-		t.Error("owns ordinary text")
-	}
+	assert.False(t, r.owns("ordinary text\n"), "owns ordinary text")
 	hit, ok := r.take("@asm-ide-trace 3 0x5 0\n")
 	check("whole row", hit, ok, 5, 0)
 
 	hit, ok = r.take("@asm-ide-trace 3 0x5 ")
 	check("first half", hit, ok)
-	if !r.owns("0x6\n") {
-		t.Error("does not own the rest of a split row")
-	}
+	assert.True(t, r.owns("0x6\n"), "does not own the rest of a split row")
 	hit, ok = r.take("0x6\n")
 	check("split row", hit, ok, 5, 6)
 
 	hit, ok = r.take("@asm-ide-trace 3 0x4c4946 0x29ae ")
 	check("cut row", hit, ok)
 	r.drop()
-	if r.owns("0x7\n") {
-		t.Error("owns text after the cut row was dropped")
-	}
+	assert.False(t, r.owns("0x7\n"), "owns text after the cut row was dropped")
 }
 
 func TestLogpointStopRecord(t *testing.T) {
@@ -149,9 +135,10 @@ func TestLogpointStopRecord(t *testing.T) {
 
 	stopped := `^done,threads=[{id="1",target-id="process 1",frame={level="0",addr="0x0000000000401009",func="loop",file="t.s",fullname="/w/t.s",line="9"},state="stopped"}],current-thread-id="1"`
 	line, ok := logpointStopRecord(stopped)
-	if !ok || extractField(line, "reason") != "logpoint-error" || extractField(line, "fullname") != "/w/t.s" || extractField(line, "line") != "9" {
-		t.Fatalf("logpointStopRecord(stopped) = %q, %v", line, ok)
-	}
+	require.True(t, ok, "logpointStopRecord(stopped) = %q, %v", line, ok)
+	require.Equal(t, "logpoint-error", extractField(line, "reason"), "logpointStopRecord(stopped) = %q, %v", line, ok)
+	require.Equal(t, "/w/t.s", extractField(line, "fullname"), "logpointStopRecord(stopped) = %q, %v", line, ok)
+	require.Equal(t, "9", extractField(line, "line"), "logpointStopRecord(stopped) = %q, %v", line, ok)
 	running := strings.Replace(stopped, `state="stopped"`, `state="running"`, 1)
 	if _, ok := logpointStopRecord(running); ok {
 		t.Fatal("a running thread produced a stop record")

@@ -5,6 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/config"
 )
 
@@ -38,9 +41,8 @@ func TestLineEditShift(t *testing.T) {
 			if e, ok := diffLines(tt.old, tt.new); ok {
 				got, kept = e.shift(tt.line)
 			}
-			if got != tt.want || kept == tt.lost {
-				t.Errorf("line %d -> %d, kept %t; want %d, kept %t", tt.line, got, kept, tt.want, !tt.lost)
-			}
+			assert.Equal(t, tt.want, got, "line %d -> %d, kept %t; want %d, kept %t", tt.line, got, kept, tt.want, !tt.lost)
+			assert.NotEqual(t, tt.lost, kept, "line %d -> %d, kept %t; want %d, kept %t", tt.line, got, kept, tt.want, !tt.lost)
 		})
 	}
 }
@@ -51,27 +53,24 @@ func TestBreakpointsFollowEdits(t *testing.T) {
 	id := c.NewScratchTab("").ID
 	c.UpdateTabContent(id, "a\nb\nc\nd\n")
 	c.ToggleBreakpoint(id, 1)
-	if err := c.SetBreakpointOptions(id, 3, BreakpointOptions{Condition: "$rax == 1"}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.SetBreakpointOptions(id, 3, BreakpointOptions{Condition: "$rax == 1"}))
 
 	check := func(step string, want ...int) {
 		t.Helper()
-		if got := c.Snapshot().Breakpoints; !slices.Equal(got, want) {
-			t.Fatalf("%s: breakpoints = %v, want %v", step, got, want)
-		}
+		got := c.Snapshot().Breakpoints
+		require.True(t, slices.Equal(got, want), "%s: breakpoints = %v, want %v", step, got, want)
 	}
 	c.UpdateTabContent(id, "a\nX\nb\nc\nd\n")
 	check("insert a line", 3, 5)
-	if opts, _ := c.BreakpointAt(id, 4); opts.Condition != "$rax == 1" {
-		t.Errorf("the condition did not move with its breakpoint: %+v", opts)
-	}
+	opts, _ := c.BreakpointAt(id, 4)
+	assert.Equal(t, "$rax == 1", opts.Condition, "the condition did not move with its breakpoint: %+v", opts)
 	c.mu.Lock()
 	c.diags = []Diagnostic{{DocID: id, Line: 5}, {DocID: "other", Line: 5}}
 	c.mu.Unlock()
 	c.UpdateTabContent(id, "a\nX\nc\nd\n")
-	if d := c.Snapshot().Diagnostics; d[0].Line != 4 || d[1].Line != 5 {
-		t.Errorf("error marks at %d and %d, want 4 and 5", d[0].Line, d[1].Line)
+	d := c.Snapshot().Diagnostics
+	if assert.Equal(t, 4, d[0].Line, "error marks at") {
+		assert.Equal(t, 5, d[1].Line, "error marks at")
 	}
 	check("delete a line with a breakpoint", 4)
 	c.UpdateTabContent(id, "")
@@ -90,19 +89,11 @@ func TestBuiltLinesFollowEdits(t *testing.T) {
 	}
 	built := map[int]int{0: 0, 1: 0, 2: 2, 3: 3, 4: 0, 5: 0, 6: 4, 7: 0}
 	for _, line := range slices.Sorted(maps.Keys(built)) {
-		if got := c.builtLineLocked("m", line); got != built[line] {
-			t.Errorf("built line of %d = %d, want %d", line, got, built[line])
-		}
+		assert.Equal(t, built[line], c.builtLineLocked("m", line), "built line of %d", line)
 	}
 	for line, want := range map[int]int{0: 0, 1: 0, 2: 2, 3: 3, 4: 6} {
-		if got := c.editorLineLocked("m", line); got != want {
-			t.Errorf("editor line of %d = %d, want %d", line, got, want)
-		}
+		assert.Equal(t, want, c.editorLineLocked("m", line), "editor line of %d", line)
 	}
-	if c.activeLine != 3 {
-		t.Errorf("paused line = %d, want 3", c.activeLine)
-	}
-	if got := c.builtLineLocked("other", 9); got != 9 {
-		t.Errorf("unedited document: %d, want 9", got)
-	}
+	assert.Equal(t, 3, c.activeLine, "paused line")
+	assert.Equal(t, 9, c.builtLineLocked("other", 9), "unedited document")
 }

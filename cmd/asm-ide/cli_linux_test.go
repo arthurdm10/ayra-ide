@@ -8,15 +8,16 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // running returns the processes whose executable lies under dir.
 func running(t *testing.T, dir string) (exes []string) {
 	t.Helper()
 	links, err := filepath.Glob("/proc/[0-9]*/exe")
-	if err != nil {
-		t.Error(err)
-	}
+	assert.NoError(t, err)
 	for _, l := range links {
 		if target, err := os.Readlink(l); err == nil && strings.HasPrefix(target, dir) {
 			exes = append(exes, target)
@@ -36,9 +37,7 @@ func TestRunCLIGradeCleansUpOnSIGTERM(t *testing.T) {
 		filepath.Join(programs, "loop.s"): ".global _start\n_start: jmp _start\n",
 		filepath.Join(tests, "a.out"):     "",
 	} {
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 	}
 	t.Setenv("TMPDIR", tmp)
 
@@ -59,10 +58,8 @@ func TestRunCLIGradeCleansUpOnSIGTERM(t *testing.T) {
 	if !<-sent || code != 2 || time.Since(start) > 15*time.Second {
 		t.Fatalf("exit %d after %s: %s", code, time.Since(start), stderr)
 	}
-	if exes := running(t, tmp); len(exes) != 0 {
-		t.Errorf("still running: %v", exes)
-	}
-	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
-		t.Errorf("left behind: %v, %v", left, err)
-	}
+	assert.Empty(t, running(t, tmp), "still running")
+	left, err := os.ReadDir(tmp)
+	assert.NoError(t, err, "left behind")
+	assert.Empty(t, left, "left behind")
 }

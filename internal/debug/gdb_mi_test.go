@@ -5,17 +5,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseQuotedList(t *testing.T) {
 	line := `^done,register-names=["rax","rbx","","rcx","rip"]`
 	got := parseQuotedList(line)
 	want := []string{"rax", "rbx", "", "rcx", "rip"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("parseQuotedList: got %#v, want %#v", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "parseQuotedList: got %#v, want %#v", got, want)
 }
 
 // The read at every stop must name its registers, and leave out the vector ones
@@ -23,9 +23,7 @@ func TestParseQuotedList(t *testing.T) {
 func TestScalarRegsCommand(t *testing.T) {
 	names := []string{"rax", "", "ymm0", "eflags", "xmm0", "zmm0", "mxcsr", "ymm0h", "k0"}
 	want := "-data-list-register-values --skip-unavailable x 0 3 6"
-	if got := scalarRegsCommand(names); got != want {
-		t.Errorf("scalarRegsCommand = %q, want %q", got, want)
-	}
+	assert.Equal(t, want, scalarRegsCommand(names), "scalarRegsCommand")
 }
 
 func TestParseRegisterValues(t *testing.T) {
@@ -33,21 +31,12 @@ func TestParseRegisterValues(t *testing.T) {
 	line := `^done,register-values=[{number="0",value="0x0"},{number="1",value="0x1234abcd"},{number="2",value="0xff"},{number="3",value="0x5"},{number="4",value="0x246"},{number="99",value="0x1"}]`
 	got := parseRegisterValues(line, names)
 
-	if got["rax"] != 0 {
-		t.Fatalf("expected rax=0, got 0x%x", got["rax"])
-	}
-	if got["rbx"] != 0x1234abcd {
-		t.Fatalf("expected rbx=0x1234abcd, got 0x%x", got["rbx"])
-	}
-	if got["rcx"] != 5 {
-		t.Fatalf("expected rcx=5, got 0x%x", got["rcx"])
-	}
-	if got["eflags"] != 0x246 {
-		t.Fatalf("expected eflags=0x246, got 0x%x", got["eflags"])
-	}
-	if _, exists := got[""]; exists {
-		t.Fatalf("empty register name should be skipped")
-	}
+	require.Zero(t, got["rax"], "expected rax=0")
+	require.Equal(t, uint64(0x1234abcd), got["rbx"], "expected rbx=0x1234abcd")
+	require.Equal(t, uint64(5), got["rcx"], "expected rcx=5")
+	require.Equal(t, uint64(0x246), got["eflags"], "expected eflags=0x246")
+	_, exists := got[""]
+	require.False(t, exists, "empty register name should be skipped")
 }
 
 func TestExtractField(t *testing.T) {
@@ -85,9 +74,7 @@ func TestExtractField(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := extractField(tc.line, tc.key); got != tc.want {
-				t.Fatalf("extractField(%q): got %q, want %q", tc.key, got, tc.want)
-			}
+			require.Equal(t, tc.want, extractField(tc.line, tc.key), "extractField(%q)", tc.key)
 		})
 	}
 }
@@ -97,21 +84,12 @@ func TestGDBEngineInactiveAndReadMemoryBounds(t *testing.T) {
 	// Stop on an idle engine must be a safe no-op.
 	eng.Stop()
 
-	if err := eng.StepInstruction(); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("expected ErrNotActive on StepInstruction, got %v", err)
-	}
-	if err := eng.NextInstruction(); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("expected ErrNotActive on NextInstruction, got %v", err)
-	}
-	if err := eng.Continue(); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("expected ErrNotActive on Continue, got %v", err)
-	}
-	if _, err := eng.ReadMemory(0x1000, 16); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("expected ErrNotActive on ReadMemory, got %v", err)
-	}
-	if err := eng.Interrupt(); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("expected ErrNotActive on Interrupt, got %v", err)
-	}
+	require.ErrorIs(t, eng.StepInstruction(), ErrNotActive, "expected ErrNotActive on StepInstruction")
+	require.ErrorIs(t, eng.NextInstruction(), ErrNotActive, "expected ErrNotActive on NextInstruction")
+	require.ErrorIs(t, eng.Continue(), ErrNotActive, "expected ErrNotActive on Continue")
+	_, err := eng.ReadMemory(0x1000, 16)
+	require.ErrorIs(t, err, ErrNotActive, "expected ErrNotActive on ReadMemory")
+	require.ErrorIs(t, eng.Interrupt(), ErrNotActive, "expected ErrNotActive on Interrupt")
 }
 
 func TestMIQuote(t *testing.T) {
@@ -149,9 +127,7 @@ func TestMIQuote(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := miQuote(tc.in); got != tc.want {
-				t.Fatalf("miQuote(%q): got %q, want %q", tc.in, got, tc.want)
-			}
+			require.Equal(t, tc.want, miQuote(tc.in), "miQuote(%q)", tc.in)
 		})
 	}
 }
@@ -159,16 +135,14 @@ func TestMIQuote(t *testing.T) {
 func TestGDBStartRejectsControlCharsInWorkDir(t *testing.T) {
 	eng := NewGDBEngine()
 	bin := filepath.Join(t.TempDir(), "bin")
-	if err := os.WriteFile(bin, nil, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(bin, nil, 0o700))
 	for _, wd := range []string{"/tmp/a\nb", "/tmp/a\rb", "/tmp/a\x00b"} {
-		if _, err := eng.Start(t.Context(), LaunchSpec{
+		_, err := eng.Start(t.Context(), LaunchSpec{
 			BinaryPath: bin,
 			WorkDir:    wd,
-		}); err == nil || !strings.Contains(err.Error(), "working directory contains") {
-			t.Fatalf("WorkDir %q: %v", wd, err)
-		}
+		})
+		require.Error(t, err, "WorkDir %q", wd)
+		require.Contains(t, err.Error(), "working directory contains", "WorkDir %q", wd)
 	}
 }
 
@@ -185,9 +159,7 @@ func TestStartupCommands(t *testing.T) {
 		"-gdb-set disassembly-flavor intel",
 		`-inferior-tty-set "/dev/pts/7"`,
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %q\nwant %q", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "got %q\nwant %q", got, want)
 	if got := startupCommands(LaunchSpec{BinaryPath: "/b"}); slices.Contains(got, `-inferior-tty-set ""`) || !slices.Contains(got, "-gdb-set disassembly-flavor att") {
 		t.Fatalf("defaults wrong: %q", got)
 	}
@@ -233,33 +205,22 @@ func TestPinShell(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env, restore := pinShell(tc.environ, "/tmp/launch/launcher")
-			if !slices.Equal(env, tc.wantEnv) || restore != tc.wantRestore {
-				t.Fatalf("pinShell(%q) = %q, %q\nwant %q, %q", tc.environ, env, restore, tc.wantEnv, tc.wantRestore)
-			}
+			require.True(t, slices.Equal(env, tc.wantEnv), "pinShell(%q) = %q, %q\nwant %q, %q", tc.environ, env, restore, tc.wantEnv, tc.wantRestore)
+			require.Equal(t, tc.wantRestore, restore, "pinShell(%q) = %q, %q\nwant %q, %q", tc.environ, env, restore, tc.wantEnv, tc.wantRestore)
 		})
 	}
 }
 
 func TestEntryCommands(t *testing.T) {
-	if got := entryCommands(LaunchSpec{}); !slices.Equal(got, []string{`-interpreter-exec console "starti"`}) {
-		t.Fatal(got)
-	}
-	if got := entryCommands(LaunchSpec{StopAtMain: true}); !slices.Equal(got, []string{"-break-insert -t main", "-exec-run"}) {
-		t.Fatal(got)
-	}
+	require.Equal(t, []string{`-interpreter-exec console "starti"`}, entryCommands(LaunchSpec{}))
+	require.Equal(t, []string{"-break-insert -t main", "-exec-run"}, entryCommands(LaunchSpec{StopAtMain: true}))
 }
 
 func TestStopReasonEntryAndFile(t *testing.T) {
 	line := `*stopped,reason="signal-received",signal-name="0",signal-meaning="Signal 0",frame={addr="0x401000",func="_start",file="loop.s",fullname="/w/loop.s",line="4"}`
-	if r := stopReason(line); r != "entry" {
-		t.Fatalf("reason %q", r)
-	}
-	if f := extractField(line, "fullname"); f != "/w/loop.s" {
-		t.Fatalf("fullname %q", f)
-	}
-	if r := stopReason(`*stopped,frame={addr="0x401007"}`); r != "" {
-		t.Fatalf("missing reason must be empty, got %q", r)
-	}
+	require.Equal(t, "entry", stopReason(line), "reason")
+	require.Equal(t, "/w/loop.s", extractField(line, "fullname"), "fullname")
+	require.Empty(t, stopReason(`*stopped,frame={addr="0x401007"}`), "missing reason must be empty")
 }
 
 func TestExitEvent(t *testing.T) {
@@ -274,16 +235,16 @@ func TestExitEvent(t *testing.T) {
 		{`*stopped,reason="end-stepping-range",frame={line="4"}`, Event{}, false},
 	}
 	for _, tt := range tests {
-		if got, ok := exitEvent(tt.line); ok != tt.ok || got.Kind != tt.want.Kind || got.ExitCode != tt.want.ExitCode || got.Text != tt.want.Text {
-			t.Errorf("exitEvent(%q) = %+v, %v; want %+v, %v", tt.line, got, ok, tt.want, tt.ok)
-		}
+		got, ok := exitEvent(tt.line)
+		assert.Equal(t, tt.ok, ok, "exitEvent(%q)", tt.line)
+		assert.Equal(t, tt.want.Kind, got.Kind, "exitEvent(%q)", tt.line)
+		assert.Equal(t, tt.want.ExitCode, got.ExitCode, "exitEvent(%q)", tt.line)
+		assert.Equal(t, tt.want.Text, got.Text, "exitEvent(%q)", tt.line)
 	}
 }
 
 func TestBreakpointWarningLabelsEveryLine(t *testing.T) {
 	err := errors.Join(errors.New("/a.s:1: No source file named /a.s."), errors.New("/b.s:2: No line 2 in file \"/b.s\"."))
 	want := "breakpoint /a.s:1: No source file named /a.s.\nbreakpoint /b.s:2: No line 2 in file \"/b.s\".\n"
-	if got := breakpointWarning(err); got != want {
-		t.Fatalf("breakpointWarning() = %q, want %q", got, want)
-	}
+	require.Equal(t, want, breakpointWarning(err), "breakpointWarning()")
 }

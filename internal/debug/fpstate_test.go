@@ -3,6 +3,9 @@ package debug
 import (
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestControlRegisterSummary(t *testing.T) {
@@ -24,9 +27,7 @@ func TestControlRegisterSummary(t *testing.T) {
 		var v [3]uint64
 		v[tt.reg] = tt.value
 		r := DecodeFPControl(v[0], v[1], v[2], [3]uint64{}, false)[tt.reg]
-		if got := r.Summary(); got != tt.want {
-			t.Errorf("%s 0x%x Summary = %q, want %q", r.Name, tt.value, got, tt.want)
-		}
+		assert.Equal(t, tt.want, r.Summary(), "%s 0x%x Summary", r.Name, tt.value)
 	}
 }
 
@@ -49,8 +50,8 @@ func TestDecodeFPControlChanged(t *testing.T) {
 		}
 	}
 	for _, r := range DecodeFPControl(0x5f80, 0x37f, 0x3800, [3]uint64{}, false) {
-		if r.Changed || changed(r) != nil {
-			t.Errorf("%s marked changed without a previous stop", r.Name)
+		if assert.False(t, r.Changed, "%s marked changed without a previous stop", r.Name) {
+			assert.Nil(t, changed(r), "%s marked changed without a previous stop", r.Name)
 		}
 	}
 }
@@ -61,11 +62,9 @@ func TestDecodeFPControlOrder(t *testing.T) {
 	for _, r := range regs {
 		names = append(names, r.Name)
 	}
-	if !slices.Equal(names, []string{"MXCSR", "FCW", "FSW"}) {
-		t.Fatalf("names = %v", names)
-	}
+	require.Equal(t, []string{"MXCSR", "FCW", "FSW"}, names)
 	f := regs[0].Fields
-	if len(f) != 15 || f[0].Name != "IE" || f[14].Name != "FZ" {
-		t.Fatalf("MXCSR fields = %v", f)
-	}
+	require.Len(t, f, 15, "MXCSR fields")
+	require.Equal(t, "IE", f[0].Name, "MXCSR fields")
+	require.Equal(t, "FZ", f[14].Name, "MXCSR fields")
 }

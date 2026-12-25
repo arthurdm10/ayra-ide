@@ -6,6 +6,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"github.com/stretchr/testify/require"
 )
 
 // A change published during a requested frame must reach the screen even
@@ -22,17 +23,9 @@ func TestRedrawerShowsChangeMadeDuringFrame(t *testing.T) {
 		return again
 	}
 
-	if frame(func() {}) {
-		t.Fatal("a frame nobody requested scheduled another")
-	}
+	require.False(t, frame(func() {}), "a frame nobody requested scheduled another")
 	r.Request()
-	if !frame(r.Request) {
-		t.Fatal("no frame follows a requested one, so a change made during it stays hidden")
-	}
-	if !frame(func() {}) {
-		t.Fatal("the request made during the last frame was forgotten")
-	}
-	if frame(func() {}) {
-		t.Fatal("frames keep coming after the last request")
-	}
+	require.True(t, frame(r.Request), "no frame follows a requested one, so a change made during it stays hidden")
+	require.True(t, frame(func() {}), "the request made during the last frame was forgotten")
+	require.False(t, frame(func() {}), "frames keep coming after the last request")
 }

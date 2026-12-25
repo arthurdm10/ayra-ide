@@ -27,6 +27,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode/gutter"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -108,9 +110,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 			ops.Reset()
 			gtx := newTestLayoutContext(&ops, &router, winW, winH)
 			dims := shell.Layout(gtx)
-			if dims.Size != image.Pt(winW, winH) {
-				t.Fatalf("theme %q (settings closed) dims = %v, want (%d,%d)", themeID, dims.Size, winW, winH)
-			}
+			require.Equal(t, image.Pt(winW, winH), dims.Size, "theme %q (settings closed) dims", themeID)
 			router.Frame(&ops)
 
 			// Open settings modal pass (with hex error and theme warning exercised too).
@@ -119,9 +119,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 			ops.Reset()
 			gtx = newTestLayoutContext(&ops, &router, winW, winH)
 			dims = shell.Layout(gtx)
-			if dims.Size != image.Pt(winW, winH) {
-				t.Fatalf("theme %q (settings open) dims = %v, want (%d,%d)", themeID, dims.Size, winW, winH)
-			}
+			require.Equal(t, image.Pt(winW, winH), dims.Size, "theme %q (settings open) dims", themeID)
 			router.Frame(&ops)
 
 			// Live config update while open must re-resolve cleanly on next frame.
@@ -132,9 +130,7 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 			ops.Reset()
 			gtx = newTestLayoutContext(&ops, &router, winW, winH)
 			dims = shell.Layout(gtx)
-			if dims.Size != image.Pt(winW, winH) {
-				t.Fatalf("theme %q (after live config update) dims = %v, want (%d,%d)", themeID, dims.Size, winW, winH)
-			}
+			require.Equal(t, image.Pt(winW, winH), dims.Size, "theme %q (after live config update) dims", themeID)
 			router.Frame(&ops)
 		})
 	}
@@ -157,9 +153,7 @@ func TestShellKeyboardShortcutsToggleSettings(t *testing.T) {
 	_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 	router.Frame(&ops)
 
-	if shell.settings.Open() {
-		t.Fatal("settings modal should start closed")
-	}
+	require.False(t, shell.settings.Open(), "settings modal should start closed")
 
 	// Ctrl+, opens settings modal.
 	router.Queue(key.Event{Name: ",", Modifiers: key.ModCtrl, State: key.Press})
@@ -167,9 +161,7 @@ func TestShellKeyboardShortcutsToggleSettings(t *testing.T) {
 	_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 	router.Frame(&ops)
 
-	if !shell.settings.Open() {
-		t.Fatal("expected Ctrl+, to open settings modal")
-	}
+	require.True(t, shell.settings.Open(), "expected Ctrl+, to open settings modal")
 
 	// Escape closes settings modal.
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
@@ -177,9 +169,7 @@ func TestShellKeyboardShortcutsToggleSettings(t *testing.T) {
 	_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 	router.Frame(&ops)
 
-	if shell.settings.Open() {
-		t.Fatal("expected Escape to close settings modal")
-	}
+	require.False(t, shell.settings.Open(), "expected Escape to close settings modal")
 }
 
 func TestSettingsModalBlocksClicksToToolbar(t *testing.T) {
@@ -210,9 +200,7 @@ func TestSettingsModalBlocksClicksToToolbar(t *testing.T) {
 	_ = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
 	router.Frame(&ops)
 
-	if !shell.settings.Open() {
-		t.Fatal("scrim click should not leak through to underlying Settings button")
-	}
+	require.True(t, shell.settings.Open(), "scrim click should not leak through to underlying Settings button")
 }
 
 func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
@@ -231,23 +219,17 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	if g.ID() != "asm-breakpoints" {
 		t.Errorf("ID() = %q, want asm-breakpoints", g.ID())
 	}
-	if g.Priority() != 200 {
-		t.Errorf("Priority() = %d, want 200", g.Priority())
+	assert.Equal(t, 200, g.Priority())
+	assert.False(t, g.HandleClick(-1, pointer.Mouse, 1, 0), "HandleClick(-1) should return false")
+	require.True(t, g.HandleClick(1, pointer.Mouse, 1, 0), "HandleClick(1) should return true")
+	require.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1), "expected breakpoint on 0-based line 1")
+	hover := g.HandleHover(1)
+	if assert.NotNil(t, hover, "expected hover text for active RIP line") {
+		assert.NotEmpty(t, hover.Text, "expected hover text for active RIP line")
 	}
-	if g.HandleClick(-1, pointer.Mouse, 1, 0) {
-		t.Error("HandleClick(-1) should return false")
-	}
-	if !g.HandleClick(1, pointer.Mouse, 1, 0) {
-		t.Fatal("HandleClick(1) should return true")
-	}
-	if !ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 1) {
-		t.Fatal("expected breakpoint on 0-based line 1")
-	}
-	if hover := g.HandleHover(1); hover == nil || hover.Text == "" {
-		t.Errorf("expected hover text for active RIP line, got %+v", hover)
-	}
-	if hl := g.HighlightedLines(); len(hl) != 1 || hl[0].Line != 1 {
-		t.Errorf("HighlightedLines() = %+v, want single highlight on line 1", hl)
+	hl := g.HighlightedLines()
+	if assert.Len(t, hl, 1) {
+		assert.Equal(t, 1, hl[0].Line)
 	}
 
 	var router input.Router
@@ -260,9 +242,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 			{Index: 1, StartY: 44, Ascent: fixed.I(12), Descent: fixed.I(4)},
 		},
 	})
-	if dims.Size != image.Pt(24, 200) {
-		t.Errorf("gutter Layout dims = %v, want (24,200)", dims.Size)
-	}
+	assert.Equal(t, image.Pt(24, 200), dims.Size, "gutter Layout dims")
 
 	// Verify NASM filename rendering branch doesn't panic.
 	nasmCfg := config.DefaultConfig()
@@ -272,9 +252,7 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 	nasmShell := NewShell(nasmCtrl, uitheme.NewFontRegistry())
 	defer nasmShell.Close()
 	ops.Reset()
-	if got := nasmShell.Layout(newTestLayoutContext(&ops, &router, 1280, 800)); got.Size != image.Pt(1280, 800) {
-		t.Errorf("NASM shell dims = %v, want (1280,800)", got.Size)
-	}
+	assert.Equal(t, image.Pt(1280, 800), nasmShell.Layout(newTestLayoutContext(&ops, &router, 1280, 800)).Size, "NASM shell dims")
 }
 
 // TestBreakpointGutterClickUsesLoadedTab: a click lands on the tab the editor
@@ -308,9 +286,7 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
 	defer shell.Close()
-	if len(shell.th.Warnings) == 0 {
-		t.Fatal("expected theme/font resolution warnings for invalid override and missing font")
-	}
+	require.NotEmpty(t, shell.th.Warnings, "expected theme/font resolution warnings for invalid override and missing font")
 
 	var router input.Router
 	var ops op.Ops
@@ -318,9 +294,7 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 	// Render with SettingsModal open displaying warnings.
 	shell.SetSettingsOpen(true)
 	ops.Reset()
-	if got := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800)); got.Size != image.Pt(1280, 800) {
-		t.Fatalf("warnings modal dims = %v, want (1280,800)", got.Size)
-	}
+	require.Equal(t, image.Pt(1280, 800), shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800)).Size, "warnings modal dims")
 	router.Frame(&ops)
 
 	// Cycle register mode and render populated inspector & toolbar directly.
@@ -347,19 +321,19 @@ func TestShellRenderPopulatedDebugAndWarnings(t *testing.T) {
 
 	ops.Reset()
 	gtx := newTestLayoutContext(&ops, &router, 1280, 800)
-	if dims := shell.layoutToolbar(gtx, snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
-		t.Errorf("debug toolbar dims = %v, want (1280, >0)", dims.Size)
-	}
+	dims := shell.layoutToolbar(gtx, snap)
+	assert.Equal(t, 1280, dims.Size.X, "debug toolbar dims")
+	assert.Positive(t, dims.Size.Y, "debug toolbar dims")
 	ops.Reset()
 	gtx = newTestLayoutContext(&ops, &router, 460, 600)
-	if dims := shell.layoutInspectorPane(gtx, snap); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Errorf("inspector pane dims = %v, want non-zero", dims.Size)
-	}
+	dims = shell.layoutInspectorPane(gtx, snap)
+	assert.Positive(t, dims.Size.X, "inspector pane dims")
+	assert.Positive(t, dims.Size.Y, "inspector pane dims")
 	ops.Reset()
 	gtx = newTestLayoutContext(&ops, &router, 1280, 40)
-	if dims := shell.layoutStatusBar(gtx, snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
-		t.Errorf("status bar dims = %v, want (1280, >0)", dims.Size)
-	}
+	dims = shell.layoutStatusBar(gtx, snap)
+	assert.Equal(t, 1280, dims.Size.X, "status bar dims")
+	assert.Positive(t, dims.Size.Y, "status bar dims")
 }
 
 func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
@@ -405,24 +379,16 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 		{app.DebugIdle, true, true, false, true, true},
 	}
 	for _, tt := range tests {
-		if got := laidOut(tt.state, tt.running, &shell.btnDebug); got != tt.debug {
-			t.Errorf("state %d running %v: Debug laid out = %v, want %v", tt.state, tt.running, got, tt.debug)
-		}
-		if got := laidOut(tt.state, tt.running, &shell.btnStep); got != tt.step {
-			t.Errorf("state %d running %v: Step laid out = %v, want %v", tt.state, tt.running, got, tt.step)
-		}
-		if got := laidOut(tt.state, tt.running, &shell.btnInterrupt); got != tt.interrupt {
-			t.Errorf("state %d running %v: Interrupt laid out = %v, want %v", tt.state, tt.running, got, tt.interrupt)
-		}
-		if got := laidOut(tt.state, tt.running, &shell.btnStop); got != tt.stopShow {
-			t.Errorf("state %d running %v: Stop laid out = %v, want %v", tt.state, tt.running, got, tt.stopShow)
-		}
+		assert.Equal(t, tt.debug, laidOut(tt.state, tt.running, &shell.btnDebug), "state %d running %v: Debug laid out", tt.state, tt.running)
+		assert.Equal(t, tt.step, laidOut(tt.state, tt.running, &shell.btnStep), "state %d running %v: Step laid out", tt.state, tt.running)
+		assert.Equal(t, tt.interrupt, laidOut(tt.state, tt.running, &shell.btnInterrupt), "state %d running %v: Interrupt laid out", tt.state, tt.running)
+		assert.Equal(t, tt.stopShow, laidOut(tt.state, tt.running, &shell.btnStop), "state %d running %v: Stop laid out", tt.state, tt.running)
 	}
 
 	// Run Testcases can be stopped but has no terminal to interrupt.
 	testsRunning = true
-	if !laidOut(app.DebugIdle, false, &shell.btnStop) || laidOut(app.DebugIdle, false, &shell.btnInterrupt) {
-		t.Error("testcases running: want Stop without Interrupt")
+	if assert.True(t, laidOut(app.DebugIdle, false, &shell.btnStop), "testcases running: want Stop without Interrupt") {
+		assert.False(t, laidOut(app.DebugIdle, false, &shell.btnInterrupt), "testcases running: want Stop without Interrupt")
 	}
 }
 
@@ -442,9 +408,7 @@ func TestConsoleInputEnabledOnlyWithProgram(t *testing.T) {
 	}
 	for _, tt := range tests {
 		snap := app.StateSnapshot{DebugState: tt.state, ProgramRunning: tt.running}
-		if got := consoleInputEnabled(snap); got != tt.want {
-			t.Errorf("state %d running %v: enabled = %v, want %v", tt.state, tt.running, got, tt.want)
-		}
+		assert.Equal(t, tt.want, consoleInputEnabled(snap), "state %d running %v: enabled", tt.state, tt.running)
 	}
 }
 
@@ -466,9 +430,7 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 	dir := t.TempDir()
 	const initialSrc = "mov rax, 1\n"
 	mainPath := filepath.Join(dir, "main.s")
-	if err := os.WriteFile(mainPath, []byte(initialSrc), 0o600); err != nil {
-		t.Fatalf("WriteFile(main.s): %v", err)
-	}
+	require.NoError(t, os.WriteFile(mainPath, []byte(initialSrc), 0o600), "WriteFile(main.s)")
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
@@ -505,13 +467,10 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 	router.Queue(key.EditEvent{Text: ";ok"})
 	render()
 	beforeModal := shell.editor.Text()
-	if beforeModal == initialSrc {
-		t.Fatalf("expected focused editor to accept input while modal is closed, text stayed %q", beforeModal)
-	}
+	require.NotEqual(t, initialSrc, beforeModal, "expected focused editor to accept input while modal is closed, text stayed")
 	snapBefore := ctrl.Snapshot()
-	if len(snapBefore.Tabs) != 1 || !snapBefore.Tabs[0].Dirty {
-		t.Fatalf("expected active workspace tab to be dirty before modal opens, tabs=%+v", snapBefore.Tabs)
-	}
+	require.Len(t, snapBefore.Tabs, 1, "expected active workspace tab to be dirty before modal opens, tabs=%+v", snapBefore.Tabs)
+	require.True(t, snapBefore.Tabs[0].Dirty, "expected active workspace tab to be dirty before modal opens, tabs=%+v", snapBefore.Tabs)
 
 	// Open Settings modal and send typing, Backspace, Tab, and workspace
 	// shortcuts (Ctrl+S, Ctrl+W, Ctrl+N).
@@ -528,23 +487,14 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 	)
 	render()
 
-	if got := shell.editor.Text(); got != beforeModal {
-		t.Fatalf("editor text changed while Settings modal was open: got %q, want %q", got, beforeModal)
-	}
+	require.Equal(t, beforeModal, shell.editor.Text(), "editor text changed while Settings modal was open")
 	snapAfter := ctrl.Snapshot()
-	if len(snapAfter.Tabs) != 1 || snapAfter.ActiveTabID != snapBefore.ActiveTabID {
-		t.Fatalf("Ctrl+W/Ctrl+N leaked through Settings modal: before=%+v after=%+v", snapBefore.Tabs, snapAfter.Tabs)
-	}
-	if !snapAfter.Tabs[0].Dirty {
-		t.Fatal("Ctrl+S leaked through Settings modal and cleared dirty flag")
-	}
+	require.Len(t, snapAfter.Tabs, 1, "Ctrl+W/Ctrl+N leaked through Settings modal: before=%+v after", snapBefore.Tabs)
+	require.Equal(t, snapBefore.ActiveTabID, snapAfter.ActiveTabID, "Ctrl+W/Ctrl+N leaked through Settings modal: before=%+v after", snapBefore.Tabs)
+	require.True(t, snapAfter.Tabs[0].Dirty, "Ctrl+S leaked through Settings modal and cleared dirty flag")
 	rawDisk, err := os.ReadFile(mainPath)
-	if err != nil {
-		t.Fatalf("ReadFile(main.s): %v", err)
-	}
-	if string(rawDisk) != initialSrc {
-		t.Fatalf("Ctrl+S wrote to disk while Settings modal was open: got %q, want %q", string(rawDisk), initialSrc)
-	}
+	require.NoError(t, err, "ReadFile(main.s)")
+	require.Equal(t, initialSrc, string(rawDisk), "Ctrl+S wrote to disk while Settings modal was open")
 }
 
 func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
@@ -563,9 +513,7 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	render := func() {
 		ops.Reset()
 		dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-		if dims.Size != image.Pt(1280, 800) {
-			t.Fatalf("Layout dims = %v, want (1280,800)", dims.Size)
-		}
+		require.Equal(t, image.Pt(1280, 800), dims.Size, "Layout dims")
 		router.Frame(&ops)
 	}
 
@@ -597,113 +545,78 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	// 1. Choosing a theme updates config, shell.th, and hexEditor on the same frame.
 	initialTheme := ctrl.Snapshot().Config.Theme
 	choose(&m.theme, 1)
-	if got := ctrl.Snapshot().Config.Theme; got == initialTheme {
-		t.Fatalf("expected the next theme to change theme from %q", initialTheme)
-	}
-	if got, want := shell.th.Palette.ID, ctrl.Snapshot().Config.Theme; got != want {
-		t.Fatalf("same-frame shell.th.Palette.ID = %q, want %q", got, want)
-	}
-	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(keys[0]); got != want {
-		t.Fatalf("same-frame hexEditor after theme change = %q, want %q", got, want)
-	}
+	require.NotEqual(t, initialTheme, ctrl.Snapshot().Config.Theme, "expected the next theme to change theme from")
+	got, want := shell.th.Palette.ID, ctrl.Snapshot().Config.Theme
+	require.Equal(t, want, got, "same-frame shell.th.Palette.ID")
+	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(keys[0])
+	require.Equal(t, want, got, "same-frame hexEditor after theme change")
 
 	choose(&m.theme, -1)
-	if got := ctrl.Snapshot().Config.Theme; got != initialTheme {
-		t.Fatalf("expected the previous theme to restore %q, got %q", initialTheme, got)
-	}
+	require.Equal(t, initialTheme, ctrl.Snapshot().Config.Theme, "expected the previous theme to restore")
 
 	// 2. High contrast toggle.
 	m.btnHighContrast.Click()
 	render()
-	if !ctrl.Snapshot().Config.Accessibility.HighContrast {
-		t.Fatal("expected HighContrast to be enabled after toggle")
-	}
-	if shell.th.Palette.ID != "high-contrast-dark" {
-		t.Fatalf("expected same-frame high-contrast-dark palette, got %q", shell.th.Palette.ID)
-	}
+	require.True(t, ctrl.Snapshot().Config.Accessibility.HighContrast, "expected HighContrast to be enabled after toggle")
+	require.Equal(t, "high-contrast-dark", shell.th.Palette.ID, "expected same-frame high-contrast-dark palette")
 	m.btnHighContrast.Click()
 	render()
-	if ctrl.Snapshot().Config.Accessibility.HighContrast {
-		t.Fatal("expected second HighContrast click to disable it")
-	}
+	require.False(t, ctrl.Snapshot().Config.Accessibility.HighContrast, "expected second HighContrast click to disable it")
 
 	// 3. Global UI scale and focus ring steppers.
 	m.btnIncScale.Click()
 	render()
-	if got := ctrl.Snapshot().Config.Accessibility.UIScale; got != 1.1 {
-		t.Fatalf("UIScale after +0.1 = %v, want 1.1", got)
-	}
+	require.Equal(t, float32(1.1), ctrl.Snapshot().Config.Accessibility.UIScale, "UIScale after +0.1")
 	m.btnDecScale.Click()
 	render()
-	if got := ctrl.Snapshot().Config.Accessibility.UIScale; got != 1.0 {
-		t.Fatalf("UIScale after -0.1 = %v, want 1.0", got)
-	}
+	require.Equal(t, float32(1.0), ctrl.Snapshot().Config.Accessibility.UIScale, "UIScale after -0.1")
 
 	m.btnIncFocusRing.Click()
 	render()
-	if got := ctrl.Snapshot().Config.Accessibility.FocusRingWidthDp; got != 3.0 {
-		t.Fatalf("FocusRingWidthDp after +1 = %v, want 3.0", got)
-	}
+	require.Equal(t, float32(3.0), ctrl.Snapshot().Config.Accessibility.FocusRingWidthDp, "FocusRingWidthDp after +1")
 	m.btnDecFocusRing.Click()
 	render()
-	if got := ctrl.Snapshot().Config.Accessibility.FocusRingWidthDp; got != 2.0 {
-		t.Fatalf("FocusRingWidthDp after -1 = %v, want 2.0", got)
-	}
+	require.Equal(t, float32(2.0), ctrl.Snapshot().Config.Accessibility.FocusRingWidthDp, "FocusRingWidthDp after -1")
 
 	// 4. Color override: choose token key, reject invalid hex, clear on close/reopen, apply valid hex, reset.
 	choose(&m.colorKey, 1)
 	tokenKey := keys[1]
-	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey); got != want {
-		t.Fatalf("hexEditor after choosing the next token (%s) = %q, want %q", tokenKey, got, want)
-	}
+	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey)
+	require.Equal(t, want, got, "hexEditor after choosing the next token (%s)", tokenKey)
 
 	m.hexEditor.SetText("#zzzzzz")
 	m.btnApplyColor.Click()
 	render()
-	if m.hexErr == "" {
-		t.Fatal("expected inline hexErr for invalid hex color")
-	}
-	if _, exists := ctrl.Snapshot().Config.ThemeOverrides[tokenKey]; exists {
-		t.Fatalf("invalid hex should not be persisted in ThemeOverrides[%q]", tokenKey)
-	}
+	require.NotEmpty(t, m.hexErr, "expected inline hexErr for invalid hex color")
+	_, exists := ctrl.Snapshot().Config.ThemeOverrides[tokenKey]
+	require.False(t, exists, "invalid hex should not be persisted in ThemeOverrides[%q]", tokenKey)
 
 	// Close and reopen must clear hexErr and re-sync hexEditor to active palette.
 	m.SetOpen(false)
-	if m.hexErr != "" {
-		t.Fatalf("expected SetOpen(false) to clear hexErr, got %q", m.hexErr)
-	}
+	require.Empty(t, m.hexErr, "expected SetOpen(false) to clear hexErr")
 	m.SetOpen(true)
 	render()
-	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey); got != want {
-		t.Fatalf("hexEditor after reopen = %q, want %q", got, want)
-	}
+	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey)
+	require.Equal(t, want, got, "hexEditor after reopen")
 
 	// Apply valid hex override and confirm same-frame palette update.
 	m.hexEditor.SetText("#123456")
 	m.btnApplyColor.Click()
 	render()
-	if m.hexErr != "" {
-		t.Fatalf("unexpected hexErr for valid hex: %q", m.hexErr)
-	}
-	if got := ctrl.Snapshot().Config.ThemeOverrides[tokenKey]; got != "#123456" {
-		t.Fatalf("ThemeOverrides[%q] = %q, want #123456", tokenKey, got)
-	}
-	if got := shell.th.Palette.TokenHex(tokenKey); got != "#123456" {
-		t.Fatalf("same-frame Palette.TokenHex(%q) = %q, want #123456", tokenKey, got)
-	}
+	require.Empty(t, m.hexErr, "unexpected hexErr for valid hex")
+	got = ctrl.Snapshot().Config.ThemeOverrides[tokenKey]
+	require.Equal(t, "#123456", got, "ThemeOverrides[%q] = %q, want #123456", tokenKey, got)
+	got = shell.th.Palette.TokenHex(tokenKey)
+	require.Equal(t, "#123456", got, "same-frame Palette.TokenHex(%q) = %q, want #123456", tokenKey, got)
 
 	// Reset override and confirm same-frame palette + hexEditor restoration.
 	m.btnResetColor.Click()
 	render()
-	if _, exists := ctrl.Snapshot().Config.ThemeOverrides[tokenKey]; exists {
-		t.Fatalf("expected Reset to remove ThemeOverrides[%q]", tokenKey)
-	}
-	if got := shell.th.Palette.TokenHex(tokenKey); got == "#123456" {
-		t.Fatalf("expected same-frame Palette.TokenHex(%q) to revert from override", tokenKey)
-	}
-	if got, want := m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey); got != want {
-		t.Fatalf("same-frame hexEditor after Reset = %q, want %q", got, want)
-	}
+	_, exists = ctrl.Snapshot().Config.ThemeOverrides[tokenKey]
+	require.False(t, exists, "expected Reset to remove ThemeOverrides[%q]", tokenKey)
+	require.NotEqual(t, "#123456", shell.th.Palette.TokenHex(tokenKey), "expected same-frame Palette.TokenHex(%q) to revert from override", tokenKey)
+	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey)
+	require.Equal(t, want, got, "same-frame hexEditor after Reset")
 
 	// 5. Per-section font size change (SectionEditor is index 2).
 	editorIdx := 2
@@ -711,30 +624,21 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	m.sectionCtrls[editorIdx].incSize.Click()
 	render()
 	afterSize := ctrl.Snapshot().Config.FontFor(config.SectionEditor).Size
-	if afterSize != beforeSize+0.5 {
-		t.Fatalf("Editor font size after +0.5 = %v, want %v", afterSize, beforeSize+0.5)
-	}
-	if got := float32(shell.th.Section(config.SectionEditor).Size); got != afterSize {
-		t.Fatalf("same-frame resolved Editor font size = %v, want %v", got, afterSize)
-	}
+	require.Equal(t, beforeSize+0.5, afterSize, "Editor font size after +0.5")
+	require.Equal(t, afterSize, float32(shell.th.Section(config.SectionEditor).Size), "same-frame resolved Editor font size")
 
 	// 6. Reset Defaults restores baseline config on the same frame.
 	m.btnResetDefaults.Click()
 	render()
-	if got := ctrl.Snapshot().Config.FontFor(config.SectionEditor).Size; got != beforeSize {
-		t.Fatalf("Editor font size after Reset Defaults = %v, want %v", got, beforeSize)
-	}
+	require.Equal(t, beforeSize, ctrl.Snapshot().Config.FontFor(config.SectionEditor).Size, "Editor font size after Reset Defaults")
 
 	// 7. Close button closes modal and resets transient state.
 	m.hexErr = "stale"
 	m.btnClose.Click()
 	render()
-	if m.Open() {
-		t.Fatal("expected Close button to close Settings modal")
-	}
-	if m.hexErr != "" || m.lastSyncKey != "" {
-		t.Fatalf("expected Close to clear transient state, got hexErr=%q lastSyncKey=%q", m.hexErr, m.lastSyncKey)
-	}
+	require.False(t, m.Open(), "expected Close button to close Settings modal")
+	require.Empty(t, m.hexErr, "expected Close to clear transient state, got hexErr")
+	require.Empty(t, m.lastSyncKey, "expected Close to clear transient state, got hexErr")
 }
 
 func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
@@ -747,12 +651,8 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	)
 	pathA := filepath.Join(dir, "a.s")
 	pathB := filepath.Join(dir, "b.s")
-	if err := os.WriteFile(pathA, []byte(srcA), 0o600); err != nil {
-		t.Fatalf("WriteFile(a.s): %v", err)
-	}
-	if err := os.WriteFile(pathB, []byte(srcB), 0o600); err != nil {
-		t.Fatalf("WriteFile(b.s): %v", err)
-	}
+	require.NoError(t, os.WriteFile(pathA, []byte(srcA), 0o600), "WriteFile(a.s)")
+	require.NoError(t, os.WriteFile(pathB, []byte(srcB), 0o600), "WriteFile(b.s)")
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
@@ -771,16 +671,12 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	render := func() {
 		ops.Reset()
 		dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-		if dims.Size != image.Pt(1280, 800) {
-			t.Fatalf("Layout dims = %v, want (1280,800)", dims.Size)
-		}
+		require.Equal(t, image.Pt(1280, 800), dims.Size, "Layout dims")
 		router.Frame(&ops)
 	}
 
 	render()
-	if got := shell.editor.Text(); got != srcA {
-		t.Fatalf("initial editor text = %q, want %q", got, srcA)
-	}
+	require.Equal(t, srcA, shell.editor.Text(), "initial editor text")
 
 	// Focus editor and type to make a.s dirty.
 	edPos := f32.Pt(450, 160)
@@ -794,105 +690,72 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	render()
 
 	editedA := shell.editor.Text()
-	if editedA == srcA || !strings.Contains(editedA, "; edited") {
-		t.Fatalf("expected editor edit to update buffer, got %q", editedA)
-	}
+	require.NotEqual(t, srcA, editedA, "expected editor edit to update buffer")
+	require.Contains(t, editedA, "; edited", "expected editor edit to update buffer")
 	snap := ctrl.Snapshot()
-	if len(snap.Tabs) != 1 || !snap.Tabs[0].Dirty {
-		t.Fatalf("expected a.s tab to be dirty after edit, tabs=%+v", snap.Tabs)
-	}
+	require.Len(t, snap.Tabs, 1, "expected a.s tab to be dirty after edit, tabs=%+v", snap.Tabs)
+	require.True(t, snap.Tabs[0].Dirty, "expected a.s tab to be dirty after edit, tabs=%+v", snap.Tabs)
 
 	// Ctrl+S saves active file to disk and clears dirty flag.
 	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
 	render()
 
 	diskA, err := os.ReadFile(pathA)
-	if err != nil {
-		t.Fatalf("ReadFile(a.s): %v", err)
-	}
-	if string(diskA) != editedA {
-		t.Fatalf("a.s on disk = %q, want %q", string(diskA), editedA)
-	}
+	require.NoError(t, err, "ReadFile(a.s)")
+	require.Equal(t, editedA, string(diskA), "a.s on disk")
 	snap = ctrl.Snapshot()
-	if len(snap.Tabs) != 1 || snap.Tabs[0].Dirty {
-		t.Fatalf("expected a.s dirty flag cleared after Ctrl+S, tabs=%+v", snap.Tabs)
-	}
+	require.Len(t, snap.Tabs, 1, "expected a.s dirty flag cleared after Ctrl+S, tabs=%+v", snap.Tabs)
+	require.False(t, snap.Tabs[0].Dirty, "expected a.s dirty flag cleared after Ctrl+S, tabs=%+v", snap.Tabs)
 
 	// Open b.s, edit it, and save via the editor info bar Save button.
-	if err := ctrl.OpenFile("b.s"); err != nil {
-		t.Fatalf("OpenFile(b.s): %v", err)
-	}
+	require.NoError(t, ctrl.OpenFile("b.s"), "OpenFile(b.s)")
 	render()
-	if got := shell.editor.Text(); got != srcB {
-		t.Fatalf("editor text after opening b.s = %q, want %q", got, srcB)
-	}
-	if len(ctrl.Snapshot().Tabs) != 2 {
-		t.Fatalf("expected 2 open tabs, got %d", len(ctrl.Snapshot().Tabs))
-	}
+	require.Equal(t, srcB, shell.editor.Text(), "editor text after opening b.s")
+	require.Len(t, ctrl.Snapshot().Tabs, 2, "expected 2 open tabs")
 
 	router.Queue(key.EditEvent{Text: "; saved-via-btn\n"})
 	render()
 	editedB := shell.editor.Text()
-	if !strings.Contains(editedB, "; saved-via-btn") {
-		t.Fatalf("expected b.s edit to apply, got %q", editedB)
-	}
+	require.Contains(t, editedB, "; saved-via-btn", "expected b.s edit to apply")
 	shell.btnSave.Click()
 	render()
 	diskB, err := os.ReadFile(pathB)
-	if err != nil {
-		t.Fatalf("ReadFile(b.s): %v", err)
-	}
-	if string(diskB) != editedB {
-		t.Fatalf("b.s on disk after btnSave = %q, want %q", string(diskB), editedB)
-	}
+	require.NoError(t, err, "ReadFile(b.s)")
+	require.Equal(t, editedB, string(diskB), "b.s on disk after btnSave")
 
 	// Switch back to a.s and verify editor restores editedA.
-	if !ctrl.SelectTab("a.s") {
-		t.Fatal("SelectTab(a.s) returned false")
-	}
+	require.True(t, ctrl.SelectTab("a.s"), "SelectTab(a.s) returned false")
 	render()
-	if got := shell.editor.Text(); got != editedA {
-		t.Fatalf("editor text after switching back to a.s = %q, want %q", got, editedA)
-	}
+	require.Equal(t, editedA, shell.editor.Text(), "editor text after switching back to a.s")
 
 	// Ctrl+W closes active tab (a.s) and activates b.s.
 	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
 	render()
 	snap = ctrl.Snapshot()
-	if len(snap.Tabs) != 1 || snap.ActiveTabID != "b.s" {
-		t.Fatalf("expected Ctrl+W to close a.s and leave b.s active, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
-	}
-	if got := shell.editor.Text(); got != editedB {
-		t.Fatalf("editor text after Ctrl+W = %q, want %q", got, editedB)
-	}
+	require.Len(t, snap.Tabs, 1, "expected Ctrl+W to close a.s and leave b.s active, tabs")
+	require.Equal(t, "b.s", snap.ActiveTabID, "expected Ctrl+W to close a.s and leave b.s active, tabs")
+	require.Equal(t, editedB, shell.editor.Text(), "editor text after Ctrl+W")
 
 	// Ctrl+N opens a new scratch tab.
 	router.Queue(key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press})
 	render()
 	snap = ctrl.Snapshot()
-	if len(snap.Tabs) != 2 {
-		t.Fatalf("expected Ctrl+N to open a new scratch tab, got %d tabs", len(snap.Tabs))
-	}
+	require.Len(t, snap.Tabs, 2, "expected Ctrl+N to open a new scratch tab, got %d tabs", len(snap.Tabs))
 	activeIdx := slices.IndexFunc(snap.Tabs, func(tb app.TabSummary) bool { return tb.ID == snap.ActiveTabID })
-	if activeIdx < 0 || !snap.Tabs[activeIdx].Scratch {
-		t.Fatalf("expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
-	}
+	require.GreaterOrEqual(t, activeIdx, 0, "expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
+	require.True(t, snap.Tabs[activeIdx].Scratch, "expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
 
 	// Ctrl+S on a scratch tab inside an open folder opens the Save As prompt.
 	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
 	render()
-	if shell.explorer.mode != explorerModeSaveAs {
-		t.Fatalf("expected Ctrl+S on scratch tab to open Save As prompt, got mode %v", shell.explorer.mode)
-	}
+	require.Equal(t, explorerModeSaveAs, shell.explorer.mode, "expected Ctrl+S on scratch tab to open Save As prompt, got mode")
 	shell.explorer.ClosePrompt()
 
 	// While an Explorer inline prompt is open, Ctrl+W and Ctrl+N must not
 	// close or open editor tabs behind the prompt.
 	shell.explorer.OpenNewFilePrompt()
 	render()
-	if shell.explorer.mode != explorerModeNewFile {
-		t.Fatalf("expected explorer new-file prompt open, got mode=%v", shell.explorer.mode)
-	}
+	require.Equal(t, explorerModeNewFile, shell.explorer.mode, "expected explorer new-file prompt open, got mode")
 	tabsBeforePrompt := ctrl.Snapshot().Tabs
 	activeBeforePrompt := ctrl.Snapshot().ActiveTabID
 	router.Queue(
@@ -900,16 +763,14 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press},
 	)
 	render()
-	if got := ctrl.Snapshot(); len(got.Tabs) != len(tabsBeforePrompt) || got.ActiveTabID != activeBeforePrompt {
-		t.Fatalf("Ctrl+W/Ctrl+N fired while Explorer prompt was open: before=%+v after=%+v", tabsBeforePrompt, got.Tabs)
-	}
+	got := ctrl.Snapshot()
+	require.Len(t, got.Tabs, len(tabsBeforePrompt), "Ctrl+W/Ctrl+N fired while Explorer prompt was open: before=%+v after", tabsBeforePrompt)
+	require.Equal(t, activeBeforePrompt, got.ActiveTabID, "Ctrl+W/Ctrl+N fired while Explorer prompt was open: before=%+v after", tabsBeforePrompt)
 
 	// Escape closes an active Explorer inline prompt when Settings modal is closed.
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 	render()
-	if shell.explorer.mode != explorerModeNone {
-		t.Fatalf("expected Escape to close explorer prompt, got mode=%v", shell.explorer.mode)
-	}
+	require.Equal(t, explorerModeNone, shell.explorer.mode, "expected Escape to close explorer prompt, got mode")
 
 	// Exercise TabBar click interactions inside Shell (TabNew, TabSelect, TabClose).
 	// Compute TabBar vertical center from measured toolbar height + 1px divider,
@@ -937,12 +798,8 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 
 	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.
 	click(f32.Pt(280, tabY))
-	if got := ctrl.Snapshot().ActiveTabID; got != "b.s" {
-		t.Fatalf("expected TabBar click on first tab to select b.s, got %q", got)
-	}
-	if got := shell.editor.Text(); got != editedB {
-		t.Fatalf("expected same-frame editor sync on TabSelect to load b.s, got %q", got)
-	}
+	require.Equal(t, "b.s", ctrl.Snapshot().ActiveTabID, "expected TabBar click on first tab to select b.s")
+	require.Equal(t, editedB, shell.editor.Text(), "expected same-frame editor sync on TabSelect to load b.s")
 
 	// 3. TabClose: click the "×" close button on the first tab ("b.s").
 	// Scan across the first tab's trailing edge (using exact rendered layout) or
@@ -959,9 +816,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	if !closedFirst {
 		t.Fatalf("expected TabBar '×' click to close b.s tab, tabs remained %+v", ctrl.Snapshot().Tabs)
 	}
-	if slices.ContainsFunc(ctrl.Snapshot().Tabs, func(tb app.TabSummary) bool { return tb.ID == "b.s" }) {
-		t.Fatalf("expected b.s to be removed after TabClose, tabs=%+v", ctrl.Snapshot().Tabs)
-	}
+	require.False(t, slices.ContainsFunc(ctrl.Snapshot().Tabs, func(tb app.TabSummary) bool { return tb.ID == "b.s" }), "expected b.s to be removed after TabClose, tabs=%+v", ctrl.Snapshot().Tabs)
 }
 
 func TestShellSameFrameEditAndShortcuts(t *testing.T) {
@@ -973,9 +828,7 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 		dir := t.TempDir()
 		const src = ".intel_syntax noprefix\nmov rax, 1\n"
 		filePath := filepath.Join(dir, "main.s")
-		if err := os.WriteFile(filePath, []byte(src), 0o600); err != nil {
-			t.Fatalf("WriteFile(main.s): %v", err)
-		}
+		require.NoError(t, os.WriteFile(filePath, []byte(src), 0o600), "WriteFile(main.s)")
 
 		ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 		defer ctrl.Close()
@@ -1013,16 +866,11 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 
 		want := src + ";tail\n"
 		diskBytes, err := os.ReadFile(filePath)
-		if err != nil {
-			t.Fatalf("ReadFile(main.s): %v", err)
-		}
-		if string(diskBytes) != want {
-			t.Fatalf("same-frame Edit+Ctrl+S wrote %q, want %q", string(diskBytes), want)
-		}
+		require.NoError(t, err, "ReadFile(main.s)")
+		require.Equal(t, want, string(diskBytes), "same-frame Edit+Ctrl+S wrote")
 		snap := ctrl.Snapshot()
-		if len(snap.Tabs) != 1 || snap.Tabs[0].Dirty {
-			t.Fatalf("expected Dirty == false after same-frame Edit+Ctrl+S, tabs=%+v", snap.Tabs)
-		}
+		require.Len(t, snap.Tabs, 1, "expected Dirty == false after same-frame Edit+Ctrl+S, tabs=%+v", snap.Tabs)
+		require.False(t, snap.Tabs[0].Dirty, "expected Dirty == false after same-frame Edit+Ctrl+S, tabs=%+v", snap.Tabs)
 	})
 
 	t.Run("EditAndCtrlN", func(t *testing.T) {
@@ -1030,9 +878,7 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 
 		dir := t.TempDir()
 		const src = ".intel_syntax noprefix\nmov rax, 1\n"
-		if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600); err != nil {
-			t.Fatalf("WriteFile(main.s): %v", err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600), "WriteFile(main.s)")
 
 		ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 		defer ctrl.Close()
@@ -1070,21 +916,14 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 
 		// New scratch tab must be active and must NOT contain ";old".
 		snap := ctrl.Snapshot()
-		if len(snap.Tabs) != 2 {
-			t.Fatalf("expected 2 tabs after same-frame Edit+Ctrl+N, got %d", len(snap.Tabs))
-		}
-		if strings.Contains(shell.editor.Text(), ";old") {
-			t.Fatalf("old tab keystroke leaked into new scratch tab: %q", shell.editor.Text())
-		}
+		require.Len(t, snap.Tabs, 2, "expected 2 tabs after same-frame Edit+Ctrl+N")
+		require.NotContains(t, shell.editor.Text(), ";old", "old tab keystroke leaked into new scratch tab")
 
 		// Switching back to main.s must preserve ";old".
-		if !ctrl.SelectTab("main.s") {
-			t.Fatal("SelectTab(main.s) returned false")
-		}
+		require.True(t, ctrl.SelectTab("main.s"), "SelectTab(main.s) returned false")
 		render()
-		if want := src + ";old\n"; shell.editor.Text() != want {
-			t.Fatalf("old tab main.s text = %q, want %q", shell.editor.Text(), want)
-		}
+		want := src + ";old\n"
+		require.Equal(t, want, shell.editor.Text(), "old tab main.s text")
 	})
 }
 
@@ -1096,12 +935,8 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 		intelGAS = ".intel_syntax noprefix\n.global _start\n_start:\n    mov rax, 60\n    syscall\n"
 		attGAS   = ".global _start\n_start:\n    movq $1, %rax\n    syscall\n"
 	)
-	if err := os.WriteFile(filepath.Join(dir, "intel.s"), []byte(intelGAS), 0o600); err != nil {
-		t.Fatalf("WriteFile(intel.s): %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "att.s"), []byte(attGAS), 0o600); err != nil {
-		t.Fatalf("WriteFile(att.s): %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "intel.s"), []byte(intelGAS), 0o600), "WriteFile(intel.s)")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "att.s"), []byte(attGAS), 0o600), "WriteFile(att.s)")
 
 	cfg := config.DefaultConfig()
 	cfg.Toolchain.DefaultAssembler = string(toolchain.KindGAS)
@@ -1116,9 +951,7 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	waitForCondition(t, 2*time.Second, "workspace opened", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot != ""
 	})
-	if err := ctrl.OpenFile("intel.s"); err != nil {
-		t.Fatalf("OpenFile(intel.s): %v", err)
-	}
+	require.NoError(t, ctrl.OpenFile("intel.s"), "OpenFile(intel.s)")
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
 	defer shell.Close()
@@ -1128,17 +961,13 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	render := func() {
 		ops.Reset()
 		dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-		if dims.Size != image.Pt(1280, 800) {
-			t.Fatalf("Layout dims = %v, want (1280,800)", dims.Size)
-		}
+		require.Equal(t, image.Pt(1280, 800), dims.Size, "Layout dims")
 		router.Frame(&ops)
 	}
 
 	// 1. GAS with .intel_syntax noprefix -> Intel.
 	render()
-	if shell.syntaxFlavor != lang.SyntaxIntel {
-		t.Fatalf("GAS .intel_syntax flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxIntel)
-	}
+	require.Equal(t, lang.SyntaxIntel, shell.syntaxFlavor, "GAS .intel_syntax flavor")
 
 	// 1b. Live edit replacing buffer with AT&T source flips cached flavor via ChangeEvent.
 	edPos := f32.Pt(450, 160)
@@ -1157,37 +986,27 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	}
 
 	// 2. Switching to GAS AT&T source -> AT&T.
-	if err := ctrl.OpenFile("att.s"); err != nil {
-		t.Fatalf("OpenFile(att.s): %v", err)
-	}
+	require.NoError(t, ctrl.OpenFile("att.s"), "OpenFile(att.s)")
 	render()
-	if shell.syntaxFlavor != lang.SyntaxATT {
-		t.Fatalf("GAS AT&T flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxATT)
-	}
+	require.Equal(t, lang.SyntaxATT, shell.syntaxFlavor, "GAS AT&T flavor")
 
 	// 3. Cycling assembler via toolbar button to NASM -> Intel while preserving workspace file text.
 	shell.btnAsm.Click()
 	render()
-	if got := ctrl.Snapshot().Assembler; got != toolchain.KindNASM {
-		t.Fatalf("Assembler after btnAsm click = %q, want %q", got, toolchain.KindNASM)
-	}
-	if shell.syntaxFlavor != lang.SyntaxIntel {
-		t.Fatalf("NASM flavor = %q, want %q", shell.syntaxFlavor, lang.SyntaxIntel)
-	}
-	if got := shell.editor.Text(); got != attGAS {
-		t.Fatalf("btnAsm click should preserve workspace file text, got %q want %q", got, attGAS)
-	}
+	require.Equal(t, toolchain.KindNASM, ctrl.Snapshot().Assembler, "Assembler after btnAsm click")
+	require.Equal(t, lang.SyntaxIntel, shell.syntaxFlavor, "NASM flavor")
+	require.Equal(t, attGAS, shell.editor.Text(), "btnAsm click should preserve workspace file text")
 
 	// 4. Toolbar & status bar render cleanly with active flavor.
 	snap := ctrl.Snapshot()
 	ops.Reset()
-	if dims := shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
-		t.Errorf("toolbar dims = %v, want (1280, >0)", dims.Size)
-	}
+	dims := shell.layoutToolbar(newTestLayoutContext(&ops, &router, 1280, 800), snap)
+	assert.Equal(t, 1280, dims.Size.X, "toolbar dims")
+	assert.Positive(t, dims.Size.Y, "toolbar dims")
 	ops.Reset()
-	if dims := shell.layoutStatusBar(newTestLayoutContext(&ops, &router, 1280, 40), snap); dims.Size.X != 1280 || dims.Size.Y <= 0 {
-		t.Errorf("status bar dims = %v, want (1280, >0)", dims.Size)
-	}
+	dims = shell.layoutStatusBar(newTestLayoutContext(&ops, &router, 1280, 40), snap)
+	assert.Equal(t, 1280, dims.Size.X, "status bar dims")
+	assert.Positive(t, dims.Size.Y, "status bar dims")
 }
 
 func TestShellResizableSplitsLayout(t *testing.T) {
@@ -1202,9 +1021,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main.s"), []byte(".intel_syntax noprefix\nmov rax, 1\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile(main.s): %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(".intel_syntax noprefix\nmov rax, 1\n"), 0o600), "WriteFile(main.s)")
 
 	for _, themeID := range themes {
 		t.Run(themeID, func(t *testing.T) {
@@ -1228,9 +1045,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			// Initial split ratios render cleanly.
 			ops.Reset()
 			dims := shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-			if dims.Size != image.Pt(1280, 800) {
-				t.Fatalf("initial split layout dims = %v, want (1280,800)", dims.Size)
-			}
+			require.Equal(t, image.Pt(1280, 800), dims.Size, "initial split layout dims")
 			router.Frame(&ops)
 
 			// Adjust all three split ratios (including extreme values clamped by MinRatio/MaxRatio).
@@ -1239,9 +1054,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			shell.editorSplit.Ratio = 0.55
 			ops.Reset()
 			dims = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-			if dims.Size != image.Pt(1280, 800) {
-				t.Fatalf("adjusted split layout dims = %v, want (1280,800)", dims.Size)
-			}
+			require.Equal(t, image.Pt(1280, 800), dims.Size, "adjusted split layout dims")
 			router.Frame(&ops)
 
 			// Out-of-range ratios clamp safely without panicking.
@@ -1250,20 +1063,12 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			shell.editorSplit.Ratio = 0.99
 			ops.Reset()
 			dims = shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
-			if dims.Size != image.Pt(1280, 800) {
-				t.Fatalf("clamped split layout dims = %v, want (1280,800)", dims.Size)
-			}
+			require.Equal(t, image.Pt(1280, 800), dims.Size, "clamped split layout dims")
 			router.Frame(&ops)
 
-			if shell.verticalSplit.Ratio != 0.88 {
-				t.Errorf("verticalSplit.Ratio = %v, want clamped 0.88", shell.verticalSplit.Ratio)
-			}
-			if shell.explorerSplit.Ratio != 0.12 {
-				t.Errorf("explorerSplit.Ratio = %v, want clamped 0.12", shell.explorerSplit.Ratio)
-			}
-			if shell.editorSplit.Ratio != 0.85 {
-				t.Errorf("editorSplit.Ratio = %v, want clamped 0.85", shell.editorSplit.Ratio)
-			}
+			assert.Equal(t, float32(0.88), shell.verticalSplit.Ratio, "verticalSplit.Ratio = %v, want clamped 0.88", shell.verticalSplit.Ratio)
+			assert.Equal(t, float32(0.12), shell.explorerSplit.Ratio, "explorerSplit.Ratio = %v, want clamped 0.12", shell.explorerSplit.Ratio)
+			assert.Equal(t, float32(0.85), shell.editorSplit.Ratio, "editorSplit.Ratio = %v, want clamped 0.85", shell.editorSplit.Ratio)
 		})
 	}
 }
@@ -1273,9 +1078,7 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 
 	dir := t.TempDir()
 	for _, name := range []string{"a.s", "b.s"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("; saved\n"), 0o600); err != nil {
-			t.Fatalf("WriteFile(%s): %v", name, err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("; saved\n"), 0o600), "WriteFile(%s)", name)
 	}
 
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
@@ -1284,9 +1087,7 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	waitForCondition(t, 2*time.Second, "workspace a.s opened", func() bool {
 		return ctrl.Snapshot().ActiveRelPath == "a.s"
 	})
-	if err := ctrl.OpenFile("b.s"); err != nil {
-		t.Fatalf("OpenFile(b.s): %v", err)
-	}
+	require.NoError(t, ctrl.OpenFile("b.s"), "OpenFile(b.s)")
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited b\n")
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
@@ -1307,22 +1108,19 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
 	render()
 	snap := ctrl.Snapshot()
-	if snap.Unsaved == nil || len(snap.Tabs) != 2 {
-		t.Fatalf("after Ctrl+W on dirty tab: unsaved=%+v tabs=%d, want prompt and both tabs", snap.Unsaved, len(snap.Tabs))
-	}
+	require.NotNil(t, snap.Unsaved, "after Ctrl+W on dirty tab")
+	require.Len(t, snap.Tabs, 2, "after Ctrl+W on dirty tab")
 
 	// While the prompt is open other shortcuts are ignored; Escape cancels.
 	router.Queue(key.Event{Name: "N", Modifiers: key.ModCtrl, State: key.Press})
 	render()
-	if got := len(ctrl.Snapshot().Tabs); got != 2 {
-		t.Fatalf("Ctrl+N ran behind the prompt: %d tabs", got)
-	}
+	got := len(ctrl.Snapshot().Tabs)
+	require.Equal(t, 2, got, "Ctrl+N ran behind the prompt: %d tabs", got)
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 	render()
 	snap = ctrl.Snapshot()
-	if snap.Unsaved != nil || snap.ActiveContent != "; edited b\n" {
-		t.Fatalf("after Escape: unsaved=%+v content=%q, want prompt gone and edits kept", snap.Unsaved, snap.ActiveContent)
-	}
+	require.Nil(t, snap.Unsaved, "after Escape")
+	require.Equal(t, "; edited b\n", snap.ActiveContent, "after Escape")
 
 	// Discard closes the tab without writing it.
 	router.Queue(key.Event{Name: "W", Modifiers: key.ModCtrl, State: key.Press})
@@ -1330,27 +1128,23 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	shell.unsaved.btnDiscard.Click()
 	render()
 	snap = ctrl.Snapshot()
-	if snap.Unsaved != nil || len(snap.Tabs) != 1 || snap.ActiveTabID != "a.s" {
-		t.Fatalf("after Discard: unsaved=%+v tabs=%+v", snap.Unsaved, snap.Tabs)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "b.s")); err != nil || string(data) != "; saved\n" {
-		t.Fatalf("b.s on disk = %q, %v; want it untouched", data, err)
-	}
+	require.Nil(t, snap.Unsaved, "after Discard")
+	require.Len(t, snap.Tabs, 1, "after Discard")
+	require.Equal(t, "a.s", snap.ActiveTabID, "after Discard")
+	data, err := os.ReadFile(filepath.Join(dir, "b.s"))
+	require.NoError(t, err, "b.s on disk = %q", data)
+	require.Equal(t, "; saved\n", string(data), "b.s on disk = %q", data)
 
 	// A window close with unsaved edits is held until Save, then quits.
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited a\n")
-	if ctrl.RequestQuit() {
-		t.Fatal("RequestQuit() = true with unsaved edits")
-	}
+	require.False(t, ctrl.RequestQuit(), "RequestQuit() = true with unsaved edits")
 	render()
 	shell.unsaved.btnSave.Click()
 	render()
-	if quits != 1 {
-		t.Fatalf("OnQuit calls = %d, want 1 after Save", quits)
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, "a.s")); err != nil || string(data) != "; edited a\n" {
-		t.Fatalf("a.s on disk = %q, %v; want the saved edit", data, err)
-	}
+	require.Equal(t, 1, quits, "OnQuit calls = %d, want 1 after Save", quits)
+	data, err = os.ReadFile(filepath.Join(dir, "a.s"))
+	require.NoError(t, err, "a.s on disk = %q", data)
+	require.Equal(t, "; edited a\n", string(data), "a.s on disk = %q", data)
 }
 
 func TestConsoleFollowsNewOutputOnlyAtEnd(t *testing.T) {
@@ -1382,31 +1176,27 @@ func TestConsoleFollowsNewOutputOnlyAtEnd(t *testing.T) {
 	frame()
 	appendLines(200)
 	frame()
-	if got, want := lastVisible(), len(ctrl.Snapshot().Logs)-1; got != want {
-		t.Fatalf("at end: last visible line = %d, want %d", got, want)
-	}
+	got, want := lastVisible(), len(ctrl.Snapshot().Logs)-1
+	require.Equal(t, want, got, "at end: last visible line")
 	appendLines(50)
 	frame()
-	if got, want := lastVisible(), len(ctrl.Snapshot().Logs)-1; got != want {
-		t.Fatalf("after new output: last visible line = %d, want %d", got, want)
-	}
+	got, want = lastVisible(), len(ctrl.Snapshot().Logs)-1
+	require.Equal(t, want, got, "after new output: last visible line")
 
 	// Scrolled up to read history: new output must not yank the view.
 	shell.consoleList.ScrollTo(10)
 	frame()
 	appendLines(20)
 	frame()
-	if got := shell.consoleList.Position.First; got != 10 {
-		t.Fatalf("scrolled up: first visible line = %d, want 10", got)
-	}
+	require.Equal(t, 10, shell.consoleList.Position.First, "scrolled up: first visible line")
 
 	// A short log stays top-aligned.
 	ctrl.ClearLogs()
 	ctrl.AppendLog("one", "two")
 	frame()
-	if p := shell.consoleList.Position; p.First != 0 || p.Offset != 0 {
-		t.Fatalf("short log position = %+v, want top-aligned", p)
-	}
+	p := shell.consoleList.Position
+	require.Equal(t, 0, p.First, "short log position")
+	require.Equal(t, 0, p.Offset, "short log position")
 }
 
 // gvcode closes brackets as you type and skips over the one it added. For quotes
@@ -1423,7 +1213,6 @@ func TestTypedQuotesStayBalanced(t *testing.T) {
 		ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: string(r)})
 		ts.frame()
 	}
-	if got := ts.shell.editor.Text(); got != typed {
-		t.Errorf("typed %q, editor holds %q", typed, got)
-	}
+	got := ts.shell.editor.Text()
+	assert.Equal(t, typed, got, "typed %q, editor holds %q", typed, got)
 }

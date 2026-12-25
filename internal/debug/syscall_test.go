@@ -3,6 +3,9 @@ package debug
 import (
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseSyscallEvent(t *testing.T) {
@@ -17,32 +20,27 @@ func TestParseSyscallEvent(t *testing.T) {
 	}
 	entryLine := `*stopped,reason="syscall-entry",disp="keep",bkptno="6",syscall-number="1",syscall-name="write",frame={addr="0x401010"}`
 	ev := parseSyscallEvent(entryLine, regs)
-	if ev == nil {
-		t.Fatal("expected syscall-entry event, got nil")
-	}
-	if ev.Phase != "entry" || ev.Number != 1 || ev.Name != "write" {
-		t.Fatalf("entry event = %+v", ev)
-	}
+	require.NotNil(t, ev, "expected syscall-entry event, got nil")
+	require.Equal(t, "entry", ev.Phase, "entry event")
+	require.Equal(t, 1, ev.Number, "entry event")
+	require.Equal(t, "write", ev.Name, "entry event")
 	wantArgs := [6]uint64{1, 0x402000, 14, 0, 0, 0}
-	if ev.Args != wantArgs {
-		t.Fatalf("entry Args = %v, want %v", ev.Args, wantArgs)
-	}
+	require.Equal(t, wantArgs, ev.Args, "entry Args")
 
 	retLine := `*stopped,reason="syscall-return",disp="keep",bkptno="6",syscall-number="1",syscall-name="write",frame={addr="0x401010"}`
 	retEv := parseSyscallEvent(retLine, regs)
-	if retEv == nil || retEv.Phase != "return" || retEv.RetVal != 14 || retEv.Errno != "" {
-		t.Fatalf("return event = %+v, want return RetVal=14 Errno=\"\"", retEv)
-	}
+	require.NotNil(t, retEv, "return event")
+	require.Equal(t, "return", retEv.Phase, "return event")
+	require.Equal(t, int64(14), retEv.RetVal, "return event")
+	require.Empty(t, retEv.Errno, "return event")
 
 	errRegs := map[string]uint64{"rax": ^uint64(1)} // -2 (ENOENT)
 	errEv := parseSyscallEvent(retLine, errRegs)
-	if errEv == nil || errEv.RetVal != -2 || errEv.Errno != "ENOENT" {
-		t.Fatalf("error return event = %+v, want RetVal=-2 Errno=ENOENT", errEv)
-	}
+	require.NotNil(t, errEv, "error return event")
+	require.Equal(t, int64(-2), errEv.RetVal, "error return event")
+	require.Equal(t, "ENOENT", errEv.Errno, "error return event")
 
-	if parseSyscallEvent(`*stopped,reason="end-stepping-range"`, regs) != nil {
-		t.Error("expected nil for non-syscall stop reason")
-	}
+	assert.Nil(t, parseSyscallEvent(`*stopped,reason="end-stepping-range"`, regs), "expected nil for non-syscall stop reason")
 }
 
 func TestCollectCallTargets(t *testing.T) {
@@ -55,16 +53,12 @@ func TestCollectCallTargets(t *testing.T) {
 	}
 	got := collectCallTargets(lines, 0x401000, 32)
 	want := []uint64{0x40100a, 0x40100d}
-	if !slices.Equal(got, want) {
-		t.Fatalf("collectCallTargets = %x, want %x", got, want)
-	}
+	require.True(t, slices.Equal(got, want), "collectCallTargets = %x, want %x", got, want)
 
 	many := make([]DisasmLine, 40)
 	for i := range many {
 		many[i] = DisasmLine{Address: uint64(0x402000 + i*5), Text: "call helper"}
 	}
 	capped := collectCallTargets(many, 0x401000, 32)
-	if len(capped) != 32 {
-		t.Fatalf("len(capped) = %d, want 32", len(capped))
-	}
+	require.Len(t, capped, 32)
 }

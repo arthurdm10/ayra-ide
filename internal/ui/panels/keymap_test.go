@@ -7,14 +7,14 @@ import (
 	"asm-ide/internal/config"
 
 	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestEveryPresetKeyParses(t *testing.T) {
 	for _, preset := range config.KeymapPresets() {
 		for _, b := range app.Bindings(preset) {
-			if _, _, err := parseKey(b.Key); err != nil {
-				t.Errorf("%s %s: %v", preset, b.ID, err)
-			}
+			_, _, err := parseKey(b.Key)
+			assert.NoError(t, err, "%s %s", preset, b.ID)
 		}
 	}
 }
@@ -38,9 +38,9 @@ func TestParseKey(t *testing.T) {
 	}
 	for _, tt := range tests {
 		name, mods, err := parseKey(tt.in)
-		if (err != nil) != tt.wantErr || name != tt.name || mods != tt.mods {
-			t.Errorf("parseKey(%q) = (%q, %v, %v), want (%q, %v, err=%v)", tt.in, name, mods, err, tt.name, tt.mods, tt.wantErr)
-		}
+		assert.Equal(t, tt.wantErr, err != nil, "parseKey(%q) = (%q, %v, %v), want (%q, %v, err=%v)", tt.in, name, mods, err, tt.name, tt.mods, tt.wantErr)
+		assert.Equal(t, tt.name, name, "parseKey(%q) = (%q, %v, %v), want (%q, %v, err=%v)", tt.in, name, mods, err, tt.name, tt.mods, tt.wantErr)
+		assert.Equal(t, tt.mods, mods, "parseKey(%q) = (%q, %v, %v), want (%q, %v, err=%v)", tt.in, name, mods, err, tt.name, tt.mods, tt.wantErr)
 	}
 }
 
@@ -48,9 +48,7 @@ func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 	for _, preset := range config.KeymapPresets() {
 		byKey, filters, promptFilters := commandKeymap(preset, nil)
 		for _, k := range []key.Name{key.NameReturn, key.NameEnter} {
-			if got := byKey[shortcut{k, key.ModCtrl}]; got != app.CmdRunThroughLine {
-				t.Errorf("%s: byKey[%q+Ctrl] = %q, want %q", preset, k, got, app.CmdRunThroughLine)
-			}
+			assert.Equal(t, app.CmdRunThroughLine, byKey[shortcut{k, key.ModCtrl}], "%s: byKey[%q+Ctrl]", preset, k)
 			hasFilter := false
 			for _, f := range filters {
 				if kf, ok := f.(key.Filter); ok && kf.Name == k && kf.Required == key.ModCtrl {
@@ -58,9 +56,7 @@ func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 					break
 				}
 			}
-			if !hasFilter {
-				t.Errorf("%s: filters missing %q+Ctrl", preset, k)
-			}
+			assert.True(t, hasFilter, "%s: filters missing %q+Ctrl", preset, k)
 			hasPrompt := false
 			for _, f := range promptFilters {
 				if kf, ok := f.(key.Filter); ok && kf.Name == k && kf.Required == key.ModCtrl {
@@ -68,9 +64,7 @@ func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 					break
 				}
 			}
-			if !hasPrompt {
-				t.Errorf("%s: promptFilters missing %q+Ctrl", preset, k)
-			}
+			assert.True(t, hasPrompt, "%s: promptFilters missing %q+Ctrl", preset, k)
 		}
 	}
 }

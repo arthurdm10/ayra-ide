@@ -3,6 +3,8 @@ package lang
 import (
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestParseAnnotations(t *testing.T) {
@@ -66,9 +68,8 @@ func TestParseAnnotations(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ParseAnnotations(tt.doc, tt.src, ""); !slices.Equal(got, tt.want) {
-				t.Errorf("ParseAnnotations(%q, %q) = %+v, want %+v", tt.doc, tt.src, got, tt.want)
-			}
+			got := ParseAnnotations(tt.doc, tt.src, "")
+			assert.True(t, slices.Equal(got, tt.want), "ParseAnnotations(%q, %q) = %+v, want %+v", tt.doc, tt.src, got, tt.want)
 		})
 	}
 }

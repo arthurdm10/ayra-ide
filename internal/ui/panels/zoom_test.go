@@ -12,6 +12,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/unit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestZoomShortcutsPersist(t *testing.T) {
@@ -22,9 +24,8 @@ func TestZoomShortcutsPersist(t *testing.T) {
 
 	ts.press("=", key.ModCtrl)
 	ts.press("=", key.ModCtrl)
-	if got := ts.scale(); !near(got, 1.2) {
-		t.Fatalf("UIScale after Ctrl+= x2 = %v, want 1.2", got)
-	}
+	got := ts.scale()
+	require.True(t, near(got, 1.2), "UIScale after Ctrl+= x2 = %v, want 1.2", got)
 	// The disk write runs on a background goroutine; wait for it.
 	var saved config.Config
 	for range 200 {
@@ -34,18 +35,14 @@ func TestZoomShortcutsPersist(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !near(saved.Accessibility.UIScale, 1.2) {
-		t.Errorf("persisted UIScale = %v, want 1.2", saved.Accessibility.UIScale)
-	}
+	assert.True(t, near(saved.Accessibility.UIScale, 1.2), "persisted UIScale = %v, want 1.2", saved.Accessibility.UIScale)
 
 	ts.press("-", key.ModCtrl)
-	if got := ts.scale(); !near(got, 1.1) {
-		t.Errorf("UIScale after Ctrl+- = %v, want 1.1", got)
-	}
+	got = ts.scale()
+	assert.True(t, near(got, 1.1), "UIScale after Ctrl+- = %v, want 1.1", got)
 	ts.press("0", key.ModCtrl)
-	if got := ts.scale(); !near(got, 1.0) {
-		t.Errorf("UIScale after Ctrl+0 = %v, want 1.0", got)
-	}
+	got = ts.scale()
+	assert.True(t, near(got, 1.0), "UIScale after Ctrl+0 = %v, want 1.0", got)
 }
 
 func TestShellLaysOutAtScaleExtremes(t *testing.T) {
@@ -55,9 +52,8 @@ func TestShellLaysOutAtScaleExtremes(t *testing.T) {
 			ts.ops.Reset()
 			dims := ts.shell.Layout(newTestLayoutContext(&ts.ops, &ts.router, 1280, 800))
 			ts.router.Frame(&ts.ops)
-			if dims.Size.X != 1280 || dims.Size.Y != 800 {
-				t.Fatalf("scale %v: dims = %v, want 1280x800", scale, dims.Size)
-			}
+			require.Equal(t, 1280, dims.Size.X, "scale %v", scale)
+			require.Equal(t, 800, dims.Size.Y, "scale %v", scale)
 		}
 	}
 }
@@ -81,12 +77,10 @@ func TestEditorRelayoutsOnScaleChange(t *testing.T) {
 	ts.frame()
 	after := ts.shell.editor.CaretCoords().Y
 
-	if before <= 0 {
-		t.Fatalf("caret Y at scale 1.0 = %v, want > 0", before)
-	}
-	if ratio := float64(after) / float64(before); ratio < 1.8 || ratio > 2.2 {
-		t.Errorf("caret Y %v -> %v (x%.2f), want about x2", before, after, ratio)
-	}
+	require.Greater(t, before, float32(0), "caret Y at scale 1.0 = %v, want > 0", before)
+	ratio := float64(after) / float64(before)
+	assert.GreaterOrEqual(t, ratio, 1.8, "caret Y %v -> %v (x", before, after)
+	assert.LessOrEqual(t, ratio, 2.2, "caret Y %v -> %v (x", before, after)
 }
 
 func TestBreakpointGutterWidthFollowsMetric(t *testing.T) {
@@ -99,9 +93,9 @@ func TestBreakpointGutterWidthFollowsMetric(t *testing.T) {
 		return gtx.Dp(g.Width(gtx, nil, text.Parameters{}, 0))
 	}
 	one, two := width(m), width(uitheme.ScaleMetric(m, 2))
-	if d := two - 2*one; d < -1 || d > 1 {
-		t.Errorf("gutter width %d at 1x, %d at 2x, want 2x within 1px", one, two)
-	}
+	d := two - 2*one
+	assert.GreaterOrEqual(t, d, -1, "gutter width %d at 1x, %d at 2x, want 2x within 1px", one, two)
+	assert.LessOrEqual(t, d, 1, "gutter width %d at 1x, %d at 2x, want 2x within 1px", one, two)
 }
 
 func TestSettingsTogglesReduceMotion(t *testing.T) {
@@ -111,17 +105,11 @@ func TestSettingsTogglesReduceMotion(t *testing.T) {
 
 	ts.shell.settings.btnReduceMotion.Click()
 	ts.frame()
-	if !ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion {
-		t.Fatal("ReduceMotion not enabled after clicking the row")
-	}
-	if !ts.shell.th.ReduceMotion {
-		t.Error("shell theme did not pick up ReduceMotion on the same frame")
-	}
+	require.True(t, ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion, "ReduceMotion not enabled after clicking the row")
+	assert.True(t, ts.shell.th.ReduceMotion, "shell theme did not pick up ReduceMotion on the same frame")
 	ts.shell.settings.btnReduceMotion.Click()
 	ts.frame()
-	if ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion {
-		t.Error("ReduceMotion still enabled after the second click")
-	}
+	assert.False(t, ts.ctrl.Snapshot().Config.Accessibility.ReduceMotion, "ReduceMotion still enabled after the second click")
 }
 
 func TestSteadyCaretLaysOutWithFocus(t *testing.T) {
@@ -131,7 +119,5 @@ func TestSteadyCaretLaysOutWithFocus(t *testing.T) {
 	ts.focus(&ts.shell.consoleInput)
 	ts.focus(&ts.shell.memInput)
 	ts.focus(ts.shell.editor)
-	if !ts.focused(ts.shell.editor) {
-		t.Fatal("editor lost focus")
-	}
+	require.True(t, ts.focused(ts.shell.editor), "editor lost focus")
 }

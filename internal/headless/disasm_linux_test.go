@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"asm-ide/internal/toolchain"
 )
 
@@ -38,9 +40,9 @@ func disasmJSON(t *testing.T, opts DisasmOptions) disasmReport {
 	t.Helper()
 	code, stdout, stderr := runDisasm(t, opts)
 	var r disasmReport
-	if err := json.Unmarshal([]byte(stdout), &r); err != nil || code != 0 {
-		t.Fatalf("exit %d: %v\n%s%s", code, err, stdout, stderr)
-	}
+	err := json.Unmarshal([]byte(stdout), &r)
+	require.NoError(t, err, "exit %d: %v\n%s%s", code, err, stdout, stderr)
+	require.Equal(t, 0, code, "exit %d: %v\n%s%s", code, err, stdout, stderr)
 	return r
 }
 
@@ -55,32 +57,35 @@ func texts(r disasmReport) []string {
 func TestRunDisasmELF(t *testing.T) {
 	br, err := build(context.Background(), realDeps(), toolchain.KindGAS,
 		toolchain.BuildRequest{SourcePath: writeSource(t, "p.s", callProg), WorkDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = br.Cleanup() }()
 
 	r := disasmJSON(t, DisasmOptions{Path: br.BinaryPath})
-	if r.Schema != 1 || r.Path != br.BinaryPath || r.Machine != "EM_X86_64" || r.Entry == 0 ||
-		r.Syntax != "intel" || r.Truncated || len(r.Insns) == 0 {
-		t.Fatalf("%+v", r)
-	}
+	require.Equal(t, 1, r.Schema, "%+v", r)
+	require.Equal(t, br.BinaryPath, r.Path, "%+v", r)
+	require.Equal(t, "EM_X86_64", r.Machine, "%+v", r)
+	require.NotZero(t, r.Entry, "%+v", r)
+	require.Equal(t, "intel", r.Syntax, "%+v", r)
+	require.False(t, r.Truncated, "%+v", r)
+	require.NotEmpty(t, r.Insns, "%+v", r)
 	call := r.Insns[0]
-	if call.Addr != r.Entry || call.Section != ".text" || call.Label != "_start" || call.Symbol != "f" ||
-		!strings.HasPrefix(call.Bytes, "e8 ") || call.Target == nil || call.Ref != nil {
-		t.Fatalf("%+v", call)
-	}
-	if att := disasmJSON(t, DisasmOptions{Path: br.BinaryPath, Syntax: "att"}); att.Syntax != "att" || !strings.Contains(strings.Join(texts(att), "\n"), "%eax") {
-		t.Fatalf("%+v", att)
-	}
+	require.Equal(t, r.Entry, call.Addr, "%+v", call)
+	require.Equal(t, ".text", call.Section, "%+v", call)
+	require.Equal(t, "_start", call.Label, "%+v", call)
+	require.Equal(t, "f", call.Symbol, "%+v", call)
+	require.True(t, strings.HasPrefix(call.Bytes, "e8 "), "%+v", call)
+	require.NotNil(t, call.Target, "%+v", call)
+	require.Nil(t, call.Ref, "%+v", call)
+	att := disasmJSON(t, DisasmOptions{Path: br.BinaryPath, Syntax: "att"})
+	require.Equal(t, "att", att.Syntax)
+	require.Contains(t, strings.Join(texts(att), "\n"), "%eax")
 }
 
 func TestRunDisasmSource(t *testing.T) {
 	path := writeSource(t, "p.s", callProg)
 	r := disasmJSON(t, DisasmOptions{Path: path})
-	if r.Path != path || !slices.Contains(texts(r), "syscall") {
-		t.Fatalf("%+v", r)
-	}
+	require.Equal(t, path, r.Path)
+	require.Contains(t, texts(r), "syscall")
 }
 
 func TestRunDisasmSymbol(t *testing.T) {
@@ -92,23 +97,24 @@ func TestRunDisasmSymbol(t *testing.T) {
 
 func TestRunDisasmUnknownSymbol(t *testing.T) {
 	code, stdout, stderr := runDisasm(t, DisasmOptions{Path: writeSource(t, "p.s", callProg), Symbol: "nowhere"})
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "nowhere") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
+	require.Equal(t, 2, code)
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "nowhere")
 }
 
 func TestRunDisasmBuildError(t *testing.T) {
 	code, stdout, stderr := runDisasm(t, DisasmOptions{Path: writeSource(t, "b.s", "bogus\n")})
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "bogus") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
+	require.Equal(t, 1, code)
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "bogus")
 }
 
 func TestRunDisasmText(t *testing.T) {
 	code, stdout, stderr := runDisasm(t, DisasmOptions{Path: writeSource(t, "p.s", callProg), Format: "text"})
-	if code != 0 || stderr != "" || !strings.Contains(stdout, "<f>:\n") || !strings.Contains(stdout, "syscall") {
-		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
-	}
+	require.Equal(t, 0, code)
+	require.Empty(t, stderr)
+	require.Contains(t, stdout, "<f>:\n")
+	require.Contains(t, stdout, "syscall")
 	if i := strings.IndexFunc(stdout, func(r rune) bool { return r < 0x20 && r != '\t' && r != '\n' }); i >= 0 {
 		t.Fatalf("control byte %#x at %d", stdout[i], i)
 	}
@@ -118,9 +124,9 @@ func TestRunDisasmText(t *testing.T) {
 func TestRunDisasmCap(t *testing.T) {
 	path := writeSource(t, "big.s", ".global _start\n_start:\n.skip 1<<20, 0x90\nf:\n ret\n")
 	code, _, stderr := runDisasm(t, DisasmOptions{Path: path, Format: "text"})
-	if code != 0 || !strings.Contains(stderr, "asm-ide: listing stops at 0x") || !strings.Contains(stderr, "use --symbol") {
-		t.Fatalf("exit %d, stderr %q", code, stderr)
-	}
+	require.Equal(t, 0, code)
+	require.Contains(t, stderr, "asm-ide: listing stops at 0x")
+	require.Contains(t, stderr, "use --symbol")
 	if r := disasmJSON(t, DisasmOptions{Path: path, Symbol: "f"}); r.Truncated || !slices.Equal(texts(r), []string{"ret"}) {
 		t.Fatalf("truncated %v, %q", r.Truncated, texts(r))
 	}
@@ -129,11 +135,10 @@ func TestRunDisasmCap(t *testing.T) {
 func TestRunDisasmTruncatedObjectTarget(t *testing.T) {
 	src := writeSource(t, "o.s", ".text\n call elsewhere\n")
 	obj := src + ".o"
-	if out, err := exec.Command("as", "-o", obj, src).CombinedOutput(); err != nil {
-		t.Fatalf("as: %v\n%s", err, out)
-	}
+	out, err := exec.Command("as", "-o", obj, src).CombinedOutput()
+	require.NoError(t, err, "as: %v\n%s", err, out)
 	code, stdout, stderr := runDisasm(t, DisasmOptions{Path: obj})
-	if code != 0 || !strings.Contains(stdout, `"symbol": "elsewhere"`) || strings.Contains(stdout, `"target"`) {
-		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
-	}
+	require.Equal(t, 0, code, "exit %d\n%s%s", code, stdout, stderr)
+	require.Contains(t, stdout, `"symbol": "elsewhere"`, "exit %d\n%s%s", code, stdout, stderr)
+	require.NotContains(t, stdout, `"target"`, "exit %d\n%s%s", code, stdout, stderr)
 }

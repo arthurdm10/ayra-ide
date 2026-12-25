@@ -17,6 +17,8 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // openedBinary shows the listing of a small executable in the inspector.
@@ -37,9 +39,8 @@ func mainDisasm(t *testing.T) *testShell {
 	ts.shell.btnDisasmPlace.Click()
 	ts.frame()
 	ts.frame()
-	if !ts.shell.disasmMain || !ts.shell.disasmFront {
-		t.Fatal("not moved to the main panel")
-	}
+	require.True(t, ts.shell.disasmMain, "not moved to the main panel")
+	require.True(t, ts.shell.disasmFront, "not moved to the main panel")
 	return ts
 }
 
@@ -100,9 +101,9 @@ func TestMoveDisasmToMainAndBack(t *testing.T) {
 		t.Fatalf("inspector tab %d, main focused %v", s.activeInspectorTab, ts.focused(&s.mainFocus))
 	}
 	l := labels(&ts.router)
-	if !slices.Contains(l, "Disassembly") || !slices.Contains(l, "Dock") || slices.Contains(l, "Disasm") {
-		t.Fatalf("labels %q", l)
-	}
+	require.Contains(t, l, "Disassembly")
+	require.Contains(t, l, "Dock")
+	require.NotContains(t, l, "Disasm")
 	ts.command(app.CmdToggleDisasmMain)
 	if s.disasmMain || s.disasmFront || s.activeInspectorTab != inspectorTabDisasm || !ts.focused(&s.subFocus) {
 		t.Fatalf("after docking: main %v front %v tab %d focused %v", s.disasmMain, s.disasmFront, s.activeInspectorTab, ts.focused(&s.subFocus))
@@ -116,9 +117,8 @@ func TestMoveKeepsOtherInspectorTab(t *testing.T) {
 	ts := openedBinary(t)
 	ts.shell.activeInspectorTab = inspectorTabMemory
 	ts.command(app.CmdToggleDisasmMain)
-	if !ts.shell.disasmFront || ts.shell.activeInspectorTab != inspectorTabMemory {
-		t.Fatalf("front %v, inspector tab %d", ts.shell.disasmFront, ts.shell.activeInspectorTab)
-	}
+	require.True(t, ts.shell.disasmFront, "front %v, inspector tab %d", ts.shell.disasmFront, ts.shell.activeInspectorTab)
+	require.Equal(t, inspectorTabMemory, ts.shell.activeInspectorTab, "front %v, inspector tab %d", ts.shell.disasmFront, ts.shell.activeInspectorTab)
 }
 
 func TestMoveKeepsStaticState(t *testing.T) {
@@ -144,9 +144,8 @@ func TestMoveKeepsLiveState(t *testing.T) {
 	for range 2 {
 		ts.command(app.CmdToggleDisasmMain)
 		wantLive(t, ts, 0x401007)
-		if n := s.disasmList.Position; n.First != 6 {
-			t.Fatalf("scrolled to %+v", n)
-		}
+		n := s.disasmList.Position
+		require.Equal(t, 6, n.First, "scrolled to %+v", n)
 	}
 	// The live rows and arrows work in the main panel too.
 	ts.command(app.CmdToggleDisasmMain)
@@ -173,15 +172,14 @@ func TestTabCloseDocksOnce(t *testing.T) {
 			tabs := len(ts.ctrl.Snapshot().Tabs)
 			dock(ts)
 			snap := ts.ctrl.Snapshot()
-			if ts.shell.disasmMain || ts.shell.activeInspectorTab != inspectorTabDisasm || len(snap.Tabs) != tabs || snap.Analysis.Listing == nil {
-				t.Fatalf("main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
-			}
+			require.False(t, ts.shell.disasmMain, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
+			require.Equal(t, inspectorTabDisasm, ts.shell.activeInspectorTab, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
+			require.Len(t, snap.Tabs, tabs, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
+			require.NotNil(t, snap.Analysis.Listing, "main %v, tab %d, %d source tabs", ts.shell.disasmMain, ts.shell.activeInspectorTab, len(snap.Tabs))
 			ts.ctrl.SelectInsn(1)
 			ts.frame()
 			ts.press(key.NameDownArrow, 0)
-			if sel := ts.ctrl.Snapshot().Analysis.Selected; sel != 2 {
-				t.Fatalf("Down moved the selection from 1 to %d", sel)
-			}
+			require.Equal(t, 2, ts.ctrl.Snapshot().Analysis.Selected, "Down moved the selection from 1 to")
 		})
 	}
 }
@@ -262,23 +260,17 @@ func TestMainDisasmFocus(t *testing.T) {
 	for i, tag := range []event.Tag{&s.regFocus, &s.subFocus, &s.consoleFocus, &s.explorerFocus, &s.mainFocus} {
 		ts.press(key.NameF6, key.ModCtrl)
 		ts.frame()
-		if !ts.focused(tag) {
-			t.Fatalf("Ctrl+F6 number %d went elsewhere", i+1)
-		}
+		require.True(t, ts.focused(tag), "Ctrl+F6 number %d went elsewhere", i+1)
 	}
 	d := ts.ctrl.Snapshot().Analysis.Listing
 	ts.ctrl.SelectInsn(insnWith(t, d, "call") - 1)
 	ts.frame()
 	ts.press(key.NameDownArrow, 0)
 	from := ts.ctrl.Snapshot().Analysis.Selected
-	if from != insnWith(t, d, "call") {
-		t.Fatalf("Down selected %d", from)
-	}
+	require.Equal(t, insnWith(t, d, "call"), from, "Down selected")
 	ts.press(key.NameReturn, 0)
 	ts.frame()
-	if to := ts.ctrl.Snapshot().Analysis.Selected; to == from {
-		t.Fatal("Enter did not follow the call")
-	}
+	require.NotEqual(t, from, ts.ctrl.Snapshot().Analysis.Selected, "Enter did not follow the call")
 }
 
 func TestMainDisasmPanelKeys(t *testing.T) {
@@ -299,9 +291,7 @@ func TestMainDisasmPanelKeys(t *testing.T) {
 	before := s.disasmList.Position.First
 	ts.press(key.NamePageDown, 0)
 	ts.frame()
-	if s.disasmList.Position.First <= before {
-		t.Fatal("PgDn did not scroll the live window")
-	}
+	require.Greater(t, s.disasmList.Position.First, before, "PgDn did not scroll the live window")
 }
 
 func TestGraphInMain(t *testing.T) {
@@ -311,9 +301,7 @@ func TestGraphInMain(t *testing.T) {
 	waitGraph(t, ts.ctrl)
 	s.disasmFront = false
 	ts.frame()
-	if ts.ctrl.Snapshot().Analysis.Graph != nil {
-		t.Fatal("graph kept behind the source")
-	}
+	require.Nil(t, ts.ctrl.Snapshot().Analysis.Graph, "graph kept behind the source")
 	s.disasmFront = true
 	ts.frame()
 	waitGraph(t, ts.ctrl)
@@ -334,9 +322,7 @@ func TestShowingDisasmClosesFindBar(t *testing.T) {
 	ts.shell.findBar.OpenFind("x")
 	ts.frame()
 	ts.command(app.CmdToggleDisasmMain)
-	if ts.shell.findBar.Open() {
-		t.Fatal("the find bar stays open behind the disassembly")
-	}
+	require.False(t, ts.shell.findBar.Open(), "the find bar stays open behind the disassembly")
 }
 
 // The tab is last in the strip, so with many files it starts off screen.
@@ -348,9 +334,7 @@ func TestDisasmTabScrollsIntoView(t *testing.T) {
 	ts.w, ts.h = 900, 650
 	ts.frame()
 	ts.command(app.CmdToggleDisasmMain)
-	if !slices.Contains(labels(&ts.router), "Disassembly") {
-		t.Fatal("the Disassembly tab is off screen")
-	}
+	require.Contains(t, labels(&ts.router), "Disassembly", "the Disassembly tab is off screen")
 }
 
 // workspaceDisasm has a.s (active) and b.s open, and the disassembly in front.
@@ -359,9 +343,7 @@ func workspaceDisasm(t *testing.T) (*testShell, string) {
 	ts := openedBinary(t)
 	dir := t.TempDir()
 	for _, name := range []string{"a.s", "b.s"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(".globl _start\n_start:\n\tnop\n\tnop\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(".globl _start\n_start:\n\tnop\n\tnop\n"), 0o600))
 	}
 	ts.ctrl.OpenFolder(dir)
 	waitUntilTrue(t, "folder open", func() bool { ts.frame(); return ts.ctrl.Snapshot().WorkspaceRoot != "" })
@@ -369,9 +351,7 @@ func workspaceDisasm(t *testing.T) (*testShell, string) {
 		ts.ctrl.CloseTab(tab.ID)
 	}
 	for _, name := range []string{"b.s", "a.s"} {
-		if err := ts.ctrl.OpenFile(name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, ts.ctrl.OpenFile(name))
 	}
 	for _, tab := range ts.ctrl.Snapshot().Tabs {
 		if tab.ID != "a.s" && tab.ID != "b.s" {
@@ -408,12 +388,10 @@ func TestSourceComesToFront(t *testing.T) {
 			for range 4 {
 				ts.frame()
 			}
-			if s := ts.shell; s.disasmFront || !s.disasmMain {
-				t.Fatalf("front %v, main %v", s.disasmFront, s.disasmMain)
-			}
-			if ts.focused(&ts.shell.mainFocus) {
-				t.Fatal("focus stays on the hidden disassembly")
-			}
+			s := ts.shell
+			require.False(t, s.disasmFront, "front %v, main %v", s.disasmFront, s.disasmMain)
+			require.True(t, s.disasmMain, "front %v, main %v", s.disasmFront, s.disasmMain)
+			require.False(t, ts.focused(&ts.shell.mainFocus), "focus stays on the hidden disassembly")
 		})
 	}
 }
@@ -441,19 +419,13 @@ func TestDisasmStaysInFront(t *testing.T) {
 		"background tab closed": func(_ *testing.T, ts *testShell, _ string) { ts.clickLabel("b.s", tabCloseDx) },
 		"active tab closed":     func(_ *testing.T, ts *testShell, _ string) { ts.clickLabel("a.s", tabCloseDx) },
 		"file renamed": func(t *testing.T, ts *testShell, _ string) {
-			if err := ts.ctrl.RenameFile("a.s", "c.s"); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, ts.ctrl.RenameFile("a.s", "c.s"))
 		},
 		"build": func(_ *testing.T, ts *testShell, _ string) { ts.ctrl.RunBuildAndExec(ts.shell.editor.Text()) },
 		"binary from the explorer": func(t *testing.T, ts *testShell, dir string) {
 			exe, err := os.ReadFile(ts.ctrl.Snapshot().Analysis.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "prog"), exe, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "prog"), exe, 0o600))
 			ts.command(app.CmdRefreshWorkspace)
 			waitUntilTrue(t, "prog listed", func() bool { ts.frame(); return ts.shell.explorer.rowBtns["prog"] != nil })
 			ts.shell.explorer.rowBtns["prog"].Click()
@@ -467,9 +439,7 @@ func TestDisasmStaysInFront(t *testing.T) {
 			for range 4 {
 				ts.frame()
 			}
-			if !ts.shell.disasmFront {
-				t.Fatal("the source came to the front")
-			}
+			require.True(t, ts.shell.disasmFront, "the source came to the front")
 		})
 	}
 }
@@ -490,18 +460,12 @@ func TestLessonStepAndFront(t *testing.T) {
 		ts.frame()
 	}
 	step(0) // its target is the editor
-	if s.disasmFront {
-		t.Fatal("a step about the editor leaves it hidden")
-	}
+	require.False(t, s.disasmFront, "a step about the editor leaves it hidden")
 	ts.command(app.CmdFocusDisassembly)
-	if !s.disasmFront {
-		t.Fatal("the same step hides the disassembly again")
-	}
+	require.True(t, s.disasmFront, "the same step hides the disassembly again")
 	ts.ctrl.LessonGoto(1) // the console
 	step(1)
-	if !s.disasmFront {
-		t.Fatal("a step about the console hides the disassembly")
-	}
+	require.True(t, s.disasmFront, "a step about the console hides the disassembly")
 
 	ts.ctrl.LessonGoto(0)
 	step(0)
@@ -510,9 +474,7 @@ func TestLessonStepAndFront(t *testing.T) {
 	ts.settle()
 	s.explorer.OpenLearn()
 	ts.settle()
-	if !s.disasmFront {
-		t.Fatal("coming back to the Learn tab hides the disassembly")
-	}
+	require.True(t, s.disasmFront, "coming back to the Learn tab hides the disassembly")
 	s.explorer.activeTab = explorerTabFiles
 	ts.ctrl.OpenFolder(t.TempDir())
 	waitUntilTrue(t, "left lesson", func() bool {
@@ -523,9 +485,7 @@ func TestLessonStepAndFront(t *testing.T) {
 	s.explorer.OpenLearn()
 	ts.ctrl.StartLesson("first-steps", "first-program", "gas")
 	step(0)
-	if s.disasmFront {
-		t.Fatal("a lesson opened again leaves the editor hidden")
-	}
+	require.False(t, s.disasmFront, "a lesson opened again leaves the editor hidden")
 }
 
 // Another lesson opened meanwhile makes the first one new again, even if the Learn
@@ -540,14 +500,10 @@ func TestLessonOpenedAgainShowsSource(t *testing.T) {
 	s.explorer.activeTab = explorerTabFiles
 	ts.startLesson("flags-branches", "Flags and branches")
 	ts.startLesson("first-program", "Your first program")
-	if !s.disasmFront {
-		t.Fatal("a lesson not on display hid the disassembly")
-	}
+	require.True(t, s.disasmFront, "a lesson not on display hid the disassembly")
 	s.explorer.OpenLearn()
 	ts.settle()
-	if s.disasmFront {
-		t.Fatal("the lesson opened again leaves the editor hidden")
-	}
+	require.False(t, s.disasmFront, "the lesson opened again leaves the editor hidden")
 }
 
 // A reveal in a file that could not be opened is never applied. It must not
@@ -563,9 +519,7 @@ func TestOldRevealDoesNotBounce(t *testing.T) {
 	for range 3 {
 		ts.frame()
 	}
-	if !ts.shell.disasmFront {
-		t.Fatal("an old reveal brought the source back")
-	}
+	require.True(t, ts.shell.disasmFront, "an old reveal brought the source back")
 }
 
 func TestShowSourceWhenDocked(t *testing.T) {
@@ -574,14 +528,11 @@ func TestShowSourceWhenDocked(t *testing.T) {
 	ts.focus(ts.shell.editor)
 	ts.command(app.CmdFind)
 	in := &ts.shell.findBar.findInput
-	if !ts.focused(in) {
-		t.Fatal("find bar not focused")
-	}
+	require.True(t, ts.focused(in), "find bar not focused")
 	ts.press(key.NameTab, key.ModCtrl)
 	ts.frame()
-	if ts.shell.focusEditor || !ts.focused(in) {
-		t.Fatal("Ctrl+Tab took the focus from the find bar")
-	}
+	require.False(t, ts.shell.focusEditor, "Ctrl+Tab took the focus from the find bar")
+	require.True(t, ts.focused(in), "Ctrl+Tab took the focus from the find bar")
 }
 
 func TestTabCyclingIncludesDisasm(t *testing.T) {
@@ -603,30 +554,26 @@ func TestTabCyclingIncludesDisasm(t *testing.T) {
 			ts.press(key.NameTab, c.mods)
 			ts.frame()
 			ts.frame()
-			if got := at(); got != want {
-				t.Fatalf("%v press %d: %s, want %s", c.mods, i+1, got, want)
-			}
+			require.Equal(t, want, at(), "%v press %d", c.mods, i+1)
 		}
 	}
-	if !ts.focused(&ts.shell.mainFocus) {
-		t.Fatal("cycling to the disassembly does not focus it")
-	}
+	require.True(t, ts.focused(&ts.shell.mainFocus), "cycling to the disassembly does not focus it")
 }
 
 func TestCtrlWDocks(t *testing.T) {
 	ts, _ := workspaceDisasm(t)
 	ts.press("W", key.ModCtrl)
 	ts.frame()
-	if n := len(ts.ctrl.Snapshot().Tabs); ts.shell.disasmMain || n != 2 {
-		t.Fatalf("main %v, %d source tabs", ts.shell.disasmMain, n)
-	}
+	n := len(ts.ctrl.Snapshot().Tabs)
+	require.False(t, ts.shell.disasmMain, "main %v, %d source tabs", ts.shell.disasmMain, n)
+	require.Equal(t, 2, n, "main %v, %d source tabs", ts.shell.disasmMain, n)
 	ts.command(app.CmdToggleDisasmMain)
 	ts.clickLabel("a.s", 0)
 	ts.press("W", key.ModCtrl)
 	ts.frame()
-	if n := len(ts.ctrl.Snapshot().Tabs); !ts.shell.disasmMain || n != 1 {
-		t.Fatalf("source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
-	}
+	n = len(ts.ctrl.Snapshot().Tabs)
+	require.True(t, ts.shell.disasmMain, "source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
+	require.Equal(t, 1, n, "source in front: main %v, %d source tabs", ts.shell.disasmMain, n)
 }
 
 func TestEscapeInMainDisasm(t *testing.T) {
@@ -648,9 +595,9 @@ func TestEscapeInMainDisasm(t *testing.T) {
 		t.Fatalf("palette open %v, view %d", s.palette.IsOpen(), s.binaryView)
 	}
 	escape()
-	if s.binaryView != viewListing || !s.disasmFront || !ts.focused(&s.mainFocus) {
-		t.Fatalf("from the graph: view %d, front %v", s.binaryView, s.disasmFront)
-	}
+	require.Equal(t, viewListing, s.binaryView, "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
+	require.True(t, s.disasmFront, "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
+	require.True(t, ts.focused(&s.mainFocus), "from the graph: view %d, front %v", s.binaryView, s.disasmFront)
 	escape()
 	if s.disasmFront || !s.disasmMain || !ts.focused(s.editor) {
 		t.Fatalf("from the listing: front %v, main %v, editor focused %v", s.disasmFront, s.disasmMain, ts.focused(s.editor))
@@ -669,9 +616,9 @@ func TestActiveInspectorTabStaysVisible(t *testing.T) {
 		}
 		pos := ts.shell.inspectorTabs.Position
 		i := int(inspectorTabDisasm)
-		if i < pos.First || i >= pos.First+pos.Count || (i == pos.First+pos.Count-1 && pos.OffsetLast < 0) {
-			t.Errorf("%d px: the Disasm tab is cut or off screen: %+v", w, pos)
-		}
+		assert.GreaterOrEqual(t, i, pos.First, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
+		assert.Less(t, i, pos.First+pos.Count, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
+		assert.False(t, i == pos.First+pos.Count-1 && pos.OffsetLast < 0, "%d px: the Disasm tab is cut or off screen: %+v", w, pos)
 	}
 }
 
@@ -704,9 +651,7 @@ func TestFocusSurvivesContentChange(t *testing.T) {
 					ts.settle()
 					change(t, ts)
 					ts.settle()
-					if !ts.focused(ts.shell.disasmTag()) {
-						t.Fatal("focus lost")
-					}
+					require.True(t, ts.focused(ts.shell.disasmTag()), "focus lost")
 					if end == "session" {
 						ts.press(key.NameDownArrow, 0)
 						ts.settle()
@@ -736,13 +681,10 @@ func TestGraphRegainsFocus(t *testing.T) {
 func TestWorkspaceSearchIgnoresHiddenSelection(t *testing.T) {
 	ts := mainDisasm(t)
 	ts.shell.editor.SetCaret(0, 5)
-	if singleLineSelection(ts.shell.editor) == "" {
-		t.Fatal("nothing selected in the source")
-	}
+	require.NotEmpty(t, singleLineSelection(ts.shell.editor), "nothing selected in the source")
 	ts.command(app.CmdWorkspaceSearch)
-	if got := ts.shell.explorer.searchInput.Text(); got != "" {
-		t.Fatalf("search seeded with %q from the hidden source", got)
-	}
+	got := ts.shell.explorer.searchInput.Text()
+	require.Empty(t, got, "search seeded with %q from the hidden source", got)
 }
 
 // Focus moves in the frame after the graph went away, so that frame must come
@@ -755,15 +697,13 @@ func TestContentChangeRequestsFrame(t *testing.T) {
 	ts.router.WakeupTime() // reading it clears earlier requests
 	ts.ctrl.CloseBinary()
 	ts.frame()
-	if _, ok := ts.router.WakeupTime(); !ok {
-		t.Fatal("no frame requested")
-	}
+	_, ok := ts.router.WakeupTime()
+	require.True(t, ok, "no frame requested")
 	ts.frame()
 	ts.router.WakeupTime()
 	ts.settle()
-	if _, ok := ts.router.WakeupTime(); ok {
-		t.Fatal("still redrawing")
-	}
+	_, ok = ts.router.WakeupTime()
+	require.False(t, ok, "still redrawing")
 }
 
 func TestOpenBinaryButton(t *testing.T) {
@@ -797,17 +737,11 @@ func TestOpenBinaryButton(t *testing.T) {
 		ts.settle()
 		return slices.Contains(labels(&ts.router), label)
 	}
-	if shown() {
-		t.Error("shown beside Debug Binary")
-	}
+	assert.False(t, shown(), "shown beside Debug Binary")
 	ts.command(app.CmdCloseBinary)
-	if !shown() {
-		t.Error("not back after closing the binary")
-	}
+	assert.True(t, shown(), "not back after closing the binary")
 	startStoppedWithRichSnap(t, ts, liveSnap(0x401005))
-	if shown() {
-		t.Error("shown during a session")
-	}
+	assert.False(t, shown(), "shown during a session")
 }
 
 // The listing of the user's own build has room for the button, which an opened
@@ -821,9 +755,8 @@ func TestOpenBinaryButtonBesideBuild(t *testing.T) {
 		var router input.Router
 		ts.shell.layoutStaticDisasm(newTestLayoutContext(&ops, &router, 330, 600), snap)
 		router.Frame(&ops)
-		if got := slices.Contains(labels(&router), "Open Binary…"); got == opened {
-			t.Errorf("opened %v: button shown %v", opened, got)
-		}
+		got := slices.Contains(labels(&router), "Open Binary…")
+		assert.NotEqual(t, opened, got, "opened %v: button shown %v", opened, got)
 	}
 }
 
@@ -865,9 +798,8 @@ func TestOpenBinaryPickerStartsInWorkspace(t *testing.T) {
 		return "", errPickerCanceled
 	}
 	ts.command(app.CmdOpenBinary)
-	if dir := <-got; dir != ts.ctrl.Snapshot().WorkspaceRoot {
-		t.Fatalf("starts in %q, want %q", dir, root)
-	}
+	dir := <-got
+	require.Equal(t, ts.ctrl.Snapshot().WorkspaceRoot, dir, "starts in %q, want %q", dir, root)
 }
 
 func TestPickerArgs(t *testing.T) {
@@ -882,8 +814,7 @@ func TestPickerArgs(t *testing.T) {
 		{"kdialog", "", false, []string{"--title", "Open Workspace Folder", "--getexistingdirectory", "."}},
 		{"kdialog", "/w", true, []string{"--title", "Open Binary", "--getopenfilename", "/w"}},
 	} {
-		if got := pickerArgs(c.tool, c.dir, c.file); !slices.Equal(got, c.want) {
-			t.Errorf("%s %q file %v: %q, want %q", c.tool, c.dir, c.file, got, c.want)
-		}
+		got := pickerArgs(c.tool, c.dir, c.file)
+		assert.True(t, slices.Equal(got, c.want), "%s %q file %v: %q, want %q", c.tool, c.dir, c.file, got, c.want)
 	}
 }

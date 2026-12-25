@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const disasmSrc = `.intel_syntax noprefix
@@ -33,12 +36,9 @@ func buildObject(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
 	asm, obj := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
-	if err := os.WriteFile(asm, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("as", "--64", asm, "-o", obj).CombinedOutput(); err != nil {
-		t.Fatalf("as: %v: %s", err, out)
-	}
+	require.NoError(t, os.WriteFile(asm, []byte(src), 0o644))
+	out, err := exec.Command("as", "--64", asm, "-o", obj).CombinedOutput()
+	require.NoError(t, err, "as: %v: %s", err, out)
 	return obj
 }
 
@@ -46,9 +46,8 @@ func buildExe(t *testing.T, src string, ldArgs ...string) string {
 	t.Helper()
 	obj := buildObject(t, src)
 	exe := strings.TrimSuffix(obj, ".o")
-	if out, err := exec.Command("ld", append(ldArgs, obj, "-o", exe)...).CombinedOutput(); err != nil {
-		t.Fatalf("ld: %v: %s", err, out)
-	}
+	out, err := exec.Command("ld", append(ldArgs, obj, "-o", exe)...).CombinedOutput()
+	require.NoError(t, err, "ld: %v: %s", err, out)
 	return exe
 }
 
@@ -56,23 +55,17 @@ func buildExe(t *testing.T, src string, ldArgs ...string) string {
 func patchELF(t *testing.T, path string, edit func([]byte)) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	edit(b)
 	out := path + ".patched"
-	if err := os.WriteFile(out, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(out, b, 0o644))
 	return out
 }
 
 func disasm(t *testing.T, path string, opts DisasmOptions) *Disassembly {
 	t.Helper()
 	d, err := Disassemble(t.Context(), path, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return d
 }
 
@@ -99,27 +92,23 @@ func TestDisassembleBuild(t *testing.T) {
 	for syntax, want := range map[string]string{"intel": "mov    eax,0x3c", "att": "$0x3c,%eax", "": "$0x3c,%eax"} {
 		d := disasm(t, exe, DisasmOptions{Syntax: syntax})
 		call := firstCall(t, d)
-		if f := byLabel(t, d, "f"); !call.HasTarget || call.Target != f.Addr {
-			t.Errorf("%q: call target %#x, want f at %#x", syntax, call.Target, f.Addr)
-		}
-		if !slices.ContainsFunc(d.Insns, func(in Insn) bool { return strings.Contains(in.Text, want) }) {
-			t.Errorf("%q: no instruction contains %q", syntax, want)
-		}
-		if d.Truncated || !d.Anchored || !slices.Equal(d.Sections, []string{".text"}) || d.Path != exe {
-			t.Errorf("%q: truncated=%v anchored=%v sections=%q path=%q", syntax, d.Truncated, d.Anchored, d.Sections, d.Path)
-		}
+		f := byLabel(t, d, "f")
+		assert.True(t, call.HasTarget, "%q: call target %#x, want f at %#x", syntax, call.Target, f.Addr)
+		assert.Equal(t, f.Addr, call.Target, "%q: call target %#x, want f at %#x", syntax, call.Target, f.Addr)
+		assert.True(t, slices.ContainsFunc(d.Insns, func(in Insn) bool { return strings.Contains(in.Text, want) }), "%q: no instruction contains %q", syntax, want)
+		assert.False(t, d.Truncated, "%q: truncated=%v anchored=%v sections=%q path=%q", syntax, d.Truncated, d.Anchored, d.Sections, d.Path)
+		assert.True(t, d.Anchored, "%q: truncated=%v anchored=%v sections=%q path=%q", syntax, d.Truncated, d.Anchored, d.Sections, d.Path)
+		assert.Equal(t, []string{".text"}, d.Sections, "%q: truncated=%v anchored=%v sections=%q path=%q", syntax, d.Truncated, d.Anchored, d.Sections, d.Path)
+		assert.Equal(t, exe, d.Path, "%q: truncated=%v anchored=%v sections=%q path=%q", syntax, d.Truncated, d.Anchored, d.Sections, d.Path)
 	}
 }
 
 func TestDisassembleStripped(t *testing.T) {
 	d := disasm(t, buildExe(t, disasmSrc, "-s"), DisasmOptions{})
-	if call := firstCall(t, d); !call.HasTarget {
-		t.Errorf("call has no target: %+v", call)
-	}
+	call := firstCall(t, d)
+	assert.True(t, call.HasTarget, "call has no target: %+v", call)
 	for _, in := range d.Insns {
-		if in.Label != "" {
-			t.Errorf("label %q in a stripped file", in.Label)
-		}
+		assert.Empty(t, in.Label, "label %q in a stripped file", in.Label)
 	}
 }
 
@@ -130,40 +119,31 @@ func TestDisassembleNoSectionHeaders(t *testing.T) {
 		clear(b[0x3c:0x40]) // e_shnum, e_shstrndx
 	})
 	want, got := disasm(t, exe, DisasmOptions{}), disasm(t, bare, DisasmOptions{})
-	if !slices.Equal(got.Sections, []string{"segment 0"}) {
-		t.Fatalf("sections = %q", got.Sections)
-	}
+	require.Equal(t, []string{"segment 0"}, got.Sections)
 	same := func(a, b Insn) bool { return a.Addr == b.Addr && a.Opcodes == b.Opcodes }
-	if !slices.EqualFunc(got.Insns, want.Insns, same) {
-		t.Fatalf("insns differ:\n got %+v\nwant %+v", got.Insns, want.Insns)
-	}
+	require.True(t, slices.EqualFunc(got.Insns, want.Insns, same), "insns differ:\n got %+v\nwant %+v", got.Insns, want.Insns)
 
 	start := want.Insns[1].Addr
 	d := disasm(t, bare, DisasmOptions{Section: "segment 0", HasStart: true, Start: start})
-	if len(d.Insns) == 0 || d.Insns[0].Addr != start {
-		t.Fatalf("start %#x: %+v", start, d.Insns)
-	}
+	require.NotEmpty(t, d.Insns)
+	require.Equal(t, start, d.Insns[0].Addr)
 }
 
 func TestDisassembleObject(t *testing.T) {
 	obj := buildObject(t, ".text\nstart:\n\tcall puts\n\tret\n.section .text2,\"ax\"\nother:\n\tret\n")
 	d := disasm(t, obj, DisasmOptions{})
 	call := firstCall(t, d)
-	if call.HasTarget || call.Symbol != "puts" {
-		t.Errorf("call = %+v, want no target and symbol puts", call)
-	}
-	if !slices.Equal(d.Sections, []string{".text", ".text2"}) {
-		t.Fatalf("sections = %q", d.Sections)
-	}
+	assert.False(t, call.HasTarget, "call = %+v, want no target and symbol puts", call)
+	assert.Equal(t, "puts", call.Symbol, "call = %+v, want no target and symbol puts", call)
+	require.Equal(t, []string{".text", ".text2"}, d.Sections)
 	for label, section := range map[string]int32{"start": 0, "other": 1} {
-		if in := byLabel(t, d, label); in.Section != section || in.Addr != 0 {
-			t.Errorf("%s = %+v", label, in)
-		}
+		in := byLabel(t, d, label)
+		assert.Equal(t, section, in.Section, "%s", label)
+		assert.Zero(t, in.Addr, "%s", label)
 	}
 	one := disasm(t, obj, DisasmOptions{Section: ".text2"})
-	if !slices.Equal(one.Sections, []string{".text2"}) || len(one.Insns) != 1 {
-		t.Errorf("section .text2: %q %+v", one.Sections, one.Insns)
-	}
+	assert.Equal(t, []string{".text2"}, one.Sections, "section .text2")
+	assert.Len(t, one.Insns, 1, "section .text2")
 }
 
 func TestDisassembleStart(t *testing.T) {
@@ -171,14 +151,14 @@ func TestDisassembleStart(t *testing.T) {
 	all := disasm(t, exe, DisasmOptions{})
 	f := byLabel(t, all, "f")
 	d := disasm(t, exe, DisasmOptions{HasStart: true, Start: f.Addr})
-	if len(d.Insns) == 0 || d.Insns[0].Addr != f.Addr || d.Insns[0].Label != "f" {
-		t.Fatalf("start at f: %+v", d.Insns)
-	}
+	require.NotEmpty(t, d.Insns, "start at f")
+	require.Equal(t, f.Addr, d.Insns[0].Addr, "start at f")
+	require.Equal(t, "f", d.Insns[0].Label, "start at f")
 	inside := all.Insns[1].Addr
 	d = disasm(t, exe, DisasmOptions{HasStart: true, Start: inside})
-	if len(d.Insns) == 0 || d.Insns[0].Addr != inside || d.Insns[0].Label != "" {
-		t.Fatalf("start inside _start: %+v", d.Insns)
-	}
+	require.NotEmpty(t, d.Insns, "start inside _start")
+	require.Equal(t, inside, d.Insns[0].Addr, "start inside _start")
+	require.Empty(t, d.Insns[0].Label, "start inside _start")
 }
 
 func TestDisassembleAnchored(t *testing.T) {
@@ -197,42 +177,32 @@ func TestDisassembleAnchored(t *testing.T) {
 		{"vouched", DisasmOptions{HasStart: true, Start: mid, StartAnchored: true}, true},
 	}
 	for _, tt := range tests {
-		if got := disasm(t, exe, tt.opts).Anchored; got != tt.want {
-			t.Errorf("%s: Anchored = %v, want %v", tt.name, got, tt.want)
-		}
+		assert.Equal(t, tt.want, disasm(t, exe, tt.opts).Anchored, "%s: Anchored", tt.name)
 	}
 }
 
 func TestDisassembleMaxOutput(t *testing.T) {
 	d := disasm(t, buildExe(t, disasmSrc), DisasmOptions{MaxOutput: 200})
-	if !d.Truncated {
-		t.Fatalf("not truncated: %+v", d.Insns)
-	}
+	require.True(t, d.Truncated, "not truncated: %+v", d.Insns)
 }
 
 func TestDisassembleRejects(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
 		return p
 	}
 	text := write("text", "hello\n")
 	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, syscall.Mkfifo(fifo, 0o644))
 	for _, path := range []string{text, write("short", "\x7fELF\x02\x01"), dir, fifo, filepath.Join(dir, "absent")} {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		_, err := Disassemble(ctx, path, DisasmOptions{})
-		if err == nil || ctx.Err() != nil {
-			t.Errorf("%s: err=%v ctx=%v", path, err, ctx.Err())
+		if assert.Error(t, err, "%s", path) {
+			assert.NoError(t, ctx.Err(), "%s", path)
 		}
-		if path == text && !errors.Is(err, ErrNotELF) {
-			t.Errorf("text file: %v, want ErrNotELF", err)
-		}
+		assert.False(t, path == text && !errors.Is(err, ErrNotELF), "text file: %v, want ErrNotELF", err)
 		cancel()
 	}
 	if IsELF(text) || IsELF(dir) || IsELF(fifo) || !IsELF(buildExe(t, disasmSrc)) {
@@ -243,34 +213,28 @@ func TestDisassembleRejects(t *testing.T) {
 		binary.LittleEndian.PutUint16(b[0x12:], 0xb7) // e_machine
 	})
 	// A multi-architecture objdump decodes it; others must say what it is.
-	if _, err := Disassemble(t.Context(), arm, DisasmOptions{}); err != nil && !strings.Contains(err.Error(), "EM_AARCH64") {
-		t.Errorf("aarch64: %v", err)
-	}
+	_, err := Disassemble(t.Context(), arm, DisasmOptions{})
+	assert.False(t, err != nil && !strings.Contains(err.Error(), "EM_AARCH64"), "aarch64: %v", err)
 }
 
 func TestDisassembleCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Disassemble(ctx, buildExe(t, disasmSrc), DisasmOptions{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
+	_, err := Disassemble(ctx, buildExe(t, disasmSrc), DisasmOptions{})
+	require.ErrorIs(t, err, context.Canceled, "err = %v, want context.Canceled", err)
 }
 
 func TestDisassembleIgnoresLocale(t *testing.T) {
 	exe := buildExe(t, disasmSrc)
 	t.Setenv("LC_ALL", "pt_BR.UTF-8")
-	if d := disasm(t, exe, DisasmOptions{}); len(d.Insns) == 0 {
-		t.Fatal("no instructions")
-	}
+	require.NotEmpty(t, disasm(t, exe, DisasmOptions{}).Insns, "no instructions")
 }
 
 // A stripped shared library keeps only .dynsym, whose names objdump prints with
 // their version.
 func TestDisassembleVersionedSymbols(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "v.map")
-	if err := os.WriteFile(script, []byte("V1 { global: f; };\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(script, []byte("V1 { global: f; };\n"), 0o644))
 	so := buildExe(t, ".globl f, g\n.type f, @function\n.type g, @function\n.text\nf:\n\tret\ng:\n\tret\n",
 		"-shared", "-s", "--version-script="+script)
 	d := disasm(t, so, DisasmOptions{})
