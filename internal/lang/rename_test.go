@@ -241,3 +241,54 @@ func TestRenameEditsAfterUnclosedCharacter(t *testing.T) {
 		t.Fatalf("got %d edits, %q, want 3, %q", count, edits["a.s"], want)
 	}
 }
+
+// TestRenameEditsLocalAcrossEquate: NASM keeps the scope of a local label past
+// `len: equ 5`, which is a constant and no label.
+func TestRenameEditsLocalAcrossEquate(t *testing.T) {
+	t.Parallel()
+	src := "foo:\n.loop:\n\tnop\nlen: equ 5\n\tjmp .loop\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.asm": src}, nil, "nasm")
+	_, edits, count, err := idx.RenameEdits("a.asm", offsetOf(t, src, ".loop", 0)+1, ".next")
+	if err != nil {
+		t.Fatalf("RenameEdits: %v", err)
+	}
+	if want := strings.ReplaceAll(src, ".loop", ".next"); edits["a.asm"] != want || count != 2 {
+		t.Fatalf("got %d edits, %q, want 2, %q", count, edits["a.asm"], want)
+	}
+	for _, sym := range idx.UnreferencedLabels("a.asm") {
+		if sym.Name == ".loop" {
+			t.Errorf(".loop is reported as unreferenced: %+v", sym)
+		}
+	}
+}
+
+// TestSymbolAtCaretAfterUnclosedCharacter: the caret after $'a is in code, but
+// the a before it is a character and not the label a.
+func TestSymbolAtCaretAfterUnclosedCharacter(t *testing.T) {
+	t.Parallel()
+	src := "a:\n\tmovb $'a, %al\n"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src}, nil, "gas")
+	off := offsetOf(t, src, ",", 0)
+	if def, ok := idx.ResolveDefinition("a.s", off); ok {
+		t.Errorf("ResolveDefinition = %+v, want none", def)
+	}
+	if name, refs := idx.FindReferences("a.s", off); name != "" || refs != nil {
+		t.Errorf("FindReferences = %q, %+v, want none", name, refs)
+	}
+	if name, refs := idx.FindReferences("a.s", 1); name != "a" || len(refs) != 1 {
+		t.Errorf("FindReferences after the label = %q, %+v, want a and its definition", name, refs)
+	}
+}
+
+// TestCompleteReadsQuotesByDocument: without a selected assembler, the file
+// name decides what a comment is, also for the quote of an include.
+func TestCompleteReadsQuotesByDocument(t *testing.T) {
+	t.Parallel()
+	src := "/* .include \"inc/"
+	idx := BuildWorkspaceIndex(map[string]string{"a.s": src, "inc/math.s": ""}, []string{"a.s", "inc/math.s"}, "")
+	for _, item := range idx.Complete("a.s", src, "", SyntaxATT) {
+		if item.Kind == "file" {
+			t.Fatalf("got the file %q inside a block comment", item.Label)
+		}
+	}
+}

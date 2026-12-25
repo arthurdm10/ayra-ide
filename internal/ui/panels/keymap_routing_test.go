@@ -147,22 +147,20 @@ func TestGDBSingleKeysOnlyInPanels(t *testing.T) {
 	}
 }
 
-func TestSettingsCyclesKeymapPreset(t *testing.T) {
+func TestSettingsSelectsKeymapPreset(t *testing.T) {
 	ts := presetShell(t, config.KeymapVSCode)
 	ts.shell.SetSettingsOpen(true)
 	ts.frame()
-
-	for _, want := range []string{config.KeymapJetBrains, config.KeymapGDB, config.KeymapVSCode} {
-		ts.shell.settings.btnNextKeymap.Click()
-		ts.frame()
-		if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != want {
-			t.Fatalf("preset after next = %q, want %q", got, want)
-		}
-	}
-	ts.shell.settings.btnPrevKeymap.Click()
 	ts.frame()
-	if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != config.KeymapGDB {
-		t.Errorf("preset after prev = %q, want gdb", got)
+
+	cur := config.KeymapVSCode
+	for _, want := range []string{config.KeymapJetBrains, config.KeymapGDB, config.KeymapVSCode} {
+		ts.clickLabel(config.KeymapPresetName(cur), 0)
+		ts.clickAt(center(ts.lastBounds(config.KeymapPresetName(want))))
+		if got := ts.ctrl.Snapshot().Config.KeymapPreset; got != want {
+			t.Fatalf("preset after choosing %q = %q", want, got)
+		}
+		cur = want
 	}
 }
 

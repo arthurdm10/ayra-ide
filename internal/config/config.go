@@ -224,6 +224,21 @@ func KeymapPresets() []string {
 	return []string{KeymapVSCode, KeymapJetBrains, KeymapGDB}
 }
 
+// KeymapPresetName returns the display name of a keymap preset, or id itself
+// when it is not one of KeymapPresets.
+func KeymapPresetName(id string) string {
+	switch id {
+	case KeymapVSCode:
+		return "VS Code"
+	case KeymapJetBrains:
+		return "JetBrains"
+	case KeymapGDB:
+		return "GDB"
+	default:
+		return id
+	}
+}
+
 // normalizeKeymapPreset trims and lower-cases p and falls back to KeymapVSCode
 // for an empty or unknown value, so a hand-edited config never breaks key setup.
 func normalizeKeymapPreset(p string) string {

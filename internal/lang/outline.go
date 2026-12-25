@@ -316,8 +316,8 @@ type codeScanner struct {
 	stmt        stmtState
 	continued   bool // the next line goes on with this one
 	// joinStrings lets a GAS "..." go on over line ends until it is closed, as
-	// the assemblers do. Only the formatter asks for it: while a string is being
-	// typed, the source below it should not turn into one.
+	// the assemblers do. Only the formatter and SplitClangStatements ask for it:
+	// while a string is being typed, the source below it should not turn into one.
 	joinStrings bool
 	begins      bool // the last character read was the first of a literal or comment
 }
@@ -340,12 +340,21 @@ func newCodeScanner(rules dialect) codeScanner {
 // startLine forgets what ends with a line, which is all but a block comment,
 // unless the line before goes on.
 func (s *codeScanner) startLine() {
+	if s.joinsString() {
+		s.esc = false
+		return
+	}
 	if s.continued {
 		s.continued = false
 		return
 	}
 	s.quoteScanner = quoteScanner{rules: s.rules}
 	s.lineComment, s.stmt = false, stmtStart
+}
+
+// joinsString reports whether an open string goes on over the line end.
+func (s *codeScanner) joinsString() bool {
+	return s.joinStrings && s.rules == dialectGAS && s.quote == '"'
 }
 
 // endsLine reports whether next, as passed to step, ends the line.
@@ -518,7 +527,7 @@ func statements(rules dialect, src string) iter.Seq2[codeLine, statement] {
 // split fills in ln, except for its place, from the line raw. s says whether raw
 // starts inside a comment or literal, and afterwards whether it ends in one.
 func (s *codeScanner) split(ln *codeLine, raw string) {
-	ln.fixed = s.block != blockNone || s.continued
+	ln.fixed = s.block != blockNone || s.continued || s.joinsString()
 	s.startLine()
 	ln.raw, ln.stmts = raw, ln.stmts[:0]
 	ln.comment, ln.block, ln.goesOn = "", false, false
@@ -540,7 +549,7 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 	}
 	for i, r := range raw {
 		class := s.step(r, byteAfter(raw, i))
-		if ln.block && (class == textComment || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
+		if ln.block && (class == textComment || s.begins || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
 			ln.fixed = true
 		}
 		if inLiteral = inLiteral && class == textLiteral && !s.begins; inLiteral {
@@ -588,10 +597,7 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		col++
 	}
 	flush(len(raw))
-	if s.joinStrings && s.rules == dialectGAS && s.quote == '"' {
-		s.continued, s.esc = true, false
-	}
-	ln.fixed = ln.fixed || s.block != blockNone || s.continued
+	ln.fixed = ln.fixed || s.block != blockNone || s.continued || s.joinsString()
 }
 
 // lastStatement returns the code of the statement that before ends in, for a
@@ -614,23 +620,44 @@ func InComment(before, assembler string) bool {
 	return inComment
 }
 
-// SplitClangStatements splits a line of GAS source as Clang reads it: into
-// trimmed, non-empty statements separated by ';', without '#', "//" and
-// "/* */" comments. inBlock says the line starts inside a block comment, and
-// open that it ends inside one.
-func SplitClangStatements(line string, inBlock bool) (stmts []string, open bool) {
+// ClangOpen is what a piece of GAS source leaves open for the text after it.
+type ClangOpen uint8
+
+// The values of ClangOpen. A comment and a string cannot be open at once.
+const (
+	ClangNothing ClangOpen = iota
+	ClangComment           // a "/* */" comment
+	ClangString            // a "..." string: Clang reads on past the line end, with a warning
+)
+
+// SplitClangStatements splits GAS source as Clang reads it: into trimmed,
+// non-empty statements separated by ';', without '#', "//" and "/* */"
+// comments. A line end ends a statement unless a block comment or a "..."
+// string spans it. in says what src starts inside, and open what it ends
+// inside; the rest of a string that src starts inside is left out.
+func SplitClangStatements(src string, in ClangOpen) (stmts []string, open ClangOpen) {
 	s := newCodeScanner(dialectGAS)
-	if inBlock {
+	s.joinStrings = true
+	switch in {
+	case ClangComment:
 		s.block = blockInside
+	case ClangString:
+		s.quote = '"'
 	}
 	var ln codeLine
-	s.split(&ln, line)
+	s.split(&ln, src)
 	for _, st := range ln.stmts {
 		if text := strings.TrimSpace(st.text); text != "" {
 			stmts = append(stmts, text)
 		}
 	}
-	return stmts, s.block != blockNone
+	switch {
+	case s.block != blockNone:
+		open = ClangComment
+	case s.quote == '"':
+		open = ClangString
+	}
+	return stmts, open
 }
 
 func parseSectionDirective(code string) (name string, colOff int, ok bool) {

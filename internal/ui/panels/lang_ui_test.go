@@ -694,6 +694,197 @@ func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
 	}
 }
 
+// TestRewriteThatOnlyAddsOrRemoves: the editor treats a lone insertion or
+// deletion unlike a replacement, so a format or rename that is one must still
+// be an undo step of its own that leaves the caret alone and selects nothing.
+func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
+	t.Parallel()
+	const formatted = "_start:\nmov     $1, %eax\nret\nhelper:\n"
+	setup := func(t *testing.T, src string) (*testShell, func() string) {
+		ts := newTestShell(t, nil)
+		s := ts.shell
+		s.editor.SetText(src)
+		s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+		ts.focus(s.editor)
+		return ts, func() string { return ts.ctrl.Snapshot().ActiveContent }
+	}
+	format := func(ts *testShell) {
+		ts.press("F", key.ModShift|key.ModAlt)
+		ts.frame()
+		ts.frame()
+	}
+
+	t.Run("format removes spaces", func(t *testing.T) {
+		t.Parallel()
+		before := strings.Replace(formatted, "%eax", "  %eax", 1)
+		ts, content := setup(t, before)
+		format(ts)
+		if got := content(); got != formatted {
+			t.Fatalf("formatted = %q, want %q", got, formatted)
+		}
+		ts.press("Z", key.ModShortcut)
+		ts.press("Z", key.ModShortcut|key.ModShift)
+		if got, n := content(), ts.shell.editor.SelectionLen(); got != formatted || n != 0 {
+			t.Fatalf("after undo and redo = %q with %d characters selected, want %q and none", got, n, formatted)
+		}
+	})
+
+	t.Run("format adds a space", func(t *testing.T) {
+		t.Parallel()
+		before := strings.Replace(formatted, ", %eax", ",%eax", 1)
+		ts, content := setup(t, before)
+		caret := strings.Index(before, "ret") + 1
+		ts.shell.editor.SetCaret(caret, caret)
+		format(ts)
+		if got := content(); got != formatted {
+			t.Fatalf("formatted = %q, want %q", got, formatted)
+		}
+		ts.press("Z", key.ModShortcut)
+		if start, end := ts.shell.editor.Selection(); content() != before || start != caret || end != caret {
+			t.Fatalf("after undo = %q with selection %d-%d, want %q and the caret at %d", content(), start, end, before, caret)
+		}
+	})
+
+	t.Run("rename adds to a name just typed", func(t *testing.T) {
+		t.Parallel()
+		ts, content := setup(t, ".macro \n.endm\n")
+		s := ts.shell
+		for i, r := range "foo" {
+			at := len(".macro ") + i
+			s.editor.SetCaret(at, at)
+			s.editor.Insert(string(r))
+			s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+			ts.frame()
+		}
+		typed := content()
+		ts.press(key.NameF2, 0)
+		ts.frame()
+		s.explorer.input.SetText("foo2")
+		ts.press(key.NameReturn, 0)
+		ts.frame()
+		ts.frame()
+		if got, want := content(), ".macro foo2\n.endm\n"; got != want {
+			t.Fatalf("renamed = %q, want %q", got, want)
+		}
+		ts.focus(s.editor)
+		ts.press("Z", key.ModShortcut)
+		if got := content(); got != typed {
+			t.Fatalf("after one undo = %q, want %q", got, typed)
+		}
+	})
+}
+
+// TestRedoOfDeletionSelectsNothing: the editor used to select the text that
+// took the place of what a redo deleted again, so the next key replaced it.
+// The gvcode that go.mod names puts the caret there.
+func TestRedoOfDeletionSelectsNothing(t *testing.T) {
+	t.Parallel()
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	s.editor.SetText("abcdefgh\n")
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	ts.focus(s.editor)
+	s.editor.SetCaret(1, 3)
+	ts.press(key.NameDeleteBackward, 0)
+	ts.press("Z", key.ModShortcut)
+	if got := s.editor.SelectedText(); got != "bc" {
+		t.Fatalf("after undo %q is selected, want the deleted text", got)
+	}
+	ts.press("Z", key.ModShortcut|key.ModShift)
+	start, end := s.editor.Selection()
+	if got, want := ts.ctrl.Snapshot().ActiveContent, "adefgh\n"; got != want || start != 1 || end != 1 {
+		t.Fatalf("after redo: content %q, selection %d-%d; want %q and the caret at 1", got, start, end, want)
+	}
+}
+
+// TestRenameButtonGivesFocusBackToEditor: a click that goes down and up within
+// one frame must not leave the focus on the panel that held the prompt.
+func TestRenameButtonGivesFocusBackToEditor(t *testing.T) {
+	t.Parallel()
+	for _, held := range []int{0, 1} {
+		ts := newTestShell(t, nil)
+		s := ts.shell
+		const src = "_start:\n\tcall helper\nhelper:\n\tret\n"
+		s.editor.SetText(src)
+		s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+		ts.focus(s.editor)
+		caret := strings.Index(src, "helper") + 2
+		s.editor.SetCaret(caret, caret)
+		ts.press(key.NameF2, 0)
+		ts.frame()
+		if !s.explorerPromptOpen() {
+			t.Fatal("F2 opened no prompt")
+		}
+		s.explorer.input.SetText("worker")
+		ts.frame()
+		ts.heldFrames = held
+		ts.clickLabel("Rename", 0)
+		ts.frame()
+		ts.frame()
+		if got := ts.ctrl.Snapshot().ActiveContent; !strings.Contains(got, "call worker") {
+			t.Fatalf("held %d frames: content = %q, want the symbol renamed", held, got)
+		}
+		if !ts.focused(s.editor) {
+			t.Errorf("held %d frames: the editor has no focus after the click", held)
+		}
+	}
+}
+
+func TestEditorIndent(t *testing.T) {
+	t.Parallel()
+	cfg := config.EditorConfig{TabWidth: 8, SoftTabs: true}
+	for _, tt := range []struct {
+		name, text string
+		soft       bool
+		width      int
+	}{
+		{"empty", "", true, 8},
+		{"no indent follows the configuration", "a:\nb:\n", true, 8},
+		{"tabs stay, as wide as configured", "a:\n\tnop\r\n\tret\n", false, 8},
+		{"spaces keep their own width", "a:\n  nop\n  ret\n", true, 2},
+		{"mostly tabs", "\ta\n\tb\n  c\n", false, 8},
+	} {
+		if soft, width := editorIndent(tt.text, cfg); soft != tt.soft || width != tt.width {
+			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", tt.name, soft, width, tt.soft, tt.width)
+		}
+	}
+}
+
+// TestEditorKeepsConfiguredTabWidth: opening a file, formatting it and changing
+// the configuration each set the indent, and none may fall back to the editor's
+// own guess of hard tabs 4 wide.
+func TestEditorKeepsConfiguredTabWidth(t *testing.T) {
+	t.Parallel()
+	ts := newTestShell(t, func(cfg *config.Config) { cfg.Editor.TabWidth, cfg.Editor.SoftTabs = 8, true })
+	indent := func(when string, soft bool, width int) {
+		t.Helper()
+		if view := ts.shell.editor.TextView(); view.SoftTab != soft || view.TabWidth != width {
+			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", when, view.SoftTab, view.TabWidth, soft, width)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "main.s")
+	if err := os.WriteFile(file, []byte("_start:\n\tmov $1,%eax\n\tret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts.ctrl.OpenPath(file)
+	waitUntilTrue(t, "file open", func() bool { ts.frame(); return ts.ctrl.Snapshot().ActiveTabID == "main.s" })
+	ts.frame()
+	indent("file indented with tabs", false, 8)
+
+	ts.focus(ts.shell.editor)
+	ts.press("F", key.ModShift|key.ModAlt)
+	ts.frame()
+	ts.frame()
+	if got, want := ts.shell.editor.Text(), "        mov     $1, %eax"; !strings.Contains(got, want) {
+		t.Fatalf("formatted = %q, want %q in it", got, want)
+	}
+	indent("formatted with spaces", true, 8)
+
+	ts.ctrl.UpdateConfig(func(cfg *config.Config) { cfg.Editor.SoftTabs = false })
+	ts.frame()
+	indent("still indented with spaces", true, 8)
+}
+
 func TestCaretAfterRewrite(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ before, after string }{ // | is the caret

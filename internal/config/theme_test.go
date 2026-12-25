@@ -432,3 +432,49 @@ func TestCustomThemeFallbacksHighContrastAndListThemes(t *testing.T) {
 		t.Errorf("dark custom + HC = {ID:%q Dark:%v}, want {high-contrast-dark true}", hcDarkPal.ID, hcDarkPal.Dark)
 	}
 }
+
+func TestListThemeInfoNamesAreUnique(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for id, body := range map[string]string{
+		"broken":  `{`,
+		"copy":    `{"name": "Tokyo Night", "dark": true}`,
+		"nord":    `{"name": " Nord ASM ", "dark": true}`,
+		"unnamed": `{"dark": false}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]string{}
+	for _, info := range ListThemeInfo(dir) {
+		got[info.ID] = info.Name
+	}
+	for id, want := range map[string]string{
+		"tokyo-night":  "Tokyo Night (tokyo-night)",
+		"copy":         "Tokyo Night (copy)",
+		"gruvbox-dark": "Gruvbox Dark",
+		"nord":         "Nord ASM",
+		"unnamed":      "unnamed",
+		"broken":       "broken",
+	} {
+		if got[id] != want {
+			t.Errorf("name of %q = %q, want %q", id, got[id], want)
+		}
+	}
+}
+
+func TestEveryPaletteKeyHasItsOwnName(t *testing.T) {
+	t.Parallel()
+	seen := map[string]string{}
+	for _, k := range PaletteKeys() {
+		name := PaletteKeyName(k)
+		if name == k {
+			t.Errorf("token %q has no display name", k)
+		}
+		if other, dup := seen[name]; dup {
+			t.Errorf("tokens %q and %q share the name %q", other, k, name)
+		}
+		seen[name] = k
+	}
+}

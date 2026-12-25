@@ -66,6 +66,39 @@ var paletteKeys = []string{
 	"comment",
 }
 
+// paletteKeyNames holds the display name of every key in paletteKeys.
+var paletteKeyNames = map[string]string{
+	"bg":             "Background",
+	"panel_bg":       "Panel Background",
+	"header_bg":      "Header Background",
+	"editor_bg":      "Editor Background",
+	"selection_bg":   "Selection",
+	"active_line_bg": "Active Line",
+	"border":         "Border",
+	"text":           "Text",
+	"text_muted":     "Muted Text",
+	"line_num":       "Line Numbers",
+	"accent":         "Accent",
+	"success":        "Success",
+	"warning":        "Warning",
+	"danger":         "Danger",
+	"reg_changed":    "Changed Register",
+	"flag_on_bg":     "Set Flag Background",
+	"flag_on_fg":     "Set Flag Text",
+	"flag_off_bg":    "Clear Flag Background",
+	"flag_off_fg":    "Clear Flag Text",
+	"active_rip_bg":  "Current Instruction",
+	"breakpoint_dot": "Breakpoint Dot",
+	"focus_ring":     "Focus Ring",
+	"mnemonic":       "Mnemonic",
+	"register":       "Register",
+	"directive":      "Directive",
+	"label":          "Label",
+	"number":         "Number",
+	"string":         "String",
+	"comment":        "Comment",
+}
+
 // Palette holds all headless color tokens used across IDE chrome, accessibility
 // indicators, debugger state, and x86-64 syntax highlighting.
 type Palette struct {
@@ -180,6 +213,47 @@ func ListThemes(themesDir string) []string {
 	slices.Sort(custom)
 	custom = slices.Compact(custom)
 	return append(out, custom...)
+}
+
+// ThemeInfo identifies a selectable theme and how to show it to the user.
+type ThemeInfo struct {
+	ID   string
+	Name string
+}
+
+// ListThemeInfo returns the themes of ListThemes, in the same order, with
+// names that are unique, so a user can tell any two apart: a shared name gets
+// the ID appended. A custom theme with no usable name is named by its ID.
+//
+// It reads every custom theme file, so do not call it on every frame.
+func ListThemeInfo(themesDir string) []ThemeInfo {
+	ids := ListThemes(themesDir)
+	out := make([]ThemeInfo, len(ids))
+	uses := make(map[string]int, len(ids))
+	for i, id := range ids {
+		pal, ok := BuiltinPalette(id)
+		if !ok {
+			pal, _ = loadCustomPalette(id, themesDir)
+		}
+		name := id
+		if pal.ID == id { // else the file is unusable and pal is the fallback
+			name = pal.Name
+		}
+		out[i] = ThemeInfo{ID: id, Name: name}
+		uses[name]++
+	}
+	for i, t := range out {
+		if uses[t.Name] > 1 {
+			out[i].Name = t.Name + " (" + t.ID + ")"
+		}
+	}
+	return out
+}
+
+// PaletteKeyName returns the display name of a palette token, or key itself
+// when it is not one of PaletteKeys.
+func PaletteKeyName(key string) string {
+	return cmp.Or(paletteKeyNames[key], key)
 }
 
 // PaletteKeys returns all 29 supported snake_case palette token names in

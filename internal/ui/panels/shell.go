@@ -443,6 +443,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.completion = dc
 
 	s.editor.SetText(snap.ActiveContent)
+	s.applyIndent(snap.ActiveContent, snap.Config.Editor)
 	s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
 	s.loadedTabID = snap.ActiveTabID
 	s.bpGutter.SetTabID(s.loadedTabID)
@@ -487,6 +488,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
 		s.focusEditor = false
+		s.pressedTag = nil // a click that asked for this must not move the focus back
 		gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	}
 
@@ -723,6 +725,7 @@ func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.editor.SetText(snap.ActiveContent)
+		s.applyIndent(snap.ActiveContent, snap.Config.Editor)
 		// SetText keeps every mark, including those gvcode adds to a clicked
 		// word. The new text gets its own below and in refreshState.
 		s.editor.ClearDecorations("")
@@ -740,6 +743,7 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.TextVersion != s.loadedTextVersion {
 		s.loadedTextVersion = snap.TextVersion
 		if s.rewriteText(snap.ActiveContent) {
+			s.applyIndent(snap.ActiveContent, snap.Config.Editor) // Tab goes on with the indent the text now has
 			s.refreshSyntaxFlavor(snap.Assembler)
 			s.rehighlight()
 			s.clearHover()
@@ -821,7 +825,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.palette.Close()
 				s.closedModal(gtx)
 			case s.settings.Open():
-				s.settings.SetOpen(false)
+				if !s.settings.closeDropdown() {
+					s.settings.SetOpen(false)
+				}
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()

@@ -29,10 +29,9 @@ import (
 var scrimBackdropColor = color.NRGBA{A: 0x99}
 
 type sectionFontControls struct {
-	prevFont widget.Clickable
-	nextFont widget.Clickable
-	decSize  widget.Clickable
-	incSize  widget.Clickable
+	family  components.Dropdown
+	decSize widget.Clickable
+	incSize widget.Clickable
 }
 
 // SettingsModal renders an interactive live-preview overlay for switching
@@ -50,19 +49,17 @@ type SettingsModal struct {
 	btnClose         widget.Clickable
 	btnResetDefaults widget.Clickable
 
-	btnPrevTheme    widget.Clickable
-	btnNextTheme    widget.Clickable
+	theme           components.Dropdown
+	themes          []components.Option // read when Settings or the list opens
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
 	btnDimUnfocused widget.Clickable
-	btnPrevKeymap   widget.Clickable
-	btnNextKeymap   widget.Clickable
+	keymap          components.Dropdown
 	btnDecScale     widget.Clickable
 	btnIncScale     widget.Clickable
 	btnDecFocusRing widget.Clickable
 	btnIncFocusRing widget.Clickable
-	btnPrevColorKey widget.Clickable
-	btnNextColorKey widget.Clickable
+	colorKey        components.Dropdown
 	btnApplyColor   widget.Clickable
 	btnResetColor   widget.Clickable
 	hexEditor       widget.Editor
@@ -71,6 +68,11 @@ type SettingsModal struct {
 	lastSyncVer     uint64
 	hexErr          string
 	sectionCtrls    []sectionFontControls
+
+	// rowRoom holds, for each row of the last frame, the space around it
+	// inside the scrolling body, and rowHeights the heights it comes from.
+	rowRoom    []components.Room
+	rowHeights []int
 }
 
 // NewSettingsModal returns a closed SettingsModal initialized with controls
@@ -99,7 +101,26 @@ func (m *SettingsModal) Toggle() {
 // with the active palette on next render.
 func (m *SettingsModal) SetOpen(v bool) {
 	m.open = v
+	m.themes = nil
+	m.closeDropdown()
 	m.resetTransientState()
+}
+
+// closeDropdown closes the open dropdown list and reports whether there was one.
+func (m *SettingsModal) closeDropdown() bool {
+	for _, d := range []*components.Dropdown{&m.theme, &m.keymap, &m.colorKey} {
+		if d.IsOpen() {
+			d.Close()
+			return true
+		}
+	}
+	for i := range m.sectionCtrls {
+		if d := &m.sectionCtrls[i].family; d.IsOpen() {
+			d.Close()
+			return true
+		}
+	}
+	return false
 }
 
 func (m *SettingsModal) resetTransientState() {
@@ -191,26 +212,16 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	// Theme cycling.
-	themes := config.ListThemes(ctrl.ThemesDir())
-	if len(themes) > 0 {
-		stepTheme := 0
-		if m.btnPrevTheme.Clicked(gtx) {
-			stepTheme = -1
-		} else if m.btnNextTheme.Clicked(gtx) {
-			stepTheme = 1
-		}
-		if stepTheme != 0 {
-			idx := slices.Index(themes, snap.Config.Theme)
-			if idx < 0 {
-				idx = 0
-			}
-			next := themes[(idx+stepTheme+len(themes))%len(themes)]
-			ctrl.UpdateConfig(func(c *config.Config) {
-				c.Theme = next
-			})
-			updated = true
-		}
+	listThemes := func() []components.Option {
+		m.themes = themeOptions(ctrl.ThemesDir())
+		return m.themes
+	}
+	if m.themes == nil {
+		listThemes()
+	}
+	if id, ok := m.theme.Update(gtx, listThemes, snap.Config.Theme); ok {
+		ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
+		updated = true
 	}
 
 	// High-contrast toggle.
@@ -235,12 +246,8 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	if m.btnPrevKeymap.Clicked(gtx) {
-		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = cycleKeymap(c.KeymapPreset, -1) })
-		updated = true
-	}
-	if m.btnNextKeymap.Clicked(gtx) {
-		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = cycleKeymap(c.KeymapPreset, 1) })
+	if preset, ok := m.keymap.Update(gtx, keymapOptions, snap.Config.KeymapPreset); ok {
+		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = preset })
 		updated = true
 	}
 
@@ -274,12 +281,8 @@ func (m *SettingsModal) handleActions(
 
 	// Palette color override controls.
 	if len(keys) > 0 {
-		if m.btnPrevColorKey.Clicked(gtx) {
-			m.colorKeyIdx = (m.colorKeyIdx - 1 + len(keys)) % len(keys)
-			m.hexErr = ""
-		}
-		if m.btnNextColorKey.Clicked(gtx) {
-			m.colorKeyIdx = (m.colorKeyIdx + 1) % len(keys)
+		if k, ok := m.colorKey.Update(gtx, paletteKeyOptions, keys[m.colorKeyIdx]); ok {
+			m.colorKeyIdx = max(slices.Index(keys, k), 0)
 			m.hexErr = ""
 		}
 		tokenKey := keys[m.colorKeyIdx]
@@ -311,28 +314,16 @@ func (m *SettingsModal) handleActions(
 
 	// Per-section typography controls.
 	sections := config.AllFontSections()
-	families := availableFontFamilies(fonts)
+	listFamilies := func() []components.Option { return components.PlainOptions(availableFontFamilies(fonts)) }
 	for i, sec := range sections {
 		if i >= len(m.sectionCtrls) {
 			break
 		}
 		sc := &m.sectionCtrls[i]
-		stepFam := 0
-		if sc.prevFont.Clicked(gtx) {
-			stepFam = -1
-		} else if sc.nextFont.Clicked(gtx) {
-			stepFam = 1
-		}
-		if stepFam != 0 && len(families) > 0 {
-			curFam := snap.Config.FontFor(sec).Family
-			idx := slices.Index(families, curFam)
-			if idx < 0 {
-				idx = 0
-			}
-			nextFam := families[(idx+stepFam+len(families))%len(families)]
+		if fam, ok := sc.family.Update(gtx, listFamilies, snap.Config.FontFor(sec).Family); ok {
 			ctrl.UpdateConfig(func(c *config.Config) {
 				fc := c.FontFor(sec)
-				fc.Family = nextFam
+				fc.Family = fam
 				c.SetFont(sec, fc)
 			})
 			updated = true
@@ -463,6 +454,7 @@ func (m *SettingsModal) layoutBody(
 	}
 	sections := config.AllFontSections()
 
+	var room components.Room // around the row being laid out
 	rows := make([]layout.Widget, 0, 16+len(sections)+len(th.Warnings))
 
 	// Section 1: Theme & Accessibility.
@@ -472,21 +464,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Active Theme", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevTheme, components.IconChevronLeft, p.Accent, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionMenu, font.SemiBold, th.Palette.Name)
-						l.Color = p.Text
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextTheme, components.IconChevronRight, p.Accent, false)
-					}),
-				)
+				return m.theme.Layout(gtx, th, config.SectionMenu, m.currentTheme(snap.Config.Theme), room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -522,21 +500,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Keymap Preset", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevKeymap, components.IconChevronLeft, p.Accent, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionMenu, font.SemiBold, snap.Config.KeymapPreset)
-						l.Color = p.Text
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextKeymap, components.IconChevronRight, p.Accent, false)
-					}),
-				)
+				return m.keymap.Layout(gtx, th, config.SectionMenu, keymapOption(snap.Config.KeymapPreset), room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -567,21 +531,11 @@ func (m *SettingsModal) layoutBody(
 			return m.settingRow(gtx, th, "Palette Token", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnPrevColorKey, components.IconChevronLeft, p.Accent, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return colorSwatch(gtx, th, tokenKey)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionConsole, font.SemiBold, tokenKey)
-						l.Color = p.Text
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &m.btnNextColorKey, components.IconChevronRight, p.Accent, false)
+						return m.colorKey.Layout(gtx, th, config.SectionMenu, paletteKeyOption(tokenKey), room)
 					}),
 				)
 			})
@@ -641,19 +595,9 @@ func (m *SettingsModal) layoutBody(
 			return m.settingRow(gtx, th, sec.Label(), func(gtx layout.Context) layout.Dimensions {
 				sizeText := fmt.Sprintf("%.1f sp", fc.Size)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &sc.prevFont, components.IconChevronLeft, p.Accent, false)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionMenu, font.Normal, fc.Family)
-						l.Color = p.Text
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionMenu, &sc.nextFont, components.IconChevronRight, p.Accent, false)
+					// Flexed, so a narrow dialog shrinks it and not the size buttons.
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return sc.family.Layout(gtx, th, config.SectionMenu, components.Option{Value: fc.Family, Label: fc.Family}, room)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -688,10 +632,34 @@ func (m *SettingsModal) layoutBody(
 	}
 
 	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(12), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return material.List(th.Material, &m.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-			return rows[i](gtx)
+		m.rowHeights = slices.Grow(m.rowHeights[:0], len(rows))[:len(rows)]
+		dims := material.List(th.Material, &m.list).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+			room = components.Room{}
+			if i < len(m.rowRoom) {
+				room = m.rowRoom[i]
+			}
+			dims := rows[i](gtx)
+			m.rowHeights[i] = dims.Size.Y
+			return dims
 		})
+		m.measureRooms(gtx.Constraints.Max.Y)
+		return dims
 	})
+}
+
+// measureRooms records the space around each row for the next frame: a row's
+// position is known only once the whole list is laid out.
+func (m *SettingsModal) measureRooms(viewport int) {
+	n := len(m.rowHeights)
+	m.rowRoom = slices.Grow(m.rowRoom[:0], n)[:n]
+	clear(m.rowRoom)
+	pos := m.list.Position
+	y := -pos.Offset
+	for i := pos.First; i < min(pos.First+pos.Count, n); i++ {
+		bottom := y + m.rowHeights[i]
+		m.rowRoom[i] = components.Room{Above: y, Below: viewport - bottom}
+		y = bottom
+	}
 }
 
 func (m *SettingsModal) sectionHeading(gtx layout.Context, th *uitheme.ResolvedTheme, title string) layout.Dimensions {
@@ -716,6 +684,7 @@ func (m *SettingsModal) settingRow(
 				l.Color = th.Palette.Text
 				return l.Layout(gtx)
 			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 			layout.Flexed(1, flexSpacer),
 			layout.Rigid(control),
 		)
@@ -773,6 +742,50 @@ func drainPointerEvents(gtx layout.Context, tag event.Tag) {
 	}
 }
 
+func themeOptions(themesDir string) []components.Option {
+	themes := config.ListThemeInfo(themesDir)
+	out := make([]components.Option, len(themes))
+	for i, t := range themes {
+		out[i] = components.Option{Value: t.ID, Label: t.Name}
+	}
+	return out
+}
+
+// currentTheme returns the option for the configured theme id, labeled with
+// the id itself when no such theme is listed.
+func (m *SettingsModal) currentTheme(id string) components.Option {
+	for _, o := range m.themes {
+		if o.Value == id {
+			return o
+		}
+	}
+	return components.Option{Value: id, Label: id}
+}
+
+func keymapOption(id string) components.Option {
+	return components.Option{Value: id, Label: config.KeymapPresetName(id)}
+}
+
+func keymapOptions() []components.Option {
+	return optionsOf(config.KeymapPresets(), keymapOption)
+}
+
+func paletteKeyOption(key string) components.Option {
+	return components.Option{Value: key, Label: config.PaletteKeyName(key)}
+}
+
+func paletteKeyOptions() []components.Option {
+	return optionsOf(config.PaletteKeys(), paletteKeyOption)
+}
+
+func optionsOf(values []string, option func(string) components.Option) []components.Option {
+	out := make([]components.Option, len(values))
+	for i, v := range values {
+		out[i] = option(v)
+	}
+	return out
+}
+
 func availableFontFamilies(fonts *uitheme.FontRegistry) []string {
 	if fonts != nil {
 		if fams := fonts.Families(); len(fams) > 0 {
@@ -780,14 +793,6 @@ func availableFontFamilies(fonts *uitheme.FontRegistry) []string {
 		}
 	}
 	return []string{"Go", "Go Mono"}
-}
-
-// cycleKeymap returns the preset dir steps from cur in config.KeymapPresets,
-// wrapping at both ends.
-func cycleKeymap(cur string, dir int) string {
-	presets := config.KeymapPresets()
-	i := slices.Index(presets, cur)
-	return presets[((i+dir)%len(presets)+len(presets))%len(presets)]
 }
 
 func roundStep(v, step float32) float32 {

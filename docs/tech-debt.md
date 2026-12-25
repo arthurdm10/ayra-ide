@@ -166,7 +166,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/lang/outline.go` (`codeLines`, `statements`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
 - **What was done (Milestone 16):** the source features read every `;`-separated statement and skip block comments that span lines, but they start a new statement on each line.
-- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
+- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
 - **Upgrade path:** let `statements` join such lines and map columns back to them.
 
 ## Run Through This Line re-runs the program
@@ -368,3 +368,17 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. One change of the text counts as one edit from its first to its last changed line.
 - **Ceiling:** when a file is reloaded from disk with lines added in two places, a breakpoint between them keeps its line number. Undo brings a deleted line back without its breakpoint.
 - **Upgrade path:** use a real line diff for changes that do not come from typing.
+
+## The editor component comes from a fork
+
+- **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
+- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that one fix. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
+- **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
+- **Upgrade path:** send the fix upstream, and drop the `replace` line once a release has it.
+
+## Settings reads custom themes on the UI goroutine
+
+- **Where:** `internal/ui/panels/settings.go` (`themeOptions`), `internal/config/theme.go` (`ListThemeInfo`).
+- **What was done:** every custom theme file is read for its name when Settings opens and again when the theme list opens, not on every frame.
+- **Ceiling:** many or large theme files, or a slow disk, delay that one frame.
+- **Upgrade path:** scan the themes directory in a goroutine and publish the list through `internal/app`, as the font scan does.

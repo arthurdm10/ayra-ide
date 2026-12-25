@@ -23,8 +23,19 @@ type identOcc struct {
 func scanIdents(rules dialect, src string, fn func(identOcc)) {
 	parent := ""
 	for ln, st := range statements(rules, src) {
-		if name, _, ok := parseLabelDef(st.code); ok && !isLocalName(name) {
-			parent = name
+		// As ExtractOutline reads them: an equate is no label, and labels stack.
+		for code := st.code; ; {
+			if _, _, ok := parseEquDirective(code); ok {
+				break
+			}
+			name, _, ok := parseLabelDef(code)
+			if !ok {
+				break
+			}
+			if !isLocalName(name) {
+				parent = name
+			}
+			_, code, _ = strings.Cut(code, ":")
 		}
 		runes := []rune(st.code)
 		q := quoteScanner{rules: rules}

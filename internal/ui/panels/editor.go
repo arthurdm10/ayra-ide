@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"slices"
+	"strings"
 
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -34,10 +35,31 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 		gvcode.WithFont(edStyle.Font),
 		gvcode.WithTextSize(edStyle.Size),
 		gvcode.WithLineHeight(edStyle.LineHeight, 1.0),
-		gvcode.WithTabWidth(cfg.Editor.TabWidth),
-		gvcode.WithSoftTab(cfg.Editor.SoftTabs),
 		gvcode.WithColorScheme(s.th.EditorColorScheme()),
 	)
+	s.applyIndent(s.editor.Text(), cfg.Editor)
+}
+
+// applyIndent sets what Tab inserts and how wide a tab is for text, which the
+// editor holds. Call it after SetText, which guesses both from the text alone.
+func (s *Shell) applyIndent(text string, cfg config.EditorConfig) {
+	soft, width := editorIndent(text, cfg)
+	s.editor.WithOptions(gvcode.WithSoftTab(soft), gvcode.WithTabWidth(width))
+}
+
+// editorIndent returns whether Tab inserts spaces in text and how wide an
+// indentation level is: as the text's own indent has it, so that Tab goes on
+// with that, or as configured where it has none. A tab is always as wide as
+// configured.
+func editorIndent(text string, cfg config.EditorConfig) (soft bool, width int) {
+	indent, _, size := gvcode.GuessIndentation(text)
+	switch {
+	case indent == gvcode.Spaces:
+		return true, size
+	case strings.HasPrefix(text, "\t") || strings.Contains(text, "\n\t"):
+		return false, cfg.TabWidth
+	}
+	return cfg.SoftTabs, cfg.TabWidth
 }
 
 // rewrite is what the last rewriteText replaced.
@@ -67,14 +89,20 @@ func (s *Shell) rewriteText(content string) bool {
 	for end < min(len(old), len(text))-start && old[len(old)-1-end] == text[len(text)-1-end] {
 		end++
 	}
+	// The editor adds a lone insertion to the typing before it, so that one undo
+	// takes both back, and does not select it on undo, which restoreCaret looks
+	// for. Replacing one character more by itself makes the edit one that both
+	// removes and adds.
+	if (start == len(old)-end && len(old) > 0) || (start == len(text)-end && len(text) > 0) {
+		if start > 0 {
+			start--
+		} else {
+			end--
+		}
+	}
 	s.editor.ReplaceAll([]gvcode.TextRange{{Start: start, End: len(old) - end}}, string(text[start:len(text)-end]))
 	caret = caretAfterRewrite(old, text, caret)
 	s.editor.SetCaret(caret, caret)
-
-	// As SetText does: Tab goes on with the indent the text now has.
-	indent, _, size := gvcode.GuessIndentation(after)
-	view := s.editor.TextView()
-	view.SoftTab, view.TabWidth = indent == gvcode.Spaces, size
 	return true
 }
 

@@ -279,27 +279,34 @@ func TestCommentAndQuoteScannersKnowEveryLiteral(t *testing.T) {
 
 func TestSplitClangStatements(t *testing.T) {
 	t.Parallel()
+	const comment, str = lang.ClangComment, lang.ClangString
 	tests := []struct {
-		line    string
-		inBlock bool
-		want    []string
-		open    bool
+		line string
+		in   lang.ClangOpen
+		want []string
+		open lang.ClangOpen
 	}{
 		{line: "  nop ; ret\r", want: []string{"nop", "ret"}},
 		{line: `.ascii ";#/*//\"" ; nop # ; ret /*`, want: []string{`.ascii ";#/*//\""`, "nop"}},
 		{line: "mov $'\"', %al // it's", want: []string{"mov $'\"', %al"}},
 		{line: "nop/* ; ' */ret;;", want: []string{"nop ret"}},
-		{line: "nop /* a", want: []string{"nop"}, open: true},
-		{line: "# a */ ; nop", inBlock: true, want: []string{"nop"}},
-		{line: "still", inBlock: true, open: true},
-		{line: "nop /*/ x", want: []string{"nop"}, open: true},
+		{line: "nop /* a", want: []string{"nop"}, open: comment},
+		{line: "# a */ ; nop", in: comment, want: []string{"nop"}},
+		{line: "still", in: comment, open: comment},
+		{line: "nop /*/ x", want: []string{"nop"}, open: comment},
+		// Clang lets a string span lines, so nothing in it is a comment or code.
+		{line: ".ascii \"a\n", want: []string{`.ascii "a`}, open: str},
+		{line: "/* x ; nop\n", in: str, open: str},
+		{line: "b\" ; nop\n", in: str, want: []string{"nop"}},
+		{line: ".ascii \"a\n/* x ; .macro m\nb\" ; nop\n", want: []string{".ascii \"a\n/* x ; .macro m\nb\"", "nop"}},
+		{line: "mov $'\"', %al\n", want: []string{"mov $'\"', %al"}},
 		{line: "mov %rax, 8/4(%rbx)", want: []string{"mov %rax, 8/4(%rbx)"}},
 		{line: ""},
 	}
 	for _, tt := range tests {
-		got, open := lang.SplitClangStatements(tt.line, tt.inBlock)
+		got, open := lang.SplitClangStatements(tt.line, tt.in)
 		if !slices.Equal(got, tt.want) || open != tt.open {
-			t.Errorf("SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.inBlock, got, open, tt.want, tt.open)
+			t.Errorf("SplitClangStatements(%q, %v) = %q, %v, want %q, %v", tt.line, tt.in, got, open, tt.want, tt.open)
 		}
 	}
 }

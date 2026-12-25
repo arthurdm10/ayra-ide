@@ -122,6 +122,12 @@ f:
 		{`.set "q1", end - "msg"; mov rdx, "q1"`, "q1"},
 		{`q1 = "N" + 1; mov rdx, q1`, ""},
 		{`q1 = "msg" + 4; mov rdx, q1`, ""},
+		{"mov rax, [rbp + ~len]", "len"},
+		{"mov rax, [rbp + ~(len + 1)]", "len"},
+		{"lock add qword ptr [rbp-len], 1", "len"},
+		{"q1 = len; q1 = q1 + 1; mov rax, [rbp-q1]", "q1"},
+		{"q1 = end - +msg; mov rax, [rbp-q1]", "q1"},
+		{". = 16; q1 = . - f; mov rax, [rbp-q1]", "q1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.insn, func(t *testing.T) {
@@ -275,6 +281,7 @@ func TestClangMemoryConstantsInMacros(t *testing.T) {
 		{"replaces PRINT_DEC", ".macro PRINT_DEC x\n.quad \\x\n.endm\nPRINT_DEC len", nil},
 		{"calls itself", ".macro m a\n.if \\a\n mov rdx, len\n m \\a-1\n.endif\n.endm\nm 3", []string{"3:11"}},
 		{"never closed", ".macro m\n mov rdx, len", nil},
+		{"without a name", ".macro\n mov rdx, len\n.endm\nfoo:\nbar:", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -328,6 +335,50 @@ func TestClangMemoryConstantsMacroBound(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("still running after 5s")
+	}
+}
+
+// TestClangMemoryConstantsMacroArgumentBound: an argument handed on twice grows
+// with each macro, in length or in statements, while few statements are read
+// from macro bodies. Reading macros must stop then too, as the use of w shows.
+func TestClangMemoryConstantsMacroArgumentBound(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, arg string
+		depth     int
+	}{
+		{"longer", `\x\x\x\x\x\x\x\x\x\x`, 8},
+		{"more statements", `\x;\x`, 17},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var src strings.Builder
+			src.WriteString(".intel_syntax noprefix\nmsg: .ascii \"a\"\nlen = . - msg\n.macro w\n mov rdx, len\n.endm\n")
+			for i := range tt.depth - 1 {
+				fmt.Fprintf(&src, ".macro m%d x\n m%d \"%s\"\n.endm\n", i, i+1, tt.arg)
+			}
+			fmt.Fprintf(&src, ".macro m%d x\n \\x\n.endm\nm0 nop\nw\n", tt.depth-1)
+			idx := lang.BuildWorkspaceIndex(map[string]string{"main.s": src.String()}, nil, "clang")
+			if got := idx.ClangMemoryConstants("main.s"); len(got) != 0 {
+				t.Fatalf("got %+v, want the scan to have stopped reading macros", got)
+			}
+		})
+	}
+}
+
+// TestClangMemoryConstantsIncludesOnOneLine: each include is read where it
+// stands, with the syntax that is selected there.
+func TestClangMemoryConstantsIncludesOnOneLine(t *testing.T) {
+	t.Parallel()
+	idx := lang.BuildWorkspaceIndex(map[string]string{
+		"main.s":  ".att_syntax; .include \"att.s\"; .intel_syntax noprefix; .include \"intel.s\"\n",
+		"att.s":   "msg: .ascii \"a\"\nlen = . - msg\n mov len, %rdx\n",
+		"intel.s": " mov rdx, len\n",
+	}, nil, "clang")
+	got := idx.ClangMemoryConstants("main.s")
+	if len(got) != 1 || got[0].DocID != "intel.s" || got[0].Line != 1 {
+		t.Fatalf("got %+v, want one warning at intel.s:1", got)
 	}
 }
 

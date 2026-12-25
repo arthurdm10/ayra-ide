@@ -125,7 +125,7 @@ line_height_sp = effective_size * section.line_height
 
 ## Keymap (`keymap_preset`)
 
-`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`); the new keys apply on the next frame.
+`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`), which lists the presets as VS Code, JetBrains and GDB; the new keys apply on the next frame.
 
 | Value | Keys |
 | --- | --- |
@@ -149,12 +149,14 @@ Press `Ctrl+,` (or click **Settings** in the toolbar) to open the live Settings 
 
 Changes apply on the same frame and save atomically to `config.json`:
 
-* **Theme & High Contrast:** Cycle built-in and custom themes; toggle `high_contrast`.
+* **Theme & High Contrast:** Choose a built-in or custom theme by name (`config.json` stores its ID); toggle `high_contrast`.
 * **Reduce Motion & Dim Unfocused:** Toggle `reduce_motion` and `dim_unfocused`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
-* **Color Overrides:** Cycle through all 29 palette tokens, edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
-* **Per-Section Fonts:** Cycle discovered font families and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
+* **Color Overrides:** Choose any of the 29 palette tokens by name ([theming.md](theming.md) maps names to token keys), edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
+* **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
 * **Reset Defaults:** Restores the entire configuration to `DefaultConfig()`.
+
+Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboard Shortcuts](shortcuts.md) has their keys. The theme list is read when it opens, so a theme file added while ASM-IDE runs appears the next time.
 
 ## Toolchain, Editor & Debugger (`toolchain`, `editor`, `debug`)
 
@@ -174,6 +176,8 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | `tab_width` | `int` | `4` | `[1, 16]` | Visual width (and space count when `soft_tabs` is `true`) of an indentation level. |
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
 | `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
+
+The Tab key goes on with the indent a file already has. In a file indented with spaces it inserts as many spaces as the file's most common indent, and in a file indented with tabs it inserts a tab, whatever `soft_tabs` says. A file without indented lines follows both settings, and a tab character is always `tab_width` columns wide.
 
 `Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent, and is one undo step. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
