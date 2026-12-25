@@ -361,3 +361,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that one fix. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
 - **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
 - **Upgrade path:** send the fix upstream, and drop the `replace` line once a release has it.
+
+## Settings reads custom themes on the UI goroutine
+
+- **Where:** `internal/ui/panels/settings.go` (`themeOptions`), `internal/config/theme.go` (`ListThemeInfo`).
+- **What was done:** every custom theme file is read for its name when Settings opens and again when the theme list opens, not on every frame.
+- **Ceiling:** many or large theme files, or a slow disk, delay that one frame.
+- **Upgrade path:** scan the themes directory in a goroutine and publish the list through `internal/app`, as the font scan does.

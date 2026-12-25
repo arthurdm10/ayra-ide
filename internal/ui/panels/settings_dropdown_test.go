@@ -68,7 +68,7 @@ func TestDropdownKeyboard(t *testing.T) {
 		t.Fatalf("starting theme = %q, want %q", got, themes[0])
 	}
 
-	ts.clickLabel(themes[0], 0)
+	ts.clickLabel("Tokyo Night", 0)
 	if !m.theme.IsOpen() {
 		t.Fatal("click did not open the theme list")
 	}
@@ -104,7 +104,7 @@ func TestDropdownKeyboard(t *testing.T) {
 func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
 	ts, m := openSettings(t)
 	before := ts.ctrl.Snapshot().Config.Theme
-	ts.clickLabel(before, 0)
+	ts.clickLabel("Tokyo Night", 0)
 	ts.press(key.NameDownArrow, 0)
 
 	ts.press(key.NameEscape, 0)
@@ -123,7 +123,7 @@ func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
 func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
 	ts, m := openSettings(t)
 	closeAt := center(ts.lastBounds("Close"))
-	ts.clickLabel(ts.ctrl.Snapshot().Config.Theme, 0)
+	ts.clickLabel("Tokyo Night", 0)
 
 	scroll := m.list.Position
 	ts.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(400, 500), Scroll: f32.Pt(0, 200)})
@@ -182,11 +182,11 @@ func TestDropdownAtBottomStaysInWindow(t *testing.T) {
 func TestDropdownLongListKeepsHighlightVisible(t *testing.T) {
 	ts, m := openSettings(t)
 	keys := config.PaletteKeys()
-	ts.clickLabel(keys[0], 0)
+	ts.clickLabel(config.PaletteKeyName(keys[0]), 0)
 	for _, k := range keys[1:] {
 		ts.press(key.NameDownArrow, 0)
 		ts.frame()
-		if b := ts.lastBounds(k); b.Dy() < 10 {
+		if b := ts.lastBounds(config.PaletteKeyName(k)); b.Dy() < 10 {
 			t.Fatalf("highlighted %q is cut off: %v", k, b)
 		}
 	}
@@ -210,5 +210,22 @@ func TestDropdownKeepsUnlistedValue(t *testing.T) {
 	ts.press(key.NameEscape, 0)
 	if got := ts.ctrl.Snapshot().Config.FontFor(config.SectionMenu).Family; got != "Not Installed" {
 		t.Errorf("opening and dismissing the list changed the font to %q", got)
+	}
+}
+
+// The control shows a theme by its name but saves its id, and names the
+// selected theme even while High Contrast draws another one.
+func TestThemeDropdownShowsNames(t *testing.T) {
+	ts, m := openSettings(t)
+	ts.clickLabel("Tokyo Night", 0)
+	ts.clickAt(center(ts.lastBounds("Gruvbox Dark")))
+	if got := ts.ctrl.Snapshot().Config.Theme; got != "gruvbox-dark" {
+		t.Fatalf("saved theme = %q, want the id gruvbox-dark", got)
+	}
+	m.btnHighContrast.Click()
+	ts.frame()
+	ts.lastBounds("Gruvbox Dark") // fails when absent
+	if got := m.currentTheme("gone").Label; got != "gone" {
+		t.Errorf("label of an unlisted theme = %q, want its id", got)
 	}
 }

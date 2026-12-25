@@ -29,7 +29,22 @@ const (
 	dropdownBarrier = 1 << 16
 )
 
-// Dropdown lets the user pick one string from a list that opens over the
+// Option is one choice of a Dropdown: the value it stands for and the text
+// that shows it.
+type Option struct {
+	Value, Label string
+}
+
+// PlainOptions returns options whose values are their own labels.
+func PlainOptions(values []string) []Option {
+	out := make([]Option, len(values))
+	for i, v := range values {
+		out[i] = Option{Value: v, Label: v}
+	}
+	return out
+}
+
+// Dropdown lets the user pick one Option from a list that opens over the
 // surrounding widgets. Gio has no such widget.
 //
 // Keyboard focus stays on the closed control while the list is open. Escape is
@@ -41,7 +56,7 @@ type Dropdown struct {
 	panel   int
 
 	open        bool
-	items       []string
+	items       []Option
 	rows        []widget.Clickable
 	list        widget.List
 	highlighted int
@@ -67,7 +82,7 @@ func (d *Dropdown) Close() { d.open = false }
 // from current. It calls items only when the list opens, so items may read the
 // disk, and the list cannot change under the pointer. Calling Update more than
 // once per frame is safe; it must run before Layout, which drops clicks.
-func (d *Dropdown) Update(gtx layout.Context, items func() []string, current string) (string, bool) {
+func (d *Dropdown) Update(gtx layout.Context, items func() []Option, current string) (string, bool) {
 	chosen := -1
 	if d.open {
 		for i := range d.rows {
@@ -132,10 +147,11 @@ func (d *Dropdown) Update(gtx layout.Context, items func() []string, current str
 		return "", false
 	}
 	d.open = false
-	return d.items[chosen], d.items[chosen] != current
+	v := d.items[chosen].Value
+	return v, v != current
 }
 
-func (d *Dropdown) show(items []string, current string) {
+func (d *Dropdown) show(items []Option, current string) {
 	if len(items) == 0 {
 		return
 	}
@@ -143,7 +159,7 @@ func (d *Dropdown) show(items []string, current string) {
 	d.items = items
 	d.rows = make([]widget.Clickable, len(items))
 	d.list.Axis = layout.Vertical
-	d.highlighted = max(slices.Index(items, current), 0)
+	d.highlighted = max(slices.IndexFunc(items, func(o Option) bool { return o.Value == current }), 0)
 	d.list.ScrollTo(d.highlighted)
 }
 
@@ -160,9 +176,9 @@ func (d *Dropdown) highlight(i int) {
 	}
 }
 
-// Layout draws the control showing current and, when open, its list on top of
+// Layout draws the control showing current, which need not be a listed option, and, when open, its list on top of
 // everything laid out in the frame.
-func (d *Dropdown) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, current string, room Room) layout.Dimensions {
+func (d *Dropdown) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, current Option, room Room) layout.Dimensions {
 	p := th.Palette
 	width := min(gtx.Dp(dropdownWidth), gtx.Constraints.Max.X)
 	gtx.Constraints.Min = image.Point{}
@@ -171,7 +187,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec con
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return dropdownText(gtx, th, sec, font.SemiBold, current)
+					return dropdownText(gtx, th, sec, font.SemiBold, current.Label)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return DrawIcon(gtx, IconTreeExpanded, sectionIconSize(th, sec), p.Accent)
@@ -183,7 +199,7 @@ func (d *Dropdown) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec con
 		// Deferred operations keep the position but escape the clip of the
 		// scrolling list the control may sit in.
 		m := op.Record(gtx.Ops)
-		d.layoutList(gtx, th, sec, current, dims.Size, room)
+		d.layoutList(gtx, th, sec, current.Value, dims.Size, room)
 		op.Defer(gtx.Ops, m.Stop())
 	}
 	return dims
@@ -221,7 +237,7 @@ func (d *Dropdown) layoutList(gtx layout.Context, th *uitheme.ResolvedTheme, sec
 	gtx.Constraints = layout.Exact(image.Pt(max(sz.X-2*pad, 0), rows*rowH))
 	material.List(th.Material, &d.list).Layout(gtx, len(d.items), func(gtx layout.Context, i int) layout.Dimensions {
 		gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, rowH))
-		return d.layoutRow(gtx, th, sec, i, d.items[i] == current)
+		return d.layoutRow(gtx, th, sec, i, d.items[i].Value == current)
 	})
 }
 
@@ -256,7 +272,7 @@ func (d *Dropdown) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme, sec 
 		layout.Inset{Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return dropdownText(gtx, th, sec, font.Normal, d.items[i])
+					return dropdownText(gtx, th, sec, font.Normal, d.items[i].Label)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !isCurrent {

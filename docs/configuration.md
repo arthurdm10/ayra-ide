@@ -149,10 +149,10 @@ Press `Ctrl+,` (or click **Settings** in the toolbar) to open the live Settings 
 
 Changes apply on the same frame and save atomically to `config.json`:
 
-* **Theme & High Contrast:** Choose a built-in or custom theme by its id; toggle `high_contrast`.
+* **Theme & High Contrast:** Choose a built-in or custom theme by name (`config.json` stores its ID); toggle `high_contrast`.
 * **Reduce Motion & Dim Unfocused:** Toggle `reduce_motion` and `dim_unfocused`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
-* **Color Overrides:** Choose any of the 29 palette tokens, edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
+* **Color Overrides:** Choose any of the 29 palette tokens by name ([theming.md](theming.md) maps names to token keys), edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
 * **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
 * **Reset Defaults:** Restores the entire configuration to `DefaultConfig()`.
 

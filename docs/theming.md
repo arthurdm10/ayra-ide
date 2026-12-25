@@ -60,7 +60,7 @@ $XDG_CONFIG_HOME/asm-ide/themes/<id>.json
 
 (Fallback: `~/.config/asm-ide/themes/<id>.json`.)
 
-Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list alphabetically after the 6 built-in presets.
+Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list by `name`, ordered by ID after the 6 built-in presets. Themes that share a name are shown with their IDs.
 
 ### Schema
 
@@ -116,49 +116,49 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 
 ### Chrome & Surfaces
 
-| Token Key | Purpose |
-| --- | --- |
-| `bg` | Root window background and outer gutters. |
-| `panel_bg` | Background for side panels, console, and modal surfaces. |
-| `header_bg` | Toolbar, panel header strips, and status bar background. |
-| `editor_bg` | Assembly code editor canvas background. |
-| `selection_bg` | Selected text highlight in the editor *(supports alpha)*. |
-| `active_line_bg` | Current caret line highlight in the editor *(supports alpha)*. |
-| `border` | Panel dividers, input borders, and control outlines. |
+| Token Key | Name in Settings | Purpose |
+| --- | --- | --- |
+| `bg` | Background | Root window background and outer gutters. |
+| `panel_bg` | Panel Background | Background for side panels, console, and modal surfaces. |
+| `header_bg` | Header Background | Toolbar, panel header strips, and status bar background. |
+| `editor_bg` | Editor Background | Assembly code editor canvas background. |
+| `selection_bg` | Selection | Selected text highlight in the editor *(supports alpha)*. |
+| `active_line_bg` | Active Line | Current caret line highlight in the editor *(supports alpha)*. |
+| `border` | Border | Panel dividers, input borders, and control outlines. |
 
 ### Text
 
-| Token Key | Purpose |
-| --- | --- |
-| `text` | Primary foreground text across editor and panels. |
-| `text_muted` | Secondary labels, inactive metadata, and subtle chrome text. |
-| `line_num` | Editor gutter line numbers. |
+| Token Key | Name in Settings | Purpose |
+| --- | --- | --- |
+| `text` | Text | Primary foreground text across editor and panels. |
+| `text_muted` | Muted Text | Secondary labels, inactive metadata, and subtle chrome text. |
+| `line_num` | Line Numbers | Editor gutter line numbers. |
 
 ### Semantic & Accessibility
 
-| Token Key | Purpose |
-| --- | --- |
-| `accent` | Primary interactive highlight and active control emphasis. |
-| `success` | Passing build/run status and positive indicators. |
-| `warning` | Non-fatal warnings and caution indicators. |
-| `danger` | Build/runtime errors and destructive actions. |
-| `reg_changed` | Highlight color for CPU registers whose value changed on the last step. |
-| `flag_on_bg` | Background of set (`1`) `RFLAGS` pills *(supports alpha)*. |
-| `flag_on_fg` | Foreground text of set (`1`) `RFLAGS` pills. |
-| `flag_off_bg` | Background of cleared (`0`) `RFLAGS` pills. |
-| `flag_off_fg` | Foreground text of cleared (`0`) `RFLAGS` pills. |
-| `active_rip_bg` | Highlight behind the currently executing `RIP` line *(supports alpha)*. |
-| `breakpoint_dot` | Breakpoint marker rendered in the editor gutter. |
-| `focus_ring` | Keyboard focus indicator drawn at `accessibility.focus_ring_width_dp`. |
+| Token Key | Name in Settings | Purpose |
+| --- | --- | --- |
+| `accent` | Accent | Primary interactive highlight and active control emphasis. |
+| `success` | Success | Passing build/run status and positive indicators. |
+| `warning` | Warning | Non-fatal warnings and caution indicators. |
+| `danger` | Danger | Build/runtime errors and destructive actions. |
+| `reg_changed` | Changed Register | Highlight color for CPU registers whose value changed on the last step. |
+| `flag_on_bg` | Set Flag Background | Background of set (`1`) `RFLAGS` pills *(supports alpha)*. |
+| `flag_on_fg` | Set Flag Text | Foreground text of set (`1`) `RFLAGS` pills. |
+| `flag_off_bg` | Clear Flag Background | Background of cleared (`0`) `RFLAGS` pills. |
+| `flag_off_fg` | Clear Flag Text | Foreground text of cleared (`0`) `RFLAGS` pills. |
+| `active_rip_bg` | Current Instruction | Highlight behind the currently executing `RIP` line *(supports alpha)*. |
+| `breakpoint_dot` | Breakpoint Dot | Breakpoint marker rendered in the editor gutter. |
+| `focus_ring` | Focus Ring | Keyboard focus indicator drawn at `accessibility.focus_ring_width_dp`. |
 
 ### Syntax (`x86-64`)
 
-| Token Key | Purpose |
-| --- | --- |
-| `mnemonic` | x86-64 instructions (e.g. `mov`, `lea`, `syscall`), rendered bold. |
-| `register` | CPU registers (e.g. `rax`, `rsp`, `xmm0`, `%rdi`). |
-| `directive` | Assembler directives (e.g. `.text`, `.global`, `section`, `db`). |
-| `label` | Symbol and jump labels (e.g. `_start:`, `.loop:`), rendered bold. |
-| `number` | Decimal, hex (`0x...`), and immediate numeric literals. |
-| `string` | Quoted string and character literals. |
-| `comment` | Comments of the selected assembler (`;` with NASM; `#`, `//` and `/* */` with GAS and Clang), rendered italic. |
+| Token Key | Name in Settings | Purpose |
+| --- | --- | --- |
+| `mnemonic` | Mnemonic | x86-64 instructions (e.g. `mov`, `lea`, `syscall`), rendered bold. |
+| `register` | Register | CPU registers (e.g. `rax`, `rsp`, `xmm0`, `%rdi`). |
+| `directive` | Directive | Assembler directives (e.g. `.text`, `.global`, `section`, `db`). |
+| `label` | Label | Symbol and jump labels (e.g. `_start:`, `.loop:`), rendered bold. |
+| `number` | Number | Decimal, hex (`0x...`), and immediate numeric literals. |
+| `string` | String | Quoted string and character literals. |
+| `comment` | Comment | Comments of the selected assembler (`;` with NASM; `#`, `//` and `/* */` with GAS and Clang), rendered italic. |

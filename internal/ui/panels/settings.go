@@ -50,6 +50,7 @@ type SettingsModal struct {
 	btnResetDefaults widget.Clickable
 
 	theme           components.Dropdown
+	themes          []components.Option // read when Settings or the list opens
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
 	btnDimUnfocused widget.Clickable
@@ -100,6 +101,7 @@ func (m *SettingsModal) Toggle() {
 // with the active palette on next render.
 func (m *SettingsModal) SetOpen(v bool) {
 	m.open = v
+	m.themes = nil
 	m.closeDropdown()
 	m.resetTransientState()
 }
@@ -210,7 +212,13 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	listThemes := func() []string { return config.ListThemes(ctrl.ThemesDir()) }
+	listThemes := func() []components.Option {
+		m.themes = themeOptions(ctrl.ThemesDir())
+		return m.themes
+	}
+	if m.themes == nil {
+		listThemes()
+	}
 	if id, ok := m.theme.Update(gtx, listThemes, snap.Config.Theme); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
 		updated = true
@@ -238,7 +246,8 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	if preset, ok := m.keymap.Update(gtx, config.KeymapPresets, snap.Config.KeymapPreset); ok {
+	listKeymaps := func() []components.Option { return components.PlainOptions(config.KeymapPresets()) }
+	if preset, ok := m.keymap.Update(gtx, listKeymaps, snap.Config.KeymapPreset); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = preset })
 		updated = true
 	}
@@ -273,7 +282,7 @@ func (m *SettingsModal) handleActions(
 
 	// Palette color override controls.
 	if len(keys) > 0 {
-		if k, ok := m.colorKey.Update(gtx, config.PaletteKeys, keys[m.colorKeyIdx]); ok {
+		if k, ok := m.colorKey.Update(gtx, paletteKeyOptions, keys[m.colorKeyIdx]); ok {
 			m.colorKeyIdx = max(slices.Index(keys, k), 0)
 			m.hexErr = ""
 		}
@@ -306,7 +315,7 @@ func (m *SettingsModal) handleActions(
 
 	// Per-section typography controls.
 	sections := config.AllFontSections()
-	listFamilies := func() []string { return availableFontFamilies(fonts) }
+	listFamilies := func() []components.Option { return components.PlainOptions(availableFontFamilies(fonts)) }
 	for i, sec := range sections {
 		if i >= len(m.sectionCtrls) {
 			break
@@ -456,7 +465,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Active Theme", func(gtx layout.Context) layout.Dimensions {
-				return m.theme.Layout(gtx, th, config.SectionMenu, snap.Config.Theme, room)
+				return m.theme.Layout(gtx, th, config.SectionMenu, m.currentTheme(snap.Config.Theme), room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -492,7 +501,7 @@ func (m *SettingsModal) layoutBody(
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Keymap Preset", func(gtx layout.Context) layout.Dimensions {
-				return m.keymap.Layout(gtx, th, config.SectionMenu, snap.Config.KeymapPreset, room)
+				return m.keymap.Layout(gtx, th, config.SectionMenu, components.Option{Value: snap.Config.KeymapPreset, Label: snap.Config.KeymapPreset}, room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -527,7 +536,7 @@ func (m *SettingsModal) layoutBody(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.colorKey.Layout(gtx, th, config.SectionConsole, tokenKey, room)
+						return m.colorKey.Layout(gtx, th, config.SectionMenu, paletteKeyOption(tokenKey), room)
 					}),
 				)
 			})
@@ -589,7 +598,7 @@ func (m *SettingsModal) layoutBody(
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					// Flexed, so a narrow dialog shrinks it and not the size buttons.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return sc.family.Layout(gtx, th, config.SectionMenu, fc.Family, room)
+						return sc.family.Layout(gtx, th, config.SectionMenu, components.Option{Value: fc.Family, Label: fc.Family}, room)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -732,6 +741,39 @@ func drainPointerEvents(gtx layout.Context, tag event.Tag) {
 			return
 		}
 	}
+}
+
+func themeOptions(themesDir string) []components.Option {
+	themes := config.ListThemeInfo(themesDir)
+	out := make([]components.Option, len(themes))
+	for i, t := range themes {
+		out[i] = components.Option{Value: t.ID, Label: t.Name}
+	}
+	return out
+}
+
+// currentTheme returns the option for the configured theme id, labeled with
+// the id itself when no such theme is listed.
+func (m *SettingsModal) currentTheme(id string) components.Option {
+	for _, o := range m.themes {
+		if o.Value == id {
+			return o
+		}
+	}
+	return components.Option{Value: id, Label: id}
+}
+
+func paletteKeyOption(key string) components.Option {
+	return components.Option{Value: key, Label: config.PaletteKeyName(key)}
+}
+
+func paletteKeyOptions() []components.Option {
+	keys := config.PaletteKeys()
+	out := make([]components.Option, len(keys))
+	for i, k := range keys {
+		out[i] = paletteKeyOption(k)
+	}
+	return out
 }
 
 func availableFontFamilies(fonts *uitheme.FontRegistry) []string {
