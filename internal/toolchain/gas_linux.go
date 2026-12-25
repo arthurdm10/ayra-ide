@@ -147,6 +147,11 @@ func buildELF64(
 			BuildTime:  time.Since(start),
 		}, fmt.Errorf("assemble failed: %w", asmErr)
 	}
+	if kind == KindNASM {
+		if err := fixNASMDebugInfo(objPath); err != nil {
+			return nil, err
+		}
+	}
 
 	var linkBin string
 	var linkArgs []string

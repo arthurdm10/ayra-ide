@@ -289,21 +289,24 @@ __asmide_get_dec:
 
 __SECT__
 
-%macro PRINT_DEC 1
+; .nolist gives the code of a macro the line that uses it. Without it, that code
+; belongs to this file, and a debugger cannot stop on the line.
+
+%macro PRINT_DEC 1.nolist
     push %1
     lea rsp, [rsp - 8]
     call __asmide_print_dec
     lea rsp, [rsp + 16]
 %endmacro
 
-%macro PRINT_HEX 1
+%macro PRINT_HEX 1.nolist
     push %1
     lea rsp, [rsp - 8]
     call __asmide_print_hex
     lea rsp, [rsp + 16]
 %endmacro
 
-%macro PRINT_STRING 1
+%macro PRINT_STRING 1.nolist
     push rax
     lea rax, [rel %1]
     xchg rax, [rsp]
@@ -312,14 +315,14 @@ __SECT__
     lea rsp, [rsp + 16]
 %endmacro
 
-%macro GET_DEC 1
+%macro GET_DEC 1.nolist
     lea rsp, [rsp - 16]
     call __asmide_get_dec
     pop %1
     lea rsp, [rsp + 8]
 %endmacro
 
-%macro NEWLINE 0
+%macro NEWLINE 0.nolist
     call __asmide_newline
 %endmacro
 

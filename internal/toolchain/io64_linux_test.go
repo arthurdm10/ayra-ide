@@ -4,6 +4,8 @@ package toolchain
 
 import (
 	"bytes"
+	"debug/dwarf"
+	"debug/elf"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -243,4 +246,53 @@ _start:
 	res, err := Run(t.Context(), br.BinaryPath, 0)
 	require.NoError(t, err, "Run failed")
 	require.Equal(t, 7, res.ExitCode, "exit code = %d, want 7 (user io64.s did not shadow bundled)", res.ExitCode)
+}
+
+// A breakpoint on a PRINT_DEC line, and a step over it, need machine code that
+// belongs to that line and not to the file the macro comes from.
+func TestIO64MacrosKeepTheCallersLine(t *testing.T) {
+	for _, tc := range []struct {
+		backend Backend
+		src     string
+	}{
+		{GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.global _start\n.data\ns: .asciz \"x\"\n.text\n_start:\nPRINT_DEC rax\nPRINT_HEX rax\nPRINT_STRING s\nGET_DEC rbx\nNEWLINE\nmov eax, 60\nsyscall\n"},
+		{NASMBackend{}, "default rel\n%include \"io64.inc\"\nglobal _start\nsection .data\ns: db \"x\", 0\nsection .text\n_start:\nPRINT_DEC rax\nPRINT_HEX rax\nPRINT_STRING s\nGET_DEC rbx\nNEWLINE\nmov eax, 60\nsyscall\n"},
+	} {
+		t.Run(string(tc.backend.Kind()), func(t *testing.T) {
+			require.True(t, tc.backend.Available())
+			br, err := tc.backend.Build(t.Context(), BuildRequest{Source: tc.src, WorkDir: t.TempDir()})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = br.Cleanup() })
+			f, err := elf.Open(br.BinaryPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = f.Close() })
+			data, err := f.DWARF()
+			require.NoError(t, err)
+
+			lines := map[int]bool{}
+			r := data.Reader()
+			for {
+				unit, err := r.Next()
+				require.NoError(t, err)
+				if unit == nil {
+					break
+				}
+				r.SkipChildren()
+				lr, err := data.LineReader(unit)
+				require.NoError(t, err)
+				if lr == nil {
+					continue
+				}
+				var e dwarf.LineEntry
+				for lr.Next(&e) == nil {
+					if filepath.Base(e.File.Name) == filepath.Base(br.SourcePath) {
+						lines[e.Line] = true
+					}
+				}
+			}
+			for line := 8; line <= 14; line++ {
+				assert.True(t, lines[line], "no code for line %d", line)
+			}
+		})
+	}
 }

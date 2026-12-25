@@ -120,6 +120,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.
+- Breakpoints and the current line in programs built with NASM 2.15, the version in Ubuntu 22.04. GDB ignored the line numbers of these programs. Breakpoints inside `%include` files still need NASM 2.16.
 - The crash explanation of an SSE load from an address that is not a multiple of 16 names that cause. It used to say "Segmentation fault (si_code=128) at 0x0", an address that the program never used.
 - Lesson objectives such as "uses `imul`" or "uses no `div`" read the source of a saved file. After `Ctrl+S` they used to see an empty text, so the first kind never passed and the second kind always did.
 - Continue (`F5`) works after you step over `PRINT_DEC`, `NEWLINE` or another `io64` macro. It used to stop again with `SIGTRAP` after each instruction.
