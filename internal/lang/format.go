@@ -131,8 +131,8 @@ func formatLine(ln codeLine, tw int, indent string, rules dialect) string {
 // trimCode removes the space around code. In GAS a character literal can be a
 // space without a closing quote, as in `.byte ' `, which has to stay.
 func trimCode(code string, rules dialect) string {
-	code = strings.TrimLeft(code, " \t\r")
-	trimmed := strings.TrimRight(code, " \t\r")
+	code = strings.TrimLeft(strings.TrimSuffix(code, "\r"), " \t")
+	trimmed := strings.TrimRight(code, " \t")
 	if rules != dialectGAS || len(trimmed) == len(code) {
 		return trimmed
 	}
@@ -181,8 +181,10 @@ func formatDirective(word string) bool {
 
 // cutFirstWord is splitFirstWord for code from trimCode: it keeps the end.
 func cutFirstWord(code string) (word, rest string) {
-	word, _ = splitFirstWord(code)
-	return word, strings.TrimLeft(code[len(word):], " \t")
+	if i := strings.IndexAny(code, " \t"); i >= 0 {
+		return code[:i], strings.TrimLeft(code[i+1:], " \t")
+	}
+	return code, ""
 }
 
 // formatStatement pads the first word to width and puts exactly one space after

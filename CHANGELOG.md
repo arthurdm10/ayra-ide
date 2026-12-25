@@ -137,6 +137,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Format Document no longer drops the space after a final `\` in a NASM source, which made the next line part of the comment and so removed its instruction from the program. NASM comments and strings continued with `\` are now read whole, and Format Document leaves their lines as written.
 - Format Document no longer changes the text of a GAS or Clang string that spans lines, or of a literal written right after its directive, as in `db'a  b'`.
 - NASM constants written with a colon, such as `len: equ $-msg`, work in rename, Go to Definition, Find References and completion, and so do labels and constants that follow another label on the same line, as in `a: b: nop`.
+- Format Document no longer deletes the first of two `/* */` comments on a GAS or Clang line, garbles a line that starts with a no-break space or a form feed, or writes a second carriage return after a line that ends in an unclosed character such as `.byte '` in a file with Windows line ends.
+- One `Ctrl+Z` after a Format Document or Rename Symbol that only added or only removed text undoes that alone, not also what you typed before it, and puts the caret back. Redoing it no longer leaves text selected.
+- Clicking **Rename** in the Rename Symbol prompt gives the keyboard focus back to the editor, as Enter does.
+- Rename and Find References reach every use of a NASM local label when a constant with a colon, such as `len: equ 5`, stands between them. The label is no longer reported as unreferenced.
+- Go to Definition, Find References and Rename no longer take the character in `movb $'a, %al` for the label `a` when the caret is right after it.
+- The Clang warning about a constant read as an address now also covers `lock` instructions, `~len`, a constant redefined from itself as in `len = len + 1`, one defined with a unary plus as in `end - +msg`, and constants defined after `. = 16`. An unfinished `.macro` without a name no longer causes warnings on label lines.
+- A source whose macros hand an argument on several times, so that it grows with each macro, can no longer make the IDE hang or run out of memory after a Clang build.
+- Building with Clang no longer fails with "unmatched .ifs or .elses" when a skipped `.if 0` block includes a file whose own conditional blocks do not pair up, and an include inside `.rept(2)`, written without a space, keeps its line numbers right.
 - With GAS, a `/` comment after a label, as in `a: / note`, is read as a comment.
 - Signature help no longer counts a comma inside a literal, as in `mov al, ','`, as the next operand.
 - With GAS or Clang, the text after a character without a closing quote, as in `movb $'a, buf(%rip) # note`, no longer counts as quoted. Rename changes the names there, Find References and the unused-label warning see them, Format Document tidies the operands and the comment, and `ASSERT`, `LOG` and `WATCH` comments work.

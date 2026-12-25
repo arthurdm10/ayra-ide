@@ -694,6 +694,119 @@ func TestFormatAndRenameAreOneUndoStep(t *testing.T) {
 	}
 }
 
+// TestRewriteThatOnlyAddsOrRemoves: the editor treats a lone insertion or
+// deletion unlike a replacement, so a format or rename that is one must still
+// be an undo step of its own that leaves the caret alone and selects nothing.
+func TestRewriteThatOnlyAddsOrRemoves(t *testing.T) {
+	t.Parallel()
+	const formatted = "_start:\nmov     $1, %eax\nret\nhelper:\n"
+	setup := func(t *testing.T, src string) (*testShell, func() string) {
+		ts := newTestShell(t, nil)
+		s := ts.shell
+		s.editor.SetText(src)
+		s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+		ts.focus(s.editor)
+		return ts, func() string { return ts.ctrl.Snapshot().ActiveContent }
+	}
+	format := func(ts *testShell) {
+		ts.press("F", key.ModShift|key.ModAlt)
+		ts.frame()
+		ts.frame()
+	}
+
+	t.Run("format removes spaces", func(t *testing.T) {
+		t.Parallel()
+		before := strings.Replace(formatted, "%eax", "  %eax", 1)
+		ts, content := setup(t, before)
+		format(ts)
+		if got := content(); got != formatted {
+			t.Fatalf("formatted = %q, want %q", got, formatted)
+		}
+		ts.press("Z", key.ModShortcut)
+		ts.press("Z", key.ModShortcut|key.ModShift)
+		if got, n := content(), ts.shell.editor.SelectionLen(); got != formatted || n != 0 {
+			t.Fatalf("after undo and redo = %q with %d characters selected, want %q and none", got, n, formatted)
+		}
+	})
+
+	t.Run("format adds a space", func(t *testing.T) {
+		t.Parallel()
+		before := strings.Replace(formatted, ", %eax", ",%eax", 1)
+		ts, content := setup(t, before)
+		caret := strings.Index(before, "ret") + 1
+		ts.shell.editor.SetCaret(caret, caret)
+		format(ts)
+		if got := content(); got != formatted {
+			t.Fatalf("formatted = %q, want %q", got, formatted)
+		}
+		ts.press("Z", key.ModShortcut)
+		if start, end := ts.shell.editor.Selection(); content() != before || start != caret || end != caret {
+			t.Fatalf("after undo = %q with selection %d-%d, want %q and the caret at %d", content(), start, end, before, caret)
+		}
+	})
+
+	t.Run("rename adds to a name just typed", func(t *testing.T) {
+		t.Parallel()
+		ts, content := setup(t, ".macro \n.endm\n")
+		s := ts.shell
+		for i, r := range "foo" {
+			at := len(".macro ") + i
+			s.editor.SetCaret(at, at)
+			s.editor.Insert(string(r))
+			s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+			ts.frame()
+		}
+		typed := content()
+		ts.press(key.NameF2, 0)
+		ts.frame()
+		s.explorer.input.SetText("foo2")
+		ts.press(key.NameReturn, 0)
+		ts.frame()
+		ts.frame()
+		if got, want := content(), ".macro foo2\n.endm\n"; got != want {
+			t.Fatalf("renamed = %q, want %q", got, want)
+		}
+		ts.focus(s.editor)
+		ts.press("Z", key.ModShortcut)
+		if got := content(); got != typed {
+			t.Fatalf("after one undo = %q, want %q", got, typed)
+		}
+	})
+}
+
+// TestRenameButtonGivesFocusBackToEditor: a click that goes down and up within
+// one frame must not leave the focus on the panel that held the prompt.
+func TestRenameButtonGivesFocusBackToEditor(t *testing.T) {
+	t.Parallel()
+	for _, held := range []int{0, 1} {
+		ts := newTestShell(t, nil)
+		s := ts.shell
+		const src = "_start:\n\tcall helper\nhelper:\n\tret\n"
+		s.editor.SetText(src)
+		s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+		ts.focus(s.editor)
+		caret := strings.Index(src, "helper") + 2
+		s.editor.SetCaret(caret, caret)
+		ts.press(key.NameF2, 0)
+		ts.frame()
+		if !s.explorerPromptOpen() {
+			t.Fatal("F2 opened no prompt")
+		}
+		s.explorer.input.SetText("worker")
+		ts.frame()
+		ts.heldFrames = held
+		ts.clickLabel("Rename", 0)
+		ts.frame()
+		ts.frame()
+		if got := ts.ctrl.Snapshot().ActiveContent; !strings.Contains(got, "call worker") {
+			t.Fatalf("held %d frames: content = %q, want the symbol renamed", held, got)
+		}
+		if !ts.focused(s.editor) {
+			t.Errorf("held %d frames: the editor has no focus after the click", held)
+		}
+	}
+}
+
 func TestCaretAfterRewrite(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ before, after string }{ // | is the caret

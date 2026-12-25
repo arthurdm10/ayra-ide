@@ -16,7 +16,7 @@ var (
 	clangEquRe    = regexp.MustCompile(`^(?i:\.(?:equ|equiv|set))\s+"?(` + clangSymbol + `)"?\s*,\s*(.+)$`)
 	clangQuotedRe = regexp.MustCompile(`"(` + clangSymbol + `)"`)
 	// clangTokenRe finds the numbers, symbols and operators of an expression.
-	clangTokenRe = regexp.MustCompile(`\d\w*|` + clangSymbol + `|[][+*/%&|^<>()-]`)
+	clangTokenRe = regexp.MustCompile(`\d\w*|` + clangSymbol + `|[][+*/%&|^<>~()-]`)
 	// clangLocalRefRe matches a reference to a numeric label, such as 1b.
 	clangLocalRefRe = regexp.MustCompile(`^\d+[bf]$`)
 	// clangExplicitRe matches operands both assemblers read the same way, or
@@ -66,6 +66,8 @@ type clangConstantScan struct {
 	depth int
 	// inMacros counts the statements read from macros, up to maxMacroStatements.
 	inMacros int
+	// argBytes counts the argument text filled in, up to maxMacroArgBytes.
+	argBytes int
 	// fromPositions holds the constants defined so far: true when computed from
 	// positions, false when Clang knows the number at once.
 	fromPositions map[string]bool
@@ -113,8 +115,10 @@ func (s *clangConstantScan) read(stmt string, at *clangStmt) {
 		s.intel = false
 		return
 	case ".include":
+		// Only its own: a line can hold several, with a syntax switch between.
+		first, end := at.col, at.col+utf8.RuneCountInString(at.code)
 		for _, inc := range s.idx.includes[at.docID] {
-			if inc.Line != at.line {
+			if inc.Line != at.line || inc.Col <= first || inc.Col > end {
 				continue
 			}
 			if resolved, ok := s.idx.resolveIncludePath(at.docID, inc.Target); ok {
@@ -149,9 +153,12 @@ func (s *clangConstantScan) read(stmt string, at *clangStmt) {
 // define records name = expr. An expression whose positions do not cancel out,
 // such as `msg + 4`, is an address for both assemblers, so it is no constant.
 func (s *clangConstantScan) define(name, expr string) {
-	delete(s.fromPositions, name)
+	if name == "." { // moves the position; it defines nothing
+		return
+	}
 	expr = plainExpr(expr)
 	if strings.Contains(expr, `"`) {
+		delete(s.fromPositions, name)
 		return
 	}
 	var (
@@ -173,8 +180,11 @@ func (s *clangConstantScan) define(name, expr string) {
 		}
 		signs.operand()
 	}
+	// Only now may the old value go: `len = len + 1` reads it.
 	if sum == 0 {
 		s.fromPositions[name] = positional
+	} else {
+		delete(s.fromPositions, name)
 	}
 }
 
@@ -189,6 +199,11 @@ func plainExpr(expr string) string {
 func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 	word := firstWord(stmt)
 	mnem := strings.ToLower(word)
+	if mnem == "lock" {
+		stmt = strings.TrimSpace(stmt[len(word):])
+		word = firstWord(stmt)
+		mnem = strings.ToLower(word)
+	}
 	// These two macros of the bundled io64.s push their argument.
 	bundled := mnem == "print_dec" || mnem == "print_hex"
 	if !bundled && !isMnemonic(mnem) {
@@ -292,7 +307,7 @@ func (s *clangConstantScan) signOrScaleLost(op string) string {
 // scaled reports whether an operator other than + and - applies to toks[i] or
 // to parentheses around it.
 func scaled(toks []string, i int) bool {
-	isScale := func(i int) bool { return i >= 0 && i < len(toks) && strings.ContainsAny(toks[i], "*/%&|^<>") }
+	isScale := func(i int) bool { return i >= 0 && i < len(toks) && strings.ContainsAny(toks[i], "*/%&|^<>~") }
 	if isScale(i-1) || isScale(i+1) {
 		return true
 	}
@@ -336,10 +351,9 @@ type signTracker struct {
 // operator consumes tok and reports whether it is an operator or bracket.
 func (t *signTracker) operator(tok string) bool {
 	switch tok {
-	case "+":
-		t.negative = false
+	case "+": // unary or binary, it keeps the sign: operand has reset it
 	case "-":
-		t.negative = true
+		t.negative = !t.negative
 	case "(":
 		t.outer = append(t.outer, t.group)
 		t.group = t.group != t.negative
@@ -352,7 +366,7 @@ func (t *signTracker) operator(tok string) bool {
 	case "[", "]":
 		t.negative = false
 	default:
-		return strings.ContainsAny(tok, "*/%&|^<>")
+		return strings.ContainsAny(tok, "*/%&|^<>~")
 	}
 	return true
 }

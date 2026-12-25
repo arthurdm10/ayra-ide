@@ -188,12 +188,7 @@ func (idx *WorkspaceIndex) ResolveDefinition(docID string, runeOff int) (DefTarg
 		return DefTarget{}, false
 	}
 	rules := idx.rulesOf(docID)
-	if inCommentOrString(rules, runes, runeOff) {
-		return DefTarget{}, false
-	}
-
-	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
-	ident = ident[immediateSkip([]rune(ident)):]
+	ident := identInCode(rules, runes, runeOff)
 	if ident == "" {
 		return DefTarget{}, false
 	}
@@ -229,11 +224,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 	}
 	runes := []rune(src)
 	rules := idx.rulesOf(docID)
-	if inCommentOrString(rules, runes, runeOff) {
-		return "", nil
-	}
-	ident := identAtRune(runes, clampIdentRune(runes, runeOff))
-	ident = ident[immediateSkip([]rune(ident)):]
+	ident := identInCode(rules, runes, runeOff)
 	if ident == "" {
 		return "", nil
 	}
@@ -291,7 +282,7 @@ func (idx *WorkspaceIndex) Complete(docID, upToCaret, prefix string, flavor Synt
 
 	// 1. Inside an include directive quote: suggest workspace files.
 	if strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include") {
-		if HasUnclosedQuote(upToCaret, idx.assembler) {
+		if hasUnclosedQuote(idx.rulesOf(docID), upToCaret) {
 			q := prefix
 			if q == "" {
 				if idxQ := strings.LastIndexAny(before, "\"'`"); idxQ >= 0 {
@@ -554,12 +545,28 @@ func clampIdentRune(runes []rune, off int) int {
 	return off
 }
 
+// identInCode returns the identifier at runeOff or ending right before it,
+// without an immediate prefix, or "" when either place is in a comment or
+// literal: after `$'a` the caret is in code, but the a before it is no name.
+func identInCode(rules dialect, runes []rune, runeOff int) string {
+	off := clampIdentRune(runes, runeOff)
+	if off < 0 || inCommentOrString(rules, runes, runeOff) || off != runeOff && inCommentOrString(rules, runes, off) {
+		return ""
+	}
+	ident := identAtRune(runes, off)
+	return ident[immediateSkip([]rune(ident)):]
+}
+
 // HasUnclosedQuote reports whether before, a source up to the caret, ends inside
 // a string or character literal, such as %include "lib or .include "lib. Pass it
 // from the start of the source, as for InComment. Literals follow assembler's
 // rules, or the neutral ones of quoteScanner if it is "".
 func HasUnclosedQuote(before, assembler string) bool {
-	s := newCodeScanner(dialectOf(assembler, ""))
+	return hasUnclosedQuote(dialectOf(assembler, ""), before)
+}
+
+func hasUnclosedQuote(rules dialect, before string) bool {
+	s := newCodeScanner(rules)
 	for i, r := range before {
 		s.step(r, byteAfter(before, i))
 	}

@@ -540,7 +540,7 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 	}
 	for i, r := range raw {
 		class := s.step(r, byteAfter(raw, i))
-		if ln.block && (class == textComment || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
+		if ln.block && (class == textComment || s.begins || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
 			ln.fixed = true
 		}
 		if inLiteral = inLiteral && class == textLiteral && !s.begins; inLiteral {

@@ -134,6 +134,23 @@ func TestExpandIncludes(t *testing.T) {
 		{name: "in .rept", files: map[string]string{"main.s": ".rept 2\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
 		{name: "in .irp", files: map[string]string{"main.s": ".irp x,1\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
 		{name: "in .irpc", files: map[string]string{"main.s": ".irpc x,12\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
+		{name: "in .rept without a space", files: map[string]string{"main.s": ".rept(2)\n.include \"a.s\"\n.endr\n", "a.s": "cld\n"}},
+		{
+			name:  "conditional block inside it",
+			files: map[string]string{"main.s": ".include \"a.s\"\n", "a.s": ".ifdef X\nnop\n.endif\n"},
+			want:  "# 1 \"DIR/main.s\"\n# 1 \"DIR/a.s\"\n.ifdef X\nnop\n.endif\n# 2 \"DIR/main.s\"\n",
+		},
+		// Clang skips these includes, so their text must not join the block.
+		{
+			name:  "skipped file that opens a conditional block",
+			files: map[string]string{"main.s": ".if 0\n.include \"a.s\"\n.endif\n", "a.s": ".if 1\n"},
+			want:  "# 1 \"DIR/main.s\"\n.if 0\n.include \"a.s\"\n# 3 \"DIR/main.s\"\n.endif\n",
+		},
+		{
+			name:  "skipped file that closes a conditional block",
+			files: map[string]string{"main.s": ".if 0\n.include \"a.s\"\n.endif\n", "a.s": ".endif\n.if 1\n"},
+			want:  "# 1 \"DIR/main.s\"\n.if 0\n.include \"a.s\"\n# 3 \"DIR/main.s\"\n.endif\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -247,6 +264,7 @@ func TestExtraIncludeDirs(t *testing.T) {
 		{"-Wa,-Ia -Ib -Xassembler -Ic -Id", []string{"b", "d", "a", "c"}},
 		{"-Xclang -Ia -I/b", []string{"/b"}},
 		{"-I", nil},
+		{"--include-directory= -I b", []string{"b"}},
 		{"-Xassembler", nil},
 	}
 	for _, tt := range tests {

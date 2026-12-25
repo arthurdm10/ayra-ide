@@ -29,7 +29,9 @@ var (
 	clangIncludeRe = regexp.MustCompile(`^(?i:\.include)\s*"([^"\\]+)"$`)
 	// clangBlockRe captures the directive that opens or closes a macro or
 	// repeat block, after any labels.
-	clangBlockRe = regexp.MustCompile(`^(?:[\w.$@]+:\s*)*(?i:\.(?:(macro|rept|rep|irpc?)|endm|endmacro|endr))(?:\s|$)`)
+	clangBlockRe = regexp.MustCompile(`^(?:[\w.$@]+:\s*)*(?i:\.(?:(macro|rept|rep|irpc?)|endm|endmacro|endr))(?:[^\w.$@:]|$)`)
+	// clangCondRe does the same for a conditional block.
+	clangCondRe = regexp.MustCompile(`^(?:[\w.$@]+:\s*)*(?i:\.(?:(if\w*)|endif))(?:[^\w.$@:]|$)`)
 )
 
 // expandIncludes replaces the .include directives of src, the text of srcPath,
@@ -81,7 +83,8 @@ func (e *includeExpander) mark(line int, path string) error {
 
 // file writes the expansion of text, the contents of path. balanced is false
 // when the text ends inside a block comment, macro or repeat block, which
-// would swallow whatever is written after it.
+// would swallow whatever is written after it, or when its conditional blocks
+// do not pair up: Clang does not read a file that is included where it skips.
 func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 	if err := e.mark(1, path); err != nil {
 		return false, err
@@ -89,6 +92,7 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 	var (
 		inComment  bool
 		depth      int // open macro and repeat blocks
+		conds, low int // open conditional blocks, and the fewest there were
 		line       int
 		start, end int // the lines text[start:end] are read, not yet written
 	)
@@ -139,6 +143,14 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 					depth = max(depth-1, 0)
 				}
 			}
+			if m := clangCondRe.FindStringSubmatch(stmt); m != nil {
+				if m[1] != "" {
+					conds++
+				} else {
+					conds--
+					low = min(low, conds)
+				}
+			}
 			hasInclude = hasInclude || clangIncludeRe.MatchString(stmt)
 		}
 		// Clang loses count after any include it reads itself. A marker inside a
@@ -153,7 +165,7 @@ func (e *includeExpander) file(path, text string) (balanced bool, err error) {
 	if err := e.write(text[start:]); err != nil {
 		return false, err
 	}
-	return depth == 0 && !inComment, nil
+	return depth == 0 && !inComment && conds == 0 && low == 0, nil
 }
 
 // include writes the expansion of the file target names and reports whether it
@@ -245,14 +257,14 @@ func extraIncludeDirs(flags []string) []string {
 			if !found {
 				dir, found = strings.CutPrefix(group[i], "-I")
 			}
-			if (found && dir == "") || group[i] == "--include-directory" {
+			if group[i] == "-I" || group[i] == "--include-directory" {
 				i++
 				if i == len(group) {
 					break
 				}
 				dir, found = group[i], true
 			}
-			if !found {
+			if !found || dir == "" {
 				continue
 			}
 			if abs, err := filepath.Abs(dir); err == nil {

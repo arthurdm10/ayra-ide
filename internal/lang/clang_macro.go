@@ -10,6 +10,11 @@ import (
 // that each use two others multiply.
 const maxMacroStatements = 50_000
 
+// maxMacroArgBytes bounds the argument text filled into macro bodies in one
+// scan: an argument handed on twice doubles with each macro it goes through,
+// in one statement or, around a ';', in two.
+const maxMacroArgBytes = 4 << 20
+
 var (
 	clangMacroNameRe  = regexp.MustCompile(`^\s*([\w.$@]+)`)
 	clangMacroParamRe = regexp.MustCompile(`^([\w.$@]+)(?::(\w+))?(?:\s*=\s*(.*))?`)
@@ -49,7 +54,9 @@ func (s *clangConstantScan) macroBody(directive, stmt string, at *clangStmt) {
 		s.depth++
 	case ".endm", ".endmacro":
 		if s.depth == 0 {
-			s.macros[s.open.name] = s.open
+			if s.open.name != "" { // a label alone on a line would call it
+				s.macros[s.open.name] = s.open
+			}
 			s.open = nil
 			return
 		}
@@ -71,12 +78,6 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 
 	bound := m.bind(splitMacroArgs(args))
 	for _, stmt := range m.body {
-		if s.inMacros++; s.inMacros > maxMacroStatements {
-			// The rest of the source must not become the body of a macro that
-			// this one had begun to define.
-			s.open, s.depth = nil, 0
-			return
-		}
 		text := clangMacroUseRe.ReplaceAllStringFunc(stmt.text, func(use string) string {
 			switch use {
 			case `\()`:
@@ -84,16 +85,26 @@ func (s *clangConstantScan) call(m *clangMacro, args string, at *clangStmt) {
 			case `\@`:
 				return "0"
 			}
-			if arg, ok := bound[use[1:]]; ok {
-				return arg.value
+			arg, ok := bound[use[1:]]
+			if !ok {
+				return use
 			}
-			return use
+			if s.argBytes += len(arg.value); s.argBytes > maxMacroArgBytes {
+				return "" // the scan stops below
+			}
+			return arg.value
 		})
 		used := *stmt
 		used.caller, used.args = at, bound
 		// An argument can hold a separator.
 		stmts, _ := SplitClangStatements(text, false)
 		for _, text := range stmts {
+			if s.inMacros++; s.inMacros > maxMacroStatements || s.argBytes > maxMacroArgBytes {
+				// The rest of the source must not become the body of a macro that
+				// this one had begun to define.
+				s.open, s.depth = nil, 0
+				return
+			}
 			s.read(text, &used)
 		}
 	}

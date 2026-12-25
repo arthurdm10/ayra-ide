@@ -185,3 +185,25 @@ func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
 		t.Fatalf("got %q, want %q: NASM \"...\" strings take no escapes, so the comment must still be aligned", got, want)
 	}
 }
+
+// TestFormatSourceKeepsText: text that is no plain statement must come out as
+// it went in, apart from the space between its tokens.
+func TestFormatSourceKeepsText(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, asm, in, want string }{
+		{"two block comments", "gas", "\tmov $1, %eax /* a */ /* b */\n", "\tmov $1, %eax /* a */ /* b */\n"},
+		{"CRLF after an unclosed character", "gas", "\t.byte '\r\n\tnop\r\n", "\t.byte   '\r\n\tnop\r\n"},
+		{"CRLF after an unclosed escape", "gas", "\t.byte '\\\r\n\tnop\r\n", "\t.byte   '\\\r\n\tnop\r\n"},
+		{"no-break space before the mnemonic", "nasm", "\u00a0mov eax, 1\n", "\u00a0mov    eax, 1\n"},
+		{"no-break space before a word alone", "nasm", "\u00a0a\n", "\u00a0a\n"},
+		{"form feed before the mnemonic", "nasm", "\t\fmov eax, 1\n", "\t\fmov    eax, 1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := FormatSource(tt.in, FormatOptions{Assembler: tt.asm}); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -67,6 +67,17 @@ func (s *Shell) rewriteText(content string) bool {
 	for end < min(len(old), len(text))-start && old[len(old)-1-end] == text[len(text)-1-end] {
 		end++
 	}
+	// The editor adds a lone insertion to the typing before it, so that one undo
+	// takes both back, does not select it on undo, which restoreCaret looks for,
+	// and selects what follows a lone deletion on redo. Replacing one character
+	// more by itself makes the edit one that both removes and adds.
+	if (start == len(old)-end && len(old) > 0) || (start == len(text)-end && len(text) > 0) {
+		if start > 0 {
+			start--
+		} else {
+			end--
+		}
+	}
 	s.editor.ReplaceAll([]gvcode.TextRange{{Start: start, End: len(old) - end}}, string(text[start:len(text)-end]))
 	caret = caretAfterRewrite(old, text, caret)
 	s.editor.SetCaret(caret, caret)

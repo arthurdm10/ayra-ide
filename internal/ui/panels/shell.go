@@ -487,6 +487,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
 		s.focusEditor = false
+		s.pressedTag = nil // a click that asked for this must not move the focus back
 		gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	}
 
