@@ -1816,6 +1816,24 @@ _start:
 		}
 	})
 
+	t.Run("misaligned_movdqa", func(t *testing.T) {
+		const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    movdqa xmm0, [rsp + 4]
+`
+		eng, br := gdbFixture(t, src)
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		if err := eng.Continue(); err != nil {
+			t.Fatalf("Continue: %v", err)
+		}
+		stop := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+		if stop.Crash == nil || stop.Crash.CodeName != "SI_KERNEL" || !strings.Contains(stop.Crash.Hint, "multiple of 16") {
+			t.Fatalf("Crash = %+v, want SI_KERNEL with an alignment hint", stop.Crash)
+		}
+	})
+
 	t.Run("div_by_zero", func(t *testing.T) {
 		const src = `.intel_syntax noprefix
 .text
