@@ -4,6 +4,7 @@ package toolchain
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -178,6 +179,57 @@ fail:
 			t.Fatalf("GAS stdout = %q, want %q", got, wantStdout)
 		}
 	})
+}
+
+// Each macro runs once with SF, OF and AF set and once with CF and PF set.
+func TestBundledIO64KeepsFlags(t *testing.T) {
+	var body strings.Builder
+	for _, macro := range []string{"PRINT_DEC rbx", "PRINT_HEX rbx", "PRINT_STRING msg", "GET_DEC rbx", "NEWLINE"} {
+		for _, sum := range [][2]int{{127, 1}, {200, 103}} {
+			fmt.Fprintf(&body, `    mov al, %d
+    add al, %d
+    pushfq
+    pop r12
+    %s
+    pushfq
+    pop r13
+    cmp r12, r13
+    jne fail
+`, sum[0], sum[1], macro)
+		}
+	}
+	const exits = `    mov edi, 0
+    mov eax, 60
+    syscall
+fail:
+    mov edi, 1
+    mov eax, 60
+    syscall
+`
+	for _, c := range []struct {
+		backend Backend
+		head    string
+	}{
+		{GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.data\nmsg: .asciz \"ok\"\n.text\n.global _start\n_start:\n"},
+		{ClangBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.data\nmsg: .asciz \"ok\"\n.text\n.global _start\n_start:\n"},
+		{NASMBackend{}, "%include \"io64.inc\"\nsection .data\nmsg: db \"ok\", 0\nsection .text\nglobal _start\n_start:\n"},
+	} {
+		t.Run(string(c.backend.Kind()), func(t *testing.T) {
+			if !c.backend.Available() {
+				t.Skip("assembler not available")
+			}
+			br, err := c.backend.Build(t.Context(), BuildRequest{Source: c.head + body.String() + exits})
+			if br != nil {
+				defer func() { _ = br.Cleanup() }()
+			}
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			if got, want := runWithStdin(t, br.BinaryPath, "5\n6\n"), "000x00000000000000000x0000000000000000okok\n\n"; got != want {
+				t.Fatalf("stdout = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestUserIncludeShadowsBundled(t *testing.T) {

@@ -9,8 +9,13 @@
 #   GET_DEC reg        - read signed 64-bit decimal integer from stdin into reg
 #   NEWLINE            - print '\n' to stdout
 #
-# All PRINT_* macros and NEWLINE preserve all GPRs and RFLAGS.
-# GET_DEC preserves all GPRs except its destination register, and RFLAGS.
+# All PRINT_* macros and NEWLINE preserve all GPRs and the arithmetic flags.
+# GET_DEC preserves them too, except its destination register.
+#
+# The flags are kept with lahf and seto and put back with add and sahf. A
+# debugger that steps over pushfq or popfq leaves the trap flag set, and then
+# Continue stops after every instruction.
+# rsp moves by 16 before each call, so an aligned stack stays aligned.
 
 .ifndef _ASMIDE_IO64_IMPL
 .set _ASMIDE_IO64_IMPL, 1
@@ -34,26 +39,35 @@ __asmide_write_all:
 
 __asmide_newline:
     push rax
+    lahf
+    seto al
+    push rax
     push rcx
     push rdx
     push rsi
     push rdi
     push r11
-    sub rsp, 8
+    sub rsp, 16
     mov byte ptr [rsp], 10
     mov rsi, rsp
     mov edx, 1
     call __asmide_write_all
-    add rsp, 8
+    add rsp, 16
     pop r11
     pop rdi
     pop rsi
     pop rdx
     pop rcx
     pop rax
+    add al, 127
+    sahf
+    pop rax
     ret
 
 __asmide_print_dec:
+    push rax
+    lahf
+    seto al
     push rax
     push rcx
     push rdx
@@ -63,8 +77,8 @@ __asmide_print_dec:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 88]
-    sub rsp, 32
+    mov rax, [rsp + 96]
+    sub rsp, 40
     lea rsi, [rsp + 32]
     xor r8d, r8d
     test rax, rax
@@ -89,7 +103,7 @@ __asmide_print_dec:
     lea rdx, [rsp + 32]
     sub rdx, rsi
     call __asmide_write_all
-    add rsp, 32
+    add rsp, 40
     pop r11
     pop r10
     pop r9
@@ -99,9 +113,15 @@ __asmide_print_dec:
     pop rdx
     pop rcx
     pop rax
+    add al, 127
+    sahf
+    pop rax
     ret
 
 __asmide_print_hex:
+    push rax
+    lahf
+    seto al
     push rax
     push rcx
     push rdx
@@ -111,8 +131,8 @@ __asmide_print_hex:
     push r9
     push r10
     push r11
-    mov rax, [rsp + 88]
-    sub rsp, 32
+    mov rax, [rsp + 96]
+    sub rsp, 40
     mov byte ptr [rsp], '0'
     mov byte ptr [rsp + 1], 'x'
     lea rsi, [rsp + 18]
@@ -135,7 +155,7 @@ __asmide_print_hex:
     mov rsi, rsp
     mov edx, 18
     call __asmide_write_all
-    add rsp, 32
+    add rsp, 40
     pop r11
     pop r10
     pop r9
@@ -145,9 +165,15 @@ __asmide_print_hex:
     pop rdx
     pop rcx
     pop rax
+    add al, 127
+    sahf
+    pop rax
     ret
 
 __asmide_print_str:
+    push rax
+    lahf
+    seto al
     push rax
     push rcx
     push rdx
@@ -157,7 +183,7 @@ __asmide_print_str:
     push r9
     push r10
     push r11
-    mov rsi, [rsp + 80]
+    mov rsi, [rsp + 96]
     xor edx, edx
 .Lasmide_str_len:
     cmp byte ptr [rsi + rdx], 0
@@ -165,7 +191,9 @@ __asmide_print_str:
     inc rdx
     jmp .Lasmide_str_len
 .Lasmide_str_emit:
+    sub rsp, 8
     call __asmide_write_all
+    add rsp, 8
     pop r11
     pop r10
     pop r9
@@ -175,9 +203,15 @@ __asmide_print_str:
     pop rdx
     pop rcx
     pop rax
+    add al, 127
+    sahf
+    pop rax
     ret
 
 __asmide_get_dec:
+    push rax
+    lahf
+    seto al
     push rax
     push rcx
     push rdx
@@ -239,7 +273,7 @@ __asmide_get_dec:
     neg r9
 .Lasmide_get_store:
     add rsp, 8
-    mov [rsp + 80], r9
+    mov [rsp + 88], r9
     pop r11
     pop r10
     pop r9
@@ -249,48 +283,45 @@ __asmide_get_dec:
     pop rdx
     pop rcx
     pop rax
+    add al, 127
+    sahf
+    pop rax
     ret
 
 .popsection
 
 .macro PRINT_DEC reg
     push \reg
-    pushfq
+    lea rsp, [rsp - 8]
     call __asmide_print_dec
-    popfq
-    lea rsp, [rsp + 8]
+    lea rsp, [rsp + 16]
 .endm
 
 .macro PRINT_HEX reg
     push \reg
-    pushfq
+    lea rsp, [rsp - 8]
     call __asmide_print_hex
-    popfq
-    lea rsp, [rsp + 8]
+    lea rsp, [rsp + 16]
 .endm
 
 .macro PRINT_STRING label
-    pushfq
     push rax
     lea rax, [rip + \label]
     xchg rax, [rsp]
+    lea rsp, [rsp - 8]
     call __asmide_print_str
-    add rsp, 8
-    popfq
+    lea rsp, [rsp + 16]
 .endm
 
 .macro GET_DEC reg
-    pushfq
-    sub rsp, 8
+    lea rsp, [rsp - 16]
     call __asmide_get_dec
     pop \reg
-    popfq
+    lea rsp, [rsp + 8]
 .endm
 
 .macro NEWLINE
-    pushfq
     call __asmide_newline
-    popfq
 .endm
 
 .endif

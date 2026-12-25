@@ -3706,3 +3706,125 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 		}
 	})
 }
+
+// Stepping over pushfq or popfq leaves the trap flag set, and Continue then
+// stops with SIGTRAP. The io64 macros have to work without them, and keep the
+// stack aligned at their calls, or the learner sees a warning about it.
+func TestGDBStepThroughIO64Macro(t *testing.T) {
+	sources := map[toolchain.Kind]string{
+		toolchain.KindGAS: `.intel_syntax noprefix
+.include "io64.s"
+.data
+msg: .asciz "ok"
+.text
+.global _start
+_start:
+    MACRO
+    mov ebp, 77
+    mov edi, 0
+    mov eax, 60
+    syscall
+`,
+		toolchain.KindNASM: `%include "io64.inc"
+section .data
+msg: db "ok", 0
+section .text
+global _start
+_start:
+    MACRO
+    mov ebp, 77
+    mov edi, 0
+    mov eax, 60
+    syscall
+`,
+	}
+	backends := map[toolchain.Kind]toolchain.Backend{
+		toolchain.KindGAS:  toolchain.GASBackend{},
+		toolchain.KindNASM: toolchain.NASMBackend{},
+	}
+	for kind, src := range sources {
+		for _, macro := range []string{"PRINT_DEC rbx", "PRINT_HEX rbx", "PRINT_STRING msg", "GET_DEC rbx", "NEWLINE"} {
+			t.Run(string(kind)+"/"+macro, func(t *testing.T) {
+				t.Parallel()
+				eng := NewGDBEngine()
+				if !backends[kind].Available() || !eng.Available() {
+					t.Skip("assembler or gdb not available on PATH")
+				}
+				br, err := backends[kind].Build(t.Context(), toolchain.BuildRequest{Source: strings.Replace(src, "MACRO", macro, 1)})
+				if br != nil {
+					t.Cleanup(func() { _ = br.Cleanup() })
+				}
+				if err != nil {
+					t.Fatalf("build: %v", err)
+				}
+				t.Cleanup(eng.Stop)
+				// Without a terminal the program's text lands in GDB's own output.
+				master, slave, err := pty.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
+				spec := LaunchSpec{BinaryPath: br.BinaryPath, StdinPath: os.DevNull, TTY: slave.Name()}
+				ch, _ := startSession(t, eng, spec)
+				// Go one instruction past the macro: the flag shows up a step late.
+				for steps := 0; ; steps++ {
+					if steps == 20 {
+						t.Fatal("the macro did not end after 20 steps")
+					}
+					if err := eng.NextInstruction(); err != nil {
+						t.Fatal(err)
+					}
+					snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+					for _, v := range snap.ABI.Violations {
+						t.Errorf("ABI finding: %s", v.Message)
+					}
+					if rbp, _ := regValue(snap, "RBP"); rbp.Value == 77 {
+						break
+					}
+				}
+				if err := eng.Continue(); err != nil {
+					t.Fatal(err)
+				}
+				for ev := range ch {
+					if ev.Kind == EventStopped {
+						t.Fatalf("Continue stopped on line %d with %q", ev.Snapshot.Line, ev.Snapshot.Signal)
+					}
+				}
+				if strings.HasPrefix(macro, "GET_DEC") {
+					return // it calls nothing
+				}
+
+				// The call inside the macro's function, for a learner who steps in.
+				spec.AddressBreakpoints = []uint64{symbolAddr(t, br.BinaryPath, "__asmide_write_all")}
+				ch, _ = startSession(t, eng, spec)
+				if err := eng.Continue(); err != nil {
+					t.Fatal(err)
+				}
+				snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+				if snap.RIP != spec.AddressBreakpoints[0] || snap.RSP%16 != 8 {
+					t.Errorf("rip = %#x, rsp = %#x, want an aligned call of %#x", snap.RIP, snap.RSP, spec.AddressBreakpoints[0])
+				}
+			})
+		}
+	}
+}
+
+func symbolAddr(t *testing.T, path, name string) uint64 {
+	t.Helper()
+	f, err := elf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	syms, err := f.Symbols()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range syms {
+		if s.Name == name {
+			return s.Value
+		}
+	}
+	t.Fatalf("no symbol %s", name)
+	return 0
+}

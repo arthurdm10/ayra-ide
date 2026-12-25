@@ -266,11 +266,11 @@ Both files define the same 5 macros (guarded to emit helpers once per assembly u
 
 | Macro | Behavior | Register / Flag Preservation |
 | --- | --- | --- |
-| `PRINT_DEC reg` | Writes signed 64-bit decimal value of `reg` to stdout (no newline). | Preserves all GPRs and `RFLAGS`. |
-| `PRINT_HEX reg` | Writes `0x`-prefixed 16-digit uppercase hex value of `reg`. | Preserves all GPRs and `RFLAGS`. |
-| `PRINT_STRING label` | Writes NUL-terminated string at `label` to stdout. | Preserves all GPRs and `RFLAGS`. |
-| `GET_DEC reg` | Reads optional whitespace, optional `+`/`-`, and decimal digits from stdin (1 byte per `read` syscall) into `reg`. | Preserves all other GPRs and `RFLAGS`. |
-| `NEWLINE` | Writes `\n` to stdout. | Preserves all GPRs and `RFLAGS`. |
+| `PRINT_DEC reg` | Writes signed 64-bit decimal value of `reg` to stdout (no newline). | Preserves all GPRs and the arithmetic flags. |
+| `PRINT_HEX reg` | Writes `0x`-prefixed 16-digit uppercase hex value of `reg`. | Preserves all GPRs and the arithmetic flags. |
+| `PRINT_STRING label` | Writes NUL-terminated string at `label` to stdout. | Preserves all GPRs and the arithmetic flags. |
+| `GET_DEC reg` | Reads optional whitespace, optional `+`/`-`, and decimal digits from stdin (1 byte per `read` syscall) into `reg`. | Preserves all other GPRs and the arithmetic flags. |
+| `NEWLINE` | Writes `\n` to stdout. | Preserves all GPRs and the arithmetic flags. |
 
 ## Session Persistence & CLI Startup
 
