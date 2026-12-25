@@ -197,6 +197,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** renaming a step or objective ID in a future release orphans that objective's saved progress.
 - **Upgrade path:** add a progress schema migration table when a shipped lesson ID must change.
 
+## Lesson sentences true of one assembler are not detected
+
+- **Where:** pages and `lesson.json` texts under `internal/tutorial/builtin/`; `TestNASMLessonsQuoteNASM`, `TestLessonExamplesAssemble`.
+- **What was done:** tests reject GAS forms in NASM text and assemble every code example in both syntaxes.
+- **Ceiling:** a plain sentence that describes one assembler's behavior without quoting its syntax (the wording of an error, a count of lines) reaches the other assembler's learners unless the editor adds a marker.
+- **Upgrade path:** flag shared paragraphs that contain "assembler", "directive", "syntax" or "reports" unless they carry a marker. About half of today's sentence-level differences contain one of those words.
+
 ## Removed lessons leave folders behind
 
 - **Where:** `internal/tutorial/materialize.go`.

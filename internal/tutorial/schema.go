@@ -6,6 +6,20 @@
 // It is pure Go and intentionally imports no UI packages, internal/toolchain,
 // or internal/debug so lesson logic stays decoupled and testable without a
 // display server or debugger.
+//
+// Lesson text is written once for both assemblers. Where the wording differs,
+// both versions sit next to each other:
+//
+//   - In prose and in lesson.json strings, {{gas:...}}{{nasm:...}} holds the two
+//     wordings. The halves are adjacent, in that order, and either may be empty.
+//   - A code block that differs is written twice: a fence tagged gas directly
+//     followed by one tagged nasm ("```asm gas", then "```asm nasm").
+//   - File names are written as GAS has them (main.s). The loader renames them
+//     to the file with the same stem in the other variant's folder.
+//   - A source in lesson.json with "syntax" set is listed for that assembler
+//     only.
+//
+// Double braces are reserved for markers: a stray "{{" or "}}" fails the load.
 package tutorial
 
 // Pack is an embedded collection of ordered lessons.
