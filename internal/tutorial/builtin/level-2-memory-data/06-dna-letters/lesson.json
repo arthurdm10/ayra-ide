@@ -16,9 +16,9 @@
       "focus_target": "editor",
       "objectives": [],
       "hints": [
-        "Set the four counters to 0 first, at [rsi], [rsi + 8], [rsi + 16] and [rsi + 24]. A store of a plain number needs its size: mov qword ptr [rsi], 0.",
-        "Load one character with movzx eax, byte ptr [rdi]. Check for the zero at the end, then for 'A', 'C', 'G' and 'T'. Anything else is an error.",
-        "Give each letter an index from 0 to 3 in rcx. One line then does the counting for all four: add qword ptr [rsi + rcx*8], 1."
+        "Set the four counters to 0 first, at [rsi], [rsi + 8], [rsi + 16] and [rsi + 24]. A store of a plain number needs its size: mov {{gas:qword ptr}}{{nasm:qword}} [rsi], 0.",
+        "Load one character with movzx eax, {{gas:byte ptr}}{{nasm:byte}} [rdi]. Check for the zero at the end, then for 'A', 'C', 'G' and 'T'. Anything else is an error.",
+        "Give each letter an index from 0 to 3 in rcx. One line then does the counting for all four: add {{gas:qword ptr}}{{nasm:qword}} [rsi + rcx*8], 1."
       ]
     },
     {

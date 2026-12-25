@@ -2,8 +2,12 @@ Write count in main.s. It gets the address of a text in rdi and its length in rs
 
 letters holds 16 times the letter e. It is aligned, so you can use it directly:
 
-```asm
+```asm gas
 pcmpeqb xmm0, [rip + letters]
+```
+
+```asm nasm
+pcmpeqb xmm0, [rel letters]
 ```
 
 The number of matches is the number of 1 bits in the mask. You counted 1 bits before with a shift and a mask. This way takes one round for each 1 bit:

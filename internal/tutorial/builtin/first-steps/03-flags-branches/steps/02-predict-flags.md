@@ -2,12 +2,20 @@ Open explore.s from the Files tab, come back to the Learn tab, and keep explore.
 
 The program begins with two compares:
 
-```asm
+```asm gas
     mov rax, 7
     mov rbx, 7
     cmp rax, rbx       # 7 - 7
     mov rax, 5
     cmp rax, rbx       # 5 - 7
+```
+
+```asm nasm
+    mov rax, 7
+    mov rbx, 7
+    cmp rax, rbx       ; 7 - 7
+    mov rax, 5
+    cmp rax, rbx       ; 5 - 7
 ```
 
 When you are paused on the first cmp, work out 7 - 7 and predict ZF. Type 0 or 1, then press F10 and look at the flags in the Registers panel. The panel says in words why each flag changed. The value of rax is still 7, since cmp threw the difference away.

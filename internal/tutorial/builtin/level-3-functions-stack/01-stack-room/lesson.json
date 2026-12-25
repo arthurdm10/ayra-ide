@@ -133,9 +133,9 @@
         }
       ],
       "hints": [
-        "Two stores of 8 bytes clear the array: mov qword ptr [rsp], 0 and the same at [rsp + 8].",
+        "Two stores of 8 bytes clear the array: mov {{gas:qword ptr}}{{nasm:qword}} [rsp], 0 and the same at [rsp + 8].",
         "Divide by 10 as in \"Division and rdx\". The remainder in rdx is the digit and the quotient in rax is the rest of the number.",
-        "Inside the loop: compare byte ptr [rsp + rdx] with 0, skip ahead if it is not 0, otherwise store 1 there and add 1 to the count. Leave the loop when rax is 0."
+        "Inside the loop: compare {{gas:byte ptr}}{{nasm:byte}} [rsp + rdx] with 0, skip ahead if it is not 0, otherwise store 1 there and add 1 to the count. Leave the loop when rax is 0."
       ]
     }
   ],

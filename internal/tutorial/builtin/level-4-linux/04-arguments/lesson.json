@@ -132,8 +132,8 @@
         }
       ],
       "hints": [
-        "Start with 0 in rax. Compare byte ptr [rdi] with '-', and if it matches, remember it in a register and add 1 to rdi.",
-        "In the loop: movzx ecx, byte ptr [rdi]. Leave if ecx is below '0' or above '9'. Otherwise subtract '0', multiply rax by 10 and add rcx.",
+        "Start with 0 in rax. Compare {{gas:byte ptr}}{{nasm:byte}} [rdi] with '-', and if it matches, remember it in a register and add 1 to rdi.",
+        "In the loop: movzx ecx, {{gas:byte ptr}}{{nasm:byte}} [rdi]. Leave if ecx is below '0' or above '9'. Otherwise subtract '0', multiply rax by 10 and add rcx.",
         "After the loop, use neg rax if there was a minus sign."
       ]
     }

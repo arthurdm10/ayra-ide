@@ -1,7 +1,0 @@
-{
-  "replace": [
-    ["The name is a string with a zero at the end, so use .asciz.", "The name is a string with a zero at the end, so write a 0 after the text."],
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"]
-  ]
-}

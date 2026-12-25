@@ -178,6 +178,15 @@
       "license": "All rights reserved (no licence stated)",
       "accessed": "2026-12-25",
       "used_for": "Copying bits without a conversion."
+    },
+    {
+      "title": "NASM Manual: Floating-Point Constants",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.4.6",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The decimal point that makes a constant a double.",
+      "syntax": "nasm"
     }
   ]
 }

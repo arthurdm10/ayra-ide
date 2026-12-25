@@ -1,8 +1,0 @@
-{
-  "replace": [
-    ["main.s", "main.asm"],
-    ["byte ptr", "byte"],
-    ["dword ptr", "dword"],
-    ["qword ptr", "qword"]
-  ]
-}

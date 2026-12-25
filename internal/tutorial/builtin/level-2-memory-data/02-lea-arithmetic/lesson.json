@@ -202,7 +202,7 @@
       "hints": [
         "Work out row * 5 first, in rax. The row is in rsi.",
         "Add the column from rdx. Then rax is the distance from the start of the grid, whose address is in rdi.",
-        "The three instructions are lea rax, [rsi + rsi*4], then add rax, rdx, then movzx eax, byte ptr [rdi + rax]."
+        "The three instructions are lea rax, [rsi + rsi*4], then add rax, rdx, then movzx eax, {{gas:byte ptr}}{{nasm:byte}} [rdi + rax]."
       ]
     }
   ],

@@ -17,7 +17,7 @@
       "objectives": [],
       "hints": [
         "Keep two indexes: rcx for the first item still in play and rsi for the last. They start at 0 and n - 1. When rcx is greater than rsi, nothing is left.",
-        "The middle is rcx + rsi divided by 2: a lea and then shr rax, 1. Compare edx with dword ptr [rdi + rax*4]. If they are equal, rax already holds the answer.",
+        "The middle is rcx + rsi divided by 2: a lea and then shr rax, 1. Compare edx with {{gas:dword ptr}}{{nasm:dword}} [rdi + rax*4]. If they are equal, rax already holds the answer.",
         "If the value is larger than the middle item, the new first index is the middle plus 1. If it is smaller, the new last index is the middle minus 1. A lea does each of these in one line."
       ]
     },

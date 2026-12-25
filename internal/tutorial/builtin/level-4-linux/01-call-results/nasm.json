@@ -1,9 +1,0 @@
-{
-  "replace": [
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"],
-    ["[rip + title]", "[rel title]"],
-    ["    .ascii \"ready\\n\"", "    db \"ready\", 10"],
-    ["msg_len = . - msg", "msg_len equ $ - msg"]
-  ]
-}

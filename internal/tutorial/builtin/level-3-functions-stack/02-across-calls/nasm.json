@@ -1,6 +1,0 @@
-{
-  "replace": [
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"]
-  ]
-}

@@ -119,6 +119,24 @@
       "license": "all rights reserved (no licence stated)",
       "accessed": "2026-12-22",
       "used_for": "The idea of showing the crash of a program with no exit call."
+    },
+    {
+      "title": "NASM Manual: Layout of a NASM Source Line",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Labels, directives and comments in NASM.",
+      "syntax": "nasm"
+    },
+    {
+      "title": "NASM Manual: The -f Option: Output File Format",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm02.html#section-2.1.2",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The command line that makes an object file for Linux.",
+      "syntax": "nasm"
     }
   ]
 }

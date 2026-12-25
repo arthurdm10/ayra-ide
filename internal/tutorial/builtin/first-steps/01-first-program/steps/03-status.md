@@ -4,11 +4,18 @@ This lesson's test checks that number. Change the program so it exits with statu
 
 A change to the source does nothing until the program is assembled and linked again. Run and Run Tests both do that for you. In a terminal the same steps look like this:
 
-```sh
+```sh gas
 as -o main.o main.s
 ld -o main main.o
 ./main
 echo $?
 ```
 
-The assembler, as, translates your text into machine code and writes it to an object file. The linker, ld, turns the object file into a program the kernel can load, and records where _start is.
+```sh nasm
+nasm -f elf64 main.asm
+ld -o main main.o
+./main
+echo $?
+```
+
+{{gas:The assembler, as, translates your text into machine code and writes it to an object file.}}{{nasm:The assembler, nasm, translates your text into machine code and writes it to an object file, main.o. The option -f elf64 picks the format that Linux uses.}} The linker, ld, turns the object file into a program the kernel can load, and records where _start is.

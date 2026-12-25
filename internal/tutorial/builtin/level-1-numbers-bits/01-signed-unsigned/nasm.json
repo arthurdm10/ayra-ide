@@ -1,8 +1,0 @@
-{
-  "replace": [
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"],
-    ["io64.s", "io64.inc"],
-    ["    mov bl, 200  # also -56", "    mov bl, 200  ; also -56"]
-  ]
-}

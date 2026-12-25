@@ -53,7 +53,7 @@
             "prompt": "rbx is the address of numbers. What will rax hold after mov rax, [rbx + 8]?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 20. Each .quad takes 8 bytes, so 8 bytes past numbers is the second integer, and mov loads what is stored there."
+            "explain": "rax is 20. {{gas:Each .quad}}{{nasm:Each number after dq}} takes 8 bytes, so 8 bytes past numbers is the second integer, and mov loads what is stored there."
           }
         },
         {
@@ -284,8 +284,8 @@
       ],
       "hints": [
         "You need four registers set and then a syscall, in the same way as the exit call.",
-        "rsi needs the address of msg, so use lea with [rip + msg]. The count is OFFSET msg_len.",
-        "Put 1 in rax, 1 in rdi, the address of msg in rsi with lea rsi, [rip + msg], and OFFSET msg_len in rdx. Then add syscall."
+        "rsi needs the address of msg, so use lea with {{gas:[rip + msg]}}{{nasm:[rel msg]}}. The count is {{gas:OFFSET msg_len}}{{nasm:msg_len}}.",
+        "Put 1 in rax, 1 in rdi, the address of msg in rsi with lea rsi, {{gas:[rip + msg]}}{{nasm:[rel msg]}}, and {{gas:OFFSET msg_len}}{{nasm:msg_len}} in rdx. Then add syscall."
       ]
     }
   ],
@@ -343,6 +343,24 @@
       "license": "CC BY-SA 4.0",
       "accessed": "2026-12-22",
       "used_for": "The idea of explaining sections by their permissions, and which mistakes with operand sizes and lea to warn about."
+    },
+    {
+      "title": "NASM Manual: Pseudo-Instructions",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.2",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The db, dq, resb, times and equ lines.",
+      "syntax": "nasm"
+    },
+    {
+      "title": "NASM Manual: REL, ABS: RIP-relative addressing",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm08.html#section-8.2.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "What default rel does to an address in brackets.",
+      "syntax": "nasm"
     }
   ]
 }

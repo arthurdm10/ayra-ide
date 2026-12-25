@@ -11,9 +11,14 @@ A result is wrong in this sense when the true answer does not fit in the registe
 
 The add and sub instructions set all four flags as a side effect. Two other instructions exist only to set them:
 
-```asm
+```asm gas
     cmp rax, rbx   # rax - rbx
     test rax, rax  # rax AND rax
+```
+
+```asm nasm
+    cmp rax, rbx   ; rax - rbx
+    test rax, rax  ; rax AND rax
 ```
 
 They do the calculation in the comment and keep only the flags, so neither one changes rax. A value ANDed with itself is the same value, so test rax, rax tells you whether rax is zero (ZF) or negative (SF). After any test, CF and OF are 0.

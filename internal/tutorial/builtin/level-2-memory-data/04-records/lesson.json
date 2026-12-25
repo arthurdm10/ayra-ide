@@ -46,7 +46,7 @@
               "file": "explore.s",
               "marker": "@swap"
             },
-            "prompt": "Memory holds the bytes 12 34 56 78, in that order. What will eax hold after mov eax, [rip + four] runs? Type it in hexadecimal.",
+            "prompt": "Memory holds the bytes 12 34 56 78, in that order. What will eax hold after mov eax, {{gas:[rip + four]}}{{nasm:[rel four]}} runs? Type it in hexadecimal.",
             "answer": "value",
             "expr": "$rax",
             "explain": "eax is 0x78563412. The first byte in memory, 12, became the lowest byte of the register."
@@ -111,7 +111,7 @@
               "file": "explore.s",
               "marker": "@end"
             },
-            "prompt": "kind is 1 byte long and starts at a multiple of 8. size comes after .balign 8. What will rcx hold after sub rcx, rbx runs?",
+            "prompt": "kind is 1 byte long and starts at a multiple of 8. size comes after {{gas:.balign 8}}{{nasm:align 8}}. What will rcx hold after sub rcx, rbx runs?",
             "answer": "value",
             "expr": "$rcx",
             "explain": "rcx is 8. The byte of kind is at offset 0, offsets 1 to 7 are padding, and size starts at the next multiple of 8."
@@ -230,6 +230,15 @@
       "license": "W3C Software and Document License (2023)",
       "accessed": "2026-12-24",
       "used_for": "The signature, the IHDR block with the width and height, and the byte order of integers."
+    },
+    {
+      "title": "NASM Manual: ALIGN and ALIGNB: Code and Data Alignment",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm06.html#section-6.15.1",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Padding up to a multiple of a number, and the byte that fills the gap.",
+      "syntax": "nasm"
     }
   ]
 }

@@ -2,9 +2,16 @@ A function that runs out of registers needs somewhere to put its values. Labels 
 
 Taking room is a subtraction. The stack grows towards lower addresses, so this gives the function 32 bytes:
 
-```asm
+```asm gas
     sub rsp, 32
     # 32 bytes, from [rsp] up
+    add rsp, 32
+    ret
+```
+
+```asm nasm
+    sub rsp, 32
+    ; 32 bytes, from [rsp] up
     add rsp, 32
     ret
 ```

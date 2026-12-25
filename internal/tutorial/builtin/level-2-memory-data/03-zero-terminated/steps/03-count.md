@@ -1,9 +1,19 @@
 The rest of explore.s measures the same text twice. First it subtracts the address of the label text from that of text_end, a label placed right after the string. Then a loop counts:
 
-```asm
+```asm gas
     mov rcx, 0
 next:
     cmp byte ptr [rbx + rcx], 0
+    je counted
+    add rcx, 1
+    jmp next
+counted:
+```
+
+```asm nasm
+    mov rcx, 0
+next:
+    cmp byte [rbx + rcx], 0
     je counted
     add rcx, 1
     jmp next

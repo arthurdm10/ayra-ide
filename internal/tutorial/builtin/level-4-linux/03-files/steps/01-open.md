@@ -6,7 +6,7 @@ rdi  address of the name
 rsi  0 to open it for reading
 ```
 
-The name is a string with a zero at the end, so use .asciz. A name without a slash is looked up in the folder where the program runs. The IDE runs a lesson in its own folder, where the files of the Files tab are.
+The name is a string with a zero at the end, so {{gas:use .asciz.}}{{nasm:write a 0 after the text.}} A name without a slash is looked up in the folder where the program runs. The IDE runs a lesson in its own folder, where the files of the Files tab are.
 
 Linux hands out the lowest number that is free. If the file cannot be opened, rax holds a negative error.
 

@@ -1,7 +1,13 @@
 Square brackets in an operand mean memory. Whatever is inside them is worked out as an address. These are the first three instructions of explore.s:
 
-```asm
+```asm gas
     lea rbx, [rip + numbers]
+    mov rax, [rbx + 8]
+    lea rdx, [rbx + 8]
+```
+
+```asm nasm
+    lea rbx, [rel numbers]
     mov rax, [rbx + 8]
     lea rdx, [rbx + 8]
 ```
@@ -15,7 +21,7 @@ rax = p[1];
 rdx = (long)&p[1];
 ```
 
-The form [rip + numbers] is how 64-bit code names its own data. You don't add anything up yourself: the assembler and linker work out how far numbers is from the next instruction, and the processor adds that distance to rip. The distance stays the same wherever the program is loaded, and it fits in 4 bytes where a full address needs 8.
+{{gas:The form [rip + numbers] is how 64-bit code names its own data.}}{{nasm:The form [rel numbers] is how 64-bit code names its own data. rel is short for "relative to rip", the register with the address of the next instruction. The line default rel at the top of the file makes this the normal case, so [numbers] would mean the same.}} You don't add anything up yourself: the assembler and linker work out how far numbers is from the next instruction, and the processor adds that distance to rip. The distance stays the same wherever the program is loaded, and it fits in 4 bytes where a full address needs 8.
 
 With explore.s as the active tab, press F5, then F10 once to run the first lea. Answer the prediction on each of the next two lines before you press F10. If you go too far, Ctrl+Shift+F5 starts again from the top.
 

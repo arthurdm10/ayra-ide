@@ -1,9 +1,0 @@
-{
-  "replace": [
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"],
-    ["byte ptr", "byte"],
-    ["qword ptr", "qword"],
-    ["    # 32 bytes, from [rsp] up", "    ; 32 bytes, from [rsp] up"]
-  ]
-}

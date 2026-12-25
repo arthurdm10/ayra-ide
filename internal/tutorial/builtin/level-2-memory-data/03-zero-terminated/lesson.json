@@ -46,7 +46,7 @@
               "file": "explore.s",
               "marker": "@last"
             },
-            "prompt": "rbx holds the address of \"Hi!\". What number will eax hold after movzx eax, byte ptr [rbx] runs?",
+            "prompt": "rbx holds the address of \"Hi!\". What number will eax hold after movzx eax, {{gas:byte ptr}}{{nasm:byte}} [rbx] runs?",
             "answer": "value",
             "expr": "$rax",
             "explain": "eax is 72, the code of H. It is the eighth letter, so it is 7 above A, which is 65."
@@ -65,16 +65,16 @@
               "file": "explore.s",
               "marker": "@after-last"
             },
-            "prompt": "What number will eax hold after movzx eax, byte ptr [rbx + 3] runs?",
+            "prompt": "What number will eax hold after movzx eax, {{gas:byte ptr}}{{nasm:byte}} [rbx + 3] runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "eax is 0. The characters are at offsets 0, 1 and 2, and .asciz put the zero after them, at offset 3."
+            "explain": "eax is 0. The characters are at offsets 0, 1 and 2, {{gas:and .asciz put the}}{{nasm:and the db line puts a}} zero after them, at offset 3."
           }
         }
       ],
       "hints": [
         "A is 65, B is 66, and so on up to H.",
-        "Offsets 0, 1 and 2 hold H, i and the exclamation mark. What does .asciz put after them?",
+        "Offsets 0, 1 and 2 hold H, i and the exclamation mark. {{gas:What does .asciz}}{{nasm:What does the db line}} put after them?",
         "The answers are 72 and 0."
       ]
     },
@@ -138,7 +138,7 @@
         }
       ],
       "hints": [
-        "The label text_end comes after everything .asciz stored, the zero included.",
+        "The label text_end comes after {{gas:everything .asciz}}{{nasm:everything the db line}} stored, the zero included.",
         "The loop leaves through je before it reaches the add.",
         "The answers are 4 and 3."
       ]
@@ -172,7 +172,7 @@
       "hints": [
         "The code is right. Compare the two strings in the .rodata section.",
         "One of them is stored without a zero at the end.",
-        "On the line tagged @city, change .ascii to .asciz."
+        "On the line tagged @city, {{gas:change .ascii to .asciz}}{{nasm:add , 0 after \"Lisbon\"}}."
       ]
     },
     {
@@ -228,6 +228,15 @@
       "license": "GFDL 1.3",
       "accessed": "2026-12-24",
       "used_for": "The zero byte that .asciz adds and .ascii does not."
+    },
+    {
+      "title": "NASM Manual: String Constants",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm03.html#section-3.4.4",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Text after db, which gets no zero of its own.",
+      "syntax": "nasm"
     }
   ]
 }

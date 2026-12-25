@@ -16,7 +16,7 @@ long distinct(long n) {
 }
 ```
 
-The array has one byte for each digit. Take 16 bytes for it, because rsp should stay a multiple of 8, and leave the last six unused. With the digit in rdx, seen[digit] is byte ptr [rsp + rdx].
+The array has one byte for each digit. Take 16 bytes for it, because rsp should stay a multiple of 8, and leave the last six unused. With the digit in rdx, seen[digit] is {{gas:byte ptr}}{{nasm:byte}} [rsp + rdx].
 
 The = {0} is work you have to do yourself. The program calls fill_stack before each test, which leaves other values in the memory you are about to use, as earlier calls in a larger program would.
 

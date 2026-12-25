@@ -9,7 +9,7 @@ long sum(const int *p, long n) {
 }
 ```
 
-The load in the loop is a movsxd with dword ptr, which reads 4 bytes and widens them with their sign.
+The load in the loop is a movsxd with {{gas:dword ptr}}{{nasm:dword}}, which reads 4 bytes and widens them with their sign.
 
 The answer should be 26500. Press Run (Ctrl+F5) and the first line says 11984. Nothing crashed and the console shows no error, which makes this kind of bug easy to miss.
 

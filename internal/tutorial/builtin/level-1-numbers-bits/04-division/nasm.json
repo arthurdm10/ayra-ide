@@ -1,7 +1,0 @@
-{
-  "replace": [
-    ["the assembler reports an operand type mismatch", "the assembler reports an invalid combination of opcode and operands"],
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"]
-  ]
-}

@@ -17,6 +17,10 @@ You won't find a movzx from 32 bits, because any instruction that writes a 32-bi
 
 The source can be a register or memory. When it is memory you have to give its size, since an address alone does not say how much to read:
 
-```asm
+```asm gas
 movzx eax, byte ptr [rip+small]
+```
+
+```asm nasm
+movzx eax, byte [rel small]
 ```

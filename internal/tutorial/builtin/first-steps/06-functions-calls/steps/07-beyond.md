@@ -1,6 +1,6 @@
 Now that max2 is correct, max3 can be built from it. The third score has to survive the first call, so it goes in rbx, and max3 has to save rbx for its own caller:
 
-```asm
+```asm gas
 max3:
     push rbx
     mov rbx, rdx
@@ -8,6 +8,18 @@ max3:
     mov rdi, rax
     mov rsi, rbx
     call max2  # and of that, c
+    pop rbx
+    ret
+```
+
+```asm nasm
+max3:
+    push rbx
+    mov rbx, rdx
+    call max2  ; larger of a, b
+    mov rdi, rax
+    mov rsi, rbx
+    call max2  ; and of that, c
     pop rbx
     ret
 ```

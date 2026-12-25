@@ -1,8 +1,13 @@
 The last puzzle takes a text. rdi holds the address of your answer:
 
-```asm
+```asm gas
 answer:
     .asciz "?????"
+```
+
+```asm nasm
+answer:
+    db "?????", 0
 ```
 
 accepts goes through it in a loop and compares each letter with a letter of key. The two are not equal, because each of your letters is changed first.

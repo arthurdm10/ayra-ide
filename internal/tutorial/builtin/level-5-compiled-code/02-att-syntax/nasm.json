@@ -1,9 +1,0 @@
-{
-  "replace": [
-    ["The whole file is in AT&T syntax.", "NASM reads only Intel syntax, so each line has its AT&T version in the comment beside it."],
-    ["    .long 12, 25, 40, 58, -3", "    dd 12, 25, 40, 58, -3"],
-    ["count_over is at the end of explore.s, as GCC wrote it.", "count_over is in the comment at the end of explore.s, as GCC wrote it."],
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"]
-  ]
-}

@@ -11,7 +11,7 @@ Variables that begin with a value go in .data, and the ones that begin as zero g
 
 Inside a section, directives put bytes into memory one after another:
 
-```asm
+```asm gas
 .quad 10, 20   # 8 bytes each
 .byte 1, 2, 3  # 1 byte each
 .ascii "Hi\n"  # 3 bytes
@@ -19,7 +19,17 @@ Inside a section, directives put bytes into memory one after another:
 .space 64      # 64 zero bytes
 ```
 
-C strings end with a zero byte, which is what .asciz is for. This lesson passes lengths around instead, so .ascii is enough.
+```asm nasm
+dq 10, 20      ; 8 bytes each
+db 1, 2, 3     ; 1 byte each
+db "Hi", 10    ; 3 bytes
+db "Hi", 10, 0 ; 3 and a zero
+times 64 db 0  ; 64 zero bytes
+```
+
+{{gas:C strings end with a zero byte, which is what .asciz is for. This lesson passes lengths around instead, so .ascii is enough.}}{{nasm:The 10 is the code of a newline. C strings end with a zero byte, which is why one of the texts has a 0 after it. This lesson passes lengths around instead, so it needs no zero.
+
+In .bss there are no values to write down. resb 64 reserves 64 bytes there.}}
 
 Open explore.s from the Files tab, then come back to the Learn tab: two labels are now marked in the editor. Its data section would look like this in C:
 

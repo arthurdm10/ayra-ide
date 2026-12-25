@@ -14,4 +14,4 @@ There are two usual ways to go through an array. You can keep the start in one r
 
 An index suits code that also needs the position, or that jumps around in the array. A pointer needs one register less and is common when you go from one end to the other.
 
-The .int directive stores 4-byte integers, the same size as int in C. The .quad you used before stores 8 bytes, like long.
+{{gas:The .int directive stores 4-byte integers, the same size as int in C. The .quad}}{{nasm:The directive dd stores 4-byte integers, the same size as int in C. The dq}} you used before stores 8 bytes, like long.

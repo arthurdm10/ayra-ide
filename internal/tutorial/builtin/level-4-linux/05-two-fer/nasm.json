@@ -1,6 +1,0 @@
-{
-  "replace": [
-    ["so 64 bytes are enough, and", "so 64 bytes (resb 64) are enough, and"],
-    ["main.s", "main.asm"]
-  ]
-}

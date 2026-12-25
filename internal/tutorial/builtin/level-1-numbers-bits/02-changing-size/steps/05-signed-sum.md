@@ -12,7 +12,7 @@ long sum_signed(
 }
 ```
 
-Apart from the name, one word of the C code is different: unsigned has become signed. The assembly will be nearly the same too. Copy the loop from sum_unsigned, give it a label of its own, and change the instruction that loads the byte. Don't forget byte ptr.
+Apart from the name, one word of the C code is different: unsigned has become signed. The assembly will be nearly the same too. Copy the loop from sum_unsigned, give it a label of its own, and change the instruction that loads the byte. {{gas:Don't forget byte ptr.}}{{nasm:Don't forget to write byte in front of the address.}}
 
 Press Run and compare the second line of output with these:
 

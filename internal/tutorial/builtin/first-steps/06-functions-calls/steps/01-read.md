@@ -4,9 +4,14 @@ Press Run (Ctrl+F5). You get 80. The program has two faults: max3 is a stub that
 
 A function in assembly is a label with code under it. Two instructions make it usable from more than one place:
 
-```asm
+```asm gas
     call max3
     mov rbx, rax  # on return
+```
+
+```asm nasm
+    call max3
+    mov rbx, rax  ; on return
 ```
 
 The call instruction pushes the address of the instruction after it, here the mov, and then jumps to max3. That pushed value is the return address. At the end of the function, ret pops the top of the stack and jumps to whatever address it popped.

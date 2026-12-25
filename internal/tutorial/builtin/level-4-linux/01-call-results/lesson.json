@@ -110,7 +110,7 @@
       "hints": [
         "Compare how rsi is filled for the title with how it is filled for the other texts.",
         "mov with square brackets loads what is stored at the address. lea gives the address itself.",
-        "The line should be lea rsi, [rip + title]."
+        "The line should be lea rsi, {{gas:[rip + title]}}{{nasm:[rel title]}}."
       ]
     },
     {

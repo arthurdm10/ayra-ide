@@ -1,9 +1,15 @@
 A switch with many cases can be compiled to a list of comparisons. When the case numbers are close together, GCC often builds a table of addresses, one for each case:
 
-```asm
+```asm gas
 cmp rdi, 4
 ja other_code
 jmp QWORD PTR [table + rdi*8]
+```
+
+```asm nasm
+cmp rdi, 4
+ja other_code
+jmp qword [table + rdi*8]
 ```
 
 Each address takes 8 bytes. The last line reads entry number rdi and jumps there. This is called a jump table.

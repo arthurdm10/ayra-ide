@@ -1,8 +1,0 @@
-{
-  "replace": [
-    ["    mov rbx, rax  # on return", "    mov rbx, rax  ; on return"],
-    ["    # code that uses rbx", "    ; code that uses rbx"],
-    ["    call max2  # larger of a, b", "    call max2  ; larger of a, b"],
-    ["    call max2  # and of that, c", "    call max2  ; and of that, c"]
-  ]
-}

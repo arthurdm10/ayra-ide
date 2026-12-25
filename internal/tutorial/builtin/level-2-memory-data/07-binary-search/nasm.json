@@ -1,6 +1,0 @@
-{
-  "replace": [
-    ["main.s", "main.asm"],
-    ["dword ptr", "dword"]
-  ]
-}

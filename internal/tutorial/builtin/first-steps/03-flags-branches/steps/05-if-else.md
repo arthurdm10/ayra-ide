@@ -10,11 +10,21 @@ if (a == b) {
 
 With a in rdi, b in rsi and r in rax, it becomes this:
 
-```asm
+```asm gas
     cmp rdi, rsi
     jne different  # to the else
     mov rax, 1
     jmp finished   # skip else
+different:
+    mov rax, 2
+finished:
+```
+
+```asm nasm
+    cmp rdi, rsi
+    jne different  ; to the else
+    mov rax, 1
+    jmp finished   ; skip else
 different:
     mov rax, 2
 finished:

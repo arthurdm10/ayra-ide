@@ -10,11 +10,16 @@ A space is 32 and an exclamation mark is 33. In a program you can write 'A' and 
 
 An address says where a text starts but not where it ends. C solves that by putting one extra byte after the last character, with the value 0. That is the number 0 and not the digit '0', which is 48. A function that gets a string receives only its address and reads until it finds the zero.
 
-The assembler has a directive for each kind:
+{{gas:The assembler has a directive for each kind:}}{{nasm:In NASM you write the zero yourself:}}
 
-```text
+```text gas
 .ascii "Hi!"  3 bytes
 .asciz "Hi!"  4 bytes, zero last
 ```
 
-The write call of First steps needed a length, so .ascii was enough there. PRINT_STRING from io64.s looks for the zero, as strlen and printf do in C.
+```text nasm
+db "Hi!"     3 bytes
+db "Hi!", 0  4 bytes, zero last
+```
+
+The write call of First steps needed a length, {{gas:so .ascii was enough there}}{{nasm:so the text had no zero there}}. PRINT_STRING from {{gas:io64.s}}{{nasm:io64.inc}} looks for the zero, as strlen and printf do in C.

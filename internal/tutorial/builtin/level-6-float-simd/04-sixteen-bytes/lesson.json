@@ -142,7 +142,7 @@
       "hints": [
         "In the loop: movdqu xmm0, [rdi], pcmpeqb with letters, pmovmskb eax, xmm0, and then count the bits of eax.",
         "Keep the count in a register that you don't use for anything else, such as r8.",
-        "For the rest, compare byte ptr [rdi] with 'e' until rsi is 0."
+        "For the rest, compare {{gas:byte ptr}}{{nasm:byte}} [rdi] with 'e' until rsi is 0."
       ]
     }
   ],

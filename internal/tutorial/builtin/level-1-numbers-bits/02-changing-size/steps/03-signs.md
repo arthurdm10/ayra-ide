@@ -1,8 +1,14 @@
 The next three lines keep the sign:
 
-```asm
+```asm gas
 movsx rax, byte ptr [rip+small]
 movsx eax, byte ptr [rip+small]
+movsxd rax, eax
+```
+
+```asm nasm
+movsx rax, byte [rel small]
+movsx eax, byte [rel small]
 movsxd rax, eax
 ```
 

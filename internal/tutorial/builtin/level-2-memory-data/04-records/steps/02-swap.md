@@ -1,13 +1,22 @@
 Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. The label four marks four bytes, written one by one:
 
-```asm
+```asm gas
 .byte 0x12, 0x34, 0x56, 0x78
+```
+
+```asm nasm
+db 0x12, 0x34, 0x56, 0x78
 ```
 
 Press F5. The first two instructions load them as one number and then swap it:
 
-```asm
+```asm gas
     mov eax, [rip + four]
+    bswap eax
+```
+
+```asm nasm
+    mov eax, [rel four]
     bswap eax
 ```
 

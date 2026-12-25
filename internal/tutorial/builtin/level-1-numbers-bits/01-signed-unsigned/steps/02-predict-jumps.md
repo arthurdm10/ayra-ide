@@ -2,9 +2,15 @@ Open explore.s from the Files tab, come back to the Learn tab, and keep explore.
 
 The program puts 100 in al and 200 in bl, then compares them:
 
-```asm
+```asm gas
     mov al, 100
     mov bl, 200  # also -56
+    cmp al, bl
+```
+
+```asm nasm
+    mov al, 100
+    mov bl, 200  ; also -56
     cmp al, bl
 ```
 

@@ -15,11 +15,15 @@ write(1, msg, msg_len);
 
 The kernel does not look for the end of the text. If the count in rdx is too large, you also get whatever follows msg in memory. The file lets the assembler do the counting:
 
-```asm
+```asm gas
 msg_len = . - msg
 ```
 
-The dot means the current address, so this is the distance from msg to the end of the text. The result is a constant, so use it without brackets. Write OFFSET msg_len for the count, because the Clang assembler reads a plain msg_len as an address in memory and the program crashes. With GAS both forms mean the number.
+```asm nasm
+msg_len equ $ - msg
+```
+
+{{gas:The dot means the current address, so this is the distance from msg to the end of the text. The result is a constant, so use it without brackets. Write OFFSET msg_len for the count, because the Clang assembler reads a plain msg_len as an address in memory and the program crashes. With GAS both forms mean the number.}}{{nasm:The $ means the current address, so this is the distance from msg to the end of the text, and equ gives that number a name. It is a constant, so use it without brackets. With brackets, NASM would read from memory at the address 10, and the program would crash.}}
 
 Add the call at the @print comment, before the exit code, and press Run Tests. The test compares the output byte for byte, including the newline at the end:
 

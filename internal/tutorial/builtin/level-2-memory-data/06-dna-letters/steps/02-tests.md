@@ -21,6 +21,6 @@ Now AGXXACT:
 -1 0 1 0     only A set to -1
 ```
 
-If you get 4294967295 four times, the -1 was stored with dword ptr. That fills only the lower half of each counter, and the upper half is still 0.
+If you get 4294967295 four times, the -1 was stored with {{gas:dword ptr}}{{nasm:dword}}. That fills only the lower half of each counter, and the upper half is still 0.
 
 A test that stops after about five seconds has a loop that never moves on. Look for the line that adds 1 to rdi.

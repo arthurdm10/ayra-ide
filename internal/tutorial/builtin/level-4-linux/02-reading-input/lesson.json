@@ -134,7 +134,7 @@
       "hints": [
         "Put a label in front of the read, and jump back to it after the write.",
         "After the read, compare rax with 0 and use jle to leave the loop. The label it jumps to goes in front of mov rax, rbx.",
-        "Count before you write, while rax still holds the number of bytes. Go through them with rcx from 0 up to rax, compare byte ptr [rsi + rcx] with 10, and add 1 to rbx when they are equal."
+        "Count before you write, while rax still holds the number of bytes. Go through them with rcx from 0 up to rax, compare {{gas:byte ptr}}{{nasm:byte}} [rsi + rcx] with 10, and add 1 to rbx when they are equal."
       ]
     }
   ],

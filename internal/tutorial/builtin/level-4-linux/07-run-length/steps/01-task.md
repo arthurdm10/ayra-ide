@@ -10,4 +10,4 @@ A character that stands alone gets no number. Spaces count like letters, and a s
 
 Read one line, encode it and print the result with a newline after it. The line has at most 200 characters and contains no digits, so there is never a doubt about what is a count.
 
-io64.s is included, so PRINT_DEC prints the counts. The buffer line has 256 bytes. If you read at most 255, a zero always follows the text, because .bss starts as zeros.
+{{gas:io64.s}}{{nasm:io64.inc}} is included, so PRINT_DEC prints the counts. The buffer line has 256 bytes. If you read at most 255, a zero always follows the text, because .bss starts as zeros.

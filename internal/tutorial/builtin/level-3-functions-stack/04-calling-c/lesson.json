@@ -181,6 +181,15 @@
       "license": "Linux man-pages copyleft",
       "accessed": "2026-12-25",
       "used_for": "Text that is still held is written when the program returns from main."
+    },
+    {
+      "title": "NASM Manual: EXTERN: Importing Symbols from Other Modules",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm08.html#section-8.5",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "The extern line for a function of the C library.",
+      "syntax": "nasm"
     }
   ]
 }

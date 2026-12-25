@@ -1,8 +1,0 @@
-{
-  "replace": [
-    ["Write .balign 8 above it", "Write align 8, db 0 above it"],
-    ["explore.s", "explore.asm"],
-    ["main.s", "main.asm"],
-    ["QWORD PTR", "qword"]
-  ]
-}

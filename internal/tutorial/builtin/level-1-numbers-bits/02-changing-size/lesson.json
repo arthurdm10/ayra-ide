@@ -35,7 +35,7 @@
       "objectives": [
         {
           "id": "mov-al",
-          "label": "Predict rax after mov al, [rip + small]",
+          "label": "Predict rax after mov al, {{gas:[rip + small]}}{{nasm:[rel small]}}",
           "check": {
             "kind": "predict",
             "ask_at": {
@@ -46,7 +46,7 @@
               "file": "explore.s",
               "marker": "@movzx"
             },
-            "prompt": "rax holds 0x1111111111111111 and the byte in memory is 0xfb. What will rax hold after mov al, [rip + small] runs? Type it in hexadecimal.",
+            "prompt": "rax holds 0x1111111111111111 and the byte in memory is 0xfb. What will rax hold after mov al, {{gas:[rip + small]}}{{nasm:[rel small]}} runs? Type it in hexadecimal.",
             "answer": "value",
             "expr": "$rax",
             "explain": "rax is 0x11111111111111fb. Writing al changes the lowest byte and leaves the other seven as they were."
@@ -65,7 +65,7 @@
               "file": "explore.s",
               "marker": "@movsx-rax"
             },
-            "prompt": "What will rax hold after movzx eax, byte ptr [rip + small] runs?",
+            "prompt": "What will rax hold after movzx eax, {{gas:byte ptr}}{{nasm:byte}} {{gas:[rip + small]}}{{nasm:[rel small]}} runs?",
             "answer": "value",
             "expr": "$rax",
             "explain": "rax is 251 (0xfb). movzx put zeros above the byte in eax, and writing eax cleared the upper half of rax. The old pattern is gone, but so is the minus sign."
@@ -111,7 +111,7 @@
               "file": "explore.s",
               "marker": "@movsx-eax"
             },
-            "prompt": "The byte in memory is -5. What will rax hold after movsx rax, byte ptr [rip + small] runs?",
+            "prompt": "The byte in memory is -5. What will rax hold after movsx rax, {{gas:byte ptr}}{{nasm:byte}} {{gas:[rip + small]}}{{nasm:[rel small]}} runs?",
             "answer": "value",
             "expr": "$rax",
             "explain": "rax is -5 (0xfffffffffffffffb). The top bit of 0xfb is 1, so all the new bits are 1."
@@ -130,7 +130,7 @@
               "file": "explore.s",
               "marker": "@movsxd"
             },
-            "prompt": "What will the whole of rax hold after movsx eax, byte ptr [rip + small] runs? Type it in hexadecimal.",
+            "prompt": "What will the whole of rax hold after movsx eax, {{gas:byte ptr}}{{nasm:byte}} {{gas:[rip + small]}}{{nasm:[rel small]}} runs? Type it in hexadecimal.",
             "answer": "value",
             "expr": "$rax",
             "explain": "rax is 0xfffffffb, which is 4294967291. eax holds -5, but writing eax cleared the upper half of rax, so the 64-bit value is positive."
@@ -191,7 +191,7 @@
       "hints": [
         "The mov writes dl, which is one byte of rdx. The add uses all eight.",
         "The readings are unsigned, so the bits above the byte should be zeros.",
-        "On the line tagged @load, use movzx edx, byte ptr [rdi + rcx]. Writing edx clears the upper half of rdx."
+        "On the line tagged @load, use movzx edx, {{gas:byte ptr}}{{nasm:byte}} [rdi + rcx]. Writing edx clears the upper half of rdx."
       ]
     },
     {
@@ -224,7 +224,7 @@
       "hints": [
         "Start from a copy of the sum_unsigned loop. Its label can't be used twice, so rename it in both places.",
         "The load needs copies of the sign bit in all 64 bits of rdx.",
-        "The load is movsx rdx, byte ptr [rdi + rcx]. The rest of the loop is unchanged."
+        "The load is movsx rdx, {{gas:byte ptr}}{{nasm:byte}} [rdi + rcx]. The rest of the loop is unchanged."
       ]
     }
   ],

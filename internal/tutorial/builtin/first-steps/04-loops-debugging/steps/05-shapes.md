@@ -1,9 +1,18 @@
 Counting down to zero is the shortest loop to write, but often you want the counter to go up. Then the flags have to come from a cmp against the limit:
 
-```asm
+```asm gas
     mov rcx, 0
 again:
     # the body goes here
+    add rcx, 1
+    cmp rcx, 10
+    jl again
+```
+
+```asm nasm
+    mov rcx, 0
+again:
+    ; the body goes here
     add rcx, 1
     cmp rcx, 10
     jl again
@@ -20,13 +29,24 @@ for (i = 0; i < limit; i++) {
 }
 ```
 
-```asm
+```asm gas
     mov rcx, 0    # i = 0
 check:
     cmp rcx, rdx  # rdx = limit
     jge after     # i >= limit
     # the body goes here
     add rcx, 1    # i++
+    jmp check
+after:
+```
+
+```asm nasm
+    mov rcx, 0    ; i = 0
+check:
+    cmp rcx, rdx  ; rdx = limit
+    jge after     ; i >= limit
+    ; the body goes here
+    add rcx, 1    ; i++
     jmp check
 after:
 ```

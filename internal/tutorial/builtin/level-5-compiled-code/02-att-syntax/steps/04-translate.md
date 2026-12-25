@@ -1,4 +1,4 @@
-Now a whole function. count_over is at the end of explore.s, as GCC wrote it. It counts how many items of a list are above a limit:
+Now a whole function. {{gas:count_over is}}{{nasm:count_over is in the comment}} at the end of explore.s, as GCC wrote it. It counts how many items of a list are above a limit:
 
 ```c
 long count_over(int *list,

@@ -10,8 +10,12 @@ This sets all bits of xmm0 to 0, and those are also the bits of 0.0.
 
 cvtsi2sd can read from memory. Then you have to say how large the integer is:
 
-```asm
+```asm gas
 cvtsi2sd xmm1, qword ptr [rdi]
+```
+
+```asm nasm
+cvtsi2sd xmm1, qword [rdi]
 ```
 
 Press Run, then type how many numbers there are and the numbers, for example 3 1 2 2. The second line should be 167. When it works, press Run Tests.

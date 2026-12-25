@@ -2,11 +2,18 @@ Open explore.s from the Files tab, come back to the Learn tab, and keep explore.
 
 The -O0 version starts by saving its arguments:
 
-```asm
+```asm gas
 push rbp
 mov rbp, rsp
 mov QWORD PTR [rbp-24], rdi
 mov QWORD PTR [rbp-32], rsi
+```
+
+```asm nasm
+push rbp
+mov rbp, rsp
+mov qword [rbp-24], rdi
+mov qword [rbp-32], rsi
 ```
 
 It never lowers rsp to make room. The calling convention promises that the 128 bytes below rsp are left alone, so a function that calls nothing can use them. This area is called the red zone.

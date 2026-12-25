@@ -1,11 +1,16 @@
 rax and its neighbours hold whole numbers. Numbers with a fraction have registers of their own: xmm0 to xmm15.
 
-```asm
+```asm gas
 weight:
     .double 2.9
 ```
 
-.double puts a number in memory in a format called double. It takes 8 bytes, the same as a C double. These instructions work with it:
+```asm nasm
+weight:
+    dq 2.9
+```
+
+{{gas:.double puts a number in memory in a format called double. It takes 8 bytes, the same as a C double.}}{{nasm:With a decimal point in the number, dq stores it in a format called double. It takes 8 bytes, the same as a C double. Do not leave the point out: dq 2 stores a whole number, and 2.0 looks different in memory.}} These instructions work with it:
 
 ```text
 movsd  load or store
