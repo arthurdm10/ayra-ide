@@ -355,11 +355,9 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
-## The editor's own redo, undo and indent guess
+## Redo of a deletion leaves text selected
 
-- **Where:** `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`), `github.com/oligo/gvcode` (`Editor.undo`, `Editor.redo`, `Editor.SetText`).
+- **Where:** `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`), `github.com/oligo/gvcode` (`Editor.undo`, `Editor.redo`).
 - **What was done (Clang backend review):** `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges the first into earlier typing and mishandles the selection of both on undo and redo.
-- **Ceilings:**
-  - Redo of an ordinary deletion still leaves selected as many characters as were deleted, starting where they were: select `bc` in `abcdefgh`, delete, undo, redo, and `de` is selected. The next key replaces it.
-  - `SetText`, and `rewriteText` after it, set the tab width and soft tabs from the text: a file indented with tabs, or not indented, gets hard tabs 4 wide whatever `editor.tab_width` and `editor.soft_tabs` say.
-- **Upgrade path:** fix `redo` upstream to put the caret at the start of a deletion. For the indent, apply the configuration again in `syncDocument` wherever the text gives no space indent to follow.
+- **Ceiling:** redo of an ordinary deletion still leaves selected as many characters as were deleted, starting where they were: select `bc` in `abcdefgh`, delete, undo, redo, and `de` is selected. The next key replaces it.
+- **Upgrade path:** fix `redo` upstream to put the caret at the start of a deletion.

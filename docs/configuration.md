@@ -175,6 +175,8 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
 | `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
 
+The Tab key goes on with the indent a file already has. In a file indented with spaces it inserts as many spaces as the file's most common indent, and in a file indented with tabs it inserts a tab, whatever `soft_tabs` says. A file without indented lines follows both settings, and a tab character is always `tab_width` columns wide.
+
 `Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent, and is one undo step. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
 1. Labels start at column 0 and keep their colon as written. Trailing whitespace is removed, blank lines are kept, and the file ends with one newline.

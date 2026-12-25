@@ -807,6 +807,61 @@ func TestRenameButtonGivesFocusBackToEditor(t *testing.T) {
 	}
 }
 
+func TestEditorIndent(t *testing.T) {
+	t.Parallel()
+	cfg := config.EditorConfig{TabWidth: 8, SoftTabs: true}
+	for _, tt := range []struct {
+		name, text string
+		soft       bool
+		width      int
+	}{
+		{"empty", "", true, 8},
+		{"no indent follows the configuration", "a:\nb:\n", true, 8},
+		{"tabs stay, as wide as configured", "a:\n\tnop\r\n\tret\n", false, 8},
+		{"spaces keep their own width", "a:\n  nop\n  ret\n", true, 2},
+		{"mostly tabs", "\ta\n\tb\n  c\n", false, 8},
+	} {
+		if soft, width := editorIndent(tt.text, cfg); soft != tt.soft || width != tt.width {
+			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", tt.name, soft, width, tt.soft, tt.width)
+		}
+	}
+}
+
+// TestEditorKeepsConfiguredTabWidth: opening a file, formatting it and changing
+// the configuration each set the indent, and none may fall back to the editor's
+// own guess of hard tabs 4 wide.
+func TestEditorKeepsConfiguredTabWidth(t *testing.T) {
+	t.Parallel()
+	ts := newTestShell(t, func(cfg *config.Config) { cfg.Editor.TabWidth, cfg.Editor.SoftTabs = 8, true })
+	indent := func(when string, soft bool, width int) {
+		t.Helper()
+		if view := ts.shell.editor.TextView(); view.SoftTab != soft || view.TabWidth != width {
+			t.Errorf("%s: soft tabs %v, width %d; want %v, %d", when, view.SoftTab, view.TabWidth, soft, width)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "main.s")
+	if err := os.WriteFile(file, []byte("_start:\n\tmov $1,%eax\n\tret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts.ctrl.OpenPath(file)
+	waitUntilTrue(t, "file open", func() bool { ts.frame(); return ts.ctrl.Snapshot().ActiveTabID == "main.s" })
+	ts.frame()
+	indent("file indented with tabs", false, 8)
+
+	ts.focus(ts.shell.editor)
+	ts.press("F", key.ModShift|key.ModAlt)
+	ts.frame()
+	ts.frame()
+	if got, want := ts.shell.editor.Text(), "        mov     $1, %eax"; !strings.Contains(got, want) {
+		t.Fatalf("formatted = %q, want %q in it", got, want)
+	}
+	indent("formatted with spaces", true, 8)
+
+	ts.ctrl.UpdateConfig(func(cfg *config.Config) { cfg.Editor.SoftTabs = false })
+	ts.frame()
+	indent("still indented with spaces", true, 8)
+}
+
 func TestCaretAfterRewrite(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ before, after string }{ // | is the caret
