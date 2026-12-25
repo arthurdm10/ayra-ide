@@ -1,0 +1,233 @@
+{
+  "id": "zero-terminated",
+  "title": "Text ends with a zero",
+  "summary": "See how text is stored, fix a string that runs into the next one, and turn small letters into capitals.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "characters",
+      "title": "Characters are numbers",
+      "body_file": "steps/01-characters.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@text"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "bytes",
+      "title": "Load two bytes",
+      "body_file": "steps/02-bytes.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@first"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@last"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "first",
+          "label": "Predict eax after loading the first byte",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@first"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@last"
+            },
+            "prompt": "rbx holds the address of \"Hi!\". What number will eax hold after movzx eax, byte ptr [rbx] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 72, the code of H. It is the eighth letter, so it is 7 above A, which is 65."
+          }
+        },
+        {
+          "id": "last",
+          "label": "Predict eax after loading offset 3",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@last"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-last"
+            },
+            "prompt": "What number will eax hold after movzx eax, byte ptr [rbx + 3] runs?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0. The characters are at offsets 0, 1 and 2, and .asciz put the zero after them, at offset 3."
+          }
+        }
+      ],
+      "hints": [
+        "A is 65, B is 66, and so on up to H.",
+        "Offsets 0, 1 and 2 hold H, i and the exclamation mark. What does .asciz put after them?",
+        "The answers are 72 and 0."
+      ]
+    },
+    {
+      "id": "count",
+      "title": "Size and length",
+      "body_file": "steps/03-count.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@size"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@count"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@counted"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "size",
+          "label": "Predict how many bytes the string takes",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@size"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@count"
+            },
+            "prompt": "rdx holds the address right after the string and rbx the address of its first byte. What will rdx hold after sub rdx, rbx runs?",
+            "answer": "value",
+            "expr": "$rdx",
+            "explain": "rdx is 4. The string takes one byte for each character and one more for the zero."
+          }
+        },
+        {
+          "id": "length",
+          "label": "Predict what the loop counts",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@count"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@counted"
+            },
+            "prompt": "rcx starts at 0 and the loop stops at the zero byte. What will rcx hold after the loop?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is 3. The loop stops at the zero without counting it, so the length is one less than the size."
+          }
+        }
+      ],
+      "hints": [
+        "The label text_end comes after everything .asciz stored, the zero included.",
+        "The loop leaves through je before it reaches the add.",
+        "The answers are 4 and 3."
+      ]
+    },
+    {
+      "id": "city",
+      "title": "Fix the city",
+      "body_file": "steps/04-city.md",
+      "highlights": [
+        {
+          "marker": "@city"
+        },
+        {
+          "marker": "@compare"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "length-fixed",
+          "label": "Reach the end of length with 6 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@length-done"
+            },
+            "expr": "$rax == 6"
+          }
+        }
+      ],
+      "hints": [
+        "The code is right. Compare the two strings in the .rodata section.",
+        "One of them is stored without a zero at the end.",
+        "On the line tagged @city, change .ascii to .asciz."
+      ]
+    },
+    {
+      "id": "capitals",
+      "title": "Write the sign in capitals",
+      "body_file": "steps/05-capitals.md",
+      "highlights": [
+        {
+          "marker": "@capitals"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "text",
+          "label": "Run Tests passes: the sign is in capitals",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Start with the loop of length, but move rdi itself: load the byte at rdi, leave if it is 0, and at the bottom add 1 to rdi and jump back.",
+        "After loading al, use cmp al, 'a' and jb, then cmp al, 'z' and ja. Both jumps go to the line that adds 1 to rdi.",
+        "Between those jumps and the add, write sub al, 32 and then mov [rdi], al."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "ascii(7): the ASCII character set",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man7/ascii.7.html",
+      "archived": "https://web.archive.org/web/20261221180731/https://www.man7.org/linux/man-pages/man7/ascii.7.html",
+      "license": "GPL-2.0-or-later",
+      "accessed": "2026-12-24",
+      "used_for": "The numbers of the letters, digits and punctuation."
+    },
+    {
+      "title": "strlen(3): string length",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/strlen.3.html",
+      "archived": "https://web.archive.org/web/20260727065900/https://man7.org/linux/man-pages/man3/strlen.3.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-24",
+      "used_for": "A length that leaves out the zero at the end."
+    },
+    {
+      "title": "Using as: .asciz",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/Asciz.html",
+      "archived": "https://web.archive.org/web/20260615104227/https://www.sourceware.org/binutils/docs/as/Asciz.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-24",
+      "used_for": "The zero byte that .asciz adds and .ascii does not."
+    }
+  ]
+}

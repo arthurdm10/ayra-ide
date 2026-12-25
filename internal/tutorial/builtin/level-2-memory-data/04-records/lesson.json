@@ -1,0 +1,235 @@
+{
+  "id": "records",
+  "title": "Records and byte order",
+  "summary": "Load bytes in both orders, find the unused gaps in a record, and read the size of a PNG picture.",
+  "difficulty": "beginner",
+  "steps": [
+    {
+      "id": "order",
+      "title": "Which byte comes first",
+      "body_file": "steps/01-order.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@four"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "swap",
+      "title": "Load and swap",
+      "body_file": "steps/02-swap.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@load"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@swap"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "load",
+          "label": "Predict eax after loading four bytes",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@load"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@swap"
+            },
+            "prompt": "Memory holds the bytes 12 34 56 78, in that order. What will eax hold after mov eax, [rip + four] runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0x78563412. The first byte in memory, 12, became the lowest byte of the register."
+          }
+        },
+        {
+          "id": "swap",
+          "label": "Predict eax after bswap",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@swap"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after-swap"
+            },
+            "prompt": "What will eax hold after bswap eax runs? Type it in hexadecimal.",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "eax is 0x12345678. The swap put the bytes in the order in which they are written in the file."
+          }
+        }
+      ],
+      "hints": [
+        "Write the four bytes down from right to left, starting with the first one in memory.",
+        "bswap reverses the order of the bytes. The two digits of each byte stay together.",
+        "The answers are 0x78563412 and 0x12345678."
+      ]
+    },
+    {
+      "id": "gap",
+      "title": "A gap in the record",
+      "body_file": "steps/03-gap.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@kind"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@size"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@offset"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "offset",
+          "label": "Predict the offset of size",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@offset"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@end"
+            },
+            "prompt": "kind is 1 byte long and starts at a multiple of 8. size comes after .balign 8. What will rcx hold after sub rcx, rbx runs?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is 8. The byte of kind is at offset 0, offsets 1 to 7 are padding, and size starts at the next multiple of 8."
+          }
+        }
+      ],
+      "hints": [
+        "kind takes offset 0, so the next free byte is at offset 1.",
+        "Which multiple of 8 comes next after 1?",
+        "The answer is 8."
+      ]
+    },
+    {
+      "id": "cost",
+      "title": "Fix the order",
+      "body_file": "steps/04-cost.md",
+      "highlights": [
+        {
+          "marker": "@count"
+        },
+        {
+          "marker": "@price"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "cost-fixed",
+          "label": "Reach the end of cost with 3000 in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@cost-done"
+            },
+            "expr": "$rax == 3000"
+          }
+        }
+      ],
+      "hints": [
+        "An int is 4 bytes, so count starts at a multiple of 4. The first byte of the record is taken.",
+        "count is at offset 4 and takes 4 bytes. Does the price need padding after it?",
+        "Load the count from [rdi + 4] and the price from [rdi + 8]."
+      ]
+    },
+    {
+      "id": "picture",
+      "title": "Read the size of a picture",
+      "body_file": "steps/05-picture.md",
+      "highlights": [
+        {
+          "marker": "@width"
+        },
+        {
+          "marker": "@read"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "records",
+          "label": "Run Tests passes: the results are 3000, 640 and 480",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Load the four bytes with one mov, then put them in the right order.",
+        "Use a 32-bit register for both instructions. Writing eax also clears the upper half of rax.",
+        "The two instructions are mov eax, [rdi] and bswap eax."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 1: Basic Architecture",
+      "author": "Intel Corporation",
+      "url": "https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "archived": "https://web.archive.org/web/20261122014647/https://cdrdv2-public.intel.com/825744/253665-sdm-vol-1.pdf",
+      "license": "Intel copyright; unmodified copies permitted, no derivatives",
+      "accessed": "2026-12-24",
+      "used_for": "Byte order (1.3.1), bswap (7.3.1.2), and the cost of reading data that is not aligned (4.1.1)."
+    },
+    {
+      "title": "BSWAP: Byte Swap (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/bswap",
+      "archived": "https://web.archive.org/web/20260910073759/https://www.felixcloutier.com/x86/bswap",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-24",
+      "used_for": "The 32-bit and 64-bit forms of bswap."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-24",
+      "used_for": "The alignment of each type and where the fields of a structure go (section 3.1.2)."
+    },
+    {
+      "title": "Using as: .balign",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/Balign.html",
+      "archived": "https://web.archive.org/web/20260212214137/https://sourceware.org/binutils/docs/as/Balign.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-24",
+      "used_for": "Padding up to a multiple of a number."
+    },
+    {
+      "title": "Portable Network Graphics (PNG) Specification (Third Edition)",
+      "author": "World Wide Web Consortium",
+      "url": "https://www.w3.org/TR/png-3/",
+      "archived": "https://web.archive.org/web/20261221075017/https://www.w3.org/TR/png-3/",
+      "license": "W3C Software and Document License (2023)",
+      "accessed": "2026-12-24",
+      "used_for": "The signature, the IHDR block with the width and height, and the byte order of integers."
+    }
+  ]
+}

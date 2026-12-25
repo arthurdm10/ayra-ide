@@ -4,6 +4,8 @@
   "title": "Memory and data",
   "lessons": [
     "01-walking-array",
-    "02-lea-arithmetic"
+    "02-lea-arithmetic",
+    "03-zero-terminated",
+    "04-records"
   ]
 }
