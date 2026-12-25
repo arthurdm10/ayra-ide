@@ -132,12 +132,15 @@ func loadLesson(fsys fs.FS, pack Pack, dirName, lessonDir string) (Lesson, error
 		if err != nil {
 			return Lesson{}, err
 		}
-		v.Sources = slices.Concat(l.Sources, text.Sources)
+		own := slices.DeleteFunc(slices.Clone(l.Sources), func(s Source) bool {
+			return s.Syntax != "" && s.Syntax != v.Syntax
+		})
+		v.Sources = slices.Concat(own, text.Sources)
 		if v.Steps, err = loadSteps(fsys, lessonPath, lessonDir, *v, l.Steps, fileRenamer(l.Variants[0], *v), text.Replace); err != nil {
 			return Lesson{}, err
 		}
 	}
-	l.Steps = l.Variants[0].Steps
+	l.Steps, l.Sources = l.Variants[0].Steps, l.Variants[0].Sources
 	return l, nil
 }
 
@@ -293,6 +296,11 @@ func validateSources(lessonPath string, sources []Source) error {
 		}
 		if strings.TrimSpace(src.UsedFor) == "" {
 			return fmt.Errorf("%s: sources[%d].used_for: must not be empty", lessonPath, i)
+		}
+		switch src.Syntax {
+		case "", "gas", "nasm":
+		default:
+			return fmt.Errorf("%s: sources[%d].syntax: invalid value %q", lessonPath, i, src.Syntax)
 		}
 		if src.Adapted && strings.Contains(strings.ToLower(src.License), "all rights reserved") {
 			return fmt.Errorf("%s: sources[%d].adapted: cannot adapt source with %q license", lessonPath, i, src.License)

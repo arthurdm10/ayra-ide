@@ -40,6 +40,9 @@ type Source struct {
 	Accessed string `json:"accessed"`
 	UsedFor  string `json:"used_for"`
 	Adapted  bool   `json:"adapted,omitzero"`
+	// Syntax limits the source to one assembler's version of the lesson, "gas"
+	// or "nasm". Empty lists it for both.
+	Syntax string `json:"syntax,omitempty"`
 }
 
 // Step is one guided stage inside a lesson.

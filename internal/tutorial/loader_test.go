@@ -157,6 +157,27 @@ func TestLoadRendersGASOnlyLesson(t *testing.T) {
 	assert.Equal(t, []Block{{Text: "G"}, {Code: true, Lang: "asm", Text: "mov rax, 60"}}, lessons[0].Steps[0].Body)
 }
 
+func TestLoadGivesEachSyntaxItsSources(t *testing.T) {
+	fsys := markerPackFS()
+	const p = "builtin/demo/01-hello/lesson.json"
+	fsys[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fsys[p].Data), `"sources": [`,
+		`"sources": [{"title": "NASM Manual", "author": "A", "url": "https://example.com/nasm", "license": "BSD-2-Clause", "accessed": "2026-12-25", "used_for": "U", "syntax": "nasm"},`, 1))}
+	_, lessons, err := load(fsys)
+	require.NoError(t, err)
+	require.Len(t, lessons, 1)
+	require.Len(t, lessons[0].Variants, 2)
+	titles := func(sources []Source) []string {
+		var out []string
+		for _, s := range sources {
+			out = append(out, s.Title)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"Ref"}, titles(lessons[0].Variants[0].Sources))
+	assert.Equal(t, []string{"NASM Manual", "Ref"}, titles(lessons[0].Variants[1].Sources))
+	assert.Equal(t, []string{"Ref"}, titles(lessons[0].Sources))
+}
+
 func TestLoadRewordsVariant(t *testing.T) {
 	_, lessons, err := load(nasmPackFS())
 	require.NoError(t, err)
@@ -492,6 +513,14 @@ func TestLoadRejects(t *testing.T) {
 				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"summary": "Summary"`, `"summary": "{{gas:G}}{{nasm:N}}"`, 1))}
 			},
 			wantFile: "lesson.json", wantField: "summary",
+		},
+		{
+			name: "source for an unknown syntax",
+			mutate: func(fs fstest.MapFS) {
+				const p = "builtin/demo/01-hello/lesson.json"
+				fs[p] = &fstest.MapFile{Data: []byte(strings.Replace(string(fs[p].Data), `"used_for": "Background."`, `"used_for": "Background.", "syntax": "clang"`, 1))}
+			},
+			wantFile: "lesson.json", wantField: "sources[0].syntax",
 		},
 		{
 			name: "tagged fence without its partner",
