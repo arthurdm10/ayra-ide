@@ -14,7 +14,7 @@ rcx = 3;
 rax -= rcx;
 ```
 
-The order matters for sub. The second operand is taken away from the first, so sub rax, rcx means rax minus rcx. The register on the left changes and the one on the right does not.
+The order matters for sub. The second operand is taken away from the first, so sub rax, rcx means rax minus rcx. The register on the left changes and the one on the right does not. If you forget what an instruction does, rest the mouse pointer on its name in the editor to read a short description.
 
 There are two predictions here, one on the add line and one on the sub line. Answer each while its line is marked, then press F10. The mov between them has no question, so step over it and check that only rcx and rip changed.
 
