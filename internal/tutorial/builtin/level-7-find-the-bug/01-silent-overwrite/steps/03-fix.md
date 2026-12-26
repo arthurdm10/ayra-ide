@@ -1,6 +1,6 @@
-You have seen which instruction changed `total` when it should not have. Now ask why it ran at all, with that value in `rcx`.
+You have seen which instruction changed total when it should not have. Now ask why it ran at all, with that value in rcx.
 
-Change as little as you can in `main.s`, then press **Run Tests**. Every case has to pass, including the lines with exactly 8 digits.
+Change as little as you can in main.s, then press Run Tests. Every case has to pass, including the lines with exactly 8 digits.
 
 ### What you learned
 
