@@ -67,7 +67,7 @@ var coreDocs = map[string]mnemonicDoc{
 	"inc":     {"Increments the operand by 1 without modifying CF.", "OF, SF, ZF, AF, PF modified (CF unchanged)", "inc"},
 	"dec":     {"Decrements the operand by 1 without modifying CF.", "OF, SF, ZF, AF, PF modified (CF unchanged)", "dec"},
 	"neg":     {"Replaces the operand with its two's-complement negation.", "OF, SF, ZF, AF, PF, CF modified", "neg"},
-	"mul":     {"Performs unsigned multiplication using RAX/EAX/AX/AL and writes the double-width product.", "OF, CF modified; SF, ZF, AF, PF undefined", "mul"},
+	"mul":     {"Multiplies RAX (or EAX/AX/AL) by the unsigned operand and writes the double-width product to RDX:RAX (or narrower pair).", "OF, CF modified; SF, ZF, AF, PF undefined", "mul"},
 	"imul":    {"Performs signed integer multiplication.", "OF, CF modified; SF, ZF, AF, PF undefined", "imul"},
 	"div":     {"Performs unsigned division of RDX:RAX (or narrower pair) by the operand.", "all undefined", "div"},
 	"idiv":    {"Performs signed division of RDX:RAX (or narrower pair) by the operand.", "all undefined", "idiv"},

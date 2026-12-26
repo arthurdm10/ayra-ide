@@ -46,7 +46,7 @@
       ],
       "hints": [
         "Is the debugger before or after the add when it is paused on that line?",
-        "When you came past @add on the way down, rbx had not changed yet.",
+        "When you were paused on @add on the way down, rbx had not changed yet.",
         "If ←Step does nothing, the log is off. Restart with Ctrl+Shift+F5 and click Rec before the first F10."
       ]
     },

@@ -2,6 +2,8 @@ You know which register is wrong at the crash. Now find the instruction that mad
 
 Keep your eyes on that register and press ←Step (Alt+F11). The first press takes back the failed attempt and stays on the same line. Go on, one press at a time, until the register holds a sensible value again.
 
+If ←Step never leaves the line, Rec was clicked too late or not at all. Press Ctrl+Shift+F5, click Rec, press F5 and type the orders again.
+
 Stop there. The highlighted line has just been undone, so it is the one that changed the register. To see it happen, press F10 once, and then ←Step to take it back. You can do this as often as you like.
 
 If you went too far, press F5. The program runs forward through the log to the line of the crash, and you can start again from there. If the session has ended, press F5, click Rec, press F5 and type the two orders again.
