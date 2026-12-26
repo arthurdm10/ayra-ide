@@ -23,19 +23,21 @@ const disasmTabID = "\x00disassembly"
 // inspector, and focuses it there. Its widgets exist once, so this must run
 // before the frame is laid out.
 func (s *Shell) moveDisasm(gtx layout.Context, toMain bool) {
-	s.disasmMain = toMain
-	if toMain {
-		if s.activeInspectorTab == inspectorTabDisasm {
-			s.activeInspectorTab = inspectorTabStack
-		}
-	} else {
-		s.disasmFront = false
-	}
+	s.placeDisasm(toMain)
 	tag := s.disasmTag()
 	if s.cfg.active {
 		tag = &s.cfg.tag
 	}
 	s.focusDisasm(gtx, tag)
+}
+
+func (s *Shell) placeDisasm(toMain bool) {
+	s.disasmMain = toMain
+	if !toMain {
+		s.disasmFront = false
+	} else if s.activeInspectorTab == inspectorTabDisasm {
+		s.activeInspectorTab = inspectorTabStack
+	}
 }
 
 // showDisasm makes the disassembly visible where it is, without moving focus.
@@ -60,8 +62,8 @@ func (s *Shell) showDisasm() {
 
 // lessonStep identifies the lesson step on display.
 type lessonStep struct {
-	title string
-	step  int
+	pack, lesson string
+	step         int
 }
 
 // showSource brings the source in front of the disassembly, whose tab stays open.
@@ -76,11 +78,16 @@ func (s *Shell) showSource() {
 }
 
 // syncMainTab brings the source to the front when the user navigated to a place
-// in it, or reached a lesson step about it. The active source tab says neither: a
-// debug stop in another file changes it too.
+// in it, opened a file from a lesson, or reached a lesson step about it. The
+// active source tab says none of these: a debug stop in another file changes it
+// too. A step about the disassembly moves that to the main panel, in front.
 func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 	if snap.Reveal.Seq != s.seenReveal {
 		s.seenReveal = snap.Reveal.Seq
+		s.showSource()
+	}
+	if learn := &s.explorer.learn; learn.openedSource {
+		learn.openedSource = false
 		s.showSource()
 	}
 	if snap.Tutorial == nil || snap.Tutorial.Active == nil {
@@ -91,15 +98,19 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 	// step does not hide the disassembly. Another lesson makes every step new.
 	a := snap.Tutorial.Active
 	if s.shownTutorial(snap) == nil {
-		if a.Title != s.seenStep.title {
+		if a.PackID != s.seenStep.pack || a.ID != s.seenStep.lesson {
 			s.seenStep = lessonStep{}
 		}
 		return
 	}
-	if step := (lessonStep{a.Title, a.Step}); step != s.seenStep {
+	if step := (lessonStep{a.PackID, a.ID, a.Step}); step != s.seenStep {
 		s.seenStep = step
-		if a.FocusTarget == "editor" {
+		switch a.FocusTarget {
+		case "editor":
 			s.showSource()
+		case "disasm":
+			s.placeDisasm(true)
+			s.showDisasm()
 		}
 	}
 }

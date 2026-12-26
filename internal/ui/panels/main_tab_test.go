@@ -487,6 +487,31 @@ func TestLessonStepAndFront(t *testing.T) {
 	require.False(t, s.disasmFront, "a lesson opened again leaves the editor hidden")
 }
 
+func TestDisasmStepShowsDisassembly(t *testing.T) {
+	for _, inMain := range []bool{false, true} {
+		ts, _ := newLearnTestShell(t, nil)
+		s := ts.shell
+		s.explorer.OpenLearn()
+		if inMain {
+			ts.command(app.CmdToggleDisasmMain)
+			s.showSource()
+		} else {
+			s.activeInspectorTab = inspectorTabDisasm
+		}
+		snap := ts.ctrl.Snapshot()
+		snap.Tutorial = &app.TutorialState{Active: &app.LessonView{Title: "L", Step: 1, FocusTarget: "disasm"}}
+
+		s.syncMainTab(snap)
+		assert.True(t, s.disasmMain, "in main before: %v", inMain)
+		assert.True(t, s.disasmFront, "in main before: %v", inMain)
+		assert.NotEqual(t, inspectorTabDisasm, s.activeInspectorTab, "the inspector shows the panel a second time")
+
+		s.showSource()
+		s.syncMainTab(snap)
+		assert.False(t, s.disasmFront, "the same step hides the source again")
+	}
+}
+
 // Another lesson opened meanwhile makes the first one new again, even if the Learn
 // tab never showed the other.
 func TestLessonOpenedAgainShowsSource(t *testing.T) {
