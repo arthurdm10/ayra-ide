@@ -22,6 +22,7 @@
         {
           "id": "odd-stop",
           "label": "Pause at the stop that is unlike the others",
+          "optional": true,
           "check": {
             "kind": "stopped_expr",
             "anchor": {

@@ -5,7 +5,9 @@ A **watchpoint** stops the program when a piece of memory is written, whichever 
 3. Press **Continue** (`F5`). The program waits for input.
 4. Type `111111112` in the **Program Input** row and press `Enter`.
 
-Now press **Continue** again and again. At every stop, note two things: `rcx` in the registers, which is the number of the sale, and the highlighted line.
+Now press **Continue** again and again. At every stop, note two things: `rcx` in the registers, which is the number of the sale, counted from 0, and the highlighted line.
+
+The program's own additions change `total` too, so expect a stop for each of them before anything strange happens: there are 8 normal stops.
 
 The stop comes **after** the write. The highlighted line has not run yet, and the instruction that wrote `total` is the one that ran just before it. Most stops look alike. Find the one that does not.
 

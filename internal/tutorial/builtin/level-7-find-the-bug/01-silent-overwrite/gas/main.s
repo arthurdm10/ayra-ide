@@ -42,7 +42,7 @@ _start:
 record:
     lea rsi, [rip + line]
     lea rdi, [rip + sales]
-    mov rcx, 0                   # the number of the sale
+    mov rcx, 0                   # the number of the sale, counted from 0
 next:
     cmp rcx, rbx
     jae done                     # no bytes left
