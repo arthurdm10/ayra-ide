@@ -1,7 +1,10 @@
 package tutorial
 
 import (
+	"bytes"
+	"debug/elf"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +169,9 @@ func findVariant(l Lesson, syntax string) (Variant, bool) {
 	return Variant{}, false
 }
 
+// writeVariantFiles writes v's starter files under dir. A program among them is
+// made executable: embedded files have no mode, and the debugger refuses a file
+// it may not run.
 func writeVariantFiles(dir string, v Variant) error {
 	for rel, data := range v.Files {
 		if !isCleanRelative(rel) {
@@ -178,7 +184,11 @@ func writeVariantFiles(dir string, v Variant) error {
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return fmt.Errorf("create directory for %s: %w", rel, err)
 		}
-		if err := workspace.WriteFileAtomic(full, data, 0o644); err != nil {
+		mode := fs.FileMode(0o644)
+		if bytes.HasPrefix(data, []byte(elf.ELFMAG)) {
+			mode = 0o755
+		}
+		if err := workspace.WriteFileAtomic(full, data, mode); err != nil {
 			return fmt.Errorf("write %s: %w", rel, err)
 		}
 	}

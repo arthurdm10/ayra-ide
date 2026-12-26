@@ -1,0 +1,4 @@
+{
+  "assembler": "gas",
+  "entry_file": "main.s"
+}
