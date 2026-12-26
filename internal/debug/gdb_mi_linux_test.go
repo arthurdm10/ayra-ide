@@ -1619,10 +1619,7 @@ spin:
 }
 
 func TestGDBEngineRecordAVXAndUnsupported(t *testing.T) {
-	cpu, _ := os.ReadFile("/proc/cpuinfo")
-	if !strings.Contains(string(cpu), " avx2") || !strings.Contains(string(cpu), " fma") {
-		t.Skip("host CPU lacks AVX2/FMA; VEX instructions would raise SIGILL")
-	}
+	requireFMA(t)
 	ymm1 := func(t *testing.T, snap Snapshot) []byte {
 		t.Helper()
 		for _, r := range snap.SIMD {
@@ -1675,7 +1672,7 @@ _start:
 		require.False(t, nonZero(ymm), "YMM1 = %x after reversing vmovq, want all zero", ymm)
 	})
 
-	// Single steps look at the instruction about to run: stopping the recording
+	// The guard looks at the instruction about to run: stopping the recording
 	// first keeps GDB 16–18 from wedging on it, so the session stays usable.
 	t.Run("fma_single_step_is_guarded", func(t *testing.T) {
 		const src = `.intel_syntax noprefix
@@ -1700,42 +1697,110 @@ _start:
 		require.Greater(t, stepWait(t, ch, eng.StepInstruction).RIP, past.RIP, "session did not resume after the FMA: RIP")
 	})
 
-	// Continue cannot look ahead, so it still meets the instruction inside GDB.
-	t.Run("unsupported_fma_via_continue_degrades", func(t *testing.T) {
-		const src = `.intel_syntax noprefix
-.text
-.global _start
-_start:
-    nop
-    vfmadd213ps ymm0, ymm1, ymm2
-    nop
-`
-		eng, br := gdbFixture(t, src)
-		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
-		require.NoError(t, eng.SetRecording(true), "SetRecording(true)")
-		waitEvent(t, ch, EventStopped, 5*time.Second)
-		before := stepWait(t, ch, eng.StepInstruction) // nop
-
-		// GDB refuses to log the FMA after ^running; the engine must downgrade
-		// recording and re-publish the unchanged stop instead of hanging.
-		stuck := stepWait(t, ch, eng.Continue)
-		require.Equal(t, RecordReadOnly, stuck.Record.Mode, "Record.Mode after unsupported insn = %v (%q), want readonly", stuck.Record.Mode, stuck.Record.Message)
-		require.Contains(t, strings.ToLower(stuck.Record.Message), "does not support", "Record.Message = %q, want unsupported-instruction text", stuck.Record.Message)
-		require.Equal(t, before.RIP, stuck.RIP, "RIP after refused FMA = 0x%x, want unchanged 0x%x", stuck.RIP, before.RIP)
-		// GDB 16–18 leave the thread flagged running after the refusal, so the
-		// session cannot resume and the engine says so; GDB 12–15 stay usable and
-		// the forward step executes the FMA unrecorded.
-		err := eng.StepInstruction()
-		if errors.Is(err, ErrRecordUnsupported) {
-			err := eng.ReverseStepInstruction()
-			require.ErrorIs(t, err, ErrRecordUnsupported, "ReverseStepInstruction on wedged session = %v, want ErrRecordUnsupported", err)
-			err = eng.SetRecording(true)
-			require.ErrorIs(t, err, ErrRecordUnsupported, "SetRecording(true) on wedged session = %v, want ErrRecordUnsupported", err)
-			return
+	// Resuming on the refused instruction is guarded for every command, not only
+	// for single steps.
+	t.Run("resuming_on_an_fma_is_guarded", func(t *testing.T) {
+		start := func(t *testing.T) (*GDBEngine, <-chan Event, Snapshot) {
+			eng, br := gdbFixture(t, recordExitProgram("nop\nvfmadd213ps ymm0, ymm1, ymm2\nnop"))
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			startRecording(t, eng, ch)
+			atFMA := stepWait(t, ch, eng.StepInstruction)
+			require.Contains(t, atFMA.CurrentInsn, "vfmadd213ps")
+			return eng, ch, atFMA
 		}
-		require.NoError(t, err, "StepInstruction after refused FMA")
-		after := waitEvent(t, ch, EventStopped, 10*time.Second).Snapshot
-		require.NotEqual(t, stuck.RIP, after.RIP, "forward step stayed at RIP 0x%x after downgrade", after.RIP)
+		t.Run("continue", func(t *testing.T) {
+			eng, ch, _ := start(t)
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 10*time.Second)
+		})
+		for name, resume := range map[string]func(*GDBEngine, Snapshot) error{
+			"run_to_cursor": func(eng *GDBEngine, at Snapshot) error {
+				return eng.RunToLocation(Breakpoint{File: at.File, Line: at.Line + 1})
+			},
+			"next": func(eng *GDBEngine, _ Snapshot) error { return eng.NextInstruction() },
+		} {
+			t.Run(name, func(t *testing.T) {
+				eng, ch, atFMA := start(t)
+				past := stepWait(t, ch, func() error { return resume(eng, atFMA) })
+				assert.Greater(t, past.RIP, atFMA.RIP)
+				assert.Equal(t, RecordReadOnly, past.Record.Mode)
+				assert.Contains(t, past.Record.Message, "vfmadd213ps")
+				assert.Contains(t, past.Record.Message, "before it ran")
+			})
+		}
+	})
+}
+
+// recordExitProgram is a GAS program that runs body from _start and exits with
+// status 0. Each line of body is one source line, the first being line 5.
+func recordExitProgram(body string) string {
+	return ".intel_syntax noprefix\n.text\n.global _start\n_start:\n" + body + "\nxor edi, edi\nmov eax, 60\nsyscall\n"
+}
+
+// startRecording turns Rec on and waits for the refreshed stop.
+func startRecording(t *testing.T, eng *GDBEngine, ch <-chan Event) {
+	t.Helper()
+	require.Equal(t, RecordFull, stepWait(t, ch, func() error { return eng.SetRecording(true) }).Record.Mode)
+}
+
+// requireFMA skips the test when the host would raise SIGILL on a VEX instruction.
+func requireFMA(t *testing.T) {
+	t.Helper()
+	cpu, _ := os.ReadFile("/proc/cpuinfo")
+	if !strings.Contains(string(cpu), " avx2") || !strings.Contains(string(cpu), " fma") {
+		t.Skip("host CPU lacks AVX2/FMA; VEX instructions would raise SIGILL")
+	}
+}
+
+// refusedInsns are instructions no supported GDB records. Only the VEX-encoded
+// one leaves the thread marked as running when GDB 16+ refuses it.
+var refusedInsns = map[string]string{"lahf": "lahf", "fma": "vfmadd213ps ymm0, ymm1, ymm2"}
+
+func TestGDBRecordGuardWithBreakpointOnRefusedInstruction(t *testing.T) {
+	requireFMA(t)
+	for name, insn := range refusedInsns {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram("nop\nnop\n"+insn+"\nnop"))
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 7}}))
+			startRecording(t, eng, ch)
+			at := stepWait(t, ch, eng.Continue)
+			require.Equal(t, 7, at.Line)
+			require.Equal(t, RecordFull, at.Record.Mode, at.Record.Message)
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 10*time.Second)
+		})
+	}
+}
+
+func TestGDBRecordGuardFollowsEditedRIP(t *testing.T) {
+	// lahf is one byte, like the nops around it.
+	start := func(t *testing.T) (*GDBEngine, <-chan Event, uint64) {
+		eng, br := gdbFixture(t, recordExitProgram("nop\nlahf\nnop\nnop"))
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		startRecording(t, eng, ch)
+		return eng, ch, entry.RIP + 1
+	}
+	setRIP := func(eng *GDBEngine, addr uint64) func() error {
+		return func() error { return eng.EvalConsole(fmt.Sprintf("set $rip = 0x%x", addr)) }
+	}
+	t.Run("onto_it", func(t *testing.T) {
+		t.Parallel()
+		eng, ch, lahf := start(t)
+		require.Equal(t, lahf, stepWait(t, ch, setRIP(eng, lahf)).RIP)
+		past := stepWait(t, ch, eng.StepInstruction)
+		assert.Equal(t, lahf+1, past.RIP)
+		assert.Equal(t, RecordReadOnly, past.Record.Mode)
+	})
+	t.Run("off_it", func(t *testing.T) {
+		t.Parallel()
+		eng, ch, lahf := start(t)
+		require.Equal(t, lahf, stepWait(t, ch, eng.StepInstruction).RIP)
+		require.Equal(t, lahf+1, stepWait(t, ch, setRIP(eng, lahf+1)).RIP)
+		past := stepWait(t, ch, eng.StepInstruction)
+		assert.Equal(t, lahf+2, past.RIP)
+		assert.Equal(t, RecordFull, past.Record.Mode, past.Record.Message)
 	})
 }
 

@@ -132,20 +132,6 @@ func TestRecordModeString(t *testing.T) {
 	assert.Equal(t, "replay", got, "RecordReplay.String() = %q, want replay", got)
 }
 
-func TestUnrecordableInsn(t *testing.T) {
-	for insn, want := range map[string]bool{
-		"vfmadd213ps ymm0,ymm1,ymm2":    true,
-		"VFNMSUB231SD xmm0,xmm1,xmm2":   true,
-		"vfmaddsub132pd ymm0,ymm1,ymm2": true,
-		"vpaddq ymm1,ymm1,ymm1":         false,
-		"add rax,1":                     false,
-		"lock add [rax],1":              false,
-		"":                              false,
-	} {
-		assert.Equal(t, want, unrecordableInsn(insn), "unrecordableInsn(%q)", insn)
-	}
-}
-
 func TestIsReverseExec(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"reverse-continue": true, "reverse-c": true, "reverse-continue&": true, "rc 2": true,

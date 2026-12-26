@@ -152,6 +152,7 @@ type gdbSession struct {
 
 	sawNoHistoryText atomic.Bool // start-of-history stream text seen (GDB 12–13 lack reason="no-history")
 	sawRecordUnsup   atomic.Bool
+	gdbVersion       atomic.Int64 // see gdbMajor; 0 until read
 
 	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
 	lastSnap     Snapshot // last gathered snapshot, replayed when GDB cannot be read; guarded by gatherMu
@@ -995,9 +996,8 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.atHistoryStart = false
 	}
 	s.lastExecSingle = !backward && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
-	single := s.lastExecSingle
 	s.recordMu.Unlock()
-	if single {
+	if !backward {
 		s.stopRecordingBeforeUnrecordable()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)

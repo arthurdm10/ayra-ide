@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -175,32 +176,54 @@ func (s *gdbSession) degradeRecording(ctx context.Context, msg string) {
 	s.recordMu.Unlock()
 }
 
-// degradeUnsupported downgrades recording after GDB refused to log an
-// instruction and returns the message shown to the user. fallback is used when
-// GDB's own text was not captured.
-// stopRecordingBeforeUnrecordable ends recording before a single forward step
-// onto an instruction GDB cannot log, so the step runs unrecorded instead of
-// failing mid-step (which wedges GDB 16–18). Stop history stays browsable.
-func (s *gdbSession) stopRecordingBeforeUnrecordable() {
-	s.recordMu.Lock()
-	active := s.recordMode == RecordFull
-	s.recordMu.Unlock()
-	if !active {
-		return
+// gdbMajor returns the major version of the running GDB, or 0 when it cannot be
+// read. It asks GDB once per session.
+func (s *gdbSession) gdbMajor(ctx context.Context) int {
+	if v := s.gdbVersion.Load(); v != 0 {
+		return int(v)
 	}
+	rec, err := s.conn.command(ctx, "-data-evaluate-expression $_gdb_major")
+	if err != nil {
+		return 0
+	}
+	v, _ := strconv.Atoi(extractField(rec.Line, "value"))
+	s.gdbVersion.Store(int64(v))
+	return v
+}
+
+// insnAtStop returns the instruction the next forward resume runs first.
+func (s *gdbSession) insnAtStop() DisasmLine {
 	s.gatherMu.Lock()
-	insn := s.lastInsnText
-	s.gatherMu.Unlock()
-	if !unrecordableInsn(insn) {
+	defer s.gatherMu.Unlock()
+	rip := s.lastSnap.RIP
+	if i := slices.IndexFunc(s.lastSnap.Disasm, func(l DisasmLine) bool { return l.Address == rip }); i >= 0 {
+		return s.lastSnap.Disasm[i]
+	}
+	return DisasmLine{}
+}
+
+// stopRecordingBeforeUnrecordable ends the recording before a forward resume
+// from an instruction GDB cannot record, so it runs unrecorded. GDB's own
+// refusal at that point can leave the session unable to resume at all. Stop
+// history stays browsable.
+func (s *gdbSession) stopRecordingBeforeUnrecordable() {
+	if s.currentRecordStatus().Mode != RecordFull {
 		return
 	}
-	msg := fmt.Sprintf("%s cannot be recorded by GDB; recording stopped before it ran; %s", mnemonicOf(insn), readOnlySuffix)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
+	insn := s.insnAtStop()
+	if !recordRefuses(insn.Bytes, s.gdbMajor(ctx)) {
+		return
+	}
+	msg := fmt.Sprintf("GDB cannot record %s (it does not support this instruction); recording stopped before it ran; %s", mnemonicOf(insn.Text), readOnlySuffix)
 	s.degradeRecording(ctx, msg)
 	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
 }
 
+// degradeUnsupported downgrades recording after GDB refused to log an
+// instruction and returns the message shown to the user. fallback is used when
+// GDB's own text was not captured.
 func (s *gdbSession) degradeUnsupported(fallback string) string {
 	s.recordMu.Lock()
 	detail := s.recordUnsupMsg
