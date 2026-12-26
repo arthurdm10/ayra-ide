@@ -10,6 +10,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
@@ -113,6 +114,12 @@ func TestLearnCatalogPacks(t *testing.T) {
 }
 
 func TestLearnHeadsEachPackOnce(t *testing.T) {
+	packs, _, err := tutorial.LoadEmbedded()
+	require.NoError(t, err)
+	var want []string
+	for _, p := range packs {
+		want = append(want, p.Title)
+	}
 	ts, _ := newLearnTestShell(t, nil)
 	var titles []string
 	for _, l := range ts.learnFrame(ts.ctrl.Snapshot(), 400) {
@@ -120,7 +127,7 @@ func TestLearnHeadsEachPackOnce(t *testing.T) {
 			titles = append(titles, l)
 		}
 	}
-	assert.Equal(t, []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack", "Talking to Linux", "Reading compiled code", "Floating point and SIMD"}, titles, "headings")
+	assert.Equal(t, want, titles, "headings")
 }
 
 func TestLessonInProgress(t *testing.T) {
@@ -246,6 +253,72 @@ func TestLearnConfirmButtonsStayInPlace(t *testing.T) {
 	}
 }
 
+// A press on Reset Lesson followed by a click where Prev or Next was must not
+// delete the learner's work.
+func TestLearnFooterStaysInPlace(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	for _, width := range []int{320, 384, 520} {
+		at := func(step int) app.StateSnapshot {
+			return withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Step, a.Steps = step, 4 })
+		}
+		ts.learnFrame(at(0), width)
+		first := ts.buttonBounds("Next →")
+		ts.learnFrame(at(2), width)
+		assert.Equal(t, first, ts.buttonBounds("Next →"), "Next on another step, width %d", width)
+		ts.learnFrame(at(1), width)
+		prev, next := ts.buttonBounds("← Prev"), ts.buttonBounds("Next →")
+		assert.Equal(t, first, next, "Next on another step, width %d", width)
+
+		reset, height := ts.buttonBounds("Reset Lesson"), lp.list.Position.Length
+		lp.btnReset.Click()
+		ts.learnFrame(at(1), width)
+		ts.learnFrame(at(1), width)
+		armed := ts.buttonBounds("Press again to delete your changes")
+		assert.False(t, armed.Overlaps(prev), "Reset covers Prev at width %d", width)
+		assert.False(t, armed.Overlaps(next), "Reset covers Next at width %d", width)
+		assert.Equal(t, prev, ts.buttonBounds("← Prev"), "arming Reset moved Prev at width %d", width)
+		assert.Equal(t, next, ts.buttonBounds("Next →"), "arming Reset moved Next at width %d", width)
+		assert.Equal(t, reset.Min, armed.Min, "arming Reset moved it at width %d", width)
+		assert.Equal(t, reset.Dy(), armed.Dy(), "arming Reset changed its height at width %d", width)
+		assert.Equal(t, height, lp.list.Position.Length, "arming Reset changed the footer at width %d", width)
+	}
+}
+
+// The first lesson opened from a project folder adds the way back to the lesson
+// list, above the place the list goes back to.
+func TestLearnListKeepsPlaceWithWayBack(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	ts.ctrl.LessonGoto(1) // begun, so the Continue button is there from the start
+	project := t.TempDir()
+	ts.ctrl.OpenFolder(project)
+	waitUntilTrue(t, "project open", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().WorkspaceRoot == project
+	})
+	ts.settle()
+	require.Empty(t, ts.ctrl.Snapshot().Tutorial.ReturnTo, "setup")
+	lp.list.ScrollTo(3)
+	ts.settle()
+	title := ts.ctrl.Snapshot().Tutorial.Catalog[2].Title
+	top := func() int {
+		t.Helper()
+		for _, n := range ts.router.AppendSemantics(nil) {
+			if n.Desc.Label == title {
+				return n.Desc.Bounds.Min.Y
+			}
+		}
+		require.FailNow(t, "card out of view: "+title)
+		return 0
+	}
+	before := top()
+
+	ts.startLesson("first-program", "Your first program")
+	ts.clickLabel("Lessons", 0)
+	ts.settle()
+	require.NotEmpty(t, ts.ctrl.Snapshot().Tutorial.ReturnTo, "setup")
+	assert.Equal(t, before, top(), "the way back moved the lesson list")
+}
+
 // Opening a lesson of another pack changes which pack is open, and so the rows
 // of the lesson list.
 func TestLearnReturnsToThePackOfTheLesson(t *testing.T) {
@@ -338,9 +411,38 @@ func TestLearnOpenFileButton(t *testing.T) {
 	lp.btnOpenFile.Click()
 	ts.learnFrame(view("other.s"), 400)
 	assert.Equal(t, "other.s", ts.ctrl.Snapshot().ActiveTabID)
-	assert.NotContains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
 	ts.settle()
 	assert.False(t, ts.shell.disasmFront, "the file opened behind the disassembly")
+	assert.NotContains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
+
+	// The active tab is not on display while the disassembly is in front of it.
+	ts.command(app.CmdFocusDisassembly)
+	require.True(t, ts.shell.disasmFront, "setup")
+	require.Contains(t, ts.learnFrame(view("other.s"), 400), "Open other.s", "no way back to the hidden file")
+	lp.btnOpenFile.Click()
+	ts.learnFrame(view("other.s"), 400)
+	ts.settle()
+	assert.False(t, ts.shell.disasmFront, "the active file stays behind the disassembly")
+}
+
+// An executable opens in the disassembly, which the source must not cover.
+func TestLearnOpenExecutableKeepsDisassembly(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	exe, err := os.ReadFile(buildCFGBinary(t))
+	require.NoError(t, err)
+	path := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "prog")
+	require.NoError(t, os.WriteFile(path, exe, 0o600))
+	ts.command(app.CmdToggleDisasmMain)
+	require.True(t, ts.shell.disasmFront, "setup")
+
+	snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.OpenFile = "prog" })
+	require.Contains(t, ts.learnFrame(snap, 400), "Open prog")
+	lp.btnOpenFile.Click()
+	ts.learnFrame(snap, 400)
+	waitAnalysis(t, ts.ctrl)
+	ts.settle()
+	require.Equal(t, path, ts.ctrl.Snapshot().Analysis.Path)
+	assert.True(t, ts.shell.disasmFront, "the source came in front of the disassembly")
 }
 
 func TestLearnRunTestsOnlyWithTests(t *testing.T) {

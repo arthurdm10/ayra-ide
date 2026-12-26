@@ -42,7 +42,8 @@ type LearnPanel struct {
 	expanded     map[string]bool // packs the user opened or closed, by ID
 	testsPage    learnPage       // the last step on display
 	oldTests     *app.TestRun    // the test run from before that step
-	openedSource bool            // a button opened a file; the main panel must show it
+	openedSource bool            // Show Solution opened a tab; the main panel must show it
+	sourceHidden bool            // the disassembly is in front of the active tab
 
 	btnBackToFolder widget.Clickable
 	btnGAS          widget.Clickable
@@ -215,17 +216,23 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 	}
 
 	var rows []layout.Widget
-	if ts.ReturnTo != "" {
-		retLabel := "Back to " + ts.ReturnTo
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnBackToFolder, retLabel, p.Accent, false)
-			})
-		})
-	}
+	// One row for both: the way back can appear while a lesson is open, and must
+	// not move the rows below it to other places in the list.
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return lp.layoutSyntaxChoice(gtx, th, ts.Syntax)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if ts.ReturnTo == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = 0
+					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnBackToFolder, "Back to "+ts.ReturnTo, p.Accent, false)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return lp.layoutSyntaxChoice(gtx, th, ts.Syntax)
+			}),
+		)
 	})
 	for len(lp.packBtns) < len(ts.Catalog) { // at most one pack per lesson
 		lp.packBtns = append(lp.packBtns, widget.Clickable{})
@@ -476,7 +483,6 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 	}
 	if lp.btnOpenFile.Clicked(gtx) && active.OpenFile != "" {
 		ctrl.LessonOpenFile(active.OpenFile)
-		lp.openedSource = true
 	}
 	if lp.btnReset.Clicked(gtx) {
 		lp.requestReset(ctrl, snap)
@@ -545,7 +551,7 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 			)
 		})
 	})
-	if active.OpenFile != "" && active.OpenFile != snap.ActiveTabID {
+	if active.OpenFile != "" && (active.OpenFile != snap.ActiveTabID || lp.sourceHidden) {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = 0
@@ -780,28 +786,38 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 	}
 
 	// Footer navigation
-	resetLabel, resetArmed := "Reset Lesson", lp.armed == actionReset
-	if resetArmed {
-		resetLabel = "Press again to delete your changes"
-	}
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			// Reset comes first, so that its longer second label does not move it.
-			btns := make([]layout.Widget, 0, 3)
-			btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnReset, resetLabel, p.Danger, resetArmed)
+	if active.Step > 0 || !last {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if active.Step == 0 {
+							return layout.Dimensions{}
+						}
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPrev, "← Prev", p.TextMuted, false)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if last {
+							return layout.Dimensions{}
+						}
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnNext, "Next →", p.Accent, active.Ready)
+					}),
+				)
 			})
-			if active.Step > 0 {
-				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPrev, "← Prev", p.TextMuted, false)
-				})
+		})
+	}
+	// Reset has a row of its own, so that its longer second label neither moves
+	// Prev and Next nor covers the place where they were.
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			label, armed := "Reset Lesson", lp.armed == actionReset
+			if armed {
+				label = "Press again to delete your changes"
 			}
-			if !last {
-				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnNext, "Next →", p.Accent, active.Ready)
-				})
-			}
-			return wrapRow(gtx, gtx.Dp(8), btns)
+			gtx.Constraints.Min.X = 0
+			return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnReset, label, p.Danger, armed)
 		})
 	})
 	if lp.revealReset {
