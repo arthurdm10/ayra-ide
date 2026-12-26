@@ -6,14 +6,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/tutorial"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -655,4 +658,87 @@ func TestLearnRendersEveryStep(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestProseBlockWrapsInlineStyles(t *testing.T) {
+	ts := newTestShell(t, nil)
+	long := "a_very_long_label_that_can_not_break_anywhere_at_all_in_a_narrow_panel"
+	layoutAt := func(w int, spans ...tutorial.InlineSpan) (layout.Dimensions, []string) {
+		ts.ops.Reset()
+		gtx := newTestLayoutContext(&ts.ops, &ts.router, w, 4000)
+		gtx.Constraints.Min = image.Point{}
+		dims := layoutBodyBlock(gtx, ts.shell.th, tutorial.Block{Spans: spans})
+		ts.router.Frame(&ts.ops)
+		return dims, labels(&ts.router)
+	}
+	mixed := []tutorial.InlineSpan{{Text: "Put it in "}, {Text: "rax", Code: true}, {Text: ", then "}, {Text: "run", Bold: true}, {Text: " it."}}
+
+	wide, words := layoutAt(2000, mixed...)
+	assert.Equal(t, []string{"Put", "it", "in", "rax", ",", "then", "run", "it."}, words)
+	narrow, _ := layoutAt(80, mixed...)
+	assert.LessOrEqual(t, narrow.Size.X, 80)
+	assert.Greater(t, narrow.Size.Y, 2*wide.Size.Y, "a narrow panel wraps")
+
+	spaced, _ := layoutAt(2000, tutorial.InlineSpan{Text: "a b"})
+	assert.InDelta(t, spaced.Size.Y, wide.Size.Y, 3, "mixed fonts stay on one line")
+
+	broken, _ := layoutAt(200, tutorial.InlineSpan{Text: long, Code: true}, tutorial.InlineSpan{Text: ", done"})
+	assert.LessOrEqual(t, broken.Size.X, 200)
+	assert.Greater(t, broken.Size.Y, 2*wide.Size.Y, "a word wider than the panel breaks")
+
+	item, words := layoutAt(2000, tutorial.InlineSpan{Text: "• ", Bullet: true}, tutorial.InlineSpan{Text: "one"})
+	assert.Contains(t, words, "•")
+	assert.InDelta(t, wide.Size.Y, item.Size.Y, 3, "the bullet shares the line")
+}
+
+// A code span wraps at its spaces, so what is glued to its last word stays
+// with that word.
+func TestProseCodeSpanKeepsItsComma(t *testing.T) {
+	for _, scale := range []float32{1, 1.5} {
+		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
+		for width := 180; width <= 480; width += 8 {
+			ts.ops.Reset()
+			gtx := newTestLayoutContext(&ts.ops, &ts.router, width, 4000)
+			gtx.Constraints.Min = image.Point{}
+			gtx.Metric = uitheme.ScaleMetric(gtx.Metric, ts.shell.th.UIScale) // as the shell does
+			layoutBodyBlock(gtx, ts.shell.th, tutorial.Block{Spans: []tutorial.InlineSpan{
+				{Text: "Load it with "}, {Text: "mov rax, qword ptr [rbp-8]", Code: true}, {Text: ", then run."},
+			}})
+			ts.router.Frame(&ts.ops)
+
+			var last, comma image.Rectangle
+			for _, n := range ts.router.AppendSemantics(nil) {
+				if strings.HasSuffix(n.Desc.Label, "[rbp-8]") {
+					last = n.Desc.Bounds
+				}
+				if n.Desc.Label == "," {
+					comma = n.Desc.Bounds
+				}
+			}
+			require.False(t, last.Empty() || comma.Empty(), "both words drawn at %d px", width)
+			// A label's area starts at its top left but is as large as its
+			// constraints, so only the tops tell the lines apart.
+			assert.InDelta(t, last.Min.Y, comma.Min.Y, 12, "scale %v, %d px: the comma left the line of [rbp-8]", scale, width)
+		}
+	}
+}
+
+func TestProseLayoutDoesNotAllocate(t *testing.T) {
+	if raceEnabled() {
+		t.Log("not measured: the race detector changes allocation counts")
+		return
+	}
+	ts := newTestShell(t, nil)
+	spans := []tutorial.InlineSpan{
+		{Text: "• ", Bullet: true}, {Text: "Put the value in "}, {Text: "mov rax, 60", Code: true},
+		{Text: ", then "}, {Text: "press Run", Bold: true}, {Text: " to see it."},
+	}
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 240, 4000)
+	frame := func() {
+		ts.ops.Reset()
+		layoutProse(gtx, ts.shell.th, spans)
+	}
+	frame()
+	frame()
+	assert.Zero(t, testing.AllocsPerRun(50, frame))
 }

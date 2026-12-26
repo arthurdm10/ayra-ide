@@ -521,8 +521,9 @@ func isCleanRelative(p string) bool {
 	return true
 }
 
-// parseBodyBlocks splits a page into paragraphs and code blocks as syntax
-// reads it. A code block that differs between syntaxes is written twice: a
+// parseBodyBlocks splits a page into paragraphs, list items and code blocks
+// as syntax reads it. A line starting "- " is an item, which indented lines
+// continue. A code block that differs between syntaxes is written twice: a
 // fence tagged gas directly followed by one tagged nasm in the same language.
 // Only the one for syntax is kept, and an empty one leaves no block. A tagged
 // fence without its partner is an error, so one syntax cannot lose an example
@@ -535,14 +536,29 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 	var blocks []taggedBlock
 	var para, code []string
 	var lang, tag, open string
-	inCode := false
+	inCode, inItem := false, false
 
 	flushPara := func() {
 		if len(para) == 0 {
 			return
 		}
-		blocks = append(blocks, taggedBlock{Block: Block{Text: strings.Join(para, " ")}})
-		para = nil
+		b := Block{Text: strings.Join(para, " ")}
+		b.Spans = parseInline(b.Text)
+		if inItem {
+			if b.Spans == nil {
+				b.Spans = []InlineSpan{{Text: b.Text}}
+			}
+			b.Spans = slices.Insert(b.Spans, 0, InlineSpan{Text: "• ", Bullet: true})
+		}
+		if b.Spans != nil {
+			var plain strings.Builder
+			for _, span := range b.Spans {
+				plain.WriteString(span.Text)
+			}
+			b.Text = plain.String()
+		}
+		blocks = append(blocks, taggedBlock{Block: b})
+		para, inItem = nil, false
 	}
 	flushCode := func() {
 		blocks = append(blocks, taggedBlock{Block: Block{Code: true, Lang: lang, Text: strings.Join(code, "\n")}, tag: tag})
@@ -590,9 +606,17 @@ func parseBodyBlocks(md, syntax string) ([]Block, error) {
 			code = append(code, raw)
 			continue
 		}
-		if trimmed == "" {
+		// A lone "-" is an item whose text belongs to the other syntax.
+		if trimmed == "" || trimmed == "-" {
 			flushPara()
 			continue
+		}
+		if item, ok := strings.CutPrefix(trimmed, "- "); ok {
+			flushPara()
+			inItem = true
+			trimmed = strings.TrimSpace(item)
+		} else if inItem && raw[0] != ' ' && raw[0] != '\t' {
+			flushPara()
 		}
 		para = append(para, trimmed)
 	}
