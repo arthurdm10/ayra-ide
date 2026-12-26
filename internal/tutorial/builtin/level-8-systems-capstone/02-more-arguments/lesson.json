@@ -1,0 +1,255 @@
+{
+  "id": "more-arguments",
+  "title": "More than six arguments",
+  "summary": "Pass the seventh and eighth argument on the stack, and return two values at once.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "stack-arguments",
+      "title": "When the registers run out",
+      "body_file": "steps/01-stack-arguments.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@seventh"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@removed"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "seventh",
+      "title": "Look above rbp",
+      "body_file": "steps/02-seventh.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@seventh"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@return"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "seventh",
+          "label": "Predict what [rbp + 16] holds",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@seventh"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@seventh-loaded"
+            },
+            "prompt": "What will rax hold after this load from [rbp + 16]?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 70, the seventh argument. It was pushed last, so it is the closest to the return address.",
+            "wrong_explain": {
+              "80": "80 was pushed first, so it is further away from rbp, at [rbp + 24]. [rbp + 16] holds 70.",
+              "60": "60 is the sixth argument, and that one is in r9. The first one on the stack is the seventh, 70."
+            }
+          }
+        },
+        {
+          "id": "left-behind",
+          "label": "Predict the top of the stack after the ret",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@return"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@returned"
+            },
+            "prompt": "Which number will be on top of the stack, at [rsp], after this ret?",
+            "answer": "value",
+            "expr": "*(long *)$rsp",
+            "explain": "It is 70. The ret took the return address, and the arguments are still there. The add after the call removes them.",
+            "wrong_explain": {
+              "80": "80 was pushed before 70, so it is one place further, at [rsp + 8]. On top is 70.",
+              "0": "The ret removes only the return address, so the arguments are still on the stack, with 70 on top."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "main pushes 80 and then 70. Which of the two ends up closer to the return address?",
+        "ret takes 8 bytes from the stack, the return address. What was pushed just before that?"
+      ]
+    },
+    {
+      "id": "two-results",
+      "title": "Two results, one extra push",
+      "body_file": "steps/03-two-results.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@return"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@pad"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@one-push"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "second-result",
+          "label": "Predict the second result",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@return"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@returned"
+            },
+            "prompt": "What will rdx hold when totals has returned to main?",
+            "answer": "value",
+            "expr": "$rdx",
+            "explain": "rdx is 200: 20 + 40 + 60 + 80. It is the second half of the pair.",
+            "wrong_explain": {
+              "30": "rdx held 30 when totals was called, as its third argument. totals has put the second result there since: 200.",
+              "160": "160 is the first half, in rax. rdx holds the second half, 20 + 40 + 60 + 80 = 200."
+            }
+          }
+        },
+        {
+          "id": "pad",
+          "label": "Predict rsp modulo 16 after the sub",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@pad"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@one-push"
+            },
+            "prompt": "rsp is a multiple of 16 now. What will rsp modulo 16 be after this sub?",
+            "answer": "value",
+            "expr": "(long)$rsp % 16",
+            "explain": "It is 8, so a call right after the sub would be wrong. The push takes 8 more, and then rsp is a multiple of 16 again.",
+            "wrong_explain": {
+              "0": "The sub takes 8 bytes, so the remainder is 8. It becomes 0 after the push, which takes the other 8."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "totals adds the second, fourth, sixth and eighth argument in rdx.",
+        "Only the sub runs. The push comes after it."
+      ]
+    },
+    {
+      "id": "crash",
+      "title": "One argument on the stack",
+      "body_file": "steps/04-crash.md",
+      "highlights": [
+        {
+          "marker": "@push-height"
+        },
+        {
+          "marker": "@print-call"
+        },
+        {
+          "marker": "@clean-up"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "print-aligned",
+          "label": "Reach the call of printf in report with rsp a multiple of 16",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@print-call"
+            },
+            "expr": "(long)$rsp % 16 == 0"
+          }
+        }
+      ],
+      "hints": [
+        "The previous page shows a call with one argument on the stack.",
+        "Put sub rsp, 8 on its own line directly above the push tagged @push-height.",
+        "The line tagged @clean-up has to give back 16 bytes now: 8 for the argument and 8 for the sub."
+      ]
+    },
+    {
+      "id": "overlap",
+      "title": "Where two windows meet",
+      "body_file": "steps/05-overlap.md",
+      "highlights": [
+        {
+          "marker": "@overlap"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: windows that overlap, touch and miss each other",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Work out the right and bottom edges first. For the second window, load [rbp + 16] into r10 and add r8, then load [rbp + 24] into r11 and add r9.",
+        "For the smaller of two edges: cmp r10, rdx and then cmovg r10, rdx. For the larger of two corners: cmp rdi, r8 and then cmovl rdi, r8.",
+        "After each sub, jle to a label that sets rax and rdx to 0. Both ways out need pop rbp before the ret."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "Arguments on the stack and their order, stack alignment at a call, and the registers for a returned struct."
+    },
+    {
+      "title": "printf(3): formatted output conversion",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/printf.3.html",
+      "archived": "https://web.archive.org/web/20261224082810/https://man7.org/linux/man-pages/man3/printf.3.html",
+      "license": "GPL-2.0-or-later",
+      "accessed": "2026-12-25",
+      "used_for": "The format letters d and f, the length l and the percent sign."
+    },
+    {
+      "title": "scanf(3): input format conversion",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/scanf.3.html",
+      "archived": "https://web.archive.org/web/20261224082841/https://man7.org/linux/man-pages/man3/scanf.3.html",
+      "license": "BSD 4-Clause, University of California (stated in the page source)",
+      "accessed": "2026-12-25",
+      "used_for": "Reading four numbers and the result of scanf."
+    }
+  ]
+}
