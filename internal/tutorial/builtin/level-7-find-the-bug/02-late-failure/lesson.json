@@ -42,6 +42,7 @@
         {
           "id": "first-break",
           "label": "The debugger is paused on the line tagged @tally with r13 above r14",
+          "optional": true,
           "check": {
             "kind": "stopped_expr",
             "expr": "$r13 > $r14",

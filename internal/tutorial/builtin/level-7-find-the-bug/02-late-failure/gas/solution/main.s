@@ -14,7 +14,7 @@ _start:
     GET_DEC rbx                     # the number of events
     lea rsi, [rip + changes]
     xor r12d, r12d                  # the event
-    xor r13d, r13d                  # visitors inside now: never above 255
+    xor r13d, r13d                  # visitors inside now
     xor r14d, r14d                  # the most inside so far
 next_event:
     cmp r12, rbx
