@@ -389,3 +389,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** every custom theme file is read for its name when Settings opens and again when the theme list opens, not on every frame.
 - **Ceiling:** many or large theme files, or a slow disk, delay that one frame.
 - **Upgrade path:** scan the themes directory in a goroutine and publish the list through `internal/app`, as the font scan does.
+
+## Rec stops at instructions GDB cannot record
+
+- **Where:** `internal/debug` (Rec uses GDB's `record full`), `internal/toolchain/io64`.
+- **What was found (tutorial waves, lesson "Trace the crash"):** `record full` refuses `lahf`, which the `io64` macros use, so with **Rec** on, Continue stops inside the first macro without a message. A write to an invalid address also stops without reporting SIGSEGV while recording; an invalid read does report it.
+- **Ceiling:** programs that use `io64` cannot be stepped backward past a macro. The lesson does its own number input and output, and crashes on a read.
+- **Upgrade path:** show GDB's reason in the Console when a recorded run stops early. The macros use `lahf` because stepping over `pushfq` leaves the trap flag set, so replacing it needs another way to keep the flags.

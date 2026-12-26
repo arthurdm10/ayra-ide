@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "find-the-bug",
+  "title": "Find the bug",
+  "lessons": [
+    "01-silent-overwrite",
+    "02-late-failure",
+    "03-trace-the-crash",
+    "04-lost-across-call",
+    "05-compiled-mystery"
+  ]
+}

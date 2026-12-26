@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Find the bug**, an eighth lesson pack in the Learn tab: "A total that comes out wrong" (watchpoints), "Right on short days" (conditional breakpoints and the Trace Table), "Trace the crash" (stepping backward), "Lost across a call" (the ABI checker) and "Compiled mystery" (a program without its source).
+- First steps introduces **Run Through This Line**, instruction hover and the scratchpad.
 - Learn tab navigation: collapsible packs with completed counts, **Continue** above the lesson list, a button for each step, **Lesson completed** and **Next Lesson** on the last step, and **Open `<file>`** on steps that use another file. See [docs/tutorials.md](docs/tutorials.md).
 - Lessons explain common wrong predictions, and every teaching lesson ends with a recap of what you learned.
 - **NASM versions of all 48 lessons.** The **Assembler** buttons above the lesson list switch between GAS and NASM, and the choice is remembered. Programs, solutions, hints and pages follow it, and each version keeps its own progress.
