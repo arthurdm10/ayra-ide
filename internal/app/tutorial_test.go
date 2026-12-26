@@ -852,3 +852,130 @@ func TestPredictionAskOnStepOpen(t *testing.T) {
 	require.Equal(t, "predict-mov", p.ObjectiveID, "opening step while paused on @mov gave Prediction")
 	require.Equal(t, PredictionAsk, p.State, "opening step while paused on @mov gave Prediction")
 }
+
+// lessonViewFor builds the view of a hand-made catalog's lesson at index active,
+// so the view's fields can be checked without depending on the embedded packs.
+func lessonViewFor(lessons []tutorial.Lesson, active int, syntax string, lp tutorial.LessonProgress) *LessonView {
+	l := lessons[active]
+	var v *tutorial.Variant
+	for i := range l.Variants {
+		if l.Variants[i].Syntax == syntax {
+			v = &l.Variants[i]
+		}
+	}
+	l.Steps = v.Steps
+	c := &Controller{
+		tutorialLoaded: true,
+		lessons:        lessons,
+		activeLesson:   &l,
+		activeSyntax:   syntax,
+		activeVariant:  v,
+		progress:       tutorial.Progress{Lessons: map[string]tutorial.LessonProgress{tutorial.Key(l, syntax): lp}},
+	}
+	c.rebuildTutorialStateLocked()
+	return c.tutorialState.Active
+}
+
+func fakeLesson(packID, id string, step tutorial.Step, syntaxes ...string) tutorial.Lesson {
+	l := tutorial.Lesson{PackID: packID, ID: id, Title: "Title " + id}
+	for _, s := range syntaxes {
+		l.Variants = append(l.Variants, tutorial.Variant{Syntax: s, EntryFile: "main.s", Steps: []tutorial.Step{step}})
+	}
+	return l
+}
+
+func TestLessonViewNextLesson(t *testing.T) {
+	lessons := []tutorial.Lesson{
+		fakeLesson("a", "one", tutorial.Step{}, "gas", "nasm"),
+		fakeLesson("b", "two", tutorial.Step{}, "gas", "nasm"),
+		fakeLesson("b", "three", tutorial.Step{}, "gas"),
+	}
+	tests := []struct {
+		name   string
+		active int
+		syntax string
+		want   *LessonLink
+	}{
+		{"across packs keeps syntax", 0, "nasm", &LessonLink{PackID: "b", ID: "two", Title: "Title two", Syntax: "nasm"}},
+		{"missing variant", 1, "nasm", &LessonLink{PackID: "b", ID: "three", Title: "Title three", Syntax: "gas"}},
+		{"last lesson", 2, "gas", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := lessonViewFor(lessons, tc.active, tc.syntax, tutorial.LessonProgress{})
+			require.NotNil(t, v)
+			assert.Equal(t, tc.want, v.NextLesson)
+		})
+	}
+}
+
+func TestLessonViewStepFields(t *testing.T) {
+	highlights := []tutorial.Anchor{{}, {File: "main.s"}, {File: "lib.s"}, {File: "other.s"}}
+	tests := []struct {
+		name     string
+		step     tutorial.Step
+		openFile string
+		hasTest  bool
+	}{
+		{"nothing", tutorial.Step{}, "", false},
+		{"only the entry file", tutorial.Step{Highlights: highlights[:2]}, "", false},
+		{"highlight fallback", tutorial.Step{Highlights: highlights}, "lib.s", false},
+		{"open_file wins", tutorial.Step{OpenFile: "explore.s", Highlights: highlights}, "explore.s", false},
+		{"tests objective", tutorial.Step{Objectives: []tutorial.Objective{{ID: "t", Check: tutorial.Check{Kind: "tests_pass"}}}}, "", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := lessonViewFor([]tutorial.Lesson{fakeLesson("a", "one", tc.step, "gas")}, 0, "gas", tutorial.LessonProgress{})
+			require.NotNil(t, v)
+			assert.Equal(t, tc.openFile, v.OpenFile)
+			assert.Equal(t, tc.hasTest, v.HasTestObjective)
+			assert.False(t, v.Completed)
+		})
+	}
+}
+
+func TestLessonViewCompletedAndExplain(t *testing.T) {
+	check := tutorial.Check{Kind: "predict", Explain: "why", WrongExplain: map[string]string{"2": "not two"}}
+	step := tutorial.Step{ID: "s", Objectives: []tutorial.Objective{{ID: "o", Check: check}}}
+	lessons := []tutorial.Lesson{fakeLesson("a", "one", step, "gas")}
+	tests := []struct {
+		name string
+		pred tutorial.Prediction
+		want string
+	}{
+		{"known wrong answer", tutorial.Prediction{Answer: "2"}, "not two"},
+		{"other wrong answer", tutorial.Prediction{Answer: "3"}, "why"},
+		{"right", tutorial.Prediction{Answer: "2", Right: true}, "why"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := lessonViewFor(lessons, 0, "gas", tutorial.LessonProgress{
+				Completed:   true,
+				Predictions: map[string]tutorial.Prediction{"s/o": tc.pred},
+			})
+			require.NotNil(t, v)
+			assert.True(t, v.Completed)
+			require.Len(t, v.Objectives, 1)
+			assert.Equal(t, tc.want, v.Objectives[0].Explain)
+		})
+	}
+}
+
+func TestLessonOpenFile(t *testing.T) {
+	dir := t.TempDir()
+	ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "progress.json"), 0, &fakeDebugEngine{available: true})
+	before := startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
+	require.NoError(t, os.WriteFile(filepath.Join(before.WorkspaceRoot, "extra.s"), []byte("nop\n"), 0o644))
+
+	ctrl.LessonOpenFile("extra.s")
+	s := ctrl.Snapshot()
+	assert.Equal(t, "extra.s", s.ActiveRelPath)
+	assert.Equal(t, s.ActiveTabID, s.Reveal.DocID)
+	assert.Greater(t, s.Reveal.Seq, before.Reveal.Seq, "the UI brings the source to the front on a new Reveal")
+
+	ctrl.LessonOpenFile("../outside.s")
+	after := ctrl.Snapshot()
+	assert.Equal(t, "extra.s", after.ActiveRelPath)
+	assert.Equal(t, s.Reveal.Seq, after.Reveal.Seq)
+	assert.Contains(t, strings.Join(after.Logs, "\n"), "../outside.s")
+}
