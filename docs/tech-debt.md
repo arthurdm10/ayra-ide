@@ -396,3 +396,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was found (tutorial waves, lesson "Trace the crash"):** `record full` refuses `lahf`, which the `io64` macros use, so with **Rec** on, Continue stops inside the first macro without a message. A write to an invalid address also stops without reporting SIGSEGV while recording; an invalid read does report it.
 - **Ceiling:** programs that use `io64` cannot be stepped backward past a macro. The lesson does its own number input and output, and crashes on a read.
 - **Upgrade path:** show GDB's reason in the Console when a recorded run stops early. The macros use `lahf` because stepping over `pushfq` leaves the trap flag set, so replacing it needs another way to keep the flags.
+
+## Formatted lesson text is read word by word
+
+- **Where:** `internal/ui/panels/learn.go` (`layoutProse`).
+- **What was done (tutorial waves, inline prose):** a paragraph with `code` or **bold** is laid out as one Gio label per word, because a label has a single font. Plain paragraphs are still one label.
+- **Ceiling:** assistive tools get the words of such a paragraph as separate labels. Gio offers no way to hide or merge the label that `widget.Label` adds for itself.
+- **Upgrade path:** shape the text and paint the glyphs in `layoutProse`, and add one semantic label for the block.

@@ -7,11 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Systems and a capstone**, a ninth lesson pack in the Learn tab: "Memory on request" (`mmap` and `malloc`), "More than six arguments", "Past the end of a buffer", "Copy and fill with rep", a small `wc` built in four steps, and a program split into several files.
+- Lesson pages can format `code`, **bold** text and lists.
 - **Find the bug**, an eighth lesson pack in the Learn tab: "A total that comes out wrong" (watchpoints), "Right on short days" (conditional breakpoints and the Trace Table), "Trace the crash" (stepping backward), "Lost across a call" (the ABI checker) and "Compiled mystery" (a program without its source).
 - First steps introduces **Run Through This Line**, instruction hover and the scratchpad.
 - Learn tab navigation: collapsible packs with completed counts, **Continue** above the lesson list, a button for each step, **Lesson completed** and **Next Lesson** on the last step, and **Open `<file>`** on steps that use another file. See [docs/tutorials.md](docs/tutorials.md).
 - Lessons explain common wrong predictions, and every teaching lesson ends with a recap of what you learned.
-- **NASM versions of all 48 lessons.** The **Assembler** buttons above the lesson list switch between GAS and NASM, and the choice is remembered. Programs, solutions, hints and pages follow it, and each version keeps its own progress.
+- **NASM versions of all lessons.** The **Assembler** buttons above the lesson list switch between GAS and NASM, and the choice is remembered. Programs, solutions, hints and pages follow it, and each version keeps its own progress.
 - **Floating point and SIMD**, a seventh lesson pack in the Learn tab: "Numbers with a fraction", "Comparing decimals", "Four numbers at once" and "Comparing 16 bytes", then practice exercises on darts, ages on other planets and the Hamming distance of two DNA strands.
 - **Reading compiled code**, a sixth lesson pack in the Learn tab: "One function, two versions", "AT&T syntax", "Hidden branches" and "Division without div", then three puzzles in which you find the input that a compiled function accepts.
 - **Talking to Linux**, a fifth lesson pack in the Learn tab: "When a call fails", "Reading input", "Files" and "Program arguments", then three practice exercises adapted from Exercism: Two-fer, a rotational cipher and run-length encoding.
