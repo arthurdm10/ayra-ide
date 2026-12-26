@@ -1,0 +1,250 @@
+{
+  "id": "string-ops",
+  "title": "Copy and fill with rep",
+  "summary": "Copy and fill memory with rep movsb and rep stosb, then use both to print a text in a field of fixed width.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "one-instruction",
+      "title": "A loop in one instruction",
+      "body_file": "steps/01-one-instruction.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@movsb"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@stosb"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "registers-after",
+      "title": "Where the registers end up",
+      "body_file": "steps/02-registers-after.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@movsb"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@stosb"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@stosb-again"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "rdi-after",
+          "label": "Predict where rdi ends up",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@copy"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@copied"
+            },
+            "prompt": "rdi is the address of target now. How many bytes higher will it be after rep movsb has copied 5 bytes?",
+            "answer": "value",
+            "expr": "(long)$rdi - (long)&target",
+            "explain": "rdi is 5 higher. It grows by 1 for each of the five bytes, so it ends on the byte after the last one written. The next rep stosb can go on from there without loading rdi again.",
+            "wrong_explain": {
+              "4": "target + 4 is where the last byte goes. rdi grows by 1 after that byte too, so it ends 5 higher.",
+              "0": "rep movsb changes the registers it uses. rdi grows by 1 for each byte, so it ends 5 higher."
+            }
+          }
+        },
+        {
+          "id": "rcx-after",
+          "label": "Predict rcx after the fill",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@copied"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@filled"
+            },
+            "prompt": "The next two lines set rcx to 3 and run rep stosb. What will rcx hold after that?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is 0. Each repetition subtracts 1, and rep stops when nothing is left.",
+            "wrong_explain": {
+              "3": "rcx is not only read. Each repetition subtracts 1 from it, so it is 0 at the end. If you need the length later, keep a copy in another register."
+            }
+          }
+        },
+        {
+          "id": "zero-count",
+          "label": "Predict how much is written with rcx = 0",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@filled"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@compare"
+            },
+            "prompt": "rdi is 8 bytes past target now. After mov rcx, 0 comes another rep stosb. How many bytes will it write?",
+            "answer": "value",
+            "expr": "(long)$rdi - (long)&target - 8",
+            "explain": "It writes 0 bytes. rep looks at rcx before the first repetition, so with 0 it does nothing and rdi stays where it is.",
+            "wrong_explain": {
+              "1": "That would be right for a loop that tests at its end. rep looks at rcx before the first repetition, so with 0 in rcx it writes nothing."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "rep movsb adds 1 to rsi and rdi for each byte and subtracts 1 from rcx.",
+        "rep checks rcx first and then does the work, like a while loop in C."
+      ]
+    },
+    {
+      "id": "count",
+      "title": "Count the instructions",
+      "body_file": "steps/03-count.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@movsb"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@first"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@last"
+        }
+      ],
+      "focus_target": "disasm",
+      "objectives": [
+        {
+          "id": "loop-count",
+          "label": "Predict how many instructions the loop runs",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@count"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@done"
+            },
+            "prompt": "The loop from @first to @last is six instructions long. How many instructions will the CPU run in it to copy 5 bytes?",
+            "answer": "value",
+            "expr": "6 * ((long)$rsi - (long)&source)",
+            "explain": "It runs 30 instructions, six for each of the five bytes. The last jne counts as well, although it does not jump. For 1000 bytes it would be 6000 instructions, against one rep movsb.",
+            "wrong_explain": {
+              "6": "Six is the number of lines. The loop goes through them once for each of the five bytes, so the CPU runs 30.",
+              "29": "The last jne does not jump, but the CPU still runs it. Five trips of six instructions make 30."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Count the lines from @first to @last, then count the trips.",
+        "The loop copies one byte on each trip."
+      ]
+    },
+    {
+      "id": "field",
+      "title": "A field of ten characters",
+      "body_file": "steps/04-field.md",
+      "open_file": "main.s",
+      "highlights": [
+        {
+          "marker": "@fill"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "uses-movsb",
+          "label": "Use movsb to copy the text",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "movsb"
+          }
+        },
+        {
+          "id": "uses-stosb",
+          "label": "Use stosb to write the dots",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "stosb"
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Run Tests passes: short, exact and long texts",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Get the length into rcx and cut it to 10 there. Then subtract it from 10 in another register.",
+        "After rep movsb, rdi is already where the first dot goes. Only rcx and al need new values.",
+        "The order is: mov rcx, rdx, then cut rcx to 10, then mov rdx, 10 and sub rdx, rcx, then cld and rep movsb, then mov rcx, rdx and mov al, '.' and rep stosb."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "REP/REPE/REPZ/REPNE/REPNZ: Repeat String Operation Prefix (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/rep:repe:repz:repne:repnz",
+      "archived": "https://web.archive.org/web/20261019220756/https://www.felixcloutier.com/x86/rep:repe:repz:repne:repnz",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "How rep counts with rcx and what it does when rcx is 0."
+    },
+    {
+      "title": "MOVS/MOVSB/MOVSW/MOVSD/MOVSQ: Move Data From String to String (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/movs:movsb:movsw:movsd:movsq",
+      "archived": "https://web.archive.org/web/20260724133814/https://www.felixcloutier.com/x86/movs:movsb:movsw:movsd:movsq",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Which registers movsb uses and how DF sets the direction."
+    },
+    {
+      "title": "STOS/STOSB/STOSW/STOSD/STOSQ: Store String (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/stos:stosb:stosw:stosd:stosq",
+      "archived": "https://web.archive.org/web/20261204214047/https://www.felixcloutier.com/x86/stos:stosb:stosw:stosd:stosq",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Which registers stosb uses."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "That DF must be 0 when a function is called and when it returns."
+    }
+  ]
+}
