@@ -1,0 +1,10 @@
+{
+  "assembler": "gas",
+  "entry_file": "main.s",
+  "args": [
+    "poem.txt",
+    "missing.txt",
+    ".",
+    "-"
+  ]
+}

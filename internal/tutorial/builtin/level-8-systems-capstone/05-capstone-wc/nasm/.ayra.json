@@ -1,0 +1,10 @@
+{
+  "assembler": "nasm",
+  "entry_file": "main.asm",
+  "args": [
+    "poem.txt",
+    "missing.txt",
+    ".",
+    "-"
+  ]
+}

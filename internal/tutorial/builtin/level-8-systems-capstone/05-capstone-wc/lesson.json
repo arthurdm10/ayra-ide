@@ -1,0 +1,226 @@
+{
+  "id": "capstone-wc",
+  "title": "Build a small wc",
+  "summary": "Write a program that counts the lines, words and bytes of files.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "open",
+      "title": "Open what the arguments name",
+      "body_file": "steps/01-open.md",
+      "highlights": [
+        {
+          "marker": "@opened"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "opened",
+          "label": "Reach @opened with descriptor 3 for poem.txt",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@opened"
+            },
+            "expr": "$rax == 3 && *(char *)$r12 == 'p'"
+          }
+        },
+        {
+          "id": "missing",
+          "label": "Reach @opened with -2 for missing.txt",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@opened"
+            },
+            "expr": "$rax == -2 && *(char *)$r12 == 'm'"
+          }
+        },
+        {
+          "id": "closed",
+          "label": "Reach @opened with descriptor 3 again for the folder",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@opened"
+            },
+            "expr": "$rax == 3 && *(char *)$r12 == '.'"
+          }
+        }
+      ],
+      "hints": [
+        "open_input gets the address of the path in rdi, and open wants it there too. The number of open is 2, and rsi is 0 for reading.",
+        "Compare {{gas:byte ptr}}{{nasm:byte}} [rdi] with '-' and {{gas:byte ptr}}{{nasm:byte}} [rdi + 1] with 0. If both are equal, return 0 in rax. Otherwise use open.",
+        "In count_file the descriptor is in rbx. After cmp rbx, 0 use jl cannot_read. The number of close is 3, and it takes the descriptor in rdi."
+      ]
+    },
+    {
+      "id": "count",
+      "title": "Read and count",
+      "body_file": "steps/02-count.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@first"
+        },
+        {
+          "marker": "@counted"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "two-pieces",
+          "label": "Predict the number of words",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@first"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@total"
+            },
+            "prompt": "The text is: the harbour. The first piece has 8 bytes and the second has 3. What will rbx hold at @total?",
+            "answer": "value",
+            "expr": "$rbx",
+            "explain": "rbx is 3. The first piece ends inside the word harbour. count_words starts the second piece with r8 = 0, as if a new word began there, and counts harbour twice.",
+            "wrong_explain": {
+              "2": "2 is how many words the text has, but the program finds 3. The first piece ends inside the word harbour, and count_words sets r8 to 0 at the start of the second, so the rest of harbour counts as a new word.",
+              "1": "1 is what the second call returns. rbx adds up both calls: 2 for the first piece and 1 for the second."
+            }
+          }
+        },
+        {
+          "id": "lines",
+          "label": "Reach @counted with 5 lines for poem.txt",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@counted"
+            },
+            "expr": "*(long *)&lines == 5 && *(char *)$r12 == 'p'"
+          }
+        },
+        {
+          "id": "words",
+          "label": "Reach @counted with 31 words for poem.txt",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@counted"
+            },
+            "expr": "*(long *)&words == 31 && *(char *)$r12 == 'p'"
+          }
+        },
+        {
+          "id": "bytes",
+          "label": "Reach @counted with 156 bytes for poem.txt",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@counted"
+            },
+            "expr": "*(long *)&bytes == 156 && *(char *)$r12 == 'p'"
+          }
+        }
+      ],
+      "hints": [
+        "In explore.s, write down where the first piece ends, and what r8 is at the start of each call.",
+        "If bytes is 64, the loop ran once. If it is 192, you passed 64 to count_piece in place of the result of read.",
+        "If there are too many words, load in_word into a register at the start of count_piece and store it again at the end. To test for 9 to 13, load the byte with movzx, compare it with 9 and use jb, then compare it with 13 and use ja."
+      ]
+    },
+    {
+      "id": "print",
+      "title": "Print the numbers",
+      "body_file": "steps/03-print.md",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for all 14 inputs",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "Move n to rax and keep a copy of end, because you need it for the length. rsi can be p.",
+        "One round: set edx to 0, div by a register that holds 10, add '0' to edx, subtract 1 from rsi, and store dl at [rsi]. Go on while rax is not 0.",
+        "If all tests fail, get the line for poem.txt right first. If only a few fail, their names say what is special about the input. For empty, look at how 0 is printed. For no_final_newline, a word has to be counted where it begins, not where it ends."
+      ]
+    },
+    {
+      "id": "fast",
+      "title": "Sixteen bytes at a time",
+      "body_file": "steps/04-fast.md",
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "compare",
+          "label": "Compare 16 bytes at once with pcmpeqb",
+          "optional": true,
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "pcmpeqb"
+          }
+        },
+        {
+          "id": "mask",
+          "label": "Collect the answers with pmovmskb",
+          "optional": true,
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "pmovmskb"
+          }
+        }
+      ],
+      "hints": [
+        "The count function of the lesson about sixteen bytes has the same shape. Only the character differs.",
+        "To clear the lowest 1 bit: lea edx, [rcx - 1], then and ecx, edx.",
+        "In count_piece, push rdi and rsi before the call and pop them in the opposite order after it. If short_last_piece fails, the blocks go past the bytes that were read."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "wc: word, line, and byte or character count (POSIX.1-2024)",
+      "author": "IEEE and The Open Group",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/utilities/wc.html",
+      "license": "All rights reserved",
+      "accessed": "2026-12-25",
+      "used_for": "The order of the numbers, the line with the total, and the exit code after an error."
+    },
+    {
+      "title": "read(2): read from a file descriptor",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/read.2.html",
+      "archived": "https://web.archive.org/web/20261220133443/https://man7.org/linux/man-pages/man2/read.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "Why read may return fewer bytes than you asked for, and the error for a folder."
+    },
+    {
+      "title": "open(2): open and possibly create a file",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/open.2.html",
+      "archived": "https://web.archive.org/web/20261221143819/https://man7.org/linux/man-pages/man2/open.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "What open returns, and which descriptor it picks."
+    },
+    {
+      "title": "PMOVMSKB: Move Byte Mask (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, extracted from Intel's manual",
+      "url": "https://www.felixcloutier.com/x86/pmovmskb",
+      "archived": "https://web.archive.org/web/20261110114722/https://www.felixcloutier.com/x86/pmovmskb",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "Collecting the highest bit of each byte."
+    }
+  ]
+}
