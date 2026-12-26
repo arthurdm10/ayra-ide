@@ -58,6 +58,8 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 						Source:   entrySrc,
 						WorkDir:  solDir,
 						LinkLibc: proj.LinkLibc,
+
+						IncludePaths: proj.IncludePaths,
 					})
 					if solBR != nil {
 						t.Cleanup(func() { _ = solBR.Cleanup() })
@@ -99,6 +101,8 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 						Source:   string(v.Files[v.EntryFile]),
 						WorkDir:  startDir,
 						LinkLibc: proj.LinkLibc,
+
+						IncludePaths: proj.IncludePaths,
 					})
 					if startBR != nil {
 						t.Cleanup(func() { _ = startBR.Cleanup() })

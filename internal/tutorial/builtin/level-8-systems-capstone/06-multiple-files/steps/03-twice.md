@@ -18,6 +18,6 @@ twice:
 %endif
 ```
 
-Press Ctrl+S. The assembler reads included files from disk, so an edit in one that you have not saved is not part of the build. Then click the `explore.s` tab and press Ctrl+F5. Both include lines are still there, but the second one now adds nothing.
+Press Ctrl+S. The assembler reads included files from disk, so an edit in one that you have not saved is not part of the build. Then click the `explore.s` tab and press Ctrl+F5. Both include lines are still there, but the second one now adds nothing: the Console ends with exit code 10, as with one include.
 
-The IDE's `{{gas:io64.s}}{{nasm:io64.inc}}` has such a guard, and so do `lib/input.inc` and `lib/stats.inc`. That is why `main.s` and `lib/input.inc` can both include `{{gas:io64.s}}{{nasm:io64.inc}}`.
+The IDE's `{{gas:io64.s}}{{nasm:io64.inc}}` has such a guard, and so does `lib/input.inc`. That is why `main.s` and `lib/input.inc` can both include `{{gas:io64.s}}{{nasm:io64.inc}}`.
