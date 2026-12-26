@@ -50,7 +50,7 @@
       "hints": [
         "The code has only small letters, and mystery's length check counts the newline as well.",
         "If the first letter is right and later ones are not, check whether you subtracted the position, and whether you did it before the xor.",
-        "The first letter of the string is f, 0x66. Its position is 0, and 0x66 xor 5 is 0x63, which is c. Do the same for the other seven."
+        "The first letter of the string is f, 0x66. Its position is 0, and 0x66 xor 5 is 0x63, which is c. For each of the other seven, subtract its position first, then xor with 5."
       ]
     }
   ],

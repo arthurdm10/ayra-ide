@@ -16,7 +16,7 @@ Answer these questions, in this order:
 
 For the first one, look at the instructions before the call. The system call read returns how many bytes it has read, and the newline from Enter is one of them.
 
-You can also watch it work. Click in the first column of the listing, next to the cmp in the loop that reads from memory, to set a breakpoint there. Press Debug Binary, and Run when Ayra IDE asks. This runs the file. You can say yes here because mystery only reads and prints. Be careful with files from strangers, because nothing isolates them from your own files.
+You can also watch it work. Go back to Listing and click in the first column of the listing, next to the cmp in the loop that reads from memory, to set a breakpoint there. Press Debug Binary, and Run when Ayra IDE asks. This runs the file. You can say yes here because mystery only reads and prints. Be careful with files from strangers, because nothing isolates them from your own files.
 
 The program stops at its first instruction. Press F5, type a line in Program Input under the Console, and press Enter. If the breakpoint is hit, look at rax and rcx in the Registers panel. If it is not hit, question 2 has the reason.
 
