@@ -25,6 +25,7 @@
       "id": "memory",
       "title": "Addresses in brackets",
       "body_file": "steps/02-memory.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "What will eax hold after this line?",
             "answer": "value",
             "expr": "$eax",
-            "explain": "eax is 40. The address is list + 1 * 4 + 4, which is 8 bytes into the list, so it is the third item."
+            "explain": "eax is 40. The address is list + 1 * 4 + 4, which is 8 bytes into the list, so it is the third item.",
+            "wrong_explain": {
+              "25": "25 is the item 4 bytes into the list, at list + 1 * 4. The extra 4 in the address is added too, so the line reads 8 bytes into the list, where 40 is."
+            }
           }
         },
         {

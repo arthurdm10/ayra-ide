@@ -21,6 +21,7 @@
       "id": "convert",
       "title": "Whole part and bits",
       "body_file": "steps/02-convert.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -49,7 +50,10 @@
             "prompt": "What will rax hold after this line?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 2. cvttsd2si cuts the fraction off and does not round. cvtsd2si, two lines down, gives 3."
+            "explain": "rax is 2. cvttsd2si cuts the fraction off and does not round. cvtsd2si, two lines down, gives 3.",
+            "wrong_explain": {
+              "3": "3 is 2.9 rounded to the nearest integer, which is what cvtsd2si does. This line is cvttsd2si, with a second t for truncate: it cuts the fraction off and leaves 2."
+            }
           }
         },
         {

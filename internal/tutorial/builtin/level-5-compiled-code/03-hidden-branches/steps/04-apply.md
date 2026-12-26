@@ -27,3 +27,5 @@ code -1 crashes
 ```
 
 When it works, press Run Tests. The tests cannot see whether you used a table, and a chain of comparisons passes as well. For so few cases GCC would write comparisons too.
+
+What you learned: cmov moves a value only if a condition holds, so a small if needs no jump. A switch can jump through a table of addresses, and a check with ja in front of it keeps every other number out of the table.

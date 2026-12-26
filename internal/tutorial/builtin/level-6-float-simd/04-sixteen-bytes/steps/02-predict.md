@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. The program looks for the letter i in this text:
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. The program looks for the letter i in this text:
 
 ```text
 a bird in a tree

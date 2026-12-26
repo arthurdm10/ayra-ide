@@ -23,3 +23,5 @@ the first number, every time
 50005 or 0
   read outside the array
 ```
+
+What you learned: most decimal fractions have no exact double, so je between two results can surprise you. comisd sets ZF, CF and PF, so after it you use ja, jb and je, and jp for NaN.

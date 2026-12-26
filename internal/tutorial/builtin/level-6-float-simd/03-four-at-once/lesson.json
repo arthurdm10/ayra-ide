@@ -21,6 +21,7 @@
       "id": "move",
       "title": "Move the lanes",
       "body_file": "steps/02-move.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -31,7 +32,7 @@
           "marker": "@swap"
         }
       ],
-      "focus_target": "registers",
+      "focus_target": "simd",
       "objectives": [
         {
           "id": "add",
@@ -68,7 +69,10 @@
             "prompt": "What will lane 0 of xmm2 hold after this line?",
             "answer": "value",
             "expr": "$xmm2.v4_int32[0]",
-            "explain": "Lane 0 is 33. The lowest pair of bits in 0x4E is 10, which is 2, so lane 0 of xmm2 is a copy of lane 2 of xmm0. The rest of the program uses this to add up all four lanes: 110."
+            "explain": "Lane 0 is 33. The lowest pair of bits in 0x4E is 10, which is 2, so lane 0 of xmm2 is a copy of lane 2 of xmm0. The rest of the program uses this to add up all four lanes: 110.",
+            "wrong_explain": {
+              "22": "22 is lane 1 of xmm0. You took the pair on the left of 01 00 11 10, but the pair for lane 0 is on the right. It is 10, so lane 0 copies lane 2, which holds 33."
+            }
           }
         }
       ],
@@ -89,7 +93,7 @@
           "marker": "@sold-done"
         }
       ],
-      "focus_target": "registers",
+      "focus_target": "simd",
       "objectives": [
         {
           "id": "sold",

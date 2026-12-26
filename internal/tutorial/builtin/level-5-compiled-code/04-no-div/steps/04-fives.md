@@ -29,3 +29,5 @@ Press Run and type a number, for example 57. The last two lines should be 11 and
 ```
 
 When it works, press Run Tests. They include the largest 32-bit number, 4294967295.
+
+What you learned: a compiler divides by a constant with a multiplication and a shift, and gets the remainder by multiplying the quotient back and subtracting. To divide a signed number by 8, it adds 7 to a negative one before sar.

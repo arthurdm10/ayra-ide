@@ -21,6 +21,7 @@
       "id": "table",
       "title": "One jump, many targets",
       "body_file": "steps/02-table.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -72,7 +73,10 @@
             "prompt": "What will rax hold when pick returns?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 18. Entry 2 is block_e, which computes a - b."
+            "explain": "rax is 18. Entry 2 is block_e, which computes a - b.",
+            "wrong_explain": {
+              "42": "42 is a + b, the result of block_d. That is entry 1. The table is counted from 0, so code 2 picks the third entry, block_e, which computes a - b."
+            }
           }
         }
       ],

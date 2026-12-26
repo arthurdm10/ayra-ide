@@ -31,3 +31,5 @@ Press Run and type the kilometres and the night flag, for example 10 1. That rid
 1210 for 8 km and night 2
   only 1 was taken as night
 ```
+
+What you learned: without optimization a compiler keeps every variable in memory, and with -O2 it keeps values in registers and uses fewer instructions. Both versions return the same result, so your translation may take either style.
