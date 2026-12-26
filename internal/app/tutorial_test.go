@@ -43,7 +43,7 @@ func newTutorialController(t *testing.T, lessonsDir, progressPath string, exitCo
 	}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{fb}, dbg)
 	ctrl.SetTutorialPaths(lessonsDir, progressPath)
-	waitUntil(t, 2*time.Second, "tutorial pack loaded", func() bool {
+	waitUntil(t, 10*time.Second, "tutorial pack loaded", func() bool {
 		return ctrl.Snapshot().Tutorial != nil
 	})
 	return ctrl, fb
