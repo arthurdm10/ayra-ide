@@ -6,4 +6,4 @@ If 5 passes and everything longer that should give 1 gives 0, a value was lost i
 
 When the first number on the line is not the one you typed, r12 was changed and not put back. Step over the call of armstrong with F10 and the IDE lists the registers that changed.
 
-You may also see a warning that the stack is not 16-byte aligned at the call of power. power does not need that. C functions do.
+If you step through armstrong with F10, you may see a warning that the stack was not 16-byte aligned at the call of power. armstrong starts with rsp 8 off, because the call that got you there pushed 8 bytes. An odd number of pushes puts it right. With an even number, add sub rsp, 8 after the pushes and add rsp, 8 before the pops. power would work either way, but some C functions crash on a misaligned stack, so make it a habit. "Calling C" gives the full rule.
