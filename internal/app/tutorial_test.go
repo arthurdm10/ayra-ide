@@ -972,6 +972,14 @@ func TestLessonOpenFile(t *testing.T) {
 	assert.Equal(t, "extra.s", s.ActiveRelPath)
 	assert.Equal(t, s.ActiveTabID, s.Reveal.DocID)
 	assert.Greater(t, s.Reveal.Seq, before.Reveal.Seq, "the UI brings the source to the front on a new Reveal")
+	assert.Zero(t, s.Reveal.Line, "Line 0 keeps the learner's caret")
+
+	require.NoError(t, os.WriteFile(filepath.Join(before.WorkspaceRoot, "prog"), []byte("\x7fELF\x02\x01\x01"), 0o755))
+	ctrl.LessonOpenFile("prog")
+	bin := ctrl.Snapshot()
+	require.True(t, bin.Analysis.Opened, "an executable opens as the binary under analysis")
+	assert.Equal(t, "extra.s", bin.ActiveRelPath)
+	assert.Equal(t, s.Reveal.Seq, bin.Reveal.Seq, "nothing may bring the source over the disassembly")
 
 	ctrl.LessonOpenFile("../outside.s")
 	after := ctrl.Snapshot()

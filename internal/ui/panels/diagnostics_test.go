@@ -16,6 +16,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	gvcolor "github.com/oligo/gvcode/color"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,6 +110,30 @@ func TestShellRevealMovesCaret(t *testing.T) {
 	frame()
 	line, _ = shell.editor.CaretPos()
 	require.Equal(t, 0, line, "second frame with same Seq reset caret line")
+}
+
+func TestRevealWithoutLineKeepsCaret(t *testing.T) {
+	ctrl, shell := setupFailingWorkspace(t, "l1\nl2\nl3\n", func(p string) string {
+		return p + ":1: Error: bad instruction\n"
+	})
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.Layout(newTestLayoutContext(&ops, &router, 1280, 800))
+		router.Frame(&ops)
+	}
+	frame()
+	shell.editor.SetCaret(4, 4)
+
+	ctrl.LessonOpenFile("main.s")
+	frame()
+	frame()
+	caret, _ := shell.editor.Selection()
+	assert.Equal(t, 4, caret)
+	assert.Equal(t, ctrl.Snapshot().Reveal.Seq, shell.revealSeq, "reveal not applied")
+	assert.True(t, router.Source().Focused(shell.editor))
 }
 
 func TestF8DispatchesNextDiagnostic(t *testing.T) {

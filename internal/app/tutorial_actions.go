@@ -274,18 +274,24 @@ func (c *Controller) LessonRevealHint() {
 	c.mu.Unlock()
 }
 
-// LessonOpenFile opens a file of the active lesson and shows it in the editor,
-// moving the caret to its start. A path that cannot be opened in the workspace
-// is logged.
+// LessonOpenFile opens a file of the active lesson and shows it in the editor
+// without moving the caret. An executable opens as the binary under analysis
+// instead, leaving the main panel as it is. A path that cannot be opened in the
+// workspace is logged.
 func (c *Controller) LessonOpenFile(relPath string) {
 	if err := c.OpenFile(relPath); err != nil {
 		c.AppendLog(fmt.Sprintf("[tutorial] failed to open %s: %v", relPath, err))
 		return
 	}
 	c.mu.Lock()
-	id := c.ws.ActiveID()
+	if c.closed || c.ws.ActiveID() != relPath { // an executable gets no tab
+		c.mu.Unlock()
+		return
+	}
+	// A new Reveal brings the source to the front; Line 0 keeps the caret.
+	c.reveal = Reveal{DocID: relPath, Seq: c.reveal.Seq + 1}
 	c.mu.Unlock()
-	c.RevealLocation(id, 1, 1) // a new Reveal brings the source to the front
+	c.notify()
 }
 
 // LessonShowSolution opens the active lesson variant's solution entry file in a
