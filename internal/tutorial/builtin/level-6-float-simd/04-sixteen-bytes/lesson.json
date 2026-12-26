@@ -25,6 +25,7 @@
       "id": "predict",
       "title": "Predict the mask",
       "body_file": "steps/02-predict.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "What will eax hold after this line?",
             "answer": "value",
             "expr": "$eax",
-            "explain": "eax is 136, or 0x88 in hexadecimal. There is an i at positions 3 and 7, so the mask is 8 + 128."
+            "explain": "eax is 136, or 0x88 in hexadecimal. There is an i at positions 3 and 7, so the mask is 8 + 128.",
+            "wrong_explain": {
+              "272": "272 comes from counting the letters from 1, which sets bits 4 and 8. The first letter is position 0, so each i is at 3 and 7, and the mask is 8 + 128."
+            }
           }
         },
         {

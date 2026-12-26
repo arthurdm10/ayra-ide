@@ -31,3 +31,5 @@ The push also takes care of alignment. The convention wants rsp to be a multiple
 System calls follow slightly different rules. The fourth argument goes in r10 instead of rcx, because the syscall instruction overwrites rcx and r11. Apart from those two and rax, which holds the result, your registers come back unchanged.
 
 In other people's code you will often see functions that begin with push rbp and mov rbp, rsp, and end with pop rbp and ret. That gives the function a fixed point for finding its data on the stack while rsp moves. It is optional.
+
+What you learned: call pushes the return address and jumps, and ret pops it to go back. The calling convention says which registers carry arguments and the result, and which ones, such as rbx, a function has to restore before it returns.

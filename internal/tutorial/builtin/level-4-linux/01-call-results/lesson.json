@@ -25,6 +25,7 @@
       "id": "predict-results",
       "title": "Two writes, two results",
       "body_file": "steps/02-predict-results.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

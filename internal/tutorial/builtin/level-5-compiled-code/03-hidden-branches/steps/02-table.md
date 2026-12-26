@@ -14,7 +14,7 @@ jmp qword [table + rdi*8]
 
 Each address takes 8 bytes. The last line reads entry number rdi and jumps there. This is called a jump table.
 
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Set breakpoints with F9 on the lines tagged @cmov and @jump, and press F5 twice.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Set breakpoints with F9 on the lines tagged @cmov and @jump, and press F5 twice.
 
 At the first stop value is 70 and limit is 50. Answer, press F10 to see the result, and then F5.
 

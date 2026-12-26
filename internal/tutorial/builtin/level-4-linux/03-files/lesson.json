@@ -25,6 +25,7 @@
       "id": "tide",
       "title": "Follow a small file",
       "body_file": "steps/02-tide.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

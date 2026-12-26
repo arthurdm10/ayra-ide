@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab.
 
 The -O0 version starts by saving its arguments:
 

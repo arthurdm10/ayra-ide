@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab in the editor. Press F5 to start and F10 to step.
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab in the editor. Press F5 to start and F10 to step.
 
 The program puts 100 in al and 200 in bl, then compares them:
 

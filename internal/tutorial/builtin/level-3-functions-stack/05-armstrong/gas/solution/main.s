@@ -44,6 +44,7 @@ armstrong:
     push r12
     push r13
     push r14
+    sub rsp, 8                   # keep rsp a multiple of 16 for call power
     mov rbx, rdi                 # the number
     mov r12, 0                   # how many digits it has
     mov r13, 0                   # the sum
@@ -73,6 +74,7 @@ next_digit:
     jne armstrong_done
     mov rax, 1
 armstrong_done:
+    add rsp, 8
     pop r14
     pop r13
     pop r12

@@ -34,3 +34,5 @@ Add the call at the @print comment, before the exit code, and press Run Tests. T
 If nothing appears, step over the syscall and look at rax. The kernel puts the return value there: the number of bytes written, 10 here, or a small negative number if the call failed. A value of -14 means that rsi was not a usable address. That happens when you load the text with mov where you wanted its address from lea.
 
 The syscall instruction also overwrites rcx and r11. The processor uses them to remember where to return and what the flags were. A loop that counts in rcx and prints on each pass will lose its count, so keep the counter in another register, such as rbx, or push rcx before the call and pop it afterwards.
+
+What you learned: square brackets read or write memory, while lea only works out the address. push and pop move rsp by 8 and return values in reverse order, and write prints bytes from an address you give it.

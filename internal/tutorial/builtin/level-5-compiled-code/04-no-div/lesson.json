@@ -21,6 +21,7 @@
       "id": "predict-division",
       "title": "Two shortcuts",
       "body_file": "steps/02-predict-division.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -68,7 +69,10 @@
             "prompt": "What will rcx hold after this line?",
             "answer": "value",
             "expr": "$rcx",
-            "explain": "rcx is -2. The shift rounds down, and C would give -1, because a division in C drops the fraction."
+            "explain": "rcx is -2. The shift rounds down, and C would give -1, because a division in C drops the fraction.",
+            "wrong_explain": {
+              "-1": "-1 is what C gives for -9 / 8, because C drops the fraction. sar does not do that: it rounds down, to the next lower number, so -1.125 becomes -2."
+            }
           }
         }
       ],
@@ -112,6 +116,7 @@
       "id": "fives",
       "title": "Divide by five",
       "body_file": "steps/04-fives.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "marker": "@fives"

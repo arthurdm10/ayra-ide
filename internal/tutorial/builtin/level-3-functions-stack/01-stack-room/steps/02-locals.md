@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5, then F11 twice. The second one goes into square_plus_5 and stops at its push.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Press F5, then F11 twice. The second one goes into square_plus_5 and stops at its push.
 
 ```asm
 square_plus_5:

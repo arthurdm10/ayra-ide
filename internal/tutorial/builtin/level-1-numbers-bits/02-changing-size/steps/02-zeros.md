@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. It stores one byte, -5, under the name small, and loads it several times. Press F5, then F10 once to fill rax with a pattern of ones:
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab. It stores one byte, -5, under the name small, and loads it several times. Press F5, then F10 once to fill rax with a pattern of ones:
 
 ```asm gas
 mov rax, 0x1111111111111111

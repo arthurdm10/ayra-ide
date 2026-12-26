@@ -2,7 +2,7 @@ Two instructions turn a double into an integer. cvttsd2si cuts the fraction off.
 
 The names are easier to read in parts: cvt is convert, si is signed integer, and the second t in cvtt is truncate.
 
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Set a breakpoint with F9 on the line tagged @cut and press F5 twice. Answer the question and press F10.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Set a breakpoint with F9 on the line tagged @cut and press F5 twice. Answer the question and press F10.
 
 A double is stored in three fields:
 

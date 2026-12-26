@@ -21,6 +21,7 @@
       "id": "flags",
       "title": "Predict the flags",
       "body_file": "steps/02-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -31,7 +32,7 @@
           "marker": "@flags"
         }
       ],
-      "focus_target": "registers",
+      "focus_target": "simd",
       "objectives": [
         {
           "id": "je",
@@ -149,7 +150,7 @@
       "archived": "https://web.archive.org/web/20260916211814/https://www.felixcloutier.com/x86/comisd",
       "license": "All rights reserved (no licence stated)",
       "accessed": "2026-12-25",
-      "used_for": "The flags for greater, less and equal, and that OF and SF are set to 0."
+      "used_for": "The flags for greater, less, equal and unordered, and that OF and SF are set to 0."
     }
   ]
 }

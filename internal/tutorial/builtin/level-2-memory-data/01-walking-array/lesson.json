@@ -8,6 +8,7 @@
       "id": "items",
       "title": "One item after another",
       "body_file": "steps/01-items.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -21,6 +22,7 @@
       "id": "index",
       "title": "Index and scale",
       "body_file": "steps/02-index.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -105,6 +107,7 @@
       "id": "pointer",
       "title": "Move the pointer",
       "body_file": "steps/03-pointer.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

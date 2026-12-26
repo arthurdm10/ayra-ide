@@ -29,3 +29,5 @@ Press Run and type how many items to look at and the limit, for example 5 20. Th
 ```
 
 When it works, press Run Tests.
+
+What you learned: AT&T syntax puts the source first, marks registers with % and plain numbers with $, and writes a memory operand as number(base,index,scale). To read it as Intel syntax, turn the operands around, also in a cmp.

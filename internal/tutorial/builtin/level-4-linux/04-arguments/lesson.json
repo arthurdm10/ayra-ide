@@ -25,6 +25,7 @@
       "id": "look",
       "title": "Look at the list",
       "body_file": "steps/02-look.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "The arguments are 12, -7 and 30. What will rbx hold?",
             "answer": "value",
             "expr": "$rbx",
-            "explain": "rbx is 4. The name of the program is counted as well."
+            "explain": "rbx is 4. The name of the program is counted as well.",
+            "wrong_explain": {
+              "3": "3 counts only 12, -7 and 30. argc also counts argv[0], the name of the program."
+            }
           }
         },
         {
@@ -72,7 +76,10 @@
             "prompt": "What will ecx hold after this movzx?",
             "answer": "value",
             "expr": "$rcx",
-            "explain": "ecx is 49, the code of the character '1'. The 12 is text until a program turns it into a number."
+            "explain": "ecx is 49, the code of the character '1'. The 12 is text until a program turns it into a number.",
+            "wrong_explain": {
+              "1": "1 is the digit you see. The byte holds the code of the character '1', which is 49."
+            }
           }
         }
       ],

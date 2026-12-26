@@ -27,3 +27,5 @@ Work out the one for blue from the table. The argument is in edi and the result 
 You can check your work without the debugger, because each hexadecimal digit pair of the color is one part. The output should be 37 from the last step, then 255, 140 and 26. A much larger number means that the parts to the left are still there. Red comes out as 52479, for example, when the mask is missing.
 
 Press Run Tests when all four lines are right.
+
+What you learned: a mask chooses which bits an instruction changes. The instruction and clears bits, the instruction or sets them, and xor flips them. Shifts move bits along, and shr brings in zeros on the left where sar repeats the top bit.

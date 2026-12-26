@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. It puts 10 in rbx and 20 in rcx and then calls times_100, which uses both:
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. It puts 10 in rbx and 20 in rcx and then calls times_100, which uses both:
 
 ```asm
 times_100:

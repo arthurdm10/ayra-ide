@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5, then F10 three times. rbx now holds the address of numbers, rdx holds the address where the array ends, and rcx is 1.
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab. Press F5, then F10 three times. rbx now holds the address of numbers, rdx holds the address where the array ends, and rcx is 1.
 
 The next three lines are loads:
 

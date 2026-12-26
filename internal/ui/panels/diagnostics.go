@@ -129,13 +129,16 @@ func diagnosticDecorations(text string, diags []app.Diagnostic, docID string, p 
 }
 
 // applyReveal moves the editor caret and keyboard focus once per Reveal.Seq
-// when the reveal targets the currently loaded document.
+// when the reveal targets the currently loaded document. Line 0 only focuses
+// the editor, leaving the caret where it is.
 func (s *Shell) applyReveal(gtx layout.Context, snap app.StateSnapshot) {
 	if snap.Reveal.Seq == 0 || snap.Reveal.Seq == s.revealSeq || snap.Reveal.DocID != s.loadedTabID {
 		return
 	}
-	off := lineColOffset(s.editor.Text(), snap.Reveal.Line, snap.Reveal.Col)
-	s.editor.SetCaret(off, off)
+	if snap.Reveal.Line > 0 {
+		off := lineColOffset(s.editor.Text(), snap.Reveal.Line, snap.Reveal.Col)
+		s.editor.SetCaret(off, off)
+	}
 	gtx.Execute(key.FocusCmd{Tag: s.editor})
 	s.revealSeq = snap.Reveal.Seq
 }

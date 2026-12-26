@@ -29,3 +29,5 @@ The last one is a well-known mistake. Returning a - b gives the right sign for s
 If the list is not sorted at all, compare returns 0 every time or compares the addresses.
 
 When the output is right, press Run Tests.
+
+What you learned: a C library function takes its arguments in the registers you already use, and a program that uses the library starts at main. rsp must be a multiple of 16 just before each call. A function that C calls, such as compare, follows the same rules as yours.

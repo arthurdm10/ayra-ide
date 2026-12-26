@@ -32,3 +32,5 @@ Press Run and compare the last two lines with these:
 If the program dies after 1044, check that you gave the 16 bytes back. A loop that never ends often means rdx was not 0 before the div.
 
 When the lines are right, press Run Tests.
+
+What you learned: you take room on the stack with sub rsp and give it back before the ret, or ret jumps to whatever is on top. With rbp set as a frame pointer, the locals stay at fixed addresses below it. Stack memory holds old values until you write to it, so set a local before you use it.
