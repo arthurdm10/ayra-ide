@@ -125,7 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
-- Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, the Armstrong numbers solution explains why it moves `rsp`, and recaps are corrected.
+- Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, and the Armstrong numbers solution keeps the stack aligned when it calls `power`.
 - Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.
 - Breakpoints and the current line in programs built with NASM 2.15, the version in Ubuntu 22.04. GDB ignored the line numbers of these programs. Breakpoints inside `%include` files still need NASM 2.16.
 - The crash explanation of an SSE load from an address that is not a multiple of 16 names that cause. It used to say "Segmentation fault (si_code=128) at 0x0", an address that the program never used.

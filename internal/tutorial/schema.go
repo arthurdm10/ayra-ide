@@ -70,11 +70,13 @@ type Source struct {
 
 // Step is one guided stage inside a lesson.
 type Step struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	BodyFile    string   `json:"body_file"`
-	Highlights  []Anchor `json:"highlights,omitempty"`
-	FocusTarget string   `json:"focus_target,omitempty"`
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	BodyFile   string   `json:"body_file"`
+	Highlights []Anchor `json:"highlights,omitempty"`
+	// FocusTarget is the panel to point at: editor, registers, stack, memory,
+	// console, simd, watch, trace or disasm. Empty points at none.
+	FocusTarget string `json:"focus_target,omitempty"`
 	// OpenFile names a starter file for the step to show, as GAS has it. The
 	// loader renames it for the variant.
 	OpenFile   string      `json:"open_file,omitempty"`
