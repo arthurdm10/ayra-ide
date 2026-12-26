@@ -1,0 +1,4 @@
+{
+  "assembler": "nasm",
+  "entry_file": "main.asm"
+}
