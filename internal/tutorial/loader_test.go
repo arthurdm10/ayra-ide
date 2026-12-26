@@ -15,8 +15,8 @@ import (
 func TestLoadEmbedded(t *testing.T) {
 	packs, lessons, err := LoadEmbedded()
 	require.NoError(t, err, "LoadEmbedded failed")
-	require.Len(t, packs, 8)
-	require.Len(t, lessons, 53)
+	require.Len(t, packs, 9)
+	require.Len(t, lessons, 57)
 	var want, got []string
 	for _, p := range packs {
 		for _, dir := range p.Lessons {
@@ -44,8 +44,8 @@ func TestLoadEmbedded(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, 195, steps)
-	assert.Equal(t, 196, objs, "objectives")
+	assert.Equal(t, 213, steps)
+	assert.Equal(t, 222, objs, "objectives")
 }
 
 // The Learn panel shows 32 columns of code at the default window size and font.

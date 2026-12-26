@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "systems-capstone",
+  "title": "Systems and a capstone",
+  "lessons": [
+    "01-heap-memory",
+    "02-more-arguments",
+    "03-buffer-overflow",
+    "04-string-ops"
+  ]
+}
