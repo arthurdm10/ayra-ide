@@ -1101,7 +1101,7 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 					return layout.Dimensions{}
 				}
 				summary := fmt.Sprintf("You predicted %s. Actual: %s",
-					formatPrediction(o.Result.Answer, false), formatPrediction(o.Result.Actual, true))
+					formatPrediction(o.Result.Answer, false, o.Unsigned), formatPrediction(o.Result.Actual, true, o.Unsigned))
 				return layout.Inset{Left: unit.Dp(18), Top: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1127,15 +1127,19 @@ func layoutObjectiveRow(gtx layout.Context, th *uitheme.ResolvedTheme, o app.Obj
 // formatPrediction shows a stored prediction value as a signed number, so a
 // typed -9 is not read back as 18446744073709551607. Text such as "taken" is
 // returned as it is.
-func formatPrediction(value string, withHex bool) string {
+func formatPrediction(value string, withHex, unsigned bool) string {
 	v, err := strconv.ParseUint(value, 10, 64)
 	if err != nil {
 		return value
 	}
-	if withHex {
-		return fmt.Sprintf("%d (0x%x)", int64(v), v)
+	text := strconv.FormatInt(int64(v), 10)
+	if unsigned {
+		text = value
 	}
-	return strconv.FormatInt(int64(v), 10)
+	if withHex {
+		text += fmt.Sprintf(" (0x%x)", v)
+	}
+	return text
 }
 
 func (lp *LearnPanel) layoutPredictionPrompt(gtx layout.Context, th *uitheme.ResolvedTheme, pr app.PredictionView) layout.Dimensions {
@@ -1185,9 +1189,13 @@ func (lp *LearnPanel) layoutPredictionPrompt(gtx layout.Context, th *uitheme.Res
 										}),
 									)
 								}
+								hint := "decimal or 0x hex"
+								if pr.Float {
+									hint = "decimal, such as 0.1 or 1e3"
+								}
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return components.TextField(gtx, th, config.SectionEditor, &lp.predInput, "decimal or 0x hex")
+										return components.TextField(gtx, th, config.SectionEditor, &lp.predInput, hint)
 									}),
 									layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {

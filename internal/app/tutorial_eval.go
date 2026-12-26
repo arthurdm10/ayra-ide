@@ -26,6 +26,7 @@ type PredictionView struct {
 	ObjectiveID string
 	Prompt      string
 	Branch      bool
+	Float       bool // the answer is a decimal number, not an integer
 	State       PredictionState
 	Answer      string
 }
@@ -34,6 +35,7 @@ type predictionRuntime struct {
 	objectiveID string
 	prompt      string
 	branch      bool
+	float       bool
 	state       PredictionState
 	answer      string
 	answeredSeq uint64
@@ -44,6 +46,7 @@ func newPrediction(o tutorial.Objective) *predictionRuntime {
 		objectiveID: o.ID,
 		prompt:      o.Check.Prompt,
 		branch:      o.Check.Answer == "branch",
+		float:       o.Check.Answer == "float",
 		state:       PredictionAsk,
 	}
 }

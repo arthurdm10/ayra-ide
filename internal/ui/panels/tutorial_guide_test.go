@@ -128,9 +128,13 @@ func TestPredictionPrompt(t *testing.T) {
 		{"9223372036854775807", "9223372036854775807", "9223372036854775807 (0x7fffffffffffffff)"},
 		{"18446744073709551607", "-9", "-9 (0xfffffffffffffff7)"}, // -9 as progress stores it
 	} {
-		assert.Equal(t, c.answer, formatPrediction(c.value, false), "answer %s is shown", c.value)
-		assert.Equal(t, c.actual, formatPrediction(c.value, true), "actual %s is shown", c.value)
+		assert.Equal(t, c.answer, formatPrediction(c.value, false, false), "answer %s is shown", c.value)
+		assert.Equal(t, c.actual, formatPrediction(c.value, true, false), "actual %s is shown", c.value)
 	}
+	// A "uint" answer keeps its sign bit as part of the number.
+	assert.Equal(t, "18446744073709551607", formatPrediction("18446744073709551607", false, true))
+	assert.Equal(t, "18446744073709551607 (0xfffffffffffffff7)", formatPrediction("18446744073709551607", true, true))
+	assert.Equal(t, "1000.0", formatPrediction("1000.0", true, false), "float text stays as it is")
 
 	// Test branch prompt renders Taken / Not taken cleanly.
 	ts.ctrl.StartLesson("first-steps", "flags-branches", "gas")

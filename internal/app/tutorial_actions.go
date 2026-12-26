@@ -98,6 +98,7 @@ type ObjectiveView struct {
 	Passed   bool
 	Result   *tutorial.Prediction
 	Explain  string
+	Unsigned bool // Result holds a "uint" answer, shown without a sign
 }
 
 // SetTutorialPaths configures the lesson workspace root and progress file path,
@@ -487,6 +488,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 				Passed:   passed,
 				Result:   resPtr,
 				Explain:  explain,
+				Unsigned: o.Check.Answer == "uint",
 			}
 		}
 
@@ -518,6 +520,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 				ObjectiveID: c.pred.objectiveID,
 				Prompt:      c.pred.prompt,
 				Branch:      c.pred.branch,
+				Float:       c.pred.float,
 				State:       c.pred.state,
 				Answer:      c.pred.answer,
 			}
