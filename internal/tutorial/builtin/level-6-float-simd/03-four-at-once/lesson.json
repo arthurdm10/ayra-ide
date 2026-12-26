@@ -116,6 +116,7 @@
       "id": "sum",
       "title": "Sum by fours",
       "body_file": "steps/04-sum.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "marker": "@sum"

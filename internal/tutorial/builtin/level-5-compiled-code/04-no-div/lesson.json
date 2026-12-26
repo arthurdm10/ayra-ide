@@ -116,6 +116,7 @@
       "id": "fives",
       "title": "Divide by five",
       "body_file": "steps/04-fives.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "marker": "@fives"
