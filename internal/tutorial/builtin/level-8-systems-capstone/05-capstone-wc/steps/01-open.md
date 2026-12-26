@@ -41,3 +41,5 @@ wc: missing.txt: cannot be read
 The exit code is now 1. Linux lets you open a folder like a file, so there is no message about `.` yet.
 
 You cannot see here whether you closed the file, but the debugger shows it. Set a breakpoint with F9 on the line tagged @opened and press F5 until the debugger has stopped there four times. `rax` should be 3, then -2, then 3 again, then 0. If the third number is 4, poem.txt is still open.
+
+Run Tests passes no test until step 3, because every test compares printed numbers. Until then, the objectives of each step show how far you are.

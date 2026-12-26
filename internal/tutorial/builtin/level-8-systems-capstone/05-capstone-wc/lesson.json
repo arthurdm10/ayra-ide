@@ -129,7 +129,7 @@
         }
       ],
       "hints": [
-        "In explore.s, write down where the first piece ends, and what r8 is at the start of each call.",
+        "Start with the read call, as in the lesson about files: 0 in rax, the descriptor from rbx in rdi, the address of buffer in rsi and 64 in rdx. After the syscall, copy the result to r13. If it is 0 or less, leave the loop.",
         "If bytes is 64, the loop ran once. If it is 192, you passed 64 to count_piece in place of the result of read.",
         "If there are too many words, load in_word into a register at the start of count_piece and store it again at the end. To test for 9 to 13, load the byte with movzx, compare it with 9 and use jb, then compare it with 13 and use ja."
       ]
@@ -142,7 +142,7 @@
       "objectives": [
         {
           "id": "tests",
-          "label": "Run Tests passes for all 14 inputs",
+          "label": "Run Tests passes for all 16 inputs",
           "check": {
             "kind": "tests_pass"
           }

@@ -14,6 +14,8 @@ newlines:
     times 16 db 10
 ```
 
+The alignment matters: when `pcmpeqb` reads its second operand from memory, the address must be a multiple of 16. Otherwise the program crashes.
+
 Then write a function `count_newlines` that gets an address in `rdi` and a length in `rsi` and returns the number of newlines in `rax`. The core of it is:
 
 ```asm gas

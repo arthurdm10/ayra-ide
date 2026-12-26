@@ -20,7 +20,7 @@ It returns a second value in `rdx`, the number of digits. That is end minus p. `
 
 `div rcx` divides the number in `rdx` and `rax` together. It leaves the result in `rax` and the remainder in `rdx`, so set `rdx` to 0 before every division. The loop tests n at its end, which gives the number 0 its one digit.
 
-Press Run. After the message about the folder the program waits for input. Type one line of text in the Program Input row under the Console and press Enter, then press Ctrl+D to end the input. The results are:
+Press Run. After the message about the folder the program waits for input. Type `one line of text` in the Program Input row under the Console and press Enter, then press Ctrl+D to end the input. The results are:
 
 ```text
 5 31 156 poem.txt
