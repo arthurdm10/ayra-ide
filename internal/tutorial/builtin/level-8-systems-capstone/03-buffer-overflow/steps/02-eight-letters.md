@@ -4,6 +4,6 @@ Set a breakpoint with F9 on the line tagged @copy and another on the line tagged
 
 Answer the question, then press F5 to run the whole loop.
 
-The first row is now full of 0x41, the code of A. Look at the second row too. Nothing has crashed, and the program ends as if all were well. Only the price is wrong.
+The first row is now full of 0x41, the code of A. Compare the second row with your answer.
 
-To see it happen, start again, put a breakpoint on the line tagged @store and press F5 once for each byte.
+To watch the bytes arrive, end the session with Stop (Shift+F5) and put a breakpoint on the line tagged @store. Press F5 until you are there, and then once for each byte.

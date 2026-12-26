@@ -22,7 +22,7 @@ _start:
     mov rcx, 3
     rep stosb                    # @stosb
     mov rcx, 0                   # @filled
-    rep stosb                    # @nothing
+    rep stosb                    # @stosb-again
 
     lea rsi, [rip + source]      # @compare
     lea rdi, [rip + again]

@@ -38,7 +38,7 @@
         },
         {
           "file": "explore.s",
-          "marker": "@nothing"
+          "marker": "@stosb-again"
         }
       ],
       "focus_target": "registers",
@@ -59,7 +59,7 @@
             "prompt": "rdi is the address of target now. How many bytes higher will it be after rep movsb has copied 5 bytes?",
             "answer": "value",
             "expr": "(long)$rdi - (long)&target",
-            "explain": "rdi is 5 higher. It grows by 1 for each of the five bytes, so it ends on the byte after the last one written.",
+            "explain": "rdi is 5 higher. It grows by 1 for each of the five bytes, so it ends on the byte after the last one written. The next rep stosb can go on from there without loading rdi again.",
             "wrong_explain": {
               "4": "target + 4 is where the last byte goes. rdi grows by 1 after that byte too, so it ends 5 higher.",
               "0": "rep movsb changes the registers it uses. rdi grows by 1 for each byte, so it ends 5 higher."
@@ -153,7 +153,7 @@
             "prompt": "The loop from @first to @last is six instructions long. How many instructions will the CPU run in it to copy 5 bytes?",
             "answer": "value",
             "expr": "6 * ((long)$rsi - (long)&source)",
-            "explain": "It runs 30 instructions, six for each of the five bytes. The last jne counts as well, although it does not jump.",
+            "explain": "It runs 30 instructions, six for each of the five bytes. The last jne counts as well, although it does not jump. For 1000 bytes it would be 6000 instructions, against one rep movsb.",
             "wrong_explain": {
               "6": "Six is the number of lines. The loop goes through them once for each of the five bytes, so the CPU runs 30.",
               "29": "The last jne does not jump, but the CPU still runs it. Five trips of six instructions make 30."

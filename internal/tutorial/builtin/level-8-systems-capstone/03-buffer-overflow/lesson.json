@@ -55,7 +55,7 @@
             "prompt": "The price at [rbp - 8] is 300, or 0x12C. What will it be when the text of eight letters has been copied into the 8 bytes below it?",
             "answer": "value",
             "expr": "*(long*)($rbp - 8)",
-            "explain": "The price is 256, or 0x100. The letters fill the buffer, and the zero after them is the ninth byte. It lands on the lowest byte of the price and turns 0x12C into 0x100.",
+            "explain": "The price is 256, or 0x100. The letters fill the buffer, and the zero after them is the ninth byte. It lands on the lowest byte of the price and turns 0x12C into 0x100. Nothing crashes, and the program ends as if all were well.",
             "wrong_explain": {
               "300": "The eight letters do fit, but the loop also copies the zero after them. That ninth byte lands on the lowest byte of the price, so 0x12C becomes 0x100, which is 256.",
               "0": "The ninth byte is a zero, but it is only one byte. It replaces the lowest byte of the price, 0x2C. The byte above it is still 1, so the price is 0x100, or 256."
@@ -101,7 +101,7 @@
             "prompt": "The text is eight A, eight B, eight C and eight D. What will the 8 bytes of the price at [rbp - 8] hold after the copy?",
             "answer": "value",
             "expr": "*(long*)($rbp - 8)",
-            "explain": "The price is 0x4242424242424242. The eight A fill the buffer, and the eight B go into the next 8 bytes, which are the price.",
+            "explain": "The price is 0x4242424242424242. The eight A fill the buffer, and the eight B go into the next 8 bytes, which are the price. The C and the D go further up still.",
             "wrong_explain": {
               "0x4141414141414141": "The A go to [rbp - 16], which is the buffer itself. The price is the next 8 bytes, so it gets the eight B: 0x4242424242424242."
             }
@@ -123,7 +123,7 @@
             "prompt": "What will rbp hold after pop rbp?",
             "answer": "value",
             "expr": "$rbp",
-            "explain": "rbp is 0x4343434343434343. The pop takes the value that was saved at the start of the function, and the eight C are there now.",
+            "explain": "rbp is 0x4343434343434343. The pop takes the value that was saved at the start of the function, and the eight C are there now. The eight D have replaced the return address above it, so the ret has nowhere to go.",
             "wrong_explain": {
               "0": "0 is what push rbp saved at the start. The copy has written over it since, so the pop gets the eight C: 0x4343434343434343.",
               "0x4444444444444444": "The D are one place higher, in the return address. pop rbp takes the 8 bytes before that, which are the eight C: 0x4343434343434343."

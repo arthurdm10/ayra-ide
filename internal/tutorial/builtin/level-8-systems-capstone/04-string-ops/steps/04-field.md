@@ -1,4 +1,4 @@
-Go back to main.s. Programs that print tables put each text into a field of fixed width. Here the field has 10 characters, and dots fill what the text leaves free:
+If explore.s is still paused, end the session with Stop (Shift+F5). Then go back to main.s. Programs that print tables put each text into a field of fixed width. Here the field has 10 characters, and dots fill what the text leaves free:
 
 ```text
 cat          [cat.......]
