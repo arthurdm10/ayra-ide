@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Learn tab navigation: collapsible packs with completed counts, **Continue** above the lesson list, a button for each step, **Lesson completed** and **Next Lesson** on the last step, and **Open `<file>`** on steps that use another file. See [docs/tutorials.md](docs/tutorials.md).
+- Lessons explain common wrong predictions, and every teaching lesson ends with a recap of what you learned.
 - **NASM versions of all 48 lessons.** The **Assembler** buttons above the lesson list switch between GAS and NASM, and the choice is remembered. Programs, solutions, hints and pages follow it, and each version keeps its own progress.
 - **Floating point and SIMD**, a seventh lesson pack in the Learn tab: "Numbers with a fraction", "Comparing decimals", "Four numbers at once" and "Comparing 16 bytes", then practice exercises on darts, ages on other planets and the Hamming distance of two DNA strands.
 - **Reading compiled code**, a sixth lesson pack in the Learn tab: "One function, two versions", "AT&T syntax", "Hidden branches" and "Division without div", then three puzzles in which you find the input that a compiled function accepts.
@@ -107,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- In a lesson, **Show Solution** now takes two presses, and **Run Tests** shows only where there are tests to run.
 - **ASM-IDE is now Ayra IDE.** The command is `ayra-ide`, settings and lessons live in `ayra-ide` under your config folder, and the project file is `.ayra.json`. The old names are no longer read: to keep your settings, rename `~/.config/asm-ide` to `~/.config/ayra-ide`, and rename `.asmide.json` in each project and in the lesson folders.
 - Settings: the theme, keymap preset, palette token and font family are chosen from dropdown lists, by mouse or keyboard, instead of stepping through them with arrows. Palette tokens are listed by a readable name; `docs/theming.md` maps the names to token keys.
 - `Up` / `Down` in the live disassembly move the selection instead of scrolling.
@@ -122,6 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, the Armstrong numbers solution explains why it moves `rsp`, and recaps are corrected.
 - Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.
 - Breakpoints and the current line in programs built with NASM 2.15, the version in Ubuntu 22.04. GDB ignored the line numbers of these programs. Breakpoints inside `%include` files still need NASM 2.16.
 - The crash explanation of an SSE load from an address that is not a multiple of 16 names that cause. It used to say "Segmentation fault (si_code=128) at 0x0", an address that the program never used.
