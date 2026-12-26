@@ -58,11 +58,67 @@ func TestRecordStreamMatchers(t *testing.T) {
 	unsupCases := []string{
 		"Process record does not support VEX instruction 0xa8 at address 0x401007.\n",
 		"Process record: failed to record execution log.",
+		"Process record and replay target doesn't support syscall number 318\n",
 	}
 	for _, s := range unsupCases {
 		assert.True(t, isRecordUnsupportedMsg(s), "isRecordUnsupportedMsg(%q) = false, want true", s)
 	}
 	assert.False(t, isRecordUnsupportedMsg("Continuing.\n"), "ordinary text matched isRecordUnsupportedMsg")
+
+	const exit = "Process record: inferior program stopped."
+	assert.False(t, isRecordUnsupportedMsg(exit), "reaching the exit syscall is not a refusal")
+	assert.True(t, isRecordExitMsg(exit))
+	assert.False(t, isRecordExitMsg("Process record: failed to record execution log."))
+}
+
+func TestRecordRefusalText(t *testing.T) {
+	const specific = "Process record does not support instruction 0x9f at address 0x401002."
+	const generic = "Process record: failed to record execution log."
+	assert.Equal(t, specific, recordRefusalText("", specific+"\n"))
+	assert.Equal(t, specific, recordRefusalText(specific, generic+"\n"), "the generic line replaced the reason")
+	assert.Equal(t, specific, recordRefusalText(generic, specific+"\n"))
+	assert.Equal(t, generic, recordRefusalText("", generic+"\n"))
+}
+
+func TestRecordRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		insn   []byte
+		majors []int
+		want   bool
+	}{
+		{"lahf", []byte{0x9f}, []int{12, 18}, true},
+		{"sahf", []byte{0x9e}, []int{12, 18}, true},
+		{"vfmadd213ps ymm0,ymm1,ymm2", []byte{0xc4, 0xe2, 0x75, 0xa8, 0xc2}, []int{12, 16, 18, 19}, true},
+		{"vaddps ymm0,ymm1,ymm2", []byte{0xc5, 0xf4, 0x58, 0xc2}, []int{0, 12, 15}, true},
+		{"vaddps ymm0,ymm1,ymm2", []byte{0xc5, 0xf4, 0x58, 0xc2}, []int{16, 17, 18, 19}, false},
+		{"vmovaps ymm0,ymm1", []byte{0xc5, 0xfc, 0x28, 0xc1}, []int{16}, true},
+		{"vmovaps ymm0,ymm1", []byte{0xc5, 0xfc, 0x28, 0xc1}, []int{17, 18}, false},
+		{"mulx eax,ebx,ecx", []byte{0xc4, 0xe2, 0x63, 0xf6, 0xc1}, []int{16}, true},
+		{"mulx eax,ebx,ecx", []byte{0xc4, 0xe2, 0x63, 0xf6, 0xc1}, []int{17}, false},
+		{"shlx eax,ebx,ecx", []byte{0xc4, 0xe2, 0x71, 0xf7, 0xc3}, []int{17}, true},
+		{"shlx eax,ebx,ecx", []byte{0xc4, 0xe2, 0x71, 0xf7, 0xc3}, []int{18}, false},
+		{"vmovaps ymm0,fs:[rax]", []byte{0x64, 0xc5, 0xfc, 0x28, 0x00}, []int{16}, true},
+		{"vmovaps ymm0,fs:[rax]", []byte{0x64, 0xc5, 0xfc, 0x28, 0x00}, []int{18}, false},
+		{"vaddps zmm0,zmm1,zmm2", []byte{0x62, 0xf1, 0x74, 0x48, 0x58, 0xc2}, []int{12, 18}, true},
+		{"add rax,1", []byte{0x48, 0x83, 0xc0, 0x01}, []int{12, 18}, false},
+		{"empty", nil, []int{18}, false},
+		{"truncated c5", []byte{0xc5}, []int{12, 18}, false},
+		{"truncated c4", []byte{0xc4, 0xe2, 0x75}, []int{12, 18}, false},
+	} {
+		for _, major := range tc.majors {
+			assert.Equal(t, tc.want, recordRefuses(tc.insn, major), "%s on GDB %d", tc.name, major)
+		}
+	}
+	for major, want := range map[int]int{16: 24, 17: 100, 18: 103} {
+		recorded := 0
+		for op := range 256 {
+			if !recordRefuses([]byte{0xc5, 0xf4, byte(op)}, major) {
+				recorded++
+			}
+		}
+		assert.Equal(t, want, recorded, "VEX opcodes GDB %d records", major)
+	}
 }
 
 func TestRecordModeString(t *testing.T) {
