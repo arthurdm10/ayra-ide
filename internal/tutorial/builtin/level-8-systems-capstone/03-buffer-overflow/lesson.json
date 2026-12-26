@@ -1,0 +1,216 @@
+{
+  "id": "buffer-overflow",
+  "title": "Past the end of a buffer",
+  "summary": "Watch a text that is too long overwrite a local and the return address, then give the copy a limit.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "neighbours",
+      "title": "What lies above a buffer",
+      "body_file": "steps/01-neighbours.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@enter"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@store"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "eight-letters",
+      "title": "Eight letters in eight bytes",
+      "body_file": "steps/02-eight-letters.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@copy"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@copied"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "price",
+          "label": "Predict the price after the copy",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@copy"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@copied"
+            },
+            "prompt": "The price at [rbp - 8] is 300, or 0x12C. What will it be when the text of eight letters has been copied into the 8 bytes below it?",
+            "answer": "value",
+            "expr": "*(long*)($rbp - 8)",
+            "explain": "The price is 256, or 0x100. The letters fill the buffer, and the zero after them is the ninth byte. It lands on the lowest byte of the price and turns 0x12C into 0x100.",
+            "wrong_explain": {
+              "300": "The eight letters do fit, but the loop also copies the zero after them. That ninth byte lands on the lowest byte of the price, so 0x12C becomes 0x100, which is 256.",
+              "0": "The ninth byte is a zero, but it is only one byte. It replaces the lowest byte of the price, 0x2C. The byte above it is still 1, so the price is 0x100, or 256."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Count the bytes that the loop writes. When does it stop?",
+        "The byte after the buffer is the lowest byte of the price. 300 is 0x12C, so that byte holds 0x2C now."
+      ]
+    },
+    {
+      "id": "return-address",
+      "title": "Up to the return address",
+      "body_file": "steps/03-return-address.md",
+      "open_file": "explore_long.s",
+      "highlights": [
+        {
+          "file": "explore_long.s",
+          "marker": "@copied"
+        },
+        {
+          "file": "explore_long.s",
+          "marker": "@return"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "price-letters",
+          "label": "Predict the price after 32 letters",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore_long.s",
+              "marker": "@copy"
+            },
+            "reveal_at": {
+              "file": "explore_long.s",
+              "marker": "@copied"
+            },
+            "prompt": "The text is eight A, eight B, eight C and eight D. What will the 8 bytes of the price at [rbp - 8] hold after the copy?",
+            "answer": "value",
+            "expr": "*(long*)($rbp - 8)",
+            "explain": "The price is 0x4242424242424242. The eight A fill the buffer, and the eight B go into the next 8 bytes, which are the price.",
+            "wrong_explain": {
+              "0x4141414141414141": "The A go to [rbp - 16], which is the buffer itself. The price is the next 8 bytes, so it gets the eight B: 0x4242424242424242."
+            }
+          }
+        },
+        {
+          "id": "saved-rbp",
+          "label": "Predict rbp after the pop",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore_long.s",
+              "marker": "@restore"
+            },
+            "reveal_at": {
+              "file": "explore_long.s",
+              "marker": "@return"
+            },
+            "prompt": "What will rbp hold after pop rbp?",
+            "answer": "value",
+            "expr": "$rbp",
+            "explain": "rbp is 0x4343434343434343. The pop takes the value that was saved at the start of the function, and the eight C are there now.",
+            "wrong_explain": {
+              "0": "0 is what push rbp saved at the start. The copy has written over it since, so the pop gets the eight C: 0x4343434343434343.",
+              "0x4444444444444444": "The D are one place higher, in the return address. pop rbp takes the 8 bytes before that, which are the eight C: 0x4343434343434343."
+            }
+          }
+        },
+        {
+          "id": "saw-crash",
+          "label": "Pause the debugger on the crash at the ret",
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "file": "explore_long.s",
+              "marker": "@return"
+            },
+            "signal": "SIGSEGV"
+          }
+        }
+      ],
+      "hints": [
+        "Each letter fills 8 bytes, and the four values of 8 bytes lie in the order buffer, price, saved rbp, return address.",
+        "Eight bytes of the letter A read as one number are 0x4141414141414141."
+      ]
+    },
+    {
+      "id": "bounds",
+      "title": "Give the copy a limit",
+      "body_file": "steps/04-bounds.md",
+      "open_file": "main.s",
+      "highlights": [
+        {
+          "marker": "@copy"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes: long names are cut and the price stays 300",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The loop needs two ways to end: the text is over, or the buffer is full. In both cases a zero still has to be written.",
+        "Compare rcx with 23 at the top of the loop, before anything is stored, and leave the loop if they are equal.",
+        "Put a label after the loop. Both ends jump there, and the line after it is mov {{gas:byte ptr}}{{nasm:byte}} [rbp + rcx - 32], 0. Test al for zero before you store it."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "Where the return address, the saved rbp and the locals lie in a stack frame."
+    },
+    {
+      "title": "CWE-121: Stack-based Buffer Overflow",
+      "author": "The MITRE Corporation",
+      "url": "https://cwe.mitre.org/data/definitions/121.html",
+      "archived": "https://web.archive.org/web/20261209073753/https://cwe.mitre.org/data/definitions/121.html",
+      "license": "CWE Terms of Use (free use with attribution)",
+      "accessed": "2026-12-25",
+      "used_for": "What a write past a stack buffer can change, including the return address."
+    },
+    {
+      "title": "Using the GNU Compiler Collection: Program Instrumentation Options",
+      "author": "Free Software Foundation",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html",
+      "archived": "https://web.archive.org/web/20261224082028/https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html",
+      "license": "GNU Free Documentation License 1.3 or later",
+      "accessed": "2026-12-25",
+      "used_for": "What a stack protector does."
+    },
+    {
+      "title": "read(2): read from a file descriptor",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/read.2.html",
+      "archived": "https://web.archive.org/web/20261220133443/https://man7.org/linux/man-pages/man2/read.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "That read stores no more bytes than you ask for."
+    }
+  ]
+}
