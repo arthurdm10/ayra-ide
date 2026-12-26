@@ -21,3 +21,5 @@ Ferry times
 If it stops after the title, 0 was treated as a failure. If the last line still appears, no failure was noticed. Check that you used a signed jump: read as unsigned, -9 is a very large number and never below 0.
 
 When both lines and the exit code are right, press Run Tests.
+
+What you learned: a system call reports failure with a negative number in rax, and the program goes on unless you look. Check the result with a signed comparison, let a write of 0 bytes pass, and end with a status other than 0 when something failed.

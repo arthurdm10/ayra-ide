@@ -38,3 +38,5 @@ sum: 1043   typed: -570
 ```
 
 When the lines are right, press Run Tests. If only the tests with ten digits fail, the value was kept in 32 bits.
+
+What you learned: at _start the number of arguments is at [rsp], and their addresses follow, with the name of the program first. Each argument is text that ends with a zero, so you turn digits into a number yourself.

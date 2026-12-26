@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. The program copies rsp to rbx before the first call, so you can measure how far the stack has grown.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. The program copies rsp to rbx before the first call, so you can measure how far the stack has grown.
 
 Set a breakpoint with F9 on the line tagged @bottom. It runs only once, in the call where n is 0. Press F5, then F10 until you are on the first call, and answer the question. F5 takes you to the breakpoint.
 

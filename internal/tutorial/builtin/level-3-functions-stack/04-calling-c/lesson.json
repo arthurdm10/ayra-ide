@@ -25,6 +25,7 @@
       "id": "aligned",
       "title": "Check the stack",
       "body_file": "steps/02-aligned.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "rsp modulo 16 is 8 now. What will it be after sub rsp, 8 runs?",
             "answer": "value",
             "expr": "(long)$rsp % 16",
-            "explain": "It is 0. The last hex digit of rsp is 0 now, and that is the quickest way to see it in the Registers panel."
+            "explain": "It is 0. The last hex digit of rsp is 0 now, and that is the quickest way to see it in the Registers panel.",
+            "wrong_explain": {
+              "8": "8 is the remainder before the sub. Taking away 8 more brings rsp to a multiple of 16, so the remainder is 0."
+            }
           }
         },
         {

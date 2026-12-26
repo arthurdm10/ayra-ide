@@ -25,6 +25,7 @@
       "id": "depth",
       "title": "How deep is it?",
       "body_file": "steps/02-depth.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

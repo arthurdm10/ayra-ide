@@ -28,3 +28,5 @@ Press Run and compare the last two lines:
 If the last line has a long number in it, you used a register without saving it. A crash often means that the address was in rdi or the count in rcx during a call.
 
 When both lines are right, press Run Tests.
+
+What you learned: a call may change rax, rcx, rdx, rsi, rdi and r8 to r11, and must keep rbx, rbp, rsp and r12 to r15. To keep a value, push it around the call, or move it to a register of the second group that your function pushes at its start and pops before the ret.

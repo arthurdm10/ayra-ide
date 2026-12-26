@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. It writes the same text twice, first to descriptor 1 and then to descriptor 99.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. It writes the same text twice, first to descriptor 1 and then to descriptor 99.
 
 ```asm gas
 msg:

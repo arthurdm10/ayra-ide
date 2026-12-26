@@ -23,3 +23,5 @@ Negative numbers mean that n was not kept through the first call. If the program
 This way of writing fib does a lot of work twice. fib(20) makes 21891 calls. A loop would need 20 passes, but it would not show you what the stack is for.
 
 When the lines are right, press Run Tests.
+
+What you learned: a function can call itself because every call has its own part of the stack. It needs a case that returns without another call, and each call has to protect what it still needs after the next one.
