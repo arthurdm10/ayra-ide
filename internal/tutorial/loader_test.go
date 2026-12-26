@@ -397,6 +397,57 @@ func TestLoadRendersOpenFileAndWrongExplain(t *testing.T) {
 	assert.Equal(t, "See main.asm, NASM.", nasm.Objectives[0].Check.WrongExplain["16"])
 }
 
+func TestLoadAcceptsFloatAndUint(t *testing.T) {
+	_, lessons, err := load(predictPackFS("",
+		`"answer":"float","expr":"$xmm0.v2_int64[0]","tolerance":0.001,"wrong_explain":{"0.50":"half","1e3":"thousand"}`))
+	require.NoError(t, err)
+	c := lessons[0].Variants[0].Steps[0].Objectives[0].Check
+	assert.InDelta(t, 0.001, c.Tolerance, 0)
+	for input, want := range map[string]string{".5": "half", "1000": "thousand", "2": "E"} {
+		answer, err := ParseAnswer(c, input)
+		require.NoError(t, err)
+		assert.Equal(t, want, ExplainPrediction(c, answer, false), input)
+	}
+
+	_, lessons, err = load(predictPackFS("", `"answer":"uint","expr":"$rax","wrong_explain":{"-1":"all ones"}`))
+	require.NoError(t, err)
+	assert.Contains(t, lessons[0].Variants[0].Steps[0].Objectives[0].Check.WrongExplain, "18446744073709551615")
+
+	_, _, err = load(predictPackFS("", `"answer":"float","expr":"*(long*)&float_total"`))
+	assert.NoError(t, err, "a symbol named after a type")
+}
+
+// A function the learner has yet to write is only in the solution.
+func TestLoadChecksInLabel(t *testing.T) {
+	const dir = "builtin/demo/01-hello/"
+	loadWith := func(check, solution string) error {
+		fsys := minimalPackFS()
+		fsys[dir+"lesson.json"].Data = []byte(strings.Replace(string(fsys[dir+"lesson.json"].Data), `{"kind": "builds"}`, check, 1))
+		if solution == "" {
+			delete(fsys, dir+"gas/solution/main.s")
+		} else {
+			fsys[dir+"gas/solution/main.s"].Data = []byte("_start:\n  mov rax, 60 # @here\n  syscall\n" + solution)
+		}
+		_, _, err := load(fsys)
+		return err
+	}
+	const inSum = `{"kind":"source_uses","mnemonic":"add","in_label":"sum"}`
+	assert.NoError(t, loadWith(inSum, "sum:\n.loop:\n1:\n  add rax, 1\n"))
+	assert.NoError(t, loadWith(`{"kind":"source_uses","mnemonic":"mov","in_label":"_start"}`, ""), "no solution, so the starter")
+	for check, solution := range map[string]string{
+		inSum: "add_up:\n",
+		`{"kind":"source_uses","mnemonic":"add","in_label":".loop"}`: "sum:\n.loop:\n",
+		`{"kind":"source_uses","mnemonic":"add","in_label":"1"}`:     "sum:\n1:\n",
+		`{"kind":"builds","in_label":"_start"}`:                      "sum:\n",
+		`{"kind":"stopped_expr","expr":"$rax","in_label":"_start"}`:  "sum:\n",
+	} {
+		assert.ErrorContains(t, loadWith(check, solution), "in_label", check)
+	}
+	assert.ErrorContains(t, loadWith(inSum, "add_up:\n"), `no label "sum"`)
+	assert.ErrorContains(t, loadWith(inSum, "add_up:\n"), "(local and numeric labels do not count)")
+	assert.ErrorContains(t, loadWith(`{"kind":"builds","tolerance":1}`, "sum:\n"), "tolerance")
+}
+
 func TestLoadRejectsStepAndCheckFields(t *testing.T) {
 	const value = `"answer":"value","expr":"$rax","wrong_explain":`
 	cases := []struct {
@@ -408,6 +459,22 @@ func TestLoadRejectsStepAndCheckFields(t *testing.T) {
 		{"bad value key", "", value + `{"ten":"x"}`, "wrong_explain"},
 		{"bad branch key", "", `"answer":"branch","wrong_explain":{"yes":"x"}`, "wrong_explain"},
 		{"keys collide", "", value + `{"16":"x","0x10":"y"}`, "wrong_explain"},
+		{"unknown answer", "", `"answer":"double","expr":"$rax"`, "answer"},
+		{"uint without expr", "", `"answer":"uint"`, "expr"},
+		{"float without expr", "", `"answer":"float"`, "expr"},
+		{"float lane", "", `"answer":"float","expr":"$xmm0.v2_double[0]"`, "expr"},
+		{"float memory", "", `"answer":"float","expr":"*(double*)&total"`, "expr"},
+		{"x87 register", "", `"answer":"float","expr":"$st0"`, "expr"},
+		{"_Float64 memory", "", `"answer":"float","expr":"*(_Float64*)&total"`, "expr"},
+		{"_Float32 lane", "", `"answer":"float","expr":"(_Float32)$rax"`, "expr"},
+		{"bare symbol", "", `"answer":"float","expr":" total "`, "*(long*)&total"},
+		{"address of a symbol", "", `"answer":"float","expr":"&total"`, "*(long*)&total"},
+		{"bad float key", "", `"answer":"float","expr":"$rax","wrong_explain":{"0,5":"x"}`, "wrong_explain"},
+		{"float keys collide", "", `"answer":"float","expr":"$rax","wrong_explain":{"0.5":"x",".50":"y"}`, "wrong_explain"},
+		{"tolerance on value", "", `"answer":"value","expr":"$rax","tolerance":1`, "tolerance"},
+		{"tolerance on uint", "", `"answer":"uint","expr":"$rax","tolerance":1`, "tolerance"},
+		{"negative tolerance", "", `"answer":"float","expr":"$rax","tolerance":-1`, "tolerance"},
+		{"infinite tolerance", "", `"answer":"float","expr":"$rax","tolerance":1e999`, "tolerance"},
 		{"stray braces", "", value + `{"1":"a }} b"}`, "stray braces"},
 		{"empty for one syntax", "", value + `{"1":"{{gas:x}}{{nasm:}}"}`, "no text for nasm"},
 	}

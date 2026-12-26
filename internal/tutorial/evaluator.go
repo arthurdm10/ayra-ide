@@ -2,6 +2,8 @@ package tutorial
 
 import (
 	"cmp"
+	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -51,7 +53,7 @@ func Exprs(step Step, in Inputs, passed map[string]bool, waiting string) []strin
 			}
 			continue
 		}
-		if o.Check.Kind == "predict" && waiting != "" && o.ID == waiting && o.Check.Answer == "value" {
+		if o.Check.Kind == "predict" && waiting != "" && o.ID == waiting && o.Check.Answer != "branch" {
 			if o.Check.RevealAt == nil || matchesStop(*o.Check.RevealAt, in) {
 				add(o.Check.Expr)
 			}
@@ -83,7 +85,14 @@ func checkPasses(c Check, in Inputs) bool {
 		if !in.Built {
 			return false
 		}
-		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic, in.Assembler)
+		start, end := 0, math.MaxInt
+		if c.InLabel != "" {
+			var ok bool
+			if start, end, ok = functionBody(in.EntryFile, in.BuiltSource, c.InLabel, in.Assembler); !ok {
+				return false
+			}
+		}
+		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic, in.Assembler, start, end)
 		if c.Negate {
 			return !found
 		}
@@ -134,13 +143,80 @@ func matchesStop(a Anchor, in Inputs) bool {
 	return ok && line == in.StopLine
 }
 
-func sourceUsesMnemonic(src, mnemonic, assembler string) bool {
+var (
+	calledName = regexp.MustCompile(`(?i)\bcallq?[ \t]+(?:near[ \t]+)?([\w.$?]+)`)
+	// globalNames matches GAS .global and .globl, and NASM global with or
+	// without brackets.
+	globalNames = regexp.MustCompile(`(?im)^[ \t]*[.\[]?globa?l[ \t]+([^;\n\]]+)`)
+	firstName   = regexp.MustCompile(`^[ \t]*([\w.$?]+)`)
+)
+
+// functionNames returns the names in src that start a function: _start, those
+// it calls and those it declares global.
+func functionNames(src, assembler string) map[string]bool {
+	code := []rune(src)
+	for _, tok := range lang.TokenizeX86(src, assembler) {
+		if tok.Kind == lang.TokenComment || tok.Kind == lang.TokenString {
+			for i := tok.Start; i < tok.End; i++ {
+				code[i] = ' '
+			}
+		}
+	}
+	names := map[string]bool{"_start": true}
+	for _, m := range calledName.FindAllStringSubmatch(string(code), -1) {
+		names[m[1]] = true
+	}
+	for _, m := range globalNames.FindAllStringSubmatch(string(code), -1) {
+		for item := range strings.SplitSeq(m[1], ",") {
+			if name := firstName.FindStringSubmatch(item); name != nil {
+				names[name[1]] = true
+			}
+		}
+	}
+	return names
+}
+
+// functionBody returns the rune range of src from label to the next function,
+// the next change of section or the end. Any other label is part of the
+// function. label itself must not be local, as such a name can repeat.
+func functionBody(docID, src, label, assembler string) (start, end int, ok bool) {
+	functions := functionNames(src, assembler)
+	section := ""
+	for _, sym := range lang.ExtractOutline(docID, src, assembler) {
+		switch {
+		case !ok:
+			// The outline lists GAS numeric labels such as "1" as global ones.
+			if sym.Kind == lang.SymbolLabel && sym.Name == label && (label[0] < '0' || label[0] > '9') {
+				start, ok = sym.End, true
+				section = cmp.Or(sectionName(sym.Section), ".text")
+			}
+		case sym.Kind == lang.SymbolLabel && functions[sym.Name],
+			sym.Kind == lang.SymbolSection && sectionName(sym.Name) != section:
+			return start, sym.Start, true
+		}
+	}
+	return start, math.MaxInt, ok
+}
+
+// sectionName drops the flags that GAS allows after a section's name, as in
+// .text,"ax",@progbits.
+func sectionName(s string) string {
+	name, _, _ := strings.Cut(s, ",")
+	return strings.TrimSpace(name)
+}
+
+// sourceUsesMnemonic reports whether an instruction in the rune range
+// [start, end) of src is mnemonic.
+func sourceUsesMnemonic(src, mnemonic, assembler string, start, end int) bool {
 	if src == "" || mnemonic == "" {
 		return false
 	}
 	tokens := lang.TokenizeX86(src, assembler)
 	runes := []rune(src)
 	for _, tok := range tokens {
+		if tok.Start < start || tok.Start >= end {
+			continue
+		}
 		if tok.Kind != lang.TokenMnemonic && tok.Kind != lang.TokenUnusualMnemonic {
 			continue
 		}

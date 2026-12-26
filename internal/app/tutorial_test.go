@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -729,6 +731,53 @@ func TestPredictionWrongStillPasses(t *testing.T) {
 	require.Equal(t, "47", o.Result.Actual, "Result = %+v, want 99/47/false", o.Result)
 	require.Equal(t, 0, active.PredictedRight)
 	require.Equal(t, 1, active.Predicted)
+}
+
+// The engine returns the 64 bits of a double, and the tolerance decides.
+func TestPredictionFloatAndUint(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, answer, actual string
+		check                       tutorial.Check
+		bits                        uint64
+		right                       bool
+	}{
+		{"float in tolerance", "3.14", "3.14", "3.14159", tutorial.Check{Answer: "float", Tolerance: 0.01}, math.Float64bits(3.14159), true},
+		{"float exact", "3.14", "3.14", "3.14159", tutorial.Check{Answer: "float"}, math.Float64bits(3.14159), false},
+		{"uint", "-1", "18446744073709551615", "18446744073709551615", tutorial.Check{Answer: "uint"}, math.MaxUint64, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dbg := &fakeDebugEngine{
+				available: true,
+				evalFn:    func(string) (uint64, error) { return tc.bits, nil },
+			}
+			ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "p.json"), 50, dbg)
+			s1 := startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
+			ctrl.LessonGoto(1)
+
+			ctrl.mu.Lock()
+			objs := ctrl.activeLesson.Steps[1].Objectives
+			i := slices.IndexFunc(objs, func(o tutorial.Objective) bool { return o.ID == "predict-mov" })
+			if i >= 0 {
+				objs[i].Check.Answer, objs[i].Check.Tolerance = tc.check.Answer, tc.check.Tolerance
+			}
+			ctrl.mu.Unlock()
+			require.GreaterOrEqual(t, i, 0)
+
+			startLessonDebug(t, ctrl, dbg, "explore.s")
+			explorePath := filepath.Join(s1.WorkspaceRoot, "explore.s")
+			sendLessonStop(dbg, debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008})
+			waitUntil(t, 2*time.Second, "asked", func() bool { return ctrl.Snapshot().Tutorial.Active.Prediction != nil })
+			require.NoError(t, ctrl.LessonAnswer("predict-mov", tc.input))
+			sendLessonStop(dbg, debug.Snapshot{StopReason: "step", File: explorePath, Line: 9, RIP: 0x401009})
+			waitUntil(t, 2*time.Second, "revealed", func() bool {
+				o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
+				return o.Result != nil
+			})
+			o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "predict-mov")
+			assert.Equal(t, tutorial.Prediction{Answer: tc.answer, Actual: tc.actual, Right: tc.right}, *o.Result)
+		})
+	}
 }
 
 func TestPredictionSameLineReveal(t *testing.T) {

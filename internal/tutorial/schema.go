@@ -116,17 +116,29 @@ type Anchor struct {
 
 // Check defines the verification rule for one objective.
 type Check struct {
-	Kind     string  `json:"kind"`
-	Mnemonic string  `json:"mnemonic,omitempty"`
-	Negate   bool    `json:"negate,omitzero"`
+	Kind     string `json:"kind"`
+	Mnemonic string `json:"mnemonic,omitempty"`
+	Negate   bool   `json:"negate,omitzero"`
+	// InLabel limits source_uses to the function at this label. It runs to the
+	// next label that the file calls or declares global, to _start, to a change
+	// of section or to the end; other labels are part of it. A function reached
+	// only through its address is not seen as a new one. Without the label the
+	// check fails, even with Negate.
+	InLabel  string  `json:"in_label,omitempty"`
 	Anchor   *Anchor `json:"anchor,omitempty"`
 	Signal   string  `json:"signal,omitempty"`
 	Expr     string  `json:"expr,omitempty"`
 	AskAt    *Anchor `json:"ask_at,omitempty"`
 	RevealAt *Anchor `json:"reveal_at,omitempty"`
 	Prompt   string  `json:"prompt,omitempty"`
-	Answer   string  `json:"answer,omitempty"` // "value" or "branch"
-	Explain  string  `json:"explain,omitempty"`
+	// Answer is what the learner predicts: "value" (a 64-bit integer), "uint"
+	// (the same, shown unsigned), "float" (a double) or "branch". Expr gives the
+	// 64 bits of a double as an integer: $xmm0.v2_int64[0] or *(long*)&total.
+	Answer string `json:"answer,omitempty"`
+	// Tolerance is how far a "float" answer may be from the actual value. At 0
+	// they must be equal.
+	Tolerance float64 `json:"tolerance,omitzero"`
+	Explain   string  `json:"explain,omitempty"`
 	// WrongExplain replaces Explain for particular wrong predictions. After
 	// loading, its keys are in the form ParseAnswer returns.
 	WrongExplain map[string]string `json:"wrong_explain,omitempty"`
