@@ -19,4 +19,6 @@ Then get the result to the exit call. The status goes in rdi, and the line that 
 
 Press Run Tests to check the status. If it is wrong, make main.s the active tab, press F5, and step through with F10. Say to yourself what each line should do to rax, and look for the first one that does something else.
 
+To see what one line did, such as your imul, put the cursor on it and press Ctrl+Enter, which is Run Through This Line. It builds and starts the program afresh, runs as far as that line, runs it and pauses, so the Registers panel shows its effect. A breakpoint on an earlier line stops it there instead.
+
 What you learned: mov copies a value, while add and sub also read their destination before changing it. A write to al changes one byte, a write to eax also clears the upper half of rax, and a result that does not fit its register wraps around.

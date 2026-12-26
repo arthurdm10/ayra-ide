@@ -14,7 +14,9 @@ again:
 
 It exits with 45, because the loop ends when rcx reaches 10 and the 10 is never added. With jle in place of jl it exits with 55. To check a loop like this, work out the first and last trips by hand.
 
-For a loop that never ends, go back to your own version and move the line mov rcx, 10 to just below the label again. Now every trip sets the counter back to 10, so dec always leaves 9 and jnz always jumps. Press Run, and Shift+F5 to stop it. In the debugger, a breakpoint on the @loop line shows rcx at 10 every time.
+To try it without touching main.s, stop any debugging with Shift+F5, open the Command Palette with Ctrl+Shift+P and run New Scratchpad. Paste the lines where its comment asks for instructions. A scratchpad exits with status 0, so set a breakpoint on its mov rax, 60 line, press F5 twice and read the total in rax.
+
+For a loop that never ends, switch back to main.s and move the line mov rcx, 10 to just below the label again. Now every trip sets the counter back to 10, so dec always leaves 9 and jnz always jumps. Press Run, and Shift+F5 to stop it. In the debugger, a breakpoint on the @loop line shows rcx at 10 every time.
 
 A count-down loop that starts at 0 has a similar problem. The first dec wraps rcx round to the largest unsigned 64-bit value, and the loop has an enormous number of trips to go. A system call inside a loop can also spoil the counter, because syscall overwrites rcx and r11.
 
