@@ -127,6 +127,48 @@ func TestControllerFolderSwapNeverDropsEditsMadeBeforeItLands(t *testing.T) {
 	}
 }
 
+func TestCloseFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.s")
+	require.NoError(t, os.WriteFile(path, []byte("; saved\n"), 0o600), "WriteFile")
+	sessionPath := filepath.Join(t.TempDir(), "session.json")
+
+	ctrl := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
+	defer ctrl.Close()
+	ctrl.SetSessionPath(sessionPath)
+	before := ctrl.Snapshot()
+	ctrl.CloseFolder()
+	require.Equal(t, before.DocVersion, ctrl.Snapshot().DocVersion, "closing with no folder open must do nothing")
+
+	ctrl.OpenFolder(dir)
+	waitUntil(t, 2*time.Second, "session saved", func() bool {
+		state, _, err := workspace.LoadSession(sessionPath)
+		return err == nil && state.LastFolder != ""
+	})
+
+	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited\n")
+	ctrl.CloseFolder()
+	snap := ctrl.Snapshot()
+	require.NotNil(t, snap.Unsaved, "a dirty tab must hold the close")
+	require.Equal(t, "Closing the folder", snap.Unsaved.Action)
+	require.NotEmpty(t, snap.WorkspaceRoot, "the folder must stay open while held")
+
+	_, err := ctrl.ResolveUnsaved(UnsavedSave)
+	require.NoError(t, err, "ResolveUnsaved(Save)")
+	snap = ctrl.Snapshot()
+	require.Nil(t, snap.Unsaved)
+	require.Empty(t, snap.WorkspaceRoot)
+	require.Len(t, snap.Tabs, 1)
+	require.True(t, snap.Tabs[0].Scratch, "want the starter scratch tab")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err, "ReadFile")
+	require.Equal(t, "; edited\n", string(data))
+
+	state, _, err := workspace.LoadSession(sessionPath)
+	require.NoError(t, err, "LoadSession")
+	require.Equal(t, workspace.SessionState{}, state, "the next launch must not reopen the folder")
+}
+
 func TestSaveAsRetargetsDocumentState(t *testing.T) {
 	staged := filepath.Join(t.TempDir(), "untitled-1.s")
 	backend := &fakeBackend{

@@ -827,10 +827,18 @@ func (e *ExplorerPanel) flattenTree(root *workspace.FileNode) []explorerRow {
 	return out
 }
 
+// explorerTitle labels the open folder as one: a bare name such as "gas" reads
+// as the selected assembler.
+func explorerTitle(folder string) string {
+	if folder == "" {
+		return "No folder open"
+	}
+	return "Folder: " + folder
+}
+
 func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
-	title := strings.ToUpper(strings.TrimSpace(snap.WorkspaceName))
-	title = cmp.Or(title, "WORKSPACE")
+	title := explorerTitle(snap.WorkspaceName)
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {

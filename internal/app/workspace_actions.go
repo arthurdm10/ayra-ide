@@ -115,6 +115,48 @@ func (c *Controller) openFolder(dir string, force bool) {
 	c.mu.Unlock()
 }
 
+// CloseFolder closes the open workspace folder and its tabs, ends any debug
+// session, and leaves a starter scratch tab. The saved session is cleared too,
+// so the next launch does not reopen the folder. With no folder open it does
+// nothing.
+//
+// Like OpenFolder, it is held as Snapshot().Unsaved while any tab has unsaved
+// edits.
+func (c *Controller) CloseFolder() {
+	c.closeFolder(false)
+}
+
+func (c *Controller) closeFolder(force bool) {
+	c.mu.Lock()
+	name := c.ws.Name()
+	if c.closed || name == "" {
+		c.mu.Unlock()
+		return
+	}
+	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingCloseFolder}) {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	c.wsGen++ // a folder scan still running must not land after the close
+	asm := c.currentAssemblerLocked()
+	mgr := workspace.NewManager()
+	mgr.NewScratch(defaultScratchTitle(asm), toolchain.DefaultSource(asm))
+	wasDebugging, dbg, br := c.stopDebugLocked()
+	c.swapWorkspaceLocked(mgr, workspace.FolderScan{}, nil, nil)
+	c.mu.Unlock()
+
+	if wasDebugging && dbg != nil {
+		dbg.Stop()
+	}
+	if br != nil {
+		_ = br.Cleanup()
+	}
+
+	c.persistSession()
+	c.AppendLog(fmt.Sprintf("[workspace] closed %s", name))
+}
+
 // OpenPath asynchronously inspects path: directories are opened via folder
 // scan, and regular files open their parent directory as the workspace while
 // opening and focusing that file. An ELF file goes to OpenBinary instead and

@@ -294,6 +294,8 @@ ayra-ide [folder|file]
 * **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
 * **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 
+**Close Folder** in the Command Palette closes the workspace and clears these fields, so the next launch starts with the scratch tab.
+
 ### Shortcuts
 
 See [Keyboard Shortcuts](shortcuts.md) for every key and the guards that disable it while a prompt or the Settings modal is open.

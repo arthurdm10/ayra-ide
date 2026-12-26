@@ -82,6 +82,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Clear Console | `console.clear` |
 | — | — | Toggle GDB Console Mode | `console.toggleGdb` |
 | — | — | Open Folder… | `workspace.openFolder` |
+| — | — | Close Folder | `workspace.closeFolder` |
 | — | — | New File… | `workspace.newFile` |
 | — | — | Rename File… | `workspace.rename` |
 | — | — | Refresh Workspace | `workspace.refresh` |

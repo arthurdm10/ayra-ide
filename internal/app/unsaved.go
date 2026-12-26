@@ -26,7 +26,7 @@ const (
 // running it would discard unsaved edits.
 type UnsavedPrompt struct {
 	// Action names what is waiting, phrased to start a sentence
-	// ("Closing this tab", "Opening another folder", "Quitting").
+	// ("Closing this tab", "Closing the folder", "Quitting").
 	Action string
 	// Tabs lists the titles of the tabs whose edits would be lost.
 	Tabs []string
@@ -46,18 +46,19 @@ type pendingKind uint8
 const (
 	pendingCloseTab pendingKind = iota + 1
 	pendingOpenFolder
+	pendingCloseFolder
 	pendingQuit
 	pendingDiskConflict
 )
 
-// pendingAction is a tab close, folder switch, quit, or disk conflict awaiting ResolveUnsaved.
+// pendingAction is a tab close, folder switch or close, quit, or disk conflict awaiting ResolveUnsaved.
 type pendingAction struct {
 	kind pendingKind
 	arg  string // tab ID or folder path
 }
 
 // dirtyForLocked returns the tabs whose unsaved edits p would discard: the one
-// tab for a tab close or disk conflict, every dirty tab for a folder switch or quit.
+// tab for a tab close or disk conflict, every dirty tab otherwise.
 func (c *Controller) dirtyForLocked(p pendingAction) []workspace.Document {
 	if p.kind == pendingDiskConflict {
 		if doc, ok := c.ws.DocumentByID(p.arg); ok {
@@ -105,6 +106,8 @@ func (c *Controller) unsavedPromptLocked() *UnsavedPrompt {
 		prompt.Action = "Closing this tab"
 	case pendingOpenFolder:
 		prompt.Action = "Opening another folder"
+	case pendingCloseFolder:
+		prompt.Action = "Closing the folder"
 	case pendingQuit:
 		prompt.Action = "Quitting"
 	}
@@ -238,6 +241,8 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 			c.closeTab(p.arg, true)
 		case pendingOpenFolder:
 			c.openFolder(p.arg, true)
+		case pendingCloseFolder:
+			c.closeFolder(true)
 		case pendingQuit:
 			quit = true
 		}

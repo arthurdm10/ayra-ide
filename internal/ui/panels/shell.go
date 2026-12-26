@@ -955,6 +955,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdOpenFolder:
 		s.explorer.OpenFolderPrompt(snap.WorkspaceRoot)
 		return false
+	case app.CmdCloseFolder:
+		s.ctrl.CloseFolder()
 	case app.CmdOpenBinary:
 		s.focusDisasm(gtx, s.disasmTag()) // where the result shows
 		s.explorer.BrowseBinary(s.ctrl, snap.WorkspaceRoot)

@@ -443,6 +443,21 @@ func TestDisasmStaysInFront(t *testing.T) {
 	}
 }
 
+func TestCloseFolderCommand(t *testing.T) {
+	ts, dir := workspaceDisasm(t)
+	require.Equal(t, "Folder: "+filepath.Base(dir), explorerTitle(ts.ctrl.Snapshot().WorkspaceName))
+
+	ts.command(app.CmdCloseFolder)
+	for range 4 {
+		ts.frame()
+	}
+	snap := ts.ctrl.Snapshot()
+	require.Empty(t, snap.WorkspaceRoot)
+	require.Equal(t, "No folder open", explorerTitle(snap.WorkspaceName))
+	require.NotEmpty(t, snap.ActiveContent)
+	require.Equal(t, snap.ActiveContent, ts.shell.editor.Text(), "the editor must show the scratch tab")
+}
+
 func TestLessonStepAndFront(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	s := ts.shell
