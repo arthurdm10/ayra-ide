@@ -114,9 +114,11 @@ type Check struct {
 	Kind     string `json:"kind"`
 	Mnemonic string `json:"mnemonic,omitempty"`
 	Negate   bool   `json:"negate,omitzero"`
-	// InLabel limits source_uses to the code from this label to the next one
-	// that is not local (.name or a number). Without the label the check fails,
-	// even with Negate.
+	// InLabel limits source_uses to the function at this label. It runs to the
+	// next label that the file calls or declares global, to _start, to a change
+	// of section or to the end; other labels are part of it. A function reached
+	// only through its address is not seen as a new one. Without the label the
+	// check fails, even with Negate.
 	InLabel  string  `json:"in_label,omitempty"`
 	Anchor   *Anchor `json:"anchor,omitempty"`
 	Signal   string  `json:"signal,omitempty"`

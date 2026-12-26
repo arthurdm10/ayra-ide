@@ -3,6 +3,7 @@ package tutorial
 import (
 	"cmp"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -87,7 +88,7 @@ func checkPasses(c Check, in Inputs) bool {
 		start, end := 0, math.MaxInt
 		if c.InLabel != "" {
 			var ok bool
-			if start, end, ok = labelBody(in.EntryFile, in.BuiltSource, c.InLabel, in.Assembler); !ok {
+			if start, end, ok = functionBody(in.EntryFile, in.BuiltSource, c.InLabel, in.Assembler); !ok {
 				return false
 			}
 		}
@@ -142,19 +143,56 @@ func matchesStop(a Anchor, in Inputs) bool {
 	return ok && line == in.StopLine
 }
 
-// labelBody returns the rune range of src from label to the next label that is
-// not local. label itself must not be local, as such a name can repeat.
-func labelBody(docID, src, label, assembler string) (start, end int, ok bool) {
+var (
+	calledName = regexp.MustCompile(`(?i)\bcallq?[ \t]+(?:near[ \t]+)?([\w.$?]+)`)
+	// globalNames matches GAS .global and .globl, and NASM global with or
+	// without brackets.
+	globalNames = regexp.MustCompile(`(?im)^[ \t]*[.\[]?globa?l[ \t]+([^;\n\]]+)`)
+	firstName   = regexp.MustCompile(`^[ \t]*([\w.$?]+)`)
+)
+
+// functionNames returns the names in src that start a function: _start, those
+// it calls and those it declares global.
+func functionNames(src, assembler string) map[string]bool {
+	code := []rune(src)
+	for _, tok := range lang.TokenizeX86(src, assembler) {
+		if tok.Kind == lang.TokenComment || tok.Kind == lang.TokenString {
+			for i := tok.Start; i < tok.End; i++ {
+				code[i] = ' '
+			}
+		}
+	}
+	names := map[string]bool{"_start": true}
+	for _, m := range calledName.FindAllStringSubmatch(string(code), -1) {
+		names[m[1]] = true
+	}
+	for _, m := range globalNames.FindAllStringSubmatch(string(code), -1) {
+		for item := range strings.SplitSeq(m[1], ",") {
+			if name := firstName.FindStringSubmatch(item); name != nil {
+				names[name[1]] = true
+			}
+		}
+	}
+	return names
+}
+
+// functionBody returns the rune range of src from label to the next function,
+// the next change of section or the end. Any other label is part of the
+// function. label itself must not be local, as such a name can repeat.
+func functionBody(docID, src, label, assembler string) (start, end int, ok bool) {
+	functions := functionNames(src, assembler)
+	section := ""
 	for _, sym := range lang.ExtractOutline(docID, src, assembler) {
-		// The outline lists GAS numeric labels such as "1" as global ones.
-		if sym.Kind != lang.SymbolLabel || sym.Name[0] >= '0' && sym.Name[0] <= '9' {
-			continue
-		}
-		if ok {
+		switch {
+		case !ok:
+			// The outline lists GAS numeric labels such as "1" as global ones.
+			if sym.Kind == lang.SymbolLabel && sym.Name == label && (label[0] < '0' || label[0] > '9') {
+				start, ok = sym.End, true
+				section = cmp.Or(sym.Section, ".text")
+			}
+		case sym.Kind == lang.SymbolLabel && functions[sym.Name],
+			sym.Kind == lang.SymbolSection && sym.Name != section:
 			return start, sym.Start, true
-		}
-		if sym.Name == label {
-			start, ok = sym.End, true
 		}
 	}
 	return start, math.MaxInt, ok

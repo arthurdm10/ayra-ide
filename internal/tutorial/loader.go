@@ -462,7 +462,7 @@ func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Chec
 		if sol, ok := v.Solution[v.EntryFile]; ok {
 			file, src = "solution/"+v.EntryFile, sol
 		}
-		if _, _, ok := labelBody(v.EntryFile, string(src), c.InLabel, v.Syntax); !ok {
+		if _, _, ok := functionBody(v.EntryFile, string(src), c.InLabel, v.Syntax); !ok {
 			return fmt.Errorf("%s: %s.in_label: no global label %q in %s/%s/%s", lessonPath, field, c.InLabel, lessonDir, v.Syntax, file)
 		}
 		return nil

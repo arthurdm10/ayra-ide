@@ -117,32 +117,55 @@ func TestEvaluate(t *testing.T) {
 }
 
 func TestSourceUsesInLabel(t *testing.T) {
-	const gas = `_start:
-    call sum
-    imul rax, 3
+	const gas = `.globl sum, _start
+.text
 sum: xor eax, eax
+    test rdi, rdi
+    jz sum_done
+next_number:
+1:  add rax, rdi     # div: only a comment; call sum_done
 .loop:
-1:  add rax, rdi     # div: only a comment
     dec rdi
-    jnz 1b
-.Ldone:
+    jnz next_number
+sum_done:
     ret
-other:
+helper:
     mul rdi
+    leave
+.text
+shown:
+    neg rax
+    ret
+_start:
+    call sum
+    call helper
+    imul rax, 3
+last:
+    cqo
+.data
+text: .ascii "call next_number"
+.text
+again:
+    bswap rax
 `
-	nasm := strings.NewReplacer("#", ";", "1:  ", ".in: ", "1b", ".in", ".Ldone", ".done").Replace(gas)
+	nasm := strings.NewReplacer("#", ";", ".globl", "global", "1:  ", "", ".text\n", "section .text\n",
+		".data", "section .data", ".ascii", "db").Replace(gas)
 	for assembler, src := range map[string]string{"gas": gas, "nasm": nasm} {
 		for _, tc := range []struct {
 			mnemonic, label string
 			negate, want    bool
 		}{
-			{"xor", "sum", false, true}, // beside the label
-			{"add", "sum", false, true},
-			{"RET", "sum", false, true}, // after every kind of local label
+			{"xor", "sum", false, true},  // beside the label
+			{"dec", "sum", false, true},  // after an inner label and a local one
+			{"RET", "sum", false, true},  // after a label named only in a comment and a string
+			{"mul", "sum", false, false}, // in a helper that is called
 			{"imul", "sum", false, false},
-			{"mul", "sum", false, false},
 			{"div", "sum", false, false},
-			{"mul", "other", false, true}, // the last function
+			{"neg", "helper", false, true},   // the same section again is no change
+			{"imul", "helper", false, false}, // _start
+			{"cqo", "_start", false, true},
+			{"bswap", "_start", false, false}, // past the data
+			{"bswap", "again", false, true},   // up to the end of the file
 			{"mul", "sum", true, true},
 			{"add", "sum", true, false},
 			{"add", "gone", false, false},
@@ -154,6 +177,59 @@ other:
 			assert.Equal(t, tc.want, checkPasses(c, in), "%s: %+v", assembler, tc)
 		}
 	}
+}
+
+// _start is a function without being called or declared, and a C function that
+// is only declared global is one too.
+func TestFunctionBodyEnds(t *testing.T) {
+	for src, assembler := range map[string]string{
+		"f:\n  nop\n_start:\n  hlt\n":                                   "gas",
+		"f:\n  nop\nmain:\n  hlt\n.global main\n":                       "gas",
+		"f:\n  nop\ng:\n  hlt\n  callq g@PLT\n":                         "gas",
+		"f:\n  nop\ng:\n  hlt\n.global a /* , x */, g\n":                "gas",
+		"f:\n  nop\n.section .data\n  .quad 1\n.section .text\n  hlt\n": "gas",
+		"f:\n  nop\n_start:\n  hlt\n ":                                  "nasm",
+		"f:\n  nop\ng:\n  hlt\n  call near g\n":                         "nasm",
+		"f:\n  nop\ng:\n  hlt\nglobal a, g:function\n":                  "nasm",
+		"f:\n  nop\ng:\n  hlt\n[global g]\n":                            "nasm",
+	} {
+		in := Inputs{Assembler: assembler, Built: true, BuiltSource: src}
+		assert.True(t, checkPasses(Check{Kind: "source_uses", Mnemonic: "nop", InLabel: "f"}, in), src)
+		assert.False(t, checkPasses(Check{Kind: "source_uses", Mnemonic: "hlt", InLabel: "f"}, in), src)
+	}
+}
+
+func TestFunctionBodyInLessons(t *testing.T) {
+	_, lessons, err := LoadEmbedded()
+	require.NoError(t, err)
+	checked := 0
+	for _, tc := range []struct{ dir, label, last, next string }{
+		{"01-stack-room", "distinct", "seen_before", "fill_stack"},
+		{"05-armstrong", "power", "power_done", "armstrong"},
+		{"06-brackets", "balanced", "balanced_done", "read_line"},
+		{"04-arguments", "parse", "parse_done", "print_text"},
+		{"06-rotational-cipher", "_start", "finished", "rotate"},
+		{"06-rotational-cipher", "rotate", "rotate_done", ""},
+	} {
+		for _, l := range lessons {
+			if l.Dir != tc.dir {
+				continue
+			}
+			for _, v := range l.Variants {
+				checked++
+				src := string(v.Solution[v.EntryFile])
+				start, end, ok := functionBody(v.EntryFile, src, tc.label, v.Syntax)
+				require.True(t, ok, "%s %s", tc.dir, v.Syntax)
+				runes := []rune(src)
+				body := string(runes[start:min(end, len(runes))])
+				assert.Contains(t, body, "\n"+tc.last+":", "%s %s", tc.dir, v.Syntax)
+				if tc.next != "" {
+					assert.True(t, strings.HasPrefix(string(runes[end:]), tc.next+":"), "%s %s", tc.dir, v.Syntax)
+				}
+			}
+		}
+	}
+	assert.Equal(t, 12, checked)
 }
 
 func TestExprs(t *testing.T) {
