@@ -84,3 +84,20 @@ func TestAskAndReveal(t *testing.T) {
 	require.True(t, ok, "Reveal p3 not taken = %q, %v; want not taken, true", actual, ok)
 	require.Equal(t, "not taken", actual, "Reveal p3 not taken = %q, %v; want not taken, true", actual, ok)
 }
+
+func TestExplainPrediction(t *testing.T) {
+	c := Check{Explain: "general", WrongExplain: map[string]string{"16": "specific", "0": ""}}
+	assert.Equal(t, "specific", ExplainPrediction(c, "16", false))
+	assert.Equal(t, "general", ExplainPrediction(c, "17", false), "unmatched wrong answer")
+	assert.Equal(t, "general", ExplainPrediction(c, "0", false), "empty explanation")
+	assert.Equal(t, "general", ExplainPrediction(c, "16", true), "right answer")
+	assert.Equal(t, "general", ExplainPrediction(Check{Explain: "general"}, "16", false), "no map")
+}
+
+func TestHasTestObjective(t *testing.T) {
+	builds := Objective{Check: Check{Kind: "builds"}}
+	tests := Objective{Check: Check{Kind: "tests_pass"}}
+	assert.False(t, Step{}.HasTestObjective())
+	assert.False(t, Step{Objectives: []Objective{builds}}.HasTestObjective())
+	assert.True(t, Step{Objectives: []Objective{builds, tests}}.HasTestObjective())
+}

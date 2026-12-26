@@ -77,6 +77,16 @@ func parseHexUint64(hex string) (string, error) {
 	return strconv.FormatUint(v, 10), nil
 }
 
+// ExplainPrediction returns the text to show for a revealed prediction: the
+// one c has for this wrong answer, else c.Explain. answer is in the form
+// ParseAnswer returns.
+func ExplainPrediction(c Check, answer string, right bool) string {
+	if text := c.WrongExplain[answer]; !right && text != "" {
+		return text
+	}
+	return c.Explain
+}
+
 // Reveal returns the actual canonical answer for predict objective o when the
 // current live stop shows it.
 func Reveal(o Objective, in Inputs) (actual string, ok bool) {

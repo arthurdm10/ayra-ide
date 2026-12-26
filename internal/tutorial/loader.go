@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -230,9 +231,16 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 		}
 
 		switch s.FocusTarget {
-		case "", "editor", "registers", "stack", "memory", "console":
+		case "", "editor", "registers", "stack", "memory", "console", "simd", "watch", "trace", "disasm":
 		default:
 			return nil, fmt.Errorf("%s: steps[%d].focus_target: invalid value %q", lessonPath, i, s.FocusTarget)
+		}
+
+		if s.OpenFile != "" {
+			s.OpenFile = rename(s.OpenFile)
+			if _, ok := v.Files[s.OpenFile]; !ok || !isCleanRelative(s.OpenFile) {
+				return nil, fmt.Errorf("%s: steps[%d].open_file: %q is not a file of %s/%s", lessonPath, i, s.OpenFile, lessonDir, v.Syntax)
+			}
 		}
 
 		s.Highlights = slices.Clone(s.Highlights)
@@ -261,8 +269,29 @@ func loadSteps(fsys fs.FS, lessonPath, lessonDir string, v Variant, steps []Step
 				reword(text)
 			}
 			c.Anchor, c.AskAt, c.RevealAt = renameAnchor(c.Anchor), renameAnchor(c.AskAt), renameAnchor(c.RevealAt)
-			if err := validateCheck(lessonPath, lessonDir, v, fmt.Sprintf("steps[%d].objectives[%d].check", i, j), *c); err != nil {
+			field := fmt.Sprintf("steps[%d].objectives[%d].check", i, j)
+			if err := validateCheck(lessonPath, lessonDir, v, field, *c); err != nil {
 				return nil, err
+			}
+			if c.WrongExplain != nil {
+				if c.Kind != "predict" {
+					return nil, fmt.Errorf("%s: %s.wrong_explain: only a predict check takes it", lessonPath, field)
+				}
+				// A new map: the variants share the one that was decoded.
+				wrong := make(map[string]string, len(c.WrongExplain))
+				for _, key := range slices.Sorted(maps.Keys(c.WrongExplain)) {
+					answer, err := ParseAnswer(*c, key)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %s.wrong_explain: key %q: %w", lessonPath, field, key, err)
+					}
+					if _, dup := wrong[answer]; dup {
+						return nil, fmt.Errorf("%s: %s.wrong_explain: key %q repeats the answer %q", lessonPath, field, key, answer)
+					}
+					text := c.WrongExplain[key]
+					reword(&text)
+					wrong[answer] = text
+				}
+				c.WrongExplain = wrong
 			}
 		}
 		if markerErr != nil {

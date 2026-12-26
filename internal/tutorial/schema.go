@@ -13,7 +13,7 @@
 //   - {{gas:...}}{{nasm:...}} holds the two wordings. The halves are adjacent,
 //     in that order, and either may be empty, but not the whole text. A page
 //     takes markers, and so do a step's title and hints and an objective's
-//     label, expr, prompt and explain. Every other string in lesson.json and
+//     label, expr, prompt, explain and wrong_explain texts. Every other string in lesson.json and
 //     pack.json rejects them, and so does a code block. A "}" may not follow a
 //     marker directly.
 //   - A code block that differs is written twice: a fence tagged gas directly
@@ -28,6 +28,8 @@
 //
 // Double braces are reserved for markers: a stray "{{" or "}}" fails the load.
 package tutorial
+
+import "slices"
 
 // Pack is an embedded collection of ordered lessons.
 type Pack struct {
@@ -68,14 +70,23 @@ type Source struct {
 
 // Step is one guided stage inside a lesson.
 type Step struct {
-	ID          string      `json:"id"`
-	Title       string      `json:"title"`
-	BodyFile    string      `json:"body_file"`
-	Highlights  []Anchor    `json:"highlights,omitempty"`
-	FocusTarget string      `json:"focus_target,omitempty"`
-	Objectives  []Objective `json:"objectives"`
-	Hints       []string    `json:"hints,omitempty"`
-	Body        []Block     `json:"-"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	BodyFile    string   `json:"body_file"`
+	Highlights  []Anchor `json:"highlights,omitempty"`
+	FocusTarget string   `json:"focus_target,omitempty"`
+	// OpenFile names a starter file for the step to show, as GAS has it. The
+	// loader renames it for the variant.
+	OpenFile   string      `json:"open_file,omitempty"`
+	Objectives []Objective `json:"objectives"`
+	Hints      []string    `json:"hints,omitempty"`
+	Body       []Block     `json:"-"`
+}
+
+// HasTestObjective reports whether any objective of s is checked by running
+// the lesson's tests.
+func (s Step) HasTestObjective() bool {
+	return slices.ContainsFunc(s.Objectives, func(o Objective) bool { return o.Check.Kind == "tests_pass" })
 }
 
 // Objective is one checklist item checked by a single Check rule.
@@ -109,6 +120,9 @@ type Check struct {
 	Prompt   string  `json:"prompt,omitempty"`
 	Answer   string  `json:"answer,omitempty"` // "value" or "branch"
 	Explain  string  `json:"explain,omitempty"`
+	// WrongExplain replaces Explain for particular wrong predictions. After
+	// loading, its keys are in the form ParseAnswer returns.
+	WrongExplain map[string]string `json:"wrong_explain,omitempty"`
 }
 
 // Variant holds one assembler dialect's starter and solution files.
