@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab.
 
 The program adds 0.1 and 0.2 and compares the sum with 0.3. Set a breakpoint with F9 on the line tagged @before-je and press F5 twice. Will the je be taken? Answer and press F10.
 

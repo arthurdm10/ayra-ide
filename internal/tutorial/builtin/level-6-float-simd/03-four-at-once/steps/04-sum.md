@@ -26,3 +26,5 @@ Press Run, then type how many numbers there are and the numbers, for example 5 1
 a crash with four or more
   movdqa, or paddd with [rdi]
 ```
+
+What you learned: an xmm register holds four 4-byte integers, and paddd or psubd works on all four at once. pshufd moves lanes around, and movdqa needs an address that is a multiple of 16 while movdqu does not.

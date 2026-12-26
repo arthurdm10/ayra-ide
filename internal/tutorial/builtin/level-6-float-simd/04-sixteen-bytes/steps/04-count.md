@@ -34,3 +34,5 @@ As in the last lesson, use 16 bytes at a time while there are 16 left, and look 
 a crash with 16 or more
   pcmpeqb with [rdi], or movdqa
 ```
+
+What you learned: pcmpeqb compares 16 bytes at once and pmovmskb turns the answers into one bit per byte. bsf finds the first match, after you have checked that the mask is not 0.

@@ -35,3 +35,5 @@ a huge negative number
   count copied with movq, not
   converted
 ```
+
+What you learned: doubles live in the xmm registers and have their own instructions, such as movsd, addsd and divsd. cvtsi2sd, cvtsd2si and cvttsd2si convert between integers and doubles, while movq only copies the bits.

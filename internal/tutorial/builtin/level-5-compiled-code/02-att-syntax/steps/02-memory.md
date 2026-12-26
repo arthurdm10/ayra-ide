@@ -7,7 +7,7 @@ AT&T   4(%rbx,%rcx,4)
 
 The number in front of the parentheses is added to the address. Inside are the base, the index and the scale. You can leave parts out: (%rdi) is [rdi].
 
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. {{gas:The whole file is in AT&T syntax.}}{{nasm:NASM reads only Intel syntax, so each line has its AT&T version in the comment beside it.}}
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. {{gas:The whole file is in AT&T syntax.}}{{nasm:NASM reads only Intel syntax, so each line has its AT&T version in the comment beside it.}}
 
 ```asm gas
 list:

@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab.
 
 The first part divides 57 by 10. It splits the shift by 35 into 32 and 3, so that you can look at the number in between.
 
