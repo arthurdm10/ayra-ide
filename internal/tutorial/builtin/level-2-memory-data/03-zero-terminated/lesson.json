@@ -21,6 +21,7 @@
       "id": "bytes",
       "title": "Load two bytes",
       "body_file": "steps/02-bytes.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

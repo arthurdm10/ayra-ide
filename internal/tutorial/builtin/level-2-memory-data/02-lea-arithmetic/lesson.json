@@ -21,6 +21,7 @@
       "id": "multiply",
       "title": "Multiply with an address",
       "body_file": "steps/02-multiply.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -110,7 +111,8 @@
             "prompt": "The cmp left ZF at 0. What will ZF be after lea rax, [rdi - 7] runs? Type 0 or 1.",
             "answer": "value",
             "expr": "($eflags >> 6) & 1",
-            "explain": "ZF is still 0, although rax is now 0. A lea never changes the flags, so ZF is what the cmp left."
+            "explain": "ZF is still 0, although rax is now 0. A lea never changes the flags, so ZF is what the cmp left.",
+            "wrong_explain": {"1": "ZF is still 0. rax did become 0, but only instructions that set the flags report that, and lea is not one of them. ZF is still what the cmp left."}
           }
         },
         {

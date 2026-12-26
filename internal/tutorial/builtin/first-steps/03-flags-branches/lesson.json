@@ -21,6 +21,7 @@
       "id": "predict-flags",
       "title": "Predict the flags",
       "body_file": "steps/02-predict-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5 to start and F10 to step.
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab. Press F5 to start and F10 to step.
 
 There are two divisions in the first half:
 

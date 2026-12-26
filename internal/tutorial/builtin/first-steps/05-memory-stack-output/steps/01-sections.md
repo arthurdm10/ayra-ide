@@ -31,7 +31,7 @@ times 64 db 0  ; 64 zero bytes
 
 In .bss there are no values to write down. resb 64 reserves 64 bytes there.}}
 
-Open explore.s from the Files tab, then come back to the Learn tab: two labels are now marked in the editor. Its data section would look like this in C:
+Click Open explore.s above, or switch to its tab: two labels are now marked in the editor. Its data section would look like this in C:
 
 ```c
 long numbers[4] =

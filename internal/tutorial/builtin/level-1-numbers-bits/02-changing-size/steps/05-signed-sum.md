@@ -23,3 +23,5 @@ Press Run and compare the second line of output with these:
 ```
 
 If you see the last one, the destination of your load is a 32-bit register. When both totals are right, press Run Tests.
+
+What you learned: when you load a small value into a wide register, you choose what fills the upper bits. movzx fills them with zeros for unsigned values, and movsx and movsxd copy the sign bit for signed ones.

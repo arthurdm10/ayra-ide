@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5, then F10 once to put 7 in rdi.
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab. Press F5, then F10 once to put 7 in rdi.
 
 ```asm
     lea rax, [rdi + rdi*4]

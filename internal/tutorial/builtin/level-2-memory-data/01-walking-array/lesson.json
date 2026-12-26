@@ -21,6 +21,7 @@
       "id": "index",
       "title": "Index and scale",
       "body_file": "steps/02-index.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

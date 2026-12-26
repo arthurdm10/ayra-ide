@@ -29,6 +29,7 @@
       "id": "predict-masks",
       "title": "Predict the masks",
       "body_file": "steps/02-predict-masks.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

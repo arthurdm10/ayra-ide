@@ -30,3 +30,5 @@ You need only two instructions before the ret. The picture is 640 by 480, so pre
 ```
 
 A C compiler recognizes the function above and often produces the same two instructions. When both numbers are right, press Run Tests.
+
+What you learned: a number in memory is stored lowest byte first, and bswap turns the order around. A record is fields at fixed offsets, with padding where you want a field to start on a multiple of its size.
