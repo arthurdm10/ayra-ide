@@ -3,12 +3,16 @@ package panels
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,27 +48,274 @@ func TestLearnTabOpens(t *testing.T) {
 	require.Equal(t, float32(0.42), s.explorerSplit.Ratio, "wider pane ratio changed")
 }
 
-func TestLearnHeadsEachPackOnce(t *testing.T) {
-	catalog := []app.LessonSummary{
-		{PackID: "a", PackTitle: "First"},
-		{PackID: "a", PackTitle: "First"},
-		{PackID: "b", PackTitle: "Second"},
-		{PackID: "b", PackTitle: "Second"},
-	}
-	want := []string{"First", "", "Second", ""}
-	for i := range catalog {
-		assert.Equal(t, want[i], packHeading(catalog, i), "packHeading(%d)", i)
-	}
+// learnFrame draws only the Learn panel, w wide, with a lesson state of the
+// test's own, and returns the labels on it.
+func (ts *testShell) learnFrame(snap app.StateSnapshot, w int) []string {
+	ts.t.Helper()
+	ts.ops.Reset()
+	ts.shell.explorer.learn.layout(newTestLayoutContext(&ts.ops, &ts.router, w, 4000), ts.ctrl, ts.shell.th, snap)
+	ts.router.Frame(&ts.ops)
+	return labels(&ts.router)
+}
 
+// withLesson returns the snapshot with a changed copy of the open lesson.
+func withLesson(snap app.StateSnapshot, change func(*app.LessonView)) app.StateSnapshot {
+	tut, active := *snap.Tutorial, *snap.Tutorial.Active
+	change(&active)
+	tut.Active = &active
+	snap.Tutorial = &tut
+	return snap
+}
+
+// openTestLesson opens the first lesson, which has more than two steps.
+func openTestLesson(t *testing.T) (*testShell, *LearnPanel) {
+	t.Helper()
+	ts, _ := newLearnTestShell(t, nil)
+	ts.shell.explorer.OpenLearn()
+	ts.startLesson("first-program", "Your first program")
+	require.Greater(t, ts.ctrl.Snapshot().Tutorial.Active.Steps, 2, "setup")
+	return ts, &ts.shell.explorer.learn
+}
+
+func TestLearnCatalogPacks(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	lp := &ts.shell.explorer.learn
+	snap := app.StateSnapshot{Tutorial: &app.TutorialState{Syntax: "gas", Catalog: []app.LessonSummary{
+		{PackID: "a", PackTitle: "First", ID: "a1", Title: "A one", Completed: true, Started: true},
+		{PackID: "a", PackTitle: "First", ID: "a2", Title: "A two", Completed: true, Started: true},
+		{PackID: "b", PackTitle: "Second", ID: "b1", Title: "B one", Completed: true, Started: true},
+		{PackID: "b", PackTitle: "Second", ID: "b2", Title: "B two"},
+		{PackID: "c", PackTitle: "Third", ID: "c1", Title: "C one"},
+	}}}
+
+	got := ts.learnFrame(snap, 400)
+	for _, want := range []string{"First", "2 / 2 completed", "Second", "1 / 2 completed", "Third", "0 / 1 completed", "B one", "B two"} {
+		assert.Contains(t, got, want)
+	}
+	assert.NotContains(t, got, "A one", "a completed pack is open")
+	assert.NotContains(t, got, "C one", "a later pack is open")
+
+	lp.packBtns[0].Click()
+	lp.packBtns[1].Click()
+	got = ts.learnFrame(snap, 400)
+	assert.Contains(t, got, "A one", "the click did not open the pack")
+	assert.NotContains(t, got, "B two", "the click did not close the pack")
+	assert.Contains(t, got, "Second", "a closed pack lost its heading")
+
+	// The open lesson decides, but not over what the user chose.
+	snap.Tutorial.Active = &app.LessonView{Title: "C one", Syntax: "gas"}
+	lp.showCatalog = true
+	got = ts.learnFrame(snap, 400)
+	assert.Contains(t, got, "C one", "the pack of the open lesson is closed")
+	assert.Contains(t, got, "A one")
+	assert.NotContains(t, got, "B two")
+}
+
+func TestLearnHeadsEachPackOnce(t *testing.T) {
 	ts, _ := newLearnTestShell(t, nil)
 	var titles []string
-	shipped := ts.ctrl.Snapshot().Tutorial.Catalog
-	for i := range shipped {
-		if h := packHeading(shipped, i); h != "" {
-			titles = append(titles, h)
+	for _, l := range ts.learnFrame(ts.ctrl.Snapshot(), 400) {
+		if slices.ContainsFunc(ts.ctrl.Snapshot().Tutorial.Catalog, func(c app.LessonSummary) bool { return c.PackTitle == l }) {
+			titles = append(titles, l)
 		}
 	}
 	assert.Equal(t, []string{"First steps", "Numbers and bits", "Memory and data", "Functions and the stack", "Talking to Linux", "Reading compiled code", "Floating point and SIMD"}, titles, "headings")
+}
+
+func TestLessonInProgress(t *testing.T) {
+	catalog := []app.LessonSummary{
+		{PackID: "a", ID: "1", Title: "Done", Syntax: "gas", Started: true, Completed: true},
+		{PackID: "a", ID: "2", Title: "New", Syntax: "gas"},
+		{PackID: "a", ID: "3", Title: "Begun", Syntax: "gas", Started: true},
+		{PackID: "b", ID: "4", Title: "Open", Syntax: "gas", Started: true},
+	}
+	begun := app.LessonLink{PackID: "a", ID: "3", Title: "Begun", Syntax: "gas"}
+	for name, tc := range map[string]struct {
+		catalog []app.LessonSummary
+		active  *app.LessonView
+		want    app.LessonLink
+		ok      bool
+	}{
+		"nothing begun":         {catalog[:2], nil, app.LessonLink{}, false},
+		"first begun":           {catalog, nil, begun, true},
+		"open lesson first":     {catalog, &app.LessonView{Title: "Open", Syntax: "nasm"}, app.LessonLink{PackID: "b", ID: "4", Title: "Open", Syntax: "nasm"}, true},
+		"open lesson completed": {catalog, &app.LessonView{Title: "Done", Syntax: "gas", Completed: true}, begun, true},
+	} {
+		got, ok := lessonInProgress(&app.TutorialState{Catalog: tc.catalog, Active: tc.active})
+		assert.Equal(t, tc.ok, ok, name)
+		assert.Equal(t, tc.want, got, name)
+	}
+}
+
+func TestLearnContinueButton(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	lp.btnLessons.Click()
+	ts.settle()
+	require.True(t, lp.showCatalog, "setup")
+	require.Contains(t, labels(&ts.router), "Continue: Your first program")
+	lp.list.ScrollTo(3)
+	ts.settle()
+	require.Contains(t, labels(&ts.router), "Continue: Your first program", "the button scrolled away")
+	ts.clickLabel("Continue: Your first program", 0)
+	require.False(t, lp.showCatalog, "Continue did not open the lesson")
+}
+
+func TestLearnStepBar(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	step := func() int { return ts.ctrl.Snapshot().Tutorial.Active.Step }
+	assert.NotContains(t, labels(&ts.router), "← Prev", "step 0 offers a step before it")
+
+	ts.clickLabel("3", 0)
+	assert.Equal(t, 2, step(), "clicked step")
+	ts.focus(&lp.stepBtns[1])
+	require.True(t, ts.focused(&lp.stepBtns[1]), "a step button takes the keyboard focus")
+	ts.press(key.NameReturn, 0)
+	ts.router.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+	ts.settle()
+	assert.Equal(t, 1, step(), "step chosen with the keyboard")
+	lp.btnPrev.Click()
+	ts.settle()
+	assert.Equal(t, 0, step(), "Prev")
+
+	// The step on display keeps its hints.
+	for ts.ctrl.Snapshot().Tutorial.Active.HintTotal == 0 && step() < ts.ctrl.Snapshot().Tutorial.Active.Steps-1 {
+		ts.ctrl.LessonGoto(step() + 1)
+	}
+	require.Positive(t, ts.ctrl.Snapshot().Tutorial.Active.HintTotal, "setup")
+	ts.ctrl.LessonRevealHint()
+	ts.settle()
+	lp.stepBtns[step()].Click()
+	ts.settle()
+	assert.Len(t, ts.ctrl.Snapshot().Tutorial.Active.Hints, 1, "clicking the step on display hid its hints")
+
+	// A narrow panel puts the buttons on more lines and keeps them inside it.
+	const width = 160
+	snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Steps = 14 })
+	got := ts.learnFrame(snap, width)
+	assert.Contains(t, got, "14")
+	// A label reports the space it was given, so check the buttons around them.
+	nodes := map[input.SemanticID]input.SemanticNode{}
+	lines, checked := map[int]bool{}, 0
+	for _, n := range ts.router.AppendSemantics(nil) {
+		nodes[n.ID] = n
+	}
+	for _, n := range nodes {
+		if _, err := strconv.Atoi(n.Desc.Label); err != nil {
+			continue
+		}
+		for n.ID != 0 && n.Desc.Gestures&input.ClickGesture == 0 {
+			n = nodes[n.ParentID]
+		}
+		assert.LessOrEqual(t, n.Desc.Bounds.Max.X, width, "a step button is cut off")
+		lines[n.Desc.Bounds.Min.Y] = true
+		checked++
+	}
+	assert.Equal(t, 14, checked, "step buttons")
+	assert.Greater(t, len(lines), 1, "the step buttons are on one line")
+}
+
+func TestLearnLastStep(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	next := &app.LessonLink{PackID: "first-steps", ID: "registers-arithmetic", Title: "Registers and arithmetic", Syntax: "gas"}
+	last := func(completed bool, next *app.LessonLink) app.StateSnapshot {
+		return withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) {
+			a.Step, a.Completed, a.NextLesson = a.Steps-1, completed, next
+		})
+	}
+	const nextLabel = "Next Lesson: Registers and arithmetic →"
+
+	got := ts.learnFrame(withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Completed, a.NextLesson = true, next }), 400)
+	assert.Contains(t, got, "Next →")
+	assert.NotContains(t, got, "Lesson completed", "badge before the last step")
+	assert.NotContains(t, got, nextLabel, "next lesson before the last step")
+
+	got = ts.learnFrame(last(false, nil), 400)
+	assert.Contains(t, got, "All Lessons")
+	assert.NotContains(t, got, "Next →")
+	assert.NotContains(t, got, "Lesson completed")
+
+	lp.btnNextLesson.Click()
+	ts.learnFrame(last(true, nil), 400)
+	assert.True(t, lp.showCatalog, "All Lessons did not open the lesson list")
+	lp.showCatalog = false
+
+	got = ts.learnFrame(last(true, next), 400)
+	assert.Contains(t, got, "Lesson completed")
+	assert.Contains(t, got, nextLabel)
+	lp.btnNextLesson.Click()
+	ts.learnFrame(last(true, next), 400)
+	assert.False(t, lp.showCatalog)
+	waitUntilTrue(t, "next lesson open", func() bool {
+		a := ts.ctrl.Snapshot().Tutorial.Active
+		return a != nil && a.Title == next.Title
+	})
+}
+
+func TestLearnOpenFileButton(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	root := ts.ctrl.Snapshot().WorkspaceRoot
+	require.NoError(t, os.WriteFile(filepath.Join(root, "other.s"), []byte("nop\n"), 0o600))
+	view := func(file string) app.StateSnapshot {
+		return withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.OpenFile = file })
+	}
+	assert.NotContains(t, ts.learnFrame(view(""), 400), "Open ")
+	shown := ts.ctrl.Snapshot().ActiveTabID
+	assert.NotContains(t, ts.learnFrame(view(shown), 400), "Open "+shown, "the file is already shown")
+	assert.Contains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
+
+	ts.command(app.CmdFocusDisassembly)
+	ts.command(app.CmdToggleDisasmMain)
+	require.True(t, ts.shell.disasmFront, "setup")
+	lp.btnOpenFile.Click()
+	ts.learnFrame(view("other.s"), 400)
+	assert.Equal(t, "other.s", ts.ctrl.Snapshot().ActiveTabID)
+	assert.NotContains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
+	ts.settle()
+	assert.False(t, ts.shell.disasmFront, "the file opened behind the disassembly")
+}
+
+func TestLearnRunTestsOnlyWithTests(t *testing.T) {
+	ts, _ := openTestLesson(t)
+	view := func(step int, objective bool, tests *app.TestRun) app.StateSnapshot {
+		snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Step, a.HasTestObjective = step, objective })
+		snap.Tests = tests
+		return snap
+	}
+	run := &app.TestRun{Passed: 1, Total: 1}
+	assert.NotContains(t, ts.learnFrame(view(0, false, nil), 400), "Run Tests")
+	assert.Contains(t, ts.learnFrame(view(0, false, run), 400), "Run Tests", "tests ran on this step")
+	assert.NotContains(t, ts.learnFrame(view(1, false, run), 400), "Run Tests", "tests ran on another step")
+	assert.Contains(t, ts.learnFrame(view(2, true, nil), 400), "Run Tests")
+}
+
+func TestLearnSolutionNeedsConfirm(t *testing.T) {
+	const confirm = "Press again to open solution"
+	ts, lp := openTestLesson(t)
+	tabs := len(ts.ctrl.Snapshot().Tabs)
+	press := func(btn *widget.Clickable) {
+		btn.Click()
+		ts.settle()
+	}
+	armed := func() bool {
+		return slices.Contains(ts.learnFrame(ts.ctrl.Snapshot(), 400), confirm)
+	}
+
+	press(&lp.btnSolution)
+	require.True(t, armed(), "the first press does not ask")
+	require.Len(t, ts.ctrl.Snapshot().Tabs, tabs, "the first press opened the solution")
+
+	ts.ctrl.LessonGoto(1)
+	ts.settle()
+	require.False(t, armed(), "another step keeps the confirmation")
+	press(&lp.btnSolution)
+	press(&lp.btnReset)
+	require.False(t, armed(), "Reset Lesson keeps the confirmation of Show Solution")
+	require.Equal(t, actionReset, lp.armed)
+	press(&lp.btnSolution)
+	require.Len(t, ts.ctrl.Snapshot().Tabs, tabs, "a press of another button confirmed the solution")
+	press(&lp.btnSolution)
+	require.Len(t, ts.ctrl.Snapshot().Tabs, tabs+1, "the second press did not open the solution")
+	require.False(t, armed())
 }
 
 func TestLearnStartsLesson(t *testing.T) {
@@ -124,7 +375,7 @@ func TestLearnResetNeedsConfirm(t *testing.T) {
 	// First press arms confirmation and leaves the edited file untouched.
 	ts.shell.dispatch(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), app.CmdTutorialReset, ts.ctrl.Snapshot())
 	ts.frame()
-	require.True(t, ts.shell.explorer.learn.resetArmed, "first Reset press should arm confirmation")
+	require.Equal(t, actionReset, ts.shell.explorer.learn.armed, "first Reset press should arm confirmation")
 	got, err := os.ReadFile(mainPath)
 	require.NoError(t, err, "first Reset press modified main.s: %q", got)
 	require.Equal(t, "# edited by learner\n", string(got), "first Reset press modified main.s: %q", got)
@@ -132,12 +383,12 @@ func TestLearnResetNeedsConfirm(t *testing.T) {
 	// Opening another step cancels confirmation.
 	ts.ctrl.LessonGoto(1)
 	ts.frame()
-	require.False(t, ts.shell.explorer.learn.resetArmed, "step change should cancel reset confirmation")
+	require.Equal(t, actionNone, ts.shell.explorer.learn.armed, "step change should cancel reset confirmation")
 
 	// Pressing twice resets the file.
 	ts.shell.explorer.learn.btnReset.Click()
 	ts.frame()
-	require.True(t, ts.shell.explorer.learn.resetArmed, "button first press should arm confirmation")
+	require.Equal(t, actionReset, ts.shell.explorer.learn.armed, "button first press should arm confirmation")
 	ts.shell.explorer.learn.btnReset.Click()
 	ts.frame()
 	waitUntilTrue(t, "lesson reset restored main.s", func() bool {
