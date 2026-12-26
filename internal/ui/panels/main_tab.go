@@ -62,8 +62,8 @@ func (s *Shell) showDisasm() {
 
 // lessonStep identifies the lesson step on display.
 type lessonStep struct {
-	pack, lesson string
-	step         int
+	pack, lesson, syntax string
+	step                 int
 }
 
 // showSource brings the source in front of the disassembly, whose tab stays open.
@@ -96,15 +96,16 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 		return
 	}
 	// A lesson that is not on display keeps seenStep, so coming back to the same
-	// step does not hide the disassembly. Another lesson makes every step new.
+	// step does not hide the disassembly. Another lesson, or this one for the other
+	// assembler, makes every step new.
 	a := snap.Tutorial.Active
 	if s.shownTutorial(snap) == nil {
-		if a.PackID != s.seenStep.pack || a.ID != s.seenStep.lesson {
+		if a.PackID != s.seenStep.pack || a.ID != s.seenStep.lesson || a.Syntax != s.seenStep.syntax {
 			s.seenStep = lessonStep{}
 		}
 		return
 	}
-	if step := (lessonStep{a.PackID, a.ID, a.Step}); step != s.seenStep {
+	if step := (lessonStep{a.PackID, a.ID, a.Syntax, a.Step}); step != s.seenStep {
 		s.seenStep = step
 		switch a.FocusTarget {
 		case "editor":

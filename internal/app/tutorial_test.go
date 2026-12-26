@@ -451,6 +451,32 @@ func TestLessonSolutionOpensScratch(t *testing.T) {
 	require.Equal(t, beforeMain, string(got), "lesson main.s was modified: %q", got)
 }
 
+// The solution of this lesson is two files, and the learner's folder has only one.
+func TestLessonSolutionOpensEveryFile(t *testing.T) {
+	for syntax, entry := range map[string]string{"gas": "main.s", "nasm": "main.asm"} {
+		t.Run(syntax, func(t *testing.T) {
+			dir := t.TempDir()
+			ctrl, _ := newTutorialController(t, filepath.Join(dir, "lessons"), filepath.Join(dir, "tutorials_progress.json"), 42, &fakeDebugEngine{available: true})
+			before := startLessonAndWait(t, ctrl, "systems-capstone", "multiple-files", syntax)
+
+			ctrl.LessonShowSolution()
+			after := ctrl.Snapshot()
+			var titles []string
+			for _, tab := range after.Tabs[len(before.Tabs):] {
+				assert.True(t, tab.Scratch, tab.Title)
+				titles = append(titles, tab.Title)
+			}
+			require.Equal(t, []string{"lib/solution-stats.inc", "solution-" + entry}, titles)
+			assert.Equal(t, after.Tabs[len(after.Tabs)-1].ID, after.ActiveTabID, "the entry file is not in front")
+			assert.Contains(t, after.ActiveContent, "stats.inc")
+			stats, ok := ctrl.ws.DocumentByID(after.Tabs[len(before.Tabs)].ID)
+			require.True(t, ok)
+			assert.Contains(t, stats.Content, "smallest:")
+			assert.NoFileExists(t, filepath.Join(after.WorkspaceRoot, "lib", "stats.inc"))
+		})
+	}
+}
+
 func TestSnapshotSharesTutorialState(t *testing.T) {
 	dir := t.TempDir()
 	lessonsDir := filepath.Join(dir, "lessons")

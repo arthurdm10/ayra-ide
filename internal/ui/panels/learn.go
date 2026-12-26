@@ -81,6 +81,7 @@ type LearnPanel struct {
 type learnPage struct {
 	pack   string
 	lesson string
+	syntax string
 	step   int
 }
 
@@ -140,7 +141,7 @@ func pageOf(active *app.LessonView) learnPage {
 	if active == nil {
 		return learnPage{}
 	}
-	return learnPage{pack: active.PackID, lesson: active.ID, step: active.Step}
+	return learnPage{pack: active.PackID, lesson: active.ID, syntax: active.Syntax, step: active.Step}
 }
 
 // openLesson leaves the lesson list for a lesson.

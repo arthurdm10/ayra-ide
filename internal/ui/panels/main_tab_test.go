@@ -499,7 +499,7 @@ func TestDisasmStepShowsDisassembly(t *testing.T) {
 			s.activeInspectorTab = inspectorTabDisasm
 		}
 		snap := ts.ctrl.Snapshot()
-		snap.Tutorial = &app.TutorialState{Active: &app.LessonView{Title: "L", Step: 1, FocusTarget: "disasm"}}
+		snap.Tutorial = &app.TutorialState{Active: &app.LessonView{Title: "L", Syntax: "gas", Step: 1, FocusTarget: "disasm"}}
 
 		s.syncMainTab(snap)
 		assert.True(t, s.disasmMain, "in main before: %v", inMain)
@@ -509,6 +509,10 @@ func TestDisasmStepShowsDisassembly(t *testing.T) {
 		s.showSource()
 		s.syncMainTab(snap)
 		assert.False(t, s.disasmFront, "the same step hides the source again")
+
+		snap.Tutorial.Active.Syntax = "nasm"
+		s.syncMainTab(snap)
+		assert.True(t, s.disasmFront, "the step in the other syntax leaves the disassembly hidden")
 	}
 }
 

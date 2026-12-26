@@ -3,6 +3,8 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -297,8 +299,9 @@ func (c *Controller) LessonOpenFile(relPath string) {
 	c.notify()
 }
 
-// LessonShowSolution opens the active lesson variant's solution entry file in a
-// new scratch tab without modifying the learner's workspace file.
+// LessonShowSolution opens each solution file of the active lesson variant in a
+// new scratch tab, the entry file in front, without modifying the learner's
+// files. A variant without a solution for its entry file shows the starter one.
 func (c *Controller) LessonShowSolution() {
 	c.mu.Lock()
 	if c.closed || c.activeLesson == nil || c.activeVariant == nil {
@@ -306,7 +309,15 @@ func (c *Controller) LessonShowSolution() {
 		return
 	}
 	entry := c.activeVariant.EntryFile
-	data, ok := c.activeVariant.Solution[entry]
+	solution := c.activeVariant.Solution
+	for _, file := range slices.Sorted(maps.Keys(solution)) {
+		if file != entry {
+			// Save As suggests the title, so the folder stays in front.
+			dir, name := path.Split(file)
+			c.ws.NewScratch(dir+"solution-"+name, string(solution[file]))
+		}
+	}
+	data, ok := solution[entry]
 	if !ok {
 		data = c.activeVariant.Files[entry]
 	}

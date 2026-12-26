@@ -396,6 +396,20 @@ func TestLearnLastStep(t *testing.T) {
 	})
 }
 
+// The two versions of a lesson have the same steps, but other text.
+func TestLearnOtherSyntaxIsAnotherPage(t *testing.T) {
+	ts, lp := openTestLesson(t)
+	in := func(syntax string) app.StateSnapshot {
+		return withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Syntax = syntax })
+	}
+	ts.learnFrame(in("gas"), 400)
+	lp.btnSolution.Click()
+	ts.learnFrame(in("gas"), 400)
+	require.Equal(t, actionSolution, lp.armed, "setup")
+	ts.learnFrame(in("nasm"), 400)
+	assert.Equal(t, actionNone, lp.armed, "the first press counts for the other version")
+}
+
 func TestLearnOpenFileButton(t *testing.T) {
 	ts, lp := openTestLesson(t)
 	root := ts.ctrl.Snapshot().WorkspaceRoot
@@ -403,7 +417,9 @@ func TestLearnOpenFileButton(t *testing.T) {
 	view := func(file string) app.StateSnapshot {
 		return withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.OpenFile = file })
 	}
-	assert.NotContains(t, ts.learnFrame(view(""), 400), "Open ")
+	assert.False(t, slices.ContainsFunc(ts.learnFrame(view(""), 400), func(label string) bool {
+		return strings.HasPrefix(label, "Open ")
+	}), "a button without a file to open")
 	shown := ts.ctrl.Snapshot().ActiveTabID
 	assert.NotContains(t, ts.learnFrame(view(shown), 400), "Open "+shown, "the file is already shown")
 	assert.Contains(t, ts.learnFrame(view("other.s"), 400), "Open other.s")
