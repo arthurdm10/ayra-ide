@@ -76,7 +76,7 @@
             "prompt": "Nothing has been stored in the block yet. What will rcx hold after this load?",
             "answer": "value",
             "expr": "$rcx",
-            "explain": "rcx is 0. Linux fills the pages with zeros before you get them."
+            "explain": "rcx is 0. Linux fills the pages with zeros before you get them, so you never see what another program left behind."
           }
         },
         {
@@ -95,7 +95,7 @@
             "prompt": "What will rax hold after this mmap for 0 bytes?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -22, which is EINVAL. It is not an address, so the program must not use it as one.",
+            "explain": "rax is -22. The error is EINVAL, invalid argument, and its number is 22. It is not an address, so the program must not use it as one.",
             "wrong_explain": {
               "0": "A system call returns its error as a negative number, so rax is -22, EINVAL. With 0 you could not tell what went wrong.",
               "22": "The number of the error is 22, but a system call returns it with a minus sign: -22.",
@@ -107,7 +107,7 @@
       "hints": [
         "A page is 4096 bytes. What is left when you divide the address of its first byte by 4096?",
         "Linux clears a page before it hands it to a program.",
-        "EINVAL is error 22, and a system call returns the number of the error with a minus sign."
+        "The error is EINVAL, invalid argument, which has the number 22. Remember how a system call returns an error."
       ]
     },
     {
@@ -312,6 +312,32 @@
       "license": "GPL-2.0 WITH Linux-syscall-note",
       "accessed": "2026-12-25",
       "used_for": "The numbers of mmap, munmap and time."
+    },
+    {
+      "title": "Linux user-space header asm-generic/mman-common.h",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/mman-common.h",
+      "archived": "https://web.archive.org/web/20240914140330/https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/mman-common.h",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The values of PROT_READ, PROT_WRITE and MAP_ANONYMOUS."
+    },
+    {
+      "title": "Linux user-space header linux/mman.h",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/include/uapi/linux/mman.h",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The value of MAP_PRIVATE."
+    },
+    {
+      "title": "Linux user-space header asm-generic/errno-base.h",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/errno-base.h",
+      "archived": "https://web.archive.org/web/20261202220316/https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/errno-base.h",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The numbers of EBADF and EINVAL."
     },
     {
       "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",

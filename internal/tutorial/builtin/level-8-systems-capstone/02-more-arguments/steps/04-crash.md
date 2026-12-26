@@ -18,4 +18,4 @@ Press Stop and run the program again. The line it prints should end like this:
 ... share 0 x 0, 0.0%
 ```
 
-If the second 0 of the shared size is a very large number instead, the 8 extra bytes are on the wrong side of the argument. If the program still dies, compare how much report takes from the stack with how much it gives back.
+If the second number of the shared size is not 0, printf read the 8 unused bytes, so they are on the wrong side of the argument. They hold whatever was left there, which can also be 0 by chance, so check the order of the two lines in any case. If the program still dies, compare how much report takes from the stack with how much it gives back.

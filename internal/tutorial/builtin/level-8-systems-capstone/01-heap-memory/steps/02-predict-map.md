@@ -4,6 +4,6 @@ Linux divides memory into pages of 4096 bytes and hands out whole pages. Press F
 
 You get the rest of the page too, so writing just past the 100 bytes does not crash. Do not count on it.
 
-The second question is about the line tagged @fresh, which reads from the block before anything was stored there. Room on the stack holds old values. This memory may have belonged to another program a moment ago, and Linux does not let you see what that program left behind.
+The second question is about the line tagged @fresh, which reads from the block before anything was stored there. Room on the stack holds old values. This memory comes from Linux, and another program may have used it a moment ago.
 
-The program then gives the block back and calls mmap again, for 0 bytes. Linux refuses that with EINVAL, invalid argument, which is error 22. Answer the third question on the line tagged @map-nothing.
+The program then gives the block back and calls mmap again, for 0 bytes. Linux refuses that. Answer the third question on the line tagged @map-nothing. You need the number of the error for it, and the hints have that.

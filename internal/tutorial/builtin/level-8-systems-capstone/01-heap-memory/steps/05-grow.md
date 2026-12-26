@@ -19,16 +19,9 @@ Start with the stack. grow pushes two registers before it calls malloc. Fix that
 
 Press Stop and write the copy and the free at the line tagged @copy. The old list is in rbx, the count in r12 and the new list in rax. free may change rax, so keep the new address somewhere safe.
 
-Press Run and type 12. You should get ten numbers with their totals, from 12 12 to 1 67. These are the usual mistakes:
+Press Run and type 12. You should get ten numbers with their totals, from 12 12 to 1 67. Try 159487 too, which reaches numbers that need more than 32 bits. If only the large ones are wrong, the copy moved 4 bytes instead of 8.
 
-```text
-other numbers in every run
-  free came before the copy
-"out of memory"
-  rax was lost in calling free
-only large numbers are wrong
-  copied 4 bytes instead of 8
-```
+Two other mistakes have no fixed symptom. Reading the old list after free, or using rax after free as if it still held the new address, can give garbage, an "out of memory" that is not true, or a crash. What you see depends on the version of the C library.
 
 If you leave out free, the output is still right. The program only holds on to memory it cannot use any more, which is called a leak. A program that runs for days can run out of memory that way, and Run Tests will not notice it here.
 

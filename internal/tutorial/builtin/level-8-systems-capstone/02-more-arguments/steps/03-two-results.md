@@ -7,9 +7,9 @@ struct pair {
 };
 ```
 
-This one is 16 bytes long. The first 8 come back in rax and the other 8 in rdx. A larger struct does not fit. For that the caller passes an address in rdi, and the function stores the result there. All of this is about whole numbers and addresses. Two doubles would come back in xmm0 and xmm1.
+This one is 16 bytes long. The first 8 come back in rax and the other 8 in rdx. A larger struct does not fit. For that the caller passes an address in rdi, which moves the other arguments one register along. The function stores the result there and returns the address in rax. All of this is about whole numbers and addresses. Two doubles would come back in xmm0 and xmm1.
 
-totals returns such a pair. rax holds 10 + 30 + 50 + 70, and rdx holds the sum of the other four numbers.
+totals returns such a pair. Its code shows which numbers are added for each half.
 
 If the program is still paused, end it with Stop (Shift+F5). Keep explore.s as the active tab, set a breakpoint with F9 on the line tagged @return, and press F5 until you stop there. Answer the first question.
 
