@@ -158,6 +158,23 @@ func TestLessonInProgress(t *testing.T) {
 	}
 }
 
+func TestLessonHeading(t *testing.T) {
+	catalog := []app.LessonSummary{{PackID: "a", ID: "1"}, {PackID: "a", ID: "2"}, {PackID: "b", ID: "1"}}
+	for name, tc := range map[string]struct {
+		active app.LessonView
+		want   string
+	}{
+		"second of its pack": {app.LessonView{PackID: "a", ID: "2", Title: "T"}, "Lesson 2 · T"},
+		"count starts again": {app.LessonView{PackID: "b", ID: "1", Title: "T"}, "Lesson 1 · T"},
+		"not in the catalog": {app.LessonView{PackID: "c", ID: "1", Title: "T"}, "T"},
+	} {
+		assert.Equal(t, tc.want, lessonHeading(&app.TutorialState{Catalog: catalog, Active: &tc.active}), name)
+	}
+
+	ts, _ := openTestLesson(t)
+	assert.Contains(t, labels(&ts.router), "Lesson 1 · Your first program")
+}
+
 func TestLearnContinueButton(t *testing.T) {
 	ts, lp := openTestLesson(t)
 	lp.btnLessons.Click()

@@ -303,6 +303,17 @@ func activeCard(ts *app.TutorialState) int {
 	return slices.IndexFunc(ts.Catalog, func(c app.LessonSummary) bool { return c.PackID == ts.Active.PackID && c.ID == ts.Active.ID })
 }
 
+// lessonHeading returns the title of the open lesson after its place in its
+// pack, because lesson pages refer to other lessons by number and order.
+func lessonHeading(ts *app.TutorialState) string {
+	i := activeCard(ts)
+	if i < 0 {
+		return ts.Active.Title
+	}
+	first := slices.IndexFunc(ts.Catalog, func(c app.LessonSummary) bool { return c.PackID == ts.Active.PackID })
+	return fmt.Sprintf("Lesson %d · %s", i-first+1, ts.Active.Title)
+}
+
 // lessonInProgress returns the lesson to continue: the open one, else the first
 // one in the catalog that was started and not completed.
 func lessonInProgress(ts *app.TutorialState) (app.LessonLink, bool) {
@@ -542,7 +553,7 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(config.SectionWorkspace, font.Bold, active.Title)
+					l := th.Label(config.SectionWorkspace, font.Bold, lessonHeading(snap.Tutorial))
 					l.Color = p.Text
 					return l.Layout(gtx)
 				}),
