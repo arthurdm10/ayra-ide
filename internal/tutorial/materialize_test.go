@@ -1,9 +1,14 @@
 package tutorial
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,6 +106,71 @@ func TestReset(t *testing.T) {
 	got, err = os.ReadFile(filepath.Join(dir, "main.s"))
 	require.NoError(t, err, "old folder was not preserved after failed Reset: %q", got)
 	require.Equal(t, "keep-me\n", string(got), "old folder was not preserved after failed Reset: %q", got)
+}
+
+const mysteryDir = "builtin/level-7-find-the-bug/05-compiled-mystery"
+
+// A program that comes with a lesson has to reach the learner byte for byte and
+// executable, whichever syntax they chose and after Reset Lesson too.
+func TestMaterializeKeepsBinaries(t *testing.T) {
+	mystery, err := builtinFS.ReadFile(path.Join(mysteryDir, "gas/mystery"))
+	require.NoError(t, err)
+	onDisk, err := os.ReadFile(filepath.FromSlash(path.Join(mysteryDir, "gas/mystery")))
+	require.NoError(t, err)
+	require.Equal(t, onDisk, mystery, "embedding changed the file")
+
+	programs := map[string][]byte{
+		"mystery": mystery,
+		// Bytes that would change if the file were treated as lesson text.
+		"textual": []byte("\x7fELF main.s {{gas:a}}{{nasm:b}}\r\n\x00\xff\xfe"),
+	}
+	fsys := nasmPackFS()
+	for name, data := range programs {
+		fsys["builtin/demo/01-hello/gas/"+name] = &fstest.MapFile{Data: data}
+	}
+	_, lessons, err := load(fsys)
+	require.NoError(t, err)
+	require.Len(t, lessons, 1)
+
+	for _, syntax := range []string{"gas", "nasm"} {
+		t.Run(syntax, func(t *testing.T) {
+			base := t.TempDir()
+			check := func(dir string) {
+				t.Helper()
+				for name, want := range programs {
+					file := filepath.Join(dir, name)
+					got, err := os.ReadFile(file)
+					require.NoError(t, err)
+					assert.Equal(t, want, got, name)
+					info, err := os.Stat(file)
+					require.NoError(t, err)
+					assert.Equal(t, fs.FileMode(0o755), info.Mode().Perm(), name)
+				}
+				info, err := os.Stat(filepath.Join(dir, "tests", "ok.out"))
+				require.NoError(t, err)
+				assert.Equal(t, fs.FileMode(0o644), info.Mode().Perm(), "only programs are executable")
+			}
+			dir, err := Materialize(base, lessons[0], syntax)
+			require.NoError(t, err)
+			check(dir)
+
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "mystery"), []byte("damaged"), 0o644))
+			dir, err = Reset(base, lessons[0], syntax)
+			require.NoError(t, err)
+			check(dir)
+		})
+	}
+}
+
+// The hash is in the build script, so that a rebuilt program and the record of
+// how it was built change together.
+func TestMysteryMatchesBuildRecord(t *testing.T) {
+	mystery, err := builtinFS.ReadFile(path.Join(mysteryDir, "gas/mystery"))
+	require.NoError(t, err)
+	script, err := builtinFS.ReadFile(path.Join(mysteryDir, "source/build.sh"))
+	require.NoError(t, err)
+	sum := sha256.Sum256(mystery)
+	assert.Contains(t, string(script), hex.EncodeToString(sum[:]))
 }
 
 func TestMatch(t *testing.T) {
