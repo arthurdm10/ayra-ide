@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,7 +104,7 @@ func TestLearnCatalogPacks(t *testing.T) {
 	assert.Contains(t, got, "Second", "a closed pack lost its heading")
 
 	// The open lesson decides, but not over what the user chose.
-	snap.Tutorial.Active = &app.LessonView{Title: "C one", Syntax: "gas"}
+	snap.Tutorial.Active = &app.LessonView{PackID: "c", ID: "c1", Title: "C one", Syntax: "gas"}
 	lp.showCatalog = true
 	got = ts.learnFrame(snap, 400)
 	assert.Contains(t, got, "C one", "the pack of the open lesson is closed")
@@ -125,7 +126,7 @@ func TestLearnHeadsEachPackOnce(t *testing.T) {
 func TestLessonInProgress(t *testing.T) {
 	catalog := []app.LessonSummary{
 		{PackID: "a", ID: "1", Title: "Done", Syntax: "gas", Started: true, Completed: true},
-		{PackID: "a", ID: "2", Title: "New", Syntax: "gas"},
+		{PackID: "a", ID: "2", Title: "Open", Syntax: "gas"},
 		{PackID: "a", ID: "3", Title: "Begun", Syntax: "gas", Started: true},
 		{PackID: "b", ID: "4", Title: "Open", Syntax: "gas", Started: true},
 	}
@@ -138,8 +139,8 @@ func TestLessonInProgress(t *testing.T) {
 	}{
 		"nothing begun":         {catalog[:2], nil, app.LessonLink{}, false},
 		"first begun":           {catalog, nil, begun, true},
-		"open lesson first":     {catalog, &app.LessonView{Title: "Open", Syntax: "nasm"}, app.LessonLink{PackID: "b", ID: "4", Title: "Open", Syntax: "nasm"}, true},
-		"open lesson completed": {catalog, &app.LessonView{Title: "Done", Syntax: "gas", Completed: true}, begun, true},
+		"open lesson first":     {catalog, &app.LessonView{PackID: "b", ID: "4", Title: "Open", Syntax: "nasm"}, app.LessonLink{PackID: "b", ID: "4", Title: "Open", Syntax: "nasm"}, true},
+		"open lesson completed": {catalog, &app.LessonView{PackID: "a", ID: "1", Title: "Done", Syntax: "gas", Completed: true}, begun, true},
 	} {
 		got, ok := lessonInProgress(&app.TutorialState{Catalog: tc.catalog, Active: tc.active})
 		assert.Equal(t, tc.ok, ok, name)
@@ -193,25 +194,93 @@ func TestLearnStepBar(t *testing.T) {
 	snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Steps = 14 })
 	got := ts.learnFrame(snap, width)
 	assert.Contains(t, got, "14")
-	// A label reports the space it was given, so check the buttons around them.
-	nodes := map[input.SemanticID]input.SemanticNode{}
-	lines, checked := map[int]bool{}, 0
-	for _, n := range ts.router.AppendSemantics(nil) {
-		nodes[n.ID] = n
+	lines := map[int]bool{}
+	for i := range 14 {
+		b := ts.buttonBounds(strconv.Itoa(i + 1))
+		assert.LessOrEqual(t, b.Max.X, width, "step button %d is cut off", i+1)
+		lines[b.Min.Y] = true
 	}
-	for _, n := range nodes {
-		if _, err := strconv.Atoi(n.Desc.Label); err != nil {
-			continue
-		}
-		for n.ID != 0 && n.Desc.Gestures&input.ClickGesture == 0 {
-			n = nodes[n.ParentID]
-		}
-		assert.LessOrEqual(t, n.Desc.Bounds.Max.X, width, "a step button is cut off")
-		lines[n.Desc.Bounds.Min.Y] = true
-		checked++
-	}
-	assert.Equal(t, 14, checked, "step buttons")
 	assert.Greater(t, len(lines), 1, "the step buttons are on one line")
+}
+
+// buttonBounds returns the bounds of the button around label. The label itself
+// reports the space it was given.
+func (ts *testShell) buttonBounds(label string) image.Rectangle {
+	ts.t.Helper()
+	nodes := map[input.SemanticID]input.SemanticNode{}
+	var n input.SemanticNode
+	for _, node := range ts.router.AppendSemantics(nil) {
+		nodes[node.ID] = node
+		if node.Desc.Label == label {
+			n = node
+		}
+	}
+	for n.ID != 0 && n.Desc.Gestures&input.ClickGesture == 0 {
+		n = nodes[n.ParentID]
+	}
+	require.NotZero(ts.t, n.ID, "no button %q", label)
+	return n.Desc.Bounds
+}
+
+// A second click in the same place must hit the button whose label the first one
+// made longer.
+func TestLearnConfirmButtonsStayInPlace(t *testing.T) {
+	for _, width := range []int{240, 320, 360, 384, 480} {
+		for _, tc := range []struct {
+			button func(*LearnPanel) *widget.Clickable
+			label  string
+			armed  string
+		}{
+			{func(lp *LearnPanel) *widget.Clickable { return &lp.btnSolution }, "Show Solution", "Press again to open solution"},
+			{func(lp *LearnPanel) *widget.Clickable { return &lp.btnReset }, "Reset Lesson", "Press again to delete your changes"},
+		} {
+			ts, lp := openTestLesson(t)
+			snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Step, a.HasTestObjective, a.HintTotal = 1, true, 2 })
+			ts.learnFrame(snap, width)
+			before := ts.buttonBounds(tc.label).Min
+			tc.button(lp).Click()
+			ts.learnFrame(snap, width)
+			ts.learnFrame(snap, width)
+			assert.Equal(t, before, ts.buttonBounds(tc.armed).Min, "%s at width %d", tc.label, width)
+		}
+	}
+}
+
+// Opening a lesson of another pack changes which pack is open, and so the rows
+// of the lesson list.
+func TestLearnReturnsToThePackOfTheLesson(t *testing.T) {
+	ts, _ := newLearnTestShell(t, nil)
+	lp := &ts.shell.explorer.learn
+	ts.shell.explorerSplit.Ratio = 0.30
+	ts.shell.explorer.OpenLearn()
+	ts.settle()
+	lp.list.ScrollTo(5)
+	ts.settle()
+	ts.clickLabel("Memory and data", 0)
+	catalog := ts.ctrl.Snapshot().Tutorial.Catalog
+	i := slices.IndexFunc(catalog, func(c app.LessonSummary) bool { return c.Title == "Walking an array" })
+	require.Positive(t, i, "setup")
+	for range 20 {
+		if slices.Contains(labels(&ts.router), "Walking an array") {
+			break
+		}
+		lp.list.ScrollTo(lp.list.Position.First + 1)
+		ts.settle()
+	}
+	require.Contains(t, labels(&ts.router), "Walking an array", "setup")
+	lp.cardBtns[i].Click()
+	waitUntilTrue(t, "lesson open", func() bool {
+		ts.frame()
+		a := ts.ctrl.Snapshot().Tutorial.Active
+		return a != nil && a.Title == "Walking an array"
+	})
+	ts.settle()
+	ts.clickLabel("Lessons", 0)
+	ts.settle()
+	require.Contains(t, labels(&ts.router), "Memory and data", "the pack of the lesson is out of view")
+	// Above it are the choice of assembler and the two packs before it, closed.
+	assert.Equal(t, 3, lp.list.Position.First, "the list is not at the pack of the lesson")
+	assert.Zero(t, lp.list.Position.Offset)
 }
 
 func TestLearnLastStep(t *testing.T) {
@@ -275,7 +344,7 @@ func TestLearnOpenFileButton(t *testing.T) {
 }
 
 func TestLearnRunTestsOnlyWithTests(t *testing.T) {
-	ts, _ := openTestLesson(t)
+	ts, lp := openTestLesson(t)
 	view := func(step int, objective bool, tests *app.TestRun) app.StateSnapshot {
 		snap := withLesson(ts.ctrl.Snapshot(), func(a *app.LessonView) { a.Step, a.HasTestObjective = step, objective })
 		snap.Tests = tests
@@ -286,6 +355,12 @@ func TestLearnRunTestsOnlyWithTests(t *testing.T) {
 	assert.Contains(t, ts.learnFrame(view(0, false, run), 400), "Run Tests", "tests ran on this step")
 	assert.NotContains(t, ts.learnFrame(view(1, false, run), 400), "Run Tests", "tests ran on another step")
 	assert.Contains(t, ts.learnFrame(view(2, true, nil), 400), "Run Tests")
+
+	require.Contains(t, ts.learnFrame(view(2, false, run), 400), "Run Tests", "setup")
+	lp.showCatalog = true
+	ts.learnFrame(view(2, false, run), 400)
+	lp.showCatalog = false
+	assert.Contains(t, ts.learnFrame(view(2, false, run), 400), "Run Tests", "the lesson list made the run an old one")
 }
 
 func TestLearnSolutionNeedsConfirm(t *testing.T) {

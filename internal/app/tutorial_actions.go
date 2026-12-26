@@ -52,6 +52,8 @@ type LessonSummary struct {
 
 // LessonView describes the active lesson and its currently open step.
 type LessonView struct {
+	PackID         string
+	ID             string
 	Title          string
 	Syntax         string
 	EntryFile      string
@@ -522,6 +524,8 @@ func (c *Controller) rebuildTutorialStateLocked() {
 		}
 
 		state.Active = &LessonView{
+			PackID:           l.PackID,
+			ID:               l.ID,
 			Title:            l.Title,
 			Syntax:           c.activeSyntax,
 			EntryFile:        c.activeVariant.EntryFile,

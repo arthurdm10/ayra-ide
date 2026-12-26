@@ -31,6 +31,8 @@ type LearnPanel struct {
 	showCatalog bool
 	page        learnPage
 	catalogPos  layout.Position // where the lesson list was when a lesson opened
+	catalogPack string          // the pack open by default in that list
+	revealPack  bool            // scroll to the pack open by default in the next layout
 
 	armed       learnAction // pressed once, runs on the next press
 	armedPage   learnPage   // where it was pressed
@@ -38,7 +40,8 @@ type LearnPanel struct {
 	resetShown  bool        // the last layout drew all of the reset button's row
 
 	expanded     map[string]bool // packs the user opened or closed, by ID
-	oldTests     *app.TestRun    // the test run from before this page
+	testsPage    learnPage       // the last step on display
+	oldTests     *app.TestRun    // the test run from before that step
 	openedSource bool            // a button opened a file; the main panel must show it
 
 	btnBackToFolder widget.Clickable
@@ -70,6 +73,7 @@ type LearnPanel struct {
 // learnPage names what the panel shows: a step of a lesson, or the lesson list
 // when it is zero.
 type learnPage struct {
+	pack   string
 	lesson string
 	step   int
 }
@@ -130,7 +134,7 @@ func pageOf(active *app.LessonView) learnPage {
 	if active == nil {
 		return learnPage{}
 	}
-	return learnPage{lesson: active.Title, step: active.Step}
+	return learnPage{pack: active.PackID, lesson: active.ID, step: active.Step}
 }
 
 // openLesson leaves the lesson list for a lesson.
@@ -169,11 +173,15 @@ func (lp *LearnPanel) layout(gtx layout.Context, ctrl *app.Controller, th *uithe
 		lp.armed = actionNone
 	}
 	if snap.Tutorial.Active == nil || lp.showCatalog {
+		if lp.page != (learnPage{}) {
+			// Other rows are there when another pack is open, so the old place is wrong.
+			lp.revealPack = defaultPack(snap.Tutorial) != lp.catalogPack
+		}
 		lp.showPage(learnPage{})
 		return lp.layoutCatalog(gtx, ctrl, th, snap)
 	}
-	if page != lp.page {
-		lp.oldTests = snap.Tests
+	if page != lp.testsPage {
+		lp.testsPage, lp.oldTests = page, snap.Tests
 	}
 	lp.showPage(page)
 	return lp.layoutActive(gtx, ctrl, th, snap)
@@ -219,13 +227,14 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return lp.layoutSyntaxChoice(gtx, th, ts.Syntax)
 	})
+	for len(lp.packBtns) < len(ts.Catalog) { // at most one pack per lesson
+		lp.packBtns = append(lp.packBtns, widget.Clickable{})
+	}
 	openPack := defaultPack(ts)
+	lp.catalogPack = openPack
 	for start, n := 0, 0; start < len(ts.Catalog); n++ {
 		id, title := ts.Catalog[start].PackID, ts.Catalog[start].PackTitle
 		end, completed := packEnd(ts.Catalog, start)
-		if n == len(lp.packBtns) {
-			lp.packBtns = append(lp.packBtns, widget.Clickable{})
-		}
 		btn := &lp.packBtns[n]
 		expanded, chosen := lp.expanded[id]
 		if !chosen {
@@ -238,8 +247,12 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 			}
 			lp.expanded[id] = expanded
 		}
-		count := fmt.Sprintf("%d / %d completed", completed, end-start)
+		if lp.revealPack && id == openPack {
+			lp.list.ScrollTo(len(rows))
+		}
+		total := end - start
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			count := fmt.Sprintf("%d / %d completed", completed, total)
 			return layoutPackHeading(gtx, th, btn, title, count, expanded)
 		})
 		if expanded {
@@ -251,6 +264,7 @@ func (lp *LearnPanel) layoutCatalog(gtx layout.Context, ctrl *app.Controller, th
 		}
 		start = end
 	}
+	lp.revealPack = false
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -273,7 +287,7 @@ func activeCard(ts *app.TutorialState) int {
 	if ts.Active == nil {
 		return -1
 	}
-	return slices.IndexFunc(ts.Catalog, func(c app.LessonSummary) bool { return c.Title == ts.Active.Title })
+	return slices.IndexFunc(ts.Catalog, func(c app.LessonSummary) bool { return c.PackID == ts.Active.PackID && c.ID == ts.Active.ID })
 }
 
 // lessonInProgress returns the lesson to continue: the open one, else the first
@@ -448,7 +462,7 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 	if toList {
 		lp.armed = actionNone
 		lp.showCatalog = true
-		return lp.layoutCatalog(gtx, ctrl, th, snap)
+		return lp.layout(gtx, ctrl, th, snap)
 	}
 	if lp.btnRunTests.Clicked(gtx) {
 		ctrl.RunTestcases("")
@@ -624,28 +638,35 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 	}
 
 	// Action buttons (Run Tests, Hint, Show Solution)
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			btns := make([]layout.Widget, 0, 3)
-			if active.HasTestObjective || (snap.Tests != nil && snap.Tests != lp.oldTests) {
-				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnRunTests, "Run Tests", p.Success, false)
-				})
-			}
-			if active.HintTotal > 0 {
-				hintLabel := fmt.Sprintf("Hint (%d/%d)", len(active.Hints), active.HintTotal)
-				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnHint, hintLabel, p.Warning, false)
-				})
-			}
-			solutionLabel, armed := "Show Solution", lp.armed == actionSolution
-			if armed {
-				solutionLabel = "Press again to open solution"
-			}
-			btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnSolution, solutionLabel, p.TextMuted, armed)
+	runTests := active.HasTestObjective || (snap.Tests != nil && snap.Tests != lp.oldTests)
+	if runTests || active.HintTotal > 0 {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				btns := make([]layout.Widget, 0, 2)
+				if runTests {
+					btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnRunTests, "Run Tests", p.Success, false)
+					})
+				}
+				if active.HintTotal > 0 {
+					hintLabel := fmt.Sprintf("Hint (%d/%d)", len(active.Hints), active.HintTotal)
+					btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnHint, hintLabel, p.Warning, false)
+					})
+				}
+				return wrapRow(gtx, gtx.Dp(4), btns)
 			})
-			return wrapRow(gtx, gtx.Dp(4), btns)
+		})
+	}
+	// On a line of its own, so that its longer second label moves no button.
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			label, armed := "Show Solution", lp.armed == actionSolution
+			if armed {
+				label = "Press again to open solution"
+			}
+			gtx.Constraints.Min.X = 0
+			return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnSolution, label, p.TextMuted, armed)
 		})
 	})
 
@@ -765,25 +786,22 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnReset, resetLabel, p.Danger, resetArmed)
-				}),
-				layout.Flexed(1, flexSpacer),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if active.Step == 0 {
-						return layout.Dimensions{}
-					}
+			// Reset comes first, so that its longer second label does not move it.
+			btns := make([]layout.Widget, 0, 3)
+			btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnReset, resetLabel, p.Danger, resetArmed)
+			})
+			if active.Step > 0 {
+				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
 					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnPrev, "← Prev", p.TextMuted, false)
-				}),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if last {
-						return layout.Dimensions{}
-					}
+				})
+			}
+			if !last {
+				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
 					return components.CompactButton(gtx, th, config.SectionWorkspace, &lp.btnNext, "Next →", p.Accent, active.Ready)
-				}),
-			)
+				})
+			}
+			return wrapRow(gtx, gtx.Dp(8), btns)
 		})
 	})
 	if lp.revealReset {
