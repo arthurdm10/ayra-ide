@@ -908,12 +908,14 @@ type proseWord struct {
 	call                     op.CallOp
 	x, width, height, ascent int
 	code                     bool
+	joined                   bool // follows a space inside its code span
 	broken                   bool // over several lines: nothing can follow it
 }
 
 // layoutProse wraps a paragraph whose runs differ in font, which one Gio label
 // cannot do: each word is a label of its own, set on a shared baseline. Words
-// without a space between them, such as `rax` and a comma, stay together.
+// without a space between them, such as `rax` and a comma, stay together. A
+// code span wraps at its spaces and stays tinted across them.
 func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial.InlineSpan) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	// The distance between baselines in a label of the section.
@@ -956,10 +958,14 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 		} else {
 			baseline += max(pitch(config.SectionWorkspace), descent+ascent)
 		}
-		for _, w := range line {
+		for i, w := range line {
 			off := op.Offset(image.Pt(w.x, baseline-w.ascent)).Push(gtx.Ops)
 			if w.code {
-				paint.FillShape(gtx.Ops, th.Palette.HeaderBg, clip.Rect{Max: image.Pt(w.width, w.height)}.Op())
+				tint := image.Rect(0, 0, w.width, w.height)
+				if w.joined && i > 0 {
+					tint.Min.X = line[i-1].x + line[i-1].width - w.x
+				}
+				paint.FillShape(gtx.Ops, th.Palette.HeaderBg, clip.Rect(tint).Op())
 			}
 			w.call.Add(gtx.Ops)
 			off.Pop()
@@ -968,6 +974,8 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 	}
 
 	space := draw(" ", tutorial.InlineSpan{})
+	// The padding of the two words beside a gap counts towards it.
+	codeSpace := max(draw(" ", tutorial.InlineSpan{Code: true}).width-4*gtx.Dp(2), 0)
 	if spans[0].Bullet {
 		bullet := draw("•", spans[0])
 		line = append(line, bullet)
@@ -983,7 +991,11 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 		for _, w := range atom {
 			total += w.width
 		}
-		if atomSpaced && x > indent {
+		switch {
+		case len(atom) == 0 || !atomSpaced || x == indent:
+		case atom[0].joined:
+			gap = codeSpace
+		default:
 			gap = space.width
 		}
 		if x > indent && x+gap+total > width {
@@ -1004,22 +1016,23 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 		}
 		atom = atom[:0]
 	}
-	add := func(s string, span tutorial.InlineSpan) {
+	add := func(s string, span tutorial.InlineSpan, joined bool) {
 		if spaced {
 			place()
 			atomSpaced, spaced = true, false
 		}
-		atom = append(atom, draw(s, span))
+		w := draw(s, span)
+		w.joined = joined
+		atom = append(atom, w)
 	}
 	for _, span := range spans {
-		if span.Code {
-			add(span.Text, span)
-			continue
-		}
-		for i, word := range strings.Split(span.Text, " ") {
-			spaced = spaced || i > 0
+		first, started := true, false
+		for word := range strings.SplitSeq(span.Text, " ") {
+			spaced = spaced || !first
+			first = false
 			if word != "" {
-				add(word, span)
+				add(word, span, span.Code && started)
+				started = true
 			}
 		}
 	}

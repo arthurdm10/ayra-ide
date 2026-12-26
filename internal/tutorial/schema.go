@@ -27,6 +27,11 @@
 //     only. Each assembler needs at least one.
 //
 // Double braces are reserved for markers: a stray "{{" or "}}" fails the load.
+//
+// Step bodies, and only they, take some inline markup: `code`, **bold** and
+// list items on lines starting "- ", which indented lines continue. It does not
+// nest, and a marker without its partner stays as text. Titles, hints, labels
+// and predictions show the markers literally.
 package tutorial
 
 import "slices"

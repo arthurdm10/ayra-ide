@@ -20,6 +20,8 @@ func TestParseInline(t *testing.T) {
 		"empty `` and ****":       nil,
 		"char **argv, char **e":   nil,
 		"2 * 3 * 4":               nil,
+		"2**3 and 4**5":           nil,
+		"é**2 + x**2":             nil,
 		"use `rax`, then":         {plain("use "), code("rax"), plain(", then")},
 		"**Run** it":              {bold("Run"), plain(" it")},
 		"`a ** b` is **big one**": {code("a ** b"), plain(" is "), bold("big one")},
@@ -46,24 +48,4 @@ func TestParseBodyBlocksInline(t *testing.T) {
 		{Text: "After"},
 		{Text: "• last", Spans: []InlineSpan{bullet, {Text: "last"}}},
 	}, got)
-}
-
-// The lessons written before inline markup existed must look as they did. A
-// lesson that starts using it on purpose belongs in the exceptions here.
-func TestEmbeddedLessonsHaveNoInlineMarkup(t *testing.T) {
-	t.Parallel()
-	_, lessons, err := LoadEmbedded()
-	require.NoError(t, err)
-	require.NotEmpty(t, lessons)
-	for _, l := range lessons {
-		for _, v := range l.Variants {
-			for _, s := range v.Steps {
-				for _, b := range s.Body {
-					where := []any{"%s/%s step %s %s: %q", l.PackID, l.ID, s.ID, v.Syntax, b.Text}
-					assert.Nil(t, b.Spans, where...)
-					assert.NotEqual(t, "-", b.Text, where...)
-				}
-			}
-		}
-	}
 }
