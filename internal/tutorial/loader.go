@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -429,13 +430,40 @@ func loadVariants(fsys fs.FS, lessonPath, lessonDir string) ([]Variant, error) {
 	return variants, nil
 }
 
+// floatExpr matches an expression that reads a float instead of its bits, such
+// as $xmm0.v2_double[0] or *(double*)&x. The debugger returns integers, so its
+// fraction would be lost.
+var floatExpr = regexp.MustCompile(`\b(v\d+_)?(float|double)\b`)
+
 func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Check) error {
+	if c.InLabel != "" && c.Kind != "source_uses" {
+		return fmt.Errorf("%s: %s.in_label: only a source_uses check takes it", lessonPath, field)
+	}
+	if c.Tolerance != 0 && (c.Kind != "predict" || c.Answer != "float") {
+		return fmt.Errorf("%s: %s.tolerance: only a predict check with answer \"float\" takes it", lessonPath, field)
+	}
+	// JSON has no NaN or infinity, and the decoder rejects a number too large.
+	if c.Tolerance < 0 {
+		return fmt.Errorf("%s: %s.tolerance: must not be negative", lessonPath, field)
+	}
 	switch c.Kind {
 	case "builds", "tests_pass":
 		return nil
 	case "source_uses":
 		if strings.TrimSpace(c.Mnemonic) == "" {
 			return fmt.Errorf("%s: %s.mnemonic: must not be empty", lessonPath, field)
+		}
+		if c.InLabel == "" {
+			return nil
+		}
+		// The learner may have to write the function, so the solution is what
+		// must have it. Only the entry file is searched when the check runs.
+		file, src := v.EntryFile, v.Files[v.EntryFile]
+		if sol, ok := v.Solution[v.EntryFile]; ok {
+			file, src = "solution/"+v.EntryFile, sol
+		}
+		if _, _, ok := labelBody(v.EntryFile, string(src), c.InLabel, v.Syntax); !ok {
+			return fmt.Errorf("%s: %s.in_label: no global label %q in %s/%s/%s", lessonPath, field, c.InLabel, lessonDir, v.Syntax, file)
 		}
 		return nil
 	case "breakpoint_at", "stopped_at":
@@ -459,13 +487,16 @@ func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Chec
 			return fmt.Errorf("%s: %s.prompt: must not be empty", lessonPath, field)
 		}
 		switch c.Answer {
-		case "value":
+		case "value", "uint", "float":
 			if strings.TrimSpace(c.Expr) == "" {
-				return fmt.Errorf("%s: %s.expr: required when answer is \"value\"", lessonPath, field)
+				return fmt.Errorf("%s: %s.expr: required when answer is %q", lessonPath, field, c.Answer)
+			}
+			if c.Answer == "float" && floatExpr.MatchString(c.Expr) {
+				return fmt.Errorf("%s: %s.expr: %q must read the bits of the double as an integer, as in $xmm0.v2_int64[0] or *(long*)&total", lessonPath, field, c.Expr)
 			}
 		case "branch":
 		default:
-			return fmt.Errorf("%s: %s.answer: invalid value %q (want \"value\" or \"branch\")", lessonPath, field, c.Answer)
+			return fmt.Errorf("%s: %s.answer: invalid value %q (want \"value\", \"uint\", \"float\" or \"branch\")", lessonPath, field, c.Answer)
 		}
 		if err := validateAnchor(lessonPath, lessonDir, v, field+".ask_at", *c.AskAt); err != nil {
 			return err

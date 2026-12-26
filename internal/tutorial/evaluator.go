@@ -2,6 +2,7 @@ package tutorial
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 
@@ -51,7 +52,7 @@ func Exprs(step Step, in Inputs, passed map[string]bool, waiting string) []strin
 			}
 			continue
 		}
-		if o.Check.Kind == "predict" && waiting != "" && o.ID == waiting && o.Check.Answer == "value" {
+		if o.Check.Kind == "predict" && waiting != "" && o.ID == waiting && o.Check.Answer != "branch" {
 			if o.Check.RevealAt == nil || matchesStop(*o.Check.RevealAt, in) {
 				add(o.Check.Expr)
 			}
@@ -83,7 +84,14 @@ func checkPasses(c Check, in Inputs) bool {
 		if !in.Built {
 			return false
 		}
-		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic, in.Assembler)
+		start, end := 0, math.MaxInt
+		if c.InLabel != "" {
+			var ok bool
+			if start, end, ok = labelBody(in.EntryFile, in.BuiltSource, c.InLabel, in.Assembler); !ok {
+				return false
+			}
+		}
+		found := sourceUsesMnemonic(in.BuiltSource, c.Mnemonic, in.Assembler, start, end)
 		if c.Negate {
 			return !found
 		}
@@ -134,13 +142,36 @@ func matchesStop(a Anchor, in Inputs) bool {
 	return ok && line == in.StopLine
 }
 
-func sourceUsesMnemonic(src, mnemonic, assembler string) bool {
+// labelBody returns the rune range of src from label to the next label that is
+// not local. label itself must not be local, as such a name can repeat.
+func labelBody(docID, src, label, assembler string) (start, end int, ok bool) {
+	for _, sym := range lang.ExtractOutline(docID, src, assembler) {
+		// The outline lists GAS numeric labels such as "1" as global ones.
+		if sym.Kind != lang.SymbolLabel || sym.Name[0] >= '0' && sym.Name[0] <= '9' {
+			continue
+		}
+		if ok {
+			return start, sym.Start, true
+		}
+		if sym.Name == label {
+			start, ok = sym.End, true
+		}
+	}
+	return start, math.MaxInt, ok
+}
+
+// sourceUsesMnemonic reports whether an instruction in the rune range
+// [start, end) of src is mnemonic.
+func sourceUsesMnemonic(src, mnemonic, assembler string, start, end int) bool {
 	if src == "" || mnemonic == "" {
 		return false
 	}
 	tokens := lang.TokenizeX86(src, assembler)
 	runes := []rune(src)
 	for _, tok := range tokens {
+		if tok.Start < start || tok.Start >= end {
+			continue
+		}
 		if tok.Kind != lang.TokenMnemonic && tok.Kind != lang.TokenUnusualMnemonic {
 			continue
 		}

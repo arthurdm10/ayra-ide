@@ -225,7 +225,7 @@ func (c *Controller) tryRevealPredictionLocked(in tutorial.Inputs) bool {
 	lp.Predictions[fullID] = tutorial.Prediction{
 		Answer: c.pred.answer,
 		Actual: actual,
-		Right:  c.pred.answer == actual,
+		Right:  tutorial.AnswerRight(obj.Check, c.pred.answer, actual),
 	}
 	allPassed := make(map[string]bool, len(lp.Passed)+1)
 	for _, id := range lp.Passed {

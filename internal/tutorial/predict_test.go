@@ -1,6 +1,7 @@
 package tutorial
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,6 +37,90 @@ func TestParseAnswer(t *testing.T) {
 	for _, bad := range []string{"", "yes", "Taken", "maybe"} {
 		got, err := ParseAnswer(brCheck, bad)
 		assert.Error(t, err, "branch ParseAnswer(%q) succeeded with %q, want error", bad, got)
+	}
+}
+
+func TestParseFloatAnswer(t *testing.T) {
+	c := Check{Kind: "predict", Answer: "float"}
+	for in, want := range map[string]string{
+		"0.1":                 "0.1",
+		".5":                  "0.5",
+		"5.":                  "5.0",
+		"0.50":                "0.5",
+		"1e3":                 "1000.0",
+		"-2":                  "-2.0",
+		"+2":                  "2.0",
+		"0":                   "0.0",
+		"-0.0":                "0.0", // equal to 0, so one answer
+		"1e300":               "1e+300",
+		"1e-9":                "1e-09",
+		"inf":                 "+Inf",
+		"-Inf":                "-Inf",
+		"nan":                 "NaN",
+		"NaN":                 "NaN",
+		"0.30000000000000004": "0.30000000000000004",
+	} {
+		got, err := ParseAnswer(c, in)
+		assert.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	for _, bad := range []string{"", "abc", "0,1", "1,000.5", "1_000", "0x10", "0x1p-2", "1e400", "1 2"} {
+		got, err := ParseAnswer(c, bad)
+		assert.Error(t, err, "ParseAnswer(%q) = %q", bad, got)
+	}
+	got, err := ParseAnswer(c, " 0.1\t")
+	require.NoError(t, err)
+	assert.Equal(t, "0.1", got)
+	_, err = ParseAnswer(c, "0,1")
+	assert.ErrorContains(t, err, "point")
+}
+
+func TestUintAnswerIsJudgedLikeValue(t *testing.T) {
+	c := Check{Kind: "predict", Answer: "uint", Expr: "$rax"}
+	actual, ok := Reveal(Objective{Check: c}, Inputs{Stopped: true, Values: map[string]uint64{"$rax": math.MaxUint64}})
+	require.True(t, ok)
+	for _, in := range []string{"-1", "18446744073709551615", "0xffffffffffffffff"} {
+		answer, err := ParseAnswer(c, in)
+		require.NoError(t, err, in)
+		assert.Equal(t, "18446744073709551615", answer, in)
+		assert.True(t, AnswerRight(c, answer, actual), in)
+	}
+}
+
+func TestFloatPrediction(t *testing.T) {
+	negZero := math.Copysign(0, -1)
+	sum := 0.1
+	sum += 0.2 // rounded at run time, as addsd does
+	for _, tc := range []struct {
+		input     string
+		value     float64
+		tolerance float64
+		actual    string
+		right     bool
+	}{
+		{"0.1", 0.1, 0, "0.1", true},
+		{"1e3", 1000, 0, "1000.0", true},
+		{"0.3", sum, 0, "0.30000000000000004", false},
+		{"0.3", sum, 1e-9, "0.30000000000000004", true},
+		{"3.1", 3.14159, 0.01, "3.14159", false},
+		{"3.14", 3.14159, 0.01, "3.14159", true},
+		{"0", negZero, 0, "-0.0", true},
+		{"-0", 0, 0, "0.0", true},
+		{"nan", math.NaN(), 0, "NaN", true},
+		{"nan", 1, 5, "1.0", false},
+		{"1", math.NaN(), 5, "NaN", false},
+		{"inf", math.Inf(1), 0, "+Inf", true},
+		{"-inf", math.Inf(1), 5, "+Inf", false},
+		{"1e300", math.Inf(1), 5, "+Inf", false},
+	} {
+		c := Check{Kind: "predict", Answer: "float", Expr: "$xmm0.v2_int64[0]", Tolerance: tc.tolerance}
+		in := Inputs{Stopped: true, Values: map[string]uint64{c.Expr: math.Float64bits(tc.value)}}
+		answer, err := ParseAnswer(c, tc.input)
+		require.NoError(t, err, tc.input)
+		actual, ok := Reveal(Objective{Check: c}, in)
+		require.True(t, ok, tc.input)
+		assert.Equal(t, tc.actual, actual)
+		assert.Equal(t, tc.right, AnswerRight(c, answer, actual), "%s against %s, tolerance %g", tc.input, actual, tc.tolerance)
 	}
 }
 

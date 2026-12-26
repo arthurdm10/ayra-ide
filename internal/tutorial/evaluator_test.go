@@ -2,8 +2,10 @@ package tutorial
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,6 +116,46 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
+func TestSourceUsesInLabel(t *testing.T) {
+	const gas = `_start:
+    call sum
+    imul rax, 3
+sum: xor eax, eax
+.loop:
+1:  add rax, rdi     # div: only a comment
+    dec rdi
+    jnz 1b
+.Ldone:
+    ret
+other:
+    mul rdi
+`
+	nasm := strings.NewReplacer("#", ";", "1:  ", ".in: ", "1b", ".in", ".Ldone", ".done").Replace(gas)
+	for assembler, src := range map[string]string{"gas": gas, "nasm": nasm} {
+		for _, tc := range []struct {
+			mnemonic, label string
+			negate, want    bool
+		}{
+			{"xor", "sum", false, true}, // beside the label
+			{"add", "sum", false, true},
+			{"RET", "sum", false, true}, // after every kind of local label
+			{"imul", "sum", false, false},
+			{"mul", "sum", false, false},
+			{"div", "sum", false, false},
+			{"mul", "other", false, true}, // the last function
+			{"mul", "sum", true, true},
+			{"add", "sum", true, false},
+			{"add", "gone", false, false},
+			{"add", "gone", true, false}, // no function to judge yet
+			{"mul", "", false, true},
+		} {
+			c := Check{Kind: "source_uses", Mnemonic: tc.mnemonic, InLabel: tc.label, Negate: tc.negate}
+			in := Inputs{Assembler: assembler, Built: true, BuiltSource: src}
+			assert.Equal(t, tc.want, checkPasses(c, in), "%s: %+v", assembler, tc)
+		}
+	}
+}
+
 func TestExprs(t *testing.T) {
 	src := "_start:\n    mov rax, 1 # @m\n    dec rcx # @loop\n"
 	step := Step{
@@ -127,4 +169,8 @@ func TestExprs(t *testing.T) {
 	got := Exprs(step, in, nil, "p1")
 	want := []string{"$rcx == 0", "$rax == 1", "$rbx"}
 	require.True(t, slices.Equal(got, want), "Exprs = %v, want %v", got, want)
+	for _, kind := range []string{"uint", "float"} {
+		step.Objectives[2].Check.Answer = kind
+		assert.Equal(t, want, Exprs(step, in, nil, "p1"), kind)
+	}
 }
