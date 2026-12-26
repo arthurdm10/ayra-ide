@@ -7,7 +7,7 @@ End any debug session with Shift+F5 and remove your breakpoints before you go on
 - Include the new file in `main.s`. Choose the line with care: the file is pasted there, and pasted instructions run like any other when execution reaches them.
 - Call `smallest` and print the largest minus the smallest.
 
-Press Ctrl+S in both files. To try the program by hand, press Ctrl+F5 (Run). It waits for input: type a line such as `3 4 9 2` (a count of 3, then three numbers) in the input row under the Console and press Enter. Shift+F5 ends it. Then press Run Tests.
+Press Ctrl+S in both files. To try the program by hand, press Ctrl+F5 (Run). It waits for input: type a line such as `3 4 9 2` (a count of 3, then three numbers) in the input row under the Console and press Enter. Shift+F5 ends it. Then press Run Tests. Show Solution opens two tabs, one for each file.
 
 This lesson does not cover separate object files. Large programs are usually assembled file by file, and the linker joins the results. Build in this IDE assembles one file and links that one object, so lessons use includes. In a terminal you can do the other thing yourself. Take a `{{gas:start.s}}{{nasm:start.asm}}` that sets `rbx`, says `call twice` and exits, and a `{{gas:twice.s}}{{nasm:twice.asm}}` that holds `twice` and its `ret`. {{gas:`twice.s` needs the line `.global twice`, which makes the name visible to the linker.}}{{nasm:`twice.asm` needs `global twice` to make the name visible to the linker, and `start.asm` needs `extern twice` to say that it is defined elsewhere.}}
 

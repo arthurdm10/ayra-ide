@@ -135,7 +135,7 @@
           "marker": "@last"
         }
       ],
-      "focus_target": "disasm",
+      "focus_target": "editor",
       "objectives": [
         {
           "id": "loop-count",
