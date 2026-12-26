@@ -38,3 +38,5 @@ every test killed by a signal
 the count is a large number
   count lost in a syscall
 ```
+
+What you learned: read returns how many bytes it received, which is often fewer than you asked for, and adds no zero after them. Use that number, and keep reading until the result is 0 or negative.

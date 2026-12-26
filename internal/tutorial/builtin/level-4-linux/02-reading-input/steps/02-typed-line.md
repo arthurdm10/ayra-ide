@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5, then F10 until you are on the syscall.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Press F5, then F10 until you are on the syscall.
 
 You are going to type the word cat and press Enter. Answer the question for that input first.
 

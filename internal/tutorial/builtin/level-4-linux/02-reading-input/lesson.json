@@ -21,6 +21,7 @@
       "id": "typed-line",
       "title": "Type a line",
       "body_file": "steps/02-typed-line.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -49,7 +50,10 @@
             "prompt": "You will type cat and press Enter. What will rax hold after read?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 4. Enter adds a newline, and read counts it like any other byte."
+            "explain": "rax is 4. Enter adds a newline, and read counts it like any other byte.",
+            "wrong_explain": {
+              "3": "3 counts only the letters of cat. Enter sends a newline too, and read stores it with the rest."
+            }
           }
         },
         {

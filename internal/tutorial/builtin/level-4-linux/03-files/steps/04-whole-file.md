@@ -32,3 +32,5 @@ next descriptor: 3
 A second result of 0 means that the function went on after open had failed. A next descriptor of 4 means that the file was not closed. If the first result is wrong, look at what close did to rax.
 
 When the lines are right, press Run Tests.
+
+What you learned: open gives you a descriptor, which read, write and close take in rdi. A negative result means that open failed, so check it before you go on. Close what you opened.

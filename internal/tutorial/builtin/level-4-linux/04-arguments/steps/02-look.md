@@ -1,6 +1,6 @@
 The IDE starts the programs of this lesson with the arguments 12, -7 and 30. They come from the args line of the file .ayra.json, and you can do the same in your own projects.
 
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5. The debugger stops at the first instruction:
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Press F5. The debugger stops at the first instruction:
 
 ```asm gas
 mov rbx, [rsp]

@@ -25,6 +25,7 @@
       "id": "locals",
       "title": "Follow a frame",
       "body_file": "steps/02-locals.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "How many bytes lower than now will rsp be after push rbp, mov rbp, rsp and sub rsp, 32?",
             "answer": "value",
             "expr": "(long)$rbp + 8 - (long)$rsp",
-            "explain": "rsp is 40 lower. The push takes 8 bytes and the sub takes 32. The mov copies rsp and does not change it."
+            "explain": "rsp is 40 lower. The push takes 8 bytes and the sub takes 32. The mov copies rsp and does not change it.",
+            "wrong_explain": {
+              "32": "32 counts only the sub. push rbp comes first and moves rsp down by 8 as well, so rsp ends up 40 lower."
+            }
           }
         },
         {

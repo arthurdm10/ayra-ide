@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. Press F5. The debugger stops in main.
+Click Open explore.s above (or switch to its tab) and keep explore.s as the active tab. Press F5. The debugger stops in main.
 
 Press F10 until you are on the sub. rcx now holds rsp modulo 16, which is 8, as the last page said. Answer the first question and press F10.
 

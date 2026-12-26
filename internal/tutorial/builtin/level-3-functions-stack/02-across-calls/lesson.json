@@ -25,6 +25,7 @@
       "id": "after-call",
       "title": "What survives",
       "body_file": "steps/02-after-call.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -53,7 +54,10 @@
             "prompt": "rcx holds 20. What will it hold after call times_100 returns?",
             "answer": "value",
             "expr": "$rcx",
-            "explain": "rcx is 100. The function used it without saving it, and it is allowed to. The 20 is gone."
+            "explain": "rcx is 100. The function used it without saving it, and it is allowed to. The 20 is gone.",
+            "wrong_explain": {
+              "20": "20 would mean that the call keeps rcx for you. times_100 writes 100 to rcx and never restores it, and it is allowed to."
+            }
           }
         },
         {
