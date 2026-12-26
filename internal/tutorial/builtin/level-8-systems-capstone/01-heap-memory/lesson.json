@@ -1,0 +1,326 @@
+{
+  "id": "heap-memory",
+  "title": "Memory on request",
+  "summary": "Get memory from Linux with mmap and from the C library with malloc, and give it back.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "map",
+      "title": "Ask Linux for memory",
+      "body_file": "steps/01-map.md",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@map"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "predict-map",
+      "title": "A page of your own",
+      "body_file": "steps/02-predict-map.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@map"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@fresh"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@map-nothing"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "page",
+          "label": "Predict where the block starts",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@map"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@mapped"
+            },
+            "prompt": "The address can differ from run to run. What will rax modulo 4096 be after this mmap?",
+            "answer": "value",
+            "expr": "(long)$rax % 4096",
+            "explain": "It is 0. A block from mmap starts at the beginning of a page, so the last three hex digits of rax are 0.",
+            "wrong_explain": {
+              "100": "100 is the size the program asks for. It has no influence on where the block starts. That is always the beginning of a page, so the remainder is 0."
+            }
+          }
+        },
+        {
+          "id": "fresh",
+          "label": "Predict what new memory holds",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@fresh"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@store"
+            },
+            "prompt": "Nothing has been stored in the block yet. What will rcx hold after this load?",
+            "answer": "value",
+            "expr": "$rcx",
+            "explain": "rcx is 0. Linux fills the pages with zeros before you get them."
+          }
+        },
+        {
+          "id": "nothing",
+          "label": "Predict the result of mmap for 0 bytes",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@map-nothing"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@nothing"
+            },
+            "prompt": "What will rax hold after this mmap for 0 bytes?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is -22, which is EINVAL. It is not an address, so the program must not use it as one.",
+            "wrong_explain": {
+              "0": "A system call returns its error as a negative number, so rax is -22, EINVAL. With 0 you could not tell what went wrong.",
+              "22": "The number of the error is 22, but a system call returns it with a minus sign: -22.",
+              "-1": "The C function mmap returns -1 and puts the 22 in errno. The system call itself returns -22."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "A page is 4096 bytes. What is left when you divide the address of its first byte by 4096?",
+        "Linux clears a page before it hands it to a program.",
+        "EINVAL is error 22, and a system call returns the number of the error with a minus sign."
+      ]
+    },
+    {
+      "id": "malloc",
+      "title": "Smaller pieces with malloc",
+      "body_file": "steps/03-malloc.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@second-push"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@malloc"
+        },
+        {
+          "file": "explore.s",
+          "marker": "@malloc-huge"
+        }
+      ],
+      "focus_target": "registers",
+      "objectives": [
+        {
+          "id": "two-pushes",
+          "label": "Predict rsp modulo 16 after two pushes",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@second-push"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@adjust"
+            },
+            "prompt": "What will rsp modulo 16 be after this second push?",
+            "answer": "value",
+            "expr": "(long)$rsp % 16",
+            "explain": "It is 8. The return address and two pushes make 24 bytes, 8 more than a multiple of 16. The sub makes it 32.",
+            "wrong_explain": {
+              "0": "The two pushes make 16 bytes, but the return address is on the stack too. That is 24 bytes, so the remainder is 8."
+            }
+          }
+        },
+        {
+          "id": "huge",
+          "label": "Predict the result of a malloc that fails",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@malloc-huge"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@huge"
+            },
+            "prompt": "What will rax hold after this call of malloc?",
+            "answer": "value",
+            "expr": "$rax",
+            "explain": "rax is 0. malloc returns 0 when it has no memory for you, so compare with 0 before you use the address.",
+            "wrong_explain": {
+              "-12": "-12, ENOMEM, is what a system call would return. malloc is a C function and reports a failure with 0.",
+              "-22": "-22 came from the system call mmap. malloc is a C function and reports a failure with 0.",
+              "-1": "-1 is the size that the program asks for. malloc reports the failure with 0."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Do not forget the 8 bytes of the return address that the call of main pushed.",
+        "malloc returns an address, also when it has none for you. C uses one address for that, which no memory you can use ever has."
+      ]
+    },
+    {
+      "id": "table",
+      "title": "Room for a table",
+      "body_file": "steps/04-table.md",
+      "highlights": [
+        {
+          "marker": "@get-memory"
+        },
+        {
+          "marker": "@give-back"
+        },
+        {
+          "marker": "@table"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "table-ready",
+          "label": "Reach @table with the address of a new page in rax",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@table"
+            },
+            "expr": "(long)$rax > 0 && (long)$rax % 4096 == 0"
+          }
+        }
+      ],
+      "hints": [
+        "The first mmap in explore.s has every line you need. Only the number of bytes comes from somewhere else.",
+        "The first line of get_memory is mov rsi, rdi. The flags go in r10.",
+        "After the syscall: cmp rax, 0, then jge to a label at the ret, then mov rax, 0. give_back is mov rax, 11, syscall and ret."
+      ]
+    },
+    {
+      "id": "grow",
+      "title": "A list that grows",
+      "body_file": "steps/05-grow.md",
+      "highlights": [
+        {
+          "marker": "@grow-malloc"
+        },
+        {
+          "marker": "@copy"
+        }
+      ],
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "grow-aligned",
+          "label": "Reach the malloc in grow with rsp a multiple of 16",
+          "check": {
+            "kind": "stopped_expr",
+            "anchor": {
+              "marker": "@grow-malloc"
+            },
+            "expr": "(long)$rsp % 16 == 0"
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Run Tests passes: every number with its total",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "main in explore.s has two pushes as well. Do what it does after them, and undo it below grow_done, before the first pop.",
+        "Copy with an index in rcx: load [rbx + rcx*8] into rdx, store rdx at [rax + rcx*8], and go on while rcx is less than r12.",
+        "After the copy, put rbx in rdi and rax in rbx, call free, and put rbx back in rax."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "mmap(2), munmap(2): map or unmap files or devices into memory",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/mmap.2.html",
+      "archived": "https://web.archive.org/web/20261220235223/https://man7.org/linux/man-pages/man2/mmap.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The arguments, flags, results and errors of mmap and munmap."
+    },
+    {
+      "title": "malloc(3), free(3): allocate and free dynamic memory",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/malloc.3.html",
+      "archived": "https://web.archive.org/web/20261224083054/https://man7.org/linux/man-pages/man3/malloc.3.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "What malloc and free take and return, and that the memory is not initialized."
+    },
+    {
+      "title": "syscall(2): indirect system call",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/syscall.2.html",
+      "archived": "https://web.archive.org/web/20261206090337/https://man7.org/linux/man-pages/man2/syscall.2.html",
+      "license": "BSD 4-Clause, University of California (stated in the page source)",
+      "accessed": "2026-12-25",
+      "used_for": "The fourth argument of a system call is in r10."
+    },
+    {
+      "title": "time(2): get time in seconds",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man2/time.2.html",
+      "archived": "https://web.archive.org/web/20261220133444/https://man7.org/linux/man-pages/man2/time.2.html",
+      "license": "Linux man-pages copyleft",
+      "accessed": "2026-12-25",
+      "used_for": "The error for a bad address, which the program uses to see whether memory was returned."
+    },
+    {
+      "title": "scanf(3): input format conversion",
+      "author": "Linux man-pages project",
+      "url": "https://man7.org/linux/man-pages/man3/scanf.3.html",
+      "archived": "https://web.archive.org/web/20261224082841/https://man7.org/linux/man-pages/man3/scanf.3.html",
+      "license": "BSD 4-Clause, University of California (stated in the page source)",
+      "accessed": "2026-12-25",
+      "used_for": "Reading a number into memory."
+    },
+    {
+      "title": "Linux 64-bit system call numbers and entry vectors",
+      "author": "Linux kernel contributors",
+      "url": "https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "archived": "https://web.archive.org/web/20261030102923/https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl",
+      "license": "GPL-2.0 WITH Linux-syscall-note",
+      "accessed": "2026-12-25",
+      "used_for": "The numbers of mmap, munmap and time."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement, Version 1.0",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "archived": "https://web.archive.org/web/20261206213723/https://gitlab.com/x86-psABIs/x86-64-ABI",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "Stack alignment at a call and the registers a function may change."
+    }
+  ]
+}
