@@ -1,0 +1,5 @@
+{
+  "assembler": "gas",
+  "entry_file": "main.s",
+  "include_paths": ["lib"]
+}
