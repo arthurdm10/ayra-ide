@@ -182,3 +182,19 @@ func recordRefusalText(prev, line string) string {
 func isRecordExitMsg(s string) bool {
 	return strings.Contains(s, "Process record: inferior program stopped")
 }
+
+// recordStopLine names the reason in the *stopped record GDB sends after it
+// could not record an instruction. GDB reports signal 0 there, as at the
+// program's entry. Any other record is returned unchanged.
+func recordStopLine(line string) string {
+	if extractField(line, "signal-name") != "0" {
+		return line
+	}
+	return recordStopFields.Replace(line)
+}
+
+var recordStopFields = strings.NewReplacer(
+	`reason="signal-received"`, `reason="record-stopped"`,
+	`,signal-name="0"`, "",
+	`,signal-meaning="Signal 0"`, "",
+)

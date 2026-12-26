@@ -46,6 +46,11 @@ var ErrReplayReadOnly = errors.New("an rr replay is read-only: registers, flags,
 // of an rr recording, where running on would end the session.
 var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to record a new run")
 
+// ErrRecordedExit is returned by a forward execution command issued at a
+// recorded program's exit system call. GDB refuses to run it while recording,
+// and trying can leave the session stuck.
+var ErrRecordedExit = errors.New("the program is about to exit: step backward to look at the run, or turn Rec off and Continue to let it finish")
+
 // WatchKind selects which memory access triggers a hardware watchpoint.
 type WatchKind uint8
 
@@ -260,7 +265,7 @@ type Snapshot struct {
 	Branch          *BranchInfo   // non-nil when stopped on a conditional jump
 	Syscall         *SyscallEvent // non-nil on syscall-entry / syscall-return stops
 	Crash           *CrashInfo    // non-nil on fatal signals (SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT)
-	StopReason      string        // "entry" for the initial stop, "replay-end" at the end of an rr recording, otherwise GDB's reason
+	StopReason      string        // "entry" for the initial stop, "replay-end" at the end of an rr recording, "record-stopped" where Rec had to stop the program, otherwise GDB's reason
 	Signal          string        // e.g. "SIGINT" when reason is signal-received; "" otherwise
 	CurrentInsn     string        // disassembled instruction text at RIP
 	PreviousInsn    string        // instruction executed prior to this stop (when available)

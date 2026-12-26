@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -202,6 +203,19 @@ func (s *gdbSession) insnAtStop() DisasmLine {
 	return DisasmLine{}
 }
 
+// atRecordedExit reports whether the program is recording and stopped at the
+// system call that ends it, which GDB does not run while recording.
+func (s *gdbSession) atRecordedExit() bool {
+	if s.currentRecordStatus().Mode != RecordFull || !bytes.Equal(s.insnAtStop().Bytes, []byte{0x0f, 0x05}) {
+		return false
+	}
+	s.gatherMu.Lock()
+	defer s.gatherMu.Unlock()
+	return slices.ContainsFunc(s.lastSnap.Registers, func(r RegisterEntry) bool {
+		return r.Name == "RAX" && (r.Value == 60 || r.Value == 231) // exit, exit_group
+	})
+}
+
 // stopRecordingBeforeUnrecordable ends the recording before a forward resume
 // from an instruction GDB cannot record, so it runs unrecorded. GDB's own
 // refusal at that point can leave the session unable to resume at all. Stop
@@ -233,11 +247,32 @@ func (s *gdbSession) degradeUnsupported(fallback string) string {
 	if detail == "" {
 		detail = strings.TrimSpace(fallback)
 	}
+	if strings.Contains(detail, recordFailedMsg) { // GDB gave no reason of its own
+		detail = "GDB could not record this instruction, which may use an invalid address"
+	}
 	msg := fmt.Sprintf("%s; %s", strings.TrimSuffix(detail, "."), readOnlySuffix)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	s.degradeRecording(ctx, msg)
 	return msg
+}
+
+// claimRecordStop explains a stop that recording caused: it ends the recording
+// after a refused instruction and keeps it at the program's exit. It reports
+// false when recording did not cause the stop, or when another goroutine has
+// already claimed it.
+func (s *gdbSession) claimRecordStop() bool {
+	var msg string
+	switch {
+	case s.sawRecordUnsup.Swap(false):
+		msg = s.degradeUnsupported("")
+	case s.sawRecordExit.Swap(false):
+		msg = ErrRecordedExit.Error()
+	default:
+		return false
+	}
+	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
+	return true
 }
 
 // currentRecordStatus snapshots the recording state for a published stop.

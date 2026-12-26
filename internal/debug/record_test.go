@@ -132,6 +132,20 @@ func TestRecordModeString(t *testing.T) {
 	assert.Equal(t, "replay", got, "RecordReplay.String() = %q, want replay", got)
 }
 
+func TestRecordStopLine(t *testing.T) {
+	const frame = `,frame={addr="0x401002",func="_start",file="t.s",fullname="/w/t.s",line="7"},thread-id="1",stopped-threads="all"`
+	got := recordStopLine(`*stopped,reason="signal-received",signal-name="0",signal-meaning="Signal 0"` + frame)
+	assert.Equal(t, `*stopped,reason="record-stopped"`+frame, got)
+	assert.Equal(t, "record-stopped", stopReason(got))
+
+	for _, line := range []string{
+		`*stopped,reason="signal-received",signal-name="SIGSEGV",signal-meaning="Segmentation fault"` + frame,
+		`*stopped,reason="end-stepping-range"` + frame,
+	} {
+		assert.Equal(t, line, recordStopLine(line))
+	}
+}
+
 func TestIsReverseExec(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"reverse-continue": true, "reverse-c": true, "reverse-continue&": true, "rc 2": true,

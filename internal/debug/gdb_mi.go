@@ -152,6 +152,7 @@ type gdbSession struct {
 
 	sawNoHistoryText atomic.Bool // start-of-history stream text seen (GDB 12–13 lack reason="no-history")
 	sawRecordUnsup   atomic.Bool
+	sawRecordExit    atomic.Bool  // GDB stopped at the recorded program's exit system call
 	gdbVersion       atomic.Int64 // see gdbMajor; 0 until read
 
 	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
@@ -556,7 +557,11 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
-				s.publishStop(rec.Line, false)
+				line := rec.Line
+				if extractField(line, "signal-name") == "0" && s.claimRecordStop() {
+					line = recordStopLine(line)
+				}
+				s.publishStop(line, false)
 			}
 		}
 	}
@@ -966,6 +971,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return ErrReplayEnd
 	}
+	if !backward && s.atRecordedExit() {
+		s.running.Store(false)
+		return ErrRecordedExit
+	}
 	s.dropStartGuard()
 	if err := s.setTraces(!backward); err != nil {
 		s.running.Store(false)
@@ -989,6 +998,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 
 	s.sawWatchLimit.Store(false)
 	s.sawRecordUnsup.Store(false)
+	s.sawRecordExit.Store(false)
 	s.recordMu.Lock()
 	s.recordUnsupMsg = ""
 	if !backward {
@@ -1435,9 +1445,12 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 		}
 		if isRecordUnsupportedMsg(rec.Text) {
 			s.recordMu.Lock()
-			s.recordUnsupMsg = strings.TrimSpace(rec.Text)
+			s.recordUnsupMsg = recordRefusalText(s.recordUnsupMsg, rec.Text)
 			s.recordMu.Unlock()
 			s.sawRecordUnsup.Store(true)
+		}
+		if isRecordExitMsg(rec.Text) {
+			s.sawRecordExit.Store(true)
 		}
 	}
 	if rec.Kind == '~' {

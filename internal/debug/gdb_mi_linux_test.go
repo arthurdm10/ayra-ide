@@ -1804,6 +1804,98 @@ func TestGDBRecordGuardFollowsEditedRIP(t *testing.T) {
 	})
 }
 
+// stopWithOutput runs exec and returns the next stop with the text emitted
+// before it.
+func stopWithOutput(t *testing.T, ch <-chan Event, exec func() error) (Snapshot, string) {
+	t.Helper()
+	require.NoError(t, exec(), "exec command")
+	var out strings.Builder
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case ev, ok := <-ch:
+			require.True(t, ok, "event channel closed while waiting for a stop; output:\n%s", &out)
+			switch ev.Kind {
+			case EventStopped:
+				return ev.Snapshot, out.String()
+			case EventOutput:
+				out.WriteString(ev.Text)
+			case EventExited:
+				require.FailNow(t, "the program exited while waiting for a stop", "output:\n%s", &out)
+			}
+		case <-deadline:
+			require.FailNow(t, "timed out waiting for a stop", "output:\n%s", &out)
+		}
+	}
+}
+
+func TestGDBRecordStopsMidRun(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nlahf\nnop"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	startRecording(t, eng, ch)
+	stop, out := stopWithOutput(t, ch, eng.Continue)
+	require.Equal(t, RecordReadOnly, stop.Record.Mode)
+	assert.Contains(t, stop.Record.Message, "does not support instruction 0x9f")
+	assert.Contains(t, out, "[record] "+stop.Record.Message)
+	assert.Equal(t, "record-stopped", stop.StopReason)
+	assert.Empty(t, stop.Signal)
+	assert.Contains(t, stop.CurrentInsn, "lahf")
+
+	for _, on := range []bool{true, false} {
+		again := stepWait(t, ch, func() error { return eng.SetRecording(on) })
+		assert.Equal(t, "refresh", again.StopReason)
+	}
+	again := stepWait(t, ch, func() error { return eng.WriteRegister("RAX", 5) })
+	assert.NotEqual(t, "entry", again.StopReason)
+	require.NoError(t, eng.Continue())
+	waitEvent(t, ch, EventExited, 10*time.Second)
+}
+
+func TestGDBRecordInvalidWrite(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nmov [16], rax"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	startRecording(t, eng, ch)
+	stop := stepWait(t, ch, eng.Continue)
+	require.Equal(t, RecordReadOnly, stop.Record.Mode)
+	assert.Contains(t, stop.Record.Message, "may use an invalid address")
+	fault := stepWait(t, ch, eng.Continue)
+	assert.Equal(t, "SIGSEGV", fault.Signal)
+	assert.NotNil(t, fault.Crash)
+}
+
+// GDB does not run a recorded program's exit system call. The log is still
+// good there, so the user can step back from the end of the program.
+func TestGDBRecordReachesExit(t *testing.T) {
+	const src = ".intel_syntax noprefix\n.text\n.global _start\n_start:\nmov rax, 1\nadd rax, 2\nmov eax, 60\nxor edi, edi\nsyscall\n"
+	for _, onSyscall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("breakpoint_%v", onSyscall), func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, src)
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			if onSyscall {
+				require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 9}}))
+			}
+			startRecording(t, eng, ch)
+			end, out := stopWithOutput(t, ch, eng.Continue)
+			require.Equal(t, 9, end.Line)
+			require.Equal(t, RecordFull, end.Record.Mode, end.Record.Message)
+			if !onSyscall {
+				assert.Equal(t, "record-stopped", end.StopReason)
+				assert.Contains(t, out, "about to exit")
+			}
+			for name, resume := range map[string]func() error{"Continue": eng.Continue, "StepInstruction": eng.StepInstruction} {
+				require.ErrorIs(t, resume(), ErrRecordedExit, name)
+				require.False(t, eng.currentSession().running.Load(), "refused %s left the session running", name)
+			}
+			require.Equal(t, 8, stepWait(t, ch, eng.ReverseStepInstruction).Line)
+			require.Equal(t, 9, stepWait(t, ch, eng.StepInstruction).Line)
+			stepWait(t, ch, func() error { return eng.SetRecording(false) })
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 10*time.Second)
+		})
+	}
+}
+
 // PreviousInsn feeds "Why Flag Changed", so it may only name an instruction
 // when the stop was exactly one forward instruction away from the last one.
 func TestGDBEngineExecKindAttribution(t *testing.T) {
