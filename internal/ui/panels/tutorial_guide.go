@@ -76,22 +76,22 @@ func (s *Shell) runLessonCommand(id app.CommandID, snap app.StateSnapshot) {
 	}
 	learn, step := &s.explorer.learn, snap.Tutorial.Active.Step
 	if s.shownTutorial(snap) == nil || !learn.resetShown {
-		learn.resetArmed = false // its confirmation was off screen
+		learn.armed = actionNone // its confirmation was off screen
 	}
 	s.openLearn()
 	learn.showCatalog = false
 	switch id {
 	case app.CmdTutorialNext:
-		learn.resetArmed = false
+		learn.armed = actionNone
 		s.ctrl.LessonGoto(step + 1)
 	case app.CmdTutorialPrev:
-		learn.resetArmed = false
+		learn.armed = actionNone
 		s.ctrl.LessonGoto(step - 1)
 	case app.CmdTutorialHint:
 		s.ctrl.LessonRevealHint()
 	case app.CmdTutorialReset:
 		learn.requestReset(s.ctrl, snap)
-		learn.revealReset = learn.resetArmed
+		learn.revealReset = learn.armed == actionReset
 	}
 }
 
@@ -124,6 +124,14 @@ func tutorialCalloutTarget(tut *app.TutorialState) (panelID, string, bool) {
 		return panelInspector, "Step target: Stack", true
 	case "memory":
 		return panelInspector, "Step target: Memory", true
+	case "simd":
+		return panelInspector, "Step target: SIMD", true
+	case "watch":
+		return panelInspector, "Step target: Watch", true
+	case "trace":
+		return panelInspector, "Step target: Trace", true
+	case "disasm":
+		return panelEditor, "Step target: Disassembly", true
 	case "console":
 		return panelConsole, "Step target", true
 	default:

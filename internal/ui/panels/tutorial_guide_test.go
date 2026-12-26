@@ -378,6 +378,10 @@ func TestPanelCallout(t *testing.T) {
 		{"memory", panelInspector, "Step target: Memory"},
 		{"console", panelConsole, "Step target"},
 		{"editor", panelEditor, "Step target"},
+		{"simd", panelInspector, "Step target: SIMD"},
+		{"watch", panelInspector, "Step target: Watch"},
+		{"trace", panelInspector, "Step target: Trace"},
+		{"disasm", panelEditor, "Step target: Disassembly"},
 	} {
 		tut := &app.TutorialState{Active: &app.LessonView{FocusTarget: tc.target}}
 		gotPanel, gotLabel, ok := tutorialCalloutTarget(tut)
