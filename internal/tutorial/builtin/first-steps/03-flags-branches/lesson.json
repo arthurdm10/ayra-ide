@@ -8,6 +8,7 @@
       "id": "flags",
       "title": "Notes left by a compare",
       "body_file": "steps/01-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -83,6 +84,7 @@
       "id": "predict-jumps",
       "title": "Predict the jumps",
       "body_file": "steps/03-predict-jumps.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -134,6 +136,7 @@
       "id": "att",
       "title": "The same code in AT&T syntax",
       "body_file": "steps/04-att.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

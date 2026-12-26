@@ -8,6 +8,7 @@
       "id": "number",
       "title": "An address is a number",
       "body_file": "steps/01-number.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -83,6 +84,7 @@
       "id": "flags",
       "title": "The flags stay put",
       "body_file": "steps/03-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

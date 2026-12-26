@@ -53,6 +53,7 @@
       "id": "add-sub",
       "title": "Add and subtract",
       "body_file": "steps/03-add-sub.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -114,6 +115,7 @@
       "id": "partial",
       "title": "Write part of a register",
       "body_file": "steps/04-partial.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -177,6 +179,7 @@
       "id": "wrap",
       "title": "When a result does not fit",
       "body_file": "steps/05-wrap.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

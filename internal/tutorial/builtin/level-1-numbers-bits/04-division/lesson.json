@@ -8,6 +8,7 @@
       "id": "two-registers",
       "title": "One operand, two registers",
       "body_file": "steps/01-two-registers.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -83,6 +84,7 @@
       "id": "signed",
       "title": "Negative numbers",
       "body_file": "steps/03-signed.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

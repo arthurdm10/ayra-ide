@@ -8,6 +8,7 @@
       "id": "order",
       "title": "Which byte comes first",
       "body_file": "steps/01-order.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -85,6 +86,7 @@
       "id": "gap",
       "title": "A gap in the record",
       "body_file": "steps/03-gap.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

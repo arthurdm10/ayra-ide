@@ -8,6 +8,7 @@
       "id": "widening",
       "title": "Filling the upper bits",
       "body_file": "steps/01-widening.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -83,6 +84,7 @@
       "id": "signs",
       "title": "Keep the sign",
       "body_file": "steps/03-signs.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

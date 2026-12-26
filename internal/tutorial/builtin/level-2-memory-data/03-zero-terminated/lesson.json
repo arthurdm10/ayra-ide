@@ -8,6 +8,7 @@
       "id": "characters",
       "title": "Characters are numbers",
       "body_file": "steps/01-characters.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -83,6 +84,7 @@
       "id": "count",
       "title": "Size and length",
       "body_file": "steps/03-count.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

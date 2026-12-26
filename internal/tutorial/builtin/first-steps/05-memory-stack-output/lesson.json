@@ -26,6 +26,7 @@
       "id": "addresses",
       "title": "An address or its contents",
       "body_file": "steps/02-addresses.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -87,6 +88,7 @@
       "id": "index-size",
       "title": "Indexes and sizes",
       "body_file": "steps/03-index-size.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -149,6 +151,7 @@
       "id": "push",
       "title": "Push onto the stack",
       "body_file": "steps/04-push.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -186,6 +189,7 @@
       "id": "pop",
       "title": "Pop it back",
       "body_file": "steps/05-pop.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

@@ -8,6 +8,7 @@
       "id": "two-readings",
       "title": "One byte, two numbers",
       "body_file": "steps/01-two-readings.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -74,6 +75,7 @@
       "id": "add-flags",
       "title": "When a sum does not fit",
       "body_file": "steps/03-add-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
