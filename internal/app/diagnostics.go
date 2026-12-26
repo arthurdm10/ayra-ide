@@ -23,7 +23,8 @@ type Diagnostic struct {
 }
 
 // Reveal is a one-shot request asking the editor UI to move the caret to a
-// diagnostic location in DocID. The UI applies each Seq value once.
+// diagnostic location in DocID, or with Line 0 to show DocID and keep its caret.
+// The UI applies each Seq value once.
 type Reveal struct {
 	DocID     string
 	Line, Col int

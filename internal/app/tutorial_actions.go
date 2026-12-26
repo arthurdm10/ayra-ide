@@ -73,7 +73,8 @@ type LessonView struct {
 	Completed bool
 	// NextLesson is the next lesson in catalog order, nil after the last one.
 	NextLesson *LessonLink
-	// OpenFile is the file the step works in, "" when it needs none beyond the entry file.
+	// OpenFile is the file to offer the learner for this step: the step's
+	// open_file, else its first highlighted file other than EntryFile, else "".
 	OpenFile string
 	// HasTestObjective reports whether the step has a tests_pass objective.
 	HasTestObjective bool
@@ -273,9 +274,24 @@ func (c *Controller) LessonRevealHint() {
 	c.mu.Unlock()
 }
 
-// LessonOpenFile opens a file of the active lesson and shows it in the editor.
+// LessonOpenFile opens a file of the active lesson and shows it in the editor
+// without moving the caret. An executable opens as the binary under analysis
+// instead, leaving the main panel as it is. A path that cannot be opened in the
+// workspace is logged.
 func (c *Controller) LessonOpenFile(relPath string) {
-	_ = c.OpenFile(relPath)
+	if err := c.OpenFile(relPath); err != nil {
+		c.AppendLog(fmt.Sprintf("[tutorial] failed to open %s: %v", relPath, err))
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.ws.ActiveID() != relPath { // an executable gets no tab
+		c.mu.Unlock()
+		return
+	}
+	// A new Reveal brings the source to the front; Line 0 keeps the caret.
+	c.reveal = Reveal{DocID: relPath, Seq: c.reveal.Seq + 1}
+	c.mu.Unlock()
+	c.notify()
 }
 
 // LessonShowSolution opens the active lesson variant's solution entry file in a
@@ -460,7 +476,7 @@ func (c *Controller) rebuildTutorialStateLocked() {
 			if pr, ok := lp.Predictions[fullID]; ok {
 				cp := pr
 				resPtr = &cp
-				explain = o.Check.Explain
+				explain = tutorial.ExplainPrediction(o.Check, pr.Answer, pr.Right)
 			}
 			objs[i] = ObjectiveView{
 				ID:       o.ID,
@@ -473,10 +489,14 @@ func (c *Controller) rebuildTutorialStateLocked() {
 		}
 
 		hints := slices.Clone(step.Hints[:min(c.hintsRevealed, len(step.Hints))])
+		openFile := step.OpenFile
 		highlights := make([]tutorial.Anchor, len(step.Highlights))
 		for i, a := range step.Highlights {
 			a.File = cmp.Or(a.File, c.activeVariant.EntryFile)
 			highlights[i] = a
+			if openFile == "" && a.File != c.activeVariant.EntryFile {
+				openFile = a.File
+			}
 		}
 		var sources []tutorial.Source
 		if stepIdx == len(l.Steps)-1 {
@@ -502,26 +522,45 @@ func (c *Controller) rebuildTutorialStateLocked() {
 		}
 
 		state.Active = &LessonView{
-			Title:          l.Title,
-			Syntax:         c.activeSyntax,
-			EntryFile:      c.activeVariant.EntryFile,
-			Step:           stepIdx,
-			Steps:          len(l.Steps),
-			StepTitle:      step.Title,
-			Body:           step.Body,
-			Objectives:     objs,
-			Hints:          hints,
-			HintTotal:      len(step.Hints),
-			Ready:          ready,
-			Highlights:     highlights,
-			FocusTarget:    step.FocusTarget,
-			Sources:        sources,
-			Predicted:      predicted,
-			PredictedRight: predictedRight,
-			Prediction:     predView,
+			Title:            l.Title,
+			Syntax:           c.activeSyntax,
+			EntryFile:        c.activeVariant.EntryFile,
+			Step:             stepIdx,
+			Steps:            len(l.Steps),
+			StepTitle:        step.Title,
+			Body:             step.Body,
+			Objectives:       objs,
+			Hints:            hints,
+			HintTotal:        len(step.Hints),
+			Ready:            ready,
+			Highlights:       highlights,
+			FocusTarget:      step.FocusTarget,
+			Sources:          sources,
+			Predicted:        predicted,
+			PredictedRight:   predictedRight,
+			Prediction:       predView,
+			Completed:        lp.Completed,
+			NextLesson:       c.nextLessonLocked(l),
+			OpenFile:         openFile,
+			HasTestObjective: step.HasTestObjective(),
 		}
 	}
 	c.tutorialState = state
+}
+
+// nextLessonLocked links the lesson after cur in catalog order, in the active
+// syntax when it has that version.
+func (c *Controller) nextLessonLocked(cur *tutorial.Lesson) *LessonLink {
+	i := slices.IndexFunc(c.lessons, func(l tutorial.Lesson) bool { return l.PackID == cur.PackID && l.ID == cur.ID })
+	if i < 0 || i+1 >= len(c.lessons) {
+		return nil
+	}
+	next := c.lessons[i+1]
+	syntax := c.activeSyntax
+	if !hasVariant(next, syntax) {
+		syntax = next.Variants[0].Syntax
+	}
+	return &LessonLink{PackID: next.PackID, ID: next.ID, Title: next.Title, Syntax: syntax}
 }
 
 func (c *Controller) queueSaveProgressLocked() {
