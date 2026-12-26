@@ -1,9 +1,9 @@
 package app
 
 import (
-	"asm-ide/internal/debug"
 	"cmp"
 	"errors"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"maps"
 	"path/filepath"
 	"slices"

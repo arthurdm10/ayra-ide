@@ -1,4 +1,4 @@
-# ASM-IDE bundled zero-libc Linux x86-64 I/O macros (GAS Intel syntax).
+# Ayra IDE bundled zero-libc Linux x86-64 I/O macros (GAS Intel syntax).
 # Original implementation — MIT License (repository-owned).
 # Expects `.intel_syntax noprefix`.
 #
@@ -17,27 +17,27 @@
 # Continue stops after every instruction.
 # rsp moves by 16 before each call, so an aligned stack stays aligned.
 
-.ifndef _ASMIDE_IO64_IMPL
-.set _ASMIDE_IO64_IMPL, 1
+.ifndef _AYRA_IO64_IMPL
+.set _AYRA_IO64_IMPL, 1
 
 .pushsection .text
 
-__asmide_write_all:
-.Lasmide_write_loop:
+__ayra_write_all:
+.Layra_write_loop:
     test rdx, rdx
-    jz .Lasmide_write_done
+    jz .Layra_write_done
     mov eax, 1
     mov edi, 1
     syscall
     test rax, rax
-    jle .Lasmide_write_done
+    jle .Layra_write_done
     add rsi, rax
     sub rdx, rax
-    jmp .Lasmide_write_loop
-.Lasmide_write_done:
+    jmp .Layra_write_loop
+.Layra_write_done:
     ret
 
-__asmide_newline:
+__ayra_newline:
     push rax
     lahf
     seto al
@@ -51,7 +51,7 @@ __asmide_newline:
     mov byte ptr [rsp], 10
     mov rsi, rsp
     mov edx, 1
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 16
     pop r11
     pop rdi
@@ -64,7 +64,7 @@ __asmide_newline:
     pop rax
     ret
 
-__asmide_print_dec:
+__ayra_print_dec:
     push rax
     lahf
     seto al
@@ -82,27 +82,27 @@ __asmide_print_dec:
     lea rsi, [rsp + 32]
     xor r8d, r8d
     test rax, rax
-    jns .Lasmide_dec_conv
+    jns .Layra_dec_conv
     mov r8d, 1
     neg rax
-.Lasmide_dec_conv:
+.Layra_dec_conv:
     mov ecx, 10
-.Lasmide_dec_digits:
+.Layra_dec_digits:
     xor edx, edx
     div rcx
     add dl, '0'
     dec rsi
     mov [rsi], dl
     test rax, rax
-    jnz .Lasmide_dec_digits
+    jnz .Layra_dec_digits
     test r8d, r8d
-    jz .Lasmide_dec_emit
+    jz .Layra_dec_emit
     dec rsi
     mov byte ptr [rsi], '-'
-.Lasmide_dec_emit:
+.Layra_dec_emit:
     lea rdx, [rsp + 32]
     sub rdx, rsi
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 40
     pop r11
     pop r10
@@ -118,7 +118,7 @@ __asmide_print_dec:
     pop rax
     ret
 
-__asmide_print_hex:
+__ayra_print_hex:
     push rax
     lahf
     seto al
@@ -137,24 +137,24 @@ __asmide_print_hex:
     mov byte ptr [rsp + 1], 'x'
     lea rsi, [rsp + 18]
     mov ecx, 16
-.Lasmide_hex_loop:
+.Layra_hex_loop:
     mov edx, eax
     and edx, 15
     cmp dl, 10
-    jb .Lasmide_hex_dig
+    jb .Layra_hex_dig
     add dl, 'A' - 10
-    jmp .Lasmide_hex_store
-.Lasmide_hex_dig:
+    jmp .Layra_hex_store
+.Layra_hex_dig:
     add dl, '0'
-.Lasmide_hex_store:
+.Layra_hex_store:
     dec rsi
     mov [rsi], dl
     shr rax, 4
     dec ecx
-    jnz .Lasmide_hex_loop
+    jnz .Layra_hex_loop
     mov rsi, rsp
     mov edx, 18
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 40
     pop r11
     pop r10
@@ -170,7 +170,7 @@ __asmide_print_hex:
     pop rax
     ret
 
-__asmide_print_str:
+__ayra_print_str:
     push rax
     lahf
     seto al
@@ -185,14 +185,14 @@ __asmide_print_str:
     push r11
     mov rsi, [rsp + 96]
     xor edx, edx
-.Lasmide_str_len:
+.Layra_str_len:
     cmp byte ptr [rsi + rdx], 0
-    je .Lasmide_str_emit
+    je .Layra_str_emit
     inc rdx
-    jmp .Lasmide_str_len
-.Lasmide_str_emit:
+    jmp .Layra_str_len
+.Layra_str_emit:
     sub rsp, 8
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 8
     pop r11
     pop r10
@@ -208,7 +208,7 @@ __asmide_print_str:
     pop rax
     ret
 
-__asmide_get_dec:
+__ayra_get_dec:
     push rax
     lahf
     seto al
@@ -224,54 +224,54 @@ __asmide_get_dec:
     sub rsp, 8
     xor r8d, r8d
     xor r9d, r9d
-.Lasmide_get_ws:
+.Layra_get_ws:
     xor eax, eax
     xor edi, edi
     mov rsi, rsp
     mov edx, 1
     syscall
     cmp rax, 1
-    jne .Lasmide_get_done
+    jne .Layra_get_done
     movzx ecx, byte ptr [rsp]
     cmp cl, ' '
-    je .Lasmide_get_ws
+    je .Layra_get_ws
     cmp cl, 9
-    je .Lasmide_get_ws
+    je .Layra_get_ws
     cmp cl, 10
-    je .Lasmide_get_ws
+    je .Layra_get_ws
     cmp cl, 13
-    je .Lasmide_get_ws
+    je .Layra_get_ws
     cmp cl, '-'
-    je .Lasmide_get_neg
+    je .Layra_get_neg
     cmp cl, '+'
-    je .Lasmide_get_next
-    jmp .Lasmide_get_digit
-.Lasmide_get_neg:
+    je .Layra_get_next
+    jmp .Layra_get_digit
+.Layra_get_neg:
     mov r8d, 1
-.Lasmide_get_next:
+.Layra_get_next:
     xor eax, eax
     xor edi, edi
     mov rsi, rsp
     mov edx, 1
     syscall
     cmp rax, 1
-    jne .Lasmide_get_done
+    jne .Layra_get_done
     movzx ecx, byte ptr [rsp]
-.Lasmide_get_digit:
+.Layra_get_digit:
     cmp cl, '0'
-    jb .Lasmide_get_done
+    jb .Layra_get_done
     cmp cl, '9'
-    ja .Lasmide_get_done
+    ja .Layra_get_done
     sub cl, '0'
     imul r9, r9, 10
     movzx rcx, cl
     add r9, rcx
-    jmp .Lasmide_get_next
-.Lasmide_get_done:
+    jmp .Layra_get_next
+.Layra_get_done:
     test r8d, r8d
-    jz .Lasmide_get_store
+    jz .Layra_get_store
     neg r9
-.Lasmide_get_store:
+.Layra_get_store:
     add rsp, 8
     mov [rsp + 88], r9
     pop r11
@@ -293,14 +293,14 @@ __asmide_get_dec:
 .macro PRINT_DEC reg
     push \reg
     lea rsp, [rsp - 8]
-    call __asmide_print_dec
+    call __ayra_print_dec
     lea rsp, [rsp + 16]
 .endm
 
 .macro PRINT_HEX reg
     push \reg
     lea rsp, [rsp - 8]
-    call __asmide_print_hex
+    call __ayra_print_hex
     lea rsp, [rsp + 16]
 .endm
 
@@ -309,19 +309,19 @@ __asmide_get_dec:
     lea rax, [rip + \label]
     xchg rax, [rsp]
     lea rsp, [rsp - 8]
-    call __asmide_print_str
+    call __ayra_print_str
     lea rsp, [rsp + 16]
 .endm
 
 .macro GET_DEC reg
     lea rsp, [rsp - 16]
-    call __asmide_get_dec
+    call __ayra_get_dec
     pop \reg
     lea rsp, [rsp + 8]
 .endm
 
 .macro NEWLINE
-    call __asmide_newline
+    call __ayra_newline
 .endm
 
 .endif

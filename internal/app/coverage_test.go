@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestCoverageTracker(t *testing.T) {

@@ -3,8 +3,8 @@ package app
 import (
 	"os"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // maxListingBytes caps the listing file read after a build; a macro-heavy

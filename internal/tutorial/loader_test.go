@@ -87,7 +87,7 @@ var (
 	// nasmDotWords are the dot-words NASM text may hold: section names and the
 	// project file. A NASM local label such as .loop belongs here once a page
 	// shows one.
-	nasmDotWords = []string{".text", ".data", ".bss", ".rodata", ".asmide"}
+	nasmDotWords = []string{".text", ".data", ".bss", ".rodata", ".ayra"}
 )
 
 // gasForms returns the pieces of text that a NASM learner could not type. It
@@ -135,7 +135,7 @@ func TestGASForms(t *testing.T) {
 		"mov rsi, OFFSET msg":       {"OFFSET"},
 		"Open notes.s first.":       {"notes.s"},
 		"section .data":             nil,
-		"Keep .asmide.json as is.":  nil,
+		"Keep .ayra.json as is.":    nil,
 		"GCC writes QWORD PTR.":     nil,
 		"jmp .Lloop and %.2f":       nil,
 	} {
@@ -147,7 +147,7 @@ func nasmPackFS() fstest.MapFS {
 	fsys := minimalPackFS()
 	const dir = "builtin/demo/01-hello/"
 	fsys[dir+"gas/tests/ok.out"] = &fstest.MapFile{Data: []byte("ok\n")}
-	fsys[dir+"nasm/.asmide.json"] = &fstest.MapFile{Data: []byte(`{"assembler":"nasm","entry_file":"main.asm"}`)}
+	fsys[dir+"nasm/.ayra.json"] = &fstest.MapFile{Data: []byte(`{"assembler":"nasm","entry_file":"main.asm"}`)}
 	fsys[dir+"nasm/main.asm"] = &fstest.MapFile{Data: []byte("_start:\n  mov eax, 60 ; @here\n  syscall\n")}
 	return fsys
 }
@@ -186,7 +186,7 @@ func TestLoadRendersEachSyntax(t *testing.T) {
 
 	assert.Equal(t, "ok\n", string(nasm.Files["tests/ok.out"]), "test cases are shared")
 	assert.NotContains(t, nasm.Files, "main.s")
-	assert.Contains(t, string(nasm.Files[".asmide.json"]), "nasm")
+	assert.Contains(t, string(nasm.Files[".ayra.json"]), "nasm")
 }
 
 func TestLoadRendersGASOnlyLesson(t *testing.T) {
@@ -354,7 +354,7 @@ func minimalPackFS() fstest.MapFS {
 			]
 		}`)},
 		"builtin/demo/01-hello/steps/01.md":         &fstest.MapFile{Data: []byte("Intro paragraph.\n\n```asm\nmov rax, 60\n```\n")},
-		"builtin/demo/01-hello/gas/.asmide.json":    &fstest.MapFile{Data: []byte(`{"assembler":"gas","entry_file":"main.s"}`)},
+		"builtin/demo/01-hello/gas/.ayra.json":      &fstest.MapFile{Data: []byte(`{"assembler":"gas","entry_file":"main.s"}`)},
 		"builtin/demo/01-hello/gas/main.s":          &fstest.MapFile{Data: []byte("_start:\n  mov rax, 60 # @here\n  syscall\n")},
 		"builtin/demo/01-hello/gas/solution/main.s": &fstest.MapFile{Data: []byte("_start:\n  mov rax, 60 # @here\n  syscall\n")},
 	}

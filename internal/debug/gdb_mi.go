@@ -2322,7 +2322,7 @@ func writeLauncher(script string) (dir, path string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if dir, err = os.MkdirTemp(tmp, "asm-ide-launch-*"); err != nil {
+	if dir, err = os.MkdirTemp(tmp, "ayra-ide-launch-*"); err != nil {
 		return "", "", err
 	}
 	// GDB treats a shell whose name ends in "csh" differently.

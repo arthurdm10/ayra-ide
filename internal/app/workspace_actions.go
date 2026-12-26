@@ -1,13 +1,13 @@
 package app
 
 import (
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
 	"cmp"
 	"errors"
 	"fmt"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,7 +75,7 @@ func (c *Controller) SetAssembler(kind toolchain.Kind) bool {
 	return true
 }
 
-// OpenFolder asynchronously scans dir, loads any .asmide.json project config,
+// OpenFolder asynchronously scans dir, loads any .ayra.json project config,
 // switches to the project's assembler when available, opens the entry file (or
 // first assembly file, falling back to a starter scratch tab), persists the
 // session, and triggers a UI redraw. Blank paths or calls after Close are
@@ -260,7 +260,7 @@ func (c *Controller) RestoreSession() {
 }
 
 // RefreshWorkspace asynchronously rescans the currently open workspace tree
-// and reloads .asmide.json without replacing open tabs or bumping DocVersion.
+// and reloads .ayra.json without replacing open tabs or bumping DocVersion.
 // Calls made when no folder is open or after Close are ignored.
 func (c *Controller) RefreshWorkspace() {
 	c.mu.Lock()

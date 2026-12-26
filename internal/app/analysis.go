@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode"
 
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // Analysis is the binary shown in the static disassembly. Its pointers are
@@ -242,7 +242,7 @@ func (c *Controller) stageBuildAnalysis(plan buildPlan, br *toolchain.BuildResul
 	}
 	var err error
 	if c.an.dir == "" {
-		c.an.dir, err = os.MkdirTemp("", "asm-ide-analysis-*")
+		c.an.dir, err = os.MkdirTemp("", "ayra-ide-analysis-*")
 	}
 	dir := c.an.dir
 	c.mu.Unlock()

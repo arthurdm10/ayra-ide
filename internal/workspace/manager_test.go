@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
@@ -353,11 +353,11 @@ func TestSessionSaveLoadRoundTrip(t *testing.T) {
 	require.Equal(t, []string{"main.s", "src/util.s", "src/math.s"}, loaded.OpenTabs, "OpenTabs = %v, want [main.s src/util.s src/math.s]", loaded.OpenTabs)
 	require.Equal(t, "src/util.s", loaded.ActiveTab, "ActiveTab = %q, want src/util.s", loaded.ActiveTab)
 
-	// DefaultSessionPath returns a path ending in asm-ide/session.json.
+	// DefaultSessionPath returns a path ending in ayra-ide/session.json.
 	defPath, err := workspace.DefaultSessionPath()
 	require.NoError(t, err, "DefaultSessionPath")
 	require.Equal(t, "session.json", filepath.Base(defPath), "unexpected DefaultSessionPath: %q", defPath)
-	require.Equal(t, "asm-ide", filepath.Base(filepath.Dir(defPath)), "unexpected DefaultSessionPath: %q", defPath)
+	require.Equal(t, "ayra-ide", filepath.Base(filepath.Dir(defPath)), "unexpected DefaultSessionPath: %q", defPath)
 
 	// Oversized session.json returns ErrFileTooLarge and directories are rejected.
 	bigSession := filepath.Join(dir, "huge-session.json")

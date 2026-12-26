@@ -108,7 +108,7 @@ func ImportXED(xedRoot, outDir string) error {
 	})
 
 	var buf bytes.Buffer
-	buf.WriteString("# Extracted from Intel XED (Apache-2.0) for ASM-IDE ISA table generation.\n")
+	buf.WriteString("# Extracted from Intel XED (Apache-2.0) for Ayra IDE ISA table generation.\n")
 	buf.WriteString("# Filtered to AVX-512, VMX/VTX, VMFUNC, and APX instruction objects.\n\n")
 	for _, o := range objs {
 		buf.WriteString("{\n")

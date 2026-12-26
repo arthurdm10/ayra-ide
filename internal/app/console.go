@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"asm-ide/internal/pty"
+	"github.com/arthurdm10/ayra-ide/internal/pty"
 )
 
 const (

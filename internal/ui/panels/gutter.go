@@ -1,4 +1,4 @@
-// Package panels implements the modular Gio UI views for ASM-IDE: the main
+// Package panels implements the modular Gio UI views for Ayra IDE: the main
 // shell layout, breakpoint/RIP editor gutter, register/RFLAGS/stack inspector,
 // console output, and live settings modal.
 //
@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"image"
 
-	"asm-ide/internal/app"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"

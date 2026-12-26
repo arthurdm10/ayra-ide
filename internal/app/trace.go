@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // MaxTraceRows is how many rows a trace keeps. It then removes itself from the

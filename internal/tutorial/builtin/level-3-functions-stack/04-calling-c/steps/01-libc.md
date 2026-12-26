@@ -14,7 +14,7 @@ Every Linux system has a C library with hundreds of tested functions, and they f
 
 It begins at main. The library has a _start of its own, which prepares things and then calls main. So main is an ordinary function. It has a return address on the stack, it must leave rbx and the others alone, and it ends with ret. The value in eax becomes the exit status.
 
-It is linked by gcc, which adds the library. The project file .asmide.json of this lesson has link_libc set to true for that. If the build says that gcc was not found, install it first.
+It is linked by gcc, which adds the library. The project file .ayra.json of this lesson has link_libc set to true for that. If the build says that gcc was not found, install it first.
 
 {{gas:}}{{nasm:NASM has to know which names are defined somewhere else. The line extern strlen in explore.asm says so for strlen, and main.asm has one for printf and one for qsort.}}
 

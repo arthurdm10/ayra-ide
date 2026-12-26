@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // Diagnostic is a parsed build error or warning mapped onto an open or

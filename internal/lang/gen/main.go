@@ -1,6 +1,6 @@
 // Command gen generates internal/lang/isa_table_gen.go offline from pinned
 // BSD-3-Clause x86.csv/x86.v0.2.csv and Apache-2.0 Intel XED datafiles.
-// It is the only package in asm-ide that imports golang.org/x/arch.
+// It is the only package in ayra-ide that imports golang.org/x/arch.
 package main
 
 import (

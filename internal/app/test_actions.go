@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 const (

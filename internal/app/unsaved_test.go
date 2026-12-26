@@ -10,9 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 func TestControllerHoldsActionsThatWouldLoseUnsavedEdits(t *testing.T) {

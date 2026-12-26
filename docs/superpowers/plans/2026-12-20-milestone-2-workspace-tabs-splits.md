@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deliver a complete multi-file folder workspace with `.asmide.json` project configuration, multi-tab document editing and session restore, GAS/NASM `_start` and `main` starter templates with static non-PIE debug defaults, draggable resizable split panes, an Explorer sidebar, and a persistent Intel/AT&T syntax-flavor indicator.
+**Goal:** Deliver a complete multi-file folder workspace with `.ayra.json` project configuration, multi-tab document editing and session restore, GAS/NASM `_start` and `main` starter templates with static non-PIE debug defaults, draggable resizable split panes, an Explorer sidebar, and a persistent Intel/AT&T syntax-flavor indicator.
 
-**Architecture:** All workspace tree scanning, path-traversal guards, `.asmide.json` loading/saving, multi-tab document state, session persistence, dialect detection, and build/template logic live in pure-Go headless packages (`internal/lang`, `internal/toolchain`, `internal/workspace`, `internal/debug`, `internal/app`) with zero `gioui.org` or `gvcode` imports. `internal/app.Controller` orchestrates async folder scans and builds off the UI thread and exposes deep-copied `StateSnapshot` values. Gio widgets (`components/split.go`, `components/tabs.go`, `panels/explorer.go`, `panels/shell.go`) render strictly from `ResolvedTheme` and per-section typography (`config.SectionWorkspace`, `config.SectionMenu`, `config.SectionEditor`, etc.).
+**Architecture:** All workspace tree scanning, path-traversal guards, `.ayra.json` loading/saving, multi-tab document state, session persistence, dialect detection, and build/template logic live in pure-Go headless packages (`internal/lang`, `internal/toolchain`, `internal/workspace`, `internal/debug`, `internal/app`) with zero `gioui.org` or `gvcode` imports. `internal/app.Controller` orchestrates async folder scans and builds off the UI thread and exposes deep-copied `StateSnapshot` values. Gio widgets (`components/split.go`, `components/tabs.go`, `panels/explorer.go`, `panels/shell.go`) render strictly from `ResolvedTheme` and per-section typography (`config.SectionWorkspace`, `config.SectionMenu`, `config.SectionEditor`, etc.).
 
 **Tech Stack:** Go 1.27.5 (`mise exec -- ...`, `encoding/json/v2`, `jsontext`, `wg.Go`, `t.Context()`, `errors.AsType`, `slices`/`maps`/`cmp.Or`), Gio (`gioui.org v0.10.3`), `gvcode v0.8.2`, Linux x86-64 ELF64 (`as`, `nasm`, `ld`, `gcc -no-pie`, `gdb -i=mi2`), built and tested with `-tags novulkan`.
 
@@ -16,13 +16,13 @@
 - **Create:** `internal/toolchain/templates.go` — 4 x86-64 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`).
 - **Modify:** `internal/toolchain/toolchain.go`, `internal/toolchain/gas_linux.go`, `internal/toolchain/nasm_linux.go`, `internal/toolchain/toolchain_test.go`, `internal/toolchain/toolchain_linux_test.go` — `BuildRequest` include paths / `SourcePath` / `WorkDir` / `LinkLibc` (`gcc -no-pie -g` vs `ld`), `RunArgs`.
 - **Modify:** `internal/debug/debug.go`, `internal/debug/gdb_mi.go`, `internal/debug/gdb_mi_test.go` — `LaunchSpec.Args` & `LaunchSpec.WorkDir` via MI2 `-exec-arguments` and `-environment-cd`.
-- **Create:** `internal/workspace/project.go`, `internal/workspace/tree.go`, `internal/workspace/workspace_test.go` — `.asmide.json` schema/persistence, `SafeJoin` traversal guard, bounded recursive `ScanTree`.
+- **Create:** `internal/workspace/project.go`, `internal/workspace/tree.go`, `internal/workspace/workspace_test.go` — `.ayra.json` schema/persistence, `SafeJoin` traversal guard, bounded recursive `ScanTree`.
 - **Create:** `internal/workspace/manager.go`, `internal/workspace/session.go`, `internal/workspace/manager_test.go` — multi-tab `Document`/`Manager` (open/switch/dirty/create/rename/atomic save/close) and `session.json` restore/save.
-- **Modify:** `internal/app/app.go`, `internal/app/app_test.go` — integrate `workspace.Manager`, async folder scan/refresh, multi-tab actions, `.asmide.json`-aware build/run/debug, session persistence.
+- **Modify:** `internal/app/app.go`, `internal/app/app_test.go` — integrate `workspace.Manager`, async folder scan/refresh, multi-tab actions, `.ayra.json`-aware build/run/debug, session persistence.
 - **Create:** `internal/ui/components/split.go`, `internal/ui/components/tabs.go`, `internal/ui/components/split_tabs_test.go` — draggable `SplitPane` and multi-tab `TabBar` primitives.
 - **Create:** `internal/ui/panels/explorer.go`, `internal/ui/panels/explorer_test.go` — `SectionWorkspace`-styled Explorer sidebar with tree, inline Open Folder (+ optional native picker), New File (with template selector), and Rename.
-- **Modify:** `internal/ui/panels/shell.go`, `internal/ui/panels/shell_test.go`, `cmd/asm-ide/main.go` — 3 resizable splits, Explorer + TabBar wiring, `Ctrl+S`/`Ctrl+W`/`Ctrl+N`, persistent Intel/AT&T indicator in toolbar & status bar, CLI folder/file arg & session restore.
-- **Modify:** `docs/configuration.md`, `CHANGELOG.md`, `README.md` — document `.asmide.json`, `session.json`, CLI startup, and Milestone 2 changes.
+- **Modify:** `internal/ui/panels/shell.go`, `internal/ui/panels/shell_test.go`, `cmd/ayra-ide/main.go` — 3 resizable splits, Explorer + TabBar wiring, `Ctrl+S`/`Ctrl+W`/`Ctrl+N`, persistent Intel/AT&T indicator in toolbar & status bar, CLI folder/file arg & session restore.
+- **Modify:** `docs/configuration.md`, `CHANGELOG.md`, `README.md` — document `.ayra.json`, `session.json`, CLI startup, and Milestone 2 changes.
 
 ---
 
@@ -188,7 +188,7 @@ git commit -m "feat(toolchain,debug): add starter templates, include paths, libc
 
 ---
 
-### Task 3: Headless Workspace Package — `.asmide.json`, Path Security & Tree Scanner (`internal/workspace`)
+### Task 3: Headless Workspace Package — `.ayra.json`, Path Security & Tree Scanner (`internal/workspace`)
 
 **Files:**
 - Create: `internal/workspace/project.go`
@@ -199,7 +199,7 @@ git commit -m "feat(toolchain,debug): add starter templates, include paths, libc
 
 Test cases:
 - `TestSafeJoinPreventsTraversal`: allows `"main.s"`, `"src/util.inc"`; rejects `"../escape.s"`, `"/etc/passwd"`, `""`, `"."`, `"a\x00b"`, and a symlink inside root pointing outside root.
-- `TestProjectConfigLoadSaveRoundTrip`: missing `.asmide.json` returns zero config & nil warning/err; malformed JSON returns zero config + warning & nil err; valid `.asmide.json` saves atomically with deterministic indented JSON (`encoding/json/v2`) and loads back identically; invalid `assembler` resets to `""` with warning; escaping `entry_file` or `include_paths` (`../foo`) are dropped with warnings.
+- `TestProjectConfigLoadSaveRoundTrip`: missing `.ayra.json` returns zero config & nil warning/err; malformed JSON returns zero config + warning & nil err; valid `.ayra.json` saves atomically with deterministic indented JSON (`encoding/json/v2`) and loads back identically; invalid `assembler` resets to `""` with warning; escaping `entry_file` or `include_paths` (`../foo`) are dropped with warnings.
 - `TestIsAssemblyFile`: matches `.s`, `.S`, `.asm`, `.ASM`, `.inc`, `.INC`; rejects `.c`, `.txt`, `.json`, `.o`.
 - `TestScanTreeOrderingFiltersAndBounds`: creates nested folder with `.git/config`, `src/b.s`, `src/a.inc`, `src/notes.txt`, `main.asm`, `z_dir/sub.S`; verifies `.git` is skipped, directories sort before files, entries sort case-insensitively, `IsAsm` is set accurately, and `RelPath` uses forward slashes (`filepath.ToSlash`). Also tests `Clone()` deep-copies the tree without aliasing.
 
@@ -212,7 +212,7 @@ Expected: FAIL — package/symbols do not exist.
 
 Package doc comment on `internal/workspace`: pure Go, zero `gioui.org`/`gvcode` imports.
 - `project.go`:
-  - `ProjectFileName = ".asmide.json"`.
+  - `ProjectFileName = ".ayra.json"`.
   - `ProjectConfig` struct with `encoding/json/v2` tags (`omitempty` for strings/slices, `omitzero` for `LinkLibc bool`).
   - `Clone() ProjectConfig`, `Normalize(root string) (ProjectConfig, []string)` (validates `Assembler` in `{"", "gas", "nasm"}`, cleans and containment-checks `EntryFile` and `IncludePaths`).
   - `LoadProjectConfig(root string) (ProjectConfig, []string, error)` (caps read at 1 MiB, checks regular file).
@@ -236,7 +236,7 @@ Expected: PASS and exit 0.
 
 ```bash
 git add internal/workspace/project.go internal/workspace/tree.go internal/workspace/workspace_test.go
-git commit -m "feat(workspace): add .asmide.json config, SafeJoin traversal guard, and bounded tree scanner"
+git commit -m "feat(workspace): add .ayra.json config, SafeJoin traversal guard, and bounded tree scanner"
 ```
 
 ---
@@ -281,7 +281,7 @@ Expected: FAIL — `Manager`, `Document`, `SessionState` undefined.
   - Max opened file size cap: `4 MiB`, regular-file check.
 - `session.go`:
   - `SessionState{LastFolder string, OpenTabs []string, ActiveTab string}`.
-  - `DefaultSessionPath() (string, error)` (`os.UserConfigDir()/asm-ide/session.json`).
+  - `DefaultSessionPath() (string, error)` (`os.UserConfigDir()/ayra-ide/session.json`).
   - `LoadSession(path string) (SessionState, []string, error)`.
   - `SaveSession(path string, state SessionState) error` (atomic write with `encoding/json/v2`).
 
@@ -313,12 +313,12 @@ git commit -m "feat(workspace): add multi-tab document manager, atomic file ops,
 
 Add tests covering:
 - `TestControllerWorkspaceFolderTabsAndSave`:
-  - Sets session path in `t.TempDir()`, opens a real temp workspace containing `.asmide.json` (`entry_file`, `include_paths`, `args`, `extra_asm_flags`), `main.s`, and `inc/defs.inc`.
+  - Sets session path in `t.TempDir()`, opens a real temp workspace containing `.ayra.json` (`entry_file`, `include_paths`, `args`, `extra_asm_flags`), `main.s`, and `inc/defs.inc`.
   - Verifies async `OpenFolder` populates `Snapshot().WorkspaceRoot`, `FileTree`, `Project`, opens `entry_file` as active tab, and increments `DocVersion`.
   - Edits active content via `UpdateActiveContent`, checks `Tabs[0].Dirty == true` without bumping `DocVersion`, saves via `SaveActiveTab()`, verifies file updated on disk and `Dirty == false`.
   - Creates a new file from template (`CreateFile("sub/util.s", "gas-start")`), renames it (`RenameFile("sub/util.s", "sub/math.s")`), switches tabs, closes tab, and verifies `session.json` persisted accurately.
 - `TestControllerBuildUsesProjectConfigIncludePathsAndArgs`:
-  - Uses `fakeBackend` to capture `BuildRequest` when `RunBuildAndExec` is called inside a workspace with `.asmide.json` (`include_paths: ["inc"]`, `extra_asm_flags: ["--defsym", "X=1"]`, `extra_link_flags: ["-s"]`, `link_libc: true`, `args: ["arg1", "arg2"]`).
+  - Uses `fakeBackend` to capture `BuildRequest` when `RunBuildAndExec` is called inside a workspace with `.ayra.json` (`include_paths: ["inc"]`, `extra_asm_flags: ["--defsym", "X=1"]`, `extra_link_flags: ["-s"]`, `link_libc: true`, `args: ["arg1", "arg2"]`).
   - Verifies `BuildRequest` receives `WorkDir`, `IncludePaths`, `ExtraAsm`, `ExtraLink`, `LinkLibc`, and when debugging `fakeDebugEngine` receives `LaunchSpec.Args` and `LaunchSpec.WorkDir`.
 - `TestControllerStartupSessionRestore`:
   - Persists a `session.json`, constructs a fresh `Controller`, calls `RestoreSession()`, and verifies last folder and open tabs restore asynchronously without data races.
@@ -358,14 +358,14 @@ Key additions (preserving backwards compatibility with existing `NewController` 
   - Own `ws *workspace.Manager`, `sessionPath string`, `docVersion uint64`, `wsGen uint64` (guards against stale async folder scans!).
   - Initialize with one starter scratch tab matching the active assembler (`toolchain.DefaultSource(activeAsm)`), `docVersion = 1`.
   - `SetSessionPath(path string)`.
-  - `OpenFolder(dir string)` (runs `workspace.ScanTree` + `LoadProjectConfig` asynchronously in `c.wg.Go` with a 5s timeout so the Gio frame loop never blocks; if `.asmide.json` sets `assembler` and that backend is available, switches to it; opens `entry_file` or first assembly file if no tabs were restored; logs any project warnings; persists session).
+  - `OpenFolder(dir string)` (runs `workspace.ScanTree` + `LoadProjectConfig` asynchronously in `c.wg.Go` with a 5s timeout so the Gio frame loop never blocks; if `.ayra.json` sets `assembler` and that backend is available, switches to it; opens `entry_file` or first assembly file if no tabs were restored; logs any project warnings; persists session).
   - `OpenPath(path string)` (helper for CLI arg: if `path` is a file, opens parent folder and opens that file; if directory, opens folder).
   - `RestoreSession()` (reads `sessionPath` asynchronously and restores `LastFolder`, `OpenTabs`, `ActiveTab` if folder still exists).
   - `RefreshWorkspace()` (async tree rescan for current `WorkspaceRoot`).
   - `OpenFile(relPath string) error`, `SelectTab(id string)`, `CloseTab(id string)`, `NewScratchTab(templateID string)` (uses `toolchain.TemplateByID` or active assembler default), `CreateFile(relPath, templateID string) error`, `RenameFile(oldRel, newRel string) error`, `SaveActiveTab() error`, `UpdateActiveContent(content string)`.
   - `buildRequestForCurrent(src string) (toolchain.BuildRequest, []string, string)` helper:
     - Uses `src` (or active tab content if `src == ""`).
-    - When a workspace is open, populates `WorkDir`, `IncludePaths`, `ExtraAsm`, `ExtraLink`, `LinkLibc` from `.asmide.json` (plus `SourcePath` of the active workspace file — or project `EntryFile` when active file is an `.inc` header and `EntryFile != ""`). If the target file is clean on disk, passes `Source: ""` and `SourcePath: absPath` so DWARF paths reference the real workspace file directly; if dirty or scratch, passes `Source: content` and `SourcePath: absPath` so unsaved edits still build with include paths resolved!
+    - When a workspace is open, populates `WorkDir`, `IncludePaths`, `ExtraAsm`, `ExtraLink`, `LinkLibc` from `.ayra.json` (plus `SourcePath` of the active workspace file — or project `EntryFile` when active file is an `.inc` header and `EntryFile != ""`). If the target file is clean on disk, passes `Source: ""` and `SourcePath: absPath` so DWARF paths reference the real workspace file directly; if dirty or scratch, passes `Source: content` and `SourcePath: absPath` so unsaved edits still build with include paths resolved!
     - Passes project `Args` and `WorkDir` to `toolchain.RunArgs` and `debug.LaunchSpec`.
   - Keep existing `RunBuildAndExec(src)` and `StartDebug(src)` signatures intact so all Milestone 1 tests continue passing!
 
@@ -504,7 +504,7 @@ git commit -m "feat(ui/panels): add SectionWorkspace Explorer sidebar with tree,
 **Files:**
 - Modify: `internal/ui/panels/shell.go`
 - Modify: `internal/ui/panels/shell_test.go`
-- Modify: `cmd/asm-ide/main.go`
+- Modify: `cmd/ayra-ide/main.go`
 
 - [ ] **Step 1: Write failing tests in `internal/ui/panels/shell_test.go`**
 
@@ -525,7 +525,7 @@ Add tests covering:
 Run: `mise exec -- go test -tags novulkan -v ./internal/ui/panels`
 Expected: FAIL.
 
-- [ ] **Step 3: Update `internal/ui/panels/shell.go` and `cmd/asm-ide/main.go`**
+- [ ] **Step 3: Update `internal/ui/panels/shell.go` and `cmd/ayra-ide/main.go`**
 
 1. `internal/ui/panels/shell.go`:
    - Embed `explorer *ExplorerPanel`, `tabBar *components.TabBar`, `verticalSplit *components.SplitPane` (default `0.74`), `explorerSplit *components.SplitPane` (default `0.20`), `editorSplit *components.SplitPane` (default `0.65`).
@@ -544,7 +544,7 @@ Expected: FAIL.
      - Render `s.tabBar.Layout(gtx, s.th, tabItems)` above the editor area, handling `TabSelect`, `TabClose`, and `TabNew`.
      - Sub-bar / info strip shows active relative path (or `"Scratch buffer"`), breakpoint count, and quick `Save` button when active workspace tab is dirty.
    - **CycleAssembler behavior:** only replace scratch buffer text when active tab is an unmodified scratch buffer (never clobber user's workspace files when cycling assemblers!).
-2. `cmd/asm-ide/main.go`:
+2. `cmd/ayra-ide/main.go`:
    - Wire `sessionPath, _ := workspace.DefaultSessionPath()` into `ctrl.SetSessionPath(sessionPath)`.
    - If `len(os.Args) > 1`, call `ctrl.OpenPath(os.Args[1])`; otherwise call `ctrl.RestoreSession()`.
 
@@ -560,7 +560,7 @@ Expected: All packages PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add internal/ui/panels/shell.go internal/ui/panels/shell_test.go cmd/asm-ide/main.go
+git add internal/ui/panels/shell.go internal/ui/panels/shell_test.go cmd/ayra-ide/main.go
 git commit -m "feat(ui,cmd): wire resizable splits, Explorer, multi-tab bar, syntax indicator, and CLI/session startup"
 ```
 
@@ -576,13 +576,13 @@ git commit -m "feat(ui,cmd): wire resizable splits, Explorer, multi-tab bar, syn
 - [ ] **Step 1: Update `docs/configuration.md`**
 
 Add canonical sections (following `golang-documentation`: concise, single source of truth, exact schema matching Go structs):
-- **Project Configuration (`.asmide.json`)**: file location (workspace root), example JSON, full table of all 7 fields (`assembler`, `entry_file`, `include_paths`, `args`, `extra_asm_flags`, `extra_link_flags`, `link_libc`), path-containment safety rules, and static non-PIE build defaults (`as --64 -g`, `nasm -f elf64 -g -F dwarf`, `ld` vs `gcc -no-pie -g`).
-- **Session Persistence & CLI Startup**: `$XDG_CONFIG_HOME/asm-ide/session.json` (last folder, open tabs, active tab) and `asm-ide [folder|file]` CLI argument.
+- **Project Configuration (`.ayra.json`)**: file location (workspace root), example JSON, full table of all 7 fields (`assembler`, `entry_file`, `include_paths`, `args`, `extra_asm_flags`, `extra_link_flags`, `link_libc`), path-containment safety rules, and static non-PIE build defaults (`as --64 -g`, `nasm -f elf64 -g -F dwarf`, `ld` vs `gcc -no-pie -g`).
+- **Session Persistence & CLI Startup**: `$XDG_CONFIG_HOME/ayra-ide/session.json` (last folder, open tabs, active tab) and `ayra-ide [folder|file]` CLI argument.
 
 - [ ] **Step 2: Update `CHANGELOG.md` and `README.md`**
 
 - Add Milestone 2 user-visible features under `## [Unreleased] -> ### Added` in `CHANGELOG.md`.
-- Keep `README.md` concise: update Quick Start to mention `asm-ide [folder|file]` and note Milestone 2 features without duplicating `.asmide.json` reference tables (link to `docs/configuration.md`).
+- Keep `README.md` concise: update Quick Start to mention `ayra-ide [folder|file]` and note Milestone 2 features without duplicating `.ayra.json` reference tables (link to `docs/configuration.md`).
 
 - [ ] **Step 3: Full Milestone 2 Verification**
 
@@ -597,11 +597,11 @@ Also verify zero UI imports in headless packages:
 ```bash
 mise exec -- go list -f '{{.ImportPath}} -> {{.Imports}}' ./internal/config ./internal/workspace ./internal/lang ./internal/toolchain ./internal/debug ./internal/app | grep -E 'gioui|gvcode' && echo "VIOLATION" || echo "CLEAN: zero UI imports"
 ```
-Expected: All pass, zero UI imports, `./asm-ide` binary built cleanly.
+Expected: All pass, zero UI imports, `./ayra-ide` binary built cleanly.
 
 - [ ] **Step 4: Commit docs**
 
 ```bash
 git add docs/configuration.md CHANGELOG.md README.md
-git commit -m "docs: document .asmide.json project config, session restore, and Milestone 2 changes"
+git commit -m "docs: document .ayra.json project config, session restore, and Milestone 2 changes"
 ```

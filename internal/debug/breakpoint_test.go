@@ -94,7 +94,7 @@ func TestBreakInsertCommand(t *testing.T) {
 		{"disabled conditional logpoint", Breakpoint{File: file, Line: 7, Disabled: true, Condition: "$rax", IgnoreCount: 2, LogMessage: "hi"},
 			`-dprintf-insert -d -c "$rax" -i 2 --source "/w/a b.s" --line 7 -- "hi\n"`},
 		{"trace", Breakpoint{File: file, Line: 7, IgnoreCount: 2, TraceID: 3, TraceExprs: "(long)$rcx\n$eflags>>6&1"},
-			`-dprintf-insert -i 2 --source "/w/a b.s" --line 7 -- "@asm-ide-trace 3 %#lx %#lx\n" "(unsigned long)((long)$rcx)" "(unsigned long)($eflags>>6&1)"`},
+			`-dprintf-insert -i 2 --source "/w/a b.s" --line 7 -- "@ayra-ide-trace 3 %#lx %#lx\n" "(unsigned long)((long)$rcx)" "(unsigned long)($eflags>>6&1)"`},
 	}
 	for _, tc := range cases {
 		got, err := breakInsertCommand(tc.bp)
@@ -115,16 +115,16 @@ func TestTraceReader(t *testing.T) {
 		assert.False(t, ok && (hit.ID != 3 || !slices.Equal(hit.Values, want)), "%s = %+v, %v; want values %v", what, hit, ok, want)
 	}
 	assert.False(t, r.owns("ordinary text\n"), "owns ordinary text")
-	hit, ok := r.take("@asm-ide-trace 3 0x5 0\n")
+	hit, ok := r.take("@ayra-ide-trace 3 0x5 0\n")
 	check("whole row", hit, ok, 5, 0)
 
-	hit, ok = r.take("@asm-ide-trace 3 0x5 ")
+	hit, ok = r.take("@ayra-ide-trace 3 0x5 ")
 	check("first half", hit, ok)
 	assert.True(t, r.owns("0x6\n"), "does not own the rest of a split row")
 	hit, ok = r.take("0x6\n")
 	check("split row", hit, ok, 5, 6)
 
-	hit, ok = r.take("@asm-ide-trace 3 0x4c4946 0x29ae ")
+	hit, ok = r.take("@ayra-ide-trace 3 0x4c4946 0x29ae ")
 	check("cut row", hit, ok)
 	r.drop()
 	assert.False(t, r.owns("0x7\n"), "owns text after the cut row was dropped")

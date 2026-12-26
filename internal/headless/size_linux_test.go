@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func TestRunSizeJSON(t *testing.T) {

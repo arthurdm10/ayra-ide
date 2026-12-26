@@ -1,4 +1,4 @@
-// Package workspace manages folder workspaces, .asmide.json project
+// Package workspace manages folder workspaces, .ayra.json project
 // configuration, path-traversal guards, bounded directory tree scanning,
 // multi-tab editor documents, and session persistence.
 //
@@ -21,9 +21,9 @@ import (
 
 const (
 	// ProjectFileName is the workspace-local JSON configuration filename.
-	ProjectFileName = ".asmide.json"
+	ProjectFileName = ".ayra.json"
 
-	maxProjectConfigBytes = 1 << 20 // 1 MiB cap for .asmide.json files
+	maxProjectConfigBytes = 1 << 20 // 1 MiB cap for .ayra.json files
 	maxSymlinkHops        = 40
 )
 
@@ -37,7 +37,7 @@ var (
 )
 
 // ProjectConfig holds per-workspace toolchain and execution overrides persisted
-// in .asmide.json at the workspace root.
+// in .ayra.json at the workspace root.
 type ProjectConfig struct {
 	Assembler      string   `json:"assembler,omitempty"`
 	EntryFile      string   `json:"entry_file,omitempty"`
@@ -175,10 +175,10 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 	return out, warnings
 }
 
-// LoadProjectConfig reads and normalizes .asmide.json from root using an
+// LoadProjectConfig reads and normalizes .ayra.json from root using an
 // os.Root handle so symlinks cannot escape the workspace root.
 //
-// A missing .asmide.json returns a zero ProjectConfig with no warnings or error.
+// A missing .ayra.json returns a zero ProjectConfig with no warnings or error.
 // Malformed JSON returns a zero ProjectConfig with a warning and nil error so
 // opening a workspace folder is never blocked. Oversized files fail with
 // ErrFileTooLarge, and other I/O errors are returned wrapped.
@@ -241,7 +241,7 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 	return norm, warnings, nil
 }
 
-// SaveProjectConfig normalizes cfg and writes .asmide.json atomically into root
+// SaveProjectConfig normalizes cfg and writes .ayra.json atomically into root
 // using deterministic, indented JSON terminated with a trailing newline.
 func SaveProjectConfig(root string, cfg ProjectConfig) error {
 	if strings.TrimSpace(root) == "" {
@@ -479,7 +479,7 @@ func atomicWriteFileMode(path string, data []byte, defaultMode fs.FileMode, pres
 		}
 	}
 
-	tmp, err := os.CreateTemp(dir, ".asmide-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".ayra-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp file in %q: %w", dir, err)
 	}

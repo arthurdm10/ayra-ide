@@ -1,4 +1,4 @@
-# Extracted from Intel XED (Apache-2.0) for ASM-IDE ISA table generation.
+# Extracted from Intel XED (Apache-2.0) for Ayra IDE ISA table generation.
 # Filtered to AVX-512, VMX/VTX, VMFUNC, and APX instruction objects.
 
 {

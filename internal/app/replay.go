@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // RecordAndReplay builds like StartDebug, runs the program once under

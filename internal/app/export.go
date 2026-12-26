@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // RegisterFormat selects how register and trace values are formatted.

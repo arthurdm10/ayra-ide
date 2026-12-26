@@ -74,7 +74,7 @@ func buildELF64(
 	}
 
 	start := time.Now()
-	workDir, err := os.MkdirTemp("", "asm-ide-*")
+	workDir, err := os.MkdirTemp("", "ayra-ide-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}

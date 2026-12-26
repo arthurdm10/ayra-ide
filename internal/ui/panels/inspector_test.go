@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"

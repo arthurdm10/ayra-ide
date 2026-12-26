@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // Resolve locates a inside src (belonging to docID) as a 1-based line number.

@@ -216,7 +216,7 @@ type FolderScan struct {
 }
 
 // ScanFolder canonicalizes root, verifies it is a directory, loads its
-// .asmide.json project configuration, and scans its directory tree.
+// .ayra.json project configuration, and scans its directory tree.
 //
 // Non-fatal project configuration issues are returned as warnings alongside a
 // valid FolderScan so opening a workspace is never blocked.

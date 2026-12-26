@@ -31,7 +31,7 @@ type ToolStatus struct {
 }
 
 // Doctor probes every binary the IDE depends on, in a stable order, so
-// `asm-ide --doctor` can show a missing toolchain without opening a window.
+// `ayra-ide --doctor` can show a missing toolchain without opening a window.
 // NASM is the only tool that takes -v instead of --version.
 func Doctor(ctx context.Context) []ToolStatus {
 	clang := checkTool(ctx, "clang", "--version")

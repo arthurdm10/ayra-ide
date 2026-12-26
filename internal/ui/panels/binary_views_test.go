@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"

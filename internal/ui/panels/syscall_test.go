@@ -3,7 +3,7 @@ package panels
 import (
 	"testing"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestSyscallBannerAndToolbarButtons(t *testing.T) {

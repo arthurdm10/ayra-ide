@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"github.com/oligo/gvcode/gutter"
 	"github.com/stretchr/testify/assert"

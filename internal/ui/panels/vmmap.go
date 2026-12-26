@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"image/color"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/font"
 	"gioui.org/layout"

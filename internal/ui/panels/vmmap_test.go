@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestVMMapFormattingAndTab(t *testing.T) {

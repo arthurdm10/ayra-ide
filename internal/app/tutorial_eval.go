@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
 )
 
 // PredictionState tracks where a step's active prediction prompt stands.

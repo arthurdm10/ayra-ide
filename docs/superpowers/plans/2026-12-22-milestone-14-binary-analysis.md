@@ -107,7 +107,7 @@ Measured on 2026-12-22 with objdump 2.47 and GDB on the development machine. Do 
 
 **Files:**
 - Create: `internal/toolchain/disasm.go`, `internal/toolchain/disasm_test.go`, `internal/toolchain/disasm_linux_test.go`
-- Modify: `internal/toolchain/doctor.go` (`Doctor`), `internal/toolchain/doctor_test.go` (`TestDoctorOrder`), `cmd/asm-ide/main_test.go` (tool list in `TestDoctorOptionalToolDoesNotFail`)
+- Modify: `internal/toolchain/doctor.go` (`Doctor`), `internal/toolchain/doctor_test.go` (`TestDoctorOrder`), `cmd/ayra-ide/main_test.go` (tool list in `TestDoctorOptionalToolDoesNotFail`)
 
 **Interfaces — produces:**
 
@@ -211,7 +211,7 @@ Then:
 
 - [ ] **Step 7: Add `objdump`** to `Doctor` after `ld`, as a required tool (it ships with `as` and `ld`). Update the expected order to `as, ld, objdump, gcc, gdb, nasm, rr` and the stub list in `main_test.go`.
 
-- [ ] **Step 8:** Run `go test -race -tags novulkan ./internal/toolchain ./cmd/asm-ide`. Expected: PASS.
+- [ ] **Step 8:** Run `go test -race -tags novulkan ./internal/toolchain ./cmd/ayra-ide`. Expected: PASS.
 
 - [ ] **Step 9: Commit** `feat(toolchain): disassemble ELF files with objdump`.
 
@@ -262,7 +262,7 @@ func (e *ELFInfo) ImportAt(slot uint64) (string, bool)
 
 **Files:**
 - Create: `internal/app/analysis.go`, `internal/app/analysis_linux_test.go`
-- Modify: `internal/app/app.go` (`StateSnapshot`, `Controller`, `Snapshot`, `Close`), `internal/app/diagnostics.go` (`reportBuild`, next to `loadListing`), `internal/app/debug_actions.go` (`ToggleDisassemblyFlavor`), `internal/app/workspace_actions.go` (`OpenPath`, `OpenFile`), `cmd/asm-ide/main.go` (`run` calls `EnableBuildAnalysis`)
+- Modify: `internal/app/app.go` (`StateSnapshot`, `Controller`, `Snapshot`, `Close`), `internal/app/diagnostics.go` (`reportBuild`, next to `loadListing`), `internal/app/debug_actions.go` (`ToggleDisassemblyFlavor`), `internal/app/workspace_actions.go` (`OpenPath`, `OpenFile`), `cmd/ayra-ide/main.go` (`run` calls `EnableBuildAnalysis`)
 
 **Interfaces — consumes:** Tasks 1 and 2. **Produces:**
 
@@ -297,7 +297,7 @@ func (c *Controller) EnableBuildAnalysis()
 - One load at a time. A new request cancels the previous one's context, and a generation counter discards late results.
 - The cache key is `{path, size, mtime, syntax, section, start}`. Keep at most two entries, for the current target only: the listing shown and the previous one (the other syntax or window). Listings can be large and a reload takes about 0.3 s. Stat before and after the load; if they differ, reload once, then report `file changed while it was read`.
 - Syntax: the user's choice if set. Otherwise a build uses the flavor `lang.DetectSyntaxFlavor` finds in its source, and an opened binary uses Intel. When idle, `ToggleDisassemblyFlavor` flips from the syntax of the listing shown and reloads. `stopDebugLocked` clears `disasmFlavor` when a session ends, so keep the idle choice in its own field, `analysisSyntax`: it survives a debug session, and a toggle made during a session affects only that session. The static header reads `Listing.Syntax`, never `DisasmFlavor`, which is empty when idle.
-- `OpenPath` and `OpenFile` send ELF files to `OpenBinary` instead of loading them as text. For `asm-ide /bin/ls` do not open `/bin` as the workspace.
+- `OpenPath` and `OpenFile` send ELF files to `OpenBinary` instead of loading them as text. For `ayra-ide /bin/ls` do not open `/bin` as the workspace.
 
 - [ ] **Step 1: Write the failing tests** with real `as`/`ld`/objdump, waiting with `waitForCondition`:
   - `TestNoAnalysisByDefault`: a controller without `EnableBuildAnalysis` builds and leaves `Analysis` zero and no temporary copy.
@@ -319,7 +319,7 @@ func (c *Controller) EnableBuildAnalysis()
 
 ### Task 4: `--disasm` mode
 
-**Files:** Create `internal/headless/disasm.go`, `internal/headless/disasm_linux_test.go`. Modify `cmd/asm-ide/cli.go`, `cmd/asm-ide/cli_test.go`, `docs/headless.md`, `CHANGELOG.md`.
+**Files:** Create `internal/headless/disasm.go`, `internal/headless/disasm_linux_test.go`. Modify `cmd/ayra-ide/cli.go`, `cmd/ayra-ide/cli_test.go`, `docs/headless.md`, `CHANGELOG.md`.
 
 **Interfaces — produces:**
 
@@ -328,7 +328,7 @@ type DisasmOptions struct { Path, Assembler, Syntax, Symbol, Format string }
 func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stderr io.Writer) int
 ```
 
-`asm-ide --disasm [--syntax intel|att] [--symbol NAME] [--assembler gas|nasm] [--format json|text] FILE`. An ELF file is read directly; anything else is built first, as in `--size`. `--symbol` prints from that symbol up to the next one. The default syntax is `intel`. JSON:
+`ayra-ide --disasm [--syntax intel|att] [--symbol NAME] [--assembler gas|nasm] [--format json|text] FILE`. An ELF file is read directly; anything else is built first, as in `--size`. `--symbol` prints from that symbol up to the next one. The default syntax is `intel`. JSON:
 
 ```json
 {"schema": 1, "path": "a", "machine": "EM_X86_64", "entry": 4198400, "syntax": "intel", "truncated": false,
@@ -338,8 +338,8 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 `label`, `target`, `ref` and `symbol` are left out when absent; `target` and `ref` use pointers so address 0 survives.
 
 - [ ] **Step 1: Write the failing tests:** `TestRunDisasmELF`, `TestRunDisasmSource`, `TestRunDisasmSymbol` (only `f`'s instructions), `TestRunDisasmUnknownSymbol` (exit 2, stderr names it), `TestRunDisasmBuildError` (exit 1, empty stdout), `TestRunDisasmText` (no byte below 0x20 other than tab and newline), `TestRunDisasmTruncatedObjectTarget` (a relocated call in a `.o` has no `target` key). In `cli_test.go`: `--disasm` without a file and `--syntax masm` both exit 2.
-- [ ] **Step 2:** Run `go test -tags novulkan ./internal/headless ./cmd/asm-ide -run 'Disasm|UsageErrors'`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Follow `RunSize`. For `--symbol`, pass its address as `Start` so symbols beyond the cap work. When truncated, print `asm-ide: listing stops at 0x…; use --symbol` to stderr and exit 0.
+- [ ] **Step 2:** Run `go test -tags novulkan ./internal/headless ./cmd/ayra-ide -run 'Disasm|UsageErrors'`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Follow `RunSize`. For `--symbol`, pass its address as `Start` so symbols beyond the cap work. When truncated, print `ayra-ide: listing stops at 0x…; use --symbol` to stderr and exit 0.
 - [ ] **Step 4:** Re-run, then `make gdb-matrix`. Expected: PASS with no skips. The matrix runs all `internal/headless` tests, so this also checks the parser against each distribution's older binutils; everything above was measured on 2.47 only.
 - [ ] **Step 5:** Document the mode and schema in `docs/headless.md` ("three modes" becomes "four modes") and add a changelog entry.
 - [ ] **Step 6: Commit** `feat(headless): add --disasm`.
@@ -689,7 +689,7 @@ func (c *Controller) ToggleBinaryBreakpoint(fileAddr uint64)
 **Decisions:**
 - **Extract, do not copy.** Move the launch half of `startDebug` (console, `dbg.Start`, bookkeeping, `consumeDebugEvents`) into `launchDebugLockedOut(gen, launchPlan)`, used by both callers. Do this as a first, behavior-free commit.
 - Use `&toolchain.BuildResult{BinaryPath: path}` with an empty `WorkDir`; its `Cleanup` is then a no-op, so the user's file is never deleted. A test pins this.
-- **Confirmation:** the first `DebugBinary` for each path and mtime sets `BinaryConfirm`. The dialog reads: `Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run <path>?` with Cancel focused. The answer is not saved to disk.
+- **Confirmation:** the first `DebugBinary` for each path and mtime sets `BinaryConfirm`. The dialog reads: `Debugging runs this program with your permissions. Ayra IDE does not sandbox it. Run <path>?` with Cancel focused. The answer is not saved to disk.
 - Only `EM_X86_64` files of type EXEC, or DYN with an entry point and `PIE`, qualify. Others get a status message that says why. A file without the execute permission is reported, never `chmod`ed. The working directory is the binary's own; there are no arguments in this version (tech-debt entry).
 - **First stop:** for a dynamic program, `consumeDebugEvents` handles the loader stop itself: it records `LoadBias`, calls `dbg.RunToAddress(LoadBias + Entry)` once, and publishes nothing. That stop must not reach history, `StopSeq`, the Console or the UI; the state stays `DebugStarting`. If the hop fails, publish the loader stop as an ordinary stop and log why.
 - **Order of breakpoints:** today's launch path starts `applyPending` at once, which would race with the hop. For a binary, start it only after the first *published* stop, when `LoadBias` is known. Source launches keep today's order.

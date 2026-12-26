@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/headless"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/headless"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func cli(t *testing.T, args ...string) (code int, handled bool, path, stdout, stderr string) {

@@ -1,4 +1,4 @@
-; ASM-IDE bundled zero-libc Linux x86-64 I/O macros (NASM syntax).
+; Ayra IDE bundled zero-libc Linux x86-64 I/O macros (NASM syntax).
 ; Original implementation — MIT License (repository-owned).
 ;
 ; Macros:
@@ -16,12 +16,12 @@
 ; Continue stops after every instruction.
 ; rsp moves by 16 before each call, so an aligned stack stays aligned.
 
-%ifndef _ASMIDE_IO64_INC
-%define _ASMIDE_IO64_INC
+%ifndef _AYRA_IO64_INC
+%define _AYRA_IO64_INC
 
 [section .text]
 
-__asmide_write_all:
+__ayra_write_all:
     ; rsi = buf, rdx = len; clobbers rax, rcx, rdi, rsi, rdx, r11
 .loop:
     test rdx, rdx
@@ -37,7 +37,7 @@ __asmide_write_all:
 .done:
     ret
 
-__asmide_newline:
+__ayra_newline:
     push rax
     lahf
     seto al
@@ -51,7 +51,7 @@ __asmide_newline:
     mov byte [rsp], 10
     mov rsi, rsp
     mov edx, 1
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 16
     pop r11
     pop rdi
@@ -64,7 +64,7 @@ __asmide_newline:
     pop rax
     ret
 
-__asmide_print_dec:
+__ayra_print_dec:
     push rax
     lahf
     seto al
@@ -102,7 +102,7 @@ __asmide_print_dec:
 .emit:
     lea rdx, [rsp + 32]
     sub rdx, rsi
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 40
     pop r11
     pop r10
@@ -118,7 +118,7 @@ __asmide_print_dec:
     pop rax
     ret
 
-__asmide_print_hex:
+__ayra_print_hex:
     push rax
     lahf
     seto al
@@ -153,7 +153,7 @@ __asmide_print_hex:
     jnz .hexloop
     mov rsi, rsp
     mov edx, 18
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 40
     pop r11
     pop r10
@@ -169,7 +169,7 @@ __asmide_print_hex:
     pop rax
     ret
 
-__asmide_print_str:
+__ayra_print_str:
     push rax
     lahf
     seto al
@@ -191,7 +191,7 @@ __asmide_print_str:
     jmp .lenloop
 .emit:
     sub rsp, 8
-    call __asmide_write_all
+    call __ayra_write_all
     add rsp, 8
     pop r11
     pop r10
@@ -207,7 +207,7 @@ __asmide_print_str:
     pop rax
     ret
 
-__asmide_get_dec:
+__ayra_get_dec:
     push rax
     lahf
     seto al
@@ -295,14 +295,14 @@ __SECT__
 %macro PRINT_DEC 1.nolist
     push %1
     lea rsp, [rsp - 8]
-    call __asmide_print_dec
+    call __ayra_print_dec
     lea rsp, [rsp + 16]
 %endmacro
 
 %macro PRINT_HEX 1.nolist
     push %1
     lea rsp, [rsp - 8]
-    call __asmide_print_hex
+    call __ayra_print_hex
     lea rsp, [rsp + 16]
 %endmacro
 
@@ -311,19 +311,19 @@ __SECT__
     lea rax, [rel %1]
     xchg rax, [rsp]
     lea rsp, [rsp - 8]
-    call __asmide_print_str
+    call __ayra_print_str
     lea rsp, [rsp + 16]
 %endmacro
 
 %macro GET_DEC 1.nolist
     lea rsp, [rsp - 16]
-    call __asmide_get_dec
+    call __ayra_get_dec
     pop %1
     lea rsp, [rsp + 8]
 %endmacro
 
 %macro NEWLINE 0.nolist
-    call __asmide_newline
+    call __ayra_newline
 %endmacro
 
 %endif

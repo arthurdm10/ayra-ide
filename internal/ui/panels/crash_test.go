@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestCrashBannerRenders(t *testing.T) {

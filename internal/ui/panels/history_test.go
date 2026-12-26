@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/unit"
 	"github.com/stretchr/testify/assert"

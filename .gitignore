@@ -1,5 +1,5 @@
 # Compiled binaries
-/asm-ide
+/ayra-ide
 *.exe
 *.out
 !**/testdata/**/*.out

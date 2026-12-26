@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5, Gio v0.10.3, gvcode v0.8.2, GNU GDB 12–18 (MI3), GNU `as` + `ld`, NASM 2.16+.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 7: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes" (lines 153–160), "Gates" (hardware watchpoint row, line 79), and "Research Constraints" (GDB/MI, lines 40–53). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 7: Live Editing, SIMD Lanes, Syscalls, Crash Explainer & I/O Includes" (lines 153–160), "Gates" (hardware watchpoint row, line 79), and "Research Constraints" (GDB/MI, lines 40–53). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ---
 
@@ -85,10 +85,10 @@
      - `SIGABRT`: process aborted.
 
 6. **Bundled dual-syntax I/O includes (`io64.inc` & `io64.s`):**
-   - Original-license (MIT-style / repo-owned), self-contained, zero-libc Linux x86-64 I/O macros in `internal/toolchain/io64/io64.inc` (NASM) and `internal/toolchain/io64/io64.s` (GAS, Intel syntax `.intel_syntax noprefix` matching ASM-IDE's `gas-start` template).
+   - Original-license (MIT-style / repo-owned), self-contained, zero-libc Linux x86-64 I/O macros in `internal/toolchain/io64/io64.inc` (NASM) and `internal/toolchain/io64/io64.s` (GAS, Intel syntax `.intel_syntax noprefix` matching Ayra IDE's `gas-start` template).
    - Macros in both files: `PRINT_DEC reg`, `PRINT_HEX reg`, `PRINT_STRING label`, `GET_DEC reg`, `NEWLINE`.
-   - Emit helper routines once per assembly unit using include guards (`%ifndef _ASMIDE_IO64_INC` / `.ifndef _ASMIDE_IO64_IMPL`) in `.text` (saving/restoring caller sections via `section .text` / `__SECT__` in NASM and `.pushsection .text` / `.popsection` in GAS). Helpers preserve all GPRs (except `GET_DEC`'s destination register) and `RFLAGS` (`pushfq`/`popfq`).
-   - Materialize embedded files into `filepath.Join(workDir, "_asmide_inc")` inside `buildELF64`, appending that directory **last** to `resolveIncludeDirs` so user workspace files always shadow bundled includes and `BuildResult.Cleanup()` deletes them automatically.
+   - Emit helper routines once per assembly unit using include guards (`%ifndef _AYRA_IO64_INC` / `.ifndef _AYRA_IO64_IMPL`) in `.text` (saving/restoring caller sections via `section .text` / `__SECT__` in NASM and `.pushsection .text` / `.popsection` in GAS). Helpers preserve all GPRs (except `GET_DEC`'s destination register) and `RFLAGS` (`pushfq`/`popfq`).
+   - Materialize embedded files into `filepath.Join(workDir, "_ayra_inc")` inside `buildELF64`, appending that directory **last** to `resolveIncludeDirs` so user workspace files always shadow bundled includes and `BuildResult.Cleanup()` deletes them automatically.
    - Expose `toolchain.BundledInclude(name string) (string, bool)` and `toolchain.BundledIncludeNames() []string`.
 
 ---
@@ -118,7 +118,7 @@
 | `internal/debug/gdb_mi_linux_test.go` | modify | real GDB integration tests for Tasks 1–5 + M7 watchpoint gate |
 | `internal/toolchain/io64/io64.inc`, `io64.s` (new) | create | original-license dual-syntax Linux x86-64 I/O macro libraries |
 | `internal/toolchain/io64.go`, `io64_linux_test.go` (new) | create | `//go:embed` loader, temp dir materialization, NASM/GAS build+run tests |
-| `internal/toolchain/gas_linux.go`, `toolchain.go` | modify | materialize bundled includes into `workDir/_asmide_inc` as trailing `-I` |
+| `internal/toolchain/gas_linux.go`, `toolchain.go` | modify | materialize bundled includes into `workDir/_ayra_inc` as trailing `-I` |
 | `internal/app/app.go`, `debug_actions.go`, `memory.go`, `commands.go`, `export.go` | modify | controller state/actions for live edits, SIMD mode/copy, syscall catch/enrichment, crash state, commands |
 | `internal/app/watchpoints.go` (new) | create | `AddWatchpoint`, `RemoveWatchpoint`, `ClearWatchpoints`, watchpoint state sync |
 | `internal/app/app_test.go` | modify | stub new `Engine` methods on `fakeDebugEngine`, unit tests for Tasks 1–5 |
@@ -440,7 +440,7 @@
   - `//go:embed io64/io64.inc io64/io64.s`
   - `func BundledIncludeNames() []string` (`[]string{"io64.inc", "io64.s"}`)
   - `func BundledInclude(name string) (string, bool)`
-  - `func materializeBundledIncludes(workDir string) (string, error)` (writes both files into `filepath.Join(workDir, "_asmide_inc")`, returning that directory path)
+  - `func materializeBundledIncludes(workDir string) (string, error)` (writes both files into `filepath.Join(workDir, "_ayra_inc")`, returning that directory path)
 - Macros provided identically by both `io64.inc` and `io64.s`:
   - `PRINT_DEC reg` — prints signed 64-bit decimal value of `reg` to stdout (no trailing newline); preserves all GPRs & `RFLAGS`.
   - `PRINT_HEX reg` — prints `0x`-prefixed 16-digit lowercase or uppercase hex (pick uppercase `0x...` to match inspector) of `reg`; preserves all GPRs & `RFLAGS`.
@@ -454,12 +454,12 @@
     - prints `-1234567890123`, newline, `0x00000000DEADBEEF`, newline, `"ok\n"`
     - reads `"-42\n"` from stdin with `GET_DEC rbx`, prints `rbx`, exits with `0`
     - asserts exact stdout and verifies a sentinel register (`r15 = 0x123456789abcdef0`) and `ZF` flag remain unchanged across `PRINT_DEC`, `PRINT_HEX`, `PRINT_STRING`, and `NEWLINE`.
-  - `TestUserIncludeShadowsBundled`: places a local `io64.s` in the workspace and confirms it takes precedence over the trailing `_asmide_inc` directory.
+  - `TestUserIncludeShadowsBundled`: places a local `io64.s` in the workspace and confirms it takes precedence over the trailing `_ayra_inc` directory.
 - [ ] **Step 2: Run** `go test -tags novulkan ./internal/toolchain -run 'Test(Bundled|UserIncludeShadows)'`. Expected: FAIL.
 - [ ] **Step 3: Write `io64.inc`, `io64.s`, `io64.go`, and wire `materializeBundledIncludes` into `buildELF64`.**
   - Include a brief original-license header in both `io64.inc` and `io64.s`.
-  - In `buildELF64`, materialize includes into `filepath.Join(workDir, "_asmide_inc")` and append that dir **after** `resolveIncludeDirs(req)` so user directories always take precedence.
-  - Because `_asmide_inc` lives inside `workDir`, `BuildResult.Cleanup()` removes it automatically.
+  - In `buildELF64`, materialize includes into `filepath.Join(workDir, "_ayra_inc")` and append that dir **after** `resolveIncludeDirs(req)` so user directories always take precedence.
+  - Because `_ayra_inc` lives inside `workDir`, `BuildResult.Cleanup()` removes it automatically.
 - [ ] **Step 4: Run** `go test -tags novulkan -v ./internal/toolchain -run 'Test(Bundled|UserIncludeShadows)'`. Expected: PASS.
 - [ ] **Step 5: Docs.** Add a concise "Bundled I/O Includes (`io64.inc` / `io64.s`)" subsection to `docs/configuration.md` listing the 5 macros and calling/flag-preservation guarantees (and noting `io64.s` expects `.intel_syntax noprefix`). Update `CHANGELOG.md`.
 - [ ] **Step 6: Run** `make ci`. Expected: PASS.

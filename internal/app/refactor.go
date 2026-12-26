@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // replaceContentLocked replaces the text of open tab id and bumps TextVersion

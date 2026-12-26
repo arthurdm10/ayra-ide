@@ -20,7 +20,7 @@ func sampleLesson() Lesson {
 				EntryFile: "main.s",
 				Files: map[string][]byte{
 					"main.s":          []byte("starter\n"),
-					".asmide.json":    []byte(`{"assembler":"gas","entry_file":"main.s"}`),
+					".ayra.json":      []byte(`{"assembler":"gas","entry_file":"main.s"}`),
 					"tests/exit.out":  []byte(""),
 					"tests/exit.exit": []byte("42\n"),
 				},

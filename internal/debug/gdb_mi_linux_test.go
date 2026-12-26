@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/pty"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/pty"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // gdbFixture builds src (the GAS default program when empty) and returns an
@@ -2566,7 +2566,7 @@ func TestGDBStartLauncherLifetime(t *testing.T) {
 		require.NoError(t, err)
 		var names []string
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "asm-ide-launch-") {
+			if strings.HasPrefix(e.Name(), "ayra-ide-launch-") {
 				names = append(names, e.Name())
 			}
 		}
@@ -3105,7 +3105,7 @@ _start:
 				}
 
 				// The call inside the macro's function, for a learner who steps in.
-				spec.AddressBreakpoints = []uint64{symbolAddr(t, br.BinaryPath, "__asmide_write_all")}
+				spec.AddressBreakpoints = []uint64{symbolAddr(t, br.BinaryPath, "__ayra_write_all")}
 				ch, _ = startSession(t, eng, spec)
 				require.NoError(t, eng.Continue())
 				snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot

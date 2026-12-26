@@ -1,15 +1,15 @@
 # Command Line (No Window)
 
-`asm-ide` has four modes that never open a window and need no display server. Flags go before the file or directory.
+`ayra-ide` has four modes that never open a window and need no display server. Flags go before the file or directory.
 
 ```bash
-asm-ide --headless --break 12 --mem result prog.asm          # one debug snapshot
-asm-ide --grade --tests tests/ --format text submissions/    # batch grading
-asm-ide --size --format text prog.s                          # section and symbol sizes
-asm-ide --disasm --symbol _start --format text prog.s        # static disassembly
+ayra-ide --headless --break 12 --mem result prog.asm          # one debug snapshot
+ayra-ide --grade --tests tests/ --format text submissions/    # batch grading
+ayra-ide --size --format text prog.s                          # section and symbol sizes
+ayra-ide --disasm --symbol _start --format text prog.s        # static disassembly
 ```
 
-`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. `--headless` also follows the project: without `--assembler`, the `assembler` in the `.asmide.json` beside the file wins over the extension, as in the window, and it is an error if that assembler is not installed. Clang is used only when one of these asks for it.
+`.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. `--headless` also follows the project: without `--assembler`, the `assembler` in the `.ayra.json` beside the file wins over the extension, as in the window, and it is an error if that assembler is not installed. Clang is used only when one of these asks for it.
 
 Results go to stdout and messages to stderr.
 
@@ -23,7 +23,7 @@ Results go to stdout and messages to stderr.
 
 ## `--headless FILE`
 
-Builds `FILE`, runs it under GDB and prints one snapshot. The file's directory is opened as the workspace, so its [`.asmide.json`](configuration.md#project-configuration-asmidejson) applies.
+Builds `FILE`, runs it under GDB and prints one snapshot. The file's directory is opened as the workspace, so its [`.ayra.json`](configuration.md#project-configuration-ayrajson) applies.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ The exit code is `1` when the build or launch fails, the run times out, the prog
 
 > **Warning: programs are not sandboxed.** Every program runs on your machine with your user's access: it can read, change or delete your files and use the network. The time limit and output cap do not prevent this. Run untrusted submissions only in a throwaway container or virtual machine with no network and no personal files. The same applies to `--headless` and `Run Testcases`, which also run the program.
 
-Builds every `.s`, `.asm` and `.nasm` file (in any letter case, symlinks included) directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.asmide.json` in that directory does not affect the graded build, but `--dump` debugs through the workspace, which applies it: with build flags, `args` or `link_libc` set, the dumped program can differ from the graded one. A build failure or a timeout is that program's result; grading continues. Programs run without arguments, and processes they leave running are killed when the case ends.
+Builds every `.s`, `.asm` and `.nasm` file (in any letter case, symlinks included) directly in `PROGRAMS_DIR` as a standalone program and runs each against every testcase. Includes next to a program resolve. `.ayra.json` in that directory does not affect the graded build, but `--dump` debugs through the workspace, which applies it: with build flags, `args` or `link_libc` set, the dumped program can differ from the graded one. A build failure or a timeout is that program's result; grading continues. Programs run without arguments, and processes they leave running are killed when the case ends.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -100,13 +100,13 @@ A failed case's `diff` joins these with `; `:
 
 ## `--size FILE`
 
-Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) and symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.asmide.json` does not affect the build.
+Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) and symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.ayra.json` does not affect the build.
 
 Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent, and the linker's own `__bss_start`, `_edata` and `_end` are not listed. The IDE command `Show Size Report` prints the same tables in the Console.
 
 ## `--disasm FILE`
 
-Disassembles `FILE` with `objdump` (binutils) without running it. An ELF file is read as it is; anything else is built first, as in `--size`, and `.asmide.json` does not affect the build.
+Disassembles `FILE` with `objdump` (binutils) without running it. An ELF file is read as it is; anything else is built first, as in `--size`, and `.ayra.json` does not affect the build.
 
 - `--syntax intel|att`: x86 syntax, `intel` by default.
 - `--symbol NAME`: only from that symbol up to the next one in its section, local labels included. It starts decoding at the symbol, so it reaches code past the output cap.

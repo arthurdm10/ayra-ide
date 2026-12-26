@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 
-	uitheme "asm-ide/internal/ui/theme"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"

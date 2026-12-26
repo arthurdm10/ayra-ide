@@ -19,12 +19,12 @@ import (
 	"sync"
 	"time"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/tutorial"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 const (
@@ -440,7 +440,7 @@ func NewController(
 		docVersion:    1,
 		scratchLibc:   make(map[string]bool),
 		logs: []string{
-			"ASM-IDE — Linux x86-64",
+			"Ayra IDE — Linux x86-64",
 			fmt.Sprintf("Detected assemblers: %v | Debugger available: %v", asmList, debugAvail),
 		},
 	}

@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // stopProgram keeps target far beyond what the entry stop's disassembly

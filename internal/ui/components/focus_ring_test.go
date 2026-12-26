@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
 func contrast(a, b color.NRGBA) float64 {

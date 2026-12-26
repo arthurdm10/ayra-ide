@@ -207,7 +207,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Removed lessons leave folders behind
 
 - **Where:** `internal/tutorial/materialize.go`.
-- **What was done (Milestone 13):** lesson workspaces are materialized under `os.UserConfigDir()/asm-ide/lessons/` and never deleted automatically.
+- **What was done (Milestone 13):** lesson workspaces are materialized under `os.UserConfigDir()/ayra-ide/lessons/` and never deleted automatically.
 - **Ceiling:** removing or renaming a lesson leaves its old working folder on disk.
 - **Upgrade path:** leave learner edits intact by default, and offer an explicit cleanup command for folders that no longer match any pack.
 

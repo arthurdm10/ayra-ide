@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/pty"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/pty"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 const rrTimeout = 20 * time.Second

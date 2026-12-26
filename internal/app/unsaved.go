@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // UnsavedChoice is the user's answer to an UnsavedPrompt.

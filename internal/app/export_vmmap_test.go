@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestFormatStackTextTelescopeAndVMMapText(t *testing.T) {

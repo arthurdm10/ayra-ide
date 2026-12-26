@@ -1,12 +1,12 @@
 package panels
 
 import (
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/ui/components"
 	"cmp"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	"image/color"
 	"strings"
 
@@ -30,7 +30,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := s.th.Label(config.SectionMenu, font.Bold, "ASM-IDE")
+								l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
 								l.Color = p.Text
 								return l.Layout(gtx)
 							}),

@@ -1,15 +1,15 @@
 # Configuration
 
-ASM-IDE stores user preferences in a single JSON file and applies edits live from the Settings modal (`Ctrl+,`) or on startup.
+Ayra IDE stores user preferences in a single JSON file and applies edits live from the Settings modal (`Ctrl+,`) or on startup.
 
 For theme presets, custom JSON theme files, and color token keys, see [theming.md](theming.md).
 
 ## File Location & Persistence
 
-* **Path:** `$XDG_CONFIG_HOME/asm-ide/config.json` (fallback: `~/.config/asm-ide/config.json`, resolved via `os.UserConfigDir()`).
+* **Path:** `$XDG_CONFIG_HOME/ayra-ide/config.json` (fallback: `~/.config/ayra-ide/config.json`, resolved via `os.UserConfigDir()`).
 * **Atomic saves:** Every save normalizes values, writes deterministic indented JSON to a temporary file in the same directory, syncs it to disk, and replaces `config.json` via `os.Rename`. Parent directories are created automatically.
-* **Missing file:** If `config.json` does not exist, ASM-IDE starts with built-in defaults and logs no warning.
-* **Corrupted JSON:** If `config.json` cannot be parsed, ASM-IDE renames it to `config.json.corrupt-<YYYYMMDD-HHMMSS>`, logs a warning to the Console panel, and falls back to defaults so startup is never blocked and the next save cannot overwrite the broken file.
+* **Missing file:** If `config.json` does not exist, Ayra IDE starts with built-in defaults and logs no warning.
+* **Corrupted JSON:** If `config.json` cannot be parsed, Ayra IDE renames it to `config.json.corrupt-<YYYYMMDD-HHMMSS>`, logs a warning to the Console panel, and falls back to defaults so startup is never blocked and the next save cannot overwrite the broken file.
 * **Outside file changes:** Open workspace files are polled every 2 seconds. A clean tab reloads silently when changed on disk; a tab with unsaved edits keeps your text, shows a warning in the editor bar, and prompts to **Overwrite**, **Reload**, or **Cancel** on Save (and a deleted file keeps its text until Save recreates it).
 * **Partial or out-of-range values:** Missing or blank strings fall back to their default value; numeric settings outside their allowed range are clamped, and non-finite floats (`NaN`, `±Inf`) reset to defaults.
 
@@ -119,7 +119,7 @@ line_height_sp = effective_size * section.line_height
 ### System Font Discovery & Fallbacks
 
 * **Bundled fonts:** `Go` (proportional sans) and `Go Mono` (monospace) are embedded in the binary and ready immediately at startup.
-* **Linux discovery:** On startup, ASM-IDE runs `fc-list --format=%{family}\t%{file}\n` asynchronously off the UI thread with a 4-second timeout and indexes `.ttf`, `.otf`, and `.ttc` files.
+* **Linux discovery:** On startup, Ayra IDE runs `fc-list --format=%{family}\t%{file}\n` asynchronously off the UI thread with a 4-second timeout and indexes `.ttf`, `.otf`, and `.ttc` files.
 * **Lazy loading & limits:** External font families are parsed from disk only when selected by at least one section. Non-regular files and files larger than `32 MiB` are skipped.
 * **Fallback behavior:** If a configured family is unavailable or fails to parse (or before `fc-list` finishes), the section renders with its built-in fallback (`Go` for `menu` and `workspace`; `Go Mono` for `editor`, `registers`, `stack`, `memory`, and `console`) and records a non-fatal warning.
 
@@ -156,7 +156,7 @@ Changes apply on the same frame and save atomically to `config.json`:
 * **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
 * **Reset Defaults:** Restores the entire configuration to `DefaultConfig()`.
 
-Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboard Shortcuts](shortcuts.md) has their keys. The theme list is read when it opens, so a theme file added while ASM-IDE runs appears the next time.
+Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboard Shortcuts](shortcuts.md) has their keys. The theme list is read when it opens, so a theme file added while Ayra IDE runs appears the next time.
 
 ## Toolchain, Editor & Debugger (`toolchain`, `editor`, `debug`)
 
@@ -197,14 +197,14 @@ The Tab key goes on with the indent a file already has. In a file indented with 
 | `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the ABI warning banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
 | `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file to debug sessions. See [Debugging](debugging.md#source-annotations). |
 
-## Project Configuration (`.asmide.json`)
+## Project Configuration (`.ayra.json`)
 
-An optional `.asmide.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
+An optional `.ayra.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
 
-* **Optional by default:** If `.asmide.json` is absent, ASM-IDE uses built-in defaults and logs no warning.
+* **Optional by default:** If `.ayra.json` is absent, Ayra IDE uses built-in defaults and logs no warning.
 * **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON logs a non-fatal warning to the Console panel and falls back to defaults so opening a folder is never blocked.
 
-### Example `.asmide.json`
+### Example `.ayra.json`
 
 This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 
@@ -257,11 +257,11 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
   * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
   * `nasm-main` (**NASM `main` (libc)**) — `nasm` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.asm`).
-  * *Note:* When creating a libc (`main`) file inside a workspace folder, set `"link_libc": true` in `.asmide.json` so workspace builds link with `gcc -no-pie -g`.
+  * *Note:* When creating a libc (`main`) file inside a workspace folder, set `"link_libc": true` in `.ayra.json` so workspace builds link with `gcc -no-pie -g`.
 
 ### Bundled I/O Includes (`io64.inc` / `io64.s`)
 
-ASM-IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through a trailing `-I` directory (so any file with the same name in your workspace always takes precedence):
+Ayra IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through a trailing `-I` directory (so any file with the same name in your workspace always takes precedence):
 
 * **NASM:** `%include "io64.inc"`
 * **GAS:** `.include "io64.s"` (expects `.intel_syntax noprefix`)
@@ -280,19 +280,19 @@ Both files define the same 5 macros (guarded to emit helpers once per assembly u
 
 ### Session File (`session.json`)
 
-* **Path:** `$XDG_CONFIG_HOME/asm-ide/session.json` (fallback: `~/.config/asm-ide/session.json`, resolved via `os.UserConfigDir()`).
+* **Path:** `$XDG_CONFIG_HOME/ayra-ide/session.json` (fallback: `~/.config/ayra-ide/session.json`, resolved via `os.UserConfigDir()`).
 * **Persistence & safety:** Saved atomically with `0600` permissions (parent directories created with `0700`); loaded with a regular-file check and a `1 MiB` size cap. Malformed JSON logs a warning and starts cleanly.
 * **Stored fields:** `last_folder` (`string`), `open_tabs` (`[]string`), and `active_tab` (`string`).
 
 ### CLI Startup
 
 ```bash
-asm-ide [folder|file]
+ayra-ide [folder|file]
 ```
 
-* **`asm-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.asmide.json` if configured.
-* **`asm-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
-* **`asm-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
+* **`ayra-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.ayra.json` if configured.
+* **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
+* **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 
 ### Shortcuts
 

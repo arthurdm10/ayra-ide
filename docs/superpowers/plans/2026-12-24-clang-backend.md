@@ -46,8 +46,8 @@ Each has a test in Task 2:
 
 **Files:**
 - Create: `internal/toolchain/clang_linux.go`
-- Modify: `internal/toolchain/toolchain.go` (kinds, `ListingPath` comment), `internal/toolchain/gas_linux.go` (`NewLinuxBackends`, `listingArgs`), `internal/toolchain/doctor.go`, `cmd/asm-ide/main.go` (`runDoctor`)
-- Test: `internal/toolchain/toolchain_linux_test.go`, `internal/toolchain/diagnostics_test.go`, `internal/toolchain/doctor_test.go`, `cmd/asm-ide/main_test.go`
+- Modify: `internal/toolchain/toolchain.go` (kinds, `ListingPath` comment), `internal/toolchain/gas_linux.go` (`NewLinuxBackends`, `listingArgs`), `internal/toolchain/doctor.go`, `cmd/ayra-ide/main.go` (`runDoctor`)
+- Test: `internal/toolchain/toolchain_linux_test.go`, `internal/toolchain/diagnostics_test.go`, `internal/toolchain/doctor_test.go`, `cmd/ayra-ide/main_test.go`
 
 **Interfaces:**
 - Produces: `KindClang Kind = "clang"`; `type ClangBackend struct{}` implementing `Backend`; `ToolStatus.OptionalFor string`, replacing `Optional bool` (`""` means required).
@@ -73,7 +73,7 @@ Add to the `ParseDiagnostic` table: `b.s:2:11: error: unknown token in expressio
 
 - [ ] **Step 2: Run them and see them fail**
 
-Run: `go test -tags novulkan ./internal/toolchain ./cmd/asm-ide -run 'Clang|Doctor|NewLinuxBackends|ParseDiagnostic'`
+Run: `go test -tags novulkan ./internal/toolchain ./cmd/ayra-ide -run 'Clang|Doctor|NewLinuxBackends|ParseDiagnostic'`
 Expected: build failure, `undefined: toolchain.ClangBackend`.
 
 - [ ] **Step 3: Implement**
@@ -89,7 +89,7 @@ Same command. Expected: PASS, with no Clang test skipped.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add internal/toolchain cmd/asm-ide
+git add internal/toolchain cmd/ayra-ide
 git commit -m "feat(toolchain): add a Clang assembler backend"
 ```
 
@@ -158,7 +158,7 @@ Expected: `undefined: expandIncludes`; the debugger tests can't resolve the brea
 
 - [ ] **Step 5: Use it in `buildELF64`**
 
-For `KindClang` only, call it with the source text (read from `srcPath` on a clean build) and `incDirs`. When `changed`, write the result with mode `0o600` to `asm-ide-expanded.s` in `workDir` and pass that file to Clang. Keep `-I` for directives left as written. `BuildResult.SourcePath` stays `srcPath`: it is the name in the markers, and the debugger and diagnostics match against it.
+For `KindClang` only, call it with the source text (read from `srcPath` on a clean build) and `incDirs`. When `changed`, write the result with mode `0o600` to `ayra-ide-expanded.s` in `workDir` and pass that file to Clang. Keep `-I` for directives left as written. `BuildResult.SourcePath` stays `srcPath`: it is the name in the markers, and the debugger and diagnostics match against it.
 
 - [ ] **Step 6: Add Clang to the GDB matrix**
 
@@ -186,7 +186,7 @@ git commit -m "fix(toolchain): give Clang builds correct lines for included file
 ### Task 3: Select Clang everywhere
 
 **Files:**
-- Modify: `internal/config/config.go:353`, `internal/workspace/project.go:121`, `internal/lang/dialect.go`, `internal/lang/index.go:399`, `internal/app/commands.go:186`, `cmd/asm-ide/cli.go:44`
+- Modify: `internal/config/config.go:353`, `internal/workspace/project.go:121`, `internal/lang/dialect.go`, `internal/lang/index.go:399`, `internal/app/commands.go:186`, `cmd/ayra-ide/cli.go:44`
 - Modify comments that say "gas or nasm": `internal/app/headless.go:95`, `internal/headless/size.go:15`, `disasm.go:19`, `snapshot.go:26`
 - Docs: `docs/configuration.md`, `docs/headless.md`, `docs/shortcuts.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`
 - Test: `internal/config/config_test.go`, `internal/workspace/workspace_test.go`, `internal/lang/dialect_test.go`, `internal/lang/outline_test.go`, `internal/app/app_test.go`, `internal/headless/snapshot_linux_test.go`
@@ -214,7 +214,7 @@ Expected: FAIL in the config, workspace, dialect and completion cases.
 - Accept `clang` in both validators.
 - Use `usesGASSyntax` in `defaultFlavor` and for the directive choice in `Complete`.
 - Command title: `Switch Assembler (GAS/NASM/Clang)`. CLI help: `gas, nasm or clang (default: by file extension)`.
-- Tutorials need no change: each lesson's `.asmide.json` selects its own assembler.
+- Tutorials need no change: each lesson's `.ayra.json` selects its own assembler.
 
 - [ ] **Step 4: Update the docs**
 
@@ -236,7 +236,7 @@ Run `make build`, then:
 - Switch to Clang from the toolbar, build and debug the starter program, and break on a line inside an included file.
 - Make a typo and confirm the squiggle is at the right column.
 - Turn on machine-code bytes: none are shown, and nothing breaks.
-- `./asm-ide --doctor` lists clang.
+- `./ayra-ide --doctor` lists clang.
 
 - [ ] **Step 7: Run the full checks and commit**
 

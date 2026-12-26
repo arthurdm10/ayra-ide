@@ -3,10 +3,10 @@ package panels
 import (
 	"fmt"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/ui/components"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 
 	"gioui.org/font"
 	"gioui.org/layout"

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // Dir returns the on-disk workspace path for lesson l and syntax under lessonsDir.

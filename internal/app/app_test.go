@@ -16,11 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/pty"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/pty"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 type fakeBackend struct {
@@ -72,7 +72,7 @@ func (b *fakeBackend) Build(ctx context.Context, req toolchain.BuildRequest) (*t
 		return fn(ctx, req)
 	}
 
-	workDir, err := os.MkdirTemp(baseDir, "asm-ide-fake-build-*")
+	workDir, err := os.MkdirTemp(baseDir, "ayra-ide-fake-build-*")
 	if err != nil {
 		return nil, err
 	}
@@ -1355,7 +1355,7 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	require.Equal(t, "main.asm", snap.Project.EntryFile, "unexpected Project")
 	require.Equal(t, "nasm", snap.Project.Assembler, "unexpected Project")
 	require.Equal(t, []string{"inc"}, snap.Project.IncludePaths, "unexpected Project")
-	require.Equal(t, toolchain.KindNASM, snap.Assembler, "Assembler = %q, want nasm from .asmide.json", snap.Assembler)
+	require.Equal(t, toolchain.KindNASM, snap.Assembler, "Assembler = %q, want nasm from .ayra.json", snap.Assembler)
 	require.Equal(t, "main.asm", snap.ActiveTabID, "active tab")
 	require.Equal(t, "main.asm", snap.ActiveRelPath, "active tab")
 	require.Equal(t, "; main entry\n", snap.ActiveContent, "active tab")
@@ -1587,7 +1587,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	})
 	require.True(t, backend.getLastReq().LinkLibc, "gas-main scratch tab inside link_libc:true workspace built with LinkLibc = false, want true")
 
-	// 5. NewScratchTab("gas-main") sets LinkLibc: true even without a workspace/.asmide.json,
+	// 5. NewScratchTab("gas-main") sets LinkLibc: true even without a workspace/.ayra.json,
 	//    and NewScratchTab("nasm-main") switches active assembler to NASM when available.
 	scratchBackend := &fakeBackend{
 		kind:      toolchain.KindGAS,

@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestLaunchBreakpoints(t *testing.T) {
@@ -34,8 +34,8 @@ func TestLaunchBreakpoints(t *testing.T) {
 			name:      "dirty built doc maps to the temp path",
 			bps:       map[string]map[int]BreakpointOptions{"main.s": lines(7, 3)},
 			builtID:   "main.s",
-			builtPath: "/tmp/asm-ide-1/main.s",
-			want:      []debug.Breakpoint{{File: "/tmp/asm-ide-1/main.s", Line: 3}, {File: "/tmp/asm-ide-1/main.s", Line: 7}},
+			builtPath: "/tmp/ayra-ide-1/main.s",
+			want:      []debug.Breakpoint{{File: "/tmp/ayra-ide-1/main.s", Line: 3}, {File: "/tmp/ayra-ide-1/main.s", Line: 7}},
 		},
 		{
 			name:      "clean built doc maps to root/ID",
@@ -48,15 +48,15 @@ func TestLaunchBreakpoints(t *testing.T) {
 			name:      "include doc maps to root/inc/lib.inc",
 			bps:       map[string]map[int]BreakpointOptions{"main.s": lines(3), "inc/lib.inc": lines(2)},
 			builtID:   "main.s",
-			builtPath: "/tmp/asm-ide-1/main.s",
-			want:      []debug.Breakpoint{{File: "/tmp/asm-ide-1/main.s", Line: 3}, {File: "/ws/inc/lib.inc", Line: 2}},
+			builtPath: "/tmp/ayra-ide-1/main.s",
+			want:      []debug.Breakpoint{{File: "/tmp/ayra-ide-1/main.s", Line: 3}, {File: "/ws/inc/lib.inc", Line: 2}},
 		},
 		{
 			name:      "unbuilt scratch doc is skipped",
 			bps:       map[string]map[int]BreakpointOptions{"scratch:1": lines(5), "scratch:2": lines(1)},
 			builtID:   "scratch:2",
-			builtPath: "/tmp/asm-ide-2/main.s",
-			want:      []debug.Breakpoint{{File: "/tmp/asm-ide-2/main.s", Line: 1}},
+			builtPath: "/tmp/ayra-ide-2/main.s",
+			want:      []debug.Breakpoint{{File: "/tmp/ayra-ide-2/main.s", Line: 1}},
 		},
 		{
 			name:      "empty set gives nil",
@@ -79,7 +79,7 @@ func TestDocForFile(t *testing.T) {
 	const (
 		root      = "/ws"
 		builtID   = "main.s"
-		builtPath = "/tmp/asm-ide-1/main.s"
+		builtPath = "/tmp/ayra-ide-1/main.s"
 	)
 	tests := []struct {
 		name   string
@@ -87,7 +87,7 @@ func TestDocForFile(t *testing.T) {
 		wantID string
 		wantOK bool
 	}{
-		{"temp path maps to the built ID", "/tmp/asm-ide-1/main.s", "main.s", true},
+		{"temp path maps to the built ID", "/tmp/ayra-ide-1/main.s", "main.s", true},
 		{"include under root", "/ws/inc/lib.inc", "inc/lib.inc", true},
 		{"unclean include under root", "/ws/inc/../inc/lib.inc", "inc/lib.inc", true},
 		{"file outside root", "/usr/lib/x.s", "", false},

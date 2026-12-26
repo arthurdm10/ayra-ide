@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Restructure the Go + Gio PoC into the modular `cmd/asm-ide` + `internal/*` architecture and ship a complete, tested, live-editable configuration, theme, accessibility, and per-section typography engine.
+**Goal:** Restructure the Go + Gio PoC into the modular `cmd/ayra-ide` + `internal/*` architecture and ship a complete, tested, live-editable configuration, theme, accessibility, and per-section typography engine.
 
 **Architecture:** Headless core packages (`config`, `lang`, `toolchain`, `debug`) have zero `gioui.org` or `gvcode` imports so every engine is unit-testable without a display server. `internal/app` coordinates mutex-guarded runtime state and async goroutines via an injected `invalidate func()` callback. `internal/ui/{theme,components,panels}` renders every IDE region using its own typed `config.FontSection` and live `ResolvedTheme`, including a live Settings modal with instant frame preview and atomic `config.json` persistence.
 
@@ -13,9 +13,9 @@
 ## File Structure
 
 ### Created / Modified Files
-* `.gitignore` — ignores compiled `./asm-ide`, coverage profiles, OS/editor artifacts.
+* `.gitignore` — ignores compiled `./ayra-ide`, coverage profiles, OS/editor artifacts.
 * `.golangci.yml` — Go linter configuration compatible with Go 1.26 and `-tags novulkan`.
-* `Makefile` — updated build target (`./cmd/asm-ide`), plus `test`, `test-race`, `vet`, `clean`.
+* `Makefile` — updated build target (`./cmd/ayra-ide`), plus `test`, `test-race`, `vet`, `clean`.
 * `internal/config/config.go` — `Config`, `FontSection` (7 typed sections), `FontConfig`, `AccessibilityConfig`, defaults, clamping, XDG path helpers, atomic JSON `Load`/`Save`.
 * `internal/config/theme.go` — 5 built-in palettes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom theme JSON loader with path-traversal protection, hex color parser, and `ResolvePalette`.
 * `internal/config/config_test.go` — table-driven unit tests for defaults, clamping, atomic save/load, corrupted JSON recovery, high-contrast fallback, custom themes, and token overrides.
@@ -27,12 +27,12 @@
 * `internal/ui/theme/resolver.go` & `internal/ui/theme/resolver_test.go` — `ResolvedTheme`, per-section `SectionTextStyle`, `EditorColorScheme()`, `FocusRingWidth()`.
 * `internal/ui/components/primitives.go` — bespoke flat IDE components (buttons with visible focus rings, pills, dividers, steppers, modal overlay).
 * `internal/ui/panels/{gutter,toolbar,editor,inspector,console,statusbar,settings,shell}.go` — focused IDE panes reading per-section fonts & live `ResolvedTheme`, plus interactive Settings modal (`Theme`, `High Contrast`, `UI Scale`, per-section `Font Family` & `Font Size`, color overrides).
-* `cmd/asm-ide/main.go` — thin entry point: load config, manual wiring, Gio window loop.
+* `cmd/ayra-ide/main.go` — thin entry point: load config, manual wiring, Gio window loop.
 * `docs/configuration.md` & `docs/theming.md` — canonical user documentation for `config.json`, per-section fonts, accessibility, and custom JSON themes.
 * `README.md` & `CHANGELOG.md` — updated links and `[Unreleased]` entries.
 
 ### Removed PoC Files (Replaced in Task 9)
-* `main.go` (moved to `cmd/asm-ide/main.go`)
+* `main.go` (moved to `cmd/ayra-ide/main.go`)
 * `internal/syntax/x86.go` (replaced by `internal/lang/tokenizer.go`)
 * `internal/theme/theme.go` (split into `internal/config/theme.go` + `internal/ui/theme/` + `internal/ui/components/`)
 * `internal/debugger/gdb.go` (moved to `internal/debug/`)
@@ -52,7 +52,7 @@
 
 ```gitignore
 # Compiled binaries
-/asm-ide
+/ayra-ide
 *.exe
 *.out
 *.test
@@ -98,13 +98,13 @@ linters:
           disabled: false
 ```
 
-- [ ] **Step 3: Update `Makefile` (keep root build working until Task 9 switches to `./cmd/asm-ide`)**
+- [ ] **Step 3: Update `Makefile` (keep root build working until Task 9 switches to `./cmd/ayra-ide`)**
 
-Update `Makefile` to add `test-race` and `lint` targets now; in Task 9 we will switch the `build` target from `.` to `./cmd/asm-ide`:
+Update `Makefile` to add `test-race` and `lint` targets now; in Task 9 we will switch the `build` target from `.` to `./cmd/ayra-ide`:
 
 ```makefile
 TAGS := novulkan
-BIN  := asm-ide
+BIN  := ayra-ide
 PKG  := .
 
 .PHONY: build run test test-race vet lint clean
@@ -154,7 +154,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
 func TestDefaultConfigAndNormalization(t *testing.T) {
@@ -192,7 +192,7 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 
 func TestSaveAndLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "asm-ide", "config.json")
+	path := filepath.Join(dir, "ayra-ide", "config.json")
 
 	want := config.DefaultConfig()
 	want.Theme = "gruvbox-dark"
@@ -250,13 +250,13 @@ func TestLoadCorruptedJSONFallsBackToDefaults(t *testing.T) {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `go test -tags novulkan ./internal/config/...`
-Expected: FAIL — `package asm-ide/internal/config` has no non-test files.
+Expected: FAIL — `package github.com/arthurdm10/ayra-ide/internal/config` has no non-test files.
 
 - [ ] **Step 3: Implement `internal/config/config.go`**
 
 ```go
 // Package config manages user settings, accessibility options, per-section typography,
-// and theme palettes for ASM-IDE. It has zero UI framework imports.
+// and theme palettes for Ayra IDE. It has zero UI framework imports.
 package config
 
 import (
@@ -360,7 +360,7 @@ type EditorConfig struct {
 	SoftTabs bool `json:"soft_tabs"`
 }
 
-// Config is the root persisted user configuration (~/.config/asm-ide/config.json).
+// Config is the root persisted user configuration (~/.config/ayra-ide/config.json).
 type Config struct {
 	Version        int                 `json:"version"`
 	Theme          string              `json:"theme"`
@@ -517,7 +517,7 @@ func DefaultPaths() (configPath, themesDir string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("resolve user config dir: %w", err)
 	}
-	root := filepath.Join(base, "asm-ide")
+	root := filepath.Join(base, "ayra-ide")
 	return filepath.Join(root, "config.json"), filepath.Join(root, "themes"), nil
 }
 
@@ -614,7 +614,7 @@ import (
 	"slices"
 	"testing"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
 func TestParseAndFormatHexColor(t *testing.T) {
@@ -760,7 +760,7 @@ type Palette struct {
 	Comment   color.NRGBA
 }
 
-// CustomThemeFile is the JSON structure loaded from ~/.config/asm-ide/themes/<id>.json.
+// CustomThemeFile is the JSON structure loaded from ~/.config/ayra-ide/themes/<id>.json.
 type CustomThemeFile struct {
 	Name   string            `json:"name"`
 	Dark   bool              `json:"dark"`
@@ -1246,7 +1246,7 @@ package lang_test
 import (
 	"testing"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 func TestTokenizeX86(t *testing.T) {
@@ -1690,7 +1690,7 @@ func buildELF64(
 	asmArgs func(objPath, srcPath string) (string, []string),
 ) (*BuildResult, error) {
 	start := time.Now()
-	workDir, err := os.MkdirTemp("", "asm-ide-*")
+	workDir, err := os.MkdirTemp("", "ayra-ide-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -2263,7 +2263,7 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func TestGASBackendBuildAndRun(t *testing.T) {
@@ -2299,8 +2299,8 @@ package debug_test
 import (
 	"testing"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func TestGDBEngineStepAndReadMemory(t *testing.T) {
@@ -2383,10 +2383,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 type fakeBackend struct{}
@@ -2464,7 +2464,7 @@ Expected: FAIL — `internal/app` has no non-test files.
 - [ ] **Step 3: Implement `internal/app/app.go`**
 
 ```go
-// Package app coordinates ASM-IDE runtime state, configuration persistence, and async
+// Package app coordinates Ayra IDE runtime state, configuration persistence, and async
 // toolchain/debugger workers. It notifies the UI exclusively via an invalidate callback.
 package app
 
@@ -2476,9 +2476,9 @@ import (
 	"sync"
 	"time"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // StateSnapshot is an immutable snapshot read by Gio panels during each frame.
@@ -2559,7 +2559,7 @@ func NewController(
 		statusText:  "Ready",
 		breakpoints: make(map[int]bool),
 		logs: []string{
-			"ASM-IDE — Linux x86-64 (Go + Gio)",
+			"Ayra IDE — Linux x86-64 (Go + Gio)",
 			fmt.Sprintf("Detected assemblers: %v | GDB available: %v", kinds, dbg != nil && dbg.Available()),
 			"Tip: Click Settings to customize theme colors & per-section fonts live.",
 		},
@@ -2943,8 +2943,8 @@ package theme_test
 import (
 	"testing"
 
-	"asm-ide/internal/config"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/unit"
 )
@@ -3174,8 +3174,8 @@ func scanFontconfig(ctx context.Context) map[string][]string {
 package theme
 
 import (
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 
 	"gioui.org/font"
 	"gioui.org/text"
@@ -3358,8 +3358,8 @@ import (
 	"image"
 	"image/color"
 
-	"asm-ide/internal/config"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -3549,15 +3549,15 @@ Expected: Exit code 0.
 
 ---
 
-### Task 9: Modular Panels, Live Settings Modal & `cmd/asm-ide/main.go`
+### Task 9: Modular Panels, Live Settings Modal & `cmd/ayra-ide/main.go`
 
 **Files:**
 - Create: `internal/ui/panels/gutter.go`
 - Create: `internal/ui/panels/settings.go`
 - Create: `internal/ui/panels/shell.go`
 - Create: `internal/ui/panels/shell_test.go`
-- Create: `cmd/asm-ide/main.go`
-- Modify: `Makefile` (`PKG := ./cmd/asm-ide`)
+- Create: `cmd/ayra-ide/main.go`
+- Modify: `Makefile` (`PKG := ./cmd/ayra-ide`)
 - Delete old PoC files: `main.go`, `internal/syntax/x86.go`, `internal/theme/theme.go`, `internal/debugger/gdb.go`, `internal/toolchain/builder.go`, `internal/toolchain/builder_test.go`, `internal/ui/app.go`, `internal/ui/gutter.go`
 
 - [ ] **Step 1: Create `internal/ui/panels/gutter.go`**
@@ -3565,7 +3565,7 @@ Expected: Exit code 0.
 Interactive breakpoint + active `RIP` gutter backed by `app.Controller` and live `*uitheme.ResolvedTheme`.
 
 ```go
-// Package panels composes the ASM-IDE desktop workspace panels on top of Gio and gvcode.
+// Package panels composes the Ayra IDE desktop workspace panels on top of Gio and gvcode.
 // Every panel reads colors and per-section typography exclusively from ResolvedTheme.
 package panels
 
@@ -3573,8 +3573,8 @@ import (
 	"fmt"
 	"image"
 
-	"asm-ide/internal/app"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
@@ -3682,10 +3682,10 @@ import (
 	"image/color"
 	"slices"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -4065,13 +4065,13 @@ import (
 	"fmt"
 	"strings"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -4084,7 +4084,7 @@ import (
 	gvwidget "github.com/oligo/gvcode/widget"
 )
 
-// Shell is the root Gio view for ASM-IDE.
+// Shell is the root Gio view for Ayra IDE.
 type Shell struct {
 	ctrl       *app.Controller
 	fonts      *uitheme.FontRegistry
@@ -4257,7 +4257,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.th.Label(config.SectionMenu, font.Bold, "ASM-IDE").Layout(gtx)
+						return s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE").Layout(gtx)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -4599,12 +4599,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/panels"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/panels"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -4645,23 +4645,23 @@ func TestShellLayoutAcrossThemesWithoutPanics(t *testing.T) {
 }
 ```
 
-- [ ] **Step 4: Create `cmd/asm-ide/main.go`, update `Makefile` (`PKG := ./cmd/asm-ide`), and remove obsolete PoC files**
+- [ ] **Step 4: Create `cmd/ayra-ide/main.go`, update `Makefile` (`PKG := ./cmd/ayra-ide`), and remove obsolete PoC files**
 
-`cmd/asm-ide/main.go`:
+`cmd/ayra-ide/main.go`:
 ```go
-// Command asm-ide launches the ASM-IDE native x86-64 Assembly IDE.
+// Command ayra-ide launches the Ayra IDE native x86-64 Assembly IDE.
 package main
 
 import (
 	"log"
 	"os"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/panels"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/panels"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	gioapp "gioui.org/app"
 	"gioui.org/op"
@@ -4672,7 +4672,7 @@ func main() {
 	go func() {
 		win := new(gioapp.Window)
 		win.Option(
-			gioapp.Title("ASM-IDE — x86-64"),
+			gioapp.Title("Ayra IDE — x86-64"),
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)
@@ -4734,8 +4734,8 @@ rmdir internal/syntax internal/theme internal/debugger 2>/dev/null || true
 
 - [ ] **Step 5: Verify full build, vet, and race-detector test suite**
 
-Run: `make vet && make test-race && make build && ls -lh asm-ide`
-Expected: Zero vet warnings, all package tests PASS under `-race`, `./asm-ide` binary compiles cleanly.
+Run: `make vet && make test-race && make build && ls -lh ayra-ide`
+Expected: Zero vet warnings, all package tests PASS under `-race`, `./ayra-ide` binary compiles cleanly.
 
 ---
 
@@ -4749,11 +4749,11 @@ Expected: Zero vet warnings, all package tests PASS under `-race`, `./asm-ide` b
 
 - [ ] **Step 1: Write `docs/configuration.md`**
 
-Document `$XDG_CONFIG_HOME/asm-ide/config.json`, all 7 typed `fonts` sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), clamping bounds (`size` 8–48 sp, `ui_scale` 0.75–2.5, `focus_ring_width_dp` 1–4), accessibility options (`high_contrast`, `ui_scale`, `focus_ring_width_dp`), system font discovery (`fc-list`) with `Go`/`Go Mono` fallback, and `toolchain`/`editor` settings.
+Document `$XDG_CONFIG_HOME/ayra-ide/config.json`, all 7 typed `fonts` sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), clamping bounds (`size` 8–48 sp, `ui_scale` 0.75–2.5, `focus_ring_width_dp` 1–4), accessibility options (`high_contrast`, `ui_scale`, `focus_ring_width_dp`), system font discovery (`fc-list`) with `Go`/`Go Mono` fallback, and `toolchain`/`editor` settings.
 
 - [ ] **Step 2: Write `docs/theming.md`**
 
-Document the 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom theme JSON format under `~/.config/asm-ide/themes/<id>.json`, `#RRGGBB`/`#RRGGBBAA` color format, partial `theme_overrides` in `config.json`, and the complete table of all 29 color token keys.
+Document the 5 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`), custom theme JSON format under `~/.config/ayra-ide/themes/<id>.json`, `#RRGGBB`/`#RRGGBBAA` color format, partial `theme_overrides` in `config.json`, and the complete table of all 29 color token keys.
 
 - [ ] **Step 3: Update `README.md` and `CHANGELOG.md`**
 

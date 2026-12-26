@@ -369,27 +369,27 @@ func loadVariants(fsys fs.FS, lessonPath, lessonDir string) ([]Variant, error) {
 		// variant holds only what differs and takes the rest from the first.
 		if len(variants) > 0 {
 			for name, data := range variants[0].Files {
-				if _, own := v.Files[name]; !own && name != ".asmide.json" && path.Ext(name) != ".s" {
+				if _, own := v.Files[name]; !own && name != ".ayra.json" && path.Ext(name) != ".s" {
 					v.Files[name] = data
 				}
 			}
 		}
-		projBytes, ok := v.Files[".asmide.json"]
+		projBytes, ok := v.Files[".ayra.json"]
 		if !ok {
-			return nil, fmt.Errorf("%s: missing %s/.asmide.json", lessonPath, syntax)
+			return nil, fmt.Errorf("%s: missing %s/.ayra.json", lessonPath, syntax)
 		}
 		var proj struct {
 			Assembler string `json:"assembler"`
 			EntryFile string `json:"entry_file"`
 		}
 		if err := json.Unmarshal(projBytes, &proj); err != nil {
-			return nil, fmt.Errorf("%s/.asmide.json: %w", path.Join(lessonDir, syntax), err)
+			return nil, fmt.Errorf("%s/.ayra.json: %w", path.Join(lessonDir, syntax), err)
 		}
 		if !isCleanRelative(proj.EntryFile) {
-			return nil, fmt.Errorf("%s/.asmide.json: entry_file: invalid path %q", path.Join(lessonDir, syntax), proj.EntryFile)
+			return nil, fmt.Errorf("%s/.ayra.json: entry_file: invalid path %q", path.Join(lessonDir, syntax), proj.EntryFile)
 		}
 		if _, exists := v.Files[proj.EntryFile]; !exists {
-			return nil, fmt.Errorf("%s/.asmide.json: entry_file: %q not found", path.Join(lessonDir, syntax), proj.EntryFile)
+			return nil, fmt.Errorf("%s/.ayra.json: entry_file: %q not found", path.Join(lessonDir, syntax), proj.EntryFile)
 		}
 		v.EntryFile = proj.EntryFile
 		variants = append(variants, v)

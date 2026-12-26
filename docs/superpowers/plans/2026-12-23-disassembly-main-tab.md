@@ -366,7 +366,7 @@ All other commands return `handled == false`.
 
 - [ ] **Step 3: Run `make ci`**. Expected: exit 0, with no race and no lint finding.
 
-- [ ] **Step 4: Check the app by hand** (`make build && ./asm-ide`)
+- [ ] **Step 4: Check the app by hand** (`make build && ./ayra-ide`)
 
 At 1280×800 and at about 900×650, in `high-contrast-dark` and one other theme:
 1. Open a binary, open it in main, and use every view, `F9`, `Ctrl+F` and `Escape`.

@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 const throughSrc = ".intel_syntax noprefix\n.section .text\n.global _start\n_start:\n    mov rax, 5\n    add rax, 3\n    mov rax, 60\n    syscall\n"

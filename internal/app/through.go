@@ -3,8 +3,8 @@ package app
 import (
 	"fmt"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 type startOptions struct {

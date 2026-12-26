@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // fileStamp tells one version of a file from another.

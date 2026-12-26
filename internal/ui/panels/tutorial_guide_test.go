@@ -11,10 +11,10 @@ import (
 	"time"
 	"unsafe"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"

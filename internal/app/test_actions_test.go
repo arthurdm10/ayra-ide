@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // sayHi writes "hi\n" and exits 0.
@@ -94,8 +94,8 @@ func TestRunTestcasesNoCases(t *testing.T) {
 
 func TestRunTestcasesUsesTestsDir(t *testing.T) {
 	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{
-		".asmide.json": `{"tests_dir":"cases"}`,
-		"cases/c.out":  "hi\n",
+		".ayra.json":  `{"tests_dir":"cases"}`,
+		"cases/c.out": "hi\n",
 	}))
 	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
@@ -124,14 +124,14 @@ func TestShowSizeReportLogsTables(t *testing.T) {
 }
 
 func TestRunTestcasesInWorkspaceRoot(t *testing.T) {
-	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{".asmide.json": `{"tests_dir":"."}`, "c.out": "hi\n"}))
+	s := runTestcases(t, testWorkspace(t, sayHi, map[string]string{".ayra.json": `{"tests_dir":"."}`, "c.out": "hi\n"}))
 	require.Equal(t, "Testcases: 1/1 passed", s.StatusText, "lines = %q", testLines(s.Logs))
 }
 
 func TestRunTestcasesPassesProjectArgs(t *testing.T) {
 	const exitArgc = ".global _start\n_start:\n mov (%rsp), %rdi\n mov $60, %eax\n syscall\n"
 	s := runTestcases(t, testWorkspace(t, exitArgc, map[string]string{
-		".asmide.json": `{"args":["5","6"]}`,
+		".ayra.json":   `{"args":["5","6"]}`,
 		"tests/a.out":  "",
 		"tests/a.exit": "3",
 	}))

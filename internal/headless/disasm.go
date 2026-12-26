@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // DisasmOptions describes one disassembly.
@@ -142,7 +142,7 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 		return usage(stderr, "write listing: %v", err)
 	}
 	if truncated && len(insns) > 0 {
-		_, _ = fmt.Fprintf(stderr, "asm-ide: listing stops at 0x%x; use --symbol\n", insns[len(insns)-1].Addr)
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: listing stops at 0x%x; use --symbol\n", insns[len(insns)-1].Addr)
 	}
 	return exitOK
 }

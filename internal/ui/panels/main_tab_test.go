@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"asm-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"

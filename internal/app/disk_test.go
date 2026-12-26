@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
 func rewriteFuture(t *testing.T, path, content string) {

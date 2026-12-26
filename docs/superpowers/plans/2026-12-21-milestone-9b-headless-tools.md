@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deliver a versioned JSON and plain-text snapshot of the IDE's debug state, an `asm-ide --headless` mode that produces it with no window, a testcase runner (fixture stdin, expected stdout and exit code) in the IDE and as a batch grader CLI that can dump final registers and memory, and a per-section and per-symbol size report.
+**Goal:** Deliver a versioned JSON and plain-text snapshot of the IDE's debug state, an `ayra-ide --headless` mode that produces it with no window, a testcase runner (fixture stdin, expected stdout and exit code) in the IDE and as a batch grader CLI that can dump final registers and memory, and a per-section and per-symbol size report.
 
-**Architecture:** `internal/app` gains a serializable `HeadlessSnapshot` DTO built from `StateSnapshot`. A new pure-Go package `internal/headless` drives the existing `app.Controller` through its public API, using the injected `invalidate` callback as its wake-up signal, so the CLI exercises exactly the code the window does. `internal/toolchain` gains stdin-fed runs, testcase loading and diffing, and an ELF size analysis on stdlib `debug/elf`. `cmd/asm-ide/main.go` parses the mode flags and returns before any Gio window is created, as `--doctor` does today.
+**Architecture:** `internal/app` gains a serializable `HeadlessSnapshot` DTO built from `StateSnapshot`. A new pure-Go package `internal/headless` drives the existing `app.Controller` through its public API, using the injected `invalidate` callback as its wake-up signal, so the CLI exercises exactly the code the window does. `internal/toolchain` gains stdin-fed runs, testcase loading and diffing, and an ELF size analysis on stdlib `debug/elf`. `cmd/ayra-ide/main.go` parses the mode flags and returns before any Gio window is created, as `--doctor` does today.
 
 **Tech Stack:** Go 1.27.5 (stdlib `flag`, `encoding/json`, `debug/elf`), GNU GDB 12–18 (MI3), GNU `as` + `ld`, NASM 2.16+.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 9: Correctness, Workflow & Headless Tools" (lines 172–179), bullets 4–6 and the exit check; "Milestone 11" (line 192: snapshots must carry registers, flags and dialect). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 9: Correctness, Workflow & Headless Tools" (lines 172–179), bullets 4–6 and the exit check; "Milestone 11" (line 192: snapshots must carry registers, flags and dialect). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 **Scope split:** This is the CLI half of Milestone 9. The ABI checker, breakpoint pipeline, refactoring and listings are in `2026-12-21-milestone-9a-correctness-workflow.md`. The plans share no code and can run in either order; whichever finishes second marks Milestone 9 complete (Task 6 here).
 
@@ -20,7 +20,7 @@
 
 - Headless core (`internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/app`, and the new `internal/headless`) MUST NOT import `gioui.org` or `github.com/oligo/gvcode` (AGENTS.md rule 1).
 - `internal/debug` stays stdlib-only. This plan adds no `debug.Engine` method.
-- Manual wiring only: `cmd/asm-ide/main.go` constructs `toolchain.NewLinuxBackends()` and `debug.NewGDBEngine()` and passes them in. No DI framework, no new module dependency.
+- Manual wiring only: `cmd/ayra-ide/main.go` constructs `toolchain.NewLinuxBackends()` and `debug.NewGDBEngine()` and passes them in. No DI framework, no new module dependency.
 - A CLI mode must return before `gioapp.Main()` and before any `gioapp.Window` is constructed, and must work with `DISPLAY` and `WAYLAND_DISPLAY` unset.
 - Subprocess arguments go directly to `exec.CommandContext` (never `sh -c`), always with a `context.Context` timeout. Paths from the command line are cleaned with `filepath.Clean` and made absolute before use; a project-relative path goes through `workspace.SafeJoin`.
 - Every new user action in the IDE gets a `CommandID` in `internal/app/commands.go`, a handler in `Shell.dispatch`, and a row in `docs/shortcuts.md` (`TestShortcutsDocMatchesTable`, `TestEveryCommandHasHandler`).
@@ -65,7 +65,7 @@
 | `internal/workspace/project.go`, `workspace_test.go` | modify | `ProjectConfig.TestsDir` (`tests_dir`) |
 | `internal/app/test_actions.go`, `test_actions_test.go` | create | `RunTestcases`, `ShowSizeReport` |
 | `internal/app/commands.go`, `internal/ui/panels/shell.go`, `shortcuts_test.go` | modify | two palette commands |
-| `cmd/asm-ide/main.go`, `cli.go`, `cli_test.go` | modify/create | flag parsing and mode dispatch before the window |
+| `cmd/ayra-ide/main.go`, `cli.go`, `cli_test.go` | modify/create | flag parsing and mode dispatch before the window |
 | `Makefile` | modify | no-display grading step in `ci` |
 | `docs/headless.md` | create | CLI reference, JSON schema, testcase layout |
 | `docs/configuration.md`, `docs/shortcuts.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, roadmap and architecture specs | modify | `tests_dir`, commands, package list, M9 completion |
@@ -167,11 +167,11 @@
 
 ---
 
-### Task 2: Headless Driver & `asm-ide --headless`
+### Task 2: Headless Driver & `ayra-ide --headless`
 
 **Files:**
 - Create: `internal/headless/headless.go`, `internal/headless/wait.go`, `internal/headless/snapshot.go`, `internal/headless/snapshot_linux_test.go`
-- Create: `cmd/asm-ide/cli.go`, `cmd/asm-ide/cli_test.go`; Modify: `cmd/asm-ide/main.go`
+- Create: `cmd/ayra-ide/cli.go`, `cmd/ayra-ide/cli_test.go`; Modify: `cmd/ayra-ide/main.go`
 - Modify: `internal/app/app.go`, `internal/app/debug_actions.go` (`consumeDebugEvents`), `internal/app/memory.go`, `internal/app/workspace_actions.go`, `internal/app/app_test.go`
 - Docs: `CHANGELOG.md`
 
@@ -188,7 +188,7 @@
   The memory view's length was the constant `defaultMemoryReadLen = 128`; it becomes a controller field with that default.
 - Produces in `internal/headless`:
   ```go
-  // Deps are the concrete backends, wired by cmd/asm-ide.
+  // Deps are the concrete backends, wired by cmd/ayra-ide.
   type Deps struct {
       Backends []toolchain.Backend
       Engine   debug.Engine
@@ -212,13 +212,13 @@
   func capture(ctx context.Context, opts SnapshotOptions, deps Deps) (app.StateSnapshot, error)
   ```
 - Assembler by extension: `.asm` and `.nasm` → `nasm`; anything else → `gas`.
-- Produces in `cmd/asm-ide/cli.go`:
+- Produces in `cmd/ayra-ide/cli.go`:
   ```go
   // runCLI handles the windowless modes. handled is false when args ask for the
   // window; path is then the file or folder to open.
   func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code int, handled bool, path string)
   ```
-  Flags (stdlib `flag.NewFlagSet("asm-ide", flag.ContinueOnError)`): mode booleans `--doctor`, `--headless` (and, later tasks, `--grade`, `--size`); options `--assembler`, `--break` (comma-separated lines), `--steps`, `--until-exit`, `--stdin FILE`, `--mem EXPR`, `--mem-len N`, `--format`, `--timeout SEC`. The target is the single positional argument.
+  Flags (stdlib `flag.NewFlagSet("ayra-ide", flag.ContinueOnError)`): mode booleans `--doctor`, `--headless` (and, later tasks, `--grade`, `--size`); options `--assembler`, `--break` (comma-separated lines), `--steps`, `--until-exit`, `--stdin FILE`, `--mem EXPR`, `--mem-len N`, `--format`, `--timeout SEC`. The target is the single positional argument.
 
 **Driver contract (`capture`):**
 1. Construct a controller with `config.DefaultConfig()`, empty config and theme paths, and an `invalidate` that does a non-blocking send on a 1-slot channel. `waitFor(ctx, cond func(app.StateSnapshot) bool)` re-checks `ctrl.Snapshot()` on every signal and every 50 ms, and returns `ctx.Err()` on timeout.
@@ -246,13 +246,13 @@
 - [ ] **Step 4: Run** `go test -tags novulkan ./internal/headless`. Expected: FAIL (package does not exist).
 - [ ] **Step 5: Implement** `internal/headless` per the driver contract.
 - [ ] **Step 6: Run** `go test -race -tags novulkan ./internal/headless`. Expected: PASS.
-- [ ] **Step 7: Write failing CLI tests** in `cmd/asm-ide/cli_test.go`: `TestRunCLIWindowMode` (`[]`, `["prog.s"]` → `handled == false`, `path` set); `TestRunCLIDoctor` (`["--doctor"]` → handled); `TestRunCLIRejectsTwoModes` (`["--doctor", "--headless", "x.s"]` → code 2, handled, stderr names both flags); `TestRunCLIHeadlessNeedsFile` (`["--headless"]` → code 2); `TestRunCLIParsesBreakList` (`["--headless", "--break", "3,x", "p.s"]` → code 2 naming `--break`); `TestRunCLIUnknownFlag` → code 2.
+- [ ] **Step 7: Write failing CLI tests** in `cmd/ayra-ide/cli_test.go`: `TestRunCLIWindowMode` (`[]`, `["prog.s"]` → `handled == false`, `path` set); `TestRunCLIDoctor` (`["--doctor"]` → handled); `TestRunCLIRejectsTwoModes` (`["--doctor", "--headless", "x.s"]` → code 2, handled, stderr names both flags); `TestRunCLIHeadlessNeedsFile` (`["--headless"]` → code 2); `TestRunCLIParsesBreakList` (`["--headless", "--break", "3,x", "p.s"]` → code 2 naming `--break`); `TestRunCLIUnknownFlag` → code 2.
 - [ ] **Step 8: Implement** `cli.go` and reduce `main()` to: `code, handled, path := runCLI(os.Args[1:], deps, os.Stdout, os.Stderr)`; exit with `code` when handled; otherwise open the window on `path` as today. Move `runDoctor` behind `runCLI`; `TestDoctorReportsBrokenTool` keeps passing.
-- [ ] **Step 9: Run** `make ci`, then by hand `env -u DISPLAY -u WAYLAND_DISPLAY ./asm-ide --headless --steps 1 <a .s file>`. Expected: `make ci` PASS with zero skips; the command prints JSON and exits 0 without a display.
+- [ ] **Step 9: Run** `make ci`, then by hand `env -u DISPLAY -u WAYLAND_DISPLAY ./ayra-ide --headless --steps 1 <a .s file>`. Expected: `make ci` PASS with zero skips; the command prints JSON and exits 0 without a display.
 - [ ] **Step 10: Commit.**
   ```bash
-  git add internal/headless internal/app cmd/asm-ide CHANGELOG.md
-  git commit -m "feat(headless,cmd): asm-ide --headless snapshots without a window"
+  git add internal/headless internal/app cmd/ayra-ide CHANGELOG.md
+  git commit -m "feat(headless,cmd): ayra-ide --headless snapshots without a window"
   ```
 
 ---
@@ -335,12 +335,12 @@
 
 ---
 
-### Task 4: Batch Grader (`asm-ide --grade`)
+### Task 4: Batch Grader (`ayra-ide --grade`)
 
 **Files:**
 - Create: `internal/headless/grade.go`, `internal/headless/grade_linux_test.go`
 - Create: `internal/headless/testdata/grade/programs/ok.s`, `wrong.asm`, `broken.s`, `lib.inc`; `internal/headless/testdata/grade/tests/double.in`, `double.out`, `status.out`, `status.exit`
-- Modify: `cmd/asm-ide/cli.go`, `cmd/asm-ide/cli_test.go`
+- Modify: `cmd/ayra-ide/cli.go`, `cmd/ayra-ide/cli_test.go`
 - Docs: `CHANGELOG.md`
 
 **Interfaces:**
@@ -388,7 +388,7 @@
   // each, writes one report to stdout, and returns the process exit code.
   func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr io.Writer) int
   ```
-- CLI: `asm-ide --grade --tests TESTS_DIR [--assembler A] [--dump] [--mem EXPR] [--mem-len N] [--format json|text] [--timeout SEC] PROGRAMS_DIR`. New flags: `--grade`, `--tests`, `--dump`.
+- CLI: `ayra-ide --grade --tests TESTS_DIR [--assembler A] [--dump] [--mem EXPR] [--mem-len N] [--format json|text] [--timeout SEC] PROGRAMS_DIR`. New flags: `--grade`, `--tests`, `--dump`.
 
 **Grader contract:**
 - Programs are the regular files directly in `ProgramsDir` with extension `.s`, `.S`, `.asm` or `.nasm`, sorted by name; each is one standalone program. `ProgramsDir` is the build's `WorkDir`, so sibling `.inc` files resolve.
@@ -428,8 +428,8 @@
 - [ ] **Step 6: Run** `make ci`. Expected: PASS, zero skips.
 - [ ] **Step 7: Commit.**
   ```bash
-  git add internal/headless cmd/asm-ide CHANGELOG.md
-  git commit -m "feat(headless,cmd): asm-ide --grade batch grader with final-state dump"
+  git add internal/headless cmd/ayra-ide CHANGELOG.md
+  git commit -m "feat(headless,cmd): ayra-ide --grade batch grader with final-state dump"
   ```
 
 ---
@@ -440,7 +440,7 @@
 - Create: `internal/toolchain/sizereport.go`, `internal/toolchain/sizereport_linux_test.go`
 - Create: `internal/headless/size.go`, `internal/headless/size_linux_test.go`
 - Modify: `internal/app/test_actions.go`, `internal/app/test_actions_test.go`, `internal/app/commands.go`
-- Modify: `internal/ui/panels/shell.go`, `internal/ui/panels/shortcuts_test.go`, `cmd/asm-ide/cli.go`, `cmd/asm-ide/cli_test.go`
+- Modify: `internal/ui/panels/shell.go`, `internal/ui/panels/shortcuts_test.go`, `cmd/ayra-ide/cli.go`, `cmd/ayra-ide/cli_test.go`
 - Docs: `docs/shortcuts.md`, `CHANGELOG.md`
 
 **Interfaces:**
@@ -476,7 +476,7 @@
   - A symbol named `<P>.<x>`, where `<P>` is another symbol of the same section, is folded into `<P>` (NASM local labels) and not listed.
 - `FormatSizeReport` layout: a `section  kind  addr  size` table, a blank line, a `symbol  section  size` table, then `total <n> bytes`; addresses as `0x%x`, sizes in decimal.
 - Produces in `internal/app`: `func (c *Controller) ShowSizeReport(src string)` — builds like `RunBuildAndExec` without running, logs each `FormatSizeReport` line prefixed `[size] `, cleans the build up; command `CmdSizeReport CommandID = "build.sizeReport"`, title `Show Size Report (Sections & Symbols)`, key `""`.
-- Produces in `internal/headless`: `type SizeOptions struct { Path, Assembler, Format string }` and `func RunSize(ctx context.Context, opts SizeOptions, deps Deps, stdout, stderr io.Writer) int` (build with a 10 s timeout, print the report as JSON or text; exit `0`, `1` on build failure with the build log on stderr, `2` on usage error). CLI: `asm-ide --size [--assembler A] [--format json|text] FILE`.
+- Produces in `internal/headless`: `type SizeOptions struct { Path, Assembler, Format string }` and `func RunSize(ctx context.Context, opts SizeOptions, deps Deps, stdout, stderr io.Writer) int` (build with a 10 s timeout, print the report as JSON or text; exit `0`, `1` on build failure with the build log on stderr, `2` on usage error). CLI: `ayra-ide --size [--assembler A] [--format json|text] FILE`.
 
 - [ ] **Step 1: Write failing tests** in `internal/toolchain/sizereport_linux_test.go`, on this NASM program built through `NASMBackend` (`.text` is 48 bytes, `.data` 7; every instruction has a single possible encoding length, so the sizes hold on any NASM version):
   ```asm
@@ -513,7 +513,7 @@
 - [ ] **Step 7: Run** `make ci`. Expected: PASS, zero skips.
 - [ ] **Step 8: Commit.**
   ```bash
-  git add internal/toolchain internal/headless internal/app internal/ui/panels cmd/asm-ide docs CHANGELOG.md
+  git add internal/toolchain internal/headless internal/app internal/ui/panels cmd/ayra-ide docs CHANGELOG.md
   git commit -m "feat(toolchain,headless,app): per-section and per-symbol size report"
   ```
 
@@ -523,7 +523,7 @@
 
 **Files:**
 - Create: `docs/headless.md`
-- Modify: `Makefile`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/tech-debt.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`
+- Modify: `Makefile`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/tech-debt.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`
 
 **Interfaces:**
 - Consumes: the three CLI modes and the fixtures in `internal/headless/testdata/grade`.

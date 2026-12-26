@@ -17,13 +17,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -1004,7 +1004,7 @@ func (e *ExplorerPanel) layoutTreeBody(gtx layout.Context, th *uitheme.ResolvedT
 		return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(config.SectionWorkspace, font.Normal, "No folder open. Click Open or launch with asm-ide <folder>.")
+					l := th.Label(config.SectionWorkspace, font.Normal, "No folder open. Click Open or launch with ayra-ide <folder>.")
 					l.Color = p.TextMuted
 					return l.Layout(gtx)
 				}),

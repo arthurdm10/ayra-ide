@@ -11,7 +11,7 @@ import (
 )
 
 func TestCheckToolMissing(t *testing.T) {
-	st := checkTool(context.Background(), "asm-ide-no-such-tool", "--version")
+	st := checkTool(context.Background(), "ayra-ide-no-such-tool", "--version")
 	require.Error(t, st.Err)
 	require.Empty(t, st.Path)
 }

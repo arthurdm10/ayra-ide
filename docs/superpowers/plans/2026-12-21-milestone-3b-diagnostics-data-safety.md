@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5, Gio v0.10.3, gvcode v0.8.2 (`textstyle/decoration`, `gutter`), GNU as / NASM / ld. No new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 3b: Daily Loop — Diagnostics & Data Safety" (line 102). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 3b: Daily Loop — Diagnostics & Data Safety" (line 102). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ## Global Constraints
 
@@ -37,7 +37,7 @@
 
 ## Review Focus
 
-1. **Dirty and scratch builds.** The assembler reports a staged temp path (`/tmp/asm-ide-*/main.s`). Its diagnostics must land on the tab, not as unclickable temp paths. Test: `TestBuildDiagnosticsMapStagedSourceToTab` (Task 3).
+1. **Dirty and scratch builds.** The assembler reports a staged temp path (`/tmp/ayra-ide-*/main.s`). Its diagnostics must land on the tab, not as unclickable temp paths. Test: `TestBuildDiagnosticsMapStagedSourceToTab` (Task 3).
 2. **Errors in an include file that is not open.** Clicking or F8 must open it. Test: `TestGotoDiagnosticOpensIncludeFile` (Task 3).
 3. **A diagnostic line past the end of the text** (lines deleted after the build). Caret moves and squiggles clamp; nothing panics. Tests: `TestLineColOffsetClamps` (Task 4), `TestDiagnosticDecorationsSkipLinesPastEnd` (Task 5).
 4. **The IDE's own save must not look like an outside change.** Test: `TestCheckDiskIgnoresOwnSave` (Task 8).
@@ -63,7 +63,7 @@
 | `internal/ui/panels/diagnostics.go` | create | `lineColOffset`, `diagnosticDecorations`, reveal, Console row clicks |
 | `internal/ui/panels/diag_gutter.go` | create | `DiagnosticGutter` provider |
 | `internal/ui/panels/console.go`, `shell.go`, `editor.go`, `explorer.go`, `unsaved.go` | modify | wiring |
-| `cmd/asm-ide/main.go` | modify | `ctrl.WatchDisk(2 * time.Second)` |
+| `cmd/ayra-ide/main.go` | modify | `ctrl.WatchDisk(2 * time.Second)` |
 | `docs/theming.md`, `docs/configuration.md`, `docs/shortcuts.md`, `CHANGELOG.md` | modify | user docs |
 
 ---
@@ -717,7 +717,7 @@ Run: `go test -race -tags novulkan ./internal/workspace ./internal/app`. The app
 ### Task 9: Controller and UI for disk changes
 
 **Files:**
-- Modify: `internal/app/workspace_actions.go` (`CheckDisk`, `WatchDisk`, `SaveActiveTab`), `internal/app/unsaved.go`, `internal/app/app.go` (`TabSummary`), `internal/app/unsaved_test.go` or a new `internal/app/disk_test.go`, `internal/ui/panels/editor.go` (info bar), `internal/ui/panels/unsaved.go`, `cmd/asm-ide/main.go`, `docs/configuration.md` (or README "Editing" note), `CHANGELOG.md`
+- Modify: `internal/app/workspace_actions.go` (`CheckDisk`, `WatchDisk`, `SaveActiveTab`), `internal/app/unsaved.go`, `internal/app/app.go` (`TabSummary`), `internal/app/unsaved_test.go` or a new `internal/app/disk_test.go`, `internal/ui/panels/editor.go` (info bar), `internal/ui/panels/unsaved.go`, `cmd/ayra-ide/main.go`, `docs/configuration.md` (or README "Editing" note), `CHANGELOG.md`
 
 **Interfaces:**
 - Consumes: everything Task 8 produces.
@@ -799,7 +799,7 @@ Run: `go test -race -tags novulkan ./...`
 ### Task 10: Exit check and milestone close-out
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` (mark M3b complete; record Ruling 1 by moving `◆` under M9), `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md:271-273` (completion line), `README.md` only if it lists shipped features
+- Modify: `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` (mark M3b complete; record Ruling 1 by moving `◆` under M9), `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md:271-273` (completion line), `README.md` only if it lists shipped features
 
 - [ ] **Step 1: Run the full verification**
 

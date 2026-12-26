@@ -1,13 +1,13 @@
 package panels
 
 import (
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
 	"fmt"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"image"
 	"slices"
 	"strings"

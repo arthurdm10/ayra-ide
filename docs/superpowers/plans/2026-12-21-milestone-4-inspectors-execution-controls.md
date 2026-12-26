@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5 (`debug/elf`, stdlib), Gio v0.10.3 (`io/clipboard`), gvcode v0.8.2, GNU as / NASM / ld / GDB 12–18. No new third-party dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 4: Inspectors & Frameless-Safe Execution Controls" (line 110) and "Gates" (line 76). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 4: Inspectors & Frameless-Safe Execution Controls" (line 110) and "Gates" (line 76). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ## Global Constraints
 
@@ -76,7 +76,7 @@
 | `internal/ui/panels/shell.go` | modify | wire new buttons, inspector split/tabs, `CmdStepOut`, `CmdRunToCursor`, clipboard copy helper |
 | `internal/ui/panels/inspector_test.go` | create | headless Gio tests for Registers, Branch banner, Stack, Memory gaps, Disasm, Copy clipboard, GDB console toggle |
 | `internal/ui/panels/shortcuts_test.go`, `shell_test.go` | modify | update `stubDebugEngine`, test `Ctrl+F10` and `Shift+F11`, update `RegisterFormat` assertions |
-| `docs/shortcuts.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`, `README.md` | modify | shortcuts table, changelog, close shadow-call-stack gate, mark M4 complete |
+| `docs/shortcuts.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`, `README.md` | modify | shortcuts table, changelog, close shadow-call-stack gate, mark M4 complete |
 
 ---
 
@@ -719,7 +719,7 @@
 ### Task 8: Full verification (`make ci`, `make gdb-matrix`), GUI exit check, docs, and Milestone 4 close-out
 
 **Files:**
-- Modify: `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`, `README.md` (only if feature list needs updating)
+- Modify: `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`, `README.md` (only if feature list needs updating)
 
 - [ ] **Step 1: Run full automated verification**
 
@@ -746,7 +746,7 @@
 
   - `CHANGELOG.md` (`[Unreleased]` → `Added` / `Changed`): concise bullets for Disassembly view + validated address breakpoints, Memory/Hex inspector with gap rendering, `$rsp` Stack ELF symbols, 4-way Registers + explicit RFLAGS + zebra + step-delta log, Branch Explainer, Run to Cursor (`Ctrl+F10`), Step Out (`Shift+F11`) with shadow call stack, raw GDB console, and Copy panel as text.
   - `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`: mark Milestone 4 complete with date (and confirm shadow-call-stack gate is closed).
-  - `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`: add Milestone 4 completion line under Section 5.
+  - `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`: add Milestone 4 completion line under Section 5.
 
   ```bash
   git add CHANGELOG.md docs/ README.md

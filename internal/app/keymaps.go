@@ -1,6 +1,6 @@
 package app
 
-import "asm-ide/internal/config"
+import "github.com/arthurdm10/ayra-ide/internal/config"
 
 // Binding binds one key chord to a command in a keymap preset.
 type Binding struct {

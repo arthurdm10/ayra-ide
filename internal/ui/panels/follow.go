@@ -1,7 +1,7 @@
 package panels
 
 import (
-	"asm-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 
 	"gioui.org/layout"
 	"gioui.org/op"

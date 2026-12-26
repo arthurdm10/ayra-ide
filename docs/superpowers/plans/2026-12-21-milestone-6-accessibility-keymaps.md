@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5, Gio v0.10.3 (`unit.Metric`, `key.Filter{Focus}`, `key.FocusFilter`, `layout.List.ScrollBy`), gvcode v0.8.2 (`Editor.GutterWidth`, `Editor.TextView().PaintCaret`).
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 6: Accessibility Completion & Keymap Presets" (line 138), "Gates" (caret-blink row, line 78), and "Scope Decisions" → accessibility scope (line 17). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 6: Accessibility Completion & Keymap Presets" (line 138), "Gates" (caret-blink row, line 78), and "Scope Decisions" → accessibility scope (line 17). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ## Global Constraints
 

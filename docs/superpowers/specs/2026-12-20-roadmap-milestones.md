@@ -1,7 +1,7 @@
-# ASM-IDE — Milestone Roadmap (Milestones 3–14)
+# Ayra IDE — Milestone Roadmap (Milestones 3–14)
 
 **Date:** 2026-12-20 (restructured after Milestone 2)  
-**Baseline:** Milestones 1–2 complete (`7720d73`): modular Go 1.27.5 + Gio foundation, config/themes/per-section fonts, live Settings modal, folder workspaces, multi-tab editing, `.asmide.json`, starter templates, resizable splits, Intel/AT&T indicator.  
+**Baseline:** Milestones 1–2 complete (`7720d73`): modular Go 1.27.5 + Gio foundation, config/themes/per-section fonts, live Settings modal, folder workspaces, multi-tab editing, `.ayra.json`, starter templates, resizable splits, Intel/AT&T indicator.  
 **Sources:** `reports/` (2 feature-landscape reports) and `research_notes/` (9 deep-dive notes). Both directories are gitignored, so the facts this roadmap depends on are restated here.  
 **Canonical:** This file is the only milestone list. The architecture spec and `README.md` link here instead of repeating it. Milestones 3 and up were renumbered in this restructure; see the map below.
 
@@ -98,7 +98,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Verification run (local) `[changed]`** (replaces the old final-milestone compatibility matrix):
   * `make ci`: vet, lint, race tests, and a mode that **fails instead of skipping** when `as`, `ld`, `gcc`, `gdb`, or `nasm` is missing.
   * `make gdb-matrix`: the debug integration tests inside containers covering GDB 12 through 18.
-  * `asm-ide --doctor` `[new]`: reports which toolchain binaries and versions were found.
+  * `ayra-ide --doctor` `[new]`: reports which toolchain binaries and versions were found.
 * **Exit check:** starting at `_start`, debug a program that reads stdin and interrupt an infinite loop without losing the session, using only the debug keys; `make ci` passes with zero skipped tests; the NASM and GDB 12–17 gates are closed.
 
 ### Milestone 3b: Daily Loop — Diagnostics & Data Safety
@@ -260,7 +260,7 @@ Depends only on Milestone 22.
 
 Not scheduled. Each can return without reshaping the milestones above.
 
-* **Local MCP server (`asm-ide --mcp`):** no user-demand evidence in the research, and open GDB/MI MCP servers already exist. Milestone 9's snapshots are its only prerequisite. If revived: read-only tools by default, execution and write tools behind a per-session opt-in.
+* **Local MCP server (`ayra-ide --mcp`):** no user-demand evidence in the research, and open GDB/MI MCP servers already exist. Milestone 9's snapshots are its only prerequisite. If revived: read-only tools by default, execution and write tools behind a per-session opt-in.
 * **Microarchitecture analysis:** `llvm-mca` throughput and port pressure, opt-in `uiCA`/`OSACA` subprocesses, opt-in `uops.info` hints. Note this is the main feature aimed at performance engineers, one of the three equal audiences.
 * **Public-release work:** LICENSE, packaging, hosted CI.
 * **Embedded CPU emulator backend** (already out of scope in the architecture spec; listed here so the roadmap is complete).

@@ -2,8 +2,8 @@ SHELL := bash
 GO   ?= go
 CONTAINER ?= podman
 TAGS := novulkan
-BIN  := asm-ide
-PKG  := ./cmd/asm-ide
+BIN  := ayra-ide
+PKG  := ./cmd/ayra-ide
 
 .PHONY: build run test test-fast test-race vet lint ci gdb-matrix rr-test check-links clean
 

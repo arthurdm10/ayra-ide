@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // TestClangMemoryConstants: the cases where Clang 23 and GAS 2.47 were seen to

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 func TestExtractOutlineIntelAndATT(t *testing.T) {

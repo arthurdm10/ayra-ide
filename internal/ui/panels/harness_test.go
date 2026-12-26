@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/toolchain"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/io/event"
 	"gioui.org/io/input"

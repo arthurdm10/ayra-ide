@@ -6,14 +6,14 @@
 
 **Architecture:** `internal/lang` stays 100% pure Go (zero `gioui.org` or `gvcode` imports). An offline code generator (`internal/lang/gen`, the only package importing `golang.org/x/arch/x86/x86csv` and `xeddata`) reads pinned BSD-3-Clause `x86.csv`/`x86.v0.2.csv` and Apache-2.0 Intel XED datafiles from `internal/lang/gen/data/` to emit `internal/lang/isa_table_gen.go` byte-identically. `internal/lang` builds on the generated table with register-family lookup, original hover prose + external reference URLs, signature help, basic-block static Linux x86-64 syscall analysis, document outline/include extraction, a multi-file `WorkspaceIndex` (go-to-definition, find references, context-aware completion), and UTF-8 rune-offset search. `internal/app` adds workspace source snapshotting, `RevealLocation`, `GotoDefinition`, `FindReferences`, async `SearchWorkspace`, and five new shortcuts in `commands.go`. `internal/ui/panels` wires gvcode's `Completion`, `HoverEvent`, `PaintOverlay`, `AddDecorations`, and `ReplaceAll` APIs with theme-compliant overlays, an inline Find/Replace bar, `Files | Outline | Search` sidebar tabs in `ExplorerPanel`, and a `Console | References` switcher in `Console`.
 
-**Tech Stack:** Go 1.27.5 (`encoding/csv`, `go/format`, `regexp`, `os.OpenRoot`, stdlib), `golang.org/x/arch v0.28.0` (codegen/tests in `internal/lang/gen` only — never imported by `internal/lang` or `cmd/asm-ide`), Gio v0.10.3, gvcode v0.8.2 (`Completion`, `HoverEvent`, `PaintOverlay`, `AddDecorations`, `ReplaceAll`).
+**Tech Stack:** Go 1.27.5 (`encoding/csv`, `go/format`, `regexp`, `os.OpenRoot`, stdlib), `golang.org/x/arch v0.28.0` (codegen/tests in `internal/lang/gen` only — never imported by `internal/lang` or `cmd/ayra-ide`), Gio v0.10.3, gvcode v0.8.2 (`Completion`, `HoverEvent`, `PaintOverlay`, `AddDecorations`, `ReplaceAll`).
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 5: Language Intelligence & Search" (line 124) and "Research Constraints" (lines 55–65). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 5: Language Intelligence & Search" (line 124) and "Research Constraints" (lines 55–65). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ## Global Constraints
 
 - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, and `internal/app` MUST NOT import `gioui.org` or `github.com/oligo/gvcode` (AGENTS.md boundary rule 1).
-- Only `internal/lang/gen` may import `golang.org/x/arch/...`; neither `internal/lang` nor `cmd/asm-ide` may import `golang.org/x/arch`, keeping the shipped binary lean.
+- Only `internal/lang/gen` may import `golang.org/x/arch/...`; neither `internal/lang` nor `cmd/ayra-ide` may import `golang.org/x/arch`, keeping the shipped binary lean.
 - **Strict licensing boundary (Roadmap Constraint 3):** Only BSD-3-Clause `x86.csv`/`x86.v0.2.csv`, Apache-2.0 Intel XED data, Linux kernel UAPI syscall ABI numbers, and original self-written prose with external reference URLs are permitted. NEVER bundle, fetch, or copy prose from `uops.info`, `uiCA`, `OSACA`, Intel SDM text, `felixcloutier.com` text, or `asm-lsp`/`Opcodes`.
 - **Coordinate convention:** All `lang` span offsets (`Start`, `End`) are **0-based half-open rune offsets** `[Start, End)` matching `gvcode.TextRange` and `decoration.Decoration`. All user-facing positions (`Line`, `Col`) are **1-based** matching `app.Diagnostic`, `app.Reveal`, and `lineColOffset`. Note `gvcode.Editor.CaretPos()` returns **0-based** `(line0, col0)` — always convert explicitly (`line1 = line0 + 1`).
 - **No hardcoded colors or fonts in UI panels or overlays:** Completion popup, hover card, signature-help strip, find/replace bar, Outline, Search, and References read strictly from `ResolvedTheme.Palette` and the 7 typed `config.FontSection` styles. Do NOT use gvcode's built-in `completion.CompletionPopup` (it embeds hardcoded RGB `kindColor*` constants); implement a theme-compliant `asmCompletionPopup` satisfying `gvcode.CompletionPopup`.
@@ -74,7 +74,7 @@
 | `internal/ui/panels/console.go` | modify | `Console | References` bottom switcher with clickable `file:line` reference rows |
 | `internal/ui/panels/shell.go`, `keymap.go` | modify | wire M5 commands, `Escape` dismissal precedence, `HoverEvent`/`SelectEvent` handling, `References` auto-switch |
 | `internal/ui/panels/lang_ui_test.go`, `search_ui_test.go`, `shortcuts_test.go` | create/modify | headless Gio tests for completion, hover + live regs, sig help, syscall pill, `F12`/`Shift+F12`, `ReplaceAll` single undo, Outline, Workspace Search |
-| `docs/shortcuts.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`, `README.md` | modify | shortcuts table + `Ctrl+Space` note, changelog, folding decision, mark M5 complete |
+| `docs/shortcuts.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`, `README.md` | modify | shortcuts table + `Ctrl+Space` note, changelog, folding decision, mark M5 complete |
 
 ---
 
@@ -162,7 +162,7 @@
   1. Run `go run ./internal/lang/gen -import-xed <tmp-xed> -data internal/lang/gen/data` and record upstream URLs, pinned commit/tag, licenses, and `sha256sum` of every file under `internal/lang/gen/data/` in `internal/lang/gen/data/MANIFEST.sha256`.
   2. Run `go generate ./internal/lang` twice and verify `git diff` is identical on the second run.
   3. Run: `go test -race -tags novulkan ./internal/lang/...`
-  4. Verify `go list -f '{{.Imports}}' ./internal/lang ./cmd/asm-ide` does NOT contain `golang.org/x/arch`.
+  4. Verify `go list -f '{{.Imports}}' ./internal/lang ./cmd/ayra-ide` does NOT contain `golang.org/x/arch`.
   Expected: PASS, zero skips, `isa_table_gen.go` regenerates byte-identically.
 
 - [ ] **Step 6: Commit**
@@ -871,7 +871,7 @@
 ### Task 8: Full Verification (`make ci`), GUI Exit Check, Docs & Milestone 5 Close-Out
 
 **Files:**
-- Modify: `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`, `README.md` (if feature summary needs updating)
+- Modify: `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`, `README.md` (if feature summary needs updating)
 
 - [ ] **Step 1: Verify ISA codegen reproducibility and run full automated CI gate**
 
@@ -904,7 +904,7 @@
 
   - `CHANGELOG.md` (`[Unreleased]` → `Added` / `Changed`): concise bullets for the generated x86-64 ISA table (x86.csv + Intel XED AVX-512/VMX/APX), unusual-instruction & clicked-register highlighting, gvcode completion, hover docs with live paused register values, signature help, static syscall hints, Explorer `Files | Outline | Search`, `F12` Go-to-Definition + include navigation, `Shift+F12` Find References, and `Ctrl+F`/`Ctrl+H` Find/Replace with single-undo `ReplaceAll`.
   - `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`: mark Milestone 5 complete with date and record that the gvcode v0.8.2 folding spike confirmed folding is not supported without forking gvcode and is deferred.
-  - `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`: add Milestone 5 completion line under Section 5.
+  - `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`: add Milestone 5 completion line under Section 5.
   - `README.md`: update feature summary links only if needed (no duplicated tables).
 
   ```bash

@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 const callProg = `.intel_syntax noprefix
@@ -122,7 +122,7 @@ func TestRunDisasmCap(t *testing.T) {
 	path := writeSource(t, "big.s", ".global _start\n_start:\n.skip 1<<20, 0x90\nf:\n ret\n")
 	code, _, stderr := runDisasm(t, DisasmOptions{Path: path, Format: "text"})
 	require.Equal(t, 0, code)
-	require.Contains(t, stderr, "asm-ide: listing stops at 0x")
+	require.Contains(t, stderr, "ayra-ide: listing stops at 0x")
 	require.Contains(t, stderr, "use --symbol")
 	r := disasmJSON(t, DisasmOptions{Path: path, Symbol: "f"})
 	require.False(t, r.Truncated)

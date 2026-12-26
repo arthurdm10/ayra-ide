@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"asm-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 )
 
 const (

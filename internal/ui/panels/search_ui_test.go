@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"

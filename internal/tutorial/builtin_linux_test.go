@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/tutorial"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 func TestBuiltinLessonsGrade(t *testing.T) {

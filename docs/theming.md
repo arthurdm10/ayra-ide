@@ -1,6 +1,6 @@
 # Theming
 
-ASM-IDE resolves all chrome, debugger, accessibility, and x86-64 syntax colors from a 29-token palette. You can pick a built-in theme, override individual tokens in `config.json`, or install custom JSON theme files.
+Ayra IDE resolves all chrome, debugger, accessibility, and x86-64 syntax colors from a 29-token palette. You can pick a built-in theme, override individual tokens in `config.json`, or install custom JSON theme files.
 
 For configuration file paths, font settings, and accessibility bounds, see [configuration.md](configuration.md).
 
@@ -28,7 +28,7 @@ Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:
 When `accessibility.high_contrast` is `true` in `config.json`:
 
 1. If the resolved theme ID already starts with `high-contrast-`, it is used as-is.
-2. Otherwise, ASM-IDE substitutes `high-contrast-dark` when the selected theme has `dark: true`, or `high-contrast-light` when `dark: false`.
+2. Otherwise, Ayra IDE substitutes `high-contrast-dark` when the selected theme has `dark: true`, or `high-contrast-light` when `dark: false`.
 3. Any `theme_overrides` in `config.json` are still applied after substitution, so explicit per-token overrides remain in effect.
 
 ## Partial `theme_overrides` in `config.json`
@@ -47,7 +47,7 @@ Use `theme_overrides` to tweak specific tokens without creating a separate theme
 ```
 
 * **Color formats:** `#RRGGBB` (opaque, alpha `ff`) or `#RRGGBBAA` (explicit alpha). The leading `#` is optional when parsed; saved/formatted values use lowercase `#rrggbb` or `#rrggbbaa`.
-* **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—ASM-IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
+* **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—Ayra IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
 * **Live editing:** Open the Settings modal (`Ctrl+,`), choose any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
 
 ## Custom JSON Theme Files
@@ -55,10 +55,10 @@ Use `theme_overrides` to tweak specific tokens without creating a separate theme
 Place custom theme files at:
 
 ```text
-$XDG_CONFIG_HOME/asm-ide/themes/<id>.json
+$XDG_CONFIG_HOME/ayra-ide/themes/<id>.json
 ```
 
-(Fallback: `~/.config/asm-ide/themes/<id>.json`.)
+(Fallback: `~/.config/ayra-ide/themes/<id>.json`.)
 
 Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list by `name`, ordered by ID after the 6 built-in presets. Themes that share a name are shown with their IDs.
 
@@ -80,7 +80,7 @@ Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings mo
 
 ### Example Custom Theme
 
-Save as `~/.config/asm-ide/themes/nord-asm.json`:
+Save as `~/.config/ayra-ide/themes/nord-asm.json`:
 
 ```json
 {

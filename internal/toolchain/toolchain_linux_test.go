@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/pty"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/pty"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func TestGASBackendBuildAndRun(t *testing.T) {
@@ -138,7 +138,7 @@ func TestBuildKeepsUnsavedSource(t *testing.T) {
 		toolchain.KindClang: ".globl _start\n_start: hlt\n",
 	}
 	for _, backend := range toolchain.NewLinuxBackends() {
-		for _, name := range []string{"main", "main.o", "main.lst", "_asmide_inc", "asm-ide-expanded.s"} {
+		for _, name := range []string{"main", "main.o", "main.lst", "_ayra_inc", "ayra-ide-expanded.s"} {
 			t.Run(string(backend.Kind())+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				src := sources[backend.Kind()]
@@ -788,7 +788,7 @@ func TestClangIncludes(t *testing.T) {
 		}
 		require.Error(t, err, "Build succeeded")
 		require.Contains(t, br.BuildLog, "Included from "+path+":2:", "build log %q, want it to name %s:2", br.BuildLog, path)
-		require.NotContains(t, br.BuildLog, "asm-ide-expanded", "build log %q, want it to name %s:2", br.BuildLog, path)
+		require.NotContains(t, br.BuildLog, "ayra-ide-expanded", "build log %q, want it to name %s:2", br.BuildLog, path)
 	})
 	t.Run("include found through extra flags", func(t *testing.T) {
 		dir := t.TempDir()

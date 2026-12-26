@@ -10,14 +10,14 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
@@ -33,7 +33,7 @@ import (
 	gvwidget "github.com/oligo/gvcode/widget"
 )
 
-// Shell is the top-level Gio UI view for ASM-IDE. It renders the toolbar with
+// Shell is the top-level Gio UI view for Ayra IDE. It renders the toolbar with
 // a persistent syntax-flavor indicator, resizable split panes hosting the
 // workspace Explorer sidebar, multi-tab assembly editor with breakpoint gutter,
 // register/RFLAGS/stack inspector, console diagnostics panel, status bar, and

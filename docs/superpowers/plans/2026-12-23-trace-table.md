@@ -198,7 +198,7 @@ In `TestBreakInsertCommand`'s table (the one holding the `logpoint` case):
 
 ```go
 {"trace", Breakpoint{File: file, Line: 7, IgnoreCount: 2, TraceID: 3, TraceExprs: "(long)$rcx\n$eflags>>6&1"},
-	`-dprintf-insert -i 2 --source "/w/a b.s" --line 7 -- "@asm-ide-trace 3 %#lx %#lx\n" "(unsigned long)((long)$rcx)" "(unsigned long)($eflags>>6&1)"`},
+	`-dprintf-insert -i 2 --source "/w/a b.s" --line 7 -- "@ayra-ide-trace 3 %#lx %#lx\n" "(unsigned long)((long)$rcx)" "(unsigned long)($eflags>>6&1)"`},
 ```
 
 `ValidateBreakpoint` must reject: a trace with `LogMessage` set, `TraceID` without expressions, an empty expression, 9 expressions, and more than 1024 bytes of `TraceExprs`.
@@ -207,9 +207,9 @@ In `TestBreakInsertCommand`'s table (the one holding the `logpoint` case):
 
 ```go
 var r traceReader
-hit, ok := r.take("@asm-ide-trace 3 0x5 0\n")        // ok, {3, [5 0]}
+hit, ok := r.take("@ayra-ide-trace 3 0x5 0\n")        // ok, {3, [5 0]}
 _, ok = r.take("ordinary text\n")                    // !ok, and r.owns("ordinary text\n") is false
-_, ok = r.take("@asm-ide-trace 3 0x4c4946 0x29ae ")  // !ok: held back, r.owns(...) is true
+_, ok = r.take("@ayra-ide-trace 3 0x4c4946 0x29ae ")  // !ok: held back, r.owns(...) is true
 hit, ok = r.flush()                                  // ok, {3, [0x4c4946 0x29ae]}
 _, ok = r.flush()                                    // !ok
 ```
@@ -218,7 +218,7 @@ _, ok = r.flush()                                    // !ok
 
 Add `traceHits(t, ch) (hits []TraceHit, output string, stop *Snapshot)`, which reads until a stop or exit. All tests use `bpPipelineSource`, whose loop reaches line 8 (`add rax, rcx`) with `rcx, rax` = `3,0`, `2,3`, `1,5`.
 
-- `TestGDBEngineTrace`: a trace on line 8 of `(long)$rcx` and `(long)$rax` gives exactly those three hits with the trace's ID, no stop, and output that does not contain `@asm-ide-trace`.
+- `TestGDBEngineTrace`: a trace on line 8 of `(long)$rcx` and `(long)$rax` gives exactly those three hits with the trace's ID, no stop, and output that does not contain `@ayra-ide-trace`.
 - `TestGDBEngineTraceSkip`: `IgnoreCount: 2` gives only `1,5`.
 - `TestGDBEngineTraceSharesLineWithBreakpoint`: subtests insert the breakpoint first and the trace first, using two `SetBreakpoints` calls. Each `Continue` gives one hit and then a stop on line 8.
 - `TestGDBEngineTraceStepOnto`: stepping with `StepInstruction` onto line 8 gives one hit.
@@ -234,7 +234,7 @@ Expected: build failure, `undefined: traceReader`.
 
 - [ ] **Step 4: Implement**
 
-- `breakInsertCommand` gets a trace branch next to the `LogMessage` one. The tag is `@asm-ide-trace`.
+- `breakInsertCommand` gets a trace branch next to the `LogMessage` one. The tag is `@ayra-ide-trace`.
 - `traceReader` holds text that starts with the tag until its newline. `owns` says whether a `~` record belongs to a trace, either because it starts with the tag or because text is held.
 - In `runEvents`, a `~` record that `owns` accepts is not emitted as output. On `&`, call `flush` **before** `recoverFailedLogpoint`, so the short hit precedes its stop.
 - Drop hits while `lastExecReverse` is set (read it under `recordMu`).

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5, Gio v0.10.3, gvcode v0.8.2, GNU GDB 12–18 (MI3), GNU `as` + `ld`, NASM 2.16+.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 9: Correctness, Workflow & Headless Tools" (lines 172–179), bullets 1–3; "Gates" (shadow-call-stack row, line 76); "Research Constraints" (GDB/MI, lines 40–53). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 9: Correctness, Workflow & Headless Tools" (lines 172–179), bullets 1–3; "Gates" (shadow-call-stack row, line 76); "Research Constraints" (GDB/MI, lines 40–53). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 **Scope split:** Milestone 9 bundles six independent features. This plan covers the interactive half (the roadmap's "old M7" remainder). Headless snapshots, the testcase runner and grader, and the size report are in `2026-12-21-milestone-9b-headless-tools.md`. The roadmap's M9 exit check belongs to 9b; this plan's own exit check is in Task 7. The two plans share no code and can run in either order.
 

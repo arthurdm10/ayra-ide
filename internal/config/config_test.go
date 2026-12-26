@@ -143,7 +143,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		LineHeight: 1.4,
 	})
 
-	path := filepath.Join(t.TempDir(), "asm-ide", "config.json")
+	path := filepath.Join(t.TempDir(), "ayra-ide", "config.json")
 	require.NoError(t, Save(path, cfg), "Save(%q) failed", path)
 
 	raw, err := os.ReadFile(path)
@@ -239,8 +239,8 @@ func TestLoadDirectoryReturnsError(t *testing.T) {
 func TestDefaultPaths(t *testing.T) {
 	cfgPath, themesDir, err := DefaultPaths()
 	require.NoError(t, err, "DefaultPaths() failed")
-	assert.True(t, strings.HasSuffix(cfgPath, filepath.Join("asm-ide", "config.json")), "configPath = %q, want suffix %q", cfgPath, filepath.Join("asm-ide", "config.json"))
-	assert.True(t, strings.HasSuffix(themesDir, filepath.Join("asm-ide", "themes")), "themesDir = %q, want suffix %q", themesDir, filepath.Join("asm-ide", "themes"))
+	assert.True(t, strings.HasSuffix(cfgPath, filepath.Join("ayra-ide", "config.json")), "configPath = %q, want suffix %q", cfgPath, filepath.Join("ayra-ide", "config.json"))
+	assert.True(t, strings.HasSuffix(themesDir, filepath.Join("ayra-ide", "themes")), "themesDir = %q, want suffix %q", themesDir, filepath.Join("ayra-ide", "themes"))
 }
 
 func TestLoadBacksUpCorruptConfig(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 func TestSafeJoinPreventsTraversal(t *testing.T) {
@@ -249,7 +249,7 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		require.NoError(t, workspace.SaveProjectConfig(root, want), "SaveProjectConfig")
 
 		raw, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
-		require.NoError(t, err, "read saved .asmide.json")
+		require.NoError(t, err, "read saved .ayra.json")
 		text := string(raw)
 		assert.True(t, strings.HasSuffix(text, "\n"), "saved JSON missing trailing newline")
 		assert.Contains(t, text, "\n  \"assembler\": \"nasm\"", "saved JSON not indented or assembler not normalized")
@@ -281,7 +281,7 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas", LinkLibc: false}), "SaveProjectConfig")
 		raw, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
-		require.NoError(t, err, "read saved .asmide.json")
+		require.NoError(t, err, "read saved .ayra.json")
 		assert.NotContains(t, string(raw), "link_libc", "expected link_libc=false to be omitted")
 	})
 
@@ -292,7 +292,7 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
   "entry_file": "../outside.s",
   "include_paths": [".", "../escape", "/etc", "inc", "inc"]
 }`
-		require.NoError(t, os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte(rawJSON), 0o644), "write .asmide.json")
+		require.NoError(t, os.WriteFile(filepath.Join(root, workspace.ProjectFileName), []byte(rawJSON), 0o644), "write .ayra.json")
 
 		cfg, warnings, err := workspace.LoadProjectConfig(root)
 		require.NoError(t, err, "LoadProjectConfig")
@@ -314,7 +314,7 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 		assert.GreaterOrEqual(t, len(warnings), 3, "expected at least 3 warnings, got %v", warnings)
 	})
 
-	t.Run("oversized .asmide.json is rejected with ErrFileTooLarge", func(t *testing.T) {
+	t.Run("oversized .ayra.json is rejected with ErrFileTooLarge", func(t *testing.T) {
 		root := t.TempDir()
 		oversized := make([]byte, (1<<20)+16)
 		for i := range oversized {
@@ -332,29 +332,29 @@ func TestProjectConfigLoadSaveRoundTrip(t *testing.T) {
 
 		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "gas"}), "SaveProjectConfig initial")
 		st, err := os.Stat(cfgPath)
-		require.NoError(t, err, "stat initial .asmide.json")
+		require.NoError(t, err, "stat initial .ayra.json")
 		assert.Equal(t, os.FileMode(0o644), st.Mode().Perm(), "initial mode")
 
 		require.NoError(t, os.Chmod(cfgPath, 0o600), "chmod 0600")
 		require.NoError(t, workspace.SaveProjectConfig(root, workspace.ProjectConfig{Assembler: "nasm"}), "SaveProjectConfig overwrite")
 		st, err = os.Stat(cfgPath)
-		require.NoError(t, err, "stat overwritten .asmide.json")
+		require.NoError(t, err, "stat overwritten .ayra.json")
 		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(), "overwritten mode")
 	})
 
-	t.Run("escaping symlink or directory .asmide.json is rejected", func(t *testing.T) {
+	t.Run("escaping symlink or directory .ayra.json is rejected", func(t *testing.T) {
 		root := t.TempDir()
 		outside := t.TempDir()
 		outsideCfg := filepath.Join(outside, "external.json")
 		require.NoError(t, os.WriteFile(outsideCfg, []byte(`{"assembler":"gas"}`), 0o644), "write outsideCfg")
-		require.NoError(t, os.Symlink(outsideCfg, filepath.Join(root, workspace.ProjectFileName)), "symlink .asmide.json")
+		require.NoError(t, os.Symlink(outsideCfg, filepath.Join(root, workspace.ProjectFileName)), "symlink .ayra.json")
 		_, _, err := workspace.LoadProjectConfig(root)
-		assert.Error(t, err, "LoadProjectConfig accepted escaping symlink .asmide.json, want error")
+		assert.Error(t, err, "LoadProjectConfig accepted escaping symlink .ayra.json, want error")
 
 		dirRoot := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(dirRoot, workspace.ProjectFileName), 0o755), "mkdir .asmide.json")
+		require.NoError(t, os.Mkdir(filepath.Join(dirRoot, workspace.ProjectFileName), 0o755), "mkdir .ayra.json")
 		_, _, err = workspace.LoadProjectConfig(dirRoot)
-		assert.Error(t, err, "LoadProjectConfig accepted directory .asmide.json, want error")
+		assert.Error(t, err, "LoadProjectConfig accepted directory .ayra.json, want error")
 	})
 }
 
@@ -372,7 +372,7 @@ func TestIsAssemblyFile(t *testing.T) {
 		{name: "dir/sub/file.Asm", want: true},
 		{name: "main.c", want: false},
 		{name: "notes.txt", want: false},
-		{name: ".asmide.json", want: false},
+		{name: ".ayra.json", want: false},
 		{name: "main.o", want: false},
 		{name: "", want: false},
 	}

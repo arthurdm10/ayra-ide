@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	sessionAppDirName = "asm-ide"
+	sessionAppDirName = "ayra-ide"
 	sessionFileName   = "session.json"
 	maxSessionBytes   = 1 << 20 // 1 MiB safety cap for session.json files
 )
 
 // SessionState captures the last opened workspace folder and its open file
-// tabs so ASM-IDE can restore the user's editing context on next launch.
+// tabs so Ayra IDE can restore the user's editing context on next launch.
 type SessionState struct {
 	LastFolder string   `json:"last_folder,omitempty"`
 	OpenTabs   []string `json:"open_tabs,omitempty"`
@@ -34,7 +34,7 @@ func (s SessionState) Clone() SessionState {
 }
 
 // DefaultSessionPath resolves the per-user session file location under
-// os.UserConfigDir()/asm-ide/session.json.
+// os.UserConfigDir()/ayra-ide/session.json.
 func DefaultSessionPath() (string, error) {
 	baseDir, err := os.UserConfigDir()
 	if err != nil {

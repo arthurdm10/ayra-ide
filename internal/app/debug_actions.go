@@ -1,12 +1,12 @@
 package app
 
 import (
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
-	"asm-ide/internal/toolchain"
 	"context"
 	"fmt"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"maps"
 	"os"
 	"os/exec"
@@ -124,7 +124,7 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 
 // StartDebug asynchronously builds src and launches the configured debugger
 // engine with the current breakpoint set. When src is empty, the active editor
-// tab's content is used. Active workspace .asmide.json settings (include_paths,
+// tab's content is used. Active workspace .ayra.json settings (include_paths,
 // extra flags, link_libc, args, and workspace working directory) are forwarded
 // to the build and debug LaunchSpec; when the active tab is an .inc header and
 // entry_file is configured, entry_file is built instead (using its open buffer

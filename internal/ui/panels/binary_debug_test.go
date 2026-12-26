@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/io/key"
 	"github.com/stretchr/testify/require"
@@ -174,6 +174,6 @@ func TestBinaryConfirmDefaultsToCancel(t *testing.T) {
 
 func TestBinaryPromptMessageIsOneLine(t *testing.T) {
 	got := (&binaryPrompt{}).message("/tmp/a\n\u202eb")
-	want := "Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run /tmp/a??b?"
+	want := "Debugging runs this program with your permissions. Ayra IDE does not sandbox it. Run /tmp/a??b?"
 	require.Equal(t, want, got)
 }

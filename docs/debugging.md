@@ -4,7 +4,7 @@ The trace table, Record and Replay, the floating-point control rows, and source-
 
 ## Program arguments, input and the GDB console
 
-For a program built from source, arguments come from `args` in [`.asmide.json`](configuration.md#project-configuration-asmidejson); an opened binary gets none. Input comes from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
+For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); an opened binary gets none. Input comes from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
 
 ## Live disassembly
 
@@ -55,7 +55,7 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 
 ### Requirements
 
-- Linux, with `rr` on `PATH`, and a CPU and kernel that rr supports. rr is optional: `asm-ide --doctor` does not fail when it is missing. Verified with rr 5.9.0 and GDB 16.3, and with rr 5.10.0 and GDB 18.1.
+- Linux, with `rr` on `PATH`, and a CPU and kernel that rr supports. rr is optional: `ayra-ide --doctor` does not fail when it is missing. Verified with rr 5.9.0 and GDB 16.3, and with rr 5.10.0 and GDB 18.1.
 - rr's own messages appear in the Console.
 - On AMD Zen, rr 5.10.0 refuses to record until rr's SpecLockMap workaround is applied (`sudo systemctl start zen_workaround.service` where the package ships it); rr 5.9.0 only warns. rr's message, with a link, appears in the Console.
 

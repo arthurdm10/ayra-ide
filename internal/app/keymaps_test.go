@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
 // reservedChords are keys another widget owns: focus traversal and completion,

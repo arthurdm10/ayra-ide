@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/tutorial"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"

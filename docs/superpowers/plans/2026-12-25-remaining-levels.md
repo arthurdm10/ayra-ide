@@ -107,7 +107,7 @@ A prediction compares integers, so it asks for a converted value, a lane, or a f
 
 ## Changes to the IDE
 
-1. **Level 3: the grading test follows the project file.** `TestBuiltinLessonsGrade` builds without `link_libc` and runs without `args`, so it could not check the C or argument lessons. It will read both from the variant's `.asmide.json`, as Run Tests does.
+1. **Level 3: the grading test follows the project file.** `TestBuiltinLessonsGrade` builds without `link_libc` and runs without `args`, so it could not check the C or argument lessons. It will read both from the variant's `.ayra.json`, as Run Tests does.
 2. **Level 4: negative predictions stay negative.** A typed -9 is shown as 18446744073709551607 in "You predicted". A prediction and its answer are shown as signed when the top bit is set, whichever of the two the learner got wrong. The hex value stays beside the answer. Existing explanations that quote the large number are checked.
 
 No new check kind, schema change or dependency. Anything else found while going through a lesson by hand is fixed with its own test and named in the report.
@@ -134,7 +134,7 @@ System V x86-64 ABI, Intel manual, GAS manual, Linux man-pages and the kernel's 
 
 Each level is finished, checked and shown before the next one starts.
 
-- [x] **Level 3.** a. Grading test follows `.asmide.json`. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 19. f. Final checks.
+- [x] **Level 3.** a. Grading test follows `.ayra.json`. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 19. f. Final checks.
 - [x] **Level 4.** a. Negative predictions. b. Lessons 1 and 2. c. Lessons 3 and 4. d. Practice 5 to 7. e. Docs and Milestone 20. f. Final checks.
 - [x] **Level 5.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Puzzles 5 to 7. d. Docs and Milestone 21. e. Final checks.
 - [x] **Level 6.** a. Lessons 1 and 2. b. Lessons 3 and 4. c. Practice 5 to 7. d. Docs and Milestone 22. e. Final checks.

@@ -3,7 +3,7 @@
 // It drives app.Controller through its public API only, so a command line run
 // exercises the same code the window does. It contains no UI imports, and the
 // concrete toolchain backends and debugger engine are passed in by
-// cmd/asm-ide.
+// cmd/ayra-ide.
 package headless
 
 import (
@@ -15,13 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
-// Deps are the concrete backends, wired by cmd/asm-ide.
+// Deps are the concrete backends, wired by cmd/ayra-ide.
 type Deps struct {
 	Backends []toolchain.Backend
 	Engine   debug.Engine
@@ -84,7 +84,7 @@ func checkMemLen(n int) error {
 }
 
 func usage(stderr io.Writer, format string, args ...any) int {
-	_, _ = fmt.Fprintf(stderr, "asm-ide: "+format+"\n", args...)
+	_, _ = fmt.Fprintf(stderr, "ayra-ide: "+format+"\n", args...)
 	return exitUsage
 }
 

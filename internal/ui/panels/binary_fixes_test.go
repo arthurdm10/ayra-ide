@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"

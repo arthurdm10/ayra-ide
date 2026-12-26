@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/headless"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/headless"
 )
 
 // modeFlags maps each windowless mode to the flags that configure it.
@@ -30,7 +30,7 @@ var modeFlags = map[string][]string{
 // runCLI handles the windowless modes. handled is false when args ask for the
 // window; path is then the file or folder to open.
 func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code int, handled bool, path string) {
-	fs := flag.NewFlagSet("asm-ide", flag.ContinueOnError)
+	fs := flag.NewFlagSet("ayra-ide", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	doctor := fs.Bool("doctor", false, "report toolchain binaries and exit")
 	fs.Bool("headless", false, "debug FILE without a window and print a snapshot")
@@ -41,7 +41,7 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	grade := fs.Bool("grade", false, "run every program in DIR against the --tests cases")
 	tests := fs.String("tests", "", "testcase `directory` for --grade")
 	dump := fs.Bool("dump", false, "add each case's final registers and memory to the grade report")
-	assembler := fs.String("assembler", "", "gas, nasm or clang (default: by file extension; --headless first follows .asmide.json)")
+	assembler := fs.String("assembler", "", "gas, nasm or clang (default: by file extension; --headless first follows .ayra.json)")
 	breaks := fs.String("break", "", "comma-separated breakpoint `lines`")
 	steps := fs.Int("steps", 0, "single instructions to step")
 	untilExit := fs.Bool("until-exit", false, "run to the entry of exit")
@@ -52,7 +52,7 @@ func runCLI(args []string, deps headless.Deps, stdout, stderr io.Writer) (code i
 	timeout := fs.Int("timeout", 0, "`seconds` for the whole run (default 10), or per testcase (default 5)")
 
 	fail := func(msg string, a ...any) (int, bool, string) {
-		_, _ = fmt.Fprintf(stderr, "asm-ide: "+msg+"\n", a...)
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: "+msg+"\n", a...)
 		return 2, true, ""
 	}
 	if err := fs.Parse(args); err != nil {

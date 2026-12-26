@@ -3,8 +3,8 @@ package panels
 import (
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"

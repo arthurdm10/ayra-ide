@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 // syncWatchpoints publishes dbg's watchpoint list for the session gen.

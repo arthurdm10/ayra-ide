@@ -5,8 +5,8 @@ import (
 	"image/color"
 	"sync"
 
-	"asm-ide/internal/config"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/io/semantic"

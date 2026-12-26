@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/debug"
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // sessionAnnotations is what the built file's WATCH, ASSERT and LOG comments

@@ -6,7 +6,7 @@ import (
 	"io"
 	"path/filepath"
 
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // SizeOptions describes one size report.

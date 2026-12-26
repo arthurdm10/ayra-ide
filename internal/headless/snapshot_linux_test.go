@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 func realDeps() Deps {
@@ -450,7 +450,7 @@ func TestRunSnapshotProjectAssembler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.file+tt.project+tt.asked, func(t *testing.T) {
 			path := writeSource(t, tt.file, addProg)
-			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), ".asmide.json"), []byte(tt.project), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), ".ayra.json"), []byte(tt.project), 0o644))
 			h, code := runJSON(t, SnapshotOptions{Path: path, Assembler: tt.asked, Breaks: []int{6}})
 			require.Equal(t, 0, code)
 			require.Equal(t, tt.want, h.Assembler)

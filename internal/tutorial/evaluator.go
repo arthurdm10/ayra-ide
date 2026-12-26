@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // Inputs is the latest known state of the learner's program used to evaluate a

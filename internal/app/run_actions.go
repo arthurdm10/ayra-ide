@@ -1,10 +1,10 @@
 package app
 
 import (
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
 	"context"
 	"fmt"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +13,7 @@ import (
 
 // RunBuildAndExec asynchronously assembles, links, and executes src using the
 // active assembler backend. When src is empty, the active editor tab's content
-// is used. Active workspace .asmide.json settings (include_paths, extra flags,
+// is used. Active workspace .ayra.json settings (include_paths, extra flags,
 // link_libc, args, and workspace working directory) are forwarded to the build
 // and execution; when the active tab is an .inc header and entry_file is
 // configured, entry_file is built instead (using its open buffer if dirty).

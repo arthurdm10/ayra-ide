@@ -11,7 +11,7 @@ Selecting a source tab, opening a file, following a definition or reaching a [le
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
-* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `asm-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. The dialog needs `zenity` or `kdialog`; without them a field asks for the path.
+* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `ayra-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. The dialog needs `zenity` or `kdialog`; without them a field asks for the path.
 
 A row shows the address, the instruction, the symbol an operand refers to and the opcode bytes, with a label on its own line above the instruction it names. Click a row to select it (`›`); `→` at its end follows it. The **Flavor** button switches between Intel and AT&T. **Copy Inspector Panel as Text** copies up to 10,000 instructions around the selection, or around the first visible row when nothing is selected.
 
@@ -124,9 +124,9 @@ A part that starts at a typed address with no symbol there is marked `unverified
 
 **Debug Binary** in the listing's header (or in the Command Palette, `binary.debug`) runs the opened file under GDB.
 
-> **Debugging executes the program with your permissions. ASM-IDE does not sandbox it.** Run a file you do not trust only inside a disposable virtual machine.
+> **Debugging executes the program with your permissions. Ayra IDE does not sandbox it.** Run a file you do not trust only inside a disposable virtual machine.
 
-The first time for a file, and again after its size or modification time changes, ASM-IDE asks before running it. **Cancel** has the focus, `Escape` cancels, and only **Run** starts the program. After **Run** it does not ask about that file again until you quit or the file changes; cancelling is not remembered.
+The first time for a file, and again after its size or modification time changes, Ayra IDE asks before running it. **Cancel** has the focus, `Escape` cancels, and only **Run** starts the program. After **Run** it does not ask about that file again until you quit or the file changes; cancelling is not remembered.
 
 It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory with no arguments, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader.
 

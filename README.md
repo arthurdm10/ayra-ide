@@ -1,4 +1,4 @@
-# ASM-IDE
+# Ayra IDE
 
 A lightweight, accessible, customizable native IDE built specifically for **Assembly programming** (starting with **Linux x86-64**), written in **Go** with **[Gio](https://gioui.org/)**.
 
@@ -19,8 +19,8 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 Milestones 1, 2, 3a, and 3b deliver the modular architecture, theming/typography engine, folder workspaces, multi-tab editing, resizable IDE layout, an event-driven debugger core, build diagnostics, data safety, and WCAG 2.2 contrast enforcement:
 
-* **Modular Architecture:** Entry point at `cmd/asm-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
-* **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.asmide.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
+* **Modular Architecture:** Entry point at `cmd/ayra-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,app,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
+* **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with inline Open Folder / New File / Rename prompts (plus optional `zenity`/`kdialog` folder picker), multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.ayra.json` project config, and 4 starter templates (`gas-start`, `gas-main`, `nasm-start`, `nasm-main`). See [Configuration Reference](docs/configuration.md).
 * **Resizable Splits & Syntax-Flavor Indicator:** Draggable horizontal and vertical split panes across Explorer, Editor, Inspector, and Console, plus a persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 * **Themes, Typography & Accessibility:** 6 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `cvd-safe-dark`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
 * **x86-64 Build, Run & GDB/MI3 Debugging:** `gvcode` editor with x86-64 syntax highlighting and clickable breakpoint/`RIP` gutter, Linux ELF64 assemble/link/run (`as`/`nasm`/`clang` + `ld` or `gcc -no-pie -g`), and GDB/MI3 stepping (`si`/`ni`/`continue`/interrupt/`stop`) with live registers (HEX/DEC/BIN), decoded `RFLAGS` pills, and stack inspection.
@@ -50,12 +50,12 @@ Next are the remaining milestones in the roadmap. The [roadmap](docs/superpowers
 ## Project Structure
 
 ```text
-asm-ide/
+ayra-ide/
 ├── cmd/
-│   └── asm-ide/          # Entry point: config load, manual wiring, Gio window loop
+│   └── ayra-ide/          # Entry point: config load, manual wiring, Gio window loop
 ├── internal/
 │   ├── config/           # Headless config schema, normalization, atomic persistence, themes
-│   ├── workspace/        # Folder tree scan, .asmide.json project config, tabs, session state
+│   ├── workspace/        # Folder tree scan, .ayra.json project config, tabs, session state
 │   ├── lang/             # x86-64 tokenizer, syntax scopes, and Intel/AT&T flavor detection
 │   ├── toolchain/        # Assembler/Builder/Runner interfaces, templates, Linux GAS/NASM/Clang/ld
 │   ├── debug/            # Debugger Engine interface + Linux GDB/MI3 backend
@@ -66,7 +66,7 @@ asm-ide/
 │       ├── components/   # Reusable flat IDE widgets (buttons, pills, dividers, splits, tabs)
 │       └── panels/       # IDE shell, Explorer sidebar, breakpoint gutter, live Settings modal
 └── docs/
-    ├── configuration.md  # config.json, .asmide.json, per-section fonts, session & CLI startup
+    ├── configuration.md  # config.json, .ayra.json, per-section fonts, session & CLI startup
     ├── theming.md        # Built-in presets, custom JSON themes, 29 color token keys
     └── superpowers/      # Architecture design specs & implementation plans
 ```
@@ -84,9 +84,9 @@ asm-ide/
 ### Build, Run & Test
 
 ```bash
-make build                # compiles ./asm-ide (uses -tags novulkan for OpenGL ES/EGL)
+make build                # compiles ./ayra-ide (uses -tags novulkan for OpenGL ES/EGL)
 make run                  # builds and launches the IDE (restores previous session)
-./asm-ide [folder|file]   # open a workspace folder, open a file in its parent folder, or restore session
+./ayra-ide [folder|file]   # open a workspace folder, open a file in its parent folder, or restore session
 make test                 # runs unit, build, execution, and GDB stepping tests
 make test-fast            # runs the same tests in parallel shards (RACE=1 adds -race)
 make test-race            # runs the full test suite with -race enabled
@@ -95,7 +95,7 @@ make lint                 # runs golangci-lint
 make ci                   # build, vet, lint, doctor, race tests; any skipped test fails
 make gdb-matrix           # GDB integration and headless tests in containers for GDB 12-18 (CONTAINER=docker or podman)
 make rr-test              # rr replay tests in a container (CONTAINER=docker or podman)
-./asm-ide --doctor        # lists as, ld, objdump, gcc, gdb, nasm, clang, rr with versions; exit 1 if a required one is missing (clang and rr are optional)
+./ayra-ide --doctor        # lists as, ld, objdump, gcc, gdb, nasm, clang, rr with versions; exit 1 if a required one is missing (clang and rr are optional)
 ```
 
 ---
@@ -105,10 +105,10 @@ make rr-test              # rr replay tests in a container (CONTAINER=docker or 
 These run without a window or display server. Flags and formats are in [Command Line](docs/headless.md).
 
 ```bash
-./asm-ide --headless --until-exit prog.s                     # debug snapshot as JSON
-./asm-ide --grade --tests tests/ --format text submissions/  # batch grader
-./asm-ide --size --format text prog.s                        # section and symbol sizes
-./asm-ide --disasm /bin/true                                 # static disassembly as JSON
+./ayra-ide --headless --until-exit prog.s                     # debug snapshot as JSON
+./ayra-ide --grade --tests tests/ --format text submissions/  # batch grader
+./ayra-ide --size --format text prog.s                        # section and symbol sizes
+./ayra-ide --disasm /bin/true                                 # static disassembly as JSON
 ```
 
 ---
@@ -119,9 +119,9 @@ These run without a window or display server. Flags and formats are in [Command 
 * [Binary Analysis](docs/binary-analysis.md) — reading the disassembly of a build or any ELF file, and debugging an opened binary.
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
-* [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.asmide.json` project config, starter templates, and session persistence.
+* [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.ayra.json` project config, starter templates, and session persistence.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.
-* [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
+* [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
 * [Milestone Roadmap (Milestones 3–14)](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — the canonical V1, V1.x, and V2 milestone list.

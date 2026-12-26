@@ -1,4 +1,4 @@
-// Command asm-ide launches the native x86-64 Assembly IDE built with Go and Gio.
+// Command ayra-ide launches the native x86-64 Assembly IDE built with Go and Gio.
 package main
 
 import (
@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	ideapp "asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/headless"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/ui/panels"
-	uitheme "asm-ide/internal/ui/theme"
-	"asm-ide/internal/workspace"
+	ideapp "github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/headless"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/panels"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
@@ -36,7 +36,7 @@ func main() {
 	go func() {
 		win := new(gioapp.Window)
 		win.Option(
-			gioapp.Title("ASM-IDE — x86-64"),
+			gioapp.Title("Ayra IDE — x86-64"),
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)

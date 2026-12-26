@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 const defaultCaseTimeout = 5 * time.Second
@@ -154,7 +154,7 @@ func findPrograms(dir string, stderr io.Writer) ([]string, error) {
 			continue
 		}
 		if info, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && !info.Mode().IsRegular() {
-			_, _ = fmt.Fprintf(stderr, "asm-ide: skipped %s: not a regular file\n", e.Name())
+			_, _ = fmt.Fprintf(stderr, "ayra-ide: skipped %s: not a regular file\n", e.Name())
 			continue
 		}
 		names = append(names, e.Name())

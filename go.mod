@@ -1,4 +1,4 @@
-module asm-ide
+module github.com/arthurdm10/ayra-ide
 
 go 1.27.5
 

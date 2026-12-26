@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 	maxExpandedBytes = 16 << 20
 	// expandedSourceName is the file in the build directory that holds the
 	// expanded source.
-	expandedSourceName = "asm-ide-expanded.s"
+	expandedSourceName = "ayra-ide-expanded.s"
 )
 
 var (

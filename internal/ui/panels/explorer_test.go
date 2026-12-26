@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	uitheme "asm-ide/internal/ui/theme"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
@@ -74,7 +74,7 @@ func TestExplorerLayoutEmptyAndPopulated(t *testing.T) {
 					{Name: "startup.S", RelPath: "src/startup.S", IsAsm: true},
 				},
 			},
-			{Name: ".asmide.json", RelPath: ".asmide.json", IsAsm: false},
+			{Name: ".ayra.json", RelPath: ".ayra.json", IsAsm: false},
 			{Name: "README.txt", RelPath: "README.txt", IsAsm: false},
 		},
 	}

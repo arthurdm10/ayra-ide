@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"

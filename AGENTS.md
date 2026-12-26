@@ -1,8 +1,8 @@
-# AGENTS.md — ASM-IDE
+# AGENTS.md — Ayra IDE
 
-Guidance for AI coding agents and contributors working on **ASM-IDE** (a lightweight, accessible, customizable native x86-64 Assembly IDE written in Go + Gio).
+Guidance for AI coding agents and contributors working on **Ayra IDE** (a lightweight, accessible, customizable native x86-64 Assembly IDE written in Go + Gio).
 
-See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md](docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md), and the canonical milestone roadmap at [docs/superpowers/specs/2026-12-20-roadmap-milestones.md](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) before making structural changes.
+See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md](docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md), and the canonical milestone roadmap at [docs/superpowers/specs/2026-12-20-roadmap-milestones.md](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) before making structural changes.
 
 ---
 
@@ -23,7 +23,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
    - Signals redraws only via an injected `invalidate func()` callback.
 3. **Manual Wiring Only:**
-   - Wire concrete backends (`toolchain.Backend`, `debug.Engine`) manually in `cmd/asm-ide/main.go`, bundled in `headless.Deps` and shared between CLI modes and the Gio UI. Do not introduce DI frameworks.
+   - Wire concrete backends (`toolchain.Backend`, `debug.Engine`) manually in `cmd/ayra-ide/main.go`, bundled in `headless.Deps` and shared between CLI modes and the Gio UI. Do not introduce DI frameworks.
 4. **Cross-Platform Seams:**
    - V1 targets Linux x86-64 (ELF64, GAS/NASM/Clang + GDB/MI3), but OS-specific logic belongs behind interfaces in `internal/toolchain`, `internal/debug`, and `internal/pty` (using `_linux.go` / `_other.go` build/file conventions where appropriate) so Windows/macOS backends plug in without touching `internal/ui`.
 5. **One Quote Scanner:**
@@ -50,7 +50,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 Linux builds on machines without Vulkan headers use `-tags novulkan` (OpenGL ES / EGL):
 
 ```bash
-make build          # go build -tags novulkan -o asm-ide ./cmd/asm-ide
+make build          # go build -tags novulkan -o ayra-ide ./cmd/ayra-ide
 make test           # go test -tags novulkan -v ./...
 make test-fast      # every test once, slow packages in parallel shards; RACE=1 adds -race
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
@@ -59,7 +59,7 @@ make lint           # golangci-lint run (configured in .golangci.yml)
 make ci             # build, vet, lint, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
-./asm-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
+./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
 ```
 
 - **All tests must use `github.com/stretchr/testify`:** `require` where the test cannot continue (setup, errors, nil and length guards), `assert` for other checks. Do not call `t.Error*`, `t.Fatal*` or `t.Fail*` (`make lint` rejects them); use `require.FailNow` or `assert.Fail` for unconditional failures.
@@ -76,7 +76,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
 
 - **In-Code (GoDoc):** Every `internal/*` package must have a `// Package <name> ...` comment describing its ownership and boundaries. Every exported type, interface, and function must have a doc comment explaining *why*, constraints, and error cases (never restating the signature).
 - **User Docs (`docs/`):** Ship user-facing docs in the same milestone as the code:
-  - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.asmide.json`
+  - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.ayra.json`
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
   - `docs/binary-analysis.md` — static disassembly, navigation, cross-references, search, control-flow graph and Debug Binary
@@ -91,12 +91,12 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
 
 ## Relevant Go Skills (Installed Locally)
 
-Consult these installed skills when working on the corresponding areas of `asm-ide`:
+Consult these installed skills when working on the corresponding areas of `ayra-ide`:
 
 | Skill | When to Use in This Project |
 |---|---|
 | `use-modern-go` | Always before writing/modifying `.go` files (version-aware idioms for `go.mod`). |
-| `golang-project-layout` | Structuring `cmd/asm-ide/`, `internal/`, `Makefile`, `.gitignore`, `.golangci.yml`. |
+| `golang-project-layout` | Structuring `cmd/ayra-ide/`, `internal/`, `Makefile`, `.gitignore`, `.golangci.yml`. |
 | `golang-structs-interfaces` | Designing small interfaces at boundaries (`toolchain.Backend`, `debug.Engine`). |
 | `golang-concurrency` | Async build/run/GDB goroutines, state locks, avoiding deadlocks & goroutine leaks. |
 | `golang-context` | Cancellation and timeouts for `as`/`nasm`/`ld`/`gdb` and background scans. |

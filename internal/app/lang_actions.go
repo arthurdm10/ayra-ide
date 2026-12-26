@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/lang"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 const (

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5 (stdlib only, no new module), GNU GDB 12–18 (MI3), rr 5.9.0 / 5.10.0 (optional at run time), GNU `as` + `ld`, NASM 2.16+.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 10: Deterministic Replay & Decoders" (three bullets, no exit check) and the open gate row "`rr replay` over the remote protocol". Annotation and decoder semantics come from the research notes the roadmap is built on (`research_notes/Assembly IDE feature landscape 2/embedded_and_ai.md`, rows "WPMEM / ASSERTION / LOGPOINT" and "Bitfield-decoded register panel"; gitignored, so the facts used are restated in the tasks). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Milestone 10: Deterministic Replay & Decoders" (three bullets, no exit check) and the open gate row "`rr replay` over the remote protocol". Annotation and decoder semantics come from the research notes the roadmap is built on (`research_notes/Assembly IDE feature landscape 2/embedded_and_ai.md`, rows "WPMEM / ASSERTION / LOGPOINT" and "Bitfield-decoded register panel"; gitignored, so the facts used are restated in the tasks). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 **Exit check (the roadmap gives none; this plan sets it):** record a program that reads a line from stdin, replay it without typing the line again, run to the end of the recording, reverse-continue to a watchpoint and see the variable's earlier value; MXCSR shows `RC=up` after an `ldmxcsr`; an `ASSERT` comment stops the program where its expression is false. Tasks 2, 3 and 5 each carry their part as a test.
 
@@ -25,7 +25,7 @@
 - Headless core (`internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/app`, `internal/headless`) MUST NOT import `gioui.org` or `github.com/oligo/gvcode` (AGENTS.md rule 1). `internal/debug` and `internal/lang` stay stdlib-only, and `internal/lang` does not import `internal/debug`.
 - Never scrape GDB CLI text where MI gives the value. The one exception added here is `info proc mappings` in replay sessions, which has no MI form (same standing as the existing `info record` query).
 - Subprocess arguments go directly to `exec.CommandContext` / `exec.Command` (never `sh -c`). The `rr` processes run in their own process group and are killed with it. Trace directories live inside the build's temporary `WorkDir` and are removed by `BuildResult.Cleanup`.
-- rr is optional. With rr missing, every existing feature, `make ci` and `asm-ide --doctor` behave as they do today.
+- rr is optional. With rr missing, every existing feature, `make ci` and `ayra-ide --doctor` behave as they do today.
 - Never block the Gio frame loop: recording, the replay server start and annotation watchpoint installs run in controller goroutines.
 - No hardcoded colors or fonts in panels: `ResolvedTheme` palette and `config.SectionRegisters` / `config.SectionMenu` typography only. A change is never shown by color alone (the `*` marker pattern of the Registers and SIMD tabs).
 - Every new user action gets a `CommandID` in `internal/app/commands.go`, a handler in `Shell.dispatch`, and a row in `docs/shortcuts.md` (`TestShortcutsDocMatchesTable`, `TestEveryCommandHasHandler`, `TestPaletteListsEveryCommand`).
@@ -98,7 +98,7 @@ Rulings 2–11 and 13 were observed in both setups. Seen in the container only: 
 | `internal/app/debug_actions.go`, `history.go`, `breakpoints.go`, `app.go`, `commands.go`, `export.go` | modify | replay flag through `startDebug` and `RestartDebug`, replay-aware messages, annotation breakpoints in every sync, `FormatFPControlLine` |
 | `internal/config/config.go`, `config_test.go` | modify | `debug.annotations` |
 | `internal/headless/headless.go` | modify | annotations off for CLI runs |
-| `internal/toolchain/doctor.go`, `doctor_test.go`; `cmd/asm-ide/main.go`, `main_test.go` | modify | rr as an optional tool |
+| `internal/toolchain/doctor.go`, `doctor_test.go`; `cmd/ayra-ide/main.go`, `main_test.go` | modify | rr as an optional tool |
 | `internal/ui/panels/shell.go`, `toolbar.go`, `history.go`, `simd.go` + tests | modify | command handler, replay labels, FP control rows |
 | `scripts/rr-test.sh`, `Makefile` | create/modify | `make rr-test` |
 | `docs/debugging.md` | create | Record and Replay, FP control rows, annotations |
@@ -199,7 +199,7 @@ Rulings 2–11 and 13 were observed in both setups. Seen in the container only: 
 
 **Files:**
 - Create: `internal/app/replay.go`, `internal/app/replay_test.go`, `internal/app/replay_rr_linux_test.go`
-- Modify: `internal/app/debug_actions.go`, `internal/app/history.go`, `internal/app/app.go`, `internal/app/commands.go`, `internal/ui/panels/shell.go`, `internal/ui/panels/toolbar.go`, `internal/ui/panels/history.go`, `internal/ui/panels/history_test.go`, `internal/toolchain/doctor.go`, `internal/toolchain/doctor_test.go`, `cmd/asm-ide/main.go`, `cmd/asm-ide/main_test.go`, `docs/shortcuts.md`, `CHANGELOG.md`
+- Modify: `internal/app/debug_actions.go`, `internal/app/history.go`, `internal/app/app.go`, `internal/app/commands.go`, `internal/ui/panels/shell.go`, `internal/ui/panels/toolbar.go`, `internal/ui/panels/history.go`, `internal/ui/panels/history_test.go`, `internal/toolchain/doctor.go`, `internal/toolchain/doctor_test.go`, `cmd/ayra-ide/main.go`, `cmd/ayra-ide/main_test.go`, `docs/shortcuts.md`, `CHANGELOG.md`
 
 **Interfaces:**
 - Consumes: Task 1's `LaunchSpec.ReplayTrace`, `RecordReplay`, `RecordStatus.AtHistoryEnd`, `ErrReplayEnd`; `toolchain.RunConsole`; the console and `runCancel` handling of `RunBuildAndExec`; `fakeDebugEngine` (`internal/app/app_test.go`).
@@ -259,16 +259,16 @@ Rulings 2–11 and 13 were observed in both setups. Seen in the container only: 
   `internal/app/replay_rr_linux_test.go` (`//go:build linux && rr`, real GAS backend, real `GDBEngine`, real rr):
   - `TestRRRecordAndReplayEndToEnd` (the exit check): `RecordAndReplay` of Task 1's `rrProgram`; when `ProgramRunning`, `SendConsoleInput("abc\n")`; wait for `DebugStopped` with `RecordStatus.Mode == debug.RecordReplay` and no further input sent; `AddWatchpoint("counter", 8, debug.WatchWrite)`; `StepDebug("continue")` three times → the third status starts `End of recording`; `ReverseStepDebug("rcontinue")` → a stop with `Debug.StopReason == "watchpoint-trigger"` and register `R12 == 4` (the length of the line typed during recording). Then `StepDebug("continue")` twice reaches `End of recording` again and the session is still `DebugStopped`.
   `internal/ui/panels/history_test.go`: `TestRecordStatusTextReplay` for the three strings above.
-  `internal/toolchain/doctor_test.go`: extend `TestDoctorOrder` with `rr` last and `Optional`. `cmd/asm-ide/main_test.go`: `TestDoctorOptionalToolDoesNotFail` (a missing optional tool prints the `opt` line and the code stays 0).
-- [ ] **Step 2: Run** `go test -tags novulkan ./internal/app ./internal/ui/panels ./internal/toolchain ./cmd/asm-ide`. Expected: FAIL (undefined `RecordAndReplay`, `CmdRecordReplay`, `Optional`).
+  `internal/toolchain/doctor_test.go`: extend `TestDoctorOrder` with `rr` last and `Optional`. `cmd/ayra-ide/main_test.go`: `TestDoctorOptionalToolDoesNotFail` (a missing optional tool prints the `opt` line and the code stays 0).
+- [ ] **Step 2: Run** `go test -tags novulkan ./internal/app ./internal/ui/panels ./internal/toolchain ./cmd/ayra-ide`. Expected: FAIL (undefined `RecordAndReplay`, `CmdRecordReplay`, `Optional`).
 - [ ] **Step 3: Implement** in the order: `doctor.go` and `runDoctor`; `commands.go` and the `docs/shortcuts.md` row (`| — | — | Record and Replay (rr) | debug.recordReplay |` after the `debug.toggleRecord` row); `replay.go` and the `startDebug` parameter; the `history.go` and `consumeDebugEvents` cases; the three panel changes.
 - [ ] **Step 4: Run** the Step 2 command, `make ci`, then `make rr-test`. Expected: PASS, zero skips.
 - [ ] **Step 5: Commit.**
   ```bash
-  git add internal/app internal/ui/panels internal/toolchain cmd/asm-ide docs/shortcuts.md CHANGELOG.md
+  git add internal/app internal/ui/panels internal/toolchain cmd/ayra-ide docs/shortcuts.md CHANGELOG.md
   git commit -m "feat(app,ui): Record and Replay action on top of rr"
   ```
-  CHANGELOG (Added): `Record and Replay (rr) (debug.recordReplay): records one run of the program with rr and debugs the recording; ←Step, ←Next and ←Cont work from the first to the last instruction with no 200,000-instruction cap, and the same input is replayed without retyping. Needs rr on PATH. asm-ide --doctor lists rr as optional.`
+  CHANGELOG (Added): `Record and Replay (rr) (debug.recordReplay): records one run of the program with rr and debugs the recording; ←Step, ←Next and ←Cont work from the first to the last instruction with no 200,000-instruction cap, and the same input is replayed without retyping. Needs rr on PATH. ayra-ide --doctor lists rr as optional.`
 
 ---
 
@@ -477,7 +477,7 @@ Rulings 2–11 and 13 were observed in both setups. Seen in the container only: 
 
 **Files:**
 - Create: `docs/debugging.md`
-- Modify: `README.md`, `AGENTS.md`, `docs/tech-debt.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`
+- Modify: `README.md`, `AGENTS.md`, `docs/tech-debt.md`, `CHANGELOG.md`, `docs/superpowers/specs/2026-12-20-roadmap-milestones.md`, `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`
 
 **Interfaces:**
 - Consumes: the behaviour delivered by Tasks 1–5 and the rulings above. Produces no code.

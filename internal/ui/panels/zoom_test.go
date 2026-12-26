@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"asm-ide/internal/config"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"

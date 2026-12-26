@@ -9,7 +9,7 @@ import (
 
 // bundledIncludeDir is the directory inside the build directory that holds the
 // bundled include files.
-const bundledIncludeDir = "_asmide_inc"
+const bundledIncludeDir = "_ayra_inc"
 
 //go:embed io64/io64.inc
 var bundledIO64NASM string
@@ -37,7 +37,7 @@ func BundledInclude(name string) (string, bool) {
 }
 
 // materializeBundledIncludes writes the bundled I/O include files into
-// workDir/_asmide_inc so assemblers find them via a trailing -I flag that
+// workDir/_ayra_inc so assemblers find them via a trailing -I flag that
 // user workspace files can shadow, and BuildResult.Cleanup deletes them.
 func materializeBundledIncludes(workDir string) (string, error) {
 	incDir := filepath.Join(workDir, bundledIncludeDir)

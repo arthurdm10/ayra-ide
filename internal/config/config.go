@@ -45,7 +45,7 @@ const (
 	maxRunTimeoutSec         = 120
 	minTabWidth              = 1
 	maxTabWidth              = 16
-	configAppDirName         = "asm-ide"
+	configAppDirName         = "ayra-ide"
 	configFileName           = "config.json"
 	themesSubdirName         = "themes"
 )
@@ -163,7 +163,7 @@ type DebugConfig struct {
 	Annotations bool `json:"annotations"`
 }
 
-// Config is the root persisted user configuration schema for ASM-IDE.
+// Config is the root persisted user configuration schema for Ayra IDE.
 type Config struct {
 	Version int    `json:"version"`
 	Theme   string `json:"theme"`
@@ -376,7 +376,7 @@ func Normalize(cfg Config) Config {
 }
 
 // DefaultPaths resolves the standard per-user config.json path and custom
-// themes directory under os.UserConfigDir()/asm-ide.
+// themes directory under os.UserConfigDir()/ayra-ide.
 func DefaultPaths() (configPath, themesDir string, err error) {
 	baseDir, err := os.UserConfigDir()
 	if err != nil {

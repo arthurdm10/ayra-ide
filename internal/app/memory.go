@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 const defaultMemoryReadLen = 128

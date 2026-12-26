@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/debug"
-	"asm-ide/internal/toolchain"
-	"asm-ide/internal/workspace"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 const defaultSnapshotTimeout = 10 * time.Second
@@ -87,16 +87,16 @@ func RunSnapshot(ctx context.Context, opts SnapshotOptions, deps Deps, stdout, s
 	case err != nil:
 		return usage(stderr, "write snapshot: %v", err)
 	case runErr != nil:
-		_, _ = fmt.Fprintf(stderr, "asm-ide: %v\n", runErr)
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: %v\n", runErr)
 		return exitFailed
 	case snap.Debug.Crash != nil:
-		_, _ = fmt.Fprintf(stderr, "asm-ide: program crashed: %s\n", snap.Debug.Crash.Signal)
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: program crashed: %s\n", snap.Debug.Crash.Signal)
 		return exitFailed
 	}
 	return exitOK
 }
 
-// projectAssembler returns the assembler that the .asmide.json beside path
+// projectAssembler returns the assembler that the .ayra.json beside path
 // selects, or "". A file that cannot be read selects none; opening the folder
 // logs why.
 func projectAssembler(path string) string {
@@ -136,7 +136,7 @@ func capture(ctx context.Context, opts SnapshotOptions, deps Deps) (app.StateSna
 // stdinFile writes data to a temporary file for the debugger to redirect stdin
 // from. The caller removes it.
 func stdinFile(data []byte) (string, error) {
-	f, err := os.CreateTemp("", "asm-ide-stdin-")
+	f, err := os.CreateTemp("", "ayra-ide-stdin-")
 	if err != nil {
 		return "", err
 	}
@@ -225,7 +225,7 @@ func (s session) drive(ctx context.Context, opts SnapshotOptions) (app.StateSnap
 }
 
 // open loads path and selects the assembler, which must happen after the load
-// because a folder's .asmide.json may select another one.
+// because a folder's .ayra.json may select another one.
 func (s session) open(ctx context.Context, path string, kind toolchain.Kind) error {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved

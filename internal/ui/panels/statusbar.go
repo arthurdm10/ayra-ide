@@ -1,11 +1,11 @@
 package panels
 
 import (
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
 	"cmp"
 	"fmt"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"strings"
 
 	"gioui.org/font"

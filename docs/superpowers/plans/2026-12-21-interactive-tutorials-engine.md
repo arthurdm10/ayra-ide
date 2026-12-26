@@ -9,7 +9,7 @@
 
 ## Goal
 
-Teach x86-64 assembly inside ASM-IDE with lessons whose objectives are checked against the learner's real program and real debugger state. A learner opens the Learn tab, starts a lesson, edits and debugs an ordinary project folder with the ordinary tools, and sees objectives tick as the program's behaviour and state match what the lesson asks for.
+Teach x86-64 assembly inside Ayra IDE with lessons whose objectives are checked against the learner's real program and real debugger state. A learner opens the Learn tab, starts a lesson, edits and debugs an ordinary project folder with the ordinary tools, and sees objectives tick as the program's behaviour and state match what the lesson asks for.
 
 Revision 1 built a general engine (33 check kinds, 19 event types, a workspace stash, a headless verifier) and proved it on a three-lesson smoke pack. This revision inverts that: the lessons are written first, and the engine contains only what they use.
 
@@ -25,7 +25,7 @@ Revision 1 built a general engine (33 check kinds, 19 event types, a workspace s
 | 4 | In-memory workspace stash + temp sandbox + drafts in the progress file | A lesson is a normal project folder; Start is Open Folder | Deletes the stash, the temp-dir lifecycle, the drafts map and the special cases in quit and session handling. **Reverses revision 1's confirmed decision 1.** |
 | 5 | Every lesson ships GAS and NASM; syntax switch mid-lesson | A lesson ships the variants it has; the variant is chosen at Start | Mandatory dual syntax doubles authoring and testing forever; mid-lesson switching has no clear semantics. |
 | 6 | `register_value`, `flag_state`, `stack_slot`, `memory_bytes`, `simd_lane` | One `stopped_expr` check in GDB expression syntax | The same syntax as breakpoint conditions (Milestone 9a) and `ASSERT` comments (Milestone 10): one expression language in the IDE. |
-| 7 | Headless verifier with its own GDB engine | Verify is the existing Run Testcases on the lesson's `tests/` directory | `toolchain.RunTestcase` already pipes stdin, enforces timeouts and diffs output; the lesson folder is then gradeable with `asm-ide --grade`. |
+| 7 | Headless verifier with its own GDB engine | Verify is the existing Run Testcases on the lesson's `tests/` directory | `toolchain.RunTestcase` already pipes stdin, enforces timeouts and diffs output; the lesson folder is then gradeable with `ayra-ide --grade`. |
 | 8 | — | New: Run Through This Line + scratchpad template | Cuts "what does this instruction do?" from a full program-build-debug cycle to one keypress. |
 | 9 | — | New: two beginner-mistake lint rules | Names the mistake (ran off the end, `rcx` clobbered by `syscall`) instead of leaving a bare SIGSEGV. |
 | 10 | — | New: C snippets in lesson prose as the spec | Most learners arrive knowing C or Python. Costs no engine work. |
@@ -38,7 +38,7 @@ Also dropped: custom disk packs (deferred, see Deferred), `Ctrl+Alt+T` (the defa
 ## Design Decisions
 
 1. **Content first.** Phase 0 writes the six lessons completely (prose, starter files, solutions, tests) before any engine code. Its exit check runs with tools that exist today.
-2. **A lesson is a project folder.** The working copy lives at `os.UserConfigDir()/asm-ide/lessons/<pack>/<lesson>/<syntax>/` and holds source files, `.asmide.json` and `tests/`. It is materialized from the embedded pack on first Start and never overwritten afterwards. Outline, Go to Definition, breakpoints, Run Testcases and `--grade` work in it because nothing about it is special.
+2. **A lesson is a project folder.** The working copy lives at `os.UserConfigDir()/ayra-ide/lessons/<pack>/<lesson>/<syntax>/` and holds source files, `.ayra.json` and `tests/`. It is materialized from the embedded pack on first Start and never overwritten afterwards. Outline, Go to Definition, breakpoints, Run Testcases and `--grade` work in it because nothing about it is special.
 3. **The active lesson is derived from the workspace root.** When the open folder is a lesson folder, the Learn tab shows that lesson. `session.json` already reopens the last folder on launch, so a lesson resumes after a restart with no extra state.
 4. **Outcomes over gestures.** Objectives check what the program does and what state it reaches. The only gesture checks are the two a first debugging session needs.
 5. **Predict, then observe.** Prediction prompts are objectives. They complete when the debugger reveals the answer, right or wrong; correctness is shown and recorded, not required.
@@ -74,7 +74,7 @@ Authoring conventions:
 * **Bug hunts over tours.** A broken program plus failing tests teaches the debugger better than "click Step three times".
 * **`ASSERT` comments are welcome in starter files** (`; ASSERT $rax == 42`). They make a starter program self-checking during a debug session with no lesson-engine code. Lesson markers (`; @loop`) cannot collide with them: an annotation must start with an upper-case `WATCH`, `ASSERT` or `LOG`.
 
-**Exit check for Phase 0:** for every lesson, `asm-ide --grade --tests <lesson>/tests <lesson>/solution` passes and the same command on the starter files fails; and every lesson lists at least one source with every field filled. No new Go code is needed to run it.
+**Exit check for Phase 0:** for every lesson, `ayra-ide --grade --tests <lesson>/tests <lesson>/solution` passes and the same command on the starter files fails; and every lesson lists at least one source with every field filled. No new Go code is needed to run it.
 
 **Phase 0 result (2026-12-22).** The six lessons are in `internal/tutorial/builtin/first-steps/`: 37 steps, about 8,900 words, 41 objectives (19 predictions, 6 test runs, 5 expression stops, 5 source checks, 4 line stops, 1 breakpoint, 1 build). Every solution passes its tests and every starter fails them, and every prediction and expression was replayed in GDB 18.1 against the lesson files. None has been tried in the IDE, because the engine does not exist yet. What writing them showed:
 
@@ -97,7 +97,7 @@ internal/tutorial/builtin/first-steps/
     steps/01-compare.md             # prose with fenced code blocks
     gas/                            # one directory per variant the lesson ships
       main.s
-      .asmide.json
+      .ayra.json
       tests/max.in  tests/max.out  tests/max.exit
       solution/main.s
 ```
@@ -284,7 +284,7 @@ Boundary compliance (`AGENTS.md`):
 
 * `internal/tutorial` imports no `gioui.org` or `gvcode`, and neither `internal/toolchain` nor `internal/debug`: the evaluator takes plain values (build ok, test totals, breakpoint lines, stop line, expression results) from the controller.
 * Materializing a lesson folder, loading packs and saving progress run in `c.wg` goroutines with `context.Context` timeouts.
-* No new engine wiring in `cmd/asm-ide/main.go`; `headless.Deps` is unchanged.
+* No new engine wiring in `cmd/ayra-ide/main.go`; `headless.Deps` is unchanged.
 
 ---
 
@@ -293,7 +293,7 @@ Boundary compliance (`AGENTS.md`):
 ### 1. `internal/tutorial` (new, pure Go)
 
 * `schema.go` — the types above and `Check`.
-* `loader.go` — `LoadEmbedded() ([]Pack, []Lesson, error)` from `//go:embed all:builtin` (the `all:` prefix keeps `.asmide.json`; `**` is not a recursive pattern in `embed`), plus the load-time validation.
+* `loader.go` — `LoadEmbedded() ([]Pack, []Lesson, error)` from `//go:embed all:builtin` (the `all:` prefix keeps `.ayra.json`; `**` is not a recursive pattern in `embed`), plus the load-time validation.
 * `anchor.go` — `Resolve(a Anchor, src string) (line int, ok bool)`: marker inside a `lang.TokenComment` token, else label via `lang.ExtractOutline`, else the clamped line. A label on a line of its own resolves to the next line that holds an instruction, as GDB's `break label` does, so a learner adding a comment under the label does not move the anchor.
 * `evaluator.go` — `Evaluate(step Step, in Inputs, passed map[string]bool) (newlyPassed []string)`; pure, table-testable. `Inputs` carries the values listed under Architecture.
 * `materialize.go` — `Materialize(pack, lesson, syntax, dir)`: writes the variant's files into a sibling temp directory and renames it into place; a no-op when `dir` exists. `Reset(…)` replaces `dir` the same way.
@@ -374,7 +374,7 @@ Each phase is shippable on its own. Phase 1 does not depend on Phase 0.
    * `anchor_test.go`: marker (ignoring the same text in code and strings), label in GAS and NASM, offset, fallback line, all after simulated line insertions.
    * `evaluator_test.go`: table-driven, every check kind, latching, optional objectives, history stops ignored, prediction answered / unanswered / wrong.
    * `progress_test.go`: atomic round trip, corrupt and oversized file recovery.
-   * `links_test.go`: `TestLessonLinks` requests every source URL and archived URL and fails on one that no longer resolves. It needs the network, so it is skipped unless `ASMIDE_CHECK_LINKS=1`; `make check-links` sets that and is not part of `make ci`.
+   * `links_test.go`: `TestLessonLinks` requests every source URL and archived URL and fails on one that no longer resolves. It needs the network, so it is skipped unless `AYRA_CHECK_LINKS=1`; `make check-links` sets that and is not part of `make ci`.
    * `builtin_linux_test.go`: **every built-in lesson's solution passes its own `source_uses` checks and its `tests/`; every starter fails at least one.** This is the test that keeps lesson content honest.
 2. **`internal/app`**
    * `tutorial_test.go`: `StartLesson` materializes once and never overwrites learner edits; a folder load finishing after `StartLesson` does not replace the lesson (the `wsGen` guard); dirty tabs trigger the standard prompt; objectives pass on build, test, breakpoint and stop triggers with the fake engine; `LessonReset` restores the starter files; `-race` clean.

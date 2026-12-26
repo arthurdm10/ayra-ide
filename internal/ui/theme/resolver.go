@@ -11,8 +11,8 @@ import (
 	gvcolor "github.com/oligo/gvcode/color"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // Token scope names shared between the x86-64 syntax mapper and gvcode color schemes.

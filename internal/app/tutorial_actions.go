@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"asm-ide/internal/tutorial"
+	"github.com/arthurdm10/ayra-ide/internal/tutorial"
 )
 
 // TestRun summarizes the most recent Run Testcases batch in the active workspace.

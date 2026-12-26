@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"asm-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"

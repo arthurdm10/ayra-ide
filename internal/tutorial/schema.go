@@ -114,8 +114,8 @@ type Check struct {
 // Variant holds one assembler dialect's starter and solution files.
 type Variant struct {
 	Syntax    string            // "gas" or "nasm"
-	EntryFile string            // from the variant's .asmide.json
-	Files     map[string][]byte // starter files, .asmide.json and tests/ included, solution/ excluded
+	EntryFile string            // from the variant's .ayra.json
+	Files     map[string][]byte // starter files, .ayra.json and tests/ included, solution/ excluded
 	Solution  map[string][]byte // files under solution/, relative to it
 	Steps     []Step            // the lesson's steps, worded for this syntax
 	Sources   []Source          // the lesson's sources, plus those of this syntax

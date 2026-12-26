@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.5, Gio v0.10.3, gvcode v0.8.2, GNU GDB 12–18 (MI3), GNU `as` + `ld`, NASM 2.16+.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Gates" (`gvcode inlay spike` line 77, `AVX instructions under record full` line 80) and "Milestone 8: History, Reverse Stepping & Deep Inspection" (lines 162–170). Architecture: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`.
+**Spec:** `docs/superpowers/specs/2026-12-20-roadmap-milestones.md` → "Gates" (`gvcode inlay spike` line 77, `AVX instructions under record full` line 80) and "Milestone 8: History, Reverse Stepping & Deep Inspection" (lines 162–170). Architecture: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`.
 
 ---
 
@@ -753,7 +753,7 @@ import (
 	"strings"
 	"testing"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestStopHistoryRingBufferAndInlays(t *testing.T) {
@@ -945,7 +945,7 @@ import (
 	"fmt"
 	"strings"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 const maxStopHistory = 256
@@ -1337,8 +1337,8 @@ package panels
 import (
 	"testing"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/ui/theme"
 )
 
 func TestCoverageGutterAndHistoryInlays(t *testing.T) {
@@ -1439,7 +1439,7 @@ import (
 	"fmt"
 	"image"
 
-	uitheme "asm-ide/internal/ui/theme"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
@@ -1542,8 +1542,8 @@ import (
 	"image"
 	"strings"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -1727,8 +1727,8 @@ package panels
 import (
 	"testing"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestVMMapFormattingAndTab(t *testing.T) {
@@ -1932,9 +1932,9 @@ package panels
 import (
 	"fmt"
 
-	"asm-ide/internal/app"
-	"asm-ide/internal/config"
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -2057,7 +2057,7 @@ import (
 	"slices"
 	"testing"
 
-	"asm-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 )
 
 func TestMatchRegPointers(t *testing.T) {
@@ -2091,7 +2091,7 @@ package panels
 import (
 	"testing"
 
-	"asm-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 )
 
 func TestHistoryTabAndReverseCommands(t *testing.T) {

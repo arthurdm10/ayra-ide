@@ -1,8 +1,8 @@
-# ASM-IDE — V1 Architecture & Project Structure Design
+# Ayra IDE — V1 Architecture & Project Structure Design
 
 **Date:** 2026-12-20  
 **Status:** Approved for Spec Review  
-**Module:** `asm-ide` (Go 1.27+, Gio `gioui.org`, `gvcode`)  
+**Module:** `github.com/arthurdm10/ayra-ide` (Go 1.27+, Gio `gioui.org`, `gvcode`)  
 **Target OS (V1):** Linux x86-64 (ELF64, GNU `as` + `nasm` + `ld`, GDB/MI3), structured with clean interfaces for future Windows (PE64/MASM) and macOS (Mach-O/LLDB) backends.
 
 ---
@@ -16,8 +16,8 @@
    * Instant live theme switching across built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`) plus user-defined JSON themes and per-token color overrides.
    * **Per-section typography:** Independent `family`, `size`, and `line_height` settings for each of the 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), plus global `ui_scale` and configurable keyboard focus rings.
    * Full keyboard navigation and shortcuts for all core workflows.
-4. **Folder Workspace + Multi-Tab Editing:** Open folders, browse/create/rename/save `.s`/`.asm`/`.inc` files, track dirty state per tab, and support optional per-project `.asmide.json` overrides.
-5. **Pragmatic Modular Architecture:** Clean domain packages in `internal/` with zero Gio imports in headless engines, small interfaces at OS/backend boundaries, and manual constructor wiring in `cmd/asm-ide/main.go`.
+4. **Folder Workspace + Multi-Tab Editing:** Open folders, browse/create/rename/save `.s`/`.asm`/`.inc` files, track dirty state per tab, and support optional per-project `.ayra.json` overrides.
+5. **Pragmatic Modular Architecture:** Clean domain packages in `internal/` with zero Gio imports in headless engines, small interfaces at OS/backend boundaries, and manual constructor wiring in `cmd/ayra-ide/main.go`.
 
 ### Explicitly Out of Scope for V1
 Where each item lands is recorded in the [roadmap](2026-12-20-roadmap-milestones.md).
@@ -32,18 +32,18 @@ Where each item lands is recorded in the [roadmap](2026-12-20-roadmap-milestones
 ## 2. Repository & Package Structure
 
 ```text
-asm-ide/
+ayra-ide/
 ├── cmd/
-│   └── asm-ide/
+│   └── ayra-ide/
 │       └── main.go                 # CLI flags, config load, manual DI wiring, Gio app.Main()
 ├── internal/
 │   ├── config/                     # User settings, themes, per-section fonts, accessibility config
 │   │   ├── config.go               # Config schema, defaults, atomic JSON load/save
 │   │   ├── theme.go                # Built-in palettes, custom theme JSON loader, override merger
 │   │   └── config_test.go
-│   ├── workspace/                  # Folder tree, open tabs, file ops, .asmide.json project config
+│   ├── workspace/                  # Folder tree, open tabs, file ops, .ayra.json project config
 │   │   ├── workspace.go            # Store, Node tree, Document tabs, dirty tracking, atomic save
-│   │   ├── project.go              # Optional .asmide.json schema & loader
+│   │   ├── project.go              # Optional .ayra.json schema & loader
 │   │   └── workspace_test.go
 │   ├── lang/                       # x86-64 language intelligence (dialect-aware, pure Go)
 │   │   ├── tokenizer.go            # Intel & AT&T x86-64 syntax tokenizer
@@ -99,7 +99,7 @@ asm-ide/
 ├── docs/
 │   └── superpowers/
 │       └── specs/
-│           └── 2026-12-20-asm-ide-architecture-design.md
+│           └── 2026-12-20-ayra-ide-architecture-design.md
 ├── .gitignore
 ├── .golangci.yml
 ├── Makefile
@@ -112,16 +112,16 @@ asm-ide/
 1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
 2. **`internal/app`** imports only the headless core packages and accepts an `invalidate func()` callback so it stays testable without a Gio window.
 3. **`internal/ui/...`** imports `internal/app`, `internal/config`, and domain value types (`lang`, `toolchain`, `debug`, `workspace`), never executing shell commands or file I/O directly.
-4. **`cmd/asm-ide/main.go`** performs all constructor wiring manually (no DI framework).
+4. **`cmd/ayra-ide/main.go`** performs all constructor wiring manually (no DI framework).
 
 ---
 
 ## 3. Configuration, Accessibility & Per-Section Typography
 
 ### File Locations
-* **User config:** `$XDG_CONFIG_HOME/asm-ide/config.json` (fallback: `~/.config/asm-ide/config.json`).
-* **Custom user themes:** `$XDG_CONFIG_HOME/asm-ide/themes/*.json`.
-* **Optional workspace overrides:** `<workspace-root>/.asmide.json` (assembler choice, entry file, custom assembler/linker flags).
+* **User config:** `$XDG_CONFIG_HOME/ayra-ide/config.json` (fallback: `~/.config/ayra-ide/config.json`).
+* **Custom user themes:** `$XDG_CONFIG_HOME/ayra-ide/themes/*.json`.
+* **Optional workspace overrides:** `<workspace-root>/.ayra.json` (assembler choice, entry file, custom assembler/linker flags).
 
 ### Config Schema (`internal/config`)
 ```json
@@ -164,7 +164,7 @@ asm-ide/
 * Invalid or missing fields in `config.json` merge cleanly onto built-in defaults (never crashing startup).
 
 ### Theme Resolution & Overrides
-1. Resolve base palette by name from built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`) or `~/.config/asm-ide/themes/<name>.json`.
+1. Resolve base palette by name from built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`) or `~/.config/ayra-ide/themes/<name>.json`.
 2. If `accessibility.high_contrast` is `true` and the selected theme is not already high-contrast, automatically select `high-contrast-dark` (for dark themes) or `high-contrast-light` (for light themes) unless explicitly overridden.
 3. Apply each valid `#RRGGBB` / `#RRGGBBAA` key from `theme_overrides` onto the palette (valid keys: `bg`, `panel_bg`, `header_bg`, `editor_bg`, `selection_bg`, `active_line_bg`, `border`, `text`, `text_muted`, `line_num`, `accent`, `success`, `warning`, `danger`, `reg_changed`, `flag_on_bg`, `flag_on_fg`, `flag_off_bg`, `flag_off_fg`, `active_rip_bg`, `breakpoint_dot`, `focus_ring`, `mnemonic`, `register`, `directive`, `label`, `number`, `string`, `comment`).
 
@@ -287,7 +287,7 @@ The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-1
 ### Verification & Tests
 * **Headless unit tests (`go test -tags novulkan ./...`):**
   * `internal/config`: defaults, round-trip JSON, partial `theme_overrides`, high-contrast fallback, clamping of font sizes & `ui_scale`, corrupted JSON recovery.
-  * `internal/workspace`: tree scanning, tab open/switch/dirty/close, atomic file save, `.asmide.json` parsing.
+  * `internal/workspace`: tree scanning, tab open/switch/dirty/close, atomic file save, `.ayra.json` parsing.
   * `internal/lang`: Intel & AT&T tokenization offsets, outline extraction, go-to-definition, ISA doc lookup.
   * `internal/toolchain`: diagnostic parser unit tests against real `as`/`nasm`/`ld` error outputs + end-to-end ELF64 build & execution test.
   * `internal/debug`: GDB/MI3 parser unit tests + live integration test verifying breakpoints, `si`/`ni`/`continue`, register diffs, `RFLAGS` decoding, stack slots, and `ReadMemory`.
@@ -303,6 +303,6 @@ Documentation ships alongside each milestone (single source of truth; no separat
 
 * **Every milestone:** GoDoc package comments (`// Package ...`) and intent-focused comments on all exported symbols, plus user-visible updates in `CHANGELOG.md`.
 * **Milestone 1:** `docs/configuration.md` (`config.json`, 7 per-section font settings, `ui_scale`, high-contrast) and `docs/theming.md` (custom theme JSON format and all color token keys).
-* **Milestone 2:** Add `.asmide.json` workspace configuration section to `docs/configuration.md`.
+* **Milestone 2:** Add `.ayra.json` workspace configuration section to `docs/configuration.md`.
 * **Milestones 3a and 6:** `docs/shortcuts.md`, started with the debug keys in Milestone 3a and completed with the full keyboard and accessibility reference in Milestone 6, plus updated `README.md` links.
 

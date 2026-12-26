@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make build → run → step dependable. Replace the blocking GDB calls with an event-driven MI engine that can be interrupted, give the program a real interactive terminal for both Run and Debug, support `file:line` breakpoints in every workspace file, drive it all from one command table bound to debug keys, and prove it with `make ci`, `make gdb-matrix`, and `asm-ide --doctor`.
+**Goal:** Make build → run → step dependable. Replace the blocking GDB calls with an event-driven MI engine that can be interrupted, give the program a real interactive terminal for both Run and Debug, support `file:line` breakpoints in every workspace file, drive it all from one command table bound to debug keys, and prove it with `make ci`, `make gdb-matrix`, and `ayra-ide --doctor`.
 
 **Architecture:**
 - `internal/debug` gets an MI connection with one reader goroutine. The reader routes `N^…` result records to the waiting command by token and queues async records (`*running`, `*stopped`, and the `~`/`@`/`&` streams).
@@ -12,7 +12,7 @@
 
 **Tech Stack:** Go 1.27.5 (`wg.Go`, `t.Context()`, `errors.AsType`, `slices`/`maps`), Gio v0.10.3, gvcode v0.8.2, `golang.org/x/sys/unix` (already in the module graph; promoted to a direct dependency), GNU gdb 12–18 over `--interpreter=mi3`, `as`/`ld`/`gcc`/`nasm`, podman or docker for the GDB matrix. Build and test with `-tags novulkan`.
 
-**Spec:** [`docs/superpowers/specs/2026-12-20-roadmap-milestones.md`](../specs/2026-12-20-roadmap-milestones.md) (Milestone 3a, Research Constraint 1, Gates). Layout names come from [`docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md`](../specs/2026-12-20-asm-ide-architecture-design.md).
+**Spec:** [`docs/superpowers/specs/2026-12-20-roadmap-milestones.md`](../specs/2026-12-20-roadmap-milestones.md) (Milestone 3a, Research Constraint 1, Gates). Layout names come from [`docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`](../specs/2026-12-20-ayra-ide-architecture-design.md).
 
 ## Global Constraints
 
@@ -60,7 +60,7 @@
 | `internal/ui/panels/shell.go` (split) | `Shell`, frame loop, shortcut dispatch |
 | `internal/ui/panels/{toolbar,editor,inspector,console,statusbar}.go` (new, moved) | The per-panel files the spec names |
 | `internal/ui/panels/keymap.go` (new) | Parses `Key` strings into `key.Filter`s |
-| `cmd/asm-ide/main.go` | `flag` parsing and `--doctor` |
+| `cmd/ayra-ide/main.go` | `flag` parsing and `--doctor` |
 | `Makefile`, `scripts/gdb-matrix.sh` (new) | `ci` and `gdb-matrix` targets |
 | `docs/shortcuts.md` (new), `docs/configuration.md`, roadmap, architecture spec, `README.md`, `CHANGELOG.md`, `AGENTS.md` | Docs |
 
@@ -577,11 +577,11 @@ This is the interface change. The engine and the controller change together so t
 
 ---
 
-### Task 8: `asm-ide --doctor`
+### Task 8: `ayra-ide --doctor`
 
 **Files:**
 - Create: `internal/toolchain/doctor.go`, `internal/toolchain/doctor_test.go`
-- Modify: `cmd/asm-ide/main.go`
+- Modify: `cmd/ayra-ide/main.go`
 
 **Interfaces:**
 - Produces:
@@ -605,13 +605,13 @@ This is the interface change. The engine and the controller change together so t
   - The positional path becomes `flag.Arg(0)` and replaces `os.Args[1]`.
 
 - [ ] **Step 1: Write failing tests** in `doctor_test.go`:
-  - `TestCheckToolMissing`: `checkTool(ctx, "asm-ide-no-such-tool", "--version")` → `Err != nil`, `Path == ""`.
+  - `TestCheckToolMissing`: `checkTool(ctx, "ayra-ide-no-such-tool", "--version")` → `Err != nil`, `Path == ""`.
   - `TestCheckToolFound`: `checkTool(ctx, "go", "version")` → `Err == nil` and `Version` has prefix `"go version"`.
   - `TestDoctorOrder`: the names are `as, ld, gcc, gdb, nasm`.
 - [ ] **Step 2:** Run `go test -tags novulkan ./internal/toolchain -run 'Tool|Doctor'`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `make build && ./asm-ide --doctor; echo "exit=$?"`. Expected: 5 `ok` lines and `exit=0`. Then `PATH=/usr/bin/nope ./asm-ide --doctor; echo "exit=$?"` → `MISSING` lines and `exit=1`. No window opens either time.
-- [ ] **Step 5:** Commit with `feat: asm-ide --doctor reports toolchain binaries and versions`.
+- [ ] **Step 4:** Run `make build && ./ayra-ide --doctor; echo "exit=$?"`. Expected: 5 `ok` lines and `exit=0`. Then `PATH=/usr/bin/nope ./ayra-ide --doctor; echo "exit=$?"` → `MISSING` lines and `exit=1`. No window opens either time.
+- [ ] **Step 5:** Commit with `feat: ayra-ide --doctor reports toolchain binaries and versions`.
 
 ---
 
@@ -686,7 +686,7 @@ ci: build vet lint
 
 **Files:**
 - Modify: `CHANGELOG.md`, `README.md` (status section, link to `docs/shortcuts.md`, `--doctor`, `make ci`/`make gdb-matrix`), `docs/configuration.md` (`run_timeout_sec: 0`, Program Input console, NASM note from Task 10)
-- Modify: `docs/superpowers/specs/2026-12-20-asm-ide-architecture-design.md` (file tree: the `internal/app` concern files, `breakpoints.go`, `commands.go`, `internal/debug/mi.go`, `internal/pty/`, `internal/toolchain/doctor.go`, `panels/keymap.go`)
+- Modify: `docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md` (file tree: the `internal/app` concern files, `breakpoints.go`, `commands.go`, `internal/debug/mi.go`, `internal/pty/`, `internal/toolchain/doctor.go`, `panels/keymap.go`)
 - Modify: `AGENTS.md` (add `internal/pty` to the headless list in Boundary Rule 1)
 
 - [ ] **Step 1:** Write the docs. `CHANGELOG.md` `[Unreleased]` covers:
@@ -695,7 +695,7 @@ ci: build vet lint
   - Removed: the stdout/stderr split in Run output (one terminal now).
 - [ ] **Step 2:** Run `make ci`. Expected: exit 0 (the shortcut-doc test guards `docs/shortcuts.md`).
 - [ ] **Step 3: Exit check (manual, keyboard only)**:
-  1. Run `./asm-ide <folder>`, where the folder holds a GAS `_start` program that reads stdin and then loops forever.
+  1. Run `./ayra-ide <folder>`, where the folder holds a GAS `_start` program that reads stdin and then loops forever.
   2. Press `F5`: it stops at `_start`, and the gutter and status show line 1 of code.
   3. Press `F11` twice: the registers update.
   4. Press `F9` on a later line, then `F5`: it runs.

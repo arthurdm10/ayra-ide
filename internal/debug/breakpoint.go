@@ -13,7 +13,7 @@ const (
 	maxTraceText        = 1024
 
 	// traceTag starts every line a trace breakpoint makes GDB print.
-	traceTag = "@asm-ide-trace"
+	traceTag = "@ayra-ide-trace"
 )
 
 // ValidateBreakpoint checks what can be checked without a debugger: text

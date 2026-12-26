@@ -5,9 +5,9 @@ import (
 	"strings"
 	"unicode"
 
-	"asm-ide/internal/config"
-	"asm-ide/internal/ui/components"
-	uitheme "asm-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -50,7 +50,7 @@ func (b *binaryPrompt) message(path string) string {
 		}
 		return r
 	}, path)
-	return "Debugging runs this program with your permissions. ASM-IDE does not sandbox it. Run " + path + "?"
+	return "Debugging runs this program with your permissions. Ayra IDE does not sandbox it. Run " + path + "?"
 }
 
 // Layout paints the scrim and dialog over the whole window. The first frame of
