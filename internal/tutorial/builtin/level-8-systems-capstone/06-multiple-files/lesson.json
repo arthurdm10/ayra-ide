@@ -1,0 +1,178 @@
+{
+  "id": "multiple-files",
+  "title": "A program in several files",
+  "summary": "Move functions into a file of their own, tell the assembler where to look, and guard a file against being included twice.",
+  "difficulty": "advanced",
+  "steps": [
+    {
+      "id": "paste",
+      "title": "One program, two files",
+      "body_file": "steps/01-paste.md",
+      "open_file": "explore.s",
+      "highlights": [
+        {
+          "file": "explore.s",
+          "marker": "@start"
+        }
+      ],
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "rbx",
+          "label": "Predict rbx after the include",
+          "check": {
+            "kind": "predict",
+            "ask_at": {
+              "file": "explore.s",
+              "marker": "@start"
+            },
+            "reveal_at": {
+              "file": "explore.s",
+              "marker": "@after"
+            },
+            "prompt": "What will rbx hold when the program reaches the line after the {{gas:.include}}{{nasm:%include}}?",
+            "answer": "value",
+            "expr": "$rbx",
+            "explain": "rbx is 10. Nothing called twice, and it ran anyway: its lines stand between the two mov instructions, so execution simply runs into them. With a ret at the end, that ret would find no return address on the stack and the program would crash. Put functions where execution cannot fall into them. The first F11 opened twice.inc and the second returned to explore.s.",
+            "wrong_explain": {
+              "5": "No call is needed. The add from the file stands right between the two mov instructions, so it runs on the way and rbx is 10."
+            }
+          }
+        }
+      ],
+      "hints": [
+        "Open lib/twice.inc and read it as if its lines stood where the include is.",
+        "Is there anything that would make the processor skip those lines?"
+      ]
+    },
+    {
+      "id": "path",
+      "title": "Where the assembler looks",
+      "body_file": "steps/02-path.md",
+      "open_file": ".ayra.json",
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "guard",
+      "title": "Including a file twice",
+      "body_file": "steps/03-twice.md",
+      "open_file": "explore.s",
+      "focus_target": "editor",
+      "objectives": []
+    },
+    {
+      "id": "largest",
+      "title": "Split the program",
+      "body_file": "steps/04-largest.md",
+      "open_file": "main.s",
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "moved-total",
+          "label": "total has moved out of main.s",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "jl",
+            "negate": true
+          }
+        },
+        {
+          "id": "moved-largest",
+          "label": "largest has moved out of main.s",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "cmovg",
+            "negate": true
+          }
+        },
+        {
+          "id": "moved-smallest",
+          "label": "smallest has moved out of main.s",
+          "check": {
+            "kind": "source_uses",
+            "mnemonic": "cmovl",
+            "negate": true
+          }
+        },
+        {
+          "id": "tests",
+          "label": "Pass the tests",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "main.s already includes one file, after the exit call. Why there?",
+        "An include guard has three lines: two above the code and one below. The earlier step about including a file twice shows them.",
+        "The third line needs two results at once. Keep the largest in a register that neither the next call nor PRINT_DEC changes, then subtract the smallest from it. The numbers are 64-bit."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Using as: .include",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/Include.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-25",
+      "used_for": "What .include does with the named file.",
+      "syntax": "gas"
+    },
+    {
+      "title": "Using as: .include Search Path",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/I.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-25",
+      "used_for": "The order in which directories are searched.",
+      "syntax": "gas"
+    },
+    {
+      "title": "Using as: .if",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/If.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-25",
+      "used_for": "The .ifndef test of an include guard.",
+      "syntax": "gas"
+    },
+    {
+      "title": "Using as: .global",
+      "author": "Free Software Foundation",
+      "url": "https://sourceware.org/binutils/docs/as/Global.html",
+      "license": "GFDL 1.3",
+      "accessed": "2026-12-25",
+      "used_for": "Making a symbol visible to the linker.",
+      "syntax": "gas"
+    },
+    {
+      "title": "NASM Manual: The Preprocessor",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm05.html",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "%include and the include guard.",
+      "syntax": "nasm"
+    },
+    {
+      "title": "NASM Manual: Running NASM",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm02.html",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "Include search directories.",
+      "syntax": "nasm"
+    },
+    {
+      "title": "NASM Manual: Assembler Directives",
+      "author": "The NASM Authors",
+      "url": "https://www.nasm.us/doc/nasm08.html",
+      "license": "BSD-2-Clause",
+      "accessed": "2026-12-25",
+      "used_for": "global and extern between object files.",
+      "syntax": "nasm"
+    }
+  ]
+}

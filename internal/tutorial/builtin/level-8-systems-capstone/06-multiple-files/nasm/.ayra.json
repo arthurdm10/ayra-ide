@@ -1,0 +1,5 @@
+{
+  "assembler": "nasm",
+  "entry_file": "main.asm",
+  "include_paths": ["lib"]
+}

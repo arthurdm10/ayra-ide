@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -203,6 +204,15 @@ func playLesson(t *testing.T, l tutorial.Lesson, v tutorial.Variant, backends []
 		}
 	}
 
+	// The assembler reads included files from disk, so they have to be saved.
+	for name, data := range v.Solution {
+		if name == v.EntryFile {
+			continue
+		}
+		full := filepath.Join(tutorial.Dir(filepath.Join(dir, "lessons"), l, v.Syntax), filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, data, 0o644))
+	}
 	edit(v.EntryFile, solved[v.EntryFile])
 	ctrl.RunTestcases(string(solved[v.EntryFile]))
 	waitUntil(t, 20*time.Second, "tests run", func() bool {
