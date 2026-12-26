@@ -8,6 +8,7 @@
       "id": "two-registers",
       "title": "One operand, two registers",
       "body_file": "steps/01-two-registers.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -21,6 +22,7 @@
       "id": "unsigned",
       "title": "Quotient and remainder",
       "body_file": "steps/02-unsigned.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -82,6 +84,7 @@
       "id": "signed",
       "title": "Negative numbers",
       "body_file": "steps/03-signed.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -133,7 +136,8 @@
             "prompt": "rdx:rax holds -7 and rcx holds 2. What will rax hold after idiv rcx runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is -3. The exact answer is -3.5, and idiv rounds toward zero. The remainder in rdx is -1, because -3 * 2 - 1 = -7."
+            "explain": "rax is -3. The exact answer is -3.5, and idiv rounds toward zero. The remainder in rdx is -1, because -3 * 2 - 1 = -7.",
+            "wrong_explain": {"-4": "Not quite. -4 is -3.5 rounded down. idiv rounds toward zero instead, so rax is -3 and the remainder in rdx is -1."}
           }
         },
         {

@@ -8,6 +8,7 @@
       "id": "bit-by-bit",
       "title": "Bit by bit",
       "body_file": "steps/01-bit-by-bit.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -29,6 +30,7 @@
       "id": "predict-masks",
       "title": "Predict the masks",
       "body_file": "steps/02-predict-masks.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -113,6 +115,7 @@
       "id": "predict-shifts",
       "title": "Predict the shifts",
       "body_file": "steps/03-predict-shifts.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

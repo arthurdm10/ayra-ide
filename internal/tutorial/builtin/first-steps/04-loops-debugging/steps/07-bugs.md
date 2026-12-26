@@ -30,3 +30,5 @@ continue            run on
 ```
 
 The breakpoint goes on the first instruction after the label. Without a name, info registers shows all the registers. Both stepi and nexti run one instruction, but nexti runs a called function to its end. After continue, the program runs until the next breakpoint.
+
+What you learned: a loop is a label and a conditional jump back to it, such as dec followed by jnz. Breakpoints and F10 let you watch it run, and working out the first and last trips helps you catch a count that is off by one.

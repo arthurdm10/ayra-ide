@@ -29,3 +29,5 @@ The program asks for row 1, column 2, and then for row 2, column 0. Press Run an
 ```
 
 If you get two very large numbers, the load read more than one cell. When all three lines are right, press Run Tests.
+
+What you learned: lea works out an address expression and stores the result without reading memory. That makes it a handy way to add and multiply by small numbers, and it leaves the flags alone.

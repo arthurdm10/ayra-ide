@@ -21,3 +21,5 @@ The program calls split_time with 754 and then with 59. The full output should b
 ```
 
 Press Run Tests to check it.
+
+What you learned: div and idiv divide the pair rdx:rax and leave the quotient in rax and the remainder in rdx. Set rdx first, with zero before div and with cqo before idiv.

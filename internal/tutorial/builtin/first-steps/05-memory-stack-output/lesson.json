@@ -8,6 +8,7 @@
       "id": "sections",
       "title": "Where data lives",
       "body_file": "steps/01-sections.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -25,6 +26,7 @@
       "id": "addresses",
       "title": "An address or its contents",
       "body_file": "steps/02-addresses.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -86,6 +88,7 @@
       "id": "index-size",
       "title": "Indexes and sizes",
       "body_file": "steps/03-index-size.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -133,7 +136,8 @@
             "prompt": "value holds 0x1234. What will its 8 bytes hold, read as one number, after the byte 0xff is stored at value?",
             "answer": "value",
             "expr": "*(long*)&value",
-            "explain": "value is 0x12ff, or 4863. The lowest byte is stored first, so the store replaced 0x34 and left the other seven bytes alone."
+            "explain": "value is 0x12ff, or 4863. The lowest byte is stored first, so the store replaced 0x34 and left the other seven bytes alone.",
+            "wrong_explain": {"255": "Not quite. 255 would mean the store replaced all 8 bytes of value. This mov stores one byte, so only the lowest byte, 34, became ff and value is 0x12ff."}
           }
         }
       ],
@@ -147,6 +151,7 @@
       "id": "push",
       "title": "Push onto the stack",
       "body_file": "steps/04-push.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -184,6 +189,7 @@
       "id": "pop",
       "title": "Pop it back",
       "body_file": "steps/05-pop.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

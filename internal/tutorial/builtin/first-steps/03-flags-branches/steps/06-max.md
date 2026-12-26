@@ -15,3 +15,5 @@ Use the debugger to find out where it goes wrong. If explore.s is still being de
 Fix the program and press Run Tests. The repair is one word.
 
 The test only tries one pair of values, so do a second check yourself. Swap the 23 and the 91 and press Run. The status should still be 91. A program that always picked b would pass the test and fail here. Two equal values would tell you nothing, since the larger and the smaller are then the same number. The broken version gets that case right too.
+
+What you learned: cmp subtracts only to set the flags, and a conditional jump reads them. The same bits need jl or jg when they are signed numbers, and jb or ja when they are unsigned.

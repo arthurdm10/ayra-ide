@@ -15,6 +15,7 @@
       "id": "predict",
       "title": "Step and predict",
       "body_file": "steps/02-predict.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -52,6 +53,7 @@
       "id": "add-sub",
       "title": "Add and subtract",
       "body_file": "steps/03-add-sub.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -113,6 +115,7 @@
       "id": "partial",
       "title": "Write part of a register",
       "body_file": "steps/04-partial.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -141,7 +144,8 @@
             "prompt": "What will rax, all 64 bits of it, hold after mov al, 1 runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 0x1122334455667701. An 8-bit write changes only the lowest byte, so 88 became 01 and the other seven bytes stayed as they were."
+            "explain": "rax is 0x1122334455667701. An 8-bit write changes only the lowest byte, so 88 became 01 and the other seven bytes stayed as they were.",
+            "wrong_explain": {"1": "Not quite. 1 is what rax would hold if this write replaced the whole register. al is only the lowest byte of rax, so 88 became 01 and the other seven bytes stayed: rax is 0x1122334455667701."}
           }
         },
         {
@@ -160,7 +164,8 @@
             "prompt": "What will rax, all 64 bits of it, hold after mov eax, 1 runs?",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 1. The write to eax replaced the low 32 bits with 1, and the processor set the upper 32 bits to zero, so 11223344 is gone."
+            "explain": "rax is 1. The write to eax replaced the low 32 bits with 1, and the processor set the upper 32 bits to zero, so 11223344 is gone.",
+            "wrong_explain": {"0x1122334400000001": "Not quite. That keeps the upper half of rax, as if eax behaved like al. A write to a 32-bit register is different: the processor also sets the upper 32 bits to zero, so rax is 1."}
           }
         }
       ],
@@ -174,6 +179,7 @@
       "id": "wrap",
       "title": "When a result does not fit",
       "body_file": "steps/05-wrap.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

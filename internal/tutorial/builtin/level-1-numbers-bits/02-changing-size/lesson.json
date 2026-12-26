@@ -8,6 +8,7 @@
       "id": "widening",
       "title": "Filling the upper bits",
       "body_file": "steps/01-widening.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -21,6 +22,7 @@
       "id": "zeros",
       "title": "Load a byte, two ways",
       "body_file": "steps/02-zeros.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -82,6 +84,7 @@
       "id": "signs",
       "title": "Keep the sign",
       "body_file": "steps/03-signs.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -133,7 +136,8 @@
             "prompt": "What will the whole of rax hold after movsx eax, {{gas:byte ptr}}{{nasm:byte}} {{gas:[rip + small]}}{{nasm:[rel small]}} runs? Type it in hexadecimal.",
             "answer": "value",
             "expr": "$rax",
-            "explain": "rax is 0xfffffffb, which is 4294967291. eax holds -5, but writing eax cleared the upper half of rax, so the 64-bit value is positive."
+            "explain": "rax is 0xfffffffb, which is 4294967291. eax holds -5, but writing eax cleared the upper half of rax, so the 64-bit value is positive.",
+            "wrong_explain": {"-5": "Not quite. That would be the sign copied into all 64 bits. The destination is eax, so the sign fills eax only, and writing eax clears the upper half of rax: 0xfffffffb, which is 4294967291."}
           }
         },
         {

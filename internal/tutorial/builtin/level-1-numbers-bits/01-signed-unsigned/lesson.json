@@ -8,6 +8,7 @@
       "id": "two-readings",
       "title": "One byte, two numbers",
       "body_file": "steps/01-two-readings.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -21,6 +22,7 @@
       "id": "predict-jumps",
       "title": "Predict both jumps",
       "body_file": "steps/02-predict-jumps.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",
@@ -44,7 +46,8 @@
             },
             "prompt": "al holds 100 and bl holds 200. Will the jl on the next line be taken?",
             "answer": "branch",
-            "explain": "The jump is not taken. Read as signed, the byte 200 is -56, and 100 is not less than -56."
+            "explain": "The jump is not taken. Read as signed, the byte 200 is -56, and 100 is not less than -56.",
+            "wrong_explain": {"taken": "The jump is not taken. 100 is less than 200 only when the bytes are read as unsigned. jl reads them as signed, where the byte in bl is -56, and 100 is not less than -56."}
           }
         },
         {
@@ -72,6 +75,7 @@
       "id": "add-flags",
       "title": "When a sum does not fit",
       "body_file": "steps/03-add-flags.md",
+      "open_file": "explore.s",
       "highlights": [
         {
           "file": "explore.s",

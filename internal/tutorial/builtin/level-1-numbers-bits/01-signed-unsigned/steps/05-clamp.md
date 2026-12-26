@@ -26,3 +26,5 @@ When all four lines are right, the output is:
 ```
 
 Press Run Tests to check it.
+
+What you learned: a register holds bits, and your choice of jump decides whether they are read as signed or unsigned. CF reports that an unsigned result did not fit, and OF reports the same for a signed one.

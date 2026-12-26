@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab in the editor, because the debugger builds whichever file is active. Press F5 to start and F10 to step. As in lesson 2, a paused line has not run yet, and that is when you answer the prompt.
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab in the editor, because the debugger builds whichever file is active. Press F5 to start and F10 to step. As in lesson 2, a paused line has not run yet, and that is when you answer the prompt.
 
 The program begins with two compares:
 

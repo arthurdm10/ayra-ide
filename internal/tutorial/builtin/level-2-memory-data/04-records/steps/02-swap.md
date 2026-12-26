@@ -1,4 +1,4 @@
-Open explore.s from the Files tab, come back to the Learn tab, and keep explore.s as the active tab. The label four marks four bytes, written one by one:
+Click Open explore.s above, or switch to its tab, and keep explore.s as the active tab. The label four marks four bytes, written one by one:
 
 ```asm gas
 .byte 0x12, 0x34, 0x56, 0x78
