@@ -6,6 +6,7 @@
     "01-heap-memory",
     "02-more-arguments",
     "03-buffer-overflow",
-    "04-string-ops"
+    "04-string-ops",
+    "05-capstone-wc"
   ]
 }
