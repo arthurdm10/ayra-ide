@@ -1,0 +1,124 @@
+{
+  "id": "lost-across-call",
+  "title": "Lost across a call",
+  "summary": "Track down two values that go missing, with a build warning, the ABI checker and the stack.",
+  "difficulty": "intermediate",
+  "steps": [
+    {
+      "id": "symptom",
+      "title": "Wrong bars, wrong total",
+      "body_file": "steps/01-symptom.md",
+      "open_file": "main.s",
+      "focus_target": "console",
+      "objectives": [
+        {
+          "id": "built",
+          "label": "Build and run the program",
+          "check": {
+            "kind": "builds"
+          }
+        }
+      ]
+    },
+    {
+      "id": "warning",
+      "title": "Start with the bars",
+      "body_file": "steps/02-warning.md",
+      "focus_target": "console",
+      "objectives": [],
+      "hints": [
+        "Look at the lines that print a correct bar and compare them with the ones that do not. How many marks does each row have?",
+        "syscall changes more registers than rax. The warning lists them. Is one of them doing a job in this loop?",
+        "The counter is in rcx, and syscall overwrites it. Use r9 for the counter instead, in all three lines of print_bar that have rcx."
+      ]
+    },
+    {
+      "id": "checker",
+      "title": "Follow the total",
+      "body_file": "steps/03-checker.md",
+      "highlights": [
+        {
+          "marker": "@row"
+        },
+        {
+          "marker": "@after-row"
+        },
+        {
+          "marker": "@bar"
+        },
+        {
+          "marker": "@ending"
+        }
+      ],
+      "focus_target": "stack",
+      "objectives": [
+        {
+          "id": "over-call",
+          "label": "Step over the call to print_row",
+          "optional": true,
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@after-row"
+            }
+          }
+        },
+        {
+          "id": "inside",
+          "label": "Step into print_row and reach its second call",
+          "optional": true,
+          "check": {
+            "kind": "stopped_at",
+            "anchor": {
+              "marker": "@ending"
+            }
+          }
+        }
+      ],
+      "hints": [
+        "The message gives the name of a register. Find out what _start keeps in it.",
+        "In print_row, the first call returns without a message. Press F10 on the second one and look again.",
+        "print_ending uses rbx to turn the number into a character, and never saves it. _start keeps the total in rbx."
+      ]
+    },
+    {
+      "id": "repair",
+      "title": "Repair the function",
+      "body_file": "steps/04-repair.md",
+      "focus_target": "editor",
+      "objectives": [
+        {
+          "id": "tests",
+          "label": "Run Tests passes for every line of goals",
+          "check": {
+            "kind": "tests_pass"
+          }
+        }
+      ],
+      "hints": [
+        "The table in \"Keeping values across a call\" shows which registers a function may change.",
+        "The function needs a register only for a moment, to work out one character. Any register that it may change and is not using yet will do.",
+        "In print_ending, use rax and al in place of rbx and bl. The mov rax, 1 comes after them, so nothing is lost."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "SYSCALL: Fast System Call (x86 and amd64 instruction reference)",
+      "author": "Félix Cloutier, from the Intel Software Developer's Manual",
+      "url": "https://www.felixcloutier.com/x86/syscall",
+      "archived": "https://web.archive.org/web/20261118121313/https://www.felixcloutier.com/x86/syscall",
+      "license": "All rights reserved (no licence stated)",
+      "accessed": "2026-12-25",
+      "used_for": "What syscall writes to rcx and r11."
+    },
+    {
+      "title": "System V Application Binary Interface, AMD64 Architecture Processor Supplement: Low-Level System Information",
+      "author": "H.J. Lu, Michael Matz, Milind Girkar, Jan Hubička, Andreas Jaeger, Mark Mitchell (eds.)",
+      "url": "https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex",
+      "license": "No overall licence stated; Intel's changes are CC BY 4.0",
+      "accessed": "2026-12-25",
+      "used_for": "Which registers a function must leave as it found them."
+    }
+  ]
+}
