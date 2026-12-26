@@ -92,13 +92,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Continue`, Run to Cursor, reverse execution and GDB console commands clear the shadow stack, so calls made during them are not checked, and the Console says so once.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
 
-## Debugger-fed stdin goes through a terminal
-
-- **Where:** `internal/headless/snapshot.go` (`feed`).
-- **What was done (Milestone 9b, Task 2):** `--headless` and `--grade --dump` type the program's input into the debug session's pseudo-terminal, then send `^D`.
-- **Ceiling:** the kernel cuts lines longer than 4095 bytes, control characters act as keys, and the input is echoed into the console section.
-- **Upgrade path:** an engine option that attaches a pipe as the inferior's stdin.
-
 ## Symbol sizes are estimated from address gaps
 
 - **Where:** `internal/toolchain/sizereport.go`.
@@ -106,12 +99,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** alignment padding is charged to the preceding symbol.
 - **Upgrade path:** honor `st_size` when an assembler sets it reliably.
 
-## Final-state dumps stop at every system call
+## Runs to the exit stop inside GDB at every system call
 
-- **Where:** `internal/headless/snapshot.go` (`drive`, `--until-exit`).
-- **What was done (Milestone 9b, Task 2):** the run repeats Continue until Syscall until it reaches `exit` / `exit_group`.
-- **Ceiling:** a program with thousands of system calls takes seconds to tens of seconds and can hit the timeout.
-- **Upgrade path:** an engine method that catches only `exit` and `exit_group`.
+- **Where:** `internal/debug/syscall.go` (`ContinueUntilExit`, `catchExits`), used by `--until-exit` and `--dump`.
+- **What was done (Milestone 9b):** GDB catches only the exit calls, but it still halts the program at each system call to look at its number.
+- **Ceiling:** about 20 µs per call. A program that made 500,000 of them took 9.5 s, close to the 10 s default of `--headless` and past the 5 s default of `--grade`.
+- **Upgrade path:** none known in GDB itself. A seccomp filter installed by the launcher script, which stops the program only for the exit calls, is untested.
 
 ## Replay parking can be missed or misplaced
 

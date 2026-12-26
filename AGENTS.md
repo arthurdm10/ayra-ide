@@ -80,8 +80,8 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
   - `docs/binary-analysis.md` — static disassembly, navigation, cross-references, search, control-flow graph and Debug Binary
-  - `docs/debugging.md` — Record and Replay (rr), FP control decoders, and source annotations
-  - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--doctor`, JSON schemas, and limits
+  - `docs/debugging.md` — trace table, Record and Replay (rr), FP control decoders, and source annotations
+  - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad
 - **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.
 - **Changelog (`CHANGELOG.md`):** Record user-visible changes under `[Unreleased]` using Keep a Changelog format.

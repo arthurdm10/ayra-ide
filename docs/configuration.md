@@ -21,10 +21,13 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` is optional an
 {
   "version": 1,
   "theme": "tokyo-night",
+  "keymap_preset": "vscode",
   "accessibility": {
     "ui_scale": 1,
     "focus_ring_width_dp": 2,
-    "high_contrast": false
+    "high_contrast": false,
+    "reduce_motion": false,
+    "dim_unfocused": false
   },
   "fonts": {
     "menu": {
@@ -252,11 +255,12 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 * **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
   * Breakpoints inside `%include` files need NASM 2.16 or newer. With NASM 2.15 (for example Ubuntu 22.04's package) the debugger cannot find included files. Breakpoints in the main `.asm` file work, because the IDE corrects the debug information that 2.15 writes: it records the program as 0 bytes long, and GDB would ignore its line numbers.
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
-* **Starter templates:** 4 built-in Linux x86-64 templates are available from the Explorer sidebar's **+File** prompt (`Tpl:` selector):
+* **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **+File** prompt (`Tpl:` selector):
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
   * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
   * `nasm-main` (**NASM `main` (libc)**) — `nasm` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.asm`).
+  * `gas-scratch` (**GAS scratchpad**) and `nasm-scratch` (**NASM scratchpad**) — a marked area for instructions above an `exit(0)` stub (default files `scratch.s` and `scratch.asm`). **New Scratchpad** opens the same text in a scratch tab; see [Tutorials](tutorials.md#run-through-this-line-and-the-scratchpad).
   * *Note:* When creating a libc (`main`) file inside a workspace folder, set `"link_libc": true` in `.ayra.json` so workspace builds link with `gcc -no-pie -g`.
 
 ### Bundled I/O Includes (`io64.inc` / `io64.s`)
@@ -291,7 +295,7 @@ ayra-ide [folder|file]
 ```
 
 * **`ayra-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.ayra.json` if configured.
-* **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`.
+* **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`. An ELF file is disassembled instead, and no folder is opened; see [Binary analysis](binary-analysis.md#what-is-listed).
 * **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 
 **Close Folder** in the Command Palette closes the workspace and clears these fields, so the next launch starts with the scratch tab.

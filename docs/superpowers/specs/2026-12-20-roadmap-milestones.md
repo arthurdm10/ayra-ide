@@ -1,4 +1,4 @@
-# Ayra IDE — Milestone Roadmap (Milestones 3–14)
+# Ayra IDE — Milestone Roadmap (Milestones 3–24)
 
 **Date:** 2026-12-20 (restructured after Milestone 2)  
 **Baseline:** Milestones 1–2 complete (`7720d73`): modular Go 1.27.5 + Gio foundation, config/themes/per-section fonts, live Settings modal, folder workspaces, multi-tab editing, `.ayra.json`, starter templates, resizable splits, Intel/AT&T indicator.  
@@ -32,6 +32,7 @@
 | M11 | Opt-In Grounded AI "Explain" | old M10 |
 | M12 | Windows & macOS Backends | old M11 (minus matrix) |
 | M13 | Interactive Tutorials & Learner Tools | `[new]` |
+| M14–M24 | Binary analysis, trace table, Clang, and the lesson packs | `[new]` |
 | Parked | MCP server; microarchitecture analysis | old M8, old M10 |
 
 ---
@@ -87,7 +88,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 ## V1 — Dependable Debugging, Language Intelligence & Accessibility
 
 ### Milestone 3a: Debug Engine Core & Debug Keys
-*Makes build → run → step dependable before anything is built on top. Covers the research's third demand (a reliable GDB front-end) and is what the first (Milestone 4) stands on. The verification run ships here, not in 3b, because the engine's two gates cannot close without it.*
+**Complete (2026-12-21).** *Makes build → run → step dependable before anything is built on top. Covers the research's third demand (a reliable GDB front-end) and is what the first (Milestone 4) stands on. The verification run ships here, not in 3b, because the engine's two gates cannot close without it.*
 
 * **Prerequisite refactor `[new]`:** split `panels/shell.go` and `app/app.go` (about 1,000 and 1,600 lines) into the per-panel and per-concern files the architecture spec already names, before adding to them.
 * **Event-driven engine (`internal/debug`) `[new]`:** replace the blocking `StepInstruction`/`NextInstruction`/`Continue` calls with commands plus an event stream (`Running`, `Stopped`, `Exited`, `Output`), and add **`Interrupt`**. Today the only way out of a running `Continue` is killing the session.
@@ -251,8 +252,14 @@ Depends only on Milestone 21. Plan: [2026-12-25-remaining-levels.md](../plans/20
 
 ### Milestone 23: NASM lessons `[complete 2026-12-25]`
 Depends only on Milestone 22.
-* **Every lesson for NASM as well:** the learner chooses GAS or NASM above the lesson list. A `nasm/` folder holds the programs, and `nasm.json` lists the words of the shared pages that differ; the loader rejects an entry that no longer matches. A test completes every lesson in the debugger with both assemblers and compares the values it is asked to predict.
+* **Every lesson for NASM as well:** the learner chooses GAS or NASM above the lesson list. A `nasm/` folder holds the programs. Where the wording differs, the shared pages hold both versions side by side in `{{gas:…}}{{nasm:…}}` markers. A test completes every lesson in the debugger with both assemblers and compares the values it is asked to predict.
 * **Two fixes found on the way:** a breakpoint on a line with a NASM `io64` macro stops there, and breakpoints work in programs built with NASM 2.15.
+
+### Milestone 24: Find the Bug, Systems and a Capstone `[complete 2026-12-26]`
+Depends only on Milestones 14, 15 and 23.
+* **An eighth lesson pack:** five programs that build and then go wrong, each solved with the tool that suits it: watchpoints, conditional breakpoints and the trace table, reverse stepping, the ABI checker, and binary analysis.
+* **A ninth lesson pack:** `mmap` and `malloc`, functions with more than six arguments, buffer overflows, string instructions, a small `wc` built in four steps, and a program in several files.
+* **Learn tab navigation:** collapsible packs, a button for each step, Next Lesson, and formatted code, bold text and lists in the pages.
 
 ---
 

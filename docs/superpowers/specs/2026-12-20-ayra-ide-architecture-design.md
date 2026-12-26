@@ -1,7 +1,7 @@
 # Ayra IDE — V1 Architecture & Project Structure Design
 
 **Date:** 2026-12-20  
-**Status:** Approved for Spec Review  
+**Status:** Implemented. This is the design as of its date: for the current file tree, config schema and interfaces, the code and `docs/` are authoritative.  
 **Module:** `github.com/arthurdm10/ayra-ide` (Go 1.27+, Gio `gioui.org`, `gvcode`)  
 **Target OS (V1):** Linux x86-64 (ELF64, GNU `as` + `nasm` + `ld`, GDB/MI3), structured with clean interfaces for future Windows (PE64/MASM) and macOS (Mach-O/LLDB) backends.
 
@@ -13,7 +13,7 @@
 1. **100% Assembly-Focused Native IDE:** Streamline the edit → assemble → step-debug → inspect CPU state workflow without C/C++ IDE bloat.
 2. **Lightweight & Responsive:** Single native Go + Gio binary (~15 MB), GPU-accelerated vector UI, zero blocking work on the Gio frame thread.
 3. **High Accessibility & Deep Customizability:**
-   * Instant live theme switching across built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`) plus user-defined JSON themes and per-token color overrides.
+   * Instant live theme switching across built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `cvd-safe-dark`, `high-contrast-dark`, `high-contrast-light`) plus user-defined JSON themes and per-token color overrides.
    * **Per-section typography:** Independent `family`, `size`, and `line_height` settings for each of the 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), plus global `ui_scale` and configurable keyboard focus rings.
    * Full keyboard navigation and shortcuts for all core workflows.
 4. **Folder Workspace + Multi-Tab Editing:** Open folders, browse/create/rename/save `.s`/`.asm`/`.inc` files, track dirty state per tab, and support optional per-project `.ayra.json` overrides.
@@ -24,7 +24,8 @@ Where each item lands is recorded in the [roadmap](2026-12-20-roadmap-milestones
 
 * **Scheduled after V1:** SIMD (`XMM`/`YMM`/`ZMM`) lane formatting, hardware watchpoints (`DR0–DR3`), and inline register/memory editing (Milestone 7); reverse stepping (Milestone 8, deterministic replay in Milestone 10 (shipped: Record and Replay over rr)); Windows PE64/MASM and macOS Mach-O/LLDB implementations (Milestone 12; the interfaces are ready and Linux ships in V1).
 * **Parked:** `llvm-mca` microarchitecture annotations and an embedded CPU emulator.
-* **Not on the roadmap:** Control Flow Graph (CFG) visualization, static ABI/stack-alignment linting (Milestone 9 checks the ABI at runtime instead), multi-cursor editing, and Git/VCS diff integration.
+* **Shipped later:** Control Flow Graph (CFG) visualization (Milestone 14).
+* **Not on the roadmap:** static ABI/stack-alignment linting (Milestone 9 checks the ABI at runtime instead), multi-cursor editing, and Git/VCS diff integration.
 * Screen-reader bridges (AT-SPI/UIA/NSAccessibility), text-to-speech / self-voicing, and audio cues (accessibility focuses on visual contrast, CVD safety, per-section typography, reduced motion, and full keyboard-only workflows).
 
 ---
@@ -109,7 +110,7 @@ ayra-ide/
 ```
 
 ### Package Dependency Rules
-1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
+1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`, `pty`, `app`, `tutorial`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
 2. **`internal/app`** imports only the headless core packages and accepts an `invalidate func()` callback so it stays testable without a Gio window.
 3. **`internal/ui/...`** imports `internal/app`, `internal/config`, and domain value types (`lang`, `toolchain`, `debug`, `workspace`), never executing shell commands or file I/O directly.
 4. **`cmd/ayra-ide/main.go`** performs all constructor wiring manually (no DI framework).
@@ -159,18 +160,18 @@ ayra-ide/
 
 ### Section Keys & Validation Rules
 * The 7 font sections are fixed and typed in Go (`FontSection`: `SectionMenu`, `SectionWorkspace`, `SectionEditor`, `SectionRegisters`, `SectionStack`, `SectionMemory`, `SectionConsole`) so every panel queries `th.SectionFont(config.SectionRegisters)` with compile-time safety.
-* Effective font size for any section is `clamp(section.Size * accessibility.UIScale, 8.0, 48.0)`.
+* Effective font size for any section is `clamp(section.Size, 8.0, 48.0)`; `ui_scale` scales the whole layout once, through the Gio metric.
 * `ui_scale` is clamped to `[0.75, 2.5]`; `focus_ring_width_dp` is clamped to `[1, 4]`.
 * Invalid or missing fields in `config.json` merge cleanly onto built-in defaults (never crashing startup).
 
 ### Theme Resolution & Overrides
-1. Resolve base palette by name from built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `high-contrast-dark`, `high-contrast-light`) or `~/.config/ayra-ide/themes/<name>.json`.
+1. Resolve base palette by name from built-in presets (`tokyo-night`, `gruvbox-dark`, `paper-light`, `cvd-safe-dark`, `high-contrast-dark`, `high-contrast-light`) or `~/.config/ayra-ide/themes/<name>.json`.
 2. If `accessibility.high_contrast` is `true` and the selected theme is not already high-contrast, automatically select `high-contrast-dark` (for dark themes) or `high-contrast-light` (for light themes) unless explicitly overridden.
 3. Apply each valid `#RRGGBB` / `#RRGGBBAA` key from `theme_overrides` onto the palette (valid keys: `bg`, `panel_bg`, `header_bg`, `editor_bg`, `selection_bg`, `active_line_bg`, `border`, `text`, `text_muted`, `line_num`, `accent`, `success`, `warning`, `danger`, `reg_changed`, `flag_on_bg`, `flag_on_fg`, `flag_off_bg`, `flag_off_fg`, `active_rip_bg`, `breakpoint_dot`, `focus_ring`, `mnemonic`, `register`, `directive`, `label`, `number`, `string`, `comment`).
 
 ### System Font Loading (`internal/ui/theme/fonts.go`)
 * Bundles `Go` and `Go Mono` (`gioui.org/font/gofont`) as guaranteed built-in fallbacks.
-* On startup (asynchronously in a goroutine), scans installed Linux fonts via `fc-list : family file` (fallback: walking `/usr/share/fonts` and `~/.local/share/fonts` for `.ttf`/`.otf`) to populate a deduplicated family list for the Settings font picker.
+* On startup (asynchronously in a goroutine), scans installed Linux fonts via `fc-list` (without it, only the bundled fonts are offered) to populate a deduplicated family list for the Settings font picker.
 * Fonts are parsed lazily on first selection using `gioui.org/font/opentype` and cached in the Gio `text.Shaper` font collection. If a configured font file is missing or unreadable, the section falls back cleanly to `Go Mono` (for code/data sections) or `Go` (for menu/workspace) and displays a non-blocking warning badge in Settings.
 
 ---
@@ -181,7 +182,7 @@ ayra-ide/
 
 ```go
 // internal/toolchain
-type Kind string // "gas", "nasm"
+type Kind string // "gas", "nasm", "clang"
 
 type Diagnostic struct {
     File     string
@@ -273,7 +274,7 @@ The milestone list lives in one place: [2026-12-20-roadmap-milestones.md](2026-1
 * **Milestone 2 — Workspace, Multi-Tab Editor, Templates & Resizable Splits:** complete.
 * **Milestone 3a — Debug Engine Core & Debug Keys:** complete.
 * **Milestone 3b — Daily Loop: Diagnostics & Data Safety:** complete (2026-12-21).
-* **Milestones 4–12:** see the roadmap, which also records the research constraints, verification gates, and parked items.
+* **Milestones 4 and later:** see the roadmap, which also records the research constraints, verification gates, and parked items.
 
 ---
 

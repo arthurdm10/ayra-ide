@@ -1,12 +1,13 @@
 # Command Line (No Window)
 
-`ayra-ide` has four modes that never open a window and need no display server. Flags go before the file or directory.
+`ayra-ide` has four modes that build or read programs without opening a window, and [`--doctor`](#--doctor), which checks the tools they need. None needs a display server. Flags go before the file or directory.
 
 ```bash
 ayra-ide --headless --break 12 --mem result prog.asm          # one debug snapshot
 ayra-ide --grade --tests tests/ --format text submissions/    # batch grading
 ayra-ide --size --format text prog.s                          # section and symbol sizes
 ayra-ide --disasm --symbol _start --format text prog.s        # static disassembly
+ayra-ide --doctor                                             # installed tools and versions
 ```
 
 `.asm` and `.nasm` files are built with NASM, everything else with GAS; `--assembler gas|nasm|clang` overrides that. `--headless` also follows the project: without `--assembler`, the `assembler` in the `.ayra.json` beside the file wins over the extension, as in the window, and it is an error if that assembler is not installed. Clang is used only when one of these asks for it.
@@ -125,10 +126,24 @@ A listing stops after 32 MiB of `objdump` output (about 500,000 instructions). I
 
 `path` is `FILE` as given. Each instruction has `addr`, `section`, `bytes` and `text`, and when they apply `label` (the symbol at `addr`), `target` (where a direct jump or call goes), `ref` (the address `objdump` notes for a memory operand) and `symbol` (the name `objdump` or a relocation gives the operand). In an object file every section starts at address 0, and a relocated operand has no `target` or `ref`.
 
+## `--doctor`
+
+Lists the external tools with their paths and versions, one per line. It takes no file and no other flag.
+
+| First word | Meaning |
+| --- | --- |
+| `ok` | Found, and its version command works |
+| `warn` | GDB older than 12, the oldest version tested |
+| `opt` | An optional tool that is not installed: `clang` (the Clang assembler) or `rr` (Record and Replay) |
+| `MISSING` | A required tool that is not on `PATH`: `as`, `ld`, `objdump`, `gcc`, `gdb` or `nasm` |
+| `BROKEN` | Found, but its version command fails; this counts for optional tools too |
+
+The exit status is `1` when a line says `MISSING` or `BROKEN`, and `0` otherwise.
+
 ## Limits
 
 - Under the debugger (`--headless`, `--dump`) stdin is a file, while stdout and stderr are a terminal.
-- `--until-exit` and `--dump` make GDB check every system call, so a program that makes many thousands of them may need a larger `--timeout`.
+- `--until-exit` and `--dump` make GDB check every system call, so a program that makes hundreds of thousands of them may need a larger `--timeout`.
 - An exit through `int 0x80` is caught too, but `console` names the call by its 64-bit number (`write` for 32-bit `exit`).
 - Stdout and stderr are each capped at 1 MiB; the console keeps the last 400 lines.
 - A memory dump is at most 4096 bytes.
