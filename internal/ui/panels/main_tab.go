@@ -78,10 +78,11 @@ func (s *Shell) showSource() {
 }
 
 // syncMainTab brings the source to the front when the user navigated to a place
-// in it, opened a file from a lesson, or reached a lesson step about it. The
+// in it, opened the solution of a lesson, or reached a lesson step about it. The
 // active source tab says none of these: a debug stop in another file changes it
 // too. A step about the disassembly moves that to the main panel, in front.
 func (s *Shell) syncMainTab(snap app.StateSnapshot) {
+	defer func() { s.explorer.learn.sourceHidden = s.disasmFront }()
 	if snap.Reveal.Seq != s.seenReveal {
 		s.seenReveal = snap.Reveal.Seq
 		s.showSource()
