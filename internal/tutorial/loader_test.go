@@ -360,6 +360,77 @@ func minimalPackFS() fstest.MapFS {
 	}
 }
 
+// predictPackFS is nasmPackFS with one predict objective whose step also sets
+// every optional field that names a file or takes markers.
+func predictPackFS(stepFields, checkFields string) fstest.MapFS {
+	fsys := nasmPackFS()
+	const lesson = "builtin/demo/01-hello/lesson.json"
+	fsys[lesson] = &fstest.MapFile{Data: []byte(strings.NewReplacer(
+		`"body_file": "steps/01.md",`, `"body_file": "steps/01.md",`+stepFields,
+		`{"kind": "builds"}`, `{"kind":"predict","prompt":"P","explain":"E","ask_at":{"marker":"@here"},`+checkFields+`}`,
+	).Replace(string(fsys[lesson].Data)))}
+	return fsys
+}
+
+func TestLoadAcceptsFocusTargets(t *testing.T) {
+	for _, target := range []string{"editor", "registers", "stack", "memory", "console", "simd", "watch", "trace", "disasm"} {
+		_, _, err := load(predictPackFS(`"focus_target":"`+target+`",`, `"answer":"branch"`))
+		assert.NoError(t, err, target)
+	}
+}
+
+func TestLoadRendersOpenFileAndWrongExplain(t *testing.T) {
+	_, lessons, err := load(predictPackFS(`"open_file":"main.s",`,
+		`"answer":"value","expr":"$rax","wrong_explain":{" 0x10 ":"See main.s, {{gas:GAS}}{{nasm:NASM}}.","-1":"minus"}`))
+	require.NoError(t, err)
+	gas, nasm := lessons[0].Variants[0].Steps[0], lessons[0].Variants[1].Steps[0]
+	assert.Equal(t, "main.s", gas.OpenFile)
+	assert.Equal(t, "main.asm", nasm.OpenFile)
+
+	// Keys are what ParseAnswer gives for a learner's input.
+	c := gas.Objectives[0].Check
+	for input, want := range map[string]string{"16": "See main.s, GAS.", "0xffffffffffffffff": "minus"} {
+		answer, err := ParseAnswer(c, input)
+		require.NoError(t, err)
+		assert.Equal(t, want, ExplainPrediction(c, answer, false), input)
+	}
+	assert.Equal(t, "See main.asm, NASM.", nasm.Objectives[0].Check.WrongExplain["16"])
+}
+
+func TestLoadRejectsStepAndCheckFields(t *testing.T) {
+	const value = `"answer":"value","expr":"$rax","wrong_explain":`
+	cases := []struct {
+		name, step, check, want string
+	}{
+		{"unknown focus_target", `"focus_target":"heap",`, `"answer":"branch"`, "focus_target"},
+		{"missing open_file", `"open_file":"nope.s",`, `"answer":"branch"`, "open_file"},
+		{"open_file traversal", `"open_file":"../main.s",`, `"answer":"branch"`, "open_file"},
+		{"bad value key", "", value + `{"ten":"x"}`, "wrong_explain"},
+		{"bad branch key", "", `"answer":"branch","wrong_explain":{"yes":"x"}`, "wrong_explain"},
+		{"keys collide", "", value + `{"16":"x","0x10":"y"}`, "wrong_explain"},
+		{"stray braces", "", value + `{"1":"a }} b"}`, "stray braces"},
+		{"empty for one syntax", "", value + `{"1":"{{gas:x}}{{nasm:}}"}`, "no text for nasm"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := load(predictPackFS(tc.step, tc.check))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "lesson.json")
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+
+	t.Run("wrong_explain on another kind", func(t *testing.T) {
+		fsys := minimalPackFS()
+		const lesson = "builtin/demo/01-hello/lesson.json"
+		fsys[lesson] = &fstest.MapFile{Data: []byte(strings.Replace(string(fsys[lesson].Data),
+			`{"kind": "builds"}`, `{"kind":"builds","wrong_explain":{"1":"x"}}`, 1))}
+		_, _, err := load(fsys)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "wrong_explain")
+	})
+}
+
 func TestLoadRejects(t *testing.T) {
 	cloneFS := func() fstest.MapFS {
 		src := minimalPackFS()
