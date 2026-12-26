@@ -1,6 +1,8 @@
 The rest of explore.s copies the same five letters to again, with a loop. Set breakpoints on the lines tagged @count and @done, and press F5 until you are on @count. Answer the question there.
 
-Stay on @count and compare the two in the Disasm tab. The copy with rep is one line, and the loop is six lines from its first mov to the jne. With a longer text, the CPU would run more instructions in the loop, and still one rep movsb.
+Stay on @count and compare the two in the Disasm tab (the Disassembly tab if you moved it to the main panel). The copy is above the current line, so scroll up to the line that starts with rep movs. It is one line, and the loop is six lines from its first mov to the jne. With a longer text, the CPU would run more instructions in the loop, and still one rep movsb.
+
+Then press F5 to go on to @done and see the answer.
 
 One instruction does not mean one step of work. rep movsb still has every byte to move, and how fast it does that depends on the CPU and on the length. What you save for certain is lines to write and get wrong.
 
