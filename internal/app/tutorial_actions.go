@@ -69,6 +69,22 @@ type LessonView struct {
 	Predicted      int
 	PredictedRight int
 	Prediction     *PredictionView // Task 9
+	// Completed reports whether every step of the lesson has been passed.
+	Completed bool
+	// NextLesson is the next lesson in catalog order, nil after the last one.
+	NextLesson *LessonLink
+	// OpenFile is the file the step works in, "" when it needs none beyond the entry file.
+	OpenFile string
+	// HasTestObjective reports whether the step has a tests_pass objective.
+	HasTestObjective bool
+}
+
+// LessonLink identifies a lesson that StartLesson can open.
+type LessonLink struct {
+	PackID string
+	ID     string
+	Title  string
+	Syntax string
 }
 
 // ObjectiveView is the rendered state of one step objective.
@@ -255,6 +271,11 @@ func (c *Controller) LessonRevealHint() {
 		return
 	}
 	c.mu.Unlock()
+}
+
+// LessonOpenFile opens a file of the active lesson and shows it in the editor.
+func (c *Controller) LessonOpenFile(relPath string) {
+	_ = c.OpenFile(relPath)
 }
 
 // LessonShowSolution opens the active lesson variant's solution entry file in a
