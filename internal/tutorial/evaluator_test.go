@@ -199,6 +199,19 @@ func TestFunctionBodyEnds(t *testing.T) {
 	}
 }
 
+// Flags after a section's name do not make it another section.
+func TestFunctionBodySectionFlags(t *testing.T) {
+	for src, assembler := range map[string]string{
+		".section .text,\"ax\",@progbits\nf:\n  nop\n.text\n  hlt\n": "gas",
+		".text\nf:\n  nop\n.section .text, \"ax\"\n  hlt\n":          "gas",
+		"section .text align=16\nf:\n  nop\nsection .text\n  hlt\n":  "nasm",
+	} {
+		in := Inputs{Assembler: assembler, Built: true, BuiltSource: src}
+		assert.True(t, checkPasses(Check{Kind: "source_uses", Mnemonic: "hlt", InLabel: "f"}, in), src)
+		assert.False(t, checkPasses(Check{Kind: "source_uses", Mnemonic: "hlt", InLabel: "f", Negate: true}, in), src)
+	}
+}
+
 func TestFunctionBodyInLessons(t *testing.T) {
 	_, lessons, err := LoadEmbedded()
 	require.NoError(t, err)

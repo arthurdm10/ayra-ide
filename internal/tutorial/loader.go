@@ -430,10 +430,15 @@ func loadVariants(fsys fs.FS, lessonPath, lessonDir string) ([]Variant, error) {
 	return variants, nil
 }
 
-// floatExpr matches an expression that reads a float instead of its bits, such
-// as $xmm0.v2_double[0] or *(double*)&x. The debugger returns integers, so its
-// fraction would be lost.
-var floatExpr = regexp.MustCompile(`\b(v\d+_)?(float|double)\b`)
+var (
+	// floatExpr matches an expression that reads a float instead of its bits,
+	// such as $xmm0.v2_double[0], *(double*)&x or $st0. The debugger returns
+	// integers, so its fraction would be lost.
+	floatExpr = regexp.MustCompile(`\b(v\d+_)?(float|double)\b|\b_Float\d+|\$st[0-7]?\b`)
+	// addressExpr matches a symbol on its own, with or without &. The debugger
+	// returns its address, not what is stored there.
+	addressExpr = regexp.MustCompile(`^\s*&?\s*([A-Za-z_.][\w.$]*)\s*$`)
+)
 
 func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Check) error {
 	if c.InLabel != "" && c.Kind != "source_uses" {
@@ -463,7 +468,7 @@ func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Chec
 			file, src = "solution/"+v.EntryFile, sol
 		}
 		if _, _, ok := functionBody(v.EntryFile, string(src), c.InLabel, v.Syntax); !ok {
-			return fmt.Errorf("%s: %s.in_label: no global label %q in %s/%s/%s", lessonPath, field, c.InLabel, lessonDir, v.Syntax, file)
+			return fmt.Errorf("%s: %s.in_label: no label %q in %s/%s/%s (local and numeric labels do not count)", lessonPath, field, c.InLabel, lessonDir, v.Syntax, file)
 		}
 		return nil
 	case "breakpoint_at", "stopped_at":
@@ -490,6 +495,9 @@ func validateCheck(lessonPath, lessonDir string, v Variant, field string, c Chec
 		case "value", "uint", "float":
 			if strings.TrimSpace(c.Expr) == "" {
 				return fmt.Errorf("%s: %s.expr: required when answer is %q", lessonPath, field, c.Answer)
+			}
+			if m := addressExpr.FindStringSubmatch(c.Expr); m != nil && c.Answer == "float" {
+				return fmt.Errorf("%s: %s.expr: %q is an address; to read the double stored there use *(long*)&%s", lessonPath, field, c.Expr, m[1])
 			}
 			if c.Answer == "float" && floatExpr.MatchString(c.Expr) {
 				return fmt.Errorf("%s: %s.expr: %q must read the bits of the double as an integer, as in $xmm0.v2_int64[0] or *(long*)&total", lessonPath, field, c.Expr)

@@ -443,6 +443,8 @@ func TestLoadChecksInLabel(t *testing.T) {
 	} {
 		assert.ErrorContains(t, loadWith(check, solution), "in_label", check)
 	}
+	assert.ErrorContains(t, loadWith(inSum, "add_up:\n"), `no label "sum"`)
+	assert.ErrorContains(t, loadWith(inSum, "add_up:\n"), "(local and numeric labels do not count)")
 	assert.ErrorContains(t, loadWith(`{"kind":"builds","tolerance":1}`, "sum:\n"), "tolerance")
 }
 
@@ -462,6 +464,11 @@ func TestLoadRejectsStepAndCheckFields(t *testing.T) {
 		{"float without expr", "", `"answer":"float"`, "expr"},
 		{"float lane", "", `"answer":"float","expr":"$xmm0.v2_double[0]"`, "expr"},
 		{"float memory", "", `"answer":"float","expr":"*(double*)&total"`, "expr"},
+		{"x87 register", "", `"answer":"float","expr":"$st0"`, "expr"},
+		{"_Float64 memory", "", `"answer":"float","expr":"*(_Float64*)&total"`, "expr"},
+		{"_Float32 lane", "", `"answer":"float","expr":"(_Float32)$rax"`, "expr"},
+		{"bare symbol", "", `"answer":"float","expr":" total "`, "*(long*)&total"},
+		{"address of a symbol", "", `"answer":"float","expr":"&total"`, "*(long*)&total"},
 		{"bad float key", "", `"answer":"float","expr":"$rax","wrong_explain":{"0,5":"x"}`, "wrong_explain"},
 		{"float keys collide", "", `"answer":"float","expr":"$rax","wrong_explain":{"0.5":"x",".50":"y"}`, "wrong_explain"},
 		{"tolerance on value", "", `"answer":"value","expr":"$rax","tolerance":1`, "tolerance"},

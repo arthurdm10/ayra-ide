@@ -188,14 +188,21 @@ func functionBody(docID, src, label, assembler string) (start, end int, ok bool)
 			// The outline lists GAS numeric labels such as "1" as global ones.
 			if sym.Kind == lang.SymbolLabel && sym.Name == label && (label[0] < '0' || label[0] > '9') {
 				start, ok = sym.End, true
-				section = cmp.Or(sym.Section, ".text")
+				section = cmp.Or(sectionName(sym.Section), ".text")
 			}
 		case sym.Kind == lang.SymbolLabel && functions[sym.Name],
-			sym.Kind == lang.SymbolSection && sym.Name != section:
+			sym.Kind == lang.SymbolSection && sectionName(sym.Name) != section:
 			return start, sym.Start, true
 		}
 	}
 	return start, math.MaxInt, ok
+}
+
+// sectionName drops the flags that GAS allows after a section's name, as in
+// .text,"ax",@progbits.
+func sectionName(s string) string {
+	name, _, _ := strings.Cut(s, ",")
+	return strings.TrimSpace(name)
 }
 
 // sourceUsesMnemonic reports whether an instruction in the rune range
