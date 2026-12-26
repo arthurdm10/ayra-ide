@@ -137,11 +137,22 @@ type Variant struct {
 	Sources   []Source          // the lesson's sources, plus those of this syntax
 }
 
+// InlineSpan is a run of prose in one style.
+type InlineSpan struct {
+	Text   string
+	Code   bool
+	Bold   bool
+	Bullet bool // the marker of a list item, set only on the first span
+}
+
 // Block is one rendered unit of a step body: either a prose paragraph or a
 // fenced code block.
 type Block struct {
 	Code bool
 	Text string
+	// Spans is Text cut into its inline styles, and nil for a code block or a
+	// paragraph without markup. A list item starts with a Bullet span.
+	Spans []InlineSpan
 	// Lang is the language a code block's fence names, such as "asm" or "c".
 	// It lets tests find the examples that an assembler should accept.
 	Lang string

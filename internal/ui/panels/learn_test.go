@@ -14,6 +14,7 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -655,4 +656,35 @@ func TestLearnRendersEveryStep(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestProseBlockWrapsInlineStyles(t *testing.T) {
+	ts := newTestShell(t, nil)
+	long := "a_very_long_label_that_can_not_break_anywhere_at_all_in_a_narrow_panel"
+	layoutAt := func(w int, spans ...tutorial.InlineSpan) (layout.Dimensions, []string) {
+		ts.ops.Reset()
+		gtx := newTestLayoutContext(&ts.ops, &ts.router, w, 4000)
+		gtx.Constraints.Min = image.Point{}
+		dims := layoutBodyBlock(gtx, ts.shell.th, tutorial.Block{Spans: spans})
+		ts.router.Frame(&ts.ops)
+		return dims, labels(&ts.router)
+	}
+	mixed := []tutorial.InlineSpan{{Text: "Put it in "}, {Text: "rax", Code: true}, {Text: ", then "}, {Text: "run", Bold: true}, {Text: " it."}}
+
+	wide, words := layoutAt(2000, mixed...)
+	assert.Equal(t, []string{"Put", "it", "in", "rax", ",", "then", "run", "it."}, words)
+	narrow, _ := layoutAt(80, mixed...)
+	assert.LessOrEqual(t, narrow.Size.X, 80)
+	assert.Greater(t, narrow.Size.Y, 2*wide.Size.Y, "a narrow panel wraps")
+
+	spaced, _ := layoutAt(2000, tutorial.InlineSpan{Text: "a b"})
+	assert.InDelta(t, spaced.Size.Y, wide.Size.Y, 3, "mixed fonts stay on one line")
+
+	broken, _ := layoutAt(200, tutorial.InlineSpan{Text: long, Code: true}, tutorial.InlineSpan{Text: ", done"})
+	assert.LessOrEqual(t, broken.Size.X, 200)
+	assert.Greater(t, broken.Size.Y, 2*wide.Size.Y, "a word wider than the panel breaks")
+
+	item, words := layoutAt(2000, tutorial.InlineSpan{Text: "• ", Bullet: true}, tutorial.InlineSpan{Text: "one"})
+	assert.Contains(t, words, "•")
+	assert.InDelta(t, wide.Size.Y, item.Size.Y, 3, "the bullet shares the line")
 }
