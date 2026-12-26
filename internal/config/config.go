@@ -169,7 +169,11 @@ type Config struct {
 	Theme   string `json:"theme"`
 	// KeymapPreset selects the shortcut table: KeymapVSCode (default),
 	// KeymapJetBrains or KeymapGDB. Unknown values normalize to KeymapVSCode.
-	KeymapPreset   string              `json:"keymap_preset"`
+	KeymapPreset string `json:"keymap_preset"`
+	// Keybindings maps command IDs to chords that replace the preset's key; ""
+	// removes the key. internal/app validates them, because this package does
+	// not know the commands.
+	Keybindings    map[string]string   `json:"keybindings,omitempty"`
 	ThemeOverrides map[string]string   `json:"theme_overrides,omitempty"`
 	Accessibility  AccessibilityConfig `json:"accessibility"`
 	Fonts          FontsConfig         `json:"fonts"`
@@ -211,11 +215,12 @@ func DefaultConfig() Config {
 	}
 }
 
-// Clone returns a deep copy of c so callers can modify ThemeOverrides without
-// mutating shared configuration snapshots.
+// Clone returns a deep copy of c so callers can modify ThemeOverrides and
+// Keybindings without mutating shared configuration snapshots.
 func (c Config) Clone() Config {
 	out := c
 	out.ThemeOverrides = maps.Clone(c.ThemeOverrides)
+	out.Keybindings = maps.Clone(c.Keybindings)
 	return out
 }
 

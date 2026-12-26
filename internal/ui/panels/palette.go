@@ -75,9 +75,9 @@ func (p *CommandPalette) pick() (app.CommandID, bool) {
 
 // Layout draws the palette over the window and returns the command the user
 // chose with Enter or a click. Up and Down are read before the query field is
-// laid out, so the field never swallows them as caret moves. preset selects
+// laid out, so the field never swallows them as caret moves. km selects
 // the keys shown beside each command.
-func (p *CommandPalette) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, preset string) (app.CommandID, bool) {
+func (p *CommandPalette) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, km app.Keymap) (app.CommandID, bool) {
 	if !p.open {
 		return "", false
 	}
@@ -147,7 +147,7 @@ func (p *CommandPalette) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(64)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return p.layoutDialog(gtx, th, preset)
+				return p.layoutDialog(gtx, th, km)
 			})
 		}),
 	)
@@ -165,7 +165,7 @@ func (p *CommandPalette) scrollToSelected() {
 	}
 }
 
-func (p *CommandPalette) layoutDialog(gtx layout.Context, th *uitheme.ResolvedTheme, preset string) layout.Dimensions {
+func (p *CommandPalette) layoutDialog(gtx layout.Context, th *uitheme.ResolvedTheme, km app.Keymap) layout.Dimensions {
 	pal := th.Palette
 	width := min(gtx.Dp(unit.Dp(560)), max(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), 0))
 	gtx.Constraints.Min = image.Pt(width, 0)
@@ -200,7 +200,7 @@ func (p *CommandPalette) layoutDialog(gtx layout.Context, th *uitheme.ResolvedTh
 							return l.Layout(gtx)
 						}
 						return material.List(th.Material, &p.list).Layout(gtx, len(p.matches), func(gtx layout.Context, i int) layout.Dimensions {
-							return p.layoutRow(gtx, th, preset, i)
+							return p.layoutRow(gtx, th, km, i)
 						})
 					}),
 				)
@@ -209,9 +209,9 @@ func (p *CommandPalette) layoutDialog(gtx layout.Context, th *uitheme.ResolvedTh
 	)
 }
 
-// layoutRow draws one command: its title and, muted, its key under preset. The
+// layoutRow draws one command: its title and, muted, its key under km. The
 // selected row gets a background and a ring so the cue does not rely on color.
-func (p *CommandPalette) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme, preset string, i int) layout.Dimensions {
+func (p *CommandPalette) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme, km app.Keymap, i int) layout.Dimensions {
 	pal := th.Palette
 	cmd := p.matches[i]
 	return p.rows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -234,7 +234,7 @@ func (p *CommandPalette) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme
 							return l.Layout(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							k := app.KeyFor(preset, cmd.ID)
+							k := km.KeyFor(cmd.ID)
 							if k == "" {
 								return layout.Dimensions{}
 							}

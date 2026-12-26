@@ -54,8 +54,14 @@ func center(r image.Rectangle) f32.Point {
 
 func openSettings(t *testing.T) (*testShell, *SettingsModal) {
 	t.Helper()
-	ts := newTestShell(t, nil)
+	return openSettingsTab(t, tabAppearance, nil)
+}
+
+func openSettingsTab(t *testing.T, tab settingsTab, mutate func(*config.Config)) (*testShell, *SettingsModal) {
+	t.Helper()
+	ts := newTestShell(t, mutate)
 	ts.shell.SetSettingsOpen(true)
+	ts.shell.settings.selectTab(tab)
 	ts.frame()
 	ts.frame()
 	return ts, ts.shell.settings
@@ -104,9 +110,15 @@ func TestDropdownEscapeClosesListBeforeSettings(t *testing.T) {
 }
 
 func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
-	ts, m := openSettings(t)
+	ts, m := openSettingsTab(t, tabFonts, func(c *config.Config) {
+		c.Accessibility.UIScale = 2.5 // a page that scrolls
+		c.Fonts.Menu.Family = "Go Mono"
+	})
 	closeAt := center(ts.lastBounds("Close"))
-	ts.clickLabel("Tokyo Night", 0)
+	m.sectionCtrls[0].family.Open()
+	ts.frame()
+	ts.frame()
+	require.True(t, m.sectionCtrls[0].family.IsOpen(), "list did not open")
 
 	scroll := m.list.Position
 	ts.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(400, 500), Scroll: f32.Pt(0, 200)})
@@ -117,25 +129,22 @@ func TestDropdownOutsideInputDoesNotReachSettings(t *testing.T) {
 	assert.Equal(t, scroll.Offset, got.Offset, "the wheel scrolled the settings under an open list")
 
 	ts.clickAt(closeAt)
-	require.False(t, m.theme.IsOpen(), "outside click: list open")
+	require.False(t, m.sectionCtrls[0].family.IsOpen(), "outside click: list open")
 	require.True(t, m.Open(), "outside click: settings open")
 }
 
 func TestDropdownClickRow(t *testing.T) {
-	ts, _ := openSettings(t)
+	ts, _ := openSettingsTab(t, tabKeybindings, nil)
 	ts.clickLabel("VS Code", 0)
 	ts.clickAt(center(ts.lastBounds("GDB")))
 	require.Equal(t, config.KeymapGDB, ts.ctrl.Snapshot().Config.KeymapPreset, "preset")
 }
 
-// The font of the last section sits at the bottom of the dialog, so its list
-// has to open upward and stay reachable, at every scale.
+// The list of the last font has to stay reachable at every scale. At the
+// largest its row sits at the bottom of the dialog, so the list opens upward.
 func TestDropdownAtBottomStaysInWindow(t *testing.T) {
 	for _, scale := range []float32{1, 1.5, 2.5} {
-		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
-		m := ts.shell.settings
-		ts.shell.SetSettingsOpen(true)
-		ts.frame()
+		ts, m := openSettingsTab(t, tabFonts, func(c *config.Config) { c.Accessibility.UIScale = scale })
 		m.list.ScrollTo(1000)
 		ts.frame()
 		ts.frame()
@@ -147,8 +156,10 @@ func TestDropdownAtBottomStaysInWindow(t *testing.T) {
 		ts.clickAt(at)
 		require.True(t, fam.IsOpen(), "scale %v: list did not open", scale)
 		b := ts.lastBounds("Go")
-		assert.True(t, b.In(image.Rect(0, 0, ts.w, ts.h)), "scale %v: row at %v, want it in the window and above y=%v", scale, b, at.Y)
-		assert.LessOrEqual(t, float32(b.Max.Y), at.Y, "scale %v: row at %v, want it in the window and above y=%v", scale, b, at.Y)
+		assert.True(t, b.In(image.Rect(0, 0, ts.w, ts.h)), "scale %v: row at %v, want it in the window", scale, b)
+		if scale == 2.5 {
+			assert.LessOrEqual(t, float32(b.Max.Y), at.Y, "scale %v: row at %v, want it above y=%v", scale, b, at.Y)
+		}
 		ts.clickAt(center(b))
 		got := ts.ctrl.Snapshot().Config.FontFor(last).Family
 		assert.Equal(t, "Go", got, "scale %v: family = %q, want Go", scale, got)
@@ -156,7 +167,7 @@ func TestDropdownAtBottomStaysInWindow(t *testing.T) {
 }
 
 func TestDropdownLongListKeepsHighlightVisible(t *testing.T) {
-	ts, m := openSettings(t)
+	ts, m := openSettingsTab(t, tabColors, nil)
 	keys := config.PaletteKeys()
 	ts.clickLabel(config.PaletteKeyName(keys[0]), 0)
 	for _, k := range keys[1:] {
@@ -171,14 +182,12 @@ func TestDropdownLongListKeepsHighlightVisible(t *testing.T) {
 }
 
 func TestDropdownKeepsUnlistedValue(t *testing.T) {
-	ts := newTestShell(t, func(c *config.Config) {
+	ts, m := openSettingsTab(t, tabFonts, func(c *config.Config) {
 		fc := c.FontFor(config.SectionMenu)
 		fc.Family = "Not Installed"
 		c.SetFont(config.SectionMenu, fc)
 	})
-	ts.shell.SetSettingsOpen(true)
-	ts.frame()
-	ts.shell.settings.list.ScrollTo(1000)
+	m.list.ScrollTo(1000)
 	ts.frame()
 	ts.clickLabel("Not Installed", 0)
 	ts.press(key.NameEscape, 0)

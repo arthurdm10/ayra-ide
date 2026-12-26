@@ -15,7 +15,7 @@ For theme presets, custom JSON theme files, and color token keys, see [theming.m
 
 ## Default `config.json`
 
-This matches `config.DefaultConfig()` verbatim (`theme_overrides` is optional and omitted when empty):
+This matches `config.DefaultConfig()` verbatim (`theme_overrides` and `keybindings` are optional and omitted when empty):
 
 ```json
 {
@@ -128,13 +128,33 @@ line_height_sp = effective_size * section.line_height
 
 ## Keymap (`keymap_preset`)
 
-`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (`Keymap Preset`), which lists the presets as VS Code, JetBrains and GDB; the new keys apply on the next frame.
+`keymap_preset` selects the shortcut table. Values are case-insensitive; an empty or unknown value falls back to `vscode`. Change it in Settings (**Keybindings** tab, `Keymap Preset`), which lists the presets as VS Code, JetBrains and GDB; the new keys apply on the next frame.
 
 | Value | Keys |
 | --- | --- |
 | `vscode` (default) | The table in [shortcuts.md](shortcuts.md). |
 | `jetbrains` | Debug keys follow IntelliJ (`F8` step over, `F7` step into, `F9` resume, `Ctrl+F8` breakpoint, `Shift+F10` run). Every command not listed under JetBrains in shortcuts.md keeps its VS Code key. |
 | `gdb` | VS Code keys plus the letters `I` (step into), `O` (step over), `C` (continue) and `F` (step out), active only while the Registers or Stack/Memory/Disassembly panel has focus. |
+
+### Custom keys (`keybindings`)
+
+`keybindings` maps command IDs, listed in [shortcuts.md](shortcuts.md), to keys that replace those of the preset. It is easiest to edit in Settings ([Changing a shortcut](shortcuts.md#changing-a-shortcut)).
+
+```json
+{
+  "keymap_preset": "vscode",
+  "keybindings": {
+    "debug.stepOver": "Ctrl+J",
+    "run.run": ""
+  }
+}
+```
+
+* An empty string leaves the command without a key.
+* A custom key wins over the preset: if it belongs to another command there, that command has no key.
+* Custom keys stay in place when the preset changes.
+* A key is `Ctrl`, `Shift` and `Alt` in any combination, then one character, `F1`–`F12`, `Enter`, `Tab`, `Space`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown`, `Backspace` or `Delete`.
+* An invalid or refused key is ignored and the command keeps its preset key. If two commands have the same custom key, the first in the table of shortcuts.md gets it. These cases and unknown command IDs are listed at the end of the **Keybindings** tab.
 
 ## Accessibility (`accessibility`)
 
@@ -150,14 +170,15 @@ line_height_sp = effective_size * section.line_height
 
 Press `Ctrl+,` (or click **Settings** in the toolbar) to open the live Settings modal. Press `Escape` or click **Close** to dismiss it.
 
-Changes apply on the same frame and save atomically to `config.json`:
+The tabs on the left are **Appearance** (theme, accessibility and scale), **Colors**, **Fonts** and **Keybindings**. Changes apply on the same frame and save atomically to `config.json`:
 
 * **Theme & High Contrast:** Choose a built-in or custom theme by name (`config.json` stores its ID); toggle `high_contrast`.
 * **Reduce Motion & Dim Unfocused:** Toggle `reduce_motion` and `dim_unfocused`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
 * **Color Overrides:** Choose any of the 29 palette tokens by name ([theming.md](theming.md) maps names to token keys), edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
 * **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
-* **Reset Defaults:** Restores the entire configuration to `DefaultConfig()`.
+* **Keybindings:** Choose the keymap preset, search the commands and change their shortcuts.
+* **Reset Defaults:** Restores the entire configuration, custom shortcuts included, to `DefaultConfig()`.
 
 Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboard Shortcuts](shortcuts.md) has their keys. The theme list is read when it opens, so a theme file added while Ayra IDE runs appears the next time.
 

@@ -52,7 +52,7 @@ func TestShortcutsDocMatchesTable(t *testing.T) {
 	doc := string(raw)
 	assert.Contains(t, doc, "| VS Code (default) | JetBrains | Command | ID |", "docs/shortcuts.md lacks the preset table header")
 	for _, c := range Commands() {
-		row := "| " + keyCell(KeyFor("vscode", c.ID)) + " | " + keyCell(KeyFor("jetbrains", c.ID)) + " | " + c.Title + " | `" + string(c.ID) + "` |"
+		row := "| " + keyCell(PresetKey("vscode", c.ID)) + " | " + keyCell(PresetKey("jetbrains", c.ID)) + " | " + c.Title + " | `" + string(c.ID) + "` |"
 		assert.Contains(t, doc, row, "docs/shortcuts.md lacks row")
 	}
 	assert.Contains(t, doc, "## GDB preset", "docs/shortcuts.md lacks the GDB preset section")

@@ -34,17 +34,32 @@ type sectionFontControls struct {
 	incSize widget.Clickable
 }
 
-// SettingsModal renders an interactive live-preview overlay for switching
-// themes, toggling high-contrast accessibility mode, adjusting global UI scale
-// and focus-ring width, overriding individual palette color tokens, and tuning
-// per-section font families and sizes.
+// settingsTab is a page of the Settings screen, an index into settingsTabs.
+type settingsTab int
+
+const (
+	tabAppearance settingsTab = iota
+	tabColors
+	tabFonts
+	tabKeybindings
+)
+
+var settingsTabs = [...]string{"Appearance", "Colors", "Fonts", "Keybindings"}
+
+// SettingsModal renders an interactive live-preview overlay, split into tabs,
+// for switching themes, toggling accessibility options, overriding individual
+// palette color tokens, tuning per-section fonts, and changing shortcuts.
 type SettingsModal struct {
-	open bool
+	open   bool
+	keymap app.Keymap // set by Shell.applyKeymap
 
 	scrimTag int
 	panelTag int
 
-	list widget.List
+	tab     settingsTab // kept while the app runs
+	tabBtns [len(settingsTabs)]widget.Clickable
+	list    widget.List // the rows of every page but Keybindings
+	keys    keysPage
 
 	btnClose         widget.Clickable
 	btnResetDefaults widget.Clickable
@@ -54,7 +69,7 @@ type SettingsModal struct {
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
 	btnDimUnfocused widget.Clickable
-	keymap          components.Dropdown
+	preset          components.Dropdown
 	btnDecScale     widget.Clickable
 	btnIncScale     widget.Clickable
 	btnDecFocusRing widget.Clickable
@@ -82,6 +97,7 @@ func NewSettingsModal() *SettingsModal {
 		sectionCtrls: make([]sectionFontControls, len(config.AllFontSections())),
 	}
 	m.list.Axis = layout.Vertical
+	m.keys.init()
 	m.hexEditor.SingleLine = true
 	return m
 }
@@ -102,13 +118,30 @@ func (m *SettingsModal) Toggle() {
 func (m *SettingsModal) SetOpen(v bool) {
 	m.open = v
 	m.themes = nil
-	m.closeDropdown()
+	m.dismissPopup()
 	m.resetTransientState()
 }
 
-// closeDropdown closes the open dropdown list and reports whether there was one.
-func (m *SettingsModal) closeDropdown() bool {
-	for _, d := range []*components.Dropdown{&m.theme, &m.keymap, &m.colorKey} {
+// selectTab shows another page from its top.
+func (m *SettingsModal) selectTab(t settingsTab) {
+	if t == m.tab {
+		return
+	}
+	m.tab = t
+	m.dismissPopup()
+	m.resetTransientState()
+	m.list.Position = layout.Position{}
+	m.rowRoom = m.rowRoom[:0] // measured on the page that was left
+}
+
+// dismissPopup closes the open dropdown list or key conflict and reports
+// whether there was one.
+func (m *SettingsModal) dismissPopup() bool {
+	if m.keys.conflict.id != "" {
+		m.keys.closeConflict()
+		return true
+	}
+	for _, d := range []*components.Dropdown{&m.theme, &m.preset, &m.colorKey} {
 		if d.IsOpen() {
 			d.Close()
 			return true
@@ -126,6 +159,7 @@ func (m *SettingsModal) closeDropdown() bool {
 func (m *SettingsModal) resetTransientState() {
 	m.hexErr = ""
 	m.lastSyncKey = ""
+	m.keys.reset()
 }
 
 // Layout draws the modal backdrop and centered settings dialog when open,
@@ -193,6 +227,12 @@ func (m *SettingsModal) handleActions(
 		return false
 	}
 
+	for i := range m.tabBtns {
+		if m.tabBtns[i].Clicked(gtx) {
+			m.selectTab(settingsTab(i))
+		}
+	}
+
 	keys := config.PaletteKeys()
 	if len(keys) > 0 {
 		m.colorKeyIdx = ((m.colorKeyIdx % len(keys)) + len(keys)) % len(keys)
@@ -202,7 +242,7 @@ func (m *SettingsModal) handleActions(
 		return false
 	}
 
-	updated := false
+	updated := m.tab == tabKeybindings && m.handleKeyActions(gtx, ctrl)
 
 	if m.btnResetDefaults.Clicked(gtx) {
 		m.resetTransientState()
@@ -246,7 +286,7 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
-	if preset, ok := m.keymap.Update(gtx, keymapOptions, snap.Config.KeymapPreset); ok {
+	if preset, ok := m.preset.Update(gtx, keymapOptions, snap.Config.KeymapPreset); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.KeymapPreset = preset })
 		updated = true
 	}
@@ -372,7 +412,7 @@ func (m *SettingsModal) layoutDialog(
 	margin := gtx.Dp(unit.Dp(32))
 	maxW := max(gtx.Constraints.Max.X-margin, 0)
 	maxH := max(gtx.Constraints.Max.Y-margin, 0)
-	dialogW := min(gtx.Dp(unit.Dp(760)), maxW)
+	dialogW := min(gtx.Dp(unit.Dp(860)), maxW)
 	dialogH := min(gtx.Dp(unit.Dp(640)), maxH)
 	sz := image.Pt(dialogW, dialogH)
 	if sz.X <= 0 || sz.Y <= 0 {
@@ -399,7 +439,17 @@ func (m *SettingsModal) layoutDialog(
 			return components.HDivider(gtx, p.Border)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return m.layoutBody(gtx, th, snap)
+			return layout.Flex{}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return m.layoutTabs(gtx, th, min(gtx.Dp(unit.Dp(150)), dialogW/4))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return components.VDivider(gtx, p.Border)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return m.layoutBody(gtx, th, snap)
+				}),
+			)
 		}),
 	)
 	stack.Pop()
@@ -441,30 +491,31 @@ func (m *SettingsModal) layoutHeader(gtx layout.Context, th *uitheme.ResolvedThe
 	)
 }
 
-func (m *SettingsModal) layoutBody(
-	gtx layout.Context,
-	th *uitheme.ResolvedTheme,
-	snap app.StateSnapshot,
-) layout.Dimensions {
+// layoutTabs draws the column of tabs on the left side.
+func (m *SettingsModal) layoutTabs(gtx layout.Context, th *uitheme.ResolvedTheme, width int) layout.Dimensions {
+	gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
+	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(10), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		var items [len(settingsTabs)]layout.FlexChild
+		for i, name := range settingsTabs {
+			items[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.NavItem(gtx, th, config.SectionMenu, &m.tabBtns[i], name, settingsTab(i) == m.tab)
+				})
+			})
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items[:]...)
+	})
+}
+
+func (m *SettingsModal) appearanceRows(th *uitheme.ResolvedTheme, snap app.StateSnapshot, room *components.Room) []layout.Widget {
 	p := th.Palette
-	keys := config.PaletteKeys()
-	tokenKey := ""
-	if len(keys) > 0 {
-		tokenKey = keys[m.colorKeyIdx%len(keys)]
-	}
-	sections := config.AllFontSections()
-
-	var room components.Room // around the row being laid out
-	rows := make([]layout.Widget, 0, 16+len(sections)+len(th.Warnings))
-
-	// Section 1: Theme & Accessibility.
-	rows = append(rows,
+	return []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
 			return m.sectionHeading(gtx, th, "THEME & ACCESSIBILITY")
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Active Theme", func(gtx layout.Context) layout.Dimensions {
-				return m.theme.Layout(gtx, th, config.SectionMenu, m.currentTheme(snap.Config.Theme), room)
+				return m.theme.Layout(gtx, th, config.SectionMenu, m.currentTheme(snap.Config.Theme), *room)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -499,11 +550,6 @@ func (m *SettingsModal) layoutBody(
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return m.settingRow(gtx, th, "Keymap Preset", func(gtx layout.Context) layout.Dimensions {
-				return m.keymap.Layout(gtx, th, config.SectionMenu, keymapOption(snap.Config.KeymapPreset), room)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Global UI Scale", func(gtx layout.Context) layout.Dimensions {
 				scaleText := fmt.Sprintf("%.0f%%", snap.Config.Accessibility.UIScale*100)
 				return m.stepperControl(gtx, th, &m.btnDecScale, scaleText, &m.btnIncScale)
@@ -515,15 +561,16 @@ func (m *SettingsModal) layoutBody(
 				return m.stepperControl(gtx, th, &m.btnDecFocusRing, ringText, &m.btnIncFocusRing)
 			})
 		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.HDivider(gtx, p.Border)
-			})
-		},
-	)
+	}
+}
 
-	// Section 2: Color Override.
-	rows = append(rows,
+func (m *SettingsModal) colorRows(th *uitheme.ResolvedTheme, room *components.Room) []layout.Widget {
+	p := th.Palette
+	tokenKey := ""
+	if keys := config.PaletteKeys(); len(keys) > 0 {
+		tokenKey = keys[m.colorKeyIdx%len(keys)]
+	}
+	rows := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
 			return m.sectionHeading(gtx, th, "COLOR OVERRIDE")
 		},
@@ -535,7 +582,7 @@ func (m *SettingsModal) layoutBody(
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return m.colorKey.Layout(gtx, th, config.SectionMenu, paletteKeyOption(tokenKey), room)
+						return m.colorKey.Layout(gtx, th, config.SectionMenu, paletteKeyOption(tokenKey), *room)
 					}),
 				)
 			})
@@ -560,7 +607,7 @@ func (m *SettingsModal) layoutBody(
 				)
 			})
 		},
-	)
+	}
 
 	if m.hexErr != "" {
 		errMsg := m.hexErr
@@ -572,19 +619,15 @@ func (m *SettingsModal) layoutBody(
 			})
 		})
 	}
+	return rows
+}
 
-	rows = append(rows,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.HDivider(gtx, p.Border)
-			})
-		},
-		// Section 3: Per-Section Typography.
-		func(gtx layout.Context) layout.Dimensions {
-			return m.sectionHeading(gtx, th, "PER-SECTION TYPOGRAPHY")
-		},
-	)
-
+func (m *SettingsModal) fontRows(th *uitheme.ResolvedTheme, snap app.StateSnapshot, room *components.Room) []layout.Widget {
+	sections := config.AllFontSections()
+	rows := make([]layout.Widget, 0, 1+len(sections))
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return m.sectionHeading(gtx, th, "PER-SECTION TYPOGRAPHY")
+	})
 	for i, sec := range sections {
 		if i >= len(m.sectionCtrls) {
 			break
@@ -597,7 +640,7 @@ func (m *SettingsModal) layoutBody(
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					// Flexed, so a narrow dialog shrinks it and not the size buttons.
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return sc.family.Layout(gtx, th, config.SectionMenu, components.Option{Value: fc.Family, Label: fc.Family}, room)
+						return sc.family.Layout(gtx, th, config.SectionMenu, components.Option{Value: fc.Family, Label: fc.Family}, *room)
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -606,6 +649,27 @@ func (m *SettingsModal) layoutBody(
 				)
 			})
 		})
+	}
+	return rows
+}
+
+func (m *SettingsModal) layoutBody(
+	gtx layout.Context,
+	th *uitheme.ResolvedTheme,
+	snap app.StateSnapshot,
+) layout.Dimensions {
+	p := th.Palette
+	var room components.Room // around the row being laid out
+	var rows []layout.Widget
+	switch m.tab {
+	case tabKeybindings:
+		return m.layoutKeys(gtx, th, snap)
+	case tabColors:
+		rows = m.colorRows(th, &room)
+	case tabFonts:
+		rows = m.fontRows(th, snap, &room)
+	default:
+		rows = m.appearanceRows(th, snap, &room)
 	}
 
 	// Bottom warnings & diagnostics footer.

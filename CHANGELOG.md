@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Keybindings** tab in Settings: search the commands and record a new shortcut for any of them, with a question before a key is taken from another command. Custom shortcuts are saved in `keybindings` in `config.json`. See [docs/shortcuts.md](docs/shortcuts.md#changing-a-shortcut).
 - **Close Folder** (`workspace.closeFolder`) in the Command Palette closes the workspace, asks about unsaved edits first, and stops the folder from reopening on the next launch.
 - **Systems and a capstone**, a ninth lesson pack in the Learn tab: "Memory on request" (`mmap` and `malloc`), "More than six arguments", "Past the end of a buffer", "Copy and fill with rep", a small `wc` built in four steps, and a program split into several files.
 - Lesson pages can format `code`, **bold** text and lists.
@@ -115,6 +116,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Settings is split into tabs on the left: Appearance, Colors, Fonts and Keybindings. The keymap preset moved to Keybindings.
 - The explorer header reads `Folder: <name>` instead of the bare name in capitals, which could be mistaken for the selected assembler.
 - In a lesson, **Show Solution** now takes two presses, and **Run Tests** shows only where there are tests to run.
 - **ASM-IDE is now Ayra IDE.** The command is `ayra-ide`, settings and lessons live in `ayra-ide` under your config folder, and the project file is `.ayra.json`. The old names are no longer read: to keep your settings, rename `~/.config/asm-ide` to `~/.config/ayra-ide`, and rename `.asmide.json` in each project and in the lesson folders.

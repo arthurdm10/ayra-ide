@@ -61,7 +61,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## `Ctrl+Shift+=` does not zoom in
 
 - **Where:** `internal/app/commands.go` (`CmdZoomIn`), `internal/app/keymaps.go` (`Binding`).
-- **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing.
+- **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing. A user can bind it in Settings instead of `Ctrl+=`, but not both.
 - **Upgrade path:** allow a second chord per command in `Binding`, then bind `Ctrl+Shift+=` (reported as `Ctrl+Shift++`) to the same command.
 
 ## Rename Symbol leaves every changed file as an unsaved tab

@@ -378,3 +378,27 @@ func TestNormalizeAssembler(t *testing.T) {
 		assert.Equal(t, tt.want, Normalize(cfg).Toolchain.DefaultAssembler, "DefaultAssembler %q normalized", tt.in)
 	}
 }
+
+func TestKeybindingsRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, Save(path, DefaultConfig()))
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"keybindings"`, "the default config omits the field")
+
+	cfg := DefaultConfig()
+	cfg.Keybindings = map[string]string{"debug.stepOver": "Ctrl+J", "run.run": ""}
+	require.NoError(t, Save(path, cfg))
+	got, warnings, err := Load(path)
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	assert.Equal(t, cfg.Keybindings, got.Keybindings, "an empty chord must survive: it means no key")
+}
+
+func TestCloneCopiesKeybindings(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Keybindings = map[string]string{"run.run": "Ctrl+J"}
+	clone := cfg.Clone()
+	clone.Keybindings["run.run"] = "Ctrl+K"
+	assert.Equal(t, "Ctrl+J", cfg.Keybindings["run.run"], "editing a clone changed the original")
+}

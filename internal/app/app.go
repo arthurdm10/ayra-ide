@@ -831,7 +831,7 @@ func (c *Controller) currentAssemblerLocked() toolchain.Kind {
 // forever, so the log then says how to end it.
 func (c *Controller) refuseBusyLocked() bool {
 	if c.runCancel != nil && !c.closed {
-		c.appendLogLocked("[run] a program is still running: type the input it waits for, or press Stop (Shift+F5)")
+		c.appendLogLocked("[run] a program is still running: type the input it waits for, or press Stop")
 	}
 	return c.closed || c.busy
 }

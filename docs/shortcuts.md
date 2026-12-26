@@ -102,7 +102,18 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Show Lesson Hint | `tutorial.hint` |
 | — | — | Reset Lesson… | `tutorial.reset` |
 
-A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. Pick the preset in Settings (`Keymap`) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
+A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
+
+## Changing a shortcut
+
+The tables here list what the presets give. To change a key, open Settings (`Ctrl+,`) → **Keybindings**, find the command, click its key and press the new one. It applies when you release it and is saved to [`keybindings`](configuration.md#custom-keys-keybindings) in `config.json`.
+
+- `Escape` cancels the recording and `Backspace` removes the key.
+- If another command has the key, **Replace** takes it and **Cancel** leaves both as they were.
+- **Reset** gives a command its preset key back. It appears only when the key differs from the preset.
+- A shortcut needs `Ctrl` or `Alt`, or must be a function key. Keys that edit text (`Ctrl+C`, `Ctrl+Left`), `Ctrl+D` and `Ctrl+Alt+F1`–`F12` cannot be used.
+
+The letters of the GDB preset and the contextual keys below cannot be changed.
 
 ## GDB preset
 
@@ -127,7 +138,7 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - `Ctrl+Space` triggers code completion manually at the caret.
 - `Escape` returns focus to the main panel from any other, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
-- While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act.
+- While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act, and while it records a shortcut neither does: `Escape` cancels the recording.
 - In Settings, `Enter` or `Space` opens the focused dropdown list. `Up`, `Down`, `Home` and `End` move the highlight, `Enter` or `Space` chooses it, and `Escape`, `Tab` or a click outside closes the list without a change. `Escape` closes an open list before it closes Settings.
 
 ## Disassembly in the main panel

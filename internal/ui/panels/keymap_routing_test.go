@@ -139,10 +139,7 @@ func TestGDBSingleKeysOnlyInPanels(t *testing.T) {
 }
 
 func TestSettingsSelectsKeymapPreset(t *testing.T) {
-	ts := presetShell(t, config.KeymapVSCode)
-	ts.shell.SetSettingsOpen(true)
-	ts.frame()
-	ts.frame()
+	ts, _ := openSettingsTab(t, tabKeybindings, nil)
 
 	cur := config.KeymapVSCode
 	for _, want := range []string{config.KeymapJetBrains, config.KeymapGDB, config.KeymapVSCode} {
@@ -166,4 +163,40 @@ func TestCtrlEnterRunsThroughLineWithoutEditing(t *testing.T) {
 		return ts.dbg.starts.Load() == 1
 	})
 	require.Equal(t, before, s.editor.Text(), "editor text changed after Ctrl+Enter")
+}
+
+func TestCustomKeyAppliesAtRuntime(t *testing.T) {
+	ts := presetShell(t, config.KeymapVSCode)
+	s := ts.shell
+	var got []app.CommandID
+	s.dispatchHook = func(id app.CommandID) { got = append(got, id) }
+	ts.focus(s.editor)
+
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Keybindings = map[string]string{string(app.CmdStepOver): "Ctrl+J"} })
+	ts.frame()
+	ts.press("J", key.ModCtrl)
+	ts.press(key.NameF10, 0)
+	assert.Equal(t, []app.CommandID{app.CmdStepOver}, got, "Ctrl+J runs Step Over and F10 nothing")
+	assert.Equal(t, "Step Over (Ctrl+J)", s.keyLabel("Step Over", app.CmdStepOver))
+
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Keybindings = nil })
+	ts.frame()
+	got = nil
+	ts.press(key.NameF10, 0)
+	assert.Equal(t, []app.CommandID{app.CmdStepOver}, got, "F10 is back")
+}
+
+func TestExplorerPromptKeepsItsKeysFromCustomBindings(t *testing.T) {
+	ts := newTestShell(t, func(c *config.Config) {
+		c.Keybindings = map[string]string{string(app.CmdRun): "Ctrl+W", string(app.CmdPalette): "Ctrl+J"}
+	})
+	var got []app.CommandID
+	ts.shell.dispatchHook = func(id app.CommandID) { got = append(got, id) }
+	ts.shell.explorer.OpenNewFilePrompt()
+	ts.frame()
+	ts.frame()
+	ts.press("W", key.ModCtrl)
+	assert.Empty(t, got, "Ctrl+W belongs to the prompt")
+	ts.press("J", key.ModCtrl)
+	assert.Equal(t, []app.CommandID{app.CmdPalette}, got)
 }

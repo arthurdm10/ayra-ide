@@ -250,7 +250,7 @@ func (s *Shell) layoutReferencesList(gtx layout.Context, snap app.StateSnapshot)
 	p := s.th.Palette
 	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		if len(snap.References) == 0 {
-			msg := "No references. Place caret on a symbol and press Shift+F12."
+			msg := "No references. Place caret on a symbol and run " + s.keyLabel("Find References", app.CmdFindReferences) + "."
 			if snap.RefSymbol != "" {
 				msg = fmt.Sprintf("No references found for %s.", snap.RefSymbol)
 			}

@@ -14,6 +14,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -71,6 +72,25 @@ func CompactButton(
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			l := th.Label(sec, font.SemiBold, label)
 			l.Color = fg
+			return l.Layout(gtx)
+		})
+	})
+}
+
+// NavItem renders one entry of a vertical tab column, as wide as the column.
+// The selected entry is filled and bold, and reported to accessibility tools.
+func NavItem(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, btn *widget.Clickable, label string, selected bool) layout.Dimensions {
+	accent, weight := th.Palette.Text, font.Normal
+	if selected {
+		accent, weight = th.Palette.Accent, font.Bold
+	}
+	return compactButtonFrame(gtx, th, btn, accent, selected, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+		semantic.SelectedOp(selected).Add(gtx.Ops)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(sec, weight, label)
+			l.Color = fg
+			l.MaxLines = 1
 			return l.Layout(gtx)
 		})
 	})

@@ -115,12 +115,15 @@ func TestShellLayoutSmokeAcrossThemesAndSettings(t *testing.T) {
 
 			// Open settings modal pass (with hex error and theme warning exercised too).
 			shell.SetSettingsOpen(true)
-			shell.settings.hexErr = "invalid hex color \"#zzz\": bad red channel"
-			ops.Reset()
-			gtx = newTestLayoutContext(&ops, &router, winW, winH)
-			dims = shell.Layout(gtx)
-			require.Equal(t, image.Pt(winW, winH), dims.Size, "theme %q (settings open) dims", themeID)
-			router.Frame(&ops)
+			for tab, name := range settingsTabs {
+				shell.settings.selectTab(settingsTab(tab))
+				shell.settings.hexErr = "invalid hex color \"#zzz\": bad red channel"
+				ops.Reset()
+				gtx = newTestLayoutContext(&ops, &router, winW, winH)
+				dims = shell.Layout(gtx)
+				require.Equal(t, image.Pt(winW, winH), dims.Size, "theme %q (settings open on %s) dims", themeID, name)
+				router.Frame(&ops)
+			}
 
 			// Live config update while open must re-resolve cleanly on next frame.
 			ctrl.UpdateConfig(func(c *config.Config) {
@@ -574,6 +577,7 @@ func TestSettingsModalControlsAndSameFrameSync(t *testing.T) {
 	require.Equal(t, float32(2.0), ctrl.Snapshot().Config.Accessibility.FocusRingWidthDp, "FocusRingWidthDp after -1")
 
 	// 4. Color override: choose token key, reject invalid hex, clear on close/reopen, apply valid hex, reset.
+	m.selectTab(tabColors)
 	choose(&m.colorKey, 1)
 	tokenKey := keys[1]
 	got, want = m.hexEditor.Text(), shell.th.Palette.TokenHex(tokenKey)

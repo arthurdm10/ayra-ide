@@ -59,7 +59,7 @@ func TestTraceLineCommandOpensPanel(t *testing.T) {
 	for _, preset := range []string{config.KeymapVSCode, config.KeymapJetBrains, config.KeymapGDB} {
 		t.Run(preset, func(t *testing.T) {
 			ts := traceShell(t, 6)
-			ts.shell.applyKeymap(preset)
+			ts.shell.applyKeymap(preset, nil)
 			ts.openTrace()
 			snap := ts.ctrl.Snapshot()
 			want := tabTitleByID(snap, snap.ActiveTabID) + ":6 · values just before the line runs"

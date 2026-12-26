@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -285,10 +286,11 @@ type Shell struct {
 	// consoleInput is the Console's stdin row for the running program.
 	consoleInput widget.Editor
 
-	// Shortcut table built once from app.Commands: the chord to command
+	// Shortcut table built by applyKeymap: the chord to command
 	// lookup, the key filters, and the subset used while an explorer prompt
 	// owns Ctrl+W and Ctrl+N as text keys.
-	keymapPreset string
+	keymap     app.Keymap
+	customKeys map[string]string // Config.Keybindings the keymap was built from
 	// dispatchHook, when set by a test, receives each command a key routes to
 	// instead of dispatch running it.
 	dispatchHook  func(app.CommandID)
@@ -433,7 +435,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.memWriteAddr.Submit = true
 	s.memWriteHex.SingleLine = true
 	s.memWriteHex.Submit = true
-	s.applyKeymap(snap.Config.KeymapPreset)
+	s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)
 
 	s.applyEditorStyle(snap.Config)
 	s.findBar = newFindBar()
@@ -658,7 +660,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 				}
 				return dims
 			}
-			if id, ok := s.palette.Layout(gtx, s.th, s.keymapPreset); ok {
+			if id, ok := s.palette.Layout(gtx, s.th, s.keymap); ok {
 				// Run it next frame, once the editor is enabled and can take focus.
 				s.palette.Close()
 				s.paletteChosen = id
@@ -767,8 +769,8 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	}
 	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
 	s.dimTh = dimmedTheme(s.th)
-	if snap.Config.KeymapPreset != s.keymapPreset {
-		s.applyKeymap(snap.Config.KeymapPreset)
+	if snap.Config.KeymapPreset != s.keymap.Preset || !maps.Equal(snap.Config.Keybindings, s.customKeys) {
+		s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)
 	}
 	s.cfgVersion = snap.ConfigVersion
 	s.knownFonts = fontCount
@@ -781,6 +783,10 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 }
 
 func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool {
+	if s.settings.recordingKey() && snap.Unsaved == nil && snap.BinaryConfirm == "" {
+		return s.settings.recordKey(gtx, s.ctrl)
+	}
+
 	filters := s.cmdFilters
 	if s.explorerPromptOpen() {
 		filters = s.promptFilters
@@ -826,7 +832,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.palette.Close()
 				s.closedModal(gtx)
 			case s.settings.Open():
-				if !s.settings.closeDropdown() {
+				if !s.settings.dismissPopup() {
 					s.settings.SetOpen(false)
 				}
 			case s.findBar != nil && s.findBar.Open():
