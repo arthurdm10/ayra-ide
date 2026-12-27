@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // RelocateIncludes returns the include directives that no longer name the same
@@ -13,23 +14,21 @@ import (
 // path of a source to its changes, from the target as written to the target to
 // write; that one is "" when the new path cannot be written between quotes.
 //
-// files holds the sources by workspace path, paths every file that exists, and
-// includeDirs the include_paths of the project, all as they were before the
-// move. Targets are looked up the way a build does it: in the folder of the main
+// files holds the sources by workspace path and includeDirs the include_paths of
+// the project, both as they were before the move. before and after report whether
+// a path was a file then and is one now; they are asked about paths outside the
+// workspace too, which start with "..". Targets are looked up the way a build does it: in the folder of the main
 // source, whichever file holds the directive, then in the root, then in
 // includeDirs. When main sources in different folders disagree about a file they
 // share, the first one by path decides.
-func RelocateIncludes(files map[string]string, paths, includeDirs []string, assembler string, moved func(string) string) map[string]map[string]string {
+func RelocateIncludes(files map[string]string, includeDirs []string, assembler string, before, after func(string) bool, moved func(string) string) map[string]map[string]string {
 	r := relocation{
 		targets:  make(map[string][]string, len(files)),
-		before:   make(map[string]bool, len(paths)),
-		after:    make(map[string]bool, len(paths)),
+		before:   before,
+		after:    after,
 		included: make(map[string]bool),
 		decided:  make(map[string]map[string]string),
 		moved:    moved,
-	}
-	for _, p := range paths {
-		r.before[p], r.after[moved(p)] = true, true
 	}
 	for id, src := range files {
 		for _, inc := range ExtractIncludes(id, src, assembler) {
@@ -77,7 +76,7 @@ func RelocateIncludes(files map[string]string, paths, includeDirs []string, asse
 
 type relocation struct {
 	targets       map[string][]string // by source, without duplicates
-	before, after map[string]bool     // the files that exist
+	before, after func(string) bool
 	included      map[string]bool
 	decided       map[string]map[string]string // by source, from old target to new
 	moved         func(string) string
@@ -131,14 +130,14 @@ func (r *relocation) decide(dirs, newDirs []string, id, target, found string) {
 	}
 }
 
-// findInclude returns the first file of exist that target names in dirs, and
-// the index of its folder, or "".
-func findInclude(exist map[string]bool, dirs []string, target string) (string, int) {
+// findInclude returns the first path for which exists holds that target names in
+// dirs, and the index of its folder, or "".
+func findInclude(exists func(string) bool, dirs []string, target string) (string, int) {
 	if path.IsAbs(target) {
 		return "", 0
 	}
 	for i, dir := range dirs {
-		if p := path.Join(dir, target); exist[p] {
+		if p := path.Join(dir, target); exists(p) {
 			return p, i
 		}
 	}
@@ -149,17 +148,27 @@ func findInclude(exist map[string]bool, dirs []string, target string) (string, i
 // are keys of targets by their values, except by "", and returns how many it
 // replaced. assembler decides how src is read, as in ExtractIncludes.
 func RewriteIncludes(docID, src, assembler string, targets map[string]string) (string, int) {
-	runes := []rune(src)
+	// Bytes that are not UTF-8 must survive, so src is cut and never converted.
 	var out strings.Builder
-	last, n := 0, 0
+	rest, at, n := src, 0, 0 // rest starts at rune at of src
+	cut := func(end int) string {
+		i := 0
+		for ; at < end; at++ {
+			_, size := utf8.DecodeRuneInString(rest[i:])
+			i += size
+		}
+		head := rest[:i]
+		rest = rest[i:]
+		return head
+	}
 	for _, inc := range ExtractIncludes(docID, src, assembler) {
 		if to := targets[inc.Target]; to != "" {
-			out.WriteString(string(runes[last:inc.Start]))
+			out.WriteString(cut(inc.Start))
 			out.WriteString(to)
-			last = inc.End
+			cut(inc.End)
 			n++
 		}
 	}
-	out.WriteString(string(runes[last:]))
+	out.WriteString(rest)
 	return out.String(), n
 }

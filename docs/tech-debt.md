@@ -429,9 +429,9 @@ Changing the filter lowercases and searches every name in the frame that sees th
 ## A move rewrites include lines for one main source
 
 - **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
-- **What was done:** when a file or folder moves, an include line is resolved as in a build of the first main source (by path) that reaches it. `.incbin` lines are not looked at.
-- **Ceiling:** if main sources in different folders reach different files through the same line of a shared file, only the first one is right after the move. A moved `.incbin` file breaks the build.
-- **Upgrade path:** report such a line in the Console instead of choosing, and extract `.incbin` / `incbin` targets like includes.
+- **What was done:** when a file or folder moves, an include line is resolved as in a build of the first main source (by path) that reaches it. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs. `.incbin` lines and `-I` folders in `extra_asm_flags` are not looked at.
+- **Ceiling:** if main sources in different folders reach different files through the same line of a shared file, only the first one is right after the move. A moved `.incbin` file, or one in such an `-I` folder, breaks the build without a message, and so does a source past the limits of the tree. The assemblers also search the folder Ayra was started in before all others, so a file of the same name there can be the one a build used. A key typed in the very frame the lines are changed in can put the old line back.
+- **Upgrade path:** report such a line in the Console instead of choosing, and extract `.incbin` / `incbin` targets like includes; run the assemblers in a fixed folder.
 
 ## VS Code themes are only looked for on Linux
 

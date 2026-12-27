@@ -263,3 +263,48 @@ func TestRenameFileRewritesIncludes(t *testing.T) {
 	require.NoError(t, ctrl.RenameFile("src/lib.inc", "src/util.inc"))
 	assert.Equal(t, ".include \"util.inc\"\n", ctrl.Snapshot().ActiveContent)
 }
+
+// The tree leaves out "target", but a build finds files in it.
+func TestMoveEntrySeesFilesOutsideTheTree(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	require.NoError(t, os.Mkdir(filepath.Join(root, "target"), 0o755))
+	for name, body := range map[string]string{
+		"target/main.s":  ".include \"cfg.inc\"\n",
+		"target/cfg.inc": "",
+		"cfg.inc":        "",
+		"src/b.s":        ".include \"../target/cfg.inc\"\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0o644))
+	}
+	require.NoError(t, ctrl.OpenFile("target/main.s"))
+
+	require.NoError(t, ctrl.RenameEntry(root, "cfg.inc", "generic.inc"))
+	assert.Equal(t, ".include \"cfg.inc\"\n", ctrl.Snapshot().ActiveContent, "it named another file")
+
+	require.NoError(t, ctrl.MoveEntry(root, "src/b.s", ""))
+	require.NoError(t, ctrl.OpenFile("b.s"))
+	assert.Equal(t, ".include \"target/cfg.inc\"\n", ctrl.Snapshot().ActiveContent)
+}
+
+func TestMoveEntryLeavesOpenTextFile(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	const text = ".include \"src/lib.inc\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte(text), 0o644))
+	require.NoError(t, ctrl.OpenFile("README.md"))
+	require.NoError(t, ctrl.RenameEntry(root, "src/lib.inc", "util.inc"))
+	assert.Equal(t, text, ctrl.Snapshot().ActiveContent)
+}
+
+func TestRenameFileOverIncludingFile(t *testing.T) {
+	t.Parallel()
+	for range 20 { // the order of a map decided it
+		ctrl, root := openEntryWorkspace(t, "{}")
+		require.NoError(t, os.Mkdir(filepath.Join(root, "q"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "q/b.s"), []byte(".include \"../src/main.s\"\n"), 0o644))
+		ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
+		require.NoError(t, ctrl.RenameFile("src/main.s", "q/b.s"))
+		require.Equal(t, ".include \"../src/lib.inc\"\n", ctrl.Snapshot().ActiveContent)
+	}
+}

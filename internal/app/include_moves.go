@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,7 +17,6 @@ import (
 type includeSnapshot struct {
 	root        string
 	files       map[string]string
-	paths       []string
 	includeDirs []string
 	assembler   string
 }
@@ -38,7 +39,8 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 	if err != nil {
 		return s // the rescan after the move reports it
 	}
-	s.files, s.paths = collectWorkspaceFilesCtx(c.baseCtx, s.root, tree, tabs, true)
+	s.files, _ = collectWorkspaceFilesCtx(c.baseCtx, s.root, tree, tabs, true)
+	maps.DeleteFunc(s.files, func(id, _ string) bool { return !isAsmSourcePath(id) && !isScratchID(id) })
 	return s
 }
 
@@ -47,12 +49,28 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 // unsaved and writes nothing to disk. It works on the text the tabs have by now,
 // so edits typed meanwhile are kept.
 func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
-	edits := lang.RelocateIncludes(s.files, s.paths, s.includeDirs, s.assembler, func(p string) string {
+	moved := func(p string) string {
 		if workspace.IsAtOrUnder(p, oldRel) {
 			return newRel + strings.TrimPrefix(p, oldRel)
 		}
 		return p
-	})
+	}
+	// Ask the disk and not the tree, which leaves out what a build finds: ignored
+	// and linked folders, and everything past its size limit.
+	known := make(map[string]bool)
+	after := func(p string) bool {
+		isFile, ok := known[p]
+		if !ok {
+			st, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(p)))
+			isFile = err == nil && st.Mode().IsRegular()
+			known[p] = isFile
+		}
+		return isFile
+	}
+	before := func(p string) bool { return !workspace.IsAtOrUnder(p, newRel) && after(moved(p)) }
+	// RenameFile may have replaced this one.
+	delete(s.files, newRel)
+	edits := lang.RelocateIncludes(s.files, s.includeDirs, s.assembler, before, after, moved)
 	if len(edits) == 0 {
 		return
 	}

@@ -125,7 +125,11 @@ func TestRelocateIncludes(t *testing.T) {
 				}
 				return p
 			}
-			got := lang.RelocateIncludes(tt.files, slices.Collect(maps.Keys(tt.files)), tt.dirs, "gas", moved)
+			before := func(p string) bool { _, ok := tt.files[p]; return ok }
+			after := func(p string) bool {
+				return slices.ContainsFunc(slices.Collect(maps.Keys(tt.files)), func(f string) bool { return moved(f) == p })
+			}
+			got := lang.RelocateIncludes(tt.files, tt.dirs, "gas", before, after, moved)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -133,8 +137,8 @@ func TestRelocateIncludes(t *testing.T) {
 
 func TestRewriteIncludes(t *testing.T) {
 	t.Parallel()
-	src := "; é %include \"a.inc\"\n%include 'a.inc' ; \"a.inc\"\r\n  %INCLUDE \"a.inc\"\n%include \"b.inc\"\n%include \"c.inc\"\n"
+	src := "; \xe9 é %include \"a.inc\"\n%include 'a.inc' ; \"a.inc\"\r\n  %INCLUDE \"a.inc\"\n%include \"b.inc\"\n%include \"c.inc\"\n"
 	got, n := lang.RewriteIncludes("main.asm", src, "nasm", map[string]string{"a.inc": "lib/é.inc", "c.inc": ""})
 	assert.Equal(t, 2, n)
-	assert.Equal(t, "; é %include \"a.inc\"\n%include 'lib/é.inc' ; \"a.inc\"\r\n  %INCLUDE \"lib/é.inc\"\n%include \"b.inc\"\n%include \"c.inc\"\n", got)
+	assert.Equal(t, "; \xe9 é %include \"a.inc\"\n%include 'lib/é.inc' ; \"a.inc\"\r\n  %INCLUDE \"lib/é.inc\"\n%include \"b.inc\"\n%include \"c.inc\"\n", got)
 }
