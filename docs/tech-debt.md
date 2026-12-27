@@ -437,7 +437,7 @@ Changing the filter lowercases and searches every name in the frame that sees th
 
 - **Where:** `internal/ui/panels/shell_bench_test.go` (`frameScenarios`, `TestShellFrameAllocs`), `make perf`.
 - **What was done:** `make ci` checks the allocations of a frame in eight states of the whole shell against a budget, and that a settled shell asks for no frame. `make bench` prints timings, which are compared by hand.
-- **Ceilings:** a slowdown that neither allocates nor asks for frames passes the gate. The drawing step, which costs about five times the layout, is not measured.
+- **Ceilings:** a slowdown that neither allocates nor asks for frames passes the gate. The drawing step, which costs about five times the layout, is timed on demand by `make bench-window` and gates nothing; its numbers compare only at one window size. GPU execution time and frame pacing are not measured.
 - **Upgrade path:** a script that runs `make bench` on `main` and on the branch and fails on a significant slowdown.
 
 ## Large files are slow to edit

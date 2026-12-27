@@ -7,8 +7,10 @@ PKG  := ./cmd/ayra-ide
 
 PERF_RUN    ?= Allocs
 BENCH_COUNT ?= 10
+WINDOW_FRAMES ?= 200x
+WINDOW_COUNT  ?= 6
 
-.PHONY: build run test test-fast test-race vet lint perf bench ci gdb-matrix rr-test check-links clean
+.PHONY: build run test test-fast test-race vet lint perf bench bench-window ci gdb-matrix rr-test check-links clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -27,7 +29,7 @@ test-race:
 	$(GO) test -race -tags $(TAGS) ./...
 
 vet:
-	$(GO) vet -tags $(TAGS) ./...
+	$(GO) vet -tags "$(TAGS) windowbench" ./...
 
 lint:
 	golangci-lint run
@@ -44,6 +46,12 @@ perf:
 bench:
 	@mkdir -p build/bench
 	set -o pipefail; $(GO) test -tags $(TAGS) -run '^$$' -bench . -benchmem -count $(BENCH_COUNT) ./internal/ui/panels | tee build/bench/$$(git rev-parse --short HEAD).txt
+
+# bench-window times the drawing step of each scenario in a real window. It
+# needs a desktop session; compare only runs at the same window size.
+bench-window:
+	@mkdir -p build/bench
+	set -o pipefail; $(GO) test -tags "$(TAGS) windowbench" -run '^$$' -bench '^BenchmarkWindowFrame$$' -benchtime $(WINDOW_FRAMES) -count $(WINDOW_COUNT) ./internal/ui/panels | tee build/bench/window-$$(git rev-parse --short HEAD).txt
 
 # ci is the full gate: any skipped test fails it, so a missing tool cannot
 # silently pass.
