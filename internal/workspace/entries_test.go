@@ -69,7 +69,7 @@ func TestEntryNameRefused(t *testing.T) {
 	for _, name := range []string{"", " ", ".", "..", "a/b", "a\x00", "target"} {
 		_, err := m.CreateEntry("", name, true)
 		assert.Error(t, err, "create %q", name)
-		_, _, err = m.RenameEntry("src", name)
+		_, err = m.RenameEntry("src", name)
 		assert.Error(t, err, "rename to %q", name)
 	}
 	assert.Equal(t, before, listing(t, root))
@@ -83,7 +83,7 @@ func TestEntriesNeverReplace(t *testing.T) {
 		require.ErrorIs(t, err, workspace.ErrExists)
 		_, err = m.CreateEntry("", name, true)
 		require.ErrorIs(t, err, workspace.ErrExists)
-		_, _, err = m.RenameEntry("a.s", name)
+		_, err = m.RenameEntry("a.s", name)
 		require.ErrorIs(t, err, workspace.ErrExists)
 	}
 	requireContent(t, filepath.Join(root, "a.s"), "a")
@@ -100,12 +100,9 @@ func TestRenameFolderMovesTabs(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, m.UpdateContent("src/main.s", "edited\n"))
 
-	rel, moved, err := m.RenameEntry("src", "lib")
+	rel, err := m.RenameEntry("src", "lib")
 	require.NoError(t, err)
 	assert.Equal(t, "lib", rel)
-	require.Len(t, moved, 1)
-	assert.Equal(t, "src/main.s", moved[0].OldID)
-	assert.Equal(t, "lib/main.s", moved[0].Doc.ID)
 
 	doc, ok := m.Active()
 	require.True(t, ok)
@@ -123,10 +120,9 @@ func TestRenameFolderMovesTabs(t *testing.T) {
 func TestRenameEntrySameName(t *testing.T) {
 	t.Parallel()
 	m, _ := openTree(t, map[string]string{"a.s": "a"})
-	rel, moved, err := m.RenameEntry("a.s", "a.s")
+	rel, err := m.RenameEntry("a.s", "a.s")
 	require.NoError(t, err)
 	assert.Equal(t, "a.s", rel)
-	assert.Empty(t, moved)
 }
 
 func TestMoveEntry(t *testing.T) {
@@ -136,11 +132,10 @@ func TestMoveEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, m.UpdateContent("src/main.s", "edited\n"))
 
-	rel, moved, err := m.MoveEntry("src/main.s", "lib")
+	rel, err := m.MoveEntry("src/main.s", "lib")
 	require.NoError(t, err)
 	assert.Equal(t, "lib/main.s", rel)
-	assert.Len(t, moved, 1)
-	rel, _, err = m.MoveEntry("lib/main.s", "")
+	rel, err = m.MoveEntry("lib/main.s", "")
 	require.NoError(t, err)
 	assert.Equal(t, "main.s", rel)
 	doc, ok := m.DocumentByID("main.s")
@@ -150,18 +145,17 @@ func TestMoveEntry(t *testing.T) {
 
 	_, err = m.OpenFile("lib/x.s")
 	require.NoError(t, err)
-	rel, moved, err = m.MoveEntry("lib", "src")
+	rel, err = m.MoveEntry("lib", "src")
 	require.NoError(t, err)
 	assert.Equal(t, "src/lib", rel)
-	require.Len(t, moved, 1)
-	assert.Equal(t, "src/lib/x.s", moved[0].Doc.ID)
+	assert.Equal(t, "src/lib/x.s", m.ActiveID())
 
-	_, _, err = m.MoveEntry("src/lib/taken.s", "")
+	_, err = m.MoveEntry("src/lib/taken.s", "")
 	require.ErrorIs(t, err, workspace.ErrExists)
 	requireContent(t, filepath.Join(root, "taken.s"), "2")
-	_, _, err = m.MoveEntry("main.s", "missing")
+	_, err = m.MoveEntry("main.s", "missing")
 	require.Error(t, err)
-	_, _, err = m.MoveEntry("main.s", "taken.s")
+	_, err = m.MoveEntry("main.s", "taken.s")
 	require.Error(t, err)
 	assert.FileExists(t, filepath.Join(root, "main.s"))
 }
@@ -183,7 +177,7 @@ func TestCanMove(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, workspace.CanMove(tc.rel, tc.dir), "%q into %q", tc.rel, tc.dir)
 		if !tc.want {
-			_, _, err := m.MoveEntry(tc.rel, tc.dir)
+			_, err := m.MoveEntry(tc.rel, tc.dir)
 			assert.Error(t, err, "%q into %q", tc.rel, tc.dir)
 		}
 	}

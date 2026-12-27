@@ -18,12 +18,6 @@ import (
 // replacing, unlike the file dialog that CreateFile and RenameFile rely on.
 var ErrExists = errors.New("already exists")
 
-// Moved is an open tab whose file got a new path.
-type Moved struct {
-	OldID string
-	Doc   Document
-}
-
 // CreateEntry creates the empty file, or the folder, name in the folder dirRel
 // ("" for the root) and returns its path. A file is opened in a tab. The cached
 // tree is left to the caller to rescan, as in the other entry operations.
@@ -61,11 +55,11 @@ func (m *Manager) CreateEntry(dirRel, name string, isDir bool) (string, error) {
 }
 
 // RenameEntry gives the file or folder rel the name newName in the same folder.
-// Open tabs of it, or of files inside it, follow with their edits and are
-// returned.
-func (m *Manager) RenameEntry(rel, newName string) (string, []Moved, error) {
+// Open tabs of it, or of files inside it, follow with their edits. It returns
+// the new path.
+func (m *Manager) RenameEntry(rel, newName string) (string, error) {
 	if path.Base(rel) == newName {
-		return rel, nil, nil
+		return rel, nil
 	}
 	return m.relocate(rel, path.Dir(rel), newName)
 }
@@ -73,60 +67,59 @@ func (m *Manager) RenameEntry(rel, newName string) (string, []Moved, error) {
 // CanMove reports whether moving rel into the folder dirRel ("" for the root)
 // means anything: not where it already is, nor into itself.
 func CanMove(rel, dirRel string) bool {
-	return rel != "" && path.Dir(rel) != path.Clean(dirRel) && !isAtOrUnder(dirRel, rel)
+	return rel != "" && path.Dir(rel) != path.Clean(dirRel) && !IsAtOrUnder(dirRel, rel)
 }
 
 // MoveEntry moves the file or folder rel into the existing folder dirRel, ""
 // for the root. Open tabs follow as in RenameEntry. It fails where CanMove is
 // false.
-func (m *Manager) MoveEntry(rel, dirRel string) (string, []Moved, error) {
+func (m *Manager) MoveEntry(rel, dirRel string) (string, error) {
 	if !CanMove(rel, dirRel) {
-		return "", nil, fmt.Errorf("cannot move %q into %q", rel, cmp.Or(dirRel, "."))
+		return "", fmt.Errorf("cannot move %q into %q", rel, cmp.Or(dirRel, "."))
 	}
 	if dirRel != "" {
 		abs, clean, err := SafeJoin(m.root, dirRel)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
 		if st, err := os.Stat(abs); err != nil {
-			return "", nil, fmt.Errorf("move to %q: %w", clean, err)
+			return "", fmt.Errorf("move to %q: %w", clean, err)
 		} else if !st.IsDir() {
-			return "", nil, fmt.Errorf("move to %q: not a folder", clean)
+			return "", fmt.Errorf("move to %q: not a folder", clean)
 		}
 	}
 	return m.relocate(rel, dirRel, path.Base(rel))
 }
 
-func (m *Manager) relocate(rel, newDir, newName string) (string, []Moved, error) {
+func (m *Manager) relocate(rel, newDir, newName string) (string, error) {
 	if m.root == "" {
-		return "", nil, ErrNoWorkspace
+		return "", ErrNoWorkspace
 	}
 	oldAbs, oldRel, err := SafeJoin(m.root, rel)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	st, err := os.Lstat(oldAbs)
 	if err != nil {
-		return "", nil, fmt.Errorf("stat %q: %w", oldRel, err)
+		return "", fmt.Errorf("stat %q: %w", oldRel, err)
 	}
 	if err := checkEntryName(newName, st.IsDir()); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	newAbs, newRel, err := SafeJoin(m.root, path.Join(newDir, newName))
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err := m.checkFree(newAbs, newRel); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err := os.Rename(oldAbs, newAbs); err != nil {
-		return "", nil, fmt.Errorf("rename %q to %q: %w", oldRel, newRel, err)
+		return "", fmt.Errorf("rename %q to %q: %w", oldRel, newRel, err)
 	}
 
-	var moved []Moved
 	for i := range m.tabs {
 		tab := &m.tabs[i]
-		if tab.Scratch || !isAtOrUnder(tab.RelPath, oldRel) {
+		if tab.Scratch || !IsAtOrUnder(tab.RelPath, oldRel) {
 			continue
 		}
 		oldID := tab.ID
@@ -137,9 +130,8 @@ func (m *Manager) relocate(rel, newDir, newName string) (string, []Moved, error)
 		if m.activeID == oldID {
 			m.activeID = tab.ID
 		}
-		moved = append(moved, Moved{OldID: oldID, Doc: tab.Clone()})
 	}
-	return newRel, moved, nil
+	return newRel, nil
 }
 
 // checkFree returns an error when something is at abs, or when a tab still
@@ -167,7 +159,7 @@ func (m *Manager) checkFree(abs, rel string) error {
 func (m *Manager) TabsUnder(rel string) []Document {
 	var out []Document
 	for _, tab := range m.tabs {
-		if !tab.Scratch && isAtOrUnder(tab.RelPath, rel) {
+		if !tab.Scratch && IsAtOrUnder(tab.RelPath, rel) {
 			out = append(out, tab.Clone())
 		}
 	}
@@ -263,7 +255,7 @@ func checkEntryName(name string, isDir bool) error {
 	return nil
 }
 
-// isAtOrUnder reports whether rel is dir or inside it, for slash paths.
-func isAtOrUnder(rel, dir string) bool {
+// IsAtOrUnder reports whether the workspace path rel is dir or inside it.
+func IsAtOrUnder(rel, dir string) bool {
 	return rel == dir || strings.HasPrefix(rel, dir+"/")
 }

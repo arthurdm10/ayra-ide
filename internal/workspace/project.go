@@ -329,7 +329,7 @@ func retargetJSONPaths(raw []byte, oldRel, newRel string) (out []byte, keys []st
 			return err
 		}
 		clean := path.Clean(strings.TrimSpace(old))
-		if !isAtOrUnder(clean, oldRel) {
+		if !IsAtOrUnder(clean, oldRel) {
 			return nil
 		}
 		repl, err := json.Marshal(newRel + strings.TrimPrefix(clean, oldRel))
