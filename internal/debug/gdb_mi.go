@@ -158,9 +158,8 @@ type gdbSession struct {
 	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
 	lastSnap     Snapshot // last gathered snapshot, replayed when GDB cannot be read; guarded by gatherMu
 
-	// wedged is set when GDB refused to record an instruction and left the thread
-	// flagged running (GDB 18.1 under mi-async), so no register read or exec
-	// command can succeed until the session is restarted.
+	// wedged is set when GDB cannot resume after it refused to record an
+	// instruction (see publishRecordStop), so exec commands ask for a restart.
 	wedged atomic.Bool
 
 	// Replay sessions (LaunchSpec.ReplayTrace). replay and stopAtMain never

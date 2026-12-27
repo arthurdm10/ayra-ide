@@ -98,6 +98,7 @@ type RecordStatus struct {
 // recordInfo is the parsed form of GDB's `info record` console output.
 type recordInfo struct {
 	active  bool
+	replay  bool // positioned inside the log, where running forward replays it
 	lowest  int
 	highest int
 	logged  int
@@ -127,6 +128,7 @@ func parseInfoRecord(text string) recordInfo {
 	if strings.Contains(text, "Active record target: record-full") {
 		info.active = true
 	}
+	info.replay = strings.Contains(text, "Replay mode:")
 	if m := reRecLowest.FindStringSubmatch(text); len(m) == 2 {
 		info.lowest, _ = strconv.Atoi(m[1])
 	}

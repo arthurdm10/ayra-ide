@@ -383,7 +383,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:**
   - The `io64` macros save the flags with `lahf`, which no GDB records, so a program that uses them cannot be stepped backward past a macro.
   - The opcodes GDB records are copied from its source for GDB 16, 17 and 18. Newer versions use the list of GDB 18, so an instruction they learn to record still ends the recording.
-  - The session must be restarted after GDB, resuming by itself (off a breakpoint, or in `Next` over a call), refuses a VEX instruction on GDB 16 or later; after a Continue from a breakpoint on a refused instruction the engine does not foresee, such as a write to an invalid address, `aesenc` or `movbe`; after a breakpoint with a false condition on a refused instruction; and after such a resume typed in the GDB console.
+  - The session must still be restarted after a refusal when:
+    - GDB was resuming by itself (off a breakpoint, or in `Next` over a call) and the instruction is a VEX one on GDB 16 or later;
+    - the instruction has a breakpoint on it and the engine did not foresee the refusal, as with a write to an invalid address, `int 0x80`, `aesenc` or `movbe`;
+    - the breakpoint on the instruction, or on the `syscall` that ends the program, has a false condition, or is a logpoint or a trace;
+    - the resume was typed in the GDB console.
+  - When that happens at the exit `syscall`, the Console first says to turn Rec off and Continue, and then asks for the restart. Only the second line is right.
 - **Upgrade path:** macros that keep the flags without `lahf` (stepping over `pushfq` leaves the trap flag set, so it cannot simply replace it), and a GDB whose `i386_record_vex` no longer marks the thread as running after a refusal.
 
 ## Formatted lesson text is read word by word

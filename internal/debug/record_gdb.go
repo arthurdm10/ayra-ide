@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,6 +231,9 @@ func (s *gdbSession) stopRecordingBeforeUnrecordable() {
 	if !recordRefuses(insn.Bytes, s.gdbMajor(ctx)) {
 		return
 	}
+	if info, err := s.queryInfoRecord(ctx); err == nil && info.replay {
+		return // GDB has already recorded it and only replays the log
+	}
 	msg := fmt.Sprintf("GDB cannot record %s (it does not support this instruction); recording stopped before it ran; %s", mnemonicOf(insn.Text), readOnlySuffix)
 	s.degradeRecording(ctx, msg)
 	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
@@ -381,6 +385,23 @@ func (s *gdbSession) republishAfterRecordFailure() {
 	s.publishRecordStop(info, last, true)
 }
 
+// hasBreakpointAt reports whether an enabled breakpoint is at addr. It asks GDB,
+// because the engine does not know the breakpoints set in the GDB console.
+func (s *gdbSession) hasBreakpointAt(addr uint64) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-break-list")
+	if err != nil {
+		return slices.Contains(s.breakpointAddrs(), addr)
+	}
+	return slices.ContainsFunc(reEnabledBPAddr.FindAllStringSubmatch(rec.Line, -1), func(m []string) bool {
+		a, ok := parseHexUint64(m[1])
+		return ok && a == addr
+	})
+}
+
+var reEnabledBPAddr = regexp.MustCompile(`enabled="y",addr="(0x[0-9a-f]+)"`)
+
 // publishRecordStop publishes line as the stop that recording caused. info is
 // the thread's state after it. GDB cannot always resume from there:
 //   - GDB 16+ leaves the thread flagged running after refusing a VEX
@@ -393,7 +414,7 @@ func (s *gdbSession) republishAfterRecordFailure() {
 func (s *gdbSession) publishRecordStop(info, line string, preserveDelta bool) {
 	unreadable := strings.Contains(info, `state="running"`) || line == ""
 	addr, _ := parseHexUint64(extractField(info, "addr"))
-	if unreadable || slices.Contains(s.breakpointAddrs(), addr) {
+	if unreadable || s.hasBreakpointAt(addr) {
 		s.wedged.Store(true)
 		s.emit(Event{Kind: EventOutput, Text: "GDB cannot resume this process after the unrecordable instruction; stop and restart the debug session to continue.\n"})
 	}

@@ -42,6 +42,9 @@ Max logged instructions is 6.
 	inactive := parseInfoRecord("No active record target.\n")
 	require.False(t, inactive.active, "unexpected inactive info: %+v", inactive)
 	require.False(t, inactive.atCap(), "unexpected inactive info: %+v", inactive)
+
+	require.False(t, info.replay, "Record mode")
+	require.True(t, parseInfoRecord("Active record target: record-full\nReplay mode:\nLowest recorded instruction number is 1.\n").replay)
 }
 
 func TestRecordStreamMatchers(t *testing.T) {

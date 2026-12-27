@@ -1969,18 +1969,51 @@ func TestGDBRecordSilentExit(t *testing.T) {
 }
 
 // The guard cannot foresee this refusal, and GDB cannot resume from a refused
-// instruction that has a breakpoint on it.
+// instruction that has a breakpoint on it, wherever the breakpoint was set.
 func TestGDBRecordBreakpointOnInvalidWrite(t *testing.T) {
-	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nmov [16], rax"))
-	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
-	require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 7}}))
+	for name, set := range map[string]func(*testing.T, *GDBEngine, <-chan Event, string){
+		"editor": func(t *testing.T, eng *GDBEngine, _ <-chan Event, file string) {
+			require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: file, Line: 7}}))
+		},
+		"console": func(t *testing.T, eng *GDBEngine, ch <-chan Event, _ string) {
+			stepWait(t, ch, func() error { return eng.EvalConsole("break 7") })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nmov [16], rax"))
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			set(t, eng, ch, entry.File)
+			startRecording(t, eng, ch)
+			require.Equal(t, 7, stepWait(t, ch, eng.Continue).Line)
+			stop, out := stopWithOutput(t, ch, eng.Continue)
+			assert.Equal(t, RecordReadOnly, stop.Record.Mode)
+			assert.Contains(t, stop.Record.Message, "may use an invalid address")
+			assert.Contains(t, out, restartHint)
+			require.ErrorIs(t, eng.Continue(), ErrRecordUnsupported)
+		})
+	}
+}
+
+// GDB 18 records opcode 0x67, which is missing from the engine's list. While GDB
+// replays the log it runs nothing, so the guard must not end the recording there.
+func TestGDBRecordGuardSparesReplayedInstruction(t *testing.T) {
+	requireFMA(t)
+	eng, br := gdbFixture(t, recordExitProgram("nop\nvpackuswb ymm0, ymm1, ymm2\nnop"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
 	startRecording(t, eng, ch)
-	require.Equal(t, 7, stepWait(t, ch, eng.Continue).Line)
-	stop, out := stopWithOutput(t, ch, eng.Continue)
-	assert.Equal(t, RecordReadOnly, stop.Record.Mode)
-	assert.Contains(t, stop.Record.Message, "may use an invalid address")
-	assert.Contains(t, out, restartHint)
-	require.ErrorIs(t, eng.Continue(), ErrRecordUnsupported)
+	end := stepWait(t, ch, eng.Continue)
+	if end.Record.Mode != RecordFull {
+		require.Equal(t, 6, end.Line, "this GDB does not record the instruction")
+		return
+	}
+	for end.Line > 6 {
+		end = stepWait(t, ch, eng.ReverseStepInstruction)
+	}
+	require.Equal(t, 6, end.Line)
+	past := stepWait(t, ch, eng.StepInstruction)
+	assert.Equal(t, 7, past.Line)
+	assert.Equal(t, RecordFull, past.Record.Mode, past.Record.Message)
 }
 
 // The guard does not see commands typed in the console, so GDB refuses the
