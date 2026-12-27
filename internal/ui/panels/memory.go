@@ -14,6 +14,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -25,6 +26,7 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 	p := s.th.Palette
 	if !s.memInputInit {
 		s.memInputInit = true
+		s.memCtl.Axis = layout.Vertical
 		s.memInput.SingleLine = true
 		s.memInput.Submit = true
 		s.memInput.SetText(snap.MemoryExpr)
@@ -70,75 +72,7 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.TextField(gtx, s.th, config.SectionMemory, &s.memInput, "rsp, 0x401000, sym")
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRSP, "RSP", p.Accent, strings.EqualFold(snap.MemoryExpr, "rsp"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRBP, "RBP", p.Warning, strings.EqualFold(snap.MemoryExpr, "rbp"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRIP, "RIP", p.Text, strings.EqualFold(snap.MemoryExpr, "rip"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRSI, "RSI", p.Success, strings.EqualFold(snap.MemoryExpr, "rsi"))
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRDI, "RDI", p.Directive, strings.EqualFold(snap.MemoryExpr, "rdi"))
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				groupBtn := func(btn *widget.Clickable, label string, n int) layout.FlexChild {
-					return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, btn, label, p.Accent, snap.MemoryGroup == n)
-					})
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					groupBtn(&s.btnMemG1, "1B", 1),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					groupBtn(&s.btnMemG2, "2B", 2),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					groupBtn(&s.btnMemG4, "4B", 4),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
-					groupBtn(&s.btnMemG8, "8B", 8),
-					layout.Flexed(1, flexSpacer),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemASCII, "ASCII", p.Text, snap.MemoryASCII)
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if snap.DebugState != app.DebugStopped || snap.HistoryCursor >= 0 {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(0.4, func(gtx layout.Context) layout.Dimensions {
-						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteAddr, "addr/sym")
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Flexed(0.6, func(gtx layout.Context) layout.Dimensions {
-						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteHex, "de ad be ef")
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemWrite, "Write", p.Accent, false)
-					}),
-				)
-			})
+			return s.layoutMemControls(gtx, snap)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if snap.MemoryError == "" {
@@ -221,6 +155,149 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 			})
 		}),
 	)
+}
+
+// memMinRows is how many memory rows the controls have to leave room for before
+// they show one row at a time.
+const memMinRows = 3
+
+// layoutMemControls lays out the address, grouping and write rows. In a pane too
+// short for them and memMinRows memory rows they take the height of one, and
+// scroll. They are all laid out even then: a control out of view would lose the
+// keyboard focus otherwise.
+func (s *Shell) layoutMemControls(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	rows := [...]layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.memInput, "rsp, 0x401000, sym")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRSP, "RSP", p.Accent, strings.EqualFold(snap.MemoryExpr, "rsp"))
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRBP, "RBP", p.Warning, strings.EqualFold(snap.MemoryExpr, "rbp"))
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRIP, "RIP", p.Text, strings.EqualFold(snap.MemoryExpr, "rip"))
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRSI, "RSI", p.Success, strings.EqualFold(snap.MemoryExpr, "rsi"))
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemRDI, "RDI", p.Directive, strings.EqualFold(snap.MemoryExpr, "rdi"))
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				groupBtn := func(btn *widget.Clickable, label string, n int) layout.FlexChild {
+					return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, btn, label, p.Accent, snap.MemoryGroup == n)
+					})
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					groupBtn(&s.btnMemG1, "1B", 1),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					groupBtn(&s.btnMemG2, "2B", 2),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					groupBtn(&s.btnMemG4, "4B", 4),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+					groupBtn(&s.btnMemG8, "8B", 8),
+					layout.Flexed(1, flexSpacer),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemASCII, "ASCII", p.Text, snap.MemoryASCII)
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if snap.DebugState != app.DebugStopped || snap.HistoryCursor >= 0 {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(0.4, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteAddr, "addr/sym")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Flexed(0.6, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionMemory, &s.memWriteHex, "de ad be ef")
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, s.th, config.SectionMemory, &s.btnMemWrite, "Write", p.Accent, false)
+					}),
+				)
+			})
+		},
+	}
+
+	content := gtx
+	content.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+	var bottoms [len(rows)]int
+	height := 0
+	m := op.Record(gtx.Ops)
+	for i, row := range rows {
+		off := op.Offset(image.Pt(0, height)).Push(gtx.Ops)
+		height += row(content).Size.Y
+		off.Pop()
+		bottoms[i] = height
+	}
+	controls := m.Stop()
+
+	focus, focusRow := s.memControlFocus(gtx)
+	memRow := gtx.Sp(s.th.Section(config.SectionMemory).LineHeight) + gtx.Dp(2)
+	if gtx.Constraints.Max.Y-height < memMinRows*memRow {
+		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, bottoms[0])
+	} else {
+		focus = nil // nothing to reveal until the pane gets short
+	}
+
+	list := material.List(s.th.Material, &s.memCtl)
+	list.AnchorStrategy = material.Overlay
+	list.Track.MinorPadding = unit.Dp(1) // fits the right inset of the rows
+	dims := list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		controls.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, height)}
+	})
+
+	// Only a change of focus moves the rows, so that the wheel can still scroll
+	// away from a focused control. It comes after the list, which has then taken
+	// the scroll that Gio sends to reveal the focus: that one can cut the ring.
+	if focus != s.memCtlFocus {
+		s.memCtlFocus = focus
+		if focus != nil {
+			s.memCtl.Position.Offset = bottoms[focusRow] - dims.Size.Y
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	return dims
+}
+
+// memControlFocus returns the memory control that has the keyboard focus, or
+// nil, and its row in layoutMemControls.
+func (s *Shell) memControlFocus(gtx layout.Context) (tag event.Tag, row int) {
+	for row, tags := range [...][]event.Tag{
+		{&s.memInput, &s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI},
+		{&s.btnMemG1, &s.btnMemG2, &s.btnMemG4, &s.btnMemG8, &s.btnMemASCII},
+		{&s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite},
+	} {
+		for _, tag := range tags {
+			if gtx.Focused(tag) {
+				return tag, row
+			}
+		}
+	}
+	return nil, 0
 }
 
 // memRowFit chooses how many bytes a memory row shows in cols characters, and
