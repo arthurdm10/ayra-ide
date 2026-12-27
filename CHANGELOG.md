@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The Memory view marks the bytes that changed since the previous stop.
 - Arrows at the ends of the inspector's tab strip show that more tabs exist, and scroll to them.
 - **Keybindings** tab in Settings: search the commands and record a new shortcut for any of them, with a question before a key is taken from another command. Custom shortcuts are saved in `keybindings` in `config.json`. See [docs/shortcuts.md](docs/shortcuts.md#changing-a-shortcut).
 - **Close Folder** (`workspace.closeFolder`) in the Command Palette closes the workspace, asks about unsaved edits first, and stops the folder from reopening on the next launch.

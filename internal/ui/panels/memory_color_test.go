@@ -40,7 +40,7 @@ func TestMemRowSegments(t *testing.T) {
 		Registers: []debug.RegisterEntry{{Name: "RDI", Value: 0x7fff000e}},
 	}
 
-	segs, tags, gap := memRowSegments(mem, 0, 16, 4, snap)
+	segs, tags, gap, changed := memRowSegments(mem, nil, 0, 16, 4, snap)
 	want := []memSegment{
 		{text: "AB000000 ", hits: []string{"RSP"}},
 		{text: "00000000 00000000 ", hits: nil},
@@ -54,8 +54,22 @@ func TestMemRowSegments(t *testing.T) {
 	require.Equal(t, []string{"RSP", "RDI"}, tags, "tags = %v gap = %v, want [RSP RDI] false", tags, gap)
 	require.False(t, gap, "tags = %v gap = %v, want [RSP RDI] false", tags, gap)
 
+	assert.False(t, changed, "no byte changed")
+
+	marks := make([]bool, 16)
+	marks[5] = true
+	segs, _, _, changed = memRowSegments(mem, marks, 0, 16, 4, snap)
+	assert.True(t, changed)
+	want = []memSegment{
+		{text: "AB000000 ", hits: []string{"RSP"}},
+		{text: "00000000 ", changed: true},
+		{text: "00000000 "},
+		{text: "00000000 ", hits: []string{"RDI"}},
+	}
+	assert.Equal(t, want, segs, "only the group holding byte 5 is marked")
+
 	mem.Valid[5] = false
-	segs, _, gap = memRowSegments(mem, 0, 16, 4, snap)
+	segs, _, gap, _ = memRowSegments(mem, nil, 0, 16, 4, snap)
 	require.True(t, gap, "unreadable byte: gap")
 	require.Equal(t, "00??0000 00000000 ", segs[1].text, "unreadable byte, want ?? placeholder")
 }

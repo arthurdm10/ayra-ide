@@ -506,6 +506,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			}
 			if snap.StopReason != "refresh" {
 				c.stopSeq++
+				c.memPrev = c.memRegion
 				entry := makeHistoryEntry(docID, snap)
 				entry.Line = c.activeLine
 				c.history.push(entry)
@@ -648,7 +649,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.watchpoints = nil
 	c.syscallCatch = false
 	c.lastSyscall = nil
-	c.memRegion = debug.MemoryRegion{}
+	c.memRegion, c.memPrev, c.memChanged = debug.MemoryRegion{}, debug.MemoryRegion{}, nil
 	c.memErr = ""
 	c.memSeq++
 	if c.debugBuild != br {
@@ -1197,7 +1198,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.watchpoints = nil
 	c.syscallCatch = false
 	c.lastSyscall = nil
-	c.memRegion = debug.MemoryRegion{}
+	c.memRegion, c.memPrev, c.memChanged = debug.MemoryRegion{}, debug.MemoryRegion{}, nil
 	c.memErr = ""
 	c.memSeq++
 	c.debugBuild = nil

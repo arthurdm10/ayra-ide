@@ -10,6 +10,10 @@ For a program built from source, arguments come from `args` in [`.ayra.json`](co
 
 While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
 
+## Changed memory
+
+The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. Bytes that were not in view at the previous stop are never marked.
+
 ## Debugging an opened binary
 
 **Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.

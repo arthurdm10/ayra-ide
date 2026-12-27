@@ -177,7 +177,11 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 				end := min(start+bytesPerRow, len(mem.Data))
 				addrStr := fmt.Sprintf("0x%016X  ", mem.Address+uint64(start))
 
-				segs, tags, hasGap := memRowSegments(mem, start, end, group, snap.Debug)
+				segs, tags, hasGap, changed := memRowSegments(mem, snap.MemoryChanged, start, end, group, snap.Debug)
+				if changed {
+					// As with registers, "*" says it without color.
+					addrStr = strings.TrimSuffix(addrStr, "  ") + "* "
+				}
 
 				bg := p.PanelBg
 				if snap.ZebraRows && rowIdx%2 == 1 {
@@ -299,17 +303,20 @@ func (s *Shell) regPointerColor(name string) color.NRGBA {
 	return p.Text
 }
 
-// memSegment is a run of hex byte groups that share one register-pointer match set.
+// memSegment is a run of hex byte groups that share one register-pointer match
+// set and are all changed or all unchanged.
 type memSegment struct {
-	text string
-	hits []string
+	text    string
+	hits    []string
+	changed bool
 }
 
 // memRowSegments formats mem[start:end) as hex groups of group bytes, merging
 // neighbors that no register (or the same registers) points into. It also
-// returns every register that points into the row, in first-seen order, and
-// whether any byte was unreadable ("??").
-func memRowSegments(mem debug.MemoryRegion, start, end, group int, snap debug.Snapshot) (segs []memSegment, tags []string, hasGap bool) {
+// returns every register that points into the row, in first-seen order, whether
+// any byte was unreadable ("??"), and whether any is marked in changed, which is
+// parallel to mem.Data or nil.
+func memRowSegments(mem debug.MemoryRegion, changed []bool, start, end, group int, snap debug.Snapshot) (segs []memSegment, tags []string, hasGap, rowChanged bool) {
 	for i := start; i < end; i += group {
 		gEnd := min(i+group, end)
 		var b strings.Builder
@@ -328,17 +335,20 @@ func memRowSegments(mem debug.MemoryRegion, start, end, group int, snap debug.Sn
 				tags = append(tags, h)
 			}
 		}
-		if n := len(segs); n > 0 && slices.Equal(segs[n-1].hits, hits) {
+		mark := gEnd <= len(changed) && slices.Contains(changed[i:gEnd], true)
+		rowChanged = rowChanged || mark
+		if n := len(segs); n > 0 && segs[n-1].changed == mark && slices.Equal(segs[n-1].hits, hits) {
 			segs[n-1].text += b.String()
 		} else {
-			segs = append(segs, memSegment{text: b.String(), hits: hits})
+			segs = append(segs, memSegment{text: b.String(), hits: hits, changed: mark})
 		}
 	}
-	return segs, tags, hasGap
+	return segs, tags, hasGap, rowChanged
 }
 
 // layoutMemRow draws one memory row: address, hex groups (a group a register
-// points into is bold on a SelectionBg fill), optional ASCII, and a "[RSP,RDI]"
+// points into is bold on a SelectionBg fill, else a changed one is bold in the
+// changed-register color), optional ASCII, and a "[RSP,RDI]"
 // tag naming those registers so the match is readable without color.
 func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment, tags []string, hasGap bool, ascii string) layout.Dimensions {
 	p := s.th.Palette
@@ -364,6 +374,8 @@ func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment,
 						return l.Layout(gtx)
 					})
 			}))
+		case seg.changed:
+			children = append(children, label(seg.text, font.Bold, p.RegChanged))
 		case hasGap:
 			children = append(children, label(seg.text, font.Normal, p.TextMuted))
 		default:
