@@ -277,7 +277,39 @@ func unsavedUnder(tabs []app.TabSummary, rel string) int {
 	return n
 }
 
-// deletePrompt returns the texts of the Delete prompt.
+// deleteOpen reports whether the Delete dialog is open. The shell draws it over
+// the window, so the panel itself shows nothing.
+func (e *ExplorerPanel) deleteOpen() bool { return e.mode == explorerModeDelete }
+
+// updateDelete handles the buttons of the Delete dialog. Cancel wins.
+func (e *ExplorerPanel) updateDelete(gtx layout.Context, ctrl *app.Controller) {
+	if e.btnCancel.Clicked(gtx) {
+		e.ClosePrompt()
+	} else if e.btnSubmit.Clicked(gtx) {
+		e.submitEntry(ctrl, "")
+	}
+}
+
+// layoutDelete draws the Delete dialog, with the focus on Cancel at first.
+func (e *ExplorerPanel) layoutDelete(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	e.unsaved = unsavedUnder(snap.Tabs, e.entry.rel)
+	title, message, submit := e.deletePrompt()
+	if e.inlineErr != "" {
+		message += "\n" + e.inlineErr
+	}
+	e.takeFocus(gtx, &e.btnCancel)
+	return e.deleteFrame.layout(gtx, th, title, message,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, th, config.SectionMenu, &e.btnCancel, "Cancel", th.Palette.Accent, false)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, th, config.SectionMenu, &e.btnSubmit, submit, th.Palette.Danger, true)
+		}),
+	)
+}
+
+// deletePrompt returns the texts of the Delete dialog.
 func (e *ExplorerPanel) deletePrompt() (heading, note, submit string) {
 	heading = "Delete " + e.entry.rel + "?"
 	submit = "Move to Trash"

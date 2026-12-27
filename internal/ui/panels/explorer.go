@@ -106,7 +106,8 @@ type ExplorerPanel struct {
 	symbolName  string // current name, shown in the heading
 	inlineErr   string
 	entry       entryPrompt
-	unsaved     int // tabs that the Delete prompt warns about
+	unsaved     int // tabs that the Delete dialog warns about
+	deleteFrame messageDialog
 
 	menu       components.ContextMenu
 	menuRel    string // entry the menu is about; "" for the workspace folder
@@ -437,8 +438,7 @@ func (e *ExplorerPanel) Layout(
 				}),
 			)
 
-			if e.mode != explorerModeNone {
-				e.unsaved = unsavedUnder(snap.Tabs, e.entry.rel)
+			if e.mode != explorerModeNone && !e.deleteOpen() {
 				children = append(children,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return e.layoutInlinePrompt(gtx, th)
@@ -449,7 +449,7 @@ func (e *ExplorerPanel) Layout(
 				)
 			}
 
-			if e.inlineErr != "" {
+			if e.inlineErr != "" && !e.deleteOpen() {
 				errMsg := e.inlineErr
 				children = append(children,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -537,7 +537,7 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 		e.Refresh(ctrl, snap)
 	}
 
-	if e.mode == explorerModeNone {
+	if e.mode == explorerModeNone || e.deleteOpen() {
 		return
 	}
 
@@ -861,9 +861,6 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 	case explorerModeMoveEntry:
 		heading, submitLabel, hint = "Move "+e.entry.rel, "Move", "folder"
 		note = "To which folder? Type . for the workspace folder."
-	case explorerModeDelete:
-		heading, note, submitLabel = e.deletePrompt()
-		submitAccent, hasInput = p.Danger, false
 	default:
 		return layout.Dimensions{}
 	}
@@ -929,11 +926,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					btnChildren = append(btnChildren,
 						layout.Flexed(1, flexSpacer),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
-							if e.mode == explorerModeDelete {
-								e.takeFocus(gtx, &e.btnCancel)
-							}
-							return dims
+							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
 						}),
 					)
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)

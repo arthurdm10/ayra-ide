@@ -570,6 +570,14 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
+	if s.explorer.deleteOpen() {
+		if snap.Unsaved != nil || snap.BinaryConfirm != "" {
+			s.explorer.focusInput = true // back on Cancel after the other question
+		} else {
+			s.explorer.updateDelete(gtx, s.ctrl)
+		}
+	}
+
 	bgGtx := gtx
 	if wasModalOpen || s.modalOpen(snap) {
 		bgGtx = gtx.Disabled()
@@ -593,6 +601,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		if s.focusEditor && !s.modalOpen(snap) {
 			gtx.Execute(op.InvalidateCmd{}) // the next frame moves the focus
+		}
+		if s.explorer.deleteOpen() && !modalOpen {
+			gtx.Execute(op.InvalidateCmd{}) // the next frame shows the dialog
 		}
 	}()
 	return layout.Stack{}.Layout(gtx,
@@ -652,6 +663,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.BinaryConfirm != "" {
 				return s.binaryPrompt.Layout(gtx, s.th, snap.BinaryConfirm)
 			}
+			if s.explorer.deleteOpen() {
+				return s.explorer.layoutDelete(gtx, s.th, snap)
+			}
 			if s.settings.Open() {
 				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
 			}
@@ -676,7 +690,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 // modalOpen reports whether a dialog is over the window.
 func (s *Shell) modalOpen(snap app.StateSnapshot) bool {
-	return s.settings.Open() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	return s.settings.Open() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.explorer.deleteOpen() || s.palette.IsOpen() || s.bpDialog.IsOpen()
 }
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
@@ -822,6 +836,12 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				snap = s.ctrl.Snapshot()
 				changed = true
 				gtx.Execute(op.InvalidateCmd{})
+			}
+			continue
+		}
+		if s.explorer.deleteOpen() {
+			if ke.Name == key.NameEscape {
+				s.explorer.ClosePrompt()
 			}
 			continue
 		}

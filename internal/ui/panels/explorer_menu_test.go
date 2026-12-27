@@ -70,7 +70,15 @@ func (r *explorerRig) frame() {
 	r.ops.Reset()
 	gtx := newTestLayoutContext(&r.ops, &r.router, explorerRigW, r.h)
 	gtx.Now = r.now
-	r.exp.Layout(gtx, r.ctrl, r.th, r.ctrl.Snapshot())
+	bg := gtx
+	if r.exp.deleteOpen() { // as the shell does
+		r.exp.updateDelete(gtx, r.ctrl)
+		bg = gtx.Disabled()
+	}
+	r.exp.Layout(bg, r.ctrl, r.th, r.ctrl.Snapshot())
+	if r.exp.deleteOpen() {
+		r.exp.layoutDelete(gtx, r.th, r.ctrl.Snapshot())
+	}
 	r.router.Frame(&r.ops)
 }
 
@@ -407,4 +415,47 @@ func TestShellKeepsCaretOnExplorerChange(t *testing.T) {
 	ts.frame()
 	start, end := ts.shell.editor.Selection()
 	assert.Equal(t, []int{5, 5}, []int{start, end}, "the text was not loaded again, which also drops undo")
+}
+
+func TestShellDeleteIsDialog(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), []byte("nop\n"), 0o644))
+	ts := newTestShell(t, nil)
+	ts.ctrl.OpenFolder(dir)
+	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	ts.frame()
+	ts.frame()
+	exp := ts.shell.explorer
+	tree := exp.bodySize
+	open := func() {
+		exp.showPrompt(explorerModeDelete)
+		exp.focusInput = true
+		exp.entry = entryPrompt{root: ts.ctrl.Snapshot().WorkspaceRoot, rel: "a.s"}
+		ts.frame()
+		ts.frame()
+		require.True(t, ts.shell.modalOpen(ts.ctrl.Snapshot()))
+	}
+
+	open()
+	assert.Equal(t, tree, exp.bodySize, "nothing is drawn above the tree")
+	assert.True(t, ts.router.Source().Focused(&exp.btnCancel))
+	tabs := len(ts.ctrl.Snapshot().Tabs)
+	ts.press(key.NameEscape, 0)
+	assert.Equal(t, explorerModeNone, exp.mode)
+
+	open()
+	ts.press("N", key.ModShortcut)
+	assert.Len(t, ts.ctrl.Snapshot().Tabs, tabs, "shortcuts wait for the answer")
+	exp.btnSubmit.Click()
+	ts.frame()
+	waitDialog(t, exp)
+	ts.frame()
+	require.True(t, exp.entry.permanent, "the trash of the tests fails")
+	exp.btnSubmit.Click()
+	ts.frame()
+	waitDialog(t, exp)
+	ts.frame()
+	assert.NoFileExists(t, filepath.Join(dir, "a.s"))
+	assert.False(t, ts.shell.modalOpen(ts.ctrl.Snapshot()))
 }
