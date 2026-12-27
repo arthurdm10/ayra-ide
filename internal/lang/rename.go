@@ -1,6 +1,7 @@
 package lang
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -94,9 +95,36 @@ func isLocalName(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "@@")
 }
 
+// textEdit replaces the runes from start to end of a text.
 type textEdit struct {
 	start, end int
 	text       string
+}
+
+// applyEdits returns src with edits, which must not overlap, applied. Bytes that
+// are not UTF-8 count as one rune each and are kept, so src is cut and never
+// converted to runes.
+func applyEdits(src string, edits []textEdit) string {
+	slices.SortFunc(edits, func(a, b textEdit) int { return cmp.Compare(a.start, b.start) })
+	var out strings.Builder
+	at := 0 // the rune src now starts with
+	cut := func(end int) string {
+		i := 0
+		for ; at < end; at++ {
+			_, size := utf8.DecodeRuneInString(src[i:])
+			i += size
+		}
+		head := src[:i]
+		src = src[i:]
+		return head
+	}
+	for _, e := range edits {
+		out.WriteString(cut(e.start))
+		out.WriteString(e.text)
+		cut(e.end)
+	}
+	out.WriteString(src)
+	return out.String()
 }
 
 // RenameEdits returns the new full text of every document that mentions the
@@ -183,12 +211,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 
 	edits = make(map[string]string, len(byDoc))
 	for id, list := range byDoc {
-		runes := []rune(idx.files[id])
-		slices.SortFunc(list, func(a, b textEdit) int { return b.start - a.start })
-		for _, e := range list {
-			runes = slices.Concat(runes[:e.start], []rune(e.text), runes[e.end:])
-		}
-		edits[id] = string(runes)
+		edits[id] = applyEdits(idx.files[id], list)
 	}
 	return oldName, edits, count, nil
 }

@@ -251,9 +251,9 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | --- | --- | --- | --- |
 | `assembler` | `string` | `""` (inherit) | `"gas"`, `"nasm"` or `"clang"` (case-insensitive). Auto-selects the matching backend if available on `PATH`; unsupported values are ignored with a warning. |
 | `entry_file` | `string` | `""` | Workspace-relative path to the main source file. Opened on folder load (when no specific file is targeted) and built automatically when an `.inc` header tab is active (using its open buffer if dirty). |
-| `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as`, `nasm` or `clang` (in addition to the active source file's directory and workspace root). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
+| `include_paths` | `[]string` | `[]` | Workspace-relative directories passed via `-I` to `as`, `nasm` or `clang` (after the active source file's directory and the workspace root; the directory Ayra was started in is searched last). `"."` is allowed; entries are deduplicated in order, and NASM paths are normalized with a trailing path separator. |
 | `args` | `[]string` | `[]` | Runtime CLI arguments forwarded to `Run`, `Run Testcases` and the debugger (preserved verbatim, including empty strings). |
-| `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). |
+| `extra_asm_flags` | `[]string` | `[]` | Extra flags appended directly to the assembler command (blank elements are dropped). Relative `-I` directories are taken from the workspace root. The assembler runs in a temporary directory, so write any other path in full. |
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |

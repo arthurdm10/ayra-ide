@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // RelocateIncludes returns the include directives that no longer name the same
@@ -148,27 +147,11 @@ func findInclude(exists func(string) bool, dirs []string, target string) (string
 // are keys of targets by their values, except by "", and returns how many it
 // replaced. assembler decides how src is read, as in ExtractIncludes.
 func RewriteIncludes(docID, src, assembler string, targets map[string]string) (string, int) {
-	// Bytes that are not UTF-8 must survive, so src is cut and never converted.
-	var out strings.Builder
-	rest, at, n := src, 0, 0 // rest starts at rune at of src
-	cut := func(end int) string {
-		i := 0
-		for ; at < end; at++ {
-			_, size := utf8.DecodeRuneInString(rest[i:])
-			i += size
-		}
-		head := rest[:i]
-		rest = rest[i:]
-		return head
-	}
+	var edits []textEdit
 	for _, inc := range ExtractIncludes(docID, src, assembler) {
 		if to := targets[inc.Target]; to != "" {
-			out.WriteString(cut(inc.Start))
-			out.WriteString(to)
-			cut(inc.End)
-			n++
+			edits = append(edits, textEdit{inc.Start, inc.End, to})
 		}
 	}
-	out.WriteString(rest)
-	return out.String(), n
+	return applyEdits(src, edits), len(edits)
 }

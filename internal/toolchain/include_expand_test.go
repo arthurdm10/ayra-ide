@@ -282,7 +282,7 @@ func TestExtraIncludeDirs(t *testing.T) {
 			}
 			want = append(want, dir)
 		}
-		got := extraIncludeDirs(strings.Fields(tt.args))
+		got := extraIncludeDirs(strings.Fields(tt.args), "")
 		assert.True(t, slices.Equal(got, want), "extraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
 	}
 }
