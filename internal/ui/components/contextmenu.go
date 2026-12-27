@@ -53,6 +53,10 @@ func (m *ContextMenu) Show(at image.Point, items []MenuItem) {
 	m.highlighted = 0
 }
 
+// MoveTo changes where an open menu shows, for an owner that learns the place
+// only while laying out.
+func (m *ContextMenu) MoveTo(at image.Point) { m.at = at }
+
 // IsOpen reports whether the menu is showing.
 func (m *ContextMenu) IsOpen() bool { return m.open }
 
@@ -118,6 +122,11 @@ func (m *ContextMenu) Update(gtx layout.Context) (string, bool) {
 			}
 		}
 	}
+	if m.takeFocus {
+		// Not in Show or Layout: Gio only focuses a tag whose filter it has seen.
+		m.takeFocus = false
+		gtx.Execute(key.FocusCmd{Tag: &m.focus})
+	}
 	if chosen < 0 {
 		return "", false
 	}
@@ -141,8 +150,7 @@ func (m *ContextMenu) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec 
 	m.layoutMenu(gtx, th, sec, rowH, pad)
 	op.Defer(gtx.Ops, rec.Stop())
 	if m.takeFocus {
-		m.takeFocus = false
-		gtx.Execute(key.FocusCmd{Tag: &m.focus})
+		gtx.Execute(op.InvalidateCmd{}) // for Update
 	}
 }
 
@@ -187,7 +195,7 @@ func (m *ContextMenu) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme, s
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := th.Label(sec, font.Normal, m.items[i].Label)
 				l.Color = p.Text
-				if m.items[i].Danger {
+				if m.items[i].Danger && i != m.highlighted { // Danger may be hard to read on SelectionBg
 					l.Color = p.Danger
 				}
 				l.MaxLines = 1

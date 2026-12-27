@@ -838,6 +838,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				if !s.settings.dismissPopup() {
 					s.settings.SetOpen(false)
 				}
+			case s.explorer.menu.IsOpen():
+				s.explorer.menu.Close()
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()
@@ -1012,6 +1014,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdRenameFile:
 		s.explorer.RequestRename(s.ctrl, snap)
+		return false
+	case app.CmdExplorerMenu:
+		s.explorer.OpenMenu(gtx, snap)
 		return false
 	case app.CmdRefreshWorkspace:
 		s.explorer.Refresh(s.ctrl, snap)
@@ -1572,6 +1577,11 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 }
 
 func (s *Shell) copyText(gtx layout.Context, label, text string) {
+	copyText(gtx, s.ctrl, label, text)
+}
+
+// copyText puts text on the clipboard and says so in the Console.
+func copyText(gtx layout.Context, ctrl *app.Controller, label, text string) {
 	if text == "" {
 		return
 	}
@@ -1579,7 +1589,7 @@ func (s *Shell) copyText(gtx layout.Context, label, text string) {
 		Type: "application/text",
 		Data: io.NopCloser(strings.NewReader(text)),
 	})
-	s.ctrl.AppendLog("[copy] copied " + label + " to clipboard")
+	ctrl.AppendLog("[copy] copied " + label + " to clipboard")
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -1590,6 +1600,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				if s.explorer.openedSource {
 					s.explorer.openedSource = false
 					s.showSource()
+				}
+				if s.explorer.closedMenu {
+					s.explorer.closedMenu = false
+					s.focusPanel(gtx, panelExplorer)
 				}
 				if s.explorer.closedPrompt {
 					s.explorer.closedPrompt = false

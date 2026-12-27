@@ -22,7 +22,6 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
-	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -219,10 +218,10 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	}
 
 	// choose answers the file dialog with path and shows the result.
-	choose := func(btn *widget.Clickable, path string) filedialog.Request {
+	choose := func(ask func(), path string) filedialog.Request {
 		t.Helper()
 		asked := answerDialog(exp, path, nil)
-		btn.Click()
+		ask()
 		render()
 		waitDialog(t, exp)
 		render()
@@ -230,9 +229,11 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 		return <-asked
 	}
 
+	rename := func() { exp.RequestRename(ctrl, ctrl.Snapshot()) }
+
 	// 1. Open asks for a folder at once.
 	render()
-	req := choose(&exp.btnOpen, root)
+	req := choose(exp.btnOpen.Click, root)
 	require.Equal(t, filedialog.OpenFolder, req.Mode)
 
 	waitForCondition(t, 3*time.Second, "WorkspaceRoot after Open Folder", func() bool {
@@ -266,7 +267,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	require.Equal(t, explorerModeNewFile, exp.mode, "prompt after canceling the dialog")
 	require.Empty(t, exp.inlineErr)
 
-	req = choose(&exp.btnSubmit, filepath.Join(root, "demo.s"))
+	req = choose(exp.btnSubmit.Click, filepath.Join(root, "demo.s"))
 	require.Equal(t, filedialog.SaveFile, req.Mode)
 	require.Equal(t, evalRoot, req.Dir)
 	require.Empty(t, exp.inlineErr, "unexpected inlineErr creating demo.s")
@@ -279,12 +280,12 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 
 	// 3. Rename starts at the file, and stays in the folder.
 	render()
-	req = choose(&exp.btnRename, filepath.Join(t.TempDir(), "escape.s"))
+	req = choose(rename, filepath.Join(t.TempDir(), "escape.s"))
 	require.Equal(t, filedialog.Request{Mode: filedialog.SaveFile, Title: "Rename demo.s", Dir: evalRoot, Name: "demo.s"}, req)
 	require.Contains(t, exp.inlineErr, "must stay in the open folder")
 	require.FileExists(t, filepath.Join(root, "demo.s"))
 
-	choose(&exp.btnRename, filepath.Join(root, "renamed.s"))
+	choose(rename, filepath.Join(root, "renamed.s"))
 	require.Empty(t, exp.inlineErr, "unexpected inlineErr renaming demo.s")
 
 	_, err = os.Stat(filepath.Join(root, "renamed.s"))
@@ -624,7 +625,7 @@ func TestDialogOutlivedByFolder(t *testing.T) {
 	close(release)
 	waitDialog(t, ts.shell.explorer)
 	ts.settle()
-	assert.Equal(t, errFolderChanged.Error(), ts.shell.explorer.inlineErr)
+	assert.Equal(t, app.ErrFolderChanged.Error(), ts.shell.explorer.inlineErr)
 	assert.NoFileExists(t, target)
 }
 

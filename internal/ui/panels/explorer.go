@@ -39,8 +39,6 @@ import (
 
 const nativePickerTimeout = 5 * time.Minute
 
-var errFolderChanged = errors.New("another folder was opened meanwhile; nothing was changed")
-
 type explorerTab uint8
 
 const (
@@ -56,6 +54,11 @@ const (
 	explorerModeNone    explorerMode = iota
 	explorerModeNewFile              // picks a template; the file dialog asks for the rest
 	explorerModeRenameSymbol
+	explorerModeCreateFile // this and the rest come from the context menu; see entryPrompt
+	explorerModeCreateFolder
+	explorerModeRenameEntry
+	explorerModeMoveEntry
+	explorerModeDelete
 )
 
 type explorerRow struct {
@@ -74,8 +77,9 @@ type explorerPickerResult struct {
 }
 
 // ExplorerPanel renders the workspace file-tree sidebar and its inline prompts
-// (new file template, rename symbol), and asks for every file and folder with
-// the system's file dialog.
+// (new file template, rename symbol) and context menu, whose actions take names
+// typed in the panel. Everything else asks for files and folders with the
+// system's file dialog.
 //
 // All colors and typography are resolved strictly from ResolvedTheme and
 // config.SectionWorkspace. Call Close during shutdown so any in-flight native
@@ -83,7 +87,7 @@ type explorerPickerResult struct {
 type ExplorerPanel struct {
 	list        widget.List
 	collapsed   map[string]bool
-	rowBtns     map[string]*widget.Clickable
+	rowBtns     map[string]*explorerRowButton
 	visibleRows []explorerRow
 	// openedSource is set when the user opened or created a source file, until the
 	// shell has shown it.
@@ -101,12 +105,25 @@ type ExplorerPanel struct {
 	symbolOff   int    // rune offset of the symbol in symbolDoc
 	symbolName  string // current name, shown in the heading
 	inlineErr   string
+	entry       entryPrompt
+
+	menu       components.ContextMenu
+	menuRel    string // entry the menu is about; "" for the workspace folder
+	menuIsDir  bool
+	menuWanted bool // OpenMenu was called
+	menuBelow  bool // place the menu below its row once that is laid out
+	menuShown  bool // the menu was open in the last frame
+	// closedMenu is set when the menu closes without opening a prompt, until the
+	// shell has moved the focus it held to the Explorer.
+	closedMenu bool
+	treeTag    int
+	bodySize   image.Point // of the tree body
+	bodyPad    int         // treeInset in pixels
 
 	btnOpen      widget.Clickable
 	btnOpenFile  widget.Clickable
 	btnEmptyOpen widget.Clickable
 	btnNewFile   widget.Clickable
-	btnRename    widget.Clickable
 	btnRefresh   widget.Clickable
 	btnSubmit    widget.Clickable
 	btnTemplate  widget.Clickable
@@ -173,7 +190,7 @@ func NewExplorerPanel() *ExplorerPanel {
 	return &ExplorerPanel{
 		list:      widget.List{Axis: layout.Vertical},
 		collapsed: make(map[string]bool),
-		rowBtns:   make(map[string]*widget.Clickable),
+		rowBtns:   make(map[string]*explorerRowButton),
 		input:     widget.Editor{SingleLine: true, Submit: true},
 		dialog:    runPicker,
 		baseCtx:   baseCtx,
@@ -216,7 +233,7 @@ func (e *ExplorerPanel) BrowseBinary(ctrl *app.Controller, dir string) {
 func (e *ExplorerPanel) SaveAs(ctrl *app.Controller, root, id, suggested string) {
 	e.pick(ctrl, saveRequest("Save As", root, suggested), func(path string) (func(), error) {
 		if ctrl.Snapshot().WorkspaceRoot != root {
-			return nil, errFolderChanged // id may name another tab now
+			return nil, app.ErrFolderChanged // id may name another tab now
 		}
 		return nil, ctrl.SaveAsFile(id, path)
 	})
@@ -293,6 +310,7 @@ func (e *ExplorerPanel) ClosePrompt() {
 	e.mode = explorerModeNone
 	e.focusInput = false
 	e.symbolDoc, e.symbolName = "", ""
+	e.entry = entryPrompt{}
 	e.inlineErr = ""
 }
 
@@ -327,6 +345,7 @@ func (e *ExplorerPanel) Layout(
 	if snap.WorkspaceRoot != e.lastRoot {
 		clear(e.collapsed)
 		e.ClosePrompt()
+		e.menu.Close()
 		e.lastRoot = snap.WorkspaceRoot
 	}
 
@@ -346,9 +365,16 @@ func (e *ExplorerPanel) Layout(
 		e.activeTab = explorerTabLearn
 	}
 	if e.activeTab == explorerTabFiles {
+		e.updateMenu(gtx, ctrl, snap)
 		e.handleToolbarAndPrompt(gtx, ctrl, snap)
 		e.syncAndHandleRows(gtx, ctrl, snap)
+	} else {
+		e.menu.Close()
 	}
+	if e.menuShown && !e.menu.IsOpen() && e.mode == explorerModeNone {
+		e.closedMenu = true
+	}
+	e.menuShown = e.menu.IsOpen()
 
 	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < math.MaxInt/2 {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -455,7 +481,7 @@ func (e *ExplorerPanel) ensureInit() {
 		e.collapsed = make(map[string]bool)
 	}
 	if e.rowBtns == nil {
-		e.rowBtns = make(map[string]*widget.Clickable)
+		e.rowBtns = make(map[string]*explorerRowButton)
 	}
 	if e.dialog == nil {
 		e.dialog = runPicker
@@ -502,9 +528,6 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 	if e.btnNewFile.Clicked(gtx) {
 		e.OpenNewFilePrompt()
 	}
-	if e.btnRename.Clicked(gtx) {
-		e.RequestRename(ctrl, snap)
-	}
 	if e.btnRefresh.Clicked(gtx) {
 		e.Refresh(ctrl, snap)
 	}
@@ -540,11 +563,14 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 
 	if e.btnSubmit.Clicked(gtx) || submitted {
 		val := cmp.Or(strings.TrimSpace(e.input.Text()), strings.TrimSpace(submittedText))
-		if e.mode == explorerModeNewFile {
+		switch e.mode {
+		case explorerModeNewFile:
 			e.createFile(ctrl, snap.WorkspaceRoot)
-			return
+		case explorerModeRenameSymbol:
+			e.submitRenameSymbol(ctrl, val)
+		default:
+			e.submitEntry(ctrl, val)
 		}
-		e.submitRenameSymbol(ctrl, val)
 	}
 }
 
@@ -574,7 +600,7 @@ func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, snap app.StateSnapsh
 	}
 	e.pick(ctrl, saveRequest("Rename "+filepath.Base(from), root, from), func(path string) (func(), error) {
 		if ctrl.Snapshot().WorkspaceRoot != root {
-			return nil, errFolderChanged
+			return nil, app.ErrFolderChanged
 		}
 		to, ok := workspace.RelInside(root, path)
 		if !ok {
@@ -610,9 +636,28 @@ func (e *ExplorerPanel) submitRenameSymbol(ctrl *app.Controller, name string) {
 }
 
 // pick shows the system's file dialog in the background and hands the path chosen
-// to use, still off the frame loop. The next frame shows use's error, or runs the
-// function it returns. pick does nothing while another dialog is open.
+// to use, as background does its work.
 func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use func(path string) (done func(), err error)) {
+	e.ensureInit()
+	dialog := e.dialog
+	e.background(ctrl, func(ctx context.Context) (func(), error) {
+		ctx, cancel := context.WithTimeout(ctx, nativePickerTimeout)
+		defer cancel()
+		path, err := dialog(ctx, req)
+		if errors.Is(err, filedialog.ErrCanceled) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("file dialog: %w", err)
+		}
+		return use(path)
+	})
+}
+
+// background runs work off the frame loop. The next frame shows its error, or
+// runs the function it returns. Only one piece of work runs at a time: while a
+// file dialog is open, or a change is being made, background does nothing.
+func (e *ExplorerPanel) background(ctrl *app.Controller, work func(ctx context.Context) (done func(), err error)) {
 	e.ensureInit()
 	if ctrl == nil || !e.pickerBusy.CompareAndSwap(false, true) {
 		return
@@ -625,21 +670,13 @@ func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use f
 		e.pickerBusy.Store(false)
 		return
 	}
-	baseCtx, dialog := e.baseCtx, e.dialog
+	baseCtx := e.baseCtx
 	e.wg.Go(func() {
 		defer e.pickerBusy.Store(false)
-		ctx, cancel := context.WithTimeout(baseCtx, nativePickerTimeout)
-		defer cancel()
-
-		path, err := dialog(ctx, req)
-		if errors.Is(err, filedialog.ErrCanceled) || baseCtx.Err() != nil {
-			return
-		}
 		var res explorerPickerResult
-		if err != nil {
-			res.err = fmt.Errorf("file dialog: %w", err)
-		} else {
-			res.done, res.err = use(path)
+		res.done, res.err = work(baseCtx)
+		if baseCtx.Err() != nil {
+			return
 		}
 
 		e.asyncMu.Lock()
@@ -669,15 +706,7 @@ func (e *ExplorerPanel) syncAndHandleRows(gtx layout.Context, ctrl *app.Controll
 			toggledDir = true
 			continue
 		}
-		if ctrl != nil {
-			if err := ctrl.OpenFile(row.node.RelPath); err != nil {
-				e.inlineErr = err.Error()
-			} else {
-				e.inlineErr = ""
-				// An executable went to the disassembly instead.
-				e.openedSource = ctrl.Snapshot().ActiveTabID == row.node.RelPath
-			}
-		}
+		e.openRow(ctrl, row.node.RelPath)
 	}
 
 	if toggledDir {
@@ -687,16 +716,30 @@ func (e *ExplorerPanel) syncAndHandleRows(gtx layout.Context, ctrl *app.Controll
 	e.visibleRows = rows
 }
 
+// openRow opens the workspace file rel.
+func (e *ExplorerPanel) openRow(ctrl *app.Controller, rel string) {
+	if ctrl == nil {
+		return
+	}
+	if err := ctrl.OpenFile(rel); err != nil {
+		e.inlineErr = err.Error()
+		return
+	}
+	e.inlineErr = ""
+	// An executable went to the disassembly instead.
+	e.openedSource = ctrl.Snapshot().ActiveTabID == rel
+}
+
 func (e *ExplorerPanel) syncRowButtons(rows []explorerRow) {
 	present := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
 		rel := row.node.RelPath
 		present[rel] = struct{}{}
 		if _, ok := e.rowBtns[rel]; !ok {
-			e.rowBtns[rel] = &widget.Clickable{}
+			e.rowBtns[rel] = &explorerRowButton{}
 		}
 	}
-	maps.DeleteFunc(e.rowBtns, func(rel string, _ *widget.Clickable) bool {
+	maps.DeleteFunc(e.rowBtns, func(rel string, _ *explorerRowButton) bool {
 		_, ok := present[rel]
 		return !ok
 	})
@@ -754,12 +797,6 @@ func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedThe
 
 func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
-	hasActiveFile := snap.ActiveRelPath != ""
-
-	renameAccent := p.TextMuted
-	if hasActiveFile {
-		renameAccent = p.Accent
-	}
 	refreshAccent := p.TextMuted
 	if snap.WorkspaceRoot != "" {
 		refreshAccent = p.Text
@@ -782,8 +819,9 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 						return components.Flow(gtx, 4,
 							button(&e.btnOpen, "Open Folder", p.Accent, false),
 							button(&e.btnOpenFile, "Open File", p.Accent, false),
-							button(&e.btnNewFile, "+File", p.Success, e.mode == explorerModeNewFile),
-							button(&e.btnRename, "Rename", renameAccent, false))
+							func(gtx layout.Context) layout.Dimensions {
+								return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnNewFile, components.IconNewFile, "New File", p.Success, e.mode == explorerModeNewFile)
+							})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)
@@ -797,14 +835,30 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
 	p := th.Palette
 
-	var heading, submitLabel string
+	var heading, note, submitLabel, hint string
+	submitAccent := p.Success
+	hasInput := true
 	switch e.mode {
 	case explorerModeNewFile:
+		hasInput = false
 		heading = "New File"
 		submitLabel = "Choose Location…"
 	case explorerModeRenameSymbol:
 		heading = "Rename symbol " + e.symbolName
 		submitLabel = "Rename"
+		hint = "new_name"
+	case explorerModeCreateFile:
+		heading, submitLabel, hint = "New file in "+e.createIn(), "Create", "name.s"
+	case explorerModeCreateFolder:
+		heading, submitLabel, hint = "New folder in "+e.createIn(), "Create", "name"
+	case explorerModeRenameEntry:
+		heading, submitLabel, hint = "Rename "+e.entry.rel, "Rename", "new name"
+	case explorerModeMoveEntry:
+		heading, submitLabel, hint = "Move "+e.entry.rel, "Move", "folder"
+		note = "To which folder? Type . for the workspace folder."
+	case explorerModeDelete:
+		heading, note, submitLabel = e.deletePrompt()
+		submitAccent, hasInput = p.Danger, false
 	default:
 		return layout.Dimensions{}
 	}
@@ -825,11 +879,21 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 				}
-				if e.mode == explorerModeRenameSymbol {
+				if note != "" {
+					rows = append(rows,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionWorkspace, font.Normal, note)
+							l.Color = p.Text
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
+					)
+				}
+				if hasInput {
 					rows = append(rows,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx = fullWidth(gtx)
-							dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, "new_name")
+							dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, hint)
 							e.takeFocus(gtx, &e.input)
 							return dims
 						}),
@@ -850,7 +914,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					btnChildren := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, p.Success, true)
+							dims := components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, submitAccent, true)
 							if e.mode == explorerModeNewFile {
 								e.takeFocus(gtx, &e.btnSubmit)
 							}
@@ -860,7 +924,11 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					btnChildren = append(btnChildren,
 						layout.Flexed(1, flexSpacer),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
+							dims := components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
+							if e.mode == explorerModeDelete {
+								e.takeFocus(gtx, &e.btnCancel)
+							}
+							return dims
 						}),
 					)
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)
@@ -898,15 +966,22 @@ func (e *ExplorerPanel) layoutTreeBody(gtx layout.Context, th *uitheme.ResolvedT
 		})
 	}
 
+	return e.trackTree(gtx, th, func(gtx layout.Context) layout.Dimensions {
+		return e.layoutTree(gtx, th, snap)
+	})
+}
+
+func (e *ExplorerPanel) layoutTree(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	p := th.Palette
 	if len(e.visibleRows) == 0 {
 		return layout.Inset{Top: unit.Dp(10), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := th.Label(config.SectionWorkspace, font.Normal, "Folder is empty. Click +File to create a file.")
+			l := th.Label(config.SectionWorkspace, font.Normal, "Folder is empty. Right-click to create a file.")
 			l.Color = p.TextMuted
 			return l.Layout(gtx)
 		})
 	}
 
-	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: treeInset, Bottom: treeInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return material.List(th.Material, &e.list).Layout(gtx, len(e.visibleRows), func(gtx layout.Context, i int) layout.Dimensions {
 			return e.layoutTreeRow(gtx, th, snap, e.visibleRows[i])
 		})
@@ -935,7 +1010,7 @@ func (e *ExplorerPanel) layoutTreeRow(
 		bg = p.HeaderBg
 	}
 
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				sz := gtx.Constraints.Min
@@ -947,7 +1022,7 @@ func (e *ExplorerPanel) layoutTreeRow(
 				paint.PaintOp{}.Add(gtx.Ops)
 				bgStack.Pop()
 
-				if gtx.Focused(btn) {
+				if gtx.Focused(&btn.Clickable) || (e.menu.IsOpen() && e.menuRel == node.RelPath) {
 					strokeInsetRect(gtx.Ops, sz, max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
 				}
 				return layout.Dimensions{Size: sz}
@@ -1006,6 +1081,8 @@ func (e *ExplorerPanel) layoutTreeRow(
 			},
 		)
 	})
+	btn.height = dims.Size.Y
+	return dims
 }
 
 func fileRowBadge(node *workspace.FileNode, snap app.StateSnapshot, p config.Palette) (text string, bg, fg color.NRGBA) {

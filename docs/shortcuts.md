@@ -87,6 +87,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | New File… | `workspace.newFile` |
 | — | — | Rename File… | `workspace.rename` |
 | — | — | Refresh Workspace | `workspace.refresh` |
+| `Shift+F10` | `Ctrl+Shift+F10` | Explorer Menu | `workspace.contextMenu` |
 | — | — | Open Binary… | `binary.open` |
 | — | — | Close Binary | `binary.close` |
 | `Ctrl+G` | `Ctrl+G` | Go to Symbol or Address… | `binary.goto` |

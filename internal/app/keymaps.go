@@ -21,6 +21,7 @@ type Binding struct {
 // the jetbrains preset; every other command keeps its VS Code key.
 var jetbrainsKeys = map[CommandID]string{
 	CmdRun:              "Shift+F10",
+	CmdExplorerMenu:     "Ctrl+Shift+F10", // Shift+F10 is Run here
 	CmdDebugContinue:    "F9",
 	CmdDebugStop:        "Ctrl+F2",
 	CmdDebugRestart:     "Ctrl+F5",
