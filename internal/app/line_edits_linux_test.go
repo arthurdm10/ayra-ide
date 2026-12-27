@@ -50,7 +50,7 @@ _start:
 
 	c.UpdateTabContent(id, src)
 	c.ToggleBreakpoint(id, line0("mov eax, 3"))
-	c.StartDebug(src)
+	c.StartDebug(src, activeTab(c))
 	pausedAt("mov eax, 1")
 
 	edit("_start:\n", "# a comment\n\n_start:\n    nop\n")
@@ -79,7 +79,7 @@ _start:
 	c.RunToCursor(id, line0("mov eax, 60"))
 	pausedAt("mov eax, 60")
 
-	c.StartDebug(src) // now the lines are those of the edited text
+	c.StartDebug(src, activeTab(c)) // now the lines are those of the edited text
 	stops = c.Snapshot().StopSeq
 	pausedAt("nop")
 	c.StepDebug("continue")

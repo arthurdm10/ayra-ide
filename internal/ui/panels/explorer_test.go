@@ -229,7 +229,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 		return <-asked
 	}
 
-	rename := func() { exp.RequestRename(ctrl, ctrl.Snapshot()) }
+	rename := func() { exp.RequestRename(ctrl, ctrl.Snapshot().WorkspaceRoot, ctrl.Snapshot().ActiveRelPath) }
 
 	// 1. Open asks for a folder at once.
 	render()
@@ -582,7 +582,7 @@ func TestExplorerErrorSwitchesToFilesTab(t *testing.T) {
 		start explorerTab
 		call  func(e *ExplorerPanel)
 	}{
-		{"RequestRename from Search", explorerTabSearch, func(e *ExplorerPanel) { e.RequestRename(nil, snap) }},
+		{"RequestRename from Search", explorerTabSearch, func(e *ExplorerPanel) { e.RequestRename(nil, snap.WorkspaceRoot, snap.ActiveRelPath) }},
 		{"Refresh from Outline", explorerTabOutline, func(e *ExplorerPanel) { e.Refresh(nil, snap) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

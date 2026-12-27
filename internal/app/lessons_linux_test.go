@@ -89,7 +89,7 @@ func playLesson(t *testing.T, l tutorial.Lesson, v tutorial.Variant, backends []
 		}
 		seq := ctrl.Snapshot().StopSeq
 		left := pending(ctrl.Snapshot(), ids)
-		ctrl.StartDebug(string(src))
+		ctrl.StartDebug(string(src), activeTab(ctrl))
 		jump := false
 		for range 10 {
 			typed := time.Now()
@@ -214,7 +214,7 @@ func playLesson(t *testing.T, l tutorial.Lesson, v tutorial.Variant, backends []
 		require.NoError(t, os.WriteFile(full, data, 0o644))
 	}
 	edit(v.EntryFile, solved[v.EntryFile])
-	ctrl.RunTestcases(string(solved[v.EntryFile]))
+	ctrl.RunTestcases(string(solved[v.EntryFile]), activeTab(ctrl))
 	waitUntil(t, 20*time.Second, "tests run", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.Tests != nil && s.Tests.Total > 0
@@ -280,7 +280,7 @@ func followLateFailure(p *learner) {
 	p.page("skip")
 	p.ctrl.ToggleBreakpoint(p.tab, tally)
 	require.NoError(p.t, p.ctrl.SetBreakpointOptions(p.tab, event, BreakpointOptions{IgnoreCount: int(bad)}))
-	p.nextStop(func() { p.ctrl.RestartDebug(p.src) })
+	p.nextStop(func() { p.ctrl.RestartDebug(p.src, activeTab(p.ctrl)) })
 	p.press("continue", "200")
 	p.passed("event-start")
 	endDebug(p.t, p.ctrl)
@@ -388,7 +388,7 @@ func (p *learner) nextStop(move func(), input ...string) debug.Snapshot {
 
 func (p *learner) start() debug.Snapshot {
 	p.t.Helper()
-	return p.nextStop(func() { p.ctrl.StartDebug(p.src) })
+	return p.nextStop(func() { p.ctrl.StartDebug(p.src, activeTab(p.ctrl)) })
 }
 
 func (p *learner) press(action string, input ...string) debug.Snapshot {

@@ -123,25 +123,22 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 	c.notify()
 }
 
-// StartDebug asynchronously builds src and launches the configured debugger
-// engine with the current breakpoint set. When src is empty, the active editor
-// tab's content is used. Active workspace .ayra.json settings (include_paths,
-// extra flags, link_libc, args, and workspace working directory) are forwarded
-// to the build and debug LaunchSpec; when the active tab is an .inc header and
-// entry_file is configured, entry_file is built instead (using its open buffer
-// if dirty). The compiled BuildResult directory is retained while debugging
-// and cleaned up when the target exits, on a subsequent build/debug start, on
-// workspace/assembler switch, on StopDebug, or on Close.
-func (c *Controller) StartDebug(src string) {
-	c.startDebug(src, "", startOptions{})
+// StartDebug asynchronously builds src as tab tabID and launches the configured
+// debugger engine with the current breakpoint set. src, tabID and the .ayra.json
+// settings mean the same as for RunBuildAndExec; the args and working directory
+// go to the debug LaunchSpec. The compiled BuildResult directory is retained
+// while debugging and cleaned up when the target exits, on a subsequent
+// build/debug start, on workspace/assembler switch, on StopDebug, or on Close.
+func (c *Controller) StartDebug(src, tabID string) {
+	c.startDebug(src, tabID, startOptions{})
 }
 
-// startDebug is StartDebug building document targetID instead of the active
-// tab when targetID is set (see prepareBuildLocked). With opts.replay, the
-// program is first run under rr and the session debugs that recording. With
-// opts.through, the session runs to the target instruction and steps it once.
-// With opts.trace, it continues past its first stop.
-func (c *Controller) startDebug(src, targetID string, opts startOptions) {
+// startDebug is StartDebug with options. With opts.replay, the program is first
+// run under rr and the session debugs that recording. With opts.through, the
+// session runs to the target instruction and steps it once. With opts.trace, it
+// continues past its first stop. With opts.orDisk, docID may have no tab: its file
+// is then built.
+func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	replay := opts.replay
 	c.mu.Lock()
 	if c.refuseBusyLocked() {
@@ -154,6 +151,12 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 		c.statusText = "Debugger not available"
 		c.mu.Unlock()
 		c.AppendLog("[debug] debugger is not available")
+		return
+	}
+	plan, ok := c.prepareBuildLocked(src, docID, opts.orDisk)
+	if !ok {
+		c.mu.Unlock()
+		c.notify()
 		return
 	}
 
@@ -170,7 +173,6 @@ func (c *Controller) startDebug(src, targetID string, opts startOptions) {
 	c.statusKind = statusWarn
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
-	plan := c.prepareBuildLocked(src, targetID)
 	c.builtLines = make(map[string][]int)
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
@@ -1110,18 +1112,20 @@ func (c *Controller) InterruptDebug() {
 
 // RestartDebug ends any debug session and starts a new one. While a launched
 // session lives it rebuilds the program being debugged, from that document's
-// own buffer, and ignores src: a stop may have switched the active tab to an
-// included file, which is not the program. Otherwise it starts from src with
-// the same semantics as StartDebug. Either way it keeps the last debug
-// session's mode, so a replay is recorded again even after it ended. While a
-// start or a Run still holds busy the new session cannot begin; the stop still
-// applies and the dropped restart is logged rather than silently lost. While an
-// opened binary is being debugged, it restarts that binary and ignores src.
-func (c *Controller) RestartDebug(src string) {
+// own buffer or, without a tab, its file, and ignores src and tabID: a stop may
+// have switched the active tab to an included file, which is not the program. A
+// program from a scratch tab that was closed since cannot be rebuilt: the session
+// ends and the log says why. Otherwise it starts src as tab tabID, like
+// StartDebug. Either way it keeps the last debug session's mode, so a replay is
+// recorded again even after it ended. While a start or a Run still holds busy the
+// new session cannot begin; the stop still applies and the dropped restart is
+// logged rather than silently lost. While an opened binary is being debugged, it
+// restarts that binary and ignores src and tabID.
+func (c *Controller) RestartDebug(src, tabID string) {
 	c.mu.Lock()
-	target, replay := "", c.debugReplay // the last session's mode, ended or not
-	if c.debugBuild != nil {            // debugBuiltID outlives its session; debugBuild does not
-		target = c.debugBuiltID
+	opts := startOptions{replay: c.debugReplay} // the last session's mode, ended or not
+	if c.debugBuild != nil {                    // debugBuiltID outlives its session; debugBuild does not
+		src, tabID, opts.orDisk = "", c.debugBuiltID, true
 	}
 	var binary *binaryTarget
 	if s := c.bin.session; s != nil {
@@ -1142,7 +1146,7 @@ func (c *Controller) RestartDebug(src string) {
 		c.debugBinary(*binary, false)
 		return
 	}
-	c.startDebug(src, target, startOptions{replay: replay})
+	c.startDebug(src, tabID, opts)
 }
 
 // StopDebug terminates any active debug session, Run or Run Testcases, clears

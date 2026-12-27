@@ -19,7 +19,7 @@ import (
 
 func runBuildAndWait(t *testing.T, ctrl *Controller) StateSnapshot {
 	t.Helper()
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "build finished", func() bool {
 		return !ctrl.Snapshot().Busy
 	})

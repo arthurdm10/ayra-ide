@@ -77,7 +77,7 @@ func setupFailingWorkspace(t *testing.T, src string, logLine func(srcPath string
 	waitUntilTrue(t, "main.s opened", func() bool {
 		return ctrl.Snapshot().ActiveTabID == "main.s"
 	})
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", ctrl.Snapshot().ActiveTabID)
 	waitUntilTrue(t, "build finished", func() bool {
 		return !ctrl.Snapshot().Busy && len(ctrl.Snapshot().Diagnostics) > 0
 	})
@@ -192,7 +192,7 @@ func TestConsoleRepeatedBuildRowsClickableOnce(t *testing.T) {
 	ctrl, _ := setupFailingWorkspace(t, "l1\nl2\n", func(p string) string {
 		return p + ":2: Error: repeated\n"
 	})
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", ctrl.Snapshot().ActiveTabID)
 	waitUntilTrue(t, "second build finished", func() bool {
 		return !ctrl.Snapshot().Busy
 	})

@@ -92,7 +92,7 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 
 	t.Run("stopped", func(t *testing.T) {
 		ts := newTestShell(t, nil)
-		ts.ctrl.StartDebug("mov $0, %eax\n")
+		ts.ctrl.StartDebug("mov $0, %eax\n", ts.ctrl.Snapshot().ActiveTabID)
 		waitUntilTrue(t, "debug stopped", func() bool {
 			ts.frame()
 			return ts.ctrl.Snapshot().DebugState == app.DebugStopped

@@ -158,7 +158,7 @@ func (s session) drive(ctx context.Context, opts SnapshotOptions) (app.StateSnap
 		s.ctrl.ToggleBreakpoint(docID, line-1)
 	}
 
-	s.ctrl.StartDebug(s.ctrl.Snapshot().ActiveContent)
+	s.ctrl.StartDebug("", docID)
 	snap, err := s.waitFor(ctx, func(st app.StateSnapshot) bool {
 		return !st.Busy && (st.DebugState == app.DebugStopped || st.DebugState == app.DebugIdle)
 	})

@@ -922,7 +922,8 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			continue
 		}
 		if ok && s.dispatch(gtx, id, snap) {
-			snap = s.ctrl.Snapshot()
+			// The next key is meant for the tab this one may have brought up.
+			snap, _ = s.refreshState()
 			changed = true
 		}
 	}
@@ -1076,7 +1077,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.explorer.OpenNewFilePrompt()
 		return false
 	case app.CmdRenameFile:
-		s.explorer.RequestRename(s.ctrl, snap)
+		s.explorer.RequestRename(s.ctrl, snap.WorkspaceRoot, s.shownTab(snap).RelPath)
 		return false
 	case app.CmdExplorerMenu:
 		s.explorer.OpenMenu(gtx, snap)
@@ -1103,15 +1104,15 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdTutorialNext, app.CmdTutorialPrev, app.CmdTutorialHint, app.CmdTutorialReset:
 		s.runLessonCommand(id, snap)
 	case app.CmdRun:
-		s.ctrl.RunBuildAndExec(s.editor.Text())
+		s.ctrl.RunBuildAndExec(s.editor.Text(), s.loadedTabID)
 	case app.CmdRunTestcases:
-		s.ctrl.RunTestcases(s.editor.Text())
+		s.ctrl.RunTestcases(s.editor.Text(), s.loadedTabID)
 	case app.CmdSizeReport:
-		s.ctrl.ShowSizeReport(s.editor.Text())
+		s.ctrl.ShowSizeReport(s.editor.Text(), s.loadedTabID)
 	case app.CmdDebugContinue:
 		switch snap.DebugState {
 		case app.DebugIdle:
-			s.ctrl.StartDebug(s.editor.Text())
+			s.ctrl.StartDebug(s.editor.Text(), s.loadedTabID)
 		case app.DebugStopped:
 			s.ctrl.StepDebug("continue")
 		default:
@@ -1120,7 +1121,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdDebugStop:
 		s.ctrl.StopDebug()
 	case app.CmdDebugRestart:
-		s.ctrl.RestartDebug(s.editor.Text())
+		s.ctrl.RestartDebug(s.editor.Text(), s.loadedTabID)
 	case app.CmdDebugInterrupt:
 		s.ctrl.InterruptDebug()
 	case app.CmdToggleBreakpoint:
@@ -1186,7 +1187,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if snap.DebugState != app.DebugIdle {
 			return false
 		}
-		s.ctrl.RecordAndReplay(s.editor.Text())
+		s.ctrl.RecordAndReplay(s.editor.Text(), s.loadedTabID)
 	case app.CmdReverseStepInto:
 		s.ctrl.ReverseStepDebug("rsi")
 	case app.CmdReverseStepOver:
@@ -1262,13 +1263,13 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		gtx.Execute(key.FocusCmd{Tag: &s.consoleInput})
 		return false
 	case app.CmdFileSave:
-		s.saveActiveTab(snap)
+		s.saveShownTab(snap)
 	case app.CmdFileSaveAs:
-		if snap.ActiveTabID == "" {
+		if s.loadedTabID == "" {
 			return false
 		}
-		suggested := cmp.Or(snap.ActiveRelPath, tabTitleByID(snap, snap.ActiveTabID))
-		s.openSaveAs(snap, snap.ActiveTabID, suggested)
+		tab := s.shownTab(snap)
+		s.openSaveAs(snap, s.loadedTabID, cmp.Or(tab.RelPath, tab.Title))
 	case app.CmdTabClose:
 		if s.explorerPromptOpen() {
 			return false
@@ -1279,7 +1280,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		}
 		// Refresh even when the close is held back, so the
 		// unsaved-changes prompt opens on this frame.
-		s.ctrl.CloseTab(snap.ActiveTabID)
+		s.ctrl.CloseTab(s.loadedTabID)
 	case app.CmdTabNew:
 		if s.explorerPromptOpen() {
 			return false
@@ -1370,6 +1371,16 @@ func (s *Shell) resolveUnsaved(choice app.UnsavedChoice) {
 	}
 }
 
+// shownTab is the tab whose text the editor holds, or zero when it is not open.
+// Commands act on it and not on the active tab, which a debugger stop can switch
+// before the editor loads the new one.
+func (s *Shell) shownTab(snap app.StateSnapshot) app.TabSummary {
+	if idx := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == s.loadedTabID }); idx >= 0 {
+		return snap.Tabs[idx]
+	}
+	return app.TabSummary{}
+}
+
 func tabTitleByID(snap app.StateSnapshot, id string) string {
 	if idx := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == id }); idx >= 0 {
 		return snap.Tabs[idx].Title
@@ -1397,10 +1408,10 @@ func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {
 	}
 }
 
-func (s *Shell) saveActiveTab(snap app.StateSnapshot) {
-	if err := s.ctrl.SaveActiveTab(); err != nil {
+func (s *Shell) saveShownTab(snap app.StateSnapshot) {
+	if err := s.ctrl.SaveTab(s.loadedTabID); err != nil {
 		if errors.Is(err, workspace.ErrScratchDocument) {
-			s.openSaveAs(snap, snap.ActiveTabID, tabTitleByID(snap, snap.ActiveTabID))
+			s.openSaveAs(snap, s.loadedTabID, s.shownTab(snap).Title)
 			return
 		}
 		s.ctrl.AppendLog(fmt.Sprintf("[workspace] save failed: %v", err))

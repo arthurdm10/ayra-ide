@@ -52,7 +52,7 @@ func testWorkspace(t *testing.T, src string, files map[string]string) *Controlle
 
 func runTestcases(t *testing.T, ctrl *Controller) StateSnapshot {
 	t.Helper()
-	ctrl.RunTestcases(ctrl.Snapshot().ActiveContent)
+	ctrl.RunTestcases(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 20*time.Second, "testcases done", func() bool { return !ctrl.Snapshot().Busy })
 	return ctrl.Snapshot()
 }
@@ -111,7 +111,7 @@ func TestShowSizeReportLogsTables(t *testing.T) {
 	ctrl := testWorkspace(t, sayHi, map[string]string{})
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	ctrl.ShowSizeReport(ctrl.Snapshot().ActiveContent)
+	ctrl.ShowSizeReport(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 20*time.Second, "report", func() bool { return !ctrl.Snapshot().Busy })
 
 	lines := slices.DeleteFunc(slices.Clone(ctrl.Snapshot().Logs), func(l string) bool { return !strings.HasPrefix(l, "[size] ") })
@@ -142,7 +142,7 @@ func TestStopDebugEndsTestcases(t *testing.T) {
 	ctrl := testWorkspace(t, ".global _start\n_start: jmp _start\n", map[string]string{"tests/a.out": "", "tests/b.out": ""})
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	ctrl.RunTestcases(ctrl.Snapshot().ActiveContent)
+	ctrl.RunTestcases(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 10*time.Second, "program built", func() bool {
 		built, _ := filepath.Glob(filepath.Join(tmp, "*", "main"))
 		return len(built) > 0

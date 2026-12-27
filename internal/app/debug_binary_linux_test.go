@@ -137,7 +137,7 @@ func TestDebugBinaryKeepsFile(t *testing.T) {
 	exists("stop")
 	ctrl.DebugBinary(false)
 	started(2)
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", activeTab(ctrl))
 	started(3)
 	exists("restart")
 	ctrl.Close()
@@ -350,7 +350,7 @@ func TestRestartDebugBinary(t *testing.T) {
 	waitStop(t, ctrl, 2)
 
 	// The source argument is ignored while a binary is debugged.
-	ctrl.RestartDebug(exitProgram)
+	ctrl.RestartDebug(exitProgram, activeTab(ctrl))
 	s := waitStop(t, ctrl, 3)
 	require.True(t, s.BinaryDebug, "restart: binary %v, pc 0x%x, logs %q", s.BinaryDebug, s.BinaryPC, s.Logs)
 	require.Equal(t, a.Info.Entry, s.BinaryPC, "restart: binary %v, pc 0x%x, logs %q", s.BinaryDebug, s.BinaryPC, s.Logs)

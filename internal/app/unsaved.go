@@ -183,7 +183,9 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 			} else {
 				after, _ := c.ws.DocumentByID(p.arg)
 				c.linesEditedLocked(p.arg, doc.Content, after.Content)
-				c.docVersion++
+				if p.arg == c.ws.ActiveID() { // or the editor would lose its caret and undo
+					c.docVersion++
+				}
 				c.pending = nil
 				logLine = fmt.Sprintf("[workspace] reloaded %s from disk", doc.RelPath)
 			}

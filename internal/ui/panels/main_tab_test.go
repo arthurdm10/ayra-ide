@@ -476,7 +476,9 @@ func TestDisasmStaysInFront(t *testing.T) {
 		"file renamed": func(t *testing.T, ts *testShell, _ string) {
 			require.NoError(t, ts.ctrl.RenameFile("a.s", "c.s"))
 		},
-		"build": func(_ *testing.T, ts *testShell, _ string) { ts.ctrl.RunBuildAndExec(ts.shell.editor.Text()) },
+		"build": func(_ *testing.T, ts *testShell, _ string) {
+			ts.ctrl.RunBuildAndExec(ts.shell.editor.Text(), ts.shell.loadedTabID)
+		},
 		"binary from the explorer": func(t *testing.T, ts *testShell, dir string) {
 			exe, err := os.ReadFile(ts.ctrl.Snapshot().Analysis.Path)
 			require.NoError(t, err)

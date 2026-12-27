@@ -637,7 +637,7 @@ func TestControllerStartDebugIntelSyntax(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, func() {})
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov rax, 1\n")
+	ctrl.StartDebug("mov rax, 1\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -653,7 +653,7 @@ func startStoppedSession(t *testing.T, dbg *fakeDebugEngine) (*Controller, *fake
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	t.Cleanup(ctrl.Close)
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "StartDebug ready", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -667,7 +667,7 @@ func TestDebugStateMachine(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "session started", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStarting && dbg.startCalls.Load() == 1
@@ -751,7 +751,7 @@ func TestStopDuringStarting(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
 	got := ctrl.Snapshot().DebugState
 	require.Equal(t, DebugStarting, got, "DebugState while starting = %v, want DebugStarting", got)
@@ -797,7 +797,7 @@ func TestStaleSessionEventsIgnored(t *testing.T) {
 
 	// Phase 2: a new session is running; the old session's events must not touch it.
 	dbg.startEvents = stoppedAt(debug.Snapshot{Line: 5, RIP: 0x401010})
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "new session stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped && s.ActiveLine == 5
@@ -820,7 +820,7 @@ func TestRestartDebug(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _ := startStoppedSession(t, dbg)
 
-	ctrl.RestartDebug("nop\n")
+	ctrl.RestartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "restarted session stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped && dbg.startCalls.Load() == 2
@@ -838,9 +838,9 @@ func TestRestartDebugWhileStartingLogsIgnored(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	t.Cleanup(ctrl.Close)
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
-	ctrl.RestartDebug("nop\n")
+	ctrl.RestartDebug("nop\n", activeTab(ctrl))
 	assert.True(t, hasLogContaining(ctrl.Snapshot().Logs, "[debug] restart ignored while busy"), "logs = %v, want the dropped restart reported", ctrl.Snapshot().Logs)
 	got := ctrl.Snapshot().DebugState
 	assert.Equal(t, DebugIdle, got, "DebugState = %v, want idle after the stop", got)
@@ -919,7 +919,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	)
 
 	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 11) // 1-based line 12
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 
 	waitUntil(t, 2*time.Second, "StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
@@ -981,7 +981,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 
 	// Start a second debug session and verify StopDebug cleans up WorkDir.
 	stopsBefore := dbg.stopCalls.Load()
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "second StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -997,7 +997,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 
 	// Start a third debug session and verify Close() stops debugger and cleans up WorkDir.
 	stopsBefore = dbg.stopCalls.Load()
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "third StartDebug completion", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -1044,7 +1044,7 @@ func TestControllerRunBuildAndExecCleansUpOnFailure(t *testing.T) {
 	)
 	defer ctrl.Close()
 
-	ctrl.RunBuildAndExec("bad_insn\n")
+	ctrl.RunBuildAndExec("bad_insn\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec build failure", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "err"
@@ -1096,7 +1096,7 @@ func TestControllerRunBuildAndExecSuccess(t *testing.T) {
 	)
 	defer ctrl.Close()
 
-	ctrl.RunBuildAndExec("nop\n")
+	ctrl.RunBuildAndExec("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec completion", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1125,14 +1125,14 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 	require.False(t, ok, "CycleAssembler() = (%q, %v), want (%q, false)", kind, ok, toolchain.KindGAS)
 	require.Equal(t, toolchain.KindGAS, kind, "CycleAssembler() = (%q, %v), want (%q, false)", kind, ok, toolchain.KindGAS)
 
-	ctrl.RunBuildAndExec("nop\n")
+	ctrl.RunBuildAndExec("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec unavailable backend", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "err"
 	})
 	require.Contains(t, ctrl.Snapshot().StatusText, "unavailable", "StatusText = %q, want unavailable message", ctrl.Snapshot().StatusText)
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	nilSnap := ctrl.Snapshot()
 	require.Equal(t, "err", nilSnap.StatusKind, "StartDebug with nil debugger")
 	require.Equal(t, DebugIdle, nilSnap.DebugState, "StartDebug with nil debugger")
@@ -1151,7 +1151,7 @@ func TestControllerEmptyAndUnavailableBackendsAndDebugger(t *testing.T) {
 	defer ctrl2.Close()
 
 	require.False(t, ctrl2.Snapshot().DebugAvail, "DebugAvail = true with unavailable debugger, want false")
-	ctrl2.StartDebug("nop\n")
+	ctrl2.StartDebug("nop\n", activeTab(ctrl2))
 	require.Zero(t, unavailDbg.startCalls.Load(), "Start calls on unavailable debugger")
 	require.Equal(t, "err", ctrl2.Snapshot().StatusKind)
 }
@@ -1382,12 +1382,12 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "; edited entry 2\n")
 	require.Equal(t, invWhileDirty, invalidations.Load(), "expected no redraw notification when Dirty stayed true")
 
-	// SaveActiveTab writes atomically to disk and clears Dirty.
-	require.NoError(t, ctrl.SaveActiveTab(), "SaveActiveTab() error")
+	// SaveTab writes atomically to disk and clears Dirty.
+	require.NoError(t, ctrl.SaveTab(activeTab(ctrl)), "SaveTab() error")
 	diskBytes, err := os.ReadFile(filepath.Join(wsDir, "main.asm"))
 	require.NoError(t, err, "ReadFile main.asm")
 	require.Equal(t, "; edited entry 2\n", string(diskBytes), "saved main.asm")
-	require.False(t, ctrl.Snapshot().Tabs[0].Dirty, "expected Dirty = false after SaveActiveTab")
+	require.False(t, ctrl.Snapshot().Tabs[0].Dirty, "expected Dirty = false after SaveTab")
 
 	// CreateFile with templateID creates file, opens tab, and bumps DocVersion.
 	docVerBeforeCreate := ctrl.Snapshot().DocVersion
@@ -1514,7 +1514,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	})
 
 	// 1. Clean workspace file builds directly from SourcePath with project config flags and runs with Args/WorkDir.
-	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec workspace project", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1534,7 +1534,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	require.Contains(t, ctrl.Snapshot().Logs, wantOutLine, "expected stdout %q in logs, got %v", wantOutLine, ctrl.Snapshot().Logs)
 
 	// 2. StartDebug forwards Args and WorkDir in LaunchSpec.
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "StartDebug project", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -1546,7 +1546,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 
 	// 3. Active .inc header falls back to project EntryFile (clean on disk).
 	require.NoError(t, ctrl.OpenFile("inc/defs.inc"), "OpenFile(inc/defs.inc) error")
-	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec from .inc tab", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1559,7 +1559,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	ctrl.SelectTab("src/main.s")
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "# dirty entry buffer\n")
 	ctrl.SelectTab("inc/defs.inc")
-	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent)
+	ctrl.RunBuildAndExec(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec from .inc with dirty entry", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1571,7 +1571,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	// 4b. Scratch tabs inside a link_libc:true workspace must isolate LinkLibc to the scratch template.
 	startScratch := ctrl.NewScratchTab("gas-start")
 	require.True(t, startScratch.Scratch, "expected scratch tab for gas-start, got %+v", startScratch)
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-start scratch inside libc workspace", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1580,7 +1580,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 
 	mainScratch := ctrl.NewScratchTab("gas-main")
 	require.True(t, mainScratch.Scratch, "expected scratch tab for gas-main, got %+v", mainScratch)
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-main scratch inside libc workspace", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1614,7 +1614,7 @@ func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
 	doc := scratchCtrl.NewScratchTab("gas-main")
 	require.True(t, doc.Scratch, "NewScratchTab(gas-main) = %+v", doc)
 	require.Equal(t, "main.s", doc.Title, "NewScratchTab(gas-main) = %+v", doc)
-	scratchCtrl.RunBuildAndExec("")
+	scratchCtrl.RunBuildAndExec("", activeTab(scratchCtrl))
 	waitUntil(t, 2*time.Second, "RunBuildAndExec gas-main scratch", func() bool {
 		s := scratchCtrl.Snapshot()
 		return !s.Busy && s.StatusKind == "ok"
@@ -1790,7 +1790,7 @@ func TestControllerOpenFolderStopsActiveDebugSession(t *testing.T) {
 		return ctrl.Snapshot().WorkspaceRoot == evalWS1
 	})
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug active in ws1", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -1832,7 +1832,7 @@ func runGAS(t *testing.T, src string, timeoutSec int) *Controller {
 	cfg.Toolchain.RunTimeoutSec = timeoutSec
 	ctrl := NewController(cfg, "", "", []toolchain.Backend{backend}, nil, nil)
 	t.Cleanup(ctrl.Close)
-	ctrl.RunBuildAndExec(src)
+	ctrl.RunBuildAndExec(src, activeTab(ctrl))
 	return ctrl
 }
 
@@ -1940,7 +1940,7 @@ func TestRunLimitSkipsWaitingForInput(t *testing.T) {
 	ctrl := runGAS(t, gasReadExitSrc, 1)
 	waitUntil(t, 5*time.Second, "program running", func() bool { return ctrl.Snapshot().ProgramRunning })
 	time.Sleep(1500 * time.Millisecond)
-	ctrl.RunTestcases("")
+	ctrl.RunTestcases("", activeTab(ctrl))
 	last := lastLog(ctrl)
 	assert.True(t, strings.HasPrefix(last, "[run] a program is still running"), "Run Testcases beside a waiting program logged %q, want how to end it", last)
 	require.NoError(t, ctrl.SendConsoleInput("abc"), "SendConsoleInput after the limit")
@@ -2130,7 +2130,7 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 	t.Run("exit", func(t *testing.T) {
 		dbg := &fakeDebugEngine{available: true, startEvents: entry}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		started(t, ctrl)
 		tty := dbg.getLastSpec().TTY
 		require.True(t, strings.HasPrefix(tty, "/dev/pts/"), "LaunchSpec.TTY = %q, want /dev/pts/N", tty)
@@ -2155,7 +2155,7 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 	t.Run("channel closed", func(t *testing.T) {
 		dbg := &fakeDebugEngine{available: true, startEvents: entry}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		started(t, ctrl)
 		dbg.closeEvents()
 		released(t, ctrl, base)
@@ -2164,7 +2164,7 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 	t.Run("stop", func(t *testing.T) {
 		dbg := &fakeDebugEngine{available: true, startEvents: entry}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		started(t, ctrl)
 		ctrl.StopDebug()
 		released(t, ctrl, base)
@@ -2173,9 +2173,9 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 	t.Run("restart", func(t *testing.T) {
 		dbg := &fakeDebugEngine{available: true, startEvents: entry}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		started(t, ctrl)
-		ctrl.RestartDebug("nop\n")
+		ctrl.RestartDebug("nop\n", activeTab(ctrl))
 		waitUntil(t, 2*time.Second, "restarted session", func() bool { return dbg.startCalls.Load() == 2 })
 		started(t, ctrl)
 		waitUntil(t, 3*time.Second, "only the new console stays open", func() bool { return openFDs(t) == base+2 })
@@ -2186,7 +2186,7 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 	t.Run("start failure", func(t *testing.T) {
 		dbg := &fakeDebugEngine{available: true, startErr: errors.New("boom")}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		waitUntil(t, 2*time.Second, "start failure reported", func() bool {
 			return hasLogContaining(ctrl.Snapshot().Logs, "[debug] boom")
 		})
@@ -2197,7 +2197,7 @@ func TestDebugConsoleLifecycle(t *testing.T) {
 		gate := make(chan struct{})
 		dbg := &fakeDebugEngine{available: true, startGate: gate, startEvents: entry}
 		ctrl, base := newCtrl(t, dbg)
-		ctrl.StartDebug("nop\n")
+		ctrl.StartDebug("nop\n", activeTab(ctrl))
 		waitUntil(t, 2*time.Second, "Start entered", func() bool { return dbg.startCalls.Load() == 1 })
 		ctrl.StopDebug()
 		close(gate)
@@ -2245,7 +2245,7 @@ func TestBreakpointsPerDocument(t *testing.T) {
 	require.True(t, ctrl.HasBreakpoint(ctrl.Snapshot().ActiveTabID, 2), "main.s breakpoint on line 3")
 	require.Equal(t, []int{3}, ctrl.Snapshot().Breakpoints, "main.s breakpoints")
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -2266,7 +2266,7 @@ func TestBreakpointToggleWhileDebuggingUpdatesEngine(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -2298,7 +2298,7 @@ func TestBreakpointSetErrorLogged(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -2315,7 +2315,7 @@ func TestStopInOtherFileSwitchesTab(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
 	ctrl, _, root := newBreakpointWorkspace(t, dbg)
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "entry stop in main.s", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped && s.ActiveTabID == "main.s" && s.ActiveLine == 1
@@ -2365,6 +2365,99 @@ func TestEditsBindToLoadedTab(t *testing.T) {
 	require.Equal(t, 1, mainBPs, "breakpoints lib.inc")
 }
 
+// TestActionsKeepToTheirTabAfterAStop: a stop in lib.inc makes it the active tab
+// from the event goroutine, while the editor still shows main.s.
+func TestActionsKeepToTheirTabAfterAStop(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
+	ctrl.StartDebug("", "main.s")
+	waitStopped(t, ctrl)
+
+	const edited = "_start:\n    nop\n"
+	ctrl.UpdateTabContent("main.s", edited)
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: root + "/lib.inc", Line: 2, RIP: 0x401000}})
+	for ctrl.Snapshot().ActiveTabID != "lib.inc" { // the save races with the stop
+		require.NoError(t, ctrl.SaveTab("main.s"))
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "main.s"))
+	require.NoError(t, err)
+	require.Equal(t, edited, string(raw))
+
+	ctrl.RunBuildAndExec(edited+"    ret\n", "main.s")
+	waitUntil(t, 2*time.Second, "run over", func() bool { return !ctrl.Snapshot().Busy })
+	req := backend.getLastReq()
+	require.Equal(t, filepath.Join(root, "main.s"), req.SourcePath)
+	require.Equal(t, edited+"    ret\n", req.Source)
+	require.Equal(t, "lib.inc", ctrl.Snapshot().ActiveTabID, "the run moved the debugger's tab")
+}
+
+// TestClosedTabIsNotBuilt: an action for a tab closed meanwhile builds nothing
+// else in its place, says so, and leaves the debug session alone.
+func TestClosedTabIsNotBuilt(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "tests"), 0o755))
+	ctrl.StartDebug("", "main.s")
+	waitStopped(t, ctrl)
+	waitUntil(t, 2*time.Second, "start over", func() bool { return !ctrl.Snapshot().Busy })
+	backend.mu.Lock()
+	backend.lastReq = toolchain.BuildRequest{}
+	backend.mu.Unlock()
+
+	for name, act := range map[string]func(){
+		"run":       func() { ctrl.RunBuildAndExec("nop\n", "gone.s") },
+		"testcases": func() { ctrl.RunTestcases("nop\n", "gone.s") },
+		"size":      func() { ctrl.ShowSizeReport("nop\n", "gone.s") },
+		"debug":     func() { ctrl.StartDebug("nop\n", "gone.s") },
+		"replay":    func() { ctrl.RecordAndReplay("nop\n", "gone.s") },
+		"through":   func() { ctrl.RunThroughLine("nop\n", "gone.s", 0) },
+	} {
+		ctrl.ClearLogs()
+		act()
+		s := ctrl.Snapshot()
+		assert.False(t, s.Busy, "%s is running", name)
+		assert.Equal(t, DebugStopped, s.DebugState, "%s ended the session", name)
+		assert.Contains(t, s.Logs, "[build] nothing was built: gone.s is not open any more", name)
+	}
+	assert.Equal(t, toolchain.BuildRequest{}, backend.getLastReq())
+	require.ErrorIs(t, ctrl.SaveTab("gone.s"), workspace.ErrDocumentNotFound)
+
+	ctrl.ClearLogs()
+	ctrl.RunBuildAndExec("", "")
+	assert.Contains(t, ctrl.Snapshot().Logs, "[build] nothing to build: no file is open")
+}
+
+// TestRestartOfAProgramWithoutATab: Restart builds a closed file from disk, but a
+// closed scratch tab is gone, and no other tab is debugged instead.
+func TestRestartOfAProgramWithoutATab(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	ctrl, backend, root := newBreakpointWorkspace(t, dbg)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	settled := func() {
+		t.Helper()
+		waitStopped(t, ctrl)
+		waitUntil(t, 2*time.Second, "start over", func() bool { return !ctrl.Snapshot().Busy })
+	}
+
+	ctrl.StartDebug("", "main.s")
+	settled()
+	require.True(t, ctrl.CloseTab("main.s"))
+	ctrl.RestartDebug("nop\n", "lib.inc")
+	settled()
+	require.Equal(t, toolchain.BuildRequest{WorkDir: root, SourcePath: filepath.Join(root, "main.s")}, backend.getLastReq())
+
+	scratch := ctrl.NewScratchTab("")
+	ctrl.StartDebug("nop\n", scratch.ID)
+	settled()
+	require.True(t, ctrl.CloseTab(scratch.ID))
+	ctrl.RestartDebug("ret\n", "lib.inc")
+	s := ctrl.Snapshot()
+	require.False(t, s.Busy, "building another tab")
+	require.Equal(t, DebugIdle, s.DebugState)
+	require.Contains(t, s.Logs, "[build] nothing was built: "+scratch.ID+" is not open any more")
+	require.Equal(t, "nop\n", backend.getLastReq().Source, "last build")
+}
+
 // TestRestartRebuildsDebuggedProgram: after a stop moves the active tab to an
 // included file, Restart rebuilds the program being debugged. Once the
 // session ended, Restart builds the active tab again.
@@ -2379,7 +2472,7 @@ func TestRestartRebuildsDebuggedProgram(t *testing.T) {
 		})
 	}
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	stopped("entry stop in main.s")
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: root + "/lib.inc", Line: 2, RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "tab switched to lib.inc", func() bool {
@@ -2388,7 +2481,7 @@ func TestRestartRebuildsDebuggedProgram(t *testing.T) {
 
 	const edited = ".include \"lib.inc\"\n_start:\n    call add_one\n    nop\n"
 	ctrl.UpdateTabContent("main.s", edited) // unsaved edit in the program's tab
-	ctrl.RestartDebug(ctrl.Snapshot().ActiveContent)
+	ctrl.RestartDebug(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	stopped("restarted session")
 	req := backend.getLastReq()
 	require.Equal(t, "main.s", filepath.Base(req.SourcePath), "restart built")
@@ -2399,7 +2492,7 @@ func TestRestartRebuildsDebuggedProgram(t *testing.T) {
 		return ctrl.Snapshot().DebugState == DebugIdle
 	})
 	ctrl.SelectTab("lib.inc")
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", activeTab(ctrl))
 	stopped("idle restart")
 	got := filepath.Base(backend.getLastReq().SourcePath)
 	require.Equal(t, "lib.inc", got, "idle restart built %q, want lib.inc", got)
@@ -2424,7 +2517,7 @@ func TestBreakpointsFollowRenameAndResetOnFolderSwitch(t *testing.T) {
 	})
 	bps := ctrl.Snapshot().Breakpoints
 	require.Empty(t, bps, "breakpoints after folder switch = %v, want none", bps)
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug stopped", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
@@ -2439,7 +2532,7 @@ func TestBreakpointToggleDuringStartingUpdatesEngine(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, dbg, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("nop\n")
+	ctrl.StartDebug("nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "launched, post-launch sync done", func() bool {
 		_, n := dbg.lastBreakpoints()
 		s := ctrl.Snapshot()
@@ -2492,7 +2585,7 @@ func TestRenameDuringDebugKeepsSessionTarget(t *testing.T) {
 		})
 	}
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	stopped("entry stop in main.s")
 	require.Equal(t, 1, ctrl.Snapshot().ActiveLine, "ActiveLine before rename")
 	require.NoError(t, ctrl.RenameFile("main.s", "start.s"), "RenameFile")
@@ -2500,7 +2593,7 @@ func TestRenameDuringDebugKeepsSessionTarget(t *testing.T) {
 	require.Equal(t, 1, got, "ActiveLine after rename = %d, want 1 (the stop marker follows the file)", got)
 
 	ctrl.SelectTab("lib.inc")
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", activeTab(ctrl))
 	stopped("restarted session")
 	require.Equal(t, "start.s", filepath.Base(backend.getLastReq().SourcePath), "restart after rename built")
 }
@@ -2554,7 +2647,7 @@ func TestControllerLiveEditsDispatch(t *testing.T) {
 	ctrl.SetNextInstruction(0x401004)
 	require.Empty(t, eng.getCalls(), "expected no engine calls while idle")
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	ctrl.WriteRegister("rdi", 7)
@@ -2601,7 +2694,7 @@ func TestControllerSIMDFormatAndEdit(t *testing.T) {
 	require.Equal(t, debug.SIMDFmtF64, ctrl.Snapshot().SIMDFormat, "cycled SIMDFormat = %q, want f64", ctrl.Snapshot().SIMDFormat)
 	ctrl.SetSIMDFormat(debug.SIMDFmtF32)
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	txt := FormatSIMDText(ctrl.Snapshot().Debug.SIMD, nil, debug.SIMDFmtF32)
@@ -2623,7 +2716,7 @@ func TestControllerWatchpointsAndLimit(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	for _, name := range []string{"v0", "v1", "v2", "v3"} {
@@ -2664,7 +2757,7 @@ func TestControllerSyscallEnrichmentAndActions(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "syscall enriched", func() bool {
 		return ctrl.Snapshot().LastSyscall != nil
 	})
@@ -2705,7 +2798,7 @@ func TestControllerCrashCloneAndLog(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "crash snapshot", func() bool {
 		return ctrl.Snapshot().Debug.Crash != nil
 	})
@@ -2730,7 +2823,7 @@ func TestControllerSetNextInstructionAtLineFiltersFile(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "DebugStopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	activeID := ctrl.Snapshot().ActiveTabID
@@ -2773,7 +2866,7 @@ func TestABIViolationsLoggedOnStop(t *testing.T) {
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
 
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "abi logged", func() bool {
 		return slices.Contains(ctrl.Snapshot().Logs, "[abi] callee-saved rbx changed")
 	})
@@ -2796,7 +2889,7 @@ func TestABICheckPausedAndResumedLoggedOnce(t *testing.T) {
 	fb := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
 	ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{fb}, eng, nil)
 	defer ctrl.Close()
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "entry stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 
 	paused := debug.ABIReport{Reason: "shadow stack cleared by Continue"}
@@ -2824,7 +2917,7 @@ func TestToggleABICheckSilences(t *testing.T) {
 	require.True(t, ctrl.Snapshot().ABICheck, "ABICheck should default to true")
 	ctrl.ToggleABICheck()
 	require.False(t, ctrl.Snapshot().ABICheck, "ToggleABICheck did not turn the checker off")
-	ctrl.StartDebug("mov $0, %eax\n")
+	ctrl.StartDebug("mov $0, %eax\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "entry stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 	eng.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
 		Line: 2, RIP: 0x401002,

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
@@ -11,12 +12,18 @@ import (
 	"time"
 )
 
-// RunBuildAndExec asynchronously assembles, links, and executes src using the
-// active assembler backend. When src is empty, the active editor tab's content
-// is used. Active workspace .ayra.json settings (include_paths, extra flags,
-// link_libc, args, and workspace working directory) are forwarded to the build
-// and execution; when the active tab is an .inc header and entry_file is
-// configured, entry_file is built instead (using its open buffer if dirty).
+// RunBuildAndExec asynchronously assembles, links, and executes src, the text of
+// open tab tabID, using the active assembler backend. When src is empty, the
+// tab's content is used. The UI passes the tab its editor shows, as for
+// UpdateTabContent: a debugger stop can make another one active meanwhile. The
+// call does not change the active tab. When tabID is no longer open, it only logs
+// that nothing was built.
+//
+// Active workspace .ayra.json settings (include_paths, extra flags, link_libc,
+// args, and workspace working directory) are forwarded to the build and
+// execution; when the tab is an .inc header and entry_file is configured,
+// entry_file is built instead (using its open buffer if dirty).
+//
 // Any active debug session is stopped first, and the temporary BuildResult
 // directory is always cleaned up when execution finishes. The program runs on
 // a pseudo-terminal: its output streams into the Console log as "│ " lines,
@@ -24,9 +31,15 @@ import (
 // ends it. toolchain.run_timeout_sec limits the processor time it uses, so a
 // program that waits for input is not ended; 0 means no limit. Calls made while
 // another background operation is in progress or after Close are ignored.
-func (c *Controller) RunBuildAndExec(src string) {
+func (c *Controller) RunBuildAndExec(src, tabID string) {
 	c.mu.Lock()
 	if c.refuseBusyLocked() {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	plan, ok := c.prepareBuildLocked(src, tabID, false)
+	if !ok {
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -39,7 +52,6 @@ func (c *Controller) RunBuildAndExec(src string) {
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
 	baseCtx := c.baseCtx
-	plan := c.prepareBuildLocked(src, "")
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
@@ -158,23 +170,21 @@ type buildPlan struct {
 	DocID     string // ID of the document actually built (entry_file when building from an .inc tab)
 }
 
-// prepareBuildLocked plans a build of src as the active tab. A non-empty
-// targetID builds that document instead, from its open buffer or, when its
-// tab was closed, its file on disk; src is ignored then because it is the
-// active tab's text. A closed scratch target falls back to the active tab.
-func (c *Controller) prepareBuildLocked(src, targetID string) buildPlan {
+// prepareBuildLocked plans a build of src as document id, or of that document's
+// own content when src is empty. A document without a tab is not built: the
+// reason is logged and ok is false. With orDisk, its file is built instead.
+func (c *Controller) prepareBuildLocked(src, id string, orDisk bool) (plan buildPlan, ok bool) {
 	root := c.ws.Root()
 	proj := c.ws.Project()
-	doc, hasDoc := c.ws.Active()
-	if targetID != "" {
-		if t, open := c.ws.DocumentByID(targetID); open {
-			doc, hasDoc, src = t, true, ""
-		} else if root != "" && !isScratchID(targetID) {
-			if abs, clean, err := workspace.SafeJoin(root, targetID); err == nil {
-				// The tab was closed: build the file on disk.
-				doc, hasDoc, src = workspace.Document{ID: clean, RelPath: clean, AbsPath: abs}, true, ""
-			}
+	doc, ok := c.ws.DocumentByID(id)
+	if !ok && orDisk && root != "" && !isScratchID(id) {
+		if abs, clean, err := workspace.SafeJoin(root, id); err == nil {
+			doc, ok = workspace.Document{ID: clean, RelPath: clean, AbsPath: abs}, true
 		}
+	}
+	if !ok {
+		c.logNotOpenLocked(id)
+		return buildPlan{}, false
 	}
 
 	var req toolchain.BuildRequest
@@ -186,17 +196,10 @@ func (c *Controller) prepareBuildLocked(src, targetID string) buildPlan {
 		req.LinkLibc = proj.LinkLibc
 	}
 
-	var docID string
-	if hasDoc {
-		docID = doc.ID
-	}
+	docID := doc.ID
+	effectiveSrc := cmp.Or(src, doc.Content)
 
-	effectiveSrc := src
-	if effectiveSrc == "" && hasDoc {
-		effectiveSrc = doc.Content
-	}
-
-	if hasDoc && !doc.Scratch {
+	if !doc.Scratch {
 		usedEntry := false
 		if strings.EqualFold(filepath.Ext(doc.RelPath), ".inc") && proj.EntryFile != "" && root != "" {
 			if entryAbs, cleanEntry, err := workspace.SafeJoin(root, proj.EntryFile); err == nil {
@@ -222,8 +225,17 @@ func (c *Controller) prepareBuildLocked(src, targetID string) buildPlan {
 		}
 	} else {
 		req.Source = effectiveSrc
-		req.LinkLibc = hasDoc && c.scratchLibc[doc.ID]
+		req.LinkLibc = c.scratchLibc[doc.ID]
 	}
 
-	return buildPlan{Req: req, Assembler: c.currentAssemblerLocked(), Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}
+	return buildPlan{Req: req, Assembler: c.currentAssemblerLocked(), Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}, true
+}
+
+// logNotOpenLocked says why a command given for tab id does nothing.
+func (c *Controller) logNotOpenLocked(id string) {
+	if id == "" {
+		c.appendLogLocked("[build] nothing to build: no file is open")
+		return
+	}
+	c.appendLogLocked(fmt.Sprintf("[build] nothing was built: %s is not open any more", id))
 }

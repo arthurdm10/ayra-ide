@@ -36,7 +36,7 @@ func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
 			shell := NewShell(ctrl, uitheme.NewFontRegistry())
 			defer shell.Close()
 
-			ctrl.StartDebug("nop")
+			ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
 			deadline := time.Now().Add(2 * time.Second)
 			for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
@@ -77,7 +77,7 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 		router.Frame(&ops)
 	}
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
 	deadline := time.Now().Add(2 * time.Second)
 	for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -131,7 +131,7 @@ func TestInspectorBranchBannerAndStackSymbolRender(t *testing.T) {
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())
 	defer shell.Close()
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
 	deadline := time.Now().Add(2 * time.Second)
 	for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
