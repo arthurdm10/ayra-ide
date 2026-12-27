@@ -137,6 +137,9 @@ type gdbSession struct {
 	// synthStop is set while a stop synthesized after a failed logpoint is the
 	// latest one, so a real *stopped for the same pause is not published twice.
 	synthStop atomic.Bool
+	// ownStop receives the next stop record, which is then not published, while
+	// runToTemp runs the program.
+	ownStop atomic.Pointer[chan string]
 
 	recordMaxInsns  int // LaunchSpec.RecordMaxInsns; 0 selects GDB's default
 	recordMode      RecordMode
@@ -552,6 +555,9 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
+				if s.takeOwnStop(rec.Line) {
+					continue
+				}
 				line := rec.Line
 				if extractField(line, "signal-name") == "0" && s.claimRecordStop() {
 					line = recordStopLine(line)
@@ -592,7 +598,9 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	s.synthStop.Store(true)
 	s.emit(Event{Kind: EventOutput, Text: "logpoint failed: " + strings.TrimSpace(text) + "; program paused at the logpoint\n"})
 	s.reportFailedTraces(addr)
-	s.publishStop(line, false)
+	if !s.takeOwnStop(line) {
+		s.publishStop(line, false)
+	}
 }
 
 // reportFailedTraces emits a hit for each trace at addr that GDB could not
@@ -1010,6 +1018,9 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	s.recordMu.Unlock()
 	if !backward {
 		s.stopRecordingBeforeUnrecordable()
+		if s.runPastFlagInsn(mi) {
+			return nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
