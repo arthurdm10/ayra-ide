@@ -33,6 +33,7 @@ type explorerRig struct {
 	root   string
 	asked  <-chan filedialog.Request
 	h      int
+	now    time.Time
 }
 
 const explorerRigW = 260
@@ -67,7 +68,9 @@ func newExplorerRig(t *testing.T, files ...string) *explorerRig {
 
 func (r *explorerRig) frame() {
 	r.ops.Reset()
-	r.exp.Layout(newTestLayoutContext(&r.ops, &r.router, explorerRigW, r.h), r.ctrl, r.th, r.ctrl.Snapshot())
+	gtx := newTestLayoutContext(&r.ops, &r.router, explorerRigW, r.h)
+	gtx.Now = r.now
+	r.exp.Layout(gtx, r.ctrl, r.th, r.ctrl.Snapshot())
 	r.router.Frame(&r.ops)
 }
 
@@ -98,7 +101,7 @@ func (r *explorerRig) at(rel string) image.Point {
 	}
 	for i, row := range r.exp.visibleRows {
 		if row.node.RelPath == rel {
-			return image.Pt(100, r.bodyTop()+r.exp.rowTop(i)+r.exp.rowBtns[rel].height/2)
+			return image.Pt(100, r.bodyTop()+r.exp.rowTop(i)+r.exp.rowBtns[rel].size.Y/2)
 		}
 	}
 	require.FailNow(r.t, "no row "+rel)

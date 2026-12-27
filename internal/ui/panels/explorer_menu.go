@@ -27,10 +27,10 @@ import (
 const treeInset = unit.Dp(3)
 
 // explorerRowButton is a tree row's button. Rows differ in height, so each
-// notes its own for rowAt and rowTop.
+// notes its own size for rowAt and rowTop.
 type explorerRowButton struct {
 	widget.Clickable
-	height int
+	size image.Point
 }
 
 // entryPrompt is the file or folder that a prompt opened from the menu acts on.
@@ -116,7 +116,7 @@ func (e *ExplorerPanel) rowAt(y int) (explorerRow, bool) {
 		if y < top {
 			break
 		}
-		if y < top+e.rowBtns[e.visibleRows[i].node.RelPath].height {
+		if y < top+e.rowBtns[e.visibleRows[i].node.RelPath].size.Y {
 			return e.visibleRows[i], true
 		}
 	}
@@ -128,26 +128,32 @@ func (e *ExplorerPanel) rowAt(y int) (explorerRow, bool) {
 func (e *ExplorerPanel) rowTop(i int) int {
 	y := e.bodyPad - e.list.Position.Offset
 	for _, row := range e.visibleRows[min(e.list.Position.First, i):i] {
-		y += e.rowBtns[row.node.RelPath].height
+		y += e.rowBtns[row.node.RelPath].size.Y
 	}
 	return y
 }
 
-// updateMenu opens the menu on a right-click and runs the item the user chose.
-func (e *ExplorerPanel) updateMenu(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
+// updateTree runs the menu item the user chose, opens the menu on a right-click
+// and follows the drag of a row.
+func (e *ExplorerPanel) updateTree(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
 	if !gtx.Enabled() {
 		e.menu.Close() // it would show over the dialog
+		e.CancelDrag()
 	}
 	if id, ok := e.menu.Update(gtx); ok {
 		e.runMenuItem(gtx, ctrl, snap, id)
 	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &e.treeTag, Kinds: pointer.Press})
+		ev, ok := gtx.Event(pointer.Filter{Target: &e.treeTag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
 		if !ok {
 			break
 		}
 		pe, ok := ev.(pointer.Event)
-		if !ok || !pe.Buttons.Contain(pointer.ButtonSecondary) || snap.FileTree == nil {
+		if !ok || snap.FileTree == nil {
+			continue
+		}
+		e.updateDrag(gtx, ctrl, snap.WorkspaceRoot, pe)
+		if pe.Kind != pointer.Press || !pe.Buttons.Contain(pointer.ButtonSecondary) || e.drag.pressed {
 			continue
 		}
 		e.menuRel, e.menuIsDir = "", true
@@ -222,6 +228,9 @@ func (e *ExplorerPanel) submitEntry(ctrl *app.Controller, text string) {
 		}
 		e.changeEntry(ctrl, closePrompt, func() error { return ctrl.MoveEntry(entry.root, entry.rel, dir) })
 	case explorerModeDelete:
+		if e.refuseBusy() {
+			return
+		}
 		e.background(ctrl, func(context.Context) (func(), error) {
 			err := ctrl.DeleteEntry(entry.root, entry.rel, entry.permanent)
 			trashErr, ok := errors.AsType[*app.TrashError](err)
@@ -244,7 +253,19 @@ func (e *ExplorerPanel) submitEntry(ctrl *app.Controller, text string) {
 // changeEntry makes a change on disk off the frame loop, then runs done, if any,
 // on it.
 func (e *ExplorerPanel) changeEntry(ctrl *app.Controller, done func(), change func() error) {
+	if e.refuseBusy() {
+		return
+	}
 	e.background(ctrl, func(context.Context) (func(), error) { return done, change() })
+}
+
+// refuseBusy says so when background would ignore a change to the files.
+func (e *ExplorerPanel) refuseBusy() bool {
+	busy := e.pickerBusy.Load()
+	if busy {
+		e.inlineErr = "Another file dialog or change is still open. Try again after it."
+	}
+	return busy
 }
 
 // deletePrompt returns the texts of the Delete prompt.
@@ -282,6 +303,7 @@ func (e *ExplorerPanel) createIn() string {
 func (e *ExplorerPanel) trackTree(gtx layout.Context, th *uitheme.ResolvedTheme, body layout.Widget) layout.Dimensions {
 	e.bodyPad = gtx.Dp(treeInset)
 	e.showWantedMenu()
+	e.scrollDrag(gtx)
 	body(gtx)
 	size := gtx.Constraints.Max
 	e.bodySize = size
@@ -289,13 +311,14 @@ func (e *ExplorerPanel) trackTree(gtx layout.Context, th *uitheme.ResolvedTheme,
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &e.treeTag)
+	e.layoutDrag(gtx, th)
 	pass.Pop()
 	area.Pop()
 
 	if e.menuBelow {
 		e.menuBelow = false
 		if i := slices.IndexFunc(e.visibleRows, func(r explorerRow) bool { return r.node.RelPath == e.menuRel }); i >= 0 {
-			e.menu.MoveTo(image.Pt(gtx.Dp(20), e.rowTop(i)+e.rowBtns[e.menuRel].height))
+			e.menu.MoveTo(image.Pt(gtx.Dp(20), e.rowTop(i)+e.rowBtns[e.menuRel].size.Y))
 		}
 	}
 	e.menu.Layout(gtx, th, config.SectionWorkspace)

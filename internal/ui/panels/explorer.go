@@ -117,6 +117,7 @@ type ExplorerPanel struct {
 	// shell has moved the focus it held to the Explorer.
 	closedMenu bool
 	treeTag    int
+	drag       explorerDrag
 	bodySize   image.Point // of the tree body
 	bodyPad    int         // treeInset in pixels
 
@@ -346,6 +347,7 @@ func (e *ExplorerPanel) Layout(
 		clear(e.collapsed)
 		e.ClosePrompt()
 		e.menu.Close()
+		e.CancelDrag()
 		e.lastRoot = snap.WorkspaceRoot
 	}
 
@@ -365,11 +367,12 @@ func (e *ExplorerPanel) Layout(
 		e.activeTab = explorerTabLearn
 	}
 	if e.activeTab == explorerTabFiles {
-		e.updateMenu(gtx, ctrl, snap)
+		e.updateTree(gtx, ctrl, snap)
 		e.handleToolbarAndPrompt(gtx, ctrl, snap)
 		e.syncAndHandleRows(gtx, ctrl, snap)
 	} else {
 		e.menu.Close()
+		e.CancelDrag()
 	}
 	if e.menuShown && !e.menu.IsOpen() && e.mode == explorerModeNone {
 		e.closedMenu = true
@@ -1001,6 +1004,8 @@ func (e *ExplorerPanel) layoutTreeRow(
 		return layout.Dimensions{}
 	}
 
+	dropDir, dropping := e.dropDir()
+	ringed := gtx.Focused(&btn.Clickable) || (e.menu.IsOpen() && e.menuRel == node.RelPath) || (dropping && dropDir == node.RelPath)
 	active := !node.IsDir && node.RelPath == snap.ActiveRelPath
 	bg := p.PanelBg
 	switch {
@@ -1022,7 +1027,7 @@ func (e *ExplorerPanel) layoutTreeRow(
 				paint.PaintOp{}.Add(gtx.Ops)
 				bgStack.Pop()
 
-				if gtx.Focused(&btn.Clickable) || (e.menu.IsOpen() && e.menuRel == node.RelPath) {
+				if ringed {
 					strokeInsetRect(gtx.Ops, sz, max(gtx.Dp(th.FocusRingWidth), 1), p.FocusRing)
 				}
 				return layout.Dimensions{Size: sz}
@@ -1081,7 +1086,7 @@ func (e *ExplorerPanel) layoutTreeRow(
 			},
 		)
 	})
-	btn.height = dims.Size.Y
+	btn.size = dims.Size
 	return dims
 }
 

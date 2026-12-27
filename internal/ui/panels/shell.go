@@ -838,6 +838,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				if !s.settings.dismissPopup() {
 					s.settings.SetOpen(false)
 				}
+			case s.explorer.CancelDrag():
 			case s.explorer.menu.IsOpen():
 				s.explorer.menu.Close()
 			case s.findBar != nil && s.findBar.Open():
