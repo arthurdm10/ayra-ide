@@ -13,7 +13,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/widget"
 )
 
@@ -21,13 +20,10 @@ import (
 // Other per-column arrays are indexed the same way.
 var regColumnModes = [...]app.RegisterFormat{app.RegFmtHex, app.RegFmtDec, app.RegFmtBin}
 
-const (
-	regColumnBin = len(regColumnModes) - 1
-	// hiddenColumnOpacity keeps a hidden column legible but out of the way.
-	hiddenColumnOpacity = 0.45
-)
+const regColumnBin = len(regColumnModes) - 1
 
 // regColumns is the order of the register table's columns and which are hidden.
+// A hidden column keeps only its heading, whose eye icon shows it again.
 // Hidden columns come after the shown ones, the last one hidden at the end.
 type regColumns struct {
 	order  [len(regColumnModes)]int
@@ -96,9 +92,10 @@ func regColumnText(col int, v uint64) string {
 	return txt
 }
 
-// fitRegColumns sizes the columns to the longest values in regs. When room is
-// too small the hidden columns give way first, down to their eye icon, then
-// BIN, DEC and HEX in turn, down to eight digits a line.
+// fitRegColumns sizes the shown columns to the longest values in regs and the
+// hidden ones to their heading. When room is too small the hidden columns give
+// way first, down to their eye icon, then BIN, DEC and HEX in turn, down to
+// eight digits a line.
 func (s *Shell) fitRegColumns(gtx layout.Context, regs []debug.RegisterEntry, room int) regColumnFit {
 	const probe = "00000000"
 	iconW := gtx.Sp(s.th.Section(config.SectionRegisters).Size)
@@ -113,6 +110,9 @@ func (s *Shell) fitRegColumns(gtx layout.Context, regs []debug.RegisterEntry, ro
 	for col := range c.w {
 		n := len(probe) // room for the heading too
 		for _, r := range regs {
+			if s.regCols.hidden[col] {
+				break
+			}
 			n = max(n, len(regColumnText(col, r.Value)))
 			if r.Changed {
 				n = max(n, len(regColumnText(col, r.PrevValue)))
@@ -160,17 +160,15 @@ func (c *regColumns) layout(gtx layout.Context, fit regColumnFit, cell func(gtx 
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cells[:]...)
 }
 
-// layoutRegValue draws v in every column. A shown value wraps rather than lose
-// digits; a hidden one is faded and cut to one line, so it never makes the row
-// taller.
+// layoutRegValue draws v in every shown column, wrapping it rather than losing
+// digits.
 func (s *Shell) layoutRegValue(gtx layout.Context, fit regColumnFit, v uint64, weight font.Weight, fg color.NRGBA) layout.Dimensions {
 	return s.regCols.layout(gtx, fit, func(gtx layout.Context, col int) layout.Dimensions {
+		if s.regCols.hidden[col] {
+			return layout.Dimensions{}
+		}
 		l := s.th.Label(config.SectionRegisters, weight, regColumnText(col, v))
 		l.Color = fg
-		if s.regCols.hidden[col] {
-			defer paint.PushOpacity(gtx.Ops, hiddenColumnOpacity).Pop()
-			l.MaxLines = 1
-		}
 		return l.Layout(gtx)
 	})
 }

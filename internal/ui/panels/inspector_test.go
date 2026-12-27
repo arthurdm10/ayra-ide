@@ -235,6 +235,32 @@ func TestRegisterColumns(t *testing.T) {
 	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 }
 
+func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Registers: []debug.RegisterEntry{
+		{Name: "RAX", Value: 0xb7, PrevValue: 0xa5, Changed: true},
+	}})
+	ts.settle()
+	for col, mode := range regColumnModes {
+		for _, hidden := range []bool{true, false} {
+			if ts.shell.regCols.hidden[col] != hidden {
+				ts.shell.regCols.btns[col].Click()
+				ts.settle()
+			}
+			got := labels(&ts.router)
+			for _, v := range []uint64{0xb7, 0xa5} {
+				assert.Equal(t, !hidden, slices.Contains(got, regColumnText(col, v)), "%s value of %#x, hidden = %v", mode, v, hidden)
+			}
+		}
+	}
+
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 1280, 800)
+	ts.shell.regCols = newRegColumns()
+	small := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 0}}, 1<<20)
+	large := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 1 << 63}}, 1<<20)
+	assert.Equal(t, small.w[regColumnBin], large.w[regColumnBin], "a hidden column is as wide as its heading, whatever the values")
+}
+
 // assertWholeButtons checks that no labeled button is cut or wrapped at w×h: each
 // is as large there as in a wide window.
 func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) {
