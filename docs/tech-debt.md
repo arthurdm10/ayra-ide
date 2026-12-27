@@ -452,7 +452,7 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Where:** `layoutEditorText` and `markOccurrences` in `internal/ui/panels`, in calls to gvcode.
 - **What was done:** the gvcode fork removes decorations in one pass, where it took quadratic time, and looks for the brackets around the caret at most 5,000 characters away. Each caret move still reads the whole source for the uses of the word there, once for gvcode's own fills and once for the outlines, and outlines every use in the file.
 - **Ceiling:** a caret move takes about 5 ms per 1,000 lines: 25 ms at 5,000 lines and 0.3 s at 50,000. With the caret on a register used on every line, each frame takes 1 ms at 5,000 lines and 6 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
-- **Upgrade path:** a switch for gvcode's own highlights in the fork, and a faster word search. Outlining only the uses near the screen was tried: it saves another 10 to 20% of a caret move, and makes the frames independent of the number of uses.
+- **Upgrade path:** a switch for gvcode's own highlights in the fork, and a faster word search. Outlining only the uses within a screen of the visible lines, and again when scrolling shows one without an outline, was tried and left out: it took about 60 more lines and a check on every frame, and saved 10 to 20% of a caret move (23 to 19 ms at 5,000 lines, 0.27 to 0.21 s at 50,000). It is worth redoing if frames get slow with the caret on a much-used register: at 50,000 lines it cut them from 6 ms to 1.3 ms.
 
 ## Fold regions are found again on every edit
 
