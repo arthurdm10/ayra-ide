@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Shortcuts work wherever focus is, except that the `gdb` preset's letters act only in panels. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
+Shortcuts work wherever focus is, except that the `gdb` preset's letters act only in panels. Commands without a key are in the Command Palette. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
 
 | VS Code (default) | JetBrains | Command | ID |
 | --- | --- | --- | --- |
@@ -160,4 +160,4 @@ In a static disassembly the selected instruction counts only in the **Listing** 
 - `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).
-- `✓` Executed line: the debugger has stopped on it this session (click Clear Cov in the editor info bar to reset).
+- `✓` Executed line: the debugger has stopped on it this session (click **Clear Coverage** in the editor info bar to reset).

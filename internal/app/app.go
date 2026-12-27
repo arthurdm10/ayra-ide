@@ -90,6 +90,7 @@ type StateSnapshot struct {
 	LastSyscall        *SyscallInfo
 	MemoryExpr         string             // default "rsp" (follows RSP on every stop)
 	MemoryRegion       debug.MemoryRegion // latest bytes + per-byte Valid mask
+	MemoryChanged      []bool             // parallel to MemoryRegion.Data: bytes that differ from the previous stop; nil when none do
 	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
 	MemoryASCII        bool               // show ASCII column
 	MemoryError        string             // non-empty when MemoryExpr failed to resolve
@@ -245,6 +246,9 @@ type Controller struct {
 	an             analysisState
 	memExpr        string
 	memRegion      debug.MemoryRegion
+	memSeen        debug.MemoryRegion // last region read while stopped, with the memBelowLen bytes below it
+	memPrev        debug.MemoryRegion // memSeen as the current stop began
+	memChanged     []bool             // memRegion against memPrev; replaced, never modified, so snapshots share it
 	memGroup       int
 	memASCII       bool
 	memErr         string
@@ -567,6 +571,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		LastSyscall:        lastSyscall,
 		MemoryExpr:         c.memExpr,
 		MemoryRegion:       memRegion,
+		MemoryChanged:      c.memChanged,
 		MemoryGroup:        c.memGroup,
 		MemoryASCII:        c.memASCII,
 		MemoryError:        c.memErr,

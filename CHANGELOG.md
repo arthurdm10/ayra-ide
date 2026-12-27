@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The Memory view marks the bytes that changed since the previous stop.
+- Arrows at the ends of the inspector's tab strip show that more tabs exist, and scroll to them.
 - **Keybindings** tab in Settings: search the commands and record a new shortcut for any of them, with a question before a key is taken from another command. Custom shortcuts are saved in `keybindings` in `config.json`. See [docs/shortcuts.md](docs/shortcuts.md#changing-a-shortcut).
 - **Close Folder** (`workspace.closeFolder`) in the Command Palette closes the workspace, asks about unsaved edits first, and stops the folder from reopening on the next launch.
 - **Systems and a capstone**, a ninth lesson pack in the Learn tab: "Memory on request" (`mmap` and `malloc`), "More than six arguments", "Past the end of a buffer", "Copy and fill with rep", a small `wc` built in four steps, and a program split into several files.
@@ -86,7 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Disassembly inspector tab (`-data-disassemble -- 2` / `-- 5`) synced with a live Intel/AT&T syntax toggle, unified source/disassembly breakpoints, and validated instruction-start `AddressBreakpoints` (refuses mid-instruction addresses).
 - Memory/Hex inspector tab (`SectionMemory`) with register/address/symbol jump bar, `RSP`/`RBP`/`RIP` quick presets, `1B`/`2B`/`4B`/`8B` grouping, ASCII column toggle, automatic `$rsp` follow on every stop, and explicit `??` gap rendering.
 - `$rsp`-anchored Stack view with ELF symbol labels (PIE-aware) and clickable hex values that jump the Memory inspector.
-- `HEX`, `DEC` and `BIN` register columns, each with an eye icon that hides it (dimmed, on one line, in the last place; `BIN` starts hidden), with non-color change cues (`*`, bold weight, retained `← old` value), explicit `RFLAGS` pills (`ZF=1`, `*` on changed), optional WCAG-verified zebra striping, and `[step]` delta lines logged to the Console on every step.
+- `HEX`, `DEC` and `BIN` register columns, each with an eye icon that hides its values (the heading stays, in the last place, to show them again; `BIN` starts hidden), with non-color change cues (`*`, bold weight, retained `← old` value), explicit `RFLAGS` pills (`ZF=1`, `*` on changed), optional WCAG-verified zebra striping, and `[step]` delta lines logged to the Console on every step.
 - Branch Explainer banner when stopped on a conditional jump, showing the tested predicate, current flag/register values, and `TAKEN` / `NOT TAKEN`.
 - Frameless-safe execution controls: Run to Cursor (`Ctrl+F10` via `-break-insert -t` + `-exec-continue`) and Step Out (`Shift+F11` via `-exec-finish` with single-step shadow-call-stack fallback on frameless callees, always disabled with explanation in `_start`).
 - Raw GDB console mode (`stdin` / `(gdb)` toggle in the Console input bar) dispatching `-interpreter-exec console` with snapshot refresh while paused.
@@ -116,6 +118,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.
+- **Stop** follows **Continue** in the debug toolbar, and Continue is the highlighted button while a program is paused.
+- The inspector starts wider and the editor narrower (58% of the space right of the Explorer, was 65%).
 - Settings is split into tabs on the left: Appearance, Colors, Fonts and Keybindings. The keymap preset moved to Keybindings.
 - The explorer header reads `Folder: <name>` instead of the bare name in capitals, which could be mistaken for the selected assembler.
 - In a lesson, **Show Solution** now takes two presses, and **Run Tests** shows only where there are tests to run.
@@ -131,11 +136,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
 
 ### Removed
+- The **Zebra** button above the registers. **Toggle Zebra Striping** stays in the Command Palette.
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
 - **Rec** at an instruction GDB cannot record, such as `lahf` in the `io64` macros or many AVX instructions. The Console and the History tab now give the reason and the program can go on. Before, it stopped without a message, stayed on "Running…", or had to be restarted when you continued from the instruction. A few cases still need a restart; see [docs/debugging.md](docs/debugging.md#recording-with-rec).
 - A recorded program that reaches its end says so and keeps the recording. It used to stop without a message, or stay on "Running…" after a breakpoint near the exit `syscall`.
+- The toolbar shows the syntax as "Intel" or "AT&T" while debugging too, no longer as "intel" in the warning color.
+- On a line with a breakpoint, the arrow of the current instruction is drawn beside the breakpoint instead of over it.
+- The Explorer tabs and the RFLAGS row wrap onto another line in a narrow panel instead of breaking or cutting their labels.
+- The debug toolbar wraps onto more lines in a narrow window or at high zoom, instead of filling the window and hiding **Stop**.
+- The Memory view keeps each row on one line: it shows 16, 8 or 4 bytes per row to fit the panel, and hides the ASCII column when there is no room for it. Non-printable bytes show as `·` instead of `�`.
 - Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, and the Armstrong numbers solution keeps the stack aligned when it calls `power`.
 - Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.
 - Breakpoints and the current line in programs built with NASM 2.15, the version in Ubuntu 22.04. GDB ignored the line numbers of these programs. Breakpoints inside `%include` files still need NASM 2.16.

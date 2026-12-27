@@ -232,7 +232,7 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 	}
 
 	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, len(flags)*2)
+		children := make([]layout.Widget, 0, len(flags))
 		for i, f := range flags {
 			bit := 0
 			if f.Set {
@@ -242,7 +242,7 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 			if f.Changed {
 				label = "*" + label
 			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			children = append(children, func(gtx layout.Context) layout.Dimensions {
 				bg, fg := p.FlagOffBg, p.FlagOffFg
 				if f.Set {
 					bg, fg = p.FlagOnBg, p.FlagOnFg
@@ -256,12 +256,9 @@ func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, ca
 					})
 				}
 				return components.Pill(gtx, s.th, config.SectionRegisters, label, bg, fg)
-			}))
-			if i < len(flags)-1 {
-				children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(3)}.Layout))
-			}
+			})
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		return components.Flow(gtx, 3, children...)
 	})
 }
 
@@ -493,10 +490,6 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot
 					}),
 					layout.Flexed(1, flexSpacer),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegZebra, "Zebra", p.Text, snap.ZebraRows)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionRegisters, &s.btnRegCopy, "Copy", p.Text, false)
 					}),
 				)
@@ -536,6 +529,28 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	// The strip scrolls when the tabs outgrow a narrow inspector. Bring the
 	// active tab into view when it changes, or when the strip gets another width.
 	s.inspectorTabs.Axis = layout.Horizontal
+	pos := s.inspectorTabs.Position
+	page := max(pos.Count-1, 1) // keeps a tab that was cut
+	if s.btnTabsLeft.Clicked(gtx) {
+		s.inspectorTabs.ScrollTo(max(pos.First-page, 0))
+	}
+	if s.btnTabsRight.Clicked(gtx) {
+		s.inspectorTabs.ScrollTo(min(pos.First+page, len(tabs)-1))
+	}
+	// While any tab is hidden both arrows stay, so the strip has one width and an
+	// arrow keeps the focus at the end it scrolls to. There it is only muted.
+	arrow := func(btn *widget.Clickable, icon components.IconID, name string, hidden *bool) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !s.tabsHiddenLeft && !s.tabsHiddenRight {
+				return layout.Dimensions{}
+			}
+			fg := p.TextMuted
+			if *hidden {
+				fg = p.Text
+			}
+			return components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
+		})
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return fillMinRect(gtx, p.HeaderBg)
@@ -544,6 +559,7 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					arrow(&s.btnTabsLeft, components.IconChevronLeft, "Earlier tabs", &s.tabsHiddenLeft),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						dims := s.inspectorTabs.Layout(gtx, len(tabs), func(gtx layout.Context, i int) layout.Dimensions {
 							t := tabs[i]
@@ -560,8 +576,16 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 								gtx.Execute(op.InvalidateCmd{})
 							}
 						}
+						pos := s.inspectorTabs.Position
+						left := pos.First > 0 || pos.Offset > 0
+						right := pos.First+pos.Count < len(tabs) || pos.OffsetLast < 0
+						if left != s.tabsHiddenLeft || right != s.tabsHiddenRight {
+							s.tabsHiddenLeft, s.tabsHiddenRight = left, right
+							gtx.Execute(op.InvalidateCmd{})
+						}
 						return dims
 					}),
+					arrow(&s.btnTabsRight, components.IconChevronRight, "More tabs", &s.tabsHiddenRight),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if s.activeInspectorTab != inspectorTabDisasm {
 							return layout.Dimensions{}

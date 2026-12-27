@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"image"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -231,4 +233,122 @@ func TestRegisterColumns(t *testing.T) {
 	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+}
+
+func TestHiddenRegisterColumnShowsNoValues(t *testing.T) {
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Registers: []debug.RegisterEntry{
+		{Name: "RAX", Value: 0xb7, PrevValue: 0xa5, Changed: true},
+	}})
+	ts.settle()
+	for col, mode := range regColumnModes {
+		for _, hidden := range []bool{true, false} {
+			if ts.shell.regCols.hidden[col] != hidden {
+				ts.shell.regCols.btns[col].Click()
+				ts.settle()
+			}
+			got := labels(&ts.router)
+			for _, v := range []uint64{0xb7, 0xa5} {
+				assert.Equal(t, !hidden, slices.Contains(got, regColumnText(col, v)), "%s value of %#x, hidden = %v", mode, v, hidden)
+			}
+		}
+	}
+
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 1280, 800)
+	ts.shell.regCols = newRegColumns()
+	small := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 0}}, 1<<20)
+	large := ts.shell.fitRegColumns(gtx, []debug.RegisterEntry{{Value: 1 << 63}}, 1<<20)
+	assert.Equal(t, small.w[regColumnBin], large.w[regColumnBin], "a hidden column is as wide as its heading, whatever the values")
+}
+
+// assertWholeButtons checks that no labeled button is cut or wrapped at w×h: each
+// is as large there as in a wide window.
+func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) {
+	t.Helper()
+	ts.w, ts.h = 2560, 1080
+	ts.settle()
+	want := map[string]image.Point{}
+	for _, n := range names {
+		want[n] = ts.lastBounds(n).Size()
+	}
+	ts.w, ts.h = w, h
+	ts.settle()
+	for _, n := range names {
+		b := ts.lastBounds(n)
+		assert.InDelta(t, want[n].X, b.Dx(), 2, "%dx%d: width of %s", w, h, n)
+		assert.InDelta(t, want[n].Y, b.Dy(), 2, "%dx%d: height of %s", w, h, n)
+		assert.True(t, b.In(image.Rect(0, 0, w, h)), "%dx%d: %s at %v is outside the window", w, h, n, b)
+	}
+}
+
+func TestSidebarTabsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search", "Learn")
+	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Learn").Min.Y, "one line at the default size")
+	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
+	files, search := ts.lastBounds("Files"), ts.lastBounds("Search")
+	assert.Less(t, files.Min.X, 12, "the tabs start at the left edge")
+	assert.Equal(t, files.Min.X, search.Min.X, "wrapped lines start at the left too")
+}
+
+func TestExplorerActionsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "Open", "+File", "Rename", "Refresh")
+	assertWholeButtons(t, ts, 860, 540, "Open", "+File", "Rename", "Refresh")
+}
+
+func TestFlagPillsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	var flags []debug.FlagEntry
+	for _, n := range []string{"CF", "PF", "AF", "ZF", "SF", "DF", "OF"} {
+		flags = append(flags, debug.FlagEntry{Name: n})
+	}
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Flags: flags})
+	assertWholeButtons(t, ts, 860, 540, "CF=0", "SF=0", "DF=0", "OF=0")
+}
+
+func TestInspectorTabArrows(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.settle()
+	sh := ts.shell
+	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
+	require.True(t, sh.tabsHiddenRight, "1280 px hides tabs on the right")
+	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on the left")
+	require.False(t, has("Trace"))
+
+	// By keyboard, as an arrow that went away at the end would lose the focus.
+	enter := func(btn *widget.Clickable, hidden *bool) {
+		ts.focus(btn)
+		for range 8 {
+			if !*hidden {
+				break
+			}
+			ts.press(key.NameReturn, 0)
+			ts.router.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+			ts.settle()
+		}
+		assert.False(t, *hidden, "at the end of the strip")
+		assert.True(t, ts.focused(btn), "the arrow lost the focus")
+	}
+	enter(&sh.btnTabsRight, &sh.tabsHiddenRight)
+	assert.True(t, has("Trace"))
+	assert.Equal(t, inspectorTabStack, sh.activeInspectorTab, "scrolling chose a tab")
+	enter(&sh.btnTabsLeft, &sh.tabsHiddenLeft)
+	assert.True(t, has("Stack"))
+
+	ts.clickLabel("More tabs", 0)
+	assert.True(t, sh.tabsHiddenLeft, "a click scrolls too")
+
+	ts.w, ts.h = 2560, 1080
+	ts.settle()
+	assert.False(t, has("More tabs"), "every tab fits")
+	assert.False(t, has("Earlier tabs"), "every tab fits")
+}
+
+func TestZebraCommandWithoutButton(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assert.NotContains(t, labels(&ts.router), "Zebra")
+	before := ts.ctrl.Snapshot().ZebraRows
+	ts.command(app.CmdToggleZebra)
+	assert.NotEqual(t, before, ts.ctrl.Snapshot().ZebraRows)
 }

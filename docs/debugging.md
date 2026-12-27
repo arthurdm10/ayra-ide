@@ -10,6 +10,10 @@ For a program built from source, arguments come from `args` in [`.ayra.json`](co
 
 While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
 
+## Changed memory
+
+The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not. Where a row has no room for both, the name of the register that points into it takes the place of its ASCII text.
+
 ## Debugging an opened binary
 
 **Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.
@@ -86,7 +90,7 @@ A recorded program also pauses at the `syscall` that ends it, because GDB does n
 ### Limits
 
 - Registers, flags, memory, SIMD lanes and the next instruction cannot be edited.
-- Syscall catchpoints and `→Sys` are unavailable.
+- Syscall catchpoints and **To Syscall** are unavailable.
 - The last stop is `End of recording`, not an exit code; only backward commands work there. The recorded exit code, or the fact that a signal ended the run, is logged when recording finishes.
 - Program output is printed again each time the replay passes a `write`.
 - `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. A stop that lands there this way is not recognised as the end, and stepping forward from it ends the session.

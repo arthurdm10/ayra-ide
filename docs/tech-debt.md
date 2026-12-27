@@ -397,3 +397,17 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (tutorial waves, inline prose):** a paragraph with `code` or **bold** is laid out as one Gio label per word, because a label has a single font. Plain paragraphs are still one label.
 - **Ceiling:** assistive tools get the words of such a paragraph as separate labels. Gio offers no way to hide or merge the label that `widget.Label` adds for itself.
 - **Upgrade path:** shape the text and paint the glyphs in `layoutProse`, and add one semantic label for the block.
+
+## The Memory controls leave no rows in a very short panel
+
+- **Where:** `internal/ui/panels/memory.go` (`layoutMemory`).
+- **What was found (debug workspace layout):** the address, grouping and write rows have a fixed height above the list. At 860×540, or 1280×800 at 150% zoom, they fill the lower inspector pane.
+- **Ceiling:** memory rows show there only after dragging the divider above the pane, or the one above the Console.
+- **Upgrade path:** put the write row behind a button, or let the controls scroll with the list.
+
+## The top toolbar row does not wrap
+
+- **Where:** `internal/ui/panels/toolbar.go` (`layoutToolbar`).
+- **What was done (debug workspace layout):** the debug buttons wrap onto more lines, but the row with Run, ASM, Syntax, Learn and Settings is still one line.
+- **Ceiling:** below about 670 dp, such as a 1280 px window at 200% zoom, its last labels are cut with `…`. `Ctrl+,` and the Command Palette still reach them.
+- **Upgrade path:** lay the row out with `components.Flow`.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -173,6 +174,143 @@ func TestMemoryFollowsRSPOnEveryStop(t *testing.T) {
 	waitUntil(t, 2*time.Second, "mem jumped to 0x402000", func() bool {
 		return ctrl.Snapshot().MemoryRegion.Address == 0x402000
 	})
+}
+
+func TestChangedBytes(t *testing.T) {
+	reg := func(addr uint64, data ...byte) debug.MemoryRegion {
+		return debug.MemoryRegion{Address: addr, Data: data, Valid: slices.Repeat([]bool{true}, len(data))}
+	}
+	prev := reg(0x1000, 1, 2, 3, 4)
+	assert.Equal(t, []bool{false, true, false, false}, changedBytes(prev, reg(0x1000, 1, 9, 3, 4)))
+	assert.Equal(t, []bool{false, false, true}, changedBytes(prev, reg(0x0FFE, 7, 7, 8)), "moved view: only the overlap counts")
+	assert.Nil(t, changedBytes(prev, prev), "same bytes")
+	assert.Nil(t, changedBytes(prev, reg(0x0FFE, 7, 7, 1, 2)), "moved view: overlap is equal, the rest is unknown")
+	assert.Nil(t, changedBytes(prev, reg(0x9000, 5, 5)), "other address")
+	assert.Nil(t, changedBytes(debug.MemoryRegion{}, prev), "first read")
+	hole := reg(0x1000, 0, 2, 3, 4)
+	hole.Valid[0] = false
+	assert.Nil(t, changedBytes(hole, prev), "was unreadable")
+	assert.Nil(t, changedBytes(prev, hole), "is unreadable")
+}
+
+func TestMemoryChangedFollowsStops(t *testing.T) {
+	var reads atomic.Int32
+	var third atomic.Int32 // value of byte 2
+	dbg := &fakeDebugEngine{available: true}
+	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
+		if addr == 0x7fff1000 { // not the bytes below the view
+			defer reads.Add(1)
+		}
+		data := make([]byte, length)
+		data[2] = byte(third.Load())
+		return debug.MemoryRegion{Address: addr, Data: data, Valid: slices.Repeat([]bool{true}, length)}, nil
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+
+	// after runs act and returns the indexes marked once its read is committed.
+	after := func(what string, act func()) (marked []int) {
+		t.Helper()
+		n := reads.Load()
+		act()
+		waitUntil(t, 2*time.Second, what, func() bool { return reads.Load() == n+1 && !ctrl.Snapshot().MemoryPending })
+		for i, c := range ctrl.Snapshot().MemoryChanged {
+			if c {
+				marked = append(marked, i)
+			}
+		}
+		return marked
+	}
+	stop := func(reason string) func() {
+		return func() {
+			dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: reason, RIP: 0x401000, RSP: 0x7fff1000}})
+		}
+	}
+	require.Empty(t, after("first stop", stop("entry")), "nothing to compare with")
+	third.Store(7)
+	assert.Equal(t, []int{2}, after("second stop", stop("end-stepping-range")))
+	assert.Equal(t, []int{2}, after("same view again", func() { ctrl.JumpMemory("rsp") }))
+	assert.Equal(t, []int{2}, after("refresh", stop("refresh")), "a refresh is the same stop")
+	assert.Empty(t, after("third stop", stop("end-stepping-range")), "nothing changed since")
+	third.Store(8)
+	require.Equal(t, []int{2}, after("fourth stop", stop("end-stepping-range")))
+	ctrl.StopDebug()
+	waitUntil(t, 2*time.Second, "session end", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
+	assert.Nil(t, ctrl.Snapshot().MemoryChanged, "marks outlive the session")
+}
+
+// GDB can answer a read after the next step ran, when it queued behind the step.
+// Those bytes are not the ones of the stop, so they must not hide the change.
+func TestLateMemoryReadKeepsTheMarks(t *testing.T) {
+	var written, hold atomic.Bool
+	gate := make(chan struct{})
+	dbg := &fakeDebugEngine{available: true}
+	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
+		if addr == 0x7fff1000 && hold.Load() {
+			<-gate
+		}
+		reg := debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: slices.Repeat([]bool{true}, length)}
+		if addr == 0x7fff1000 && written.Load() {
+			reg.Data[2] = 7
+		}
+		return reg, nil
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+	stop := func(seq uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: 0x7fff1000}})
+		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().StopSeq == seq })
+	}
+	read := func() bool { s := ctrl.Snapshot(); return s.DebugState == DebugStopped && !s.MemoryPending }
+	stop(1)
+	waitUntil(t, 2*time.Second, "memory of stop 1", read)
+	hold.Store(true)
+	stop(2)
+	ctrl.StepDebug("si")
+	require.Equal(t, DebugRunning, ctrl.Snapshot().DebugState)
+	written.Store(true)
+	hold.Store(false)
+	close(gate)
+	waitUntil(t, 2*time.Second, "the late read", func() bool { return ctrl.Snapshot().MemoryRegion.Data[2] == 7 })
+	stop(3)
+	waitUntil(t, 2*time.Second, "memory of stop 3", read)
+	s := ctrl.Snapshot()
+	require.Len(t, s.MemoryChanged, len(s.MemoryRegion.Data), "the write is not marked")
+	assert.Equal(t, []bool{false, false, true, false}, s.MemoryChanged[:4])
+}
+
+// A push writes below the memory the previous stop showed.
+func TestPushedBytesAreMarked(t *testing.T) {
+	var pushed atomic.Bool
+	dbg := &fakeDebugEngine{available: true}
+	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
+		reg := debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: slices.Repeat([]bool{true}, length)}
+		for i := range reg.Data {
+			if a := addr + uint64(i); pushed.Load() && a >= 0x7fff0ff8 && a < 0x7fff0ffb {
+				reg.Data[i] = 0x41
+			}
+		}
+		return reg, nil
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+	stop := func(rsp uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: rsp}})
+		waitUntil(t, 2*time.Second, "memory at rsp", func() bool {
+			s := ctrl.Snapshot()
+			return s.MemoryRegion.Address == rsp && !s.MemoryPending
+		})
+	}
+	stop(0x7fff1000)
+	require.Nil(t, ctrl.Snapshot().MemoryChanged)
+	pushed.Store(true)
+	stop(0x7fff0ff8)
+	s := ctrl.Snapshot()
+	require.Len(t, s.MemoryChanged, len(s.MemoryRegion.Data), "the push is not marked")
+	assert.Equal(t, []bool{true, true, true, false, false}, s.MemoryChanged[:5])
 }
 
 func TestControllerAddressBreakpointsClearedOnEnd(t *testing.T) {

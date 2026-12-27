@@ -154,6 +154,16 @@ func (g *BreakpointGutter) HighlightedLines() []gutter.LineHighlight {
 	}
 }
 
+// markerCenters returns where the breakpoint marker and the RIP arrow go in a
+// gutter of the given width: centered, or side by side on a line with both, where
+// one drawn over the other would hide it.
+func markerCenters(width float32, both bool) (bp, rip float32) {
+	if both {
+		return width * 0.25, width * 0.75
+	}
+	return width * 0.5, width * 0.5
+}
+
 // Layout draws breakpoint circles and the active RIP arrow aligned vertically
 // to each visible paragraph baseline.
 func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) layout.Dimensions {
@@ -163,7 +173,6 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		return layout.Dimensions{Size: image.Pt(w, h)}
 	}
 
-	cx := float32(w) * 0.5
 	p := g.th.Palette
 
 	for _, para := range ctx.Paragraphs {
@@ -178,32 +187,38 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 			bpOpts, isBP = g.ctrl.BreakpointAt(g.tabID, para.Index)
 		}
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
+		both := isBP && isActive
+		bpX, ripX := markerCenters(float32(w), both)
+		diamondR, dotR, arrowR := unit.Dp(5), unit.Dp(4.5), unit.Dp(5)
+		if both {
+			diamondR, dotR, arrowR = 4, 4, 4
+		}
 
 		switch {
 		case isBP && bpOpts.Disabled:
 			// A diamond (◆) in the dot's color: the shape, not the color, says disabled.
-			r := float32(gtx.Dp(unit.Dp(5)))
+			r := float32(gtx.Dp(diamondR))
 			var path clip.Path
 			path.Begin(gtx.Ops)
-			path.MoveTo(f32.Pt(cx, cy-r))
-			path.LineTo(f32.Pt(cx+r, cy))
-			path.LineTo(f32.Pt(cx, cy+r))
-			path.LineTo(f32.Pt(cx-r, cy))
+			path.MoveTo(f32.Pt(bpX, cy-r))
+			path.LineTo(f32.Pt(bpX+r, cy))
+			path.LineTo(f32.Pt(bpX, cy+r))
+			path.LineTo(f32.Pt(bpX-r, cy))
 			path.Close()
 			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Outline{Path: path.End()}.Op())
 		case isBP:
-			r := float32(gtx.Dp(unit.Dp(4.5)))
-			rect := image.Rect(int(cx-r), int(cy-r), int(cx+r), int(cy+r))
+			r := float32(gtx.Dp(dotR))
+			rect := image.Rect(int(bpX-r), int(cy-r), int(bpX+r), int(cy+r))
 			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Ellipse(rect).Op(gtx.Ops))
 		}
 
 		if isActive {
-			s := float32(gtx.Dp(unit.Dp(5)))
+			s := float32(gtx.Dp(arrowR))
 			var path clip.Path
 			path.Begin(gtx.Ops)
-			path.MoveTo(f32.Pt(cx-s*0.7, cy-s))
-			path.LineTo(f32.Pt(cx+s, cy))
-			path.LineTo(f32.Pt(cx-s*0.7, cy+s))
+			path.MoveTo(f32.Pt(ripX-s*0.7, cy-s))
+			path.LineTo(f32.Pt(ripX+s, cy))
+			path.LineTo(f32.Pt(ripX-s*0.7, cy+s))
 			path.Close()
 			paint.FillShape(gtx.Ops, p.Warning, clip.Outline{Path: path.End()}.Op())
 		}

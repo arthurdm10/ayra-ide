@@ -284,6 +284,9 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 	}
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty
 	bpLabel := fmt.Sprintf("%d breakpoints", len(snap.Breakpoints))
+	if len(snap.Breakpoints) == 1 {
+		bpLabel = "1 breakpoint"
+	}
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -327,6 +330,7 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						l := s.th.Label(config.SectionWorkspace, font.Normal, bpLabel)
 						l.Color = p.TextMuted
+						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
 				)
@@ -334,7 +338,7 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 					children = append(children,
 						layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Cov %d", snap.CoverageCount), p.Accent, false)
+							return components.CompactButtonWithIcon(gtx, s.th, config.SectionWorkspace, &s.btnClearCov, components.IconCheck, fmt.Sprintf("Clear Coverage (%d)", snap.CoverageCount), p.Accent, false)
 						}),
 					)
 				}

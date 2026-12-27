@@ -765,7 +765,7 @@ func (m *SettingsModal) stepperControl(
 	p := th.Palette
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactIconButton(gtx, th, config.SectionMenu, decBtn, components.IconRemove, p.Text, false)
+			return components.CompactIconButton(gtx, th, config.SectionMenu, decBtn, components.IconRemove, "Decrease", p.Text, false)
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -775,7 +775,7 @@ func (m *SettingsModal) stepperControl(
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactIconButton(gtx, th, config.SectionMenu, incBtn, components.IconAdd, p.Text, false)
+			return components.CompactIconButton(gtx, th, config.SectionMenu, incBtn, components.IconAdd, "Increase", p.Text, false)
 		}),
 	)
 }

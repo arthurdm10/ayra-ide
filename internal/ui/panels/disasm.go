@@ -172,10 +172,7 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 		}
 	}
 
-	flavorLabel := "AT&T"
-	if snap.DisasmFlavor == "intel" {
-		flavorLabel = "Intel"
-	}
+	flavor, _ := flavorLabel("", snap.DisasmFlavor)
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -195,7 +192,7 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, l.Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, "Flavor: "+flavorLabel, p.Accent, false)
+						return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, "Flavor: "+flavor, p.Accent, false)
 					}),
 				)
 			})

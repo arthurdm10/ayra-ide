@@ -53,6 +53,63 @@ func VDivider(gtx layout.Context, c color.NRGBA) layout.Dimensions {
 	return layout.Dimensions{Size: sz}
 }
 
+// Flow lays children out left to right and starts a new line when the next one
+// does not fit, so a row of buttons stays whole in a narrow panel; a Flex would
+// squeeze its last children instead. gap separates both children and lines, and
+// children are centered vertically in their line. A child without width takes no
+// gap. The lines start at the left of any minimum width.
+func Flow(gtx layout.Context, gap unit.Dp, children ...layout.Widget) layout.Dimensions {
+	gapPx := gtx.Dp(gap)
+	outer := gtx.Constraints
+	gtx.Constraints.Min = image.Point{}
+	maxW := outer.Max.X
+
+	type item struct {
+		call op.CallOp
+		size image.Point
+	}
+	line := make([]item, 0, len(children))
+	var size image.Point
+	lineW, lineH := 0, 0
+	flush := func() {
+		if len(line) == 0 {
+			return
+		}
+		if size.Y > 0 {
+			size.Y += gapPx
+		}
+		x := 0
+		for _, it := range line {
+			off := op.Offset(image.Pt(x, size.Y+(lineH-it.size.Y)/2)).Push(gtx.Ops)
+			it.call.Add(gtx.Ops)
+			off.Pop()
+			x += it.size.X + gapPx
+		}
+		size.X = max(size.X, lineW)
+		size.Y += lineH
+		line, lineW, lineH = line[:0], 0, 0
+	}
+	for _, child := range children {
+		m := op.Record(gtx.Ops)
+		sz := child(gtx).Size
+		call := m.Stop()
+		if sz.X == 0 {
+			continue
+		}
+		if len(line) > 0 && lineW+gapPx+sz.X > maxW {
+			flush()
+		}
+		if len(line) > 0 {
+			lineW += gapPx
+		}
+		line = append(line, item{call, sz})
+		lineW += sz.X
+		lineH = max(lineH, sz.Y)
+	}
+	flush()
+	return layout.Dimensions{Size: outer.Constrain(size)}
+}
+
 // CompactButton renders a flat, rounded IDE button styled from th and sec's
 // typography. Filled buttons use accent as the background with Palette.Bg text;
 // outlined buttons use Palette.HeaderBg with accent text. Hovering shifts
@@ -72,6 +129,7 @@ func CompactButton(
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(9), Right: unit.Dp(9)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			l := th.Label(sec, font.SemiBold, label)
 			l.Color = fg
+			l.MaxLines = 1
 			return l.Layout(gtx)
 		})
 	})
@@ -97,20 +155,22 @@ func NavItem(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSecti
 }
 
 // CompactIconButton renders a flat icon-only button matching the vertical
-// height and chrome of CompactButton for the same font section.
+// height and chrome of CompactButton for the same font section. name is what
+// assistive tools read, since the button shows no text.
 func CompactIconButton(
 	gtx layout.Context,
 	th *uitheme.ResolvedTheme,
 	sec config.FontSection,
 	btn *widget.Clickable,
 	id IconID,
+	name string,
 	accent color.NRGBA,
 	filled bool,
 ) layout.Dimensions {
 	sz := sectionIconSize(th, sec)
 	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return DrawIcon(gtx, id, sz, fg)
+			return Mark(gtx, id, sz, fg, name)
 		})
 	})
 }
@@ -137,6 +197,7 @@ func CompactButtonWithIcon(
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					l := th.Label(sec, font.SemiBold, label)
 					l.Color = fg
+					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
 			)
@@ -258,6 +319,7 @@ func Pill(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection,
 			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := th.Label(sec, font.Bold, txt)
 				l.Color = fg
+				l.MaxLines = 1
 				return l.Layout(gtx)
 			})
 		},

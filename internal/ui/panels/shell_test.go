@@ -2,6 +2,7 @@ package panels
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -258,6 +259,42 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 
 // TestBreakpointGutterClickUsesLoadedTab: a click lands on the tab the editor
 // holds even after a debugger stop made another tab active.
+func TestFlavorLabel(t *testing.T) {
+	for _, tt := range []struct {
+		source lang.SyntaxFlavor
+		disasm string
+		want   string
+		intel  bool
+	}{
+		{lang.SyntaxIntel, "", "Intel", true},
+		{lang.SyntaxATT, "intel", "Intel", true}, // a session's flavor wins
+		{lang.SyntaxIntel, "att", "AT&T", false},
+		{"", "", "AT&T", false},
+	} {
+		label, intel := flavorLabel(tt.source, tt.disasm)
+		assert.Equal(t, tt.want, label, "%+v", tt)
+		assert.Equal(t, tt.intel, intel, "%+v", tt)
+	}
+}
+
+func TestBreakpointCountLabel(t *testing.T) {
+	ts := newTestShell(t, nil)
+	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.ctrl.ToggleBreakpoint(id, 0)
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "1 breakpoint")
+	ts.ctrl.ToggleBreakpoint(id, 1)
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "2 breakpoints")
+}
+
+func TestMarkerCenters(t *testing.T) {
+	bp, rip := markerCenters(18, false)
+	assert.Equal(t, []float32{9, 9}, []float32{bp, rip}, "one marker is centered")
+	bp, rip = markerCenters(18, true)
+	assert.Equal(t, []float32{4.5, 13.5}, []float32{bp, rip}, "two markers share the width")
+}
+
 func TestBreakpointGutterClickUsesLoadedTab(t *testing.T) {
 	t.Parallel()
 
@@ -389,6 +426,29 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 	testsRunning = true
 	if assert.True(t, laidOut(app.DebugIdle, false, &shell.btnStop), "testcases running: want Stop without Interrupt") {
 		assert.False(t, laidOut(app.DebugIdle, false, &shell.btnInterrupt), "testcases running: want Stop without Interrupt")
+	}
+}
+
+// Narrow windows and high zoom leave the debug buttons less width than they need.
+func TestDebugToolbarFits(t *testing.T) {
+	for _, tt := range []struct {
+		w, h  int
+		scale float32
+	}{{1280, 800, 1}, {960, 800, 1}, {860, 540, 1}, {1280, 800, 1.5}, {1280, 800, 2.5}} {
+		t.Run(fmt.Sprintf("%dx%d@%v", tt.w, tt.h, tt.scale), func(t *testing.T) {
+			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = tt.scale })
+			ts.w, ts.h = tt.w, tt.h
+			startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+			ts.settle()
+			window := image.Rect(0, 0, tt.w, tt.h)
+			step := ts.lastBounds("Step (F11)")
+			for _, l := range []string{"Next (F10)", "Continue (F5)", "Stop (Shift+F5)", "←Cont"} {
+				b := ts.lastBounds(l)
+				assert.True(t, b.In(window), "%s at %v is outside the window", l, b)
+				assert.InDelta(t, step.Dy(), b.Dy(), 4, "%s wraps inside its button", l)
+			}
+			assert.Less(t, ts.lastBounds("←Cont").Max.Y, tt.h/2, "toolbar takes over the window")
+		})
 	}
 }
 
@@ -774,7 +834,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	// Exercise TabBar click interactions inside Shell (TabNew, TabSelect, TabClose).
 	// Compute TabBar vertical center from measured toolbar height + 1px divider,
 	// and horizontal bounds from explorerSplit (20% of 1280 + 5px bar = 260) and
-	// editorSplit (65% of 1015 = 660 -> editor right edge = 920).
+	// editorSplit (58% of 1015 = 588 -> editor right edge = 848).
 	var measureOps op.Ops
 	var measureRouter input.Router
 	toolbarH := shell.layoutToolbar(newTestLayoutContext(&measureOps, &measureRouter, 1280, 800), ctrl.Snapshot()).Size.Y
@@ -788,9 +848,9 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		render()
 	}
 
-	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,920]).
+	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,848]).
 	tabsBeforeNew := len(ctrl.Snapshot().Tabs)
-	click(f32.Pt(904, tabY))
+	click(f32.Pt(832, tabY))
 	require.Len(t, ctrl.Snapshot().Tabs, tabsBeforeNew+1, "expected TabBar '+' click to open new tab")
 
 	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.

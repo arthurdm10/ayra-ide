@@ -2,9 +2,11 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -13,6 +15,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -160,35 +163,26 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 				})
 			}
 
-			bytesPerRow := 8
-			if gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(560)) {
-				bytesPerRow = 16
-			}
 			group := snap.MemoryGroup
 			if group != 1 && group != 2 && group != 4 && group != 8 {
 				group = 1
 			}
+			list := material.List(s.th.Material, &s.memList)
+			rowInset := layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(10), Right: unit.Dp(10)}
+			room := gtx.Constraints.Max.X - gtx.Dp(list.Width()) - gtx.Dp(rowInset.Left) - gtx.Dp(rowInset.Right)
+			cols := s.memColumns(gtx, room)
+			bytesPerRow, showASCII := memRowFit(cols, group, snap.MemoryASCII)
 			rowCount := (len(mem.Data) + bytesPerRow - 1) / bytesPerRow
 
-			return material.List(s.th.Material, &s.memList).Layout(gtx, rowCount, func(gtx layout.Context, rowIdx int) layout.Dimensions {
+			return list.Layout(gtx, rowCount, func(gtx layout.Context, rowIdx int) layout.Dimensions {
 				start := rowIdx * bytesPerRow
 				end := min(start+bytesPerRow, len(mem.Data))
 				addrStr := fmt.Sprintf("0x%016X  ", mem.Address+uint64(start))
 
-				segs, tags, hasGap := memRowSegments(mem, start, end, group, snap.Debug)
-
-				var asciiBuf strings.Builder
-				if snap.MemoryASCII {
-					asciiBuf.WriteByte(' ')
-					for i := start; i < end; i++ {
-						if i >= len(mem.Valid) || !mem.Valid[i] {
-							asciiBuf.WriteByte('?')
-						} else if c := mem.Data[i]; c >= 0x20 && c <= 0x7e {
-							asciiBuf.WriteByte(c)
-						} else {
-							asciiBuf.WriteByte('·')
-						}
-					}
+				segs, tags, hasGap, changed := memRowSegments(mem, snap.MemoryChanged, start, end, group, snap.Debug)
+				if changed {
+					// As with registers, "*" says it without color.
+					addrStr = strings.TrimSuffix(addrStr, "  ") + "* "
 				}
 
 				bg := p.PanelBg
@@ -201,10 +195,24 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						gtx = fullWidth(gtx)
-						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return rowInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							ascii := ""
-							if snap.MemoryASCII {
-								ascii = asciiBuf.String()
+							if showASCII {
+								ascii = memASCII(mem, start, end)
+							}
+							if len(tags) > 0 {
+								// The tag says without color which register points
+								// here, so it goes before the ASCII, but never cut.
+								free := cols - len(addrStr) - len(" []") - len(strings.Join(tags, ","))
+								for _, seg := range segs {
+									free -= len(seg.text)
+								}
+								if free < utf8.RuneCountInString(ascii) {
+									ascii = ""
+								}
+								if free < 0 {
+									tags = nil
+								}
 							}
 							return s.layoutMemRow(gtx, addrStr, segs, tags, hasGap, ascii)
 						})
@@ -213,6 +221,62 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 			})
 		}),
 	)
+}
+
+// memRowFit chooses how many bytes a memory row shows in cols characters, and
+// whether its ASCII column fits as well. Hex matters more: ASCII is given up
+// before the row goes below 8 bytes. The result is never less than group, so a
+// row holds whole groups even where it cannot fit.
+func memRowFit(cols, group int, ascii bool) (bytesPerRow int, showASCII bool) {
+	fits := func(n int, ascii bool) bool {
+		w := len("0x0000000000000000  ") + n/group*(2*group+1)
+		if ascii {
+			w += 1 + n
+		}
+		return n >= group && w <= cols
+	}
+	switch {
+	case ascii && fits(16, true):
+		return 16, true
+	case !ascii && fits(16, false):
+		return 16, false
+	case ascii && fits(8, true):
+		return 8, true
+	case fits(8, false):
+		return 8, false
+	case ascii && fits(4, true):
+		return 4, true
+	}
+	return max(4, group), false
+}
+
+// memColumns returns how many characters of the monospaced memory font fit in
+// width pixels. It measures a run of them: one alone rounds up by as much as a
+// pixel, which over a whole row costs several columns.
+func (s *Shell) memColumns(gtx layout.Context, width int) int {
+	const run = "00000000000000000000"
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	m := op.Record(gtx.Ops)
+	w := s.th.Label(config.SectionMemory, font.Normal, run).Layout(gtx).Size.X
+	m.Stop()
+	return width * len(run) / max(w, 1)
+}
+
+// memASCII renders mem[start:end) as text after one space: "·" stands for a
+// byte with no printable form and "?" for an unreadable one.
+func memASCII(mem debug.MemoryRegion, start, end int) string {
+	var b strings.Builder
+	b.WriteByte(' ')
+	for i := start; i < end; i++ {
+		if i >= len(mem.Valid) || !mem.Valid[i] {
+			b.WriteByte('?')
+		} else if c := mem.Data[i]; c >= 0x20 && c <= 0x7e {
+			b.WriteByte(c)
+		} else {
+			b.WriteRune('·')
+		}
+	}
+	return b.String()
 }
 
 // matchRegPointers lists the pointer registers (RSP, RBP, RSI, RDI) whose value
@@ -255,17 +319,20 @@ func (s *Shell) regPointerColor(name string) color.NRGBA {
 	return p.Text
 }
 
-// memSegment is a run of hex byte groups that share one register-pointer match set.
+// memSegment is a run of hex byte groups that share one register-pointer match
+// set and are all changed or all unchanged.
 type memSegment struct {
-	text string
-	hits []string
+	text    string
+	hits    []string
+	changed bool
 }
 
 // memRowSegments formats mem[start:end) as hex groups of group bytes, merging
 // neighbors that no register (or the same registers) points into. It also
-// returns every register that points into the row, in first-seen order, and
-// whether any byte was unreadable ("??").
-func memRowSegments(mem debug.MemoryRegion, start, end, group int, snap debug.Snapshot) (segs []memSegment, tags []string, hasGap bool) {
+// returns every register that points into the row, in first-seen order, whether
+// any byte was unreadable ("??"), and whether any is marked in changed, which is
+// parallel to mem.Data or nil.
+func memRowSegments(mem debug.MemoryRegion, changed []bool, start, end, group int, snap debug.Snapshot) (segs []memSegment, tags []string, hasGap, rowChanged bool) {
 	for i := start; i < end; i += group {
 		gEnd := min(i+group, end)
 		var b strings.Builder
@@ -284,17 +351,20 @@ func memRowSegments(mem debug.MemoryRegion, start, end, group int, snap debug.Sn
 				tags = append(tags, h)
 			}
 		}
-		if n := len(segs); n > 0 && slices.Equal(segs[n-1].hits, hits) {
+		mark := gEnd <= len(changed) && slices.Contains(changed[i:gEnd], true)
+		rowChanged = rowChanged || mark
+		if n := len(segs); n > 0 && segs[n-1].changed == mark && slices.Equal(segs[n-1].hits, hits) {
 			segs[n-1].text += b.String()
 		} else {
-			segs = append(segs, memSegment{text: b.String(), hits: hits})
+			segs = append(segs, memSegment{text: b.String(), hits: hits, changed: mark})
 		}
 	}
-	return segs, tags, hasGap
+	return segs, tags, hasGap, rowChanged
 }
 
 // layoutMemRow draws one memory row: address, hex groups (a group a register
-// points into is bold on a SelectionBg fill), optional ASCII, and a "[RSP,RDI]"
+// points into is bold on a SelectionBg fill, else a changed one is bold in the
+// changed-register color), optional ASCII, and a "[RSP,RDI]"
 // tag naming those registers so the match is readable without color.
 func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment, tags []string, hasGap bool, ascii string) layout.Dimensions {
 	p := s.th.Palette
@@ -302,6 +372,7 @@ func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment,
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := s.th.Label(config.SectionMemory, w, txt)
 			l.Color = c
+			l.MaxLines = 1
 			return l.Layout(gtx)
 		})
 	}
@@ -315,9 +386,12 @@ func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment,
 					func(gtx layout.Context) layout.Dimensions {
 						l := s.th.Label(config.SectionMemory, font.Bold, seg.text)
 						l.Color = p.Text
+						l.MaxLines = 1
 						return l.Layout(gtx)
 					})
 			}))
+		case seg.changed:
+			children = append(children, label(seg.text, font.Bold, p.RegChanged))
 		case hasGap:
 			children = append(children, label(seg.text, font.Normal, p.TextMuted))
 		default:

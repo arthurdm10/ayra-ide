@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"cmp"
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -40,7 +39,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, true)
+								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, snap.DebugState == app.DebugIdle)
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -58,12 +57,9 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								flavor := string(cmp.Or(s.syntaxFlavor, lang.SyntaxATT))
-								if snap.DisasmFlavor != "" {
-									flavor = snap.DisasmFlavor
-								}
+								flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
 								fg := p.Warning
-								if flavor == string(lang.SyntaxIntel) {
+								if intel {
 									fg = p.Accent
 								}
 								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyntax, "Syntax: "+flavor, fg, false)
@@ -118,54 +114,62 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 		return layout.Dimensions{}
 	}
 	p := s.th.Palette
-	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout)
-	button := func(btn *widget.Clickable, label string, fg color.NRGBA) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, false)
-		})
-	}
-	var children []layout.FlexChild
-	switch state {
-	case app.DebugStopped:
-		outColor := p.Warning
-		if stepOut.Method == debug.StepOutDisabled {
-			outColor = p.TextMuted
-		}
-		revFg := p.TextMuted
-		if rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay {
-			revFg = p.Accent
-		}
-		children = append(children,
-			button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning), gap,
-			button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning), gap,
-			button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor), gap,
-			button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent), gap,
-			button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success), gap,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyscallCatch, "Syscall", p.Accent, syscallCatch)
-			}), gap,
-			button(&s.btnToSyscall, "→Sys", p.Accent), gap,
-			button(&s.btnToCall, "→Call", p.Accent), gap,
-			s.recordButton(rec), gap,
-			button(&s.btnRevStep, "←Step", revFg), gap,
-			button(&s.btnRevNext, "←Next", revFg), gap,
-			button(&s.btnRevCont, "←Cont", revFg), gap)
-	case app.DebugRunning, app.DebugIdle, app.DebugStarting:
-		if state == app.DebugRunning || programRunning {
-			children = append(children, button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning), gap)
+	button := func(btn *widget.Clickable, label string, fg color.NRGBA, filled bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
 		}
 	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	stop := func(gtx layout.Context) layout.Dimensions {
 		return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnStop, components.IconStop, s.keyLabel("Stop", app.CmdDebugStop), p.Danger, false)
-	}))
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	}
+	if state != app.DebugStopped {
+		if state != app.DebugRunning && !programRunning {
+			return components.Flow(gtx, 6, stop)
+		}
+		return components.Flow(gtx, 6,
+			button(&s.btnInterrupt, s.keyLabel("Interrupt", app.CmdDebugInterrupt), p.Warning, false),
+			stop)
+	}
+	outColor := p.Warning
+	if stepOut.Method == debug.StepOutDisabled {
+		outColor = p.TextMuted
+	}
+	revFg := p.TextMuted
+	if rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay {
+		revFg = p.Accent
+	}
+	// Stop comes before the less used actions, so it stays on the first lines
+	// when the row wraps.
+	return components.Flow(gtx, 6,
+		button(&s.btnStep, s.keyLabel("Step", app.CmdStepInto), p.Warning, false),
+		button(&s.btnNext, s.keyLabel("Next", app.CmdStepOver), p.Warning, false),
+		button(&s.btnStepOut, s.keyLabel("Out", app.CmdStepOut), outColor, false),
+		button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent, false),
+		button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
+		stop,
+		button(&s.btnSyscallCatch, "Catch Syscalls", p.Accent, syscallCatch),
+		button(&s.btnToSyscall, "To Syscall", p.Accent, false),
+		button(&s.btnToCall, "To Call", p.Accent, false),
+		s.recordButton(rec),
+		button(&s.btnRevStep, "←Step", revFg, false),
+		button(&s.btnRevNext, "←Next", revFg, false),
+		button(&s.btnRevCont, "←Cont", revFg, false))
+}
+
+// flavorLabel names the syntax in effect: the disassembly's, "intel" or "att",
+// when there is one, else the source's.
+func flavorLabel(source lang.SyntaxFlavor, disasm string) (label string, intel bool) {
+	if disasm == "intel" || disasm == "" && source == lang.SyntaxIntel {
+		return "Intel", true
+	}
+	return "AT&T", false
 }
 
 // recordButton toggles execution recording. The label spells out the state so
 // the filled style is not the only cue: "Rec ON" while recording, "Rec RO" once
 // the log cap or an unrecordable instruction made history read-only, and
 // "Replay" for an rr recording.
-func (s *Shell) recordButton(rec debug.RecordStatus) layout.FlexChild {
+func (s *Shell) recordButton(rec debug.RecordStatus) layout.Widget {
 	label := "Rec"
 	switch rec.Mode {
 	case debug.RecordFull:
@@ -175,7 +179,7 @@ func (s *Shell) recordButton(rec debug.RecordStatus) layout.FlexChild {
 	case debug.RecordReplay:
 		label = "Replay"
 	}
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return func(gtx layout.Context) layout.Dimensions {
 		return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnRecord, label, s.th.Palette.Danger, rec.Mode == debug.RecordFull || rec.Mode == debug.RecordReplay)
-	})
+	}
 }

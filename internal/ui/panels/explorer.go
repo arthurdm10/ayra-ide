@@ -882,20 +882,19 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnOpen, "Open", p.Accent, e.mode == explorerModeOpenFolder)
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						button := func(btn *widget.Clickable, label string, accent color.NRGBA, mode explorerMode) layout.Widget {
+							return func(gtx layout.Context) layout.Dimensions {
+								return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, accent, e.mode == mode)
+							}
+						}
+						return components.Flow(gtx, 4,
+							button(&e.btnOpen, "Open", p.Accent, explorerModeOpenFolder),
+							button(&e.btnNewFile, "+File", newFileAccent, explorerModeNewFile),
+							button(&e.btnRename, "Rename", renameAccent, explorerModeRename))
 					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnNewFile, "+File", newFileAccent, e.mode == explorerModeNewFile)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnRename, "Ren", renameAccent, e.mode == explorerModeRename)
-					}),
-					layout.Flexed(1, flexSpacer),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, refreshAccent, false)
+						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)
 					}),
 				)
 			})
@@ -994,7 +993,7 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 					btnChildren = append(btnChildren,
 						layout.Flexed(1, flexSpacer),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, p.TextMuted, false)
+							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
 						}),
 					)
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)
