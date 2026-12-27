@@ -15,7 +15,7 @@ import (
 )
 
 // liveMain is liveShell with the panel in the main panel.
-func liveMain(t *testing.T) *testShell {
+func liveMain(t testing.TB) *testShell {
 	t.Helper()
 	ts := liveShell(t)
 	ts.command(app.CmdToggleDisasmMain)
@@ -36,7 +36,7 @@ var sourceOnly = []app.CommandID{
 }
 
 func TestDisasmFrontNeverTouchesSource(t *testing.T) {
-	for name, open := range map[string]func(*testing.T) *testShell{"static": mainDisasm, "live": liveMain} {
+	for name, open := range map[string]func(testing.TB) *testShell{"static": mainDisasm, "live": liveMain} {
 		t.Run(name, func(t *testing.T) {
 			ts := open(t)
 			s := ts.shell

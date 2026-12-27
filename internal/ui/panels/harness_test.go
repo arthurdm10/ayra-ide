@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 // does, so key and focus behavior is tested end to end.
 type testShell struct {
 	heldFrames int // frames clickLabel keeps the button down
-	t          *testing.T
+	t          testing.TB
 	ctrl       *app.Controller
 	shell      *Shell
 	dbg        *stubDebugEngine
@@ -53,13 +53,13 @@ type testShell struct {
 
 // newTestShell builds a Shell on a controller that persists to a temp
 // config.json. mutate may adjust the starting config.
-func newTestShell(t *testing.T, mutate func(*config.Config)) *testShell {
+func newTestShell(t testing.TB, mutate func(*config.Config)) *testShell {
 	t.Helper()
 	return newTestShellWithThemes(t, "", mutate)
 }
 
 // newTestShellWithThemes is newTestShell with a folder for custom themes.
-func newTestShellWithThemes(t *testing.T, themesDir string, mutate func(*config.Config)) *testShell {
+func newTestShellWithThemes(t testing.TB, themesDir string, mutate func(*config.Config)) *testShell {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	if mutate != nil {

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func startStoppedWithRichSnap(t *testing.T, ts *testShell, snap debug.Snapshot) {
+func startStoppedWithRichSnap(t testing.TB, ts *testShell, snap debug.Snapshot) {
 	t.Helper()
 	ts.ctrl.StartDebug("mov $0, %eax\n")
 	waitUntilTrue(t, "debug stopped", func() bool {

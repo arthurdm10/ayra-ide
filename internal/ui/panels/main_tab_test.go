@@ -23,7 +23,7 @@ import (
 )
 
 // openedBinary shows the listing of a small executable in the inspector.
-func openedBinary(t *testing.T) *testShell {
+func openedBinary(t testing.TB) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenBinary(buildCFGBinary(t))
@@ -34,7 +34,7 @@ func openedBinary(t *testing.T) *testShell {
 }
 
 // mainDisasm is openedBinary with the panel moved to the main panel.
-func mainDisasm(t *testing.T) *testShell {
+func mainDisasm(t testing.TB) *testShell {
 	t.Helper()
 	ts := openedBinary(t)
 	ts.shell.btnDisasmPlace.Click()

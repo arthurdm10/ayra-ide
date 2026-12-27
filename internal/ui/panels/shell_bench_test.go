@@ -1,0 +1,191 @@
+package panels
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+
+	"gioui.org/io/key"
+	"github.com/stretchr/testify/require"
+)
+
+// frameScenario is one state of the whole shell whose frame cost is guarded.
+// The allocation gate and the benchmarks walk the same table, so what is gated
+// is what is timed.
+type frameScenario struct {
+	name         string
+	setup        func(tb testing.TB) *testShell // reaches the state and requires that it was reached
+	step         func(ts *testShell, i int)     // optional; runs before frame i
+	headlessOnly bool                           // step needs the test router or the test window size
+	atRest       bool                           // once settled, the shell must not ask for a frame
+	budget       float64                        // allocations one frame may make; 0 means not gated
+}
+
+const typingLine = ".intel_syntax noprefix\n" // what precedes the typed text in largeSource
+
+var frameScenarios = []frameScenario{
+	{
+		name:   "idle",
+		setup:  func(tb testing.TB) *testShell { return newTestShell(tb, nil) },
+		atRest: true,
+	},
+	{
+		name:   "editor-large",
+		setup:  largeEditor,
+		atRest: true,
+	},
+	{
+		name: "editor-typing",
+		setup: func(tb testing.TB) *testShell {
+			ts := largeEditor(tb)
+			ts.focus(ts.shell.editor)
+			ts.shell.editor.SetCaret(len(typingLine), len(typingLine))
+			ts.settle()
+			ts.router.Queue(key.EditEvent{Range: key.Range{Start: len(typingLine), End: len(typingLine)}, Text: "x"})
+			ts.frame()
+			require.True(tb, strings.HasPrefix(ts.shell.editor.Text(), typingLine+"x"), "typing does not reach the editor")
+			return ts
+		},
+		step: func(ts *testShell, i int) {
+			at, text := len(typingLine)+i, "a"
+			if i%8 == 7 {
+				text = "\n" // keep lines short, or a frame costs more the longer the run
+			}
+			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: text})
+		},
+		headlessOnly: true,
+	},
+	{
+		name: "debug-stopped",
+		setup: func(tb testing.TB) *testShell {
+			ts := newTestShell(tb, nil)
+			snap := liveSnap(0x401005)
+			for _, name := range strings.Fields("RAX RBX RCX RDX RSI RDI RBP RSP R8 R9 R10 R11 R12 R13 R14 R15") {
+				snap.Registers = append(snap.Registers, debug.RegisterEntry{Name: name, Value: 0x42})
+			}
+			for i := range 32 {
+				snap.Stack = append(snap.Stack, debug.StackSlot{Offset: i * 8, Address: 0x7ffc0000 + uint64(i)*8, Value: uint64(i)})
+			}
+			startStoppedWithRichSnap(tb, ts, snap)
+			ts.settle()
+			require.Equal(tb, app.DebugStopped, ts.ctrl.Snapshot().DebugState)
+			return ts
+		},
+		atRest: true,
+	},
+	{
+		name:   "disasm",
+		setup:  mainDisasm,
+		atRest: true,
+	},
+	{
+		name: "cfg",
+		setup: func(tb testing.TB) *testShell {
+			ts := mainDisasm(tb)
+			ts.command(app.CmdBinaryGraph)
+			waitGraph(tb, ts.ctrl)
+			ts.settle()
+			require.True(tb, ts.shell.cfg.active, "graph not shown")
+			return ts
+		},
+		atRest: true,
+	},
+	{
+		name: "learn",
+		setup: func(tb testing.TB) *testShell {
+			ts, _ := newLearnTestShell(tb, nil)
+			ts.startLesson("first-program", "Your first program")
+			return ts
+		},
+		atRest: true,
+	},
+	{
+		name:  "resize",
+		setup: func(tb testing.TB) *testShell { return newTestShell(tb, nil) },
+		step: func(ts *testShell, i int) {
+			ts.w, ts.h = 1280, 800
+			if i%2 == 1 {
+				ts.w, ts.h = 1100, 700
+			}
+		},
+		headlessOnly: true,
+	},
+}
+
+// run returns a func that takes the scenario's next step and lays out one frame.
+func (sc frameScenario) run(ts *testShell) func() {
+	i := 0
+	return func() {
+		if sc.step != nil {
+			sc.step(ts, i)
+			i++
+		}
+		ts.frame()
+	}
+}
+
+// largeEditor shows a source of 50,000 lines.
+func largeEditor(tb testing.TB) *testShell {
+	ts := newTestShell(tb, nil)
+	text := largeSource(50_000)
+	ts.shell.editor.SetText(text)
+	ts.ctrl.UpdateTabContent(ts.shell.loadedTabID, text)
+	ts.settle()
+	require.True(tb, ts.shell.editor.Text() == text, "source not loaded") // no diff of 50,000 lines
+	return ts
+}
+
+// largeSource returns an Intel-syntax GAS source of n lines, with a label every
+// 100 lines.
+func largeSource(n int) string {
+	var b strings.Builder
+	b.WriteString(typingLine)
+	for i := 1; i < n; i++ {
+		if i%100 == 0 {
+			fmt.Fprintf(&b, "label%d:\n", i)
+		} else {
+			fmt.Fprintf(&b, "    mov rax, %d\n", i)
+		}
+	}
+	return b.String()
+}
+
+func BenchmarkShellFrame(b *testing.B) {
+	for _, sc := range frameScenarios {
+		b.Run(sc.name, func(b *testing.B) {
+			frame := sc.run(sc.setup(b))
+			for range 4 {
+				frame()
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				frame()
+			}
+		})
+	}
+}
+
+// BenchmarkShellFirstFrame times what the UI adds to startup: a controller, a
+// shell and its first frame.
+func BenchmarkShellFirstFrame(b *testing.B) {
+	cfgPath := filepath.Join(b.TempDir(), "config.json")
+	b.ReportAllocs()
+	for b.Loop() {
+		ts := &testShell{t: b, dbg: newStubDebugEngine(), cfgPath: cfgPath, w: 1280, h: 800}
+		ts.ctrl = app.NewController(config.DefaultConfig(), cfgPath, "",
+			[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, nil)
+		ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())
+		ts.frame()
+		b.StopTimer()
+		ts.shell.Close()
+		ts.ctrl.Close()
+		b.StartTimer()
+	}
+}

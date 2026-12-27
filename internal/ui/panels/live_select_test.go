@@ -23,7 +23,7 @@ func liveSnap(rip uint64) debug.Snapshot {
 }
 
 // liveShell shows the live disassembly of a session stopped at 0x401005.
-func liveShell(t *testing.T) *testShell {
+func liveShell(t testing.TB) *testShell {
 	t.Helper()
 	ts := newTestShell(t, nil)
 	ts.shell.activeInspectorTab = inspectorTabDisasm
