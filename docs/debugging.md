@@ -4,7 +4,7 @@ Inspecting and editing a paused program, the trace table, recording with Rec, Re
 
 ## Program arguments, input and the GDB console
 
-For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); an opened binary gets none. Input comes from the **Program Input** row under the Console, labelled `stdin`.
+For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); those of an opened binary come from [its own field](binary-analysis.md#program-arguments). Input comes from the **Program Input** row under the Console, labelled `stdin`.
 
 Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
 

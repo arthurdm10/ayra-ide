@@ -199,6 +199,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		}
 	}
 	s.staticShownRows = s.staticShownRows[:0]
+	if a.Opened {
+		s.updateBinaryArgs(gtx, a.Path, snap.BinaryArgs) // first: the click may start with them
+	}
 	if s.btnDebugBinary.Clicked(gtx) {
 		s.ctrl.DebugBinary(false)
 		gtx.Execute(op.InvalidateCmd{})
@@ -251,7 +254,10 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutStaticHeader(gtx, a, info, snap.DebugState == app.DebugIdle && !snap.Busy)
+			return s.layoutStaticHeader(gtx, a, info)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutBinaryRun(gtx, a, snap.DebugState == app.DebugIdle && !snap.Busy)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutViewTabs(gtx, a)
@@ -347,9 +353,54 @@ func (s *Shell) layoutStaticNav(gtx layout.Context, a app.Analysis) layout.Dimen
 	})
 }
 
-// layoutStaticHeader draws the file's name and its buttons. idle enables
-// Debug Binary: nothing else may be running.
-func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string, idle bool) layout.Dimensions {
+// updateBinaryArgs shows stored, the arguments of the file at path, in their
+// field and stores what is typed there. Enter does nothing: it must not run a
+// program by accident.
+func (s *Shell) updateBinaryArgs(gtx layout.Context, path, stored string) {
+	ed := &s.binaryArgs
+	ed.SingleLine, ed.Submit = true, true // without Submit, Enter types a space
+	if ed.Text() != stored {
+		ed.SetText(stored) // another file is listed
+	}
+	for {
+		ev, ok := ed.Update(gtx)
+		if !ok {
+			return
+		}
+		if _, ok := ev.(widget.ChangeEvent); ok {
+			s.ctrl.SetBinaryArgs(path, ed.Text())
+		}
+	}
+}
+
+// layoutBinaryRun draws the program arguments of an opened binary and Debug
+// Binary, on a row of their own so that both fit a narrow pane. idle enables the
+// button: nothing else may be running. The arguments can always be edited, for
+// the next start.
+func (s *Shell) layoutBinaryRun(gtx layout.Context, a app.Analysis, idle bool) layout.Dimensions {
+	if !a.Opened || a.Info == nil {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Bottom: unit.Dp(3), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return components.TextField(gtx, s.th, config.SectionEditor, &s.binaryArgs, "Program arguments")
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				color := s.th.Palette.Accent
+				if !idle {
+					gtx, color = gtx.Disabled(), s.th.Palette.TextMuted
+				}
+				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDebugBinary, "Debug Binary", color, false)
+				})
+			}),
+		)
+	})
+}
+
+// layoutStaticHeader draws the file's name and its buttons.
+func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info string) layout.Dimensions {
 	p := s.th.Palette
 	text := func(weight font.Weight, txt string, muted bool) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -378,18 +429,6 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 					label = "Flavor: Intel"
 				}
 				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDisasmSyntax, label, p.Accent, false)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !a.Opened || a.Info == nil {
-					return layout.Dimensions{}
-				}
-				color := p.Accent
-				if !idle {
-					gtx, color = gtx.Disabled(), p.TextMuted
-				}
-				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnDebugBinary, "Debug Binary", color, false)
-				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

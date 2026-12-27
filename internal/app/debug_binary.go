@@ -53,6 +53,7 @@ type binaryDebugState struct {
 	confirmStamp fileStamp
 	agreed       map[string]fileStamp // path -> version the user agreed to run
 	breakpoints  map[string]binaryBreakpoints
+	args         map[string]string // path -> arguments as typed, split at each start
 	session      *binarySession
 	// insns is read by the engine from any goroutine, possibly while c.mu is held.
 	insns atomic.Pointer[insnStarts]
@@ -71,8 +72,9 @@ type entryHop struct {
 // once DebugBinary(true) answers that question, and later calls start at once.
 // The file is never modified or deleted. A status message explains why a file
 // cannot be debugged: nothing open or loaded, not an x86-64 executable or PIE,
-// no execute permission, or changed since it was disassembled (it is then
-// reloaded). Calls while busy or after Close are ignored.
+// no execute permission, an unclosed quote in its arguments, or changed since it
+// was disassembled (it is then reloaded). Calls while busy or after Close are
+// ignored.
 func (c *Controller) DebugBinary(confirmed bool) {
 	c.mu.Lock()
 	view := c.an.view
@@ -98,6 +100,62 @@ func (c *Controller) CancelDebugBinary() {
 	c.bin.confirm = ""
 	c.mu.Unlock()
 	c.notify()
+}
+
+// SetBinaryArgs keeps text as the command-line arguments of the opened binary at
+// path, for every later start and restart until the IDE quits; a live session is
+// not affected. DebugBinary splits it, and refuses to start while a quote is
+// unclosed.
+func (c *Controller) SetBinaryArgs(path, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.bin.args == nil {
+		c.bin.args = make(map[string]string)
+	}
+	c.bin.args[path] = text
+}
+
+// splitArgs splits text into arguments by the quoting rules of sh, and leaves
+// out the rest of sh: $, `, *, ~, <, >, |, ; and # are ordinary characters. It
+// fails only on an unclosed quote.
+func splitArgs(text string) ([]string, error) {
+	var args []string
+	var arg []byte
+	var quote byte // the open quote, or 0
+	started, escaped := false, false
+	for _, b := range []byte(text) {
+		switch {
+		case escaped:
+			// Between double quotes a backslash escapes only these.
+			if quote == '"' && strings.IndexByte("\"\\$`", b) < 0 {
+				arg = append(arg, '\\')
+			}
+			arg, escaped = append(arg, b), false
+		case b == '\\' && quote != '\'':
+			started, escaped = true, true
+		case quote != 0 && b == quote:
+			quote = 0
+		case quote != 0:
+			arg = append(arg, b)
+		case b == '"' || b == '\'':
+			started, quote = true, b
+		case strings.IndexByte(" \t\r\n", b) < 0:
+			started, arg = true, append(arg, b)
+		case started:
+			args = append(args, string(arg))
+			started, arg = false, arg[:0]
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unclosed %c in the program arguments", quote)
+	}
+	if escaped {
+		arg = append(arg, '\\')
+	}
+	if started {
+		args = append(args, string(arg))
+	}
+	return args, nil
 }
 
 func (c *Controller) refuseBinaryLocked(err error) {
@@ -151,6 +209,11 @@ func (c *Controller) debugBinary(t binaryTarget, confirmed bool) {
 		c.refuseBinaryLocked(errors.New("debugger is not available"))
 		return
 	}
+	args, err := splitArgs(c.bin.args[t.path])
+	if err != nil {
+		c.refuseBinaryLocked(err)
+		return
+	}
 	if agreed, ok := c.bin.agreed[t.path]; !ok || agreed != t.stamp {
 		if !confirmed || c.bin.confirm != t.path || c.bin.confirmStamp != t.stamp {
 			c.bin.confirm, c.bin.confirmStamp = t.path, t.stamp
@@ -162,11 +225,11 @@ func (c *Controller) debugBinary(t binaryTarget, confirmed bool) {
 		c.bin.agreed[t.path] = t.stamp
 	}
 	c.bin.confirm = ""
-	c.launchBinaryLocked(t)
+	c.launchBinaryLocked(t, args)
 }
 
-// launchBinaryLocked replaces any session with one debugging t.
-func (c *Controller) launchBinaryLocked(t binaryTarget) {
+// launchBinaryLocked replaces any session with one debugging t, run with args.
+func (c *Controller) launchBinaryLocked(t binaryTarget, args []string) {
 	c.busy = true
 	// Read first: stopDebugLocked forgets the session's flavor.
 	syntax := c.disasmFlavor
@@ -213,6 +276,7 @@ func (c *Controller) launchBinaryLocked(t binaryTarget) {
 			prepare: func(*consoleSession) (debug.LaunchSpec, string, bool) {
 				return debug.LaunchSpec{
 					BinaryPath: t.path,
+					Args:       args,
 					WorkDir:    filepath.Dir(t.path),
 					StdinPath:  stdin,
 					Syntax:     syntax,
