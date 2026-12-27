@@ -307,7 +307,7 @@ func TestRestartShortcutRestartsSession(t *testing.T) {
 	waitUntilTrue(t, "restart", func() bool { return dbg.starts.Load() == 2 && dbg.stops.Load() >= 1 })
 }
 
-func waitUntilTrue(t *testing.T, what string, cond func() bool) {
+func waitUntilTrue(t testing.TB, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for !cond() {

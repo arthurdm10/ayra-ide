@@ -52,7 +52,7 @@ func openTestBinary(t *testing.T, ctrl *app.Controller) {
 	waitAnalysis(t, ctrl)
 }
 
-func waitAnalysis(t *testing.T, ctrl *app.Controller) {
+func waitAnalysis(t testing.TB, ctrl *app.Controller) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for ctrl.Snapshot().Analysis.Busy && time.Now().Before(deadline) {

@@ -25,7 +25,7 @@ import (
 )
 
 // buildCFGBinary links a program with a loop and two calls to f.
-func buildCFGBinary(t *testing.T) string {
+func buildCFGBinary(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	src, obj, exe := filepath.Join(dir, "g.s"), filepath.Join(dir, "g.o"), filepath.Join(dir, "g")
@@ -55,7 +55,7 @@ f:
 	return exe
 }
 
-func waitGraph(t *testing.T, ctrl *app.Controller) app.Analysis {
+func waitGraph(t testing.TB, ctrl *app.Controller) app.Analysis {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {

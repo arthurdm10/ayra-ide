@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
@@ -41,7 +42,7 @@ func TestMain(m *testing.M) {
 // does, so key and focus behavior is tested end to end.
 type testShell struct {
 	heldFrames int // frames clickLabel keeps the button down
-	t          *testing.T
+	t          testing.TB
 	ctrl       *app.Controller
 	shell      *Shell
 	dbg        *stubDebugEngine
@@ -49,17 +50,18 @@ type testShell struct {
 	ops        op.Ops
 	cfgPath    string
 	w, h       int
+	redraws    atomic.Int64 // redraws the controller asked the window for
 }
 
 // newTestShell builds a Shell on a controller that persists to a temp
 // config.json. mutate may adjust the starting config.
-func newTestShell(t *testing.T, mutate func(*config.Config)) *testShell {
+func newTestShell(t testing.TB, mutate func(*config.Config)) *testShell {
 	t.Helper()
 	return newTestShellWithThemes(t, "", mutate)
 }
 
 // newTestShellWithThemes is newTestShell with a folder for custom themes.
-func newTestShellWithThemes(t *testing.T, themesDir string, mutate func(*config.Config)) *testShell {
+func newTestShellWithThemes(t testing.TB, themesDir string, mutate func(*config.Config)) *testShell {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	if mutate != nil {
@@ -67,7 +69,7 @@ func newTestShellWithThemes(t *testing.T, themesDir string, mutate func(*config.
 	}
 	ts := &testShell{t: t, dbg: newStubDebugEngine(), cfgPath: filepath.Join(t.TempDir(), "config.json"), w: 1280, h: 800}
 	ts.ctrl = app.NewController(cfg, ts.cfgPath, themesDir,
-		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, nil)
+		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, func() { ts.redraws.Add(1) })
 	t.Cleanup(ts.ctrl.Close)
 	ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())
 	t.Cleanup(ts.shell.Close)

@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newLearnTestShell(t *testing.T, mutate func(*config.Config)) (*testShell, string) {
+func newLearnTestShell(t testing.TB, mutate func(*config.Config)) (*testShell, string) {
 	t.Helper()
 	ts := newTestShell(t, mutate)
 	dir := t.TempDir()
@@ -756,7 +756,7 @@ func TestProseCodeSpanKeepsItsComma(t *testing.T) {
 	}
 }
 
-func TestProseLayoutDoesNotAllocate(t *testing.T) {
+func TestProseLayoutAllocs(t *testing.T) {
 	if raceEnabled() {
 		t.Log("not measured: the race detector changes allocation counts")
 		return
