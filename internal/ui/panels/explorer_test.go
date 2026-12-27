@@ -550,7 +550,7 @@ func TestSaveAsPromptSavesScratch(t *testing.T) {
 	waitUntilTrue(t, "main.s opened", func() bool {
 		return ctrl.Snapshot().ActiveTabID == "main.s"
 	})
-	ctrl.NewScratchTab("")
+	ctrl.NewScratchTab("gas-start")
 	ctrl.UpdateTabContent(ctrl.Snapshot().ActiveTabID, "kept content\n")
 
 	shell := NewShell(ctrl, uitheme.NewFontRegistry())

@@ -101,7 +101,7 @@ func TestManagerOpenSwitchDirtySaveClose(t *testing.T) {
 	scratch := m.NewScratch("", "xor %eax, %eax\n")
 	require.True(t, scratch.Scratch, "unexpected scratch doc: %+v", scratch)
 	require.Equal(t, "scratch:1", scratch.ID, "unexpected scratch doc: %+v", scratch)
-	require.Equal(t, "untitled-1.s", scratch.Title, "unexpected scratch doc: %+v", scratch)
+	require.Equal(t, "Untitled", scratch.Title, "unexpected scratch doc: %+v", scratch)
 	require.False(t, scratch.Dirty, "unexpected scratch doc: %+v", scratch)
 	require.Equal(t, scratch.ID, m.ActiveID(), "expected active tab")
 	err = m.SaveDocument(scratch.ID)

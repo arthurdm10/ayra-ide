@@ -2858,6 +2858,27 @@ func TestCycleAssemblerReachesClang(t *testing.T) {
 	require.Equal(t, toolchain.KindGAS, got, "CycleAssembler() = %q, %v, want gas", got, ok)
 }
 
+// TestNewTabIsBlank: a new tab has no name and no text, and switching assembler
+// does not fill it with a starter program.
+func TestNewTabIsBlank(t *testing.T) {
+	tmp := t.TempDir()
+	var backends []toolchain.Backend
+	for _, kind := range []toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM} {
+		backends = append(backends, &fakeBackend{kind: kind, available: true, baseDir: tmp})
+	}
+	ctrl := NewController(config.DefaultConfig(), "", "", backends, nil, nil)
+	defer ctrl.Close()
+	doc := ctrl.NewScratchTab("")
+	assert.Equal(t, "Untitled", doc.Title)
+	assert.Empty(t, doc.Content)
+
+	_, ok := ctrl.CycleAssembler()
+	require.True(t, ok, "CycleAssembler")
+	snap := ctrl.Snapshot()
+	assert.Equal(t, doc.ID, snap.ActiveTabID, "active tab after switching assembler")
+	assert.Empty(t, snap.ActiveContent, "text after switching assembler")
+}
+
 // TestClangKeepsGASScratch: Clang reads GAS syntax, so neither opening a GAS
 // template nor switching between the two may disturb the other's work.
 func TestClangKeepsGASScratch(t *testing.T) {

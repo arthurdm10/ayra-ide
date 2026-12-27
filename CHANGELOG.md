@@ -118,6 +118,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- **New Scratch Tab** (`Ctrl+N`) opens a blank tab without a name, instead of a copy of the starter program called `main.s`. Saving it asks for a name.
 - Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.
 - **Stop** follows **Continue** in the debug toolbar, and Continue is the highlighted button while a program is paused.
 - The inspector starts wider and the editor narrower (58% of the space right of the Explorer, was 65%).
@@ -136,6 +137,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
 
 ### Removed
+- The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
 - The **Zebra** button above the registers. **Toggle Zebra Striping** stays in the Command Palette.
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 

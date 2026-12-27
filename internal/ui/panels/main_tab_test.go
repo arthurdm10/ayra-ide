@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 
@@ -363,6 +364,26 @@ func workspaceDisasm(t *testing.T) (*testShell, string) {
 	require.Equal(t, "a.s", opened.ActiveTabID, "active tab")
 	require.True(t, ts.shell.disasmFront, "disasm front")
 	return ts, dir
+}
+
+// TestNewTabHasNoNameOrText: a new tab is blank, the tab strip has no button for
+// it, and saving it asks for a name without suggesting one.
+func TestNewTabHasNoNameOrText(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assert.NotContains(t, labels(&ts.router), "New tab")
+
+	ts.ctrl.OpenFolder(t.TempDir())
+	waitForCondition(t, 2*time.Second, "folder opened", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
+	ts.settle()
+	ts.press("N", key.ModCtrl)
+	ts.settle()
+	assert.Empty(t, ts.shell.editor.Text())
+	assert.Contains(t, labels(&ts.router), "Untitled")
+
+	ts.press("S", key.ModCtrl)
+	ts.settle()
+	require.Equal(t, explorerModeSaveAs, ts.shell.explorer.mode, "Ctrl+S asks for a name")
+	assert.Empty(t, ts.shell.explorer.input.Text(), "suggested name")
 }
 
 func TestSourceComesToFront(t *testing.T) {

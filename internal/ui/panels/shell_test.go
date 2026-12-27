@@ -831,7 +831,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	render()
 	require.Equal(t, explorerModeNone, shell.explorer.mode, "expected Escape to close explorer prompt, got mode")
 
-	// Exercise TabBar click interactions inside Shell (TabNew, TabSelect, TabClose).
+	// Exercise TabBar click interactions inside Shell (TabSelect, TabClose).
 	// Compute TabBar vertical center from measured toolbar height + 1px divider,
 	// and horizontal bounds from explorerSplit (20% of 1280 + 5px bar = 260) and
 	// editorSplit (58% of 1015 = 588 -> editor right edge = 848).
@@ -848,17 +848,12 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		render()
 	}
 
-	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,848]).
-	tabsBeforeNew := len(ctrl.Snapshot().Tabs)
-	click(f32.Pt(832, tabY))
-	require.Len(t, ctrl.Snapshot().Tabs, tabsBeforeNew+1, "expected TabBar '+' click to open new tab")
-
-	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.
+	// 1. TabSelect: click the first tab ("b.s") at the left edge of TabBar.
 	click(f32.Pt(280, tabY))
 	require.Equal(t, "b.s", ctrl.Snapshot().ActiveTabID, "expected TabBar click on first tab to select b.s")
 	require.Equal(t, editedB, shell.editor.Text(), "expected same-frame editor sync on TabSelect to load b.s")
 
-	// 3. TabClose: click the "×" close button on the first tab ("b.s").
+	// 2. TabClose: click the "×" close button on the first tab ("b.s").
 	// Scan across the first tab's trailing edge (using exact rendered layout) or
 	// measure its right edge via a click just right of "b.s" text.
 	tabsBeforeClose := len(ctrl.Snapshot().Tabs)

@@ -12,7 +12,6 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -29,8 +28,6 @@ const (
 	TabSelect
 	// TabClose indicates the user clicked a tab's close button.
 	TabClose
-	// TabNew indicates the user clicked the trailing new-tab (+) button.
-	TabNew
 )
 
 // TabAction reports the tab interaction triggered during the current frame.
@@ -55,12 +52,11 @@ type tabButtons struct {
 }
 
 // TabBar renders a horizontal scrollable strip of editor tabs with active
-// accent indicators, dirty markers, entry badges, per-tab close buttons, and a
-// trailing new-tab button. A zero-value TabBar is ready for use.
+// accent indicators, dirty markers, entry badges and per-tab close buttons. A
+// zero-value TabBar is ready for use.
 type TabBar struct {
 	list   layout.List
 	btns   map[string]*tabButtons
-	newBtn widget.Clickable
 	reveal string // tab to scroll into view at the next Layout
 }
 
@@ -126,9 +122,6 @@ func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []
 			}
 		}
 	}
-	if tb.newBtn.Clicked(gtx) && action.Kind == TabNone {
-		action = TabAction{Kind: TabNew}
-	}
 
 	p := th.Palette
 	dims := layout.Background{}.Layout(gtx,
@@ -144,31 +137,14 @@ func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
 
-			// Measure the trailing "+" button first so every tab fills the full
-			// bar height seamlessly with no HeaderBg gaps above or below tabs.
-			newMacro := op.Record(gtx.Ops)
-			newGtx := gtx
-			newGtx.Constraints.Min = image.Point{}
-			newDims := layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(newGtx, func(gtx layout.Context) layout.Dimensions {
-				return CompactIconButton(gtx, th, config.SectionWorkspace, &tb.newBtn, IconAdd, "New tab", p.Accent, false)
+			// One height for every tab, with or without a badge, so that no
+			// HeaderBg shows above or below a tab.
+			gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, gtx.Sp(sectionIconSize(th, config.SectionWorkspace))+gtx.Dp(unit.Dp(12)))
+			rowH := gtx.Constraints.Min.Y
+			return tb.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+				gtx.Constraints.Min.Y = rowH
+				return tb.layoutTab(gtx, th, items[i], tb.btns[items[i].ID])
 			})
-			newCall := newMacro.Stop()
-
-			rowH := newDims.Size.Y
-
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, rowH)
-					return tb.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-						gtx.Constraints.Min.Y = max(gtx.Constraints.Min.Y, rowH)
-						return tb.layoutTab(gtx, th, items[i], tb.btns[items[i].ID])
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					newCall.Add(gtx.Ops)
-					return newDims
-				}),
-			)
 		},
 	)
 

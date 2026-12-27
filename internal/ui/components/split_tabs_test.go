@@ -343,8 +343,8 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 	require.Equal(t, TabNone, act.Kind, "initial TabAction = %+v, want TabNone", act)
 	require.Len(t, tb.btns, 2)
 
-	// Verify keyboard focus ring paths on select, close, and new buttons.
-	for _, tag := range []any{&tb.btns["a.s"].selectBtn, &tb.btns["a.s"].closeBtn, &tb.newBtn} {
+	// Verify keyboard focus ring paths on select and close buttons.
+	for _, tag := range []any{&tb.btns["a.s"].selectBtn, &tb.btns["a.s"].closeBtn} {
 		ops.Reset()
 		gtx := newTestContext(&ops, &router, viewportW, viewportH, 1.0)
 		gtx.Execute(key.FocusCmd{Tag: tag})
@@ -373,11 +373,6 @@ func runTabBarScenario(t *testing.T, th *uitheme.ResolvedTheme) {
 	tb.btns["a.s"].closeBtn.Click()
 	_, act = render(items)
 	assert.Equal(t, TabAction{Kind: TabClose, ID: "a.s"}, act, "close-vs-select precedence action = %+v, want {TabClose a.s}", act)
-
-	// New tab via + button.
-	tb.newBtn.Click()
-	_, act = render(items)
-	assert.Equal(t, TabAction{Kind: TabNew}, act, "new tab action = %+v, want {TabNew}", act)
 
 	// Removing a.s must prune its button state from tb.btns.
 	remaining := items[1:]
@@ -478,11 +473,6 @@ func TestTabBarPointerHitRouting(t *testing.T) {
 	closeX := float32(tabADims.Size.X) - 12
 	got = clickAt(closeX, midY)
 	assert.Equal(t, TabAction{Kind: TabClose, ID: "a.s"}, got, "pointer click on a.s close button at (%.1f, %.1f) = %+v, want {TabClose a.s}", closeX, midY, got)
-
-	// Click trailing "+" button near the right edge of the TabBar -> TabNew.
-	newX := float32(viewportW) - 16
-	got = clickAt(newX, midY)
-	assert.Equal(t, TabAction{Kind: TabNew}, got, "pointer click on + button at (%.1f, %.1f) = %+v, want {TabNew}", newX, midY, got)
 }
 
 func TestTabBarReveal(t *testing.T) {

@@ -1312,6 +1312,9 @@ func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {
 		s.ctrl.AppendLog("[workspace] open a folder first to save a file")
 		return
 	}
+	if suggested == workspace.UntitledTitle {
+		suggested = ""
+	}
 	if s.explorer != nil {
 		s.explorer.OpenSaveAsPrompt(id, suggested)
 	}

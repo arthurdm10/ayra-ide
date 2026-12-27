@@ -345,12 +345,16 @@ func (m *Manager) OpenFile(relPath string) (Document, error) {
 	return doc.Clone(), nil
 }
 
+// UntitledTitle is what a scratch tab without a name shows. It is not a file
+// name, so do not suggest it when saving.
+const UntitledTitle = "Untitled"
+
 // NewScratch creates and activates an in-memory scratch document tab. If title
-// is blank, a sequential "untitled-<n>.s" title is assigned.
+// is blank, the tab shows UntitledTitle.
 func (m *Manager) NewScratch(title, content string) Document {
 	m.nextScratch++
 	id := fmt.Sprintf("scratch:%d", m.nextScratch)
-	resolvedTitle := cmp.Or(strings.TrimSpace(title), fmt.Sprintf("untitled-%d.s", m.nextScratch))
+	resolvedTitle := cmp.Or(strings.TrimSpace(title), UntitledTitle)
 	doc := Document{
 		ID:           id,
 		Title:        resolvedTitle,

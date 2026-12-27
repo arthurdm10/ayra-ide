@@ -245,10 +245,6 @@ func (s *Shell) layoutTabStrip(gtx layout.Context, snap app.StateSnapshot) (layo
 		if s.ctrl.CloseTab(act.ID) {
 			snap, _ = s.refreshState()
 		}
-	case components.TabNew:
-		s.showSource()
-		s.ctrl.NewScratchTab("")
-		snap, _ = s.refreshState()
 	}
 	return dims, snap
 }
