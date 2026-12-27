@@ -18,24 +18,24 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Shortcuts act on the active tab, not the tab shown in the editor
 
-- **Where:** `internal/ui/panels/shell.go` (`dispatch`), `internal/app` (`SaveActiveTab`, `Run`, `StartDebug`).
+- **Where:** `internal/ui/panels/shell.go` (`dispatch`), `internal/app` (`SaveActiveTab`, `RunBuildAndExec`, `RunTestcases`, `ShowSizeReport`).
 - **What was done (Milestone 3a final review):** a debugger stop in another file switches the active tab from the event goroutine. Edits and `F9` were bound to the tab the editor holds (`loadedTabID`), so they can no longer land in the wrong file.
-- **Ceiling:** `Ctrl+S`, `Ctrl+F5`, and `F5` still use the active tab. A key press handled in the same frame as a stop that switched tabs saves or runs the newly active file, not the one on screen. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
+- **Ceiling:** `Ctrl+S`, `Ctrl+F5`, Run Testcases and the size report still use the active tab. A key press handled in the same frame as a stop that switched tabs saves the newly active file, or builds the text on screen under that file's path. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
 - **Upgrade path:** pass the shown tab ID through these commands, like `UpdateTabContent` and `ToggleBreakpoint` take one now.
 
 ## EOL history inlays are drawn as overlays
 
 - **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).
 - **What was done (Milestone 8, Task 3):** gvcode v0.8.2 has no inlay or virtual-text decoration, so the register and flag delta after each stepped line (`← RAX=0x1 ZF=1`) is painted over the editor after `Editor.Layout`. Each inlay starts 16 dp right of the line's last character, found with `TextView.RuneCoords`, and is clipped to the text area.
-- **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay and never one cut mid-word. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
-- **Upgrade path:** a native `InlayText` decoration in gvcode, or a fork through a `replace` directive.
+- **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay. With more room than that but too little for the whole text, the inlay is cut with `…`, which can fall inside a value. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
+- **Upgrade path:** a native `InlayText` decoration in gvcode, or in the fork that `go.mod` points to.
 
 ## The editor is painted twice when the caret moves
 
 - **Where:** `internal/ui/panels/editor.go` (`layoutEditorText`), `internal/ui/panels/hover.go` (`markOccurrences`).
 - **What was done:** gvcode v0.8.2 paints the background of a decoration over the text, and fills each occurrence of the word at the caret or of the selected text that way, with no switch. A frame that moves the caret is laid out, those fills are removed by their source names, and it is laid out again; only the second is shown. The IDE outlines the occurrences instead.
 - **Ceiling:** such a frame costs two editor layouts, and a gvcode release that renames the sources brings the fills back; `TestOccurrencesAreOutlined` fails then. The tint of a lesson's step line is also painted over its text.
-- **Upgrade path:** backgrounds painted under the text in gvcode, and a switch for its own highlights, or a fork through a `replace` directive.
+- **Upgrade path:** backgrounds painted under the text, and a switch for gvcode's own highlights, in gvcode or in the fork that `go.mod` points to.
 
 ## Quotes are not closed automatically
 
@@ -49,7 +49,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/ui/panels/editor.go` (`paintSteadyCaret`), `internal/ui/components/primitives.go` (`TextField`, `SteadyCaretRect`).
 - **What was done (Milestone 6, Task 3):** neither gvcode nor Gio's `widget.Editor` can turn caret blinking off, because the blink runs on an unexported start time. With `accessibility.reduce_motion` on, a steady caret is painted on top of the blinking one.
 - **Ceiling:** the code editor overlay draws the same rectangle gvcode draws, so it looks identical. Single-line fields draw a rectangle that spans from one text height above the baseline to 0.3 below it and is 2 dp wide, so the steady caret is slightly taller than Gio's. The blinking caret is still painted underneath.
-- **Upgrade path:** a blink option in gvcode and Gio, or a fork through a `replace` directive.
+- **Upgrade path:** a blink option in Gio, and one in gvcode or in the fork that `go.mod` points to.
 
 ## `Ctrl+Shift+=` does not zoom in
 
@@ -75,14 +75,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/include_expand.go` (`expandIncludes`), `internal/toolchain/gas_linux.go` (`expandForClang`).
 - **What was done (Milestone 16):** Clang credits code from an `.include`d file to wrong lines of the including file, so a source with includes is written to one temporary file, with `# <line> "<file>"` markers naming the originals.
-- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, macro or repeat block, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can add more than 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
+- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, string, macro or repeat block, whose conditional blocks do not pair up, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can add more than 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
 - **Upgrade path:** drop the expansion when Clang tracks included files itself.
 
 ## ABI checker only sees single-stepped calls
 
 - **Where:** `internal/debug/shadow_stack.go`, `internal/debug/abi.go`.
 - **What was done (Milestone 9a, Task 1):** the shadow call stack pushes a frame when a `call` is stepped and checks callee-saved registers and stack alignment when its `ret` is stepped.
-- **Ceiling:** `Continue`, Run to Cursor, reverse execution and GDB console commands clear the shadow stack, so calls made during them are not checked, and the Console says so once.
+- **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack, so calls made during them are not checked, and the Console says so once.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
 
 ## Symbol sizes are estimated from address gaps
@@ -146,7 +146,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/lang/annotations.go` (`ParseAnnotations`).
 - **What was done (Milestone 10):** only the built file's comments are scanned.
 - **Ceiling:** comments in `%include` / `.include` files are not scanned.
-- **Upgrade path:** scan the files the build's line table names, as the unreferenced-label warnings do.
+- **Upgrade path:** scan the files it includes, as the unreferenced-label warnings do (`WorkspaceIndex.UnreferencedLabels`).
 
 ## A line end always ends a statement
 
@@ -244,10 +244,10 @@ Known and left, all in `internal/app/analysis.go` unless named:
 - Navigation made while the file is being rebuilt can leave odd history entries (most are cleared when the new file is listed).
 - `GotoInsn` can pick the wrong one of two sections with the same name.
 - A `.equ` symbol of an object file jumps somewhere unrelated. Fix: refuse an empty section in `REL` files.
-- A tail `jmp name@plt` is found by `GotoImport` as a use of the import and lands on the stub.
+- `GotoImport` does not see a tail `jmp name@plt` as a use of the import, so an import reached only that way lands on its stub.
 - Open Binary resolves a relative path against the process's working directory, not the workspace.
 - `--disasm` says `use --symbol` for a truncated listing even when a symbol was given (`internal/headless/disasm.go`).
-- No log line says when the first-stop hop of Debug Binary stops somewhere other than the entry point (`internal/app/debug_binary.go`).
+- No log line says when another stop interrupts the first-stop hop of Debug Binary on its way to the entry point (`internal/app/debug_binary.go`).
 - `Outside <name>` can be wrong after the listing is closed, replaced or reloaded during a session.
 - No test runs the UI's load-bias arithmetic (run-to, set next instruction) with a non-zero bias.
 
@@ -330,7 +330,7 @@ Changing the filter lowercases and searches every name in the frame that sees th
 
 - **Where:** `internal/app/debug_binary.go` (`launchBinaryLocked`, `hopToEntry`).
 - **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
-- **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. The ABI checker stays off after the hop, without saying so.
+- **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. In a stripped binary the ABI checker stays off after the hop, without saying so; when GDB can name `_start`, it resumes at the next step.
 - **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
 
 ## One trace, first 10,000 rows

@@ -1,6 +1,9 @@
-// Package lang provides pure-Go x86-64 assembly language analysis, including
-// syntax tokenization for Intel, GAS, and NASM dialects. It is intentionally
-// decoupled from any UI or editor rendering packages.
+// Package lang provides pure-Go x86-64 assembly language analysis for Intel and
+// AT&T syntax, read by the rules of GAS, Clang, or NASM: tokenization, outline
+// and symbol navigation, completion, instruction docs, formatting, rename,
+// include rewriting, source warnings, and debug annotations. It works on source
+// text passed in by the caller and is intentionally decoupled from any UI or
+// editor rendering packages.
 package lang
 
 import (

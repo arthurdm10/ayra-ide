@@ -1,6 +1,7 @@
 // Package workspace manages folder workspaces, .ayra.json project
 // configuration, path-traversal guards, bounded directory tree scanning,
-// multi-tab editor documents, and session persistence.
+// creating, moving, duplicating and deleting files and folders, multi-tab editor
+// documents, and session persistence.
 //
 // It intentionally contains zero UI or rendering imports so workspace logic
 // remains pure Go and unit-testable without a display server.

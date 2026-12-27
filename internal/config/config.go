@@ -1,5 +1,7 @@
 // Package config manages headless user configuration, accessibility bounds,
-// per-section typography settings, and atomic JSON persistence.
+// per-section typography settings, and atomic JSON persistence. It also owns the
+// color themes: built-in and custom palettes, overrides, contrast rules, and the
+// import of VS Code themes.
 //
 // It intentionally contains zero UI or rendering imports so settings logic
 // remains pure Go and unit-testable without a display server.

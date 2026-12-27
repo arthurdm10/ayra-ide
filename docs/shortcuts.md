@@ -105,7 +105,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Show Lesson Hint | `tutorial.hint` |
 | — | — | Reset Lesson… | `tutorial.reset` |
 
-A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
+A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. The text on this page names the default VS Code keys; look up the JetBrains ones in the table. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
 
 ## Changing a shortcut
 
@@ -132,16 +132,19 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 ## Contextual keys
 
 - `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas none of these keys scroll.
-- `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above are reached only this way.
+- `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above have no default key: run them from here, or from their button or menu item where there is one.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around. The Disassembly tab, when it is in the main panel, comes last.
 - In the static disassembly **Listing**, `↑` / `↓` move the selected instruction and `Enter` follows its call, jump or reference.
 - In the live disassembly of a debug session, `↑` / `↓` move the selected instruction instead of scrolling. Each stop selects the current instruction.
 - In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` returns to the listing; `PgUp` `PgDn` `Home` `End` do nothing there. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - In the question **Debug Binary** asks, focus starts on **Cancel** and only `Escape` acts as a shortcut. In the listing of an opened binary, `Tab` reaches the row's breakpoint column and, while paused, its set-next-instruction and run-to buttons.
-- `Ctrl+Space` triggers code completion manually at the caret.
-- `Escape` returns focus to the main panel from any other, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or an Explorer or unsaved-changes dialog. While one of those two is open, no other shortcut acts.
+- `Ctrl+G`, `Alt+Left` / `Alt+Right`, **Search Disassembly** and **Show Control-Flow Graph** act only while there is a static disassembly to show. In a debug session of your source they do nothing.
+- `Ctrl+Space` triggers code completion manually at the caret. In the list, `↑` / `↓` move, `Enter` or `Tab` accepts and `Escape` closes.
+- In the Find/Replace bar, `Enter` goes to the next match from the Find field and replaces the current match from the Replace field.
+- In the Explorer menu, `↑` `↓` `Home` `End` move, `Enter` or `Space` chooses, and `Escape` or `Tab` closes it.
+- `Escape` returns focus to the main panel from any other, including Program Input (the Console row labelled `stdin`). It closes the Completion popup, Settings, the Breakpoint dialog, the VS Code theme import, the Find/Replace bar, Hover/Signature Help, the Explorer menu, or an Explorer or unsaved-changes dialog, and cancels an Explorer drag or the edit of a register or SIMD value.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
-- While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act, and while it records a shortcut neither does: `Escape` cancels the recording.
+- While an Explorer dialog, the unsaved-changes prompt, the Breakpoint dialog or the VS Code theme import is open, `Escape` is the only shortcut that acts. While the Command Palette is open only its own key and `Escape` act; while Settings is open only `Ctrl+,` and `Escape` act, and while it records a shortcut neither does: `Escape` cancels the recording.
 - In Settings, `Enter` or `Space` opens the focused dropdown list. `Up`, `Down`, `Home` and `End` move the highlight, `Enter` or `Space` chooses it, and `Escape`, `Tab` or a click outside closes the list without a change. `Escape` closes an open list before it closes Settings.
 
 ## Disassembly in the main panel
@@ -159,7 +162,7 @@ In a static disassembly the selected instruction counts only in the **Listing** 
 
 ## Gutter markers
 
-- `●` Breakpoint (click the breakpoint gutter or press `F9` to toggle; `Ctrl`+click or `Alt+F9` edits its condition, skip count and log message).
+- `●` Breakpoint (click the breakpoint gutter or press `F9`, `Ctrl+F8` under `jetbrains`, to toggle; `Ctrl`+click or `Alt+F9`, `Ctrl+Shift+F8` under `jetbrains`, edits its condition, skip count and log message).
 - `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).

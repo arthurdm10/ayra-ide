@@ -4,4 +4,4 @@ If it is rejected, let the debugger show you where your calculation differs. Set
 
 When it is accepted, press Run Tests.
 
-The answer is in the solution folder as well, so Show Solution gives it away.
+Show Solution gives the answer away.

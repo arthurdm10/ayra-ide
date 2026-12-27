@@ -1,9 +1,11 @@
 // Package panels implements the modular Gio UI views for Ayra IDE: the main
-// shell layout, breakpoint/RIP editor gutter, register/RFLAGS/stack inspector,
-// console output, and live settings modal.
+// shell layout, editor and its gutters, Explorer with the Learn tab, debug
+// inspector, disassembly and control-flow graph, console, command palette,
+// dialogs, and live settings with theme import. It draws the snapshots that
+// internal/app publishes and passes the user's actions to it.
 //
 // All colors and typography are resolved strictly from ResolvedTheme and
-// per-section config.FontSection entries without hardcoded visual constants.
+// per-section config.FontSection entries, except the dimming behind dialogs.
 package panels
 
 import (

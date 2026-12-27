@@ -1,4 +1,7 @@
 // Command ayra-ide launches the native x86-64 Assembly IDE built with Go and Gio.
+// With a mode flag such as --headless, --grade, --size, --disasm or --doctor it
+// does that job on the command line instead, without a window. It wires the
+// concrete toolchain backends and debugger engine for both.
 package main
 
 import (

@@ -4,4 +4,4 @@ If the number is rejected, find out which condition failed. Set a breakpoint wit
 
 When it is accepted, press Run Tests.
 
-The answer is in the solution folder as well, so Show Solution gives it away.
+Show Solution gives the answer away.
