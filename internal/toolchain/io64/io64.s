@@ -1,5 +1,5 @@
 # Ayra IDE bundled zero-libc Linux x86-64 I/O macros (GAS Intel syntax).
-# Original implementation — MIT License (repository-owned).
+# SPDX-License-Identifier: 0BSD (free to use in your own programs)
 # Expects `.intel_syntax noprefix`.
 #
 # Macros:

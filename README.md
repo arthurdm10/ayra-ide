@@ -2,6 +2,8 @@
 
 A lightweight, accessible, customizable native IDE built specifically for **Assembly programming** (starting with **Linux x86-64**), written in **Go** with **[Gio](https://gioui.org/)**.
 
+> **Built with AI.** This entire project is being built with AI: the code, the tests, the documentation and all the lessons are written by AI models (Anthropic's Claude, through Claude Code) under a person's direction. The lessons are based on the sources in [Credits](docs/credits.md), but they can still contain mistakes. If something in a lesson looks wrong, check it against its sources and please open an issue.
+
 ---
 
 ## Goals
@@ -139,7 +141,30 @@ These run without a window or display server. Flags and formats are in [Command 
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.ayra.json` project config, starter templates, and session persistence.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
+* [Credits](docs/credits.md) — every source behind the lessons.
 * [Changelog](CHANGELOG.md) — user-visible changes.
 * [Contributor & Agent Guide](AGENTS.md) — architecture boundaries, Go conventions, and verification commands.
 * [V1 Architecture Design Spec](docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md) — full V1 architecture, interfaces, and updated V1 milestones.
 * [Milestone Roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) — the canonical V1, V1.x, and V2 milestone list.
+
+---
+
+## Credits
+
+The lessons would not exist without the work of others. [Credits](docs/credits.md) lists every source and its author, and the last step of each lesson shows its own.
+
+* **Adapted:** the practice exercises come from the [Exercism](https://exercism.org) x86-64 Assembly track (MIT).
+* **Reference manuals:** Intel, Félix Cloutier's x86 reference, the System V AMD64 ABI, the Linux man-pages project and kernel headers, GNU Binutils, GDB and GCC, and NASM.
+* **Books, courses and articles:** *Dive into Systems*, *Programming from the Ground Up*, Ed Jorgensen, Robert G. Plantz, Agner Fog, Eli Bendersky, David Goldberg, course material from Stanford, Princeton, Johns Hopkins and Swarthmore, and more.
+
+---
+
+## License
+
+Copyright (C) 2026 Arthur Demacq Martins and the Ayra IDE contributors.
+
+* **Ayra IDE**, with its documentation and lesson text, is free software under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version. You may use, change, share and sell it, but if you distribute it, changed or not, you must offer its source code under the same license. It comes without any warranty.
+* **Your programs are yours.** The starter templates, the `io64` macros and the lesson code are under [0BSD](LICENSE-EXAMPLES), so you can use them in your own programs under any license.
+* **Borrowed material keeps its own license:** the exercises adapted from Exercism (MIT, in each lesson folder) and the instruction data from Go's x86 tables (BSD) and Intel XED (Apache 2.0), in `internal/lang/gen/data`.
+
+Contributions are accepted under the same licenses.
