@@ -12,7 +12,7 @@ import (
 
 func startStoppedWithRichSnap(t testing.TB, ts *testShell, snap debug.Snapshot) {
 	t.Helper()
-	ts.ctrl.StartDebug("mov $0, %eax\n")
+	ts.ctrl.StartDebug("mov $0, %eax\n", ts.ctrl.Snapshot().ActiveTabID)
 	waitUntilTrue(t, "debug stopped", func() bool {
 		ts.frame()
 		return ts.ctrl.Snapshot().DebugState == app.DebugStopped

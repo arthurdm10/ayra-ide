@@ -15,7 +15,7 @@ import (
 // startDebugSession starts a stub debug session and waits until it stops.
 func (ts *testShell) startDebugSession() {
 	ts.t.Helper()
-	ts.ctrl.StartDebug(ts.shell.editor.Text())
+	ts.ctrl.StartDebug(ts.shell.editor.Text(), ts.shell.loadedTabID)
 	waitUntilTrue(ts.t, "debug session stopped", func() bool {
 		ts.frame()
 		return ts.ctrl.Snapshot().DebugState == app.DebugStopped

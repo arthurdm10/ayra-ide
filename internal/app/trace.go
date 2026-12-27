@@ -81,9 +81,9 @@ func (t TraceState) breakpoint(builtID, builtPath, root string) (debug.Breakpoin
 
 // TraceLine replaces the trace with spec, whose line may be a label or comment
 // above the instruction meant. With no debug session it also starts one and runs
-// it; a live session takes the trace as it is and is not resumed. src is the
-// active tab's text, as for StartDebug. An error leaves the old trace alone.
-func (c *Controller) TraceLine(src string, spec TraceSpec) error {
+// it; a live session takes the trace as it is and is not resumed. That program is
+// src as tab tabID, as for StartDebug. An error leaves the old trace alone.
+func (c *Controller) TraceLine(src, tabID string, spec TraceSpec) error {
 	cols, err := ParseTraceColumns(spec.Columns)
 	if err != nil {
 		return err
@@ -95,7 +95,7 @@ func (c *Controller) TraceLine(src string, spec TraceSpec) error {
 		return errors.New("the traced file is not open")
 	}
 	text := doc.Content
-	if src != "" && spec.DocID == c.ws.ActiveID() {
+	if src != "" && spec.DocID == tabID {
 		text = src
 	}
 	line, ok := lang.NextInstructionLine(text, spec.Line, string(c.currentAssemblerLocked()))
@@ -117,7 +117,7 @@ func (c *Controller) TraceLine(src string, spec TraceSpec) error {
 	c.mu.Unlock()
 
 	if start {
-		c.startDebug(src, "", startOptions{trace: true})
+		c.startDebug(src, tabID, startOptions{trace: true})
 	}
 	c.notify()
 	return nil

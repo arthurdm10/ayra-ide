@@ -97,7 +97,7 @@ func TestRunThroughLineRelaunches(t *testing.T) {
 	ctrl := newThroughController(t, dbg)
 	id := ctrl.Snapshot().ActiveTabID
 
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "first start", func() bool { return dbg.startCalls.Load() == 1 })
 	sendStop(dbg, 7)
 	waitStopped(t, ctrl)
@@ -169,7 +169,7 @@ func TestStopClearsThrough(t *testing.T) {
 	ctrl.StopDebug()
 	beforeCalls := dbg.getCalls()
 
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "second start", func() bool { return dbg.startCalls.Load() == 2 })
 	sendEntry(dbg, 5)
 	waitStopped(t, ctrl)

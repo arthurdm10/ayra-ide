@@ -78,7 +78,7 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 		return StateSnapshot{}
 	}
 
-	ctrl.RecordAndReplay(rrProgram)
+	ctrl.RecordAndReplay(rrProgram, activeTab(ctrl))
 	wait("the recording", func(s StateSnapshot) bool { return s.ProgramRunning })
 	require.NoError(t, ctrl.SendConsoleInput("abc\n"))
 	wait("the replay", func(s StateSnapshot) bool {
@@ -137,7 +137,7 @@ func TestRRStopDuringRecordingLeavesNoProcess(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Toolchain.RunTimeoutSec = 0 // only Stop may end the recording
 	ctrl := newTestController(t, cfg, []toolchain.Backend{toolchain.GASBackend{}}, debug.NewGDBEngine())
-	ctrl.RecordAndReplay(rrProgram) // blocks in read: nothing is typed
+	ctrl.RecordAndReplay(rrProgram, activeTab(ctrl)) // blocks in read: nothing is typed
 	waitUntil(t, 30*time.Second, "the recording", func() bool { return ctrl.Snapshot().ProgramRunning })
 
 	// rr's own arguments name the trace and the binary; the traced program is
@@ -274,7 +274,7 @@ func TestRRReplayLibcAnnotationsAndToggleWhileRunning(t *testing.T) {
 
 	ctrl.OpenFolder(dir)
 	wait("the folder", func(s StateSnapshot) bool { return s.ActiveTabID == "main.s" })
-	ctrl.RecordAndReplay(ctrl.Snapshot().ActiveContent)
+	ctrl.RecordAndReplay(ctrl.Snapshot().ActiveContent, activeTab(ctrl))
 	snap := wait("the replay at main", func(s StateSnapshot) bool { return s.DebugState == DebugStopped && !s.Busy })
 	wait("the watchpoint", func(s StateSnapshot) bool { return len(s.Watchpoints) == 1 })
 
@@ -325,11 +325,11 @@ again:
 		require.FailNow(t, fmt.Sprintf("timed out waiting for %s: status %q, trace %+v, logs:\n%s", what, snap.StatusText, snap.Trace, strings.Join(snap.Logs, "\n")))
 		return snap
 	}
-	ctrl.RecordAndReplay(src)
+	ctrl.RecordAndReplay(src, activeTab(ctrl))
 	wait("the replay", func(s StateSnapshot) bool {
 		return s.DebugState == DebugStopped && s.RecordStatus.Mode == debug.RecordReplay && !s.Busy
 	})
-	require.NoError(t, ctrl.TraceLine(src, TraceSpec{DocID: ctrl.Snapshot().ActiveTabID, Line: 7, Columns: "rcx"}))
+	require.NoError(t, ctrl.TraceLine(src, activeTab(ctrl), TraceSpec{DocID: ctrl.Snapshot().ActiveTabID, Line: 7, Columns: "rcx"}))
 	for _, step := range []struct {
 		resume func(string)
 		action string

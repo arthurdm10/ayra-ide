@@ -3369,9 +3369,10 @@ func TestGDBConsoleReverseCommands(t *testing.T) {
 	})
 }
 
-// Stepping over pushfq or popfq leaves the trap flag set, and Continue then
-// stops with SIGTRAP. The io64 macros have to work without them, and keep the
-// stack aligned at their calls, or the learner sees a warning about it.
+// The io64 macros have to work without pushfq and popfq, which still leave the
+// trap flag set when a recording or a command typed in the GDB console steps
+// over them, and Continue then stops with SIGTRAP. They also keep the stack
+// aligned at their calls, or the learner sees a warning about it.
 func TestGDBStepThroughIO64Macro(t *testing.T) {
 	sources := map[toolchain.Kind]string{
 		toolchain.KindGAS: `.intel_syntax noprefix

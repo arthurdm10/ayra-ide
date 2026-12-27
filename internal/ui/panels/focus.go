@@ -67,7 +67,7 @@ func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 	switch {
 	case gtx.Focused(&s.cfg.tag):
 		s.lastPanel = s.disasmPanel()
-	case gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter):
+	case gtx.Focused(&s.gotoInput), gtx.Focused(&s.binaryFilter), gtx.Focused(&s.binaryArgs):
 		s.lastPanel = s.disasmPanel()
 	case gtx.Focused(s.editor), gtx.Focused(&s.mainFocus), s.findBarFocused(gtx):
 		s.lastPanel = panelEditor

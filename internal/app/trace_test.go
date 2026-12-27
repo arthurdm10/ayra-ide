@@ -19,7 +19,7 @@ import (
 func setTrace(t *testing.T, ctrl *Controller, line int, columns string, skip int) TraceState {
 	t.Helper()
 	id := ctrl.Snapshot().ActiveTabID
-	require.NoError(t, ctrl.TraceLine(throughSrc, TraceSpec{DocID: id, Line: line, Columns: columns, Skip: skip}), "TraceLine(%d, %q)", line, columns)
+	require.NoError(t, ctrl.TraceLine(throughSrc, activeTab(ctrl), TraceSpec{DocID: id, Line: line, Columns: columns, Skip: skip}), "TraceLine(%d, %q)", line, columns)
 	return ctrl.Snapshot().Trace
 }
 
@@ -78,7 +78,7 @@ func TestTraceLineStartsAndContinues(t *testing.T) {
 func TestTraceLineInLiveSessionDoesNotResume(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newThroughController(t, dbg)
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	sendEntry(dbg, 5)
 	waitStopped(t, ctrl)
@@ -107,7 +107,7 @@ func TestTraceRowsNumberedAndKeptAfterExit(t *testing.T) {
 		assert.Equal(t, uint64(8), rows[1].Values[0], "rows = %+v", rows)
 	}
 
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	tr := ctrl.Snapshot().Trace
 	assert.Empty(t, tr.Rows, "after a new start")
 	assert.NotZero(t, tr.ID, "after a new start")
@@ -186,7 +186,7 @@ func TestTraceUnknownNameTurnsTraceOff(t *testing.T) {
 	got, want := ctrl.Snapshot().Trace.Err, `the trace is off: No symbol "nosuch" in current context.`
 	assert.Equal(t, want, got, "Err")
 	// Another run tries again: the program may have the name now.
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "restart", func() bool { return dbg.startCalls.Load() == 2 })
 	bps := dbg.getLastSpec().Breakpoints
 	if assert.Len(t, traceBPs(bps), 1, "after a restart: traces %+v, Err", bps) {
@@ -240,7 +240,7 @@ func TestTraceStartStopsAtEntryBreakpoint(t *testing.T) {
 func TestTraceLineRejects(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newThroughController(t, dbg)
-	ctrl.StartDebug(throughSrc)
+	ctrl.StartDebug(throughSrc, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	want := setTrace(t, ctrl, 6, "rax", 0)
 	id := ctrl.Snapshot().ActiveTabID
@@ -254,7 +254,7 @@ func TestTraceLineRejects(t *testing.T) {
 		"closed tab":     {TraceSpec{DocID: "gone.s", Line: 6, Columns: "rax"}, "not open"},
 		"too long":       {TraceSpec{DocID: id, Line: 6, Columns: "$" + strings.Repeat("a", 250) + strings.Repeat(",$"+strings.Repeat("a", 250), 4)}, "too long"},
 	} {
-		err := ctrl.TraceLine(throughSrc, tc.spec)
+		err := ctrl.TraceLine(throughSrc, activeTab(ctrl), tc.spec)
 		if assert.Error(t, err, "%s", name) {
 			assert.Contains(t, err.Error(), tc.want, "%s", name)
 		}
@@ -290,7 +290,7 @@ func TestTraceFollowsRenameAndWorkspace(t *testing.T) {
 	}
 	open(dir)
 	require.NoError(t, ctrl.OpenFile("a.s"))
-	require.NoError(t, ctrl.TraceLine(throughSrc, TraceSpec{DocID: "a.s", Line: 6, Columns: "rax"}))
+	require.NoError(t, ctrl.TraceLine(throughSrc, activeTab(ctrl), TraceSpec{DocID: "a.s", Line: 6, Columns: "rax"}))
 	require.NoError(t, ctrl.RenameFile("a.s", "b.s"))
 	got := ctrl.Snapshot().Trace.Spec.DocID
 	assert.Equal(t, "b.s", got, "DocID after the rename = %q, want b.s", got)

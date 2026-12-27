@@ -267,7 +267,7 @@ func TestLessonResumesStep(t *testing.T) {
 
 	s1 := startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
 	ctrl.LessonGoto(1)
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "builds ticked", func() bool {
 		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
 		return ok && o.Passed
@@ -297,7 +297,7 @@ func TestLessonBuildTicksObjective(t *testing.T) {
 	fb.buildFn = func(context.Context, toolchain.BuildRequest) (*toolchain.BuildResult, error) {
 		return &toolchain.BuildResult{Assembler: toolchain.KindGAS, BuildLog: "main.s:8: Error: bad\n"}, errors.New("fail")
 	}
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "failed build done", func() bool { return !ctrl.Snapshot().Busy })
 	o, _ := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
 	require.False(t, o.Passed, "failed build should not tick builds")
@@ -305,14 +305,14 @@ func TestLessonBuildTicksObjective(t *testing.T) {
 	// Building a scratch tab should not tick builds either.
 	fb.buildFn = origFn
 	ctrl.NewScratchTab("gas-scratch")
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "scratch build done", func() bool { return !ctrl.Snapshot().Busy })
 	o, _ = objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
 	require.False(t, o.Passed, "scratch tab build should not tick builds")
 
 	// Building the lesson's entry file ticks builds.
 	ctrl.SelectTab("main.s")
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "entry build ticks builds", func() bool {
 		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
 		return ok && o.Passed
@@ -338,8 +338,8 @@ func TestLessonSourceChecksReadSavedFile(t *testing.T) {
 
 			s := ctrl.Snapshot()
 			ctrl.UpdateTabContent(s.ActiveTabID, s.ActiveContent+"\n    "+tc.added+"\n")
-			require.NoError(t, ctrl.SaveActiveTab())
-			ctrl.RunBuildAndExec("")
+			require.NoError(t, ctrl.SaveTab(activeTab(ctrl)))
+			ctrl.RunBuildAndExec("", activeTab(ctrl))
 			waitUntil(t, 2*time.Second, "program finished", func() bool {
 				s := ctrl.Snapshot()
 				return !s.Busy && strings.Contains(strings.Join(s.Logs, "\n"), "exit code")
@@ -359,7 +359,7 @@ func TestLessonTestsBuildEntryFile(t *testing.T) {
 
 	startLessonAndWait(t, ctrl, "first-steps", "registers-arithmetic", "gas")
 	require.NoError(t, ctrl.OpenFile("explore.s"))
-	ctrl.RunTestcases("")
+	ctrl.RunTestcases("", activeTab(ctrl))
 	waitUntil(t, 5*time.Second, "tests finished", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.Tests != nil
@@ -379,7 +379,7 @@ func TestLessonStepCountsEarlierWork(t *testing.T) {
 	ctrl, _ := newTutorialController(t, lessonsDir, progPath, 42, &fakeDebugEngine{available: true})
 
 	startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas")
-	ctrl.RunTestcases("")
+	ctrl.RunTestcases("", "") // as the lesson's button does
 	waitUntil(t, 5*time.Second, "tests finished", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.Tests != nil && s.Tests.Passed == s.Tests.Total
@@ -403,7 +403,7 @@ func TestLessonReset(t *testing.T) {
 	origBytes, err := os.ReadFile(mainPath)
 	require.NoError(t, err)
 	ctrl.LessonGoto(1)
-	ctrl.RunBuildAndExec("")
+	ctrl.RunBuildAndExec("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "builds ticked", func() bool {
 		o, ok := objectiveByID(ctrl.Snapshot().Tutorial.Active, "builds")
 		return ok && o.Passed
@@ -491,7 +491,7 @@ func TestSnapshotSharesTutorialState(t *testing.T) {
 
 func startLessonDebug(t *testing.T, ctrl *Controller, dbg *fakeDebugEngine, file string) {
 	t.Helper()
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug started", func() bool {
 		return dbg.startCalls.Load() >= 1 && ctrl.Snapshot().DebugState == DebugStarting
 	})

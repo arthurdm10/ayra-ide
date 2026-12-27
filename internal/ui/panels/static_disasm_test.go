@@ -95,7 +95,7 @@ func TestStaticDisasmShownWhenIdle(t *testing.T) {
 	}
 
 	require.True(t, staticShown(), "idle: static listing not shown")
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
 	waitState(app.DebugStopped)
 	require.False(t, staticShown(), "stopped session: static listing still shown")
 	ctrl.StopDebug()

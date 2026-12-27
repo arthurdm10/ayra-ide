@@ -385,22 +385,37 @@ func (s *gdbSession) republishAfterRecordFailure() {
 	s.publishRecordStop(info, last, true)
 }
 
-// hasBreakpointAt reports whether an enabled breakpoint is at addr. It asks GDB,
-// because the engine does not know the breakpoints set in the GDB console.
+// hasBreakpointAt reports whether an enabled breakpoint is at addr.
 func (s *gdbSession) hasBreakpointAt(addr uint64) bool {
+	nums, err := s.breakpointsAt(addr)
+	if err != nil {
+		return slices.Contains(s.breakpointAddrs(), addr)
+	}
+	return len(nums) > 0
+}
+
+// breakpointsAt returns the GDB numbers of the enabled breakpoints at addr. It
+// asks GDB, because the engine does not know the breakpoints set in the GDB
+// console.
+func (s *gdbSession) breakpointsAt(addr uint64) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	rec, err := s.conn.command(ctx, "-break-list")
 	if err != nil {
-		return slices.Contains(s.breakpointAddrs(), addr)
+		return nil, err
 	}
-	return slices.ContainsFunc(reEnabledBPAddr.FindAllStringSubmatch(rec.Line, -1), func(m []string) bool {
-		a, ok := parseHexUint64(m[1])
-		return ok && a == addr
-	})
+	var nums []string
+	for _, m := range reEnabledBP.FindAllStringSubmatch(rec.Line, -1) {
+		if a, ok := parseHexUint64(m[2]); ok && a == addr {
+			nums = append(nums, m[1])
+		}
+	}
+	return nums, nil
 }
 
-var reEnabledBPAddr = regexp.MustCompile(`enabled="y",addr="(0x[0-9a-f]+)"`)
+// reEnabledBP matches the number and address of an enabled breakpoint, or of one
+// location of a breakpoint that has several ("2.1").
+var reEnabledBP = regexp.MustCompile(`number="([0-9.]+)",(?:[a-z-]+="[^"]*",)*?enabled="y",addr="(0x[0-9a-f]+)"`)
 
 // publishRecordStop publishes line as the stop that recording caused. info is
 // the thread's state after it. GDB cannot always resume from there:

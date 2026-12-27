@@ -59,7 +59,7 @@ func (s *Shell) setTrace(snap app.StateSnapshot) {
 	// The field takes digits only. A number too large for an int becomes the
 	// largest one, which TraceLine refuses.
 	skip, _ := strconv.Atoi(s.traceSkip.Text())
-	err := s.ctrl.TraceLine(s.editor.Text(), app.TraceSpec{DocID: docID, Line: line, Columns: s.traceCols.Text(), Skip: skip})
+	err := s.ctrl.TraceLine(s.editor.Text(), s.loadedTabID, app.TraceSpec{DocID: docID, Line: line, Columns: s.traceCols.Text(), Skip: skip})
 	if err != nil {
 		s.traceErr = err.Error()
 		return
