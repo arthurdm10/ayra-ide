@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,14 +177,19 @@ func (c *miConn) done() <-chan struct{} { return c.doneCh }
 
 // hasPendingStop reports whether a *stopped record is already queued.
 func (c *miConn) hasPendingStop() bool {
+	return c.hasPending(func(rec miRecord) bool { return rec.Kind == '*' && rec.Class == "stopped" })
+}
+
+// hasPendingResult reports whether the outcome of a resume, a *stopped record or
+// a late ^error, is already queued.
+func (c *miConn) hasPendingResult() bool {
+	return c.hasPendingStop() || c.hasPending(func(rec miRecord) bool { return rec.Kind == '^' })
+}
+
+func (c *miConn) hasPending(match func(miRecord) bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, rec := range c.queue {
-		if rec.Kind == '*' && rec.Class == "stopped" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.queue, match)
 }
 
 // command sends mi (without token) and waits for its result record. It

@@ -23,13 +23,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Ctrl+S`, `Ctrl+F5`, and `F5` still use the active tab. A key press handled in the same frame as a stop that switched tabs saves or runs the newly active file, not the one on screen. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
 - **Upgrade path:** pass the shown tab ID through these commands, like `UpdateTabContent` and `ToggleBreakpoint` take one now.
 
-## Unrecordable instructions are guarded from a known list
-
-- **Where:** `internal/debug/record.go` (`unrecordableInsn`), `internal/debug/record_gdb.go` (`stopRecordingBeforeUnrecordable`).
-- **What was done (Milestone 8):** GDB's `record full` refuses some instructions, and on GDB 16–18 the refusal leaves the thread unable to resume. A single step now reads the instruction about to run and, for the FMA family (`vfmadd`, `vfmsub`, `vfnmadd`, `vfnmsub`), stops recording before it executes. Stop history stays browsable read-only.
-- **Ceiling:** the list holds only the cases observed. Other refused instructions, and a `Continue`, `Step Out` or `Run to Cursor` that reaches any of them, still fail inside GDB; GDB 16–18 then cannot resume and the engine asks for a session restart. On GDB 12–15 every VEX instruction is refused, so recording ends at the first one (without wedging).
-- **Upgrade path:** ask GDB which opcodes `record full` supports (not exposed today), or single-step through `Continue` while recording and check each instruction.
-
 ## EOL history inlays are drawn as overlays
 
 - **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).
@@ -383,12 +376,20 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** many or large theme files, or a slow disk, delay that one frame.
 - **Upgrade path:** scan the themes directory in a goroutine and publish the list through `internal/app`, as the font scan does.
 
-## Rec stops at instructions GDB cannot record
+## Rec ends at instructions GDB cannot record
 
-- **Where:** `internal/debug` (Rec uses GDB's `record full`), `internal/toolchain/io64`.
-- **What was found (tutorial waves, lesson "Trace the crash"):** `record full` refuses `lahf`, which the `io64` macros use, so with **Rec** on, Continue stops inside the first macro without a message. A write to an invalid address also stops without reporting SIGSEGV while recording; an invalid read does report it.
-- **Ceiling:** programs that use `io64` cannot be stepped backward past a macro. The lesson does its own number input and output, and crashes on a read.
-- **Upgrade path:** show GDB's reason in the Console when a recorded run stops early. The macros use `lahf` because stepping over `pushfq` leaves the trap flag set, so replacing it needs another way to keep the flags.
+- **Where:** `internal/debug/record.go` (`recordRefuses`, `vexRecorded`), `internal/debug/record_gdb.go` (`stopRecordingBeforeUnrecordable`, `recoverSilentRefusal`, `publishRecordStop`), `internal/toolchain/io64`.
+- **What was done:** Rec uses GDB's `record full`, which refuses some instructions. Before each forward command the engine checks the next instruction and ends the recording first if GDB would refuse it, because GDB often cannot resume after its own refusal. A refusal in the middle of a run is reported with GDB's reason, including those GDB sends no stop for.
+- **Ceilings:**
+  - The `io64` macros save the flags with `lahf`, which no GDB records, so a program that uses them cannot be stepped backward past a macro.
+  - The opcodes GDB records are copied from its source for GDB 16, 17 and 18. Newer versions use the list of GDB 18, so an instruction they learn to record still ends the recording.
+  - The session must still be restarted after a refusal when:
+    - GDB was resuming by itself (off a breakpoint, or in `Next` over a call) and the instruction is a VEX one on GDB 16 or later;
+    - the instruction has a breakpoint on it and the engine did not foresee the refusal, as with a write to an invalid address, `int 0x80`, `aesenc` or `movbe`;
+    - the breakpoint on the instruction, or on the `syscall` that ends the program, has a false condition, or is a logpoint or a trace;
+    - the resume was typed in the GDB console.
+  - When that happens at the exit `syscall`, the Console first says to turn Rec off and Continue, and then asks for the restart. Only the second line is right.
+- **Upgrade path:** macros that keep the flags without `lahf` (stepping over `pushfq` leaves the trap flag set, so it cannot simply replace it), and a GDB whose `i386_record_vex` no longer marks the thread as running after a refusal.
 
 ## Formatted lesson text is read word by word
 

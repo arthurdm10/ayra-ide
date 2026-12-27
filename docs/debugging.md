@@ -1,6 +1,6 @@
 # Debugging
 
-The trace table, Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
+The trace table, recording with Rec, Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
 
 ## Program arguments, input and the GDB console
 
@@ -46,6 +46,24 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 - If a column cannot be evaluated, for example because it names something the program does not have, the program pauses once, the tab shows the reason, and the trace is off until the next session.
 - A breakpoint on the program's first instruction still stops it; press Continue to go on.
 - There is one trace at a time, in a source file. Opened binaries have none.
+
+## Recording with Rec
+
+`Rec` in the debug toolbar (`debug.toggleRecord`) records each instruction the program runs from there on, so that `←Step`, `←Next` and `←Cont` can go back. It uses GDB's `record full` and slows the program down a lot. A recording ends after 200,000 instructions.
+
+**GDB cannot record every instruction.** At one it cannot record, the recording ends and the program pauses. The Console and the **History** tab give the reason, and the button reads `Rec RO`: you can still look at the earlier stops, but not step backward. Continue and the other forward commands go on without recording. Once past the instruction, press `Rec` to start a new recording.
+
+This happens at:
+
+- `lahf`, which the printing and reading macros of `io64` use. A recording ends at the first such macro.
+- AVX instructions: all of them on GDB 12 to 15, and many on GDB 16 to 18. No version records FMA (`vfmadd…`) or AVX-512.
+- A write to an invalid address. Continue then shows the crash and its explanation.
+
+If GDB cannot run the program any further after such an instruction, the Console asks you to stop and restart the debug session. This is most likely when the instruction has a breakpoint on it, or when you resumed from the GDB console.
+
+A recorded program also pauses at the `syscall` that ends it, because GDB does not run that one while recording. The recording is still complete there: step backward to look at the run, or turn `Rec` off and Continue to let the program finish.
+
+[Record and Replay (rr)](#record-and-replay-rr) has none of these limits, but needs `rr` and records a whole run from the start.
 
 ## Record and Replay (rr)
 

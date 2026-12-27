@@ -152,13 +152,14 @@ type gdbSession struct {
 
 	sawNoHistoryText atomic.Bool // start-of-history stream text seen (GDB 12–13 lack reason="no-history")
 	sawRecordUnsup   atomic.Bool
+	sawRecordExit    atomic.Bool  // GDB stopped at the recorded program's exit system call
+	gdbVersion       atomic.Int64 // see gdbMajor; 0 until read
 
 	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
 	lastSnap     Snapshot // last gathered snapshot, replayed when GDB cannot be read; guarded by gatherMu
 
-	// wedged is set when GDB refused to record an instruction and left the thread
-	// flagged running (GDB 18.1 under mi-async), so no register read or exec
-	// command can succeed until the session is restarted.
+	// wedged is set when GDB cannot resume after it refused to record an
+	// instruction (see publishRecordStop), so exec commands ask for a restart.
 	wedged atomic.Bool
 
 	// Replay sessions (LaunchSpec.ReplayTrace). replay and stopAtMain never
@@ -491,7 +492,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				trace.drop() // the error that cut a row short, if there was one
 			}
 			s.emit(Event{Kind: EventOutput, Text: s.hideStartGuard(rec.Text)})
-			if rec.Kind == '&' {
+			if rec.Kind == '&' && !s.recoverSilentRefusal() {
 				s.recoverFailedLogpoint(rec.Text)
 			}
 		case '^':
@@ -500,12 +501,8 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if msg != "" {
 					s.emit(Event{Kind: EventOutput, Text: msg + "\n"})
 				}
-				// mi-async reports an unrecordable instruction (VEX/FMA) after
-				// ^running; stop recording so forward stepping is never wedged.
-				unsupported := s.sawRecordUnsup.Load() || isRecordUnsupportedMsg(msg)
-				if unsupported {
-					s.emit(Event{Kind: EventOutput, Text: s.degradeUnsupported(msg) + "\n"})
-				}
+				// mi-async reports an instruction it cannot record after ^running.
+				byRecord := s.claimRecordStop()
 				if s.running.Load() && !s.ended.Load() {
 					s.gatherMu.Lock()
 					last := s.lastStop
@@ -513,7 +510,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					switch {
 					case last == "":
 						s.running.Store(false)
-					case unsupported:
+					case byRecord:
 						s.republishAfterRecordFailure()
 					default:
 						s.publishStop(last, true)
@@ -555,7 +552,11 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
-				s.publishStop(rec.Line, false)
+				line := rec.Line
+				if extractField(line, "signal-name") == "0" && s.claimRecordStop() {
+					line = recordStopLine(line)
+				}
+				s.publishStop(line, false)
 			}
 		}
 	}
@@ -576,13 +577,11 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	if n == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	rec, err := s.conn.command(ctx, "-thread-info")
-	cancel()
+	info, err := s.threadInfo()
 	if err != nil || s.conn.hasPendingStop() {
 		return
 	}
-	line, ok := logpointStopRecord(rec.Line)
+	line, ok := threadStopRecord(info, "logpoint-error")
 	if !ok || !s.running.Load() {
 		return
 	}
@@ -653,9 +652,19 @@ func (s *gdbSession) isLogpointAddr(addr uint64) bool {
 	return anyUnknown
 }
 
-// logpointStopRecord builds a *stopped record from a -thread-info result in
-// which the thread is stopped, or reports false while it still runs.
-func logpointStopRecord(threadInfo string) (string, bool) {
+// threadInfo returns GDB's answer to -thread-info, which it gives even while the
+// program runs.
+func (s *gdbSession) threadInfo() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-thread-info")
+	return rec.Line, err
+}
+
+// threadStopRecord builds a *stopped record with the given reason from a
+// -thread-info result in which the thread is stopped, or reports false while it
+// still runs.
+func threadStopRecord(threadInfo, reason string) (string, bool) {
 	if extractField(threadInfo, "state") != "stopped" {
 		return "", false
 	}
@@ -667,7 +676,7 @@ func logpointStopRecord(threadInfo string) (string, bool) {
 	if len(tuples) == 0 {
 		return "", false
 	}
-	return `*stopped,reason="logpoint-error",frame=` + tuples[0], true
+	return `*stopped,reason="` + reason + `",frame=` + tuples[0], true
 }
 
 // teardown kills and reaps GDB, then closes the event channel. Reaping first
@@ -908,6 +917,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
 	}
 	if !s.running.Load() {
+		s.clearRecordStop()
 		s.dropStartGuard()
 		if err := s.setTraces(true); err != nil { // the command may resume the program
 			return err
@@ -923,7 +933,6 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		s.recordMu.Lock()
 		s.lastExecReverse, s.atHistoryStart, s.lastExecSingle = false, false, false
 		s.recordMu.Unlock()
-		s.running.Store(true)
 		s.gatherMu.Lock()
 		s.shadow.invalidate("shadow stack cleared by GDB console")
 		s.gatherMu.Unlock()
@@ -965,6 +974,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return ErrReplayEnd
 	}
+	if !backward && s.atRecordedExit() {
+		s.running.Store(false)
+		return ErrRecordedExit
+	}
 	s.dropStartGuard()
 	if err := s.setTraces(!backward); err != nil {
 		s.running.Store(false)
@@ -987,17 +1000,15 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	}
 
 	s.sawWatchLimit.Store(false)
-	s.sawRecordUnsup.Store(false)
+	s.clearRecordStop()
 	s.recordMu.Lock()
-	s.recordUnsupMsg = ""
 	if !backward {
 		s.lastExecReverse = false
 		s.atHistoryStart = false
 	}
 	s.lastExecSingle = !backward && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
-	single := s.lastExecSingle
 	s.recordMu.Unlock()
-	if single {
+	if !backward {
 		s.stopRecordingBeforeUnrecordable()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1019,9 +1030,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.bpMu.Unlock()
 		err = watchpointLimitError(used)
 	}
-	unsupported := s.sawRecordUnsup.Load() || isRecordUnsupportedMsg(err.Error())
-	if unsupported {
-		err = fmt.Errorf("%w: %s", ErrRecordUnsupported, s.degradeUnsupported(err.Error()))
+	byRecord := s.claimRecordStop()
+	refused := isRecordUnsupportedMsg(err.Error())
+	if refused {
+		err = fmt.Errorf("%w: %w", ErrRecordUnsupported, err)
 	}
 	if tempBPNum != "" {
 		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1033,8 +1045,11 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	s.shadow = savedShadow
 	last := s.lastStop
 	s.gatherMu.Unlock()
+	if refused && !byRecord {
+		return err // recoverSilentRefusal has claimed this refusal and publishes the stop
+	}
 	if isMI && !s.ended.Load() && last != "" {
-		if unsupported {
+		if byRecord {
 			s.republishAfterRecordFailure()
 		} else {
 			s.publishStop(last, true)
@@ -1424,6 +1439,14 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 // returns. It reports true when it consumed the record (captured `info record`
 // console text) so the console does not echo it.
 func (s *gdbSession) handleRecord(rec miRecord) bool {
+	switch {
+	case rec.Kind == '~' || rec.Kind == '&':
+		s.noteRecordStop(rec.Text)
+	case rec.Kind == '^' && rec.Class == "error":
+		s.noteRecordStop(extractField(rec.Line, "msg"))
+	case rec.Kind == '^' && rec.Class == "running":
+		s.running.Store(true) // before the worker can see the stop that ends this run
+	}
 	if rec.Kind == '~' || rec.Kind == '&' {
 		if isNoHistoryMsg(rec.Text) {
 			s.sawNoHistoryText.Store(true)
@@ -1432,12 +1455,6 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.recordMu.Lock()
 			s.lastExecReverse, s.atHistoryStart, s.recordMsg = false, false, ""
 			s.recordMu.Unlock()
-		}
-		if isRecordUnsupportedMsg(rec.Text) {
-			s.recordMu.Lock()
-			s.recordUnsupMsg = strings.TrimSpace(rec.Text)
-			s.recordMu.Unlock()
-			s.sawRecordUnsup.Store(true)
 		}
 	}
 	if rec.Kind == '~' {
