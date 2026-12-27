@@ -259,6 +259,35 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 
 // TestBreakpointGutterClickUsesLoadedTab: a click lands on the tab the editor
 // holds even after a debugger stop made another tab active.
+func TestFlavorLabel(t *testing.T) {
+	for _, tt := range []struct {
+		source lang.SyntaxFlavor
+		disasm string
+		want   string
+		intel  bool
+	}{
+		{lang.SyntaxIntel, "", "Intel", true},
+		{lang.SyntaxATT, "intel", "Intel", true}, // a session's flavor wins
+		{lang.SyntaxIntel, "att", "AT&T", false},
+		{"", "", "AT&T", false},
+	} {
+		label, intel := flavorLabel(tt.source, tt.disasm)
+		assert.Equal(t, tt.want, label, "%+v", tt)
+		assert.Equal(t, tt.intel, intel, "%+v", tt)
+	}
+}
+
+func TestBreakpointCountLabel(t *testing.T) {
+	ts := newTestShell(t, nil)
+	id := ts.ctrl.Snapshot().ActiveTabID
+	ts.ctrl.ToggleBreakpoint(id, 0)
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "1 breakpoint")
+	ts.ctrl.ToggleBreakpoint(id, 1)
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), "2 breakpoints")
+}
+
 func TestMarkerCenters(t *testing.T) {
 	bp, rip := markerCenters(18, false)
 	assert.Equal(t, []float32{9, 9}, []float32{bp, rip}, "one marker is centered")

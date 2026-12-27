@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"cmp"
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -58,12 +57,9 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 							}),
 							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								flavor := string(cmp.Or(s.syntaxFlavor, lang.SyntaxATT))
-								if snap.DisasmFlavor != "" {
-									flavor = snap.DisasmFlavor
-								}
+								flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
 								fg := p.Warning
-								if flavor == string(lang.SyntaxIntel) {
+								if intel {
 									fg = p.Accent
 								}
 								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyntax, "Syntax: "+flavor, fg, false)
@@ -151,13 +147,22 @@ func (s *Shell) layoutDebugControls(gtx layout.Context, state app.DebugState, pr
 		button(&s.btnRunToCursor, s.keyLabel("To Cursor", app.CmdRunToCursor), p.Accent, false),
 		button(&s.btnContinue, s.keyLabel("Continue", app.CmdDebugContinue), p.Success, true),
 		stop,
-		button(&s.btnSyscallCatch, "Syscall", p.Accent, syscallCatch),
-		button(&s.btnToSyscall, "→Sys", p.Accent, false),
-		button(&s.btnToCall, "→Call", p.Accent, false),
+		button(&s.btnSyscallCatch, "Catch Syscalls", p.Accent, syscallCatch),
+		button(&s.btnToSyscall, "To Syscall", p.Accent, false),
+		button(&s.btnToCall, "To Call", p.Accent, false),
 		s.recordButton(rec),
 		button(&s.btnRevStep, "←Step", revFg, false),
 		button(&s.btnRevNext, "←Next", revFg, false),
 		button(&s.btnRevCont, "←Cont", revFg, false))
+}
+
+// flavorLabel names the syntax in effect: the disassembly's, "intel" or "att",
+// when there is one, else the source's.
+func flavorLabel(source lang.SyntaxFlavor, disasm string) (label string, intel bool) {
+	if disasm == "intel" || disasm == "" && source == lang.SyntaxIntel {
+		return "Intel", true
+	}
+	return "AT&T", false
 }
 
 // recordButton toggles execution recording. The label spells out the state so

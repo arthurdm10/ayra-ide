@@ -118,6 +118,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.
 - **Stop** follows **Continue** in the debug toolbar, and Continue is the highlighted button while a program is paused.
 - The inspector starts wider and the editor narrower (58% of the space right of the Explorer, was 65%).
 - Settings is split into tabs on the left: Appearance, Colors, Fonts and Keybindings. The keymap preset moved to Keybindings.
@@ -139,6 +140,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The toolbar shows the syntax as "Intel" or "AT&T" while debugging too, no longer as "intel" in the warning color.
 - On a line with a breakpoint, the arrow of the current instruction is drawn beside the breakpoint instead of over it.
 - The Explorer tabs and the RFLAGS row wrap onto another line in a narrow panel instead of breaking or cutting their labels.
 - The debug toolbar wraps onto more lines in a narrow window or at high zoom, instead of filling the window and hiding **Stop**.

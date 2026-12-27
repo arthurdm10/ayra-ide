@@ -260,6 +260,12 @@ func TestSidebarTabsAreWhole(t *testing.T) {
 	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
 }
 
+func TestExplorerActionsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "Open", "+File", "Rename", "Refresh")
+	assertWholeButtons(t, ts, 860, 540, "Open", "+File", "Rename", "Refresh")
+}
+
 func TestFlagPillsAreWhole(t *testing.T) {
 	ts := newTestShell(t, nil)
 	var flags []debug.FlagEntry

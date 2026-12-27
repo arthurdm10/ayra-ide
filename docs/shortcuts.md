@@ -160,4 +160,4 @@ In a static disassembly the selected instruction counts only in the **Listing** 
 - `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).
-- `✓` Executed line: the debugger has stopped on it this session (click Clear Cov in the editor info bar to reset).
+- `✓` Executed line: the debugger has stopped on it this session (click **Clear Coverage** in the editor info bar to reset).

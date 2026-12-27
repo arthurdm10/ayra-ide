@@ -72,7 +72,7 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 ### Limits
 
 - Registers, flags, memory, SIMD lanes and the next instruction cannot be edited.
-- Syscall catchpoints and `→Sys` are unavailable.
+- Syscall catchpoints and **To Syscall** are unavailable.
 - The last stop is `End of recording`, not an exit code; only backward commands work there. The recorded exit code, or the fact that a signal ended the run, is logged when recording finishes.
 - Program output is printed again each time the replay passes a `write`.
 - `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. A stop that lands there this way is not recognised as the end, and stepping forward from it ends the session.
