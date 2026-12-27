@@ -756,7 +756,7 @@ func TestProseCodeSpanKeepsItsComma(t *testing.T) {
 	}
 }
 
-func TestProseLayoutDoesNotAllocate(t *testing.T) {
+func TestProseLayoutAllocs(t *testing.T) {
 	if raceEnabled() {
 		t.Log("not measured: the race detector changes allocation counts")
 		return

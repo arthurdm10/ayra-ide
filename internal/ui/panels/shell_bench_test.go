@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -12,13 +13,16 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // frameScenario is one state of the whole shell whose frame cost is guarded.
 // The allocation gate and the benchmarks walk the same table, so what is gated
-// is what is timed.
+// is what is timed. A budget is the measured count plus 10%.
 type frameScenario struct {
 	name         string
 	setup        func(tb testing.TB) *testShell // reaches the state and requires that it was reached
@@ -35,11 +39,13 @@ var frameScenarios = []frameScenario{
 		name:   "idle",
 		setup:  func(tb testing.TB) *testShell { return newTestShell(tb, nil) },
 		atRest: true,
+		budget: 833,
 	},
 	{
 		name:   "editor-large",
 		setup:  largeEditor,
 		atRest: true,
+		budget: 952,
 	},
 	{
 		name: "editor-typing",
@@ -48,9 +54,9 @@ var frameScenarios = []frameScenario{
 			ts.focus(ts.shell.editor)
 			ts.shell.editor.SetCaret(len(typingLine), len(typingLine))
 			ts.settle()
-			ts.router.Queue(key.EditEvent{Range: key.Range{Start: len(typingLine), End: len(typingLine)}, Text: "x"})
+			ts.router.Queue(key.EditEvent{Range: key.Range{Start: len(typingLine), End: len(typingLine)}, Text: "z"})
 			ts.frame()
-			require.True(tb, strings.HasPrefix(ts.shell.editor.Text(), typingLine+"x"), "typing does not reach the editor")
+			require.True(tb, strings.HasPrefix(ts.shell.editor.Text(), typingLine+"z"), "typing does not reach the editor")
 			return ts
 		},
 		step: func(ts *testShell, i int) {
@@ -61,6 +67,7 @@ var frameScenarios = []frameScenario{
 			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: text})
 		},
 		headlessOnly: true,
+		budget:       1_053_316,
 	},
 	{
 		name: "debug-stopped",
@@ -79,11 +86,13 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
+		budget: 886,
 	},
 	{
 		name:   "disasm",
 		setup:  mainDisasm,
 		atRest: true,
+		budget: 464,
 	},
 	{
 		name: "cfg",
@@ -96,6 +105,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
+		budget: 327,
 	},
 	{
 		name: "learn",
@@ -105,6 +115,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
+		budget: 653,
 	},
 	{
 		name:  "resize",
@@ -116,6 +127,7 @@ var frameScenarios = []frameScenario{
 			}
 		},
 		headlessOnly: true,
+		budget:       806,
 	},
 }
 
@@ -155,6 +167,52 @@ func largeSource(n int) string {
 		}
 	}
 	return b.String()
+}
+
+// frameDueNow reports whether the router was asked for a frame that is already
+// due. A caret blink asks for a later one and does not count. Reading clears
+// the request.
+func frameDueNow(r *input.Router) bool {
+	at, ok := r.WakeupTime()
+	return ok && !at.After(time.Now())
+}
+
+func TestFrameDueNow(t *testing.T) {
+	var r input.Router
+	assert.False(t, frameDueNow(&r), "nothing asked")
+	r.Source().Execute(op.InvalidateCmd{})
+	assert.True(t, frameDueNow(&r), "a frame asked for now")
+	r.Source().Execute(op.InvalidateCmd{At: time.Now().Add(time.Hour)})
+	assert.False(t, frameDueNow(&r), "a frame asked for in an hour")
+}
+
+func TestShellFrameAllocs(t *testing.T) {
+	if raceEnabled() {
+		t.Log("not measured: the race detector changes allocation counts")
+		return
+	}
+	for _, sc := range frameScenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			ts := sc.setup(t)
+			frame := sc.run(ts)
+			for range 4 {
+				frame()
+			}
+			if sc.atRest {
+				frameDueNow(&ts.router) // clears earlier requests
+				frame()
+				assert.False(t, frameDueNow(&ts.router), "%s: a settled shell asked for another frame", sc.name)
+			}
+			// Whole cycles of every step. More runs give the same counts, and a
+			// frame of editor-typing takes half a second.
+			got := testing.AllocsPerRun(16, frame)
+			t.Logf("%s: %v allocations per frame, budget %v", sc.name, got, sc.budget)
+			if sc.budget > 0 {
+				assert.LessOrEqual(t, got, sc.budget,
+					"%s allocates more per frame than its budget; if the change needs it, raise the budget in frameScenarios", sc.name)
+			}
+		})
+	}
 }
 
 func BenchmarkShellFrame(b *testing.B) {

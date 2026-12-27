@@ -88,7 +88,7 @@ func TestHistoryInlaysUseRealEditorGeometry(t *testing.T) {
 
 // Placement runs every frame while inlays show, so it may only touch the
 // visible lines: no copy of the document, whatever its length.
-func TestPlaceInlaysDoesNotScaleWithDocument(t *testing.T) {
+func TestPlaceInlaysAllocs(t *testing.T) {
 	paras := []gutter.Paragraph{{Index: 0, StartY: 12, Ascent: fixed.I(10), RuneOff: 0, Runes: 3}}
 	inlays := map[int]string{1: "← RAX=0x1"}
 	runeX := func(r int) int { return r * 8 }
