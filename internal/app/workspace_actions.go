@@ -426,9 +426,8 @@ func (c *Controller) SelectTab(id string) bool {
 	return true
 }
 
-// CloseTab closes tab id and reports whether it was closed. If closing removes
-// the last open tab, a fresh default scratch tab is created so the editor
-// always has an active buffer.
+// CloseTab closes tab id and reports whether it was closed. Closing the
+// last tab leaves none open, so Snapshot().ActiveTabID is then empty.
 //
 // A tab with unsaved edits is not closed: CloseTab returns false and the
 // request is held as Snapshot().Unsaved until ResolveUnsaved decides it.
@@ -453,10 +452,6 @@ func (c *Controller) closeTab(id string, force bool) bool {
 		return false
 	}
 	delete(c.scratchLibc, id)
-	if len(c.ws.Tabs()) == 0 {
-		kind := c.currentAssemblerLocked()
-		c.ws.NewScratch(defaultScratchTitle(kind), toolchain.DefaultSource(kind))
-	}
 	if c.ws.ActiveID() != prevActive {
 		c.docVersion++
 	}

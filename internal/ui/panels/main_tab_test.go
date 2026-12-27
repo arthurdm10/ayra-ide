@@ -388,6 +388,36 @@ func TestNewTabHasNoNameOrText(t *testing.T) {
 	assert.Empty(t, req.Name, "suggested name")
 }
 
+// TestCloseLastTab: the starter tab closes for good, the empty editor takes no
+// text and the shortcuts still work.
+func TestCloseLastTab(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.focus(ts.shell.editor)
+	ts.clickLabel("main.s", tabCloseDx)
+	ts.settle()
+	require.Empty(t, ts.ctrl.Snapshot().Tabs)
+	assert.NotContains(t, labels(&ts.router), "main.s")
+	assert.Contains(t, labels(&ts.router), "No file open. New tab (Ctrl+N) or open a file (Ctrl+O)")
+
+	typeText := func() {
+		ts.focus(ts.shell.editor)
+		ts.router.Queue(key.EditEvent{Text: "nop"})
+		ts.settle()
+	}
+	typeText()
+	assert.Empty(t, ts.shell.editor.Text(), "text typed with no tab open")
+	for _, id := range []app.CommandID{app.CmdTabClose, app.CmdTabNext, app.CmdFileSave, app.CmdFileSaveAs, app.CmdEditBreakpoint, app.CmdFormatDocument} {
+		ts.command(id)
+	}
+	require.Empty(t, ts.ctrl.Snapshot().Tabs)
+
+	ts.press("N", key.ModCtrl)
+	ts.settle()
+	require.Len(t, ts.ctrl.Snapshot().Tabs, 1)
+	typeText()
+	assert.Equal(t, "nop", ts.shell.editor.Text())
+}
+
 func TestSourceComesToFront(t *testing.T) {
 	for name, act := range map[string]func(*testing.T, *testShell){
 		"active tab":             func(_ *testing.T, ts *testShell) { ts.clickLabel("a.s", 0) },

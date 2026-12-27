@@ -150,6 +150,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The last open tab can be closed. A new `main.s` used to take its place at once.
 - **Rename Symbol** and **Format Document** keep accented and other bytes in sources that are not UTF-8, such as Latin-1. They used to replace them, even inside strings, which changed the program's data.
 - An include no longer picks a file of the same name from the folder Ayra was started in: the source's own folder comes first, and the starting folder last. Relative `-I` directories in `extra_asm_flags` are now taken from the workspace folder.
 - **Rec** at an instruction GDB cannot record, such as `lahf` in the `io64` macros or many AVX instructions. The Console and the History tab now give the reason and the program can go on. Before, it stopped without a message, stayed on "Running…", or had to be restarted when you continued from the instruction. A few cases still need a restart; see [docs/debugging.md](docs/debugging.md#recording-with-rec).

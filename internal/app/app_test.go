@@ -1441,12 +1441,12 @@ func TestControllerWorkspaceFolderTabsAndSave(t *testing.T) {
 		})
 	})
 
-	// Closing all remaining tabs creates a fallback scratch tab.
+	// Closing all remaining tabs leaves none open.
 	ctrl.CloseTab("main.asm")
 	ctrl.CloseTab("inc/defs.inc")
-	fallbackSnap := ctrl.Snapshot()
-	require.Len(t, fallbackSnap.Tabs, 1, "Tabs after closing all = %+v, want fallback scratch tab", fallbackSnap.Tabs)
-	require.True(t, fallbackSnap.Tabs[0].Scratch, "Tabs after closing all = %+v, want fallback scratch tab", fallbackSnap.Tabs)
+	closedSnap := ctrl.Snapshot()
+	require.Empty(t, closedSnap.Tabs, "Tabs after closing all")
+	require.Empty(t, closedSnap.ActiveTabID, "ActiveTabID after closing all")
 }
 
 func TestControllerBuildUsesProjectConfigIncludePathsAndArgs(t *testing.T) {
