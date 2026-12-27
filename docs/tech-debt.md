@@ -16,12 +16,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
   - A `SHELL` value that contains a control character is not restored, and the program sees the launcher's path.
 - **Upgrade path:** on GDB 17 and later, which quote correctly with `startup-with-shell off`, skip the shell entirely. That needs a GDB version probe and a second launch path, avoided on purpose.
 
-## Shortcuts act on the active tab, not the tab shown in the editor
+## A key pressed just before a tab switch is drawn goes to the new tab
 
-- **Where:** `internal/ui/panels/shell.go` (`dispatch`), `internal/app` (`SaveActiveTab`, `RunBuildAndExec`, `RunTestcases`, `ShowSizeReport`).
-- **What was done (Milestone 3a final review):** a debugger stop in another file switches the active tab from the event goroutine. Edits and `F9` were bound to the tab the editor holds (`loadedTabID`), so they can no longer land in the wrong file.
-- **Ceiling:** `Ctrl+S`, `Ctrl+F5`, Run Testcases and the size report still use the active tab. A key press handled in the same frame as a stop that switched tabs saves the newly active file, or builds the text on screen under that file's path. Nothing is lost, because edits are already flushed to the shown tab, but the action targets the wrong file. Hitting this takes a key press inside one frame of a stop.
-- **Upgrade path:** pass the shown tab ID through these commands, like `UpdateTabContent` and `ToggleBreakpoint` take one now.
+- **Where:** `internal/ui/panels/shell.go` (`Layout`, `refreshState`).
+- **What was done:** commands act on the tab whose text the editor holds (`loadedTabID`), so the text on screen is never built or saved as another file.
+- **Ceiling:** a frame loads the active tab into the editor before it reads the queued keys. A key pressed after the last painted frame, when a debugger stop has just switched files, acts on the new file. A slow frame makes that time longer. Commands and typed text always go to the same tab.
+- **Upgrade path:** read the queued editor and shortcut events before `refreshState` loads another tab.
 
 ## EOL history inlays are drawn as overlays
 
@@ -326,12 +326,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** a real binary past it shows as stripped. The largest measured, `libLLVM` with 47,628 symbols, is well under it.
 - **Upgrade path:** read the tables without copying every name.
 
-## Debug Binary passes no arguments and holds back GDB's startup messages
+## Debug Binary holds back GDB's startup messages
 
-- **Where:** `internal/app/debug_binary.go` (`launchBinaryLocked`, `hopToEntry`).
-- **What was done (Milestone 14, Task 10):** an opened binary runs in its own directory with no arguments. A dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
-- **Ceilings:** a program that needs arguments cannot be given any. A GDB warning printed while starting a dynamic binary is not shown unless the hop fails. In a stripped binary the ABI checker stays off after the hop, without saying so; when GDB can name `_start`, it resumes at the next step.
-- **Upgrade path:** an arguments field for opened binaries; an engine launch option that stops at the entry point itself, so nothing has to be filtered.
+- **Where:** `internal/app/debug_binary.go` (`hopToEntry`).
+- **What was done (Milestone 14, Task 10):** a dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
+- **Ceilings:** a GDB warning printed while starting a dynamic binary is not shown unless the hop fails. In a stripped binary the ABI checker stays off after the hop, without saying so; when GDB can name `_start`, it resumes at the next step.
+- **Upgrade path:** an engine launch option that stops at the entry point itself, so nothing has to be filtered.
 
 ## One trace, first 10,000 rows
 
@@ -348,12 +348,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there as if it were the start. `isReverseExec` looks at the first word only, so a program sent backward indirectly (`set exec-direction reverse` and then a forward command, `thread apply all rc`, `with … -- rc`, an alias, a sourced script) is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
-## Stepping over `popfq` leaves the trap flag set
+## Some steps over `pushfq` and `popfq` leave the trap flag set
 
-- **Where:** a debugged program's own `pushfq` or `popfq`, seen with GDB 18 on Linux 7.3. The `io64` macros avoid both instructions for this reason.
-- **What happens (Milestone 20):** after a single step over `popfq`, the trap flag stays set in the program, so `Continue` stops with `SIGTRAP` after every instruction.
-- **Ceiling:** a learner who writes `popfq` and steps over it has to restart the debug session. Programs that use only the `io64` macros are not affected.
-- **Upgrade path:** clear bit 8 of `$eflags` after a step over `popfq` or `iretq`, and in the value that a stepped `pushfq` leaves on the stack.
+- **Where:** `runPastFlagInsn` in `internal/debug/trap_flag.go`.
+- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step.
+- **Ceilings:** GDB still steps these instructions by itself for `stepi` typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, for Step Out from a breakpoint on one, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
+- **Upgrade path:** send `stepi` and `nexti` typed in the console through `StepInstruction` and `NextInstruction`, and put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count.
 
 ## Lines edited in two places at once are one edit
 
@@ -398,12 +398,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** assistive tools get the words of such a paragraph as separate labels. Gio offers no way to hide or merge the label that `widget.Label` adds for itself.
 - **Upgrade path:** shape the text and paint the glyphs in `layoutProse`, and add one semantic label for the block.
 
-## The Memory controls leave no rows in a very short panel
+## Banners leave about one memory row in a very short window
 
-- **Where:** `internal/ui/panels/memory.go` (`layoutMemory`).
-- **What was found (debug workspace layout):** the address, grouping and write rows have a fixed height above the list. At 860×540, or 1280×800 at 150% zoom, they fill the lower inspector pane.
-- **Ceiling:** memory rows show there only after dragging the divider above the pane, or the one above the Console.
-- **Upgrade path:** put the write row behind a button, or let the controls scroll with the list.
+- **Where:** `internal/ui/panels/inspector.go` (`layoutInspectorPane`), `internal/ui/panels/memory.go` (`layoutMemControls`).
+- **What was done:** in a short pane the Memory controls take the height of one row and scroll, which leaves two whole memory rows at 860×540 and at 1280×800 with 150% zoom.
+- **Ceiling:** the banners above the registers take their height from the same column. With the flag banner shown, about one row is left at those sizes, and at 1280×800 with 250% zoom the pane has no height, until a divider is dragged.
+- **Upgrade path:** limit the height of the banners and let them scroll, or give the lower pane a minimum height.
 
 ## The top toolbar row does not wrap
 

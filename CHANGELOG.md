@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Debug Binary can pass command-line arguments: type them in the **Program arguments** field beside the button. Quotes and backslashes work as in `sh`, without expansion or redirection. They are kept for each binary until you quit.
 - **Code folding** for functions, labels, macros, sections, conditional blocks and long comments, with gutter arrows, `Ctrl+Alt+[` and `Ctrl+Alt+]`. **Fold All Functions** gives an overview of a file, and **focus mode** keeps only the current function open, following the debugger. See [docs/shortcuts.md](docs/shortcuts.md#code-folding).
 - Ayra IDE has a license: GPL 3.0 or later. The starter templates, the `io64` macros and the lesson code are under 0BSD, so your own programs can use them freely.
 - [Credits](docs/credits.md) lists every source behind the lessons, and the README says that the project, lessons included, is built with AI.
@@ -37,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Trace table: **Trace This Line…** (`Ctrl+Shift+F9`, `debug.traceLine`) fills the new **Trace** tab with one row for each time the program reaches a line, showing the registers, flags and memory you name (`rcx, rax, [rsi], ZF`) without stopping it. See `docs/debugging.md`.
 - Disassembly in the main panel: **Open in main** (`view.toggleDisasmMain`) moves the whole Disasm panel, static or live, to a **Disassembly** tab after the source tabs, with the inspector free for Stack or Memory. **Dock**, the tab's close icon or `Ctrl+W` moves it back. While it is in front, `F9`, Run to Cursor and Set Next Instruction act on the selected instruction, and `Ctrl+F` searches a static listing.
 - The live disassembly has a selected instruction, moved by a click or `Up` / `Down` and reset to the current instruction at each stop.
-- Debug Binary: run an opened x86-64 executable or PIE under GDB, stripped or not, from the listing's header or `binary.debug`, after confirming (Ayra IDE does not sandbox it). It asks again when the file's size or modification time changes. Breakpoints on listing rows, an arrow on the current instruction in the listing and the graph, run to and set next instruction, and the live GDB window outside the file.
+- Debug Binary: run an opened x86-64 executable or PIE under GDB, stripped or not, from the button under the listing's header or `binary.debug`, after confirming (Ayra IDE does not sandbox it). It asks again when the file's size or modification time changes. Breakpoints on listing rows, an arrow on the current instruction in the listing and the graph, run to and set next instruction, and the live GDB window outside the file.
 - Control-flow graph: the **Graph** view of the static Disasm tab (`Show Control-Flow Graph`, `binary.graph`) draws the function around the selection, with pan, zoom and keyboard navigation. `Ctrl+G` `main` also works in a stripped program when `main` can be inferred. See `docs/binary-analysis.md`.
 - Cross-references and search in the static disassembly: the **References** view lists what calls, jumps or refers to the selected instruction, and `Search Disassembly…` (`binary.search`) finds instruction text or a byte pattern (`hex:0f ?? 05`). See `docs/binary-analysis.md`.
 - Static disassembly: while no debug session is active, the Disasm tab lists your last build or an opened binary (the **Open Binary…** button in the tab, which shows the system's file dialog, `Close Binary`) with labels, symbols and opcodes. Copy Panel copies up to 10,000 instructions around the selection. See `docs/binary-analysis.md`.
@@ -153,6 +154,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Stepping over `pushfq`, `popfq` or `iretq`, or continuing from a breakpoint on one, no longer makes the program stop with `SIGTRAP` after every instruction.
+- Save, Save As, Rename File, Close Tab, Run, Run Testcases, the size report and the commands that start debugging always use the file whose text is in the editor. When a debugger stop switched files at the same moment, they could build the text on screen as the other file.
+- **Restart** no longer debugs another tab when the program came from a scratch tab that was closed since. It ends the session and says why.
+- The Memory tab shows memory rows in a short window or at high zoom. When the pane is too short for all its controls, they take the height of one row and scroll, by wheel or `Tab`.
 - **Rename File…** in the Command Palette updates `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, as a rename in the Explorer does.
 - **Flavor** switches the disassembly of an opened binary while you debug it. It used to change only GDB's live window, which is hidden then.
 - The last open tab can be closed. A new `main.s` used to take its place at once.

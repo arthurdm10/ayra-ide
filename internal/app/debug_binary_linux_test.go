@@ -574,7 +574,7 @@ func TestDebugBinaryArgs(t *testing.T) {
 	openAndWait(t, ctrl, second)
 	require.Empty(t, ctrl.Snapshot().BinaryArgs, "arguments of the other file")
 	ctrl.SetBinaryArgs(second, "other")
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", "")
 	require.Equal(t, []string{"later"}, started(2), "restart")
 	require.Equal(t, first, dbg.getLastSpec().BinaryPath, "restart")
 	ctrl.StopDebug()
@@ -615,7 +615,7 @@ func TestDebugBinaryUnclosedQuote(t *testing.T) {
 	debugAgreed(t, ctrl)
 	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	ctrl.SetBinaryArgs(bin, "a 'b c")
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", "")
 	refused(1)
 }
 
