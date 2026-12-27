@@ -379,6 +379,30 @@ func stopSession(dbg *fakeDebugEngine, rip uint64) {
 	dbg.ch <- debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: rip, LoadBiasKnown: true}}
 }
 
+// The listing is what a binary session shows, so the flavor applies to it too.
+func TestFlavorInBinarySessionSwitchesListing(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	bin := buildProgram(t, "flavor")
+	a := openAndWait(t, ctrl, bin)
+	require.Equal(t, "intel", a.Listing.Syntax)
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	stopSession(dbg, a.Info.Entry)
+	waitStop(t, ctrl, 1)
+
+	toggleAndWait(t, ctrl, "att")
+	s := ctrl.Snapshot()
+	require.Equal(t, "att", s.DisasmFlavor, "live window")
+	require.True(t, s.BinaryPCInside, "pc lost")
+	require.Equal(t, a.Info.Entry, selectedAddr(s.Analysis), "selection lost")
+
+	ctrl.StopDebug()
+	require.Equal(t, "att", ctrl.Snapshot().Analysis.Listing.Syntax, "after the session")
+	toggleAndWait(t, ctrl, "intel")
+}
+
 func TestRebuiltBinaryLeavesSessionAlone(t *testing.T) {
 	t.Parallel()
 	dbg := &fakeDebugEngine{available: true}
