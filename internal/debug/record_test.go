@@ -146,6 +146,16 @@ func TestRecordStopLine(t *testing.T) {
 	}
 }
 
+func TestHandleRecordFlags(t *testing.T) {
+	var s gdbSession
+	s.handleRecord(miRecord{Kind: '^', Class: "running"})
+	assert.True(t, s.running.Load(), "a resume must count before its command returns, or a quick stop is lost")
+
+	s.handleRecord(miRecord{Kind: '^', Class: "error", Line: `^error,msg="Process record: failed to record execution log."`})
+	assert.True(t, s.sawRecordUnsup.Load(), "a refusal that GDB reports only as an error")
+	assert.Equal(t, "Process record: failed to record execution log.", s.recordUnsupMsg)
+}
+
 func TestIsReverseExec(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"reverse-continue": true, "reverse-c": true, "reverse-continue&": true, "rc 2": true,

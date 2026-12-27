@@ -235,18 +235,55 @@ func (s *gdbSession) stopRecordingBeforeUnrecordable() {
 	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
 }
 
+// noteRecordStop remembers that text, printed by GDB, says that recording
+// stopped the program. claimRecordStop acts on it.
+func (s *gdbSession) noteRecordStop(text string) {
+	if isRecordUnsupportedMsg(text) {
+		s.recordMu.Lock()
+		s.recordUnsupMsg = recordRefusalText(s.recordUnsupMsg, text)
+		s.recordMu.Unlock()
+		s.sawRecordUnsup.Store(true)
+	}
+	if isRecordExitMsg(text) {
+		s.sawRecordExit.Store(true)
+	}
+}
+
+// clearRecordStop forgets what earlier commands made GDB print, so that it is
+// not taken for the outcome of the next resume.
+func (s *gdbSession) clearRecordStop() {
+	s.sawRecordUnsup.Store(false)
+	s.sawRecordExit.Store(false)
+	s.recordMu.Lock()
+	s.recordUnsupMsg = ""
+	s.recordMu.Unlock()
+}
+
+// claimRecordStop explains a stop that recording caused: it ends the recording
+// after a refused instruction and keeps it at the program's exit. It reports
+// false when recording did not cause the stop, or when another goroutine has
+// already claimed it. Whoever claims it publishes the stop.
+func (s *gdbSession) claimRecordStop() bool {
+	var msg string
+	switch {
+	case s.sawRecordUnsup.Swap(false):
+		msg = s.degradeUnsupported()
+	case s.sawRecordExit.Swap(false):
+		msg = ErrRecordedExit.Error()
+	default:
+		return false
+	}
+	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
+	return true
+}
+
 // degradeUnsupported downgrades recording after GDB refused to log an
-// instruction and returns the message shown to the user. fallback is used when
-// GDB's own text was not captured.
-func (s *gdbSession) degradeUnsupported(fallback string) string {
+// instruction and returns the message shown to the user.
+func (s *gdbSession) degradeUnsupported() string {
 	s.recordMu.Lock()
 	detail := s.recordUnsupMsg
 	s.recordUnsupMsg = ""
 	s.recordMu.Unlock()
-	s.sawRecordUnsup.Store(false)
-	if detail == "" {
-		detail = strings.TrimSpace(fallback)
-	}
 	if strings.Contains(detail, recordFailedMsg) { // GDB gave no reason of its own
 		detail = "GDB could not record this instruction, which may use an invalid address"
 	}
@@ -255,24 +292,6 @@ func (s *gdbSession) degradeUnsupported(fallback string) string {
 	defer cancel()
 	s.degradeRecording(ctx, msg)
 	return msg
-}
-
-// claimRecordStop explains a stop that recording caused: it ends the recording
-// after a refused instruction and keeps it at the program's exit. It reports
-// false when recording did not cause the stop, or when another goroutine has
-// already claimed it.
-func (s *gdbSession) claimRecordStop() bool {
-	var msg string
-	switch {
-	case s.sawRecordUnsup.Swap(false):
-		msg = s.degradeUnsupported("")
-	case s.sawRecordExit.Swap(false):
-		msg = ErrRecordedExit.Error()
-	default:
-		return false
-	}
-	s.emit(Event{Kind: EventOutput, Text: "[record] " + msg + "\n"})
-	return true
 }
 
 // currentRecordStatus snapshots the recording state for a published stop.
@@ -334,28 +353,59 @@ func (s *gdbSession) checkRecordCap(ctx context.Context) {
 	}
 }
 
-// republishAfterRecordFailure re-publishes the stop after GDB refused to
-// record an instruction. GDB 18.1 can leave the thread flagged running under
-// mi-async even though the target never moved; every register read and exec
-// command then fails. That state is detected with -thread-info, and the last
-// good snapshot is replayed with the read-only record status instead of a
-// zeroed one. The session is flagged wedged so later exec commands fail with a
-// clear restart message instead of a raw GDB error.
+// recoverSilentRefusal handles a stop that recording caused and GDB reported
+// only as text. That happens when GDB resumed the program by itself, as it does
+// to step off a breakpoint, so the session would wait forever. It reports
+// whether the text was about recording; the stop may still be left to a *stopped
+// or ^error record, which GDB sends before it answers -thread-info.
+func (s *gdbSession) recoverSilentRefusal() bool {
+	if !s.sawRecordUnsup.Load() && !s.sawRecordExit.Load() || !s.running.Load() || s.ended.Load() {
+		return false
+	}
+	info, err := s.threadInfo()
+	if err != nil || s.conn.hasPendingResult() || !s.claimRecordStop() {
+		return true
+	}
+	line, _ := threadStopRecord(info, "record-stopped")
+	s.publishRecordStop(info, line, false)
+	return true
+}
+
+// republishAfterRecordFailure re-publishes the last stop after GDB refused to
+// resume from it because of the recording.
 func (s *gdbSession) republishAfterRecordFailure() {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	rec, err := s.conn.command(ctx, "-thread-info")
-	cancel()
+	info, _ := s.threadInfo() // "" publishes the stop as usual
 	s.gatherMu.Lock()
-	last, cached := s.lastStop, s.lastSnap
+	last := s.lastStop
 	s.gatherMu.Unlock()
-	if err != nil || !strings.Contains(rec.Line, `state="running"`) || last == "" {
-		s.publishStop(last, true)
+	s.publishRecordStop(info, last, true)
+}
+
+// publishRecordStop publishes line as the stop that recording caused. info is
+// the thread's state after it. GDB cannot always resume from there:
+//   - GDB 16+ leaves the thread flagged running after refusing a VEX
+//     instruction. Registers cannot be read either, so the last good snapshot is
+//     replayed.
+//   - No version can when an enabled breakpoint is on the instruction.
+//
+// The session is then flagged wedged, so later exec commands ask for a restart
+// instead of hanging.
+func (s *gdbSession) publishRecordStop(info, line string, preserveDelta bool) {
+	unreadable := strings.Contains(info, `state="running"`) || line == ""
+	addr, _ := parseHexUint64(extractField(info, "addr"))
+	if unreadable || slices.Contains(s.breakpointAddrs(), addr) {
+		s.wedged.Store(true)
+		s.emit(Event{Kind: EventOutput, Text: "GDB cannot resume this process after the unrecordable instruction; stop and restart the debug session to continue.\n"})
+	}
+	if !unreadable {
+		s.publishStop(line, preserveDelta)
 		return
 	}
-	s.wedged.Store(true)
+	s.gatherMu.Lock()
+	cached := s.lastSnap
+	s.gatherMu.Unlock()
 	cached.StopReason = "refresh"
 	cached.Record = s.currentRecordStatus()
 	s.running.Store(false)
-	s.emit(Event{Kind: EventOutput, Text: "GDB cannot resume this process after the unrecordable instruction; stop and restart the debug session to continue.\n"})
 	s.emit(Event{Kind: EventStopped, Snapshot: cached})
 }

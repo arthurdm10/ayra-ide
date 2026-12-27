@@ -1896,6 +1896,108 @@ func TestGDBRecordReachesExit(t *testing.T) {
 	}
 }
 
+const restartHint = "stop and restart the debug session"
+
+// GDB prints a refusal and nothing else when it resumed the program by itself,
+// so the engine has to notice the stop.
+func TestGDBRecordSilentRefusal(t *testing.T) {
+	requireFMA(t)
+	for name, insn := range refusedInsns {
+		// GDB 16+ cannot resume after refusing a VEX instruction this way.
+		stuckVEX := func(eng *GDBEngine) bool {
+			return name == "fma" && eng.currentSession().gdbMajor(t.Context()) >= 16
+		}
+		check := func(t *testing.T, eng *GDBEngine, ch <-chan Event, stop Snapshot, out string, stuck bool) {
+			t.Helper()
+			assert.Equal(t, RecordReadOnly, stop.Record.Mode)
+			assert.Contains(t, stop.Record.Message, "does not support")
+			if stuck {
+				assert.Contains(t, out, restartHint)
+				require.ErrorIs(t, eng.Continue(), ErrRecordUnsupported)
+				require.ErrorIs(t, eng.ReverseStepInstruction(), ErrRecordUnsupported)
+				require.ErrorIs(t, eng.SetRecording(true), ErrRecordUnsupported)
+				return
+			}
+			assert.NotContains(t, out, restartHint)
+			assert.Equal(t, "record-stopped", stop.StopReason)
+			assert.Contains(t, stop.CurrentInsn, strings.Fields(insn)[0])
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 10*time.Second)
+		}
+		t.Run("after_breakpoint/"+name, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram("nop\nnop\n"+insn+"\nnop"))
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 6}}))
+			startRecording(t, eng, ch)
+			require.Equal(t, 6, stepWait(t, ch, eng.Continue).Line)
+			stop, out := stopWithOutput(t, ch, eng.Continue)
+			check(t, eng, ch, stop, out, stuckVEX(eng))
+		})
+		t.Run("next_over_call/"+name, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram("call f\nnop")+"f:\n"+insn+"\nret\n")
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			startRecording(t, eng, ch)
+			stop, out := stopWithOutput(t, ch, eng.NextInstruction)
+			check(t, eng, ch, stop, out, stuckVEX(eng))
+		})
+		t.Run("false_condition/"+name, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram("nop\nnop\n"+insn+"\nnop"))
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 7, Condition: "$rax==12345"}}))
+			startRecording(t, eng, ch)
+			stop, out := stopWithOutput(t, ch, eng.Continue)
+			check(t, eng, ch, stop, out, true)
+		})
+	}
+}
+
+func TestGDBRecordSilentExit(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop"))
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 7}}))
+	startRecording(t, eng, ch)
+	require.Equal(t, 7, stepWait(t, ch, eng.Continue).Line)
+	end, out := stopWithOutput(t, ch, eng.Continue)
+	assert.Equal(t, 8, end.Line)
+	assert.Equal(t, "record-stopped", end.StopReason)
+	assert.Equal(t, RecordFull, end.Record.Mode, end.Record.Message)
+	assert.Contains(t, out, "about to exit")
+	assert.Equal(t, 7, stepWait(t, ch, eng.ReverseStepInstruction).Line)
+}
+
+// The guard cannot foresee this refusal, and GDB cannot resume from a refused
+// instruction that has a breakpoint on it.
+func TestGDBRecordBreakpointOnInvalidWrite(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nmov [16], rax"))
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 7}}))
+	startRecording(t, eng, ch)
+	require.Equal(t, 7, stepWait(t, ch, eng.Continue).Line)
+	stop, out := stopWithOutput(t, ch, eng.Continue)
+	assert.Equal(t, RecordReadOnly, stop.Record.Mode)
+	assert.Contains(t, stop.Record.Message, "may use an invalid address")
+	assert.Contains(t, out, restartHint)
+	require.ErrorIs(t, eng.Continue(), ErrRecordUnsupported)
+}
+
+// The guard does not see commands typed in the console, so GDB refuses the
+// resume itself, possibly before the console command has returned.
+func TestGDBRecordRefusalFromConsole(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nlahf\nnop"))
+	for range 10 {
+		ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		startRecording(t, eng, ch)
+		stepWait(t, ch, eng.StepInstruction)
+		stop := stepWait(t, ch, func() error { return eng.EvalConsole("continue") })
+		require.Equal(t, RecordReadOnly, stop.Record.Mode)
+		require.NoError(t, eng.Continue())
+		waitEvent(t, ch, EventExited, 10*time.Second)
+	}
+}
+
 // PreviousInsn feeds "Why Flag Changed", so it may only name an instruction
 // when the stop was exactly one forward instruction away from the last one.
 func TestGDBEngineExecKindAttribution(t *testing.T) {
