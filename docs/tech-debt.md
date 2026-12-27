@@ -426,6 +426,13 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** a file that another program creates between the two calls is replaced.
 - **Upgrade path:** `renameat2` with `RENAME_NOREPLACE` on Linux, behind a `_linux.go` file.
 
+## A move rewrites include lines for one main source
+
+- **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
+- **What was done:** when a file or folder moves, an include line is resolved as in a build of the first main source (by path) that reaches it. `.incbin` lines are not looked at.
+- **Ceiling:** if main sources in different folders reach different files through the same line of a shared file, only the first one is right after the move. A moved `.incbin` file breaks the build.
+- **Upgrade path:** report such a line in the Console instead of choosing, and extract `.incbin` / `incbin` targets like includes.
+
 ## VS Code themes are only looked for on Linux
 
 - **Where:** `internal/config/vscode_paths_linux.go`, `internal/config/vscode_paths_other.go` (`DefaultVSCodeEditors`).
