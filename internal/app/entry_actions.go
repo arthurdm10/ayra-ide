@@ -76,7 +76,8 @@ func (c *Controller) CreateEntry(root, dirRel, name string, isDir bool) error {
 }
 
 // RenameEntry gives the file or folder rel the name newName. Tabs, breakpoints,
-// diagnostics and the paths in .ayra.json follow.
+// diagnostics, the paths in .ayra.json and the include lines of the sources
+// follow; the changed sources are left as unsaved tabs.
 func (c *Controller) RenameEntry(root, rel, newName string) error {
 	return c.relocateEntry(root, rel, func() (string, error) { return c.ws.RenameEntry(rel, newName) })
 }
@@ -88,6 +89,7 @@ func (c *Controller) MoveEntry(root, rel, dirRel string) error {
 }
 
 func (c *Controller) relocateEntry(root, rel string, relocate func() (string, error)) error {
+	includes := c.includesBeforeMove()
 	var newRel string
 	projectDirty := false
 	err := c.changeEntry(root, func() (err error) {
@@ -114,6 +116,7 @@ func (c *Controller) relocateEntry(root, rel string, relocate func() (string, er
 		c.AppendLog(fmt.Sprintf("[workspace] updated %s in %s", names, workspace.ProjectFileName))
 		c.CheckDisk() // reloads its tab
 	}
+	c.followIncludes(includes, rel, newRel)
 	c.entriesChanged(fmt.Sprintf("moved %s -> %s", rel, newRel))
 	return nil
 }

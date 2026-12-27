@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,4 +212,99 @@ func TestDeleteEntryKeepsEditsTypedMeanwhile(t *testing.T) {
 	assert.Equal(t, "src/main.s", s.Tabs[0].ID)
 	assert.True(t, s.Tabs[0].Dirty)
 	assert.Equal(t, "typed meanwhile", s.ActiveContent)
+}
+
+func TestMoveEntryRewritesIncludes(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	const other = ".include \"src/lib.inc\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "other.s"), []byte(other), 0o644), "not in the scanned tree yet")
+	ctrl.UpdateTabContent("src/main.s", "nop # unsaved\n.include \"lib.inc\"\n")
+	version := ctrl.Snapshot().DocVersion
+
+	require.NoError(t, ctrl.RenameEntry(root, "src/lib.inc", "util.inc"))
+	s := ctrl.Snapshot()
+	assert.Equal(t, "src/main.s", s.ActiveTabID)
+	assert.Equal(t, "nop # unsaved\n.include \"util.inc\"\n", s.ActiveContent)
+	assert.Equal(t, version, s.DocVersion, "the editor keeps its caret and undo")
+	got, err := os.ReadFile(filepath.Join(root, "other.s"))
+	require.NoError(t, err)
+	assert.Equal(t, other, string(got), "nothing is saved")
+	assert.Contains(t, logText(ctrl), "2 include lines in other.s, src/main.s")
+
+	require.NoError(t, ctrl.OpenFile("other.s"))
+	s = ctrl.Snapshot()
+	assert.Equal(t, ".include \"src/util.inc\"\n", s.ActiveContent)
+	assert.True(t, s.Tabs[slices.IndexFunc(s.Tabs, func(d TabSummary) bool { return d.ID == "other.s" })].Dirty)
+}
+
+func TestMoveEntryRewritesMovedSource(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, `{"include_paths": ["src"]}`)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "src/b.s"), []byte(".include \"src/lib.inc\"\n"), 0o644))
+	require.NoError(t, ctrl.RenameEntry(root, "src", "app"))
+	require.NoError(t, ctrl.OpenFile("app/b.s"))
+	assert.Equal(t, ".include \"app/lib.inc\"\n", ctrl.Snapshot().ActiveContent)
+}
+
+func TestMoveEntryReportsIncludeItCannotWrite(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
+	require.NoError(t, ctrl.RenameEntry(root, "src/lib.inc", "it's.inc"))
+	assert.Equal(t, ".include \"lib.inc\"\n", ctrl.Snapshot().ActiveContent)
+	assert.Contains(t, logText(ctrl), "src/main.s includes lib.inc")
+}
+
+func TestRenameFileRewritesIncludes(t *testing.T) {
+	t.Parallel()
+	ctrl, _ := openEntryWorkspace(t, "{}")
+	ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
+	require.NoError(t, ctrl.RenameFile("src/lib.inc", "src/util.inc"))
+	assert.Equal(t, ".include \"util.inc\"\n", ctrl.Snapshot().ActiveContent)
+}
+
+// The tree leaves out "target", but a build finds files in it.
+func TestMoveEntrySeesFilesOutsideTheTree(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	require.NoError(t, os.Mkdir(filepath.Join(root, "target"), 0o755))
+	for name, body := range map[string]string{
+		"target/main.s":  ".include \"cfg.inc\"\n",
+		"target/cfg.inc": "",
+		"cfg.inc":        "",
+		"src/b.s":        ".include \"../target/cfg.inc\"\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(body), 0o644))
+	}
+	require.NoError(t, ctrl.OpenFile("target/main.s"))
+
+	require.NoError(t, ctrl.RenameEntry(root, "cfg.inc", "generic.inc"))
+	assert.Equal(t, ".include \"cfg.inc\"\n", ctrl.Snapshot().ActiveContent, "it named another file")
+
+	require.NoError(t, ctrl.MoveEntry(root, "src/b.s", ""))
+	require.NoError(t, ctrl.OpenFile("b.s"))
+	assert.Equal(t, ".include \"target/cfg.inc\"\n", ctrl.Snapshot().ActiveContent)
+}
+
+func TestMoveEntryLeavesOpenTextFile(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	const text = ".include \"src/lib.inc\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte(text), 0o644))
+	require.NoError(t, ctrl.OpenFile("README.md"))
+	require.NoError(t, ctrl.RenameEntry(root, "src/lib.inc", "util.inc"))
+	assert.Equal(t, text, ctrl.Snapshot().ActiveContent)
+}
+
+func TestRenameFileOverIncludingFile(t *testing.T) {
+	t.Parallel()
+	for range 20 { // the order of a map decided it
+		ctrl, root := openEntryWorkspace(t, "{}")
+		require.NoError(t, os.Mkdir(filepath.Join(root, "q"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "q/b.s"), []byte(".include \"../src/main.s\"\n"), 0o644))
+		ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
+		require.NoError(t, ctrl.RenameFile("src/main.s", "q/b.s"))
+		require.Equal(t, ".include \"../src/lib.inc\"\n", ctrl.Snapshot().ActiveContent)
+	}
 }

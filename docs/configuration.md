@@ -338,7 +338,9 @@ Right-click a file, a folder or the empty area of the **Files** tab, or press `S
 * **Delete** asks in a dialog first, then moves the file or folder to the trash with `gio trash`. Where that fails, because `gio` is missing or the disk has no trash, nothing is deleted and Ayra asks whether to delete it permanently. Both questions say when open files have unsaved edits, which are lost. A file you first edit after confirming stays open.
 * **Copy Path**, **Copy Relative Path** put the path on the clipboard.
 
-Open tabs, unsaved edits and breakpoints follow a renamed or moved file. So do `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, unless that file has unsaved edits or is not valid JSON; the Console then names what to change. `.include` and `%include` lines in your sources are not rewritten.
+Open tabs, unsaved edits and breakpoints follow a renamed or moved file. So do `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, unless that file has unsaved edits or is not valid JSON; the Console then names what to change.
+
+`.include` and `%include` lines that a rename or move would break are rewritten, in the sources that include a moved file and in moved sources. Ayra opens each changed source as a modified tab and lists them in the Console; nothing is written until you save, and until then a build reads the old line from any source other than the one you build. Includes are looked up as a build does it: in the folder of the main source, in the workspace folder, then in `include_paths`. Lines that still find the same file stay as they are. So do `.incbin` / `incbin` lines, targets built by a macro, names that match no file, and files found only through an `-I` in `extra_asm_flags`. Sources that the **Files** tab does not show, such as those in `target` or `node_modules`, are changed only when they are open.
 
 ## Choosing Files and Folders
 

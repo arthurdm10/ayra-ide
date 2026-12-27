@@ -645,8 +645,10 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 // RenameFile renames a regular workspace file from oldRel to newRel, updates
 // open tab metadata in place, moves the file's breakpoints, debug-session, and
 // diagnostic references to the new name, bumps DocVersion, persists session
-// state, and logs the rename.
+// state, and logs the rename. The include lines of the sources follow as in
+// RenameEntry. Call it off the frame loop.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
+	includes := c.includesBeforeMove()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -664,6 +666,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	c.docVersion++
 	c.mu.Unlock()
 
+	c.followIncludes(includes, oldID, doc.ID)
 	c.persistSession()
 	c.AppendLog(fmt.Sprintf("[workspace] renamed %s -> %s", strings.TrimSpace(oldRel), doc.RelPath))
 	return nil
