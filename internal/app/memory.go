@@ -197,7 +197,23 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		return
 	}
 
+	// Without the bytes below the view the marks are only less complete, so an
+	// error here is not one of the view.
+	var below debug.MemoryRegion
+	if addr >= memBelowLen {
+		if r, err := dbg.ReadMemoryRange(addr-memBelowLen, memBelowLen); err == nil {
+			below = r
+		}
+	}
 	reg, err := dbg.ReadMemoryRange(addr, length)
+	seen := reg
+	if len(below.Data) == memBelowLen {
+		seen = debug.MemoryRegion{
+			Address: below.Address,
+			Data:    slices.Concat(below.Data, reg.Data),
+			Valid:   slices.Concat(below.Valid, reg.Valid),
+		}
+	}
 	c.mu.Lock()
 	committed := !c.closed && c.debugGen == gen && c.memSeq == seq
 	if committed {
@@ -205,7 +221,7 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		if err != nil {
 			c.memErr = err.Error()
 		} else {
-			c.memRegion = reg
+			c.memRegion, c.memSeen = reg, seen
 			c.memChanged = changedBytes(c.memPrev, reg)
 			c.memErr = ""
 		}
@@ -214,6 +230,16 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 	if committed {
 		c.notify()
 	}
+}
+
+// memBelowLen is how many bytes below the view each stop also remembers. A push
+// or a call writes just below rsp, which the next stop then shows; without them
+// those bytes would have no earlier value to differ from.
+const memBelowLen = 64
+
+func (c *Controller) clearMemoryLocked() {
+	c.memRegion, c.memSeen, c.memPrev = debug.MemoryRegion{}, debug.MemoryRegion{}, debug.MemoryRegion{}
+	c.memChanged = nil
 }
 
 // changedBytes marks the bytes of cur that hold another value in prev. It

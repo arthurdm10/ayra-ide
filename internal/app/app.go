@@ -246,7 +246,8 @@ type Controller struct {
 	an             analysisState
 	memExpr        string
 	memRegion      debug.MemoryRegion
-	memPrev        debug.MemoryRegion // memRegion as the current stop began
+	memSeen        debug.MemoryRegion // memRegion and the memBelowLen bytes below it
+	memPrev        debug.MemoryRegion // memSeen as the current stop began
 	memChanged     []bool             // memRegion against memPrev; replaced, never modified, so snapshots share it
 	memGroup       int
 	memASCII       bool

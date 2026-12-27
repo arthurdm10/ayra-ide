@@ -458,4 +458,6 @@ func TestFlowWraps(t *testing.T) {
 	assert.Equal(t, image.Pt(96, 30), Flow(gtx, 10, box(46, 10), box(40, 10), box(46, 10)).Size, "third child wraps")
 	assert.Equal(t, image.Pt(45, 10), Flow(gtx, 10, box(45, 10), box(0, 0)).Size, "empty child takes no gap")
 	assert.Equal(t, image.Point{}, Flow(gtx, 10).Size)
+	gtx.Constraints.Min.X = 100
+	assert.Equal(t, image.Pt(100, 10), Flow(gtx, 10, box(45, 10)).Size, "fills the minimum width, so a parent does not center it")
 }

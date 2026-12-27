@@ -55,7 +55,9 @@ func TestSetAssembler(t *testing.T) {
 func TestSetMemoryLengthClamps(t *testing.T) {
 	lengths := make(chan int, 16)
 	dbg := &fakeDebugEngine{available: true, readMemRangeFn: func(addr uint64, n int) (debug.MemoryRegion, error) {
-		lengths <- n
+		if addr != 0x1000-memBelowLen { // not the bytes below the view
+			lengths <- n
+		}
 		return debug.MemoryRegion{Address: addr, Data: make([]byte, n), Valid: make([]bool, n)}, nil
 	}}
 	ctrl := gasFake(t, dbg)

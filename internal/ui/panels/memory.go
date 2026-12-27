@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -169,7 +170,8 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 			list := material.List(s.th.Material, &s.memList)
 			rowInset := layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(10), Right: unit.Dp(10)}
 			room := gtx.Constraints.Max.X - gtx.Dp(list.Width()) - gtx.Dp(rowInset.Left) - gtx.Dp(rowInset.Right)
-			bytesPerRow, showASCII := memRowFit(s.memColumns(gtx, room), group, snap.MemoryASCII)
+			cols := s.memColumns(gtx, room)
+			bytesPerRow, showASCII := memRowFit(cols, group, snap.MemoryASCII)
 			rowCount := (len(mem.Data) + bytesPerRow - 1) / bytesPerRow
 
 			return list.Layout(gtx, rowCount, func(gtx layout.Context, rowIdx int) layout.Dimensions {
@@ -197,6 +199,13 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 							ascii := ""
 							if showASCII {
 								ascii = memASCII(mem, start, end)
+							}
+							used := len(addrStr) + utf8.RuneCountInString(ascii)
+							for _, seg := range segs {
+								used += len(seg.text)
+							}
+							if used+len(" []")+len(strings.Join(tags, ",")) > cols {
+								tags = nil // the highlighted bytes still show the match
 							}
 							return s.layoutMemRow(gtx, addrStr, segs, tags, hasGap, ascii)
 						})

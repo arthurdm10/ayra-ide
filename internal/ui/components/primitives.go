@@ -57,11 +57,12 @@ func VDivider(gtx layout.Context, c color.NRGBA) layout.Dimensions {
 // does not fit, so a row of buttons stays whole in a narrow panel; a Flex would
 // squeeze its last children instead. gap separates both children and lines, and
 // children are centered vertically in their line. A child without width takes no
-// gap.
+// gap. The lines start at the left of any minimum width.
 func Flow(gtx layout.Context, gap unit.Dp, children ...layout.Widget) layout.Dimensions {
 	gapPx := gtx.Dp(gap)
+	outer := gtx.Constraints
 	gtx.Constraints.Min = image.Point{}
-	maxW := gtx.Constraints.Max.X
+	maxW := outer.Max.X
 
 	type item struct {
 		call op.CallOp
@@ -106,7 +107,7 @@ func Flow(gtx layout.Context, gap unit.Dp, children ...layout.Widget) layout.Dim
 		lineH = max(lineH, sz.Y)
 	}
 	flush()
-	return layout.Dimensions{Size: size}
+	return layout.Dimensions{Size: outer.Constrain(size)}
 }
 
 // CompactButton renders a flat, rounded IDE button styled from th and sec's

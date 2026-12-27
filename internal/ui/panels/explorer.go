@@ -888,12 +888,10 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 								return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, accent, e.mode == mode)
 							}
 						}
-						dims := components.Flow(gtx, 4,
+						return components.Flow(gtx, 4,
 							button(&e.btnOpen, "Open", p.Accent, explorerModeOpenFolder),
 							button(&e.btnNewFile, "+File", newFileAccent, explorerModeNewFile),
 							button(&e.btnRename, "Rename", renameAccent, explorerModeRename))
-						dims.Size.X = gtx.Constraints.Max.X // keeps Refresh at the right edge
-						return dims
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)

@@ -257,7 +257,11 @@ func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) 
 func TestSidebarTabsAreWhole(t *testing.T) {
 	ts := newTestShell(t, nil)
 	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search", "Learn")
+	assert.Equal(t, ts.lastBounds("Files").Min.Y, ts.lastBounds("Learn").Min.Y, "one line at the default size")
 	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
+	files, search := ts.lastBounds("Files"), ts.lastBounds("Search")
+	assert.Less(t, files.Min.X, 12, "the tabs start at the left edge")
+	assert.Equal(t, files.Min.X, search.Min.X, "wrapped lines start at the left too")
 }
 
 func TestExplorerActionsAreWhole(t *testing.T) {

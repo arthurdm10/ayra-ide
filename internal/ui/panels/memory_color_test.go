@@ -124,4 +124,8 @@ func TestMemoryRowsAreOneLineAtDefaultSize(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, rows, 4)
 	assert.Contains(t, labels(&ts.router), " ????????", "ASCII column at the default size")
+	assert.NotContains(t, labels(&ts.router), " [", "a register tag without room for it")
+	ts.w = 1920
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), " [", "the register tag where it fits")
 }

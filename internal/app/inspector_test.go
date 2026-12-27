@@ -198,7 +198,9 @@ func TestMemoryChangedFollowsStops(t *testing.T) {
 	var third atomic.Int32 // value of byte 2
 	dbg := &fakeDebugEngine{available: true}
 	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
-		defer reads.Add(1)
+		if addr == 0x7fff1000 { // not the bytes below the view
+			defer reads.Add(1)
+		}
 		data := make([]byte, length)
 		data[2] = byte(third.Load())
 		return debug.MemoryRegion{Address: addr, Data: data, Valid: slices.Repeat([]bool{true}, length)}, nil
@@ -236,6 +238,38 @@ func TestMemoryChangedFollowsStops(t *testing.T) {
 	ctrl.StopDebug()
 	waitUntil(t, 2*time.Second, "session end", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
 	assert.Nil(t, ctrl.Snapshot().MemoryChanged, "marks outlive the session")
+}
+
+// A push writes below the memory the previous stop showed.
+func TestPushedBytesAreMarked(t *testing.T) {
+	var pushed atomic.Bool
+	dbg := &fakeDebugEngine{available: true}
+	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
+		reg := debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: slices.Repeat([]bool{true}, length)}
+		for i := range reg.Data {
+			if a := addr + uint64(i); pushed.Load() && a >= 0x7fff0ff8 && a < 0x7fff0ffb {
+				reg.Data[i] = 0x41
+			}
+		}
+		return reg, nil
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+	stop := func(rsp uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: rsp}})
+		waitUntil(t, 2*time.Second, "memory at rsp", func() bool {
+			s := ctrl.Snapshot()
+			return s.MemoryRegion.Address == rsp && !s.MemoryPending
+		})
+	}
+	stop(0x7fff1000)
+	require.Nil(t, ctrl.Snapshot().MemoryChanged)
+	pushed.Store(true)
+	stop(0x7fff0ff8)
+	s := ctrl.Snapshot()
+	require.Len(t, s.MemoryChanged, len(s.MemoryRegion.Data), "the push is not marked")
+	assert.Equal(t, []bool{true, true, true, false, false}, s.MemoryChanged[:5])
 }
 
 func TestControllerAddressBreakpointsClearedOnEnd(t *testing.T) {
