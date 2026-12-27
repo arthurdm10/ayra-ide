@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"image"
 	"slices"
 	"strings"
 	"testing"
@@ -231,4 +232,81 @@ func TestRegisterColumns(t *testing.T) {
 	assert.Equal(t, full.w[0], tight.w[0], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 	assert.Equal(t, full.w[1], tight.w[1], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
 	assert.Equal(t, 40, tight.w[2], "tight widths = %v, want only hidden BIN narrower than %v", tight.w, full.w)
+}
+
+// assertWholeButtons checks that no labeled button is cut or wrapped at w×h: each
+// is as large there as in a wide window.
+func assertWholeButtons(t *testing.T, ts *testShell, w, h int, names ...string) {
+	t.Helper()
+	ts.w, ts.h = 2560, 1080
+	ts.settle()
+	want := map[string]image.Point{}
+	for _, n := range names {
+		want[n] = ts.lastBounds(n).Size()
+	}
+	ts.w, ts.h = w, h
+	ts.settle()
+	for _, n := range names {
+		b := ts.lastBounds(n)
+		assert.InDelta(t, want[n].X, b.Dx(), 2, "%dx%d: width of %s", w, h, n)
+		assert.InDelta(t, want[n].Y, b.Dy(), 2, "%dx%d: height of %s", w, h, n)
+		assert.True(t, b.In(image.Rect(0, 0, w, h)), "%dx%d: %s at %v is outside the window", w, h, n, b)
+	}
+}
+
+func TestSidebarTabsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assertWholeButtons(t, ts, 1280, 800, "Files", "Outline", "Search", "Learn")
+	assertWholeButtons(t, ts, 860, 540, "Files", "Outline", "Search", "Learn")
+}
+
+func TestFlagPillsAreWhole(t *testing.T) {
+	ts := newTestShell(t, nil)
+	var flags []debug.FlagEntry
+	for _, n := range []string{"CF", "PF", "AF", "ZF", "SF", "DF", "OF"} {
+		flags = append(flags, debug.FlagEntry{Name: n})
+	}
+	startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000, Flags: flags})
+	assertWholeButtons(t, ts, 860, 540, "CF=0", "SF=0", "DF=0", "OF=0")
+}
+
+func TestInspectorTabArrows(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.settle()
+	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
+	require.True(t, has("More tabs"), "1280 px hides tabs on the right")
+	require.False(t, has("Earlier tabs"), "nothing is hidden on the left")
+	require.False(t, has("Trace"))
+
+	for range 8 {
+		if !has("More tabs") {
+			break
+		}
+		ts.clickLabel("More tabs", 0)
+	}
+	assert.False(t, has("More tabs"), "at the end of the strip")
+	assert.True(t, has("Trace"))
+	assert.Equal(t, inspectorTabStack, ts.shell.activeInspectorTab, "scrolling chose a tab")
+
+	for range 8 {
+		if !has("Earlier tabs") {
+			break
+		}
+		ts.clickLabel("Earlier tabs", 0)
+	}
+	assert.False(t, has("Earlier tabs"), "back at the start of the strip")
+	assert.True(t, has("Stack"))
+
+	ts.w, ts.h = 2560, 1080
+	ts.settle()
+	assert.False(t, has("More tabs"), "every tab fits")
+	assert.False(t, has("Earlier tabs"), "every tab fits")
+}
+
+func TestZebraCommandWithoutButton(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assert.NotContains(t, labels(&ts.router), "Zebra")
+	before := ts.ctrl.Snapshot().ZebraRows
+	ts.command(app.CmdToggleZebra)
+	assert.NotEqual(t, before, ts.ctrl.Snapshot().ZebraRows)
 }

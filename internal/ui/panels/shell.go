@@ -147,8 +147,11 @@ type Shell struct {
 	tabsShown          inspectorTab // last active tab the strip scrolled to
 	tabsWidth          int          // width of the strip then
 	inspectorTabs      layout.List
+	btnTabsLeft        widget.Clickable
+	btnTabsRight       widget.Clickable
+	tabsHiddenLeft     bool // the strip has tabs before the ones in view
+	tabsHiddenRight    bool // and after them
 	btnTraceFormat     widget.Clickable
-	btnRegZebra        widget.Clickable
 	btnRegCopy         widget.Clickable
 	btnTabStack        widget.Clickable
 	btnTabMemory       widget.Clickable
@@ -1363,7 +1366,6 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 		{s.btnAsm.Clicked(gtx), app.CmdCycleAssembler},
 		{s.btnSyntax.Clicked(gtx) || s.btnDisasmSyntax.Clicked(gtx), app.CmdToggleSyntax},
 		{s.btnTraceFormat.Clicked(gtx), app.CmdCycleRegFormat},
-		{s.btnRegZebra.Clicked(gtx), app.CmdToggleZebra},
 		{s.btnRegCopy.Clicked(gtx), app.CmdCopyRegisters},
 		{s.btnSIMDFmt.Clicked(gtx), app.CmdCycleSIMDFormat},
 		{s.btnDisasmPlace.Clicked(gtx), app.CmdToggleDisasmMain},

@@ -150,7 +150,7 @@ func (tb *TabBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, items []
 			newGtx := gtx
 			newGtx.Constraints.Min = image.Point{}
 			newDims := layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(newGtx, func(gtx layout.Context) layout.Dimensions {
-				return CompactIconButton(gtx, th, config.SectionWorkspace, &tb.newBtn, IconAdd, p.Accent, false)
+				return CompactIconButton(gtx, th, config.SectionWorkspace, &tb.newBtn, IconAdd, "New tab", p.Accent, false)
 			})
 			newCall := newMacro.Stop()
 

@@ -396,7 +396,7 @@ func (s *Shell) layoutStaticHeader(gtx layout.Context, a app.Analysis, info stri
 					if !a.Opened {
 						return s.layoutOpenBinaryButton(gtx)
 					}
-					return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, p.TextMuted, false)
+					return components.CompactIconButton(gtx, s.th, config.SectionEditor, &s.btnCloseBinary, components.IconClose, "Close binary", p.TextMuted, false)
 				})
 			}),
 		)

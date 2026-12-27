@@ -154,20 +154,22 @@ func NavItem(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSecti
 }
 
 // CompactIconButton renders a flat icon-only button matching the vertical
-// height and chrome of CompactButton for the same font section.
+// height and chrome of CompactButton for the same font section. name is what
+// assistive tools read, since the button shows no text.
 func CompactIconButton(
 	gtx layout.Context,
 	th *uitheme.ResolvedTheme,
 	sec config.FontSection,
 	btn *widget.Clickable,
 	id IconID,
+	name string,
 	accent color.NRGBA,
 	filled bool,
 ) layout.Dimensions {
 	sz := sectionIconSize(th, sec)
 	return compactButtonFrame(gtx, th, btn, accent, filled, func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return DrawIcon(gtx, id, sz, fg)
+			return Mark(gtx, id, sz, fg, name)
 		})
 	})
 }

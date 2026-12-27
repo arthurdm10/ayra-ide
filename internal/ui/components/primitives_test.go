@@ -396,7 +396,7 @@ func TestVectorIconsDecodeAndRender(t *testing.T) {
 
 	var iconBtn, withIconBtn widget.Clickable
 	ops.Reset()
-	d := CompactIconButton(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionWorkspace, &iconBtn, IconRefresh, th.Palette.Accent, false)
+	d := CompactIconButton(newTestContext(&ops, &router, 200, 100, 1.0), th, config.SectionWorkspace, &iconBtn, IconRefresh, "Refresh", th.Palette.Accent, false)
 	assert.Positive(t, d.Size.X, "CompactIconButton dims")
 	assert.Positive(t, d.Size.Y, "CompactIconButton dims")
 	ops.Reset()

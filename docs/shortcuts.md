@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Shortcuts work wherever focus is, except that the `gdb` preset's letters act only in panels. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
+Shortcuts work wherever focus is, except that the `gdb` preset's letters act only in panels. Commands without a key are in the Command Palette. A key fires only with exactly its listed modifiers, so `F5` does not also fire on `Shift+F5`.
 
 | VS Code (default) | JetBrains | Command | ID |
 | --- | --- | --- | --- |

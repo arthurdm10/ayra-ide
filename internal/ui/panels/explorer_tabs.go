@@ -26,23 +26,16 @@ func (e *ExplorerPanel) layoutModeTabs(gtx layout.Context, th *uitheme.ResolvedT
 		func(gtx layout.Context) layout.Dimensions {
 			gtx = fullWidth(gtx)
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabFiles, "Files", p.Accent, e.activeTab == explorerTabFiles)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabOutline, "Outline", p.Accent, e.activeTab == explorerTabOutline)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabSearch, "Search", p.Accent, e.activeTab == explorerTabSearch)
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTabLearn, "Learn", p.Accent, e.activeTab == explorerTabLearn)
-					}),
-				)
+				tab := func(btn *widget.Clickable, label string, tab explorerTab) layout.Widget {
+					return func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, p.Accent, e.activeTab == tab)
+					}
+				}
+				return components.Flow(gtx, 4,
+					tab(&e.btnTabFiles, "Files", explorerTabFiles),
+					tab(&e.btnTabOutline, "Outline", explorerTabOutline),
+					tab(&e.btnTabSearch, "Search", explorerTabSearch),
+					tab(&e.btnTabLearn, "Learn", explorerTabLearn))
 			})
 		},
 	)
