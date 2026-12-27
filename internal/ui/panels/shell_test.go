@@ -14,6 +14,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
@@ -804,11 +805,12 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	require.GreaterOrEqual(t, activeIdx, 0, "expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
 	require.True(t, snap.Tabs[activeIdx].Scratch, "expected newly opened active tab to be scratch, tabs=%+v active=%q", snap.Tabs, snap.ActiveTabID)
 
-	// Ctrl+S on a scratch tab inside an open folder opens the Save As prompt.
+	// Ctrl+S on a scratch tab inside an open folder opens the Save As dialog.
+	asked := answerDialog(shell.explorer, "", filedialog.ErrCanceled)
 	router.Queue(key.Event{Name: "S", Modifiers: key.ModCtrl, State: key.Press})
 	render()
-	require.Equal(t, explorerModeSaveAs, shell.explorer.mode, "expected Ctrl+S on scratch tab to open Save As prompt, got mode")
-	shell.explorer.ClosePrompt()
+	require.Equal(t, filedialog.SaveFile, (<-asked).Mode)
+	waitDialog(t, shell.explorer)
 
 	// While an Explorer inline prompt is open, Ctrl+W and Ctrl+N must not
 	// close or open editor tabs behind the prompt.

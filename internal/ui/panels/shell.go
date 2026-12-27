@@ -553,7 +553,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 		if choice == app.UnsavedSaveAs && saveAsID != "" {
 			s.openSaveAs(snap, saveAsID, saveAsTitle)
-			gtx.Execute(op.InvalidateCmd{})
+			s.closedModal(gtx)
 		}
 	}
 
@@ -962,7 +962,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.gdbConsoleMode = !s.gdbConsoleMode
 		return false
 	case app.CmdOpenFolder:
-		s.explorer.OpenFolderPrompt(snap.WorkspaceRoot)
+		s.explorer.OpenFolder(s.ctrl, snap.WorkspaceRoot)
+		return false
+	case app.CmdOpenFile:
+		s.explorer.OpenFile(s.ctrl, snap.WorkspaceRoot)
 		return false
 	case app.CmdCloseFolder:
 		s.ctrl.CloseFolder()
@@ -1005,10 +1008,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 			s.ctrl.BinaryForward()
 		}
 	case app.CmdNewFile:
-		s.explorer.RequestNewFile(snap)
+		s.explorer.OpenNewFilePrompt()
 		return false
 	case app.CmdRenameFile:
-		s.explorer.RequestRename(snap)
+		s.explorer.RequestRename(s.ctrl, snap)
 		return false
 	case app.CmdRefreshWorkspace:
 		s.explorer.Refresh(s.ctrl, snap)
@@ -1308,15 +1311,11 @@ func singleLineSelection(ed *gvcode.Editor) string {
 }
 
 func (s *Shell) openSaveAs(snap app.StateSnapshot, id, suggested string) {
-	if snap.WorkspaceRoot == "" {
-		s.ctrl.AppendLog("[workspace] open a folder first to save a file")
-		return
-	}
 	if suggested == workspace.UntitledTitle {
 		suggested = ""
 	}
 	if s.explorer != nil {
-		s.explorer.OpenSaveAsPrompt(id, suggested)
+		s.explorer.SaveAs(s.ctrl, snap.WorkspaceRoot, id, suggested)
 	}
 }
 
@@ -1592,8 +1591,8 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 					s.explorer.openedSource = false
 					s.showSource()
 				}
-				if s.explorer.closedRename {
-					s.explorer.closedRename = false
+				if s.explorer.closedPrompt {
+					s.explorer.closedPrompt = false
 					s.focusEditor = true
 				}
 				return dims

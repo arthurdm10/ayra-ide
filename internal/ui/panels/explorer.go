@@ -9,7 +9,6 @@ import (
 	"image/color"
 	"maps"
 	"math"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
@@ -26,6 +26,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -38,7 +39,7 @@ import (
 
 const nativePickerTimeout = 5 * time.Minute
 
-var errPickerCanceled = errors.New("selection canceled")
+var errFolderChanged = errors.New("another folder was opened meanwhile; nothing was changed")
 
 type explorerTab uint8
 
@@ -52,13 +53,9 @@ const (
 type explorerMode uint8
 
 const (
-	explorerModeNone explorerMode = iota
-	explorerModeOpenFolder
-	explorerModeNewFile
-	explorerModeRename
-	explorerModeSaveAs
+	explorerModeNone    explorerMode = iota
+	explorerModeNewFile              // picks a template; the file dialog asks for the rest
 	explorerModeRenameSymbol
-	explorerModeOpenBinary
 )
 
 type explorerRow struct {
@@ -72,18 +69,17 @@ type explorerTemplateOption struct {
 }
 
 type explorerPickerResult struct {
-	path   string
-	binary bool // a file to disassemble, not a folder
-	err    error
+	err  error
+	done func() // shows what was opened or written, on the frame loop
 }
 
-// ExplorerPanel renders the workspace file-tree sidebar, inline folder/file
-// prompts (open folder, new file with starter templates, rename active file),
-// and asynchronous native directory picker integration.
+// ExplorerPanel renders the workspace file-tree sidebar and its inline prompts
+// (new file template, rename symbol), and asks for every file and folder with
+// the system's file dialog.
 //
 // All colors and typography are resolved strictly from ResolvedTheme and
 // config.SectionWorkspace. Call Close during shutdown so any in-flight native
-// folder picker subprocess is canceled cleanly without leaking goroutines.
+// file dialog is canceled cleanly without leaking goroutines.
 type ExplorerPanel struct {
 	list        widget.List
 	collapsed   map[string]bool
@@ -92,29 +88,27 @@ type ExplorerPanel struct {
 	// openedSource is set when the user opened or created a source file, until the
 	// shell has shown it.
 	openedSource bool
-	// closedRename is set when the Rename Symbol prompt closes, until the shell has
-	// given the focus back to the editor it was opened from.
-	closedRename bool
+	// closedPrompt is set when a prompt closes, until the shell has moved the focus
+	// it held to the editor.
+	closedPrompt bool
 	lastRoot     string
 
 	mode        explorerMode
 	input       widget.Editor
 	focusInput  bool
 	templateIdx int
-	renameFrom  string
-	saveAsID    string
 	symbolDoc   string // document of the symbol being renamed
 	symbolOff   int    // rune offset of the symbol in symbolDoc
 	symbolName  string // current name, shown in the heading
 	inlineErr   string
 
 	btnOpen      widget.Clickable
+	btnOpenFile  widget.Clickable
 	btnEmptyOpen widget.Clickable
 	btnNewFile   widget.Clickable
 	btnRename    widget.Clickable
 	btnRefresh   widget.Clickable
 	btnSubmit    widget.Clickable
-	btnBrowse    widget.Clickable
 	btnTemplate  widget.Clickable
 	btnCancel    widget.Clickable
 
@@ -145,8 +139,7 @@ type ExplorerPanel struct {
 	searchList      widget.List
 	searchMatchRows []widget.Clickable
 
-	pickFolder func(ctx context.Context) (string, error)
-	pickFile   func(ctx context.Context, dir string) (string, error)
+	dialog     func(ctx context.Context, req filedialog.Request) (string, error)
 	pickerBusy atomic.Bool
 
 	asyncMu     sync.Mutex
@@ -174,82 +167,87 @@ func (e *ExplorerPanel) activeList() *widget.List {
 
 // NewExplorerPanel returns an initialized ExplorerPanel ready for layout,
 // configured with vertical tree scrolling, single-line submit input, and the
-// native Linux folder picker (zenity/kdialog).
+// system's file dialog.
 func NewExplorerPanel() *ExplorerPanel {
 	baseCtx, cancel := context.WithCancel(context.Background())
 	return &ExplorerPanel{
-		list:       widget.List{Axis: layout.Vertical},
-		collapsed:  make(map[string]bool),
-		rowBtns:    make(map[string]*widget.Clickable),
-		input:      widget.Editor{SingleLine: true, Submit: true},
-		pickFolder: pickFolderNative,
-		pickFile:   pickFileNative,
-		baseCtx:    baseCtx,
-		cancel:     cancel,
+		list:      widget.List{Axis: layout.Vertical},
+		collapsed: make(map[string]bool),
+		rowBtns:   make(map[string]*widget.Clickable),
+		input:     widget.Editor{SingleLine: true, Submit: true},
+		dialog:    runPicker,
+		baseCtx:   baseCtx,
+		cancel:    cancel,
 	}
 }
 
-// OpenFolderPrompt opens the inline Open Folder prompt prefilled with
-// currentRoot and clears any prior inline error.
-func (e *ExplorerPanel) OpenFolderPrompt(currentRoot string) {
-	e.ensureInit()
-	e.showPrompt(explorerModeOpenFolder)
-	e.focusInput = true
-	e.renameFrom = ""
-	e.inlineErr = ""
-	e.setInputText(strings.TrimSpace(currentRoot))
+// OpenFolder asks for a folder, starting in dir, and opens it as the workspace.
+func (e *ExplorerPanel) OpenFolder(ctrl *app.Controller, dir string) {
+	req := filedialog.Request{Mode: filedialog.OpenFolder, Title: "Open Workspace Folder", Dir: dir}
+	e.pick(ctrl, req, func(path string) (func(), error) {
+		ctrl.OpenFolder(path)
+		return e.showFiles, nil
+	})
 }
 
-// BrowseBinary asks for an ELF file in the system's file dialog, which starts in
-// dir, and disassembles it. Without a working dialog it opens OpenBinaryPrompt.
+// OpenFile asks for a file, starting in dir, and opens it. A file outside the
+// open folder opens its own folder, and an ELF file is disassembled.
+func (e *ExplorerPanel) OpenFile(ctrl *app.Controller, dir string) {
+	req := filedialog.Request{Mode: filedialog.OpenFile, Title: "Open File", Dir: dir}
+	e.pick(ctrl, req, func(path string) (func(), error) {
+		ctrl.OpenPath(path)
+		if toolchain.IsELF(path) {
+			return nil, nil
+		}
+		return func() { e.openedSource = true }, nil
+	})
+}
+
+// BrowseBinary asks for an ELF file, starting in dir, and disassembles it.
 func (e *ExplorerPanel) BrowseBinary(ctrl *app.Controller, dir string) {
-	e.ensureInit()
-	pick := e.pickFile
-	e.startAsyncBrowse(ctrl, true, func(ctx context.Context) (string, error) { return pick(ctx, dir) })
+	req := filedialog.Request{Mode: filedialog.OpenFile, Title: "Open Binary", Dir: dir}
+	e.pick(ctrl, req, func(path string) (func(), error) {
+		ctrl.OpenBinary(path)
+		return nil, nil
+	})
 }
 
-// OpenBinaryPrompt opens the inline Open Binary prompt, which takes the path of
-// an ELF file to disassemble.
-func (e *ExplorerPanel) OpenBinaryPrompt() {
-	e.ensureInit()
-	e.showPrompt(explorerModeOpenBinary)
-	e.focusInput = true
-	e.renameFrom = ""
-	e.inlineErr = ""
-	e.setInputText("")
+// SaveAs asks where to save tab id, suggesting its workspace path or title.
+func (e *ExplorerPanel) SaveAs(ctrl *app.Controller, root, id, suggested string) {
+	e.pick(ctrl, saveRequest("Save As", root, suggested), func(path string) (func(), error) {
+		if ctrl.Snapshot().WorkspaceRoot != root {
+			return nil, errFolderChanged // id may name another tab now
+		}
+		return nil, ctrl.SaveAsFile(id, path)
+	})
 }
 
-// OpenNewFilePrompt opens the inline New File prompt with an empty relative
-// path input and the Empty template selected.
+// OpenNewFilePrompt opens the inline New File prompt, which offers the starter
+// templates that a file dialog cannot, with the Empty one selected.
 func (e *ExplorerPanel) OpenNewFilePrompt() {
 	e.ensureInit()
 	e.showPrompt(explorerModeNewFile)
 	e.focusInput = true
-	e.renameFrom = ""
 	e.templateIdx = 0
 	e.inlineErr = ""
-	e.setInputText("")
 }
 
-// OpenRenamePrompt opens the inline Rename prompt prefilled with relPath.
-// Passing an empty path leaves the prompt closed and sets an inline error.
-func (e *ExplorerPanel) OpenRenamePrompt(relPath string) {
-	e.ensureInit()
-	trimmed := strings.TrimSpace(relPath)
-	if trimmed == "" {
-		e.activeTab = explorerTabFiles
-		e.mode = explorerModeNone
-		e.focusInput = false
-		e.renameFrom = ""
-		e.inlineErr = "Open a workspace file to rename."
-		return
+// saveRequest asks for a place to write, starting at rel in the folder root.
+func saveRequest(title, root, rel string) filedialog.Request {
+	req := filedialog.Request{Mode: filedialog.SaveFile, Title: title, Dir: root}
+	if rel != "" {
+		req.Name = filepath.Base(rel)
+		if root != "" {
+			req.Dir = filepath.Join(root, filepath.Dir(rel))
+		}
 	}
-	e.showPrompt(explorerModeRename)
-	e.focusInput = true
-	e.renameFrom = trimmed
-	e.saveAsID = ""
-	e.inlineErr = ""
-	e.setInputText(trimmed)
+	return req
+}
+
+// showFiles brings the Files tab forward, where a new folder shows.
+func (e *ExplorerPanel) showFiles() {
+	e.activeTab = explorerTabFiles
+	e.returnTab = explorerTabFiles
 }
 
 // OpenRenameSymbolPrompt opens the inline Rename Symbol prompt prefilled with
@@ -259,23 +257,9 @@ func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name strin
 	e.ensureInit()
 	e.showPrompt(explorerModeRenameSymbol)
 	e.focusInput = true
-	e.renameFrom = ""
-	e.saveAsID = ""
 	e.symbolDoc, e.symbolOff, e.symbolName = docID, off, name
 	e.inlineErr = ""
 	e.setInputText(name)
-}
-
-// OpenSaveAsPrompt opens the inline Save As prompt for tab id, prefilled with
-// suggested (its relative path or scratch title).
-func (e *ExplorerPanel) OpenSaveAsPrompt(id, suggested string) {
-	e.ensureInit()
-	e.showPrompt(explorerModeSaveAs)
-	e.focusInput = true
-	e.renameFrom = ""
-	e.saveAsID = id
-	e.inlineErr = ""
-	e.setInputText(strings.TrimSpace(suggested))
 }
 
 // OpenSearch switches the Explorer sidebar to the Search tab and focuses the
@@ -305,17 +289,14 @@ func (e *ExplorerPanel) ClosePrompt() {
 	if e.mode != explorerModeNone && e.activeTab == explorerTabFiles {
 		e.activeTab = e.returnTab
 	}
-	e.closedRename = e.closedRename || e.mode == explorerModeRenameSymbol
+	e.closedPrompt = e.closedPrompt || e.mode != explorerModeNone
 	e.mode = explorerModeNone
 	e.focusInput = false
-	e.renameFrom = ""
-	e.saveAsID = ""
 	e.symbolDoc, e.symbolName = "", ""
 	e.inlineErr = ""
 }
 
-// Close cancels any in-flight native folder picker goroutine and waits for it
-// to exit. Close is idempotent and safe to call on shutdown or in tests.
+// Close cancels any open file dialog and waits for its goroutine to exit. Close is idempotent and safe to call on shutdown or in tests.
 func (e *ExplorerPanel) Close() {
 	e.asyncMu.Lock()
 	e.asyncClosed = true
@@ -330,7 +311,7 @@ func (e *ExplorerPanel) Close() {
 }
 
 // Layout handles Explorer button/input interactions, drains any asynchronous
-// folder picker result, prunes stale tree-row clickables, and renders the
+// file dialog result, prunes stale tree-row clickables, and renders the
 // full-height workspace sidebar panel.
 func (e *ExplorerPanel) Layout(
 	gtx layout.Context,
@@ -345,9 +326,7 @@ func (e *ExplorerPanel) Layout(
 
 	if snap.WorkspaceRoot != e.lastRoot {
 		clear(e.collapsed)
-		if e.mode == explorerModeNewFile || e.mode == explorerModeRename || e.mode == explorerModeSaveAs || e.mode == explorerModeRenameSymbol {
-			e.ClosePrompt()
-		}
+		e.ClosePrompt()
 		e.lastRoot = snap.WorkspaceRoot
 	}
 
@@ -478,11 +457,8 @@ func (e *ExplorerPanel) ensureInit() {
 	if e.rowBtns == nil {
 		e.rowBtns = make(map[string]*widget.Clickable)
 	}
-	if e.pickFolder == nil {
-		e.pickFolder = pickFolderNative
-	}
-	if e.pickFile == nil {
-		e.pickFile = pickFileNative
+	if e.dialog == nil {
+		e.dialog = runPicker
 	}
 	e.asyncMu.Lock()
 	if e.baseCtx == nil && !e.asyncClosed {
@@ -507,36 +483,27 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 		return
 	}
 	if res.err != nil {
-		if errors.Is(res.err, errPickerCanceled) {
-			if !res.binary {
-				e.inlineErr = ""
-			}
-			return
-		}
-		if res.binary {
-			e.OpenBinaryPrompt()
-		}
+		e.activeTab = explorerTabFiles // draws the error
 		e.inlineErr = res.err.Error()
 		return
 	}
-	if !res.binary {
-		e.returnTab = explorerTabFiles // shows the new folder
-	}
-	// What was picked is open: its prompt has nothing left to ask.
-	if (res.binary && e.mode == explorerModeOpenBinary) || (!res.binary && e.mode == explorerModeOpenFolder) {
-		e.ClosePrompt()
+	if res.done != nil {
+		res.done()
 	}
 }
 
 func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
 	if e.btnOpen.Clicked(gtx) || e.btnEmptyOpen.Clicked(gtx) {
-		e.OpenFolderPrompt(snap.WorkspaceRoot)
+		e.OpenFolder(ctrl, snap.WorkspaceRoot)
+	}
+	if e.btnOpenFile.Clicked(gtx) {
+		e.OpenFile(ctrl, snap.WorkspaceRoot)
 	}
 	if e.btnNewFile.Clicked(gtx) {
-		e.RequestNewFile(snap)
+		e.OpenNewFilePrompt()
 	}
 	if e.btnRename.Clicked(gtx) {
-		e.RequestRename(snap)
+		e.RequestRename(ctrl, snap)
 	}
 	if e.btnRefresh.Clicked(gtx) {
 		e.Refresh(ctrl, snap)
@@ -571,38 +538,50 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 		}
 	}
 
-	if e.mode == explorerModeOpenFolder && e.btnBrowse.Clicked(gtx) {
-		e.startAsyncBrowse(ctrl, false, e.pickFolder)
-		return
-	}
-
 	if e.btnSubmit.Clicked(gtx) || submitted {
 		val := cmp.Or(strings.TrimSpace(e.input.Text()), strings.TrimSpace(submittedText))
-		e.submitPrompt(ctrl, val)
+		if e.mode == explorerModeNewFile {
+			e.createFile(ctrl, snap.WorkspaceRoot)
+			return
+		}
+		e.submitRenameSymbol(ctrl, val)
 	}
 }
 
-// RequestNewFile opens the New File prompt, or explains inline that a folder
-// must be open first. The toolbar button and the workspace.newFile command
-// share it so both give the same answer.
-func (e *ExplorerPanel) RequestNewFile(snap app.StateSnapshot) {
-	if snap.WorkspaceRoot == "" {
-		e.activeTab = explorerTabFiles
-		e.inlineErr = "Open a folder first to create a file."
-		return
-	}
-	e.OpenNewFilePrompt()
+// createFile asks where to put a new file made from the selected template. The
+// prompt stays open until the file exists.
+func (e *ExplorerPanel) createFile(ctrl *app.Controller, root string) {
+	tpl := e.selectedTemplateID()
+	known, _ := toolchain.TemplateByID(tpl)
+	e.pick(ctrl, saveRequest("New File", root, known.DefaultFile), func(path string) (func(), error) {
+		return func() {
+			e.openedSource = true
+			if e.mode == explorerModeNewFile {
+				e.ClosePrompt()
+			}
+		}, ctrl.CreateFileAt(path, tpl)
+	})
 }
 
-// RequestRename opens the Rename prompt for the active file, or explains
-// inline that a workspace file must be open.
-func (e *ExplorerPanel) RequestRename(snap app.StateSnapshot) {
-	if snap.ActiveRelPath == "" {
+// RequestRename asks for the active file's new name or place in the workspace,
+// or explains inline that a workspace file must be open.
+func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, snap app.StateSnapshot) {
+	root, from := snap.WorkspaceRoot, snap.ActiveRelPath
+	if from == "" {
 		e.activeTab = explorerTabFiles
 		e.inlineErr = "Open a workspace file to rename."
 		return
 	}
-	e.OpenRenamePrompt(snap.ActiveRelPath)
+	e.pick(ctrl, saveRequest("Rename "+filepath.Base(from), root, from), func(path string) (func(), error) {
+		if ctrl.Snapshot().WorkspaceRoot != root {
+			return nil, errFolderChanged
+		}
+		to, ok := workspace.RelInside(root, path)
+		if !ok {
+			return nil, errors.New("a renamed file must stay in the open folder; use Save As to write it elsewhere")
+		}
+		return nil, ctrl.RenameFile(from, to)
+	})
 }
 
 // Refresh rescans the workspace tree, or explains inline that a folder must
@@ -619,143 +598,60 @@ func (e *ExplorerPanel) Refresh(ctrl *app.Controller, snap app.StateSnapshot) {
 	}
 }
 
-func (e *ExplorerPanel) submitPrompt(ctrl *app.Controller, value string) {
-	switch e.mode {
-	case explorerModeOpenFolder:
-		if value == "" {
-			e.inlineErr = "Enter a folder path."
-			return
-		}
-		e.returnTab = explorerTabFiles // shows the new folder
-		e.ClosePrompt()
-		if ctrl != nil {
-			ctrl.OpenFolder(value)
-		}
-	case explorerModeOpenBinary:
-		if value == "" {
-			e.inlineErr = "Enter a file path."
-			return
-		}
-		e.ClosePrompt()
-		if ctrl != nil {
-			ctrl.OpenBinary(value)
-		}
-	case explorerModeNewFile:
-		if value == "" {
-			e.inlineErr = "Enter a relative file path."
-			return
-		}
-		if ctrl == nil {
-			return
-		}
-		if err := ctrl.CreateFile(value, e.selectedTemplateID()); err != nil {
-			e.inlineErr = err.Error()
-			return
-		}
-		e.openedSource = true
-		e.ClosePrompt()
-	case explorerModeRename:
-		if value == "" {
-			e.inlineErr = "Enter a new relative file path."
-			return
-		}
-		if ctrl == nil {
-			return
-		}
-		if err := ctrl.RenameFile(e.renameFrom, value); err != nil {
-			e.inlineErr = err.Error()
-			return
-		}
-		e.ClosePrompt()
-	case explorerModeRenameSymbol:
-		if ctrl == nil {
-			return
-		}
-		if err := ctrl.RenameSymbol(e.symbolDoc, e.symbolOff, value); err != nil {
-			e.inlineErr = err.Error()
-			return
-		}
-		e.ClosePrompt()
-	case explorerModeSaveAs:
-		if value == "" {
-			e.inlineErr = "Enter a relative file path."
-			return
-		}
-		if ctrl == nil {
-			return
-		}
-		if err := ctrl.SaveAs(e.saveAsID, value); err != nil {
-			e.inlineErr = err.Error()
-			return
-		}
-		e.ClosePrompt()
-	}
-}
-
-// startAsyncBrowse runs picker in the background and opens what it returns, as a
-// binary or as the workspace folder. It does nothing while another dialog is open.
-func (e *ExplorerPanel) startAsyncBrowse(ctrl *app.Controller, binary bool, picker func(context.Context) (string, error)) {
-	if !e.pickerBusy.CompareAndSwap(false, true) {
+func (e *ExplorerPanel) submitRenameSymbol(ctrl *app.Controller, name string) {
+	if e.mode != explorerModeRenameSymbol || ctrl == nil {
 		return
 	}
+	if err := ctrl.RenameSymbol(e.symbolDoc, e.symbolOff, name); err != nil {
+		e.inlineErr = err.Error()
+		return
+	}
+	e.ClosePrompt()
+}
+
+// pick shows the system's file dialog in the background and hands the path chosen
+// to use, still off the frame loop. The next frame shows use's error, or runs the
+// function it returns. pick does nothing while another dialog is open.
+func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use func(path string) (done func(), err error)) {
+	e.ensureInit()
+	if ctrl == nil || !e.pickerBusy.CompareAndSwap(false, true) {
+		return
+	}
+	e.inlineErr = ""
 
 	e.asyncMu.Lock()
+	defer e.asyncMu.Unlock()
 	if e.asyncClosed {
-		e.asyncMu.Unlock()
 		e.pickerBusy.Store(false)
 		return
 	}
-	baseCtx := e.baseCtx
+	baseCtx, dialog := e.baseCtx, e.dialog
 	e.wg.Go(func() {
-		released := false
-		releaseBusy := func() {
-			if !released {
-				released = true
-				e.pickerBusy.Store(false)
-			}
-		}
-		defer releaseBusy()
-
+		defer e.pickerBusy.Store(false)
 		ctx, cancel := context.WithTimeout(baseCtx, nativePickerTimeout)
 		defer cancel()
 
-		path, err := picker(ctx)
-
-		res := explorerPickerResult{binary: binary}
-		switch {
-		case err != nil:
-			res.err = err
-		case strings.TrimSpace(path) == "":
-			res.err = errPickerCanceled
-		default:
-			res.path = path
+		path, err := dialog(ctx, req)
+		if errors.Is(err, filedialog.ErrCanceled) || baseCtx.Err() != nil {
+			return
+		}
+		var res explorerPickerResult
+		if err != nil {
+			res.err = fmt.Errorf("file dialog: %w", err)
+		} else {
+			res.done, res.err = use(path)
 		}
 
 		e.asyncMu.Lock()
-		closed := e.asyncClosed
-		if !closed {
+		if !e.asyncClosed {
 			e.asyncResult = &res
 		}
 		e.asyncMu.Unlock()
-
-		releaseBusy()
-
-		if closed || ctrl == nil {
-			return
-		}
 		if res.err != nil {
-			if !errors.Is(res.err, errPickerCanceled) && !errors.Is(res.err, context.Canceled) {
-				ctrl.AppendLog(fmt.Sprintf("[workspace] file dialog: %v", res.err))
-			}
-			return
+			ctrl.AppendLog(fmt.Sprintf("[workspace] %v", res.err))
 		}
-		if binary {
-			ctrl.OpenBinary(res.path)
-			return
-		}
-		ctrl.OpenFolder(res.path)
+		ctrl.Redraw()
 	})
-	e.asyncMu.Unlock()
 }
 
 func (e *ExplorerPanel) syncAndHandleRows(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
@@ -858,19 +754,14 @@ func (e *ExplorerPanel) layoutHeader(gtx layout.Context, th *uitheme.ResolvedThe
 
 func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
-	hasWorkspace := snap.WorkspaceRoot != ""
 	hasActiveFile := snap.ActiveRelPath != ""
 
-	newFileAccent := p.TextMuted
-	if hasWorkspace {
-		newFileAccent = p.Success
-	}
 	renameAccent := p.TextMuted
 	if hasActiveFile {
 		renameAccent = p.Accent
 	}
 	refreshAccent := p.TextMuted
-	if hasWorkspace {
+	if snap.WorkspaceRoot != "" {
 		refreshAccent = p.Text
 	}
 
@@ -883,15 +774,16 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						button := func(btn *widget.Clickable, label string, accent color.NRGBA, mode explorerMode) layout.Widget {
+						button := func(btn *widget.Clickable, label string, accent color.NRGBA, active bool) layout.Widget {
 							return func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, accent, e.mode == mode)
+								return components.CompactButton(gtx, th, config.SectionWorkspace, btn, label, accent, active)
 							}
 						}
 						return components.Flow(gtx, 4,
-							button(&e.btnOpen, "Open", p.Accent, explorerModeOpenFolder),
-							button(&e.btnNewFile, "+File", newFileAccent, explorerModeNewFile),
-							button(&e.btnRename, "Rename", renameAccent, explorerModeRename))
+							button(&e.btnOpen, "Open Folder", p.Accent, false),
+							button(&e.btnOpenFile, "Open File", p.Accent, false),
+							button(&e.btnNewFile, "+File", p.Success, e.mode == explorerModeNewFile),
+							button(&e.btnRename, "Rename", renameAccent, false))
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)
@@ -905,32 +797,14 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
 	p := th.Palette
 
-	var heading, hint, submitLabel string
+	var heading, submitLabel string
 	switch e.mode {
-	case explorerModeOpenFolder:
-		heading = "Open Folder"
-		hint = "/path/to/folder"
-		submitLabel = "Go"
-	case explorerModeOpenBinary:
-		heading = "Open Binary"
-		hint = "/path/to/binary"
-		submitLabel = "Open"
 	case explorerModeNewFile:
 		heading = "New File"
-		hint = "src/helper.s"
-		submitLabel = "Create"
-	case explorerModeRename:
-		heading = "Rename " + e.renameFrom
-		hint = "new/path.s"
-		submitLabel = "Rename"
+		submitLabel = "Choose Location…"
 	case explorerModeRenameSymbol:
 		heading = "Rename symbol " + e.symbolName
-		hint = "new_name"
 		submitLabel = "Rename"
-	case explorerModeSaveAs:
-		heading = "Save as"
-		hint = "new/path.s"
-		submitLabel = "Save"
 	default:
 		return layout.Dimensions{}
 	}
@@ -950,16 +824,17 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx = fullWidth(gtx)
-						dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, hint)
-						if e.focusInput && gtx.Enabled() {
-							e.focusInput = false
-							gtx.Execute(key.FocusCmd{Tag: &e.input})
-						}
-						return dims
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
+				}
+				if e.mode == explorerModeRenameSymbol {
+					rows = append(rows,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx = fullWidth(gtx)
+							dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, "new_name")
+							e.takeFocus(gtx, &e.input)
+							return dims
+						}),
+						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
+					)
 				}
 
 				if e.mode == explorerModeNewFile {
@@ -975,20 +850,12 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					btnChildren := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, p.Success, true)
+							dims := components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, p.Success, true)
+							if e.mode == explorerModeNewFile {
+								e.takeFocus(gtx, &e.btnSubmit)
+							}
+							return dims
 						}),
-					}
-					if e.mode == explorerModeOpenFolder {
-						browseLabel := "Browse"
-						if e.pickerBusy.Load() {
-							browseLabel = "Browse…"
-						}
-						btnChildren = append(btnChildren,
-							layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnBrowse, browseLabel, p.Accent, false)
-							}),
-						)
 					}
 					btnChildren = append(btnChildren,
 						layout.Flexed(1, flexSpacer),
@@ -1005,13 +872,21 @@ func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.Resol
 	)
 }
 
+// takeFocus moves the focus to the prompt's first control once it is on screen.
+func (e *ExplorerPanel) takeFocus(gtx layout.Context, tag event.Tag) {
+	if e.focusInput && gtx.Enabled() {
+		e.focusInput = false
+		gtx.Execute(key.FocusCmd{Tag: tag})
+	}
+}
+
 func (e *ExplorerPanel) layoutTreeBody(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	p := th.Palette
 	if snap.FileTree == nil {
 		return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(12), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := th.Label(config.SectionWorkspace, font.Normal, "No folder open. Click Open or launch with ayra-ide <folder>.")
+					l := th.Label(config.SectionWorkspace, font.Normal, "No folder open. Click Open Folder or launch with ayra-ide <folder>.")
 					l.Color = p.TextMuted
 					return l.Layout(gtx)
 				}),
@@ -1173,72 +1048,7 @@ func templateOptions() []explorerTemplateOption {
 }
 
 // runPicker shows the system's file dialog; tests replace it.
-var runPicker = pickNative
-
-func pickFolderNative(ctx context.Context) (string, error) { return runPicker(ctx, "", false) }
-
-func pickFileNative(ctx context.Context, dir string) (string, error) {
-	return runPicker(ctx, dir, true)
-}
-
-// pickNative runs zenity or kdialog directly, without a shell, to choose a file
-// or a folder, starting in dir when it is set.
-func pickNative(ctx context.Context, dir string, file bool) (string, error) {
-	kind := "folder"
-	if file {
-		kind = "file"
-	}
-	var cmd *exec.Cmd
-	for _, tool := range []string{"zenity", "kdialog"} {
-		if bin, err := exec.LookPath(tool); err == nil {
-			cmd = exec.CommandContext(ctx, bin, pickerArgs(tool, dir, file)...)
-			break
-		}
-	}
-	if cmd == nil {
-		return "", fmt.Errorf("no native %[1]s picker found (install zenity or kdialog, or enter a %[1]s path)", kind)
-	}
-
-	out, err := cmd.Output()
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
-		}
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-			return "", errPickerCanceled
-		}
-		return "", fmt.Errorf("%s picker failed: %w", kind, err)
-	}
-
-	path := strings.TrimRight(string(out), "\r\n")
-	if strings.TrimSpace(path) == "" {
-		return "", errPickerCanceled
-	}
-	return path, nil
-}
-
-// pickerArgs returns the arguments that make tool ask for a file or a folder.
-func pickerArgs(tool, dir string, file bool) []string {
-	title := "Open Workspace Folder"
-	if file {
-		title = "Open Binary"
-	}
-	if tool == "kdialog" {
-		mode := "--getexistingdirectory"
-		if file {
-			mode = "--getopenfilename"
-		}
-		return []string{"--title", title, mode, cmp.Or(dir, ".")}
-	}
-	args := []string{"--file-selection", "--title=" + title}
-	if !file {
-		args = append(args, "--directory")
-	}
-	if dir != "" {
-		args = append(args, "--filename="+strings.TrimRight(dir, "/")+"/") // the slash opens it instead of selecting it
-	}
-	return args
-}
+var runPicker = filedialog.Pick
 
 func fillMinRect(gtx layout.Context, c color.NRGBA) layout.Dimensions {
 	sz := gtx.Constraints.Min

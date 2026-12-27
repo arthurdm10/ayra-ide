@@ -85,21 +85,20 @@ func (c *Controller) SetAssembler(kind toolchain.Kind) bool {
 // the folder is not opened; the request is held as Snapshot().Unsaved until
 // ResolveUnsaved decides it.
 func (c *Controller) OpenFolder(dir string) {
-	c.openFolder(dir, false)
+	if trimmed := strings.TrimSpace(dir); trimmed != "" {
+		c.openFolder(pendingAction{kind: pendingOpenFolder, arg: trimmed}, false)
+	}
 }
 
-func (c *Controller) openFolder(dir string, force bool) {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return
-	}
+// openFolder runs p, a pendingOpenFolder action.
+func (c *Controller) openFolder(p pendingAction, force bool) {
 
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return
 	}
-	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: trimmed}) {
+	if !force && c.holdIfDirtyLocked(p) {
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -110,7 +109,7 @@ func (c *Controller) openFolder(dir string, force bool) {
 	asmList := slices.Clone(c.assemblerList)
 
 	c.wg.Go(func() {
-		c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, force)
+		c.loadFolderAsync(gen, p, curAsm, asmList, force)
 	})
 	c.mu.Unlock()
 }
@@ -159,7 +158,7 @@ func (c *Controller) closeFolder(force bool) {
 
 // OpenPath asynchronously inspects path: directories are opened via folder
 // scan, and regular files open their parent directory as the workspace while
-// opening and focusing that file. An ELF file goes to OpenBinary instead and
+// opening and focusing that file, unless it is in the open folder already. An ELF file goes to OpenBinary instead and
 // opens no folder. Blank paths or calls after Close are ignored.
 func (c *Controller) OpenPath(path string) {
 	trimmed := strings.TrimSpace(path)
@@ -174,6 +173,7 @@ func (c *Controller) OpenPath(path string) {
 	}
 	c.wsGen++
 	gen := c.wsGen
+	root := c.ws.Root()
 	curAsm := c.currentAssemblerLocked()
 	asmList := slices.Clone(c.assemblerList)
 
@@ -189,7 +189,7 @@ func (c *Controller) OpenPath(path string) {
 			return
 		}
 		if info.IsDir() {
-			c.loadFolderAsync(gen, trimmed, "", curAsm, asmList, false)
+			c.loadFolderAsync(gen, pendingAction{kind: pendingOpenFolder, arg: trimmed}, curAsm, asmList, false)
 			return
 		}
 		if !info.Mode().IsRegular() {
@@ -212,7 +212,13 @@ func (c *Controller) OpenPath(path string) {
 			c.OpenBinary(absPath)
 			return
 		}
-		c.loadFolderAsync(gen, filepath.Dir(absPath), filepath.Base(absPath), curAsm, asmList, false)
+		if rel, ok := workspace.RelInside(root, absPath); ok {
+			if err := c.OpenFile(rel); err != nil {
+				c.AppendLog(fmt.Sprintf("[workspace] failed to open file: %v", err))
+			}
+			return
+		}
+		c.loadFolderAsync(gen, openFileAction(absPath), curAsm, asmList, false)
 	})
 	c.mu.Unlock()
 }
@@ -508,16 +514,75 @@ func (c *Controller) NewScratchTab(templateID string) workspace.Document {
 	return doc
 }
 
+func templateSource(templateID string) string {
+	tpl, _ := toolchain.TemplateByID(strings.TrimSpace(templateID))
+	return tpl.Source
+}
+
+// openFileAction opens the folder of the file at path, and the file in it.
+func openFileAction(path string) pendingAction {
+	return pendingAction{kind: pendingOpenFolder, arg: filepath.Dir(path), focus: filepath.Base(path)}
+}
+
+// CreateFileAt is CreateFile for the absolute path the user chose. A file outside
+// the open folder is written, and its folder opened as OpenFolder does.
+func (c *Controller) CreateFileAt(path, templateID string) error {
+	root, err := c.openRoot()
+	if err != nil {
+		return err
+	}
+	if rel, ok := workspace.RelInside(root, path); ok {
+		return c.CreateFile(rel, templateID)
+	}
+	if err := workspace.WriteFile(path, templateSource(templateID)); err != nil {
+		return err
+	}
+	c.AppendLog(fmt.Sprintf("[workspace] created %s", path))
+	c.openFolder(openFileAction(path), false)
+	return nil
+}
+
+// SaveAsFile is SaveAs for the absolute path the user chose. A file outside the
+// open folder is written, and its folder opened as OpenFolder does; if the user
+// then keeps the current folder, the tab stays as it was and the file is a copy.
+func (c *Controller) SaveAsFile(id, path string) error {
+	root, err := c.openRoot()
+	if err != nil {
+		return err
+	}
+	if rel, ok := workspace.RelInside(root, path); ok {
+		return c.SaveAs(id, rel)
+	}
+	c.mu.Lock()
+	doc, ok := c.ws.DocumentByID(id)
+	c.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("save as %q: %w", path, workspace.ErrDocumentNotFound)
+	}
+	if err := workspace.WriteFile(path, doc.Content); err != nil {
+		return err
+	}
+	c.AppendLog(fmt.Sprintf("[workspace] saved %s as %s", doc.Title, path))
+	p := openFileAction(path)
+	p.savedID, p.savedContent = id, doc.Content
+	c.openFolder(p, false)
+	return nil
+}
+
+func (c *Controller) openRoot() (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return "", errControllerClosed
+	}
+	return c.ws.Root(), nil
+}
+
 // CreateFile creates a new workspace file at relPath, optionally seeded with
 // the built-in template matching templateID, activates its tab, bumps
 // DocVersion, persists session state, and logs the creation.
 func (c *Controller) CreateFile(relPath, templateID string) error {
-	content := ""
-	if id := strings.TrimSpace(templateID); id != "" {
-		if tpl, ok := toolchain.TemplateByID(id); ok {
-			content = tpl.Source
-		}
-	}
+	content := templateSource(templateID)
 
 	c.mu.Lock()
 	if c.closed {
@@ -604,7 +669,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	return nil
 }
 
-// SaveAs writes open tab id atomically to a new workspace-relative file at
+// SaveAs writes open tab id atomically to the workspace-relative file at
 // relPath, retargets breakpoints, debug-session state, and diagnostics to the
 // new document ID, persists the session, and logs the save.
 func (c *Controller) SaveAs(id, relPath string) error {
@@ -818,8 +883,8 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 // loadFolderAsync scans dir and swaps it in as the workspace. Unless force is
 // set, the swap is held as an UnsavedPrompt when a tab became dirty while the
 // scan was running, since replacing the workspace drops every open tab.
-func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm toolchain.Kind, asmList []toolchain.Kind, force bool) {
-	scan, warnings, err := workspace.ScanFolder(dir)
+func (c *Controller) loadFolderAsync(gen uint64, p pendingAction, curAsm toolchain.Kind, asmList []toolchain.Kind, force bool) {
+	scan, warnings, err := workspace.ScanFolder(p.arg)
 	if err != nil {
 		if c.setStatusIfWSGen(gen, statusErr, "Failed to open folder") {
 			c.AppendLog(fmt.Sprintf("[workspace] failed to open folder: %v", err))
@@ -833,7 +898,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 	targetAsm := resolveTargetAssembler(curAsm, asmList, scan.Project.Assembler)
 	mgr := workspace.NewManager()
 	mgr.ApplyFolderScan(scan)
-	warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, focusRel, targetAsm)...)
+	warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, p.focus, targetAsm)...)
 
 	diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 	wsName := mgr.Name()
@@ -842,7 +907,7 @@ func (c *Controller) loadFolderAsync(gen uint64, dir, focusRel string, curAsm to
 		c.mu.Unlock()
 		return
 	}
-	if !force && c.holdIfDirtyLocked(pendingAction{kind: pendingOpenFolder, arg: dir}) {
+	if !force && c.holdIfDirtyLocked(p) {
 		c.mu.Unlock()
 		c.notify()
 		return

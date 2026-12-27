@@ -86,6 +86,7 @@ const (
 	CmdConsoleClear     CommandID = "console.clear"
 	CmdConsoleGDBMode   CommandID = "console.toggleGdb"
 	CmdOpenFolder       CommandID = "workspace.openFolder"
+	CmdOpenFile         CommandID = "workspace.openFile"
 	CmdCloseFolder      CommandID = "workspace.closeFolder"
 	CmdNewFile          CommandID = "workspace.newFile"
 	CmdRenameFile       CommandID = "workspace.rename"
@@ -196,6 +197,7 @@ var commands = []Command{
 	{CmdConsoleClear, "Clear Console", ""},
 	{CmdConsoleGDBMode, "Toggle GDB Console Mode", ""},
 	{CmdOpenFolder, "Open Folder…", ""},
+	{CmdOpenFile, "Open File…", "Ctrl+O"},
 	{CmdCloseFolder, "Close Folder", ""},
 	{CmdNewFile, "New File…", ""},
 	{CmdRenameFile, "Rename File…", ""},

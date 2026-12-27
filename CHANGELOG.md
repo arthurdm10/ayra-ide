@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Open File…** (`Ctrl+O`) opens a file from anywhere, and new tabs can be saved with no folder open. A file outside the open folder opens its own folder.
 - The Memory view marks the bytes that changed since the previous stop.
 - Arrows at the ends of the inspector's tab strip show that more tabs exist, and scroll to them.
 - **Keybindings** tab in Settings: search the commands and record a new shortcut for any of them, with a question before a key is taken from another command. Custom shortcuts are saved in `keybindings` in `config.json`. See [docs/shortcuts.md](docs/shortcuts.md#changing-a-shortcut).
@@ -118,6 +119,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Open Folder, New File, Rename File, Save As and Open Binary ask for files and folders with the system's file dialog; the fields for typing a path are gone. The dialog is the one of your desktop (XDG portal), or `zenity` or `kdialog` where there is no portal. Save As, New File and Rename can now replace a file, once the dialog has confirmed it.
 - **New Scratch Tab** (`Ctrl+N`) opens a blank tab without a name, instead of a copy of the starter program called `main.s`. Saving it asks for a name.
 - Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.
 - **Stop** follows **Continue** in the debug toolbar, and Continue is the highlighted button while a program is paused.

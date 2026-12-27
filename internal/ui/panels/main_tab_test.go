@@ -1,7 +1,6 @@
 package panels
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -380,10 +380,12 @@ func TestNewTabHasNoNameOrText(t *testing.T) {
 	assert.Empty(t, ts.shell.editor.Text())
 	assert.Contains(t, labels(&ts.router), "Untitled")
 
+	asked := answerDialog(ts.shell.explorer, "", filedialog.ErrCanceled)
 	ts.press("S", key.ModCtrl)
 	ts.settle()
-	require.Equal(t, explorerModeSaveAs, ts.shell.explorer.mode, "Ctrl+S asks for a name")
-	assert.Empty(t, ts.shell.explorer.input.Text(), "suggested name")
+	req := <-asked
+	assert.Equal(t, filedialog.SaveFile, req.Mode, "Ctrl+S asks for a name")
+	assert.Empty(t, req.Name, "suggested name")
 }
 
 func TestSourceComesToFront(t *testing.T) {
@@ -396,10 +398,13 @@ func TestSourceComesToFront(t *testing.T) {
 		"new scratchpad":         func(_ *testing.T, ts *testShell) { ts.command(app.CmdNewScratchpad) },
 		"location, active file":  func(_ *testing.T, ts *testShell) { ts.ctrl.RevealLocation("a.s", 3, 1) },
 		"location, another file": func(_ *testing.T, ts *testShell) { ts.ctrl.RevealLocation("b.s", 3, 1) },
-		"new file": func(_ *testing.T, ts *testShell) {
+		"new file": func(t *testing.T, ts *testShell) {
 			e := ts.shell.explorer
-			e.RequestNewFile(ts.ctrl.Snapshot())
-			e.submitPrompt(ts.ctrl, "c.s")
+			root := ts.ctrl.Snapshot().WorkspaceRoot
+			answerDialog(e, filepath.Join(root, "c.s"), nil)
+			e.OpenNewFilePrompt()
+			e.createFile(ts.ctrl, root)
+			waitDialog(t, e)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -773,7 +778,7 @@ func TestOpenBinaryButton(t *testing.T) {
 	for _, inMain := range []bool{false, true} {
 		for held := range 4 { // frames between press and release
 			ts := newTestShell(t, nil)
-			ts.shell.explorer.pickFile = func(context.Context, string) (string, error) { return exe, nil }
+			answerDialog(ts.shell.explorer, exe, nil)
 			ts.shell.activeInspectorTab = inspectorTabDisasm
 			if inMain {
 				ts.command(app.CmdToggleDisasmMain)
@@ -787,7 +792,6 @@ func TestOpenBinaryButton(t *testing.T) {
 				return a.Opened && a.Path == exe && a.Listing != nil
 			})
 			ts.settle()
-			assert.Equal(t, explorerModeNone, ts.shell.explorer.mode, "main %v, held %d: mode", inMain, held)
 			assert.True(t, ts.shell.disasmVisible(), "main %v, held %d: disassembly visible", inMain, held)
 			assert.True(t, ts.focused(ts.shell.disasmTag()), "main %v, held %d: disassembly focused", inMain, held)
 		}
@@ -822,27 +826,19 @@ func TestOpenBinaryButtonBesideBuild(t *testing.T) {
 }
 
 func TestOpenBinaryPickerOutcomes(t *testing.T) {
-	for name, c := range map[string]struct {
-		err  error
-		mode explorerMode
-	}{
-		"canceled":  {errPickerCanceled, explorerModeNone},
-		"no dialog": {errors.New("no dialog program"), explorerModeOpenBinary},
-	} {
+	for name, err := range map[string]error{"canceled": filedialog.ErrCanceled, "no dialog": errors.New("no dialog program")} {
 		for held := range 4 {
 			ts := newTestShell(t, nil)
-			ts.shell.explorer.pickFile = func(context.Context, string) (string, error) { return "", c.err }
+			answerDialog(ts.shell.explorer, "", err)
 			ts.shell.activeInspectorTab = inspectorTabDisasm
 			ts.settle()
 			ts.heldFrames = held
 			ts.clickLabel("Open Binary…", 0)
-			waitUntilTrue(t, "dialog over", func() bool { return !ts.shell.explorer.pickerBusy.Load() })
+			waitDialog(t, ts.shell.explorer)
 			ts.settle()
 			e := ts.shell.explorer
-			asking := c.mode != explorerModeNone
-			assert.Equal(t, c.mode, e.mode, "%s, held %d: mode", name, held)
-			assert.Equal(t, asking, ts.focused(&e.input), "%s, held %d: path field focused", name, held)
-			assert.Equal(t, asking, e.inlineErr != "", "%s, held %d: error %q", name, held, e.inlineErr)
+			assert.Equal(t, explorerModeNone, e.mode, "%s, held %d: mode", name, held)
+			assert.Equal(t, name == "no dialog", e.inlineErr != "", "%s, held %d: error %q", name, held, e.inlineErr)
 		}
 	}
 }
@@ -853,29 +849,7 @@ func TestOpenBinaryPickerStartsInWorkspace(t *testing.T) {
 	root := t.TempDir()
 	ts.ctrl.OpenFolder(root)
 	waitUntilTrue(t, "folder open", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
-	got := make(chan string, 1)
-	ts.shell.explorer.pickFile = func(_ context.Context, dir string) (string, error) {
-		got <- dir
-		return "", errPickerCanceled
-	}
+	asked := answerDialog(ts.shell.explorer, "", filedialog.ErrCanceled)
 	ts.command(app.CmdOpenBinary)
-	dir := <-got
-	require.Equal(t, ts.ctrl.Snapshot().WorkspaceRoot, dir, "starts in %q, want %q", dir, root)
-}
-
-func TestPickerArgs(t *testing.T) {
-	for _, c := range []struct {
-		tool, dir string
-		file      bool
-		want      []string
-	}{
-		{"zenity", "", false, []string{"--file-selection", "--title=Open Workspace Folder", "--directory"}},
-		{"zenity", "", true, []string{"--file-selection", "--title=Open Binary"}},
-		{"zenity", "/w", true, []string{"--file-selection", "--title=Open Binary", "--filename=/w/"}},
-		{"kdialog", "", false, []string{"--title", "Open Workspace Folder", "--getexistingdirectory", "."}},
-		{"kdialog", "/w", true, []string{"--title", "Open Binary", "--getopenfilename", "/w"}},
-	} {
-		got := pickerArgs(c.tool, c.dir, c.file)
-		assert.True(t, slices.Equal(got, c.want), "%s %q file %v: %q, want %q", c.tool, c.dir, c.file, got, c.want)
-	}
+	require.Equal(t, ts.ctrl.Snapshot().WorkspaceRoot, (<-asked).Dir)
 }
