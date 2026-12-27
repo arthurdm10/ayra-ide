@@ -25,7 +25,7 @@ type VSCodeTheme struct {
 	Editors  []string // where it was found; empty for a file the user opened
 	InUse    []string // editors that currently use it
 	Original Palette
-	Issues   []string // ContrastIssues of Original
+	Issues   []string // colors that are hard to read: those that Improved changes, and Unfixed
 	Improved Palette
 	Unfixed  []string // ContrastIssues of Improved
 	Replaces string   // name of the saved theme that importing it overwrites, or ""
@@ -94,9 +94,13 @@ func ScanVSCodeThemes(ctx context.Context, editors []VSCodeEditor) (themes []VSC
 }
 
 // OpenVSCodeTheme converts the theme file at path, which may include files from
-// its own folder.
+// its own folder. For a symlink that is the folder of the file it points to.
 func OpenVSCodeTheme(path string) (VSCodeTheme, error) {
-	dir, file := filepath.Split(filepath.Clean(path))
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return VSCodeTheme{}, err
+	}
+	dir, file := filepath.Split(resolved)
 	root, err := os.OpenRoot(cmp.Or(dir, "."))
 	if err != nil {
 		return VSCodeTheme{}, fmt.Errorf("open theme folder: %w", err)
@@ -107,15 +111,21 @@ func OpenVSCodeTheme(path string) (VSCodeTheme, error) {
 	if err != nil {
 		return VSCodeTheme{}, err
 	}
-	stem := strings.TrimSuffix(strings.TrimSuffix(file, filepath.Ext(file)), "-color-theme")
+	base := filepath.Base(path)
+	stem := strings.TrimSuffix(strings.TrimSuffix(base, filepath.Ext(base)), "-color-theme")
 	th := VSCodeTheme{Name: cmp.Or(strings.TrimSpace(f.name), stem), Original: convertVSCodeTheme(f, "")}
 	th.checkContrast()
 	return th, nil
 }
 
 func (th *VSCodeTheme) checkContrast() {
-	th.Issues = ContrastIssues(th.Original)
 	th.Improved, th.Unfixed = ImproveContrast(th.Original)
+	th.Issues = nil
+	for _, key := range paletteKeys {
+		if th.Original.TokenHex(key) != th.Improved.TokenHex(key) || slices.Contains(th.Unfixed, key) {
+			th.Issues = append(th.Issues, key)
+		}
+	}
 }
 
 // currentVSCodeTheme returns the theme chosen in a settings.json, or "".

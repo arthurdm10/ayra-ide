@@ -178,7 +178,7 @@ func readVSCodeThemeDepth(root *os.Root, name string, depth int) (vscodeThemeFil
 // can also name a .tmTheme file, which is not supported.
 func parseTokenRules(value jsontext.Value) []vscodeTokenRule {
 	var entries []jsontext.Value
-	if value.Kind() != '[' || json.Unmarshal(value, &entries) != nil {
+	if value.Kind() != '[' || unmarshalJSONC(value, &entries) != nil {
 		return nil
 	}
 	var rules []vscodeTokenRule

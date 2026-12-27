@@ -155,6 +155,11 @@ func TestOpenVSCodeTheme(t *testing.T) {
 		assert.Equal(t, file == "plain.json", th.Original.Dark, file)
 		assert.Empty(t, th.Editors)
 	}
+	link := filepath.Join(t.TempDir(), "linked.json")
+	require.NoError(t, os.Symlink(filepath.Join(dir, "night-color-theme.json"), link))
+	th, err := OpenVSCodeTheme(link)
+	require.NoError(t, err, "a symlink from a dotfiles setup")
+	assert.Equal(t, "linked", th.Name)
 	for _, file := range []string{"missing.json", "settings-not-a-theme.txt", ""} {
 		_, err := OpenVSCodeTheme(filepath.Join(dir, file))
 		assert.Error(t, err, file)

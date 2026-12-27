@@ -218,7 +218,6 @@ func TestThemeImportNothingInstalled(t *testing.T) {
 func TestThemeImportKeyboardOnly(t *testing.T) {
 	ts := importShell(t, nil)
 	d := ts.openImport()
-	require.True(t, d.theme.Focused(ts.router.Source()), "the theme list has the focus first")
 	for i, btn := range []any{&d.btnOpenFile, &d.btnImprove, &d.btnCancel, &d.btnImport} {
 		ts.router.MoveFocus(key.FocusForward) // what the window does on Tab
 		ts.settle()
@@ -304,6 +303,65 @@ func TestThemeImportOpenFileWithoutDialog(t *testing.T) {
 	ts.clickLabel("Open", 0)
 	ts.waitImport()
 	assert.Contains(t, labels(&ts.router), "From File")
+
+	d.path.SetText(path + "x")
+	ts.clickLabel("Open", 0)
+	ts.waitImport()
+	l := labels(&ts.router)
+	assert.Contains(t, fmt.Sprint(l), "Could not open the theme")
+	assert.Contains(t, l, "Open", "the field stays, to correct the path")
+}
+
+// draw lays out only the dialog, for a made-up state.
+func (ts *testShell) draw(d *themeImportDialog, st app.ThemeImportState) {
+	for range 2 {
+		ts.ops.Reset()
+		d.Layout(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h), ts.shell.th, app.StateSnapshot{ThemeImport: st})
+		ts.router.Frame(&ts.ops)
+	}
+}
+
+func TestThemeImportFocusWaitsForScan(t *testing.T) {
+	ts := newTestShellWithThemes(t, t.TempDir(), nil)
+	d := &themeImportDialog{open: true}
+	ts.draw(d, app.ThemeImportState{Busy: true, Opened: -1, Version: 1})
+	ts.draw(d, app.ThemeImportState{Themes: []config.VSCodeTheme{{Name: "A"}}, Opened: -1, Version: 2})
+	assert.True(t, d.theme.Focused(ts.router.Source()), "the theme list")
+
+	d = &themeImportDialog{open: true}
+	ts.draw(d, app.ThemeImportState{Busy: true, Opened: -1, Version: 1})
+	ts.draw(d, app.ThemeImportState{Opened: -1, Version: 2})
+	assert.True(t, ts.focused(&d.btnOpenFile), "Open file… when nothing is installed")
+}
+
+func TestThemeImportMinimumWindow(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2, 2.5} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			ts := importShell(t, func(c *config.Config) {
+				c.Accessibility.UIScale = scale
+				c.Accessibility.HighContrast = true
+			})
+			ts.w, ts.h = 860, 540
+			d := ts.openImport()
+			assert.Contains(t, fmt.Sprint(labels(&ts.router)), "High Contrast Mode is on")
+			reached := false
+			for range 8 {
+				ts.router.MoveFocus(key.FocusForward)
+				ts.settle()
+				reached = reached || ts.focused(&d.btnImprove)
+			}
+			assert.True(t, reached, "Tab does not reach Improve contrast")
+
+			d.pickedFile(ts.ctrl, d.session, "", errors.New("file dialog: no system file dialog: install one"))
+			ts.settle()
+			assert.Contains(t, labels(&ts.router), "Open")
+			window := image.Rect(0, 0, ts.w, ts.h)
+			for _, label := range []string{"Cancel", "Import", "OFF"} {
+				b := ts.lastBounds(label)
+				assert.True(t, b.In(window) && b.Dx() > 15 && b.Dy() > 10, "%s at %v", label, b)
+			}
+		})
+	}
 }
 
 func TestThemeImportLateFileIsIgnored(t *testing.T) {

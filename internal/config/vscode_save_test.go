@@ -42,6 +42,8 @@ func TestSaveVSCodeThemeRoundTrip(t *testing.T) {
 		assert.Equal(t, name, SavedThemeName(id, dir))
 	}
 	assert.Empty(t, SavedThemeName("vscode-other", dir))
+	addFiles(t, dir, map[string]string{"vscode-broken.json": "{ edited by hand"})
+	assert.Equal(t, "vscode-broken", SavedThemeName("vscode-broken", dir), "importing would overwrite it")
 	assert.Empty(t, SavedThemeName("vscode-other", ""))
 }
 

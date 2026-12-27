@@ -95,6 +95,19 @@ func TestReadVSCodeThemeScopes(t *testing.T) {
 	}, f.rules)
 }
 
+func TestReadVSCodeThemeSloppyRules(t *testing.T) {
+	t.Parallel()
+	for name, settings := range map[string]string{
+		"duplicate key": `"fontStyle": "", "fontStyle": "bold", "foreground": "#1"`,
+		"invalid UTF-8": "\"fontStyle\": \"\xff\", \"foreground\": \"#1\"",
+	} {
+		dir := writeFiles(t, map[string]string{"t.json": `{"tokenColors": [{"scope": "a", "settings": {` + settings + `}}]}`})
+		f, err := readTheme(t, dir, "t.json")
+		require.NoError(t, err, name)
+		assert.Equal(t, []vscodeTokenRule{{[]string{"a"}, "#1"}}, f.rules, name)
+	}
+}
+
 func TestReadVSCodeThemeInclude(t *testing.T) {
 	t.Parallel()
 	dir := writeFiles(t, map[string]string{

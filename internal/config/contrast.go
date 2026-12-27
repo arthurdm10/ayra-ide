@@ -124,16 +124,21 @@ func flattenLayers(p *Palette, layers []string) color.NRGBA {
 }
 
 // culprit returns the palette key to change so that r passes on layers: the top
-// tint when the color is readable without it, else the color itself. It returns
-// "" when r already passes.
+// tint when making it more transparent is enough, else the color itself. It
+// returns "" when r already passes.
 func (r contrastRule) culprit(p *Palette, layers []string) string {
 	fg := *p.tokenPtr(r.key)
 	if contrastRatio(fg, flattenLayers(p, layers)) >= r.min() {
 		return ""
 	}
 	top := len(layers) - 1
-	if top > 0 && layers[top] != tutorialLayer && contrastRatio(fg, flattenLayers(p, layers[:top])) >= r.min() {
-		return layers[top]
+	if top > 0 && layers[top] != tutorialLayer {
+		if tint := *p.tokenPtr(layers[top]); tint.A > minTintAlpha {
+			tint.A = minTintAlpha
+			if contrastRatio(fg, over(tint, flattenLayers(p, layers[:top]))) >= r.min() {
+				return layers[top]
+			}
+		}
 	}
 	return r.key
 }
@@ -187,11 +192,8 @@ func fadeTint(p *Palette, r contrastRule, layers []string) {
 		if key == "" || key == r.key {
 			return
 		}
-		tint := p.tokenPtr(key)
-		if tint.A <= minTintAlpha {
-			return
-		}
-		tint.A = max(tint.A-tintAlphaStep, minTintAlpha)
+		tint := p.tokenPtr(key) // above minTintAlpha, or culprit would not name it
+		tint.A = max(tint.A, minTintAlpha+tintAlphaStep) - tintAlphaStep
 	}
 }
 

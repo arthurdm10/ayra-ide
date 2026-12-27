@@ -16,6 +16,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -38,7 +39,7 @@ const (
 // dialog holds the choice.
 type themeImportDialog struct {
 	open     bool
-	focused  bool   // the theme list already took the focus
+	focused  bool   // the first control already took the focus
 	session  uint64 // counts openings, to tell a late file dialog from a current one
 	saved    uint64 // ThemeImportState.Saved when opened
 	selected int
@@ -47,7 +48,8 @@ type themeImportDialog struct {
 	scrimTag, panelTag int
 	theme              components.Dropdown
 	btnOpenFile        widget.Clickable
-	path               widget.Editor // shown when the system has no file dialog
+	path               widget.Editor
+	showPath           bool // the system's file dialog failed, so paths are typed
 	btnOpenPath        widget.Clickable
 	btnImprove         widget.Clickable
 	btnCancel          widget.Clickable
@@ -165,7 +167,8 @@ func (d *themeImportDialog) pickedFile(ctrl *app.Controller, session uint64, pat
 	switch {
 	case !d.open || session != d.session:
 	case err != nil:
-		d.pickErr = err.Error()
+		d.pickErr, d.showPath = err.Error(), true
+		d.body.Position = layout.Position{}
 	default:
 		d.pickErr = ""
 		ctrl.OpenVSCodeTheme(path)
@@ -176,9 +179,16 @@ func (d *themeImportDialog) pickedFile(ctrl *app.Controller, session uint64, pat
 func (d *themeImportDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
 	d.sync(snap.ThemeImport)
 	d.syncPreviews(th, snap.ThemeImport)
-	if !d.focused {
+	// A control that is not on screen cannot take the focus, and the list only
+	// appears once the scan is over.
+	switch {
+	case d.focused:
+	case len(d.options) > 0:
 		d.focused = true
 		d.theme.Focus(gtx)
+	case !snap.ThemeImport.Busy:
+		d.focused = true
+		gtx.Execute(key.FocusCmd{Tag: &d.btnOpenFile})
 	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -263,7 +273,7 @@ func (d *themeImportDialog) layoutPanel(gtx layout.Context, th *uitheme.Resolved
 	return layout.Dimensions{Size: sz}
 }
 
-// layoutSource draws the theme list and the ways to open a file.
+// layoutSource draws the theme list and the button that opens a file.
 func (d *themeImportDialog) layoutSource(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
 	p := th.Palette
 	var children []layout.Widget
@@ -275,19 +285,19 @@ func (d *themeImportDialog) layoutSource(gtx layout.Context, th *uitheme.Resolve
 	children = append(children, func(gtx layout.Context) layout.Dimensions {
 		return components.CompactButton(gtx, th, config.SectionMenu, &d.btnOpenFile, "Open file…", p.Accent, false)
 	})
-	if d.pickErr != "" {
-		children = append(children,
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Max.X = min(gtx.Dp(importListWidth), gtx.Constraints.Max.X)
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return components.TextField(gtx, th, config.SectionMenu, &d.path, "Path to a theme .json file")
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, th, config.SectionMenu, &d.btnOpenPath, "Open", p.Accent, false)
-			},
-		)
-	}
 	return components.Flow(gtx, unit.Dp(8), children...)
+}
+
+func (d *themeImportDialog) layoutPath(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return components.TextField(gtx, th, config.SectionMenu, &d.path, "Path to a theme .json file")
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, th, config.SectionMenu, &d.btnOpenPath, "Open", th.Palette.Accent, false)
+		}),
+	)
 }
 
 func (d *themeImportDialog) layoutBody(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
@@ -300,12 +310,22 @@ func (d *themeImportDialog) layoutBody(gtx layout.Context, th *uitheme.ResolvedT
 			})
 		})
 	}
+	if d.showPath {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions { return d.layoutPath(gtx, th) })
+	}
 	for _, msg := range []string{d.pickErr, st.Err} {
 		if msg != "" {
 			text(msg, p.Danger)
 		}
 	}
 	t, ok := d.current(st)
+	// Above the previews, which can fill a small window.
+	if ok && snap.Config.Accessibility.HighContrast {
+		text("High Contrast Mode is on, so this theme will not show until you turn it off.", p.Warning)
+	}
+	if ok && len(snap.Config.ThemeOverrides) > 0 {
+		text("Your custom colors still apply on top of this theme.", p.Warning)
+	}
 	switch {
 	case ok:
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -316,7 +336,6 @@ func (d *themeImportDialog) layoutBody(gtx layout.Context, th *uitheme.ResolvedT
 			break
 		}
 		text("Hard to read: "+tokenNames(t.Issues), p.Text)
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions { return d.layoutImprove(gtx, th) })
 		if d.improve && len(t.Unfixed) > 0 {
 			text("Still hard to read: "+tokenNames(t.Unfixed), p.Warning)
 		}
@@ -324,12 +343,6 @@ func (d *themeImportDialog) layoutBody(gtx layout.Context, th *uitheme.ResolvedT
 		text("Looking for themes…", p.TextMuted)
 	default:
 		text("No VS Code themes found. Open a theme file instead.", p.Text)
-	}
-	if ok && snap.Config.Accessibility.HighContrast {
-		text("High Contrast Mode is on, so this theme will not show until you turn it off.", p.Warning)
-	}
-	if ok && len(snap.Config.ThemeOverrides) > 0 {
-		text("Your custom colors still apply on top of this theme.", p.Warning)
 	}
 	switch st.Skipped {
 	case 0:
@@ -345,27 +358,33 @@ func (d *themeImportDialog) layoutBody(gtx layout.Context, th *uitheme.ResolvedT
 	})
 }
 
+// layoutImprove draws the contrast switch. The label gives way in a narrow
+// window, never the button.
 func (d *themeImportDialog) layoutImprove(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
 	label, accent := "OFF", th.Palette.TextMuted
 	if d.improve {
 		label, accent = "ON", th.Palette.Success
 	}
-	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.Flow(gtx, unit.Dp(8),
-			func(gtx layout.Context) layout.Dimensions {
-				return importText(gtx, th, font.SemiBold, "Improve contrast", th.Palette.Text)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, th, config.SectionMenu, &d.btnImprove, label, accent, d.improve)
-			},
-		)
-	})
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, th, config.SectionMenu, &d.btnImprove, label, accent, d.improve)
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		layout.Flexed(1, previewLabel(th, config.SectionMenu, "Improve contrast", th.Palette.Text, font.SemiBold)),
+	)
 }
 
+// layoutButtons draws the row that stays in view whatever the body holds.
 func (d *themeImportDialog) layoutButtons(gtx layout.Context, th *uitheme.ResolvedTheme, st app.ThemeImportState) layout.Dimensions {
 	t, ok := d.current(st)
+	maxImport := gtx.Constraints.Max.X * 2 / 5 // the name of a replaced theme can be long
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, flexSpacer),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if !ok || len(t.Issues) == 0 {
+				return flexSpacer(gtx)
+			}
+			return d.layoutImprove(gtx, th)
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButton(gtx, th, config.SectionMenu, &d.btnCancel, "Cancel", th.Palette.Accent, false)
 		}),
@@ -377,6 +396,7 @@ func (d *themeImportDialog) layoutButtons(gtx layout.Context, th *uitheme.Resolv
 			if t.Replaces != "" {
 				label = fmt.Sprintf("Replace \"%s\"", t.Replaces)
 			}
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, maxImport)
 			return layout.Inset{Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.CompactButton(gtx, th, config.SectionMenu, &d.btnImport, label, th.Palette.Accent, true)
 			})

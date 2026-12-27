@@ -3,6 +3,7 @@ package config
 import (
 	"image/color"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,7 +75,20 @@ func TestImproveContrastReportsImpossible(t *testing.T) {
 	assert.Contains(t, unfixed, "text")
 }
 
-func TestImproveContrastNeverHidesFailure(t *testing.T) {
+func TestImproveContrastKeepsFaintTint(t *testing.T) {
+	t.Parallel()
+	p := tokyoNightPalette()
+	p.ActiveLineBg = mustColor(t, "#ffffff10")
+	p.Comment = p.EditorBg
+	for contrastRatio(p.Comment, p.EditorBg) < textContrast {
+		p.Comment = mix(p.Comment, color.NRGBA{R: 0xff, G: 0xff, B: 0xff}, .02)
+	}
+	require.Equal(t, []string{"comment"}, ContrastIssues(p), "the tint is too faint to blame")
+	got, _ := ImproveContrast(p)
+	assert.Equal(t, p.ActiveLineBg, got.ActiveLineBg)
+}
+
+func TestCheckContrastListsWhatChanges(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 500 {
@@ -83,9 +97,15 @@ func TestImproveContrastNeverHidesFailure(t *testing.T) {
 			v := rng.Uint32()
 			*p.tokenPtr(key) = color.NRGBA{R: uint8(v), G: uint8(v >> 8), B: uint8(v >> 16), A: 0xff}
 		}
-		got, unfixed := ImproveContrast(p)
-		require.Equal(t, ContrastIssues(got), unfixed)
-		_, again := ImproveContrast(got)
-		require.LessOrEqual(t, len(again), len(unfixed))
+		for _, key := range []string{"selection_bg", "active_line_bg", "active_rip_bg", "flag_on_bg", "flag_off_bg"} {
+			p.tokenPtr(key).A = uint8(rng.Uint32())
+		}
+		th := VSCodeTheme{Original: p}
+		th.checkContrast()
+		for _, key := range paletteKeys {
+			changed := th.Original.TokenHex(key) != th.Improved.TokenHex(key)
+			listed := slices.Contains(th.Issues, key)
+			require.Equal(t, changed || slices.Contains(th.Unfixed, key), listed, key)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -37,10 +38,15 @@ func VSCodeThemeID(name string) string {
 }
 
 // SavedThemeName returns the display name of the custom theme id in themesDir,
-// or "" when there is no usable one.
+// which is the ID for a file that cannot be used, or "" when there is none.
 func SavedThemeName(id, themesDir string) string {
 	if p, _ := loadCustomPalette(id, themesDir); p.ID == id {
 		return p.Name
+	}
+	if themesDir != "" {
+		if _, err := os.Lstat(filepath.Join(themesDir, id+".json")); err == nil {
+			return id
+		}
 	}
 	return ""
 }
