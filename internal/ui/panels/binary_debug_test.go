@@ -10,7 +10,11 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/semantic"
+	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -113,6 +117,89 @@ func TestGraphFollowsRIP(t *testing.T) {
 	require.Equal(t, "f", g.Name, "graph did not follow")
 	require.Equal(t, viewGraph, ts.shell.binaryView, "graph did not follow")
 	require.Contains(t, labels(&ts.router), "Current instruction", "no current instruction mark in the graph")
+}
+
+func TestBinaryArgsField(t *testing.T) {
+	ts := openedBinary(t)
+	first := ts.ctrl.Snapshot().Analysis.Path
+	second := buildCFGBinary(t)
+	field := &ts.shell.binaryArgs
+	replaceText := func(text string) {
+		ts.router.Queue(key.EditEvent{Range: key.Range{End: field.Len()}, Text: text})
+		ts.frame()
+	}
+	tab := func() { // what the window does on Tab
+		ts.router.MoveFocus(key.FocusForward)
+		ts.frame()
+		ts.frame()
+	}
+	for i := 0; i < 100 && !ts.focused(field); i++ {
+		tab()
+	}
+	require.True(t, ts.focused(field), "Tab does not reach the field")
+	require.Equal(t, panelInspector, ts.shell.lastPanel, "the field does not count as its panel")
+
+	// Keys typed in the field are text: none moves or follows the selection.
+	ts.ctrl.SelectInsn(1)
+	replaceText(`-n "a b"`)
+	for _, name := range []key.Name{key.NameDownArrow, key.NameUpArrow, key.NameUpArrow, key.NameReturn, "G", "B", key.NameSpace} {
+		ts.press(name, 0)
+	}
+	s := ts.ctrl.Snapshot()
+	require.Equal(t, `-n "a b"`, s.BinaryArgs)
+	require.Equal(t, 1, s.Analysis.Selected, "typing moved the selection")
+	require.Equal(t, app.DebugIdle, s.DebugState)
+	require.True(t, ts.focused(field), "typing moved the focus")
+
+	// Tab goes on to the button the arguments are for.
+	tab()
+	require.True(t, ts.focused(&ts.shell.btnDebugBinary))
+
+	open := func(path string) {
+		t.Helper()
+		ts.ctrl.OpenBinary(path)
+		waitAnalysis(t, ts.ctrl)
+		ts.settle()
+	}
+	open(second)
+	require.Empty(t, field.Text(), "arguments of the other file")
+	require.Empty(t, ts.ctrl.Snapshot().BinaryArgs)
+	open(first)
+	require.Equal(t, `-n "a b"`, field.Text())
+
+	// The last edit counts even when the button is pressed in the same frame.
+	ts.focus(field)
+	ts.router.Queue(key.EditEvent{Range: key.Range{End: field.Len()}, Text: "'open"})
+	ts.shell.btnDebugBinary.Click()
+	ts.frame()
+	s = ts.ctrl.Snapshot()
+	require.Empty(t, s.BinaryConfirm)
+	require.Contains(t, s.StatusText, "unclosed '")
+}
+
+// A narrow pane shortens the field, never the button.
+func TestBinaryArgsFitNarrowPane(t *testing.T) {
+	ts := openedBinary(t)
+	full := 0
+	for _, width := range []int{700, 300, 220} {
+		var router input.Router
+		var ops op.Ops
+		ts.shell.layoutStaticDisasm(newTestLayoutContext(&ops, &router, width, 600), ts.ctrl.Snapshot())
+		router.Frame(&ops)
+		nodes := router.AppendSemantics(nil)
+		field := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Class == semantic.Editor })
+		button := slices.IndexFunc(nodes, func(n input.SemanticNode) bool {
+			return len(n.Children) == 1 && n.Children[0].Desc.Label == "Debug Binary"
+		})
+		require.GreaterOrEqual(t, field, 0, "width %d: no field", width)
+		require.GreaterOrEqual(t, button, 0, "width %d: no button", width)
+		f, b := nodes[field].Desc.Bounds, nodes[button].Desc.Bounds
+		full = max(full, b.Dx())
+		assert.Greater(t, f.Dx(), 50, "width %d: field %v", width, f)
+		assert.Less(t, f.Max.X, b.Min.X, "width %d: field %v, button %v", width, f, b)
+		assert.Equal(t, full, b.Dx(), "width %d: button cut to %v", width, b)
+		assert.LessOrEqual(t, b.Max.X, width, "width %d: button %v", width, b)
+	}
 }
 
 func TestBinaryConfirmDefaultsToCancel(t *testing.T) {

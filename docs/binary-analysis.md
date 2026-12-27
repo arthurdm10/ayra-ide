@@ -122,13 +122,27 @@ A part that starts at a typed address with no symbol there is marked `unverified
 
 ## Debug Binary
 
-**Debug Binary** in the listing's header (or in the Command Palette, `binary.debug`) runs the opened file under GDB.
+**Debug Binary** under the listing's header (or in the Command Palette, `binary.debug`) runs the opened file under GDB.
 
 > **Debugging executes the program with your permissions. Ayra IDE does not sandbox it.** Run a file you do not trust only inside a disposable virtual machine.
 
 The first time for a file, and again after its size or modification time changes, Ayra IDE asks before running it. **Cancel** has the focus, `Escape` cancels, and only **Run** starts the program. After **Run** it does not ask about that file again until you quit or the file changes; cancelling is not remembered.
 
-It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory with no arguments, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader.
+It works for x86-64 executables and position-independent executables with execute permission, stripped or not. Object files, shared libraries, core files and other architectures are refused with the reason, and a missing execute permission is reported, never changed for you. The program runs in its own directory, and the file is never modified or deleted. A dynamically linked program stops first at its entry point, not in the loader.
+
+### Program arguments
+
+Type the program's command-line arguments in the **Program arguments** field beside **Debug Binary**, for example `-n 3 "my file.txt"`. Spaces separate them, and quotes and backslashes work as in `sh`:
+
+* single or double quotes keep spaces inside one argument, and `""` is an empty argument;
+* a backslash makes the next character ordinary. Inside double quotes it does so only before `"`, `\`, `$` and `` ` ``, and inside single quotes it is an ordinary character itself;
+* a quote that is not closed is reported, and the program does not start.
+
+Nothing else of a shell applies: variables, `*` and `~` are passed as typed, and `<`, `>`, `|` and `;` do not redirect or separate anything. For input, use the **Program Input** row [under the Console](debugging.md#program-arguments-input-and-the-gdb-console).
+
+The arguments are kept for each file until you quit, and are not saved. The button, the command and Restart all use them. A change made while the program runs applies the next time it starts.
+
+### During the session
 
 While the session is paused:
 

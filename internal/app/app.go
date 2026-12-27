@@ -103,6 +103,8 @@ type StateSnapshot struct {
 	// BinaryConfirm is the path DebugBinary waits for the user to agree to run.
 	// Answer with DebugBinary(true) or CancelDebugBinary.
 	BinaryConfirm string
+	// BinaryArgs is what SetBinaryArgs stored for Analysis.Path.
+	BinaryArgs string
 	// BinaryBreakpoints are the sorted file addresses of the breakpoints of
 	// Analysis.Path. Immutable.
 	BinaryBreakpoints []uint64
@@ -569,6 +571,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		BinaryDebug:        binaryName != "",
 		BinaryName:         binaryName,
 		BinaryConfirm:      c.bin.confirm,
+		BinaryArgs:         c.bin.args[c.an.view.Path],
 		BinaryBreakpoints:  c.bin.breakpoints[c.an.view.Path].addrs,
 		BinaryLoadBias:     bias,
 		BinaryPC:           pc,

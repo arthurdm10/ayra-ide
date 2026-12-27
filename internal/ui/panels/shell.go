@@ -277,6 +277,7 @@ type Shell struct {
 	viewTabList     layout.List
 	viewTabs        [viewCount]widget.Clickable
 	binaryFilter    widget.Editor
+	binaryArgs      widget.Editor // shows StateSnapshot.BinaryArgs
 	binaryList      widget.List
 	binaryRows      []staticRow     // clickables of the Symbols and Strings rows
 	binaryShownRows []int           // list positions laid out in the last frame

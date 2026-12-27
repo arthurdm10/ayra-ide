@@ -517,3 +517,149 @@ func TestDebugBinaryAsksAgainForSameMtime(t *testing.T) {
 	require.Equal(t, DebugIdle, s.DebugState, "replacement not asked about")
 	require.Equal(t, int32(1), dbg.startCalls.Load(), "replacement not asked about")
 }
+
+func TestSplitArgs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"empty", "", nil},
+		{"only whitespace", " \t ", nil},
+		{"runs of whitespace", "  a\t b  ", []string{"a", "b"}},
+		{"double quotes", `"a b" c`, []string{"a b", "c"}},
+		{"single quotes", `'a "b" \n' c`, []string{`a "b" \n`, "c"}},
+		{"quotes inside a word", `--name="a b"'c d'e`, []string{"--name=a bc de"}},
+		{"empty arguments", `"" a ''`, []string{"", "a", ""}},
+		{"escapes", `a\ b \"c\' \\d`, []string{"a b", `"c'`, `\d`}},
+		{"escapes in double quotes", `"a\"b\\c\$d\n"`, []string{`a"b\c$d\n`}},
+		{"final backslash", `a\`, []string{`a\`}},
+		{"nothing is expanded or redirected", "$HOME ~ *.s `id` <in >out | a;b & #c", []string{"$HOME", "~", "*.s", "`id`", "<in", ">out", "|", "a;b", "&", "#c"}},
+		{"bytes are kept", "é\xff\u00a0b", []string{"é\xff\u00a0b"}},
+	} {
+		got, err := splitArgs(tc.text)
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+	for text, quote := range map[string]string{
+		`a "b c`: `"`, `'a`: `'`, `"a\"`: `"`, `'a"`: `'`, `"`: `"`, `"a\`: `"`,
+	} {
+		_, err := splitArgs(text)
+		assert.ErrorContains(t, err, "unclosed "+quote, "%s", text)
+	}
+}
+
+func TestDebugBinaryArgs(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	first, second := buildProgram(t, "first"), buildProgram(t, "second")
+	started := func(n int32) []string {
+		t.Helper()
+		waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == n && !ctrl.Snapshot().Busy })
+		return dbg.getLastSpec().Args
+	}
+
+	openAndWait(t, ctrl, first)
+	ctrl.SetBinaryArgs(first, `-n 3 "a b"`)
+	require.Equal(t, `-n 3 "a b"`, ctrl.Snapshot().BinaryArgs)
+	debugAgreed(t, ctrl)
+	require.Equal(t, []string{"-n", "3", "a b"}, started(1))
+
+	// An edit is for the next start, here a restart.
+	ctrl.SetBinaryArgs(first, "later")
+	require.Equal(t, []string{"-n", "3", "a b"}, dbg.getLastSpec().Args, "the running session")
+
+	// Each file has its own, whichever is listed when the session restarts.
+	openAndWait(t, ctrl, second)
+	require.Empty(t, ctrl.Snapshot().BinaryArgs, "arguments of the other file")
+	ctrl.SetBinaryArgs(second, "other")
+	ctrl.RestartDebug("")
+	require.Equal(t, []string{"later"}, started(2), "restart")
+	require.Equal(t, first, dbg.getLastSpec().BinaryPath, "restart")
+	ctrl.StopDebug()
+	debugAgreed(t, ctrl)
+	require.Equal(t, []string{"other"}, started(3))
+	ctrl.StopDebug()
+
+	openAndWait(t, ctrl, first)
+	require.Equal(t, "later", ctrl.Snapshot().BinaryArgs, "after listing another file")
+	ctrl.SetBinaryArgs(first, "")
+	ctrl.DebugBinary(false)
+	require.Empty(t, started(4), "cleared")
+}
+
+func TestDebugBinaryUnclosedQuote(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	bin := buildProgram(t, "quote")
+	openAndWait(t, ctrl, bin)
+	refused := func(starts int32) {
+		t.Helper()
+		s := ctrl.Snapshot()
+		require.Empty(t, s.BinaryConfirm, "asked about a start that cannot happen")
+		require.Equal(t, DebugIdle, s.DebugState)
+		require.Equal(t, "warn", s.StatusKind)
+		require.Contains(t, s.StatusText, "unclosed '")
+		require.True(t, hasLogContaining(s.Logs, "unclosed '"), "logs %q", s.Logs)
+		require.Equal(t, starts, dbg.startCalls.Load())
+	}
+	ctrl.SetBinaryArgs(bin, "a 'b c")
+	ctrl.DebugBinary(false)
+	refused(0)
+	ctrl.DebugBinary(true)
+	refused(0)
+
+	ctrl.SetBinaryArgs(bin, "a 'b c'")
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	ctrl.SetBinaryArgs(bin, "a 'b c")
+	ctrl.RestartDebug("")
+	refused(1)
+}
+
+// argsProgram prints each of its arguments on a line.
+const argsProgram = `_start:
+	lea rbx, [rsp+16]
+next:
+	mov rsi, [rbx]
+	test rsi, rsi
+	jz done
+	xor edx, edx
+scan:
+	cmp byte ptr [rsi+rdx], 0
+	je print
+	inc edx
+	jmp scan
+print:
+	mov byte ptr [rsi+rdx], 10
+	inc edx
+	mov eax, 1
+	mov edi, 1
+	syscall
+	add rbx, 8
+	jmp next
+done:
+	mov eax, 60
+	xor edi, edi
+	syscall
+`
+
+func TestDebugBinaryProgramReceivesArgs(t *testing.T) {
+	t.Parallel()
+	ctrl := gdbController(t, debug.NewGDBEngine())
+	bin := assemble(t, argsProgram, true)
+	openAndWait(t, ctrl, bin)
+	ctrl.SetBinaryArgs(bin, `"two  words" 'say "hi"' it\'s "" $HOME * '$(id);'`)
+	debugAgreed(t, ctrl)
+	waitStop(t, ctrl, 1)
+	ctrl.StepDebug("continue")
+	waitIdle(t, ctrl)
+	logs := ctrl.Snapshot().Logs
+	want := []string{"│ two  words", `│ say "hi"`, "│ it's", "│ ", "│ $HOME", "│ *", "│ $(id);"}
+	i := slices.Index(logs, want[0])
+	require.GreaterOrEqual(t, i, 0, "logs %q", logs)
+	require.GreaterOrEqual(t, len(logs), i+len(want), "logs %q", logs)
+	require.Equal(t, want, logs[i:i+len(want)])
+}
