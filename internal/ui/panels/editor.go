@@ -212,6 +212,8 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// The status bar is laid out before this pane and gvcode's
 						// Layout can drain key events that arrived late, so redraw
 						// when the caret moves here or the bar shows a stale Ln/Col.
+						// A click on a fold arrow also arrives in Layout, too late for
+						// syncFolds.
 						s.syncFolds(gtx, snap)
 						line, col := s.editor.CaretPos()
 						dims := s.layoutEditorText(gtx)
@@ -222,7 +224,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.applyReveal(gtx, snap)
 						s.layoutSigHelpOverlay(gtx)
 						s.layoutHoverOverlay(gtx)
-						if l, c := s.editor.CaretPos(); l != line || c != col {
+						if l, c := s.editor.CaretPos(); l != line || c != col || s.folds.gutter.clicked > 0 {
 							gtx.Execute(op.InvalidateCmd{})
 						}
 						return dims

@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/text"
 	"github.com/oligo/gvcode/gutter"
 	"github.com/oligo/gvcode/textview"
 	"github.com/stretchr/testify/assert"
@@ -73,9 +74,16 @@ func (ts *testShell) caretAtLine(line int) {
 	ts.frame()
 }
 
-// clickText presses and releases the mouse in the editor, at a place relative to
-// where its text begins.
+// clickText clicks in the editor, at a place relative to where its text begins.
 func (ts *testShell) clickText(at image.Point) {
+	ts.t.Helper()
+	ts.queueTextClick(at)
+	ts.frame()
+	ts.frame()
+}
+
+// queueTextClick is clickText without the frames that handle the click.
+func (ts *testShell) queueTextClick(at image.Point) {
 	ts.t.Helper()
 	i := slices.IndexFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool { return n.Desc.Class == semantic.Editor && n.Desc.Bounds.Dy() > 200 })
 	require.GreaterOrEqual(ts.t, i, 0, "no editor on screen")
@@ -84,8 +92,6 @@ func (ts *testShell) clickText(at image.Point) {
 		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: p},
 	)
-	ts.frame()
-	ts.frame()
 }
 
 func TestFoldKeysFoldOutwardAndUnfold(t *testing.T) {
@@ -176,6 +182,28 @@ func TestFoldArrowAndLabelClicks(t *testing.T) {
 	at := ts.shell.editor.TextView().RuneCoords(end).Round()
 	ts.clickText(at.Add(image.Pt(30, -3)))
 	assert.Empty(t, ts.folds())
+}
+
+// The editor hands over a click on an arrow after the folds of that frame were
+// applied, so the next frame must come without the user doing anything.
+func TestFoldArrowClickRequestsFrame(t *testing.T) {
+	ts, _ := newFoldShell(t)
+	ed, gtx := ts.shell.editor, newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
+	x := gtx.Dp(ts.shell.folds.gutter.Width(gtx, nil, text.Parameters{}, 0))/2 - ed.GutterWidth()
+	for _, left := range []gutter.GutterProvider{ts.shell.diagGutter, ts.shell.bpGutter, ts.shell.covGutter} {
+		x += gtx.Dp(left.Width(gtx, nil, text.Parameters{}, 0))
+	}
+	start, _ := ed.ConvertPos(15, 0)
+	y := ed.TextView().RuneCoords(start).Round().Y - 3
+
+	ts.router.WakeupTime() // reading it clears earlier requests
+	ts.queueTextClick(image.Pt(x, y))
+	ts.frame()
+	at, ok := ts.router.WakeupTime()
+	require.True(t, ok && at.IsZero(), "no frame requested at once")
+	ts.frame()
+	assert.Equal(t, []textview.FoldRange{foldSecond}, ts.folds())
+	assert.Equal(t, 1, ts.shell.folds.shown, "labels on screen")
 }
 
 func TestFoldsSurviveTabsAndRestart(t *testing.T) {
