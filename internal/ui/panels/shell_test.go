@@ -2,6 +2,7 @@ package panels
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -389,6 +390,29 @@ func TestToolbarDebugControlsFollowDebugState(t *testing.T) {
 	testsRunning = true
 	if assert.True(t, laidOut(app.DebugIdle, false, &shell.btnStop), "testcases running: want Stop without Interrupt") {
 		assert.False(t, laidOut(app.DebugIdle, false, &shell.btnInterrupt), "testcases running: want Stop without Interrupt")
+	}
+}
+
+// Narrow windows and high zoom leave the debug buttons less width than they need.
+func TestDebugToolbarFits(t *testing.T) {
+	for _, tt := range []struct {
+		w, h  int
+		scale float32
+	}{{1280, 800, 1}, {960, 800, 1}, {860, 540, 1}, {1280, 800, 1.5}, {1280, 800, 2.5}} {
+		t.Run(fmt.Sprintf("%dx%d@%v", tt.w, tt.h, tt.scale), func(t *testing.T) {
+			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = tt.scale })
+			ts.w, ts.h = tt.w, tt.h
+			startStoppedWithRichSnap(t, ts, debug.Snapshot{Line: 1, RIP: 0x401000})
+			ts.settle()
+			window := image.Rect(0, 0, tt.w, tt.h)
+			step := ts.lastBounds("Step (F11)")
+			for _, l := range []string{"Next (F10)", "Continue (F5)", "Stop (Shift+F5)", "←Cont"} {
+				b := ts.lastBounds(l)
+				assert.True(t, b.In(window), "%s at %v is outside the window", l, b)
+				assert.InDelta(t, step.Dy(), b.Dy(), 4, "%s wraps inside its button", l)
+			}
+			assert.Less(t, ts.lastBounds("←Cont").Max.Y, tt.h/2, "toolbar takes over the window")
+		})
 	}
 }
 

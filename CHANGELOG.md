@@ -116,6 +116,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- **Stop** follows **Continue** in the debug toolbar, and Continue is the highlighted button while a program is paused.
 - The inspector starts wider and the editor narrower (58% of the space right of the Explorer, was 65%).
 - Settings is split into tabs on the left: Appearance, Colors, Fonts and Keybindings. The keymap preset moved to Keybindings.
 - The explorer header reads `Folder: <name>` instead of the bare name in capitals, which could be mistaken for the selected assembler.
@@ -135,6 +136,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The debug toolbar wraps onto more lines in a narrow window or at high zoom, instead of filling the window and hiding **Stop**.
 - The Memory view keeps each row on one line: it shows 16, 8 or 4 bytes per row to fit the panel, and hides the ASCII column when there is no room for it. Non-printable bytes show as `·` instead of `�`.
 - Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, and the Armstrong numbers solution keeps the stack aligned when it calls `power`.
 - Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.

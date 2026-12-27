@@ -446,3 +446,16 @@ func TestSteadyCaretRect(t *testing.T) {
 	got := SteadyCaretRect(f32.Pt(10.4, 20), 14, 1)
 	assert.Equal(t, image.Rect(9, 6, 11, 25), got, "SteadyCaretRect")
 }
+
+func TestFlowWraps(t *testing.T) {
+	box := func(w, h int) layout.Widget {
+		return func(layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(w, h)} }
+	}
+	var ops op.Ops
+	var router input.Router
+	gtx := newTestContext(&ops, &router, 100, 500, 1)
+	assert.Equal(t, image.Pt(100, 10), Flow(gtx, 10, box(45, 10), box(45, 10)).Size, "exact fit")
+	assert.Equal(t, image.Pt(96, 30), Flow(gtx, 10, box(46, 10), box(40, 10), box(46, 10)).Size, "third child wraps")
+	assert.Equal(t, image.Pt(45, 10), Flow(gtx, 10, box(45, 10), box(0, 0)).Size, "empty child takes no gap")
+	assert.Equal(t, image.Point{}, Flow(gtx, 10).Size)
+}
