@@ -268,6 +268,7 @@ func (c *Controller) RestoreSession() {
 		mgr.ApplyFolderScan(scan)
 
 		tabWarnings := mgr.RestoreTabs(state.OpenTabs, state.ActiveTab)
+		mgr.RestoreFolds(state.Folds)
 		warnings := slices.Concat(scanWarnings, tabWarnings)
 		if len(mgr.Tabs()) == 0 {
 			warnings = append(warnings, openInitialWorkspaceTab(mgr, scan, "", targetAsm)...)
@@ -851,6 +852,26 @@ func (c *Controller) UpdateTabContent(id, content string) {
 	}
 }
 
+// SetFolds records what the editor has folded in tab id, for when the tab is
+// shown again and for the next session. The session file is written with the
+// next change of tabs or when the controller closes, not on every fold. The
+// caller must not change folds afterwards.
+func (c *Controller) SetFolds(id string, folds []workspace.Fold) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed && c.ws.SetFolds(id, folds) {
+		c.foldsUnsaved = true
+	}
+}
+
+// Folds returns what was last folded in tab id. The caller must not change it.
+func (c *Controller) Folds(id string) []workspace.Fold {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, _ := c.ws.DocumentByID(id)
+	return doc.Folds
+}
+
 // swapWorkspaceLocked replaces the open workspace and clears state tied to
 // the previous folder's document IDs.
 func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string) {
@@ -946,6 +967,7 @@ func (c *Controller) persistSession() {
 	}
 	path := c.sessionPath
 	state := c.ws.SessionState()
+	c.foldsUnsaved = false
 	c.mu.Unlock()
 
 	err := workspace.SaveSession(path, state)

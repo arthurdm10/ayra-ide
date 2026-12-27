@@ -28,6 +28,9 @@ func (s *Shell) followPausedLine(gtx layout.Context, snap app.StateSnapshot) {
 		return
 	}
 	tv := s.editor.TextView()
+	if tv.RevealLine(at.line1 - 1) {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	_, pos := s.editor.ConvertPos(at.line1-1, 0) // on the baseline
 	y, height, lineH := int(pos.Y), tv.Viewport().Dy(), tv.GetLineHeight().Ceil()
 	if y >= lineH && y+lineH/2 <= height {

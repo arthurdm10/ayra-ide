@@ -67,6 +67,7 @@ type Shell struct {
 	diagGutter  *DiagnosticGutter
 	covGutter   *CoverageGutter
 	lstGutter   *ListingGutter
+	folds       folding
 	settings    *SettingsModal
 	themeImport themeImportDialog // drawn over Settings, which can open it
 	palette     *CommandPalette
@@ -345,6 +346,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	diagGutter := NewDiagnosticGutter(th)
 	covGutter := NewCoverageGutter(th)
 	listingGutter := NewListingGutter()
+	foldArrows := newFoldGutter(th)
 
 	ed := gvwidget.NewEditor(th.Material)
 	ed.WithOptions(
@@ -353,6 +355,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		gvcode.WithGutter(diagGutter),
 		gvcode.WithGutter(covGutter),
 		gvcode.WithGutter(listingGutter),
+		gvcode.WithGutter(foldArrows),
 		gvcode.WithGutterGap(unit.Dp(8)),
 		gvcode.WithQuotePairs(nil), // it would add a second closing quote
 	)
@@ -394,6 +397,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		diagGutter:   diagGutter,
 		covGutter:    covGutter,
 		lstGutter:    listingGutter,
+		folds:        folding{gutter: foldArrows},
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		bpDialog:     NewBreakpointDialog(),
@@ -458,6 +462,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.applyDiagnostics(snap)
 	s.refreshSyntaxFlavor(snap.Assembler)
 	s.rehighlight()
+	s.restoreFolds()
 	return s
 }
 
@@ -754,6 +759,7 @@ func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 
 func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
+		s.saveFolds()
 		s.editor.SetText(snap.ActiveContent)
 		s.applyIndent(snap.ActiveContent, snap.Config.Editor)
 		// SetText keeps every mark, including those gvcode adds to a clicked
@@ -767,6 +773,7 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.bpGutter.SetTabID(s.loadedTabID)
 		s.refreshSyntaxFlavor(snap.Assembler)
 		s.rehighlight()
+		s.restoreFolds()
 		s.clearHover()
 		s.updateCaretIntelligence() // the info bar is laid out before the text
 		s.lastCaretText = ""        // layoutEditorText checks the new text too
@@ -806,6 +813,7 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	s.bpGutter.SetTheme(s.th)
 	s.diagGutter.SetTheme(s.th)
 	s.covGutter.SetTheme(s.th)
+	s.folds.gutter.th = s.th
 	s.applyEditorStyle(snap.Config)
 	s.rehighlight()
 	return true
@@ -1168,6 +1176,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.ContinueUntilCall()
 	case app.CmdClearCoverage:
 		s.ctrl.ClearCoverage()
+	case app.CmdFold, app.CmdUnfold, app.CmdFoldFunctions, app.CmdFoldOthers, app.CmdUnfoldAll, app.CmdToggleFocusMode:
+		s.runFoldCommand(id, snap)
 	case app.CmdToggleInlays:
 		s.ctrl.ToggleHistoryInlays()
 	case app.CmdToggleRecord:

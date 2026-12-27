@@ -24,4 +24,4 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 )
 
-replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode v0.0.0-20261225165126-558fcff9e1ee
+replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode v0.0.0-20261227212425-a04d01a86206

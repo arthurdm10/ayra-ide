@@ -54,6 +54,12 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+F` | `Ctrl+F` | Find in File | `edit.find` |
 | `Ctrl+H` | `Ctrl+R` | Replace in File | `edit.replace` |
 | `Ctrl+Shift+F` | `Ctrl+Shift+F` | Search in Workspace | `search.workspace` |
+| `Ctrl+Alt+[` | `Ctrl+Alt+[` | Fold | `edit.fold` |
+| `Ctrl+Alt+]` | `Ctrl+Alt+]` | Unfold | `edit.unfold` |
+| — | — | Fold All Functions | `edit.foldFunctions` |
+| — | — | Fold All Except Current Function | `edit.foldOthers` |
+| — | — | Unfold All | `edit.unfoldAll` |
+| — | — | Toggle Focus Mode (Only Current Function Open) | `view.toggleFocusMode` |
 | `Ctrl+=` | `Ctrl+=` | Zoom In | `view.zoomIn` |
 | `Ctrl+-` | `Ctrl+-` | Zoom Out | `view.zoomOut` |
 | `Ctrl+0` | `Ctrl+0` | Reset Zoom | `view.zoomReset` |
@@ -159,6 +165,15 @@ While the **Disassembly** tab is in front of the source (see [binary-analysis.md
 | Edit or Enable/Disable Breakpoint, Run Through This Line, Trace This Line, Replace, Rename Symbol, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
 
 In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` moves the panel back to the inspector. The panel takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
+
+## Code folding
+
+An arrow in the gutter marks each line that can be folded: functions, labels inside them, macros, sections, conditional blocks, and comments of three or more lines. Click it, or press `Ctrl+Alt+[` with the caret inside; pressing again folds the part around it. A folded line says how many lines it hides, and shows ● for a breakpoint among them and × or ▲ for an error or warning. Click that text, or press `Ctrl+Alt+]` on the line, to unfold.
+
+- A function goes on until the next one. A label starts a function if it is `_start` or `main`, is exported, is called, or follows code that cannot run into it while nothing jumps to it. A function that is reached only through a pointer, and that the code above runs into, counts as part of that code.
+- A fold opens by itself when the program stops in it, or when a search, a diagnostic, Go to Definition or an undo puts the caret there.
+- **Focus mode** keeps only the current function open: the one where the program is paused, or else the one with the caret.
+- Folds are kept for each open tab and restored the next time the folder opens, except where the line has changed since.
 
 ## Gutter markers
 

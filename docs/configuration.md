@@ -320,7 +320,7 @@ ayra-ide [folder|file]
 
 * **`ayra-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.ayra.json` if configured, otherwise the first assembly file in the folder, or a starter scratch tab if there is none.
 * **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`. An ELF file is disassembled instead, and no folder is opened; see [Binary analysis](binary-analysis.md#what-is-listed).
-* **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
+* **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, `active_tab`, and `folds` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 
 **Close Folder** in the Command Palette closes the workspace and clears these fields, so the next launch starts with the scratch tab.
 

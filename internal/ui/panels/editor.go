@@ -161,6 +161,7 @@ func (s *Shell) rehighlight() {
 		})
 	}
 	s.editor.SetSyntaxTokens(s.syntaxTokens...)
+	s.refreshFolds()
 	s.applyTutorialHighlightsFromPtr()
 }
 
@@ -211,9 +212,11 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// The status bar is laid out before this pane and gvcode's
 						// Layout can drain key events that arrived late, so redraw
 						// when the caret moves here or the bar shows a stale Ln/Col.
+						s.syncFolds(gtx, snap)
 						line, col := s.editor.CaretPos()
 						dims := s.layoutEditorText(gtx)
 						s.paintSteadyCaret(gtx)
+						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)
 						s.applyReveal(gtx, snap)

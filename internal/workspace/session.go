@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,12 +25,16 @@ type SessionState struct {
 	LastFolder string   `json:"last_folder,omitempty"`
 	OpenTabs   []string `json:"open_tabs,omitempty"`
 	ActiveTab  string   `json:"active_tab,omitempty"`
+	// Folds are the folded parts of the open tabs, by relative path.
+	Folds map[string][]Fold `json:"folds,omitempty"`
 }
 
-// Clone returns a deep copy of s so callers can mutate OpenTabs independently.
+// Clone returns a copy of s so callers can mutate OpenTabs and Folds
+// independently. The fold lists themselves are shared, as nothing changes them.
 func (s SessionState) Clone() SessionState {
 	out := s
 	out.OpenTabs = slices.Clone(s.OpenTabs)
+	out.Folds = maps.Clone(s.Folds)
 	return out
 }
 
@@ -135,6 +140,15 @@ func normalizeSessionState(state SessionState) SessionState {
 			continue
 		}
 		out.OpenTabs = append(out.OpenTabs, trimmed)
+	}
+	for rel, folds := range state.Folds {
+		if len(folds) == 0 || !slices.Contains(out.OpenTabs, rel) {
+			continue
+		}
+		if out.Folds == nil {
+			out.Folds = map[string][]Fold{}
+		}
+		out.Folds[rel] = folds
 	}
 	return out
 }

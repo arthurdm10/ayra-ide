@@ -58,7 +58,7 @@ Originally observed on GNU GDB 18.1 only, against one GAS-built static non-PIE `
 ### 2. Toolkit limits (checked in the module source)
 
 * **gvcode v0.8.2 provides:** a completion API with a popup add-on, `HoverEvent` (pixel offset plus text position), text decorations (background, underline, squiggle, border), gutter providers with click/hover, markers, `ReplaceAll`, and `PaintOverlay`.
-* **gvcode v0.8.2 lacks:** end-of-line inlays (the `InlayText` decoration is commented out), folding, and any switch for caret blink (unexported constants in `editor.go`).
+* **gvcode v0.8.2 lacks:** end-of-line inlays (the `InlayText` decoration is commented out), folding (added in the fork, 2026-12-27), and any switch for caret blink (unexported constants in `editor.go`).
 * **`golang.org/x/arch` `x86.csv` (v0.28.0)** has 2,316 instruction rows. Its feature column tops out at AVX, AVX2, FMA, BMI, AES, and SHA; no row carries an AVX-512, VMX, or APX feature. The same module ships `x86/xeddata`, a reader for Intel XED datafiles.
 
 ### 3. Licensing boundaries for ISA and performance data
@@ -135,7 +135,7 @@ A feature does not ship while its gate is open. A gate closes when its check has
 * **Hover** (on gvcode's `HoverEvent` and `PaintOverlay`): original concise description, generated operand signature, affected `RFLAGS`, link-out URL, plus the live register value when paused. **Signature help** while typing operands `[research]`.
 * **Static syscall hints `[new]`:** annotate `mov eax, 60` before `syscall` as `exit(rdi)`; Milestone 7 adds the runtime side.
 * **Find/replace in file** (on gvcode's `ReplaceAll`) **and workspace search `[new]`.**
-* **Folding `[research]`:** *Decision (2026-12-21):* gvcode v0.8.2 lays out paragraphs linearly from the piece-table buffer with no hidden-line map, fold-range abstraction, or line-skip hook. Code folding is deferred rather than forking gvcode.
+* **Folding `[research]`:** *Decision (2026-12-21):* gvcode v0.8.2 lays out paragraphs linearly from the piece-table buffer with no hidden-line map, fold-range abstraction, or line-skip hook. Code folding is deferred rather than forking gvcode. *Shipped 2026-12-27* on the project's gvcode fork; design: [2026-12-27-code-folding-design.md](2026-12-27-code-folding-design.md).
 * **Exit check:** completion, hover, and go-to-definition work in Intel and AT&T files and across includes; the ISA table regenerates byte-identically; replace-all is one undo step.
 
 ### Milestone 6: Accessibility Completion & Keymap Presets — **Complete (2026-12-21)**
