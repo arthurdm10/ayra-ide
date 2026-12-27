@@ -132,6 +132,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- **Rec** at an instruction GDB cannot record, such as `lahf` in the `io64` macros or many AVX instructions. The Console and the History tab now give the reason and the program can go on. Before, it stopped without a message, stayed on "Running…", or had to be restarted when you continued from the instruction. A few cases still need a restart; see [docs/debugging.md](docs/debugging.md#recording-with-rec).
+- A recorded program that reaches its end says so and keeps the recording. It used to stop without a message, or stay on "Running…" after a breakpoint near the exit `syscall`.
 - Lessons: the advice about 16-byte stack alignment warnings now says when you see them and why, the lesson on comparing decimals says which flags a NaN sets, and the Armstrong numbers solution keeps the stack aligned when it calls `power`.
 - Breakpoints and steps on a line with a NASM `io64.inc` macro, such as `PRINT_DEC rax`. A breakpoint there moved to a later line, and stepping went into `io64.inc`.
 - Breakpoints and the current line in programs built with NASM 2.15, the version in Ubuntu 22.04. GDB ignored the line numbers of these programs. Breakpoints inside `%include` files still need NASM 2.16.
