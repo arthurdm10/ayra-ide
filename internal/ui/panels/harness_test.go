@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
@@ -49,6 +50,7 @@ type testShell struct {
 	ops        op.Ops
 	cfgPath    string
 	w, h       int
+	redraws    atomic.Int64 // redraws the controller asked the window for
 }
 
 // newTestShell builds a Shell on a controller that persists to a temp
@@ -67,7 +69,7 @@ func newTestShellWithThemes(t testing.TB, themesDir string, mutate func(*config.
 	}
 	ts := &testShell{t: t, dbg: newStubDebugEngine(), cfgPath: filepath.Join(t.TempDir(), "config.json"), w: 1280, h: 800}
 	ts.ctrl = app.NewController(cfg, ts.cfgPath, themesDir,
-		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, nil)
+		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, func() { ts.redraws.Add(1) })
 	t.Cleanup(ts.ctrl.Close)
 	ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())
 	t.Cleanup(ts.shell.Close)

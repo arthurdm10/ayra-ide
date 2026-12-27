@@ -60,14 +60,16 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		step: func(ts *testShell, i int) {
-			at, text := len(typingLine)+i, "a"
-			if i%8 == 7 {
-				text = "\n" // keep lines short, or a frame costs more the longer the run
+			// Type over one character, so the source stays the same size and a
+			// frame costs the same however long the run is.
+			at, text := len(typingLine), "a"
+			if i%2 == 1 {
+				text = "b"
 			}
-			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: text})
+			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at + 1}, Text: text})
 		},
 		headlessOnly: true,
-		budget:       1_053_316,
+		budget:       385_471,
 	},
 	{
 		name: "debug-stopped",
@@ -112,10 +114,15 @@ var frameScenarios = []frameScenario{
 		setup: func(tb testing.TB) *testShell {
 			ts, _ := newLearnTestShell(tb, nil)
 			ts.startLesson("first-program", "Your first program")
+			ts.shell.openLearn()
+			ts.settle()
+			tut := ts.shell.shownTutorial(ts.ctrl.Snapshot())
+			require.NotNil(tb, tut, "the Learn tab is not shown")
+			require.NotNil(tb, tut.Active, "no lesson shown")
 			return ts
 		},
 		atRest: true,
-		budget: 653,
+		budget: 684,
 	},
 	{
 		name:  "resize",
@@ -200,8 +207,10 @@ func TestShellFrameAllocs(t *testing.T) {
 			}
 			if sc.atRest {
 				frameDueNow(&ts.router) // clears earlier requests
+				before := ts.redraws.Load()
 				frame()
 				assert.False(t, frameDueNow(&ts.router), "%s: a settled shell asked for another frame", sc.name)
+				assert.Equal(t, before, ts.redraws.Load(), "%s: a settled shell had its controller ask for another frame", sc.name)
 			}
 			// Whole cycles of every step. More runs give the same counts, and a
 			// frame of editor-typing takes half a second.

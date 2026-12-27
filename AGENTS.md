@@ -56,7 +56,7 @@ make test-fast      # every test once, slow packages in parallel shards; RACE=1 
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
 make vet            # go vet -tags "novulkan windowbench" ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
-make perf           # allocation tests without -race; fails if none ran (part of make ci)
+make perf           # allocation tests without -race; fails if TestShellFrameAllocs did not run (part of make ci)
 make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
 make bench-window   # drawing time per scenario in a real window (needs a desktop session); WINDOW_COUNT=6
 make ci             # build, vet, lint, perf, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check

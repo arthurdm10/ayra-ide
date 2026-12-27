@@ -35,12 +35,13 @@ lint:
 	golangci-lint run
 
 # perf runs the allocation tests without the race detector, under which they
-# cannot measure. It fails if none ran, so a rename cannot switch the gate off.
+# cannot measure. It fails if the frame gate did not run, so renaming that test
+# or changing PERF_RUN cannot switch it off.
 perf:
 	@mkdir -p build
 	set -o pipefail; $(GO) test -tags $(TAGS) -count=1 -v -run '$(PERF_RUN)' ./internal/... 2>&1 | tee build/perf-test.log
 	@if grep -qE -- '--- SKIP|not measured' build/perf-test.log; then echo "make perf: a test did not measure (see above)"; exit 1; fi
-	@if ! grep -qE -- '^--- PASS: Test\w*Allocs' build/perf-test.log; then echo "make perf: no allocation test ran"; exit 1; fi
+	@if ! grep -qE -- '^--- PASS: TestShellFrameAllocs ' build/perf-test.log; then echo "make perf: TestShellFrameAllocs did not run"; exit 1; fi
 
 # bench times a frame of each scenario; compare two saved files with benchstat.
 bench:
