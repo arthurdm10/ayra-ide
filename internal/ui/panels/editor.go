@@ -279,7 +279,7 @@ func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) 
 		if hasActive && activeTab.Title != "" {
 			pathLabel = activeTab.Title + " (scratch)"
 		} else {
-			pathLabel = "scratch"
+			pathLabel = s.keyLabel("No file open. New tab", app.CmdTabNew) + s.keyLabel(" or open a file", app.CmdOpenFile)
 		}
 	}
 	showSave := hasActive && !activeTab.Scratch && activeTab.Dirty

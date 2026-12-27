@@ -762,6 +762,8 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
 		s.lastRewrite = rewrite{}
 		s.loadedTabID = snap.ActiveTabID
+		// With no tab open, typed text would belong to no document and be lost.
+		s.editor.WithOptions(gvcode.ReadOnlyMode(s.loadedTabID == ""))
 		s.bpGutter.SetTabID(s.loadedTabID)
 		s.refreshSyntaxFlavor(snap.Assembler)
 		s.rehighlight()
@@ -1117,6 +1119,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		line, _ := s.editor.CaretPos()
 		s.ctrl.ToggleBreakpoint(s.loadedTabID, line)
 	case app.CmdEditBreakpoint:
+		if s.loadedTabID == "" {
+			return false
+		}
 		line, _ := s.editor.CaretPos()
 		opts, _ := s.ctrl.BreakpointAt(s.loadedTabID, line)
 		s.bpDialog.Open(s.loadedTabID, line, opts)
@@ -1249,6 +1254,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdFileSave:
 		s.saveActiveTab(snap)
 	case app.CmdFileSaveAs:
+		if snap.ActiveTabID == "" {
+			return false
+		}
 		suggested := cmp.Or(snap.ActiveRelPath, tabTitleByID(snap, snap.ActiveTabID))
 		s.openSaveAs(snap, snap.ActiveTabID, suggested)
 	case app.CmdTabClose:
