@@ -2,6 +2,7 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -160,36 +162,22 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 				})
 			}
 
-			bytesPerRow := 8
-			if gtx.Constraints.Max.X >= gtx.Dp(unit.Dp(560)) {
-				bytesPerRow = 16
-			}
 			group := snap.MemoryGroup
 			if group != 1 && group != 2 && group != 4 && group != 8 {
 				group = 1
 			}
+			list := material.List(s.th.Material, &s.memList)
+			rowInset := layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(10), Right: unit.Dp(10)}
+			room := gtx.Constraints.Max.X - gtx.Dp(list.Width()) - gtx.Dp(rowInset.Left) - gtx.Dp(rowInset.Right)
+			bytesPerRow, showASCII := memRowFit(s.memColumns(gtx, room), group, snap.MemoryASCII)
 			rowCount := (len(mem.Data) + bytesPerRow - 1) / bytesPerRow
 
-			return material.List(s.th.Material, &s.memList).Layout(gtx, rowCount, func(gtx layout.Context, rowIdx int) layout.Dimensions {
+			return list.Layout(gtx, rowCount, func(gtx layout.Context, rowIdx int) layout.Dimensions {
 				start := rowIdx * bytesPerRow
 				end := min(start+bytesPerRow, len(mem.Data))
 				addrStr := fmt.Sprintf("0x%016X  ", mem.Address+uint64(start))
 
 				segs, tags, hasGap := memRowSegments(mem, start, end, group, snap.Debug)
-
-				var asciiBuf strings.Builder
-				if snap.MemoryASCII {
-					asciiBuf.WriteByte(' ')
-					for i := start; i < end; i++ {
-						if i >= len(mem.Valid) || !mem.Valid[i] {
-							asciiBuf.WriteByte('?')
-						} else if c := mem.Data[i]; c >= 0x20 && c <= 0x7e {
-							asciiBuf.WriteByte(c)
-						} else {
-							asciiBuf.WriteByte('·')
-						}
-					}
-				}
 
 				bg := p.PanelBg
 				if snap.ZebraRows && rowIdx%2 == 1 {
@@ -201,10 +189,10 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						gtx = fullWidth(gtx)
-						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return rowInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							ascii := ""
-							if snap.MemoryASCII {
-								ascii = asciiBuf.String()
+							if showASCII {
+								ascii = memASCII(mem, start, end)
 							}
 							return s.layoutMemRow(gtx, addrStr, segs, tags, hasGap, ascii)
 						})
@@ -213,6 +201,62 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 			})
 		}),
 	)
+}
+
+// memRowFit chooses how many bytes a memory row shows in cols characters, and
+// whether its ASCII column fits as well. Hex matters more: ASCII is given up
+// before the row goes below 8 bytes. The result is never less than group, so a
+// row holds whole groups even where it cannot fit.
+func memRowFit(cols, group int, ascii bool) (bytesPerRow int, showASCII bool) {
+	fits := func(n int, ascii bool) bool {
+		w := len("0x0000000000000000  ") + n/group*(2*group+1)
+		if ascii {
+			w += 1 + n
+		}
+		return n >= group && w <= cols
+	}
+	switch {
+	case ascii && fits(16, true):
+		return 16, true
+	case !ascii && fits(16, false):
+		return 16, false
+	case ascii && fits(8, true):
+		return 8, true
+	case fits(8, false):
+		return 8, false
+	case ascii && fits(4, true):
+		return 4, true
+	}
+	return max(4, group), false
+}
+
+// memColumns returns how many characters of the monospaced memory font fit in
+// width pixels. It measures a run of them: one alone rounds up by as much as a
+// pixel, which over a whole row costs several columns.
+func (s *Shell) memColumns(gtx layout.Context, width int) int {
+	const run = "00000000000000000000"
+	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	m := op.Record(gtx.Ops)
+	w := s.th.Label(config.SectionMemory, font.Normal, run).Layout(gtx).Size.X
+	m.Stop()
+	return width * len(run) / max(w, 1)
+}
+
+// memASCII renders mem[start:end) as text after one space: "·" stands for a
+// byte with no printable form and "?" for an unreadable one.
+func memASCII(mem debug.MemoryRegion, start, end int) string {
+	var b strings.Builder
+	b.WriteByte(' ')
+	for i := start; i < end; i++ {
+		if i >= len(mem.Valid) || !mem.Valid[i] {
+			b.WriteByte('?')
+		} else if c := mem.Data[i]; c >= 0x20 && c <= 0x7e {
+			b.WriteByte(c)
+		} else {
+			b.WriteRune('·')
+		}
+	}
+	return b.String()
 }
 
 // matchRegPointers lists the pointer registers (RSP, RBP, RSI, RDI) whose value
@@ -302,6 +346,7 @@ func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment,
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := s.th.Label(config.SectionMemory, w, txt)
 			l.Color = c
+			l.MaxLines = 1
 			return l.Layout(gtx)
 		})
 	}
@@ -315,6 +360,7 @@ func (s *Shell) layoutMemRow(gtx layout.Context, addr string, segs []memSegment,
 					func(gtx layout.Context) layout.Dimensions {
 						l := s.th.Label(config.SectionMemory, font.Bold, seg.text)
 						l.Color = p.Text
+						l.MaxLines = 1
 						return l.Layout(gtx)
 					})
 			}))

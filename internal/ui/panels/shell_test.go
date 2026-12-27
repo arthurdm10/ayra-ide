@@ -774,7 +774,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	// Exercise TabBar click interactions inside Shell (TabNew, TabSelect, TabClose).
 	// Compute TabBar vertical center from measured toolbar height + 1px divider,
 	// and horizontal bounds from explorerSplit (20% of 1280 + 5px bar = 260) and
-	// editorSplit (65% of 1015 = 660 -> editor right edge = 920).
+	// editorSplit (58% of 1015 = 588 -> editor right edge = 848).
 	var measureOps op.Ops
 	var measureRouter input.Router
 	toolbarH := shell.layoutToolbar(newTestLayoutContext(&measureOps, &measureRouter, 1280, 800), ctrl.Snapshot()).Size.Y
@@ -788,9 +788,9 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 		render()
 	}
 
-	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,920]).
+	// 1. TabNew: click trailing "+" button at far right of TabBar (inside x=[260,848]).
 	tabsBeforeNew := len(ctrl.Snapshot().Tabs)
-	click(f32.Pt(904, tabY))
+	click(f32.Pt(832, tabY))
 	require.Len(t, ctrl.Snapshot().Tabs, tabsBeforeNew+1, "expected TabBar '+' click to open new tab")
 
 	// 2. TabSelect: click the first tab ("b.s") at the left edge of TabBar.

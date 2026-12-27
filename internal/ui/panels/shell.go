@@ -375,7 +375,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		},
 		editorSplit: &components.SplitPane{
 			Axis:     layout.Horizontal,
-			Ratio:    0.65,
+			Ratio:    0.58,
 			MinRatio: 0.25,
 			MaxRatio: 0.85,
 		},
