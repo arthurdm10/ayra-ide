@@ -204,7 +204,7 @@ func (c *Controller) StartLesson(packID, lessonID, syntax string) {
 		if c.isWSGenStale(gen) {
 			return
 		}
-		c.loadFolderAsync(gen, dir, "", curAsm, asmList, false)
+		c.loadFolderAsync(gen, pendingAction{kind: pendingOpenFolder, arg: dir}, curAsm, asmList, false)
 	})
 	c.mu.Unlock()
 }
@@ -359,7 +359,7 @@ func (c *Controller) LessonReset() {
 		c.queueSaveProgressLocked()
 		c.rebuildTutorialStateLocked()
 		c.mu.Unlock()
-		c.loadFolderAsync(gen, dir, "", curAsm, asmList, true)
+		c.loadFolderAsync(gen, pendingAction{kind: pendingOpenFolder, arg: dir}, curAsm, asmList, true)
 	})
 	c.mu.Unlock()
 }

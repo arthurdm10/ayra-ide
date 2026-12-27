@@ -286,7 +286,7 @@ func TestConflictPromptLabels(t *testing.T) {
 	require.Same(t, &u.btnCancel, got, "defaultFocus on conflict = %p, want btnCancel %p", got, &u.btnCancel)
 }
 
-func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
+func TestUnsavedSaveAsAsksWhere(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte("_start:\n  ret\n"), 0o600), "WriteFile")
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
@@ -312,10 +312,17 @@ func TestUnsavedSaveAsFocusesExplorerInput(t *testing.T) {
 
 	// Render prompt once, click Save As…, then let the next enabled frame claim focus.
 	frame()
+	target := filepath.Join(ctrl.Snapshot().WorkspaceRoot, "kept.s")
+	asked := answerDialog(shell.explorer, target, nil)
 	shell.unsaved.btnSaveAs.Click()
+	frame()
+	waitDialog(t, shell.explorer)
 	frame()
 	frame()
 
-	require.True(t, shell.explorerPromptOpen(), "expected Save As prompt to be open in explorer")
-	require.True(t, router.Source().Focused(&shell.explorer.input), "expected explorer Save As input to hold keyboard focus after modal dismissal")
+	require.Len(t, asked, 1, "dialogs shown")
+	require.Nil(t, ctrl.Snapshot().Unsaved)
+	require.Equal(t, "kept.s", ctrl.Snapshot().ActiveTabID)
+	require.FileExists(t, target)
+	require.True(t, router.Source().Focused(shell.editor), "editor focused once the tab is saved")
 }

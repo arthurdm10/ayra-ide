@@ -463,11 +463,11 @@ func TestRenameSymbolPromptAppliesRename(t *testing.T) {
 
 	// An invalid name keeps the prompt open and changes nothing.
 	s.explorer.input.SetText("rax")
-	s.explorer.submitPrompt(ctrl, "rax")
+	s.explorer.submitRenameSymbol(ctrl, "rax")
 	require.NotEmpty(t, s.explorer.inlineErr, "invalid name")
 	require.Equal(t, explorerModeRenameSymbol, s.explorer.mode, "invalid name")
 
-	s.explorer.submitPrompt(ctrl, "worker")
+	s.explorer.submitRenameSymbol(ctrl, "worker")
 	require.Equal(t, explorerModeNone, s.explorer.mode, "after a valid rename")
 	require.Empty(t, s.explorer.inlineErr, "after a valid rename")
 	snap := ctrl.Snapshot()

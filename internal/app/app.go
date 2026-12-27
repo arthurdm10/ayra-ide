@@ -856,6 +856,9 @@ func (c *Controller) setStatus(kind, msg string) {
 	c.notify()
 }
 
+// Redraw asks for a new frame, for a UI goroutine that has a result to show.
+func (c *Controller) Redraw() { c.notify() }
+
 func (c *Controller) notify() {
 	if c.invalidate != nil {
 		c.invalidate()

@@ -459,6 +459,26 @@ func verifyPathWithinRoot(absRoot, evalRoot, rawRel string) error {
 	return nil
 }
 
+// RelInside returns path relative to root, a folder with its symlinks resolved.
+// ok is false when path is outside root or its folder does not exist.
+func RelInside(root, path string) (rel string, ok bool) {
+	if root == "" {
+		return "", false
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	rel, err = filepath.Rel(root, filepath.Join(dir, filepath.Base(path)))
+	return rel, err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+// WriteFile writes content atomically to a path the user chose, which may be
+// outside the workspace, and keeps the permissions of a file it replaces.
+func WriteFile(path, content string) error {
+	return atomicWriteFile(path, []byte(content))
+}
+
 func atomicWriteFile(path string, data []byte) error {
 	return atomicWriteFileMode(path, data, 0o644, true)
 }

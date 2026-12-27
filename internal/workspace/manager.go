@@ -29,6 +29,10 @@ var (
 	// ErrDiskConflict reports that SaveDocument refused to overwrite a file
 	// that changed on disk while its tab had unsaved edits.
 	ErrDiskConflict = errors.New("file changed on disk")
+
+	// ErrUnsavedTarget reports a refusal to replace a file whose own tab has
+	// unsaved edits.
+	ErrUnsavedTarget = errors.New("that file is open with unsaved edits; save or close its tab first")
 )
 
 type diskStamp struct {
@@ -371,8 +375,9 @@ func (m *Manager) NewScratch(title, content string) Document {
 // CreateFile creates a new file at relPath inside the open workspace, writing
 // content atomically, performing a best-effort refresh of the cached tree, and
 // opening/activating its tab. It fails with ErrNoWorkspace when no folder is
-// open, ErrPathOutsideRoot on traversal, and os.ErrExist if the target path
-// already exists.
+// open and ErrPathOutsideRoot on traversal. An existing file is replaced, since
+// the file dialog has asked about that, unless its tab has unsaved edits
+// (ErrUnsavedTarget).
 func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
@@ -383,10 +388,8 @@ func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 		return Document{}, err
 	}
 
-	if _, err := os.Lstat(absPath); err == nil {
-		return Document{}, fmt.Errorf("create file %q: %w", cleanRel, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Document{}, fmt.Errorf("stat %q: %w", cleanRel, err)
+	if err := m.checkReplace(absPath, cleanRel, ""); err != nil {
+		return Document{}, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
@@ -428,8 +431,8 @@ func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 // preserving unsaved edits and its Dirty state (and keeping it active if it
 // was active). If oldRel was not open, RenameFile closes any stale tab
 // occupying newRel and returns metadata for the renamed file without opening
-// a new tab. It refuses to overwrite an existing destination (os.ErrExist) or
-// cross outside the workspace root (ErrPathOutsideRoot).
+// a new tab. It replaces an existing destination, as CreateFile does, and
+// refuses to cross outside the workspace root (ErrPathOutsideRoot).
 func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
@@ -464,10 +467,8 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 		}, nil
 	}
 
-	if _, err := os.Lstat(newAbs); err == nil {
-		return Document{}, fmt.Errorf("rename %q to %q: %w", oldClean, newClean, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Document{}, fmt.Errorf("stat %q: %w", newClean, err)
+	if err := m.checkReplace(newAbs, newClean, oldClean); err != nil {
+		return Document{}, err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(newAbs), 0o755); err != nil {
@@ -525,12 +526,29 @@ func (m *Manager) UpdateContent(id, content string) bool {
 	return changed
 }
 
-// SaveAs writes open tab id atomically to a new workspace-relative file relPath
+// checkReplace returns an error when writing cleanRel for tab id would lose
+// something the file dialog did not ask about: a tab's unsaved edits, or
+// something that is not a file.
+func (m *Manager) checkReplace(absPath, cleanRel, id string) error {
+	if st, err := os.Lstat(absPath); err == nil {
+		if !st.Mode().IsRegular() && st.Mode()&fs.ModeSymlink == 0 {
+			return fmt.Errorf("replace %q: not a regular file", cleanRel)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat %q: %w", cleanRel, err)
+	}
+	if idx := m.indexByID(cleanRel); idx >= 0 && cleanRel != id && m.tabs[idx].Dirty {
+		return fmt.Errorf("replace %q: %w", cleanRel, ErrUnsavedTarget)
+	}
+	return nil
+}
+
+// SaveAs writes open tab id atomically to the workspace-relative file relPath
 // and turns that tab into a file-backed document at the new path, keeping its
 // position and active state. For file tabs, the original file on disk is left
 // untouched. It returns ErrNoWorkspace when no folder is open,
-// ErrDocumentNotFound when id is not open, ErrPathOutsideRoot on traversal, and
-// os.ErrExist when relPath already exists on disk or as an open tab.
+// ErrDocumentNotFound when id is not open, and ErrPathOutsideRoot on traversal.
+// It replaces an existing file, as CreateFile does, and closes that file's tab.
 func (m *Manager) SaveAs(id, relPath string) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
@@ -543,21 +561,19 @@ func (m *Manager) SaveAs(id, relPath string) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	if _, err := os.Lstat(absPath); err == nil {
-		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Document{}, fmt.Errorf("stat %q: %w", cleanRel, err)
-	}
-	if m.indexByID(cleanRel) >= 0 {
-		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, os.ErrExist)
+	if err := m.checkReplace(absPath, cleanRel, id); err != nil {
+		return Document{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return Document{}, fmt.Errorf("create parent directories for %q: %w", cleanRel, err)
 	}
-	tab := &m.tabs[idx]
-	if err := atomicWriteFile(absPath, []byte(tab.Content)); err != nil {
+	if err := atomicWriteFile(absPath, []byte(m.tabs[idx].Content)); err != nil {
 		return Document{}, fmt.Errorf("save as %q: %w", cleanRel, err)
 	}
+	if cleanRel != id {
+		m.CloseTab(cleanRel) // showed what was just replaced
+	}
+	tab := &m.tabs[m.indexByID(id)]
 	oldID := tab.ID
 	tab.ID = cleanRel
 	tab.Title = filepath.Base(absPath)

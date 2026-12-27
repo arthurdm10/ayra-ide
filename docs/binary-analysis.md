@@ -11,7 +11,7 @@ Selecting a source tab, opening a file, following a definition or reaching a [le
 ## What is listed
 
 * **Your build:** every successful build is listed, in the syntax of the source until you choose a **Flavor**, which then applies to every listing.
-* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `ayra-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. The dialog needs `zenity` or `kdialog`; without them a field asks for the path.
+* **An opened binary:** any ELF file, in Intel syntax by default. Click **Open Binary…** in the Disasm tab (or run it from the Command Palette) and choose it in the system's file dialog, pick it in the file tree, or start with `ayra-ide /bin/ls`. It stays listed, whatever you build, until the close icon or **Close Binary**. The button is hidden while a binary is open; close it to open another that way. See [Choosing files and folders](configuration.md#choosing-files-and-folders) for what the dialog needs.
 
 A row shows the address, the instruction, the symbol an operand refers to and the opcode bytes, with a label on its own line above the instruction it names. Click a row to select it (`›`); `→` at its end follows it. The **Flavor** button switches between Intel and AT&T. **Copy Inspector Panel as Text** copies up to 10,000 instructions around the selection, or around the first visible row when nothing is selected.
 

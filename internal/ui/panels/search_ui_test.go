@@ -248,20 +248,12 @@ func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
 	t.Cleanup(e.Close)
 
 	e.activeTab = explorerTabOutline
-	e.OpenFolderPrompt("/tmp")
-	require.Equal(t, explorerTabFiles, e.activeTab, "OpenFolderPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
+	e.OpenRenameSymbolPrompt("main.s", 0, "x")
+	require.Equal(t, explorerTabFiles, e.activeTab, "OpenRenameSymbolPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 
 	e.activeTab = explorerTabSearch
 	e.OpenNewFilePrompt()
 	require.Equal(t, explorerTabFiles, e.activeTab, "OpenNewFilePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-
-	e.activeTab = explorerTabOutline
-	e.OpenRenamePrompt("main.s")
-	require.Equal(t, explorerTabFiles, e.activeTab, "OpenRenamePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-
-	e.activeTab = explorerTabSearch
-	e.OpenSaveAsPrompt("scratch-1", "main.s")
-	require.Equal(t, explorerTabFiles, e.activeTab, "OpenSaveAsPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
 }
 
 func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
@@ -273,16 +265,16 @@ func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
 		want explorerTab
 	}{
 		{"canceled", func(e *ExplorerPanel) {
-			e.OpenRenamePrompt("main.s")
+			e.OpenNewFilePrompt()
 			e.ClosePrompt()
 		}, explorerTabLearn},
 		{"over another prompt", func(e *ExplorerPanel) {
 			e.OpenNewFilePrompt()
-			e.OpenSaveAsPrompt("scratch-1", "main.s")
+			e.OpenRenameSymbolPrompt("main.s", 0, "x")
 			e.ClosePrompt()
 		}, explorerTabLearn},
 		{"closed twice", func(e *ExplorerPanel) {
-			e.OpenBinaryPrompt()
+			e.OpenNewFilePrompt()
 			e.ClosePrompt()
 			e.activeTab = explorerTabFiles
 			e.ClosePrompt()
@@ -292,17 +284,8 @@ func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
 			e.activeTab = explorerTabOutline
 			e.ClosePrompt()
 		}, explorerTabOutline},
-		{"folder opened", func(e *ExplorerPanel) {
-			e.OpenFolderPrompt("/tmp")
-			e.submitPrompt(nil, "/tmp")
-		}, explorerTabFiles},
-		{"folder prompt canceled", func(e *ExplorerPanel) {
-			e.OpenFolderPrompt("/tmp")
-			e.ClosePrompt()
-		}, explorerTabLearn},
 		{"folder picked", func(e *ExplorerPanel) {
-			e.OpenFolderPrompt("/tmp")
-			e.asyncResult = &explorerPickerResult{path: "/tmp"}
+			e.asyncResult = &explorerPickerResult{done: e.showFiles}
 			e.drainAsyncPicker()
 		}, explorerTabFiles},
 	} {
@@ -322,7 +305,7 @@ func TestFilesClickOutlivesPrompt(t *testing.T) {
 	ts := newTestShell(t, nil)
 	e := ts.shell.explorer
 	e.activeTab = explorerTabOutline
-	e.OpenFolderPrompt("/tmp")
+	e.OpenNewFilePrompt()
 	ts.settle()
 	ts.clickLabel("Files", 0)
 	e.ClosePrompt()

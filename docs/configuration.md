@@ -324,3 +324,13 @@ ayra-ide [folder|file]
 ### Shortcuts
 
 See [Keyboard Shortcuts](shortcuts.md) for every key and the guards that disable it while a prompt or the Settings modal is open.
+
+---
+
+## Choosing Files and Folders
+
+Ayra asks for every file and folder with your desktop's own file dialog, through the XDG desktop portal (`xdg-desktop-portal` with a backend that has a file chooser, such as the GTK or KDE one). Where no portal answers, it uses `zenity` or `kdialog`. With none of them, the Explorer shows an error that says what to install; you can still start Ayra with `ayra-ide <folder>`.
+
+* **Outside the open folder:** opening, creating or saving a file elsewhere opens that file's folder as the workspace, which replaces the open tabs and their breakpoints. Ayra asks first when other tabs have unsaved edits. If you cancel, the file you saved stays on disk as a copy.
+* **Rename File** keeps the file in the open folder. Use **Save As** to write it elsewhere.
+* **Replacing a file:** the dialog asks before replacing one. Ayra refuses when that file is open with unsaved edits.
