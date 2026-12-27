@@ -154,6 +154,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Moving the caret onto or off a register or word that is used many times no longer stalls the editor in a large source, and sources without brackets no longer slow down every frame. At 50,000 lines the stall was up to 20 seconds and is now about 0.3. A matching bracket more than 5,000 characters from the caret is no longer highlighted.
 - Stepping over `pushfq`, `popfq` or `iretq`, or continuing from a breakpoint on one, no longer makes the program stop with `SIGTRAP` after every instruction.
 - Save, Save As, Rename File, Close Tab, Run, Run Testcases, the size report and the commands that start debugging always use the file whose text is in the editor. When a debugger stop switched files at the same moment, they could build the text on screen as the other file.
 - **Restart** no longer debugs another tab when the program came from a scratch tab that was closed since. It ends the session and says why.
