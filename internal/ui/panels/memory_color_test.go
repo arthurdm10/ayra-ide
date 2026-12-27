@@ -3,6 +3,7 @@ package panels
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -124,8 +125,17 @@ func TestMemoryRowsAreOneLineAtDefaultSize(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, rows, 4)
 	assert.Contains(t, labels(&ts.router), " ????????", "ASCII column at the default size")
-	assert.NotContains(t, labels(&ts.router), " [", "a register tag without room for it")
+	assert.Contains(t, labels(&ts.router), " [", "the register tag at the default size")
+	ascii := func() (n int) {
+		for _, l := range labels(&ts.router) {
+			if strings.HasPrefix(l, " ??") {
+				n++
+			}
+		}
+		return n
+	}
+	assert.Equal(t, rows-1, ascii(), "only the row with the tag gives up its ASCII")
 	ts.w = 1920
 	ts.settle()
-	assert.Contains(t, labels(&ts.router), " [", "the register tag where it fits")
+	assert.Contains(t, labels(&ts.router), " [", "the register tag in a wide window")
 }

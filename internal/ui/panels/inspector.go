@@ -537,20 +537,18 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	if s.btnTabsRight.Clicked(gtx) {
 		s.inspectorTabs.ScrollTo(min(pos.First+page, len(tabs)-1))
 	}
-	// While tabs are hidden both arrows keep their place, so the strip has one
-	// width wherever it is scrolled to.
-	arrow := func(btn *widget.Clickable, icon components.IconID, name string, shown *bool) layout.FlexChild {
+	// While any tab is hidden both arrows stay, so the strip has one width and an
+	// arrow keeps the focus at the end it scrolls to. There it is only muted.
+	arrow := func(btn *widget.Clickable, icon components.IconID, name string, hidden *bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !s.tabsHiddenLeft && !s.tabsHiddenRight {
 				return layout.Dimensions{}
 			}
-			m := op.Record(gtx.Ops)
-			dims := components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, p.Text, false)
-			call := m.Stop()
-			if *shown {
-				call.Add(gtx.Ops)
+			fg := p.TextMuted
+			if *hidden {
+				fg = p.Text
 			}
-			return dims
+			return components.CompactIconButton(gtx, s.th, config.SectionStack, btn, icon, name, fg, false)
 		})
 	}
 	return layout.Background{}.Layout(gtx,

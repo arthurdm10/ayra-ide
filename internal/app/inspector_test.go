@@ -240,6 +240,47 @@ func TestMemoryChangedFollowsStops(t *testing.T) {
 	assert.Nil(t, ctrl.Snapshot().MemoryChanged, "marks outlive the session")
 }
 
+// GDB can answer a read after the next step ran, when it queued behind the step.
+// Those bytes are not the ones of the stop, so they must not hide the change.
+func TestLateMemoryReadKeepsTheMarks(t *testing.T) {
+	var written, hold atomic.Bool
+	gate := make(chan struct{})
+	dbg := &fakeDebugEngine{available: true}
+	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
+		if addr == 0x7fff1000 && hold.Load() {
+			<-gate
+		}
+		reg := debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: slices.Repeat([]bool{true}, length)}
+		if addr == 0x7fff1000 && written.Load() {
+			reg.Data[2] = 7
+		}
+		return reg, nil
+	}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	ctrl.StartDebug("nop")
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+	stop := func(seq uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: 0x7fff1000}})
+		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().StopSeq == seq })
+	}
+	read := func() bool { s := ctrl.Snapshot(); return s.DebugState == DebugStopped && !s.MemoryPending }
+	stop(1)
+	waitUntil(t, 2*time.Second, "memory of stop 1", read)
+	hold.Store(true)
+	stop(2)
+	ctrl.StepDebug("si")
+	require.Equal(t, DebugRunning, ctrl.Snapshot().DebugState)
+	written.Store(true)
+	hold.Store(false)
+	close(gate)
+	waitUntil(t, 2*time.Second, "the late read", func() bool { return ctrl.Snapshot().MemoryRegion.Data[2] == 7 })
+	stop(3)
+	waitUntil(t, 2*time.Second, "memory of stop 3", read)
+	s := ctrl.Snapshot()
+	require.Len(t, s.MemoryChanged, len(s.MemoryRegion.Data), "the write is not marked")
+	assert.Equal(t, []bool{false, false, true, false}, s.MemoryChanged[:4])
+}
+
 // A push writes below the memory the previous stop showed.
 func TestPushedBytesAreMarked(t *testing.T) {
 	var pushed atomic.Bool

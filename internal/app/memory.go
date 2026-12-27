@@ -221,7 +221,12 @@ func (c *Controller) refreshMemory(gen, seq uint64) {
 		if err != nil {
 			c.memErr = err.Error()
 		} else {
-			c.memRegion, c.memSeen = reg, seen
+			c.memRegion = reg
+			// Resumed meanwhile, these may be bytes the program wrote after the
+			// stop. Kept as the stop's, they would hide that change at the next.
+			if c.debugState == DebugStopped {
+				c.memSeen = seen
+			}
 			c.memChanged = changedBytes(c.memPrev, reg)
 			c.memErr = ""
 		}

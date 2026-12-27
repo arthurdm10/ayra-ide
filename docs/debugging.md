@@ -12,7 +12,7 @@ While your source is debugged, the **Disasm** tab shows the instructions around 
 
 ## Changed memory
 
-The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not.
+The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not. Where a row has no room for both, the name of the register that points into it takes the place of its ASCII text.
 
 ## Debugging an opened binary
 

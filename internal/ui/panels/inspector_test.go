@@ -16,6 +16,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -283,29 +284,34 @@ func TestFlagPillsAreWhole(t *testing.T) {
 func TestInspectorTabArrows(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.settle()
+	sh := ts.shell
 	has := func(l string) bool { return slices.Contains(labels(&ts.router), l) }
-	require.True(t, has("More tabs"), "1280 px hides tabs on the right")
-	require.False(t, has("Earlier tabs"), "nothing is hidden on the left")
+	require.True(t, sh.tabsHiddenRight, "1280 px hides tabs on the right")
+	require.False(t, sh.tabsHiddenLeft, "nothing is hidden on the left")
 	require.False(t, has("Trace"))
 
-	for range 8 {
-		if !has("More tabs") {
-			break
+	// By keyboard, as an arrow that went away at the end would lose the focus.
+	enter := func(btn *widget.Clickable, hidden *bool) {
+		ts.focus(btn)
+		for range 8 {
+			if !*hidden {
+				break
+			}
+			ts.press(key.NameReturn, 0)
+			ts.router.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+			ts.settle()
 		}
-		ts.clickLabel("More tabs", 0)
+		assert.False(t, *hidden, "at the end of the strip")
+		assert.True(t, ts.focused(btn), "the arrow lost the focus")
 	}
-	assert.False(t, has("More tabs"), "at the end of the strip")
+	enter(&sh.btnTabsRight, &sh.tabsHiddenRight)
 	assert.True(t, has("Trace"))
-	assert.Equal(t, inspectorTabStack, ts.shell.activeInspectorTab, "scrolling chose a tab")
-
-	for range 8 {
-		if !has("Earlier tabs") {
-			break
-		}
-		ts.clickLabel("Earlier tabs", 0)
-	}
-	assert.False(t, has("Earlier tabs"), "back at the start of the strip")
+	assert.Equal(t, inspectorTabStack, sh.activeInspectorTab, "scrolling chose a tab")
+	enter(&sh.btnTabsLeft, &sh.tabsHiddenLeft)
 	assert.True(t, has("Stack"))
+
+	ts.clickLabel("More tabs", 0)
+	assert.True(t, sh.tabsHiddenLeft, "a click scrolls too")
 
 	ts.w, ts.h = 2560, 1080
 	ts.settle()

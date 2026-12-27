@@ -246,7 +246,7 @@ type Controller struct {
 	an             analysisState
 	memExpr        string
 	memRegion      debug.MemoryRegion
-	memSeen        debug.MemoryRegion // memRegion and the memBelowLen bytes below it
+	memSeen        debug.MemoryRegion // last region read while stopped, with the memBelowLen bytes below it
 	memPrev        debug.MemoryRegion // memSeen as the current stop began
 	memChanged     []bool             // memRegion against memPrev; replaced, never modified, so snapshots share it
 	memGroup       int

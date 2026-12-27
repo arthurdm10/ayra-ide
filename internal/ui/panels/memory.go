@@ -200,12 +200,19 @@ func (s *Shell) layoutMemory(gtx layout.Context, snap app.StateSnapshot) layout.
 							if showASCII {
 								ascii = memASCII(mem, start, end)
 							}
-							used := len(addrStr) + utf8.RuneCountInString(ascii)
-							for _, seg := range segs {
-								used += len(seg.text)
-							}
-							if used+len(" []")+len(strings.Join(tags, ",")) > cols {
-								tags = nil // the highlighted bytes still show the match
+							if len(tags) > 0 {
+								// The tag says without color which register points
+								// here, so it goes before the ASCII, but never cut.
+								free := cols - len(addrStr) - len(" []") - len(strings.Join(tags, ","))
+								for _, seg := range segs {
+									free -= len(seg.text)
+								}
+								if free < utf8.RuneCountInString(ascii) {
+									ascii = ""
+								}
+								if free < 0 {
+									tags = nil
+								}
 							}
 							return s.layoutMemRow(gtx, addrStr, segs, tags, hasGap, ascii)
 						})
