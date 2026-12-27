@@ -42,6 +42,7 @@ const (
 	IconEdit
 	IconShown
 	IconHidden
+	IconNewFile
 )
 
 const maxCachedIcons = 512
@@ -95,6 +96,8 @@ func iconBytes(id IconID) []byte {
 		return icons.ActionVisibility
 	case IconHidden:
 		return icons.ActionVisibilityOff
+	case IconNewFile:
+		return icons.ActionNoteAdd
 	default:
 		return icons.NavigationClose
 	}
