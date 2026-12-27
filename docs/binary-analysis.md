@@ -76,7 +76,7 @@ The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.gra
 | `via indirect jump` | a block that no edge reaches |
 | last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
 
-Scroll with the wheel (`Shift`+wheel sideways) or drag. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
+Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
 
 Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
 
