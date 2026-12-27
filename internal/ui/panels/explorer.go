@@ -613,6 +613,17 @@ func (e *ExplorerPanel) submitRenameSymbol(ctrl *app.Controller, name string) {
 // to use, still off the frame loop. The next frame shows use's error, or runs the
 // function it returns. pick does nothing while another dialog is open.
 func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use func(path string) (done func(), err error)) {
+	e.pickThen(ctrl, req, func(path string, err error) (func(), error) {
+		if err != nil {
+			return nil, err
+		}
+		return use(path)
+	})
+}
+
+// pickThen is pick for callers that show a failure of the dialog themselves: use
+// gets it instead of a path. Nothing is called when the user cancels.
+func (e *ExplorerPanel) pickThen(ctrl *app.Controller, req filedialog.Request, use func(path string, err error) (done func(), failed error)) {
 	e.ensureInit()
 	if ctrl == nil || !e.pickerBusy.CompareAndSwap(false, true) {
 		return
@@ -635,12 +646,11 @@ func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use f
 		if errors.Is(err, filedialog.ErrCanceled) || baseCtx.Err() != nil {
 			return
 		}
-		var res explorerPickerResult
 		if err != nil {
-			res.err = fmt.Errorf("file dialog: %w", err)
-		} else {
-			res.done, res.err = use(path)
+			err = fmt.Errorf("file dialog: %w", err)
 		}
+		var res explorerPickerResult
+		res.done, res.err = use(path, err)
 
 		e.asyncMu.Lock()
 		if !e.asyncClosed {

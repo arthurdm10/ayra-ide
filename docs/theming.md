@@ -50,6 +50,18 @@ Use `theme_overrides` to tweak specific tokens without creating a separate theme
 * **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—Ayra IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
 * **Live editing:** Open the **Colors** tab of Settings (`Ctrl+,`), choose any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
 
+## Importing a VS Code Theme
+
+Open **Settings** (`Ctrl+,`) > **Appearance** > **Import VS Code Theme…**, or run the same command from the Command Palette. Choose a theme, compare the previews, and press **Import** to save and activate it.
+
+* **Where themes come from:** the extensions and built-in themes of VS Code, VS Code OSS and Cursor (Linux). The themes you use there are listed first. **Open file…** reads any other VS Code color theme (`.json`); if it includes other files, they must be in the same folder or below it.
+* **Improve contrast:** appears when some colors are hard to read, and is off by default. It makes only those colors lighter or darker, or a highlight more transparent, until they meet the contrast the built-in themes are tested for: 4.5:1 for text, 3:1 for markers and the focus ring. A color that cannot meet it on every background is named in the dialog.
+* **What changes:** Ayra IDE has 29 colors, so each takes the closest VS Code color. Most themes have no assembly colors; instructions then use the color of keywords, registers that of variables, directives that of storage types and labels that of functions. A side bar or title bar that is dark in a light theme, or the reverse, gets a shade of the editor background instead, because the same text color is used on all of them.
+* **Where it is saved:** `themes/vscode-<name>.json`, an ordinary [custom theme](#custom-json-theme-files) that you can edit and that does not need VS Code. Importing a theme of the same name again replaces that file; the button then reads **Replace**.
+* **Not supported:** `.vsix` and `.tmTheme` files, semantic token colors, and `workbench.colorCustomizations` from your VS Code settings.
+
+High Contrast Mode and `theme_overrides` still apply on top of an imported theme.
+
 ## Custom JSON Theme Files
 
 Place custom theme files at:

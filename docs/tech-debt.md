@@ -411,3 +411,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done (debug workspace layout):** the debug buttons wrap onto more lines, but the row with Run, ASM, Syntax, Learn and Settings is still one line.
 - **Ceiling:** below about 670 dp, such as a 1280 px window at 200% zoom, its last labels are cut with `…`. `Ctrl+,` and the Command Palette still reach them.
 - **Upgrade path:** lay the row out with `components.Flow`.
+
+## VS Code themes are only looked for on Linux
+
+- **Where:** `internal/config/vscode_paths_linux.go`, `internal/config/vscode_paths_other.go` (`DefaultVSCodeEditors`).
+- **What was done:** the folders of VS Code, VS Code OSS and Cursor are fixed lists for Linux; other systems get none.
+- **Ceiling:** Flatpak, Snap, portable and custom `--extensions-dir` installs, other forks such as VSCodium, and other systems are not found. Their themes can still be opened from a file.
+- **Upgrade path:** add entries to `DefaultVSCodeEditors`, and a `_windows.go` and `_darwin.go` version with those systems' folders.
