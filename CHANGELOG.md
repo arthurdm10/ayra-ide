@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Right-click menu in the Explorer** (`Shift+F10`) to create files and folders and to rename, move, duplicate and delete them without a system dialog. Deleting uses the trash. Open tabs, breakpoints and the paths in `.ayra.json` follow a rename or move. See [docs/configuration.md](docs/configuration.md#managing-files-in-the-explorer).
+- **Drag and drop in the Explorer** moves files and folders.
 - **Open File…** (`Ctrl+O`) opens a file from anywhere, and new tabs can be saved with no folder open. A file outside the open folder opens its own folder.
 - The Memory view marks the bytes that changed since the previous stop.
 - Arrows at the ends of the inspector's tab strip show that more tabs exist, and scroll to them.
@@ -119,6 +121,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- The Explorer's **+File** button is now an icon, and its **Rename** button is gone: use the right-click menu, or **Rename File…** in the Command Palette.
 - Open Folder, New File, Rename File, Save As and Open Binary ask for files and folders with the system's file dialog; the fields for typing a path are gone. The dialog is the one of your desktop (XDG portal), or `zenity` or `kdialog` where there is no portal. Save As, New File and Rename can now replace a file, once the dialog has confirmed it.
 - **New Scratch Tab** (`Ctrl+N`) opens a blank tab without a name, instead of a copy of the starter program called `main.s`. Saving it asks for a name.
 - Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.

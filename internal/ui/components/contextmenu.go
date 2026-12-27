@@ -193,6 +193,7 @@ func (m *ContextMenu) layoutRow(gtx layout.Context, th *uitheme.ResolvedTheme, s
 		}
 		layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = 0 // or the text sits at the top of the row
 				l := th.Label(sec, font.Normal, m.items[i].Label)
 				l.Color = p.Text
 				if m.items[i].Danger && i != m.highlighted { // Danger may be hard to read on SelectionBg

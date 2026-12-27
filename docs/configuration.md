@@ -276,7 +276,7 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 * **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
   * Breakpoints inside `%include` files need NASM 2.16 or newer. With NASM 2.15 (for example Ubuntu 22.04's package) the debugger cannot find included files. Breakpoints in the main `.asm` file work, because the IDE corrects the debug information that 2.15 writes: it records the program as 0 bytes long, and GDB would ignore its line numbers.
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
-* **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **+File** prompt (`Tpl:` selector):
+* **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **New File** button (the page with a plus) or **New File…** in the Command Palette (`Tpl:` selector):
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
   * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
@@ -327,10 +327,23 @@ See [Keyboard Shortcuts](shortcuts.md) for every key and the guards that disable
 
 ---
 
+## Managing Files in the Explorer
+
+Right-click a file, a folder or the empty area of the **Files** tab, or press `Shift+F10` (`Ctrl+Shift+F10` in the JetBrains preset) for the focused or active file. You type names in the Explorer, not in a system dialog, and nothing here ever replaces an existing file.
+
+* **New File…**, **New Folder…** create in the folder you clicked, or in the workspace folder. A new file starts empty.
+* **Rename…** changes the name. **Move…** asks for another folder of the workspace, `.` for the workspace folder.
+* **Dragging** a file or folder with the mouse moves it too: onto a folder, onto a file to join it in its folder, or onto the empty area for the workspace folder. An outline shows where it will go. `Escape` cancels.
+* **Duplicate** copies the file as saved on disk to `name-copy.s`.
+* **Delete** asks first, then moves the file or folder to the trash with `gio trash`. Where that fails, because `gio` is missing or the disk has no trash, nothing is deleted and Ayra asks whether to delete it permanently.
+* **Copy Path**, **Copy Relative Path** put the path on the clipboard.
+
+Open tabs, unsaved edits and breakpoints follow a renamed or moved file. So do `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, unless that file has unsaved edits or is not valid JSON; the Console then names what to change. `.include` and `%include` lines in your sources are not rewritten.
+
 ## Choosing Files and Folders
 
-Ayra asks for every file and folder with your desktop's own file dialog, through the XDG desktop portal (`xdg-desktop-portal` with a backend that has a file chooser, such as the GTK or KDE one). Where no portal answers, it uses `zenity` or `kdialog`. With none of them, the Explorer shows an error that says what to install; you can still start Ayra with `ayra-ide <folder>`.
+Apart from the Explorer's right-click menu (see [Managing Files in the Explorer](#managing-files-in-the-explorer)), Ayra asks for every file and folder with your desktop's own file dialog, through the XDG desktop portal (`xdg-desktop-portal` with a backend that has a file chooser, such as the GTK or KDE one). Where no portal answers, it uses `zenity` or `kdialog`. With none of them, the Explorer shows an error that says what to install; you can still start Ayra with `ayra-ide <folder>`.
 
 * **Outside the open folder:** opening, creating or saving a file elsewhere opens that file's folder as the workspace, which replaces the open tabs and their breakpoints. Ayra asks first when other tabs have unsaved edits. If you cancel, the file you saved stays on disk as a copy.
-* **Rename File** keeps the file in the open folder. Use **Save As** to write it elsewhere.
+* **Rename File…** (Command Palette) keeps the file in the open folder. Use **Save As** to write it elsewhere.
 * **Replacing a file:** the dialog asks before replacing one. Ayra refuses when that file is open with unsaved edits.
