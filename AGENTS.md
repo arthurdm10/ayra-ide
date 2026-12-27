@@ -56,7 +56,9 @@ make test-fast      # every test once, slow packages in parallel shards; RACE=1 
 make test-race      # go test -race -tags novulkan ./... (verify zero data races)
 make vet            # go vet -tags novulkan ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
-make ci             # build, vet, lint, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
+make perf           # allocation tests without -race; fails if none ran (part of make ci)
+make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
+make ci             # build, vet, lint, perf, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
 ./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
@@ -65,6 +67,8 @@ make rr-test        # rr replay suite in a debian:trixie container via scripts/r
 - **All tests must use `github.com/stretchr/testify`:** `require` where the test cannot continue (setup, errors, nil and length guards), `assert` for other checks. Do not call `t.Error*`, `t.Fatal*` or `t.Fail*` (`make lint` rejects them); use `require.FailNow` or `assert.Fail` for unconditional failures.
   - testify evaluates message arguments even when the check passes, so never pass one that can panic or has side effects (`err.Error()`, `xs[0]`).
   - Call `require` only from the test goroutine, and keep testify out of `testing.AllocsPerRun` closures and benchmark loops.
+- Name a test that measures allocations with `Allocs` in the function name; `make perf` selects them with `-run Allocs`. When a change needs a larger frame budget, raise it in `frameScenarios` (`internal/ui/panels/shell_bench_test.go`) in the same commit.
+- Compare the timings of two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
 - Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
 

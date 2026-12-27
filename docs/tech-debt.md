@@ -432,3 +432,17 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** the folders of VS Code, VS Code OSS and Cursor are fixed lists for Linux; other systems get none.
 - **Ceiling:** Flatpak, Snap, portable and custom `--extensions-dir` installs, other forks such as VSCodium, and other systems are not found. Their themes can still be opened from a file.
 - **Upgrade path:** add entries to `DefaultVSCodeEditors`, and a `_windows.go` and `_darwin.go` version with those systems' folders.
+
+## Frame cost is gated by allocation counts only
+
+- **Where:** `internal/ui/panels/shell_bench_test.go` (`frameScenarios`, `TestShellFrameAllocs`), `make perf`.
+- **What was done:** `make ci` checks the allocations of a frame in eight states of the whole shell against a budget, and that a settled shell asks for no frame. `make bench` prints timings, which are compared by hand.
+- **Ceilings:** a slowdown that neither allocates nor asks for frames passes the gate. The drawing step, which costs about five times the layout, is not measured.
+- **Upgrade path:** a script that runs `make bench` on `main` and on the branch and fails on a significant slowdown.
+
+## Large files are slow to edit
+
+- **Where:** `layoutEditorText` and `markOccurrences` in `internal/ui/panels`, in calls to gvcode v0.8.2.
+- **What was done:** nothing yet; the frame benchmarks showed it. Each editor frame, gvcode looks for the brackets around the caret (`NearestMatchingBrackets`) and reads the whole document when there are none. Outlining the uses of the register or word at the caret adds one decoration per use, and gvcode removes them in quadratic time (`ClearDecorations`).
+- **Ceiling:** a source without brackets takes about 2 ms a frame per 1,000 lines, so 5,000 lines miss the 8.3 ms of a 120 Hz frame. Moving the caret off a register used on every line stalls for about 0.1 s at 5,000 lines, 0.35 s at 10,000 and 8 s at 50,000.
+- **Upgrade path:** outline only the uses on screen, and limit the bracket search to a window around the caret in the gvcode fork that `go.mod` points to.
