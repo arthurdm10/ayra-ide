@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Right-click menu in the Explorer** (`Shift+F10`) to create files and folders and to rename, move, duplicate and delete them without a system dialog. Deleting uses the trash. Open tabs, breakpoints and the paths in `.ayra.json` follow a rename or move. See [docs/configuration.md](docs/configuration.md#managing-files-in-the-explorer).
+- **Drag and drop in the Explorer** moves files and folders.
 - **Import VS Code Theme…** in Settings and the Command Palette finds the themes installed in VS Code, VS Code OSS and Cursor, or opens a theme file, and saves the one you choose as an Ayra IDE theme. A preview shows it with and without **Improve contrast**, which adjusts only the colors that are hard to read.
 - **Open File…** (`Ctrl+O`) opens a file from anywhere, and new tabs can be saved with no folder open. A file outside the open folder opens its own folder.
 - The Memory view marks the bytes that changed since the previous stop.
@@ -120,6 +122,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- **New File**, **Rename Symbol** and the Explorer's other questions open as dialogs in the middle of the window, instead of inside the Explorer. No shortcut acts behind them.
+- The Explorer's **+File** button is now an icon, and its **Rename** button is gone: use the right-click menu, or **Rename File…** in the Command Palette.
 - Open Folder, New File, Rename File, Save As and Open Binary ask for files and folders with the system's file dialog; the fields for typing a path are gone. The dialog is the one of your desktop (XDG portal), or `zenity` or `kdialog` where there is no portal. Save As, New File and Rename can now replace a file, once the dialog has confirmed it.
 - **New Scratch Tab** (`Ctrl+N`) opens a blank tab without a name, instead of a copy of the starter program called `main.s`. Saving it asks for a name.
 - Buttons spell out what they do: **Rename**, **Catch Syscalls**, **To Syscall**, **To Call** and **Clear Coverage**.

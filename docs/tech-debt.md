@@ -412,6 +412,20 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** below about 670 dp, such as a 1280 px window at 200% zoom, its last labels are cut with `…`. `Ctrl+,` and the Command Palette still reach them.
 - **Upgrade path:** lay the row out with `components.Flow`.
 
+## Explorer moves and a running debug session
+
+- **Where:** `internal/app/entry_actions.go` (`retargetEntryLocked`), `internal/app/breakpoints.go` (`docForFile`, `launchFile`).
+- **What was done:** breakpoints and diagnostics follow a renamed or moved entry, and the debugged main file keeps the path it was built from. Included files are mapped by their current path only.
+- **Ceiling:** after an included file moves during a session, GDB still knows its old path, so its breakpoints and stops no longer match it until the session is restarted.
+- **Upgrade path:** keep a map from each document's current path to its path at build time for the session.
+
+## Renaming checks for a free name first
+
+- **Where:** `internal/workspace/entries.go` (`checkFree`).
+- **What was done:** Rename and Move check that the new path is free, then call `os.Rename`, which replaces an existing file.
+- **Ceiling:** a file that another program creates between the two calls is replaced.
+- **Upgrade path:** `renameat2` with `RENAME_NOREPLACE` on Linux, behind a `_linux.go` file.
+
 ## VS Code themes are only looked for on Linux
 
 - **Where:** `internal/config/vscode_paths_linux.go`, `internal/config/vscode_paths_other.go` (`DefaultVSCodeEditors`).

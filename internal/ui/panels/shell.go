@@ -298,10 +298,9 @@ type Shell struct {
 	customKeys map[string]string // Config.Keybindings the keymap was built from
 	// dispatchHook, when set by a test, receives each command a key routes to
 	// instead of dispatch running it.
-	dispatchHook  func(app.CommandID)
-	cmdByKey      map[shortcut]app.CommandID
-	cmdFilters    []event.Filter
-	promptFilters []event.Filter
+	dispatchHook func(app.CommandID)
+	cmdByKey     map[shortcut]app.CommandID
+	cmdFilters   []event.Filter
 
 	// Panel focus (Milestone 6): region tags that take keyboard focus for the
 	// Explorer, Registers, Stack/Memory/Disassembly and Console panels, and the
@@ -577,6 +576,15 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
+	if s.explorerPromptOpen() {
+		if snap.Unsaved != nil || snap.BinaryConfirm != "" {
+			s.explorer.focusInput = true // again after the other question
+		} else {
+			s.explorer.updatePrompt(gtx, s.ctrl, snap)
+			snap, _ = s.refreshState()
+		}
+	}
+
 	bgGtx := gtx
 	if wasModalOpen || s.modalOpen(snap) {
 		bgGtx = gtx.Disabled()
@@ -600,6 +608,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		if s.focusEditor && !s.modalOpen(snap) {
 			gtx.Execute(op.InvalidateCmd{}) // the next frame moves the focus
+		}
+		if s.explorerPromptOpen() && !modalOpen {
+			gtx.Execute(op.InvalidateCmd{}) // the next frame shows the dialog
 		}
 	}()
 	return layout.Stack{}.Layout(gtx,
@@ -659,6 +670,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.BinaryConfirm != "" {
 				return s.binaryPrompt.Layout(gtx, s.th, snap.BinaryConfirm)
 			}
+			if s.explorerPromptOpen() {
+				return s.explorer.layoutPrompt(gtx, s.th, snap)
+			}
 			if s.themeImport.IsOpen() {
 				return s.themeImport.Layout(gtx, s.th, snap)
 			}
@@ -686,7 +700,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 // modalOpen reports whether a dialog is over the window.
 func (s *Shell) modalOpen(snap app.StateSnapshot) bool {
-	return s.settings.Open() || s.themeImport.IsOpen() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	return s.settings.Open() || s.themeImport.IsOpen() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.explorerPromptOpen() || s.palette.IsOpen() || s.bpDialog.IsOpen()
 }
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
@@ -802,7 +816,7 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 
 	filters := s.cmdFilters
 	if s.explorerPromptOpen() {
-		filters = s.promptFilters
+		filters = []event.Filter{escapeFilter}
 	}
 
 	changed := false
@@ -835,6 +849,12 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			}
 			continue
 		}
+		if s.explorerPromptOpen() {
+			if ke.Name == key.NameEscape {
+				s.explorer.ClosePrompt()
+			}
+			continue
+		}
 		if ke.Name == key.NameEscape {
 			// Escape is a contextual dismiss, not a command.
 			switch {
@@ -853,6 +873,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				if !s.settings.dismissPopup() {
 					s.settings.SetOpen(false)
 				}
+			case s.explorer.CancelDrag():
+			case s.explorer.menu.IsOpen():
+				s.explorer.menu.Close()
 			case s.findBar != nil && s.findBar.Open():
 				s.findBar.Close()
 				s.applyFindDecorations()
@@ -873,8 +896,6 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
-			case s.explorerPromptOpen():
-				s.explorer.ClosePrompt()
 			case s.disasmFront && s.lastPanel == panelEditor && s.cfg.active:
 				s.escapeGraph(gtx, snap)
 			case s.disasmFront && s.lastPanel == panelEditor:
@@ -936,7 +957,7 @@ func dimmedTheme(th *uitheme.ResolvedTheme) *uitheme.ResolvedTheme {
 }
 
 func (s *Shell) explorerPromptOpen() bool {
-	return s.explorer != nil && s.explorer.mode != explorerModeNone
+	return s.explorer != nil && s.explorer.promptOpen()
 }
 
 // dispatch runs command id against the controller and reports whether state
@@ -1046,6 +1067,9 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdRenameFile:
 		s.explorer.RequestRename(s.ctrl, snap)
+		return false
+	case app.CmdExplorerMenu:
+		s.explorer.OpenMenu(gtx, snap)
 		return false
 	case app.CmdRefreshWorkspace:
 		s.explorer.Refresh(s.ctrl, snap)
@@ -1608,6 +1632,11 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 }
 
 func (s *Shell) copyText(gtx layout.Context, label, text string) {
+	copyText(gtx, s.ctrl, label, text)
+}
+
+// copyText puts text on the clipboard and says so in the Console.
+func copyText(gtx layout.Context, ctrl *app.Controller, label, text string) {
 	if text == "" {
 		return
 	}
@@ -1615,7 +1644,7 @@ func (s *Shell) copyText(gtx layout.Context, label, text string) {
 		Type: "application/text",
 		Data: io.NopCloser(strings.NewReader(text)),
 	})
-	s.ctrl.AppendLog("[copy] copied " + label + " to clipboard")
+	ctrl.AppendLog("[copy] copied " + label + " to clipboard")
 }
 
 func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
@@ -1626,6 +1655,10 @@ func (s *Shell) layoutWorkspace(gtx layout.Context, snap app.StateSnapshot) layo
 				if s.explorer.openedSource {
 					s.explorer.openedSource = false
 					s.showSource()
+				}
+				if s.explorer.closedMenu {
+					s.explorer.closedMenu = false
+					s.focusPanel(gtx, panelExplorer)
 				}
 				if s.explorer.closedPrompt {
 					s.explorer.closedPrompt = false

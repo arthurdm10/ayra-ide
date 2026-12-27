@@ -186,7 +186,7 @@ func TestCustomKeyAppliesAtRuntime(t *testing.T) {
 	assert.Equal(t, []app.CommandID{app.CmdStepOver}, got, "F10 is back")
 }
 
-func TestExplorerPromptKeepsItsKeysFromCustomBindings(t *testing.T) {
+func TestExplorerDialogTakesNoCommands(t *testing.T) {
 	ts := newTestShell(t, func(c *config.Config) {
 		c.Keybindings = map[string]string{string(app.CmdRun): "Ctrl+W", string(app.CmdPalette): "Ctrl+J"}
 	})
@@ -196,7 +196,6 @@ func TestExplorerPromptKeepsItsKeysFromCustomBindings(t *testing.T) {
 	ts.frame()
 	ts.frame()
 	ts.press("W", key.ModCtrl)
-	assert.Empty(t, got, "Ctrl+W belongs to the prompt")
 	ts.press("J", key.ModCtrl)
-	assert.Equal(t, []app.CommandID{app.CmdPalette}, got)
+	assert.Empty(t, got)
 }

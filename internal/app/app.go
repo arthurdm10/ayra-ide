@@ -217,6 +217,7 @@ type Controller struct {
 	backends   map[toolchain.Kind]toolchain.Backend
 	dbg        debug.Engine
 	debugAvail bool
+	trash      func(ctx context.Context, absPath string) error // workspace.Trash; tests replace it
 
 	baseCtx context.Context
 	cancel  context.CancelFunc
@@ -426,6 +427,7 @@ func NewController(
 		backends:      backendMap,
 		dbg:           dbg,
 		debugAvail:    debugAvail,
+		trash:         workspace.Trash,
 		baseCtx:       baseCtx,
 		cancel:        cancel,
 		cfg:           normCfg,

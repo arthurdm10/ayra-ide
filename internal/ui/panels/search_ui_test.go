@@ -241,22 +241,7 @@ func TestFindBarEnterSelectsFirstMatchThenSecond(t *testing.T) {
 	require.Equal(t, secondStart+3, end, "after second Enter selection")
 }
 
-func TestExplorerPromptsSwitchToFilesTab(t *testing.T) {
-	t.Parallel()
-
-	e := NewExplorerPanel()
-	t.Cleanup(e.Close)
-
-	e.activeTab = explorerTabOutline
-	e.OpenRenameSymbolPrompt("main.s", 0, "x")
-	require.Equal(t, explorerTabFiles, e.activeTab, "OpenRenameSymbolPrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-
-	e.activeTab = explorerTabSearch
-	e.OpenNewFilePrompt()
-	require.Equal(t, explorerTabFiles, e.activeTab, "OpenNewFilePrompt activeTab = %d, want explorerTabFiles", e.activeTab)
-}
-
-func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
+func TestExplorerPromptsKeepTheTab(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -268,22 +253,6 @@ func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
 			e.OpenNewFilePrompt()
 			e.ClosePrompt()
 		}, explorerTabLearn},
-		{"over another prompt", func(e *ExplorerPanel) {
-			e.OpenNewFilePrompt()
-			e.OpenRenameSymbolPrompt("main.s", 0, "x")
-			e.ClosePrompt()
-		}, explorerTabLearn},
-		{"closed twice", func(e *ExplorerPanel) {
-			e.OpenNewFilePrompt()
-			e.ClosePrompt()
-			e.activeTab = explorerTabFiles
-			e.ClosePrompt()
-		}, explorerTabFiles},
-		{"user went to another tab", func(e *ExplorerPanel) {
-			e.OpenRenameSymbolPrompt("main.s", 0, "x")
-			e.activeTab = explorerTabOutline
-			e.ClosePrompt()
-		}, explorerTabOutline},
 		{"folder picked", func(e *ExplorerPanel) {
 			e.asyncResult = &explorerPickerResult{done: e.showFiles}
 			e.drainAsyncPicker()
@@ -298,18 +267,6 @@ func TestExplorerPromptsReturnToTheirTab(t *testing.T) {
 			assert.Equal(t, tc.want, e.activeTab)
 		})
 	}
-}
-
-// Clicking Files while a prompt is open is a choice to stay there.
-func TestFilesClickOutlivesPrompt(t *testing.T) {
-	ts := newTestShell(t, nil)
-	e := ts.shell.explorer
-	e.activeTab = explorerTabOutline
-	e.OpenNewFilePrompt()
-	ts.settle()
-	ts.clickLabel("Files", 0)
-	e.ClosePrompt()
-	require.Equal(t, explorerTabFiles, e.activeTab, "activeTab = %d, want explorerTabFiles", e.activeTab)
 }
 
 func TestOutlineRefreshesWhenAssemblerChanges(t *testing.T) {

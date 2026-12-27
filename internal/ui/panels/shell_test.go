@@ -832,6 +832,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 	render()
 	require.Equal(t, explorerModeNone, shell.explorer.mode, "expected Escape to close explorer prompt, got mode")
+	render() // the window takes clicks again
 
 	// Exercise TabBar click interactions inside Shell (TabSelect, TabClose).
 	// Compute TabBar vertical center from measured toolbar height + 1px divider,

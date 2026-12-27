@@ -7,6 +7,7 @@
 package workspace
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -264,6 +266,110 @@ func SaveProjectConfig(root string, cfg ProjectConfig) error {
 	data = append(data, '\n')
 
 	return atomicWriteFile(filepath.Join(cleanRoot, ProjectFileName), data)
+}
+
+// RetargetProjectPaths follows the rename of oldRel to newRel in .ayra.json:
+// entry_file, tests_dir and include_paths values that name oldRel, or something
+// inside it, get the new path. It returns the keys concerned, also with an
+// error; without write it only reports them.
+//
+// Only those values change. SaveProjectConfig would drop the user's formatting,
+// unknown keys and invalid values.
+func RetargetProjectPaths(root, oldRel, newRel string, write bool) ([]string, error) {
+	file := filepath.Join(root, ProjectFileName)
+	st, err := os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
+	}
+	if st.Size() > maxProjectConfigBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes: %w", ProjectFileName, maxProjectConfigBytes, ErrFileTooLarge)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", ProjectFileName, err)
+	}
+	out, keys, err := retargetJSONPaths(raw, oldRel, newRel)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", ProjectFileName, err)
+	}
+	if len(keys) == 0 || !write {
+		return keys, nil
+	}
+	return keys, atomicWriteFile(file, out)
+}
+
+func retargetJSONPaths(raw []byte, oldRel, newRel string) (out []byte, keys []string, err error) {
+	if !jsontext.Value(raw).IsValid() {
+		return nil, nil, errors.New("invalid JSON")
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	if dec.PeekKind() != '{' {
+		return raw, nil, nil
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, nil, err
+	}
+	copied := 0 // bytes of raw already in out
+	// retarget reads the next value and replaces it if it is a path that moved.
+	retarget := func(key string) error {
+		val, err := dec.ReadValue()
+		if err != nil || val.Kind() != '"' {
+			return err
+		}
+		end := int(dec.InputOffset())
+		start := end - len(val)
+		var old string
+		if err := json.Unmarshal(val, &old); err != nil {
+			return err
+		}
+		clean := path.Clean(strings.TrimSpace(old))
+		if !IsAtOrUnder(clean, oldRel) {
+			return nil
+		}
+		repl, err := json.Marshal(newRel + strings.TrimPrefix(clean, oldRel))
+		if err != nil {
+			return err
+		}
+		out = append(append(out, raw[copied:start]...), repl...)
+		copied = end
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+		return nil
+	}
+	for dec.PeekKind() != '}' {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, nil, err
+		}
+		key := tok.String()
+		switch {
+		case key == "entry_file" || key == "tests_dir":
+			err = retarget(key)
+		case key == "include_paths" && dec.PeekKind() == '[':
+			if _, err = dec.ReadToken(); err != nil {
+				return nil, nil, err
+			}
+			for err == nil && dec.PeekKind() != ']' {
+				err = retarget(key)
+			}
+			if err == nil {
+				_, err = dec.ReadToken()
+			}
+		default:
+			err = dec.SkipValue()
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return append(out, raw[copied:]...), keys, nil
 }
 
 func isAbsoluteOrRooted(p string) bool {

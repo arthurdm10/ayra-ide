@@ -71,7 +71,7 @@ func (s *Shell) focusedPanel(gtx layout.Context) panelID {
 		s.lastPanel = s.disasmPanel()
 	case gtx.Focused(s.editor), gtx.Focused(&s.mainFocus), s.findBarFocused(gtx):
 		s.lastPanel = panelEditor
-	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput):
+	case gtx.Focused(&s.explorerFocus), gtx.Focused(&s.explorer.input), gtx.Focused(&s.explorer.searchInput), gtx.Focused(&s.explorer.learn.predInput), s.explorer.menu.Focused(gtx):
 		s.lastPanel = panelExplorer
 	case gtx.Focused(&s.regFocus), gtx.Focused(&s.regEditInput):
 		s.lastPanel = panelRegisters

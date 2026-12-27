@@ -18,10 +18,23 @@ import (
 	"gioui.org/op"
 )
 
-// TestMain keeps every test from opening a real dialog on the desktop.
+// TestMain keeps every test from opening a real dialog on the desktop, and from
+// filling its trash: the gio found first always fails.
 func TestMain(m *testing.M) {
 	runPicker = func(context.Context, filedialog.Request) (string, error) { return "", filedialog.ErrCanceled }
-	os.Exit(m.Run())
+	bin, err := os.MkdirTemp("", "ayra-fake-gio-")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(bin, "gio"), []byte("#!/bin/sh\necho no trash in tests >&2\nexit 1\n"), 0o755)
+	}
+	if err == nil {
+		err = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	if err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(bin)
+	os.Exit(code)
 }
 
 // testShell drives a Shell through a real input router, the way the window
