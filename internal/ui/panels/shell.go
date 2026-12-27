@@ -222,6 +222,8 @@ type Shell struct {
 	memWriteAddr widget.Editor
 	memWriteHex  widget.Editor
 	memWriteInit bool
+	memCtl       widget.List // scrolls the rows of controls in a short pane
+	memCtlFocus  event.Tag   // control last scrolled into view, nil in a tall pane
 	btnMemWrite  widget.Clickable
 	btnMemRSP    widget.Clickable
 	btnMemRBP    widget.Clickable

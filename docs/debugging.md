@@ -22,7 +22,7 @@ Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 
 - **Registers and flags:** click the pencil beside a general-purpose register, type a hex or decimal value and press `Enter`. Click a flag to flip it. `rip` changes only through **Set Next Instruction**.
 - **SIMD tab:** click a lane, type a value in the format the `Lane:` button shows and press `Enter`.
-- **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex.
+- **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex. When the pane is too short for all the controls, they take the height of one row: scroll over them, or press `Tab`, to reach the grouping and **Write** rows.
 - **Watch tab:** stops the program when memory is accessed. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
 - **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
 - **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function.
