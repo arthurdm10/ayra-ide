@@ -661,8 +661,6 @@ func lineRows(t *testing.T, binary string) map[string][]int {
 	defer func() { _ = f.Close() }()
 	d, err := f.DWARF()
 	require.NoError(t, err)
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
 	rows := make(map[string][]int)
 	for r := d.Reader(); ; {
 		cu, err := r.Next()
@@ -686,7 +684,7 @@ func lineRows(t *testing.T, binary string) map[string][]int {
 			if !entry.EndSequence {
 				// Clang files an absolute name under directory 0, which debug/dwarf
 				// joins to it. GDB and objdump take the name as it is.
-				name := strings.TrimPrefix(entry.File.Name, cwd)
+				name := strings.TrimPrefix(entry.File.Name, filepath.Dir(binary))
 				rows[name] = append(rows[name], entry.Line)
 			}
 		}
@@ -857,32 +855,4 @@ func TestClangIncludes(t *testing.T) {
 		require.Equal(t, toolchain.SeverityWarning, d.Severity, "build log %q, want a warning about the includes", br.BuildLog)
 		require.Contains(t, d.Message, "more than 16 MiB", "build log %q, want a warning about the includes", br.BuildLog)
 	})
-}
-
-// TestClangIncludeFromCurrentDir: both assemblers look in the current
-// directory before any -I directory. It changes directory, so it is not
-// parallel.
-func TestClangIncludeFromCurrentDir(t *testing.T) {
-	dir, cwd := t.TempDir(), t.TempDir()
-	for path, text := range map[string]string{
-		filepath.Join(dir, "prog.s"): ".globl _start\n_start:\n.include \"code.s\"\n mov $60, %eax\n syscall\n",
-		filepath.Join(dir, "code.s"): " mov $1, %edi\n",
-		filepath.Join(cwd, "code.s"): " mov $2, %edi\n",
-	} {
-		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
-	}
-	t.Chdir(cwd)
-	req := toolchain.BuildRequest{SourcePath: filepath.Join(dir, "prog.s")}
-	for _, backend := range []toolchain.Backend{toolchain.GASBackend{}, toolchain.ClangBackend{}} {
-		if !backend.Available() {
-			t.Skipf("%s not available on PATH", backend.Kind())
-		}
-		br, err := backend.Build(t.Context(), req)
-		require.NoError(t, err, "%s\n%s", backend.Kind(), buildLog(br))
-		t.Cleanup(func() { _ = br.Cleanup() })
-		rr, err := toolchain.Run(t.Context(), br.BinaryPath, 5*time.Second)
-		if assert.NoError(t, err, "%s", backend.Kind()) {
-			assert.Equal(t, 2, rr.ExitCode, "%s: exit code %+v", backend.Kind(), rr)
-		}
-	}
 }

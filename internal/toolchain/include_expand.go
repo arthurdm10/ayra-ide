@@ -234,9 +234,10 @@ func (e *includeExpander) find(target string) (string, fs.FileInfo) {
 func markable(path string) bool { return !strings.ContainsAny(path, "\"\\\r\n") }
 
 // extraIncludeDirs returns the include directories that flags, extra arguments
-// for clang, name, as absolute paths in the order Clang searches them: its own
-// options first, then those passed on with -Wa or -Xassembler.
-func extraIncludeDirs(flags []string) []string {
+// for the assembler, name, as absolute paths in the order Clang searches them:
+// its own options first, then those passed on with -Wa or -Xassembler. Relative
+// ones are taken from base, or from the current directory when that is "".
+func extraIncludeDirs(flags []string, base string) []string {
 	var driver, assembler []string
 	for i := 0; i < len(flags); i++ {
 		switch flag := flags[i]; {
@@ -267,6 +268,9 @@ func extraIncludeDirs(flags []string) []string {
 			}
 			if !found || dir == "" {
 				continue
+			}
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(base, dir)
 			}
 			if abs, err := filepath.Abs(dir); err == nil {
 				dirs = append(dirs, abs)

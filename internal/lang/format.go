@@ -203,6 +203,9 @@ func formatStatement(stmt string, width int, rules dialect) string {
 }
 
 func formatOperands(ops string, rules dialect) string {
+	if !utf8.ValidString(ops) {
+		return ops // written rune by rune below, which would replace the odd bytes
+	}
 	var b strings.Builder
 	q := quoteScanner{rules: rules}
 	literalEnd := 0 // of the last literal in b: GAS reads a space from $' ,

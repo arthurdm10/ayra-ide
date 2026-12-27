@@ -73,6 +73,14 @@ func buildELF64(
 		return nil, errors.New("build source and source path are both empty")
 	}
 
+	if req.SourcePath != "" {
+		abs, err := filepath.Abs(req.SourcePath) // the assembler runs in another folder
+		if err != nil {
+			return nil, fmt.Errorf("source path: %w", err)
+		}
+		req.SourcePath = abs
+	}
+
 	start := time.Now()
 	workDir, err := os.MkdirTemp("", "ayra-ide-*")
 	if err != nil {
@@ -104,12 +112,28 @@ func buildELF64(
 	} else {
 		return nil, err
 	}
+	// The current directory comes last, so the folder Ayra was started in never
+	// decides between two files of the same name.
+	extra := req.ExtraAsm
+	if kind == KindNASM { // -i is its other spelling of -I
+		extra = slices.Clone(extra)
+		for i, flag := range extra {
+			if dir, ok := strings.CutPrefix(flag, "-i"); ok {
+				extra[i] = "-I" + dir
+			}
+		}
+	}
+	incDirs = append(incDirs, extraIncludeDirs(extra, strings.TrimSpace(req.WorkDir))...)
+	incDirs = append(incDirs, ".")
+	for i, dir := range incDirs {
+		if incDirs[i], err = filepath.Abs(dir); err != nil {
+			return nil, fmt.Errorf("include path: %w", err)
+		}
+	}
 	var asmOut bytes.Buffer
 	asmInput, expanded := srcPath, ""
 	if kind == KindClang {
-		// Clang, like GNU as, looks in the current directory before any other.
-		searchDirs := slices.Concat([]string{"."}, incDirs, extraIncludeDirs(req.ExtraAsm))
-		asmInput, expanded, err = expandForClang(workDir, srcPath, req.Source, searchDirs)
+		asmInput, expanded, err = expandForClang(workDir, srcPath, req.Source, incDirs)
 		if errors.Is(err, errExpandedTooLarge) {
 			fmt.Fprintf(&asmOut, "%s:1: warning: %v; Clang reads them itself, so line numbers around them can be wrong\n", srcPath, err)
 			asmInput, err = srcPath, nil
@@ -132,6 +156,9 @@ func buildELF64(
 	asmArgs = append(asmArgs, "-o", objPath, asmInput)
 
 	asmCmd := exec.CommandContext(ctx, asmBin, asmArgs...)
+	// Every assembler looks in its current directory first; workDir has no
+	// sources but the one being built.
+	asmCmd.Dir = workDir
 	asmCmd.Stdout = &asmOut
 	asmCmd.Stderr = &asmOut
 	asmErr := asmCmd.Run()
