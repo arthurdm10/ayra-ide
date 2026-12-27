@@ -78,7 +78,7 @@ func TestRecordAndReplayLaunchesReplay(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitLog(t, ctrl, "[rr] recorded exit code = 15; replaying")
 	waitUntil(t, 5*time.Second, "debugger start", func() bool { return dbg.startCalls.Load() == 1 })
 
@@ -94,7 +94,7 @@ func TestRecordAndReplayStartTimeoutExcludesRecording(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "debugger start", func() bool {
 		dbg.mu.Lock()
 		defer dbg.mu.Unlock()
@@ -111,7 +111,7 @@ func TestRecordAndReplayLogsSignalExit(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitLog(t, ctrl, "[rr] recorded a run ended by a signal; replaying")
 	waitUntil(t, 5*time.Second, "debugger start", func() bool { return dbg.startCalls.Load() == 1 })
 }
@@ -121,7 +121,7 @@ func TestRecordAndReplayWithoutRR(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitLog(t, ctrl, "https://rr-project.org")
 	waitIdle(t, ctrl)
 
@@ -142,7 +142,7 @@ func TestRecordAndReplayRecordingFails(t *testing.T) {
 			dbg := &fakeDebugEngine{available: true}
 			ctrl := newReplayController(t, dbg)
 
-			ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+			ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 			waitLog(t, ctrl, "[rr] rr did not produce a recording")
 			waitIdle(t, ctrl)
 
@@ -163,9 +163,11 @@ func TestRecordAndReplayRecordingFails(t *testing.T) {
 // stopDebugLocked, and Restart is dropped because the start still holds busy.
 func TestRecordAndReplayStopDuringRecording(t *testing.T) {
 	for name, stop := range map[string]func(*testing.T, *Controller){
-		"stop":    func(_ *testing.T, c *Controller) { c.StopDebug() },
-		"restart": func(_ *testing.T, c *Controller) { c.RestartDebug(toolchain.DefaultSource(toolchain.KindGAS)) },
-		"close":   func(_ *testing.T, c *Controller) { c.Close() },
+		"stop": func(_ *testing.T, c *Controller) { c.StopDebug() },
+		"restart": func(_ *testing.T, c *Controller) {
+			c.RestartDebug(toolchain.DefaultSource(toolchain.KindGAS), activeTab(c))
+		},
+		"close": func(_ *testing.T, c *Controller) { c.Close() },
 		"workspace": func(t *testing.T, c *Controller) {
 			c.OpenFolder(t.TempDir())
 		},
@@ -175,7 +177,7 @@ func TestRecordAndReplayStopDuringRecording(t *testing.T) {
 			dbg := &fakeDebugEngine{available: true}
 			ctrl := newReplayController(t, dbg)
 
-			ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+			ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 			trace := waitRecording(t, ctrl, traceFile)
 			stop(t, ctrl)
 
@@ -201,7 +203,7 @@ func TestRecordAndReplayStopDuringBuild(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	<-building
 	ctrl.InterruptDebug() // nothing runs yet
 	ctrl.StopDebug()
@@ -217,7 +219,7 @@ func TestRecordAndReplayStopWhileReplayStarts(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true, startGate: make(chan struct{})}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "debugger start", func() bool { return dbg.startCalls.Load() == 1 })
 	ctrl.InterruptDebug() // the recording is over; nothing to interrupt
 	ctrl.StopDebug()
@@ -237,7 +239,7 @@ func TestRecordAndReplayInterruptReplaysWhatRan(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	trace := waitRecording(t, ctrl, traceFile)
 	ctrl.InterruptDebug()
 
@@ -250,20 +252,20 @@ func TestRestartKeepsReplayMode(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newReplayController(t, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "replay launched", func() bool {
 		return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy
 	})
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "second start", func() bool { return dbg.startCalls.Load() == 2 })
 	require.NotEmpty(t, dbg.getLastSpec().ReplayTrace, "restart of a replay did not replay")
 
 	// A plain session restarts as a plain one.
 	waitUntil(t, 15*time.Second, "replay launched", func() bool { return !ctrl.Snapshot().Busy })
 	ctrl.StopDebug()
-	ctrl.StartDebug(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.StartDebug(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "plain start", func() bool { return dbg.startCalls.Load() == 3 && !ctrl.Snapshot().Busy })
-	ctrl.RestartDebug("")
+	ctrl.RestartDebug("", activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "plain restart", func() bool { return dbg.startCalls.Load() == 4 })
 	require.Empty(t, dbg.getLastSpec().ReplayTrace, "plain restart replayed")
 }
@@ -285,30 +287,30 @@ func TestRestartAfterTheSessionEndedKeepsItsMode(t *testing.T) {
 	}
 	restart := func(n int32, replay bool) {
 		t.Helper()
-		ctrl.RestartDebug(src)
+		ctrl.RestartDebug(src, activeTab(ctrl))
 		starts(n)
 		require.Equal(t, replay, dbg.getLastSpec().ReplayTrace != "", "restart %d replayed", n)
 	}
 
-	ctrl.RecordAndReplay(src)
+	ctrl.RecordAndReplay(src, activeTab(ctrl))
 	starts(1)
 	exit()
 	restart(2, true)
 	exit()
 
-	ctrl.StartDebug(src)
+	ctrl.StartDebug(src, activeTab(ctrl))
 	starts(3)
 	exit()
 	restart(4, false)
 
 	ctrl.StopDebug()
-	ctrl.RecordAndReplay(src)
+	ctrl.RecordAndReplay(src, activeTab(ctrl))
 	starts(5)
 	ctrl.StopDebug()
 	dbg.mu.Lock()
 	dbg.startErr = errors.New("no start")
 	dbg.mu.Unlock()
-	ctrl.StartDebug(src)
+	ctrl.StartDebug(src, activeTab(ctrl))
 	starts(6)
 	dbg.mu.Lock()
 	dbg.startErr = nil
@@ -325,7 +327,7 @@ func startFakeReplay(t *testing.T) (*Controller, *fakeDebugEngine) {
 		StopReason: "entry", Record: debug.RecordStatus{Mode: debug.RecordReplay},
 	})}
 	ctrl := newReplayController(t, dbg)
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitUntil(t, 15*time.Second, "replay stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
 	return ctrl, dbg
 }
@@ -382,7 +384,7 @@ func TestRecordAndReplayTimesOut(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, cfg, []toolchain.Backend{toolchain.GASBackend{}}, dbg)
 
-	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS))
+	ctrl.RecordAndReplay(toolchain.DefaultSource(toolchain.KindGAS), activeTab(ctrl))
 	waitLog(t, ctrl, "[rr] recording killed after 1s (toolchain.run_timeout_sec; 0 = no limit)")
 	waitIdle(t, ctrl)
 	require.Equal(t, "Recording timed out", ctrl.Snapshot().StatusText)

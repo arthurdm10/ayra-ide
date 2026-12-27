@@ -80,7 +80,7 @@ func hasLabel(d *toolchain.Disassembly, label string) bool {
 
 func buildAndWait(t *testing.T, ctrl *Controller, src string) {
 	t.Helper()
-	ctrl.RunBuildAndExec(src)
+	ctrl.RunBuildAndExec(src, activeTab(ctrl))
 	waitUntil(t, 10*time.Second, "run finished", func() bool { return !ctrl.Snapshot().Busy })
 }
 
@@ -167,7 +167,7 @@ func TestAnalysisSyntaxSurvivesDebug(t *testing.T) {
 	waitAnalysis(t, ctrl, "build listing", listed)
 	toggleAndWait(t, ctrl, "att")
 
-	ctrl.StartDebug(exitProgram)
+	ctrl.StartDebug(exitProgram, activeTab(ctrl))
 	waitUntil(t, 10*time.Second, "debug started", func() bool {
 		s := ctrl.Snapshot()
 		return !s.Busy && s.DebugState != DebugIdle

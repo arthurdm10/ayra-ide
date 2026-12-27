@@ -18,12 +18,13 @@ const (
 	defaultTestTimeout = 10 * time.Second
 )
 
-// RunTestcases builds the active document like RunBuildAndExec and runs it
+// RunTestcases builds src as tab tabID like RunBuildAndExec and runs it
 // with the project's args once per NAME.out fixture in the project's tests
-// directory, logging one verdict per case. Each case is limited by
-// toolchain.run_timeout_sec, or 10 s when that is 0. StopDebug ends the batch.
-// It is ignored while another background operation runs.
-func (c *Controller) RunTestcases(src string) {
+// directory, logging one verdict per case. While a lesson is active it builds
+// the lesson's own program instead, whatever src and tabID are. Each case is
+// limited by toolchain.run_timeout_sec, or 10 s when that is 0. StopDebug ends
+// the batch. It is ignored while another background operation runs.
+func (c *Controller) RunTestcases(src, tabID string) {
 	c.mu.Lock()
 	if c.refuseBusyLocked() {
 		c.mu.Unlock()
@@ -36,6 +37,16 @@ func (c *Controller) RunTestcases(src string) {
 		c.AppendLog("[test] open a folder to run testcases (expects a tests/ directory)")
 		return
 	}
+	lesson := c.activeVariant != nil
+	if lesson {
+		src, tabID = "", c.activeVariant.EntryFile
+	}
+	plan, ok := c.prepareBuildLocked(src, tabID, lesson)
+	if !ok {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
 	c.busy = true
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
@@ -46,12 +57,7 @@ func (c *Controller) RunTestcases(src string) {
 	c.statusText = "Running testcases..."
 	ctx, cancel := context.WithCancel(c.baseCtx)
 	c.testCancel = cancel
-	targetID := ""
-	if c.activeVariant != nil {
-		targetID = c.activeVariant.EntryFile
-	}
 	c.tests = nil
-	plan := c.prepareBuildLocked(src, targetID)
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
@@ -172,12 +178,18 @@ func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
 	return cases, err
 }
 
-// ShowSizeReport builds the active document like RunBuildAndExec, without
+// ShowSizeReport builds src as tab tabID like RunBuildAndExec, without
 // running it, and logs the bytes each section and symbol of the binary takes.
 // It is ignored while another background operation runs.
-func (c *Controller) ShowSizeReport(src string) {
+func (c *Controller) ShowSizeReport(src, tabID string) {
 	c.mu.Lock()
 	if c.refuseBusyLocked() {
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	plan, ok := c.prepareBuildLocked(src, tabID, false)
+	if !ok {
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -189,7 +201,6 @@ func (c *Controller) ShowSizeReport(src string) {
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
 	baseCtx := c.baseCtx
-	plan := c.prepareBuildLocked(src, "")
 
 	c.wg.Go(func() {
 		defer c.finishBusy()

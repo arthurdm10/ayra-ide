@@ -14,8 +14,8 @@ import (
 // `rr record` on the console terminal, and opens a debug session that
 // replays that run. Console input and Interrupt go to the program while it
 // is recorded; Stop discards the recording.
-func (c *Controller) RecordAndReplay(src string) {
-	c.startDebug(src, "", startOptions{replay: true})
+func (c *Controller) RecordAndReplay(src, tabID string) {
+	c.startDebug(src, tabID, startOptions{replay: true})
 }
 
 // recordRun records one run of br's program into its build directory and

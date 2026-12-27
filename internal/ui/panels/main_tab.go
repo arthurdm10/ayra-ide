@@ -117,11 +117,11 @@ func (s *Shell) syncMainTab(snap app.StateSnapshot) {
 	}
 }
 
-// cycleTab selects the tab step places from the one in front. The disassembly,
+// cycleTab selects the tab step places from the one shown. The disassembly,
 // while it is in the main panel, comes after the source tabs.
 func (s *Shell) cycleTab(gtx layout.Context, snap app.StateSnapshot, step int) bool {
 	n := len(snap.Tabs)
-	cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == snap.ActiveTabID })
+	cur := slices.IndexFunc(snap.Tabs, func(t app.TabSummary) bool { return t.ID == s.loadedTabID })
 	if s.disasmFront {
 		cur = n
 	}

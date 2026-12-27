@@ -61,8 +61,8 @@ func TestSaveConflictOverwriteAndReload(t *testing.T) {
 	snap := ctrl.Snapshot()
 	require.Len(t, snap.Tabs, 1, "expected Conflict on main.s tab: %+v", snap.Tabs)
 	require.True(t, snap.Tabs[0].Conflict, "expected Conflict on main.s tab: %+v", snap.Tabs)
-	err := ctrl.SaveActiveTab()
-	require.NoError(t, err, "SaveActiveTab on conflict returned err = %v, want nil (prompt held)", err)
+	err := ctrl.SaveTab(activeTab(ctrl))
+	require.NoError(t, err, "SaveTab on conflict returned err = %v, want nil (prompt held)", err)
 	pr := ctrl.Snapshot().Unsaved
 	require.NotNil(t, pr, "Unsaved = %+v, want conflict prompt for main.s", pr)
 	require.True(t, pr.Conflict, "Unsaved = %+v, want conflict prompt for main.s", pr)
@@ -77,7 +77,7 @@ func TestSaveConflictOverwriteAndReload(t *testing.T) {
 	ctrl.UpdateTabContent("main.s", "mine2\n")
 	rewriteFuture(t, p, "theirs2\n")
 	ctrl.CheckDisk()
-	require.NoError(t, ctrl.SaveActiveTab(), "SaveActiveTab (cancel case)")
+	require.NoError(t, ctrl.SaveTab(activeTab(ctrl)), "SaveTab (cancel case)")
 	_, err = ctrl.ResolveUnsaved(UnsavedCancel)
 	require.NoError(t, err, "ResolveUnsaved(Cancel)")
 	raw, _ = os.ReadFile(p)
@@ -86,7 +86,7 @@ func TestSaveConflictOverwriteAndReload(t *testing.T) {
 
 	// Reload path takes disk text and clears dirty
 	vBefore := ctrl.Snapshot().DocVersion
-	require.NoError(t, ctrl.SaveActiveTab(), "SaveActiveTab (reload case)")
+	require.NoError(t, ctrl.SaveTab(activeTab(ctrl)), "SaveTab (reload case)")
 	_, err = ctrl.ResolveUnsaved(UnsavedDiscard)
 	require.NoError(t, err, "ResolveUnsaved(Discard/Reload)")
 	snap = ctrl.Snapshot()
@@ -107,7 +107,7 @@ func TestDeletedFileKeepsEditsAndCloseAsks(t *testing.T) {
 	require.NotNil(t, ctrl.Snapshot().Unsaved, "expected Unsaved prompt for deleted file")
 	_, err := ctrl.ResolveUnsaved(UnsavedCancel)
 	require.NoError(t, err, "ResolveUnsaved(Cancel)")
-	require.NoError(t, ctrl.SaveActiveTab(), "SaveActiveTab recreate")
+	require.NoError(t, ctrl.SaveTab(activeTab(ctrl)), "SaveTab recreate")
 	raw, err := os.ReadFile(p)
 	require.NoError(t, err, "recreated file")
 	require.Equal(t, "orig\n", string(raw), "recreated file")

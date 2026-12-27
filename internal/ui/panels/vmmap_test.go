@@ -28,7 +28,7 @@ func TestVMMapFormattingAndTab(t *testing.T) {
 // button exports the mapping text.
 func TestVMMapAndTelescopingStackRenderAcrossThemes(t *testing.T) {
 	ts := newTestShell(t, nil)
-	ts.ctrl.StartDebug("nop")
+	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
 	waitForCondition(t, 2*time.Second, "stopped", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugStopped })
 
 	ts.dbg.mu.Lock()

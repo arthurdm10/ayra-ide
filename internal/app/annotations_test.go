@@ -59,7 +59,7 @@ func startAnnotated(t *testing.T, cfg config.Config, dbg *fakeDebugEngine, src s
 	for _, line := range userLines {
 		ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, line-1)
 	}
-	ctrl.StartDebug(src)
+	ctrl.StartDebug(src, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug stopped and synced", func() bool {
 		s := ctrl.Snapshot()
 		_, n := dbg.lastBreakpoints()
@@ -283,7 +283,7 @@ func launch(t *testing.T, dbg *fakeDebugEngine, src string) *Controller {
 	t.Helper()
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
-	ctrl.StartDebug(src)
+	ctrl.StartDebug(src, activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "launch", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	return ctrl
 }

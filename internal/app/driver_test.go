@@ -20,7 +20,7 @@ func TestStopSeqCountsRealStops(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := gasFake(t, dbg)
 	start := func(session int32) {
-		ctrl.StartDebug("nop")
+		ctrl.StartDebug("nop", activeTab(ctrl))
 		waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == session && !ctrl.Snapshot().Busy })
 	}
 	stop := func(reason string) {
@@ -61,7 +61,7 @@ func TestSetMemoryLengthClamps(t *testing.T) {
 		return debug.MemoryRegion{Address: addr, Data: make([]byte, n), Valid: make([]bool, n)}, nil
 	}}
 	ctrl := gasFake(t, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry"}})
 	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -78,7 +78,7 @@ func TestMemoryPendingUntilNewRegionRead(t *testing.T) {
 	gate := make(chan struct{})
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := gasFake(t, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry"}})
 	waitUntil(t, 2*time.Second, "first region", func() bool { s := ctrl.Snapshot(); return s.StopSeq == 1 && !s.MemoryPending })

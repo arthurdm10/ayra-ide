@@ -489,7 +489,7 @@ func (lp *LearnPanel) layoutActive(gtx layout.Context, ctrl *app.Controller, th 
 		return lp.layout(gtx, ctrl, th, snap)
 	}
 	if lp.btnRunTests.Clicked(gtx) {
-		ctrl.RunTestcases("")
+		ctrl.RunTestcases("", "") // the active lesson's own program, whatever tab is shown
 	}
 	if lp.btnHint.Clicked(gtx) {
 		ctrl.LessonRevealHint()

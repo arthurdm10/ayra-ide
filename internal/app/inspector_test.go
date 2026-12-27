@@ -25,6 +25,9 @@ func newTestController(t *testing.T, cfg config.Config, backends []toolchain.Bac
 	return ctrl
 }
 
+// activeTab is the tab to act on in a test whose editor would show the active one.
+func activeTab(c *Controller) string { return c.Snapshot().ActiveTabID }
+
 func TestRegisterFormatCycleAndFormatting(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), nil, nil)
 	require.Equal(t, RegFmtHex, ctrl.Snapshot().RegisterFormat, "initial RegisterFormat = %v, want HEX", ctrl.Snapshot().RegisterFormat)
@@ -77,7 +80,7 @@ func TestStepDeltaLogAppendedOnStop(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug starting", func() bool { return dbg.startCalls.Load() == 1 })
 
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
@@ -149,7 +152,7 @@ func TestMemoryFollowsRSPOnEveryStop(t *testing.T) {
 
 	require.Equal(t, "rsp", ctrl.Snapshot().MemoryExpr, "default MemoryExpr = %q, want rsp", ctrl.Snapshot().MemoryExpr)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
@@ -206,7 +209,7 @@ func TestMemoryChangedFollowsStops(t *testing.T) {
 		return debug.MemoryRegion{Address: addr, Data: data, Valid: slices.Repeat([]bool{true}, length)}, nil
 	}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 
 	// after runs act and returns the indexes marked once its read is committed.
@@ -257,7 +260,7 @@ func TestLateMemoryReadKeepsTheMarks(t *testing.T) {
 		return reg, nil
 	}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	stop := func(seq uint64) {
 		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: 0x7fff1000}})
@@ -295,7 +298,7 @@ func TestPushedBytesAreMarked(t *testing.T) {
 		return reg, nil
 	}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	stop := func(rsp uint64) {
 		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range", RIP: 0x401000, RSP: rsp}})
@@ -317,7 +320,7 @@ func TestControllerAddressBreakpointsClearedOnEnd(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -349,7 +352,7 @@ func TestToggleDisasmBreakpointUnified(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop\nnop\nnop\nnop\n")
+	ctrl.StartDebug("nop\nnop\nnop\nnop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -371,7 +374,7 @@ func TestStepOutDisabledLogsReason(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
 		StopReason: "entry",
@@ -405,7 +408,7 @@ func TestRunToCursorMapsDirtyAndIncludePaths(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop\nnop\nnop\nnop\nnop\n")
+	ctrl.StartDebug("nop\nnop\nnop\nnop\nnop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -421,7 +424,7 @@ func TestSendGDBCommand(t *testing.T) {
 	err := ctrl.SendGDBCommand("info reg")
 	require.ErrorIs(t, err, debug.ErrNotActive, "idle SendGDBCommand = %v, want ErrNotActive", err)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -487,7 +490,7 @@ func TestLiveBreakpointAddrsUpdatedWhilePaused(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop\nnop\nnop\nnop\n")
+	ctrl.StartDebug("nop\nnop\nnop\nnop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.mu.Lock()
 	srcFile := dbg.srcFile
@@ -529,7 +532,7 @@ func TestToggleDisasmBreakpointUnopenedFileFallsBackToAddress(t *testing.T) {
 	waitUntil(t, 2*time.Second, "folder opened", func() bool { return ctrl.Snapshot().WorkspaceRoot != "" })
 	require.NoError(t, ctrl.OpenFile("main.s"), "OpenFile")
 
-	ctrl.StartDebug("")
+	ctrl.StartDebug("", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -553,7 +556,7 @@ func TestDisasmFlavorForwardedAndResetOnSessionEnd(t *testing.T) {
 	got := ctrl.Snapshot().DisasmFlavor
 	require.Equal(t, "intel", got, "idle DisasmFlavor = %q, want intel", got)
 
-	ctrl.StartDebug(".att_syntax\nnop\n")
+	ctrl.StartDebug(".att_syntax\nnop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	got = dbg.getLastSpec().Syntax
 	require.Equal(t, "intel", got, "LaunchSpec.Syntax = %q, want intel", got)
@@ -578,7 +581,7 @@ func TestRefreshMemorySequencePreventsStaleOverwrite(t *testing.T) {
 	}
 
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000, RSP: 0x2000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
@@ -600,7 +603,7 @@ func TestAddressBreakpointCoalescedRollbackUsesFailedAddress(t *testing.T) {
 	dbg := &fakeDebugEngine{available: true}
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
 
-	ctrl.StartDebug("nop")
+	ctrl.StartDebug("nop", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "entry", RIP: 0x401000}})
 	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })

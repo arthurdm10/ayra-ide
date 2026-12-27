@@ -45,7 +45,7 @@ func pushStop(t *testing.T, ts *testShell, snap debug.Snapshot, n int) {
 func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
-	ts.ctrl.StartDebug("nop")
+	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
 	waitForCondition(t, 2*time.Second, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
 	pushStop(t, ts, debug.Snapshot{Line: 2, RIP: 0x401001}, 2)
 	pushStop(t, ts, debug.Snapshot{Line: 3, RIP: 0x401002}, 3)
@@ -99,7 +99,7 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 // toolbar render under every theme with a read-only, browsing, flag-reason stop.
 func TestHistoryBannersRenderAcrossThemes(t *testing.T) {
 	ts := newTestShell(t, nil)
-	ts.ctrl.StartDebug("nop")
+	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
 	waitForCondition(t, 2*time.Second, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
 	ts.dbg.evalAddr.Store(0x7fff0000)
 	pushStop(t, ts, debug.Snapshot{

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -11,6 +12,7 @@ type startOptions struct {
 	replay  bool
 	through *throughTarget
 	trace   bool // continue past the first stop, for the trace table
+	orDisk  bool // build the document's file when it has no tab
 }
 
 type throughTarget struct {
@@ -20,9 +22,9 @@ type throughTarget struct {
 }
 
 // RunThroughLine resolves the first instruction at or below 0-based line0 in
-// src (falling back to docID's buffer when src is empty), relaunches the
-// debugger, runs to that line if not already stopped on it, and steps over it
-// once with ni.
+// src, the text of open tab docID (its own content when src is empty), relaunches
+// the debugger on that tab, runs to that line if not already stopped on it, and
+// steps over it once with ni.
 func (c *Controller) RunThroughLine(src, docID string, line0 int) {
 	if line0 < 0 {
 		line0 = 0
@@ -32,24 +34,22 @@ func (c *Controller) RunThroughLine(src, docID string, line0 int) {
 		c.mu.Unlock()
 		return
 	}
-	if docID == "" {
-		docID = c.ws.ActiveID()
-	}
-	source := src
-	if source == "" {
-		if doc, ok := c.ws.DocumentByID(docID); ok {
-			source = doc.Content
-		}
+	doc, open := c.ws.DocumentByID(docID)
+	if !open {
+		c.logNotOpenLocked(docID)
+		c.mu.Unlock()
+		c.notify()
+		return
 	}
 	assembler := string(c.currentAssemblerLocked())
 	c.mu.Unlock()
 
-	targetLine, ok := lang.NextInstructionLine(source, line0+1, assembler)
+	targetLine, ok := lang.NextInstructionLine(cmp.Or(src, doc.Content), line0+1, assembler)
 	if !ok {
 		c.AppendLog(fmt.Sprintf("[debug] no instruction at or below line %d", line0+1))
 		return
 	}
-	c.startDebug(src, "", startOptions{
+	c.startDebug(src, docID, startOptions{
 		through: &throughTarget{docID: docID, line: targetLine},
 	})
 }

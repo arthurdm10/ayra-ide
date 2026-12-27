@@ -702,25 +702,27 @@ func (c *Controller) SaveAs(id, relPath string) error {
 	return nil
 }
 
-// SaveActiveTab atomically writes the active workspace tab to disk, clears its
-// Dirty flag, and logs the save. Scratch tabs fail with
+// SaveTab atomically writes open workspace tab id to disk, clears its Dirty flag,
+// and logs the save. The UI passes the tab its editor shows, as for
+// UpdateTabContent; the active tab stays as it is. A tab that is no longer open
+// fails with workspace.ErrDocumentNotFound and a scratch tab with
 // workspace.ErrScratchDocument. When the file changed on disk while the tab had
-// unsaved edits, SaveActiveTab holds a disk-conflict prompt (Snapshot().Unsaved
-// with Conflict=true) and returns nil.
-func (c *Controller) SaveActiveTab() error {
+// unsaved edits, SaveTab holds a disk-conflict prompt (Snapshot().Unsaved with
+// Conflict=true) and returns nil.
+func (c *Controller) SaveTab(id string) error {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return errControllerClosed
 	}
-	active, ok := c.ws.Active()
+	doc, ok := c.ws.DocumentByID(id)
 	if !ok {
 		c.mu.Unlock()
 		return workspace.ErrDocumentNotFound
 	}
-	if err := c.ws.SaveDocument(active.ID); err != nil {
+	if err := c.ws.SaveDocument(id); err != nil {
 		if errors.Is(err, workspace.ErrDiskConflict) {
-			c.pending = &pendingAction{kind: pendingDiskConflict, arg: active.ID}
+			c.pending = &pendingAction{kind: pendingDiskConflict, arg: id}
 			c.mu.Unlock()
 			c.notify()
 			return nil
@@ -728,10 +730,9 @@ func (c *Controller) SaveActiveTab() error {
 		c.mu.Unlock()
 		return err
 	}
-	relPath := active.RelPath
 	c.mu.Unlock()
 
-	c.AppendLog(fmt.Sprintf("[workspace] saved %s", relPath))
+	c.AppendLog(fmt.Sprintf("[workspace] saved %s", doc.RelPath))
 	return nil
 }
 

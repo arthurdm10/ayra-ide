@@ -574,10 +574,9 @@ func (e *ExplorerPanel) createFile(ctrl *app.Controller, root string) {
 	})
 }
 
-// RequestRename asks for the active file's new name or place in the workspace,
-// or explains inline that a workspace file must be open.
-func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, snap app.StateSnapshot) {
-	root, from := snap.WorkspaceRoot, snap.ActiveRelPath
+// RequestRename asks for the new name or place of file from in the workspace root,
+// or explains inline, when from is "", that a workspace file must be open.
+func (e *ExplorerPanel) RequestRename(ctrl *app.Controller, root, from string) {
 	if from == "" {
 		e.activeTab = explorerTabFiles
 		e.inlineErr = "Open a workspace file to rename."
