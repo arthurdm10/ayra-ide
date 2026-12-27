@@ -259,6 +259,13 @@ func TestBreakpointGutterInteractionAndLayout(t *testing.T) {
 
 // TestBreakpointGutterClickUsesLoadedTab: a click lands on the tab the editor
 // holds even after a debugger stop made another tab active.
+func TestMarkerCenters(t *testing.T) {
+	bp, rip := markerCenters(18, false)
+	assert.Equal(t, []float32{9, 9}, []float32{bp, rip}, "one marker is centered")
+	bp, rip = markerCenters(18, true)
+	assert.Equal(t, []float32{4.5, 13.5}, []float32{bp, rip}, "two markers share the width")
+}
+
 func TestBreakpointGutterClickUsesLoadedTab(t *testing.T) {
 	t.Parallel()
 

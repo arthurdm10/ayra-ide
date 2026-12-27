@@ -139,6 +139,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- On a line with a breakpoint, the arrow of the current instruction is drawn beside the breakpoint instead of over it.
 - The Explorer tabs and the RFLAGS row wrap onto another line in a narrow panel instead of breaking or cutting their labels.
 - The debug toolbar wraps onto more lines in a narrow window or at high zoom, instead of filling the window and hiding **Stop**.
 - The Memory view keeps each row on one line: it shows 16, 8 or 4 bytes per row to fit the panel, and hides the ASCII column when there is no room for it. Non-printable bytes show as `·` instead of `�`.
