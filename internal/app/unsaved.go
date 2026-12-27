@@ -18,7 +18,7 @@ const (
 	// UnsavedDiscard runs the held action and loses the unsaved edits.
 	UnsavedDiscard
 	// UnsavedSaveAs cancels the held action and activates SaveAsTab so the user
-	// can save a scratch buffer to a workspace file.
+	// can save a scratch buffer to a file.
 	UnsavedSaveAs
 )
 
@@ -34,7 +34,7 @@ type UnsavedPrompt struct {
 	// file to save to, so the only choices are discard or cancel.
 	CanSave bool
 	// SaveAsTab names the first affected scratch tab that Save As can persist
-	// to a workspace file, or "" when none exists or no folder is open.
+	// to a file, or "" when none exists.
 	SaveAsTab string
 	// Conflict is true when Save hit an outside disk modification: Save
 	// overwrites the file on disk and Discard reloads the disk version.
@@ -55,6 +55,11 @@ const (
 type pendingAction struct {
 	kind pendingKind
 	arg  string // tab ID or folder path
+
+	focus string // file in the folder to show once it is open, or ""
+	// savedID is a tab whose edits are safe while it still holds savedContent: Save
+	// As has written them to a file of the folder to open.
+	savedID, savedContent string
 }
 
 // dirtyForLocked returns the tabs whose unsaved edits p would discard: the one
@@ -68,6 +73,9 @@ func (c *Controller) dirtyForLocked(p pendingAction) []workspace.Document {
 	}
 	var dirty []workspace.Document
 	for _, doc := range c.ws.Tabs() {
+		if p.savedID != "" && doc.ID == p.savedID && doc.Content == p.savedContent {
+			continue
+		}
 		if doc.Dirty && (p.kind != pendingCloseTab || doc.ID == p.arg) {
 			dirty = append(dirty, doc)
 		}
@@ -111,11 +119,10 @@ func (c *Controller) unsavedPromptLocked() *UnsavedPrompt {
 	case pendingQuit:
 		prompt.Action = "Quitting"
 	}
-	hasWorkspace := c.ws.Root() != ""
 	for _, doc := range c.dirtyForLocked(*c.pending) {
 		prompt.Tabs = append(prompt.Tabs, doc.Title)
 		prompt.CanSave = prompt.CanSave || !doc.Scratch
-		if hasWorkspace && doc.Scratch && prompt.SaveAsTab == "" {
+		if doc.Scratch && prompt.SaveAsTab == "" {
 			prompt.SaveAsTab = doc.ID
 		}
 	}
@@ -240,7 +247,7 @@ func (c *Controller) ResolveUnsaved(choice UnsavedChoice) (quit bool, err error)
 		case pendingCloseTab:
 			c.closeTab(p.arg, true)
 		case pendingOpenFolder:
-			c.openFolder(p.arg, true)
+			c.openFolder(p, true)
 		case pendingCloseFolder:
 			c.closeFolder(true)
 		case pendingQuit:

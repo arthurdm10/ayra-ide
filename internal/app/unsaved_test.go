@@ -227,7 +227,7 @@ func TestRenameFileStillRetargets(t *testing.T) {
 }
 
 func TestUnsavedPromptOffersSaveAsForScratch(t *testing.T) {
-	// Without a folder open, SaveAsTab is empty.
+	// Save As works without a folder: it opens the one saved to.
 	ctrlNoWS := NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrlNoWS.Close()
 	id0 := ctrlNoWS.Snapshot().ActiveTabID
@@ -235,7 +235,7 @@ func TestUnsavedPromptOffersSaveAsForScratch(t *testing.T) {
 	ctrlNoWS.CloseTab(id0)
 	noFolder := ctrlNoWS.Snapshot().Unsaved
 	require.NotNil(t, noFolder, "prompt without folder")
-	require.Empty(t, noFolder.SaveAsTab, "prompt without folder = %+v", noFolder)
+	require.Equal(t, id0, noFolder.SaveAsTab, "prompt without folder = %+v", noFolder)
 
 	// With a folder open, SaveAsTab names the scratch tab and SaveAs resolves the prompt.
 	dir := t.TempDir()

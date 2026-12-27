@@ -203,15 +203,11 @@ func TestBinaryKeys(t *testing.T) {
 	require.Empty(t, ts.shell.staticFile, "closed binary still remembered")
 }
 
-func TestOpenBinaryPrompt(t *testing.T) {
+func TestCloseBinaryCommand(t *testing.T) {
 	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
 	var router input.Router
 	var ops op.Ops
-	shell.explorer.OpenBinaryPrompt()
-	shell.explorer.submitPrompt(ctrl, "")
-	require.Equal(t, "Enter a file path.", shell.explorer.inlineErr, "inline error")
-	shell.explorer.submitPrompt(ctrl, "/bin/true")
-	require.Equal(t, explorerModeNone, shell.explorer.mode, "prompt still open")
+	ctrl.OpenBinary("/bin/true")
 	waitAnalysis(t, ctrl)
 	a := ctrl.Snapshot().Analysis
 	require.True(t, a.Opened, "analysis = %+v", a)

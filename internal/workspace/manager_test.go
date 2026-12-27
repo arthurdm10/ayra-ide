@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
@@ -144,13 +145,11 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	require.Equal(t, "src/helper.s", m.ActiveID(), "expected active tab src/helper.s")
 	require.True(t, treeContainsRel(m.Tree(), "src/helper.s"), "expected workspace tree to contain src/helper.s after CreateFile")
 
-	// Refuse overwrite and traversal.
-	_, err = m.CreateFile("src/helper.s", "overwrite")
-	require.ErrorIs(t, err, os.ErrExist, "CreateFile existing: got %v, want os.ErrExist", err)
+	// Refuse traversal.
 	_, err = m.CreateFile("../escape.s", "bad")
 	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "CreateFile traversal: got %v, want ErrPathOutsideRoot", err)
 
-	// Create another file to test rename collision refusal.
+	// Create another file to test rename collisions.
 	_, err = m.CreateFile("src/existing.s", "nop\n")
 	require.NoError(t, err, "CreateFile existing.s")
 	m.SetActive("src/helper.s")
@@ -159,9 +158,11 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	const unsaved = "helper:\n  mov $1, %rax\n  ret\n"
 	m.UpdateContent("src/helper.s", unsaved)
 
-	// Rename refuses overwrite and traversal.
+	// Rename refuses to lose another tab's edits, and traversal.
+	m.UpdateContent("src/existing.s", "edited\n")
 	_, err = m.RenameFile("src/helper.s", "src/existing.s")
-	require.ErrorIs(t, err, os.ErrExist, "RenameFile onto existing: got %v, want os.ErrExist", err)
+	require.ErrorIs(t, err, workspace.ErrUnsavedTarget, "RenameFile onto a dirty tab")
+	m.UpdateContent("src/existing.s", "nop\n")
 	_, err = m.RenameFile("src/helper.s", "../outside.s")
 	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "RenameFile traversal dst: got %v, want ErrPathOutsideRoot", err)
 	_, err = m.RenameFile("../outside.s", "src/math.s")
@@ -466,8 +467,10 @@ func TestManagerSaveAs(t *testing.T) {
 	require.Equal(t, "sub/new.s", m.ActiveID(), "ActiveID")
 	_, ok := m.DocumentByID(scratch.ID)
 	require.False(t, ok, "old scratch ID %q still open", scratch.ID)
-	_, err = m.SaveAs("sub/new.s", "sub/new.s")
-	require.ErrorIs(t, err, os.ErrExist, "SaveAs onto existing file = %v, want ErrExist", err)
+	m.UpdateContent("sub/new.s", "y\n")
+	doc, err = m.SaveAs("sub/new.s", "sub/new.s")
+	require.NoError(t, err, "SaveAs onto itself")
+	require.False(t, doc.Dirty)
 
 	// Saving a file tab as a new path leaves the original untouched.
 	_, err = m.CreateFile("a.s", "orig\n")
@@ -481,6 +484,77 @@ func TestManagerSaveAs(t *testing.T) {
 	origData, err := os.ReadFile(filepath.Join(m.Root(), "a.s"))
 	require.NoError(t, err, "original a.s")
 	require.Equal(t, "orig\n", string(origData), "original a.s")
+}
+
+// The file dialog confirms replacing a file, so the manager does it, but the
+// dialog knows nothing of edits in that file's tab.
+func TestManagerReplacesChosenFile(t *testing.T) {
+	for name, replace := range map[string]func(*workspace.Manager) (workspace.Document, error){
+		"create":  func(m *workspace.Manager) (workspace.Document, error) { return m.CreateFile("old.s", "new\n") },
+		"save as": func(m *workspace.Manager) (workspace.Document, error) { return m.SaveAs("src.s", "old.s") },
+		"rename":  func(m *workspace.Manager) (workspace.Document, error) { return m.RenameFile("src.s", "old.s") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := workspace.NewManager()
+			_, err := m.OpenFolder(t.TempDir())
+			require.NoError(t, err)
+			_, err = m.CreateFile("old.s", "old\n")
+			require.NoError(t, err)
+			_, err = m.CreateFile("src.s", "new\n")
+			require.NoError(t, err)
+			path := filepath.Join(m.Root(), "old.s")
+
+			m.UpdateContent("old.s", "unsaved\n")
+			_, err = replace(m)
+			require.ErrorIs(t, err, workspace.ErrUnsavedTarget)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "old\n", string(data))
+
+			m.UpdateContent("old.s", "old\n")
+			doc, err := replace(m)
+			require.NoError(t, err)
+			assert.Equal(t, "old.s", doc.ID)
+			assert.Equal(t, "old.s", m.ActiveID())
+			data, err = os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "new\n", string(data))
+			open := 0
+			for _, tab := range m.Tabs() {
+				if tab.ID == "old.s" {
+					open++
+					assert.Equal(t, "new\n", tab.Content)
+				}
+			}
+			assert.Equal(t, 1, open, "tabs of the replaced file")
+		})
+	}
+}
+
+func TestRelInside(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	outside := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "sub"), 0o755))
+	require.NoError(t, os.Symlink(root, filepath.Join(outside, "in")))
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "out")))
+	for path, want := range map[string]string{
+		filepath.Join(root, "sub", "a.s"):     filepath.Join("sub", "a.s"),
+		filepath.Join(root, "..a.s"):          "..a.s",
+		filepath.Join(outside, "in", "a.s"):   "a.s",
+		filepath.Join(root, "out", "a.s"):     "",
+		filepath.Join(root, "missing", "a.s"): "",
+		outside:                               "",
+		root:                                  "",
+	} {
+		rel, ok := workspace.RelInside(root, path)
+		assert.Equal(t, want != "", ok, path)
+		if ok {
+			assert.Equal(t, want, rel, path)
+		}
+	}
+	_, ok := workspace.RelInside("", filepath.Join(outside, "a.s"))
+	assert.False(t, ok, "no folder open")
 }
 
 func writeWithFutureMtime(t *testing.T, path, content string) {

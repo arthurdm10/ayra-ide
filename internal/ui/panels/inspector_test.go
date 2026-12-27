@@ -293,8 +293,11 @@ func TestSidebarTabsAreWhole(t *testing.T) {
 
 func TestExplorerActionsAreWhole(t *testing.T) {
 	ts := newTestShell(t, nil)
-	assertWholeButtons(t, ts, 1280, 800, "Open", "+File", "Rename", "Refresh")
-	assertWholeButtons(t, ts, 860, 540, "Open", "+File", "Rename", "Refresh")
+	// Without a folder, the empty tree has an Open Folder button of its own.
+	ts.ctrl.OpenFolder(t.TempDir())
+	waitUntilTrue(t, "folder open", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
+	assertWholeButtons(t, ts, 1280, 800, "Open Folder", "Open File", "+File", "Rename", "Refresh")
+	assertWholeButtons(t, ts, 860, 540, "Open Folder", "Open File", "+File", "Rename", "Refresh")
 }
 
 func TestFlagPillsAreWhole(t *testing.T) {

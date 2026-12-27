@@ -8,6 +8,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
@@ -19,7 +20,7 @@ import (
 
 // TestMain keeps every test from opening a real dialog on the desktop.
 func TestMain(m *testing.M) {
-	runPicker = func(context.Context, string, bool) (string, error) { return "", errPickerCanceled }
+	runPicker = func(context.Context, filedialog.Request) (string, error) { return "", filedialog.ErrCanceled }
 	os.Exit(m.Run())
 }
 
@@ -81,4 +82,21 @@ func (ts *testShell) focused(tag event.Tag) bool {
 
 func (ts *testShell) scale() float32 {
 	return ts.ctrl.Snapshot().Config.Accessibility.UIScale
+}
+
+// answerDialog makes the next file dialogs of e return path and err, and returns
+// a channel of the requests made.
+func answerDialog(e *ExplorerPanel, path string, err error) <-chan filedialog.Request {
+	asked := make(chan filedialog.Request, 8)
+	e.dialog = func(_ context.Context, req filedialog.Request) (string, error) {
+		asked <- req
+		return path, err
+	}
+	return asked
+}
+
+// waitDialog waits for the open file dialog to be answered and acted on.
+func waitDialog(t *testing.T, e *ExplorerPanel) {
+	t.Helper()
+	waitUntilTrue(t, "dialog over", func() bool { return !e.pickerBusy.Load() })
 }
