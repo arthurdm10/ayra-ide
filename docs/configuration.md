@@ -289,7 +289,7 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 
 ### Bundled I/O Includes (`io64.inc` / `io64.s`)
 
-Ayra IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through an `-I` directory. It is searched after the source file's directory, the workspace root and `include_paths`, so a file with the same name there takes precedence, but before any `-I` in `extra_asm_flags`:
+Ayra IDE bundles freely reusable ([0BSD](../LICENSE-EXAMPLES)), zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through an `-I` directory. It is searched after the source file's directory, the workspace root and `include_paths`, so a file with the same name there takes precedence, but before any `-I` in `extra_asm_flags`:
 
 * **NASM:** `%include "io64.inc"`
 * **GAS:** `.include "io64.s"` (expects `.intel_syntax noprefix`)

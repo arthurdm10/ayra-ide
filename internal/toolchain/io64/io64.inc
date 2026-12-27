@@ -1,5 +1,5 @@
 ; Ayra IDE bundled zero-libc Linux x86-64 I/O macros (NASM syntax).
-; Original implementation — MIT License (repository-owned).
+; SPDX-License-Identifier: 0BSD (free to use in your own programs)
 ;
 ; Macros:
 ;   PRINT_DEC reg      - print signed 64-bit decimal value of reg to stdout

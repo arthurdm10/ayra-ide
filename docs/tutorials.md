@@ -21,7 +21,7 @@ Click **Learn** in the toolbar (or run **Open Lessons (Learn)** from the Command
 
 ## Sources and further reading
 
-The last step of every lesson lists the public references that informed it, along with author, license, URL, and a **Copy link** button. A lesson adapted from someone else's work also puts that work's license notice in the lesson folder, such as `EXERCISM-LICENSE.txt` in the practice exercises.
+The lessons are written by AI models, based on public references, and can contain mistakes. The last step of every lesson lists the references that informed it, along with author, license, URL, and a **Copy link** button. A lesson adapted from someone else's work also puts that work's license notice in the lesson folder, such as `EXERCISM-LICENSE.txt` in the practice exercises. [Credits](credits.md) lists the sources of all lessons.
 
 ## Predictions, highlights, and panel callouts
 

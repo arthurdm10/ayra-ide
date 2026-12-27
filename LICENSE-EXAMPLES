@@ -1,0 +1,28 @@
+The code that Ayra IDE gives you to build on is under the BSD Zero Clause
+License (0BSD) below, not the GPL. You may use it in your own programs, under
+any license, without keeping a notice. This covers:
+
+- the starter templates and starter programs (the assembly source text in
+  internal/toolchain/templates.go)
+- the io64 macros (internal/toolchain/io64/)
+- the starter files, solutions and tests of the lessons (everything under
+  internal/tutorial/builtin/ except the lesson text: *.md, lesson.json and
+  pack.json)
+
+It does not cover the practice exercises adapted from Exercism. They are under
+the MIT license in the EXERCISM-LICENSE.txt of their folder.
+
+----------------------------------------------------------------------------
+
+Copyright (C) 2026 Arthur Demacq Martins and the Ayra IDE contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Ayra IDE has a license: GPL 3.0 or later. The starter templates, the `io64` macros and the lesson code are under 0BSD, so your own programs can use them freely.
+- [Credits](docs/credits.md) lists every source behind the lessons, and the README says that the project, lessons included, is built with AI.
 - **Right-click menu in the Explorer** (`Shift+F10`) to create files and folders and to rename, move, duplicate and delete them without a system dialog. Deleting uses the trash. Open tabs, breakpoints and the paths in `.ayra.json` follow a rename or move. See [docs/configuration.md](docs/configuration.md#managing-files-in-the-explorer).
 - **Renaming or moving a file or folder updates the `.include` and `%include` lines** it would break. The changed sources open as modified tabs, for you to check and save.
 - **Drag and drop in the Explorer** moves files and folders.
