@@ -623,6 +623,17 @@ func (e *ExplorerPanel) submitRenameSymbol(ctrl *app.Controller, name string) {
 // pick shows the system's file dialog in the background and hands the path chosen
 // to use, as background does its work.
 func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use func(path string) (done func(), err error)) {
+	e.pickThen(ctrl, req, func(path string, err error) (func(), error) {
+		if err != nil {
+			return nil, err
+		}
+		return use(path)
+	})
+}
+
+// pickThen is pick for callers that show a failure of the dialog themselves: use
+// gets it instead of a path. Nothing is called when the user cancels.
+func (e *ExplorerPanel) pickThen(ctrl *app.Controller, req filedialog.Request, use func(path string, err error) (done func(), failed error)) {
 	e.ensureInit()
 	dialog := e.dialog
 	e.background(ctrl, func(ctx context.Context) (func(), error) {
@@ -633,9 +644,9 @@ func (e *ExplorerPanel) pick(ctrl *app.Controller, req filedialog.Request, use f
 			return nil, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("file dialog: %w", err)
+			err = fmt.Errorf("file dialog: %w", err)
 		}
-		return use(path)
+		return use(path, err)
 	})
 }
 

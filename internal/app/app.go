@@ -198,6 +198,9 @@ type StateSnapshot struct {
 
 	// Analysis is the binary of the static disassembly (Milestone 14).
 	Analysis Analysis
+
+	// ThemeImport is what the Import VS Code Theme dialog shows.
+	ThemeImport ThemeImportState
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -365,6 +368,8 @@ type Controller struct {
 	pred               *predictionRuntime
 	tests              *TestRun
 	tutorialState      *TutorialState
+
+	themeImport themeImport
 
 	wg sync.WaitGroup
 }
@@ -631,6 +636,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		SearchBusy:      c.searchBusy,
 		SearchErr:       c.searchErr,
 		Analysis:        c.an.view,
+		ThemeImport:     c.themeImport.state,
 	}
 }
 

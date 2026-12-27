@@ -106,6 +106,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 	)
 	defer ctrl.Close()
 	ctrl.EnableBuildAnalysis()
+	ctrl.SetVSCodeEditors(config.DefaultVSCodeEditors())
 
 	if len(startupLogs) > 0 {
 		ctrl.AppendLog(startupLogs...)

@@ -55,12 +55,18 @@ type testShell struct {
 // config.json. mutate may adjust the starting config.
 func newTestShell(t *testing.T, mutate func(*config.Config)) *testShell {
 	t.Helper()
+	return newTestShellWithThemes(t, "", mutate)
+}
+
+// newTestShellWithThemes is newTestShell with a folder for custom themes.
+func newTestShellWithThemes(t *testing.T, themesDir string, mutate func(*config.Config)) *testShell {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	if mutate != nil {
 		mutate(&cfg)
 	}
 	ts := &testShell{t: t, dbg: newStubDebugEngine(), cfgPath: filepath.Join(t.TempDir(), "config.json"), w: 1280, h: 800}
-	ts.ctrl = app.NewController(cfg, ts.cfgPath, "",
+	ts.ctrl = app.NewController(cfg, ts.cfgPath, themesDir,
 		[]toolchain.Backend{stubToolchainBackend{kind: toolchain.KindGAS}}, ts.dbg, nil)
 	t.Cleanup(ts.ctrl.Close)
 	ts.shell = NewShell(ts.ctrl, uitheme.NewFontRegistry())

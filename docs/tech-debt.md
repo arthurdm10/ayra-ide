@@ -425,3 +425,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** Rename and Move check that the new path is free, then call `os.Rename`, which replaces an existing file.
 - **Ceiling:** a file that another program creates between the two calls is replaced.
 - **Upgrade path:** `renameat2` with `RENAME_NOREPLACE` on Linux, behind a `_linux.go` file.
+
+## VS Code themes are only looked for on Linux
+
+- **Where:** `internal/config/vscode_paths_linux.go`, `internal/config/vscode_paths_other.go` (`DefaultVSCodeEditors`).
+- **What was done:** the folders of VS Code, VS Code OSS and Cursor are fixed lists for Linux; other systems get none.
+- **Ceiling:** Flatpak, Snap, portable and custom `--extensions-dir` installs, other forks such as VSCodium, and other systems are not found. Their themes can still be opened from a file.
+- **Upgrade path:** add entries to `DefaultVSCodeEditors`, and a `_windows.go` and `_darwin.go` version with those systems' folders.

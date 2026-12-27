@@ -425,22 +425,26 @@ func Load(path string) (Config, []string, error) {
 // Save normalizes cfg and writes it atomically to path using deterministic,
 // indented JSON terminated with a newline. Parent directories are created as needed.
 func Save(path string, cfg Config) error {
-	cleanPath := filepath.Clean(path)
-	dir := filepath.Dir(cleanPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create config directory %q: %w", dir, err)
-	}
-
 	normalized := Normalize(cfg)
 	data, err := json.Marshal(&normalized, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
-	data = append(data, '\n')
+	return writeFileAtomic(path, append(data, '\n'))
+}
+
+// writeFileAtomic replaces the file at path with data, so that a crash leaves
+// either the old content or the new. Parent directories are created as needed.
+func writeFileAtomic(path string, data []byte) error {
+	cleanPath := filepath.Clean(path)
+	dir := filepath.Dir(cleanPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create directory %q: %w", dir, err)
+	}
 
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp config file in %q: %w", dir, err)
+		return fmt.Errorf("create temp file in %q: %w", dir, err)
 	}
 	tmpPath := tmp.Name()
 	renamed := false
@@ -452,17 +456,17 @@ func Save(path string, cfg Config) error {
 
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp config file: %w", err)
+		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("sync temp config file: %w", err)
+		return fmt.Errorf("sync temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp config file: %w", err)
+		return fmt.Errorf("close temp file: %w", err)
 	}
 	if err := os.Rename(tmpPath, cleanPath); err != nil {
-		return fmt.Errorf("replace config file %q: %w", cleanPath, err)
+		return fmt.Errorf("replace %q: %w", cleanPath, err)
 	}
 	renamed = true
 	return nil
