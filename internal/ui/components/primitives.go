@@ -1,7 +1,8 @@
 // Package components provides reusable, accessible Gio UI primitives styled
-// exclusively from ResolvedTheme (flat buttons with focus rings, status pills,
-// hairline dividers, panel headers, single-line text inputs, draggable split
-// panes, and scrollable multi-tab bars).
+// exclusively from ResolvedTheme (flat buttons with focus rings, vector icons,
+// status pills, hairline dividers, panel headers, single-line text inputs,
+// dropdown lists, context menus, draggable split panes, and scrollable multi-tab
+// bars).
 package components
 
 import (

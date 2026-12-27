@@ -640,8 +640,8 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 // RenameFile renames a regular workspace file from oldRel to newRel, updates
 // open tab metadata in place, moves the file's breakpoints, debug-session, and
 // diagnostic references to the new name, bumps DocVersion, persists session
-// state, and logs the rename. The include lines of the sources follow as in
-// RenameEntry. Call it off the frame loop.
+// state, and logs the rename. The paths in .ayra.json and the include lines of
+// the sources follow as in RenameEntry. Call it off the frame loop.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
 	includes := c.includesBeforeMove()
 	c.mu.Lock()
@@ -649,7 +649,8 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 		c.mu.Unlock()
 		return errControllerClosed
 	}
-	_, oldID, _ := workspace.SafeJoin(c.ws.Root(), oldRel)
+	root := c.ws.Root()
+	_, oldID, _ := workspace.SafeJoin(root, oldRel)
 	doc, err := c.ws.RenameFile(oldRel, newRel)
 	if err != nil {
 		c.mu.Unlock()
@@ -657,13 +658,16 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	}
 	c.retargetDocLocked(oldID, doc.ID)
 	c.setDiskCacheOnRenameLocked(oldID, doc)
+	projectDirty := c.projectDirtyLocked()
 	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
 
+	if doc.ID != oldID {
+		c.followProjectPaths(root, oldID, doc.ID, projectDirty)
+	}
 	c.followIncludes(includes, oldID, doc.ID)
-	c.persistSession()
-	c.AppendLog(fmt.Sprintf("[workspace] renamed %s -> %s", strings.TrimSpace(oldRel), doc.RelPath))
+	c.entriesChanged(fmt.Sprintf("renamed %s -> %s", strings.TrimSpace(oldRel), doc.RelPath))
 	return nil
 }
 

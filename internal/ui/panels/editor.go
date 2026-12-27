@@ -49,8 +49,8 @@ func (s *Shell) applyIndent(text string, cfg config.EditorConfig) {
 
 // editorIndent returns whether Tab inserts spaces in text and how wide an
 // indentation level is: as the text's own indent has it, so that Tab goes on
-// with that, or as configured where it has none. A tab is always as wide as
-// configured.
+// with that, or as configured where it has none. A tab character is as wide as
+// that level: as configured, except in text indented with spaces.
 func editorIndent(text string, cfg config.EditorConfig) (soft bool, width int) {
 	indent, _, size := gvcode.GuessIndentation(text)
 	switch {

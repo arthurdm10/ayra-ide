@@ -1,7 +1,8 @@
 // Package headless runs the IDE's build and debug machinery without a window.
 //
-// It drives app.Controller through its public API only, so a command line run
-// exercises the same code the window does. It contains no UI imports, and the
+// Snapshots drive app.Controller through its public API only, so they exercise
+// the same code the window does. Grading, size reports and disassembly call
+// internal/toolchain directly. The package contains no UI imports, and the
 // concrete toolchain backends and debugger engine are passed in by
 // cmd/ayra-ide.
 package headless

@@ -2,7 +2,7 @@ End any debug session with Shift+F5 and remove your breakpoints before you go on
 
 `main.s` reads a count, then that many numbers, and prints their total and the largest of them. It gets `read_list` from `lib/input.inc`. The other three functions, `total`, `largest` and `smallest`, are written in `main.s` itself. Move them into a file of their own, and add the third line the tests want: the largest minus the smallest.
 
-- In the Files tab, press +File, type `lib/stats.inc`, leave `Tpl:` on Empty and press Create.
+- In the Files tab, right-click the `lib` folder, choose New File…, type `stats.inc` and press Create.
 - Give the new file an include guard. Cut the three functions and their comments out of `main.s` (select them, Ctrl+X) and paste them between the guard's lines (Ctrl+V).
 - Include the new file in `main.s`. Choose the line with care: the file is pasted there, and pasted instructions run like any other when execution reaches them.
 - Call `smallest` and print the largest minus the smallest.

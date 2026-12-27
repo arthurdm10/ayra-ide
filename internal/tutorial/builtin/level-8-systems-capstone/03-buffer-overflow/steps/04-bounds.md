@@ -1,6 +1,6 @@
 End the session with Stop (Shift+F5) and go back to main.s. It reads a name and prints it with its price, which is always 300. The function print_ticket has a buffer of 24 bytes at [rbp - 32], and the price is above it at [rbp - 8].
 
-Press Run (Ctrl+F5), type one of these in the Program Input row under the Console and press Enter:
+Press Run (Ctrl+F5), type one of these in the input row under the Console and press Enter:
 
 ```text
 Ada

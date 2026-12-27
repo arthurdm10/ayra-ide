@@ -1,5 +1,8 @@
 // Package toolchain provides headless x86-64 assembler/linker backends, static
-// disassembly of ELF files and isolated binary execution.
+// analysis of ELF files (disassembly, control-flow graphs, section and symbol
+// sizes) and isolated binary execution, including testcase runs. It also owns the
+// starter templates, the bundled io64 includes, and the check for the external
+// tools the IDE needs.
 //
 // It intentionally contains zero UI or rendering imports so build and execution
 // logic remains pure Go and unit-testable without a display server.

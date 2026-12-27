@@ -41,7 +41,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 - **Accessibility first:** Maintain visible focus rings (`focus_ring_width_dp`), keyboard shortcuts for core actions, `reduce_motion` and `dim_unfocused` support, and readable contrast across all built-in themes (including `cvd-safe-dark`, `high-contrast-dark`, and `high-contrast-light`), verified by automated WCAG 2.2 contrast tests in `internal/config/contrast_test.go`.
 - **Safe persistence & subprocesses:**
   - Save `config.json` and source files atomically (write temp file → sync → `os.Rename`).
-  - Pass subprocess arguments directly to `exec.CommandContext` (never via `sh -c`) and validate/clean file & theme paths to prevent path traversal.
+  - Pass subprocess arguments directly to `exec.CommandContext` (never via `sh -c`) and validate/clean file & theme paths to prevent path traversal. Exception: the long-lived GDB and `rr replay` processes use `exec.Command` in their own process group and are killed at teardown, and debugged programs start through the quoted `/bin/sh` launcher in `internal/debug` (see `docs/tech-debt.md`).
 
 ---
 
@@ -62,6 +62,7 @@ make bench-window   # drawing time per scenario in a real window (needs a deskto
 make ci             # build, vet, lint, perf, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
+make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)
 ./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
 ```
 
@@ -70,7 +71,7 @@ make rr-test        # rr replay suite in a debian:trixie container via scripts/r
   - Call `require` only from the test goroutine, and keep testify out of `testing.AllocsPerRun` closures and benchmark loops.
 - Name a test that measures allocations with `Allocs` in the function name; `make perf` selects them with `-run Allocs`. When a change needs a larger frame budget, raise it in `frameScenarios` (`internal/ui/panels/shell_bench_test.go`) in the same commit.
 - Compare the timings of two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
-- Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests.
+- Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests. Leave `GDB` out of the name of an `internal/debug` test that needs gcc: the containers have none, and a skipped test fails the row.
 - Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
 
 ---
@@ -85,7 +86,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation
   - `docs/binary-analysis.md` — static disassembly, navigation, cross-references, search, control-flow graph and Debug Binary
-  - `docs/debugging.md` — trace table, Record and Replay (rr), FP control decoders, and source annotations
+  - `docs/debugging.md` — program arguments and input, the GDB console, live disassembly, trace table, recording with Rec, Record and Replay (rr), FP control decoders, and source annotations
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad
 - **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.

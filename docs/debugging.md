@@ -1,10 +1,12 @@
 # Debugging
 
-The trace table, recording with Rec, Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
+Inspecting and editing a paused program, the trace table, recording with Rec, Record and Replay, the floating-point control rows, and source-comment annotations. Debug keys are in [Keyboard Shortcuts](shortcuts.md); settings are in the [Configuration Reference](configuration.md).
 
 ## Program arguments, input and the GDB console
 
-For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); an opened binary gets none. Input comes from the **Program Input** row. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
+For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); an opened binary gets none. Input comes from the **Program Input** row under the Console, labelled `stdin`.
+
+Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
 
 ## Live disassembly
 
@@ -12,7 +14,20 @@ While your source is debugged, the **Disasm** tab shows the instructions around 
 
 ## Changed memory
 
-The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not. Where a row has no room for both, the name of the register that points into it takes the place of its ASCII text.
+The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. With `2B`, `4B` or `8B` grouping, one changed byte marks its whole group. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not. Where a row has no room for both, the name of the register that points into it takes the place of its ASCII text.
+
+## Inspecting and editing a paused program
+
+Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
+
+- **Registers and flags:** click the pencil beside a general-purpose register, type a hex or decimal value and press `Enter`. Click a flag to flip it. `rip` changes only through **Set Next Instruction**.
+- **SIMD tab:** click a lane, type a value in the format the `Lane:` button shows and press `Enter`.
+- **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex.
+- **Watch tab:** stops the program when memory is accessed. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
+- **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
+- **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function.
+
+Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag.
 
 ## Debugging an opened binary
 
@@ -20,9 +35,9 @@ The **Memory** tab marks what changed since the previous stop: a `*` after the a
 
 ## Trace table
 
-A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. If no debug session is open, the program is built and run. If one is open, press Continue.
+A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. On a label or a comment, the next instruction is traced. If no debug session is open, the program is built and run. If one is open, press Continue.
 
-Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, and the **Hit** column still counts them. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
+Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, up to 1,000,000, and the **Hit** column still counts them. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
 
 ### Columns
 
@@ -35,9 +50,10 @@ Separate up to 8 columns with commas.
 | `[rsi]`, `[rbx+rcx*8]`, `[counter]` | the 8 bytes at an address |
 | `dword [rsi]`, `byte ptr [msg+1]` | 4 bytes and 1 byte there; `word` is 2 and `qword` is 8 |
 | `(%rsi)`, `8(%rbx,%rcx,4)`, `counter(%rip)` | the same in AT&T form |
-| `$rax*2` | any GDB expression, started with `$` |
+| `&counter` | the address of a label |
+| `$rax*2`, `*(int*)$rsi` | a GDB expression that contains `$`; quotes, braces and anything that assigns (`=`, `++`) are refused |
 
-A label needs brackets: `[counter]` is the value stored there. Floating-point and vector registers have no column form.
+A label needs brackets: `[counter]` is the value stored there. A local label such as `.loop` cannot be used. Floating-point and vector registers have no column form.
 
 ### What to expect
 
@@ -53,14 +69,15 @@ A label needs brackets: `[counter]` is the value stored there. Floating-point an
 
 ## Recording with Rec
 
-`Rec` in the debug toolbar (`debug.toggleRecord`) records each instruction the program runs from there on, so that `←Step`, `←Next` and `←Cont` can go back. It uses GDB's `record full` and slows the program down a lot. A recording ends after 200,000 instructions.
+`Rec` in the debug toolbar (`debug.toggleRecord`) records each instruction the program runs from there on, so that `←Step`, `←Next` and `←Cont` can go back. It uses GDB's `record full` and slows the program down a lot. A recording ends after 200,000 instructions. The program does not pause at that limit: at its next stop the recording is gone, and the button reads `Rec RO`.
 
-**GDB cannot record every instruction.** At one it cannot record, the recording ends and the program pauses. The Console and the **History** tab give the reason, and the button reads `Rec RO`: you can still look at the earlier stops, but not step backward. Continue and the other forward commands go on without recording. Once past the instruction, press `Rec` to start a new recording.
+**GDB cannot record every instruction.** When a run reaches one it cannot record, the recording ends and the program pauses there. If the program is already stopped on a `lahf`, `sahf` or AVX instruction that GDB cannot record, Step or Continue ends the recording and runs on without it. The Console and the **History** tab give the reason, and the button reads `Rec RO`: you can still look at the earlier stops, but not step backward. `←Step` then shows the previous stop, read-only, and `←Next` and `←Cont` only log a message. Continue and the other forward commands go on without recording. Once past the instruction, press `Rec` to start a new recording.
 
 This happens at:
 
-- `lahf`, which the printing and reading macros of `io64` use. A recording ends at the first such macro.
+- `lahf` and `sahf`. The printing and reading macros of `io64` use `lahf`. A recording ends at the first such macro.
 - AVX instructions: all of them on GDB 12 to 15, and many on GDB 16 to 18. No version records FMA (`vfmadd…`) or AVX-512.
+- Some other instructions, such as `aesenc`, `movbe` and `int 0x80`, and system calls that GDB does not know.
 - A write to an invalid address. Continue then shows the crash and its explanation.
 
 If GDB cannot run the program any further after such an instruction, the Console asks you to stop and restart the debug session. This is most likely when the instruction has a breakpoint on it, or when you resumed from the GDB console.
@@ -116,7 +133,7 @@ While a session is stopped, the SIMD tab begins with three read-only rows: `MXCS
 | `C0` `C1` `C2` `C3` | FSW | Condition codes set by x87 compare and examine instructions. |
 | `TOP` | FSW | Which physical register is currently `st(0)`. |
 
-A `*` marks a register that changed at the last stop, and its changed fields are drawn bold. A flag that was cleared is no longer listed, so only the register's `*` and hex value show it. The rows scroll with the vector register list, and `Copy SIMD Registers` includes them.
+A `*` marks a register that changed at the last stop, and its changed fields are drawn bold. A flag that was cleared is no longer listed, so only the register's `*` and hex value show it. The rows scroll with the vector register list, and `Copy SIMD Registers as Text` and the tab's **Copy** button include them.
 
 ## Source annotations
 
@@ -186,5 +203,5 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
 - An `ASSERT` or `LOG` on the instruction where the session first stops (the first of `_start`, or of `main` in a libc build) is not checked there: the program is already stopped on it. It fires if execution comes back.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
-- If one of your own breakpoints is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
+- If a breakpoint you set before the session started is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

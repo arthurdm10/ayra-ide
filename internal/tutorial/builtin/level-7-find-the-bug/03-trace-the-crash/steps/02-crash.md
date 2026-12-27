@@ -18,7 +18,7 @@ long sell(long number,
 }
 ```
 
-Press Run (Ctrl+F5) and type these lines in the Program Input row under the Console, with Enter after each:
+Press Run (Ctrl+F5) and type these lines in the input row under the Console, with Enter after each:
 
 ```text
 2 3

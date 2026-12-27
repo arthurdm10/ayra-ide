@@ -6,7 +6,7 @@ abcdefghij   [abcdefghij]
 abcdefghijk  [abcdefghij]
 ```
 
-Press Run (Ctrl+F5), type cat in the Program Input row under the Console and press Enter. The program prints ten # characters, the old contents of the field, because fill_field does nothing yet.
+Press Run (Ctrl+F5), type cat in the input row under the Console and press Enter. The program prints ten # characters, the old contents of the field, because fill_field does nothing yet.
 
 Write fill_field with rep movsb and rep stosb:
 

@@ -244,8 +244,8 @@ type Controller struct {
 	simdFormat    debug.SIMDFormat
 	zebraRows     bool
 	disasmFlavor  string
-	// analysisSyntax is the static listing syntax chosen while idle; unlike
-	// disasmFlavor it survives a debug session.
+	// analysisSyntax is the static listing syntax chosen while idle or in a
+	// binary session; unlike disasmFlavor it survives a debug session.
 	analysisSyntax string
 	an             analysisState
 	memExpr        string

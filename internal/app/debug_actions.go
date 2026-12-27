@@ -82,12 +82,13 @@ func (c *Controller) ToggleInspectorZebra() {
 
 // ToggleDisassemblyFlavor flips the active disassembly syntax between "intel"
 // and "att". When a debug session is active, it asks the engine to switch live.
-// While idle it also reloads the static listing in the new syntax.
+// While idle, or debugging an opened binary, it also reloads the static listing
+// in the new syntax: that listing is then what the Disasm tab shows.
 func (c *Controller) ToggleDisassemblyFlavor() {
 	c.mu.Lock()
 	cur := c.disasmFlavor
-	idle := c.debugState == DebugIdle
-	if idle {
+	static := c.debugState == DebugIdle || c.bin.session != nil
+	if static {
 		// A load under way already has the requested syntax.
 		if l := c.an.view.Listing; l != nil && (!c.an.view.Busy || c.analysisSyntax == "") {
 			cur = l.Syntax
@@ -103,7 +104,7 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 		next = "att"
 	}
 	c.disasmFlavor = next
-	if idle && !c.closed {
+	if static && !c.closed {
 		c.analysisSyntax = next
 		if c.an.view.Path != "" {
 			c.loadAnalysisLocked()

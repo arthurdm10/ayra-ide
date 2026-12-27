@@ -41,6 +41,6 @@ void count_piece(
 
 A word is anything between white space: spaces, and the codes 9 to 13. 9 is the tab and 10 the newline. The number of lines is the number of newlines, so a last line without one is not counted. The real `wc` does the same.
 
-Press Run. The program now complains about `.` as well, because reading a folder fails. The numbers are still zeros. Then the program seems to hang, but it has only reached `-` and waits for input. Type some text in the Program Input row under the Console and press Enter, then press Ctrl+D there to end the input.
+Press Run. The program now complains about `.` as well, because reading a folder fails. The numbers are still zeros. Then the program seems to hang, but it has only reached `-` and waits for input. Type some text in the input row under the Console and press Enter, then press Ctrl+D there to end the input.
 
 To see your totals, use the debugger. If the breakpoint on the line tagged @opened is still set, remove it first by pressing F9 on that line again. Otherwise F5 stops there each time. Now set a breakpoint on the line tagged @counted and press F5 until the debugger stops there. The first time is for poem.txt. Press F10, and `rdi` holds the number of lines. It should be 5. F10 past the call and once more shows the words, and then the bytes in the same way.

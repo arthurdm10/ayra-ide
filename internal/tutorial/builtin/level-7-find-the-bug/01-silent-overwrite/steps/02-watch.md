@@ -2,7 +2,7 @@ A watchpoint stops the program when a piece of memory is written, whichever inst
 
 Press Debug (F5). The program pauses on its first instruction. Open the Watch tab, type total in the field, choose 8B and W (write), then press Add.
 
-Press Continue (F5). The program waits for input. Type 111111112 in the Program Input row and press Enter.
+Press Continue (F5). The program waits for input. Type 111111112 in the input row under the Console and press Enter.
 
 Now press Continue again and again. At every stop, note two things: rcx in the registers, which is the number of the sale, counted from 0, and the highlighted line.
 

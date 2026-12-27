@@ -17,7 +17,7 @@ For configuration file paths, font settings, and accessibility bounds, see [conf
 
 ### Contrast Requirements
 
-Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:1** for text, **7:1** on the high-contrast themes, and **3:1** for focus rings, gutter markers, and diagnostic squiggles. Custom themes and `theme_overrides` are not checked automatically. See `internal/config/contrast_test.go` for the full pair list.
+Built-in themes are tested against WCAG 2.2 contrast thresholds: at least **4.5:1** for text, **7:1** on the high-contrast themes, and **3:1** for focus rings, gutter markers, and diagnostic squiggles. Custom themes and `theme_overrides` are not checked automatically. See `contrastRules` in `internal/config/contrast.go` for the full pair list.
 
 ### Color-vision-deficiency verification
 
@@ -48,11 +48,11 @@ Use `theme_overrides` to tweak specific tokens without creating a separate theme
 
 * **Color formats:** `#RRGGBB` (opaque, alpha `ff`) or `#RRGGBBAA` (explicit alpha). The leading `#` is optional when parsed; saved/formatted values use lowercase `#rrggbb` or `#rrggbbaa`.
 * **Error handling:** Unknown token keys or invalid hex strings do not prevent startup—Ayra IDE records a warning (shown in the Settings modal) and keeps the base theme's value for that token.
-* **Live editing:** Open the **Colors** tab of Settings (`Ctrl+,`), choose any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
+* **Live editing:** Open the **Colors** tab of Settings (`Ctrl+,`, or `Ctrl+Alt+S` in the JetBrains preset), choose any of the 29 palette tokens, enter a hex color, and click **Apply** to write directly to `theme_overrides` (or **Reset** to clear that token's override).
 
 ## Importing a VS Code Theme
 
-Open **Settings** (`Ctrl+,`) > **Appearance** > **Import VS Code Theme…**, or run the same command from the Command Palette. Choose a theme, compare the previews, and press **Import** to save and activate it.
+Open **Settings** > **Appearance** > **Import VS Code Theme…**, or run the same command from the Command Palette. Choose a theme, compare the previews, and press **Import** to save and activate it.
 
 * **Where themes come from:** the extensions and built-in themes of VS Code, VS Code OSS and Cursor (Linux). The themes you use there are listed first. **Open file…** reads any other VS Code color theme (`.json`); if it includes other files, they must be in the same folder or below it.
 * **Improve contrast:** appears when some colors are hard to read, and is off by default. It makes only those colors lighter or darker, or a highlight more transparent, until they meet the contrast the built-in themes are tested for: 4.5:1 for text, 3:1 for markers and the focus ring. A color that cannot meet it on every background is named in the dialog.
@@ -72,14 +72,14 @@ $XDG_CONFIG_HOME/ayra-ide/themes/<id>.json
 
 (Fallback: `~/.config/ayra-ide/themes/<id>.json`.)
 
-Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal (`Ctrl+,`). Custom themes appear in the theme list by `name`, ordered by ID after the 6 built-in presets. Themes that share a name are shown with their IDs.
+Set `"theme": "<id>"` in `config.json`, or select it directly in the Settings modal. Custom themes appear in the theme list by `name`, ordered by ID after the 6 built-in presets. Themes that share a name are shown with their IDs.
 
 ### Schema
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `name` | `string` | No | Human-readable display name. Defaults to `<id>` if omitted or blank. |
-| `dark` | `bool` | Yes | Polarity (`true` for dark, `false` for light). Controls default inheritance and `high_contrast` substitution. |
+| `dark` | `bool` | No | Polarity (`true` for dark, `false` for light). Defaults to `false` if omitted, so set it for a dark theme. Controls default inheritance and `high_contrast` substitution. |
 | `base` | `string` | No | Built-in theme ID to inherit unset tokens from. When omitted or unrecognized, inherits from `tokyo-night` (`dark: true`) or `paper-light` (`dark: false`). |
 | `colors` | `map[string]string` | No | Token overrides in `#RRGGBB` or `#RRGGBBAA` format. Unspecified tokens inherit from `base`. |
 
@@ -152,7 +152,7 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 | --- | --- | --- |
 | `accent` | Accent | Primary interactive highlight and active control emphasis. |
 | `success` | Success | Passing build/run status and positive indicators. |
-| `warning` | Warning | Non-fatal warnings and caution indicators. |
+| `warning` | Warning | Non-fatal warnings and caution indicators, the current-instruction arrow, and system, privileged, I/O and trap instructions in the editor. |
 | `danger` | Danger | Build/runtime errors and destructive actions. |
 | `reg_changed` | Changed Register | Highlight color for CPU registers whose value changed on the last step. |
 | `flag_on_bg` | Set Flag Background | Background of set (`1`) `RFLAGS` pills *(supports alpha)*. |
@@ -167,7 +167,7 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 
 | Token Key | Name in Settings | Purpose |
 | --- | --- | --- |
-| `mnemonic` | Mnemonic | x86-64 instructions (e.g. `mov`, `lea`, `syscall`), rendered bold. |
+| `mnemonic` | Mnemonic | x86-64 instructions (e.g. `mov`, `lea`, `add`), rendered bold. System, privileged, I/O and trap instructions (e.g. `syscall`, `cpuid`, `hlt`) use `warning` instead, bold and underlined. |
 | `register` | Register | CPU registers (e.g. `rax`, `rsp`, `xmm0`, `%rdi`). |
 | `directive` | Directive | Assembler directives (e.g. `.text`, `.global`, `section`, `db`). |
 | `label` | Label | Symbol and jump labels (e.g. `_start:`, `.loop:`), rendered bold. |

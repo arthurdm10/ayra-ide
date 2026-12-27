@@ -264,6 +264,32 @@ func TestRenameFileRewritesIncludes(t *testing.T) {
 	assert.Equal(t, ".include \"util.inc\"\n", ctrl.Snapshot().ActiveContent)
 }
 
+func TestRenameFileUpdatesProjectPaths(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, `{"entry_file": "src/main.s"}`)
+	require.NoError(t, ctrl.RenameFile("src/main.s", "app/start.s"))
+
+	waitUntil(t, 2*time.Second, "entry file follows", func() bool { return ctrl.Snapshot().Project.EntryFile == "app/start.s" })
+	got, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
+	require.NoError(t, err)
+	assert.Equal(t, `{"entry_file": "app/start.s"}`, string(got))
+}
+
+func TestRenameFileLeavesEditedProjectFile(t *testing.T) {
+	t.Parallel()
+	const project = `{"entry_file": "src/main.s"}`
+	ctrl, root := openEntryWorkspace(t, project)
+	require.NoError(t, ctrl.OpenFile(workspace.ProjectFileName))
+	ctrl.UpdateTabContent(workspace.ProjectFileName, "edited")
+
+	require.NoError(t, ctrl.RenameFile("src/main.s", "src/start.s"))
+	got, err := os.ReadFile(filepath.Join(root, workspace.ProjectFileName))
+	require.NoError(t, err)
+	assert.Equal(t, project, string(got))
+	assert.Equal(t, "edited", ctrl.Snapshot().ActiveContent)
+	assert.Contains(t, logText(ctrl), "change entry_file from src/main.s to src/start.s by hand")
+}
+
 // The tree leaves out "target", but a build finds files in it.
 func TestMoveEntrySeesFilesOutsideTheTree(t *testing.T) {
 	t.Parallel()

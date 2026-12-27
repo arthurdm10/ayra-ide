@@ -8,10 +8,11 @@ For theme presets, custom JSON theme files, and color token keys, see [theming.m
 
 * **Path:** `$XDG_CONFIG_HOME/ayra-ide/config.json` (fallback: `~/.config/ayra-ide/config.json`, resolved via `os.UserConfigDir()`).
 * **Atomic saves:** Every save normalizes values, writes deterministic indented JSON to a temporary file in the same directory, syncs it to disk, and replaces `config.json` via `os.Rename`. Parent directories are created automatically.
+* **Editing by hand:** Close Ayra IDE first. It reads `config.json` only at startup, and its next save (a Settings change or a zoom step) overwrites what you edited meanwhile. Keys Ayra IDE does not know are dropped on save.
 * **Missing file:** If `config.json` does not exist, Ayra IDE starts with built-in defaults and logs no warning.
-* **Corrupted JSON:** If `config.json` cannot be parsed, Ayra IDE renames it to `config.json.corrupt-<YYYYMMDD-HHMMSS>`, logs a warning to the Console panel, and falls back to defaults so startup is never blocked and the next save cannot overwrite the broken file.
+* **Corrupted JSON:** If `config.json` cannot be parsed, Ayra IDE renames the whole file to `config.json.corrupt-<YYYYMMDD-HHMMSS>`, logs a warning to the Console panel, and falls back to defaults so startup is never blocked and the next save cannot overwrite the broken file. Besides broken syntax, this covers comments, duplicate keys, numbers too large for their type, and values of the wrong type, such as `"8"` or `4.0` for `tab_width`.
 * **Outside file changes:** Open workspace files are polled every 2 seconds. A clean tab reloads silently when changed on disk; a tab with unsaved edits keeps your text, shows a warning in the editor bar, and prompts to **Overwrite**, **Reload**, or **Cancel** on Save (and a deleted file keeps its text until Save recreates it).
-* **Partial or out-of-range values:** Missing or blank strings fall back to their default value; numeric settings outside their allowed range are clamped, and non-finite floats (`NaN`, `±Inf`) reset to defaults.
+* **Partial or out-of-range values:** Missing or blank strings fall back to their default value; numeric settings outside their allowed range are clamped.
 
 ## Default `config.json`
 
@@ -107,7 +108,7 @@ Each of the 7 IDE regions has independent typography settings under `fonts.<sect
 | Field | Type | Bounds | Behavior |
 | --- | --- | --- | --- |
 | `family` | `string` | Non-empty | Blank values reset to the section default. |
-| `size` | `float32` | `[8.0, 48.0]` sp | Clamped to `[8.0, 48.0]`; non-finite values reset to section default. |
+| `size` | `float32` | `[8.0, 48.0]` sp | Clamped to `[8.0, 48.0]`. |
 | `line_height` | `float32` | `[1.0, 2.5]` | Multiplier applied to effective font size; clamped to `[1.0, 2.5]`. |
 
 ### Effective Font Size
@@ -160,10 +161,10 @@ line_height_sp = effective_size * section.line_height
 
 | Key | Type | Default | Bounds | Description |
 | --- | --- | --- | --- | --- |
-| `ui_scale` | `float32` | `1.0` | `[0.75, 2.5]` | Scales the whole layout: text, spacing, gutters, hit targets and dialogs. `Ctrl+=` / `Ctrl+-` step it by `0.1` and `Ctrl+0` resets it; each change is saved to `config.json`. Values `<= 0` or non-finite reset to `1.0`. |
+| `ui_scale` | `float32` | `1.0` | `[0.75, 2.5]` | Scales the whole layout: text, spacing, gutters, hit targets and dialogs. `Ctrl+=` / `Ctrl+-` step it by `0.1` and `Ctrl+0` resets it; each change is saved to `config.json`. Values `<= 0` reset to `1.0`. |
 | `focus_ring_width_dp` | `float32` | `2.0` | `[1.0, 4.0]` | Focus outline stroke width in `dp` for keyboard-focused controls. |
 | `reduce_motion` | `bool` | `false` | `true` / `false` | Keeps text carets steady instead of blinking (code editor and single-line fields). Desktop scrolling never animates (touch fling only), so there is no scroll animation to disable. |
-| `dim_unfocused` | `bool` | `false` | `true` / `false` | Recedes the header strips of panels without focus into the window background and keeps a focus ring on the panel that has it. Content text is deliberately not dimmed: a veil over text dropped `LineNum` on `EditorBg` to 3.1–3.8:1 on `tokyo-night`, `gruvbox-dark` and `paper-light`, below the 4.5:1 floor. |
+| `dim_unfocused` | `bool` | `false` | `true` / `false` | Recedes the header strips of panels without focus into the window background and keeps a focus ring on the panel that has it. Content text is not dimmed, so it keeps its contrast. |
 | `high_contrast` | `bool` | `false` | `true` / `false` | Substitutes `high-contrast-dark` or `high-contrast-light` matching the active theme's polarity unless a `high-contrast-*` theme is already selected. See [theming.md](theming.md). |
 
 ### Live Settings Modal
@@ -173,6 +174,7 @@ Press `Ctrl+,` (or click **Settings** in the toolbar) to open the live Settings 
 The tabs on the left are **Appearance** (theme, accessibility and scale), **Colors**, **Fonts** and **Keybindings**. Changes apply on the same frame and save atomically to `config.json`:
 
 * **Theme & High Contrast:** Choose a built-in or custom theme by name (`config.json` stores its ID); toggle `high_contrast`.
+* **VS Code Themes:** **Import VS Code Theme…** saves a VS Code theme as a custom theme. See [theming.md](theming.md#importing-a-vs-code-theme).
 * **Reduce Motion & Dim Unfocused:** Toggle `reduce_motion` and `dim_unfocused`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
 * **Color Overrides:** Choose any of the 29 palette tokens by name ([theming.md](theming.md) maps names to token keys), edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
@@ -188,10 +190,10 @@ Themes, keymap presets, palette tokens and fonts open as dropdown lists; [Keyboa
 
 | Key | Type | Default | Valid Values / Bounds | Description |
 | --- | --- | --- | --- | --- |
-| `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"`, `"clang"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). |
+| `default_assembler` | `string` | `"gas"` | `"gas"`, `"nasm"`, `"clang"` | Initial assembler backend (case-insensitive; unrecognized values reset to `"gas"`). If it is not installed, the first installed one of GAS, NASM and Clang is used. |
 | `run_timeout_sec` | `int` | `5` | `[0, 120]` | Processor time in seconds that a program started with Run may use. It ends an endless loop; time a program spends waiting, for input or in a sleep, does not count. `0` means no limit. Stop ends a program at any time, and Interrupt sends `Ctrl+C`. A Record and Replay recording and each testcase are limited by elapsed time instead, typing included. |
 
-Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. A program can wait for input as long as it likes; Stop ends it.
+Run and Debug give the program a real terminal. Its output appears in the Console, and the **Program Input** row under the Console, labelled `stdin`, sends typed lines to it: `Enter` sends a line, `Ctrl+D` sends end-of-file, and `Escape` returns to the editor. A program can wait for input as long as it likes; Stop ends it.
 
 ### `editor`
 
@@ -201,7 +203,7 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
 | `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
 
-The Tab key goes on with the indent a file already has. In a file indented with spaces it inserts as many spaces as the file's most common indent, and in a file indented with tabs it inserts a tab, whatever `soft_tabs` says. A file without indented lines follows both settings, and a tab character is always `tab_width` columns wide.
+The Tab key goes on with the indent a file already has. In a file indented with spaces it inserts as many spaces as the file's most common indent, and in a file indented with tabs it inserts a tab, whatever `soft_tabs` says. A file without indented lines follows both settings, and a tab character is `tab_width` columns wide, except in a file indented with spaces, where it is as wide as the file's indent.
 
 `Format Document` (`edit.formatDocument`) uses `tab_width` and `soft_tabs` for its indent, and is one undo step. It only changes whitespace between tokens, never a token's text, and running it twice changes nothing more:
 
@@ -226,7 +228,8 @@ The Tab key goes on with the indent a file already has. In a file indented with 
 An optional `.ayra.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
 
 * **Optional by default:** If `.ayra.json` is absent, Ayra IDE uses built-in defaults and logs no warning.
-* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON logs a non-fatal warning to the Console panel and falls back to defaults so opening a folder is never blocked.
+* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON or a value of the wrong type logs a warning to the Console panel, and the folder opens with defaults. A `.ayra.json` that is too large, is not a regular file or links outside the folder keeps the folder from opening; the Console says why.
+* **Applying changes:** Saving `.ayra.json` does not apply it. Run **Refresh Workspace** (Command Palette or Explorer) to reload it. A changed `assembler` applies only when the folder is opened again.
 
 ### Example `.ayra.json`
 
@@ -268,15 +271,15 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 
 ### IDE-Owned Build Defaults & Starter Templates
 
-* **GAS (`gas`):** `as --64 -g`
+* **GAS (`gas`):** `as --64 -g`, plus flags that write the listing `show_machine_code` reads
 * **Clang (`clang`):** `clang -c -x assembler --target=x86_64-linux-gnu -g`, linked with `ld` or `gcc` like GAS. It reads GAS syntax and is used only when you choose it; no file extension selects it.
   * `extra_asm_flags` must be flags Clang accepts. GAS-only ones such as `--noexecstack` fail the build with Clang's own error.
   * Clang builds show no machine-code bytes beside the source, because Clang writes no listing.
   * In Intel syntax, Clang reads a constant computed from positions, such as `len = . - msg`, as a memory address: `mov rdx, len` loads from address `len`, where GAS loads the number, and the program usually crashes. Write `mov rdx, OFFSET len`, which means the number in both. Inside an address Clang drops the minus sign or scale of such a constant, so `[rbp - len]` becomes `[rbp + len]`: define `neg_len = -len` first and write `[rbp + neg_len]`. A Clang build shows a warning on each such line it finds. A constant passed to a macro is marked where you use the macro: load it into a register first (`mov rax, OFFSET len`) and pass the register.
-* **NASM (`nasm`):** `nasm -f elf64 -g -F dwarf`
+* **NASM (`nasm`):** `nasm -Xgnu -f elf64 -g -F dwarf`, plus `-l` for the same listing
   * Breakpoints inside `%include` files need NASM 2.16 or newer. With NASM 2.15 (for example Ubuntu 22.04's package) the debugger cannot find included files. Breakpoints in the main `.asm` file work, because the IDE corrects the debug information that 2.15 writes: it records the program as 0 bytes long, and GDB would ignore its line numbers.
 * **Linking:** `ld` (static non-PIE ELF64) when `link_libc` is `false`, or `gcc -no-pie -g` when `link_libc` is `true`.
-* **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **New File** button (the page with a plus) or **New File…** in the Command Palette (`Tpl:` selector):
+* **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **New File** button (the page with a plus) or **New File…** in the Command Palette. Click **Template:** in the dialog to step from **Empty** through them:
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).
   * `nasm-start` (**NASM `_start`**) — standalone `nasm` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.asm`).
@@ -286,7 +289,7 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
 
 ### Bundled I/O Includes (`io64.inc` / `io64.s`)
 
-Ayra IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through a trailing `-I` directory (so any file with the same name in your workspace always takes precedence):
+Ayra IDE bundles original-license, zero-libc Linux x86-64 I/O macro libraries and exposes them automatically through an `-I` directory. It is searched after the source file's directory, the workspace root and `include_paths`, so a file with the same name there takes precedence, but before any `-I` in `extra_asm_flags`:
 
 * **NASM:** `%include "io64.inc"`
 * **GAS:** `.include "io64.s"` (expects `.intel_syntax noprefix`)
@@ -315,7 +318,7 @@ Both files define the same 5 macros (guarded to emit helpers once per assembly u
 ayra-ide [folder|file]
 ```
 
-* **`ayra-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.ayra.json` if configured.
+* **`ayra-ide <folder>`:** Opens `<folder>` as the workspace root and opens `entry_file` from `.ayra.json` if configured, otherwise the first assembly file in the folder, or a starter scratch tab if there is none.
 * **`ayra-ide <file>`:** Opens the file's parent directory as the workspace root and focuses `<file>`. An ELF file is disassembled instead, and no folder is opened; see [Binary analysis](binary-analysis.md#what-is-listed).
 * **`ayra-ide` (no arguments):** Restores `last_folder`, `open_tabs`, and `active_tab` from `session.json` when the saved folder still exists; otherwise opens the initial scratch tab.
 

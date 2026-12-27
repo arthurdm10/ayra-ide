@@ -97,28 +97,39 @@ func (c *Controller) relocateEntry(root, rel string, relocate func() (string, er
 			return err
 		}
 		c.retargetEntryLocked(rel, newRel)
-		doc, open := c.ws.DocumentByID(workspace.ProjectFileName)
-		projectDirty = open && doc.Dirty
+		projectDirty = c.projectDirtyLocked()
 		return nil
 	})
 	if err != nil || newRel == rel {
 		return err
 	}
 
-	keys, err := workspace.RetargetProjectPaths(root, rel, newRel, !projectDirty)
+	c.followProjectPaths(root, rel, newRel, projectDirty)
+	c.followIncludes(includes, rel, newRel)
+	c.entriesChanged(fmt.Sprintf("moved %s -> %s", rel, newRel))
+	return nil
+}
+
+// projectDirtyLocked reports whether .ayra.json is open with unsaved edits.
+func (c *Controller) projectDirtyLocked() bool {
+	doc, open := c.ws.DocumentByID(workspace.ProjectFileName)
+	return open && doc.Dirty
+}
+
+// followProjectPaths updates the paths in .ayra.json after rel became newRel and
+// logs the outcome. With dirty, the file has unsaved edits and is only reported.
+func (c *Controller) followProjectPaths(root, rel, newRel string, dirty bool) {
+	keys, err := workspace.RetargetProjectPaths(root, rel, newRel, !dirty)
 	names := strings.Join(keys, ", ")
 	switch {
 	case err != nil:
 		c.AppendLog(fmt.Sprintf("[workspace] %s was not updated (%v); change any path to %s in it by hand", workspace.ProjectFileName, err, rel))
-	case len(keys) > 0 && projectDirty:
+	case len(keys) > 0 && dirty:
 		c.AppendLog(fmt.Sprintf("[workspace] %s has unsaved edits and was not updated; change %s from %s to %s by hand", workspace.ProjectFileName, names, rel, newRel))
 	case len(keys) > 0:
 		c.AppendLog(fmt.Sprintf("[workspace] updated %s in %s", names, workspace.ProjectFileName))
 		c.CheckDisk() // reloads its tab
 	}
-	c.followIncludes(includes, rel, newRel)
-	c.entriesChanged(fmt.Sprintf("moved %s -> %s", rel, newRel))
-	return nil
 }
 
 // retargetEntryLocked moves the references of every document at or under

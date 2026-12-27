@@ -6,4 +6,4 @@ When it is accepted, press Run Tests.
 
 You have now read three functions without seeing their C code. The same steps work on larger programs: find where the inputs go, write down what each block computes, and work back from the comparisons.
 
-The answer is in the solution folder as well, so Show Solution gives it away.
+Show Solution gives the answer away.

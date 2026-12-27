@@ -27,10 +27,10 @@ The strip under the header switches what the panel shows: **Listing · Graph · 
 | --- | --- |
 | PIE | the program can be loaded at any address |
 | NX | the stack is not executable (a `PT_GNU_STACK` segment without the execute flag; `off` when there is no such segment) |
-| RELRO | `partial`: some tables become read-only after loading (`PT_GNU_RELRO`); `full`: symbols are also all bound at load |
+| RELRO | `none`: no such protection; `partial`: some tables become read-only after loading (`PT_GNU_RELRO`); `full`: symbols are also all bound at load |
 | Stack canary | `__stack_chk_fail` is imported or defined; `unknown` when the file has no section headers to find it through |
 
-A program you built here from assembly normally shows `Stack canary: off`: canaries are code a C compiler adds, and nothing adds them to hand-written instructions. `ld` also leaves PIE and RELRO off unless asked. An object file shows `n/a` for what the linker decides.
+A program you built here from assembly normally shows `Stack canary: off`: canaries are code a C compiler adds, and nothing adds them to hand-written instructions. `ld` also leaves PIE off unless asked. RELRO is usually `none` in a program built without libc, which has no such tables, and `partial` or `full` in one linked with it. An object file shows `n/a` for what the linker decides.
 
 **Symbols** lists the symbols, then the imports; **Strings** lists runs of at least 4 printable ASCII characters (tab included) in loaded data sections. Type in **Filter** to keep the names or texts that contain it, ignoring case.
 
@@ -58,13 +58,13 @@ At most 10,000 strings are kept, from the first 16 MiB of data, each cut at 256 
 | `hex:0f 05` | instructions where these bytes start, possibly running into the next ones |
 | `hex:b8 ?? 00` | the same, with `??` standing for any byte |
 
-Text is matched against the instruction as listed, in the current flavor. At most 1,000 hits are shown. A query still shown when the listing changes is run again on the new one.
+Text is matched against the instruction in the current flavor, not against the symbol or string shown beside it. At most 1,000 hits are shown. A query still shown when the listing changes is run again on the new one.
 
 References and search cover the loaded instructions only: in a [partial listing](#partial-listings) the views say so.
 
 ## Control-flow graph
 
-The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.graph`), draws the function around the selected instruction, or around the entry point when nothing is selected. A block is a run of instructions entered at the top and left at the bottom; it shows every instruction, cut at 56 characters.
+The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.graph`), draws the function around the selected instruction, or around the entry point when nothing is selected. A block is a run of instructions entered at the top and left at the bottom; it shows every instruction, cut at 56 characters. Graphs need x86-64 or 32-bit x86 code; for other architectures the view says so.
 
 | Mark | Means |
 | --- | --- |
@@ -82,7 +82,7 @@ Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call o
 
 ### How functions are found
 
-A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), and at the target of a `call`. A plain label does not start one: hand-written code uses them inside functions. In a stripped dynamically linked x86-64 program, `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
+A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped dynamically linked x86-64 program, `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
 
 ### What the graph cannot show
 
