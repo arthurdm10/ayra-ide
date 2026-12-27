@@ -107,9 +107,18 @@ type Document struct {
 	SavedContent string
 	Dirty        bool
 	Scratch      bool
-	Deleted      bool // the file is gone from disk; the tab keeps its text and counts as dirty
-	Conflict     bool // the file changed on disk while the tab had unsaved edits
+	Deleted      bool   // the file is gone from disk; the tab keeps its text and counts as dirty
+	Conflict     bool   // the file changed on disk while the tab had unsaved edits
+	Folds        []Fold // what the editor has folded; replaced as a whole, never changed in place
 	stamp        diskStamp
+}
+
+// Fold is a folded part of a document. Text is what its first line, which stays
+// visible, said when it was folded: a file can change while no editor has it
+// open, and then Line alone would fold something else.
+type Fold struct {
+	Line int    `json:"line"` // 1-based
+	Text string `json:"text"` // without surrounding space
 }
 
 // Clone returns a copy of d. Document contains only value fields, so returning
@@ -926,12 +935,21 @@ func (m *Manager) CloseTab(id string) bool {
 // SessionState captures the current workspace root, non-scratch open tab paths
 // in order, and active workspace tab path for session persistence.
 func (m *Manager) SessionState() SessionState {
-	var openTabs []string
+	var (
+		openTabs []string
+		folds    map[string][]Fold
+	)
 	for _, tab := range m.tabs {
 		if tab.Scratch || tab.RelPath == "" {
 			continue
 		}
 		openTabs = append(openTabs, tab.RelPath)
+		if len(tab.Folds) > 0 {
+			if folds == nil {
+				folds = map[string][]Fold{}
+			}
+			folds[tab.RelPath] = tab.Folds
+		}
 	}
 
 	activeTab := ""
@@ -943,6 +961,28 @@ func (m *Manager) SessionState() SessionState {
 		LastFolder: m.root,
 		OpenTabs:   openTabs,
 		ActiveTab:  activeTab,
+		Folds:      folds,
+	}
+}
+
+// SetFolds records what is folded in the open document id, and reports whether
+// that is new. The manager keeps folds, so the caller must not change it later.
+func (m *Manager) SetFolds(id string, folds []Fold) bool {
+	i := m.indexByID(id)
+	if i < 0 || slices.Equal(m.tabs[i].Folds, folds) {
+		return false
+	}
+	m.tabs[i].Folds = folds
+	return true
+}
+
+// RestoreFolds sets the folds of the open documents from a saved session, by
+// relative path.
+func (m *Manager) RestoreFolds(folds map[string][]Fold) {
+	for i := range m.tabs {
+		if tab := &m.tabs[i]; !tab.Scratch {
+			tab.Folds = folds[tab.RelPath]
+		}
 	}
 }
 

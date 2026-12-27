@@ -73,6 +73,22 @@ func (g *DiagnosticGutter) SetDiagnostics(diags []app.Diagnostic, docID string) 
 	g.marks = marks
 }
 
+// worstIn returns the highest severity among the 0-based lines first to last, or
+// 0 when they have no diagnostics.
+func (g *DiagnosticGutter) worstIn(first, last int) toolchain.Severity {
+	var worst toolchain.Severity
+	for line, m := range g.marks {
+		if line < first || line > last {
+			continue
+		}
+		if m.severity == toolchain.SeverityError {
+			return m.severity
+		}
+		worst = m.severity
+	}
+	return worst
+}
+
 // ID returns the unique gvcode gutter provider identifier.
 func (g *DiagnosticGutter) ID() string { return "asm-diagnostics" }
 

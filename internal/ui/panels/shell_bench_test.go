@@ -48,6 +48,22 @@ var frameScenarios = []frameScenario{
 		budget: 952,
 	},
 	{
+		name: "editor-folded",
+		setup: func(tb testing.TB) *testShell {
+			ts := newTestShell(tb, nil)
+			text := strings.Repeat("f:\n    nop\n    ret\n", 2_000)
+			ts.shell.editor.SetText(text)
+			ts.ctrl.UpdateTabContent(ts.shell.loadedTabID, text)
+			ts.shell.rehighlight()
+			ts.shell.foldFunctions(0)
+			ts.settle()
+			require.Greater(tb, ts.shell.folds.shown, 10, "folded lines on screen")
+			return ts
+		},
+		atRest: true,
+		budget: 889,
+	},
+	{
 		name: "editor-typing",
 		setup: func(tb testing.TB) *testShell {
 			ts := largeEditor(tb)

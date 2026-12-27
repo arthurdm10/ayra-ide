@@ -55,6 +55,12 @@ const (
 	CmdFind                    CommandID = "edit.find"
 	CmdReplace                 CommandID = "edit.replace"
 	CmdWorkspaceSearch         CommandID = "search.workspace"
+	CmdFold                    CommandID = "edit.fold"
+	CmdUnfold                  CommandID = "edit.unfold"
+	CmdFoldFunctions           CommandID = "edit.foldFunctions"
+	CmdFoldOthers              CommandID = "edit.foldOthers"
+	CmdUnfoldAll               CommandID = "edit.unfoldAll"
+	CmdToggleFocusMode         CommandID = "view.toggleFocusMode"
 	CmdZoomIn                  CommandID = "view.zoomIn"
 	CmdZoomOut                 CommandID = "view.zoomOut"
 	CmdZoomReset               CommandID = "view.zoomReset"
@@ -171,6 +177,12 @@ var commands = []Command{
 	{CmdFind, "Find in File", "Ctrl+F"},
 	{CmdReplace, "Replace in File", "Ctrl+H"},
 	{CmdWorkspaceSearch, "Search in Workspace", "Ctrl+Shift+F"},
+	{CmdFold, "Fold", "Ctrl+Alt+["},
+	{CmdUnfold, "Unfold", "Ctrl+Alt+]"},
+	{CmdFoldFunctions, "Fold All Functions", ""},
+	{CmdFoldOthers, "Fold All Except Current Function", ""},
+	{CmdUnfoldAll, "Unfold All", ""},
+	{CmdToggleFocusMode, "Toggle Focus Mode (Only Current Function Open)", ""},
 	{CmdZoomIn, "Zoom In", "Ctrl+="},
 	{CmdZoomOut, "Zoom Out", "Ctrl+-"},
 	{CmdZoomReset, "Reset Zoom", "Ctrl+0"},

@@ -365,9 +365,9 @@ Changing the filter lowercases and searches every name in the frame that sees th
 ## The editor component comes from a fork
 
 - **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
-- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that one fix. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
+- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that fix and code folding (`textview/fold.go`, `internal/layout/fold.go`). Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
 - **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
-- **Upgrade path:** send the fix upstream, and drop the `replace` line once a release has it.
+- **Upgrade path:** send both upstream, and drop the `replace` line once a release has them.
 
 ## Settings reads custom themes on the UI goroutine
 
@@ -453,3 +453,10 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **What was done:** nothing yet; the frame benchmarks showed it. Each editor frame, gvcode looks for the brackets around the caret (`NearestMatchingBrackets`) and reads the whole document when there are none. Outlining the uses of the register or word at the caret adds one decoration per use, and gvcode removes them in quadratic time (`ClearDecorations`).
 - **Ceiling:** a source without brackets takes about 2 ms a frame per 1,000 lines, so 5,000 lines miss the 8.3 ms of a 120 Hz frame. Moving the caret off a register used on every line stalls for about 0.1 s at 5,000 lines, 0.35 s at 10,000 and 8 s at 50,000.
 - **Upgrade path:** outline only the uses on screen, and limit the bracket search to a window around the caret in the gvcode fork that `go.mod` points to.
+
+## Fold regions are found again on every edit
+
+- **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
+- **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
+- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, on top of the costs in "Large files are slow to edit".
+- **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.

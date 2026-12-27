@@ -325,6 +325,7 @@ type Controller struct {
 
 	ws           *workspace.Manager
 	sessionPath  string
+	foldsUnsaved bool // folds changed since the session was last saved
 	docVersion   uint64
 	textVersion  uint64
 	wsGen        uint64
@@ -776,6 +777,13 @@ func (c *Controller) ClearLogs() {
 // and cleans up any remaining temporary build and analysis directories. Close
 // is idempotent.
 func (c *Controller) Close() {
+	c.mu.Lock()
+	foldsUnsaved := c.foldsUnsaved
+	c.mu.Unlock()
+	if foldsUnsaved {
+		c.persistSession()
+	}
+
 	c.mu.Lock()
 	wasClosed := c.closed
 	c.closed = true

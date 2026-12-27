@@ -17,11 +17,12 @@ import (
 
 // inlayGeom is the editor-relative geometry placeInlays works in, in pixels.
 type inlayGeom struct {
-	minY    int         // viewport top: paragraph Y values are document-relative
-	gutterW int         // text starts this far right of the editor origin
-	gap     int         // space between the end of the line and its inlay
-	minRoom int         // an inlay needs at least this much width left of its anchor
-	size    image.Point // visible editor size; everything outside is clipped
+	minY    int                 // viewport top: paragraph Y values are document-relative
+	gutterW int                 // text starts this far right of the editor origin
+	gap     int                 // space between the end of the line and its inlay
+	minRoom int                 // an inlay needs at least this much width left of its anchor
+	size    image.Point         // visible editor size; everything outside is clipped
+	taken   func(line1 int) int // width something else takes after the line; may be nil
 }
 
 // inlayPlacement is one history inlay's top-left position.
@@ -54,6 +55,9 @@ func placeInlays(paras []gutter.Paragraph, runeAt func(off int) (rune, bool), in
 			endRune--
 		}
 		x := runeX(endRune) + g.gutterW + g.gap
+		if g.taken != nil {
+			x += g.taken(line1)
+		}
 		y := para.StartY - g.minY - para.Ascent.Ceil()
 		if g.size.X-x < g.minRoom || y < -para.Ascent.Ceil() || y > g.size.Y {
 			continue
@@ -86,6 +90,7 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 			gap:     gtx.Dp(unit.Dp(16)),
 			minRoom: gtx.Dp(unit.Dp(24)),
 			size:    editorSize,
+			taken:   s.foldLabelWidth,
 		})
 	if len(places) == 0 {
 		return

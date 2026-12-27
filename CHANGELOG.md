@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Code folding** for functions, labels, macros, sections, conditional blocks and long comments, with gutter arrows, `Ctrl+Alt+[` and `Ctrl+Alt+]`. **Fold All Functions** gives an overview of a file, and **focus mode** keeps only the current function open, following the debugger. See [docs/shortcuts.md](docs/shortcuts.md#code-folding).
 - **Right-click menu in the Explorer** (`Shift+F10`) to create files and folders and to rename, move, duplicate and delete them without a system dialog. Deleting uses the trash. Open tabs, breakpoints and the paths in `.ayra.json` follow a rename or move. See [docs/configuration.md](docs/configuration.md#managing-files-in-the-explorer).
 - **Renaming or moving a file or folder updates the `.include` and `%include` lines** it would break. The changed sources open as modified tabs, for you to check and save.
 - **Drag and drop in the Explorer** moves files and folders.
