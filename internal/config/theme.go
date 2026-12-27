@@ -5,7 +5,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"image/color"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -402,39 +401,7 @@ func readCustomThemeFile(themesDir, themeID string) ([]byte, error) {
 	}
 	defer func() { _ = root.Close() }()
 
-	fileName := themeID + ".json"
-	// Stat via Root before Open so escaping symlinks and special files (such as
-	// FIFOs or directories) are rejected without blocking on Open.
-	preInfo, err := root.Stat(fileName)
-	if err != nil {
-		return nil, err
-	}
-	if !preInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file")
-	}
-
-	f, err := root.Open(fileName)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular file")
-	}
-
-	raw, err := io.ReadAll(io.LimitReader(f, maxCustomThemeBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > maxCustomThemeBytes {
-		return nil, fmt.Errorf("exceeds maximum size of %d bytes", maxCustomThemeBytes)
-	}
-	return raw, nil
+	return readRootFile(root, themeID+".json")
 }
 
 func defaultPolarityPalette(dark bool) Palette {
