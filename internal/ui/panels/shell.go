@@ -14,6 +14,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
@@ -61,14 +62,15 @@ type Shell struct {
 	editorSplit    *components.SplitPane
 	inspectorSplit *components.SplitPane
 
-	editor     *gvcode.Editor
-	bpGutter   *BreakpointGutter
-	diagGutter *DiagnosticGutter
-	covGutter  *CoverageGutter
-	lstGutter  *ListingGutter
-	settings   *SettingsModal
-	palette    *CommandPalette
-	bpDialog   *BreakpointDialog
+	editor      *gvcode.Editor
+	bpGutter    *BreakpointGutter
+	diagGutter  *DiagnosticGutter
+	covGutter   *CoverageGutter
+	lstGutter   *ListingGutter
+	settings    *SettingsModal
+	themeImport themeImportDialog // drawn over Settings, which can open it
+	palette     *CommandPalette
+	bpDialog    *BreakpointDialog
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
 	paletteChosen app.CommandID
@@ -406,6 +408,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		opts, _ := ctrl.BreakpointAt(tabID, line0)
 		s.bpDialog.Open(tabID, line0, opts)
 	})
+	s.settings.onImportTheme = func() { s.themeImport.Open(ctrl) }
 	s.dimTh = dimmedTheme(th)
 	s.regList.Axis = layout.Vertical
 	s.stackList.Axis = layout.Vertical
@@ -539,7 +542,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// Process active modal actions before rendering the workspace so theme,
 	// scale, and close transitions reflect across the entire window on the
 	// same frame.
-	if s.settings.Open() && s.settings.handleActions(gtx, s.ctrl, s.fonts, snap) {
+	if s.themeImport.IsOpen() {
+		if s.themeImport.handleActions(gtx, s.ctrl, snap, s.pickThemeFile) {
+			s.closedThemeImport(gtx)
+		}
+	} else if s.settings.Open() && s.settings.handleActions(gtx, s.ctrl, s.fonts, snap) {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
@@ -652,6 +659,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			if snap.BinaryConfirm != "" {
 				return s.binaryPrompt.Layout(gtx, s.th, snap.BinaryConfirm)
 			}
+			if s.themeImport.IsOpen() {
+				return s.themeImport.Layout(gtx, s.th, snap)
+			}
 			if s.settings.Open() {
 				return s.settings.Layout(gtx, s.ctrl, s.th, s.fonts, snap, s.refreshState)
 			}
@@ -676,7 +686,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 // modalOpen reports whether a dialog is over the window.
 func (s *Shell) modalOpen(snap app.StateSnapshot) bool {
-	return s.settings.Open() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	return s.settings.Open() || s.themeImport.IsOpen() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.palette.IsOpen() || s.bpDialog.IsOpen()
 }
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
@@ -834,6 +844,11 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			case s.palette.IsOpen():
 				s.palette.Close()
 				s.closedModal(gtx)
+			case s.themeImport.IsOpen():
+				if !s.themeImport.dismissPopup() {
+					s.themeImport.Close()
+					s.closedThemeImport(gtx)
+				}
 			case s.settings.Open():
 				if !s.settings.dismissPopup() {
 					s.settings.SetOpen(false)
@@ -892,6 +907,25 @@ func (s *Shell) closedModal(gtx layout.Context) {
 	gtx.Execute(op.InvalidateCmd{})
 }
 
+// closedThemeImport returns to Settings, whose theme list may have changed, or
+// to the editor when the dialog was opened from the palette.
+func (s *Shell) closedThemeImport(gtx layout.Context) {
+	s.settings.themes = nil
+	if s.settings.Open() {
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	s.closedModal(gtx)
+}
+
+// pickThemeFile asks for a theme file on behalf of an opening of the import dialog.
+func (s *Shell) pickThemeFile(session uint64) {
+	req := filedialog.Request{Mode: filedialog.OpenFile, Title: "Open VS Code Theme"}
+	s.explorer.pickThen(s.ctrl, req, func(path string, err error) (func(), error) {
+		return func() { s.themeImport.pickedFile(s.ctrl, session, path, err) }, nil
+	})
+}
+
 // dimmedTheme returns a copy of th whose header strips use the window
 // background, so panels without focus recede while their text keeps the
 // contrast the built-in themes are tested for.
@@ -909,7 +943,7 @@ func (s *Shell) explorerPromptOpen() bool {
 // changed. With Settings open only settings.toggle acts. gtx is needed for
 // console.focus, the one command that moves UI focus.
 func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSnapshot) bool {
-	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) || s.bpDialog.IsOpen() {
+	if (s.settings.Open() && id != app.CmdSettingsToggle) || (s.palette.IsOpen() && id != app.CmdPalette) || s.bpDialog.IsOpen() || s.themeImport.IsOpen() {
 		return false
 	}
 	if s.disasmFront {
@@ -1027,6 +1061,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return s.cycleTab(gtx, snap, step)
 	case app.CmdSettingsToggle:
 		s.settings.Toggle()
+	case app.CmdImportVSCodeTheme:
+		s.themeImport.Open(s.ctrl)
 	case app.CmdTutorialOpen:
 		s.openLearn()
 		return false

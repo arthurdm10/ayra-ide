@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Import VS Code Theme…** in Settings and the Command Palette finds the themes installed in VS Code, VS Code OSS and Cursor, or opens a theme file, and saves the one you choose as an Ayra IDE theme. A preview shows it with and without **Improve contrast**, which adjusts only the colors that are hard to read.
 - **Open File…** (`Ctrl+O`) opens a file from anywhere, and new tabs can be saved with no folder open. A file outside the open folder opens its own folder.
 - The Memory view marks the bytes that changed since the previous stop.
 - Arrows at the ends of the inspector's tab strip show that more tabs exist, and scroll to them.

@@ -48,6 +48,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | `Ctrl+W` | `Ctrl+F4` | Close Tab | `tab.close` |
 | `Ctrl+N` | `Ctrl+N` | New Scratch Tab | `tab.new` |
 | `Ctrl+,` | `Ctrl+Alt+S` | Settings | `settings.toggle` |
+| — | — | Import VS Code Theme… | `settings.importVSCodeTheme` |
 | `F12` | `Ctrl+B` | Go to Definition | `nav.gotoDefinition` |
 | `Shift+F12` | `Alt+F7` | Find References | `nav.findReferences` |
 | `Ctrl+F` | `Ctrl+F` | Find in File | `edit.find` |

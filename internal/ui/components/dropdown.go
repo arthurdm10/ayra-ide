@@ -1,6 +1,7 @@
 package components
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -51,6 +53,8 @@ func PlainOptions(values []string) []Option {
 // left to the owner, which must call Close: the window's own Escape handler
 // sees the key first.
 type Dropdown struct {
+	Width unit.Dp // of the control and its list; 0 means the usual width
+
 	trigger widget.Clickable
 	barrier int
 	panel   int
@@ -74,6 +78,12 @@ func (d *Dropdown) IsOpen() bool { return d.open }
 
 // Open shows the list on the next Update, as a click on the control does.
 func (d *Dropdown) Open() { d.trigger.Click() }
+
+// Focus moves the keyboard focus to the control.
+func (d *Dropdown) Focus(gtx layout.Context) { gtx.Execute(key.FocusCmd{Tag: &d.trigger}) }
+
+// Focused reports whether the control has the keyboard focus.
+func (d *Dropdown) Focused(src input.Source) bool { return src.Focused(&d.trigger) }
 
 // Close hides the list without choosing anything.
 func (d *Dropdown) Close() { d.open = false }
@@ -180,7 +190,7 @@ func (d *Dropdown) highlight(i int) {
 // everything laid out in the frame.
 func (d *Dropdown) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, current Option, room Room) layout.Dimensions {
 	p := th.Palette
-	width := min(gtx.Dp(dropdownWidth), gtx.Constraints.Max.X)
+	width := min(gtx.Dp(cmp.Or(d.Width, dropdownWidth)), gtx.Constraints.Max.X)
 	gtx.Constraints.Min = image.Point{}
 	dims := compactButtonFrame(gtx, th, &d.trigger, p.Text, false, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {
 		gtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, gtx.Constraints.Max.Y)}

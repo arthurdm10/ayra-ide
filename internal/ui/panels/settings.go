@@ -66,6 +66,8 @@ type SettingsModal struct {
 
 	theme           components.Dropdown
 	themes          []components.Option // read when Settings or the list opens
+	btnImportTheme  widget.Clickable
+	onImportTheme   func() // opens the import dialog; set by NewShell
 	btnHighContrast widget.Clickable
 	btnReduceMotion widget.Clickable
 	btnDimUnfocused widget.Clickable
@@ -262,6 +264,10 @@ func (m *SettingsModal) handleActions(
 	if id, ok := m.theme.Update(gtx, listThemes, snap.Config.Theme); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
 		updated = true
+	}
+
+	if m.btnImportTheme.Clicked(gtx) && m.onImportTheme != nil {
+		m.onImportTheme()
 	}
 
 	// High-contrast toggle.
@@ -516,6 +522,11 @@ func (m *SettingsModal) appearanceRows(th *uitheme.ResolvedTheme, snap app.State
 		func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "Active Theme", func(gtx layout.Context) layout.Dimensions {
 				return m.theme.Layout(gtx, th, config.SectionMenu, m.currentTheme(snap.Config.Theme), *room)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return m.settingRow(gtx, th, "VS Code Themes", func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, th, config.SectionMenu, &m.btnImportTheme, importThemeAction, p.Accent, false)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
