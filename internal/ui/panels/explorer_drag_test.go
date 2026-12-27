@@ -189,3 +189,18 @@ func TestShellEscapeCancelsDrag(t *testing.T) {
 	ts.press(key.NameEscape, 0)
 	assert.False(t, ts.shell.explorer.CancelDrag())
 }
+
+func TestExplorerDragOtherButtonCancels(t *testing.T) {
+	t.Parallel()
+	r := newExplorerRig(t, "main.s", "lib/")
+	to := r.at("lib")
+	r.drag("main.s", to)
+	r.mouse(pointer.Press, pointer.ButtonPrimary|pointer.ButtonSecondary, to)
+	r.frame()
+	assert.False(t, r.exp.drag.pressed)
+	assert.False(t, r.exp.menu.IsOpen())
+	r.mouse(pointer.Release, pointer.ButtonPrimary, to)
+	r.frame()
+	r.drop(to)
+	assert.FileExists(t, filepath.Join(r.root, "main.s"))
+}

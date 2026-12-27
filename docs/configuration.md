@@ -333,9 +333,9 @@ Right-click a file, a folder or the empty area of the **Files** tab, or press `S
 
 * **New File…**, **New Folder…** create in the folder you clicked, or in the workspace folder. A new file starts empty.
 * **Rename…** changes the name. **Move…** asks for another folder of the workspace, `.` for the workspace folder.
-* **Dragging** a file or folder with the mouse moves it too: onto a folder, onto a file to join it in its folder, or onto the empty area for the workspace folder. An outline shows where it will go. `Escape` cancels.
+* **Dragging** a file or folder with the mouse moves it too: onto a folder, onto a file to join it in its folder, or onto the empty area for the workspace folder. An outline shows where it will go. `Escape` or another mouse button cancels.
 * **Duplicate** copies the file as saved on disk to `name-copy.s`.
-* **Delete** asks first, then moves the file or folder to the trash with `gio trash`. Where that fails, because `gio` is missing or the disk has no trash, nothing is deleted and Ayra asks whether to delete it permanently.
+* **Delete** asks first, then moves the file or folder to the trash with `gio trash`. Where that fails, because `gio` is missing or the disk has no trash, nothing is deleted and Ayra asks whether to delete it permanently. Both questions say when open files have unsaved edits, which are lost. A file you first edit after confirming stays open.
 * **Copy Path**, **Copy Relative Path** put the path on the clipboard.
 
 Open tabs, unsaved edits and breakpoints follow a renamed or moved file. So do `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, unless that file has unsaved edits or is not valid JSON; the Console then names what to change. `.include` and `%include` lines in your sources are not rewritten.

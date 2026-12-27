@@ -125,7 +125,6 @@ func TestDeleteEntryTrashes(t *testing.T) {
 	ctrl, root := openEntryWorkspace(t, "{}")
 	ctrl.ToggleBreakpoint("src/main.s", 1)
 	ctrl.UpdateTabContent("src/main.s", "edited")
-	assert.Equal(t, 1, ctrl.UnsavedUnder("src"))
 	var got string
 	ctrl.trash = func(_ context.Context, p string) error {
 		got = p
@@ -194,4 +193,22 @@ func TestDeleteEntryFolderSwitchedMeanwhile(t *testing.T) {
 	}
 	require.NoError(t, ctrl.DeleteEntry(root, "src", false))
 	assert.Equal(t, "src/main.s", ctrl.Snapshot().ActiveTabID)
+}
+
+// Edits typed while the trash works were not part of what the user agreed to
+// lose.
+func TestDeleteEntryKeepsEditsTypedMeanwhile(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	require.NoError(t, ctrl.OpenFile("src/lib.inc"))
+	ctrl.trash = func(_ context.Context, p string) error {
+		ctrl.UpdateTabContent("src/main.s", "typed meanwhile")
+		return os.RemoveAll(p)
+	}
+	require.NoError(t, ctrl.DeleteEntry(root, "src", false))
+	s := ctrl.Snapshot()
+	require.Len(t, s.Tabs, 1)
+	assert.Equal(t, "src/main.s", s.Tabs[0].ID)
+	assert.True(t, s.Tabs[0].Dirty)
+	assert.Equal(t, "typed meanwhile", s.ActiveContent)
 }

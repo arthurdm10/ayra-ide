@@ -51,7 +51,11 @@ func (e *ExplorerPanel) updateDrag(gtx layout.Context, ctrl *app.Controller, roo
 	d := &e.drag
 	switch pe.Kind {
 	case pointer.Press:
-		if d.pressed || pe.Source != pointer.Mouse || pe.Buttons != pointer.ButtonPrimary {
+		if d.pressed {
+			e.CancelDrag() // another button
+			return
+		}
+		if pe.Source != pointer.Mouse || pe.Buttons != pointer.ButtonPrimary {
 			return
 		}
 		row, ok := e.rowAt(int(pe.Position.Y))

@@ -269,7 +269,7 @@ func TestExplorerMenuDelete(t *testing.T) {
 
 	r.choose("src/main.s", "delete")
 	heading, note, submit := r.exp.deletePrompt()
-	assert.Equal(t, "Delete main.s?", heading)
+	assert.Equal(t, "Delete src/main.s?", heading)
 	assert.Contains(t, note, "1 file has unsaved edits")
 	assert.Equal(t, "Move to Trash", submit)
 	r.key(key.NameReturn) // Cancel has the focus
@@ -362,4 +362,49 @@ func TestExplorerMenuShortcut(t *testing.T) {
 	ts.press(key.NameF10, key.ModShift)
 	ts.press(key.NameF10, key.ModShift|key.ModCtrl)
 	assert.Equal(t, []app.CommandID{app.CmdRun, app.CmdExplorerMenu}, ran)
+}
+
+// The prompt does not block the editor, so its warning follows the edits.
+func TestExplorerDeleteWarnsOfNewEdits(t *testing.T) {
+	t.Parallel()
+	r := newExplorerRig(t, "main.s")
+	require.NoError(t, r.ctrl.OpenFile("main.s"))
+	r.frame()
+	r.choose("main.s", "delete")
+	_, note, _ := r.exp.deletePrompt()
+	assert.NotContains(t, note, "unsaved")
+
+	r.ctrl.UpdateTabContent("main.s", "edited")
+	r.frame()
+	_, note, _ = r.exp.deletePrompt()
+	assert.Contains(t, note, "1 file has unsaved edits")
+
+	r.exp.btnSubmit.Click()
+	r.settle()
+	_, note, submit := r.exp.deletePrompt()
+	assert.Equal(t, "Delete Permanently", submit)
+	assert.Contains(t, note, "1 file has unsaved edits")
+}
+
+func TestShellKeepsCaretOnExplorerChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"a.s", "b.s"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("nop\nret\n"), 0o644))
+	}
+	ts := newTestShell(t, nil)
+	ts.ctrl.OpenFolder(dir)
+	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	root := ts.ctrl.Snapshot().WorkspaceRoot
+	require.NoError(t, ts.ctrl.OpenFile("a.s"))
+	ts.frame()
+	ts.shell.editor.SetCaret(5, 5)
+	ts.frame()
+
+	require.NoError(t, ts.ctrl.CreateEntry(root, "", "lib", true))
+	require.NoError(t, ts.ctrl.MoveEntry(root, "b.s", "lib"))
+	require.NoError(t, ts.ctrl.DeleteEntry(root, "lib/b.s", true))
+	ts.frame()
+	start, end := ts.shell.editor.Selection()
+	assert.Equal(t, []int{5, 5}, []int{start, end}, "the text was not loaded again, which also drops undo")
 }

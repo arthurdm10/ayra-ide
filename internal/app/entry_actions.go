@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,10 +42,13 @@ func (c *Controller) changeEntry(root string, change func() error) error {
 	if c.ws.Root() != root {
 		return ErrFolderChanged
 	}
+	active := c.ws.ActiveID()
 	if err := change(); err != nil {
 		return err
 	}
-	c.docVersion++
+	if c.ws.ActiveID() != active { // or the editor would lose its caret and undo
+		c.docVersion++
+	}
 	return nil
 }
 
@@ -150,12 +154,14 @@ func (c *Controller) DuplicateFile(root, rel string) error {
 }
 
 // DeleteEntry moves the file or folder rel to the trash, or deletes it for good
-// when permanent, and closes its tabs without asking about unsaved edits. When
-// the trash fails it returns a *TrashError and changes nothing.
+// when permanent, and closes its tabs without asking about unsaved edits. A tab
+// first edited while the deletion runs stays open. When the trash fails it
+// returns a *TrashError and changes nothing.
 func (c *Controller) DeleteEntry(root, rel string, permanent bool) error {
 	if err := c.checkRoot(root); err != nil {
 		return err
 	}
+	clean := c.cleanUnder(rel)
 	if permanent {
 		if err := workspace.DeleteEntry(root, rel); err != nil {
 			return err
@@ -173,7 +179,7 @@ func (c *Controller) DeleteEntry(root, rel string, permanent bool) error {
 	}
 
 	err := c.changeEntry(root, func() error {
-		c.forgetEntryLocked(rel)
+		c.forgetEntryLocked(rel, clean)
 		return nil
 	})
 	if errors.Is(err, ErrFolderChanged) {
@@ -190,10 +196,13 @@ func (c *Controller) DeleteEntry(root, rel string, permanent bool) error {
 	return nil
 }
 
-// forgetEntryLocked closes the tabs of rel and drops its breakpoints.
-func (c *Controller) forgetEntryLocked(rel string) {
+// forgetEntryLocked closes the tabs of rel, except those in clean that have
+// unsaved edits by now, and drops its breakpoints.
+func (c *Controller) forgetEntryLocked(rel string, clean []string) {
 	for _, tab := range c.ws.TabsUnder(rel) {
-		c.ws.CloseTab(tab.ID)
+		if !tab.Dirty || !slices.Contains(clean, tab.ID) {
+			c.ws.CloseTab(tab.ID)
+		}
 	}
 	if len(c.ws.Tabs()) == 0 {
 		kind := c.currentAssemblerLocked()
@@ -208,18 +217,18 @@ func (c *Controller) forgetEntryLocked(rel string) {
 	}
 }
 
-// UnsavedUnder returns how many open tabs of rel, a file or folder, have
-// unsaved edits.
-func (c *Controller) UnsavedUnder(rel string) int {
+// cleanUnder returns the open tabs of rel, a file or folder, without unsaved
+// edits.
+func (c *Controller) cleanUnder(rel string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n := 0
+	var ids []string
 	for _, tab := range c.ws.TabsUnder(rel) {
-		if tab.Dirty {
-			n++
+		if !tab.Dirty {
+			ids = append(ids, tab.ID)
 		}
 	}
-	return n
+	return ids
 }
 
 func (c *Controller) checkRoot(root string) error {

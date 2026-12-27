@@ -106,6 +106,7 @@ type ExplorerPanel struct {
 	symbolName  string // current name, shown in the heading
 	inlineErr   string
 	entry       entryPrompt
+	unsaved     int // tabs that the Delete prompt warns about
 
 	menu       components.ContextMenu
 	menuRel    string // entry the menu is about; "" for the workspace folder
@@ -437,6 +438,7 @@ func (e *ExplorerPanel) Layout(
 			)
 
 			if e.mode != explorerModeNone {
+				e.unsaved = unsavedUnder(snap.Tabs, e.entry.rel)
 				children = append(children,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return e.layoutInlinePrompt(gtx, th)

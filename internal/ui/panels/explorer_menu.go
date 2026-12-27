@@ -14,6 +14,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -38,7 +39,6 @@ type entryPrompt struct {
 	root      string // workspace the prompt was opened in
 	rel       string // the entry, or the folder to create in ("" for the root)
 	isDir     bool
-	unsaved   int    // open files with unsaved edits, for Delete
 	permanent bool   // Delete: the trash failed, so ask about deleting for good
 	trashErr  string // why it failed
 }
@@ -152,8 +152,9 @@ func (e *ExplorerPanel) updateTree(gtx layout.Context, ctrl *app.Controller, sna
 		if !ok || snap.FileTree == nil {
 			continue
 		}
+		held := e.drag.pressed
 		e.updateDrag(gtx, ctrl, snap.WorkspaceRoot, pe)
-		if pe.Kind != pointer.Press || !pe.Buttons.Contain(pointer.ButtonSecondary) || e.drag.pressed {
+		if pe.Kind != pointer.Press || !pe.Buttons.Contain(pointer.ButtonSecondary) || held {
 			continue
 		}
 		e.menuRel, e.menuIsDir = "", true
@@ -188,9 +189,6 @@ func (e *ExplorerPanel) runMenuItem(gtx layout.Context, ctrl *app.Controller, sn
 		prompt(explorerModeMoveEntry, path.Dir(rel))
 	case "delete":
 		prompt(explorerModeDelete, "")
-		if ctrl != nil {
-			e.entry.unsaved = ctrl.UnsavedUnder(rel)
-		}
 	case "duplicate":
 		e.changeEntry(ctrl, nil, func() error { return ctrl.DuplicateFile(root, rel) })
 	case "copy-path":
@@ -268,9 +266,20 @@ func (e *ExplorerPanel) refuseBusy() bool {
 	return busy
 }
 
+// unsavedUnder counts the tabs of rel, a file or folder, with unsaved edits.
+func unsavedUnder(tabs []app.TabSummary, rel string) int {
+	n := 0
+	for _, tab := range tabs {
+		if tab.Dirty && !tab.Scratch && workspace.IsAtOrUnder(tab.RelPath, rel) {
+			n++
+		}
+	}
+	return n
+}
+
 // deletePrompt returns the texts of the Delete prompt.
 func (e *ExplorerPanel) deletePrompt() (heading, note, submit string) {
-	heading = "Delete " + path.Base(e.entry.rel) + "?"
+	heading = "Delete " + e.entry.rel + "?"
 	submit = "Move to Trash"
 	switch {
 	case e.entry.permanent:
@@ -281,7 +290,7 @@ func (e *ExplorerPanel) deletePrompt() (heading, note, submit string) {
 	default:
 		note = "The file goes to the trash."
 	}
-	switch n := e.entry.unsaved; {
+	switch n := e.unsaved; {
 	case n == 1:
 		note += "\n1 file has unsaved edits, which will be lost."
 	case n > 1:
