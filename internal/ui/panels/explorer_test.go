@@ -213,7 +213,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 
 	render := func() {
 		ops.Reset()
-		_ = exp.Layout(newTestLayoutContext(&ops, &router, 260, 700), ctrl, th, ctrl.Snapshot())
+		layoutExplorer(newTestLayoutContext(&ops, &router, 260, 700), exp, ctrl, th)
 		router.Frame(&ops)
 	}
 

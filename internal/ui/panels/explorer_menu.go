@@ -16,6 +16,7 @@ import (
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -277,36 +278,67 @@ func unsavedUnder(tabs []app.TabSummary, rel string) int {
 	return n
 }
 
-// deleteOpen reports whether the Delete dialog is open. The shell draws it over
-// the window, so the panel itself shows nothing.
-func (e *ExplorerPanel) deleteOpen() bool { return e.mode == explorerModeDelete }
-
-// updateDelete handles the buttons of the Delete dialog. Cancel wins.
-func (e *ExplorerPanel) updateDelete(gtx layout.Context, ctrl *app.Controller) {
-	if e.btnCancel.Clicked(gtx) {
-		e.ClosePrompt()
-	} else if e.btnSubmit.Clicked(gtx) {
-		e.submitEntry(ctrl, "")
+// layoutPrompt draws the open dialog over the window. A question that deletes
+// starts with the focus on Cancel.
+func (e *ExplorerPanel) layoutPrompt(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
+	const sec = config.SectionMenu
+	p := th.Palette
+	var title, message, submit, hint string
+	accent := p.Accent
+	switch e.mode {
+	case explorerModeNewFile:
+		title, submit = "New File", "Choose Location…"
+		message = "Click the template to change it, then choose where to save the file."
+	case explorerModeRenameSymbol:
+		title, submit, hint = "Rename symbol "+e.symbolName, "Rename", "new_name"
+	case explorerModeCreateFile:
+		title, submit, hint = "New file in "+e.createIn(), "Create", "name.s"
+	case explorerModeCreateFolder:
+		title, submit, hint = "New folder in "+e.createIn(), "Create", "name"
+	case explorerModeRenameEntry:
+		title, submit, hint = "Rename "+e.entry.rel, "Rename", "new name"
+	case explorerModeMoveEntry:
+		title, submit, hint = "Move "+e.entry.rel, "Move", "folder"
+		message = "To which folder? Type . for the workspace folder."
+	case explorerModeDelete:
+		e.unsaved = unsavedUnder(snap.Tabs, e.entry.rel)
+		title, message, submit = e.deletePrompt()
+		accent = p.Danger
 	}
-}
 
-// layoutDelete draws the Delete dialog, with the focus on Cancel at first.
-func (e *ExplorerPanel) layoutDelete(gtx layout.Context, th *uitheme.ResolvedTheme, snap app.StateSnapshot) layout.Dimensions {
-	e.unsaved = unsavedUnder(snap.Tabs, e.entry.rel)
-	title, message, submit := e.deletePrompt()
+	var body []layout.Widget
+	focus := event.Tag(&e.btnCancel)
+	switch {
+	case e.mode == explorerModeNewFile:
+		focus = &e.btnSubmit
+		body = append(body, func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, th, sec, &e.btnTemplate, "Template: "+e.selectedTemplate().label, p.Directive, false)
+		})
+	case hint != "":
+		focus = &e.input
+		body = append(body, func(gtx layout.Context) layout.Dimensions {
+			return components.TextField(fullWidth(gtx), th, sec, &e.input, hint)
+		})
+	}
 	if e.inlineErr != "" {
-		message += "\n" + e.inlineErr
+		body = append(body, func(gtx layout.Context) layout.Dimensions {
+			l := th.Label(sec, font.Normal, e.inlineErr)
+			l.Color = p.Danger
+			return l.Layout(gtx)
+		})
 	}
-	e.takeFocus(gtx, &e.btnCancel)
-	return e.deleteFrame.layout(gtx, th, title, message,
+
+	dims := e.promptFrame.layout(gtx, th, title, message, body,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, th, config.SectionMenu, &e.btnCancel, "Cancel", th.Palette.Accent, false)
+			return components.CompactButton(gtx, th, sec, &e.btnCancel, "Cancel", p.Accent, false)
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, th, config.SectionMenu, &e.btnSubmit, submit, th.Palette.Danger, true)
+			return components.CompactButton(gtx, th, sec, &e.btnSubmit, submit, accent, true)
 		}),
 	)
+	e.takeFocus(gtx, focus)
+	return dims
 }
 
 // deletePrompt returns the texts of the Delete dialog.

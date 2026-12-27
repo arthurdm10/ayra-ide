@@ -329,7 +329,7 @@ See [Keyboard Shortcuts](shortcuts.md) for every key and the guards that disable
 
 ## Managing Files in the Explorer
 
-Right-click a file, a folder or the empty area of the **Files** tab, or press `Shift+F10` (`Ctrl+Shift+F10` in the JetBrains preset) for the focused or active file. You type names in the Explorer, not in a system dialog, and nothing here ever replaces an existing file.
+Right-click a file, a folder or the empty area of the **Files** tab, or press `Shift+F10` (`Ctrl+Shift+F10` in the JetBrains preset) for the focused or active file. Ayra asks for names in a dialog of its own, not in a system dialog, and nothing here ever replaces an existing file.
 
 * **New File…**, **New Folder…** create in the folder you clicked, or in the workspace folder. A new file starts empty.
 * **Rename…** changes the name. **Move…** asks for another folder of the workspace, `.` for the workspace folder.

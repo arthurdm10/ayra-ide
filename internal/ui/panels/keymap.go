@@ -79,24 +79,17 @@ func parseKey(s string) (key.Name, key.Modifiers, error) {
 	}
 }
 
-// tabCommands are the commands an open explorer prompt hands back to its text
-// field: Ctrl+W, Ctrl+N and Ctrl+Tab edit text there.
-var tabCommands = map[app.CommandID]bool{
-	app.CmdTabClose: true, app.CmdTabNew: true, app.CmdTabNext: true, app.CmdTabPrev: true,
-}
-
-// promptChords are the same keys by name, so that a custom binding cannot take
-// one of them from the prompt either.
-var promptChords = map[string]bool{"Ctrl+W": true, "Ctrl+N": true, "Ctrl+Tab": true, "Ctrl+Shift+Tab": true}
+// escapeFilter is the only key the shell takes while an Explorer dialog is open.
+// The others belong to its text field.
+var escapeFilter = key.Filter{Name: key.NameEscape}
 
 // commandKeymap parses every binding of km. Filters match exact modifiers
 // (Required only), so F5 does not also fire on Shift+F5. A PanelOnly binding
 // gets one filter per tag in panelTags, so its bare letter reaches the
 // dispatcher only while one of those panels holds focus and never while a text
-// field does. The tab commands are left out of promptFilters because an open
-// explorer prompt owns Ctrl+W and Ctrl+N as text-editing keys. ResolveKeymap has
-// dropped any malformed custom key, so one in km is a programming error and panics.
-func commandKeymap(km app.Keymap, panelTags []event.Tag) (byKey map[shortcut]app.CommandID, filters, promptFilters []event.Filter) {
+// field does. ResolveKeymap has dropped any malformed custom key, so one in km is
+// a programming error and panics.
+func commandKeymap(km app.Keymap, panelTags []event.Tag) (byKey map[shortcut]app.CommandID, filters []event.Filter) {
 	byKey = map[shortcut]app.CommandID{}
 	for _, b := range km.Bindings() {
 		name, mods, err := parseKey(b.Key)
@@ -112,23 +105,16 @@ func commandKeymap(km app.Keymap, panelTags []event.Tag) (byKey map[shortcut]app
 		if b.PanelOnly {
 			for _, tag := range panelTags {
 				for _, n := range names {
-					f := key.Filter{Focus: tag, Name: n, Required: mods}
-					filters = append(filters, f)
-					promptFilters = append(promptFilters, f)
+					filters = append(filters, key.Filter{Focus: tag, Name: n, Required: mods})
 				}
 			}
 			continue
 		}
 		for _, n := range names {
-			f := key.Filter{Name: n, Required: mods}
-			filters = append(filters, f)
-			if !tabCommands[b.ID] && !promptChords[b.Key] {
-				promptFilters = append(promptFilters, f)
-			}
+			filters = append(filters, key.Filter{Name: n, Required: mods})
 		}
 	}
-	esc := key.Filter{Name: key.NameEscape}
-	return byKey, append(filters, esc), append(promptFilters, esc)
+	return byKey, append(filters, escapeFilter)
 }
 
 // keyLabel returns "label (key)" for toolbar buttons under the active keymap,
@@ -147,5 +133,5 @@ func (s *Shell) applyKeymap(preset string, custom map[string]string) {
 	s.customKeys = custom
 	s.keymap = app.ResolveKeymap(preset, custom)
 	s.settings.keymap = s.keymap
-	s.cmdByKey, s.cmdFilters, s.promptFilters = commandKeymap(s.keymap, []event.Tag{&s.regFocus, &s.subFocus, &s.mainFocus, &s.cfg.tag})
+	s.cmdByKey, s.cmdFilters = commandKeymap(s.keymap, []event.Tag{&s.regFocus, &s.subFocus, &s.mainFocus, &s.cfg.tag})
 }

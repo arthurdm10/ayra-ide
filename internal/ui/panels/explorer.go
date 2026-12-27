@@ -107,7 +107,7 @@ type ExplorerPanel struct {
 	inlineErr   string
 	entry       entryPrompt
 	unsaved     int // tabs that the Delete dialog warns about
-	deleteFrame messageDialog
+	promptFrame messageDialog
 
 	menu       components.ContextMenu
 	menuRel    string // entry the menu is about; "" for the workspace folder
@@ -134,7 +134,6 @@ type ExplorerPanel struct {
 
 	// Sidebar mode switcher (Files | Outline | Search | Learn)
 	activeTab       explorerTab
-	returnTab       explorerTab // where ClosePrompt goes back to
 	btnTabFiles     widget.Clickable
 	btnTabOutline   widget.Clickable
 	btnTabSearch    widget.Clickable
@@ -242,7 +241,7 @@ func (e *ExplorerPanel) SaveAs(ctrl *app.Controller, root, id, suggested string)
 	})
 }
 
-// OpenNewFilePrompt opens the inline New File prompt, which offers the starter
+// OpenNewFilePrompt opens the New File dialog, which offers the starter
 // templates that a file dialog cannot, with the Empty one selected.
 func (e *ExplorerPanel) OpenNewFilePrompt() {
 	e.ensureInit()
@@ -267,10 +266,9 @@ func saveRequest(title, root, rel string) filedialog.Request {
 // showFiles brings the Files tab forward, where a new folder shows.
 func (e *ExplorerPanel) showFiles() {
 	e.activeTab = explorerTabFiles
-	e.returnTab = explorerTabFiles
 }
 
-// OpenRenameSymbolPrompt opens the inline Rename Symbol prompt prefilled with
+// OpenRenameSymbolPrompt opens the Rename Symbol dialog prefilled with
 // the label at rune offset off of document docID. Submitting renames it across
 // the workspace.
 func (e *ExplorerPanel) OpenRenameSymbolPrompt(docID string, off int, name string) {
@@ -293,22 +291,11 @@ func (e *ExplorerPanel) OpenSearch(seed string) {
 	}
 }
 
-// showPrompt switches to prompt mode on the Files tab, which draws the prompts,
-// and notes the tab that ClosePrompt returns to.
-func (e *ExplorerPanel) showPrompt(mode explorerMode) {
-	if e.mode == explorerModeNone || e.activeTab != explorerTabFiles {
-		e.returnTab = e.activeTab
-	}
-	e.activeTab = explorerTabFiles
-	e.mode = mode
-}
+// showPrompt opens the dialog for mode.
+func (e *ExplorerPanel) showPrompt(mode explorerMode) { e.mode = mode }
 
-// ClosePrompt dismisses any active inline action bar, clears transient prompt
-// error state, and returns to the tab the prompt was opened from.
+// ClosePrompt dismisses the open dialog, if any, and its error.
 func (e *ExplorerPanel) ClosePrompt() {
-	if e.mode != explorerModeNone && e.activeTab == explorerTabFiles {
-		e.activeTab = e.returnTab
-	}
 	e.closedPrompt = e.closedPrompt || e.mode != explorerModeNone
 	e.mode = explorerModeNone
 	e.focusInput = false
@@ -356,7 +343,6 @@ func (e *ExplorerPanel) Layout(
 	e.drainAsyncPicker()
 	if e.btnTabFiles.Clicked(gtx) {
 		e.activeTab = explorerTabFiles
-		e.returnTab = explorerTabFiles
 	}
 	if e.btnTabOutline.Clicked(gtx) {
 		e.activeTab = explorerTabOutline
@@ -370,7 +356,7 @@ func (e *ExplorerPanel) Layout(
 	}
 	if e.activeTab == explorerTabFiles {
 		e.updateTree(gtx, ctrl, snap)
-		e.handleToolbarAndPrompt(gtx, ctrl, snap)
+		e.handleToolbar(gtx, ctrl, snap)
 		e.syncAndHandleRows(gtx, ctrl, snap)
 	} else {
 		e.menu.Close()
@@ -438,18 +424,7 @@ func (e *ExplorerPanel) Layout(
 				}),
 			)
 
-			if e.mode != explorerModeNone && !e.deleteOpen() {
-				children = append(children,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return e.layoutInlinePrompt(gtx, th)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.HDivider(gtx, p.Border)
-					}),
-				)
-			}
-
-			if e.inlineErr != "" && !e.deleteOpen() {
+			if e.inlineErr != "" && !e.promptOpen() {
 				errMsg := e.inlineErr
 				children = append(children,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -514,7 +489,9 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 		return
 	}
 	if res.err != nil {
-		e.activeTab = explorerTabFiles // draws the error
+		if !e.promptOpen() {
+			e.activeTab = explorerTabFiles // draws the error
+		}
 		e.inlineErr = res.err.Error()
 		return
 	}
@@ -523,7 +500,7 @@ func (e *ExplorerPanel) drainAsyncPicker() {
 	}
 }
 
-func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
+func (e *ExplorerPanel) handleToolbar(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
 	if e.btnOpen.Clicked(gtx) || e.btnEmptyOpen.Clicked(gtx) {
 		e.OpenFolder(ctrl, snap.WorkspaceRoot)
 	}
@@ -536,11 +513,14 @@ func (e *ExplorerPanel) handleToolbarAndPrompt(gtx layout.Context, ctrl *app.Con
 	if e.btnRefresh.Clicked(gtx) {
 		e.Refresh(ctrl, snap)
 	}
+}
 
-	if e.mode == explorerModeNone || e.deleteOpen() {
-		return
-	}
+// promptOpen reports whether one of the panel's dialogs is open. The shell draws
+// it over the window with layoutPrompt, so it can be used on any tab.
+func (e *ExplorerPanel) promptOpen() bool { return e.mode != explorerModeNone }
 
+// updatePrompt handles the input of the open dialog.
+func (e *ExplorerPanel) updatePrompt(gtx layout.Context, ctrl *app.Controller, snap app.StateSnapshot) {
 	submitted := false
 	var submittedText string
 	for {
@@ -832,107 +812,6 @@ func (e *ExplorerPanel) layoutActionBar(gtx layout.Context, th *uitheme.Resolved
 						return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnRefresh, components.IconRefresh, "Refresh", refreshAccent, false)
 					}),
 				)
-			})
-		},
-	)
-}
-
-func (e *ExplorerPanel) layoutInlinePrompt(gtx layout.Context, th *uitheme.ResolvedTheme) layout.Dimensions {
-	p := th.Palette
-
-	var heading, note, submitLabel, hint string
-	submitAccent := p.Success
-	hasInput := true
-	switch e.mode {
-	case explorerModeNewFile:
-		hasInput = false
-		heading = "New File"
-		submitLabel = "Choose Location…"
-	case explorerModeRenameSymbol:
-		heading = "Rename symbol " + e.symbolName
-		submitLabel = "Rename"
-		hint = "new_name"
-	case explorerModeCreateFile:
-		heading, submitLabel, hint = "New file in "+e.createIn(), "Create", "name.s"
-	case explorerModeCreateFolder:
-		heading, submitLabel, hint = "New folder in "+e.createIn(), "Create", "name"
-	case explorerModeRenameEntry:
-		heading, submitLabel, hint = "Rename "+e.entry.rel, "Rename", "new name"
-	case explorerModeMoveEntry:
-		heading, submitLabel, hint = "Move "+e.entry.rel, "Move", "folder"
-		note = "To which folder? Type . for the workspace folder."
-	default:
-		return layout.Dimensions{}
-	}
-
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return fillMinRect(gtx, p.HeaderBg)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx = fullWidth(gtx)
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				rows := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := th.Label(config.SectionWorkspace, font.SemiBold, heading)
-						l.Color = p.TextMuted
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-				}
-				if note != "" {
-					rows = append(rows,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := th.Label(config.SectionWorkspace, font.Normal, note)
-							l.Color = p.Text
-							return l.Layout(gtx)
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
-					)
-				}
-				if hasInput {
-					rows = append(rows,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx = fullWidth(gtx)
-							dims := components.TextField(gtx, th, config.SectionWorkspace, &e.input, hint)
-							e.takeFocus(gtx, &e.input)
-							return dims
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
-					)
-				}
-
-				if e.mode == explorerModeNewFile {
-					tpl := e.selectedTemplate()
-					rows = append(rows,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnTemplate, "Tpl: "+tpl.label, p.Directive, false)
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(5)}.Layout),
-					)
-				}
-
-				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					btnChildren := []layout.FlexChild{
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := components.CompactButton(gtx, th, config.SectionWorkspace, &e.btnSubmit, submitLabel, submitAccent, true)
-							if e.mode == explorerModeNewFile {
-								e.takeFocus(gtx, &e.btnSubmit)
-							}
-							return dims
-						}),
-					}
-					btnChildren = append(btnChildren,
-						layout.Flexed(1, flexSpacer),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.CompactIconButton(gtx, th, config.SectionWorkspace, &e.btnCancel, components.IconClose, "Cancel", p.TextMuted, false)
-						}),
-					)
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, btnChildren...)
-				}))
-
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			})
 		},
 	)

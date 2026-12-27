@@ -138,7 +138,7 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` returns to the listing; `PgUp` `PgDn` `Home` `End` do nothing there. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - In the question **Debug Binary** asks, focus starts on **Cancel** and only `Escape` acts as a shortcut. In the listing of an opened binary, `Tab` reaches the row's breakpoint column and, while paused, its set-next-instruction and run-to buttons.
 - `Ctrl+Space` triggers code completion manually at the caret.
-- `Escape` returns focus to the main panel from any other, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or explorer/unsaved-changes prompts.
+- `Escape` returns focus to the main panel from any other, and closes Completion popup, Settings, the Breakpoint dialog, Find/Replace bar, Hover/Signature Help, Program Input, or an Explorer or unsaved-changes dialog. While one of those two is open, no other shortcut acts.
 - `Enter` sends the typed line to the running program; `Ctrl+D` sends end-of-input (both in Program Input).
 - While the unsaved-changes prompt is open only `Escape` acts; while Settings is open only `Ctrl+,` and `Escape` act, and while it records a shortcut neither does: `Escape` cancels the recording.
 - In Settings, `Enter` or `Space` opens the focused dropdown list. `Up`, `Down`, `Home` and `End` move the highlight, `Enter` or `Space` chooses it, and `Escape`, `Tab` or a click outside closes the list without a change. `Escape` closes an open list before it closes Settings.

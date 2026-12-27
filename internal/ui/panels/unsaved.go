@@ -84,7 +84,7 @@ func (u *unsavedPrompt) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, p 
 		gtx.Execute(key.FocusCmd{Tag: u.defaultFocus(p)})
 	}
 	pal := th.Palette
-	return u.dialog.layout(gtx, th, u.title(p), u.message(p),
+	return u.dialog.layout(gtx, th, u.title(p), u.message(p), nil,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButton(gtx, th, config.SectionMenu, &u.btnCancel, "Cancel", pal.Accent, false)
 		}),

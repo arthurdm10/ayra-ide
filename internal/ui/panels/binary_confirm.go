@@ -55,7 +55,7 @@ func (b *binaryPrompt) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, pat
 		gtx.Execute(key.FocusCmd{Tag: &b.btnCancel})
 	}
 	pal := th.Palette
-	return b.dialog.layout(gtx, th, "Debug Binary", b.message(path),
+	return b.dialog.layout(gtx, th, "Debug Binary", b.message(path), nil,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.CompactButton(gtx, th, config.SectionMenu, &b.btnRun, "Run", pal.Danger, false)
 		}),

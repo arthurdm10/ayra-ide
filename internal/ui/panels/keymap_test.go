@@ -47,7 +47,7 @@ func TestParseKey(t *testing.T) {
 
 func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 	for _, preset := range config.KeymapPresets() {
-		byKey, filters, promptFilters := commandKeymap(app.ResolveKeymap(preset, nil), nil)
+		byKey, filters := commandKeymap(app.ResolveKeymap(preset, nil), nil)
 		for _, k := range []key.Name{key.NameReturn, key.NameEnter} {
 			assert.Equal(t, app.CmdRunThroughLine, byKey[shortcut{k, key.ModCtrl}], "%s: byKey[%q+Ctrl]", preset, k)
 			hasFilter := false
@@ -58,14 +58,6 @@ func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 				}
 			}
 			assert.True(t, hasFilter, "%s: filters missing %q+Ctrl", preset, k)
-			hasPrompt := false
-			for _, f := range promptFilters {
-				if kf, ok := f.(key.Filter); ok && kf.Name == k && kf.Required == key.ModCtrl {
-					hasPrompt = true
-					break
-				}
-			}
-			assert.True(t, hasPrompt, "%s: promptFilters missing %q+Ctrl", preset, k)
 		}
 	}
 }

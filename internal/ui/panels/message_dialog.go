@@ -22,8 +22,9 @@ type messageDialog struct {
 	panelTag bool
 }
 
-// layout paints the scrim and the dialog, with buttons at its bottom right.
-func (d *messageDialog) layout(gtx layout.Context, th *uitheme.ResolvedTheme, title, message string, buttons ...layout.FlexChild) layout.Dimensions {
+// layout paints the scrim and the dialog: title, message unless it is empty,
+// body, and buttons at the bottom right.
+func (d *messageDialog) layout(gtx layout.Context, th *uitheme.ResolvedTheme, title, message string, body []layout.Widget, buttons ...layout.FlexChild) layout.Dimensions {
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			drainPointerEvents(gtx, &d.scrimTag)
@@ -34,24 +35,36 @@ func (d *messageDialog) layout(gtx layout.Context, th *uitheme.ResolvedTheme, ti
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return d.layoutPanel(gtx, th, title, message, buttons)
+				return d.layoutPanel(gtx, th, title, message, body, buttons)
 			})
 		}),
 	)
 }
 
-func (d *messageDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedTheme, title, message string, buttons []layout.FlexChild) layout.Dimensions {
+func (d *messageDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedTheme, title, message string, body []layout.Widget, buttons []layout.FlexChild) layout.Dimensions {
 	pal := th.Palette
 	width := min(gtx.Dp(unit.Dp(460)), max(gtx.Constraints.Max.X-gtx.Dp(unit.Dp(32)), 0))
 	gtx.Constraints.Min = image.Pt(width, 0)
 	gtx.Constraints.Max.X = width
-	text := func(w font.Weight, txt string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	text := func(w font.Weight, txt string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
 			l := th.Label(config.SectionMenu, w, txt)
 			l.Color = pal.Text
 			return l.Layout(gtx)
-		})
+		}
 	}
+	gap := layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout)
+	rows := []layout.FlexChild{layout.Rigid(text(font.Bold, title))}
+	if message != "" {
+		rows = append(rows, gap, layout.Rigid(text(font.Normal, message)))
+	}
+	for _, w := range body {
+		rows = append(rows, gap, layout.Rigid(w))
+	}
+	rows = append(rows, gap, gap, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		row := append([]layout.FlexChild{layout.Flexed(1, flexSpacer)}, buttons...)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+	}))
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -69,16 +82,7 @@ func (d *messageDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedThem
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					text(font.Bold, title),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-					text(font.Normal, message),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(16)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						row := append([]layout.FlexChild{layout.Flexed(1, flexSpacer)}, buttons...)
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
-					}),
-				)
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			})
 		},
 	)

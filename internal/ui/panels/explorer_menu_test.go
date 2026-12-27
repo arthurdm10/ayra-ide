@@ -17,6 +17,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
 	"gioui.org/op"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,19 @@ type explorerRig struct {
 }
 
 const explorerRigW = 260
+
+// layoutExplorer draws exp and its dialog as the shell does.
+func layoutExplorer(gtx layout.Context, exp *ExplorerPanel, ctrl *app.Controller, th *uitheme.ResolvedTheme) {
+	bg := gtx
+	if exp.promptOpen() {
+		exp.updatePrompt(gtx, ctrl, ctrl.Snapshot())
+		bg = gtx.Disabled()
+	}
+	exp.Layout(bg, ctrl, th, ctrl.Snapshot())
+	if exp.promptOpen() {
+		exp.layoutPrompt(gtx, th, ctrl.Snapshot())
+	}
+}
 
 // newExplorerRig opens a folder with the given files; a name ending in "/" is a
 // folder.
@@ -70,15 +84,7 @@ func (r *explorerRig) frame() {
 	r.ops.Reset()
 	gtx := newTestLayoutContext(&r.ops, &r.router, explorerRigW, r.h)
 	gtx.Now = r.now
-	bg := gtx
-	if r.exp.deleteOpen() { // as the shell does
-		r.exp.updateDelete(gtx, r.ctrl)
-		bg = gtx.Disabled()
-	}
-	r.exp.Layout(bg, r.ctrl, r.th, r.ctrl.Snapshot())
-	if r.exp.deleteOpen() {
-		r.exp.layoutDelete(gtx, r.th, r.ctrl.Snapshot())
-	}
+	layoutExplorer(gtx, r.exp, r.ctrl, r.th)
 	r.router.Frame(&r.ops)
 }
 
@@ -457,5 +463,55 @@ func TestShellDeleteIsDialog(t *testing.T) {
 	waitDialog(t, exp)
 	ts.frame()
 	assert.NoFileExists(t, filepath.Join(dir, "a.s"))
+	assert.False(t, ts.shell.modalOpen(ts.ctrl.Snapshot()))
+}
+
+func TestShellPromptsAreDialogs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), []byte("nop\n"), 0o644))
+	ts := newTestShell(t, nil)
+	ts.ctrl.OpenFolder(dir)
+	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	ts.frame()
+	ts.frame()
+	exp := ts.shell.explorer
+	tree, root := exp.bodySize, ts.ctrl.Snapshot().WorkspaceRoot
+
+	for _, mode := range []explorerMode{
+		explorerModeNewFile, explorerModeRenameSymbol, explorerModeCreateFile,
+		explorerModeCreateFolder, explorerModeRenameEntry, explorerModeMoveEntry,
+	} {
+		exp.showPrompt(mode)
+		exp.focusInput = true
+		exp.entry = entryPrompt{root: root}
+		ts.frame()
+		ts.frame()
+		assert.True(t, ts.shell.modalOpen(ts.ctrl.Snapshot()), "mode %v", mode)
+		assert.Equal(t, tree, exp.bodySize, "mode %v: nothing is drawn above the tree", mode)
+		ts.press(key.NameEscape, 0)
+		assert.Equal(t, explorerModeNone, exp.mode)
+	}
+
+	exp.activeTab = explorerTabOutline
+	exp.showPrompt(explorerModeRenameEntry)
+	exp.focusInput = true
+	exp.entry = entryPrompt{root: root, rel: "a.s"}
+	ts.frame()
+	ts.frame()
+	assert.Equal(t, explorerTabOutline, exp.activeTab, "the panel keeps its tab")
+	require.True(t, ts.focused(&exp.input))
+	exp.input.SetText("no/slash")
+	ts.press(key.NameReturn, 0)
+	waitDialog(t, exp)
+	ts.frame()
+	assert.NotEmpty(t, exp.inlineErr)
+	assert.Equal(t, explorerModeRenameEntry, exp.mode, "an error keeps the dialog open")
+	assert.Equal(t, explorerTabOutline, exp.activeTab, "the dialog shows the error")
+	exp.input.SetText("b.s")
+	ts.press(key.NameReturn, 0)
+	waitDialog(t, exp)
+	ts.frame()
+	assert.FileExists(t, filepath.Join(dir, "b.s"))
 	assert.False(t, ts.shell.modalOpen(ts.ctrl.Snapshot()))
 }
