@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -188,9 +189,10 @@ type cfgBuilder struct {
 	main int // instruction index of the inferred main, or -1
 	// switches remembers what each indirect jump's table holds; file is the
 	// listed file, opened to read one.
-	switches map[int][]int
-	scanned  *swScan // of the function a table was last read for
-	file     *elf.File
+	switches    map[int][]int
+	relocations map[int32]relocation // by section, of an object file
+	scanned     *swScan              // of the function a table was last read for
+	file        *elf.File
 }
 
 // sectionName is the name of the section of instruction i.
@@ -492,30 +494,67 @@ func (p *cfgPass) arrive(n int, v eaxConst) {
 	}
 }
 
-// entersUnseen reports whether a call or jump of an object file reaches somewhere
-// in a section through a relocation, which is how code gets there from another
-// section, such as a function's .cold part. The listing does not say where it
-// goes, unless that is a function's start.
-func (b *cfgBuilder) entersUnseen(section int32) bool {
+// relocation is where the relocated calls and jumps of one section of an object
+// file go.
+type relocation struct {
+	targets []int // instruction indexes
+	// anywhere is set when one of them lands somewhere in the section that is not
+	// known.
+	anywhere bool
+}
+
+// relocated reads the calls and jumps of an object file that reach into section
+// through a relocation, which is how code gets there from another section, such
+// as a function's .cold part. The listing gives the offset on x86-64 only;
+// elsewhere a relocation naming a function means its start, and one naming the
+// section or a plain label leaves the destination unknown.
+func (b *cfgBuilder) relocated(section int32) relocation {
+	if r, ok := b.relocations[section]; ok {
+		return r
+	}
+	var r relocation
 	name := b.d.Sections[section]
-	return slices.ContainsFunc(b.d.Insns, func(in Insn) bool {
-		symbol := addendRe.ReplaceAllString(in.Symbol, "")
-		if in.HasTarget || symbol != name && !slices.ContainsFunc(b.info.Symbols, func(s ELFSymbol) bool {
-			return s.Name == symbol && s.Section == name && !s.Func && !s.Global
-		}) {
-			return false
+	for i := range b.d.Insns {
+		in := &b.d.Insns[i]
+		if in.HasTarget || in.Symbol == "" {
+			continue
 		}
-		kind, inst := classify(&in, b.mode)
-		return (kind == flowCall || kind == flowBranch || kind == flowJump) && isRel(inst)
-	})
+		if kind, inst := classify(in, b.mode); kind != flowCall && kind != flowBranch && kind != flowJump || !isRel(inst) {
+			continue
+		}
+		symbol, offset := in.Symbol, int64(0)
+		var err error
+		if at := addendRe.FindStringIndex(symbol); at != nil {
+			symbol = in.Symbol[:at[0]]
+			offset, err = strconv.ParseInt(in.Symbol[at[0]:], 0, 64)
+		}
+		// Local names can repeat, so each place the name stands for counts.
+		var bases []uint64
+		if symbol == name {
+			bases = append(bases, 0)
+		}
+		for _, s := range b.info.Symbols {
+			if s.Name == symbol && s.Section == name && (b.mode == 64 || !s.Func && !s.Global) {
+				bases = append(bases, s.Addr)
+			}
+		}
+		for _, base := range bases {
+			j, ok := b.at(base+uint64(offset), section)
+			if b.mode != 64 || err != nil || !ok {
+				r.anywhere = true
+				continue
+			}
+			r.targets = append(r.targets, j)
+		}
+	}
+	b.relocations[section] = r
+	return r
 }
 
 // otherWays forgets the value of a block that is also entered in a way the graph
 // has no edge for, at its start or further in: a jump from code outside it, a
 // call, or a taken address.
 func (p *cfgPass) otherWays() {
-	anywhere := p.info.Type == "REL" && slices.ContainsFunc(p.blocks, func(b CFGBlock) bool { return p.in[b.First].known }) &&
-		p.entersUnseen(p.d.Insns[p.entry].Section)
 	unseen := func(x Xref) bool {
 		_, inside := p.owner[x.From]
 		return !inside || x.Kind != XrefJump
@@ -525,7 +564,7 @@ func (p *cfgPass) otherWays() {
 			continue
 		}
 		for i := b.First; i <= b.Last; i++ {
-			if in := &p.d.Insns[i]; anywhere || slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
+			if in := &p.d.Insns[i]; slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
 				p.arrive(n, eaxConst{})
 				break
 			}
@@ -738,6 +777,14 @@ func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
 	// Code before a root that is no function start, or past the end of a cut
 	// listing, may lead in unseen.
 	local := !b.isStart(entry) || b.d.Truncated
+	if b.info.Type == "REL" {
+		r := b.relocated(b.d.Insns[entry].Section)
+		local = local || r.anywhere
+		// A block starts where such a jump lands, with nothing known.
+		for _, i := range r.targets {
+			leaders[i], in[i] = true, eaxConst{}
+		}
+	}
 	for {
 		p := &cfgPass{cfgBuilder: b, entry: entry, leaders: leaders, in: in, local: local, owner: map[int]int{}}
 		p.block(entry)
@@ -869,7 +916,7 @@ func (b *cfgBuilder) graphFor(insn int) (*CFG, error) {
 // lists. It returns ErrCFGUnsupported for other machines than x86, an error for
 // an index out of range, and ctx's error when cancelled.
 func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error) {
-	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}}
+	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}, relocations: map[int32]relocation{}}
 	defer b.close()
 	switch info.Machine {
 	case "EM_X86_64":

@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
 `
 	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}, "static": {"-O2", "-static"}, "static pie": {"-O2", "-static-pie"},
 		"32-bit pie": {"-O2", "-m32", "-fPIE", "-pie"}, "32-bit pie O0": {"-O0", "-m32", "-fPIE", "-pie"},
-		"32-bit no pie": {"-O2", "-m32", "-no-pie", "-fno-pie"},
+		"32-bit no pie":             {"-O2", "-m32", "-no-pie", "-fno-pie"},
 		"32-bit packed relocations": {"-O2", "-m32", "-fPIE", "-pie", "-Wl,-z,pack-relative-relocs"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -360,34 +360,52 @@ table: .long c0, c1
 // In an object file, a jump from another section is known only by its relocation.
 func TestControlFlowExitRelocatedJump(t *testing.T) {
 	requireGCC(t)
-	for target, exits := range map[string]bool{"local": false, "_start": true, "far": true} {
-		t.Run(target, func(t *testing.T) {
+	for _, tc := range []struct {
+		target, flag string
+		exits        bool
+	}{
+		{"local", "-m64", false},
+		{"mid", "-m64", false},       // between the number and the system call, in one block
+		{"_start+9", "-m64", false},  // mid, by the function's name
+		{"_start+15", "-m64", false}, // the system call itself
+		{"_start+5", "-m64", false},  // inside an instruction
+		{"_start", "-m64", true},
+		{"out", "-m64", true},
+		{"far", "-m64", true},
+		{"out", "-m32", false}, // the listing names no offset
+	} {
+		t.Run(tc.target+tc.flag, func(t *testing.T) {
+			number, call := 60, "syscall"
+			if tc.flag == "-m32" {
+				number, call = 1, "int $0x80"
+			}
 			src := fmt.Sprintf(`.globl _start, far
 .type _start, @function
 _start:
 	test %%edi, %%edi
 	je out
-	mov $60, %%eax
+	mov $%d, %%eax
+mid:	nop
 	jne quit
 	nop
 quit:	nop
 local:	nop
-	syscall
+	%s
 out:	ret
 .size _start, .-_start
 far:	ret
 .section .text.unlikely,"ax",@progbits
 	mov $20, %%eax
 	jmp %s
-`, target)
+`, number, call, tc.target)
 			dir := t.TempDir()
 			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
 			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
-			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			out, err := exec.CommandContext(t.Context(), "gcc", tc.flag, "-c", s, "-o", o).CombinedOutput()
 			require.NoError(t, err, "gcc: %s", out)
 			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
 			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
-			assert.Equal(t, exits, strings.Contains(dump(g), "exits the program"), dump(g))
+			assert.Equal(t, tc.exits, strings.Contains(dump(g), "exits the program"), dump(g))
 		})
 	}
 }
