@@ -128,6 +128,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Initial Go + Gio x86-64 Assembly IDE proof-of-concept (`as`/`nasm` + `ld` ELF64 builder, GDB instruction stepper, live registers, decoded `RFLAGS`, live stack view, and `gvcode` syntax-highlighted editor with breakpoint/`RIP` gutter).
 - V1 architecture & customization design specification (`docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md`).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
+- **Import VS Code Theme…** also finds VSCodium themes, the built-in themes of the VS Code and VSCodium Snaps, and themes installed on macOS and Windows.
+- **Move Old Lesson Folders to Trash** in the Command Palette moves the folders of removed or renamed lessons to the trash.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.

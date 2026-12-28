@@ -182,21 +182,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** pages and `lesson.json` texts under `internal/tutorial/builtin/`; `TestNASMLessonsQuoteNASM`, `TestLessonExamplesAssemble`.
 - **What was done:** tests reject GAS forms in NASM text and assemble every code example in both syntaxes.
 - **Ceiling:** a plain sentence that describes one assembler's behavior without quoting its syntax (the wording of an error, a count of lines) reaches the other assembler's learners unless the editor adds a marker.
-- **Upgrade path:** flag shared paragraphs that contain "assembler", "directive", "syntax" or "reports" unless they carry a marker. About half of today's sentence-level differences contain one of those words.
-
-## Removed lessons leave folders behind
-
-- **Where:** `internal/tutorial/materialize.go`.
-- **What was done (Milestone 13):** lesson workspaces are materialized under `os.UserConfigDir()/ayra-ide/lessons/` and never deleted automatically.
-- **Ceiling:** removing or renaming a lesson leaves its old working folder on disk.
-- **Upgrade path:** leave learner edits intact by default, and offer an explicit cleanup command for folders that no longer match any pack.
-
-## Source links are checked only on demand
-
-- **Where:** `internal/tutorial/links_test.go` (`//go:build links`), `Makefile` (`make check-links`).
-- **What was done (Milestone 13):** source and archive URLs are verified via `make check-links` instead of `make ci` so builds stay offline-capable.
-- **Ceiling:** a link can rot between manual `make check-links` runs; archived snapshots mitigate this where available.
-- **Upgrade path:** run `make check-links` in a scheduled CI job that files an issue on failure.
+- **Upgrade path:** none known that is cheap. Flagging unmarked text with "assembler", "directive", "syntax" or "report" was tried on 2,431 texts: all 34 hits were true of both assemblers, and only 14 of the 44 page paragraphs with markers contain one of the words. Compare the two dumps of `TestDumpLessonText` when editing a lesson.
 
 ## The objdump parser assumes x86 comment syntax
 
@@ -387,12 +373,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 - **Ceiling:** a moved file that is found through such an `-I` folder breaks the build without a message, and so does a source past the limits of the tree, an incbin path with a `\` escape or one built by a macro. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. A key typed in the very frame the lines are changed in can put the old line back.
 - **Upgrade path:** export the `-I` parser of `internal/toolchain` (with NASM's `-i`) and add its folders to the search.
 
-## VS Code themes are only looked for on Linux
+## VS Code themes are only looked for in the usual folders
 
-- **Where:** `internal/config/vscode_paths_linux.go`, `internal/config/vscode_paths_other.go` (`DefaultVSCodeEditors`).
-- **What was done:** the folders of VS Code, VS Code OSS and Cursor are fixed lists for Linux; other systems get none.
-- **Ceiling:** Flatpak, Snap, portable and custom `--extensions-dir` installs, other forks such as VSCodium, and other systems are not found. Their themes can still be opened from a file.
-- **Upgrade path:** add entries to `DefaultVSCodeEditors`, and a `_windows.go` and `_darwin.go` version with those systems' folders.
+- **Where:** `internal/config/vscode_paths.go` (`DefaultVSCodeEditors`).
+- **What was done:** a fixed list covers the user extensions of VS Code, VS Code OSS, VSCodium and Cursor on Linux, macOS and Windows, and the built-in themes of the usual Linux packages, the Snaps, and VS Code on macOS. The macOS, Windows, Snap and VSCodium paths come from documentation and source, not from a real install.
+- **Ceiling:** portable and custom `--extensions-dir` installs and other forks are not found. Built-in themes are not found on Windows, in a Flatpak, or on macOS for editors other than VS Code. A theme in use in a Flatpak is not marked as such. VS Code OSS and VSCodium share an extension folder, so with VSCodium its themes name both. Any theme can still be opened from a file.
+- **Upgrade path:** add entries to `DefaultVSCodeEditors`; a Flatpak needs a second settings path per editor.
 
 ## Frame cost is gated by allocation counts only
 
