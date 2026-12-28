@@ -65,7 +65,8 @@ type SettingsModal struct {
 	btnResetDefaults widget.Clickable
 
 	theme           components.Dropdown
-	themes          []components.Option // read when Settings or the list opens
+	themes          []components.Option // of the last scan; nil to scan again
+	themesVersion   uint64              // of the ThemeList themes was built from
 	btnImportTheme  widget.Clickable
 	onImportTheme   func() // opens the import dialog; set by NewShell
 	btnHighContrast widget.Clickable
@@ -254,16 +255,25 @@ func (m *SettingsModal) handleActions(
 		updated = true
 	}
 
+	// Scanning when Settings or the list opens picks up themes added while the
+	// app runs; the last list shows until the scan ends.
 	listThemes := func() []components.Option {
-		m.themes = themeOptions(ctrl.ThemesDir())
-		return m.themes
+		ctrl.ScanThemes()
+		return withTheme(m.themes, snap.Config.Theme)
 	}
-	if m.themes == nil {
-		listThemes()
+	stale := m.themes == nil || m.themesVersion != snap.Themes.Version
+	if stale {
+		if m.themes == nil {
+			ctrl.ScanThemes()
+		}
+		m.themes, m.themesVersion = themeOptions(snap.Themes.Themes), snap.Themes.Version
 	}
 	if id, ok := m.theme.Update(gtx, listThemes, snap.Config.Theme); ok {
 		ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
 		updated = true
+	}
+	if stale { // after Update, so a queued click picks from the list it was made on
+		m.theme.SetItems(withTheme(m.themes, snap.Config.Theme))
 	}
 
 	if m.btnImportTheme.Clicked(gtx) && m.onImportTheme != nil {
@@ -817,13 +827,26 @@ func drainPointerEvents(gtx layout.Context, tag event.Tag) {
 	}
 }
 
-func themeOptions(themesDir string) []components.Option {
-	themes := config.ListThemeInfo(themesDir)
+// themeOptions returns an option for each of themes, or for the built-in themes
+// while no scan has ended.
+func themeOptions(themes []config.ThemeInfo) []components.Option {
+	if themes == nil {
+		themes = config.ListThemeInfo("")
+	}
 	out := make([]components.Option, len(themes))
 	for i, t := range themes {
 		out[i] = components.Option{Value: t.ID, Label: t.Name}
 	}
 	return out
+}
+
+// withTheme returns options, adding id under its own name when it is missing,
+// so the configured theme is always in the list.
+func withTheme(options []components.Option, id string) []components.Option {
+	if slices.ContainsFunc(options, func(o components.Option) bool { return o.Value == id }) {
+		return options
+	}
+	return append(slices.Clip(options), components.Option{Value: id, Label: id})
 }
 
 // currentTheme returns the option for the configured theme id, labeled with

@@ -203,6 +203,9 @@ type StateSnapshot struct {
 
 	// ThemeImport is what the Import VS Code Theme dialog shows.
 	ThemeImport ThemeImportState
+
+	// Themes is what the Settings theme list offers.
+	Themes ThemeList
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -373,6 +376,7 @@ type Controller struct {
 	tutorialState      *TutorialState
 
 	themeImport themeImport
+	themeList   themeList
 
 	wg sync.WaitGroup
 }
@@ -438,6 +442,7 @@ func NewController(
 		assemblerIdx:  asmIdx,
 		zebraRows:     true,
 		an:            analysisState{view: Analysis{Selected: -1}},
+		themeList:     themeList{list: config.ListThemeInfo},
 		simdFormat:    debug.SIMDFmtF32,
 		memExpr:       "rsp",
 		memGroup:      1,
@@ -641,6 +646,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		SearchErr:       c.searchErr,
 		Analysis:        c.an.view,
 		ThemeImport:     c.themeImport.state,
+		Themes:          c.themeList.state,
 	}
 }
 

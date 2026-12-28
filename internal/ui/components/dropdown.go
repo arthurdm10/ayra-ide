@@ -89,8 +89,8 @@ func (d *Dropdown) Focused(src input.Source) bool { return src.Focused(&d.trigge
 func (d *Dropdown) Close() { d.open = false }
 
 // Update handles input and returns the value the user chose, if it differs
-// from current. It calls items only when the list opens, so items may read the
-// disk, and the list cannot change under the pointer. Calling Update more than
+// from current. It calls items only when the list opens, so the list changes
+// under the pointer only through SetItems. Calling Update more than
 // once per frame is safe; it must run before Layout, which drops clicks.
 func (d *Dropdown) Update(gtx layout.Context, items func() []Option, current string) (string, bool) {
 	chosen := -1
@@ -171,6 +171,20 @@ func (d *Dropdown) show(items []Option, current string) {
 	d.list.Axis = layout.Vertical
 	d.highlighted = max(slices.IndexFunc(items, func(o Option) bool { return o.Value == current }), 0)
 	d.list.ScrollTo(d.highlighted)
+}
+
+// SetItems replaces the choices of an open list, for one that arrives late. The
+// highlight stays on the same value, and a press not yet released is dropped, so
+// it cannot choose another row. Call it after Update. It does nothing while the
+// list is closed.
+func (d *Dropdown) SetItems(items []Option) {
+	if !d.open || len(items) == 0 {
+		return
+	}
+	value := d.items[d.highlighted].Value
+	d.items = items
+	d.rows = make([]widget.Clickable, len(items))
+	d.highlight(max(slices.IndexFunc(items, func(o Option) bool { return o.Value == value }), 0))
 }
 
 // highlight moves the highlight to row i, clamped to the list, and scrolls it
