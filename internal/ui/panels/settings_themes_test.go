@@ -97,3 +97,21 @@ func TestLateThemeScanDoesNotRetargetClicks(t *testing.T) {
 		assert.Equal(t, tt.want, ts.ctrl.Snapshot().Config.Theme, tt.name)
 	}
 }
+
+func TestCustomThemeColorsReachTheWindow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "mine.json"), `{"name": "Mine", "colors": {"accent": "#123456"}}`)
+	accent := func(ts *testShell) string { return ts.shell.th.Palette.TokenHex("accent") }
+
+	ts := newTestShellWithThemes(t, dir, func(c *config.Config) { c.Theme = "mine" })
+	assert.Equal(t, "#123456", accent(ts), "the first frame")
+
+	ts = newTestShellWithThemes(t, dir, nil)
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Theme = "mine" })
+	waitUntilTrue(t, "the colors", func() bool { ts.frame(); return accent(ts) == "#123456" })
+
+	write(t, filepath.Join(dir, "mine.json"), `{"colors": {"accent": "#654321"}}`)
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 1.5 })
+	waitUntilTrue(t, "the colors of the edited file", func() bool { ts.frame(); return accent(ts) == "#654321" })
+}

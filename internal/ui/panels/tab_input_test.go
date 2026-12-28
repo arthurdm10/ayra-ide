@@ -3,6 +3,8 @@ package panels
 import (
 	"image"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -124,6 +126,56 @@ func TestFoldClickStaysOnThePaintedTab(t *testing.T) {
 	require.True(t, ts.ctrl.SelectTab("main.s"))
 	ts.frame()
 	assert.Equal(t, []textview.FoldRange{{First: 1, Last: 2}}, ts.folds())
+}
+
+// TestInputAtAReplacedTextIsDropped: the tab that was on screen was read again
+// from disk before the input for it is applied, so its places mean something else.
+func TestInputAtAReplacedTextIsDropped(t *testing.T) {
+	t.Parallel()
+	const changed = "nop\n    hlt\n    nop\n"
+	reload := func(ts *testShell, root string) {
+		require.True(ts.t, ts.ctrl.SelectTab("other.s"))
+		require.NoError(ts.t, os.WriteFile(filepath.Join(root, "main.s"), []byte(changed), 0o600))
+		ts.ctrl.CheckDisk()
+		require.Equal(ts.t, changed, ts.tabText("main.s"))
+	}
+	t.Run("replace", func(t *testing.T) {
+		for _, label := range []string{"Enter", "All"} {
+			ts, _, root := shownTabShell(t)
+			ts.command(app.CmdReplace)
+			ts.shell.findBar.findInput.SetText("nop")
+			ts.shell.findBar.replaceInput.SetText("int3")
+			ts.focus(&ts.shell.findBar.replaceInput)
+			reload(ts, root)
+			if label == "Enter" {
+				ts.router.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+			} else {
+				ts.queueClickAt(center(ts.lastBounds(label)))
+			}
+			ts.frame()
+
+			ts.assertSwitched()
+			assert.Equal(t, changed, ts.tabText("main.s"), label)
+			assert.Equal(t, otherSrc, ts.tabText("other.s"), label)
+
+			ts.press(key.NameReturn, 0) // for the tab now shown
+			assert.Equal(t, strings.Replace(otherSrc, "nop", "int3", 1), ts.tabText("other.s"), label)
+		}
+	})
+	t.Run("breakpoint click", func(t *testing.T) {
+		ts, _, root := shownTabShell(t)
+		at := ts.gutterAt(2, ts.shell.bpGutter, ts.shell.diagGutter)
+		reload(ts, root)
+		ts.queueTextClick(at)
+		ts.frame()
+		ts.frame()
+
+		ts.assertSwitched()
+		for _, id := range []string{"main.s", "other.s"} {
+			_, set := ts.ctrl.BreakpointAt(id, 1)
+			assert.False(t, set, id)
+		}
+	})
 }
 
 // clipboardArrives delivers the text that Ctrl+V asked for.

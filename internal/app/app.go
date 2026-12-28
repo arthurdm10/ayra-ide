@@ -75,8 +75,11 @@ type SyscallInfo struct {
 // StateSnapshot is an immutable, deep-copied view of the coordinator's live
 // state intended for race-free consumption by the UI frame loop.
 type StateSnapshot struct {
-	Config             config.Config
-	ConfigVersion      uint64
+	Config        config.Config
+	ConfigVersion uint64 // increments whenever Config or Theme changes
+	// Theme is the theme to draw with. It is the one before Config.Theme while the
+	// file of a custom theme is read. Immutable.
+	Theme              *config.ThemePalette
 	Assembler          toolchain.Kind
 	AssemblerList      []toolchain.Kind
 	RegisterFormat     RegisterFormat
@@ -174,6 +177,7 @@ type StateSnapshot struct {
 	Tutorial *TutorialState
 
 	WorkspaceRoot string
+	WorkspaceSeq  uint64 // +1 whenever another set of documents replaces the open one, also from the same folder
 	WorkspaceName string
 	Project       workspace.ProjectConfig
 	FileTree      *workspace.FileNode
@@ -278,6 +282,7 @@ type Controller struct {
 	activeLine     int
 	stopDocID      string                               // document holding the last stop; "" when unmapped
 	breakpoints    map[string]map[int]BreakpointOptions // document ID -> 1-based line -> options
+	removedBPs     map[string][]removedBreakpoints      // document ID -> what its edits removed, oldest first
 	addrBPs        map[uint64]struct{}                  // validated instruction-address breakpoints
 	stopAddrBPs    map[uint64]struct{}                  // addrBPs snapshot at last EventStopped
 	watchpoints    []debug.Watchpoint
@@ -338,6 +343,8 @@ type Controller struct {
 	docVersion   uint64
 	textVersion  uint64
 	wsGen        uint64
+	wsSeq        uint64 // StateSnapshot.WorkspaceSeq
+	lastRename   *renamed
 	treeGen      uint64
 	scratchLibc  map[string]bool
 	watchingDisk bool
@@ -382,6 +389,7 @@ type Controller struct {
 
 	themeImport themeImport
 	themeList   themeList
+	activeTheme activeTheme
 
 	wg sync.WaitGroup
 }
@@ -448,6 +456,8 @@ func NewController(
 		zebraRows:     true,
 		an:            analysisState{view: Analysis{Selected: -1}},
 		themeList:     themeList{list: config.ListThemeInfo},
+		// Read here, before there is a window, so that it opens in its colors.
+		activeTheme:   activeTheme{theme: config.LoadTheme(normCfg.Theme, themesDir), load: config.LoadTheme},
 		simdFormat:    debug.SIMDFmtF32,
 		memExpr:       "rsp",
 		memGroup:      1,
@@ -572,6 +582,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 	return StateSnapshot{
 		Config:             c.cfg.Clone(),
 		ConfigVersion:      c.cfgVersion,
+		Theme:              c.activeTheme.theme,
 		Assembler:          c.currentAssemblerLocked(),
 		AssemblerList:      slices.Clone(c.assemblerList),
 		RegisterFormat:     c.regFormat,
@@ -627,6 +638,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		CoverageLines:      c.coverage.lines(activeID),
 		CoverageCount:      c.coverage.count(activeID),
 		WorkspaceRoot:      c.ws.Root(),
+		WorkspaceSeq:       c.wsSeq,
 		WorkspaceName:      c.ws.Name(),
 		Project:            project,
 		FileTree:           c.ws.Tree(),
@@ -681,6 +693,7 @@ func (c *Controller) UpdateConfig(fn func(*config.Config)) {
 	next = config.Normalize(next)
 	c.cfg = next
 	c.cfgVersion++
+	c.loadThemeLocked()
 	cfgPath := c.cfgPath
 	c.mu.Unlock()
 
@@ -714,6 +727,7 @@ func (c *Controller) UpdateConfigDeferred(fn func(*config.Config)) {
 	fn(&next)
 	c.cfg = config.Normalize(next)
 	c.cfgVersion++
+	c.loadThemeLocked()
 	if c.cfgPath != "" && !c.cfgSaveQueued {
 		c.cfgSaveQueued = true
 		c.wg.Go(c.saveLatestConfig)

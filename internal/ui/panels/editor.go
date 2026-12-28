@@ -213,6 +213,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.syncFolds(gtx, snap)
 						s.updateCaretIntelligence() // marks what this frame paints
 						start, end := s.editor.Selection()
+						s.moveEditorFocus(gtx)
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.holdTab = true // until the input queued at this text is applied
 						s.paintFoldLabels(gtx, snap, dims.Size)

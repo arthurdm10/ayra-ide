@@ -53,6 +53,7 @@ type FindBar struct {
 	navigated bool
 	version   uint64
 	errMsg    string
+	stale     bool // the input is for a text that is gone: replace nothing
 }
 
 func newFindBar() *FindBar {
@@ -194,7 +195,7 @@ func (f *FindBar) PrevMatch(ed *gvcode.Editor) {
 
 // ReplaceActive replaces the currently active match via gvcode.ReplaceAll.
 func (f *FindBar) ReplaceActive(ed *gvcode.Editor, onEdit func()) {
-	if len(f.matches) == 0 || f.activeIdx >= len(f.matches) {
+	if f.stale || len(f.matches) == 0 || f.activeIdx >= len(f.matches) {
 		return
 	}
 	m := f.matches[f.activeIdx]
@@ -208,7 +209,7 @@ func (f *FindBar) ReplaceActive(ed *gvcode.Editor, onEdit func()) {
 
 // ReplaceAllMatches replaces all current matches in a single gvcode undo step.
 func (f *FindBar) ReplaceAllMatches(ed *gvcode.Editor, onEdit func()) {
-	if len(f.matches) == 0 {
+	if f.stale || len(f.matches) == 0 {
 		return
 	}
 	ranges := make([]gvcode.TextRange, len(f.matches))

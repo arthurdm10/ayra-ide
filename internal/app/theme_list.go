@@ -6,6 +6,40 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 )
 
+// activeTheme is the theme in use, guarded by mu.
+type activeTheme struct {
+	theme *config.ThemePalette
+	round uint64 // the current load; results of earlier rounds are dropped
+	load  func(id, themesDir string) *config.ThemePalette
+}
+
+// loadThemeLocked publishes the theme that c.cfg names. The file of a custom
+// theme is read in the background, also when the name is the same, since the
+// file may have changed; until then the theme before it stays in use. c.mu must
+// be held.
+func (c *Controller) loadThemeLocked() {
+	at := &c.activeTheme
+	at.round++
+	round, load, id := at.round, at.load, c.cfg.Theme
+	if config.IsBuiltinTheme(id) {
+		at.theme = load(id, "")
+		return
+	}
+	c.wg.Go(func() {
+		theme := load(id, c.themesDir)
+		c.mu.Lock()
+		publish := at.round == round && !c.closed && !at.theme.Equal(theme)
+		if publish {
+			at.theme = theme
+			c.cfgVersion++
+		}
+		c.mu.Unlock()
+		if publish {
+			c.notify()
+		}
+	})
+}
+
 // ThemeList is the selectable themes found by the last ScanThemes, nil before
 // one has ended. Themes is shared and never modified once published.
 type ThemeList struct {

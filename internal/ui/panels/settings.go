@@ -188,7 +188,7 @@ func (m *SettingsModal) Layout(
 			snap, th = syncTheme()
 		} else if ctrl != nil {
 			snap = ctrl.Snapshot()
-			th = uitheme.Resolve(snap.Config, ctrl.ThemesDir(), fonts)
+			th = uitheme.ResolveTheme(snap.Config, snap.Theme, fonts)
 		}
 	}
 	if !m.open || th == nil {

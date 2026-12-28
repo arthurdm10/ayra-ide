@@ -311,6 +311,9 @@ func (c *Controller) forgetEntryLocked(rel string, clean []string) {
 	c.history.forget(rel)
 	c.coverage.forget(rel)
 	c.forgetResultsLocked(rel)
+	maps.DeleteFunc(c.removedBPs, func(id string, _ []removedBreakpoints) bool {
+		return workspace.IsAtOrUnder(id, rel)
+	})
 	before := len(c.breakpoints)
 	maps.DeleteFunc(c.breakpoints, func(id string, _ map[int]BreakpointOptions) bool {
 		return workspace.IsAtOrUnder(id, rel)

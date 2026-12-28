@@ -181,3 +181,52 @@ func TestSwitchingAssemblerChangesSourceRules(t *testing.T) {
 		assert.Equal(t, tt.refs, got, "%s: %d references to msg, want %d", tt.kind, got, tt.refs)
 	}
 }
+
+func TestUndoRename(t *testing.T) {
+	t.Parallel()
+	text := func(ctrl *Controller, id string) string {
+		s, open := ctrl.TabContent(id)
+		require.True(t, open, "tab %s", id)
+		return s
+	}
+	setup := func(t *testing.T) (ctrl *Controller, main, lib string) {
+		ctrl, _, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+		require.ErrorContains(t, ctrl.UndoRename(), "no rename to undo")
+		main = text(ctrl, "main.s")
+		b, err := os.ReadFile(filepath.Join(root, "lib.inc"))
+		require.NoError(t, err)
+		require.NoError(t, ctrl.RenameSymbol("main.s", mainOffset(t, ctrl, "add_one"), "inc_one"))
+		require.Contains(t, text(ctrl, "lib.inc"), "inc_one")
+		return ctrl, main, string(b)
+	}
+	t.Run("every file", func(t *testing.T) {
+		ctrl, main, lib := setup(t)
+		ctrl.UpdateTabContent("main.s", main) // undone there already
+		require.NoError(t, ctrl.UndoRename())
+		assert.Equal(t, main, text(ctrl, "main.s"))
+		assert.Equal(t, lib, text(ctrl, "lib.inc"))
+		for _, tab := range ctrl.Snapshot().Tabs {
+			assert.False(t, tab.Dirty, "%s", tab.ID)
+		}
+		assert.ErrorContains(t, ctrl.UndoRename(), "no rename to undo")
+	})
+	t.Run("saved and closed", func(t *testing.T) {
+		ctrl, main, lib := setup(t)
+		require.NoError(t, ctrl.SaveTab("lib.inc"))
+		require.True(t, ctrl.CloseTab("lib.inc"))
+		require.NoError(t, ctrl.UndoRename())
+		assert.Equal(t, main, text(ctrl, "main.s"))
+		assert.Equal(t, lib, text(ctrl, "lib.inc"))
+		assert.Equal(t, "main.s", ctrl.Snapshot().ActiveTabID)
+	})
+	t.Run("edited since", func(t *testing.T) {
+		ctrl, _, _ := setup(t)
+		main, lib := text(ctrl, "main.s"), text(ctrl, "lib.inc")
+		ctrl.UpdateTabContent("main.s", main+"# more\n")
+		require.ErrorContains(t, ctrl.UndoRename(), `"main.s" was edited since`)
+		assert.Equal(t, main+"# more\n", text(ctrl, "main.s"))
+		assert.Equal(t, lib, text(ctrl, "lib.inc"))
+		ctrl.UpdateTabContent("main.s", main)
+		assert.NoError(t, ctrl.UndoRename(), "once the edit is undone")
+	})
+}

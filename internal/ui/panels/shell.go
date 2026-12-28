@@ -26,13 +26,9 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode"
-	"github.com/oligo/gvcode/addons/completion"
-	"github.com/oligo/gvcode/gutter/providers"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
-	gvwidget "github.com/oligo/gvcode/widget"
 )
 
 // Shell is the top-level Gio UI view for Ayra IDE. It renders the toolbar with
@@ -62,16 +58,19 @@ type Shell struct {
 	editorSplit    *components.SplitPane
 	inspectorSplit *components.SplitPane
 
-	editor      *gvcode.Editor
-	bpGutter    *BreakpointGutter
-	diagGutter  *DiagnosticGutter
-	covGutter   *CoverageGutter
-	lstGutter   *ListingGutter
-	folds       folding
-	settings    *SettingsModal
-	themeImport themeImportDialog // drawn over Settings, which can open it
-	palette     *CommandPalette
-	bpDialog    *BreakpointDialog
+	tabEditor                   // of loadedTabID
+	hidden       []hiddenEditor // the last shown at the end
+	workspaceSeq uint64         // StateSnapshot.WorkspaceSeq of hidden
+	focusFrom    *gvcode.Editor // replaced in this frame; its focus is still to move
+	bpGutter     *BreakpointGutter
+	diagGutter   *DiagnosticGutter
+	covGutter    *CoverageGutter
+	lstGutter    *ListingGutter
+	folds        folding
+	settings     *SettingsModal
+	themeImport  themeImportDialog // drawn over Settings, which can open it
+	palette      *CommandPalette
+	bpDialog     *BreakpointDialog
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
 	paletteChosen app.CommandID
@@ -81,7 +80,6 @@ type Shell struct {
 	unsaved           unsavedPrompt
 	loadedDocVersion  uint64
 	loadedTextVersion uint64
-	lastRewrite       rewrite
 	loadedTabID       string
 	// holdTab keeps the painted tab in the editor, so that the input queued at
 	// it is not applied to a tab that was switched to since.
@@ -98,7 +96,6 @@ type Shell struct {
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
 
 	// Language intelligence state (Milestone 5)
-	completion         *completion.DefaultCompletion
 	hoverActive        bool
 	hoverDoc           lang.HoverDoc
 	hoverPos           image.Point
@@ -349,24 +346,12 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	}
 
 	snap := ctrl.Snapshot()
-	th := uitheme.Resolve(snap.Config, ctrl.ThemesDir(), fonts)
+	th := uitheme.ResolveTheme(snap.Config, snap.Theme, fonts)
 	bpGutter := NewBreakpointGutter(ctrl, th)
 	diagGutter := NewDiagnosticGutter(th)
 	covGutter := NewCoverageGutter(th)
 	listingGutter := NewListingGutter()
 	foldArrows := newFoldGutter(th)
-
-	ed := gvwidget.NewEditor(th.Material)
-	ed.WithOptions(
-		gvcode.WithGutter(providers.NewLineNumberProviderWithMinDigits(3)),
-		gvcode.WithGutter(bpGutter),
-		gvcode.WithGutter(diagGutter),
-		gvcode.WithGutter(covGutter),
-		gvcode.WithGutter(listingGutter),
-		gvcode.WithGutter(foldArrows),
-		gvcode.WithGutterGap(unit.Dp(8)),
-		gvcode.WithOccurrenceHighlights(false), // markOccurrences outlines them
-	)
 
 	s := &Shell{
 		ctrl:       ctrl,
@@ -400,7 +385,6 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 			MinRatio: 0.25,
 			MaxRatio: 0.78,
 		},
-		editor:       ed,
 		bpGutter:     bpGutter,
 		diagGutter:   diagGutter,
 		covGutter:    covGutter,
@@ -414,6 +398,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		simdEditLane: -1,
 		watchWidth:   8,
 	}
+	s.tabEditor = s.newTabEditor()
+	s.workspaceSeq = snap.WorkspaceSeq
 	s.lastPanel = panelEditor
 	bpGutter.SetEditHandler(func(tabID string, line0 int) {
 		opts, _ := ctrl.BreakpointAt(tabID, line0)
@@ -455,13 +441,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)
 
 	s.applyEditorStyle(snap.Config)
-	s.bindPaste()
 	s.findBar = newFindBar()
-	dc := &completion.DefaultCompletion{Editor: ed}
-	ed.WithOptions(gvcode.WithAutoCompletion(dc))
-	policy := &asmTriggerPolicy{shell: s}
-	_ = dc.AddCompletor(&asmCompletor{shell: s, policy: policy}, newAsmCompletionPopup(s, dc))
-	s.completion = dc
 
 	s.editor.SetText(snap.ActiveContent)
 	s.applyIndent(snap.ActiveContent, snap.Config.Editor)
@@ -475,19 +455,19 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	return s
 }
 
-// bindPaste ties a paste to the tab that asked for it: the clipboard text
+// bindPaste ties a paste into ed to the tab that asked for it: the clipboard text
 // arrives a frame after Ctrl+V, and another tab can be loaded by then. It
 // replaces gvcode's own Ctrl+V command, which keeps no note of the asker.
-func (s *Shell) bindPaste() {
-	s.editor.RegisterCommand(s, key.Filter{Name: "V", Required: key.ModShortcut},
+func (s *Shell) bindPaste(ed *gvcode.Editor) {
+	ed.RegisterCommand(s, key.Filter{Name: "V", Required: key.ModShortcut},
 		func(gtx layout.Context, _ key.Event) gvcode.EditorEvent {
-			if s.editor.Mode() != gvcode.ModeReadOnly {
+			if ed.Mode() != gvcode.ModeReadOnly {
 				s.pasteTab = s.loadedTabID
-				gtx.Execute(clipboard.ReadCmd{Tag: s.editor})
+				gtx.Execute(clipboard.ReadCmd{Tag: ed})
 			}
 			return nil
 		})
-	s.editor.WithOptions(gvcode.AddBeforePasteHook(func(text string) string {
+	ed.WithOptions(gvcode.AddBeforePasteHook(func(text string) string {
 		asked := s.pasteTab
 		s.pasteTab = ""
 		if asked != "" && asked != s.loadedTabID {
@@ -531,6 +511,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
+	s.dropLatePaste(gtx)
+
 	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
 		s.focusEditor = false
@@ -542,10 +524,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
 	// before saving, building, or switching tabs. Edits name loadedTabID: a
 	// debugger stop may have switched the active tab since the last paint.
+	stale := false
 	if !wasModalOpen {
 		// A tab switched since the last paint is not loaded yet. Its text may
 		// have been replaced meanwhile, and the editor's must not overwrite it.
-		held, stale := "", false
+		held := ""
 		if snap.ActiveTabID != s.loadedTabID {
 			text, open := s.ctrl.TabContent(s.loadedTabID)
 			held, stale = text, open && gvcode.StripLineEnding(text) != s.editor.Text()
@@ -648,7 +631,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
-	s.drainPaintedInput(bgGtx, snap.Assembler)
+	s.drainPaintedInput(bgGtx, snap.Assembler, stale)
 	// The queued input is applied: the new tab can be loaded and painted.
 	s.holdTab = false
 	if snap.ActiveTabID != s.loadedTabID {
@@ -804,8 +787,17 @@ func (s *Shell) applyFindEdit(gtx layout.Context, asm toolchain.Kind) {
 
 // drainPaintedInput acts on the input for the find bar, the gutters and the fold
 // arrows before anything can load another tab. Layout reads them too late: the
-// tab strip, laid out first, may have loaded one by then.
-func (s *Shell) drainPaintedInput(gtx layout.Context, asm toolchain.Kind) {
+// tab strip, laid out first, may have loaded one by then. When the text they were
+// made at was replaced meanwhile, replacements and breakpoint clicks do nothing.
+func (s *Shell) drainPaintedInput(gtx layout.Context, asm toolchain.Kind, stale bool) {
+	if stale {
+		s.findBar.stale = true
+		s.bpGutter.SetTabID("")
+		defer func() {
+			s.findBar.stale = false
+			s.bpGutter.SetTabID(s.loadedTabID)
+		}()
+	}
 	s.findBar.Update(gtx, s.editor, func() { s.applyFindEdit(gtx, asm) })
 	// gvcode hit-tests these clicks against the gutter it painted last.
 	for gutters := s.editor.GutterManager(); ; {
@@ -846,14 +838,12 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 	}
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.saveFolds()
-		s.editor.SetText(snap.ActiveContent)
-		s.applyIndent(snap.ActiveContent, snap.Config.Editor)
-		// SetText keeps every mark, including those gvcode adds to a clicked
+		s.showTab(snap)
+		s.applyEditorStyle(snap.Config) // it may have changed while the editor was hidden
+		// A new text keeps every mark, including those gvcode adds to a clicked
 		// word. The new text gets its own below and in refreshState.
 		s.editor.ClearDecorations("")
 		s.loadedDocVersion, s.loadedTextVersion = snap.DocVersion, snap.TextVersion
-		s.lastRewrite = rewrite{}
-		s.loadedTabID = snap.ActiveTabID
 		// With no tab open, typed text would belong to no document and be lost.
 		s.editor.WithOptions(gvcode.ReadOnlyMode(s.loadedTabID == ""))
 		s.bpGutter.SetTabID(s.loadedTabID)
@@ -888,7 +878,7 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	if snap.ConfigVersion == s.cfgVersion && fontCount == s.knownFonts {
 		return false
 	}
-	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
+	s.th = uitheme.ResolveTheme(snap.Config, snap.Theme, s.fonts)
 	s.dimTh = dimmedTheme(s.th)
 	if snap.Config.KeymapPreset != s.keymap.Preset || !maps.Equal(snap.Config.Keybindings, s.customKeys) {
 		s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)
@@ -1389,6 +1379,11 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdGotoDefinition:
 		caret, _ := s.editor.Selection()
 		return s.ctrl.GotoDefinition(s.loadedTabID, caret)
+	case app.CmdUndoRename:
+		if err := s.ctrl.UndoRename(); err != nil {
+			s.ctrl.AppendLog("[rename] " + err.Error())
+		}
+		return true
 	case app.CmdFormatDocument:
 		s.ctrl.FormatDocument(s.loadedTabID)
 		return true

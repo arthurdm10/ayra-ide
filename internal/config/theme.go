@@ -269,16 +269,46 @@ func PaletteKeys() []string {
 // Invalid theme IDs, unreadable/malformed custom theme files, unknown token
 // keys, and malformed hex strings never abort resolution; they append
 // human-readable warnings and fall back cleanly.
+//
+// It may read a file; the UI goroutine uses ThemePalette.Resolve instead.
 func ResolvePalette(cfg Config, themesDir string) (Palette, []string) {
-	var warnings []string
+	return LoadTheme(cfg.Theme, themesDir).Resolve(cfg)
+}
 
-	themeID := cmp.Or(strings.TrimSpace(cfg.Theme), defaultThemeName)
-	pal, ok := BuiltinPalette(themeID)
-	if !ok {
-		var loadWarnings []string
-		pal, loadWarnings = loadCustomPalette(themeID, themesDir)
-		warnings = append(warnings, loadWarnings...)
+// ThemePalette is a theme as its file or the built-in presets define it, before
+// the settings that change colors. It is not modified once loaded.
+type ThemePalette struct {
+	Palette  Palette
+	Warnings []string // what was wrong with the file
+}
+
+// IsBuiltinTheme reports whether LoadTheme needs no file for id.
+func IsBuiltinTheme(id string) bool {
+	_, ok := BuiltinPalette(cmp.Or(strings.TrimSpace(id), defaultThemeName))
+	return ok
+}
+
+// LoadTheme returns the theme id, the default one for "". For a custom theme it
+// reads a file in themesDir, so do not call it on the UI goroutine; one that
+// cannot be used gives the default theme and a warning.
+func LoadTheme(id, themesDir string) *ThemePalette {
+	id = cmp.Or(strings.TrimSpace(id), defaultThemeName)
+	if pal, ok := BuiltinPalette(id); ok {
+		return &ThemePalette{Palette: pal}
 	}
+	pal, warnings := loadCustomPalette(id, themesDir)
+	return &ThemePalette{Palette: pal, Warnings: warnings}
+}
+
+// Equal reports whether t and o give the same colors and warnings.
+func (t *ThemePalette) Equal(o *ThemePalette) bool {
+	return t.Palette == o.Palette && slices.Equal(t.Warnings, o.Warnings)
+}
+
+// Resolve applies the high-contrast setting and the theme overrides of cfg, as
+// ResolvePalette does. It ignores cfg.Theme.
+func (t *ThemePalette) Resolve(cfg Config) (Palette, []string) {
+	pal, warnings := t.Palette, slices.Clone(t.Warnings)
 
 	if cfg.Accessibility.HighContrast && !strings.HasPrefix(pal.ID, highContrastPrefix) {
 		if pal.Dark {

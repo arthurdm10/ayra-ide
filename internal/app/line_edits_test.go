@@ -79,6 +79,68 @@ func TestBreakpointsFollowEdits(t *testing.T) {
 }
 
 // The lines a debug session knows are those of the text that was built.
+// TestUndoBringsBreakpointsBack: each step gives the text an edit or an undo
+// leaves, and the breakpoints wanted then.
+func TestUndoBringsBreakpointsBack(t *testing.T) {
+	t.Parallel()
+	const src = "a\nb\nc\nd\n"
+	type step struct {
+		text   string
+		toggle int // 1-based line to toggle afterwards, or 0
+		want   []int
+	}
+	for name, steps := range map[string][]step{
+		"deleted line":              {{"a\nc\nd\n", 0, []int{2}}, {src, 0, []int{2, 3}}, {"a\nc\nd\n", 0, []int{2}}, {src, 0, []int{2, 3}}},
+		"deleted lines":             {{"a\nd\n", 0, nil}, {src, 0, []int{2, 3}}},
+		"one after the other":       {{"a\nc\nd\n", 0, []int{2}}, {"a\nd\n", 0, nil}, {"a\nc\nd\n", 0, []int{2}}, {src, 0, []int{2, 3}}},
+		"another edit between":      {{"a\nc\nd\n", 0, []int{2}}, {"x\na\nc\nd\n", 0, []int{3}}, {"a\nc\nd\n", 0, []int{2}}, {src, 0, []int{2, 3}}},
+		"last step keeps the lines": {{"a\nc\nd\n", 0, []int{2}}, {"a\n\nc\nd\n", 0, []int{3}}, {src, 0, []int{2, 3}}},
+		"never the same text":       {{"a\nc\nd\n", 0, []int{2}}, {"a\nB\nc\nd\n", 0, []int{3}}},
+		"joined with the line above": {
+			{"ab\nc\nd\n", 0, []int{1, 2}}, {src, 0, []int{2, 3}},
+		},
+		"joined, then removed by the user": {
+			{"ab\nc\nd\n", 1, []int{2}}, {src, 0, []int{3}},
+		},
+		"another one set meanwhile": {{"a\nc\nd\n", 3, []int{2, 3}}, {src, 0, []int{2, 3, 4}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestController(t, config.DefaultConfig(), nil, nil)
+			id := c.NewScratchTab("").ID
+			c.UpdateTabContent(id, src)
+			opts := BreakpointOptions{Condition: "$rax == 1"}
+			require.NoError(t, c.SetBreakpointOptions(id, 1, opts))
+			c.ToggleBreakpoint(id, 2)
+			for i, s := range steps {
+				c.UpdateTabContent(id, s.text)
+				if s.toggle > 0 {
+					c.ToggleBreakpoint(id, s.toggle-1)
+				}
+				assert.Equal(t, s.want, c.Snapshot().Breakpoints, "step %d", i+1)
+			}
+			if got, set := c.BreakpointAt(id, 1); set && steps[len(steps)-1].text == src {
+				assert.Equal(t, opts, got)
+			}
+		})
+	}
+}
+
+func TestRemovedBreakpointsAreBounded(t *testing.T) {
+	t.Parallel()
+	c := newTestController(t, config.DefaultConfig(), nil, nil)
+	id := c.NewScratchTab("").ID
+	for i := range maxRemovedEdits + 5 {
+		c.UpdateTabContent(id, strings.Repeat("x", i)+"\nb")
+		c.ToggleBreakpoint(id, 1)
+		c.UpdateTabContent(id, strings.Repeat("x", i))
+		c.mu.Lock()
+		delete(c.breakpoints, id)
+		c.mu.Unlock()
+	}
+	assert.Len(t, c.removedBPs[id], maxRemovedEdits)
+}
+
 func TestBuiltLinesFollowEdits(t *testing.T) {
 	t.Parallel()
 	c := newTestController(t, config.DefaultConfig(), nil, nil)

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
@@ -91,46 +93,116 @@ func (c *Controller) RenameSymbol(docID string, runeOff int, newName string) err
 		c.mu.Unlock()
 		return errControllerClosed
 	}
-	prevActive := c.ws.ActiveID()
-	var opened []string
-	abort := func(err error) error {
-		for _, id := range opened {
-			c.ws.CloseTab(id)
-		}
-		c.ws.SetActive(prevActive)
-		c.mu.Unlock()
-		return err
-	}
-	for _, id := range ids {
-		if doc, open := c.ws.DocumentByID(id); open {
-			if doc.Content != files[id] {
-				return abort(fmt.Errorf("%q changed while renaming; retry", id))
-			}
-			continue
-		}
-		doc, err := c.ws.OpenFile(id)
-		if err != nil {
-			return abort(err)
-		}
-		opened = append(opened, id)
-		if doc.Content != files[id] {
+	opened, stale, err := c.replaceFilesLocked(ids, files, edits)
+	if stale != "" {
+		if _, open := c.ws.DocumentByID(stale); open {
+			err = fmt.Errorf("%q changed while renaming; retry", stale)
+		} else {
 			// The index read a cached copy. Drop the cache so a retry reads
 			// the disk again instead of failing the same way.
 			c.diskAsmFiles, c.diskRelPaths = nil, nil
-			return abort(fmt.Errorf("%q changed on disk; reloaded the workspace files, retry the rename", id))
+			err = fmt.Errorf("%q changed on disk; reloaded the workspace files, retry the rename", stale)
 		}
 	}
-	for _, id := range ids {
-		c.replaceContentLocked(id, edits[id])
+	if err != nil {
+		c.mu.Unlock()
+		return err
 	}
-	c.ws.SetActive(prevActive)
+	c.lastRename = &renamed{oldName: oldName, newName: newName, ids: ids, before: make(map[string]string, len(ids)), after: edits}
+	for _, id := range ids {
+		c.lastRename.before[id] = files[id]
+	}
 	c.mu.Unlock()
 
 	c.AppendLog(fmt.Sprintf("[rename] %s → %s: %d occurrences in %d files (%d opened); save the modified tabs to write them to disk",
-		oldName, newName, count, len(ids), len(opened)))
-	if len(opened) > 0 {
+		oldName, newName, count, len(ids), opened))
+	if opened > 0 {
 		c.persistSession()
 	}
 	c.notify()
 	return nil
+}
+
+// renamed is what UndoRename needs to take the last rename back.
+type renamed struct {
+	oldName, newName string
+	ids              []string
+	before, after    map[string]string
+}
+
+// UndoRename takes back the last RenameSymbol in every file it changed, as one
+// more undoable edit in each, and writes nothing to disk. Files where the rename
+// was undone already are left alone. If any other file was edited since, it
+// returns an error and changes nothing: the edit would be lost.
+func (c *Controller) UndoRename() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errControllerClosed
+	}
+	r := c.lastRename
+	if r == nil {
+		c.mu.Unlock()
+		return errors.New("no rename to undo")
+	}
+	opened, stale, err := c.replaceFilesLocked(r.ids, r.after, r.before)
+	if stale != "" {
+		err = fmt.Errorf("undo the rename of %s: %q was edited since; undo that first, or rename %s back", r.oldName, stale, r.newName)
+	}
+	if err == nil {
+		c.lastRename = nil
+	}
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	c.AppendLog(fmt.Sprintf("[rename] %s → %s undone in %d files; save the modified tabs to write them to disk", r.oldName, r.newName, len(r.ids)))
+	if opened > 0 {
+		c.persistSession()
+	}
+	c.notify()
+	return nil
+}
+
+// replaceFilesLocked gives each file of ids its text in to, opening those that
+// are closed, and returns how many it opened. It is all or nothing: if a file has
+// neither its text in from nor the one in to, that file is stale, no text changes
+// and no tab stays open. c.mu must be held.
+func (c *Controller) replaceFilesLocked(ids []string, from, to map[string]string) (opened int, stale string, err error) {
+	prevActive := c.ws.ActiveID()
+	defer func() { c.ws.SetActive(prevActive) }()
+	var tabs, changed []string
+	abort := func() {
+		for _, id := range tabs {
+			c.ws.CloseTab(id)
+		}
+	}
+	for _, id := range ids {
+		doc, open := c.ws.DocumentByID(id)
+		if !open {
+			if doc, err = c.ws.OpenFile(id); err != nil {
+				abort()
+				return 0, "", err
+			}
+			tabs = append(tabs, id)
+		}
+		switch {
+		case sameLines(doc.Content, from[id]):
+			changed = append(changed, id)
+		case !sameLines(doc.Content, to[id]):
+			abort()
+			return 0, id, nil
+		}
+	}
+	for _, id := range changed {
+		c.replaceContentLocked(id, to[id])
+	}
+	return len(tabs), "", nil
+}
+
+// sameLines compares two texts apart from their line endings, which the editor
+// changes to \n in a text it has edited.
+func sameLines(a, b string) bool {
+	return a == b || strings.ReplaceAll(a, "\r\n", "\n") == strings.ReplaceAll(b, "\r\n", "\n")
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"hash/maphash"
 	"maps"
 	"slices"
 	"strings"
@@ -162,30 +163,52 @@ func (e lineEdit) shift(line int) (shifted int, kept bool) {
 // from old to new in the editor. Every change of a document's text has to pass
 // through here or through linesReloadedLocked.
 func (c *Controller) linesEditedLocked(id, old, new string) {
-	c.moveLinesLocked(id, old, typedEdits(old, new))
+	c.moveLinesLocked(id, old, new, typedEdits(old, new))
 }
 
 // linesReloadedLocked is linesEditedLocked for a text read again from disk.
 func (c *Controller) linesReloadedLocked(id, old, new string) {
-	c.moveLinesLocked(id, old, reloadEdits(old, new))
+	c.moveLinesLocked(id, old, new, reloadEdits(old, new))
 }
 
-// moveLinesLocked applies edits of the text old of document id to breakpoints,
-// the trace, the marks that a build or a debug session left, and the table that
-// finds the lines the session was built from.
-func (c *Controller) moveLinesLocked(id, old string, edits lineEdits) {
+// moveLinesLocked applies edits, which turn the text old of document id into new,
+// to breakpoints, the trace, the marks that a build or a debug session left, and
+// the table that finds the lines the session was built from. Breakpoints that an
+// earlier edit removed come back when new is the text they were removed from.
+func (c *Controller) moveLinesLocked(id, old, new string, edits lineEdits) {
+	back := c.takeRemovedLocked(id, old, new)
+	if len(back) > 0 {
+		defer func() {
+			for line, opts := range back {
+				if _, taken := c.breakpoints[id][line]; !taken {
+					c.setBreakpointLocked(id, line, opts)
+				}
+			}
+			c.syncBreakpointsLocked()
+		}()
+	}
 	if len(edits) == 0 {
 		return
 	}
 	lost := false
+	var removed []removedBreakpoint
 	if set := c.breakpoints[id]; len(set) > 0 {
 		next := make(map[int]BreakpointOptions, len(set))
 		for _, line := range slices.Sorted(maps.Keys(set)) {
 			to, kept := edits.shift(line)
 			lost = lost || !kept
-			if _, taken := next[to]; to > 0 && !taken {
+			_, taken := next[to]
+			if to == 0 || taken {
+				to = 0
+			} else {
 				next[to] = set[line]
 			}
+			if !kept {
+				removed = append(removed, removedBreakpoint{line: line, to: to, opts: set[line]})
+			}
+		}
+		if len(removed) > 0 {
+			c.keepRemovedLocked(id, removedBreakpoints{from: textIDOf(old), to: textIDOf(new), lines: removed})
 		}
 		c.breakpoints[id] = next
 		if len(next) == 0 {
@@ -245,6 +268,70 @@ func (c *Controller) moveLinesLocked(id, old string, edits lineEdits) {
 	if lost {
 		c.syncBreakpointsLocked()
 	}
+}
+
+// removedBreakpoints are the breakpoints whose lines one edit removed.
+type removedBreakpoints struct {
+	from, to textID // the text before and after the edit
+	lines    []removedBreakpoint
+}
+
+type removedBreakpoint struct {
+	line int // 1-based, in the text before the edit
+	to   int // the line that took the breakpoint over, or 0 for none
+	opts BreakpointOptions
+}
+
+// maxRemovedEdits is how many edits of a document can give their breakpoints back.
+const maxRemovedEdits = 100
+
+// textID identifies a text without keeping it.
+type textID struct {
+	size int
+	hash uint64
+}
+
+var textSeed = maphash.MakeSeed()
+
+func textIDOf(text string) textID {
+	return textID{len(text), maphash.String(textSeed, text)}
+}
+
+func (c *Controller) keepRemovedLocked(id string, r removedBreakpoints) {
+	if c.removedBPs == nil {
+		c.removedBPs = make(map[string][]removedBreakpoints)
+	}
+	list := c.removedBPs[id]
+	c.removedBPs[id] = append(list[max(len(list)+1-maxRemovedEdits, 0):], r)
+}
+
+// takeRemovedLocked returns the breakpoints, by line, to put back now that the
+// text of document id changes from old to new, and forgets them. A breakpoint
+// that another line took over is moved from there, so that it does not become
+// two: it stays where it is if the user removed it there, or if old is not
+// what the edit had left.
+func (c *Controller) takeRemovedLocked(id, old, new string) map[int]BreakpointOptions {
+	list := c.removedBPs[id]
+	if !slices.ContainsFunc(list, func(r removedBreakpoints) bool { return r.from.size == len(new) }) {
+		return nil // no need to hash the text on every key
+	}
+	from, to := textIDOf(new), textIDOf(old)
+	back := make(map[int]BreakpointOptions)
+	for _, r := range list {
+		if r.from != from {
+			continue
+		}
+		for _, b := range r.lines {
+			if b.to == 0 {
+				back[b.line] = b.opts
+			} else if opts, set := c.breakpoints[id][b.to]; set && r.to == to {
+				delete(c.breakpoints[id], b.to)
+				back[b.line] = opts
+			}
+		}
+	}
+	c.removedBPs[id] = slices.DeleteFunc(list, func(r removedBreakpoints) bool { return r.from == from })
+	return back
 }
 
 // builtLineLocked returns the line of the debugged program's source that is now
