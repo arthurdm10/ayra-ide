@@ -68,6 +68,19 @@ func TestRestartNoticesAChangedIncbinFile(t *testing.T) {
 	}
 }
 
+func TestRestartNoticesAnIncbinRewriteThatKeepsSizeAndTime(t *testing.T) {
+	root, restart := replayFolder(t, fakeRRRun,
+		map[string]string{"main.s": incbinProgram + ".incbin \"blob.bin\"\n", "blob.bin": "aa"})
+	blob := filepath.Join(root, "blob.bin")
+	st, err := os.Stat(blob)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(blob, []byte("bb"), 0o600))
+	require.NoError(t, os.Chtimes(blob, st.ModTime(), st.ModTime()))
+	assert.True(t, restart(), "kept the recording of other contents")
+	assert.False(t, restart(), "recorded an unchanged program again")
+}
+
 func TestRestartNoticesAnIncbinFileChangedWhileRecording(t *testing.T) {
 	blob := filepath.Join(t.TempDir(), "blob.bin")
 	require.NoError(t, os.WriteFile(blob, []byte("a"), 0o600))
