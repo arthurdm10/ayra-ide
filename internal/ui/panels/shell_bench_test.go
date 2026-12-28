@@ -61,7 +61,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 878,
+		budget: 797,
 	},
 	{
 		name: "editor-typing",
@@ -85,7 +85,7 @@ var frameScenarios = []frameScenario{
 			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at + 1}, Text: text})
 		},
 		headlessOnly: true,
-		budget:       165_268,
+		budget:       110_228,
 	},
 	{
 		name: "debug-stopped",

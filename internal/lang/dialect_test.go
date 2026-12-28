@@ -151,3 +151,15 @@ func TestLineHelpersFollowAssembler(t *testing.T) {
 		assert.Equal(t, tt.unclosed, HasUnclosedQuote(tt.code, tt.assembler), "HasUnclosedQuote(%q, %q)", tt.code, tt.assembler)
 	}
 }
+
+func TestSyntaxFlavorOfTokensFindsThemPastMultibyteText(t *testing.T) {
+	for src, want := range map[string]SyntaxFlavor{
+		"# ação 😀\n.intel_syntax noprefix\n":    SyntaxIntel,
+		"# ação 😀\n.ATT_SYNTAX\n":               SyntaxATT,
+		"# ação 😀\nmov %eax, %ebx\n":            SyntaxATT,
+		"# é $1\nx: .ascii \"%\"\n mov $1, x\n": SyntaxATT,
+		"# é $1\n mov eax, 1\n":                 SyntaxIntel,
+	} {
+		assert.Equal(t, want, SyntaxFlavorOfTokens(TokenizeX86(src, ""), src, ""), "%q", src)
+	}
+}

@@ -9,8 +9,8 @@ import (
 )
 
 // runPastFlagInsn takes over from the resume command mi when the program is
-// stopped on a pushf, popf or iretq, and reports whether nothing is left for mi
-// to do.
+// stopped on a pushf, popf or iretq, or on a repeated string instruction that mi
+// steps over, and reports whether nothing is left for mi to do.
 //
 // Single-stepping one of these leaves the CPU's trap flag in the program, which
 // then gets SIGTRAP after every instruction: pushf saves the flag, and after a
@@ -18,14 +18,23 @@ import (
 // so clearing it does not last. They run to a temporary breakpoint instead,
 // which also keeps a trap flag that the program set itself.
 //
-// It does nothing in a replay or while GDB records, where GDB steps every
-// instruction by itself.
+// In a replay or while GDB records, where GDB steps every instruction by itself,
+// it takes over only the repeated string instruction.
 func (s *gdbSession) runPastFlagInsn(mi string) (done bool) {
-	step := mi == "-exec-step-instruction" || mi == "-exec-next-instruction"
-	if !step && mi != "-exec-continue" || s.replay || s.currentRecordStatus().Mode == RecordFull {
+	step := mi == stepInsn || mi == nextInsn
+	if !step && mi != "-exec-continue" {
 		return false
 	}
-	stop, done := s.pastFlagInsn(s.insnAtStop(), step)
+	insn := s.insnAtStop()
+	var stop string
+	switch {
+	case mi == nextInsn && isRepString(insn.Bytes):
+		stop, done = s.pastRepeat(insn)
+	case s.replay || s.currentRecordStatus().Mode == RecordFull:
+		return false
+	default:
+		stop, done = s.pastFlagInsn(insn, step)
+	}
 	if stop != "" {
 		s.publishStop(stop, false)
 	}
@@ -42,6 +51,31 @@ func (s *gdbSession) pastFlagInsn(insn DisasmLine, step bool) (stop string, done
 	if !ok {
 		return "", false
 	}
+	return s.pastInsn(insn, next, step)
+}
+
+// pastRepeat runs all repetitions of insn, the repeated string instruction the
+// program is stopped on, with the results of pastFlagInsn for a step. done is
+// false, which leaves one repetition to nexti, when what follows insn cannot
+// hold a breakpoint.
+func (s *gdbSession) pastRepeat(insn DisasmLine) (stop string, done bool) {
+	next := insn.Address + uint64(len(insn.Bytes))
+	if !s.readable(next) {
+		return "", false
+	}
+	return s.pastInsn(insn, next, true)
+}
+
+// readable reports whether the byte at addr can be read.
+func (s *gdbSession) readable(addr uint64) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), 1)
+	return err == nil
+}
+
+// pastInsn is pastFlagInsn once next, the address that runs after insn, is known.
+func (s *gdbSession) pastInsn(insn DisasmLine, next uint64, step bool) (stop string, done bool) {
 	// GDB steps to leave a breakpoint, so the ones here have to be off.
 	here, err := s.breakpointsAt(insn.Address)
 	if err != nil || !step && len(here) == 0 {
@@ -80,8 +114,7 @@ func (s *gdbSession) addrAfterFlagInsn(insn DisasmLine) (uint64, bool) {
 		}
 		next = binary.LittleEndian.Uint64(target)
 	}
-	_, err := s.readMemory(ctx, fmt.Sprintf("0x%x", next), 1)
-	return next, err == nil
+	return next, s.readable(next)
 }
 
 // runToTemp runs the program to a temporary breakpoint at addr while the

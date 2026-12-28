@@ -3,6 +3,7 @@
 package debug
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -55,4 +56,53 @@ func TestRRCountedStepEndsAtTheEndOfTheRecording(t *testing.T) {
 	require.True(t, snap.Record.AtHistoryEnd)
 	require.ErrorIs(t, eng.EvalConsole("stepi 2"), ErrReplayEnd)
 	wantRRStart(t, rrDo(t, ch, eng.ReverseContinue), entry)
+}
+
+func TestRRNextStepsOverOnlyCallsAndRepeats(t *testing.T) {
+	const program = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    lea rax, [rip + done]
+    push rax
+    lea rdi, [rsp - 64]
+    mov ecx, 4
+    rep stosb
+    call f
+    pop rbx
+    nop
+    jmp done
+f:  ret
+done:
+    mov eax, 60
+    syscall
+`
+	for _, counted := range []bool{false, true} {
+		t.Run(fmt.Sprint("counted=", counted), func(t *testing.T) {
+			eng, spec := rrFixture(t, program, "", false)
+			ch, entry := rrStart(t, eng, spec)
+			var snap Snapshot
+			if counted {
+				snap = consoleDo(t, eng, ch, "nexti 8").Snapshot
+			} else {
+				for range 8 {
+					snap = rrDo(t, ch, eng.NextInstruction)
+				}
+			}
+			require.Equal(t, entry.Line+8, snap.Line)
+			assert.Zero(t, reg(t, snap, "RCX"))
+			// Back over the nop, the pop, the call and one repetition of the string.
+			for _, want := range []int{7, 6, 5, 4} {
+				snap = rrDo(t, ch, eng.ReverseNextInstruction)
+				assert.Equal(t, entry.Line+want, snap.Line)
+			}
+			assert.Equal(t, uint64(1), reg(t, snap, "RCX"))
+			// The last repetitions, then the instructions up to the start.
+			for range 7 {
+				snap = rrDo(t, ch, eng.ReverseNextInstruction)
+			}
+			wantRRStart(t, snap, entry)
+			require.ErrorIs(t, eng.ReverseNextInstruction(), ErrNoHistory)
+		})
+	}
 }

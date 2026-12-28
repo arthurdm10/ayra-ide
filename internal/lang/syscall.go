@@ -101,11 +101,13 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 	}
 
 	rules := dialectOf(assembler, "")
-	consts := scanNumericConsts(rules, src)
 	var (
+		consts   map[string]int64 // read when a syscall first needs them
 		hints    []SyscallHint
-		hasRAX   bool
+		hasRAX   bool // rax holds raxVal, or what raxOp says if fromOp
 		raxVal   int64
+		raxOp    string
+		fromOp   bool
 		loadLine int
 	)
 
@@ -132,6 +134,19 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 		}
 
 		if opLower == "syscall" {
+			// An operand is read only here, so that a source whose loads never
+			// reach a syscall costs no search for constants.
+			if hasRAX && fromOp {
+				var ok bool
+				if raxVal, ok = parseConstOperand(raxOp, nil, flavor); !ok {
+					// It may name a constant, which can be defined anywhere.
+					if consts == nil {
+						consts = scanNumericConsts(rules, src)
+					}
+					raxVal, ok = parseConstOperand(raxOp, consts, flavor)
+				}
+				hasRAX = ok
+			}
 			if hasRAX {
 				if spec, ok := LookupSyscall(int(raxVal)); ok {
 					if loadLine == lineNum {
@@ -161,6 +176,11 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 			continue
 		}
 
+		// Every other instruction can only forget the value of rax.
+		if !hasRAX && !mayLoadRAX(opLower) {
+			continue
+		}
+
 		args := splitOperands(rest, rules)
 		if len(args) == 0 {
 			continue
@@ -169,7 +189,7 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 		switch opLower {
 		case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq":
 			if len(args) == 2 && isRAXFamily(args[0]) && strings.EqualFold(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])) {
-				hasRAX = true
+				hasRAX, fromOp = true, false
 				raxVal = 0
 				loadLine = lineNum
 				continue
@@ -183,13 +203,9 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 					dst, srcOp = args[0], args[1]
 				}
 				if isRAXFamily(dst) {
-					if v, ok := parseConstOperand(srcOp, consts, flavor); ok {
-						hasRAX = true
-						raxVal = v
-						loadLine = lineNum
-					} else {
-						hasRAX = false
-					}
+					hasRAX, fromOp = true, true
+					raxOp = srcOp
+					loadLine = lineNum
 					continue
 				}
 			}
@@ -222,14 +238,25 @@ func scanNumericConsts(rules dialect, src string) map[string]int64 {
 		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && strings.EqualFold(fields[1], "equ") {
+		// The first three fields, without a slice for every line.
+		var fields [3]string
+		n := 0
+		for field := range strings.FieldsSeq(line) {
+			fields[n] = field
+			if n++; n == len(fields) {
+				break
+			}
+		}
+		if n < len(fields) {
+			continue
+		}
+		if strings.EqualFold(fields[1], "equ") {
 			if v, ok := parseAsmInt(fields[2]); ok {
 				consts[fields[0]] = v
 			}
 			continue
 		}
-		if len(fields) >= 3 && (strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define")) {
+		if strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define") {
 			name := strings.TrimSuffix(fields[1], ",")
 			valStr := strings.TrimSuffix(fields[2], ",")
 			if v, ok := parseAsmInt(valStr); ok {
@@ -330,4 +357,14 @@ func splitFirstWord(s string) (word, rest string) {
 		return s[:i], strings.TrimSpace(s[i+1:])
 	}
 	return s, ""
+}
+
+// mayLoadRAX reports whether the mnemonic op can give rax a known value.
+func mayLoadRAX(op string) bool {
+	switch op {
+	case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq",
+		"mov", "movb", "movw", "movl", "movq", "movabs", "movabsq":
+		return true
+	}
+	return false
 }

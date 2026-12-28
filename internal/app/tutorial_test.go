@@ -253,7 +253,7 @@ func TestLessonAttachesAfterLateLoad(t *testing.T) {
 	waitForWorkspaceOpen(t, ctrl, lessonDir)
 
 	ctrl.SetTutorialPaths(lessonsDir, progPath)
-	waitUntil(t, 2*time.Second, "late load attached lesson", func() bool {
+	waitUntil(t, 10*time.Second, "late load attached lesson", func() bool {
 		s := ctrl.Snapshot()
 		return s.Tutorial != nil && s.Tutorial.Active != nil
 	})

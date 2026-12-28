@@ -871,7 +871,8 @@ func (e *GDBEngine) stepInstruction(mi string, over bool) error {
 }
 
 // NextInstruction advances the target by a single machine instruction, stepping
-// over function calls (-exec-next-instruction).
+// over function calls and all repetitions of a string instruction. It sends
+// -exec-next-instruction only for a call (see nextMI).
 func (e *GDBEngine) NextInstruction() error {
 	return e.stepInstruction("-exec-next-instruction", true)
 }
@@ -1006,8 +1007,15 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		names := s.regNames
 		s.gatherMu.Unlock()
 		isRegister := func(name string) bool { return slices.Contains(names, name) }
-		if err := replayRefusal(trimmed, s.atReplayEnd(), isRegister); err != nil {
+		atEnd := s.atReplayEnd()
+		if err := replayRefusal(trimmed, atEnd, isRegister); err != nil {
 			return err
+		}
+		if !s.running.Load() && s.conn != nil {
+			var err error
+			if trimmed, err = s.resolveReplayCommand(trimmed, atEnd, isRegister); err != nil {
+				return err
+			}
 		}
 	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
@@ -1114,6 +1122,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return err
 	}
+	mi = s.nextMI(mi)
 
 	s.sawWatchLimit.Store(false)
 	s.clearRecordStop()
@@ -1653,13 +1662,18 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.recordMu.Unlock()
 		}
 	}
-	if rec.Kind == '~' {
+	if rec.Kind == '~' || rec.Kind == '&' {
 		s.recordMu.Lock()
-		defer s.recordMu.Unlock()
-		if s.capturing {
+		capturing := s.capturing
+		if capturing && rec.Kind == '~' { // errors reach the caller through the command
 			s.captured.WriteString(rec.Text)
+		}
+		s.recordMu.Unlock()
+		if capturing {
 			return true
 		}
+	}
+	if rec.Kind == '~' {
 		return false
 	}
 	if rec.Kind == '&' && isWatchpointLimitMsg(rec.Text) {

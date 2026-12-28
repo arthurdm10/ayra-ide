@@ -305,26 +305,28 @@ table: %s
 			dir := t.TempDir()
 			s, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p")
 			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
-			out, err := exec.CommandContext(t.Context(), "gcc", "-nostdlib", "-static", "-no-pie", s, "-o", exe).CombinedOutput()
-			require.NoError(t, err, "gcc: %s", out)
-			info := readELF(t, exe)
-			d := disasm(t, exe, DisasmOptions{Syntax: "intel"})
-			g := controlFlow(t, d, info, findAddr(t, d, lookup(t, info, "_start").Addr))
-			jmp := slices.IndexFunc(d.Insns, func(in Insn) bool { return strings.HasPrefix(in.Text, "jmp") })
-			from, ok := g.BlockAt(jmp)
-			require.True(t, ok, dump(g))
-			var edges int
-			for _, e := range g.Edges {
-				if e.From == from {
-					edges++
+			for _, flags := range [][]string{{"-nostdlib", "-static", "-no-pie"}, {"-c"}} {
+				out, err := exec.CommandContext(t.Context(), "gcc", append(flags, s, "-o", exe)...).CombinedOutput()
+				require.NoError(t, err, "gcc: %s", out)
+				info := readELF(t, exe)
+				d := disasm(t, exe, DisasmOptions{Syntax: "intel"})
+				g := controlFlow(t, d, info, findAddr(t, d, lookup(t, info, "_start").Addr))
+				jmp := slices.IndexFunc(d.Insns, func(in Insn) bool { return strings.HasPrefix(in.Text, "jmp") })
+				from, ok := g.BlockAt(jmp)
+				require.True(t, ok, dump(g))
+				var edges int
+				for _, e := range g.Edges {
+					if e.From == from {
+						edges++
+					}
 				}
-			}
-			if tc.read {
-				assert.Equal(t, 2, edges, dump(g))
-				assert.Empty(t, g.Blocks[from].Exit, dump(g))
-			} else {
-				assert.Zero(t, edges, dump(g))
-				assert.Equal(t, exitUnknown, g.Blocks[from].Exit, dump(g))
+				if tc.read {
+					assert.Equal(t, 2, edges, "%v: %s", flags, dump(g))
+					assert.Empty(t, g.Blocks[from].Exit, dump(g))
+				} else {
+					assert.Zero(t, edges, "%v: %s", flags, dump(g))
+					assert.Equal(t, exitUnknown, g.Blocks[from].Exit, dump(g))
+				}
 			}
 		})
 	}
@@ -406,6 +408,185 @@ far:	ret
 			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
 			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
 			assert.Equal(t, tc.exits, strings.Contains(dump(g), "exits the program"), dump(g))
+		})
+	}
+}
+
+// Object files, where a table's address and entries are relocations: the graph
+// of each function has the edges of the linked one.
+func TestControlFlowSwitchObjectFiles(t *testing.T) {
+	requireGCC(t)
+	const src = `#include <stdio.h>
+void pick(int n) {
+	switch (n) {
+	case 0: puts("zero"); break;
+	case 1: printf("%d\n", n); break;
+	case 2: putchar('2'); break;
+	case 3: fputs("three", stderr); break;
+	case 4: printf("%x\n", n); break;
+	case 5: printf("%d %d\n", n, n); break;
+	case 6: fputc('6', stderr); break;
+	}
+}
+void each(const unsigned char *p) {
+	for (; *p; p++)
+		switch (*p & 31) {
+		case 0: puts("zero"); break;
+		case 1: printf("%d\n", *p); break;
+		case 2: putchar('2'); break;
+		case 3: fputs("three", stderr); break;
+		case 4: printf("%x\n", *p); break;
+		case 5: printf("%d %d\n", *p, *p); break;
+		case 6: fputc('6', stderr); break;
+		}
+}
+int main(int argc, char **argv) { pick(argc); each((const unsigned char *)argv[0]); return 0; }
+`
+	for _, cc := range []string{"gcc", "clang"} {
+		for _, flags := range [][]string{
+			{"-O2", "-fPIE"},
+			{"-O2", "-fPIC", "-ffunction-sections"},
+			{"-O2", "-fno-pie"},
+			{"-O3", "-fno-pie", "-ffunction-sections"},
+			{"-Os", "-fPIE"},
+			{"-O0", "-fjump-tables", "-fPIE"},
+			{"-O0", "-fjump-tables", "-fno-pie"},
+		} {
+			if cc == "clang" {
+				flags = slices.DeleteFunc(flags, func(f string) bool { return f == "-fjump-tables" })
+			}
+			t.Run(cc+" "+strings.Join(flags, " "), func(t *testing.T) {
+				if _, err := exec.LookPath(cc); err != nil {
+					t.Skip(cc + " not available on PATH")
+				}
+				dir := t.TempDir()
+				c, o, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+				require.NoError(t, os.WriteFile(c, []byte(src), 0o644))
+				out, err := exec.CommandContext(t.Context(), cc, append(slices.Clone(flags), "-c", c, "-o", o)...).CombinedOutput()
+				require.NoError(t, err, "%s", out)
+				out, err = exec.CommandContext(t.Context(), cc, "-no-pie", o, "-o", exe).CombinedOutput()
+				require.NoError(t, err, "%s", out)
+				for _, name := range []string{"pick", "each"} {
+					want := switchEdges(t, exe, name)
+					require.NotEmpty(t, want, "%s: no table in the linked program", name)
+					assert.Equal(t, want, switchEdges(t, o, name), name)
+				}
+			})
+		}
+	}
+}
+
+// switchEdges lists the edges of the blocks with more than two of them, as
+// offsets in the function called name.
+func switchEdges(t *testing.T, path, name string) []string {
+	t.Helper()
+	d, info := disasm(t, path, DisasmOptions{Syntax: "intel"}), readELF(t, path)
+	fn := lookup(t, info, name)
+	i := slices.IndexFunc(d.Insns, func(in Insn) bool {
+		return in.Addr == fn.Addr && (info.Type != "REL" || d.Header(in.Section) == fn.Index)
+	})
+	require.GreaterOrEqual(t, i, 0)
+	g := controlFlow(t, d, info, i)
+	out := map[int][]string{}
+	for _, e := range g.Edges {
+		out[e.From] = append(out[e.From], fmt.Sprintf("%#x>%#x", d.Insns[g.Blocks[e.From].Last].Addr-fn.Addr, d.Insns[g.Blocks[e.To].First].Addr-fn.Addr))
+	}
+	var edges []string
+	for _, list := range out {
+		if len(list) > 2 {
+			edges = append(edges, list...)
+		}
+	}
+	slices.Sort(edges)
+	return edges
+}
+
+// What only an object file can leave open: the table stays unread.
+func TestControlFlowSwitchObjectRefused(t *testing.T) {
+	requireGCC(t)
+	const jump = "cmp edi, 1\n ja out\n mov edi, edi\n jmp qword ptr [rdi*8+table]"
+	for _, tc := range []struct {
+		name, code, table, more string
+		read                    bool
+	}{
+		{name: "all relocated", code: jump, table: ".quad c0, c1", read: true},
+		// The other section's addresses start over, below the end of the function.
+		{name: "another section names a part of the table", code: jump, table: ".quad c0, c1", more: ".section .text.b,\"ax\"\n lea rax, [rip+table+8]", read: true},
+		{name: "entry without a relocation", code: jump, table: ".quad c0, 5"},
+		{name: "entry of an undefined symbol", code: jump, table: ".quad c0, elsewhere"},
+		{name: "entry of a weak symbol", code: jump, table: ".quad c0, maybe", more: ".weak maybe\n.set maybe, c1"},
+		{name: "entry in another section", code: jump, table: ".quad c0, table"},
+		{name: "entry of another type", code: jump, table: ".quad c0\n .long c1, 0"},
+		{name: "bound left to the linker", code: "cmp edi, offset flat:limit\n ja out\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1"},
+		{name: "checked memory of another symbol", code: "cmp byte ptr [rsi+one], 1\n ja out\n movzx eax, byte ptr [rsi+two]\n jmp qword ptr [rax*8+table]", table: ".quad c0, c1"},
+		{name: "jumped into from another section", code: "cmp edi, 1\n ja out\nin:\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1", more: ".section .text.unlikely,\"ax\"\n jmp in"},
+		{name: "address taken in another section", code: "cmp edi, 1\n ja out\nin:\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1", more: ".section .text.unlikely,\"ax\"\n lea rax, [rip+in]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`.intel_syntax noprefix
+.text
+.globl _start
+.type _start, @function
+_start:
+ %s
+c0: mov eax, 1
+ ret
+c1: mov eax, 2
+ ret
+out: ret
+.size _start, .-_start
+%s
+.section .rodata
+table: %s
+`, tc.code, tc.more, tc.table)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			info := readELF(t, o)
+			d := disasm(t, o, DisasmOptions{Syntax: "intel"})
+			start := lookup(t, info, "_start")
+			entry := slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Addr == start.Addr && d.Header(in.Section) == start.Index })
+			require.GreaterOrEqual(t, entry, 0)
+			g := controlFlow(t, d, info, entry)
+			indirect := slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == exitUnknown })
+			assert.Equal(t, !tc.read, indirect, dump(g))
+		})
+	}
+}
+
+// In an object file a relocation may be all that says an address is taken.
+func TestControlFlowExitRelocatedAddress(t *testing.T) {
+	requireGCC(t)
+	for name, take := range map[string]string{
+		"lea":     "lea mid(%rip), %rax",
+		"mov":     "mov $mid, %edi",
+		"movabs":  "movabs $mid, %rax",
+		"store":   "movq $mid, var(%rip)",
+		"nothing": "nop",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := fmt.Sprintf(`.globl _start
+.type _start, @function
+_start:
+	mov $60, %%eax
+mid:	syscall
+	ret
+.size _start, .-_start
+.section .text.unlikely,"ax",@progbits
+	%s
+.data
+var:	.quad 0
+`, take)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
+			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
+			assert.Equal(t, take == "nop", strings.Contains(dump(g), "exits the program"), dump(g))
 		})
 	}
 }

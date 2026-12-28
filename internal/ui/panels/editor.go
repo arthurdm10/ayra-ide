@@ -10,6 +10,7 @@ import (
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -23,8 +24,9 @@ import (
 // refreshSyntaxFlavor adopts asm and the text as it is now. Call it before
 // rehighlight, which reads the text as asm does.
 func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
-	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
-	s.syntaxAsm = asm
+	s.syntaxAsm = asm // sourceTokens reads as it does
+	text := s.sourceText()
+	s.syntaxFlavor = lang.SyntaxFlavorOfTokens(s.sourceTokens(text), text, string(asm))
 	raw := "" // the quotes inside which a backslash is an ordinary character
 	if asm == toolchain.KindNASM {
 		raw = `'"`
@@ -41,7 +43,7 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 		gvcode.WithColorScheme(s.th.EditorColorScheme()),
 		gvcode.WithCaretBlink(!s.th.ReduceMotion),
 	)
-	s.applyIndent(s.editor.Text(), cfg.Editor)
+	s.applyIndent(s.sourceText(), cfg.Editor)
 }
 
 // applyIndent sets what Tab inserts and how wide a tab is for text, which the
@@ -76,7 +78,7 @@ type rewrite struct {
 // brings the old text back; SetText would drop the undo history. It reports
 // whether the text differed.
 func (s *Shell) rewriteText(content string) bool {
-	before, after := s.editor.Text(), gvcode.StripLineEnding(content)
+	before, after := s.sourceText(), gvcode.StripLineEnding(content)
 	if before == after {
 		return false
 	}
@@ -152,8 +154,14 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 }
 
 func (s *Shell) rehighlight() {
+	text := s.sourceText()
+	// The syscall hints, which updateCaretIntelligence reads next, are found
+	// while the folds are: each reads the whole source, and together they take
+	// little longer than one. Nothing else touches the hints until Wait.
+	var syscalls sync.WaitGroup
+	syscalls.Go(func() { s.analyzeSyscalls(text) })
 	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range s.sourceTokens(s.editor.Text()) {
+	for _, t := range s.sourceTokens(text) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
@@ -166,13 +174,14 @@ func (s *Shell) rehighlight() {
 	}
 	s.editor.SetSyntaxTokens(s.syntaxTokens...)
 	s.refreshFolds()
+	syscalls.Wait()
 	s.applyTutorialHighlightsFromPtr()
 }
 
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	s.covGutter.SetLines(snap.CoverageLines)
-	s.lstGutter.SetListing(snap.ShowListing, snap.Listing)
+	s.lstGutter.SetListing(snap.ShowListing, snap.Listing, snap.ListingBytes, snap.ListingOld)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions

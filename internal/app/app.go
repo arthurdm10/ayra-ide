@@ -152,9 +152,13 @@ type StateSnapshot struct {
 	// ShowListing is the machine-code bytes toggle. Listing maps 1-based lines
 	// of the active document to the bytes the last build's assembler emitted,
 	// for the lines unchanged since; it is nil when the toggle is off or the
-	// document was not built.
-	ShowListing bool
-	Listing     map[int][]byte
+	// document was not built. ListingBytes is the most bytes a built line of the
+	// document has, whatever was edited since. ListingOld means a text has
+	// changed since the build, so the next build can give other bytes.
+	ShowListing  bool
+	Listing      map[int][]byte
+	ListingBytes int
+	ListingOld   bool
 
 	// CoverageLines holds the active document's 1-based lines the debugger has
 	// stopped on; CoverageCount is its size.
@@ -528,8 +532,12 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeContent = active.Content
 	}
 	var listing map[int][]byte
+	var listingBytes int
+	var listingOld bool
 	if c.cfg.Editor.ShowMachineCode { // comparing the text costs time on every edit
-		listing = c.listing.linesOf(activeID, activeContent)
+		if listing = c.listing.linesOf(activeID, activeContent); listing != nil {
+			listingBytes, listingOld = c.listing.moved.longest, c.listing.old(activeID, docs)
+		}
 	}
 	activeLine := 0
 	if c.debugState == DebugStopped && activeID != "" && activeID == c.stopDocID {
@@ -638,6 +646,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ABICheck:           c.cfg.Debug.ABICheck,
 		ShowListing:        c.cfg.Editor.ShowMachineCode,
 		Listing:            listing,
+		ListingBytes:       listingBytes,
+		ListingOld:         listingOld,
 		BreakpointOpts:     maps.Clone(c.breakpoints[activeID]),
 		BreakpointCheck:    c.breakCheck,
 		CoverageLines:      c.coverage.lines(activeID),

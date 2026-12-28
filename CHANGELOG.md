@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
 - `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
 - `PgUp`, `PgDn`, `Home`, `End`, `Left` and `Right` scroll the control-flow graph.
@@ -138,6 +139,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- Typing in large source files is faster, by about a third at 50,000 lines, and the editor no longer copies the whole text on every frame.
+- The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
+- A `~` before machine-code bytes marks them as older than the text.
 - While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
 - Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
 - Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
@@ -186,6 +190,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
+- Includes that cannot be scanned for annotations are named in the Console instead of being skipped silently.
+- A `LOG` on the instruction where a debug session first stops is printed, once.
+- Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.
+- `bt`, `cmov`, `movd`, `movq` and `rep stos` no longer make a control-flow graph forget the system call number.
+- Machine-code bytes no longer touch the line numbers, and line numbers no longer run into the next column after a larger editor font.
+- At high zoom, the machine-code column no longer takes the whole editor and leaves "…" instead of the source.
+- In a short inspector, as at high zoom, a stop that changes a register scrolls the registers to show it, and a 64-bit value no longer wraps by a digit or two beside its edit button.
+- In an rr replay, the GDB console's refusals also apply to aliases, user-defined commands and their hooks, sourced GDB scripts, `eval`, `pipe` and `interpreter-exec console`. An alias of a reverse command is guarded at the start of the recording.
+- **Next** and a typed `nexti` no longer run on after a `push` of a code address, as before a `ret` or `iretq` used as a jump. **←Next** no longer runs to the start of the recording over the matching `pop`.
+- **Next** runs every repetition of a `rep` string instruction instead of one.
+- **Restart Debugging** in a replay records again when an `incbin` file was rewritten with the same size and modification time.
 - `Interrupt` ends a counted `stepi` or `nexti` in an rr replay, with rr 5.9.0 too.
 - A counted `stepi` or `nexti` typed in the GDB console no longer leaves the CPU's trap flag set after `pushfq`, `popfq` or `iretq`, except while Rec is on.
 - Restart Debugging in a replay records again when a file taken in with `incbin` changed.

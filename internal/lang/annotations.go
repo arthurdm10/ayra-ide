@@ -61,12 +61,22 @@ type IncludedSource struct {
 // workspace paths; read is asked only about files.
 func IncludedSources(docID, src, assembler string, includeDirs []string, isFile func(string) bool, read func(string) string) []IncludedSource {
 	dirs := buildSearchDirs(docID, includeDirs)
+	find := func(target string) string {
+		id, _ := findInclude(isFile, dirs, target)
+		return id
+	}
+	return WalkIncludes(docID, src, assembler, find, read)
+}
+
+// WalkIncludes is IncludedSources for a caller with its own lookup: find
+// returns the ID of the file that an include of target reads, or "".
+func WalkIncludes(docID, src, assembler string, find, read func(string) string) []IncludedSource {
 	var out []IncludedSource
 	seen := map[string]bool{docID: true}
 	var walk func(id, src string)
 	walk = func(id, src string) {
 		for _, inc := range ExtractIncludes(id, src, assembler) {
-			target, _ := findInclude(isFile, dirs, inc.Target)
+			target := find(inc.Target)
 			if target == "" || seen[target] {
 				continue
 			}

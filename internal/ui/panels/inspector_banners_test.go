@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/f32"
@@ -109,8 +108,7 @@ func TestShortInspectorShowsARegisterRow(t *testing.T) {
 					assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
 				}
 				assert.GreaterOrEqual(t, ts.wholeMemRows(), tt.memRows, "whole memory rows")
-				line := int(float32(ts.shell.th.Section(config.SectionRegisters).LineHeight) * tt.scale)
-				assert.GreaterOrEqual(t, ts.lastBounds("0x00007FFFFFFFE042").Dy(), line, "height shown of the value of RAX")
+				assert.GreaterOrEqual(t, ts.lastBounds("0x00007FFFFFFFE042").Dy(), ts.lineHeight(), "height shown of the value of RAX")
 			})
 		}
 	}
@@ -461,14 +459,20 @@ func TestBannerTextByKeyboardAndWheel(t *testing.T) {
 			ts.press(key.NameHome, 0)
 			ts.settle()
 
-			// Just above the first register is in the banners.
+			// Just above the registers, and their header when that stays, is in the
+			// banners.
 			var row image.Point
+			title := ts.h
 			for _, n := range ts.router.AppendSemantics(nil) {
-				if n.Desc.Label == "RAX" {
+				switch n.Desc.Label {
+				case "RAX":
 					row = n.Desc.Bounds.Min
+				case "REGISTERS":
+					title = n.Desc.Bounds.Min.Y
 				}
 			}
-			at := f32.Pt(float32(row.X+4), float32(row.Y)-8*tt.scale)
+			y := min(float32(row.Y)-8*tt.scale, float32(title)-12*tt.scale)
+			at := f32.Pt(float32(row.X+4), y)
 			ts.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 4000)})
 			check(false, true, "wheel")
 		})

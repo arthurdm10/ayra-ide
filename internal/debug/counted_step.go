@@ -1,17 +1,23 @@
 package debug
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
+// GDB's nexti takes any instruction that leaves a code address on top of the
+// stack, such as a push before a ret used as a jump, for a call, and runs on; so
+// the engine asks for it only where there is something to step over.
+//
 // A counted step typed in the GDB console ("stepi 100") is run by the engine
 // rather than by GDB, so that an instruction which needs care gets it, as under
 // a plain step, and Interrupt can end it: rr 5.9 lets GDB go on counting after
@@ -21,6 +27,8 @@ import (
 const (
 	stepInsn = "-exec-step-instruction"
 	nextInsn = "-exec-next-instruction"
+
+	reverseNext = nextInsn + " --reverse"
 
 	// replayStepBatch is how many instructions a replay steps between two
 	// looks at Interrupt: about 15 ms of rr's time.
@@ -130,10 +138,11 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 	for left > 0 && !c.cancelled.Load() {
 		// A replay has no flag to leak, so a stepi there needs no look ahead.
 		run := stepRun{n: replayStepBatch}
-		if !s.replay || c.mi == nextInsn {
+		next := c.mi == nextInsn
+		if !s.replay || next {
 			r, ok := runs[pc]
 			if !ok {
-				r = s.stepRun(pc)
+				r = s.stepRun(pc, next)
 				runs[pc] = r
 			}
 			run = r
@@ -141,9 +150,17 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 		var stop string
 		var done bool
 		var err error
+		// Only a call or an unreadable instruction, each alone, needs nexti.
+		mi := c.mi
+		if run.n > 0 || len(run.first.Bytes) > 0 && !isCall(run.first.Bytes) {
+			mi = stepInsn
+		}
 		if run.n == 0 {
 			run.n = 1
-			if !s.replay {
+			switch {
+			case next && isRepString(run.first.Bytes):
+				stop, done = s.pastRepeat(run.first)
+			case !s.replay:
 				stop, done = s.pastFlagInsn(run.first, true)
 			}
 		}
@@ -155,7 +172,7 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 			return "", false
 		}
 		if !done {
-			stop, err = s.stepBatch(fmt.Sprintf("%s %d", c.mi, run.n))
+			stop, err = s.stepBatch(fmt.Sprintf("%s %d", mi, run.n))
 		}
 		if err != nil {
 			if s.sawWatchLimit.Load() {
@@ -245,8 +262,9 @@ type stepRun struct {
 
 // stepRun looks ahead of pc for the instructions that can be stepped together:
 // those up to and including the first that moves control, but none that leaves
-// the trap flag set. An unreadable pc is left to a single step.
-func (s *gdbSession) stepRun(pc uint64) stepRun {
+// the trap flag set, nor, under nexti (next), one to step over. An unreadable pc
+// is left to a single step.
+func (s *gdbSession) stepRun(pc uint64, next bool) stepRun {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	var insns []DisasmLine
@@ -263,7 +281,7 @@ func (s *gdbSession) stepRun(pc uint64) stepRun {
 	run := stepRun{first: insns[0]}
 	for _, insn := range insns {
 		flags, moves := classifyInsn(insn.Bytes)
-		if flags {
+		if flags || next && (isCall(insn.Bytes) || isRepString(insn.Bytes)) {
 			break
 		}
 		run.n++
@@ -278,10 +296,7 @@ func (s *gdbSession) stepRun(pc uint64) stepRun {
 // whole (pushf, popf, iret), and whether it can go anywhere but to the next
 // instruction.
 func classifyInsn(insn []byte) (flags, moves bool) {
-	i := 0
-	for i < len(insn) && (strings.IndexByte("\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3", insn[i]) >= 0 || insn[i]&0xf0 == 0x40) {
-		i++
-	}
+	i := opcodeAt(insn)
 	if i >= len(insn) {
 		return false, true // unknown, so end the run here
 	}
@@ -299,4 +314,76 @@ func classifyInsn(insn []byte) (flags, moves bool) {
 		return false, next == 0x05 || next == 0x34 || next >= 0x80 && next <= 0x8f
 	}
 	return false, false
+}
+
+// opcodeAt returns the index of the first byte of insn that is not a prefix.
+func opcodeAt(insn []byte) int {
+	i := 0
+	for i < len(insn) && (strings.IndexByte("\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3", insn[i]) >= 0 || insn[i]&0xf0 == 0x40) {
+		i++
+	}
+	return i
+}
+
+// isCall reports whether insn is a call: relative, indirect or far.
+func isCall(insn []byte) bool {
+	i := opcodeAt(insn)
+	if i >= len(insn) {
+		return false
+	}
+	if insn[i] == 0xff && i+1 < len(insn) {
+		reg := insn[i+1] >> 3 & 7
+		return reg == 2 || reg == 3
+	}
+	return insn[i] == 0xe8
+}
+
+// isRepString reports whether insn is a string instruction with a repeat prefix.
+// A single step runs one repetition of it, and so does GDB's nexti. Elsewhere the
+// same prefix bytes mean something else, as in "pause" and "endbr64".
+func isRepString(insn []byte) bool {
+	i := opcodeAt(insn)
+	if i >= len(insn) || bytes.IndexByte(insn[:i], 0xf2) < 0 && bytes.IndexByte(insn[:i], 0xf3) < 0 {
+		return false
+	}
+	op := insn[i]
+	return op >= 0x6c && op <= 0x6f || op >= 0xa4 && op <= 0xa7 || op >= 0xaa && op <= 0xaf
+}
+
+// nextMI returns the command for the resume command mi that was asked for: nexti,
+// forward or backward, becomes stepi where there is nothing to step over.
+func (s *gdbSession) nextMI(mi string) string {
+	switch mi {
+	case nextInsn:
+		if code := s.insnAtStop().Bytes; len(code) > 0 && !isCall(code) && !isRepString(code) {
+			return stepInsn
+		}
+	case reverseNext:
+		// Going back, there is a call to step over only if this is where it
+		// returns to.
+		if prev := s.insnBeforeStop(); len(prev) > 0 && !isCall(prev) {
+			return reverseStep
+		}
+	}
+	return mi
+}
+
+// insnBeforeStop returns the instruction that ends where the program is stopped,
+// or nil when GDB cannot say.
+func (s *gdbSession) insnBeforeStop() []byte {
+	s.gatherMu.Lock()
+	rip, listing := s.lastSnap.RIP, s.lastSnap.Disasm
+	s.gatherMu.Unlock()
+	before := func(l DisasmLine) bool { return l.Address+uint64(len(l.Bytes)) == rip }
+	if i := slices.IndexFunc(listing, before); i >= 0 {
+		return listing[i].Bytes
+	}
+	// The stop is at a label, so the listing starts there.
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	listing = s.disasmQuery(ctx, "-a", rip-1, 0)
+	if i := slices.IndexFunc(listing, before); i >= 0 {
+		return listing[i].Bytes
+	}
+	return nil
 }
