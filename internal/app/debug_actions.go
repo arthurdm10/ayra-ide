@@ -233,10 +233,18 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			_ = br.Cleanup()
 			return
 		}
-		c.reportBuild(plan, br, nil, "")
+		idx := c.reportBuild(plan, br, nil, "")
+		// GDB reports resolved paths; resolve root once so stops map back.
+		root := plan.WorkDir
+		if root != "" {
+			if r, err := filepath.EvalSymlinks(root); err == nil {
+				root = r
+			}
+		}
 		var ann sessionAnnotations
 		if annotate {
-			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler))
+			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler),
+				includedSources(idx, plan.DocID, root)...)
 			c.AppendLog(ann.problems...)
 		}
 
@@ -252,19 +260,12 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				traceDir = dir
 			}
 
-			// GDB reports resolved paths; resolve root once so stops map back.
-			root := plan.WorkDir
-			if root != "" {
-				if r, err := filepath.EvalSymlinks(root); err == nil {
-					root = r
-				}
-			}
 			// Read after the build and recording so toggles made during them are
 			// included.
 			c.mu.Lock()
 			// The trace is not left to the sync after the launch, which an early
 			// pass could beat.
-			launchBPs := c.sourceBreakpointsLocked(plan.DocID, br.SourcePath, root)
+			launchBPs := c.sourceBreakpointsLocked(c.sessionMoves.current(plan.DocID), br.SourcePath, root)
 			syntax := c.disasmFlavor
 			var stdinPath string
 			if !replay {
@@ -363,7 +364,7 @@ func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 	c.bpWant++
 	c.addrSent = c.addrWant
 	c.console = cs
-	c.debugBuiltID = plan.docID
+	c.debugBuiltID = c.sessionMoves.current(plan.docID)
 	c.debugBuiltPath = br.SourcePath
 	c.debugRoot = root
 	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs, plan.hop) })
@@ -438,6 +439,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			open = nil
 		}
 
+		var failed []debug.Breakpoint // ASSERTs, before GDB's one is added
+		if ev.Kind == debug.EventStopped {
+			// Before the stop is published, so no resume can overtake it.
+			failed = c.sharedFailedAsserts(gen, ev.Snapshot)
+		}
+
 		c.mu.Lock()
 		if c.closed || c.debugGen != gen {
 			c.mu.Unlock()
@@ -502,7 +509,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			if c.pendingLocked() {
 				c.wg.Go(func() { c.applyPending(gen) })
 			}
-			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+			docID, mapped := docForFile(snap.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves)
 			c.stopDocID = docID
 			if mapped {
 				c.activeLine = c.editorLineLocked(docID, snap.Line)
@@ -541,15 +548,21 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
 			}
 			if bp := snap.Breakpoint; bp != nil && snap.StopReason != "refresh" {
-				// bp.Line is the annotation's line; a comment-only ASSERT
-				// stops further down.
-				if expr, ok := c.debugAnn.asserts[*bp]; ok {
-					c.statusText = fmt.Sprintf("Assertion failed @ line %d (RIP 0x%x)", bp.Line, snap.RIP)
-					if stepDelta != "" {
-						stepDelta += "\n"
-					}
-					stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, expr)
+				if _, ok := c.debugAnn.asserts[*bp]; ok {
+					failed = append(failed, *bp)
+					slices.SortFunc(failed, compareBreakpoints)
 				}
+			}
+			// bp.Line is the annotation's line; a comment-only ASSERT stops
+			// further down.
+			for i, bp := range failed {
+				if i == 0 {
+					c.statusText = fmt.Sprintf("Assertion failed @ %s (RIP 0x%x)", sourceLine(bp.File, c.debugBuiltPath, bp.Line), snap.RIP)
+				}
+				if stepDelta != "" {
+					stepDelta += "\n"
+				}
+				stepDelta += fmt.Sprintf("[assert] FAILED %s: %s", sourceLine(bp.File, c.debugBuiltPath, bp.Line), c.debugAnn.asserts[bp])
 			}
 			if snap.StopReason != "refresh" {
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {
@@ -659,6 +672,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 		return nil
 	}
 	c.debugAnn = sessionAnnotations{}
+	c.sessionMoves = nil
 	c.debugBuild = nil
 	c.through, c.traceRun = nil, false
 	c.onTutorialDebugEndedLocked()
@@ -750,7 +764,7 @@ func (c *Controller) StepOutDebug() {
 
 // sourceFileLocked maps docID to the source file path in the running build.
 func (c *Controller) sourceFileLocked(docID string) (string, bool) {
-	return launchFile(docID, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+	return launchFile(docID, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves)
 }
 
 // RunToCursor runs the paused target to 0-based editor line0 of docID using a
@@ -905,7 +919,7 @@ func (c *Controller) SetNextInstructionAtLine(docID string, line0 int) {
 		if dl.File == "" {
 			continue
 		}
-		if mappedID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok && mappedID == docID {
+		if mappedID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves); ok && mappedID == docID {
 			targetAddr = dl.Address
 			break
 		}
@@ -1208,6 +1222,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.memSeq++
 	c.debugBuild = nil
 	c.debugAnn = sessionAnnotations{}
+	c.sessionMoves = nil
 	c.through, c.traceRun = nil, false
 	c.onTutorialDebugEndedLocked()
 	if c.runCancel == nil {

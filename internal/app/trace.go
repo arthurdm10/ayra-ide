@@ -61,11 +61,11 @@ func (t TraceState) shared() TraceState {
 
 // breakpoint is the debugger's side of the trace, or false when there is
 // nothing to insert. The other arguments are those of launchFile.
-func (t TraceState) breakpoint(builtID, builtPath, root string) (debug.Breakpoint, bool) {
+func (t TraceState) breakpoint(builtID, builtPath, root string, moves entryMoves) (debug.Breakpoint, bool) {
 	if t.ID == 0 || t.Full || t.Err != "" {
 		return debug.Breakpoint{}, false
 	}
-	file, ok := launchFile(t.Spec.DocID, builtID, builtPath, root)
+	file, ok := launchFile(t.Spec.DocID, builtID, builtPath, root, moves)
 	if !ok {
 		return debug.Breakpoint{}, false
 	}
@@ -105,7 +105,7 @@ func (c *Controller) TraceLine(src, tabID string, spec TraceSpec) error {
 	}
 	spec.Line = line
 	next := TraceState{ID: c.traceSeq + 1, Spec: spec, Columns: cols}
-	bp, _ := next.breakpoint(spec.DocID, "source", "")
+	bp, _ := next.breakpoint(spec.DocID, "source", "", nil)
 	if err := debug.ValidateBreakpoint(bp); err != nil {
 		c.mu.Unlock()
 		return err

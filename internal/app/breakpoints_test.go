@@ -68,7 +68,7 @@ func TestLaunchBreakpoints(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := launchBreakpoints(tt.bps, sameLine, tt.builtID, tt.builtPath, root)
+			got := launchBreakpoints(tt.bps, sameLine, tt.builtID, tt.builtPath, root, nil)
 			require.True(t, slices.Equal(got, tt.want), "launchBreakpoints() = %v, want %v", got, tt.want)
 			require.False(t, tt.want == nil && got != nil, "launchBreakpoints() = %#v, want nil", got)
 		})
@@ -96,7 +96,7 @@ func TestDocForFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			id, ok := docForFile(tt.file, builtID, builtPath, root)
+			id, ok := docForFile(tt.file, builtID, builtPath, root, nil)
 			require.Equal(t, tt.wantID, id, "docForFile(%q)", tt.file)
 			require.Equal(t, tt.wantOK, ok, "docForFile(%q)", tt.file)
 		})
@@ -107,7 +107,7 @@ func TestLaunchBreakpointsCopiesOptions(t *testing.T) {
 	bps := map[string]map[int]BreakpointOptions{"main.s": {
 		4: {Disabled: true, Condition: "$rcx == 2", IgnoreCount: 3, LogMessage: "n={$rax}"},
 	}}
-	got := launchBreakpoints(bps, sameLine, "main.s", "/tmp/x/main.s", "/ws")
+	got := launchBreakpoints(bps, sameLine, "main.s", "/tmp/x/main.s", "/ws", nil)
 	want := []debug.Breakpoint{{File: "/tmp/x/main.s", Line: 4, Disabled: true, Condition: "$rcx == 2", IgnoreCount: 3, LogMessage: "n={$rax}"}}
 	require.True(t, slices.Equal(got, want), "launchBreakpoints() = %+v, want %+v", got, want)
 }

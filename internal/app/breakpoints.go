@@ -324,7 +324,7 @@ func parseFailedAddrBPs(err error) []uint64 {
 func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 	if line.File != "" && line.Line > 0 {
 		c.mu.Lock()
-		docID, mapped := docForFile(line.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot)
+		docID, mapped := docForFile(line.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves)
 		if mapped {
 			_, mapped = c.ws.DocumentByID(docID)
 		}
@@ -355,7 +355,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 		if dl.Address == 0 || dl.File == "" || dl.Line <= 0 {
 			continue
 		}
-		if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot); ok {
+		if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves); ok {
 			loc := srcLoc{docID: docID, line: c.editorLineLocked(docID, dl.Line)}
 			addrToLoc[dl.Address] = loc
 			if _, exists := firstAddrForLoc[loc]; !exists {
@@ -461,13 +461,15 @@ func refusedWhileRunning(err error) bool {
 }
 
 // pendingLocked reports whether the session still lacks breakpoints or WATCH
-// annotations the controller wants of it.
+// annotations the controller wants of it, or keeps watchpoints it does not.
 func (c *Controller) pendingLocked() bool {
-	return c.bpSent != c.bpWant || c.addrSent != c.addrWant || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
+	return c.bpSent != c.bpWant || c.addrSent != c.addrWant || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0 ||
+		len(c.debugAnn.unremoved) > 0
 }
 
 // applyPending gives session gen what it still lacks: breakpoints a replay
-// refused while its program ran, and WATCH annotations once it has stopped. It
+// or watchpoint removals refused while its program ran, and WATCH annotations
+// once it has stopped. It
 // runs after the launch, at every stop with something pending, and before every
 // resume, so that a resume cannot overtake a retry. Nothing pending is a no-op.
 // It reports false when the session was stopped or replaced meanwhile: a resume
@@ -485,6 +487,7 @@ func (c *Controller) applyPending(gen uint64) bool {
 	if addrs {
 		c.sendAddressBreakpoints(gen, 0, false)
 	}
+	c.retryRemovals(gen) // first: it frees debug registers
 	c.installWatches(gen)
 
 	c.mu.Lock()
@@ -496,8 +499,8 @@ func (c *Controller) applyPending(gen uint64) bool {
 // program built from the last debug start's text. The arguments are those of
 // launchFile.
 func (c *Controller) sourceBreakpointsLocked(builtID, builtPath, root string) []debug.Breakpoint {
-	out := launchBreakpoints(c.breakpoints, c.builtLineLocked, builtID, builtPath, root)
-	if bp, ok := c.trace.breakpoint(builtID, builtPath, root); ok {
+	out := launchBreakpoints(c.breakpoints, c.builtLineLocked, builtID, builtPath, root, c.sessionMoves)
+	if bp, ok := c.trace.breakpoint(builtID, builtPath, root, c.sessionMoves); ok {
 		if bp.Line = c.builtLineLocked(c.trace.Spec.DocID, bp.Line); bp.Line > 0 {
 			out = append(out, bp)
 		}
@@ -512,10 +515,10 @@ func (c *Controller) sourceBreakpointsLocked(builtID, builtPath, root string) []
 // is read from. Scratch documents other than builtID are not part of the
 // program and are skipped. builtLine gives the line that was built, or 0 to skip
 // one added since. The result is sorted by File, then Line.
-func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtLine func(id string, line int) int, builtID, builtPath, root string) []debug.Breakpoint {
+func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtLine func(id string, line int) int, builtID, builtPath, root string, moves entryMoves) []debug.Breakpoint {
 	var out []debug.Breakpoint
 	for id, lines := range bps {
-		file, ok := launchFile(id, builtID, builtPath, root)
+		file, ok := launchFile(id, builtID, builtPath, root, moves)
 		if !ok {
 			continue
 		}
@@ -533,9 +536,9 @@ func launchBreakpoints(bps map[string]map[int]BreakpointOptions, builtLine func(
 }
 
 // docForFile maps a stop's source file back to a document ID: builtPath is
-// builtID, a file inside root is its slash-separated relative path. It
-// reports false for any other file, root itself, or an empty file.
-func docForFile(file, builtID, builtPath, root string) (id string, ok bool) {
+// builtID, a file inside root is its slash-separated relative path, followed to
+// where moves took it. It reports false for any other file, root itself, or an empty file.
+func docForFile(file, builtID, builtPath, root string, moves entryMoves) (id string, ok bool) {
 	if file == "" {
 		return "", false
 	}
@@ -550,7 +553,7 @@ func docForFile(file, builtID, builtPath, root string) (id string, ok bool) {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return "", false
 	}
-	return filepath.ToSlash(rel), true
+	return moves.current(filepath.ToSlash(rel)), true
 }
 
 func compareBreakpoints(a, b debug.Breakpoint) int {
@@ -563,11 +566,15 @@ func isScratchID(id string) bool {
 
 // launchFile is the file the debugger knows document id by, or false when id is
 // not part of the program; see launchBreakpoints.
-func launchFile(id, builtID, builtPath, root string) (string, bool) {
+func launchFile(id, builtID, builtPath, root string, moves entryMoves) (string, bool) {
 	switch {
 	case id == builtID && builtPath != "":
 		return builtPath, true
 	case isScratchID(id) || root == "":
+		return "", false
+	}
+	id, ok := moves.built(id)
+	if !ok {
 		return "", false
 	}
 	return filepath.Join(root, filepath.FromSlash(id)), true
