@@ -135,6 +135,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `main` is inferred in stripped statically linked programs and in most 32-bit ones.
 - **Show earlier code…** above a partial listing loads the code before its first row.
 - Undo Last Rename (Command Palette) takes a Rename Symbol back in every file it changed.
+- The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -171,6 +172,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Debugging no longer needs a temporary directory that allows execution for its launcher, and leaves no launcher directory behind when the IDE is killed.
 - The `io64` macros can be recorded: `Rec` no longer ends at the first one, and `←Step`, `←Next` and `←Cont` go back through them.
 - Each tab keeps its undo history, caret and scroll position while another tab is shown. A reload from disk can be undone.
+- Restart Debugging in a replay goes back to the start of the same recording, so input is not typed again. It records a new run only when the program, its arguments or its build settings changed.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -340,3 +342,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Undoing the deletion of a line brings its breakpoint back.
 - A custom theme on a slow disk no longer delays a frame when settings change.
 - A find bar replacement or breakpoint click made just before a tab switch no longer hits another place when that file was reloaded meanwhile.
+- A failed `ASSERT` that shares a stop with another breakpoint is reported also when a directive such as `.align`, a conditional or a macro definition stands between it and its instruction.
+- The Disasm tab marks every address of a breakpoint on a line that several functions include.
+- A step of zero instructions typed in the GDB console, such as `stepi 0`, is one stop instead of two.

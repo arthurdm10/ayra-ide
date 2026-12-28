@@ -99,12 +99,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** aliases, user-defined commands, sourced scripts and `eval` get past it. With rr 5.9.0 and GDB 16.3, `Interrupt` does not stop a counted `stepi N`; with rr 5.10.0 and GDB 18.1 it does. Rare harmless spellings, such as `set listsize = 20`, are refused.
 - **Upgrade path:** step counted commands one at a time in the engine, where an interrupt can end the loop.
 
-## Restarting a replay records a new run
+## Restarting a replay misses a changed `incbin` file
 
-- **Where:** `internal/app/debug_actions.go` (`RestartDebug`).
-- **What was done (Milestone 10):** a restart rebuilds and records again.
-- **Ceiling:** input has to be typed again, and the new run can differ from the one being studied.
-- **Upgrade path:** keep the build and trace across the restart and start a second `rr replay` of the same trace.
+- **Where:** `newRecordedRun` in `internal/app/replay.go`.
+- **What was done:** restarting a live replay reuses its recording unless the source, an included source, the arguments, the assembler or the build settings changed.
+- **Ceiling:** a file taken in with `incbin` is not compared, so after a change to one the old recording is replayed. Found by reading the code, not tested. Stopping the session and choosing Record and Replay records again.
+- **Upgrade path:** compare the size and modification time of the files that `incbin` lines name.
 
 ## Some replay crashes have no fault address
 
@@ -123,9 +123,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Annotations share GDB's breakpoints
 
 - **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
-- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that.
-- **Ceiling:** GDB names one breakpoint per stop. The other `ASSERT`s at that stop are found from the source text, so one followed by a directive such as `.align`, a conditional or a macro definition before its instruction is not checked there. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
-- **Upgrade path:** have the engine report the address each breakpoint is bound to.
+- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that. GDB names one breakpoint per stop; the other `ASSERT`s there are found by the addresses GDB bound them to (`Snapshot.BreakpointsHere`).
+- **Ceiling:** An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
+- **Upgrade path:** evaluate the `ASSERT`s bound to the first stop's address once they have been sent, and have the engine say which breakpoint an error is about.
 
 ## Some included files are not scanned for annotations
 
@@ -145,8 +145,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/app/through.go` (`RunThroughLine`, `advanceThroughLocked`).
 - **What was done (Milestone 13, Task 1):** every press rebuilds and relaunches the program, runs to the instruction at or below the caret, and steps over it once.
-- **Ceiling:** side effects repeat on every press (for example, `write` prints again), and latency includes a build plus a GDB launch.
-- **Upgrade path:** keep the session alive and inject the assembled bytes instead of relaunching.
+- **Ceiling:** side effects repeat on every press (for example, `write` prints again). A press took about 90 ms on a small GAS program, of which the build was 3 ms.
+- **Upgrade path:** none planned. Injecting the assembled bytes into a live session would need relocations, symbols, line tables and breakpoints patched in the running process, and the line would run on the state earlier presses left.
 
 ## Beginner lint follows one path
 
@@ -248,10 +248,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## One trace, first 10,000 rows
 
-- **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`).
-- **What was done (Milestone 15):** one source line can be traced at a time. Its rows are held in memory, and the trace removes itself at 10,000.
-- **Ceilings:** two lines cannot be compared side by side, a trace takes no condition, and the last passes of a long loop need a well-chosen Skip.
-- **Upgrade path:** a list of traces keyed by `TraceID`, and `Breakpoint.Condition`, which the engine already accepts for a trace.
+- **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`, `refuseTraceLocked`).
+- **What was done (Milestone 15):** one source line can be traced at a time, with an optional condition. Its rows are held in memory, and the trace removes itself at 10,000.
+- **Ceilings:** two lines cannot be compared side by side. A condition GDB refuses is shown in the Trace tab only when no other breakpoint is on that line; otherwise only the Console has it. A pass whose condition cannot be read adds a row.
+- **Upgrade path:** a list of traces keyed by `TraceID`.
 
 ## The start of an rr recording is guarded by a breakpoint
 
