@@ -328,8 +328,8 @@ func TestControlFlowExitSyscall(t *testing.T) {
 	for _, tc := range []struct {
 		name, opcodes, want string
 	}{
-		{"endbr64", "f3 0f 1e fa", exits},
-		{"endbr32", "f3 0f 1e fb", exits},
+		{"endbr64", "f3 0f 1e fa", falls},
+		{"endbr32", "f3 0f 1e fb", falls},
 		{"cmp eax imm", "83 f8 01", exits},
 		{"cmp reg eax", "39 c3", exits},
 		{"cmp al imm", "3c 01", exits},

@@ -124,10 +124,6 @@ func classify(in *Insn, mode int) (flow, x86asm.Inst) {
 	}
 	inst, ok := decode(in, mode)
 	if !ok {
-		// endbr64 and endbr32 do nothing to anything followed here.
-		if in.Opcodes == "f3 0f 1e fa" || in.Opcodes == "f3 0f 1e fb" {
-			return flowOther, x86asm.Inst{Op: x86asm.NOP}
-		}
 		return flowOther, x86asm.Inst{}
 	}
 	switch inst.Op {
@@ -327,7 +323,9 @@ type eaxValue struct {
 	hasPushed bool
 }
 
-// step applies one instruction. The zero Inst is one that does not decode.
+// step applies one instruction. The zero Inst is one that does not decode, and
+// drops the value. For endbr64 that is right: it marks a place that an indirect
+// jump the graph does not show may reach with another value.
 func (e *eaxValue) step(inst x86asm.Inst) {
 	pushed, hasPushed := e.pushed, e.hasPushed
 	e.hasPushed = false
