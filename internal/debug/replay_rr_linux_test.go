@@ -764,18 +764,20 @@ func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 		{File: entry.File, Line: second, TraceID: 1, TraceExprs: "$rcx"},
 	})
 	require.NoError(t, err, "SetBreakpoints")
-	traces := 0
-	rrRunLog(t, ch, "", &traces, eng.Continue)
-	require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
-	traces = 0
-	typed := func() error { return eng.EvalConsole("reverse-continue") }
-	snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
-	want := []string{"rcx=1", "rcx=2", "rcx=3"}
-	require.True(t, slices.Equal(got, want), "backward = %v with %d trace rows, want %v and none", got, traces, want)
-	require.Equal(t, 0, traces, "backward = %v with %d trace rows, want %v and none", got, traces, want)
-	wantRRStart(t, snap, entry)
-	err = typed()
-	require.ErrorIs(t, err, ErrNoHistory, "typed at the start = %v, want ErrNoHistory", err)
+	for _, cmd := range []string{"reverse-continue"} {
+		traces := 0
+		rrRunLog(t, ch, "", &traces, eng.Continue)
+		require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
+		traces = 0
+		typed := func() error { return eng.EvalConsole(cmd) }
+		snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
+		want := []string{"rcx=1", "rcx=2", "rcx=3"}
+		require.True(t, slices.Equal(got, want), "%s = %v with %d trace rows, want %v and none", cmd, got, traces, want)
+		require.Equal(t, 0, traces, "%s = %v with %d trace rows, want %v and none", cmd, got, traces, want)
+		wantRRStart(t, snap, entry)
+		err = typed()
+		require.ErrorIs(t, err, ErrNoHistory, "%s at the start = %v, want ErrNoHistory", cmd, err)
+	}
 }
 
 func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
@@ -783,6 +785,8 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 	ch, _ := rrStart(t, eng, spec)
 	require.ErrorIs(t, eng.EvalConsole("set $rbx = 5"), ErrReplayReadOnly)
 	require.ErrorIs(t, eng.EvalConsole("print $_siginfo"), errReplaySiginfo)
+	require.ErrorIs(t, eng.EvalConsole("thread apply all stepi"), errReplayApply)
+	require.ErrorIs(t, eng.EvalConsole("set exec-direction reverse"), errReplayReverse)
 	require.NoError(t, eng.EvalConsole("set $mine = $rip"))
 	waitEvent(t, ch, EventStopped, rrTimeout)
 	require.NoError(t, eng.EvalConsole("set print pretty on"))

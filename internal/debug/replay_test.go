@@ -85,7 +85,7 @@ func TestReplayPositionPatterns(t *testing.T) {
 
 func TestReplayRefusal(t *testing.T) {
 	regs := []string{"rax", "rsp", "eax", "al", "rip", "xmm0", "fs_base", ""}
-	const readOnly, siginfo, end, ok = "read-only", "$_siginfo", "end", ""
+	const readOnly, siginfo, end, apply, reverse, ok = "read-only", "$_siginfo", "end", "apply", "reverse", ""
 	for _, tc := range []struct {
 		cmd   string
 		atEnd bool
@@ -156,6 +156,28 @@ func TestReplayRefusal(t *testing.T) {
 		{cmd: "ptype $_siginfo", want: siginfo},
 		{cmd: "display $_siginfo", want: siginfo},
 
+		{cmd: "thread apply all set $rax = 1", want: readOnly},
+		{cmd: "t a 1 1.2 -q print $rax=1", want: readOnly},
+		{cmd: "taas p $rax++", want: readOnly},
+		{cmd: "frame apply level 0 -q p counter=1", want: readOnly},
+		{cmd: "with print pretty on -- p $rax = 1", want: readOnly},
+		{cmd: "thread apply all print $rax", want: ok},
+		{cmd: "thread apply all -ascending bt", want: ok},
+		{cmd: "with print pretty on -- p $rax", want: ok},
+		{cmd: "thread apply all rc", want: apply},
+		{cmd: "thread apply 1-2 -- stepi", want: apply},
+		{cmd: "with width 0 -- faas continue", want: apply},
+		{cmd: "thread apply all continue", atEnd: true, want: end},
+		{cmd: "with width 0 -- stepi 5", atEnd: true, want: end},
+		{cmd: "with width 0 -- stepi 5", want: ok},
+		{cmd: "with width 0 -- rc", atEnd: true, want: ok},
+
+		{cmd: "set exec-direction reverse", want: reverse},
+		{cmd: "set  exec-dir rev", want: reverse},
+		{cmd: "with exec-direction reverse -- stepi", want: reverse},
+		{cmd: "set exec-direction forward", want: ok},
+		{cmd: "show exec-direction", want: ok},
+
 		{cmd: "stepi", want: ok},
 		{cmd: "continue", want: ok},
 		{cmd: "stepi", atEnd: true, want: end},
@@ -184,6 +206,10 @@ func TestReplayRefusal(t *testing.T) {
 			assert.ErrorIs(t, err, ErrReplayReadOnly, "%q", tc.cmd)
 		case end:
 			assert.ErrorIs(t, err, ErrReplayEnd, "%q", tc.cmd)
+		case apply:
+			assert.ErrorIs(t, err, errReplayApply, "%q", tc.cmd)
+		case reverse:
+			assert.ErrorIs(t, err, errReplayReverse, "%q", tc.cmd)
 		case siginfo:
 			assert.ErrorIs(t, err, errReplaySiginfo, "%q", tc.cmd)
 		default:

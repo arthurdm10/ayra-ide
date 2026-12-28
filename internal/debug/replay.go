@@ -20,11 +20,14 @@ import (
 
 var (
 	errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+	errReplayApply    = errors.New("thread apply and frame apply cannot run the program in an rr replay: type the command without them")
+	errReplayReverse  = errors.New("exec-direction cannot be set to reverse in an rr replay: use reverse-stepi, reverse-continue or the ← buttons")
 	errReplaySiginfo  = errors.New("$_siginfo cannot be read in an rr replay: it holds wrong values, and reading it stops reverse stepping from working")
 )
 
 var (
 	reSiginfo     = regexp.MustCompile(`\$_siginfo\b`)
+	reSetReverse  = regexp.MustCompile(`\b(?:set|w|with)\s+exec-di\w*\s+r`)
 	reConvenience = regexp.MustCompile(`^\$([A-Za-z_]\w*)$`)
 	reIdentifier  = regexp.MustCompile(`^[A-Za-z_]\w*`)
 )
@@ -54,20 +57,29 @@ func namesCommand(word string, commands ...[2]string) bool {
 // replayRefusal returns why the console command cmd must not run in an rr
 // replay, or nil. rr drops writes to the program while GDB reports success,
 // reading $_siginfo breaks later reverse commands, and running on from the end
-// of the recording ends the session. isRegister tells a register from a
+// of the recording ends the session. Going backward unnoticed can end it at the
+// start, and GDB swallows the stop of a program that "thread apply" ran. isRegister tells a register from a
 // convenience variable, which GDB keeps to itself. Commands that reach GDB
-// indirectly (aliases, sourced scripts, thread apply) are not seen.
+// indirectly (aliases, sourced scripts, eval) are not seen.
 func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
 	if reSiginfo.MatchString(cmd) {
 		return errReplaySiginfo
 	}
+	if reSetReverse.MatchString(cmd) {
+		return errReplayReverse
+	}
+	cmd, applied := innerCommand(cmd)
 	word, rest := commandWord(cmd)
-	if atEnd && namesCommand(word, forwardCommands...) {
+	forward := namesCommand(word, forwardCommands...)
+	if atEnd && forward {
 		return ErrReplayEnd
 	}
 	// Both write $rip.
 	if namesCommand(word, [2]string{"jump", "j"}, [2]string{"return", "ret"}) {
 		return ErrReplayReadOnly
+	}
+	if applied && (forward || isReverseExec(cmd)) {
+		return errReplayApply
 	}
 	expr, ok := consoleExpression(word, strings.TrimSpace(rest))
 	if ok && writesProgram(expr, isRegister) {

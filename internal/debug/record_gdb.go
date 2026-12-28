@@ -133,6 +133,27 @@ func isReverseExec(cmd string) bool {
 			func(name string) bool { return strings.HasPrefix(name, word) })
 }
 
+var (
+	reWithPrefix = regexp.MustCompile(`^(?:w|with)\s.*?--\s+`)
+	// thread apply and frame apply, with their IDs and flags, and their shorthands.
+	reApplyPrefix = regexp.MustCompile(`^(?:(?:t|th|thr|thre|threa|thread|f|fr|fra|fram|frame)\s+a\w*\s+(?:(?:all|level|[-$*.\d]\S*)\s+)+|(?:taas|tfaas|faas)\s+(?:-\S+\s+)*)`)
+)
+
+// innerCommand returns the command that cmd runs once its "with SETTING --",
+// "thread apply" and "frame apply" prefixes are gone. applied reports one of
+// the last two.
+func innerCommand(cmd string) (inner string, applied bool) {
+	for {
+		if loc := reWithPrefix.FindStringIndex(cmd); loc != nil {
+			cmd = cmd[loc[1]:]
+		} else if loc := reApplyPrefix.FindStringIndex(cmd); loc != nil {
+			cmd, applied = cmd[loc[1]:], true
+		} else {
+			return cmd, applied
+		}
+	}
+}
+
 // commandWord splits a console command after its first word, ending the word
 // where GDB does: "p/x $rax" and "p$rax" are both the command p.
 func commandWord(cmd string) (word, rest string) {
