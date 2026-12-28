@@ -29,8 +29,8 @@ func typedEdits(old, new string) lineEdits {
 // maxDiffDepth bounds the time reloadEdits takes, whatever the texts are.
 const maxDiffDepth = 16
 
-// reloadEdits returns the edits that turn old into new when another program
-// made the change, which can be in many places.
+// reloadEdits returns the edits that turn old into new when the changes can be
+// in many places, as after another program wrote the file.
 func reloadEdits(old, new string) lineEdits {
 	if old == new {
 		return nil
@@ -143,6 +143,21 @@ func (es lineEdits) shift(line int) (shifted int, kept bool) {
 		shifted += es[i-1].by
 	}
 	return shifted, kept
+}
+
+// unchanged returns where 1-based line is after the edits, or false when it is
+// among the lines that one of them replaced. Unlike shift, it never takes a
+// replaced line for a kept one, so its text is the same as before.
+func (es lineEdits) unchanged(line int) (int, bool) {
+	i, _ := slices.BinarySearchFunc(es, line+1, func(e lineEdit, line int) int { return cmp.Compare(e.at, line) })
+	if i == 0 {
+		return line, true
+	}
+	e := es[i-1]
+	if line < e.at+e.old {
+		return 0, false
+	}
+	return line + e.by + e.new - e.old, true
 }
 
 // shift returns where 1-based line is after this edit alone. kept is false when the

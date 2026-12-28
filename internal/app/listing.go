@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -15,34 +16,102 @@ import (
 const maxListingBytes = 16 << 20
 
 // builtListing is the machine code of the last successful build. text is the
-// source the assembler read: Snapshot offers lines only while the document
-// still holds exactly that text, so edits hide stale bytes at once.
+// source the assembler read. Snapshot offers the bytes of the lines whose text
+// is unchanged since, at their new line numbers: they are the last build's, even
+// where an edit elsewhere would now assemble them differently.
 type builtListing struct {
 	docID         string
 	text          string
 	lines         map[int][]byte // 1-based line -> bytes; shared read-only with snapshots
 	included      []lang.IncludedSource
 	includedLines map[string]map[int][]byte // by the DocID of included
+	moved         movedListing              // the latest edited text asked for
 }
 
-// linesOf returns the bytes of the lines of document id, or nil when it was not
-// built with the text content.
+// movedListing keeps the bytes of one edited text, so that it is compared with
+// the built one once and not on every frame.
+type movedListing struct {
+	id, text string
+	edits    lineEdits      // from the built text to text
+	lines    map[int][]byte // shared read-only with snapshots
+}
+
+// linesOf returns the bytes of the lines of document id, which holds content,
+// or nil when it was not built.
 func (l *builtListing) linesOf(id, content string) map[int][]byte {
 	if l == nil {
 		return nil
 	}
-	if id == l.docID {
-		if content != l.text {
-			return nil
+	text, lines := l.builtOf(id)
+	if lines == nil {
+		return nil
+	}
+	// The same string compares at once, but an equal one is read to its end.
+	m := &l.moved
+	if m.id == id && m.text == content {
+		return m.lines
+	}
+	var edits lineEdits
+	if content != text {
+		edits = changedLines(text, content)
+	}
+	switch {
+	case len(edits) == 0:
+		m.lines = lines
+	// Typing within a line that already changed leaves the map as it is.
+	case m.id != id || !slices.Equal(m.edits, edits):
+		m.lines = make(map[int][]byte, len(lines))
+		for line, b := range lines {
+			if to, ok := edits.unchanged(line); ok {
+				m.lines[to] = b
+			}
 		}
-		return l.lines
+	}
+	m.id, m.text, m.edits = id, content, edits
+	return m.lines
+}
+
+// changedLines is reloadEdits for two texts that differ, without splitting the
+// lines before and after all the changes: it runs on every key.
+func changedLines(old, new string) lineEdits {
+	const block = 4096 // compared at once
+	limit := min(len(old), len(new))
+	head := 0
+	for head+block <= limit && old[head:head+block] == new[head:head+block] {
+		head += block
+	}
+	for head < limit && old[head] == new[head] {
+		head++
+	}
+	head = strings.LastIndexByte(old[:head], '\n') + 1
+	tail, limit := 0, limit-head
+	for tail+block <= limit && old[len(old)-tail-block:len(old)-tail] == new[len(new)-tail-block:len(new)-tail] {
+		tail += block
+	}
+	for tail < limit && old[len(old)-tail-1] == new[len(new)-tail-1] {
+		tail++
+	}
+	if i := strings.IndexByte(old[len(old)-tail:], '\n'); i >= 0 {
+		tail -= i // keep the newline and the whole lines after it
+	} else {
+		tail = 0
+	}
+	a := strings.Split(old[head:len(old)-tail], "\n")
+	b := strings.Split(new[head:len(new)-tail], "\n")
+	return lineEdits(nil).diff(a, b, strings.Count(old[:head], "\n")+1, maxDiffDepth)
+}
+
+// builtOf returns the text document id was built with and the bytes of its lines.
+func (l *builtListing) builtOf(id string) (string, map[int][]byte) {
+	if id == l.docID {
+		return l.text, l.lines
 	}
 	for i := range l.included {
-		if inc := &l.included[i]; inc.DocID == id && inc.Text == content {
-			return l.includedLines[id]
+		if inc := &l.included[i]; inc.DocID == id {
+			return inc.Text, l.includedLines[id]
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // ToggleListing shows or hides the machine-code bytes column and saves the
