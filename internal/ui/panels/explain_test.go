@@ -397,23 +397,28 @@ func TestExplainDialogDefaultsToCancelForRemoteHost(t *testing.T) {
 	}
 }
 
-// Every dismiss button is left of every action, whatever the phases.
+// Every dismiss button ends at the same right edge, and every action is left of
+// all of them, whatever the phases.
 func TestExplainDialogButtonPlaces(t *testing.T) {
 	for _, scale := range []float32{1, 2.5} {
 		f := newExplainFrames(t, "", scale, image.Pt(860, 540))
 		phases := explainPhases()
-		var dismissEnd int
-		actionStart := f.size.X
+		edge, dismissStart, actionEnd := 0, f.size.X, 0
 		for name, labels := range explainButtons {
 			f.frame(phases[name])
 			f.frame(phases[name])
-			dismissEnd = max(dismissEnd, explainButton(&f.router, labels[0]).Max.X)
+			dismiss := explainButton(&f.router, labels[0])
+			if edge == 0 {
+				edge = dismiss.Max.X
+			}
+			assert.Equal(t, edge, dismiss.Max.X, "%s at scale %v", name, scale)
+			dismissStart = min(dismissStart, dismiss.Min.X)
 			for _, action := range labels[1:] {
-				actionStart = min(actionStart, explainButton(&f.router, action).Min.X)
+				actionEnd = max(actionEnd, explainButton(&f.router, action).Max.X)
 			}
 		}
-		assert.Positive(t, dismissEnd)
-		assert.Less(t, dismissEnd, actionStart, "scale %v", scale)
+		assert.Positive(t, actionEnd)
+		assert.Less(t, actionEnd, dismissStart, "scale %v", scale)
 	}
 }
 

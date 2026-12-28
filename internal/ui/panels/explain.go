@@ -286,7 +286,8 @@ func layoutExplainRow(gtx layout.Context, th *uitheme.ResolvedTheme, r explainRo
 
 // layoutButtons gives the button that dismisses the dialog and the one that acts
 // a place each, which no phase moves or gives to the other. A click that comes
-// just after the phase changed then finds the same kind of button, or none.
+// just after the phase changed then finds the same kind of button, or none. The
+// dismiss button is at the edge because every phase has one.
 func (d *ExplainDialog) layoutButtons(gtx layout.Context, th *uitheme.ResolvedTheme, st *app.ExplainState) layout.Dimensions {
 	place := func(btn *widget.Clickable, label string, labels ...string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -310,9 +311,9 @@ func (d *ExplainDialog) layoutButtons(gtx layout.Context, th *uitheme.ResolvedTh
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, flexSpacer),
-		place(&d.btnCancel, dismiss, "Cancel", "Close"),
-		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 		place(act, action, "Send", "Retry", "Copy"),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		place(&d.btnCancel, dismiss, "Cancel", "Close"),
 	)
 }
 
