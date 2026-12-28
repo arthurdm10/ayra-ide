@@ -1,7 +1,8 @@
+//go:build linux
+
 package debug
 
 import (
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -47,8 +48,7 @@ func TestLauncherScript(t *testing.T) {
 // sh itself must read every byte back as written.
 func TestLauncherScriptIsReadByteForByte(t *testing.T) {
 	t.Parallel()
-	sh, err := exec.LookPath("sh")
-	if err != nil {
+	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("sh not available")
 	}
 	var every strings.Builder
@@ -58,11 +58,10 @@ func TestLauncherScriptIsReadByteForByte(t *testing.T) {
 	args := []string{every.String(), "", "-n", "a'\\''b", "\n"}
 	script, err := launcherScript("/usr/bin/printf", append([]string{`%s\0`}, args...), "")
 	require.NoError(t, err)
-	dir, path, err := writeLauncher(script)
+	f, path, err := writeLauncher(script)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	// Run through sh, not executed: a parallel test's fork can hold it open.
-	out, err := exec.CommandContext(t.Context(), sh, path, "-c", "exec /usr/bin/false").Output()
+	t.Cleanup(func() { _ = f.Close() })
+	out, err := exec.CommandContext(t.Context(), path, "-c", "exec /usr/bin/false").Output()
 	require.NoError(t, err)
 	got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	require.True(t, slices.Equal(got, args), "got %q\nwant %q", got, args)
@@ -71,16 +70,15 @@ func TestLauncherScriptIsReadByteForByte(t *testing.T) {
 // What is not a program start goes to /bin/sh.
 func TestLauncherPassesShellCommandsOn(t *testing.T) {
 	t.Parallel()
-	sh, err := exec.LookPath("sh")
-	if err != nil {
+	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("sh not available")
 	}
 	script, err := launcherScript("/usr/bin/false", nil, "")
 	require.NoError(t, err)
-	dir, path, err := writeLauncher(script)
+	f, path, err := writeLauncher(script)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	out, err := exec.CommandContext(t.Context(), sh, path, "-c", `echo "$SHELL"`).Output()
+	t.Cleanup(func() { _ = f.Close() })
+	out, err := exec.CommandContext(t.Context(), path, "-c", `echo "$SHELL"`).Output()
 	require.NoError(t, err, "got %q", out)
 	require.Equal(t, "/bin/sh\n", string(out), "got %q", out)
 }

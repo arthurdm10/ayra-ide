@@ -61,8 +61,9 @@ type gdbSession struct {
 	stdout *os.File
 	conn   *miConn
 
-	// launcherDir holds the script the program starts through; "" in a replay.
-	launcherDir string
+	// launcher is the script the program starts through; nil in a replay. The
+	// console's run needs it open for the whole session.
+	launcher *os.File
 
 	events   chan Event
 	dead     chan struct{} // closed by kill; unblocks emitters and marks the session as going away
@@ -319,17 +320,18 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
 	configureProcessGroup(cmd)
-	shell, launcherDir := "/bin/sh", ""
+	shell := "/bin/sh"
+	var launcher *os.File
 	if !replay {
-		if launcherDir, shell, err = writeLauncher(script); err != nil {
+		if launcher, shell, err = writeLauncher(script); err != nil {
 			return nil, fmt.Errorf("write the program launcher: %w", err)
 		}
 	}
-	// The session takes the directory over; until then every return removes it.
+	// The session takes the launcher over; until then every return closes it.
 	owned := false
 	defer func() {
 		if !owned {
-			_ = os.RemoveAll(launcherDir)
+			_ = launcher.Close()
 		}
 	}()
 	var restoreShell string
@@ -363,7 +365,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	s := &gdbSession{
 		cmd:            cmd,
-		launcherDir:    launcherDir,
+		launcher:       launcher,
 		stdin:          stdin,
 		stdout:         pr,
 		conn:           newMIConn(pr, stdin),
@@ -405,7 +407,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		prev.shutdown()
 	}
 	go e.runEvents(s)
-	owned = true // teardown removes it
+	owned = true // teardown closes it
 
 	fail := func(err error) (<-chan Event, error) {
 		stopped := s.isDead()
@@ -739,7 +741,7 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
-	_ = os.RemoveAll(s.launcherDir) // "" for a replay, which removes nothing
+	_ = s.launcher.Close() // an error for a replay, which has none
 	_ = s.stdout.Close()
 	if s.rr != nil {
 		_ = s.rr.Wait()
@@ -2407,24 +2409,4 @@ func launcherScript(program string, args []string, stdinPath string) (string, er
 		words[len(words)-1] = "<" + words[len(words)-1]
 	}
 	return launcherHeader + "exec " + strings.Join(words, " ") + "\n", nil
-}
-
-// writeLauncher writes script as an executable in a new private directory, which
-// the caller removes. The returned paths are absolute: GDB runs the script from
-// the program's working directory.
-func writeLauncher(script string) (dir, path string, err error) {
-	tmp, err := filepath.Abs(os.TempDir())
-	if err != nil {
-		return "", "", err
-	}
-	if dir, err = os.MkdirTemp(tmp, "ayra-ide-launch-*"); err != nil {
-		return "", "", err
-	}
-	// GDB treats a shell whose name ends in "csh" differently.
-	path = filepath.Join(dir, "launcher")
-	if err = os.WriteFile(path, []byte(script), 0o700); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", "", err
-	}
-	return dir, path, nil
 }

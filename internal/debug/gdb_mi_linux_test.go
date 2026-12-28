@@ -2892,7 +2892,7 @@ func TestGDBStartRunsHostileNames(t *testing.T) {
 		require.NoError(t, os.Symlink("d[1]", filepath.Join(dir, "safe")))
 		// The script names the resolved directory, so argv[0] does too.
 		startSession(t, eng, LaunchSpec{BinaryPath: filepath.Join(dir, "safe", "p")})
-		script, err := os.ReadFile(filepath.Join(eng.currentSession().launcherDir, "launcher"))
+		script, err := os.ReadFile(fmt.Sprintf("/proc/self/fd/%d", eng.currentSession().launcher.Fd()))
 		require.NoError(t, err)
 		real, err := filepath.EvalSymlinks(filepath.Join(dir, "d[1]"))
 		require.NoError(t, err)
@@ -2935,46 +2935,22 @@ func TestGDBStartArgumentsAndStdin(t *testing.T) {
 	require.Equal(t, len(arg)+5, exitCode(t, eng, ch), "exit code")
 }
 
-// The launcher must outlive the first run, and go away with the session.
+// The launcher must outlive the first run and go away with the session. It needs
+// no temporary directory, which may forbid execution or keep what a killed IDE
+// left there.
 func TestGDBStartLauncherLifetime(t *testing.T) {
 	eng, image, entry := programImage(t, exitSevenSrc)
 	path := filepath.Join(t.TempDir(), "p[1]")
 	writeProgram(t, path, image)
 
-	// A relative, awkward TMPDIR: the launcher's path must still work from WorkDir.
-	t.Chdir(t.TempDir())
-	require.NoError(t, os.Mkdir("tmp [dir]", 0o700))
-	t.Setenv("TMPDIR", "tmp [dir]")
-	launchers := func() []string {
-		t.Helper()
-		entries, err := os.ReadDir("tmp [dir]")
-		require.NoError(t, err)
-		var names []string
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "ayra-ide-launch-") {
-				names = append(names, e.Name())
-			}
-		}
-		return names
-	}
-
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: t.TempDir()})
-	require.Len(t, launchers(), 1, "launcher directories during the session")
+	launcher := eng.currentSession().launcher
 	require.NoError(t, eng.EvalConsole("starti"), "restart")
 	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped")
 	require.Equal(t, 7, exitCode(t, eng, ch), "exit code after restart")
 	eng.Stop()
-	require.Empty(t, launchers(), "left after Stop")
-
-	// GDB starts, then cannot run the program.
-	_, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: filepath.Join(t.TempDir(), "missing")})
-	require.Error(t, err, "started a missing program")
-	require.Empty(t, launchers(), "left after a failed start")
-	// GDB itself does not start.
-	t.Setenv("PATH", "")
-	_, err = eng.Start(t.Context(), LaunchSpec{BinaryPath: path})
-	require.Error(t, err, "started without gdb")
-	require.Empty(t, launchers(), "left after gdb failed to start")
+	require.ErrorIs(t, launcher.Close(), os.ErrClosed, "still open after Stop")
 }
 
 // A session keeps running the file it started with, whatever a symlinked
