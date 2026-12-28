@@ -1,12 +1,15 @@
 package panels
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,6 +86,52 @@ func TestQueuedKeysDoNotOverwriteAReload(t *testing.T) {
 	assert.Equal(t, changed, ts.content("main.s"))
 	assert.Equal(t, otherSrc, ts.content("other.s"))
 	assert.Contains(t, strings.Join(ts.ctrl.Snapshot().Logs, "\n"), "keys typed in main.s were not applied")
+}
+
+// TestQueuedRunBuildsTheReloadedText: the editor's replaced text is not built.
+func TestQueuedRunBuildsTheReloadedText(t *testing.T) {
+	t.Parallel()
+	ts, backend, root := shownTabShell(t)
+	ts.focus(ts.shell.panelTag(panelEditor))
+	const changed = "changed:\n    hlt\n"
+
+	require.True(t, ts.ctrl.SelectTab("other.s"))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.s"), []byte(changed), 0o600))
+	ts.ctrl.CheckDisk()
+	ts.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 0, End: 0}, Text: "#"},
+		key.Event{Name: key.NameF5, Modifiers: key.ModShortcut, State: key.Press},
+	)
+	ts.frame()
+
+	select {
+	case req := <-backend.reqs:
+		assert.Equal(t, changed, cmp.Or(req.Source, readText(t, root, "main.s")), "built the replaced text")
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "nothing was built", "log: %q", ts.ctrl.Snapshot().Logs)
+	}
+}
+
+// TestQueuedKeysDoNotUndoAPaletteFormat: a palette command of the same frame
+// replaces the held tab's text.
+func TestQueuedKeysDoNotUndoAPaletteFormat(t *testing.T) {
+	t.Parallel()
+	ts, _ := typedTabShell(t)
+	const unformatted = "_start:\nnop\n      ret\n"
+	ts.ctrl.UpdateTabContent("main.s", unformatted)
+	ts.ctrl.SelectTab("other.s")
+	ts.ctrl.SelectTab("main.s")
+	ts.frame()
+	require.Equal(t, unformatted, ts.shell.editor.Text())
+
+	ts.shell.paletteChosen = app.CmdFormatDocument
+	require.True(t, ts.ctrl.SelectTab("other.s"))
+	ts.queueTypeAndSave()
+	ts.frame()
+
+	got := ts.content("main.s")
+	assert.NotEqual(t, unformatted, got)
+	assert.NotContains(t, got, "#")
 }
 
 // TestPaintedTextIsKeptUntilTheNextFrame: a switch that arrives after the editor

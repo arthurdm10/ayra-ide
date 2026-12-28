@@ -489,13 +489,6 @@ func (s *Shell) SetSettingsOpen(v bool) {
 // theme/font snapshots whenever configuration or discovered system fonts change.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
-	// A tab switched since the last paint is not loaded yet. Its text may also
-	// have been replaced meanwhile, and must not be overwritten by the editor's.
-	stale := false
-	if snap.ActiveTabID != s.loadedTabID {
-		text, open := s.ctrl.TabContent(s.loadedTabID)
-		stale = open && gvcode.StripLineEnding(text) != s.editor.Text()
-	}
 	if snap.Analysis.Listing == nil { // nothing left of a closed binary
 		s.staticFile, s.gotoErr = "", ""
 	}
@@ -523,6 +516,13 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// before saving, building, or switching tabs. Edits name loadedTabID: a
 	// debugger stop may have switched the active tab since the last paint.
 	if !wasModalOpen {
+		// A tab switched since the last paint is not loaded yet. Its text may
+		// have been replaced meanwhile, and the editor's must not overwrite it.
+		held, stale := "", false
+		if snap.ActiveTabID != s.loadedTabID {
+			text, open := s.ctrl.TabContent(s.loadedTabID)
+			held, stale = text, open && gvcode.StripLineEnding(text) != s.editor.Text()
+		}
 		edChanged := false
 		for {
 			evt, ok := s.editor.Update(gtx)
@@ -547,6 +547,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			case gvcode.SelectEvent:
 				s.clearHover()
 			}
+		}
+		if stale {
+			s.rewriteText(held) // or a queued command would build the replaced text
 		}
 		if edChanged {
 			snap, _ = s.refreshState()
