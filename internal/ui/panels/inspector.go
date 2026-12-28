@@ -70,7 +70,8 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 
 			// With room to spare the flags and banners stand above the split.
 			// In a short column the banners take from the registers' half only,
-			// scrolling if need be, and in a shorter one the flags go with them.
+			// scrolling if need be. In a shorter one the flags go with them, then
+			// the header of the registers.
 			line := gtx.Sp(s.th.Section(config.SectionMemory).LineHeight)
 			roomy := gtx.Constraints.Max.Y-flagsHeight-bannersHeight >= bannersRoomLines*line
 			flagsScroll := !roomy && gtx.Constraints.Max.Y-flagsHeight < flagsRoomLines*line
@@ -95,37 +96,20 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									switch {
-									case roomy:
-										// The banners stood here and had the focus.
-										if gtx.Focused(&s.regCols.top.tag) {
-											s.focusPanel(gtx, panelRegisters)
-										}
-										s.regCols.top.list.Position = layout.Position{}
-										return layout.Dimensions{}
-									case flagsScroll:
-										return s.layoutShortBanners(gtx, []op.CallOp{flags, banners}, []int{flagsHeight, bannersHeight})
-									}
-									return s.layoutShortBanners(gtx, []op.CallOp{banners}, []int{bannersHeight})
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return s.panelFrame(gtx, panelRegisters, &s.regList, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return s.layoutRegistersHeader(gtx, snap)
-											}),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return components.HDivider(gtx, p.Border)
-											}),
-											layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutRegisters(gtx, dbg.Registers, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
-											}),
-										)
-									})
-								}),
-							)
+							s.regCols.update(gtx)
+							tbl := s.registerTable(gtx, snap)
+							if roomy {
+								// The banners stood here and had the focus.
+								if gtx.Focused(&s.regCols.top.tag) {
+									s.focusPanel(gtx, panelRegisters)
+								}
+								s.regCols.top.list.Position = layout.Position{}
+								return s.layoutRegisterPanel(gtx, tbl, true)
+							}
+							if !flagsScroll {
+								return s.layoutShortRegisters(gtx, tbl, scrollPart{banners, bannersHeight})
+							}
+							return s.layoutShortRegisters(gtx, tbl, scrollPart{flags, flagsHeight}, scrollPart{banners, bannersHeight})
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							list := &s.stackList
@@ -181,6 +165,69 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 			)
 		},
 	)
+}
+
+// layoutRegisterPanel draws the registers, without their header when that
+// scrolls with the banners.
+func (s *Shell) layoutRegisterPanel(gtx layout.Context, tbl registerTable, header bool) layout.Dimensions {
+	return s.panelFrame(gtx, panelRegisters, &s.regList, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !header {
+					return layout.Dimensions{}
+				}
+				return s.layoutRegistersHeader(gtx, tbl)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutRegisters(gtx, tbl)
+			}),
+		)
+	})
+}
+
+// layoutShortRegisters draws parts, one under the other, above the registers,
+// and scrolls them so that one register row stays whole. The registers' header
+// scrolls with them when it would leave less than a line of them.
+func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, parts ...scrollPart) layout.Dimensions {
+	height := 0
+	for _, part := range parts {
+		height += part.height
+	}
+	line := gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight)
+
+	probe := gtx.Disabled()
+	probe.Constraints.Min.Y = 0
+	probe.Constraints.Max.Y = 1 << 20
+	m := op.Record(gtx.Ops)
+	header := s.layoutRegistersHeader(probe, tbl).Size.Y
+	m.Stop()
+	limit := gtx.Constraints.Max.Y - s.registerRowHeight(probe, tbl)
+	headerScrolls := limit-header < min(line+gtx.Dp(10), height) // a banner line and its padding
+	if headerScrolls {
+		limit = max(limit, line+gtx.Dp(4)) // the height of a flag
+		m = op.Record(gtx.Ops)
+		head := gtx
+		head.Constraints = layout.Constraints{Min: image.Pt(gtx.Constraints.Min.X, 0), Max: probe.Constraints.Max}
+		s.layoutRegistersHeader(head, tbl)
+		parts = append(parts, scrollPart{m.Stop(), header})
+	} else {
+		limit -= header
+	}
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutShortBanners(gtx, parts, min(limit, gtx.Constraints.Max.Y))
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutRegisterPanel(gtx, tbl, !headerScrolls)
+		}),
+	)
+}
+
+// scrollPart is a recorded part of the area above the registers.
+type scrollPart struct {
+	call   op.CallOp
+	height int
 }
 
 // bannerScroll scrolls the banners above the registers when they take more
@@ -306,19 +353,16 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 	)
 }
 
-// layoutShortBanners draws parts, one under the other, at the top of the
-// registers' half. They leave it about three lines, or take half of it when
-// that is more; past that they scroll.
-func (s *Shell) layoutShortBanners(gtx layout.Context, parts []op.CallOp, heights []int) layout.Dimensions {
-	limit := max(gtx.Constraints.Max.Y-3*gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight), gtx.Constraints.Max.Y/2)
-
+// layoutShortBanners draws parts, one under the other, and scrolls them when
+// they are taller than limit.
+func (s *Shell) layoutShortBanners(gtx layout.Context, parts []scrollPart, limit int) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	height := 0
-	for i, part := range parts {
+	for _, part := range parts {
 		off := op.Offset(image.Pt(0, height)).Push(gtx.Ops)
-		part.Add(gtx.Ops)
+		part.call.Add(gtx.Ops)
 		off.Pop()
-		height += heights[i]
+		height += part.height
 	}
 	content := m.Stop()
 
@@ -636,7 +680,79 @@ func (s *Shell) layoutCrashBanner(gtx layout.Context, cr *debug.CrashInfo) layou
 	)
 }
 
-func (s *Shell) layoutRegistersHeader(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+// registerTable is what the register header and rows of a frame are drawn from.
+type registerTable struct {
+	regs           []debug.RegisterEntry
+	nameW, valueW  int
+	cols           regColumnFit
+	zebra, canEdit bool
+}
+
+func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) registerTable {
+	tbl := registerTable{
+		regs:    snap.Debug.Registers,
+		nameW:   gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
+		zebra:   snap.ZebraRows,
+		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
+	}
+	if len(tbl.regs) == 0 {
+		tbl.regs = placeholderRegEntries
+	}
+	tbl.valueW = gtx.Constraints.Max.X - gtx.Dp(material.List(s.th.Material, &s.regList).Width()) - gtx.Dp(unit.Dp(8+8+12)) - tbl.nameW
+	if tbl.canEdit {
+		tbl.valueW -= gtx.Sp(s.th.Section(config.SectionRegisters).Size) + gtx.Dp(unit.Dp(6))
+	}
+	tbl.cols = s.fitRegColumns(gtx, tbl.regs, tbl.valueW)
+	return tbl
+}
+
+// registerRowHeight returns the height of the first register's row, wrapped
+// lines and previous value included.
+func (s *Shell) registerRowHeight(gtx layout.Context, tbl registerTable) int {
+	r := tbl.regs[0]
+	defer op.Record(gtx.Ops).Stop()
+	height := s.th.Label(config.SectionRegisters, font.Bold, r.Name).Layout(gtx).Size.Y
+	weight := font.Normal
+	if r.Changed {
+		weight = font.Bold
+	}
+	gtx.Constraints = layout.Constraints{Max: image.Pt(max(tbl.valueW, 0), gtx.Constraints.Max.Y)}
+	height = max(height, s.layoutRegValue(gtx, tbl.cols, r.Value, weight, s.th.Palette.Text).Size.Y)
+	if r.Changed {
+		height += s.layoutRegValue(gtx, tbl.cols, r.PrevValue, font.Normal, s.th.Palette.Text).Size.Y
+	}
+	return height + 2*gtx.Dp(2)
+}
+
+// layoutRegistersHeader draws the title of the registers and the headings of
+// their columns.
+func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) layout.Dimensions {
+	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.HDivider(gtx, s.th.Palette.Border)
+	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(s.layoutRegistersTitle),
+		divider,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(min(tbl.nameW, gtx.Constraints.Max.X), 0)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.regCols.layout(gtx, tbl.cols, func(gtx layout.Context, col int) layout.Dimensions {
+							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), !s.regCols.hidden[col])
+						})
+					}),
+				)
+			})
+		}),
+		divider,
+	)
+}
+
+func (s *Shell) layoutRegistersTitle(gtx layout.Context) layout.Dimensions {
 	p := s.th.Palette
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -766,11 +882,8 @@ func (s *Shell) layoutInspectorTabBar(gtx layout.Context, snap app.StateSnapshot
 	)
 }
 
-func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, zebra, canEdit bool) layout.Dimensions {
-	p := s.th.Palette
-	if len(regs) == 0 {
-		regs = placeholderRegEntries
-	}
+func (s *Shell) layoutRegisters(gtx layout.Context, tbl registerTable) layout.Dimensions {
+	regs, canEdit := tbl.regs, tbl.canEdit
 	for len(s.regValRows) < len(regs) {
 		s.regValRows = append(s.regValRows, widget.Clickable{})
 	}
@@ -803,42 +916,12 @@ func (s *Shell) layoutRegisters(gtx layout.Context, regs []debug.RegisterEntry, 
 		}
 	}
 
-	regNameMinW := gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6))
-
-	s.regCols.update(gtx)
-	list := material.List(s.th.Material, &s.regList)
-	room := gtx.Constraints.Max.X - gtx.Dp(list.Width()) - gtx.Dp(unit.Dp(8+8+12)) - regNameMinW
-	if canEdit {
-		room -= gtx.Sp(s.th.Section(config.SectionRegisters).Size) + gtx.Dp(unit.Dp(6))
-	}
-	cols := s.fitRegColumns(gtx, regs, room)
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(min(regNameMinW, gtx.Constraints.Max.X), 0)}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.regCols.layout(gtx, cols, func(gtx layout.Context, col int) layout.Dimensions {
-							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), !s.regCols.hidden[col])
-						})
-					}),
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.HDivider(gtx, p.Border) }),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRegisterRows(gtx, list, regs, cols, regNameMinW, zebra, canEdit)
-		}),
-	)
+	return s.layoutRegisterRows(gtx, regs, tbl.cols, tbl.nameW, tbl.zebra, canEdit)
 }
 
-func (s *Shell) layoutRegisterRows(gtx layout.Context, list material.ListStyle, regs []debug.RegisterEntry, cols regColumnFit, regNameMinW int, zebra, canEdit bool) layout.Dimensions {
+func (s *Shell) layoutRegisterRows(gtx layout.Context, regs []debug.RegisterEntry, cols regColumnFit, regNameMinW int, zebra, canEdit bool) layout.Dimensions {
 	p := s.th.Palette
-	return list.Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
+	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
 		r := regs[i]
 		valColor := p.Text
 		valWeight := font.Normal

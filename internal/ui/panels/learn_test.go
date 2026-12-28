@@ -693,6 +693,15 @@ func TestLearnRendersEveryStep(t *testing.T) {
 	}
 }
 
+// proseBlock is the block the lesson loader makes of spans.
+func proseBlock(spans ...tutorial.InlineSpan) tutorial.Block {
+	var text strings.Builder
+	for _, s := range spans {
+		text.WriteString(s.Text)
+	}
+	return tutorial.Block{Text: text.String(), Spans: spans}
+}
+
 func TestProseBlockWrapsInlineStyles(t *testing.T) {
 	ts := newTestShell(t, nil)
 	long := "a_very_long_label_that_can_not_break_anywhere_at_all_in_a_narrow_panel"
@@ -700,15 +709,16 @@ func TestProseBlockWrapsInlineStyles(t *testing.T) {
 		ts.ops.Reset()
 		gtx := newTestLayoutContext(&ts.ops, &ts.router, w, 4000)
 		gtx.Constraints.Min = image.Point{}
-		dims := layoutBodyBlock(gtx, ts.shell.th, tutorial.Block{Spans: spans})
+		dims := layoutBodyBlock(gtx, ts.shell.th, proseBlock(spans...))
 		ts.router.Frame(&ts.ops)
 		return dims, labels(&ts.router)
 	}
 	mixed := []tutorial.InlineSpan{{Text: "Put it in "}, {Text: "rax", Code: true}, {Text: ", then "}, {Text: "run", Bold: true}, {Text: " it."}}
 
-	wide, words := layoutAt(2000, mixed...)
-	assert.Equal(t, []string{"Put", "it", "in", "rax", ",", "then", "run", "it."}, words)
-	narrow, _ := layoutAt(80, mixed...)
+	wide, read := layoutAt(2000, mixed...)
+	assert.Equal(t, []string{"Put it in rax, then run it."}, read, "one label for the paragraph")
+	narrow, read := layoutAt(80, mixed...)
+	assert.Equal(t, []string{"Put it in rax, then run it."}, read, "one label over several lines")
 	assert.LessOrEqual(t, narrow.Size.X, 80)
 	assert.Greater(t, narrow.Size.Y, 2*wide.Size.Y, "a narrow panel wraps")
 
@@ -719,8 +729,8 @@ func TestProseBlockWrapsInlineStyles(t *testing.T) {
 	assert.LessOrEqual(t, broken.Size.X, 200)
 	assert.Greater(t, broken.Size.Y, 2*wide.Size.Y, "a word wider than the panel breaks")
 
-	item, words := layoutAt(2000, tutorial.InlineSpan{Text: "• ", Bullet: true}, tutorial.InlineSpan{Text: "one"})
-	assert.Contains(t, words, "•")
+	item, read := layoutAt(2000, tutorial.InlineSpan{Text: "• ", Bullet: true}, tutorial.InlineSpan{Text: "one"})
+	assert.Equal(t, []string{"• one"}, read)
 	assert.InDelta(t, wide.Size.Y, item.Size.Y, 3, "the bullet shares the line")
 }
 
@@ -729,30 +739,23 @@ func TestProseBlockWrapsInlineStyles(t *testing.T) {
 func TestProseCodeSpanKeepsItsComma(t *testing.T) {
 	for _, scale := range []float32{1, 1.5} {
 		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
-		for width := 180; width <= 480; width += 8 {
+		code := tutorial.InlineSpan{Text: "a [rbp-8888888]", Code: true}
+		height := func(width int, after string) int {
 			ts.ops.Reset()
 			gtx := newTestLayoutContext(&ts.ops, &ts.router, width, 4000)
 			gtx.Constraints.Min = image.Point{}
 			gtx.Metric = uitheme.ScaleMetric(gtx.Metric, ts.shell.th.UIScale) // as the shell does
-			layoutBodyBlock(gtx, ts.shell.th, tutorial.Block{Spans: []tutorial.InlineSpan{
-				{Text: "Load it with "}, {Text: "mov rax, qword ptr [rbp-8]", Code: true}, {Text: ", then run."},
-			}})
-			ts.router.Frame(&ts.ops)
-
-			var last, comma image.Rectangle
-			for _, n := range ts.router.AppendSemantics(nil) {
-				if strings.HasSuffix(n.Desc.Label, "[rbp-8]") {
-					last = n.Desc.Bounds
-				}
-				if n.Desc.Label == "," {
-					comma = n.Desc.Bounds
-				}
-			}
-			require.False(t, last.Empty() || comma.Empty(), "both words drawn at %d px", width)
-			// A label's area starts at its top left but is as large as its
-			// constraints, so only the tops tell the lines apart.
-			assert.InDelta(t, last.Min.Y, comma.Min.Y, 12, "scale %v, %d px: the comma left the line of [rbp-8]", scale, width)
+			return layoutBodyBlock(gtx, ts.shell.th, proseBlock(code, tutorial.InlineSpan{Text: after})).Size.Y
 		}
+		// The narrowest panel that has the code on one line has no room for a comma.
+		width, line := 60, height(2000, "")
+		for width < 2000 && height(width, "") > line {
+			width++
+		}
+		two := height(width, ",")
+		assert.Greater(t, two, line, "scale %v: the comma wraps", scale)
+		// "run" fits after a lone comma, but not after "[rbp-8888888],".
+		assert.Greater(t, height(width, ", run"), two, "scale %v: the comma left the line of the code", scale)
 	}
 }
 
@@ -762,14 +765,14 @@ func TestProseLayoutAllocs(t *testing.T) {
 		return
 	}
 	ts := newTestShell(t, nil)
-	spans := []tutorial.InlineSpan{
+	blk := proseBlock([]tutorial.InlineSpan{
 		{Text: "• ", Bullet: true}, {Text: "Put the value in "}, {Text: "mov rax, 60", Code: true},
 		{Text: ", then "}, {Text: "press Run", Bold: true}, {Text: " to see it."},
-	}
+	}...)
 	gtx := newTestLayoutContext(&ts.ops, &ts.router, 240, 4000)
 	frame := func() {
 		ts.ops.Reset()
-		layoutProse(gtx, ts.shell.th, spans)
+		layoutProse(gtx, ts.shell.th, blk)
 	}
 	frame()
 	frame()

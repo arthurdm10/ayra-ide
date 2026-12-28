@@ -5,6 +5,7 @@ import (
 	"image"
 	"testing"
 
+	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/f32"
@@ -36,6 +37,15 @@ func (ts *testShell) bannersEnd() (atStart, atEnd bool) {
 	return pos.First == 0 && pos.Offset == 0, pos.OffsetLast >= 0
 }
 
+// wholeRegRows returns how many register rows show at their full height.
+func (ts *testShell) wholeRegRows() int {
+	pos := ts.shell.regList.Position
+	if pos.Count > 0 && pos.OffsetLast < 0 {
+		return pos.Count - 1
+	}
+	return pos.Count
+}
+
 func TestBannersLeaveMemoryRows(t *testing.T) {
 	for _, tt := range []struct {
 		w, h  int
@@ -45,6 +55,52 @@ func TestBannersLeaveMemoryRows(t *testing.T) {
 			t.Run(fmt.Sprintf("%dx%d@%v/%s", tt.w, tt.h, tt.scale, name), func(t *testing.T) {
 				ts := memoryShell(t, tt.w, tt.h, tt.scale, banners)
 				assert.GreaterOrEqual(t, ts.wholeMemRows(), 2, "whole memory rows")
+			})
+		}
+	}
+}
+
+// At rest a short inspector shows a whole register row, whose values wrap in a
+// narrow column. Where a row is taller than the registers' half can be, it
+// shows the row's first line.
+func TestShortInspectorShowsARegisterRow(t *testing.T) {
+	long := func(snap *debug.Snapshot) {
+		for _, r := range placeholderRegEntries {
+			snap.Registers = append(snap.Registers, debug.RegisterEntry{Name: r.Name, Value: 0x7fffffffe000})
+		}
+		snap.Registers[0].Value = 0x7fffffffe042
+	}
+	changed := func(snap *debug.Snapshot) {
+		snap.Registers[0].Changed = true
+		snap.Registers[0].PrevValue = 0x7fffffffe043
+	}
+	for _, tt := range []struct {
+		w, h                int
+		scale               float32
+		whole, wholeChanged bool // with an unchanged row, and with one that also shows its previous value
+	}{
+		{860, 540, 1, true, true},
+		{1280, 800, 1.5, true, true},
+		{1280, 800, 2, true, false},
+		{1280, 800, 2.5, false, false},
+	} {
+		for _, c := range []struct {
+			name   string
+			mutate []func(*debug.Snapshot)
+			whole  bool
+		}{
+			{"plain", []func(*debug.Snapshot){long}, tt.whole},
+			{"flags", []func(*debug.Snapshot){long, flagBanner}, tt.whole},
+			{"crash", []func(*debug.Snapshot){long, withBanners}, tt.whole},
+			{"changed", []func(*debug.Snapshot){long, changed, withBanners}, tt.wholeChanged},
+		} {
+			t.Run(fmt.Sprintf("%dx%d@%v/%s", tt.w, tt.h, tt.scale, c.name), func(t *testing.T) {
+				ts := memoryShell(t, tt.w, tt.h, tt.scale, c.mutate...)
+				if c.whole {
+					assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
+				}
+				line := int(float32(ts.shell.th.Section(config.SectionRegisters).LineHeight) * tt.scale)
+				assert.GreaterOrEqual(t, ts.lastBounds("0x00007FFFFFFFE042").Dy(), line, "height shown of the value of RAX")
 			})
 		}
 	}
@@ -90,14 +146,14 @@ func TestBannerTextByKeyboardAndWheel(t *testing.T) {
 			ts.press(key.NameHome, 0)
 			ts.settle()
 
-			// Just above the registers' header is in the banners.
-			var header image.Point
+			// Just above the first register is in the banners.
+			var row image.Point
 			for _, n := range ts.router.AppendSemantics(nil) {
-				if n.Desc.Label == "REGISTERS" {
-					header = n.Desc.Bounds.Min
+				if n.Desc.Label == "RAX" {
+					row = n.Desc.Bounds.Min
 				}
 			}
-			at := f32.Pt(float32(header.X+4), float32(header.Y)-12*tt.scale)
+			at := f32.Pt(float32(row.X+4), float32(row.Y)-8*tt.scale)
 			ts.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 4000)})
 			check(false, true, "wheel")
 		})
@@ -167,4 +223,18 @@ func TestBannerFocusMovesToRegistersWhenTheyFit(t *testing.T) {
 	require.True(t, ts.focused(&ts.shell.regCols.top.tag), "the banners take the focus")
 	ts.resize(1280, 1600)
 	assert.True(t, ts.focused(&ts.shell.regFocus), "the registers take the focus")
+}
+
+// The column headings scroll with the banners in a short column, so Tab has to
+// bring them into view.
+func TestShortInspectorRevealsFocusedColumnHeading(t *testing.T) {
+	height := memoryShell(t, 4000, 2000, 2).lastBounds("HEX").Dy()
+	ts := memoryShell(t, 1280, 800, 2, withBanners)
+	hex := &ts.shell.regCols.btns[0]
+	ts.focus(&ts.shell.btnRegCopy)
+	ts.router.MoveFocus(key.FocusForward)
+	ts.router.RevealFocus(image.Rect(0, 0, ts.w, ts.h))
+	ts.settle()
+	require.True(t, ts.focused(hex), "Tab goes from Copy to the first heading")
+	ts.assertShown(hex, "HEX", height, "focused heading")
 }
