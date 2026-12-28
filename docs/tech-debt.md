@@ -25,31 +25,24 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## EOL history inlays are drawn as overlays
 
-- **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).
-- **What was done (Milestone 8, Task 3):** gvcode v0.8.2 has no inlay or virtual-text decoration, so the register and flag delta after each stepped line (`← RAX=0x1 ZF=1`) is painted over the editor after `Editor.Layout`. Each inlay starts 16 dp right of the line's last character, found with `TextView.RuneCoords`, and is clipped to the text area.
-- **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay. With more room than that but too little for the whole text, the inlay is cut with `…`, which can fall inside a value. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
-- **Upgrade path:** a native `InlayText` decoration in gvcode, or in the fork that `go.mod` points to.
+- **Where:** `internal/ui/panels/inlays.go` (`paintHistoryInlays`, `placeInlays`, `inlayLabel`), `internal/ui/panels/coverage_gutter.go` (the cached visible paragraphs).
+- **What was done (Milestone 8, Task 3):** gvcode has no inlay or virtual-text decoration, so the register and flag delta after each stepped line (`← RAX=0x1 ZF=1`) is painted over the editor after `Editor.Layout`. Each inlay starts 16 dp right of the line's last character, found with `TextView.RuneCoords`, and is clipped to the text area.
+- **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay. With too little room for the whole text, it ends with `…` after the last entry that fits, which can leave only the arrow. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
+- **Upgrade path:** a native `InlayText` decoration in the fork. Its painter only draws the glyphs of the line, so this needs shaping, scroll width and hit testing of its own.
 
-## The editor is painted twice when the caret moves
+## A GAS character constant without a closing quote gets one
 
-- **Where:** `internal/ui/panels/editor.go` (`layoutEditorText`), `internal/ui/panels/hover.go` (`markOccurrences`).
-- **What was done:** gvcode v0.8.2 paints the background of a decoration over the text, and fills each occurrence of the word at the caret or of the selected text that way, with no switch. A frame that moves the caret is laid out, those fills are removed by their source names, and it is laid out again; only the second is shown. The IDE outlines the occurrences instead.
-- **Ceiling:** such a frame costs two editor layouts, and a gvcode release that renames the sources brings the fills back; `TestOccurrencesAreOutlined` fails then. The tint of a lesson's step line is also painted over its text.
-- **Upgrade path:** backgrounds painted under the text, and a switch for gvcode's own highlights, in gvcode or in the fork that `go.mod` points to.
+- **Where:** `onTextInput` in the gvcode fork; `refreshSyntaxFlavor` in `internal/ui/panels/editor.go`.
+- **What was done:** typing an opening quote adds the closing one, and typing the closing one moves over it.
+- **Ceiling:** GAS also accepts a character constant with only the opening quote (`$'a`). Typing `$'a,` leaves the added quote after the comma, and so does an apostrophe that starts a word in a comment.
+- **Upgrade path:** do not pair `'` for GAS and Clang, or in comments.
 
-## Quotes are not closed automatically
+## Steady caret of single-line fields is an overlay
 
-- **Where:** `internal/ui/panels/shell.go` (`NewShell`).
-- **What was done:** gvcode v0.8.2 adds a closing quote when you type an opening one, but takes the closing quote you type for another opening one, so `'a'` became `'a''`. Quote pairs are switched off; bracket pairs work and stay on.
-- **Ceiling:** you type both quotes yourself.
-- **Upgrade path:** a gvcode release that skips over the quote it added. Then remove `WithQuotePairs(nil)`; `TestTypedQuotesStayBalanced` shows whether it works.
-
-## Steady caret is an overlay
-
-- **Where:** `internal/ui/panels/editor.go` (`paintSteadyCaret`), `internal/ui/components/primitives.go` (`TextField`, `SteadyCaretRect`).
-- **What was done (Milestone 6, Task 3):** neither gvcode nor Gio's `widget.Editor` can turn caret blinking off, because the blink runs on an unexported start time. With `accessibility.reduce_motion` on, a steady caret is painted on top of the blinking one.
-- **Ceiling:** the code editor overlay draws the same rectangle gvcode draws, so it looks identical. Single-line fields draw a rectangle that spans from one text height above the baseline to 0.3 below it and is 2 dp wide, so the steady caret is slightly taller than Gio's. The blinking caret is still painted underneath.
-- **Upgrade path:** a blink option in Gio, and one in gvcode or in the fork that `go.mod` points to.
+- **Where:** `internal/ui/components/primitives.go` (`TextField`, `paintSteadyCaret`, `SteadyCaretRect`).
+- **What was done (Milestone 6, Task 3):** Gio's `widget.Editor` cannot turn caret blinking off, because the blink runs on an unexported start time. With `accessibility.reduce_motion` on, a steady caret is painted on top of the blinking one. The code editor uses the gvcode fork's `WithCaretBlink` instead.
+- **Ceiling:** the steady caret spans from one text height above the baseline to 0.3 below it and is 2 dp wide, so it is slightly taller than Gio's. The blinking caret is still painted underneath.
+- **Upgrade path:** a blink option in Gio.
 
 ## Rename Symbol leaves every changed file as an unsaved tab
 
@@ -312,7 +305,7 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 ## The editor component comes from a fork
 
 - **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
-- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that fix, code folding (`textview/fold.go`, `internal/layout/fold.go`) and two speedups for large files (`RemoveMarker`, `matchingBracketsWithin`). Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
+- **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that fix, code folding (`textview/fold.go`, `internal/layout/fold.go`), speedups for large files (`RemoveMarker`, `matchingBracketsWithin`, `findAll`, `RemoveBySource`, `decorationsMoved`), decoration backgrounds painted under the text, a gutter laid out from the text of the same frame, typed closing quotes that move over the one it added, and the options `WithOccurrenceHighlights`, `WithCaretBlink` and `WithRawQuotes`. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
 - **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
 - **Upgrade path:** send them upstream, and drop the `replace` line once a release has them.
 
@@ -375,10 +368,10 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 
 ## Large files are slow to edit
 
-- **Where:** `layoutEditorText` and `markOccurrences` in `internal/ui/panels`, in calls to gvcode.
-- **What was done:** the gvcode fork removes decorations in one pass, where it took quadratic time, and looks for the brackets around the caret at most 5,000 characters away. Each caret move still reads the whole source for the uses of the word there, once for gvcode's own fills and once for the outlines, and outlines every use in the file.
-- **Ceiling:** a caret move takes about 5 ms per 1,000 lines: 25 ms at 5,000 lines and 0.3 s at 50,000. With the caret on a register used on every line, each frame takes 1 ms at 5,000 lines and 6 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
-- **Upgrade path:** a switch for gvcode's own highlights in the fork, and a faster word search. Outlining only the uses within a screen of the visible lines, and again when scrolling shows one without an outline, was tried and left out: it took about 60 more lines and a check on every frame, and saved 10 to 20% of a caret move (23 to 19 ms at 5,000 lines, 0.27 to 0.21 s at 50,000). It is worth redoing if frames get slow with the caret on a much-used register: at 50,000 lines it cut them from 6 ms to 1.3 ms.
+- **Where:** `markOccurrences` in `internal/ui/panels/hover.go`, `RegisterOccurrences` in `internal/lang/registers.go`.
+- **What was done:** the gvcode fork no longer marks occurrences itself, searches words on the whole text at once, clears decorations in one pass, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. Each caret move still splits the whole source into tokens to find the register there, and outlines every use in the file.
+- **Ceiling:** a caret move on a word used on every line takes about 1 ms per 1,000 lines: 6 ms at 5,000 lines and 50 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
+- **Upgrade path:** keep the tokens of the last `rehighlight` for `RegisterOccurrences`, and outline only the uses near the visible lines.
 
 ## Fold regions are found again on every edit
 

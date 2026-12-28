@@ -131,6 +131,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Import VS Code Theme…** also finds VSCodium themes, the built-in themes of the VS Code and VSCodium Snaps, and themes installed on macOS and Windows.
 - **Move Old Lesson Folders to Trash** in the Command Palette moves the folders of removed or renamed lessons to the trash.
 - Machine-code bytes are shown in included files too, and beside GAS lines longer than 99 characters.
+- Typing an opening quote in the editor also adds the closing one, and typing the closing one moves over it.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -160,6 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The warning about reading `rcx` or `r11` after `syscall` also covers code after a conditional jump, and after a label when the system call is known to return.
 - The size report uses the recorded size of a function (`.size`, or NASM's `global f:function (f.end-f)`), without padding and including the labels inside it.
 - In an x86-64 object file, a relocated operand shows its offset (`.data+0x8`), and both symbols of an instruction with two relocations are listed.
+- Moving the caret in large files is about 6 to 9 times faster, and typing about twice as fast.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -312,3 +314,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replay: the crash banner gives the fault address for `fs:`/`gs:` operands, `bt` with a register bit number and `xlat`, and the right one for a negative absolute address.
 - A short inspector column, as in a small window or at high zoom, keeps a register row in view when flags or stop banners are shown. The registers' header scrolls with the banners when there is no room for it.
 - Screen readers get a lesson paragraph with code or bold text as one piece of text instead of word by word.
+- The tint of a lesson's step line no longer covers its text.
+- With `reduce_motion` on, the code editor's caret no longer blinks underneath the steady one.
+- A register value in an end-of-line history inlay is never cut short.
