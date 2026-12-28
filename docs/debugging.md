@@ -66,7 +66,8 @@ A label needs brackets: `[counter]` is the value stored there. A local label suc
 - After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** or set **Only if** to see later passes.
 - If an address cannot be read, that cell says `unreadable` and the program pauses there.
 - If a column cannot be evaluated, for example because it names something the program does not have, the program pauses once, the tab shows the reason, and the trace is off until the next session.
-- A breakpoint on the program's first instruction still stops it; press Continue to go on.
+- A condition GDB refuses, such as `rcx < 3` for `$rcx < 3`, turns the trace off and the tab shows the reason.
+- A breakpoint or a failed `ASSERT` on the program's first instruction still stops it; press Continue to go on.
 - There is one trace at a time, in a source file. Opened binaries have none.
 
 ## Recording with Rec
@@ -204,7 +205,7 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - The built file and the files it includes, directly or not, are scanned, each once. Includes are looked up as a build does it: in the folder of the main source, in the workspace folder, then in the project's `include_paths` and the `-I` folders of its `extra_asm_flags`. An include written with an absolute path is not scanned. Comments are read when the session starts. Included files are read from disk, as the assembler reads them: save an edited one first, or its new annotations are not seen. Past 16 MiB of included text, further files are not scanned.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
-- An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.
+- An `ASSERT` on the instruction where the session first stops is checked there. A `LOG` there does not print until execution comes back, because the program is already stopped on it; in a libc build, a `LOG` on the first instruction of `main` may print at that first stop.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
 - The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once.
 - A replay refuses to remove a watchpoint while the program runs; it is removed, and leaves the Watches list, at the next stop.

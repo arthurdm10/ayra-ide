@@ -1291,7 +1291,7 @@ func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
 // refuses them ("target is running"), and the caller sends the set again at a
 // stop.
 // Breakpoints with an empty File or a Line below 1 are ignored. Failures are
-// returned joined, one "F:N: <gdb message>" each; the other changes still
+// returned joined, one *BreakpointError each; the other changes still
 // apply. It returns ErrNotActive with no session.
 func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 	s := e.currentSession()
@@ -1299,6 +1299,15 @@ func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 		return ErrNotActive
 	}
 	return s.setBreakpoints(context.Background(), bps)
+}
+
+// BreakpointsAt implements Engine.
+func (e *GDBEngine) BreakpointsAt(addr uint64) []Breakpoint {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return nil
+	}
+	return s.sourceBreakpointsAt(addr)
 }
 
 // breakpointWarning formats joined breakpoint failures as output text with
@@ -1320,7 +1329,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 	}
 	var errs []error
 	fail := func(bp Breakpoint, err error) {
-		errs = append(errs, fmt.Errorf("%s:%d: %w", bp.File, bp.Line, err))
+		errs = append(errs, &BreakpointError{Breakpoint: bp, Err: err})
 	}
 
 	want := make(map[Breakpoint]bool, len(bps))

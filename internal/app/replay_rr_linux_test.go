@@ -361,3 +361,16 @@ again:
 		require.True(t, slices.Equal(got, step.want), "rcx after %s = %v, want %v; status %q", step.action, got, step.want, snap.StatusText)
 	}
 }
+
+// A replay of a libc build is still running to main when the annotations are
+// first sent: the ASSERT there is checked once they are accepted.
+func TestRRReplayAssertAtMain(t *testing.T) {
+	c := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, debug.NewGDBEngine())
+	openLibc(t, c)
+	c.RecordAndReplay(c.Snapshot().ActiveContent, activeTab(c))
+	waitUntil(t, 60*time.Second, "the replay at main", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
+}
