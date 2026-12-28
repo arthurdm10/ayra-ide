@@ -675,7 +675,7 @@ func TestInferredMainMusl(t *testing.T) {
 		args  = "c: 8b 37|48 8d 57 08|4c 8d 05 25 01 00 00|45 31 c9|48 8d 0d 56 ff ff ff|"
 		body  = "|main_: " + opRet + "|f: " + opRet
 		pie   = start + args + "48 8d 3d 8f ff ff ff #0x1036|" + opJmp + " <__libc_start_main@plt>" + body
-		fixed = start + args + "48 c7 c7 1f 10 00 00|" + opJmp + " -> f" + body
+		fixed = start + args + "48 c7 c7 36 10 00 00|" + opJmp + " -> f" + body
 	)
 	with := func(code, old, new string) string {
 		require.Contains(t, code, old)
@@ -686,7 +686,7 @@ func TestInferredMainMusl(t *testing.T) {
 		want string // label, or ""
 	}{
 		"dynamic":                  {pie, "main_"},
-		"static":                   {with(fixed, "1f 10 00 00", "36 10 00 00"), "main_"},
+		"static":                   {fixed, "main_"},
 		"static, other name":       {with(fixed, "-> f", "-> f <start>"), ""},
 		"other callee":             {with(pie, "__libc_start_main", "puts"), ""},
 		"other start":              {with(pie, "48 89 e7", "48 89 e6"), ""},

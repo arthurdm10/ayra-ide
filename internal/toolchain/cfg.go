@@ -514,6 +514,13 @@ func (b *cfgBuilder) relocated(section int32) relocation {
 	}
 	var r relocation
 	name := b.d.Sections[section]
+	// The addresses in section each name stands for: local names can repeat.
+	places := map[string][]uint64{name: {0}}
+	for _, s := range b.info.Symbols {
+		if s.Section == name && (b.mode == 64 || !s.Func && !s.Global) {
+			places[s.Name] = append(places[s.Name], s.Addr)
+		}
+	}
 	for i := range b.d.Insns {
 		in := &b.d.Insns[i]
 		if in.HasTarget || in.Symbol == "" {
@@ -528,17 +535,7 @@ func (b *cfgBuilder) relocated(section int32) relocation {
 			symbol = in.Symbol[:at[0]]
 			offset, err = strconv.ParseInt(in.Symbol[at[0]:], 0, 64)
 		}
-		// Local names can repeat, so each place the name stands for counts.
-		var bases []uint64
-		if symbol == name {
-			bases = append(bases, 0)
-		}
-		for _, s := range b.info.Symbols {
-			if s.Name == symbol && s.Section == name && (b.mode == 64 || !s.Func && !s.Global) {
-				bases = append(bases, s.Addr)
-			}
-		}
-		for _, base := range bases {
+		for _, base := range places[symbol] {
 			j, ok := b.at(base+uint64(offset), section)
 			if b.mode != 64 || err != nil || !ok {
 				r.anywhere = true
