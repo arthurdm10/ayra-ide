@@ -1,11 +1,7 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package workspace
 
-import "os"
+import "errors"
 
-// renameNoReplace is a plain os.Rename here: it replaces a file at newPath, so
-// the caller must have checked that the name is free.
-func renameNoReplace(oldPath, newPath string) error {
-	return os.Rename(oldPath, newPath)
-}
+func renameExclusive(_, _ string) error { return errors.ErrUnsupported }

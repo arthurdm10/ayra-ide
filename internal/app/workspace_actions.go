@@ -651,8 +651,19 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 // open tab metadata in place, moves the file's breakpoints, debug-session, and
 // diagnostic references to the new name, bumps DocVersion, persists session
 // state, and logs the rename. The paths in .ayra.json and the include lines of
-// the sources follow as in RenameEntry. Call it off the frame loop.
+// the sources follow as in RenameEntry. Call it off the frame loop, as soon as
+// the user has chosen newRel: a file that is there by now is replaced, since the
+// file dialog has asked, and one that appears later is workspace.ErrExists.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
+	openRoot, err := c.openRoot()
+	if err != nil {
+		return err
+	}
+	replace := false
+	if abs, _, err := workspace.SafeJoin(openRoot, newRel); err == nil {
+		_, err = os.Lstat(abs)
+		replace = err == nil
+	}
 	includes := c.includesBeforeMove()
 	c.mu.Lock()
 	if c.closed {
@@ -661,7 +672,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	}
 	root := c.ws.Root()
 	_, oldID, _ := workspace.SafeJoin(root, oldRel)
-	doc, err := c.ws.RenameFile(oldRel, newRel)
+	doc, err := c.ws.RenameFile(oldRel, newRel, replace)
 	if err != nil {
 		c.mu.Unlock()
 		return err

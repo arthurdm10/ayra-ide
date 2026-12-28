@@ -160,16 +160,16 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 
 	// Rename refuses to lose another tab's edits, and traversal.
 	m.UpdateContent("src/existing.s", "edited\n")
-	_, err = m.RenameFile("src/helper.s", "src/existing.s")
+	_, err = m.RenameFile("src/helper.s", "src/existing.s", true)
 	require.ErrorIs(t, err, workspace.ErrUnsavedTarget, "RenameFile onto a dirty tab")
 	m.UpdateContent("src/existing.s", "nop\n")
-	_, err = m.RenameFile("src/helper.s", "../outside.s")
+	_, err = m.RenameFile("src/helper.s", "../outside.s", false)
 	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "RenameFile traversal dst: got %v, want ErrPathOutsideRoot", err)
-	_, err = m.RenameFile("../outside.s", "src/math.s")
+	_, err = m.RenameFile("../outside.s", "src/math.s", false)
 	require.ErrorIs(t, err, workspace.ErrPathOutsideRoot, "RenameFile traversal src: got %v, want ErrPathOutsideRoot", err)
 
 	// Rename src/helper.s -> src/math.s preserves unsaved edits and Dirty: true.
-	renamed, err := m.RenameFile("src/helper.s", "src/math.s")
+	renamed, err := m.RenameFile("src/helper.s", "src/math.s", false)
 	require.NoError(t, err, "RenameFile")
 	evalRoot, _ := filepath.EvalSymlinks(root)
 	wantAbs := filepath.Join(evalRoot, "src", "math.s")
@@ -192,19 +192,19 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 
 	// Same-path rename is a clean no-op without forcing active tab focus.
 	m.SetActive("src/existing.s")
-	sameDoc, err := m.RenameFile("src/math.s", "./src/math.s")
+	sameDoc, err := m.RenameFile("src/math.s", "./src/math.s", false)
 	require.NoError(t, err, "same-path RenameFile")
 	require.Equal(t, "src/math.s", sameDoc.ID, "unexpected same-path rename result: %+v", sameDoc)
 	require.True(t, sameDoc.Dirty, "unexpected same-path rename result: %+v", sameDoc)
 	require.Equal(t, "src/existing.s", m.ActiveID(), "same-path RenameFile changed activeID")
-	_, err = m.RenameFile("does-not-exist.s", "./does-not-exist.s")
+	_, err = m.RenameFile("does-not-exist.s", "./does-not-exist.s", false)
 	require.ErrorIs(t, err, os.ErrNotExist, "same-path RenameFile on missing file: got %v, want os.ErrNotExist", err)
 
 	// Rename an unopened file moves it on disk and returns metadata without auto-opening a tab.
 	unopenedPath := filepath.Join(root, "notes.s")
 	require.NoError(t, os.WriteFile(unopenedPath, []byte("; notes\n"), 0o644), "write notes.s")
 	tabsBefore := len(m.Tabs())
-	movedUnopened, err := m.RenameFile("notes.s", "docs/notes.s")
+	movedUnopened, err := m.RenameFile("notes.s", "docs/notes.s", false)
 	require.NoError(t, err, "RenameFile unopened")
 	wantMovedAbs := filepath.Join(evalRoot, "docs", "notes.s")
 	require.Equal(t, "docs/notes.s", movedUnopened.ID, "unexpected unopened rename metadata")
@@ -221,7 +221,7 @@ func TestManagerCreateAndRenameFile(t *testing.T) {
 	_, err = m.CreateFile("stale.s", "old\n")
 	require.NoError(t, err, "CreateFile stale.s")
 	require.NoError(t, os.Remove(filepath.Join(root, "stale.s")), "remove stale.s externally")
-	_, err = m.RenameFile("docs/notes.s", "stale.s")
+	_, err = m.RenameFile("docs/notes.s", "stale.s", false)
 	require.NoError(t, err, "RenameFile onto stale tab ID")
 	_, ok = m.DocumentByID("stale.s")
 	require.False(t, ok, "expected stale destination tab to be closed on unopened rename")
@@ -413,7 +413,7 @@ func TestManagerDefensiveCopiesAndSecurityGuards(t *testing.T) {
 	require.True(t, treeContainsRel(m.Tree(), "added.s"), "expected RefreshTree to include added.s")
 
 	// RenameFile rejects non-regular sources (directory).
-	_, err = m.RenameFile("sub", "sub2")
+	_, err = m.RenameFile("sub", "sub2", false)
 	require.Error(t, err, "RenameFile should reject directory source")
 
 	// Open and save preserves existing file mode, and re-checks SafeJoin before save.
@@ -492,7 +492,7 @@ func TestManagerReplacesChosenFile(t *testing.T) {
 	for name, replace := range map[string]func(*workspace.Manager) (workspace.Document, error){
 		"create":  func(m *workspace.Manager) (workspace.Document, error) { return m.CreateFile("old.s", "new\n") },
 		"save as": func(m *workspace.Manager) (workspace.Document, error) { return m.SaveAs("src.s", "old.s") },
-		"rename":  func(m *workspace.Manager) (workspace.Document, error) { return m.RenameFile("src.s", "old.s") },
+		"rename":  func(m *workspace.Manager) (workspace.Document, error) { return m.RenameFile("src.s", "old.s", true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := workspace.NewManager()

@@ -440,9 +440,10 @@ func (m *Manager) CreateFile(relPath, content string) (Document, error) {
 // preserving unsaved edits and its Dirty state (and keeping it active if it
 // was active). If oldRel was not open, RenameFile closes any stale tab
 // occupying newRel and returns metadata for the renamed file without opening
-// a new tab. It replaces an existing destination, as CreateFile does, and
-// refuses to cross outside the workspace root (ErrPathOutsideRoot).
-func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
+// a new tab. An existing destination is replaced only with replace, which says
+// that the user agreed to it, and is ErrExists otherwise. RenameFile refuses to
+// cross outside the workspace root (ErrPathOutsideRoot).
+func (m *Manager) RenameFile(oldRel, newRel string, replace bool) (Document, error) {
 	if m.root == "" {
 		return Document{}, ErrNoWorkspace
 	}
@@ -483,7 +484,16 @@ func (m *Manager) RenameFile(oldRel, newRel string) (Document, error) {
 	if err := os.MkdirAll(filepath.Dir(newAbs), 0o755); err != nil {
 		return Document{}, fmt.Errorf("create parent directories for %q: %w", newClean, err)
 	}
-	if err := os.Rename(oldAbs, newAbs); err != nil {
+	rename := os.Rename
+	if !replace {
+		if _, err := os.Lstat(newAbs); err == nil {
+			return Document{}, fmt.Errorf("%q %w", newClean, ErrExists)
+		}
+		rename = renameNoReplace
+	}
+	if err := rename(oldAbs, newAbs); !replace && errors.Is(err, os.ErrExist) {
+		return Document{}, fmt.Errorf("%q %w", newClean, ErrExists)
+	} else if err != nil {
 		return Document{}, fmt.Errorf("rename %q to %q: %w", oldClean, newClean, err)
 	}
 
