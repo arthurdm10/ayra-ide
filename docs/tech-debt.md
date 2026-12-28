@@ -101,10 +101,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## A restarted replay can miss a changed input
 
-- **Where:** `stampIncbins` in `internal/app/replay.go`.
-- **What was done:** the files `incbin` lines name are compared by size and modification time. A name that cannot be read from the line, or an include by absolute path, records again on every restart.
-- **Ceiling:** a write that keeps the size and restores the modification time goes unnoticed. So does a directive whose keyword is itself built by a macro, and `incbin` lines in the bundled include files are not looked at.
-- **Upgrade path:** hash the contents, or take the list of files read from the assembler.
+- **Where:** `stampIncbins` and `stampFile` in `internal/app/replay.go`.
+- **What was done:** the files `incbin` lines name are compared by size, modification time and a hash of their contents, up to 256 MiB in total. Every restart records again when they are larger, when one cannot be read or is not a regular file, when a name cannot be read from the line, or when an include is by absolute path.
+- **Ceiling:** a directive whose keyword is itself built by a macro goes unnoticed. So does a file that is changed only while the build reads it and then put back with its old time.
+- **Upgrade path:** take the list of files read from the assembler.
 
 ## Some replay crashes have no fault address
 
