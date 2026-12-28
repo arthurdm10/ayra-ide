@@ -19,6 +19,10 @@ import (
 // explainStackSlots is how much of the stack a prompt carries.
 const explainStackSlots = 8
 
+// editorLineBreaks turns a file's text into the text the editor shows, which
+// offsets refer to. A tab keeps the file's own line breaks until its first edit.
+var editorLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 // ExplainPhase is a step of the Explain with AI dialog.
 type ExplainPhase uint8
 
@@ -88,47 +92,47 @@ func (c *Controller) explainOffLocked() string {
 }
 
 // PrepareExplain opens the preview of a prompt about the lines of docID that
-// the rune range touches, replacing an earlier request. It sends nothing. When
-// it cannot, it says why in the status bar and leaves an open dialog as it is.
+// the rune range touches, replacing an earlier request. The offsets count each
+// line break as one rune, as the editor does, also in a CRLF file. It sends
+// nothing. When it cannot open the preview, it says why in the status bar and
+// leaves an open dialog as it is.
 func (c *Controller) PrepareExplain(docID string, startRune, endRune int) {
 	snap := c.Snapshot()
 
 	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
-	}
-	if refusal := c.prepareExplainLocked(snap, docID, startRune, endRune); refusal != "" {
-		c.statusKind, c.statusText = statusWarn, refusal
-	}
+	refusal := c.explainOffLocked()
+	doc, _ := c.ws.DocumentByID(docID) // a missing one has nothing to explain
+	gen := c.explainGen
 	c.mu.Unlock()
-	c.notify()
+
+	// Without the lock: a large selection takes a while.
+	var st *ExplainState
+	var req explainRequest
+	if refusal == "" {
+		st, req, refusal = newExplain(snap, doc, startRune, endRune)
+	}
+	c.openExplain(gen, doc, st, req, refusal)
 }
 
-func (c *Controller) prepareExplainLocked(snap StateSnapshot, docID string, startRune, endRune int) (refusal string) {
-	if off := c.explainOffLocked(); off != "" {
-		return off
-	}
-	cfg := c.cfg.AI
+// newExplain builds the preview of a prompt about doc, or says why it cannot.
+func newExplain(snap StateSnapshot, doc workspace.Document, startRune, endRune int) (st *ExplainState, req explainRequest, refusal string) {
+	cfg := snap.Config.AI
 	if cfg.Provider == config.AIProviderHTTP && cfg.Model == "" {
-		return "AI Explain has no model. Set one in Settings."
+		return nil, req, "AI Explain has no model. Set one in Settings."
 	}
-	doc, ok := c.ws.DocumentByID(docID)
-	if !ok {
-		return "Nothing to explain."
-	}
-	source, firstLine := explainLines(doc.Content, startRune, endRune)
+	text := editorLineBreaks.Replace(doc.Content)
+	source, firstLine := explainLines(text, startRune, endRune)
 	if strings.TrimSpace(source) == "" {
-		return "Nothing to explain."
+		return nil, req, "Nothing to explain."
 	}
 	if strings.Count(source, "\n") >= ai.MaxSourceLines || len(source) > ai.MaxSourceBytes {
-		return fmt.Sprintf("Select at most %d lines to explain.", ai.MaxSourceLines)
+		return nil, req, fmt.Sprintf("Select at most %d lines to explain.", ai.MaxSourceLines)
 	}
 
-	assembler := string(c.currentAssemblerLocked())
+	assembler := string(snap.Assembler)
 	g := ai.Grounding{
 		Assembler: assembler,
-		Syntax:    lang.DetectSyntaxFlavor(doc.Content, assembler),
+		Syntax:    lang.DetectSyntaxFlavor(text, assembler),
 		File:      doc.Title,
 		FirstLine: firstLine,
 		Source:    source,
@@ -137,17 +141,40 @@ func (c *Controller) prepareExplainLocked(snap StateSnapshot, docID string, star
 		g.State = explainDebugState(snap)
 	}
 
-	st := &ExplainState{Phase: ExplainPreview, Prompt: ai.BuildPrompt(g)}
-	req := explainRequest{provider: cfg.Provider, source: source, assembler: assembler}
+	st = &ExplainState{Phase: ExplainPreview, Prompt: ai.BuildPrompt(g)}
+	req = explainRequest{provider: cfg.Provider, source: source, assembler: assembler}
 	if cli, ok := ai.LookupCLI(cfg.Provider); ok {
 		st.Dest, st.Note = cli.Name, cli.Note
 	} else {
 		req.endpoint = ai.Endpoint{BaseURL: cfg.BaseURL, Model: cfg.Model}
 		st.Dest, st.Local, st.Model = req.endpoint.Host(), req.endpoint.Local(), cfg.Model
 	}
-	c.dropExplainLocked()
-	c.explain, c.explainReq = st, req
-	return ""
+	return st, req, ""
+}
+
+// openExplain shows the preview st, or the refusal. It does neither when the
+// dialog was closed or restarted since generation gen, and refuses when AI
+// Explain was turned off or doc changed while the prompt was built.
+func (c *Controller) openExplain(gen uint64, doc workspace.Document, st *ExplainState, req explainRequest, refusal string) {
+	c.mu.Lock()
+	if c.closed || c.explainGen != gen {
+		c.mu.Unlock()
+		return
+	}
+	if refusal == "" {
+		refusal = c.explainOffLocked()
+	}
+	if now, ok := c.ws.DocumentByID(doc.ID); refusal == "" && (!ok || now.Content != doc.Content) {
+		refusal = "Nothing to explain."
+	}
+	if refusal == "" {
+		c.dropExplainLocked()
+		c.explain, c.explainReq = st, req
+	} else {
+		c.statusKind, c.statusText = statusWarn, refusal
+	}
+	c.mu.Unlock()
+	c.notify()
 }
 
 // explainLines returns the whole lines a rune range touches and the 1-based

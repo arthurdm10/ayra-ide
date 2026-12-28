@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -499,4 +501,69 @@ func TestExplainAILockAllocs(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), nil, nil)
 	project := workspace.ProjectConfig{DisableAI: true}
 	assert.Zero(t, testing.AllocsPerRun(100, func() { _ = ctrl.aiLockLocked(project) }))
+}
+
+// The editor shows "\n" for every line break, so its offsets are not those of
+// the file.
+func TestExplainFileLineBreaks(t *testing.T) {
+	for name, eol := range map[string]string{"CRLF": "\r\n", "CR": "\r", "LF": "\n"} {
+		for _, first := range []string{"nop", "# ééé 日本語"} {
+			t.Run(name+" "+first, func(t *testing.T) {
+				var file, shown strings.Builder
+				file.WriteString(first + eol)
+				shown.WriteString(first + "\n")
+				for i := 2; i <= 60; i++ {
+					fmt.Fprintf(&file, "mov rax, %d%s", i, eol)
+					fmt.Fprintf(&shown, "mov rax, %d\n", i)
+				}
+				dir := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(file.String()), 0o644))
+				ctrl, _, _ := explainFixture(t, "", nil)
+				waitForWorkspaceOpen(t, ctrl, dir)
+				require.NoError(t, ctrl.OpenFile("main.s"))
+				require.Equal(t, file.String(), ctrl.Snapshot().ActiveContent, "the tab keeps the file's line breaks")
+
+				before, _, found := strings.Cut(shown.String(), "mov rax, 50")
+				require.True(t, found)
+				start := utf8.RuneCountInString(before)
+				ctrl.PrepareExplain(activeTab(ctrl), start, start+len("mov rax, 50\nmov"))
+				p := requirePreview(t, ctrl).Prompt
+				assert.Contains(t, p, "File: main.s, lines 50-51\n")
+				assert.Contains(t, p, "asm\nmov rax, 50\nmov rax, 51\n```")
+			})
+		}
+	}
+}
+
+// What changes while the prompt is built, without the lock, still counts.
+func TestExplainRechecksBeforePreview(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(c *Controller, tab string)
+		want   string // status; "" when the preview is dropped silently
+	}{
+		{"locked", func(c *Controller, _ string) { c.SetAIPolicy(ai.Policy{Locked: true}) }, "AYRA_AI"},
+		{"edited", func(c *Controller, tab string) { c.UpdateTabContent(tab, "ret") }, "Nothing to explain"},
+		{"closed", func(c *Controller, _ string) { c.CloseExplain() }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl, tab, _ := explainFixture(t, "nop", nil)
+			doc, ok := ctrl.ws.DocumentByID(tab)
+			require.True(t, ok)
+			gen := ctrl.explainGen
+			st, req, refusal := newExplain(ctrl.Snapshot(), doc, 0, 0)
+			require.Empty(t, refusal)
+
+			tt.change(ctrl, tab)
+			ctrl.openExplain(gen, doc, st, req, refusal)
+			s := ctrl.Snapshot()
+			assert.Nil(t, s.Explain)
+			if tt.want == "" {
+				assert.NotEqual(t, statusWarn, s.StatusKind)
+			} else {
+				assert.Contains(t, s.StatusText, tt.want)
+			}
+		})
+	}
 }

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -56,6 +58,18 @@ func TestExplainThroughCLI(t *testing.T) {
 	assert.True(t, strings.HasPrefix(msg, "Claude Code is not installed"), msg)
 }
 
+// processEnded also takes a zombie as ended: an orphan stays one until PID 1
+// reaps it, which the PID 1 of a container may never do.
+func processEnded(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
+	}
+	// The state follows the command name, which is in parentheses.
+	_, state, _ := strings.CutLast(string(stat), ") ")
+	return strings.HasPrefix(state, "Z")
+}
+
 // The CLI has its own process group, so closing the IDE has to end it.
 func TestControllerCloseEndsExplainCLI(t *testing.T) {
 	ctrl, tab, dir, _ := explainCLIFixture(t, "sleep 300 &\necho $! > DIR/child\necho $$ > DIR/parent\nwait", ":/usr/bin:/bin")
@@ -80,8 +94,7 @@ func TestControllerCloseEndsExplainCLI(t *testing.T) {
 
 	ctrl.Close()
 	assert.ErrorIs(t, syscall.Kill(pids["parent"], 0), syscall.ESRCH, "Close must wait for the CLI")
-	// Init reaps the orphaned child on its own schedule.
 	waitUntil(t, 5*time.Second, "the child to end", func() bool {
-		return syscall.Kill(pids["child"], 0) == syscall.ESRCH
+		return processEnded(pids["child"])
 	})
 }

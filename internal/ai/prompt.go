@@ -83,11 +83,15 @@ func BuildPrompt(g Grounding) string {
 // never its DocURL or anything behind it.
 func promptReference(g Grounding) string {
 	var refs, seen []string
+	runes := []rune(g.Source)
 	for _, tok := range lang.TokenizeX86(g.Source, g.Assembler) {
 		if tok.Kind != lang.TokenMnemonic && tok.Kind != lang.TokenUnusualMnemonic {
 			continue
 		}
-		doc, ok := lang.HoverAt(g.Source, tok.Start, g.Syntax, g.Assembler, nil, nil)
+		// The word alone: HoverAt analyzes all the text it is given, and the
+		// summary of an instruction does not depend on the code around it.
+		word := string(runes[tok.Start:tok.End])
+		doc, ok := lang.HoverAt(word, 0, g.Syntax, g.Assembler, nil, nil)
 		if !ok || slices.Contains(seen, doc.Title) {
 			continue
 		}
