@@ -91,6 +91,23 @@ func (h *stopHistory) push(e StopHistoryEntry) {
 	h.buf = append(h.buf, e)
 }
 
+// retarget moves the stops of oldID to newID. As with breakpoints, they replace
+// those held under newID, which stay in the history without a document.
+func (h *stopHistory) retarget(oldID, newID string) {
+	if !slices.ContainsFunc(h.buf, func(e StopHistoryEntry) bool { return e.DocID == oldID }) {
+		return
+	}
+	h.buf = slices.Clone(h.buf) // snapshots still read the old one
+	for i := range h.buf {
+		switch e := &h.buf[i]; e.DocID {
+		case oldID:
+			e.DocID = newID
+		case newID:
+			e.DocID = ""
+		}
+	}
+}
+
 // entries returns the buffered stops oldest first without copying: entries are
 // immutable once pushed (push deep-copies the snapshot), append only writes past
 // the returned length, and a full ring is replaced rather than shifted, so the
