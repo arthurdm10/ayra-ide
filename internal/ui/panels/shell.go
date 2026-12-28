@@ -217,6 +217,7 @@ type Shell struct {
 	regValRows    []widget.Clickable
 	regEditBtns   []widget.Clickable
 	regCols       regColumns
+	regSplit      regSplit
 	regEditIdx    int
 	regEditName   string
 	regEditInput  widget.Editor

@@ -21,6 +21,7 @@ The **Memory** tab marks what changed since the previous stop: a `*` after the a
 Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 
 - **Registers and flags:** click the pencil beside a general-purpose register, type a hex or decimal value and press `Enter`. Click a flag to flip it. `rip` changes only through **Set Next Instruction**.
+- **Short windows and high zoom:** when a register row with its previous value does not fit, the registers show one value column. Click another column heading to show that one. If that is still not enough, the registers take more of the inspector, down to the tabs below. Focus or click the lower pane (`Ctrl+F6`) and it takes the room instead, until the registers get the focus again. Once you drag the divider, it stays where you put it. Where a row is taller than its pane, the arrow keys move through it in parts.
 - **SIMD tab:** click a lane, type a value in the format the `Lane:` button shows and press `Enter`.
 - **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex. When the pane is too short for all the controls, they take the height of one row: scroll over them, or press `Tab`, to reach the grouping and **Write** rows.
 - **Watch tab:** stops the program when memory is accessed. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
