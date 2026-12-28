@@ -82,7 +82,7 @@ Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call o
 
 ### How functions are found
 
-A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped dynamically linked x86-64 program, `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
+A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped program built with glibc, statically linked or not, `main` is inferred from the address the startup code passes to `__libc_start_main` (not in a dynamically linked 32-bit PIE program); it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
 
 ### Switch tables
 

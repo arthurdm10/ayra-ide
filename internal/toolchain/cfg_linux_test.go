@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
 	return 0;
 }
 `
-	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}} {
+	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}, "static": {"-O2", "-static"}, "static pie": {"-O2", "-static-pie"}} {
 		t.Run(name, func(t *testing.T) {
 			exe, stripped := buildC(t, "gcc", src, flags...)
 			want := lookup(t, readELF(t, exe), "main").Addr
