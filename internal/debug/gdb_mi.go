@@ -909,6 +909,8 @@ func (e *GDBEngine) Continue() error {
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
+// A plain stepi or nexti is StepInstruction or NextInstruction. In an rr replay
+// it refuses what replayRefusal does.
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -921,8 +923,25 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
 	}
+	if s.replay {
+		s.gatherMu.Lock()
+		names := s.regNames
+		s.gatherMu.Unlock()
+		isRegister := func(name string) bool { return slices.Contains(names, name) }
+		if err := replayRefusal(trimmed, s.atReplayEnd(), isRegister); err != nil {
+			return err
+		}
+	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
+	}
+	// Typed steps run like the buttons, which keep a pushf or popf from leaving
+	// the trap flag set. A counted step stays with GDB.
+	switch trimmed {
+	case "stepi", "si":
+		return e.StepInstruction()
+	case "nexti", "ni":
+		return e.NextInstruction()
 	}
 	if !s.running.Load() {
 		s.clearRecordStop()
@@ -2050,7 +2069,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
-		snap.Crash = replayCrash(snap.Signal, currentInsn) // never $_siginfo here
+		snap.Crash = replayCrash(&snap) // never $_siginfo here
 	} else if isFatalSignal(snap.Signal) {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {

@@ -408,9 +408,9 @@ func TestRRReplayCrash(t *testing.T) {
 	require.Equal(t, line, fault.Line, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
 	require.NotNil(t, fault.Crash, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
 	require.False(t, fault.Record.AtHistoryEnd, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
-	require.Zero(t, fault.Crash.FaultAddr)
-	require.Equal(t, 0, fault.Crash.Code)
-	require.Contains(t, fault.Crash.Summary, "does not report the fault address")
+	require.Equal(t, uint64(0x10), fault.Crash.FaultAddr)
+	require.Equal(t, segvMapErr, fault.Crash.Code)
+	require.Equal(t, "Null pointer dereference at 0x10", fault.Crash.Summary)
 	// Ruling 14: the first reverse step answers with the same fault.
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
 	require.Equal(t, fault.RIP, snap.RIP, "first reverse step")
@@ -696,4 +696,22 @@ func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 	wantRRStart(t, snap, entry)
 	err = typed()
 	require.ErrorIs(t, err, ErrNoHistory, "typed at the start = %v, want ErrNoHistory", err)
+}
+
+func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
+	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.ErrorIs(t, eng.EvalConsole("set $rbx = 5"), ErrReplayReadOnly)
+	require.ErrorIs(t, eng.EvalConsole("print $_siginfo"), errReplaySiginfo)
+	require.NoError(t, eng.EvalConsole("set $mine = $rip"))
+	waitEvent(t, ch, EventStopped, rrTimeout)
+	require.NoError(t, eng.EvalConsole("set print pretty on"))
+	waitEvent(t, ch, EventStopped, rrTimeout)
+	rrDo(t, ch, eng.StepInstruction)
+	rrDo(t, ch, eng.ReverseStepInstruction) // still works
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason)
+	for _, cmd := range []string{"stepi", "si 3", "continue"} {
+		require.ErrorIs(t, eng.EvalConsole(cmd), ErrReplayEnd, "%q", cmd)
+	}
+	rrDo(t, ch, func() error { return eng.EvalConsole("reverse-stepi") })
 }

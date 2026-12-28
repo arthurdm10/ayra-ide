@@ -205,3 +205,18 @@ func TestGDBRecordOverPushfqKeepsHistory(t *testing.T) {
 		require.Equal(t, rips[i], stepWait(t, ch, eng.ReverseStepInstruction).RIP, "step back %d", 3-i)
 	}
 }
+
+func TestGDBConsoleStepsDoNotLeaveTheTrapFlag(t *testing.T) {
+	for _, cmd := range []string{"stepi", "si", "nexti", "ni"} {
+		t.Run(cmd, func(t *testing.T) {
+			t.Parallel()
+			eng, br := gdbFixture(t, recordExitProgram(flagPrograms["pushfq"]))
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+			for i := range 5 {
+				snap := stepWait(t, ch, func() error { return eng.EvalConsole(cmd) })
+				require.Empty(t, snap.Signal, "step %d", i+1)
+				assert.False(t, trapFlag(t, eng), "the trap flag is set after step %d", i+1)
+			}
+		})
+	}
+}

@@ -2107,11 +2107,11 @@ _start:
 	require.Empty(t, atStart.PreviousInsn, "reverse continue = previous %q record %+v, want empty previous at history start", atStart.PreviousInsn, atStart.Record)
 	require.True(t, atStart.Record.AtHistoryStart, "reverse continue = previous %q record %+v, want empty previous at history start", atStart.PreviousInsn, atStart.Record)
 
-	// A console-driven forward step is not a tracked exec, yet it must still
-	// lift the history-start guard and must not be attributed to one insn.
+	// A console-driven forward step runs like Step: it lifts the history-start
+	// guard and owns its flag delta.
 	console := stepWait(t, ch, func() error { return eng.EvalConsole("stepi") })
-	require.Empty(t, console.PreviousInsn, "console stepi = previous %q record %+v, want empty previous and a lifted history-start guard", console.PreviousInsn, console.Record)
-	require.False(t, console.Record.AtHistoryStart, "console stepi = previous %q record %+v, want empty previous and a lifted history-start guard", console.PreviousInsn, console.Record)
+	require.Contains(t, console.PreviousInsn, "mov", "console stepi = previous %q record %+v", console.PreviousInsn, console.Record)
+	require.False(t, console.Record.AtHistoryStart, "console stepi = previous %q record %+v, want a lifted history-start guard", console.PreviousInsn, console.Record)
 	stepWait(t, ch, eng.ReverseStepInstruction) // fails with ErrNoHistory while the guard is stale
 
 	// A manual flag edit after a single step must not blame the unexecuted
