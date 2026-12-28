@@ -227,37 +227,30 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 ## Control-flow graphs read only some switch tables
 
 - **Where:** `internal/toolchain/cfg_switch.go`.
-- **What was done:** `cmp reg,N; ja` followed by gcc's absolute (non-PIE) or relative (PIE) x86-64 table jump gets an edge per case. The cases of any other indirect jump are shown detached.
-- **Ceiling:** not read: object files, 32-bit code, a bound from `and` or a narrow type, a table address set up before the check (gcc hoists it out of loops in PIE code), and any table with a case in the `.cold` part. A function without a known extent reads none. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide.
-- **Upgrade path:** carry the table address across blocks, and accept `and` as a bound and `.cold` targets.
+- **What was done:** values are followed back along the only way to an indirect jump. A table is read when a compare and an unsigned jump bound its index, also through memory, copies and a table address set before a loop.
+- **Ceiling:** not read: object files, 32-bit position-independent code, a function without a known extent (hand-written code without `.size`), a `.cold` case in a stripped file, a table address kept on the stack, and an index bounded only by a mask or its type. The last is on purpose: with an unreachable default, gcc and clang make the table shorter than the mask allows, and reading on gave wrong edges. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide, and a block with more cases than columns has edges that share a column.
+- **Upgrade path:** read the relocations of object files, and take the extent of hand-written functions from the next function start.
 
 ## The control-flow graph layout is basic
 
 - **Where:** `internal/toolchain/cfg_layout.go`.
-- **What was done (Milestone 14):** four ordering sweeps, centered layers, one port per outgoing edge and one rows-and-lanes pass, with no graph library.
-- **Ceiling:** edges cross more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall. Below 100% zoom the title can cover the selected line, and the `via indirect jump` marks of narrow side-by-side blocks overlap.
-- **Upgrade path:** more sweeps with a crossing count, and coordinates that straighten long edges (Brandes and Köpf).
-
-## A control-flow graph stops at 500 blocks
-
-- **Where:** `maxCFGBlocks` in `internal/toolchain/cfg.go`.
-- **What was done (Milestone 14):** the walk stops at the limit and the graph is marked `partial`; past it, a graph is rooted at the selected instruction.
-- **Ceiling:** a larger function is never seen whole.
-- **Upgrade path:** raise the limit once the layout and its drawing are measured on such functions, or collapse regions.
+- **What was done:** eight ordering sweeps of which the one with the fewest crossings is kept, centered layers, one port per outgoing edge and one rows-and-lanes pass, with no graph library.
+- **Ceiling:** long edges bend more than they must; vertical segments of different edges can coincide; all lanes are right of the widest layer, far from narrow ones; a graph with many edges in one gap grows tall. Below 100% zoom the title can cover the selected line, and the `via indirect jump` marks of narrow side-by-side blocks overlap.
+- **Upgrade path:** coordinates that straighten long edges (Brandes and Köpf). More sweeps do not pay: fifty leave 3% fewer crossings than eight.
 
 ## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue`, `onlyReadsEAX` and `cfgPass.arrive` in `internal/toolchain/cfg.go`.
+- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `entersUnseen` in `internal/toolchain/cfg.go`.
 - **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists.
-- **Ceiling:** one unresolved indirect jump, a partial graph or a root that is no function start keeps it inside each block. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). In an object file, a jump into the function from another section through a relocation is not seen. `endbr64` drops it on purpose: an indirect jump may land there with another value.
-- **Upgrade path:** add to `onlyReadsEAX` what real programs need, and read relocated jumps into the function.
+- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph, a root that is no function start, or an object file with a relocated call or jump that names the function's section keeps it inside each block. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
+- **Upgrade path:** on x86-64, use the offset that `Insn.Symbol` keeps, so that only the block jumped to loses its value. Add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
 
-## `main` is inferred for one kind of program
+## `main` is inferred for glibc programs only
 
 - **Where:** `InferredMain` in `internal/toolchain/cfg.go`.
-- **What was done (Milestone 14):** `main` is read from the argument the startup code passes to `__libc_start_main`.
-- **Ceiling:** dynamically linked x86-64 programs only; a statically linked or 32-bit stripped program has no `main`.
-- **Upgrade path:** recognize the static call to `__libc_start_main` and the 32-bit push of the argument.
+- **What was done:** `main` is read from the argument the startup code passes to `__libc_start_main`. In a stripped static program, where that has no name, glibc's `_start` is recognized by what it does.
+- **Ceiling:** glibc on x86 only. A dynamically linked 32-bit PIE reads the argument from its GOT and has no `main`. musl, which was not tested, calls `__libc_start_main` from a second function, which is not followed.
+- **Upgrade path:** read the GOT entry from the file, and follow musl's `_start_c`.
 
 ## Symbol names stop at 64 MiB per table
 

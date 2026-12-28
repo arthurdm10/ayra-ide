@@ -132,6 +132,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Move Old Lesson Folders to Trash** in the Command Palette moves the folders of removed or renamed lessons to the trash.
 - Machine-code bytes are shown in included files too, and beside GAS lines longer than 99 characters.
 - Typing an opening quote in the editor also adds the closing one, and typing the closing one moves over it.
+- `main` is inferred in stripped statically linked programs and in most 32-bit ones.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -162,6 +163,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The size report uses the recorded size of a function (`.size`, or NASM's `global f:function (f.end-f)`), without padding and including the labels inside it.
 - In an x86-64 object file, a relocated operand shows its offset (`.data+0x8`), and both symbols of an instruction with two relocations are listed.
 - Moving the caret in large files is about 6 to 9 times faster, and typing about twice as fast.
+- The control-flow graph shows functions of up to 5,000 blocks (was 500), with fewer crossing edges.
+- Many more `switch` tables get an edge per case: those of clang, of unoptimized code, of loops in PIE programs, of 32-bit programs, and with cases in the `.cold` part.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -317,3 +320,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The tint of a lesson's step line no longer covers its text.
 - With `reduce_motion` on, the code editor's caret no longer blinks underneath the steady one.
 - A register value in an end-of-line history inlay is never cut short.
+- In an object file, the graph no longer says `exits the program` when a jump from another section may bring another system call number.
