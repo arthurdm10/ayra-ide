@@ -332,6 +332,63 @@ func TestControlFlowExitSyscall(t *testing.T) {
 	checkDump(t, early.graph(t, 0), "0-0 1-1 2-3[returns] | 0>2T 0>1N 1>2N")
 }
 
+// The number set in an earlier block counts only when every way to the system
+// call brings it.
+func TestControlFlowExitAcrossBlocks(t *testing.T) {
+	const (
+		exits, falls = "exits the program", "returns"
+		xor          = "31 c0"
+		call         = opCall + " -> 0x9000"
+	)
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  string // of the block with the system call
+	}{
+		{"jump", []string{opMov, opJmp + " -> l", "l: " + opSys, opRet}, exits},
+		{"both sides", []string{opMov, opJne + " -> l", opNop, "l: " + opSys, opRet}, exits},
+		{"join agrees", []string{opJne + " -> a", opMov, opJmp + " -> l", "a: " + opMov, "l: " + opSys, opRet}, exits},
+		{"join differs", []string{opJne + " -> a", opMov, opJmp + " -> l", "a: " + xor, "l: " + opSys, opRet}, falls},
+		{"one side unknown", []string{opJne + " -> l", opMov, "l: " + opSys, opRet}, falls},
+		{"loop keeps it", []string{opMov, "t: " + opJne + " -> t", "l: " + opSys, opRet}, exits},
+		{"loop clobbers it", []string{opMov, "l: " + opJne + " -> s", call, opJmp + " -> l", "s: " + opSys, opRet}, falls},
+		{"call in an earlier block", []string{opMov, call, opJmp + " -> l", "l: " + opSys, opRet}, falls},
+		{"syscall in an earlier block", []string{"31 c0", opSys, opJmp + " -> l", "l: " + opSys, opRet}, falls},
+		{"edge found after the walk", []string{opMov, opJne + " -> x", opJmp + " -> l", "l: " + opSys, opRet,
+			"x: " + opJmp + " -> y", "y: " + xor, opJmp + " -> l"}, falls},
+		{"indirect jump", []string{opMov, opJne + " -> l", opJmpR, "l: " + opSys, opRet}, falls},
+		{"address taken", []string{testLeaRDI + " #0x100e", opMov, opJmp + " -> l", "l: " + opSys, opRet}, falls},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProg(t, tc.lines...)
+			for _, label := range []string{"a", "l", "s", "t", "x", "y"} {
+				if _, ok := p.at[label]; ok {
+					p.symbol(label).Global = false
+				}
+			}
+			g := p.graph(t, 0)
+			i := slices.IndexFunc(p.d.Insns, func(in Insn) bool { return in.Opcodes == opSys && in.Label != "" })
+			b, ok := g.BlockAt(i)
+			require.True(t, ok, "no block: %s", dump(g))
+			assert.Equal(t, tc.want, g.Blocks[b].Exit, "graph = %q", dump(g))
+		})
+	}
+	// Another function jumps in with its own eax.
+	p := newProg(t, opMov, opJmp+" -> l", "l: "+opSys, opRet, "g: "+opJmp+" -> l")
+	p.symbol("l").Global = false
+	g := p.graph(t, 0)
+	b, ok := g.BlockAt(p.at["l"])
+	require.True(t, ok)
+	assert.Equal(t, falls, g.Blocks[b].Exit, "graph = %q", dump(g))
+	// The same into the middle of a block.
+	p = newProg(t, opMov, opJmp+" -> m", "m: "+opNop, "l: "+opSys, opRet, "g: "+opJmp+" -> l")
+	p.symbol("m").Global, p.symbol("l").Global = false, false
+	g = p.graph(t, 0)
+	b, ok = g.BlockAt(p.at["l"])
+	require.True(t, ok)
+	assert.Equal(t, falls, g.Blocks[b].Exit, "graph = %q", dump(g))
+}
+
 func TestControlFlowWindowEdges(t *testing.T) {
 	p := newProg(t, opNop, opJne+" -> 0x9000", opNop, opRet)
 	// The window starts 16 bytes into its section, with no symbol to go by.

@@ -3,6 +3,7 @@ package toolchain
 import (
 	"cmp"
 	"context"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -182,6 +183,10 @@ type cfgBuilder struct {
 	info *ELFInfo
 	mode int
 	main int // instruction index of the inferred main, or -1
+	// switches remembers what each indirect jump's table holds; file is the
+	// listed file, opened to read one.
+	switches map[int][]int
+	file     *elf.File
 }
 
 // sectionName is the name of the section of instruction i.
@@ -303,12 +308,16 @@ func (b *cfgBuilder) after(i int) (int, string) {
 	return 0, "runs off the end"
 }
 
-// eaxValue follows the constant in eax through a block, one instruction at a
-// time, to tell which system call it makes. The zero value, unknown, is its
-// state at a block's first instruction.
-type eaxValue struct {
+// eaxConst is the constant in eax at some point. The zero value is unknown.
+type eaxConst struct {
 	n     uint64
 	known bool
+}
+
+// eaxValue follows eax through a block, one instruction at a time, to tell
+// which system call it makes.
+type eaxValue struct {
+	eaxConst
 	// pushed is the previous instruction's immediate, when that was a push.
 	pushed    x86asm.Imm
 	hasPushed bool
@@ -371,7 +380,8 @@ func writesEAXUnseen(op x86asm.Op) bool {
 	case x86asm.CALL, x86asm.LCALL, x86asm.SYSCALL, x86asm.INT, x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
 		x86asm.CPUID, x86asm.RDTSC, x86asm.RDTSCP, x86asm.RDMSR, x86asm.CMPXCHG, x86asm.CMPXCHG8B, x86asm.CMPXCHG16B,
 		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ, x86asm.CBW, x86asm.CWDE, x86asm.CDQE,
-		x86asm.XLATB, x86asm.LAHF, x86asm.IN:
+		x86asm.XLATB, x86asm.LAHF, x86asm.IN, x86asm.XBEGIN, x86asm.XGETBV, x86asm.SYSENTER, x86asm.POPA, x86asm.POPAD,
+		x86asm.AAA, x86asm.AAD, x86asm.AAM, x86asm.AAS, x86asm.DAA, x86asm.DAS:
 		return true
 	}
 	return false
@@ -403,10 +413,19 @@ type cfgPass struct {
 	edges   []CFGEdge
 	owner   map[int]int // instruction to the block holding it
 	walked  int         // blocks walked so far
-	// split is set when a jump lands inside a walked block: the pass is then
-	// repeated, because a block's start decides what its system calls do.
+	eax     eaxValue    // of the block being walked
+	// in is eax on entry to the block starting at an instruction: the value all
+	// the edges found into it agree on. It only goes from known to unknown, so
+	// repeating the pass ends.
+	in map[int]eaxConst
+	// local keeps eax inside its block, because not every way into a block is
+	// known.
+	local bool
+	// split is set when a jump lands inside a walked block, or an edge changes
+	// what a walked block starts with: the pass is then repeated.
 	split   bool
 	unknown bool // some indirect jump goes nobody knows where
+	tables  bool // some indirect jump was read from its switch table
 	partial bool
 }
 
@@ -438,7 +457,48 @@ func (p *cfgPass) edge(from, to int, kind EdgeKind) string {
 		return exitNotShown
 	}
 	p.edges = append(p.edges, CFGEdge{From: from, To: n, Kind: kind})
+	if !p.local {
+		p.arrive(n, p.eax.eaxConst)
+	}
 	return ""
+}
+
+// arrive joins the value one way into block n brings.
+func (p *cfgPass) arrive(n int, v eaxConst) {
+	first := p.blocks[n].First
+	old, ok := p.in[first]
+	if ok && (!old.known || old == v) {
+		return
+	}
+	if ok {
+		v = eaxConst{}
+	}
+	p.in[first] = v
+	// A new value for a block not walked yet needs no second pass.
+	if ok && n <= p.walked {
+		p.split = true
+	}
+}
+
+// otherWays forgets the value of a block that is also entered in a way the graph
+// has no edge for, at its start or further in: a jump from code outside it, a
+// call, or a taken address.
+func (p *cfgPass) otherWays() {
+	unseen := func(x Xref) bool {
+		_, inside := p.owner[x.From]
+		return !inside || x.Kind != XrefJump
+	}
+	for n, b := range p.blocks {
+		if !p.in[b.First].known {
+			continue
+		}
+		for i := b.First; i <= b.Last; i++ {
+			if in := &p.d.Insns[i]; slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
+				p.arrive(n, eaxConst{})
+				break
+			}
+		}
+	}
 }
 
 // leaves says why control going to instruction i leaves the graph, or "".
@@ -516,7 +576,7 @@ func (p *cfgPass) indirect(in *Insn, inst x86asm.Inst) string {
 func (p *cfgPass) walk(n int) error {
 	first := p.blocks[n].First
 	exit := ""
-	var eax eaxValue
+	p.eax = eaxValue{eaxConst: p.in[first]}
 	for i := first; ; i++ {
 		if (i-first)%ctxCheckInsns == ctxCheckInsns-1 {
 			if err := p.ctx.Err(); err != nil {
@@ -535,10 +595,20 @@ func (p *cfgPass) walk(n int) error {
 		case flowJump:
 			if isRel(inst) {
 				exit = p.jump(n, i, EdgeJump)
+			} else if cases := p.switchTargets(i); cases != nil {
+				p.tables = true
+				for _, c := range cases {
+					why := p.leaves(c)
+					if why == "" {
+						why = p.edge(n, c, EdgeJump)
+					}
+					exit = cmp.Or(why, exit)
+				}
 			} else {
 				exit = p.indirect(in, inst)
 			}
 		case flowBranch:
+			p.eax.step(inst)
 			taken := p.jump(n, i, EdgeTaken)
 			next, why := p.fall(i)
 			if why == "" {
@@ -555,15 +625,15 @@ func (p *cfgPass) walk(n int) error {
 			}
 		default:
 			switch {
-			case eax.exits(kind):
+			case p.eax.exits(kind):
 				exit = "exits the program"
 			case kind == flowCall && slices.Contains(noReturn, p.calleeName(in, inst)):
 				exit = "does not return"
 			default:
 				next, why := p.fall(i)
 				if why == "" {
+					p.eax.step(inst)
 					if _, covered := p.owner[next]; !covered && !p.leaders[next] {
-						eax.step(inst)
 						continue
 					}
 					why = p.edge(n, next, EdgeNext)
@@ -589,8 +659,8 @@ func (p *cfgPass) explore() error {
 	return nil
 }
 
-// detached explores the code of the entry's function that no edge leads to: the
-// cases of a switch, reached through an indirect jump.
+// detached explores the code of the entry's function that no edge leads to, such
+// as the cases of a switch whose table could not be read.
 func (p *cfgPass) detached() error {
 	r, ok := p.funcRange(p.entry)
 	if !ok {
@@ -619,20 +689,36 @@ func (p *cfgPass) detached() error {
 }
 
 // build returns the graph rooted at instruction entry, without a layout. It
-// repeats the exploration until no jump lands inside a block, so that the result
-// does not depend on the order in which jumps were found.
+// repeats the exploration until no jump lands inside a block and the value of
+// eax at the start of every block holds, so that no exit is concluded from only
+// some of the ways there.
 func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
 	leaders := map[int]bool{entry: true}
+	in := map[int]eaxConst{entry: {}} // the caller's eax
+	// Code before a root that is no function start, or past the end of a cut
+	// listing, may lead in unseen.
+	local := !b.isStart(entry) || b.d.Truncated
 	for {
-		p := &cfgPass{cfgBuilder: b, entry: entry, leaders: leaders, owner: map[int]int{}}
+		p := &cfgPass{cfgBuilder: b, entry: entry, leaders: leaders, in: in, local: local, owner: map[int]int{}}
 		p.block(entry)
 		if err := p.explore(); err != nil {
 			return nil, nil, err
 		}
-		if p.unknown {
+		// Also after a table was read: code no case leads to is still shown.
+		if p.unknown || p.tables {
 			if err := p.detached(); err != nil {
 				return nil, nil, err
 			}
+		}
+		if !local {
+			// An unresolved jump may reach any block, and a partial graph lacks
+			// edges.
+			if p.unknown || p.partial {
+				local = true
+				clear(in)
+				continue
+			}
+			p.otherWays()
 		}
 		if !p.split {
 			return p.graph(), p.owner, nil
@@ -743,7 +829,8 @@ func (b *cfgBuilder) graphFor(insn int) (*CFG, error) {
 // lists. It returns ErrCFGUnsupported for other machines than x86, an error for
 // an index out of range, and ctx's error when cancelled.
 func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error) {
-	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1}
+	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}}
+	defer b.close()
 	switch info.Machine {
 	case "EM_X86_64":
 	case "EM_386":

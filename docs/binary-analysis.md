@@ -76,7 +76,7 @@ The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.gra
 | `via indirect jump` | a block that no edge reaches |
 | last line of a block | why control leaves the graph there: `returns`, `exits the program`, `continues in <name>` (another function, also reached through the PLT or a named GOT slot), and so on |
 
-Scroll with the wheel (`Shift`+wheel sideways) or drag. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
+Scroll with the wheel (`Shift`+wheel sideways) or drag. With the canvas focused, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom, and `Left` / `Right` scroll by a canvas width. **−**, **+** and **Fit** zoom from 25% to 150%; below 50% a block shows only its address. For more room, [open the panel in main](#in-the-main-panel).
 
 Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call or jump: following a call shows the called function's graph, and `Alt+Left` returns. The other way up the call tree is **called from N places**, which opens **References** for the function's first instruction. `Tab` leaves the graph, and `Escape` returns to the listing at the same instruction. The listing is the text form of the graph.
 
@@ -84,9 +84,14 @@ Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call o
 
 A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped dynamically linked x86-64 program, `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
 
+### Switch tables
+
+In an x86-64 program or library, a jump through a `switch` table gets an edge to each case when the code has the shape `gcc -O2` gives it: a `cmp reg, N` with `ja` to the default, then either `jmp [reg*8+table]` (programs without PIE) or `lea`, `movsxd`, `add`, `jmp reg` over 4-byte offsets. Every entry must be an instruction of the same function, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown: an object file, 32-bit code, a bound made with `and`, a table address set up before the check (as in a loop), or a case that gcc moved to the function's `.cold` part.
+
 ### What the graph cannot show
 
-* Where an indirect jump goes, such as a `switch` table: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
+* Where an indirect jump goes, other than a `switch` table of the shape below: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
+* An exit system call whose number is not the same constant on every way there. `eax` is followed from block to block only when every way into the blocks is known: not in a graph with an unresolved indirect jump, a partial graph, or one that does not start at a function.
 * Calls that never return, other than `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` and `_Unwind_Resume`: the graph goes on after them.
 * Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 500 blocks.
 
