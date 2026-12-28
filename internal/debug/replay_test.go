@@ -75,9 +75,17 @@ func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:4316", <-ready)
 }
 
+func TestReplayPositionPatterns(t *testing.T) {
+	pos := newReplayPos(reRRPosition.FindStringSubmatch("Completed event: 15\nCurrent tick: 1500000000\n"))
+	assert.Equal(t, replayPos{15, 1500000000}, pos)
+	const end = "{\n  real_time:45474.506329 global_time:16, event:`%s' (state:X) tid:2960676, ticks:3\n}\n"
+	assert.Equal(t, replayPos{16, 3}, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "EXIT", 1))))
+	assert.Zero(t, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "SYSCALL: exit", 1))), "a recording that was cut off")
+}
+
 func TestReplayRefusal(t *testing.T) {
 	regs := []string{"rax", "rsp", "eax", "al", "rip", "xmm0", "fs_base", ""}
-	const readOnly, siginfo, end, ok = "read-only", "$_siginfo", "end", ""
+	const readOnly, siginfo, end, apply, reverse, ok = "read-only", "$_siginfo", "end", "apply", "reverse", ""
 	for _, tc := range []struct {
 		cmd   string
 		atEnd bool
@@ -148,6 +156,28 @@ func TestReplayRefusal(t *testing.T) {
 		{cmd: "ptype $_siginfo", want: siginfo},
 		{cmd: "display $_siginfo", want: siginfo},
 
+		{cmd: "thread apply all set $rax = 1", want: readOnly},
+		{cmd: "t a 1 1.2 -q print $rax=1", want: readOnly},
+		{cmd: "taas p $rax++", want: readOnly},
+		{cmd: "frame apply level 0 -q p counter=1", want: readOnly},
+		{cmd: "with print pretty on -- p $rax = 1", want: readOnly},
+		{cmd: "thread apply all print $rax", want: ok},
+		{cmd: "thread apply all -ascending bt", want: ok},
+		{cmd: "with print pretty on -- p $rax", want: ok},
+		{cmd: "thread apply all rc", want: apply},
+		{cmd: "thread apply 1-2 -- stepi", want: apply},
+		{cmd: "with width 0 -- faas continue", want: apply},
+		{cmd: "thread apply all continue", atEnd: true, want: end},
+		{cmd: "with width 0 -- stepi 5", atEnd: true, want: end},
+		{cmd: "with width 0 -- stepi 5", want: ok},
+		{cmd: "with width 0 -- rc", atEnd: true, want: ok},
+
+		{cmd: "set exec-direction reverse", want: reverse},
+		{cmd: "set  exec-dir rev", want: reverse},
+		{cmd: "with exec-direction reverse -- stepi", want: reverse},
+		{cmd: "set exec-direction forward", want: ok},
+		{cmd: "show exec-direction", want: ok},
+
 		{cmd: "stepi", want: ok},
 		{cmd: "continue", want: ok},
 		{cmd: "stepi", atEnd: true, want: end},
@@ -176,6 +206,10 @@ func TestReplayRefusal(t *testing.T) {
 			assert.ErrorIs(t, err, ErrReplayReadOnly, "%q", tc.cmd)
 		case end:
 			assert.ErrorIs(t, err, ErrReplayEnd, "%q", tc.cmd)
+		case apply:
+			assert.ErrorIs(t, err, errReplayApply, "%q", tc.cmd)
+		case reverse:
+			assert.ErrorIs(t, err, errReplayReverse, "%q", tc.cmd)
 		case siginfo:
 			assert.ErrorIs(t, err, errReplaySiginfo, "%q", tc.cmd)
 		default:
@@ -198,14 +232,17 @@ func TestReplayFaultAddressWithoutALiveStop(t *testing.T) {
 		return &Snapshot{Signal: "SIGSEGV", RIP: rip, VMMap: maps, Disasm: []DisasmLine{{Address: rip, Bytes: code}}}
 	}
 	// Whether $rip can hold such an address depends on the CPU.
-	code, addr, ok := faultAddress(stop(1 << 63))
+	code, addr, ok := faultAddress(stop(1<<63), nil)
 	assert.True(t, ok)
 	assert.Equal(t, siKernel, code)
 	assert.Zero(t, addr, "a non-canonical address has no si_addr")
 	// mov al, [0x10], and vmovups xmm0, [0x10], which x86asm is not trusted with.
-	_, addr, ok = faultAddress(stop(0x401000, 0x8a, 0x04, 0x25, 0x10, 0, 0, 0))
+	_, addr, ok = faultAddress(stop(0x401000, 0x8a, 0x04, 0x25, 0x10, 0, 0, 0), nil)
 	assert.True(t, ok)
 	assert.Equal(t, uint64(0x10), addr)
-	_, _, ok = faultAddress(stop(0x401000, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x10, 0, 0, 0))
+	_, _, ok = faultAddress(stop(0x401000, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x10, 0, 0, 0), nil)
 	assert.False(t, ok, "VEX")
+	// mov eax, fs:[0x10], from a GDB that does not list fs_base.
+	_, _, ok = faultAddress(stop(0x401000, 0x64, 0x8b, 0x04, 0x25, 0x10, 0, 0, 0), nil)
+	assert.False(t, ok, "fs without its base")
 }
