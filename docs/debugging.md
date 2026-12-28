@@ -6,7 +6,7 @@ Inspecting and editing a paused program, the trace table, recording with Rec, Re
 
 For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); those of an opened binary come from [its own field](binary-analysis.md#program-arguments). Input comes from the **Program Input** row under the Console, labelled `stdin`.
 
-Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
+Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way. A plain `stepi`, `si`, `nexti` or `ni` steps like the `Step` and `Next` buttons. Counted forms such as `stepi 5` are GDB's own: over `pushf`, `popf` or `iretq` they can leave the CPU's trap flag set, so that `Continue` then stops with `SIGTRAP` after every instruction until you type `set $eflags = $eflags & ~0x100`.
 
 ## Live disassembly
 
@@ -27,7 +27,9 @@ Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 - **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
 - **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function.
 
-Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag.
+Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag. When the window is too short for them, the banners scroll: use the mouse wheel, or `Tab` to them and use the arrows, `PgUp`, `PgDn`, `Home` and `End`.
+
+Renaming or moving a source file in the Explorer does not end the session: its breakpoints and stops still match, although the debugger knows the path the program was built from. A new file created at that old path is not part of the running program until you start again.
 
 ## Debugging an opened binary
 
@@ -111,8 +113,8 @@ A recorded program also pauses at the `syscall` that ends it, because GDB does n
 - The last stop is `End of recording`, not an exit code; only backward commands work there. The recorded exit code, or the fact that a signal ended the run, is logged when recording finishes.
 - Program output is printed again each time the replay passes a `write`.
 - `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. A stop that lands there this way is not recognised as the end, and stepping forward from it ends the session.
-- A crash is shown at its instruction without the fault address. Stepping or continuing forward from it reaches `End of recording`. Going backward, the first `←Step` stays on the faulting instruction and the second moves back.
-- Apart from the reverse commands, which behave like the `←` buttons, commands typed in the GDB console are not filtered: rr silently drops writes to registers or memory, printing `$_siginfo` stops reverse stepping from working until you restart the session, `stepi` at the end of the recording ends the session, and running backward in an indirect way (`set exec-direction reverse` followed by `continue`, `thread apply all rc`, an alias or a sourced script) can end it at the start of the recording.
+- A crash is shown with the same banner as in an ordinary session. rr does not report the fault address, so it is worked out from the instruction, the registers and the memory maps. The banner leaves it out when that does not settle it, for example when both operands of a `movs` are bad, or with an `fs:` or `gs:` address or an AVX instruction. Stepping or continuing forward from it reaches `End of recording`. Going backward, the first `←Step` stays on the faulting instruction and the second moves back.
+- Commands typed in the GDB console work, and the reverse ones behave like the `←` buttons. The console refuses what would mislead or break the replay: assignments to registers or memory (`set var x = 1`, `print $rax = 1`), which rr silently drops; `jump` and `return`; anything that names `$_siginfo`, which stops reverse stepping from working; and forward commands such as `stepi` or `continue` at `End of recording`. GDB's own variables (`set $i = 0`) and settings (`set print pretty on`) work as usual. The check reads only the command you type: aliases, sourced scripts and `thread apply` get past it, a counted command such as `stepi 100` can still run off the end and end the session, and running backward in an indirect way (`set exec-direction reverse` followed by `continue`, `thread apply all rc`) can end it at the start of the recording.
 - `Restart Debugging` records a new run, so input must be typed again.
 - The **Program Input** row has no effect on a replay: it repeats the input typed while recording.
 - A `LOG` prints again when execution passes it going backward.
@@ -137,7 +139,7 @@ A `*` marks a register that changed at the last stop, and its changed fields are
 
 ## Source annotations
 
-A comment in the built file that starts with `WATCH`, `ASSERT` or `LOG` acts on debug sessions:
+A comment in the built file, or in a file it includes, that starts with `WATCH`, `ASSERT` or `LOG` acts on debug sessions:
 
 | Comment | Effect |
 |---|---|
@@ -198,10 +200,11 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 ### Rules and limits
 
 - The keyword is upper case and directly follows a single comment marker of the selected assembler (`;` with NASM, `#` or `//` with GAS and Clang); one inside `/* */` is ignored. `;; ASSERT` or `# assert` is an ordinary comment, and gets no message.
-- Only the file being built is scanned, not files it includes. Comments are read when the session starts.
+- The built file and the files it includes, directly or not, are scanned, each once. Includes are found relative to the including file or to the workspace folder, not through the project's include paths. Comments are read when the session starts. An included file with unsaved edits is read from its tab, while the assembler reads the file on disk: save it first, or its annotations can land on the wrong lines.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
-- An `ASSERT` or `LOG` on the instruction where the session first stops (the first of `_start`, or of `main` in a libc build) is not checked there: the program is already stopped on it. It fires if execution comes back.
+- An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
-- If a breakpoint you set before the session started is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
+- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once. A comment-only `ASSERT` followed by a directive such as `.align` or a macro definition is not checked this way.
+- A replay refuses to remove a watchpoint while the program runs; it is removed, and leaves the Watches list, at the next stop.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

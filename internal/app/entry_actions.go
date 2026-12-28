@@ -132,9 +132,47 @@ func (c *Controller) followProjectPaths(root, rel, newRel string, dirty bool) {
 	}
 }
 
+// entryMove is a file or folder renamed or moved during a debug session.
+type entryMove struct{ from, to string }
+
+// entryMoves are the moves of a session in order. The debugger keeps knowing
+// each file by the path it had when the program was built.
+type entryMoves []entryMove
+
+// current is the ID now of the document that was built as id.
+func (m entryMoves) current(id string) string {
+	for _, mv := range m {
+		if workspace.IsAtOrUnder(id, mv.from) {
+			id = mv.to + strings.TrimPrefix(id, mv.from)
+		}
+	}
+	return id
+}
+
+// built is the ID the document id was built as. It is false when the file at
+// id is not the one built there, having appeared at a path that was vacated.
+func (m entryMoves) built(id string) (string, bool) {
+	old := id
+	for _, mv := range slices.Backward(m) {
+		if workspace.IsAtOrUnder(old, mv.to) {
+			old = mv.from + strings.TrimPrefix(old, mv.to)
+		}
+	}
+	return old, m.current(old) == id
+}
+
+// recordMoveLocked remembers for the debug session, starting or live, that the
+// entry oldRel is now newRel.
+func (c *Controller) recordMoveLocked(oldRel, newRel string) {
+	if c.debugState != DebugIdle && oldRel != newRel {
+		c.sessionMoves = append(c.sessionMoves, entryMove{oldRel, newRel})
+	}
+}
+
 // retargetEntryLocked moves the references of every document at or under
 // oldRel, open or not, to its path under newRel.
 func (c *Controller) retargetEntryLocked(oldRel, newRel string) {
+	c.recordMoveLocked(oldRel, newRel)
 	ids := map[string]struct{}{
 		c.debugBuiltID: {}, c.trace.Spec.DocID: {}, c.stopDocID: {}, c.reveal.DocID: {},
 	}

@@ -67,7 +67,7 @@ func (c *Controller) RemoveWatchpoint(id int) {
 	dbg := c.dbg
 	gen := c.debugGen
 	c.wg.Go(func() {
-		if err := dbg.RemoveWatchpoint(id); err != nil {
+		if err := c.removeWatchpoint(dbg, gen, id); err != nil {
 			c.AppendLog("[watch] " + err.Error())
 			return
 		}
@@ -93,7 +93,7 @@ func (c *Controller) ClearWatchpoints() {
 	cur := append([]debug.Watchpoint(nil), c.watchpoints...)
 	c.wg.Go(func() {
 		for _, wp := range cur {
-			_ = dbg.RemoveWatchpoint(wp.ID)
+			_ = c.removeWatchpoint(dbg, gen, wp.ID)
 		}
 		c.syncWatchpoints(dbg, gen)
 		c.notify()

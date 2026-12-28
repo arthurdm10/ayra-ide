@@ -142,7 +142,11 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 		return usage(stderr, "write listing: %v", err)
 	}
 	if truncated && len(insns) > 0 {
-		_, _ = fmt.Fprintf(stderr, "ayra-ide: listing stops at 0x%x; use --symbol\n", insns[len(insns)-1].Addr)
+		hint := ""
+		if opts.Symbol == "" {
+			hint = "; use --symbol"
+		}
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: listing stops at 0x%x%s\n", insns[len(insns)-1].Addr, hint)
 	}
 	return exitOK
 }
@@ -166,8 +170,8 @@ func writeListing(w io.Writer, sections []string, insns []toolchain.Insn) error 
 		if in.HasRef {
 			note = append(note, fmt.Sprintf("%x", in.Ref))
 		}
-		if in.Symbol != "" && !strings.Contains(in.Text, "<"+in.Symbol+">") {
-			note = append(note, "<"+in.Symbol+">")
+		if symbol := in.SymbolNote(); symbol != "" {
+			note = append(note, symbol)
 		}
 		if note != nil {
 			_, _ = fmt.Fprintf(b, "\t# %s", strings.Join(note, " "))

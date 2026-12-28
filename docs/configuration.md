@@ -221,7 +221,7 @@ The Tab key goes on with the indent a file already has. In a file indented with 
 | Key | Type | Default | Bounds | Description |
 | --- | --- | --- | --- | --- |
 | `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the ABI warning banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
-| `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file to debug sessions. See [Debugging](debugging.md#source-annotations). |
+| `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file and the files it includes to debug sessions. See [Debugging](debugging.md#source-annotations). |
 
 ## Project Configuration (`.ayra.json`)
 
@@ -343,7 +343,7 @@ Right-click a file, a folder or the empty area of the **Files** tab, or press `S
 
 Open tabs, unsaved edits and breakpoints follow a renamed or moved file. So do `entry_file`, `tests_dir` and `include_paths` in `.ayra.json`, unless that file has unsaved edits or is not valid JSON; the Console then names what to change.
 
-`.include` and `%include` lines that a rename or move would break are rewritten, in the sources that include a moved file and in moved sources. Ayra opens each changed source as a modified tab and lists them in the Console; nothing is written until you save, and until then a build reads the old line from any source other than the one you build. Includes are looked up as a build does it: in the folder of the main source, in the workspace folder, then in `include_paths`. Lines that still find the same file stay as they are. So do `.incbin` / `incbin` lines, targets built by a macro, names that match no file, and files found only through an `-I` in `extra_asm_flags`. Sources that the **Files** tab does not show, such as those in `target` or `node_modules`, are changed only when they are open.
+`.include`, `%include`, `.incbin` and `incbin` lines that a rename or move would break are rewritten, in the sources that include a moved file and in moved sources. Ayra opens each changed source as a modified tab and lists them in the Console; nothing is written until you save, and until then a build reads the old line from any source other than the one you build. Includes are looked up as a build does it: in the folder of the main source, in the workspace folder, then in `include_paths`. An `incbin` keeps what follows the path. Where main sources share a line and no one path serves all of them, the line is left and the Console names the file, the line and what each one needs. Lines that still find the same file stay as they are. So do targets built by a macro, names that match no file, and files found only through an `-I` in `extra_asm_flags`. Sources that the **Files** tab does not show, such as those in `target` or `node_modules`, are changed only when they are open.
 
 ## Choosing Files and Folders
 

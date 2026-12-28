@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -158,32 +159,116 @@ __attribute__((noipa)) void pick(int n) {
 }
 int main(int argc, char **argv) { pick(argc); return 0; }
 `
-	exe, stripped := buildC(t, src, "-O2")
-	pick := lookup(t, readELF(t, exe), "pick")
-	d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
-	entry := findAddr(t, d, pick.Addr)
-	g := controlFlow(t, d, info, entry)
-	var detached []CFGBlock
-	for _, b := range g.Blocks {
-		if strings.HasPrefix(d.Sections[d.Insns[b.First].Section], ".plt") {
-			assert.Fail(t, fmt.Sprintf("block at %#x lies in the PLT: %s", d.Insns[b.First].Addr, dump(g)))
-		}
-		if b.Detached {
-			detached = append(detached, b)
-		}
+	for name, flags := range map[string][]string{
+		"pie":        {"-O2", "-fPIE", "-pie"},
+		"pie cet":    {"-O2", "-fPIE", "-pie", "-fcf-protection=full"},
+		"no pie":     {"-O2", "-no-pie", "-fno-pie"},
+		"no pie cet": {"-O2", "-no-pie", "-fno-pie", "-fcf-protection=full"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exe, stripped := buildC(t, src, flags...)
+			pick := lookup(t, readELF(t, exe), "pick")
+			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
+			entry := findAddr(t, d, pick.Addr)
+			g := controlFlow(t, d, info, entry)
+			cases := map[int]int{} // edges by the block they leave
+			for _, e := range g.Edges {
+				cases[e.From]++
+			}
+			assert.True(t, slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool {
+				i, _ := g.BlockAt(b.First)
+				return cases[i] == 7
+			}), "no jump to seven cases: %s", dump(g))
+			for _, b := range g.Blocks {
+				assert.False(t, b.Detached, "detached block at %#x: %s", d.Insns[b.First].Addr, dump(g))
+				assert.NotEqual(t, exitUnknown, b.Exit, dump(g))
+				got := controlFlow(t, d, info, b.Last)
+				assert.Equal(t, dump(g), dump(got), "from %d", b.Last)
+			}
+			// Every instruction of the function but padding is in the graph.
+			for i := entry; i < len(d.Insns) && d.Insns[i].Addr < pick.Addr+pick.Size; i++ {
+				if _, ok := g.BlockAt(i); !ok {
+					assert.Regexp(t, `nop|xchg +%ax,%ax`, d.Insns[i].Text, "%#x is not in the graph", d.Insns[i].Addr)
+				}
+			}
+		})
 	}
-	require.GreaterOrEqual(t, len(detached), 7, "detached blocks, want the seven cases: %s", dump(g))
-	// Every instruction of the function but padding is in the graph.
-	for i := entry; i < len(d.Insns) && d.Insns[i].Addr < pick.Addr+pick.Size; i++ {
-		if _, ok := g.BlockAt(i); !ok {
-			assert.Contains(t, d.Insns[i].Text, "nop", "%#x is not in the graph", d.Insns[i].Addr)
-		}
+}
+
+// Hand-written jumps through a table: the edges are added only when the whole
+// check holds, and otherwise the cases stay detached.
+func TestControlFlowSwitchTables(t *testing.T) {
+	requireGCC(t)
+	const (
+		absolute = "cmp edi, 1\n ja out\n mov edi, edi\n jmp qword ptr [rdi*8+table]"
+		relative = "cmp edi, 1\n ja out\n lea rdx, [rip+table]\n mov edi, edi\n movsxd rax, dword ptr [rdx+rdi*4]\n add rax, rdx\n jmp rax"
+		abs2     = ".quad c0, c1"
+		rel2     = ".long c0-table, c1-table"
+	)
+	for _, tc := range []struct {
+		name, code, table, section string
+		read                       bool
+	}{
+		{name: "absolute", code: absolute, table: abs2, read: true},
+		{name: "relative", code: relative, table: rel2, read: true},
+		{name: "narrow check", code: "cmp al, 1\n ja out\n movzx eax, al\n jmp qword ptr [rax*8+table]", table: abs2, read: true},
+		{name: "copy of the index", code: "cmp edi, 1\n mov eax, edi\n ja out\n jmp qword ptr [rax*8+table]", table: abs2, read: true},
+		{name: "narrow check not extended", code: "cmp al, 1\n ja out\n jmp qword ptr [rax*8+table]", table: abs2},
+		{name: "no check", code: "jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "signed check", code: "cmp edi, 1\n jg out\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "index changed", code: "cmp edi, 1\n ja out\n add edi, 1\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "unfollowed instruction", code: "cmp edi, 1\n ja out\n xchg esi, edi\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "check skipped", code: "test esi, esi\n jne in\n cmp edi, 1\n ja out\nin:\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "case outside the function", code: absolute, table: ".quad c0, other"},
+		{name: "case inside an instruction", code: absolute, table: ".quad c0, c1+1"},
+		{name: "table past its section", code: "cmp edi, 4000\n ja out\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "huge bound", code: "cmp edi, 0x7fffffff\n ja out\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "writable table", code: absolute, table: abs2, section: ".data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			section := cmp.Or(tc.section, ".section .rodata")
+			src := fmt.Sprintf(`.intel_syntax noprefix
+.text
+.globl _start
+.type _start, @function
+_start:
+ %s
+c0: mov eax, 1
+ ret
+c1: mov eax, 2
+ ret
+out: ret
+.size _start, .-_start
+.type other, @function
+other: ret
+.size other, .-other
+%s
+table: %s
+`, tc.code, section, tc.table)
+			dir := t.TempDir()
+			s, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-nostdlib", "-static", "-no-pie", s, "-o", exe).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			info := readELF(t, exe)
+			d := disasm(t, exe, DisasmOptions{Syntax: "intel"})
+			g := controlFlow(t, d, info, findAddr(t, d, lookup(t, info, "_start").Addr))
+			jmp := slices.IndexFunc(d.Insns, func(in Insn) bool { return strings.HasPrefix(in.Text, "jmp") })
+			from, ok := g.BlockAt(jmp)
+			require.True(t, ok, dump(g))
+			var edges int
+			for _, e := range g.Edges {
+				if e.From == from {
+					edges++
+				}
+			}
+			if tc.read {
+				assert.Equal(t, 2, edges, dump(g))
+				assert.Empty(t, g.Blocks[from].Exit, dump(g))
+			} else {
+				assert.Zero(t, edges, dump(g))
+				assert.Equal(t, exitUnknown, g.Blocks[from].Exit, dump(g))
+			}
+		})
 	}
-	for _, b := range detached {
-		got := controlFlow(t, d, info, b.Last)
-		if assert.Equal(t, dump(g), dump(got), "from %d", b.Last) {
-			assert.Equal(t, g.Name, got.Name, "from %d", b.Last)
-		}
-	}
-	assert.True(t, slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == "indirect jump: targets unknown" }), "no indirect jump: %s", dump(g))
 }

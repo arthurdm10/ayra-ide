@@ -2,6 +2,7 @@ package debug
 
 import (
 	"bytes"
+	"compress/zlib"
 	"debug/elf"
 	"encoding/binary"
 	"os"
@@ -105,5 +106,32 @@ func TestLoadELFSymbolsBounded(t *testing.T) {
 			assert.Len(t, es.syms, tt.want, "%s: loaded %v, allocated", name, es != nil)
 			assert.LessOrEqual(t, mib, uint64(64), "%s: loaded %v, allocated", name, es != nil)
 		}
+	}
+}
+
+// elf.Open copies every section's name, and expands a compressed name table, so
+// the file has to be refused before it gets there.
+func TestLoadELFSymbolsSectionNames(t *testing.T) {
+	names := append(append([]byte{0}, bytes.Repeat([]byte{'a'}, 256<<10)...), 0)
+	long := make([]elf.Section64, 2001)
+	for i := 1; i < len(long); i++ {
+		long[i] = elf.Section64{Name: 1, Type: uint32(elf.SHT_STRTAB), Off: 64, Size: uint64(len(names))}
+	}
+
+	var packed bytes.Buffer
+	require.NoError(t, binary.Write(&packed, binary.LittleEndian, elf.Chdr64{Type: uint32(elf.COMPRESS_ZLIB), Size: 96 << 20}))
+	z := zlib.NewWriter(&packed)
+	_, err := z.Write(make([]byte, 96<<20))
+	require.NoError(t, err)
+	require.NoError(t, z.Close())
+	compressed := []elf.Section64{{}, {Type: uint32(elf.SHT_STRTAB), Flags: uint64(elf.SHF_COMPRESSED), Off: 64, Size: uint64(packed.Len())}}
+
+	for name, b := range map[string][]byte{
+		"long":       elfBytes(t, elfHeader(64+uint64(len(names)), uint16(len(long)), 1), names, long),
+		"compressed": elfBytes(t, elfHeader(64+uint64(packed.Len()), 2, 1), packed.Bytes(), compressed),
+	} {
+		es, mib := loadCrafted(t, b)
+		assert.Nil(t, es, name)
+		assert.LessOrEqual(t, mib, uint64(8), "%s: allocated MiB", name)
 	}
 }

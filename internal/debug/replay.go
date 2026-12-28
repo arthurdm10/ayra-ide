@@ -13,9 +13,144 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/arch/x86/x86asm"
 )
 
-var errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+var (
+	errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+	errReplaySiginfo  = errors.New("$_siginfo cannot be read in an rr replay: it holds wrong values, and reading it stops reverse stepping from working")
+)
+
+var (
+	reSiginfo     = regexp.MustCompile(`\$_siginfo\b`)
+	reConvenience = regexp.MustCompile(`^\$([A-Za-z_]\w*)$`)
+	reIdentifier  = regexp.MustCompile(`^[A-Za-z_]\w*`)
+)
+
+// Console commands, each as its full name and its shortest abbreviation. An
+// ambiguous one, which GDB refuses anyway, may match too.
+var (
+	forwardCommands = [][2]string{
+		{"continue", "co"}, {"step", "s"}, {"stepi", "stepi"}, {"next", "n"}, {"nexti", "nexti"}, {"finish", "fin"},
+		{"until", "u"}, {"advance", "adv"}, {"jump", "j"}, {"signal", "sig"},
+		{"c", "c"}, {"fg", "fg"}, {"si", "si"}, {"ni", "ni"},
+	}
+	// expressionCommands evaluate an expression.
+	expressionCommands = [][2]string{
+		{"print", "p"}, {"printf", "printf"}, {"inspect", "ins"}, {"call", "cal"},
+		{"output", "ou"}, {"display", "disp"}, {"x", "x"},
+	}
+)
+
+// namesCommand reports whether word names one of commands.
+func namesCommand(word string, commands ...[2]string) bool {
+	return slices.ContainsFunc(commands, func(c [2]string) bool {
+		return strings.HasPrefix(c[0], word) && strings.HasPrefix(word, c[1])
+	})
+}
+
+// replayRefusal returns why the console command cmd must not run in an rr
+// replay, or nil. rr drops writes to the program while GDB reports success,
+// reading $_siginfo breaks later reverse commands, and running on from the end
+// of the recording ends the session. isRegister tells a register from a
+// convenience variable, which GDB keeps to itself. Commands that reach GDB
+// indirectly (aliases, sourced scripts, thread apply) are not seen.
+func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
+	if reSiginfo.MatchString(cmd) {
+		return errReplaySiginfo
+	}
+	word, rest := commandWord(cmd)
+	if atEnd && namesCommand(word, forwardCommands...) {
+		return ErrReplayEnd
+	}
+	// Both write $rip.
+	if namesCommand(word, [2]string{"jump", "j"}, [2]string{"return", "ret"}) {
+		return ErrReplayReadOnly
+	}
+	expr, ok := consoleExpression(word, strings.TrimSpace(rest))
+	if ok && writesProgram(expr, isRegister) {
+		return fmt.Errorf("%w (GDB's own variables, such as $i, can be set)", ErrReplayReadOnly)
+	}
+	return nil
+}
+
+// consoleExpression returns the expression that the command word evaluates.
+func consoleExpression(word, rest string) (string, bool) {
+	if word == "set" {
+		sub, after := commandWord(rest)
+		if slices.Contains([]string{"var", "vari", "varia", "variab", "variabl", "variable"}, sub) {
+			return strings.TrimSpace(after), true
+		}
+		// Otherwise it names a setting, unless it can only be an expression.
+		if rest != "" && strings.ContainsRune("$*{(", rune(rest[0])) {
+			return rest, true
+		}
+		name := reIdentifier.FindString(rest)
+		tail := rest[len(name):]
+		member := strings.HasPrefix(tail, "[") || strings.HasPrefix(tail, ".") || strings.HasPrefix(tail, "->")
+		tail = strings.TrimSpace(tail)
+		op, i := findAssignment(tail)
+		return rest, name != "" && (member || op != "" && i == 0 && (op != "++" && op != "--" || tail == op))
+	}
+	if !namesCommand(word, expressionCommands...) {
+		return "", false
+	}
+	if strings.HasPrefix(rest, "/") { // output format, which needs no space after it
+		rest = strings.TrimLeft(rest[1:], "-0123456789abcdefghijklmnopqrstuvwxyz")
+	} else if strings.HasPrefix(rest, "-") { // print options end at "--"
+		if _, after, found := strings.Cut(rest, "-- "); found {
+			rest = after
+		}
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// writesProgram reports whether expr assigns to anything but one convenience
+// variable.
+func writesProgram(expr string, isRegister func(string) bool) bool {
+	op, i := findAssignment(expr)
+	if op == "" {
+		return false
+	}
+	left, right := strings.TrimSpace(expr[:i]), expr[i+len(op):]
+	if next, _ := findAssignment(right); next != "" {
+		return true
+	}
+	if left == "" && (op == "++" || op == "--") {
+		left = strings.TrimSpace(right)
+	}
+	m := reConvenience.FindStringSubmatch(left)
+	// pc, sp, fp and ps are registers that GDB does not list.
+	return m == nil || isRegister(m[1]) || slices.Contains([]string{"pc", "sp", "fp", "ps"}, m[1])
+}
+
+// findAssignment returns the first operator in expr that writes, outside quoted
+// text, and its index, or "".
+func findAssignment(expr string) (string, int) {
+	for i := 0; i < len(expr); i++ {
+		if q := expr[i]; q == '"' || q == '\'' {
+			for i++; i < len(expr) && expr[i] != q; i++ {
+				if expr[i] == '\\' {
+					i++
+				}
+			}
+			continue
+		}
+		// Longest first, so that no comparison is read as an assignment.
+		for _, op := range []string{"<<=", ">>=", "==", "!=", "<=", ">=", "<<", ">>", "->", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "="} {
+			if !strings.HasPrefix(expr[i:], op) {
+				continue
+			}
+			if !slices.Contains([]string{"==", "!=", "<=", ">=", "<<", ">>", "->"}, op) {
+				return op, i
+			}
+			i += len(op) - 1
+			break
+		}
+	}
+	return "", 0
+}
 
 // rrReplayArgs returns the `rr` arguments that serve traceDir as a GDB remote
 // target on a free port. tty receives the recorded program output; "" leaves it
@@ -353,14 +488,245 @@ func (s *gdbSession) noteReplayStop(snap *Snapshot, stoppedLine string, republis
 	}
 }
 
-// replayCrash explains a fatal signal from the signal and instruction alone:
-// in a replay $_siginfo holds wrong values, and reading it disables reverse
-// execution for the rest of the session.
-func replayCrash(signal, insn string) *CrashInfo {
+// replayCrash explains a fatal signal at the stop snap without $_siginfo, which
+// in a replay holds wrong values and, once read, disables reverse execution.
+// The fault address comes from the instruction and the registers instead, and
+// is left out when they do not settle it.
+func replayCrash(snap *Snapshot) *CrashInfo {
+	var code int
+	var addr uint64
+	known := false
+	switch snap.Signal {
+	case "SIGSEGV":
+		code, addr, known = faultAddress(snap)
+	case "SIGFPE":
+		if inst, ok := decodeAtRIP(snap); ok && (inst.Op == x86asm.DIV || inst.Op == x86asm.IDIV) {
+			code, addr, known = fpeIntDiv, snap.RIP, true
+		}
+	case "SIGILL":
+		addr, known = snap.RIP, true // Linux reports the instruction
+	case "SIGABRT": // its text needs neither
+		known = true
+	}
+	if known {
+		return ExplainCrash(snap.Signal, code, addr, snap.RIP, snap.CurrentInsn, snap.VMMap)
+	}
 	return &CrashInfo{
-		Signal:  signal,
-		Insn:    strings.TrimSpace(insn),
-		Summary: signal + " at this instruction (an rr replay does not report the fault address)",
+		Signal:  snap.Signal,
+		Insn:    strings.TrimSpace(snap.CurrentInsn),
+		Summary: snap.Signal + " at this instruction (an rr replay does not report the fault address, and the instruction does not show it)",
 		Hint:    "Step backward to see how the operands got their values.",
 	}
+}
+
+// decodeAtRIP decodes the instruction at the stop. It refuses VEX and EVEX
+// encodings, which x86asm does not decode reliably.
+func decodeAtRIP(snap *Snapshot) (x86asm.Inst, bool) {
+	i := slices.IndexFunc(snap.Disasm, func(l DisasmLine) bool { return l.Address == snap.RIP })
+	if i < 0 {
+		return x86asm.Inst{}, false
+	}
+	inst, err := x86asm.Decode(snap.Disasm[i].Bytes, 64)
+	if err != nil || slices.ContainsFunc(inst.Prefix[:], func(p x86asm.Prefix) bool { return p.IsVEX() || p.IsEVEX() }) {
+		return x86asm.Inst{}, false
+	}
+	return inst, true
+}
+
+// canonicalAddr reports whether the top bits of p repeat bit 47.
+func canonicalAddr(p uint64) bool { return int64(p<<16)>>16 == int64(p) }
+
+// memAccess is one memory operand, explicit or implied, of an instruction.
+type memAccess struct {
+	addr    uint64
+	size    int
+	write   bool // it certainly writes
+	aligned bool // the address must be a multiple of size
+}
+
+// fault reports whether the access faults under maps, with the si_code and
+// si_addr that Linux would report. A code of 0 means it cannot be told.
+func (a memAccess) fault(maps []ProcMap) (code int, addr uint64, faults bool) {
+	last := a.addr + uint64(a.size) - 1
+	if a.aligned && a.addr%uint64(a.size) != 0 || !canonicalAddr(a.addr) || !canonicalAddr(last) {
+		return siKernel, 0, true // the CPU faults before it looks up the page
+	}
+	// An access over a page boundary faults at the start of the bad page.
+	for _, p := range []uint64{a.addr, max(a.addr, last&^(nullPageEnd-1))} {
+		m, ok := findMapping(maps, p)
+		if !ok {
+			return segvMapErr, p, true
+		}
+		r, w, x := strings.ContainsRune(m.Perms, 'r'), strings.ContainsRune(m.Perms, 'w'), strings.ContainsRune(m.Perms, 'x')
+		switch {
+		case !r && !w && !x || a.write && !w:
+			return segvAccErr, p, true
+		case !r && !w: // execute-only pages may or may not be readable
+			return 0, 0, true
+		}
+	}
+	return 0, 0, false
+}
+
+// faultAddress returns the si_code and si_addr of a SIGSEGV at the stop. It is
+// false unless exactly one memory access of the instruction faults under the
+// memory maps.
+func faultAddress(snap *Snapshot) (code int, addr uint64, ok bool) {
+	if len(snap.VMMap) == 0 {
+		return 0, 0, false
+	}
+	if !canonicalAddr(snap.RIP) {
+		return siKernel, 0, true // the kernel reports no address for it
+	}
+	if m, mapped := findMapping(snap.VMMap, snap.RIP); !mapped {
+		return segvMapErr, snap.RIP, true // the instruction could not be fetched
+	} else if !strings.ContainsRune(m.Perms, 'x') {
+		return segvAccErr, snap.RIP, true
+	}
+	inst, ok := decodeAtRIP(snap)
+	if !ok {
+		return 0, 0, false
+	}
+	accesses, ok := memAccesses(inst, snap)
+	if !ok {
+		return 0, 0, false
+	}
+	found := 0
+	for _, a := range accesses {
+		if c, p, faults := a.fault(snap.VMMap); faults {
+			found++
+			code, addr = c, p
+		}
+	}
+	if found != 1 || code == 0 {
+		return 0, 0, false
+	}
+	return code, addr, true
+}
+
+// memAccesses lists the memory that inst reads and writes at the stop. It is
+// false when one of them cannot be worked out. An instruction it knows nothing
+// about has none.
+func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
+	regs := make(map[string]uint64, len(snap.Registers))
+	for _, r := range snap.Registers {
+		regs[r.Name] = r.Value
+	}
+	// An address-size prefix cuts every address to 32 bits.
+	mask := ^uint64(0)
+	if inst.AddrSize == 32 {
+		mask = 1<<32 - 1
+	}
+	stackSize := 8
+	if inst.DataSize == 16 {
+		stackSize = 2
+	}
+	segmented := slices.ContainsFunc(inst.Prefix[:], func(p x86asm.Prefix) bool {
+		return p&0xff == x86asm.PrefixFS || p&0xff == x86asm.PrefixGS
+	})
+
+	var out []memAccess
+	op := inst.Op.String()
+	switch inst.Op {
+	case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ, x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ,
+		x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ, x86asm.SCASB, x86asm.SCASW, x86asm.SCASD, x86asm.SCASQ,
+		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ:
+		if segmented {
+			return nil, false
+		}
+		size := map[byte]int{'B': 1, 'W': 2, 'D': 4, 'Q': 8}[op[len(op)-1]]
+		src := memAccess{addr: regs["RSI"] & mask, size: size}
+		dst := memAccess{addr: regs["RDI"] & mask, size: size}
+		switch op[:len(op)-1] {
+		case "MOVS":
+			dst.write = true
+			return []memAccess{src, dst}, true
+		case "CMPS":
+			return []memAccess{src, dst}, true
+		case "STOS":
+			dst.write = true
+			return []memAccess{dst}, true
+		case "SCAS":
+			return []memAccess{dst}, true
+		}
+		return []memAccess{src}, true
+	case x86asm.PUSH, x86asm.PUSHF, x86asm.PUSHFQ, x86asm.CALL:
+		out = append(out, memAccess{addr: regs["RSP"] - uint64(stackSize), size: stackSize, write: true})
+	case x86asm.POP, x86asm.POPF, x86asm.POPFQ, x86asm.RET:
+		out = append(out, memAccess{addr: regs["RSP"], size: stackSize})
+	case x86asm.LEAVE:
+		return []memAccess{{addr: regs["RBP"], size: stackSize}}, true
+	case x86asm.LEA, x86asm.NOP, x86asm.PREFETCHNTA, x86asm.PREFETCHT0, x86asm.PREFETCHT1, x86asm.PREFETCHT2, x86asm.PREFETCHW:
+		return nil, true
+	case x86asm.LCALL, x86asm.LJMP, x86asm.LRET, x86asm.ENTER, x86asm.XLATB:
+		return nil, false
+	}
+
+	for i, arg := range inst.Args {
+		mem, isMem := arg.(x86asm.Mem)
+		if !isMem {
+			continue
+		}
+		size := inst.MemBytes
+		switch inst.Op {
+		case x86asm.PUSH, x86asm.POP, x86asm.CALL, x86asm.JMP:
+			size = stackSize
+		case x86asm.BT, x86asm.BTS, x86asm.BTR, x86asm.BTC:
+			if _, imm := inst.Args[1].(x86asm.Imm); !imm {
+				return nil, false // the bit number reaches beyond the operand
+			}
+		}
+		// pop computes an rsp-relative destination after moving rsp.
+		if size == 0 || mem.Segment == x86asm.FS || mem.Segment == x86asm.GS ||
+			inst.Op == x86asm.POP && (mem.Base == x86asm.RSP || mem.Base == x86asm.ESP) {
+			return nil, false
+		}
+		addr := uint64(mem.Disp)
+		for _, part := range []struct {
+			reg   x86asm.Reg
+			scale uint64
+		}{{mem.Base, 1}, {mem.Index, uint64(mem.Scale)}} {
+			reg := part.reg
+			switch {
+			case reg == 0:
+				continue
+			case reg == x86asm.RIP || reg == x86asm.EIP:
+				addr += snap.RIP + uint64(inst.Len)
+				continue
+			case reg >= x86asm.EAX && reg <= x86asm.R15L:
+				reg += x86asm.RAX - x86asm.EAX
+			}
+			v, known := regs[reg.String()]
+			if !known {
+				return nil, false
+			}
+			addr += v * part.scale
+		}
+		out = append(out, memAccess{
+			addr:  addr & mask,
+			size:  size,
+			write: i == 0 && writesFirstOperand(inst.Op),
+			// Legacy SSE takes only aligned 16-byte operands, but for these.
+			aligned: size == 16 && !slices.Contains([]x86asm.Op{x86asm.MOVUPS, x86asm.MOVUPD, x86asm.MOVDQU, x86asm.LDDQU,
+				x86asm.PCMPESTRI, x86asm.PCMPESTRM, x86asm.PCMPISTRI, x86asm.PCMPISTRM}, inst.Op),
+		})
+	}
+	return out, true
+}
+
+// writesFirstOperand reports whether op certainly writes a memory operand in
+// first position. A write to a read-only page by an op missing here only leaves
+// the address unknown.
+func writesFirstOperand(op x86asm.Op) bool {
+	if strings.HasPrefix(op.String(), "SET") {
+		return true
+	}
+	switch op {
+	case x86asm.MOV, x86asm.MOVNTI, x86asm.ADD, x86asm.SUB, x86asm.ADC, x86asm.SBB, x86asm.AND, x86asm.OR, x86asm.XOR,
+		x86asm.INC, x86asm.DEC, x86asm.NEG, x86asm.NOT, x86asm.SHL, x86asm.SHR, x86asm.SAR, x86asm.ROL, x86asm.ROR,
+		x86asm.XCHG, x86asm.XADD, x86asm.CMPXCHG, x86asm.POP, x86asm.MOVUPS, x86asm.MOVAPS, x86asm.MOVDQU,
+		x86asm.MOVDQA, x86asm.MOVSD_XMM, x86asm.MOVSS, x86asm.MOVQ, x86asm.MOVD:
+		return true
+	}
+	return false
 }

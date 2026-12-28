@@ -498,6 +498,7 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 	require.NotEqual(t, 0, s.regHighlightCount, "no marks with the caret on rax")
 
 	ts.ctrl.NewScratchTab("")
+	s.holdTab = false // as once a frame has applied the queued input
 	snap, _ := s.refreshState()
 	require.Equal(t, snap.ActiveTabID, s.loadedTabID, "loaded tab")
 	require.Empty(t, editorMarks(s), "the new tab still has marks")

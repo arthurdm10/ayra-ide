@@ -113,6 +113,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 
 A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. The text on this page names the default VS Code keys; look up the JetBrains ones in the table. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
 
+`Ctrl+Shift+=` (printed as `Ctrl` and `+` on many keyboards) also zooms in, in every preset. It comes with `Ctrl+=`: rebinding Zoom In, removing its key or giving `Ctrl+=` to another command drops it too, and another command can take `Ctrl+Shift+=` without touching `Ctrl+=`.
+
 ## Changing a shortcut
 
 The tables here list what the presets give. To change a key, open Settings (`Ctrl+,`) → **Keybindings**, find the command, click its key and press the new one. It applies when you release it and is saved to [`keybindings`](configuration.md#custom-keys-keybindings) in `config.json`.
@@ -137,12 +139,12 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 
 ## Contextual keys
 
-- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas none of these keys scroll.
+- `Ctrl+F6` / `Ctrl+Shift+F6` cycle focus through Explorer, Editor, Registers, Stack/Memory/Disassembly and Console (`F6` stays Interrupt). A focused panel shows a focus ring and scrolls with `↑` `↓` `PgUp` `PgDn` `Home` `End`. Some views of the disassembly differ (see below): in the **Listing**, `↑` / `↓` move the selected instruction instead of scrolling, and on the graph canvas `↑` / `↓` move the selected instruction while `PgUp` `PgDn` `Home` `End` scroll.
 - `Ctrl+Shift+P` (`Ctrl+Shift+A` under `jetbrains`) opens the Command Palette: type to filter every command by title or ID, `↑` / `↓` to move, `Enter` to run, `Escape` to close. Commands marked `—` above have no default key: run them from here, or from their button or menu item where there is one.
 - `Ctrl+Tab` / `Ctrl+Shift+Tab` switch to the next and previous editor tab, wrapping around. The Disassembly tab, when it is in the main panel, comes last.
 - In the static disassembly **Listing**, `↑` / `↓` move the selected instruction and `Enter` follows its call, jump or reference.
 - In the live disassembly of a debug session, `↑` / `↓` move the selected instruction instead of scrolling. Each stop selects the current instruction.
-- In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `Tab` leaves the graph, and `Escape` returns to the listing; `PgUp` `PgDn` `Home` `End` do nothing there. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
+- In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom of the graph, `←` / `→` scroll sideways by a canvas width, `Tab` leaves the graph, and `Escape` returns to the listing. These keys act only while the canvas has focus. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - In the question **Debug Binary** asks, focus starts on **Cancel** and only `Escape` acts as a shortcut. In the listing of an opened binary, `Tab` reaches the row's breakpoint column and, while paused, its set-next-instruction and run-to buttons.
 - `Ctrl+G`, `Alt+Left` / `Alt+Right`, **Search Disassembly** and **Show Control-Flow Graph** act only while there is a static disassembly to show. In a debug session of your source they do nothing.
 - `Ctrl+Space` triggers code completion manually at the caret. In the list, `↑` / `↓` move, `Enter` or `Tab` accepts and `Escape` closes.

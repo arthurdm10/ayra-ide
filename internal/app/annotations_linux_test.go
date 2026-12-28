@@ -1,0 +1,75 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+)
+
+func gdbAnnotationController(t *testing.T) *Controller {
+	t.Helper()
+	eng := debug.NewGDBEngine()
+	if !eng.Available() || !(toolchain.GASBackend{}).Available() {
+		t.Skip("as or gdb not available on PATH")
+	}
+	return newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, eng)
+}
+
+// continueTo resumes the stopped session and waits for the stop on line.
+func continueTo(t *testing.T, c *Controller, line int) {
+	t.Helper()
+	seq := c.Snapshot().StopSeq
+	c.StepDebug("continue")
+	waitUntil(t, 10*time.Second, "next stop", func() bool {
+		s := c.Snapshot()
+		return s.DebugState == DebugStopped && s.StopSeq > seq
+	})
+	require.Equal(t, line, c.Snapshot().Debug.Line, "logs %v", c.Snapshot().Logs)
+}
+
+// A user breakpoint on the line of the ASSERT's instruction is the one GDB
+// names, once per pass, and the ASSERT is reported all the same.
+func TestGDBAssertSharingAUserBreakpoint(t *testing.T) {
+	const src = ".global _start\n_start:\n    nop\n    mov $2, %ecx\nagain:\n# ASSERT $rcx == 0\n    nop\n    loop again\n    mov $60, %eax\n    syscall\n"
+	c := gdbAnnotationController(t)
+	c.ToggleBreakpoint(c.Snapshot().ActiveTabID, 6) // the nop under the comment
+	c.StartDebug(src, c.Snapshot().ActiveTabID)
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+
+	for pass := 1; pass <= 2; pass++ {
+		continueTo(t, c, 7)
+		assert.Len(t, logsWith(c, "[assert] FAILED line 6: $rcx == 0"), pass, "logs %v", c.Snapshot().Logs)
+	}
+}
+
+// An ASSERT in an included file stops there, with that file in front.
+func TestGDBAssertInIncludedFile(t *testing.T) {
+	c := gdbAnnotationController(t)
+	root := t.TempDir()
+	const main = ".global _start\n_start:\n    mov $1, %eax\n.include \"lib.inc\"\n    mov $60, %eax\n    syscall\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.s"), []byte(main), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib.inc"), []byte("    nop\n# ASSERT $eax == 2\n    nop\n"), 0o600))
+	c.OpenFolder(root)
+	waitUntil(t, 2*time.Second, "folder open", func() bool { return c.Snapshot().FileTree != nil })
+	require.NoError(t, c.OpenFile("main.s"))
+	c.StartDebug(main, activeTab(c))
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+
+	continueTo(t, c, 3)
+	assert.Equal(t, "lib.inc", c.Snapshot().ActiveTabID)
+	assert.Len(t, logsWith(c, "[assert] FAILED lib.inc line 2: $eax == 2"), 1, "logs %v", c.Snapshot().Logs)
+}

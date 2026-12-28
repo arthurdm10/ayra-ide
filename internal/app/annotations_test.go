@@ -3,9 +3,11 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,12 +51,18 @@ func TestCompileAnnotations(t *testing.T) {
 // sync that follows the launch. userLines are toggled before the start.
 func startAnnotated(t *testing.T, cfg config.Config, dbg *fakeDebugEngine, src string, userLines ...int) *Controller {
 	t.Helper()
+	return startAnnotatedOn(t, cfg, dbg, dbg, src, userLines...)
+}
+
+// startAnnotatedOn is startAnnotated for an engine that wraps dbg.
+func startAnnotatedOn(t *testing.T, cfg config.Config, engine debug.Engine, dbg *fakeDebugEngine, src string, userLines ...int) *Controller {
+	t.Helper()
 	dbg.available = true
 	if dbg.startEvents == nil {
 		dbg.startEvents = stoppedAt(debug.Snapshot{Line: 1})
 	}
 	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
-	ctrl := NewController(cfg, "", "", []toolchain.Backend{backend}, dbg, nil)
+	ctrl := NewController(cfg, "", "", []toolchain.Backend{backend}, engine, nil)
 	t.Cleanup(ctrl.Close)
 	for _, line := range userLines {
 		ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, line-1)
@@ -662,4 +670,165 @@ func TestAnnotationAssignmentIsReportedOnce(t *testing.T) {
 	if assert.Equal(t, int32(1), dbg.startCalls.Load(), "start calls") {
 		assert.Len(t, logsWith(ctrl, "[annotation] "), 1, "start calls")
 	}
+}
+
+// GDB names one breakpoint per stop, so the other ASSERTs bound to the
+// address are evaluated by the controller.
+func TestAssertSharingAStopIsReportedOnce(t *testing.T) {
+	// Both comment ASSERTs bind to line 6; the one on line 1 does not.
+	src := "nop # ASSERT $rax == 0\n# ASSERT $rax == 1\n# ASSERT $rax == 2\n\nlbl:\n  nop\n  nop # ASSERT $rax == 3\n"
+	dbg := &fakeDebugEngine{}
+	var mu sync.Mutex
+	var evaluated []string
+	dbg.evalFn = func(expr string) (uint64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasPrefix(expr, "!") { // the memory panel evaluates rsp
+			evaluated = append(evaluated, expr)
+		}
+		return 1, nil // the condition holds, so the ASSERT failed
+	}
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, src, 6)
+	file := dbg.getLastSpec().Breakpoints[0].File
+	stop := func(reason string, named *debug.Breakpoint, rip uint64) {
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+			File: file, Line: 6, RIP: rip, StopReason: reason, Breakpoint: named,
+		}})
+		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == rip })
+	}
+
+	stop("breakpoint-hit", &debug.Breakpoint{File: file, Line: 6}, 0x401000)
+	assert.Equal(t, []string{
+		"[assert] FAILED line 2: $rax == 1",
+		"[assert] FAILED line 3: $rax == 2",
+	}, logsWith(ctrl, "[assert] "))
+	assert.Contains(t, ctrl.Snapshot().StatusText, "Assertion failed @ line 2")
+	mu.Lock()
+	assert.Equal(t, []string{"!($rax == 1)", "!($rax == 2)"}, evaluated)
+	mu.Unlock()
+
+	// GDB names one of them: it is not reported a second time.
+	stop("breakpoint-hit", &debug.Breakpoint{File: file, Line: 2, Condition: "!($rax == 1)"}, 0x401001)
+	assert.Equal(t, []string{
+		"[assert] FAILED line 2: $rax == 1",
+		"[assert] FAILED line 3: $rax == 2",
+		"[assert] FAILED line 2: $rax == 1",
+		"[assert] FAILED line 3: $rax == 2",
+	}, logsWith(ctrl, "[assert] "))
+
+	// A signal or a repeated snapshot on the same instruction is no new pass.
+	stop("signal-received", nil, 0x401002)
+	stop("refresh", &debug.Breakpoint{File: file, Line: 6}, 0x401003)
+	assert.Len(t, logsWith(ctrl, "[assert] "), 4)
+}
+
+func TestAssertThatHoldsIsNotReportedAtASharedStop(t *testing.T) {
+	dbg := &fakeDebugEngine{}
+	dbg.evalFn = func(expr string) (uint64, error) {
+		if expr == "!(bad)" {
+			return 0, errors.New("No symbol")
+		}
+		return 0, nil
+	}
+	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\n# ASSERT $rax == 1\n# ASSERT bad\n  nop\n", 4)
+	file := dbg.getLastSpec().Breakpoints[0].File
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		File: file, Line: 4, RIP: 0x401000, StopReason: "breakpoint-hit",
+	}})
+	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401000 })
+	assert.Empty(t, logsWith(ctrl, "[assert] "))
+	base := filepath.Base(file)
+	assert.Equal(t, []string{"[annotation] " + base + ":3: ASSERT could not be checked: No symbol"}, logsWith(ctrl, "[annotation] "))
+}
+
+// replayEngine refuses watchpoint removals while running, as a replay does.
+type replayEngine struct {
+	*fakeDebugEngine
+	running atomic.Bool
+	refused atomic.Int32
+}
+
+func (e *replayEngine) RemoveWatchpoint(id int) error {
+	if e.running.Load() {
+		e.refused.Add(1)
+		return errors.New("Cannot execute this command while the target is running")
+	}
+	return e.fakeDebugEngine.RemoveWatchpoint(id)
+}
+
+func TestWatchRemovalRefusedWhileRunningIsRetriedAtTheStop(t *testing.T) {
+	for name, remove := range map[string]func(*Controller, int){
+		"one": (*Controller).RemoveWatchpoint,
+		"all": func(c *Controller, _ int) { c.ClearWatchpoints() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbg := &replayEngine{fakeDebugEngine: &fakeDebugEngine{}}
+			ctrl := startAnnotatedOn(t, config.DefaultConfig(), dbg, dbg.fakeDebugEngine, "# WATCH a\nnop\n")
+			waitUntil(t, 2*time.Second, "watch installed", func() bool { return len(ctrl.Snapshot().Watchpoints) == 1 })
+			dbg.running.Store(true)
+			dbg.send(debug.Event{Kind: debug.EventRunning})
+			waitUntil(t, 2*time.Second, "running", func() bool { return ctrl.Snapshot().DebugState == DebugRunning })
+
+			remove(ctrl, ctrl.Snapshot().Watchpoints[0].ID)
+			waitUntil(t, 2*time.Second, "refusal logged", func() bool { return dbg.refused.Load() == 1 })
+			dbg.running.Store(false)
+			dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: 0x401000}})
+			waitUntil(t, 2*time.Second, "watch removed", func() bool { return len(ctrl.Snapshot().Watchpoints) == 0 })
+			assert.Empty(t, dbg.Watchpoints())
+		})
+	}
+}
+
+func TestAnnotationsInIncludedFiles(t *testing.T) {
+	root := t.TempDir()
+	const main = "# ASSERT $rax == 0\n.include \"lib.inc\"\n.include \"lib.inc\"\nnop\n"
+	for name, text := range map[string]string{
+		"main.s": main,
+		// A cycle, and a second file behind the first.
+		"lib.inc":    ".include \"sub.inc\"\n.include \"main.s\"\n# WATCH w\nnop # ASSERT $rax == 1\n# ASSERT\nnop # LOG hi\n",
+		"sub.inc":    "nop\n",
+		"unused.inc": "nop # ASSERT $rax == 9\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+	}
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
+	ctrl.OpenFolder(root)
+	waitUntil(t, 2*time.Second, "folder open", func() bool { return ctrl.Snapshot().FileTree != nil })
+	// An unsaved tab is read as the workspace index reads it.
+	require.NoError(t, ctrl.OpenFile("sub.inc"))
+	ctrl.UpdateTabContent(activeTab(ctrl), "nop # ASSERT $rax == 2\n")
+	require.NoError(t, ctrl.OpenFile("main.s"))
+	// Unsaved text is staged, which the fake backend reads back.
+	ctrl.StartDebug(main+"nop\n", activeTab(ctrl))
+	waitUntil(t, 2*time.Second, "annotations sent and watch installed", func() bool {
+		_, n := dbg.lastBreakpoints()
+		return n > 0 && len(logsWith(ctrl, "[watch] added ")) == 1
+	})
+
+	real, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	lib, sub := filepath.Join(real, "lib.inc"), filepath.Join(real, "sub.inc")
+	built, _ := dbg.lastBreakpoints()
+	mainFile := filepath.Join(filepath.Dir(dbg.getLastSpec().BinaryPath), "main.s")
+	assert.ElementsMatch(t, []debug.Breakpoint{
+		{File: mainFile, Line: 1, Condition: "!($rax == 0)"},
+		{File: lib, Line: 4, Condition: "!($rax == 1)"},
+		{File: lib, Line: 6, LogMessage: "hi"},
+		{File: sub, Line: 1, Condition: "!($rax == 2)"},
+	}, built)
+	assert.Equal(t, []string{"[annotation] lib.inc:5: ASSERT needs an expression"}, logsWith(ctrl, "[annotation] "))
+	assert.True(t, strings.HasSuffix(logsWith(ctrl, "[watch] added ")[0], "(WATCH, lib.inc line 3)"), "%v", logsWith(ctrl, "[watch] "))
+
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		File: lib, Line: 4, RIP: 0x401000, StopReason: "breakpoint-hit",
+		Breakpoint: &debug.Breakpoint{File: lib, Line: 4, Condition: "!($rax == 1)"},
+	}})
+	waitUntil(t, 2*time.Second, "stop in the included file", func() bool {
+		s := ctrl.Snapshot()
+		return s.ActiveTabID == "lib.inc" && s.ActiveLine == 4
+	})
+	assert.Equal(t, []string{"[assert] FAILED lib.inc line 4: $rax == 1"}, logsWith(ctrl, "[assert] "))
+	assert.Contains(t, ctrl.Snapshot().StatusText, "lib.inc line 4")
 }

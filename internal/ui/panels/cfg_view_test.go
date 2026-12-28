@@ -452,3 +452,46 @@ func TestCFGViewShowsLeftOfWideEntry(t *testing.T) {
 	require.GreaterOrEqual(t, left, float32(0), "the block starts at x")
 	require.LessOrEqual(t, left, float32(width/2), "the block starts at x")
 }
+
+// The paging keys move the view, not the selection, and only with the canvas
+// focused.
+func TestCFGViewPagingKeys(t *testing.T) {
+	_, shell := newStaticTestShell(t, config.DefaultConfig())
+	a, g := chainCFG(t, 40, 3)
+	const width, height = 100, 200
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.layoutCFGCanvas(newTestLayoutContext(&ops, &router, width, height), a)
+		router.Frame(&ops)
+	}
+	press := func(name key.Name) f32.Point {
+		router.Queue(key.Event{Name: name, State: key.Press})
+		frame()
+		return shell.cfg.off
+	}
+	shell.cfg.zoom = 1.5
+	frame()
+	frame()
+	start := shell.cfg.off
+	require.Equal(t, start, press(key.NamePageDown), "moved without focus")
+
+	click(&router, f32.Pt(1, 1))
+	frame()
+	frame()
+	start = shell.cfg.off
+	bottom := float32(g.H+2*cfgMarginRows)*shell.cfg.ch - height
+	right := float32(g.W+2*cfgMarginCols)*shell.cfg.cw - width
+	require.Greater(t, bottom, float32(2*height), "the graph is too short for the test")
+	require.Positive(t, right, "the graph is too narrow for the test")
+	page := height - shell.cfg.ch
+
+	assert.InDelta(t, start.Y+page, press(key.NamePageDown).Y, 0.01, "PgDn")
+	assert.InDelta(t, start.Y, press(key.NamePageUp).Y, 0.01, "PgUp")
+	assert.InDelta(t, bottom, press(key.NameEnd).Y, 0.01, "End")
+	assert.InDelta(t, 0, press(key.NameHome).Y, 0.01, "Home")
+	shell.cfg.off.X = 0
+	assert.InDelta(t, min(width-shell.cfg.cw, right), press(key.NameRightArrow).X, 0.01, "Right")
+	assert.InDelta(t, 0, press(key.NameLeftArrow).X, 0.01, "Left")
+}

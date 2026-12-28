@@ -149,3 +149,33 @@ func TestRebind(t *testing.T) {
 		assert.Equal(t, before, tt.custom, "%s: input changed", tt.name)
 	}
 }
+
+func TestZoomInExtraChord(t *testing.T) {
+	t.Parallel()
+
+	const extra = "Ctrl+Shift++"
+	zoomIn, palette := string(CmdZoomIn), string(CmdPalette)
+	for _, preset := range config.KeymapPresets() {
+		tests := []struct {
+			name   string
+			custom map[string]string
+			key    string    // of zoom in
+			owner  CommandID // of extra; "" for none
+		}{
+			{"preset", nil, "Ctrl+=", CmdZoomIn},
+			{"own preset key written out", map[string]string{zoomIn: "Ctrl+="}, "Ctrl+=", CmdZoomIn},
+			{"another command takes it", map[string]string{palette: extra}, "Ctrl+=", CmdPalette},
+			{"zoom in rebound", map[string]string{zoomIn: "Ctrl+J"}, "Ctrl+J", ""},
+			{"zoom in bound to it alone", map[string]string{zoomIn: extra}, extra, CmdZoomIn},
+			{"zoom in unbound", map[string]string{zoomIn: ""}, "", ""},
+			{"preset key taken", map[string]string{palette: "Ctrl+="}, "", ""},
+		}
+		for _, tt := range tests {
+			km := ResolveKeymap(preset, tt.custom)
+			assert.Empty(t, km.Warnings, "%s/%s", preset, tt.name)
+			assert.Equal(t, tt.key, km.KeyFor(CmdZoomIn), "%s/%s", preset, tt.name)
+			owner, _ := km.Owner(extra)
+			assert.Equal(t, tt.owner, owner, "%s/%s", preset, tt.name)
+		}
+	}
+}

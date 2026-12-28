@@ -113,7 +113,10 @@ func (m *Manager) relocate(rel, newDir, newName string) (string, error) {
 	if err := m.checkFree(newAbs, newRel); err != nil {
 		return "", err
 	}
-	if err := os.Rename(oldAbs, newAbs); err != nil {
+	if err := renameNoReplace(oldAbs, newAbs); errors.Is(err, os.ErrExist) {
+		// Another program took the name after checkFree.
+		return "", fmt.Errorf("%q %w", newRel, ErrExists)
+	} else if err != nil {
 		return "", fmt.Errorf("rename %q to %q: %w", oldRel, newRel, err)
 	}
 

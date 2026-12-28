@@ -29,6 +29,7 @@ type regColumns struct {
 	order  [len(regColumnModes)]int
 	hidden [len(regColumnModes)]bool
 	btns   [len(regColumnModes)]widget.Clickable
+	top    bannerScroll // the banners above the table
 }
 
 // newRegColumns starts with BIN hidden: it seldom fits a panel on one line.

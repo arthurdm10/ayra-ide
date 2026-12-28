@@ -261,7 +261,8 @@ func (v *cfgView) reveal(g *toolchain.CFG, insn int) {
 }
 
 // cfgKeys moves the selection with Up and Down, within a block and on to the
-// next one by address, and follows it with Enter.
+// next one by address, and follows it with Enter. PgUp, PgDn, Home, End, Left
+// and Right move the view and leave the selection alone.
 func (s *Shell) cfgKeys(gtx layout.Context, a app.Analysis) {
 	sel := a.Selected
 	for {
@@ -271,6 +272,12 @@ func (s *Shell) cfgKeys(gtx layout.Context, a app.Analysis) {
 			key.Filter{Focus: &s.cfg.tag, Name: key.NameDownArrow},
 			key.Filter{Focus: &s.cfg.tag, Name: key.NameReturn},
 			key.Filter{Focus: &s.cfg.tag, Name: key.NameEnter},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NamePageUp},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NamePageDown},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NameHome},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NameEnd},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NameLeftArrow},
+			key.Filter{Focus: &s.cfg.tag, Name: key.NameRightArrow},
 		)
 		if !ok {
 			return
@@ -284,14 +291,36 @@ func (s *Shell) cfgKeys(gtx layout.Context, a app.Analysis) {
 			if sel >= 0 {
 				s.ctrl.FollowInsn(sel)
 			}
-		default:
+		case key.NameUpArrow, key.NameDownArrow:
 			if next, ok := cfgStep(a.Graph, sel, ke.Name == key.NameUpArrow); ok {
 				sel = next
 				s.ctrl.SelectInsn(sel)
 			}
+		default:
+			s.cfg.page(a.Graph, ke.Name)
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
+}
+
+// page moves the view by a canvas height or width, keeping one row or column in
+// sight, or to the top or bottom of g.
+func (v *cfgView) page(g *toolchain.CFG, name key.Name) {
+	switch name {
+	case key.NamePageUp:
+		v.off.Y -= float32(v.size.Y) - v.ch
+	case key.NamePageDown:
+		v.off.Y += float32(v.size.Y) - v.ch
+	case key.NameHome:
+		v.off.Y = 0
+	case key.NameEnd:
+		v.off.Y = float32(g.H+2*cfgMarginRows) * v.ch
+	case key.NameLeftArrow:
+		v.off.X -= float32(v.size.X) - v.cw
+	case key.NameRightArrow:
+		v.off.X += float32(v.size.X) - v.cw
+	}
+	v.clamp(g)
 }
 
 // cfgStep returns the instruction above or below sel in g, or the first of the

@@ -53,6 +53,11 @@ var gdbExtraBindings = []Binding{
 	{CmdStepOut, "F", true},
 }
 
+// extraBindings are the second chords every preset gives a command. One holds
+// only while the command has its preset key, so a custom key replaces both.
+// Gio reports Ctrl+Shift+=, which keyboards print as Ctrl and +, as Ctrl+Shift++.
+var extraBindings = []Binding{{ID: CmdZoomIn, Key: "Ctrl+Shift++"}}
+
 // presetKey returns the chord of c under preset; presets other than
 // jetbrains use the VS Code key stored in the command table.
 func presetKey(preset string, c Command) string {
@@ -65,15 +70,16 @@ func presetKey(preset string, c Command) string {
 }
 
 // Bindings returns every key binding of preset in command-table order. A
-// command with no key is left out, the gdb letters come last, and an unknown
-// preset is treated as vscode.
+// command with no key is left out, the second chords and then the gdb letters
+// come last, and an unknown preset is treated as vscode.
 func Bindings(preset string) []Binding {
-	out := make([]Binding, 0, len(commands)+len(gdbExtraBindings))
+	out := make([]Binding, 0, len(commands)+len(extraBindings)+len(gdbExtraBindings))
 	for _, c := range commands {
 		if k := presetKey(preset, c); k != "" {
 			out = append(out, Binding{ID: c.ID, Key: k})
 		}
 	}
+	out = append(out, extraBindings...)
 	if preset == config.KeymapGDB {
 		out = append(out, gdbExtraBindings...)
 	}
@@ -152,14 +158,19 @@ func ResolveKeymap(preset string, custom map[string]string) Keymap {
 			k.bindings = append(k.bindings, Binding{ID: c.ID, Key: chord})
 		}
 	}
+	for _, b := range extraBindings {
+		if _, taken := owner[b.Key]; !taken && k.keys[b.ID] == PresetKey(preset, b.ID) {
+			k.bindings = append(k.bindings, b)
+		}
+	}
 	if preset == config.KeymapGDB {
 		k.bindings = append(k.bindings, gdbExtraBindings...)
 	}
 	return k
 }
 
-// Bindings returns every key binding in command-table order, the gdb letters
-// last. The caller must not modify it.
+// Bindings returns every key binding in command-table order, the second chords
+// and then the gdb letters last. The caller must not modify it.
 func (k Keymap) Bindings() []Binding { return k.bindings }
 
 // KeyFor returns the global shortcut of id, or "" when it has none. UI labels
