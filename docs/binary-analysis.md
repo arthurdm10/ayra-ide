@@ -64,7 +64,7 @@ References and search cover the loaded instructions only: in a [partial listing]
 
 ## Control-flow graph
 
-The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.graph`), draws the function around the selected instruction, or around the entry point when nothing is selected. A block is a run of instructions entered at the top and left at the bottom; it shows every instruction, cut at 56 characters. Graphs need x86-64 or 32-bit x86 code; for other architectures the view says so.
+The **Graph** view, or **Show Control-Flow Graph** (Command Palette, `binary.graph`), draws the function around the selected instruction, or around the entry point when nothing is selected. A block is a run of instructions entered at the top and left at the bottom; it shows every instruction, cut at 56 characters. A block also starts where code may come in without an edge in the graph: where code outside it jumps, and at an address that a `lea` takes, that a `mov` or `push` holds as a number (programs that are not position independent, for code of the same file), or that a relocation names (x86-64 object files). Graphs need x86-64 or 32-bit x86 code; for other architectures the view says so.
 
 | Mark | Means |
 | --- | --- |
@@ -96,7 +96,7 @@ Every entry must be an instruction of the same function or of its `.cold` part, 
 ### What the graph cannot show
 
 * Where an indirect jump goes, other than a `switch` table as described below: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
-* An exit system call whose number is not the same constant on every way there. `eax` is followed from block to block only when every way into the blocks is known: not in a graph with an unresolved indirect jump, a partial graph, one that does not start at a function, or one of an object file whose code is entered from another section.
+* An exit system call whose number is not the same constant on every way there. The number is never carried into a block that may be entered in a way the graph has no edge for. `eax` is followed from block to block only when every way into the blocks is known: not in a graph with an unresolved indirect jump, a partial graph, one that does not start at a function, or one of an object file whose code is entered from another section. An address that only a data table holds is not seen.
 * Calls that never return, other than `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` and `_Unwind_Resume`: the graph goes on after them.
 * Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 5,000 blocks.
 

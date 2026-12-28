@@ -409,3 +409,38 @@ far:	ret
 		})
 	}
 }
+
+// In an object file a relocation may be all that says an address is taken.
+func TestControlFlowExitRelocatedAddress(t *testing.T) {
+	requireGCC(t)
+	for name, take := range map[string]string{
+		"lea":     "lea mid(%rip), %rax",
+		"mov":     "mov $mid, %edi",
+		"movabs":  "movabs $mid, %rax",
+		"store":   "movq $mid, var(%rip)",
+		"nothing": "nop",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := fmt.Sprintf(`.globl _start
+.type _start, @function
+_start:
+	mov $60, %%eax
+mid:	syscall
+	ret
+.size _start, .-_start
+.section .text.unlikely,"ax",@progbits
+	%s
+.data
+var:	.quad 0
+`, take)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
+			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
+			assert.Equal(t, take == "nop", strings.Contains(dump(g), "exits the program"), dump(g))
+		})
+	}
+}

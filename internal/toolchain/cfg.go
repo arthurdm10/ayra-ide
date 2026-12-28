@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +32,8 @@ const (
 	EdgeNext
 )
 
-// CFGBlock is a run of instructions entered only at First and left only after Last.
+// CFGBlock is a run of instructions entered only at First and left only after
+// Last, as far as the listing tells: an address that only data holds is not seen.
 //
 // A block is H lines high, as CFG.LineCount and CFG.Line yield them: a label
 // line (the Label of Insns[First], else its address as "0x%x"), one line for each
@@ -494,8 +496,8 @@ func (p *cfgPass) arrive(n int, v eaxConst) {
 	}
 }
 
-// relocation is where the relocated calls and jumps of one section of an object
-// file go.
+// relocation is where the relocations of one section of an object file say that
+// code may go: its calls and jumps, and on x86-64 the addresses taken in it.
 type relocation struct {
 	targets []int // instruction indexes
 	// anywhere is set when one of them lands somewhere in the section that is not
@@ -507,7 +509,9 @@ type relocation struct {
 // through a relocation, which is how code gets there from another section, such
 // as a function's .cold part. The listing gives the offset on x86-64 only;
 // elsewhere a relocation naming a function means its start, and one naming the
-// section or a plain label leaves the destination unknown.
+// section or a plain label leaves the destination unknown. On x86-64 it also
+// reads the addresses that other instructions take with a relocation; one that
+// is no instruction's start is data, and is left alone.
 func (b *cfgBuilder) relocated(section int32) relocation {
 	if r, ok := b.relocations[section]; ok {
 		return r
@@ -526,44 +530,140 @@ func (b *cfgBuilder) relocated(section int32) relocation {
 		if in.HasTarget || in.Symbol == "" {
 			continue
 		}
-		if kind, inst := classify(in, b.mode); kind != flowCall && kind != flowBranch && kind != flowJump || !isRel(inst) {
+		kind, inst := classify(in, b.mode)
+		branch := kind == flowCall || kind == flowBranch || kind == flowJump
+		if branch && !isRel(inst) || !branch && b.mode != 64 {
 			continue
 		}
-		symbol, offset := in.Symbol, int64(0)
-		var err error
-		if at := addendRe.FindStringIndex(symbol); at != nil {
-			symbol = in.Symbol[:at[0]]
-			offset, err = strconv.ParseInt(in.Symbol[at[0]:], 0, 64)
-		}
-		for _, base := range places[symbol] {
-			j, ok := b.at(base+uint64(offset), section)
-			if b.mode != 64 || err != nil || !ok {
-				r.anywhere = true
-				continue
+		// The second relocation of "movq $label, var(%rip)" is the label.
+		for _, ref := range []string{in.Symbol, in.Symbol2} {
+			symbol, offset := ref, int64(0)
+			var err error
+			if at := addendRe.FindStringIndex(symbol); at != nil {
+				symbol = ref[:at[0]]
+				offset, err = strconv.ParseInt(ref[at[0]:], 0, 64)
 			}
-			r.targets = append(r.targets, j)
+			for _, base := range places[symbol] {
+				j, ok := b.at(base+uint64(offset), section)
+				if b.mode != 64 || err != nil || !ok {
+					r.anywhere = r.anywhere || branch
+					continue
+				}
+				r.targets = append(r.targets, j)
+			}
 		}
 	}
 	b.relocations[section] = r
 	return r
 }
 
-// otherWays forgets the value of a block that is also entered in a way the graph
-// has no edge for, at its start or further in: a jump from code outside it, a
-// call, or a taken address.
+// takenByImmediate returns the instructions whose address another one holds as
+// a constant, as "mov edi, 0x401000" or "push 0x401000" do. Only a program
+// loaded where it was linked has such constants; elsewhere a number that equals
+// an address is a number.
+func (b *cfgBuilder) takenByImmediate() map[int]bool {
+	b.d.immediatesOnce.Do(func() {
+		if b.info.Type == "EXEC" {
+			b.d.immediates = b.scanImmediates()
+		}
+	})
+	return b.d.immediates
+}
+
+// scanImmediates reads the whole listing for takenByImmediate.
+func (b *cfgBuilder) scanImmediates() map[int]bool {
+	found := map[int]bool{}
+	low, high := uint64(math.MaxUint64), uint64(0)
+	for _, s := range b.info.Sections {
+		if s.Exec {
+			low, high = min(low, s.Addr), max(high, s.Addr+s.Size)
+		}
+	}
+	for i := range b.d.Insns {
+		in := &b.d.Insns[i]
+		// Such a constant is the last 4 bytes of its instruction, or 8 of a
+		// movabs: looking there first spares decoding the whole listing.
+		if v, ok := lastBytes(in.Opcodes, 4); !ok || v < low || v >= high {
+			if v, ok = lastBytes(in.Opcodes, 8); !ok || v < low || v >= high {
+				continue
+			}
+		}
+		inst, ok := decode(in, b.mode)
+		if !ok || inst.Op != x86asm.MOV && inst.Op != x86asm.PUSH && inst.Op != x86asm.LEA {
+			continue
+		}
+		for _, arg := range inst.Args {
+			var addr uint64
+			switch a := arg.(type) {
+			case x86asm.Imm:
+				addr = uint64(a)
+			case x86asm.Mem:
+				if inst.Op != x86asm.LEA || a.Base != 0 || a.Index != 0 {
+					continue
+				}
+				addr = uint64(a.Disp)
+			default:
+				continue
+			}
+			if j, ok := b.at(addr, in.Section); ok {
+				found[j] = true
+			}
+		}
+	}
+	return found
+}
+
+// lastBytes reads the last n bytes of opcodes, "b8 3c 00 00 00", as a
+// little-endian number. It is false when there are no more than n of them.
+func lastBytes(opcodes string, n int) (uint64, bool) {
+	if len(opcodes) < 3*n+2 {
+		return 0, false
+	}
+	var v uint64
+	for i := range n {
+		at := len(opcodes) - 3*i - 2
+		c, err := strconv.ParseUint(opcodes[at:at+2], 16, 8)
+		if err != nil {
+			return 0, false
+		}
+		v = v<<8 | c
+	}
+	return v, true
+}
+
+// otherWays forgets the value of a block that is entered in a way the graph has
+// no edge for: a jump from code outside it, a call, or a taken address. A block
+// entered so further in is split there, in the next pass, so that what comes
+// before is not carried past that point.
 func (p *cfgPass) otherWays() {
 	unseen := func(x Xref) bool {
 		_, inside := p.owner[x.From]
 		return !inside || x.Kind != XrefJump
 	}
+	// Reading code, or calling past the next instruction to learn where it is,
+	// is no way in.
+	entered := func(i int) bool {
+		in := &p.d.Insns[i]
+		return p.takenByImmediate()[i] || slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), func(x Xref) bool {
+			from := &p.d.Insns[x.From]
+			switch x.Kind {
+			case XrefCall:
+				return from.Addr+uint64(from.Size) != in.Addr
+			case XrefData:
+				inst, _ := decode(from, p.mode)
+				return inst.Op == x86asm.LEA
+			}
+			return unseen(x)
+		})
+	}
 	for n, b := range p.blocks {
-		if !p.in[b.First].known {
-			continue
+		in := &p.d.Insns[b.First]
+		if p.takenByImmediate()[b.First] || slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
+			p.arrive(n, eaxConst{})
 		}
-		for i := b.First; i <= b.Last; i++ {
-			if in := &p.d.Insns[i]; slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
-				p.arrive(n, eaxConst{})
-				break
+		for i := b.First + 1; i <= b.Last; i++ {
+			if entered(i) {
+				p.leaders[i], p.in[i], p.split = true, eaxConst{}, true
 			}
 		}
 	}
@@ -794,16 +894,14 @@ func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
 				return nil, nil, err
 			}
 		}
-		if !local {
-			// An unresolved jump may reach any block, and a partial graph lacks
-			// edges.
-			if p.unknown || p.partial {
-				local = true
-				clear(in)
-				continue
-			}
-			p.otherWays()
+		// An unresolved jump may reach any block, and a partial graph lacks
+		// edges.
+		if !local && (p.unknown || p.partial) {
+			local = true
+			clear(in)
+			continue
 		}
+		p.otherWays()
 		if !p.split {
 			return p.graph(), p.owner, nil
 		}
