@@ -340,7 +340,7 @@ func (c *Controller) binaryStopLocked(snap debug.Snapshot, moved bool) {
 	}
 	// A failure means the address is not code of the file (or not yet listed):
 	// the live window shows it, so there is nothing to report.
-	_ = c.gotoLocked(pc, "", navFollow)
+	_ = c.gotoLocked(pc, 0, navFollow)
 	c.syncGraphLocked()
 }
 

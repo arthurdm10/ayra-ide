@@ -144,3 +144,12 @@ func TestRunDisasmTruncatedObjectTarget(t *testing.T) {
 	require.Contains(t, stdout, `"symbol": "elsewhere"`, "exit %d\n%s%s", code, stdout, stderr)
 	require.NotContains(t, stdout, `"target"`, "exit %d\n%s%s", code, stdout, stderr)
 }
+
+func TestRunDisasmSymbolSameNameSections(t *testing.T) {
+	src := writeSource(t, "o.s", ".section .text.f,\"ax\",@progbits,unique,1\nf:\n ud2\n ud2\n"+
+		".section .text.f,\"ax\",@progbits,unique,2\ng:\n nop\n ret\n")
+	obj := src + ".o"
+	out, err := exec.Command("as", "-o", obj, src).CombinedOutput()
+	require.NoError(t, err, "as: %v\n%s", err, out)
+	require.Equal(t, []string{"nop", "ret"}, texts(disasmJSON(t, DisasmOptions{Path: obj, Symbol: "g"})))
+}

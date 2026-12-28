@@ -113,7 +113,7 @@ The field takes a symbol (`main`), a symbol plus an offset (`main+0x10`) or a he
 
 Following goes to the branch or call target, else to the address `objdump` notes beside the instruction, else to the symbol it names. A data address has no instruction, and the status line says which section holds it.
 
-The history keeps 100 places, survives a change of flavor and is cleared by another file or a new build. In an object file, an address is looked up in the section of the selected instruction.
+The history keeps 100 places, survives a change of flavor and is cleared by another file or a new build. In an object file, an address is looked up in the section of the selected instruction. A reference that names only a section, when several have that name, is not followed.
 
 ## Partial listings
 
