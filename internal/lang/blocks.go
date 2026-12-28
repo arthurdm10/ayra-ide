@@ -3,6 +3,7 @@ package lang
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -40,7 +41,8 @@ type blockChange struct {
 
 // update makes src the source and reads the blocks that differ from the last
 // one, or every block if all is set or the rules are others. read gets a block
-// without its final line end and may keep parts of it.
+// without its final line end and may keep parts of it. Many blocks are read on
+// several goroutines at once.
 func (c *blockCache[F]) update(rules dialect, src string, all bool, read func(block string) F) blockChange {
 	all = all || rules != c.rules || len(c.sizes) == 0
 	if !all && src == c.text {
@@ -98,15 +100,7 @@ func (c *blockCache[F]) update(rules dialect, src string, all bool, read func(bl
 	if !all {
 		mid = strings.Clone(mid) // or facts would keep a source per edit in memory
 	}
-	facts := make([]F, len(sizes))
-	for i, size := range sizes {
-		block := mid[:size.bytes]
-		mid = mid[size.bytes:]
-		if !last || i < len(sizes)-1 {
-			block = block[:len(block)-1]
-		}
-		facts[i] = read(block)
-	}
+	facts := readBlocks(mid, sizes, last, read)
 	c.text, c.rules = src, rules
 	if all {
 		c.sizes, c.facts, c.cut = sizes, facts, c.facts
@@ -117,6 +111,39 @@ func (c *blockCache[F]) update(rules dialect, src string, all bool, read func(bl
 	c.sizes = slices.Replace(c.sizes, change.first, kept, sizes...)
 	c.facts = slices.Replace(c.facts, change.first, kept, facts...)
 	return change
+}
+
+// parallelBlocks is how many blocks are worth a goroutine: reading them takes
+// about half a millisecond.
+const parallelBlocks = 2048
+
+// readBlocks reads the blocks of text, whose sizes are given. last says that the
+// last one is that of the source, which has no line end.
+func readBlocks[F any](text string, sizes []blockSize, last bool, read func(block string) F) []F {
+	facts := make([]F, len(sizes))
+	var wg sync.WaitGroup
+	for start := 0; start < len(sizes); start += parallelBlocks {
+		end := min(start+parallelBlocks, len(sizes))
+		part, partSizes := text, sizes[start:end]
+		readPart := func() {
+			for i, size := range partSizes {
+				block := part[:size.bytes]
+				part = part[size.bytes:]
+				if !last || start+i < len(sizes)-1 {
+					block = block[:len(block)-1]
+				}
+				facts[start+i] = read(block)
+			}
+		}
+		if end == len(sizes) {
+			readPart()
+			break
+		}
+		wg.Go(readPart)
+		text = text[totalSize(partSizes).bytes:]
+	}
+	wg.Wait()
+	return facts
 }
 
 func totalSize(sizes []blockSize) (total blockSize) {

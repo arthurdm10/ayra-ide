@@ -28,6 +28,7 @@ import (
 // holds the closed folds and moves them with the text; folding knows which
 // regions there are.
 type folding struct {
+	cache  lang.FoldCache
 	gutter *foldGutter          // holds the regions and shows the folds
 	saved  []textview.FoldRange // folds as the controller last got them
 	labels []foldLabel          // one per folded line on screen, reused
@@ -68,7 +69,7 @@ func (s *Shell) setFolds(folds []textview.FoldRange) {
 // the closed folds to them. A fold whose region is gone opens.
 func (s *Shell) refreshFolds() {
 	g := s.folds.gutter
-	g.regions = lang.FoldRegions(s.loadedTabID, s.sourceText(), string(s.syntaxAsm))
+	g.regions = s.folds.cache.Update(s.loadedTabID, s.sourceText(), string(s.syntaxAsm))
 	tv := s.editor.TextView()
 	var fitted []textview.FoldRange
 	for _, f := range tv.Folds() {

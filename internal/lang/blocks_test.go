@@ -119,6 +119,24 @@ func TestBlocks(t *testing.T) {
 	}
 }
 
+// A large source is read on several goroutines.
+func TestManyBlocks(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{parallelBlocks - 1, parallelBlocks, parallelBlocks + 1, 3*parallelBlocks + 7} {
+		var want []string
+		for i := range n {
+			want = append(want, fmt.Sprintf("line %d é", i))
+		}
+		for _, end := range []string{"", "\n"} {
+			src := strings.Join(want, "\n") + end
+			var c blockCache[string]
+			c.update(dialectGAS, "", false, readBlock)
+			c.update(dialectGAS, src, false, readBlock)
+			assert.True(t, slices.Equal(strings.Split(src, "\n"), c.facts), "%d lines, ending in %q", n, end)
+		}
+	}
+}
+
 func TestBlockUpdateReadsOnlyTheEdit(t *testing.T) {
 	t.Parallel()
 	lines := slices.Repeat([]string{"nop"}, 1000)
