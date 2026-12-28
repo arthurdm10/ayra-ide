@@ -4,7 +4,8 @@
 # package mostly in turn, so the slowest packages set the pace. This splits those
 # into shards that run at the same time.
 #
-# RACE=1 turns on the race detector. SHARDS sets the shards per slow package.
+# RACE=1 turns on the race detector. NO_SKIP=1 fails if a test is skipped.
+# SHARDS sets the shards per slow package; ui/panels gets twice as many.
 # Logs stay in build/test-fast. Exits non-zero if a test or build fails, or if
 # the shards did not run every test of their package.
 set -um # -m: without job control, bash starts background jobs with SIGINT ignored, which the Ctrl+C tests need
@@ -16,6 +17,8 @@ slow=(debug headless app toolchain ui/panels) # under internal/; the last two ar
 cores=$(nproc 2>/dev/null || echo 4)
 SHARDS=${SHARDS:-$((cores / 6))}
 SHARDS=$((SHARDS < 1 ? 1 : SHARDS > 4 ? 4 : SHARDS))
+# Every process would otherwise use all cores, and tests with a time limit fail.
+export GOMAXPROCS=${GOMAXPROCS:-$((cores < 4 ? cores : 4))}
 flags=(-tags "$TAGS")
 [ -n "${RACE:-}" ] && flags+=(-race)
 
@@ -67,9 +70,11 @@ for p in "${slow[@]}"; do
 	mapfile -t tests < <(cd "internal/$p" && "$out/$name.test" -test.list . | grep -E '^(Test|Example|Fuzz)')
 	[ ${#tests[@]} -gt 0 ] || { echo "FAIL $p: no tests listed"; rc=1; }
 	total=$((total + ${#tests[@]}))
-	for ((i = 0; i < SHARDS && i < ${#tests[@]}; i++)); do
+	n=$SHARDS
+	[ "$p" = ui/panels ] && n=$((SHARDS * 2)) # takes over twice as long as any other
+	for ((i = 0; i < n && i < ${#tests[@]}; i++)); do
 		shard=()
-		for ((j = i; j < ${#tests[@]}; j += SHARDS)); do shard+=("${tests[j]}"); done
+		for ((j = i; j < ${#tests[@]}; j += n)); do shard+=("${tests[j]}"); done
 		start "$name-$i" env -C "internal/$p" "$out/$name.test" -test.v -test.timeout 10m \
 			-test.run "^($(IFS='|'; echo "${shard[*]}"))\$"
 		logs+=("$out/$name-$i.log")
@@ -83,5 +88,10 @@ if [ "$ran" != "$total" ]; then
 	echo "FAIL shards ran $ran of $total tests"
 fi
 skipped=$(cat "${logs[@]}" "$out/rest.log" | grep -cE -- '--- SKIP')
+if [ -n "${NO_SKIP:-}" ] && [ "$skipped" != 0 ]; then
+	rc=1
+	echo "FAIL skipped tests count as failures:"
+	cat "${logs[@]}" "$out/rest.log" | grep -E -- '--- SKIP'
+fi
 echo "test-fast: $([ $rc = 0 ] && echo PASS || echo FAIL), $ran/$total sharded tests, $skipped skipped"
 exit $rc
