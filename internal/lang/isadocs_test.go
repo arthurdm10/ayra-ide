@@ -1,6 +1,7 @@
 package lang_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,4 +153,68 @@ func TestSignatureHelpIntelAndATT(t *testing.T) {
 	assert.False(t, inComment, "expected no signature help inside comment")
 	_, onLabel := lang.SignatureHelp("_start:", 7, lang.SyntaxIntel, "")
 	assert.False(t, onLabel, "expected no signature help on bare label")
+}
+
+func TestConditionSynonymsMatchTheirTwin(t *testing.T) {
+	t.Parallel()
+
+	pairs := map[string]string{"z": "e", "nz": "ne", "nb": "ae", "nbe": "a", "nl": "ge", "nle": "g"}
+	for _, family := range []string{"cmov", "set"} {
+		for syn, cc := range pairs {
+			got, ok := lang.LookupISA(family + syn)
+			require.True(t, ok, "%s%s", family, syn)
+			want, ok := lang.LookupISA(family + cc)
+			require.True(t, ok, "%s%s", family, cc)
+			assert.NotEmpty(t, got.IntelForms, "%s%s", family, syn)
+
+			want.Mnemonic = family + syn
+			want.IntelForms, want.ATTForms = slices.Clone(want.IntelForms), slices.Clone(want.ATTForms)
+			for _, forms := range [][]string{want.IntelForms, want.ATTForms} {
+				for i, form := range forms {
+					op, rest, _ := strings.Cut(form, " ")
+					op = strings.Replace(op, family+cc, family+syn, 1)
+					op = strings.Replace(op, strings.ToUpper(family+cc), strings.ToUpper(family+syn), 1)
+					forms[i] = op + " " + rest
+				}
+			}
+			assert.ElementsMatch(t, want.IntelForms, got.IntelForms, "%s%s", family, syn)
+			assert.ElementsMatch(t, want.ATTForms, got.ATTForms, "%s%s", family, syn)
+			want.IntelForms, got.IntelForms, want.ATTForms, got.ATTForms = nil, nil, nil, nil
+			assert.Equal(t, want, got, "%s%s", family, syn)
+		}
+	}
+}
+
+func TestHoverOldInstructionsDoNotSayAPX(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		"setz al", "cmovz rax, rbx", "andn rax, rbx, rcx", "lzcnt rax, rbx",
+		"adcx rax, rbx", "kmovw k1, eax", "movdiri [rax], rbx", "aadd [rax], rbx",
+	} {
+		doc, ok := lang.HoverAt(src, 1, lang.SyntaxIntel, "", nil, nil)
+		require.True(t, ok, src)
+		assert.NotContains(t, strings.Join(doc.Badges, " "), "APX", src)
+		assert.NotContains(t, doc.Summary, "APX", src)
+		assert.NotEmpty(t, doc.Forms, src)
+	}
+}
+
+func TestAPXIsNotRequiredByOldInstructions(t *testing.T) {
+	t.Parallel()
+
+	newInAPX := []string{"ccmp", "ctest", "cfcmov", "setzu", "imulzu", "jmpabs", "push2", "pop2", "pushp", "popp"}
+	for _, mnem := range lang.AllMnemonics() {
+		if slices.ContainsFunc(newInAPX, func(p string) bool { return strings.HasPrefix(mnem, p) }) {
+			continue
+		}
+		entry, ok := lang.LookupISA(mnem)
+		require.True(t, ok, mnem)
+		assert.NotEqual(t, "APX", entry.Category, mnem)
+		assert.NotContains(t, strings.Join(entry.CPUID, " "), "APX", mnem)
+	}
+
+	andn, ok := lang.LookupISA("andn")
+	require.True(t, ok)
+	assert.Equal(t, []string{"BMI1"}, andn.CPUID)
 }

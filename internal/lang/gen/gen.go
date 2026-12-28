@@ -43,6 +43,15 @@ var unusualMnemonics = map[string]bool{
 	"vmfunc": true, "invept": true, "invvpid": true,
 }
 
+// conditionSynonyms maps a second spelling of a condition code to the one
+// x86.csv lists.
+var conditionSynonyms = map[string]string{
+	"z": "e", "nz": "ne", "nb": "ae", "nbe": "a", "nl": "ge", "nle": "g",
+}
+
+// conditionFamilies are the mnemonic prefixes that take a condition code.
+var conditionFamilies = []string{"cmov", "set"}
+
 // forbiddenATTAliases rejects AT&T forms known to be invalid in GAS x86-64.
 var forbiddenATTAliases = map[string]bool{
 	"nopq": true, "retl": true, "syscallq": true,
@@ -123,6 +132,8 @@ func Generate(dataDir string) ([]byte, error) {
 		return nil, fmt.Errorf("read xed extensions: %w", err)
 	}
 
+	addConditionSynonyms(entries)
+
 	// Ensure canonical aliases never map to themselves or forbidden forms.
 	for alias, canon := range attAliases {
 		if alias == canon || forbiddenATTAliases[alias] {
@@ -135,6 +146,38 @@ func Generate(dataDir string) ([]byte, error) {
 	}
 
 	return renderGoSource(entries, attAliases)
+}
+
+// addConditionSynonyms describes each synonym spelling as its x86.csv twin.
+// Without this, the only rows under "setz" are XED's APX encodings, which would
+// make an ordinary instruction look like one that needs APX.
+func addConditionSynonyms(entries map[string]*accumEntry) {
+	for _, family := range conditionFamilies {
+		for syn, code := range conditionSynonyms {
+			name, twinName := family+syn, family+code
+			twin := entries[twinName]
+			if twin == nil {
+				continue
+			}
+			// Only XED records flags, and it may do so under either spelling.
+			if old := entries[name]; old != nil && twin.xedFlags == "" {
+				twin.xedFlags = old.xedFlags
+			}
+			e := *twin
+			e.mnemonic = name
+			e.intelForms = renameForms(twin.intelForms, strings.ToUpper(twinName), strings.ToUpper(name))
+			e.attForms = renameForms(twin.attForms, twinName, name)
+			entries[name] = &e
+		}
+	}
+}
+
+func renameForms(forms []string, from, to string) []string {
+	out := make([]string, len(forms))
+	for i, f := range forms {
+		out[i] = strings.Replace(f, from, to, 1)
+	}
+	return out
 }
 
 func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[string]string) error {
@@ -233,23 +276,57 @@ func readXEDExtensions(xedDir string, entries map[string]*accumEntry) error {
 	if err != nil {
 		return fmt.Errorf("read xed objects: %w", err)
 	}
+
+	// known holds the instructions that exist without APX. Their APX objects
+	// describe optional encodings, so they must not add requirements or forms.
+	known := make(map[string]bool, len(entries))
+	for mnem := range entries {
+		known[mnem] = true
+	}
+	for _, obj := range objs {
+		if !isAPXObject(obj) {
+			known[xedMnemonic(obj)] = true
+		}
+	}
+	// APX objects go last, so that they never create a known entry before its
+	// own objects have given it CPUID tags.
+	slices.SortStableFunc(objs, func(a, b *xeddata.Object) int {
+		switch {
+		case isAPXObject(a) == isAPXObject(b):
+			return 0
+		case isAPXObject(a):
+			return 1
+		default:
+			return -1
+		}
+	})
+
 	for _, obj := range objs {
 		if strings.EqualFold(obj.RealOpcode, "N") {
 			continue
 		}
-		mnem := normalizeMnemonic(cmp.Or(obj.DisasmIntel, obj.Disasm, strings.ToLower(obj.Iclass)))
+		mnem := xedMnemonic(obj)
 		if mnem == "" {
 			continue
+		}
+		isaSet, extension, insts := obj.ISASet, obj.Extension, obj.Insts
+		if isAPXObject(obj) {
+			if known[mnem] {
+				isaSet, extension, insts = "", "", nil
+			} else if base := apxPromotedFrom(obj.ISASet); base != "" {
+				// The only object for this instruction is its APX encoding, but
+				// the instruction itself needs just the feature it came from.
+				isaSet = ""
+				if strings.HasPrefix(extension, "APX") {
+					extension = base
+				}
+			}
 		}
 		existed := entries[mnem] != nil
 		e := getOrCreate(entries, mnem)
 		if !existed || len(e.cpuidSet) > 0 {
-			if obj.ISASet != "" {
-				e.addCPUID(obj.ISASet)
-			}
-			if obj.Extension != "" {
-				e.addCPUID(obj.Extension)
-			}
+			e.addCPUID(isaSet)
+			e.addCPUID(extension)
 		}
 		if obj.CPL != "" {
 			if cpl, err := strconv.Atoi(strings.TrimSpace(obj.CPL)); err == nil && cpl >= 0 && cpl <= 3 {
@@ -261,13 +338,31 @@ func readXEDExtensions(xedDir string, entries map[string]*accumEntry) error {
 		if e.xedFlags == "" && obj.Flags != "" {
 			e.xedFlags = cleanForm(obj.Flags)
 		}
-		for _, inst := range obj.Insts {
+		for _, inst := range insts {
 			if form := xedInstToIntelForm(db, mnem, inst); form != "" {
 				e.addIntelForm(form)
 			}
 		}
 	}
 	return nil
+}
+
+func xedMnemonic(obj *xeddata.Object) string {
+	return normalizeMnemonic(cmp.Or(obj.DisasmIntel, obj.Disasm, strings.ToLower(obj.Iclass)))
+}
+
+func isAPXObject(obj *xeddata.Object) bool {
+	return strings.Contains(obj.Extension, "APX") || strings.Contains(obj.ISASet, "APX")
+}
+
+// apxPromotedFrom returns the older feature an APX ISA set re-encodes, such as
+// "BMI1" for "APX_F_BMI1_N3", or "" when the set names no older feature.
+func apxPromotedFrom(isaSet string) string {
+	base, ok := strings.CutPrefix(isaSet, "APX_F_")
+	if base = strings.TrimSuffix(base, "_N3"); !ok || base == "N3" {
+		return ""
+	}
+	return base
 }
 
 func xedInstToIntelForm(db *xeddata.Database, mnem string, inst *xeddata.Inst) string {
