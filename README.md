@@ -111,7 +111,7 @@ make vet                  # runs go vet
 make lint                 # runs golangci-lint
 make ci                   # build, vet, lint, allocation tests, doctor, race tests, display-less --grade check; any skipped test fails
 make gdb-matrix           # GDB integration and headless tests in containers for GDB 12-18 (CONTAINER=docker or podman)
-make rr-test              # rr replay tests in a container (CONTAINER=docker or podman)
+make rr-test              # rr replay tests in containers (CONTAINER=docker or podman)
 ./ayra-ide --doctor        # lists as, ld, objdump, gcc, gdb, nasm, clang, rr with versions; exit 1 if a required one is missing (clang and rr are optional)
 ```
 

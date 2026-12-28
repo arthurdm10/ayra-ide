@@ -96,8 +96,9 @@ A recorded program also pauses at the `syscall` that ends it, because GDB does n
 
 ### Requirements
 
-- Linux, with `rr` on `PATH`, and a CPU and kernel that rr supports. rr is optional: `ayra-ide --doctor` does not fail when it is missing. Verified with rr 5.9.0 and GDB 16.3, and with rr 5.10.0 and GDB 18.1.
+- Linux, with `rr` on `PATH`, and a CPU and kernel that rr supports. rr is optional: `ayra-ide --doctor` does not fail when it is missing. Verified with rr 5.7.0 and GDB 15.1, rr 5.9.0 and GDB 16.3 or 17.1, and rr 5.10.0 and GDB 18.1.
 - rr's own messages appear in the Console.
+- rr 5.7.0 and older, as in Ubuntu 24.04 and Debian bookworm, refuse to record while `kernel.perf_event_paranoid` is above 1: run `sudo sysctl kernel.perf_event_paranoid=1`. The versions before 5.7.0 also do not know newer processors such as AMD Zen 4.
 - On AMD Zen, rr 5.10.0 refuses to record until rr's SpecLockMap workaround is applied (`sudo systemctl start zen_workaround.service` where the package ships it); rr 5.9.0 only warns. rr's message, with a link, appears in the Console.
 
 ### A session

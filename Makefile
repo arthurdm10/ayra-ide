@@ -10,7 +10,7 @@ BENCH_COUNT ?= 10
 WINDOW_FRAMES ?= 200x
 WINDOW_COUNT  ?= 6
 
-.PHONY: build run test test-fast test-race vet lint perf bench bench-window ci gdb-matrix rr-test check-links clean
+.PHONY: build run test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links clean
 
 build:
 	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
@@ -48,6 +48,11 @@ bench:
 	@mkdir -p build/bench
 	set -o pipefail; $(GO) test -tags $(TAGS) -run '^$$' -bench . -benchmem -count $(BENCH_COUNT) ./internal/ui/panels | tee build/bench/$$(git rev-parse --short HEAD).txt
 
+# bench-compare fails if a frame got slower than on the merge base with BASE. It
+# is not part of ci: it takes minutes, and a loaded machine hides slowdowns.
+bench-compare:
+	GO="$(GO)" TAGS="$(TAGS)" BASE="$(BASE)" BENCH_COUNT="$(BENCH_COUNT)" BENCH_THRESHOLD="$(BENCH_THRESHOLD)" bash scripts/bench-compare.sh
+
 # bench-window times the drawing step of each scenario in a real window. It
 # needs a desktop session; compare only runs at the same window size.
 bench-window:
@@ -70,7 +75,7 @@ ci: build vet lint perf
 gdb-matrix:
 	CONTAINER=$(CONTAINER) bash scripts/gdb-matrix.sh
 
-# rr-test runs the rr-tagged replay tests in a container with rr and GDB.
+# rr-test runs the rr-tagged replay tests in a container per pair of rr and GDB.
 rr-test:
 	CONTAINER=$(CONTAINER) bash scripts/rr-test.sh
 
