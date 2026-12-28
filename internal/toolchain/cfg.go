@@ -498,8 +498,9 @@ func (p *cfgPass) arrive(n int, v eaxConst) {
 func (b *cfgBuilder) entersUnseen(section int32) bool {
 	name := b.d.Sections[section]
 	return slices.ContainsFunc(b.d.Insns, func(in Insn) bool {
-		if in.HasTarget || in.Symbol != name && !slices.ContainsFunc(b.info.Symbols, func(s ELFSymbol) bool {
-			return s.Name == in.Symbol && s.Section == name && !s.Func && !s.Global
+		symbol := addendRe.ReplaceAllString(in.Symbol, "")
+		if in.HasTarget || symbol != name && !slices.ContainsFunc(b.info.Symbols, func(s ELFSymbol) bool {
+			return s.Name == symbol && s.Section == name && !s.Func && !s.Global
 		}) {
 			return false
 		}
