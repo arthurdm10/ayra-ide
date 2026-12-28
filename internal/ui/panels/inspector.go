@@ -214,7 +214,8 @@ type regSplit struct {
 	lower   bool // the lower pane had the focus last, of the two halves
 	held    bool // a pointer is down on a panel, so the divider stays put
 	strip   panelTag
-	tabsH   int // height of the lower pane down to its tabs, from the last frame
+	stop    liveStopKey // the last stop whose changes the registers have shown
+	tabsH   int         // height of the lower pane down to its tabs, from the last frame
 	rows    rowHeights
 }
 
@@ -395,13 +396,16 @@ func (s *Shell) oneColumnTable(gtx layout.Context, tbl registerTable) registerTa
 	m := op.Record(gtx.Ops)
 	name := gtx
 	name.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-	nameW := s.th.Label(config.SectionRegisters, font.Bold, "RAX").Layout(name).Size.X + gtx.Dp(4)
+	nameW := s.th.Label(config.SectionRegisters, font.Bold, "RAX").Layout(name).Size.X + gtx.Dp(2)
 	m.Stop()
 	if nameW < tbl.nameW {
 		tbl.valueW += tbl.nameW - nameW
 		tbl.nameW = nameW
 	}
 	if col, ok := s.regCols.one(); ok {
+		// Narrower sides keep a 64-bit value and its pencil on one line.
+		tbl.valueW += 2*gtx.Dp(regRowPad) - gtx.Dp(regRowPadLeft) - gtx.Dp(regRowPadRight) +
+			gtx.Dp(regMarkW) - gtx.Dp(regMarkWCompact)
 		tbl.compact = true
 		tbl.cols = regColumnFit{}
 		tbl.cols.w[col] = max(tbl.valueW, 0)
@@ -433,6 +437,7 @@ func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, part
 	line := gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight)
 
 	tbl, _ = s.fitShortRegisters(gtx, tbl)
+	tbl.short = true
 	s.regCols.compact = tbl.compact
 
 	probe := gtx.Disabled()
@@ -920,6 +925,32 @@ func (s *Shell) layoutCrashBanner(gtx layout.Context, cr *debug.CrashInfo) layou
 	)
 }
 
+// The sides of a register row, and of one that shows one value column.
+const (
+	regRowPad      unit.Dp = 8
+	regRowPadLeft  unit.Dp = 4
+	regRowPadRight unit.Dp = 2
+	// The column of the changed mark, and its width with one value column.
+	regMarkW        unit.Dp = 12
+	regMarkWCompact unit.Dp = 8
+)
+
+// markWidth returns the width of the column of the changed mark.
+func (t registerTable) markWidth() unit.Dp {
+	if t.compact {
+		return regMarkWCompact
+	}
+	return regMarkW
+}
+
+// sides returns the padding left and right of the rows.
+func (t registerTable) sides() (left, right unit.Dp) {
+	if t.compact {
+		return regRowPadLeft, regRowPadRight
+	}
+	return regRowPad, regRowPad
+}
+
 // registerTable is what the register header and rows of a frame are drawn from.
 type registerTable struct {
 	regs           []debug.RegisterEntry
@@ -928,6 +959,8 @@ type registerTable struct {
 	head           regColumnFit // of the headings
 	compact        bool         // the rows show one value column
 	zebra, canEdit bool
+	short          bool        // the column is too short for many rows
+	stop           liveStopKey // the stop on show, zero while the program runs
 }
 
 func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) registerTable {
@@ -936,6 +969,9 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 		nameW:   gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
 		zebra:   snap.ZebraRows,
 		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
+	}
+	if snap.DebugState == app.DebugStopped || snap.HistoryCursor >= 0 {
+		tbl.stop = liveStopKey{snap.StopSeq, snap.HistoryCursor}
 	}
 	if len(tbl.regs) == 0 {
 		tbl.regs = placeholderRegEntries
@@ -969,26 +1005,74 @@ func (s *Shell) tallestRowHeight(gtx layout.Context, tbl registerTable, changed 
 }
 
 func (s *Shell) measureRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
-	defer op.Record(gtx.Ops).Stop()
-	name := s.th.Label(config.SectionRegisters, font.Bold, tbl.regs[0].Name).Layout(gtx).Size.Y
-	gtx.Constraints = layout.Constraints{Max: image.Pt(max(tbl.valueW, 0), gtx.Constraints.Max.Y)}
 	tallest := 0
 	for _, r := range tbl.regs {
-		weight := font.Normal
-		if r.Changed {
-			weight = font.Bold
-		}
-		height := max(name, s.layoutRegValue(gtx, tbl.cols, r.Value, weight, s.th.Palette.Text).Size.Y)
-		if r.Changed || changed {
-			prev := r.Value
-			if r.Changed {
-				prev = r.PrevValue
-			}
-			height += s.layoutRegValue(gtx, tbl.cols, prev, font.Normal, s.th.Palette.Text).Size.Y
-		}
-		tallest = max(tallest, height)
+		tallest = max(tallest, s.rowHeight(gtx, tbl, r, changed))
 	}
-	return tallest + 2*gtx.Dp(2)
+	return tallest
+}
+
+// rowHeight returns the height of the row of r. With changed set, it counts as
+// one that shows a previous value.
+func (s *Shell) rowHeight(gtx layout.Context, tbl registerTable, r debug.RegisterEntry, changed bool) int {
+	defer op.Record(gtx.Ops).Stop()
+	name := s.th.Label(config.SectionRegisters, font.Bold, r.Name).Layout(gtx).Size.Y
+	gtx.Constraints = layout.Constraints{Max: image.Pt(max(tbl.valueW, 0), gtx.Constraints.Max.Y)}
+	weight := font.Normal
+	if r.Changed {
+		weight = font.Bold
+	}
+	height := max(name, s.layoutRegValue(gtx, tbl.cols, r.Value, weight, s.th.Palette.Text).Size.Y)
+	if r.Changed || changed {
+		prev := r.Value
+		if r.Changed {
+			prev = r.PrevValue
+		}
+		height += s.layoutRegValue(gtx, tbl.cols, prev, font.Normal, s.th.Palette.Text).Size.Y
+	}
+	return height + 2*gtx.Dp(2)
+}
+
+// revealChanged scrolls a short column's registers, once at each stop on show,
+// just enough to bring the first changed one into view. It leaves them alone
+// when a changed row is already whole there, or the list is in use. RIP changes
+// at nearly every step, so it does not count.
+func (s *Shell) revealChanged(gtx layout.Context, tbl registerTable) {
+	if tbl.stop == (liveStopKey{}) || tbl.stop == s.regSplit.stop {
+		return
+	}
+	s.regSplit.stop = tbl.stop
+	moved := func(r debug.RegisterEntry) bool { return r.Changed && r.Name != "RIP" }
+	target := slices.IndexFunc(tbl.regs, moved)
+	if !tbl.short || target < 0 || s.regListInUse(gtx) {
+		return
+	}
+
+	view := gtx.Constraints.Max.Y
+	probe := gtx.Disabled()
+	probe.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+	pos := &s.regList.Position
+	for i, y := max(pos.First, 0), -pos.Offset; i < len(tbl.regs) && y < view; i++ {
+		h := s.rowHeight(probe, tbl, tbl.regs[i], false)
+		if moved(tbl.regs[i]) && y >= 0 && y+h <= view {
+			return
+		}
+		y += h
+	}
+	offset := 0
+	if target > pos.First { // below: its bottom at the bottom of the view
+		offset = min(s.rowHeight(probe, tbl, tbl.regs[target], false)-view, 0)
+	}
+	pos.First, pos.Offset, pos.BeforeEnd = target, offset, true
+}
+
+// regListInUse reports whether the user is editing a register, has the focus on
+// a row, or holds the list.
+func (s *Shell) regListInUse(gtx layout.Context) bool {
+	pressed := func(c widget.Clickable) bool { return c.Pressed() }
+	return s.regEditIdx >= 0 || s.regList.List.Dragging() || s.regList.Scrollbar.Dragging() ||
+		anyFocused(gtx, s.regValRows) || anyFocused(gtx, s.regEditBtns) ||
+		slices.ContainsFunc(s.regValRows, pressed) || slices.ContainsFunc(s.regEditBtns, pressed)
 }
 
 // layoutRegistersHeader draws the title of the registers and the headings of
@@ -1001,9 +1085,10 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) lay
 		layout.Rigid(s.layoutRegistersTitle),
 		divider,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			padLeft, _ := tbl.sides()
+			return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3), Left: padLeft}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+					layout.Rigid(layout.Spacer{Width: tbl.markWidth()}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: image.Pt(min(tbl.nameW, gtx.Constraints.Max.X), 0)}
 					}),
@@ -1162,6 +1247,9 @@ func (s *Shell) layoutRegisters(gtx layout.Context, tbl registerTable) layout.Di
 		s.regEditBtns = append(s.regEditBtns, widget.Clickable{})
 	}
 
+	// Before the field closes, so that an open one holds the list still.
+	s.revealChanged(gtx, tbl)
+
 	if !canEdit {
 		s.regEditIdx = -1
 		s.regEditName = ""
@@ -1187,11 +1275,13 @@ func (s *Shell) layoutRegisters(gtx layout.Context, tbl registerTable) layout.Di
 		}
 	}
 
-	return s.layoutRegisterRows(gtx, regs, tbl.cols, tbl.nameW, tbl.zebra, canEdit)
+	return s.layoutRegisterRows(gtx, tbl)
 }
 
-func (s *Shell) layoutRegisterRows(gtx layout.Context, regs []debug.RegisterEntry, cols regColumnFit, regNameMinW int, zebra, canEdit bool) layout.Dimensions {
+func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout.Dimensions {
 	p := s.th.Palette
+	regs, cols, regNameMinW, zebra, canEdit := tbl.regs, tbl.cols, tbl.nameW, tbl.zebra, tbl.canEdit
+	padLeft, padRight := tbl.sides()
 	return material.List(s.th.Material, &s.regList).Layout(gtx, len(regs), func(gtx layout.Context, i int) layout.Dimensions {
 		r := regs[i]
 		valColor := p.Text
@@ -1212,7 +1302,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, regs []debug.RegisterEntr
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				gtx = fullWidth(gtx)
-				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: padLeft, Right: padRight}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					row := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						// Non-color change cue
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1220,7 +1310,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, regs []debug.RegisterEntr
 							if r.Changed {
 								mark = "*"
 							}
-							gtx.Constraints.Min.X = gtx.Dp(unit.Dp(12))
+							gtx.Constraints.Min.X = gtx.Dp(tbl.markWidth())
 							l := s.th.Label(config.SectionRegisters, font.Bold, mark)
 							l.Color = p.RegChanged
 							return l.Layout(gtx)
@@ -1256,7 +1346,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, regs []debug.RegisterEntr
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										gtx.Constraints.Min.X = min(gtx.Dp(unit.Dp(12))+regNameMinW, gtx.Constraints.Max.X)
+										gtx.Constraints.Min.X = min(gtx.Dp(tbl.markWidth())+regNameMinW, gtx.Constraints.Max.X)
 										l := s.th.Label(config.SectionRegisters, font.Normal, "   ←")
 										l.Color = p.TextMuted
 										l.MaxLines = 1

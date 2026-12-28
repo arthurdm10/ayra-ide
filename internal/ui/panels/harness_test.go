@@ -41,7 +41,8 @@ func TestMain(m *testing.M) {
 // testShell drives a Shell through a real input router, the way the window
 // does, so key and focus behavior is tested end to end.
 type testShell struct {
-	heldFrames int // frames clickLabel keeps the button down
+	heldFrames int     // frames clickLabel keeps the button down
+	desktop    float32 // the desktop's own scaling, under ui_scale; 0 is none
 	t          testing.TB
 	ctrl       *app.Controller
 	shell      *Shell
@@ -79,7 +80,11 @@ func newTestShellWithThemes(t testing.TB, themesDir string, mutate func(*config.
 
 func (ts *testShell) frame() {
 	ts.ops.Reset()
-	ts.shell.Layout(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h))
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
+	if ts.desktop > 0 {
+		gtx.Metric = uitheme.ScaleMetric(gtx.Metric, ts.desktop)
+	}
+	ts.shell.Layout(gtx)
 	ts.router.Frame(&ts.ops)
 }
 
