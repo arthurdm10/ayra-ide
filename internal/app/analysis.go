@@ -122,6 +122,14 @@ type analysisEntry struct {
 	key     analysisKey
 	info    *toolchain.ELFInfo
 	listing *toolchain.Disassembly
+	main    inferredMain
+}
+
+// inferredMain is what toolchain.InferredMain found for a listing. It may read
+// the file, so it is found when the listing is loaded and not when it is asked for.
+type inferredMain struct {
+	addr uint64
+	ok   bool
 }
 
 // analysisState is the Controller's analysis target, guarded by Controller.mu.
@@ -133,6 +141,7 @@ type analysisState struct {
 	logged    bool           // the opened binary's line is in the console
 	dir       string         // private copies of built binaries
 	cache     []analysisEntry
+	main      inferredMain       // of view.Listing
 	cancel    context.CancelFunc // cancels the load under way
 	gen       uint64             // discards the results of earlier loads
 	maxOutput int64              // toolchain.DisasmOptions.MaxOutput
@@ -432,6 +441,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 		c.dropGraphLocked() // it indexes the previous listing
 	}
 	view.Info, view.Listing, view.Selected = e.info, e.listing, sel
+	c.an.main = e.main
 	if changed && view.Query != "" {
 		c.searchLocked(view.Query) // Hits index the listing they were found in
 	}
@@ -461,9 +471,10 @@ func (c *Controller) SelectInsn(i int) {
 // GotoBinary selects the instruction at expr: a symbol, symbol+offset, or a
 // hexadecimal address (0x401000, 401000h or 401000; a symbol of that name
 // wins). In a file without a main symbol, "main" is the address
-// toolchain.InferredMain finds, and the console says that it was inferred. An address outside the loaded window loads another one in the
-// background. It fails, and says so on the status line, for an empty or unknown
-// expression, a data address, an address outside the file, or with no listing.
+// toolchain.InferredMain finds, and the console says that it was inferred. An
+// address outside the loaded window loads another one in the background. It fails,
+// and says so on the status line, for an empty or unknown expression, a data
+// address, an address outside the file, or with no listing.
 func (c *Controller) GotoBinary(expr string) error {
 	return c.navigate(func() error { return c.gotoExprLocked(strings.TrimSpace(expr)) })
 }
@@ -740,8 +751,8 @@ func (c *Controller) gotoExprLocked(expr string) error {
 	}
 	addr, section, err := resolveExpr(c.an.view.Info, expr)
 	if err != nil && expr == "main" {
-		if main, ok := toolchain.InferredMain(c.an.view.Listing, c.an.view.Info); ok {
-			if err := c.gotoLocked(main, 0, navJump); err != nil {
+		if c.an.main.ok {
+			if err := c.gotoLocked(c.an.main.addr, 0, navJump); err != nil {
 				return err
 			}
 			c.appendLogLocked("main inferred from the call to __libc_start_main")
@@ -1174,6 +1185,9 @@ func (c *Controller) readAnalysis(ctx context.Context, path string, opts toolcha
 		e.info, err = toolchain.ReadELFInfo(path)
 		if err == nil {
 			e.listing, err = toolchain.Disassemble(ctx, path, opts)
+		}
+		if err == nil {
+			e.main.addr, e.main.ok = toolchain.InferredMain(e.listing, e.info)
 		}
 		after, statErr := os.Stat(path)
 		if statErr == nil && os.SameFile(before, after) && after.Size() == before.Size() && after.ModTime().Equal(before.ModTime()) {
