@@ -1112,8 +1112,18 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	_, err = s.conn.command(ctx, mi)
+	rec, err := s.conn.command(ctx, mi)
 	cancel()
+	if err == nil && rec.Class == "done" { // a user-defined command in place of GDB's
+		s.recordMu.Lock()
+		s.lastExecReverse, s.atHistoryStart = savedReverse, savedAtStart
+		s.recordMu.Unlock()
+		s.gatherMu.Lock()
+		s.shadow = savedShadow
+		last := s.lastStop
+		s.gatherMu.Unlock()
+		s.publishStop(last, true)
+	}
 	if err == nil {
 		return nil
 	}

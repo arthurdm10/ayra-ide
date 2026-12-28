@@ -2076,6 +2076,20 @@ func TestGDBRecordRefusalFromConsole(t *testing.T) {
 	}
 }
 
+// A user-defined rc that does not run the program must not leave the session
+// running.
+func TestGDBUserCommandInPlaceOfReverseContinue(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nnop"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	script := filepath.Join(t.TempDir(), "rc.gdb")
+	require.NoError(t, os.WriteFile(script, []byte("define rc\necho mine\\n\nend\n"), 0o600))
+	stepWait(t, ch, func() error { return eng.EvalConsole("source " + script) })
+	startRecording(t, eng, ch)
+	at := stepWait(t, ch, eng.StepInstruction)
+	require.Equal(t, at.RIP, stepWait(t, ch, func() error { return eng.EvalConsole("rc") }).RIP)
+	require.Less(t, at.RIP, stepWait(t, ch, eng.StepInstruction).RIP)
+}
+
 // GDB can record every instruction of the io64 macros, so a program that uses
 // them runs backward to its start.
 func TestGDBRecordThroughIO64Macro(t *testing.T) {
