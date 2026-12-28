@@ -70,7 +70,7 @@ ci: build vet lint perf
 gdb-matrix:
 	CONTAINER=$(CONTAINER) bash scripts/gdb-matrix.sh
 
-# rr-test runs the rr-tagged replay tests in a container with rr and GDB.
+# rr-test runs the rr-tagged replay tests in a container per pair of rr and GDB.
 rr-test:
 	CONTAINER=$(CONTAINER) bash scripts/rr-test.sh
 

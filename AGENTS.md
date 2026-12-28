@@ -61,7 +61,7 @@ make bench          # frame timings per scenario into build/bench/<commit>.txt; 
 make bench-window   # drawing time per scenario in a real window (needs a desktop session); WINDOW_COUNT=6
 make ci             # build, vet, lint, perf, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
-make rr-test        # rr replay suite in a debian:trixie container via scripts/rr-test.sh
+make rr-test        # rr replay suite in containers for four rr and GDB pairs via scripts/rr-test.sh
 make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)
 ./ayra-ide --doctor  # verify as, ld, objdump, gcc, gdb, nasm (and optional clang and rr) availability and versions
 ```
