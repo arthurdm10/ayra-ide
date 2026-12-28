@@ -6,7 +6,7 @@ Inspecting and editing a paused program, the trace table, recording with Rec, Re
 
 For a program built from source, arguments come from `args` in [`.ayra.json`](configuration.md#project-configuration-ayrajson); those of an opened binary come from [its own field](binary-analysis.md#program-arguments). Input comes from the **Program Input** row under the Console, labelled `stdin`.
 
-Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way.
+Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click `(gdb)` to turn it back; `Toggle GDB Console Mode` in the Command Palette does the same. `run <args>`, `set args`, redirections and `file` typed in the GDB console are ignored: `run` and `starti` always start the session's program that way. A plain `stepi`, `si`, `nexti` or `ni` steps like the `Step` and `Next` buttons. Counted forms such as `stepi 5` are GDB's own: over `pushf`, `popf` or `iretq` they can leave the CPU's trap flag set, so that `Continue` then stops with `SIGTRAP` after every instruction until you type `set $eflags = $eflags & ~0x100`.
 
 ## Live disassembly
 

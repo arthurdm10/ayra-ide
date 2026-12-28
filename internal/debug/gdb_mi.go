@@ -909,6 +909,8 @@ func (e *GDBEngine) Continue() error {
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
+// A plain stepi or nexti is StepInstruction or NextInstruction. In an rr replay
+// it refuses what replayRefusal does.
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -932,6 +934,14 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
+	}
+	// Typed steps run like the buttons, which keep a pushf or popf from leaving
+	// the trap flag set. A counted step stays with GDB.
+	switch trimmed {
+	case "stepi", "si":
+		return e.StepInstruction()
+	case "nexti", "ni":
+		return e.NextInstruction()
 	}
 	if !s.running.Load() {
 		s.clearRecordStop()
