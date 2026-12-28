@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
@@ -69,8 +68,9 @@ func (c CLI) invocation(system, user string) (args []string, stdin string, err e
 
 // Complete runs the CLI once in an empty temporary directory and returns its
 // answer. Cancelling ctx kills the CLI and every process it started, and the
-// error then wraps ctx.Err(). It also fails when the CLI is not on PATH, exits
-// with an error, prints nothing or prints more than 1 MiB.
+// error then wraps ctx.Err(). It also fails when the CLI is not on PATH or
+// only through a relative entry, exits with an error, prints nothing or prints
+// more than 1 MiB.
 func (c CLI) Complete(ctx context.Context, system, user string) (string, error) {
 	args, stdin, err := c.invocation(system, user)
 	if err != nil {
@@ -78,6 +78,9 @@ func (c CLI) Complete(ctx context.Context, system, user string) (string, error) 
 	}
 	path, err := exec.LookPath(c.Command)
 	if err != nil {
+		if errors.Is(err, exec.ErrDot) {
+			return "", fmt.Errorf("%s was found only through a relative PATH entry: %w", c.Name, err)
+		}
 		return "", fmt.Errorf("%s is not installed: %w", c.Name, err)
 	}
 	dir, err := os.MkdirTemp("", "ayra-ai-*")
@@ -158,16 +161,13 @@ func (w *cliTail) Write(p []byte) (int, error) {
 func cliMessage(s string) string {
 	s = strings.TrimSpace(s)
 	if cut := len(s) - cliMessageLimit; cut > 0 {
-		for cut < len(s) && !utf8.RuneStart(s[cut]) {
-			cut++
-		}
 		tail := s[cut:]
 		if s[cut-1] != '\n' {
 			if _, rest, found := strings.Cut(tail, "\n"); found {
 				tail = rest
 			}
 		}
-		s = strings.TrimSpace(tail)
+		s = tail
 	}
-	return strings.ToValidUTF8(s, "")
+	return strings.TrimSpace(strings.ToValidUTF8(s, "")) // the cut can split a rune
 }

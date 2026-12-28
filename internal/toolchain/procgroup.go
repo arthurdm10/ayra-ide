@@ -8,8 +8,9 @@ import (
 )
 
 // ToolEnv is the environment of a child that runs in dir rather than in the
-// user's directory: without the AI API key, which no subprocess may see, and
-// with no PWD or OLDPWD naming the project.
+// user's directory: without the AI API key, and with no PWD or OLDPWD naming
+// the project. AI CLIs and version probes use it; build tools, the debugger and
+// the user's programs inherit the IDE's own environment.
 func ToolEnv(dir string) []string {
 	// Go adds PWD itself only when Env is nil.
 	return append(slices.DeleteFunc(os.Environ(), func(kv string) bool {

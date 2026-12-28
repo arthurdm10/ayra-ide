@@ -135,6 +135,16 @@ func TestCLICompleteErrors(t *testing.T) {
 		assert.ErrorContains(t, err, "Claude Code is not installed")
 	})
 
+	t.Run("relative PATH", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho hi\n"), 0o755))
+		t.Chdir(filepath.Dir(dir))
+		t.Setenv("PATH", filepath.Base(dir))
+		_, err := claude.Complete(t.Context(), "s", "u")
+		require.ErrorIs(t, err, exec.ErrDot)
+		assert.NotContains(t, err.Error(), "not installed")
+	})
+
 	tests := []struct {
 		name, script string
 		want         []string
