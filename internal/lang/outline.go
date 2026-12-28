@@ -443,6 +443,18 @@ func (s *codeScanner) step(r, next rune) textClass {
 	return textCode
 }
 
+// mayJoin reports whether line, which starts outside of comments and joined
+// lines, could go on in the next one. It spares reading most lines to find out.
+func (s *codeScanner) mayJoin(line string) bool {
+	switch s.rules {
+	case dialectGAS:
+		return strings.Contains(line, "/*")
+	case dialectNASM:
+		return strings.IndexByte(line, '\\') >= 0
+	}
+	return false
+}
+
 // inside reports whether the characters read so far end in an open literal or
 // a comment.
 func (s *codeScanner) inside() bool {
