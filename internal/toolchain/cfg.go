@@ -124,6 +124,10 @@ func classify(in *Insn, mode int) (flow, x86asm.Inst) {
 	}
 	inst, ok := decode(in, mode)
 	if !ok {
+		// endbr64 and endbr32 do nothing to anything followed here.
+		if in.Opcodes == "f3 0f 1e fa" || in.Opcodes == "f3 0f 1e fb" {
+			return flowOther, x86asm.Inst{Op: x86asm.NOP}
+		}
 		return flowOther, x86asm.Inst{}
 	}
 	switch inst.Op {
@@ -353,7 +357,7 @@ func (e *eaxValue) step(inst x86asm.Inst) {
 		e.n += uint64(imm)
 	case inst.Op == x86asm.SUB && isImm && full:
 		e.n -= uint64(imm)
-	case writesEAXUnseen(inst.Op) || slices.ContainsFunc(inst.Args[:], isEAX):
+	case writesEAXUnseen(inst.Op) || slices.ContainsFunc(inst.Args[:], isEAX) && !onlyReadsEAX(inst):
 		e.known = false
 	}
 }
@@ -374,6 +378,19 @@ func isEAX(a x86asm.Arg) bool {
 	return a == x86asm.RAX || a == x86asm.EAX || a == x86asm.AX || a == x86asm.AL || a == x86asm.AH
 }
 
+// onlyReadsEAX reports an instruction that names eax and leaves it as it was.
+// Whatever is not listed counts as a write.
+func onlyReadsEAX(inst x86asm.Inst) bool {
+	switch inst.Op {
+	case x86asm.CMP, x86asm.TEST:
+		return true
+	case x86asm.MOV, x86asm.MOVZX, x86asm.MOVSX, x86asm.MOVSXD,
+		x86asm.ADD, x86asm.ADC, x86asm.SUB, x86asm.SBB, x86asm.AND, x86asm.OR, x86asm.XOR:
+		return !isEAX(inst.Args[0]) // only the destination is written
+	}
+	return false
+}
+
 // writesEAXUnseen reports the operations that may change eax without naming it.
 func writesEAXUnseen(op x86asm.Op) bool {
 	switch op {
@@ -381,7 +398,10 @@ func writesEAXUnseen(op x86asm.Op) bool {
 		x86asm.CPUID, x86asm.RDTSC, x86asm.RDTSCP, x86asm.RDMSR, x86asm.CMPXCHG, x86asm.CMPXCHG8B, x86asm.CMPXCHG16B,
 		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ, x86asm.CBW, x86asm.CWDE, x86asm.CDQE,
 		x86asm.XLATB, x86asm.LAHF, x86asm.IN, x86asm.XBEGIN, x86asm.XGETBV, x86asm.SYSENTER, x86asm.POPA, x86asm.POPAD,
-		x86asm.AAA, x86asm.AAD, x86asm.AAM, x86asm.AAS, x86asm.DAA, x86asm.DAS:
+		x86asm.AAA, x86asm.AAD, x86asm.AAM, x86asm.AAS, x86asm.DAA, x86asm.DAS,
+		x86asm.RDPMC, x86asm.INTO, x86asm.ICEBP,
+		// fstsw ax decodes as its fwait prefix alone.
+		x86asm.FWAIT:
 		return true
 	}
 	return false

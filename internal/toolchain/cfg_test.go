@@ -324,6 +324,57 @@ func TestControlFlowExitSyscall(t *testing.T) {
 			assert.Equal(t, tc.want, g.Blocks[0].Exit, "graph = %q", dump(g))
 		})
 	}
+	// What one instruction between the number and the system call does to it.
+	for _, tc := range []struct {
+		name, opcodes, want string
+	}{
+		{"endbr64", "f3 0f 1e fa", exits},
+		{"endbr32", "f3 0f 1e fb", exits},
+		{"cmp eax imm", "83 f8 01", exits},
+		{"cmp reg eax", "39 c3", exits},
+		{"cmp al imm", "3c 01", exits},
+		{"cmp mem at rax", "83 38 01", exits},
+		{"test eax", "85 c0", exits},
+		{"push eax", "50", exits},
+		{"mov from eax", "89 c3", exits},
+		{"store eax", "89 03", exits},
+		{"store at rax", "89 18", exits},
+		{"load at rax", "8b 18", exits},
+		{"movzx from al", "0f b6 d8", exits},
+		{"movsx from al", "0f be d8", exits},
+		{"movsxd from eax", "48 63 d8", exits},
+		{"add from eax", "01 c3", exits},
+		{"adc from eax", "11 c3", exits},
+		{"sub from eax", "29 c3", exits},
+		{"sbb from eax", "19 c3", exits},
+		{"and from eax", "21 c3", exits},
+		{"or from eax", "09 c3", exits},
+		{"xor from eax", "31 c3", exits},
+		{"add to eax", "01 d8", falls},
+		{"or to al", "0c 01", falls},
+		{"movzx to eax", "0f b6 c3", falls},
+		{"xchg eax first", "93", falls},
+		{"xchg eax second", "87 c3", falls},
+		{"xadd", "0f c1 c3", falls},
+		{"cmpxchg", "0f b1 cb", falls},
+		{"mul", "f7 e3", falls},
+		{"cdqe", "48 98", falls},
+		{"sete al", "0f 94 c0", falls},
+		{"movd", "66 0f 7e c0", falls},
+		{"rdrand eax", "0f c7 f0", falls},
+		{"rdsspd eax", "f3 0f 1e c8", falls}, // endbr's neighbour
+		{"rdpmc", "0f 33", falls},
+		{"icebp", "f1", falls},
+		{"fnstsw ax", "df e0", falls},
+		{"fstsw ax", "9b df e0", falls},
+		{"vmcall", "0f 01 c1", falls},
+		{"undecodable", "06", falls},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newProg(t, opMov, tc.opcodes, opSys, opRet).graph(t, 0)
+			assert.Equal(t, tc.want, g.Blocks[0].Exit, "graph = %q", dump(g))
+		})
+	}
 	// The jump into the block is found after the block was walked, then before.
 	late := newProg(t, opJne+" -> x", opMov, "l: "+opSys, opRet, "x: "+opJmp+" -> y", "y: "+opJmp+" -> l")
 	late.symbol("l").Global = false
@@ -346,6 +397,7 @@ func TestControlFlowExitAcrossBlocks(t *testing.T) {
 		want  string // of the block with the system call
 	}{
 		{"jump", []string{opMov, opJmp + " -> l", "l: " + opSys, opRet}, exits},
+		{"only read on the way", []string{"f3 0f 1e fa", opMov, "83 f8 3c", opJne + " -> l", "89 c3", "l: " + opSys, opRet}, exits},
 		{"both sides", []string{opMov, opJne + " -> l", opNop, "l: " + opSys, opRet}, exits},
 		{"join agrees", []string{opJne + " -> a", opMov, opJmp + " -> l", "a: " + opMov, "l: " + opSys, opRet}, exits},
 		{"join differs", []string{opJne + " -> a", opMov, opJmp + " -> l", "a: " + xor, "l: " + opSys, opRet}, falls},
