@@ -268,6 +268,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceilings:** GDB still steps these instructions by itself while Rec is on; for a typed step behind `with` or whose count assigns something (`stepi $i++`); for a log, trace, skip count or false condition on a `pushfq` during `Continue`; and in a signal handler entered partway through a batch. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`). A counted step asks GDB once for each basic block: `stepi 100000` took 6.0 s in a loop of two instructions, where GDB alone took 2.6 s.
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
 
+## Next over a pushed code address can run on
+
+- **Where:** `NextInstruction` in `internal/debug/gdb_mi.go`, which sends `-exec-next-instruction`.
+- **What was found:** GDB takes a `push` of a code address, as before a `ret` or `iretq` used as a jump, for a call. `nexti` then runs on, and the program can reach its exit (seen with GDB 18.1 alone, without the IDE). `stepi` stops after the `push`.
+- **Ceiling:** **Next** and a typed `nexti` do the same.
+- **Upgrade path:** send a single step from Next unless the instruction is a `call`, a `syscall` or has a repeat prefix.
+
 ## The editor component comes from a fork
 
 - **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
@@ -328,12 +335,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `markOccurrences`, `paintOccurrences` and `updateCaretIntelligence` in `internal/ui/panels/hover.go`.
 - **What was done:** the gvcode fork searches words on the whole text at once, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. A caret move reuses the tokens of the last `rehighlight`, and only the uses on screen are outlined, painted over the editor instead of added as decorations. The outlines are off while the completion list is open, since it is painted as part of the editor.
-- **Ceiling:** a caret move takes about 1 ms at 5,000 lines and 5 ms at 50,000. Every frame still copies the whole text (`Editor.Text`), and the tokens of the shown text are kept in memory. A bracket more than 5,000 characters from the caret is not highlighted. Typing in a source of 50,000 lines takes about 115 ms per key (not measured again since caret moves got faster).
+- **Ceiling:** a caret move takes about 1 ms at 5,000 lines and 5 ms at 50,000. Every frame still copies the whole text (`Editor.Text`), and the tokens of the shown text are kept in memory. A bracket more than 5,000 characters from the caret is not highlighted. Typing in a source of 50,000 lines takes about 97 ms per key.
 - **Upgrade path:** have gvcode report a text version, so that the text is copied only when it changes; search for uses again only when the word at the caret changes.
 
 ## Fold regions are found again on every edit
 
 - **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
 - **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
-- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, a tenth of the 115 ms that typing there takes (measured again in December 2026). Not worth its own fix before the other costs of typing.
+- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, an eighth of the 97 ms that typing there takes. Not worth its own fix before the other costs of typing.
 - **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.
