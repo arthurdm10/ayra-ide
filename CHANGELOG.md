@@ -138,6 +138,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- The warning that `syscall` overwrites `rcx` and `r11` now follows jumps to labels, loops and code past labels, so it finds reads it missed before.
 - The machine-code bytes column no longer empties on the first edit: unchanged lines keep the last build's bytes, and changed or added lines show none until you build again.
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
 - An include line shared by main sources that need different paths is now left alone and reported in the Console, instead of being rewritten for the first one.
@@ -182,6 +183,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The warning about `rcx` and `r11` after `syscall` no longer appears for code straight after an `exit` system call, or for the destination of instructions such as `pmovmskb` and `pextrd`.
+- The missing-exit warning no longer lands on the line before a macro named like an instruction.
 - Stripped 32-bit PIE programs linked dynamically, and stripped musl programs on x86-64 (except static PIE), get an inferred `main`.
 - In x86-64 object files, a jump from another section no longer stops the control-flow graph from recognizing exits elsewhere in the function.
 - On Linux, renaming or moving a file or folder in the Explorer no longer replaces a file that another program creates at the new path at the same moment.

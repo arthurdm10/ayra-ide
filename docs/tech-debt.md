@@ -148,12 +148,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** side effects repeat on every press (for example, `write` prints again). A press took about 90 ms on a small GAS program, of which the build was 3 ms.
 - **Upgrade path:** none planned. Injecting the assembled bytes into a live session would need relocations, symbols, line tables and breakpoints patched in the running process, and the line would run on the state earlier presses left.
 
-## Beginner lint follows one path
+## Beginner lint does not follow everything
 
-- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`).
-- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second goes on after conditional jumps that are not taken, and past labels when the system call is known to return.
-- **Ceiling:** it does not follow a jump to its target, stops at a `call` and at the first jump after a label, and does not look inside macros or included files. Past a label it is silent when the system call number is not a constant set in the same block.
-- **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
+- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`), `internal/lang/beginner_flow.go`.
+- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second follows a graph of the file: jumps to labels, both ways of conditional jumps, and code past labels when the system call is known to return.
+- **Ceiling:** it does not follow calls, indirect jumps, macros, includes, conditional or repeat blocks, or section changes. Where paths join it stops at the next conditional jump, so a loop that tests its exit at the top and then reads `rcx` is missed. Past a label it is silent when the system call number is not a constant set in the same block.
+- **Upgrade path:** expand macros and includes first; tell correlated branches apart to keep tracking after a join.
 
 ## The Clang constant warning is a heuristic
 
