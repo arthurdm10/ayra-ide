@@ -213,10 +213,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Control-flow graphs read only some switch tables
 
-- **Where:** `internal/toolchain/cfg_switch.go`.
-- **What was done:** values are followed back along the only way to an indirect jump. A table is read when a compare and an unsigned jump bound its index, also through memory, copies and a table address set before a loop.
-- **Ceiling:** not read: object files, 32-bit position-independent code, a function without a known extent (hand-written code without `.size`), a `.cold` case in a stripped file, a table address kept on the stack, and an index bounded only by a mask or its type. The last is on purpose: with an unreachable default, gcc and clang make the table shorter than the mask allows, and reading on gave wrong edges. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide, and a block with more cases than columns has edges that share a column.
-- **Upgrade path:** read the relocations of object files, and take the extent of hand-written functions from the next function start.
+- **Where:** `internal/toolchain/cfg_switch.go`, `internal/toolchain/cfg_reloc.go`.
+- **What was done:** values are followed back along the only way to an indirect jump. A table is read when a compare and an unsigned jump bound its index, also through memory, copies and a table address set before a loop. In an x86-64 object file the table's address and entries are taken from the relocations.
+- **Ceiling:** not read: 32-bit object files, 32-bit position-independent code, a function without a known extent (hand-written code without `.size`), a table of an object file with a case in the function's `.cold` part (another section there; common with gcc `-O2`), a `.cold` case in a stripped file, a table address kept on the stack, and an index bounded only by a mask or its type. The last is on purpose: with an unreachable default, gcc and clang make the table shorter than the mask allows, and reading on gave wrong edges. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide, and a block with more cases than columns has edges that share a column.
+- **Upgrade path:** follow a relocated case into the `.cold` section, and take the extent of hand-written functions from the next function start.
 
 ## The control-flow graph layout is basic
 

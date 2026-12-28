@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
 - `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
 - `PgUp`, `PgDn`, `Home`, `End`, `Left` and `Right` scroll the control-flow graph.
