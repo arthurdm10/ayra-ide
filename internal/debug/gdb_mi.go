@@ -872,20 +872,21 @@ func (e *GDBEngine) NextInstruction() error {
 func (e *GDBEngine) StepOut() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.gatherMu.Lock()
-		st := s.lastStepOut
+		st, rsp := s.lastStepOut, s.lastRSP
 		s.gatherMu.Unlock()
 
 		switch st.Method {
 		case StepOutFinish:
-			return "-exec-finish", "", nil
-		case StepOutShadow:
-			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-			rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", st.ReturnAddr))
-			cancel()
-			if err != nil {
-				return "", "", fmt.Errorf("step out temp breakpoint at 0x%x: %w", st.ReturnAddr, err)
+			insn := s.insnAtStop()
+			if s.replay || !isFlagInsn(mnemonicOf(insn.Text)) {
+				return "-exec-finish", "", nil
 			}
-			return "-exec-continue", extractField(rec.Line, "number"), nil
+			// GDB would single-step it. The condition skips returns of deeper calls.
+			num, err := s.tempBreak(fmt.Sprintf("-c \"$rsp > 0x%x\" *0x%x", rsp, st.ReturnAddr))
+			return "-exec-continue", num, err
+		case StepOutShadow:
+			num, err := s.tempBreak(fmt.Sprintf("*0x%x", st.ReturnAddr))
+			return "-exec-continue", num, err
 		default:
 			reason := st.Reason
 			if reason == "" {
@@ -894,6 +895,17 @@ func (e *GDBEngine) StepOut() error {
 			return "", "", fmt.Errorf("step out unavailable: %s", reason)
 		}
 	})
+}
+
+// tempBreak sets a temporary breakpoint for StepOut and returns its number.
+func (s *gdbSession) tempBreak(args string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-break-insert -t "+args)
+	if err != nil {
+		return "", fmt.Errorf("step out temporary breakpoint: %w", err)
+	}
+	return extractField(rec.Line, "number"), nil
 }
 
 // RunToLocation sets a temporary breakpoint at bp and resumes execution.
