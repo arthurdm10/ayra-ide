@@ -29,6 +29,8 @@ Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 
 Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag.
 
+Renaming or moving a source file in the Explorer does not end the session: its breakpoints and stops still match, although the debugger knows the path the program was built from. A new file created at that old path is not part of the running program until you start again.
+
 ## Debugging an opened binary
 
 **Debug Binary** runs a program you opened rather than built, after asking: see [Binary analysis](binary-analysis.md#debug-binary). Debugging executes it with your permissions and without a sandbox, so use a virtual machine for programs you do not trust.

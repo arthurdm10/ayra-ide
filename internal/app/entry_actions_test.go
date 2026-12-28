@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
@@ -332,5 +333,60 @@ func TestRenameFileOverIncludingFile(t *testing.T) {
 		ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
 		require.NoError(t, ctrl.RenameFile("src/main.s", "q/b.s"))
 		require.Equal(t, ".include \"../src/lib.inc\"\n", ctrl.Snapshot().ActiveContent)
+	}
+}
+
+// GDB knows the files by their paths at build time, so breakpoints and stops
+// keep matching a file moved during the session.
+func TestMovedIncludeKeepsMatchingTheSession(t *testing.T) {
+	moves := map[string]func(t *testing.T, c *Controller, root string) string{
+		"rename file": func(t *testing.T, c *Controller, _ string) string {
+			require.NoError(t, c.RenameFile("dir/lib.inc", "dir/moved.inc"))
+			return "dir/moved.inc"
+		},
+		"rename folder twice": func(t *testing.T, c *Controller, root string) string {
+			require.NoError(t, c.RenameEntry(root, "dir", "tmp"))
+			require.NoError(t, c.RenameEntry(root, "tmp", "other"))
+			return "other/lib.inc"
+		},
+	}
+	for name, move := range moves {
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+			ctrl, _, root := newBreakpointWorkspace(t, dbg)
+			require.NoError(t, os.Mkdir(filepath.Join(root, "dir"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "dir", "lib.inc"), []byte("nop\nnop\nnop\n"), 0o644))
+			ctrl.StartDebug("", "main.s")
+			waitStopped(t, ctrl)
+			built := filepath.Join(root, "dir", "lib.inc")
+
+			now := move(t, ctrl, root) // no breakpoint refers to the file
+			dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: built, Line: 2, RIP: 0x401000}})
+			waitUntil(t, 2*time.Second, "stop in the moved file", func() bool {
+				s := ctrl.Snapshot()
+				return s.ActiveTabID == now && s.ActiveLine == 2
+			})
+
+			// A file now at the old path is not part of the program.
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "dir"), 0o755))
+			require.NoError(t, ctrl.CreateFile("dir/lib.inc", ""))
+			require.NoError(t, ctrl.OpenFile("dir/lib.inc"))
+			ctrl.ToggleBreakpoint("dir/lib.inc", 0)
+			ctrl.ToggleBreakpoint(now, 2)
+			waitUntil(t, 2*time.Second, "breakpoints sent", func() bool {
+				got, _ := dbg.lastBreakpoints()
+				return slices.Equal(got, []debug.Breakpoint{{File: built, Line: 3}})
+			})
+
+			// A new session is built from the new paths.
+			ctrl.StartDebug("", "main.s")
+			waitUntil(t, 2*time.Second, "restarted with the new paths", func() bool {
+				return dbg.startCalls.Load() == 2 && !ctrl.Snapshot().Busy
+			})
+			assert.ElementsMatch(t, []debug.Breakpoint{
+				{File: built, Line: 1},
+				{File: filepath.Join(root, filepath.FromSlash(now)), Line: 3},
+			}, dbg.getLastSpec().Breakpoints)
+		})
 	}
 }

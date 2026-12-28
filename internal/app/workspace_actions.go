@@ -657,6 +657,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 		c.mu.Unlock()
 		return err
 	}
+	c.recordMoveLocked(oldID, doc.ID)
 	c.retargetDocLocked(oldID, doc.ID)
 	c.setDiskCacheOnRenameLocked(oldID, doc)
 	projectDirty := c.projectDirtyLocked()

@@ -311,6 +311,7 @@ type Controller struct {
 	debugBuiltID   string
 	debugBuiltPath string
 	debugRoot      string
+	sessionMoves   entryMoves // files moved since the session started
 	// builtLines maps the lines of documents edited since the last debug start
 	// to the lines that were built; see builtLineLocked.
 	builtLines  map[string][]int // document -> built line of each line, 0 for an added one

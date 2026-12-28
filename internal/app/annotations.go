@@ -51,7 +51,7 @@ func includedSources(idx *lang.WorkspaceIndex, docID, root string) []annotatedSo
 	}
 	var out []annotatedSource
 	for _, inc := range idx.IncludedSources(docID) {
-		if file, ok := launchFile(inc.DocID, "", "", root); ok {
+		if file, ok := launchFile(inc.DocID, "", "", root, nil); ok {
 			out = append(out, annotatedSource{file: file, text: inc.Text})
 		}
 	}

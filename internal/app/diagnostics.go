@@ -117,7 +117,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 				continue
 			}
 
-			docID, mapped := docForFile(td.File, plan.DocID, srcPath, plan.WorkDir)
+			docID, mapped := docForFile(td.File, plan.DocID, srcPath, plan.WorkDir, nil)
 			if !mapped {
 				docID = ""
 			}
