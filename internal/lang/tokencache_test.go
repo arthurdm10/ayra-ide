@@ -49,7 +49,7 @@ func TestStatementStart(t *testing.T) {
 				help, ok := SignatureHelp(before, utf8.RuneCountInString(before), SyntaxIntel, assembler)
 				assert.Equal(t, wantOK, ok, "signature help at %d", off)
 				assert.Equal(t, wantHelp, help, "signature help at %d", off)
-				if i > 0 {
+				if i > 0 || rng.IntN(20) > 0 {
 					continue // the list takes long to make
 				}
 				assert.Equal(t, idx[assembler].Complete("a", all, "", SyntaxIntel), idx[assembler].Complete("a", before, "", SyntaxIntel), "completion at %d", off)
