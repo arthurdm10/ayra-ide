@@ -162,16 +162,17 @@ func explainDestination(st *app.ExplainState) explainRow {
 		model = " (model " + st.Model + ")"
 	}
 	row := explainRow{section: config.SectionMenu}
-	switch {
-	case st.Phase != app.ExplainPreview:
+	if st.Phase != app.ExplainPreview {
 		row.text, row.tone = "Sent to "+st.Dest+"."+model, explainMuted
-	case st.Local:
+		return row
+	}
+	if st.Local {
 		row.text = "Sends the text below to " + st.Dest + " on this machine" + model + "."
-	default:
+	} else {
 		row.text, row.tone = "Sends the text below to "+st.Dest+". It leaves this machine."+model, explainWarning
-		if st.Note != "" {
-			row.text += " " + st.Note
-		}
+	}
+	if st.Note != "" {
+		row.text += " " + st.Note
 	}
 	return row
 }

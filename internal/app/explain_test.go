@@ -261,6 +261,35 @@ func TestExplainPreviewSendsNothing(t *testing.T) {
 	assert.Zero(t, got.count())
 }
 
+func TestExplainPreviewNotesKeyAndPlainHTTP(t *testing.T) {
+	const key, plain = "Your API key is sent with it.", "The connection is not encrypted."
+	for _, tt := range []struct{ url, key, want string }{
+		{"http://localhost:1/v1", "", ""},
+		{"http://localhost:1/v1", "sekret", key},
+		{"https://api.example.com/v1", "", ""},
+		{"https://api.example.com/v1", "sekret", key},
+		{"http://api.example.com/v1", "", plain},
+		{"HTTP://api.example.com/v1", "sekret", key + " " + plain},
+	} {
+		ctrl := newTestController(t, explainConfig(tt.url), nil, nil)
+		ctrl.SetAIPolicy(ai.Policy{APIKey: tt.key})
+		ctrl.UpdateTabContent(activeTab(ctrl), "mov rax, 1")
+		ctrl.PrepareExplain(activeTab(ctrl), 0, 0)
+		st := requirePreview(t, ctrl)
+		assert.Equal(t, tt.want, st.Note, "%s, key %q", tt.url, tt.key)
+		assert.NotContains(t, fmt.Sprintf("%+v", *st), "sekret")
+	}
+}
+
+func TestExplainMisspelledProjectLock(t *testing.T) {
+	ctrl, _, _ := explainFixture(t, "", nil)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, workspace.ProjectFileName), []byte(`{"disableAI": true}`), 0o644))
+	waitForWorkspaceOpen(t, ctrl, dir)
+	assert.Equal(t, "this project's .ayra.json (disable_ai)", ctrl.Snapshot().AILock)
+	assert.Contains(t, strings.Join(ctrl.Snapshot().Logs, "\n"), `unknown key "disableAI"`)
+}
+
 func TestExplainSendAndCrossCheck(t *testing.T) {
 	const answer = "`mov` copies; `fakeop` does not exist"
 	ctrl, tab, got := explainFixture(t, "mov rax, 1", explainReply(answer))
@@ -552,7 +581,7 @@ func TestExplainRechecksBeforePreview(t *testing.T) {
 			doc, ok := ctrl.ws.DocumentByID(tab)
 			require.True(t, ok)
 			gen := ctrl.explainGen
-			st, req, refusal := newExplain(ctrl.Snapshot(), doc, 0, 0)
+			st, req, refusal := newExplain(ctrl.Snapshot(), doc, 0, 0, false)
 			require.Empty(t, refusal)
 
 			tt.change(ctrl, tab)
