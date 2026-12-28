@@ -154,8 +154,19 @@ var directives = map[string]struct{}{
 var instructionPrefixes = map[string]bool{
 	"lock": true, "rep": true, "repe": true, "repz": true, "repne": true, "repnz": true,
 	"xacquire": true, "xrelease": true, "bnd": true, "notrack": true,
-	"data16": true, "data32": true, "addr32": true, "rex": true, "rex64": true, "rex.w": true,
+	"data16": true, "data32": true, "addr16": true, "addr32": true,
+	"cs": true, "ds": true, "es": true, "ss": true, "fs": true, "gs": true,
+	"rex": true, "rex64": true, // and every "rex.…", see isInstructionPrefix
 }
+
+func isInstructionPrefix(word string) bool {
+	lower := strings.ToLower(word)
+	return instructionPrefixes[lower] || strings.HasPrefix(lower, "rex.")
+}
+
+// defineDirectives name a text to be put in place of a name, so what follows the
+// name can be an instruction.
+var defineDirectives = map[string]bool{"%define": true, "%xdefine": true, "%idefine": true, "%assign": true}
 
 // TokenizeX86 scans x86-64 assembly source (Intel, GAS, or NASM syntax) and
 // returns non-overlapping tokens ordered by rune offset. Punctuation,
@@ -179,6 +190,8 @@ func tokenize(rules dialect, src string) []Token {
 	scan := newCodeScanner(rules)
 	// atInstruction is whether the next word is where an instruction goes.
 	atInstruction := true
+	// naming is whether the next word is the name a %define gives.
+	naming := false
 
 	for bytePos < n {
 		if skip := scan.skipComment(src[bytePos:]); skip > 0 {
@@ -192,7 +205,7 @@ func tokenize(rules dialect, src string) []Token {
 		goesOn := scan.continued
 		class := scan.step(r, byteAfter(src, bytePos))
 		if class == textSeparator || r == '\n' && !goesOn && class != textBlockComment && class != textLiteral {
-			atInstruction = true
+			atInstruction, naming = true, false
 		}
 		if class != textCode && class != textSeparator {
 			if scan.begins {
@@ -258,11 +271,17 @@ func tokenize(rules dialect, src string) []Token {
 				continue
 			}
 
-			kind, ok := classifyWord(word, atInstruction)
+			kind, ok := classifyWord(word, atInstruction && !naming)
 			if ok {
 				tokens = append(tokens, Token{Start: startRune, End: runePos, Kind: kind})
 			}
-			if atInstruction && (startByte == 0 || src[startByte-1] != '{') {
+			switch {
+			case naming:
+				naming = false
+			case !atInstruction || startByte > 0 && src[startByte-1] == '{':
+			case defineDirectives[strings.ToLower(word)]:
+				naming = true
+			default:
 				atInstruction = leavesInstructionPosition(rules, src, startByte, word, kind)
 			}
 			continue
@@ -285,8 +304,12 @@ func startsWithDigit(s string) bool {
 func leavesInstructionPosition(rules dialect, src string, at int, word string, kind TokenKind) bool {
 	switch kind {
 	case TokenMnemonic, TokenUnusualMnemonic:
-		return instructionPrefixes[strings.ToLower(word)]
-	case TokenRegister: // a segment prefix
+		return isInstructionPrefix(word)
+	case TokenRegister:
+		return true
+	}
+	// "%1" is a macro parameter, which can stand for a label.
+	if len(word) > 1 && word[0] == '%' && word[1] >= '0' && word[1] <= '9' {
 		return true
 	}
 	// NASM takes a first word it does not know for a label without a colon,
@@ -299,7 +322,7 @@ func leavesInstructionPosition(rules dialect, src string, at int, word string, k
 		return word == "%" || word[0] != '%' || at > 0 && src[at-1] == '%'
 	}
 	// GAS takes it for a macro, so its operands follow.
-	return instructionPrefixes[strings.ToLower(word)]
+	return isInstructionPrefix(word)
 }
 
 // classifyWord gives the kind of word. Where no instruction goes, a mnemonic is

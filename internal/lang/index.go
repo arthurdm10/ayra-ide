@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // TargetKind distinguishes symbol definitions from include files.
@@ -295,6 +296,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		docOrder = slices.Sorted(maps.Keys(idx.files))
 	}
 
+	macro := idx.isMacro(ident)
 	for _, id := range docOrder {
 		fileSrc := idx.files[id]
 		rules := idx.rulesOf(id)
@@ -304,16 +306,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 				defSet[s.Start] = true
 			}
 		}
-		// A symbol may be named like an instruction, such as "wait" in GAS. Where
-		// the word is the instruction, it does not refer to the symbol.
-		instructions := make(map[int]bool)
-		if isMnemonic(strings.ToLower(ident)) {
-			for _, t := range tokenize(rules, fileSrc) {
-				if t.Kind == TokenMnemonic || t.Kind == TokenUnusualMnemonic {
-					instructions[t.Start] = true
-				}
-			}
-		}
+		instructions := instructionsNamed(rules, fileSrc, ident, macro)
 		scanIdents(rules, fileSrc, func(o identOcc) {
 			if o.word != ident || instructions[o.start] && !defSet[o.start] || isLocal && localScope(rules, o.parent) != targetParent {
 				return
@@ -331,6 +324,60 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		})
 	}
 	return ident, refs
+}
+
+// isMacro reports whether name is defined as a macro in the workspace.
+func (idx *WorkspaceIndex) isMacro(name string) bool {
+	for _, outline := range idx.outlines {
+		for _, s := range outline {
+			if s.Kind == SymbolMacro && s.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// instructionsNamed returns the rune offsets in src where name is the
+// instruction of that name and so does not refer to a symbol called so, such as
+// a GAS function "wait". A macro of the name takes the instruction's place,
+// except that NASM does not expand a macro inside its own body.
+func instructionsNamed(rules dialect, src, name string, macro bool) map[int]bool {
+	if !isMnemonic(strings.ToLower(name)) || macro && rules != dialectNASM {
+		return nil
+	}
+	out := make(map[int]bool)
+	for _, t := range tokenize(rules, src) {
+		if t.Kind == TokenMnemonic || t.Kind == TokenUnusualMnemonic {
+			out[t.Start] = true
+		}
+	}
+	if !macro {
+		return out
+	}
+	own := make(map[int]bool)
+	inBody := false
+	for ln, st := range statements(rules, src) {
+		word, rest := splitFirstWord(strings.TrimSpace(st.code))
+		switch strings.ToLower(word) {
+		case "%macro", "%imacro":
+			defined, _ := splitFirstWord(rest)
+			inBody = defined == name
+		case "%endmacro", "%endm":
+			inBody = false
+		default:
+			if !inBody {
+				continue
+			}
+			from := ln.start + st.col
+			for i := range utf8.RuneCountInString(st.code) {
+				if out[from+i] {
+					own[from+i] = true
+				}
+			}
+		}
+	}
+	return own
 }
 
 // Complete produces ranked completion candidates for prefix, for operands in

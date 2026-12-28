@@ -67,6 +67,17 @@ func scanIdents(rules dialect, src string, fn func(identOcc)) {
 	}
 }
 
+// gasKeywords are the words GAS reads as an operator or a size in Intel syntax,
+// so that a label of the name does not assemble or gives a wrong address. AT&T
+// syntax takes them, but a source can switch syntax.
+var gasKeywords = map[string]bool{
+	"and": true, "or": true, "xor": true, "not": true, "shl": true, "shr": true, "mod": true,
+	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
+	"offset": true, "ptr": true, "near": true, "far": true, "short": true, "flat": true,
+	"byte": true, "word": true, "dword": true, "fword": true, "qword": true, "mmword": true,
+	"tbyte": true, "oword": true, "xmmword": true, "ymmword": true, "zmmword": true,
+}
+
 // ValidateSymbolName reports why name cannot be a label, macro or constant for
 // assembler. NASM reserves instruction names; GAS takes them as labels.
 func ValidateSymbolName(name, assembler string) error {
@@ -93,6 +104,9 @@ func validateName(rules dialect, name string) error {
 	}
 	if _, ok := LookupISA(name); ok && rules == dialectNASM {
 		return fmt.Errorf("%q is an instruction name", name)
+	}
+	if rules != dialectNASM && gasKeywords[strings.ToLower(name)] {
+		return fmt.Errorf("%q is an operator or size in GAS Intel syntax", name)
 	}
 	return nil
 }
@@ -155,6 +169,10 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 	}
 	if def == nil {
 		return oldName, nil, 0, fmt.Errorf("%q is not a label, macro or constant defined in the workspace", oldName)
+	}
+	// A macro of an instruction's name replaces that instruction everywhere.
+	if idx.isMacro(oldName) && isMnemonic(strings.ToLower(newName)) {
+		return oldName, nil, 0, fmt.Errorf("%q is an instruction name", newName)
 	}
 	if err := validateName(idx.rulesOf(def.DocID), newName); err != nil {
 		return oldName, nil, 0, err
