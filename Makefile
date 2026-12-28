@@ -23,7 +23,7 @@ test:
 
 # test-fast runs the same tests in parallel shards; RACE=1 adds the race detector.
 test-fast:
-	GO="$(GO)" TAGS="$(TAGS)" RACE="$(RACE)" bash scripts/test-fast.sh
+	GO="$(GO)" TAGS="$(TAGS)" RACE="$(RACE)" NO_SKIP="$(NO_SKIP)" bash scripts/test-fast.sh
 
 test-race:
 	$(GO) test -race -tags $(TAGS) ./...
@@ -63,8 +63,7 @@ bench-window:
 # silently pass.
 ci: build vet lint perf
 	./$(BIN) --doctor
-	set -o pipefail; $(GO) test -race -count=1 -tags $(TAGS) -v ./... 2>&1 | tee .ci-test.log
-	@if grep -E -- '--- SKIP' .ci-test.log; then echo "make ci: skipped tests count as failures (see above)"; exit 1; fi
+	$(MAKE) test-fast RACE=1 NO_SKIP=1
 	@out=$$(env -u DISPLAY -u WAYLAND_DISPLAY ./$(BIN) --grade --format text \
 		--tests internal/headless/testdata/grade/tests internal/headless/testdata/grade/programs); \
 	code=$$?; echo "$$out"; \

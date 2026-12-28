@@ -119,7 +119,8 @@ func TestRunDisasmText(t *testing.T) {
 
 // A listing past the output cap says so, and --symbol still reaches the rest.
 func TestRunDisasmCap(t *testing.T) {
-	path := writeSource(t, "big.s", ".global _start\n_start:\n.skip 1<<20, 0x90\nf:\n ret\n")
+	// A long instruction fills the listing with fewer lines to parse than nop.
+	path := writeSource(t, "big.s", ".global _start\n_start:\n.rept 400000\n movq $0x12345678, %fs:0x12345678(%rax,%rbx,8)\n.endr\nf:\n ret\n")
 	code, _, stderr := runDisasm(t, DisasmOptions{Path: path, Format: "text"})
 	require.Equal(t, 0, code)
 	require.Contains(t, stderr, "ayra-ide: listing stops at 0x")

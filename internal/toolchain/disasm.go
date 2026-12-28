@@ -26,7 +26,7 @@ import (
 // Limits on one disassembly: a large binary prints hundreds of megabytes, and a
 // hostile one must not hang the IDE or exhaust its memory.
 const (
-	disasmTimeout   = 20 * time.Second
+	disasmTimeout   = 20 * time.Second * raceSlowdown
 	disasmMaxOutput = 32 << 20
 	disasmMaxLine   = 64 << 10
 )
