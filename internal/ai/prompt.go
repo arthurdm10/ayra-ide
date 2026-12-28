@@ -94,8 +94,10 @@ func promptReference(g Grounding) string {
 		seen = append(seen, doc.Title)
 		ref := fmt.Sprintf("- %s: %s Forms: %s. Flags: %s.", doc.Title, doc.Summary,
 			strings.Join(doc.Forms[:min(len(doc.Forms), promptMaxForms)], " | "), doc.Flags)
-		if len(doc.Badges) > 0 {
-			ref += " Requires: " + strings.Join(doc.Badges, ", ") + "."
+		// The other badges are what the editor highlights, not requirements.
+		needs := slices.DeleteFunc(doc.Badges, func(b string) bool { return b == "UNUSUAL" || b == "CHANGED" })
+		if len(needs) > 0 {
+			ref += " Requires: " + strings.Join(needs, ", ") + "."
 		}
 		if refs = append(refs, ref); len(refs) == promptMaxRefs {
 			break

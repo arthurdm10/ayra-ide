@@ -41,9 +41,12 @@ func TestBuildPromptPausedATT(t *testing.T) {
 }
 
 func TestBuildPromptReferenceLine(t *testing.T) {
-	p := BuildPrompt(Grounding{Assembler: "gas", Syntax: lang.SyntaxATT, File: "a.s", FirstLine: 1, Source: "addq $1, %rax\nhlt"})
+	p := BuildPrompt(Grounding{Assembler: "gas", Syntax: lang.SyntaxATT, File: "a.s", FirstLine: 1, Source: "addq $1, %rax\nhlt\nrdmsr"})
 	assert.Contains(t, p, "\n- ADD: Adds source to destination and stores the sum in destination. Forms: addq imm32, r/m64 | addq imm8, r/m64 | addq r/m64, r64 | addq r64, r/m64. Flags: OF, SF, ZF, AF, PF, CF modified.\n")
-	assert.Contains(t, p, " Requires: UNUSUAL.")
+	assert.Contains(t, p, "\n- HLT: Halts instruction execution until an external interrupt or reset (Ring 0). Forms: hlt. Flags: none.\n",
+		"an editor highlight is not a requirement")
+	assert.Contains(t, p, " Requires: RING 0")
+	assert.NotContains(t, p, "UNUSUAL")
 }
 
 func TestBuildPromptOutfencesSource(t *testing.T) {
