@@ -86,11 +86,16 @@ A function starts at the entry point, at a function symbol, at a name declared `
 
 ### Switch tables
 
-In an x86-64 program or library, a jump through a `switch` table gets an edge to each case when the code has the shape `gcc -O2` gives it: a `cmp reg, N` with `ja` to the default, then either `jmp [reg*8+table]` (programs without PIE) or `lea`, `movsxd`, `add`, `jmp reg` over 4-byte offsets. Every entry must be an instruction of the same function, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown: an object file, 32-bit code, a bound made with `and`, a table address set up before the check (as in a loop), or a case that gcc moved to the function's `.cold` part.
+A jump through a `switch` table gets an edge to each case when the code has a shape that gcc or clang gives it, with or without optimization:
+
+* the index is compared with a constant, and `ja` or a similar jump leads away when it is too large. The index may be a part of a register, a copy, or a value in memory;
+* the jump goes through 8-byte addresses, as in `jmp [reg*8+table]` (4-byte ones in 32-bit programs), or through 4-byte offsets that are added to the table's address (PIE programs and libraries). The table's address may be set before a loop.
+
+Every entry must be an instruction of the same function or of its `.cold` part, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown. So it does in an object file, in 32-bit position-independent code, in a function whose extent is not known, for a `.cold` case of a stripped program, and when only a mask such as `and eax, 15` limits the index: the table can be shorter than the mask allows.
 
 ### What the graph cannot show
 
-* Where an indirect jump goes, other than a `switch` table of the shape below: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
+* Where an indirect jump goes, other than a `switch` table as described below: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
 * An exit system call whose number is not the same constant on every way there. `eax` is followed from block to block only when every way into the blocks is known: not in a graph with an unresolved indirect jump, a partial graph, or one that does not start at a function.
 * Calls that never return, other than `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` and `_Unwind_Resume`: the graph goes on after them.
 * Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 500 blocks.

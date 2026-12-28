@@ -186,6 +186,7 @@ type cfgBuilder struct {
 	// switches remembers what each indirect jump's table holds; file is the
 	// listed file, opened to read one.
 	switches map[int][]int
+	scanned  *swScan // of the function a table was last read for
 	file     *elf.File
 }
 
@@ -677,6 +678,14 @@ func (p *cfgPass) explore() error {
 	return nil
 }
 
+// isPadding reports what assemblers fill the space between blocks with: nop, int3
+// and, in 32-bit code, "lea esi,[esi+0]".
+func isPadding(inst x86asm.Inst) bool {
+	mem, _ := inst.Args[1].(x86asm.Mem)
+	return inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3) ||
+		inst.Op == x86asm.LEA && inst.Mode == 32 && inst.Args[0] == mem.Base && mem.Index == 0 && mem.Disp == 0
+}
+
 // detached explores the code of the entry's function that no edge leads to, such
 // as the cases of a switch whose table could not be read.
 func (p *cfgPass) detached() error {
@@ -693,8 +702,8 @@ func (p *cfgPass) detached() error {
 		if _, covered := p.owner[i]; covered || p.inPLT(p.d.Insns[i].Addr) {
 			continue
 		}
-		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && (inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3)) {
-			continue // padding
+		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && isPadding(inst) {
+			continue
 		}
 		if _, ok := p.block(i); !ok {
 			return nil // full
