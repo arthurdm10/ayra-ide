@@ -351,3 +351,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** each change of the text scans the whole source, at the same time as the syscall analysis.
 - **Ceiling:** about 10 ms per edit in a source of 50,000 lines. Scanning only the edited part was not tried: whether a label starts a function depends on calls, jumps and `.globl` anywhere in the file, and block comments carry downward.
 - **Upgrade path:** share one pass over the lines with the tokenizer and the syscall analysis, or cache each line's facts and redo only the file-wide step.
+
+## The signature hint covers part of the line being typed
+
+- **Where:** the signature hint drawn in `internal/ui/panels/hover.go`.
+- **What was found:** the hint sits just above the caret but reaches down over the upper half of the caret's line, so the text beside the caret is hard to read until the hint is dismissed with `Escape` (seen at 100%). It also stays while a comment is typed after the operands.
+- **Upgrade path:** place it clear of the caret's line, below it when there is no room above, and hide it when the caret is in a comment.
