@@ -59,14 +59,6 @@ type binaryDebugState struct {
 	insns atomic.Pointer[insnStarts]
 }
 
-// entryHop carries a dynamic program from the loader stop to its entry point.
-type entryHop struct {
-	entry  uint64 // file address
-	target uint64 // runtime address being run to; 0 before the loader stop
-	output strings.Builder
-	done   bool
-}
-
 // DebugBinary debugs the opened binary. The first call for each path, size and
 // modification time only sets StateSnapshot.BinaryConfirm; the program runs
 // once DebugBinary(true) answers that question, and later calls start at once.
@@ -281,11 +273,10 @@ func (c *Controller) launchBinaryLocked(t binaryTarget, args []string) {
 					StdinPath:  stdin,
 					Syntax:     syntax,
 					InsnStart:  c.insnStart,
+					// A dynamic program would otherwise stop in its loader.
+					StopAtEntry: true,
 				}, "", true
 			},
-		}
-		if t.info.Dynamic {
-			lp.hop = &entryHop{entry: t.info.Entry}
 		}
 		launched = c.launchDebugLockedOut(gen, lp)
 	})
@@ -319,63 +310,6 @@ func (c *Controller) sessionBreakpointsLocked() []uint64 {
 		return nil
 	}
 	return c.bin.breakpoints[s.path].addrs
-}
-
-// hopToEntry handles the events of a dynamic program until it reaches its
-// entry point, and reports whether ev is to be dropped. Nothing of the loader
-// stop is published. GDB's messages are held back, and returned in h.output
-// only when the hop did not end as planned.
-func (c *Controller) hopToEntry(gen uint64, h *entryHop, ev *debug.Event) bool {
-	switch ev.Kind {
-	case debug.EventOutput:
-		h.output.WriteString(ev.Text)
-		return true
-	case debug.EventRunning:
-		return true
-	case debug.EventStopped:
-	default:
-		h.done = true
-		return false
-	}
-	snap := &ev.Snapshot
-	if h.target == 0 {
-		if c.isDebugGenStale(gen) {
-			return true
-		}
-		err := errors.New("the load address is unknown")
-		if snap.LoadBiasKnown {
-			h.target = snap.LoadBias + h.entry
-			if snap.RIP == h.target {
-				h.done = true
-				return false
-			}
-			if err = c.dbg.RunToAddress(h.target); err == nil {
-				return true
-			}
-		}
-		h.done = true
-		if !c.isDebugGenStale(gen) {
-			c.AppendLog("[debug] stopped in the program loader, not at the entry point: " + err.Error())
-		}
-		return false
-	}
-	h.done = true
-	if snap.RIP == h.target {
-		// Arriving is the program's first stop: nothing changed "since" the loader.
-		h.output.Reset()
-		snap.StopReason, snap.PreviousInsn, snap.FlagReasons = "entry", "", nil
-		snap.ABI = debug.ABIReport{}
-		for i := range snap.Registers {
-			snap.Registers[i].Changed = false
-		}
-		for i := range snap.Flags {
-			snap.Flags[i].Changed = false
-		}
-		for i := range snap.SIMD {
-			snap.SIMD[i].Changed = false
-		}
-	}
-	return false
 }
 
 // binaryStopLocked follows a published stop of a binary session: the first one

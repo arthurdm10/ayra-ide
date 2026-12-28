@@ -127,6 +127,11 @@ type gdbSession struct {
 	syscallCatchNum string
 	tempCallBPs     []string
 
+	// stopAtEntry is set until the first stop of a LaunchSpec.StopAtEntry session,
+	// and entryBP is the breakpoint runToEntry then set. Only runEvents uses them.
+	stopAtEntry bool
+	entryBP     string
+
 	// recordMu guards synchronous MI notify fields captured by onRecord before
 	// command result waiters wake up, and the execution-recording state below.
 	// Every critical section is a short field access that takes no other lock.
@@ -380,6 +385,8 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 		recordMaxInsns: spec.RecordMaxInsns,
 		recordMax:      defaultRecordMaxInsns,
+
+		stopAtEntry: spec.StopAtEntry && !spec.StopAtMain && !replay,
 	}
 	if spec.RecordMaxInsns > 0 {
 		s.recordMax = spec.RecordMaxInsns
@@ -564,10 +571,42 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if extractField(line, "signal-name") == "0" && s.claimRecordStop() {
 					line = recordStopLine(line)
 				}
+				if s.stopAtEntry {
+					s.stopAtEntry = false
+					if s.runToEntry(line) {
+						continue
+					}
+				} else if s.entryBP != "" && extractField(line, "bkptno") == s.entryBP {
+					_, frame, _ := strings.Cut(line, "frame=")
+					line = `*stopped,signal-name="0",frame=` + frame // as starti reports it
+				}
 				s.publishStop(line, false)
 			}
 		}
 	}
+}
+
+// runToEntry resumes a program that stoppedLine reports in the dynamic loader,
+// to stop at its entry point. It reports false when the program is there
+// already, as a static one is, or cannot be sent there.
+func (s *gdbSession) runToEntry(stoppedLine string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	entry, err := readAuxvEntry(s.ensureInferiorPID(ctx))
+	if err == nil {
+		if at, _ := parseHexUint64(extractField(stoppedLine, "addr")); at == entry {
+			return false
+		}
+		var rec miRecord
+		if rec, err = s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", entry)); err == nil {
+			s.entryBP = extractField(rec.Line, "number")
+			if _, err = s.conn.command(ctx, "-exec-continue"); err == nil {
+				return true
+			}
+		}
+	}
+	s.emit(Event{Kind: EventOutput, Text: fmt.Sprintf("stopped in the program loader, not at the entry point: %v\n", err)})
+	return false
 }
 
 // recoverFailedLogpoint handles a GDB log-stream record that arrives while the

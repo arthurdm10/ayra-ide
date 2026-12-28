@@ -697,6 +697,36 @@ main:
 	require.Equal(t, 0, ev.ExitCode, "exit code = %d, want 0 (argc 2: the spaced argument is one element)", ev.ExitCode)
 }
 
+// TestGDBStopAtEntry starts the system's shell, a stripped dynamic program, and
+// a static one: both must stop first at their own entry point.
+func TestGDBStopAtEntry(t *testing.T) {
+	_, br := gdbFixture(t, "")
+	for _, bin := range []string{"/bin/sh", br.BinaryPath} {
+		t.Run(filepath.Base(bin), func(t *testing.T) {
+			ef, err := elf.Open(bin)
+			require.NoError(t, err)
+			entry := ef.Entry
+			require.NoError(t, ef.Close())
+
+			eng := NewGDBEngine()
+			t.Cleanup(eng.Stop)
+			ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: bin, Args: []string{"-c", ":"}, StopAtEntry: true})
+			require.True(t, snap.LoadBiasKnown)
+			assert.Equal(t, entry, snap.RIP-snap.LoadBias)
+			assert.Equal(t, "entry", snap.StopReason)
+			assert.True(t, snap.ABI.Checked, "the ABI checker is off: %q", snap.ABI.Reason)
+			assert.False(t, slices.ContainsFunc(snap.Registers, func(r RegisterEntry) bool { return r.Changed }))
+
+			require.NoError(t, eng.StepInstruction())
+			next := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+			assert.NotEqual(t, snap.RIP, next.RIP)
+			assert.True(t, next.ABI.Checked)
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 5*time.Second)
+		})
+	}
+}
+
 func TestGDBEngineDisassemblyAndFlavor(t *testing.T) {
 	eng, br := gdbFixture(t, "")
 	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})

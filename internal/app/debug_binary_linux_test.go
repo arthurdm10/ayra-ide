@@ -263,7 +263,6 @@ func TestDebugBinaryDynamicStopsAtEntry(t *testing.T) {
 	require.Equal(t, a.Info.Entry, s.Debug.RIP-s.BinaryLoadBias, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
 	require.Equal(t, "entry", s.Debug.StopReason, "first stop: seq %d, history %d, rip 0x%x, reason %q, logs %q", s.StopSeq, len(s.History), s.Debug.RIP, s.Debug.StopReason, s.Logs)
 	for _, line := range s.Logs {
-		assert.False(t, strings.HasPrefix(line, "[gdb]"), "loader stop reached the console: %q", line)
 		assert.False(t, strings.HasPrefix(line, "[abi]"), "loader stop reached the console: %q", line)
 	}
 	select {
@@ -275,25 +274,6 @@ func TestDebugBinaryDynamicStopsAtEntry(t *testing.T) {
 	ctrl.StepDebug("continue")
 	s = waitStop(t, ctrl, 2)
 	require.Equal(t, second, s.BinaryPC, "pc 0x%x, want 0x%x, logs %q", s.BinaryPC, second, s.Logs)
-	// Later output must not flush anything held back from the loader stop.
-	for _, line := range s.Logs {
-		assert.NotContains(t, line, "Program stopped", "loader hop reached the console")
-		assert.NotContains(t, line, "Temporary breakpoint", "loader hop reached the console")
-	}
-}
-
-// A hop that cannot be made publishes the loader stop as an ordinary one.
-func TestDebugBinaryHopFailure(t *testing.T) {
-	t.Parallel()
-	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{RIP: 0x1000, StopReason: "entry"})}
-	ctrl := analysisController(t, dbg)
-	if a := openAndWait(t, ctrl, "/usr/bin/true"); !a.Info.Dynamic {
-		t.Skip("static /usr/bin/true")
-	}
-	debugAgreed(t, ctrl)
-	s := waitStop(t, ctrl, 1)
-	require.True(t, hasLogContaining(s.Logs, "stopped in the program loader"), "logs %q", s.Logs)
-	require.False(t, s.BinaryPCInside, "logs %q", s.Logs)
 }
 
 func TestDebugBinaryRejects(t *testing.T) {

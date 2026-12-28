@@ -344,6 +344,7 @@ type LaunchSpec struct {
 	StdinPath          string   // absolute path of a file the program reads as stdin; "" = TTY
 	Syntax             string   // "intel" or "att" for disassembly-flavor; "" = "att"
 	StopAtMain         bool     // libc builds: temporary breakpoint at main + -exec-run instead of starti
+	StopAtEntry        bool     // stop first at the ELF entry point, not in the loader of a dynamic program; ignored with StopAtMain or ReplayTrace
 	RecordMaxInsns     int      // optional override for GDB `record full insn-number-max`; 0 = GDB default (200000)
 	// ReplayTrace is an rr trace directory. When set, the engine serves it
 	// with `rr replay` and attaches over the GDB remote protocol instead of
