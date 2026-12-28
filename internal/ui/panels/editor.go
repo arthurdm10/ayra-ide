@@ -8,7 +8,6 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
-	"image"
 	"slices"
 	"strings"
 
@@ -18,7 +17,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 )
 
@@ -41,6 +39,7 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 		gvcode.WithTextSize(edStyle.Size),
 		gvcode.WithLineHeight(edStyle.LineHeight, 1.0),
 		gvcode.WithColorScheme(s.th.EditorColorScheme()),
+		gvcode.WithCaretBlink(!s.th.ReduceMotion),
 	)
 	s.applyIndent(s.editor.Text(), cfg.Editor)
 }
@@ -215,7 +214,6 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.updateCaretIntelligence() // marks what this frame paints
 						start, end := s.editor.Selection()
 						dims := s.editor.Layout(gtx, s.th.Shaper)
-						s.paintSteadyCaret(gtx)
 						s.holdTab = true // until the input queued at this text is applied
 						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
@@ -232,20 +230,6 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			)
 		}),
 	)
-}
-
-// paintSteadyCaret draws a non-blinking caret over gvcode's blinking one when
-// accessibility.reduce_motion is on. gvcode has no switch to stop the blink,
-// so the overlay repaints the rectangle it draws (docs/tech-debt.md).
-func (s *Shell) paintSteadyCaret(gtx layout.Context) {
-	if !s.th.ReduceMotion || !gtx.Enabled() || !gtx.Focused(s.editor) || s.editor.Mode() == gvcode.ModeReadOnly {
-		return
-	}
-	rec := op.Record(gtx.Ops)
-	paint.ColorOp{Color: s.th.Palette.Text}.Add(gtx.Ops)
-	material := rec.Stop()
-	defer op.Offset(image.Pt(s.editor.GutterWidth(), 0)).Push(gtx.Ops).Pop()
-	s.editor.TextView().PaintCaret(gtx, material)
 }
 
 func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
