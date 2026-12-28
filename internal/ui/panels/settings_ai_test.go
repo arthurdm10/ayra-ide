@@ -1,15 +1,25 @@
 package panels
 
 import (
+	"image"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/ai"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 
 	"gioui.org/io/event"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/semantic"
+	"gioui.org/layout"
+	"gioui.org/widget"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -123,12 +133,24 @@ func (ts *testShell) settingsAIShows(text string) bool {
 	})
 }
 
+// settingsAIType replaces the text of a field the way a keyboard does.
+func (ts *testShell) settingsAIType(ed *widget.Editor, text string) {
+	ts.t.Helper()
+	ts.focus(ed)
+	ts.router.Queue(key.EditEvent{Range: key.Range{Start: 0, End: ed.Len()}, Text: text})
+	ts.frame()
+	ts.frame()
+	require.Equal(ts.t, text, ed.Text())
+}
+
 func TestSettingsAIUnappliedText(t *testing.T) {
 	ts, m := openSettings(t)
 	require.False(t, ts.settingsAIShows("Not applied yet."))
-	m.ai.endpoint.SetText("http://localhost:1234/v1")
-	m.ai.model.SetText("qwen")
-	ts.frame()
+	ts.settingsAIType(&m.ai.model, "q")
+	ts.settingsAIType(&m.ai.model, "")
+	require.False(t, ts.settingsAIShows("Not applied yet."), "back to the stored value")
+	ts.settingsAIType(&m.ai.endpoint, "http://localhost:1234/v1")
+	ts.settingsAIType(&m.ai.model, "qwen")
 	require.True(t, ts.settingsAIShows("Not applied yet."))
 
 	kept := func(after string) {
@@ -167,4 +189,55 @@ func TestSettingsAIUnappliedText(t *testing.T) {
 	m.ai.model.SetText("typed")
 	ts.clickLabel("Reset Defaults", 0)
 	assert.Empty(t, m.ai.model.Text())
+}
+
+func TestSettingsAILockLine(t *testing.T) {
+	const env = "Turned off by the AYRA_AI environment variable."
+	const project = "Turned off by this project's .ayra.json (disable_ai)."
+	ts, _ := openSettings(t)
+	require.False(t, ts.settingsAIShows(env))
+	ts.ctrl.SetAIPolicy(ai.Policy{Locked: true})
+	ts.frame()
+	assert.True(t, ts.settingsAIShows(env))
+	ts.ctrl.SetAIPolicy(ai.Policy{})
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, workspace.ProjectFileName), []byte(`{"disable_ai": true}`), 0o644))
+	ts.ctrl.OpenFolder(dir)
+	require.Eventually(t, func() bool { return ts.ctrl.Snapshot().AILock != "" }, 5*time.Second, time.Millisecond)
+	ts.frame()
+	assert.True(t, ts.settingsAIShows(project))
+	assert.False(t, ts.settingsAIShows(env))
+}
+
+func TestSettingsAINarrowFields(t *testing.T) {
+	ts, m := openSettings(t)
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = 2.5 })
+	ts.w, ts.h = 860, 540 // the smallest window
+	ts.frame()
+	snap := ts.ctrl.Snapshot()
+	th := uitheme.ResolveTheme(snap.Config, snap.Theme, uitheme.NewFontRegistry())
+	rows := len(m.appearanceRows(th, snap, new(components.Room)))
+
+	// The endpoint row, the model row, Apply and the closing text end the page.
+	m.list.Position = layout.Position{First: rows - 4, BeforeEnd: true}
+	ts.frame()
+	ts.frame()
+	var fields []image.Rectangle
+	var label image.Rectangle
+	for _, n := range ts.router.AppendSemantics(nil) {
+		if n.Desc.Class == semantic.Editor {
+			fields = append(fields, n.Desc.Bounds)
+		}
+		if n.Desc.Label == "Model" {
+			label = n.Desc.Bounds
+		}
+	}
+	require.Len(t, fields, 2, "the endpoint and model fields")
+	require.False(t, label.Empty())
+	// A label starts its row and Apply ends one.
+	section := ts.lastBounds("Apply").Max.X - label.Min.X
+	for _, field := range fields {
+		assert.GreaterOrEqual(t, field.Dx()*10, section*6, "a field %d px wide in a %d px row", field.Dx(), section)
+	}
 }
