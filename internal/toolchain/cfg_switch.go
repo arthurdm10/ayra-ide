@@ -652,8 +652,14 @@ func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n
 }
 
 // constData reads n bytes at addr from a read-only section of the listed file.
-// The file is opened on the first call and stays open until close.
 func (b *cfgBuilder) constData(addr uint64, n int) ([]byte, bool) {
+	return b.sectionData(elf.SHF_ALLOC, addr, n)
+}
+
+// sectionData reads n bytes at addr from a section of the listed file that has
+// exactly the flags want, of those for loading, writing and running. The file is
+// opened on the first call and stays open until close.
+func (b *cfgBuilder) sectionData(want elf.SectionFlag, addr uint64, n int) ([]byte, bool) {
 	if b.file == nil {
 		if checkELF(b.d.Path) != nil {
 			return nil, false
@@ -666,7 +672,7 @@ func (b *cfgBuilder) constData(addr uint64, n int) ([]byte, bool) {
 	}
 	const kind = elf.SHF_ALLOC | elf.SHF_WRITE | elf.SHF_EXECINSTR
 	for _, s := range b.file.Sections {
-		if s.Type != elf.SHT_PROGBITS || s.Flags&kind != elf.SHF_ALLOC || addr < s.Addr || addr-s.Addr > s.Size || s.Size-(addr-s.Addr) < uint64(n) {
+		if s.Type != elf.SHT_PROGBITS || s.Flags&kind != want || addr < s.Addr || addr-s.Addr > s.Size || s.Size-(addr-s.Addr) < uint64(n) {
 			continue
 		}
 		data := make([]byte, n)

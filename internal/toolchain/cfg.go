@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -903,11 +904,12 @@ func (g *CFG) BlockAt(insn int) (int, bool) {
 // argument its startup code passes to __libc_start_main. In a statically linked
 // program that function has no name either, and glibc's startup code is known by
 // what it does. It is false for a file with a main symbol, for other machines
-// than x86, for a 32-bit program that reads the argument from memory, as a
-// dynamically linked PIE does, and when the startup code is not in the listing or
-// does not look as expected.
+// than x86, for a 32-bit program that reads the argument from memory other than
+// its GOT, and when the startup code is not in the listing or does not look as
+// expected.
 func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 	b := &cfgBuilder{d: d, info: info, mode: 64}
+	defer b.close()
 	switch info.Machine {
 	case "EM_X86_64":
 	case "EM_386":
@@ -926,6 +928,7 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 		return 0, false
 	}
 	var main eaxConst                  // the argument: what rdi holds, or was pushed last
+	fromGOT := false                   // main is the address of the GOT entry that holds it
 	known := map[x86asm.Arg]eaxConst{} // what eax and ebx hold in 32-bit code
 	thunk := -1                        // the function that reads the program counter for it
 	noFrame, popsArgc := false, false  // glibc's _start clears ebp and pops argc
@@ -959,9 +962,14 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 			if b.mode == 32 {
 				addr = uint64(uint32(addr))
 			}
+			if fromGOT {
+				if addr, ok = b.gotEntry(addr); !ok {
+					return 0, false
+				}
+			}
 			j, ok := b.at(addr, -1)
 			// 32-bit startup code passes the address of a jump to main.
-			if ok && thunk >= 0 && j == thunk+2 && d.Insns[j].HasTarget {
+			if ok && !fromGOT && thunk >= 0 && j == thunk+2 && d.Insns[j].HasTarget {
 				addr = d.Insns[j].Target
 				_, ok = b.at(addr, -1)
 			}
@@ -976,7 +984,11 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 		case inst.Op == x86asm.POP:
 			popsArgc = popsArgc || dst == x86asm.RSI || dst == x86asm.ESI
 		case inst.Op == x86asm.PUSH && b.mode == 32:
-			main = value(dst)
+			main, fromGOT = value(dst), false
+			// Position-independent code pushes main from the GOT, which ebx points at.
+			if m, ok := dst.(x86asm.Mem); ok && thunk >= 0 && m.Base == x86asm.EBX && m.Index == 0 && known[x86asm.EBX].known {
+				main, fromGOT = eaxConst{known[x86asm.EBX].n + uint64(m.Disp), true}, true
+			}
 		case b.mode == 64 && inst.Op == x86asm.LEA && dst == x86asm.RDI && mem.Base == x86asm.RIP && in.HasRef:
 			main = eaxConst{in.Ref, true}
 		case b.mode == 64 && inst.Op == x86asm.MOV && (dst == x86asm.RDI || dst == x86asm.EDI):
@@ -997,6 +1009,21 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// gotEntry returns what the file holds in the GOT entry of a 32-bit program at
+// slot. i386 relocations keep their addend in the entry, so for a relative one,
+// listed or packed, that is the address as the listing counts them. An entry the
+// loader fills with an imported symbol is not one.
+func (b *cfgBuilder) gotEntry(slot uint64) (uint64, bool) {
+	if _, imported := b.info.ImportAt(slot); imported {
+		return 0, false
+	}
+	data, ok := b.sectionData(elf.SHF_ALLOC|elf.SHF_WRITE, slot, 4)
+	if !ok {
+		return 0, false
+	}
+	return uint64(binary.LittleEndian.Uint32(data)), true
 }
 
 // readsPC reports a 32-bit call to a function that only returns its return

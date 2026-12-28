@@ -119,6 +119,17 @@ func requireGCC(t *testing.T) {
 	}
 }
 
+// requireGCC32 skips when gcc cannot link a 32-bit program.
+func requireGCC32(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	c := filepath.Join(dir, "p.c")
+	require.NoError(t, os.WriteFile(c, []byte("int main(void) { return 0; }"), 0o644))
+	if out, err := exec.CommandContext(t.Context(), "gcc", "-m32", c, "-o", filepath.Join(dir, "p")).CombinedOutput(); err != nil {
+		t.Skipf("gcc cannot link 32-bit programs: %s", out)
+	}
+}
+
 func TestInferredMainGCC(t *testing.T) {
 	requireGCC(t)
 	const src = `#include <stdio.h>
@@ -128,8 +139,15 @@ int main(int argc, char **argv) {
 	return 0;
 }
 `
-	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}, "static": {"-O2", "-static"}, "static pie": {"-O2", "-static-pie"}} {
+	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}, "static": {"-O2", "-static"}, "static pie": {"-O2", "-static-pie"},
+		"32-bit pie": {"-O2", "-m32", "-fPIE", "-pie"}, "32-bit pie O0": {"-O0", "-m32", "-fPIE", "-pie"},
+		"32-bit no pie": {"-O2", "-m32", "-no-pie", "-fno-pie"},
+		"32-bit packed relocations": {"-O2", "-m32", "-fPIE", "-pie", "-Wl,-z,pack-relative-relocs"},
+	} {
 		t.Run(name, func(t *testing.T) {
+			if slices.Contains(flags, "-m32") {
+				requireGCC32(t)
+			}
 			exe, stripped := buildC(t, "gcc", src, flags...)
 			want := lookup(t, readELF(t, exe), "main").Addr
 			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
