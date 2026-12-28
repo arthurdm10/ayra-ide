@@ -1,6 +1,10 @@
 package app
 
-import "maps"
+import (
+	"maps"
+
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
+)
 
 // coverageTracker remembers which 1-based source lines the debugger has
 // stopped on, per document, so the editor can mark them executed.
@@ -31,6 +35,11 @@ func (t *coverageTracker) retarget(oldID, newID string) {
 		delete(t.byDoc, oldID)
 		t.byDoc[newID] = set
 	}
+}
+
+// forget drops the marks of the files at or under rel.
+func (t *coverageTracker) forget(rel string) {
+	maps.DeleteFunc(t.byDoc, func(id string, _ map[int]bool) bool { return workspace.IsAtOrUnder(id, rel) })
 }
 
 // lines returns a copy of docID's executed lines.

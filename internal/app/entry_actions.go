@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
@@ -202,6 +203,40 @@ func (c *Controller) retargetEntryLocked(oldRel, newRel string) {
 			c.retargetDocLocked(id, newRel+strings.TrimPrefix(id, oldRel))
 		}
 	}
+	c.retargetResultsLocked(oldRel, newRel)
+}
+
+// retargetResultsLocked makes the lists of Find References and of the workspace
+// search name what was at or under oldRel by its path under newRel. What they
+// found in a file that the move replaced is dropped. A search still running
+// does the same with its results.
+func (c *Controller) retargetResultsLocked(oldRel, newRel string) {
+	if oldRel == newRel {
+		return
+	}
+	c.forgetResultsLocked(newRel)
+	move := entryMoves{{oldRel, newRel}}
+	for i := range c.references {
+		c.references[i].DocID = move.current(c.references[i].DocID)
+	}
+	moveMatches(c.searchResults, move)
+	if c.searchBusy {
+		c.searchMoves = append(c.searchMoves, move...)
+	}
+}
+
+func moveMatches(matches []lang.FileMatch, moves entryMoves) {
+	for i := range matches {
+		m := &matches[i]
+		m.DocID = moves.current(m.DocID)
+		m.RelPath = m.DocID
+	}
+}
+
+// forgetResultsLocked drops what the two lists found at or under rel.
+func (c *Controller) forgetResultsLocked(rel string) {
+	c.references = slices.DeleteFunc(c.references, func(r lang.Reference) bool { return workspace.IsAtOrUnder(r.DocID, rel) })
+	c.searchResults = slices.DeleteFunc(c.searchResults, func(m lang.FileMatch) bool { return workspace.IsAtOrUnder(m.DocID, rel) })
 }
 
 // DuplicateFile copies the file rel, as saved on disk, next to itself.
@@ -261,7 +296,8 @@ func (c *Controller) DeleteEntry(root, rel string, permanent bool) error {
 }
 
 // forgetEntryLocked closes the tabs of rel, except those in clean that have
-// unsaved edits by now, and drops its breakpoints.
+// unsaved edits by now, and drops its breakpoints, history, coverage and search
+// results, which a file that later takes its path must not inherit.
 func (c *Controller) forgetEntryLocked(rel string, clean []string) {
 	for _, tab := range c.ws.TabsUnder(rel) {
 		if !tab.Dirty || !slices.Contains(clean, tab.ID) {
@@ -272,6 +308,9 @@ func (c *Controller) forgetEntryLocked(rel string, clean []string) {
 		kind := c.currentAssemblerLocked()
 		c.ws.NewScratch(defaultScratchTitle(kind), toolchain.DefaultSource(kind))
 	}
+	c.history.forget(rel)
+	c.coverage.forget(rel)
+	c.forgetResultsLocked(rel)
 	before := len(c.breakpoints)
 	maps.DeleteFunc(c.breakpoints, func(id string, _ map[int]BreakpointOptions) bool {
 		return workspace.IsAtOrUnder(id, rel)

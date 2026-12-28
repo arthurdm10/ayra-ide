@@ -668,6 +668,7 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	}
 	c.recordMoveLocked(oldID, doc.ID)
 	c.retargetDocLocked(oldID, doc.ID)
+	c.retargetResultsLocked(oldID, doc.ID)
 	c.setDiskCacheOnRenameLocked(oldID, doc)
 	projectDirty := c.projectDirtyLocked()
 	c.treeGen++
@@ -692,7 +693,8 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		return errControllerClosed
 	}
 	oldTitle := id
-	if prev, ok := c.ws.DocumentByID(id); ok && prev.Title != "" {
+	prev, ok := c.ws.DocumentByID(id)
+	if ok && prev.Title != "" {
 		oldTitle = prev.Title
 	}
 	doc, err := c.ws.SaveAs(id, relPath)
@@ -701,6 +703,9 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		return err
 	}
 	c.retargetDocLocked(id, doc.ID)
+	if prev.Scratch { // a file stays where it was, with what was found in it
+		c.retargetResultsLocked(id, doc.ID)
+	}
 	c.setDiskCacheOnSaveAsLocked(id, doc)
 	delete(c.scratchLibc, id)
 	c.treeGen++
