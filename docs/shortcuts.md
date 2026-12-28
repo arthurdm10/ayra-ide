@@ -110,6 +110,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Previous Lesson Step | `tutorial.prevStep` |
 | — | — | Show Lesson Hint | `tutorial.hint` |
 | — | — | Reset Lesson… | `tutorial.reset` |
+| — | — | Move Old Lesson Folders to Trash | `tutorial.trashOld` |
 
 A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. The text on this page names the default VS Code keys; look up the JetBrains ones in the table. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
 

@@ -114,6 +114,7 @@ const (
 	CmdTutorialPrev      CommandID = "tutorial.prevStep"
 	CmdTutorialHint      CommandID = "tutorial.hint"
 	CmdTutorialReset     CommandID = "tutorial.reset"
+	CmdTutorialTrashOld  CommandID = "tutorial.trashOld"
 )
 
 // Command is one user action: the single source for shortcuts, the M6 palette, keymap presets, and docs/shortcuts.md.
@@ -233,6 +234,7 @@ var commands = []Command{
 	{CmdTutorialPrev, "Previous Lesson Step", ""},
 	{CmdTutorialHint, "Show Lesson Hint", ""},
 	{CmdTutorialReset, "Reset Lesson…", ""},
+	{CmdTutorialTrashOld, "Move Old Lesson Folders to Trash", ""},
 }
 
 // Commands returns a copy of the command table in display order.

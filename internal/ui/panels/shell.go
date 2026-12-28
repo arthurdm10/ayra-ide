@@ -1200,6 +1200,8 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdTutorialNext, app.CmdTutorialPrev, app.CmdTutorialHint, app.CmdTutorialReset:
 		s.runLessonCommand(id, snap)
+	case app.CmdTutorialTrashOld:
+		s.ctrl.TrashOldLessons()
 	case app.CmdRun:
 		s.ctrl.RunBuildAndExec(s.editor.Text(), s.loadedTabID)
 	case app.CmdRunTestcases:
