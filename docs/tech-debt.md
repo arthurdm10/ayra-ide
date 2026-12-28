@@ -16,12 +16,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
   - A `SHELL` value that contains a control character is not restored, and the program sees the launcher's path.
 - **Upgrade path:** on GDB 17 and later, which quote correctly with `startup-with-shell off`, skip the shell entirely. That needs a GDB version probe and a second launch path, avoided on purpose.
 
-## Some input queued before a tab switch is drawn still goes to the new tab
+## Some input queued around a tab switch is not tied to the painted text
 
-- **Where:** `internal/ui/panels/shell.go` (`Layout`, `holdTab`).
-- **What was done:** the editor keeps the painted tab until the next frame has applied the queued editor input, shortcuts, palette command and toolbar clicks to it. If that tab's text was replaced meanwhile, typed keys are dropped and logged.
-- **Ceiling:** found by reading the code, these can still act on the new tab: a paste, whose text arrives a frame after `Ctrl+V`; `Enter` or a button in the find bar and a click in the breakpoint or fold gutter, which are read during layout; and a key pressed while the frame that shows the new tab is being built. A reload of the tab already on screen loads before the keys, so they edit the new text of the same file.
-- **Upgrade path:** read the find bar and gutter events before the tab is loaded, and tie a paste to the tab that asked for it.
+- **Where:** `internal/ui/panels/shell.go` (`Layout`, `drainPaintedInput`, `bindPaste`).
+- **What was done:** queued editor input, shortcuts, palette commands, toolbar clicks, find bar input and clicks in the gutters are applied to the painted tab before another one is loaded. If that tab's text was replaced meanwhile, typed keys are dropped and logged. So is a paste that arrives when another tab is shown.
+- **Ceiling:** a key pressed while the frame that shows a new tab is being built goes to the new tab: Gio delivers it after that frame, and key events carry no time (found by reading the code). Find bar replacements and gutter clicks are not dropped when the text was replaced. A reload of the tab already on screen loads before the keys, so they edit the new text of the same file.
+- **Upgrade path:** timestamps on Gio's key events, to tell at which frame a key was pressed.
 
 ## EOL history inlays are drawn as overlays
 
@@ -135,12 +135,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** GDB names one breakpoint per stop. The other `ASSERT`s at that stop are found from the source text, so one followed by a directive such as `.align`, a conditional or a macro definition before its instruction is not checked there. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
 - **Upgrade path:** have the engine report the address each breakpoint is bound to.
 
-## Annotations in included files are found without the build's search
+## Annotations in included files are looked up in the index, not on disk
 
 - **Where:** `internal/lang/annotations.go` (`IncludedSources`).
-- **What was done:** the files the built file includes are scanned too, as the workspace index resolves them.
-- **Ceiling:** the project's `include_paths` are not searched. A nested include is resolved from the including file's folder, while a build uses the main source's folder, so a file can be missed or the wrong one scanned. Only assembly extensions are read unless the file is open in a tab. An included tab with unsaved edits is scanned as edited although the assembler read the file on disk.
-- **Upgrade path:** resolve includes as the build does, and read included files as the build read them.
+- **What was done:** the files the built file includes are scanned too, looked up in the folder of the main source, the workspace root and `include_paths`, as a build does.
+- **Ceiling:** the lookup sees only the files the workspace tree lists. One in an ignored or linked folder, or past the tree's limits, is missed, and a later file of the same name is scanned instead. `-I` folders in `extra_asm_flags` are not searched. Only assembly extensions are read unless the file is open in a tab. An included tab with unsaved edits is scanned as edited although the assembler read the file on disk.
+- **Upgrade path:** look the files up on disk and in the folders of `extra_asm_flags`, and read them as the build read them.
 
 ## A line end always ends a statement
 
@@ -268,10 +268,10 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 
 ## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue` and `cfgPass.arrive` in `internal/toolchain/cfg.go`.
-- **What was done:** the constant in `eax` is joined across edges.
-- **Ceiling:** one unresolved indirect jump, a partial graph or a root that is no function start keeps it inside each block. `endbr64` and any instruction naming `eax` without a tracked effect (`cmp eax,…` included) drop it. In an object file, a jump into the function from another section through a relocation is not seen.
-- **Upgrade path:** model the instructions that only read `eax`, and `endbr64`.
+- **Where:** `eaxValue`, `onlyReadsEAX` and `cfgPass.arrive` in `internal/toolchain/cfg.go`.
+- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists.
+- **Ceiling:** one unresolved indirect jump, a partial graph or a root that is no function start keeps it inside each block. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). In an object file, a jump into the function from another section through a relocation is not seen. `endbr64` drops it on purpose: an indirect jump may land there with another value.
+- **Upgrade path:** add to `onlyReadsEAX` what real programs need, and read relocated jumps into the function.
 
 ## `main` is inferred for one kind of program
 
@@ -373,12 +373,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 - **Ceiling:** with a banner shown, 860×540 and 1280×800 at 150% zoom show two whole memory rows but no whole register row. At 200% there is one memory row and no register row. At 250% the tabs show, but no whole memory or register row until the divider is dragged.
 - **Upgrade path:** let the whole inspector scroll as one column, or collapse the flags and banners to one line each.
 
-## Moved files keep old history and coverage
+## Search results keep the old path of a moved file
 
 - **Where:** `retargetDocLocked` in `internal/app/workspace_actions.go`.
-- **What was done:** breakpoints, stops and diagnostics follow a renamed or moved file, also during a session.
-- **Ceiling:** stop history and coverage marks are keyed by document ID and do not follow it.
-- **Upgrade path:** retarget both with the other per-document state.
+- **What was done:** breakpoints, stops, history, coverage, machine-code bytes and diagnostics follow a renamed or moved file, also during a session.
+- **Ceiling:** the lists of Find References and the workspace search keep the old path until they are run again. Deleting a file keeps its history and coverage, which a file later moved to that path takes over if it has none.
+- **Upgrade path:** retarget both lists, or clear them on a move, and drop the history and coverage of a deleted file.
 
 ## Renaming can still replace a file in two cases
 
