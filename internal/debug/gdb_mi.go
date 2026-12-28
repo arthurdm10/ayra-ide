@@ -932,9 +932,6 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 			return err
 		}
 	}
-	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
-		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
-	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
 	// the trap flag set. A counted step stays with GDB.
 	switch trimmed {
@@ -942,6 +939,15 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		return e.StepInstruction()
 	case "nexti", "ni":
 		return e.NextInstruction()
+	}
+	// A console command resumes in the foreground, where GDB reads no
+	// -exec-interrupt until the program stops.
+	word, _ := commandWord(trimmed)
+	if (namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
+		trimmed += " &"
+	}
+	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
+		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
 	}
 	if !s.running.Load() {
 		s.clearRecordStop()
