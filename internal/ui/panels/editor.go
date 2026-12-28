@@ -27,6 +27,11 @@ import (
 func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
 	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
 	s.syntaxAsm = asm
+	raw := "" // the quotes inside which a backslash is an ordinary character
+	if asm == toolchain.KindNASM {
+		raw = `'"`
+	}
+	s.editor.WithOptions(gvcode.WithRawQuotes(raw))
 }
 
 func (s *Shell) applyEditorStyle(cfg config.Config) {

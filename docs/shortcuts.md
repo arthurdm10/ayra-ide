@@ -147,6 +147,7 @@ The `gdb` preset keeps every VS Code key and adds single letters that work only 
 - In the **Graph** view of a binary, `↑` / `↓` move the selected instruction, `Enter` follows a call or jump, `PgUp` / `PgDn` scroll by a canvas height, `Home` / `End` go to the top and bottom of the graph, `←` / `→` scroll sideways by a canvas width, `Tab` leaves the graph, and `Escape` returns to the listing. These keys act only while the canvas has focus. See [binary-analysis.md](binary-analysis.md#control-flow-graph).
 - In the question **Debug Binary** asks, focus starts on **Cancel** and only `Escape` acts as a shortcut. In the listing of an opened binary, `Tab` reaches the row's breakpoint column and, while paused, its set-next-instruction and run-to buttons.
 - `Ctrl+G`, `Alt+Left` / `Alt+Right`, **Search Disassembly** and **Show Control-Flow Graph** act only while there is a static disassembly to show. In a debug session of your source they do nothing.
+- Typing an opening bracket or quote also adds the closing one. Typing the closing one then moves over it, and `Backspace` between the two removes both.
 - `Ctrl+Space` triggers code completion manually at the caret. In the list, `↑` / `↓` move, `Enter` or `Tab` accepts and `Escape` closes.
 - In the Find/Replace bar, `Enter` goes to the next match from the Find field and replaces the current match from the Replace field.
 - In the Explorer menu, `↑` `↓` `Home` `End` move, `Enter` or `Space` chooses, and `Escape` or `Tab` closes it.
