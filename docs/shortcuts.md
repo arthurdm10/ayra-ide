@@ -173,7 +173,7 @@ In a static disassembly the selected instruction counts only in the **Listing** 
 
 ## Undo
 
-Each tab has its own undo history, which is still there after you look at another tab. It covers what Format Document, Rename Symbol and a reload from disk changed: each is one step. Only the 16 tabs shown last keep their history, and fewer when they are very large; closing a tab, or opening another folder, ends it.
+Each tab has its own undo history, which is still there after you look at another tab. It covers what Format Document, Rename Symbol and a reload from disk changed: each is one step. Only the 16 tabs shown last keep their history, and fewer when they are very large; closing a tab, or opening another folder, ends it. Undoing the deletion of a line also brings its breakpoint back, but a debug session that is under way stops there only after the next build.
 
 **Undo Last Rename** (Command Palette) takes a rename back in every file it changed, and leaves the files unsaved. It changes nothing if one of them was edited since: undo that edit first.
 

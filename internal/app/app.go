@@ -276,6 +276,7 @@ type Controller struct {
 	activeLine     int
 	stopDocID      string                               // document holding the last stop; "" when unmapped
 	breakpoints    map[string]map[int]BreakpointOptions // document ID -> 1-based line -> options
+	removedBPs     map[string][]removedBreakpoints      // document ID -> what its edits removed, oldest first
 	addrBPs        map[uint64]struct{}                  // validated instruction-address breakpoints
 	stopAddrBPs    map[uint64]struct{}                  // addrBPs snapshot at last EventStopped
 	watchpoints    []debug.Watchpoint

@@ -611,6 +611,10 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 		delete(c.breakpoints, oldID)
 		c.breakpoints[newID] = set
 	}
+	if removed, ok := c.removedBPs[oldID]; ok {
+		delete(c.removedBPs, oldID)
+		c.removedBPs[newID] = removed
+	}
 	if lines, ok := c.builtLines[oldID]; ok {
 		delete(c.builtLines, oldID)
 		c.builtLines[newID] = lines
@@ -919,6 +923,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	c.diskRelPaths = paths
 	c.resetLangStateLocked()
 	clear(c.scratchLibc)
+	clear(c.removedBPs)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
 	c.builtLines = nil
 	c.trace = TraceState{}
