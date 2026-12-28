@@ -635,3 +635,80 @@ c:
 	require.Len(t, d.Headers, 1)
 	assert.Equal(t, b2.Index, d.Headers[0])
 }
+
+// Unsized labels in two sections of one name: only .eh_frame bounds them.
+const unwindObject = `.section .text.f,"ax",@progbits,unique,1
+a:
+	.cfi_startproc
+	nop
+	ret
+	.cfi_endproc
+a2:
+	.cfi_startproc
+	nop
+	nop
+	ret
+	.cfi_endproc
+.section .text.f,"ax",@progbits,unique,2
+.globl b
+b:
+	.cfi_startproc
+	nop
+	nop
+	nop
+	ret
+	.cfi_endproc
+`
+
+func TestELFInfoObjectFuncRanges(t *testing.T) {
+	t.Parallel()
+	obj := buildObject(t, unwindObject)
+	e := readELF(t, obj)
+	a, b := lookup(t, e, "a"), lookup(t, e, "b")
+	assert.Nil(t, e.Funcs, "addresses alone do not place an object file's functions")
+	for _, want := range []struct {
+		addr       uint64
+		section    int
+		start, end uint64
+	}{{1, a.Index, 0, 2}, {2, a.Index, 2, 5}, {2, b.Index, 0, 4}} {
+		r, ok := e.FuncRange(want.addr, want.section)
+		assert.True(t, ok, "%+v", want)
+		assert.Equal(t, ELFRange{want.start, want.end}, r, "%+v", want)
+	}
+	_, ok := e.FuncRange(5, a.Index)
+	assert.False(t, ok, "past the last function")
+	_, ok = e.FuncRange(0, 0)
+	assert.False(t, ok, "no section")
+}
+
+// Anything unexpected in the relocations drops the whole table.
+func TestELFInfoObjectFuncRangesDamaged(t *testing.T) {
+	t.Parallel()
+	obj := buildObject(t, unwindObject)
+	f, err := elf.Open(obj)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	relocs, symtab := f.Section(".rela.eh_frame"), f.Section(".symtab")
+	require.NotNil(t, relocs)
+	require.NotNil(t, symtab)
+	data, err := relocs.Data()
+	require.NoError(t, err)
+	require.Len(t, data, 3*24)
+	sym := binary.LittleEndian.Uint32(data[12:]) // the first FDE's symbol
+	entry := int(relocs.Offset)
+	for name, edit := range map[string]func([]byte){
+		"symbol index":  func(b []byte) { binary.LittleEndian.PutUint32(b[entry+12:], 1<<30) },
+		"no symbol":     func(b []byte) { binary.LittleEndian.PutUint32(b[entry+12:], 0) },
+		"type":          func(b []byte) { binary.LittleEndian.PutUint32(b[entry+8:], uint32(elf.R_X86_64_64)) },
+		"addend":        func(b []byte) { binary.LittleEndian.PutUint64(b[entry+16:], 1<<40) },
+		"below start":   func(b []byte) { binary.LittleEndian.PutUint64(b[entry+16:], ^uint64(0)) },
+		"missing":       func(b []byte) { binary.LittleEndian.PutUint64(b[entry:], 0) },
+		"twice":         func(b []byte) { copy(b[entry+24:entry+32], b[entry:entry+8]) },
+		"section index": func(b []byte) { binary.LittleEndian.PutUint16(b[int(symtab.Offset)+int(sym)*24+6:], 0xfff0) },
+	} {
+		e := readELF(t, patchELF(t, obj, edit))
+		a := lookup(t, readELF(t, obj), "a")
+		_, ok := e.FuncRange(1, a.Index)
+		assert.False(t, ok, name)
+	}
+}
