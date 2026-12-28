@@ -326,14 +326,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Large files are slow to edit
 
-- **Where:** `markOccurrences` in `internal/ui/panels/hover.go`, `RegisterOccurrences` in `internal/lang/registers.go`.
-- **What was done:** the gvcode fork no longer marks occurrences itself, searches words on the whole text at once, clears decorations in one pass, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. Each caret move still splits the whole source into tokens to find the register there, and outlines every use in the file.
-- **Ceiling:** a caret move on a word used on every line takes about 1 ms per 1,000 lines: 6 ms at 5,000 lines and 50 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
-- **Upgrade path:** keep the tokens of the last `rehighlight` for `RegisterOccurrences`, and outline only the uses near the visible lines.
+- **Where:** `markOccurrences`, `paintOccurrences` and `updateCaretIntelligence` in `internal/ui/panels/hover.go`.
+- **What was done:** the gvcode fork searches words on the whole text at once, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. A caret move reuses the tokens of the last `rehighlight`, and only the uses on screen are outlined, painted over the editor instead of added as decorations. The outlines are off while the completion list is open, since it is painted as part of the editor.
+- **Ceiling:** a caret move takes about 1 ms at 5,000 lines and 5 ms at 50,000. Every frame still copies the whole text (`Editor.Text`), and the tokens of the shown text are kept in memory. A bracket more than 5,000 characters from the caret is not highlighted. Typing in a source of 50,000 lines takes about 115 ms per key (not measured again since caret moves got faster).
+- **Upgrade path:** have gvcode report a text version, so that the text is copied only when it changes; search for uses again only when the word at the caret changes.
 
 ## Fold regions are found again on every edit
 
 - **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
 - **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
-- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, a tenth of the 115 ms that typing there takes (measured again in December 2026). Not worth its own fix before the costs in "Large files are slow to edit".
+- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, a tenth of the 115 ms that typing there takes (measured again in December 2026). Not worth its own fix before the other costs of typing.
 - **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.
