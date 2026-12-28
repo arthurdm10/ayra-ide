@@ -355,6 +355,8 @@ func TestControlFlowExitSyscall(t *testing.T) {
 		{"movzx to eax", "0f b6 c3", falls},
 		{"xchg eax first", "93", falls},
 		{"xchg eax second", "87 c3", falls},
+		{"xchg r8d eax", "41 90", falls},
+		{"xchg r8 rax", "49 90", falls},
 		{"xadd", "0f c1 c3", falls},
 		{"cmpxchg", "0f b1 cb", falls},
 		{"mul", "f7 e3", falls},
