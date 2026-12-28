@@ -185,6 +185,18 @@ func (c *Controller) retargetEntryLocked(oldRel, newRel string) {
 	for _, d := range c.diags {
 		ids[d.DocID] = struct{}{}
 	}
+	for _, e := range c.history.buf {
+		ids[e.DocID] = struct{}{}
+	}
+	for id := range c.coverage.byDoc {
+		ids[id] = struct{}{}
+	}
+	if c.listing != nil {
+		ids[c.listing.docID] = struct{}{}
+	}
+	if c.through != nil {
+		ids[c.through.docID] = struct{}{}
+	}
 	for id := range ids {
 		if workspace.IsAtOrUnder(id, oldRel) {
 			c.retargetDocLocked(id, newRel+strings.TrimPrefix(id, oldRel))

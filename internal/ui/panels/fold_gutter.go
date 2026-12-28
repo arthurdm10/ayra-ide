@@ -44,7 +44,7 @@ func (g *foldGutter) Width(layout.Context, *text.Shaper, text.Parameters, int) u
 	return unit.Dp(14)
 }
 
-// HandleClick notes a click on an arrow for the next frame.
+// HandleClick notes a click on an arrow for applyFoldClicks.
 func (g *foldGutter) HandleClick(line int, _ pointer.Source, _ int, _ key.Modifiers) bool {
 	if _, ok := g.regionFrom(line + 1); !ok {
 		return false

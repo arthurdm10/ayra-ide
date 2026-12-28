@@ -601,7 +601,8 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 }
 
 // retargetDocLocked moves per-document coordinator references (breakpoints, trace,
-// debug session paths, diagnostics, and any pending reveal) from oldID to newID.
+// stop history, coverage, debug session paths, diagnostics, listing, and any
+// pending reveal or run-through target) from oldID to newID.
 func (c *Controller) retargetDocLocked(oldID, newID string) {
 	if oldID == "" || oldID == newID {
 		return
@@ -622,6 +623,14 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 	}
 	if c.stopDocID == oldID {
 		c.stopDocID = newID
+	}
+	c.history.retarget(oldID, newID)
+	c.coverage.retarget(oldID, newID)
+	if c.listing != nil && c.listing.docID == oldID {
+		c.listing.docID = newID
+	}
+	if c.through != nil && c.through.docID == oldID {
+		c.through.docID = newID
 	}
 	diagsChanged := false
 	for i := range c.diags {

@@ -25,6 +25,14 @@ func (t *coverageTracker) mark(docID string, line1 int) {
 	set[line1] = true
 }
 
+// retarget moves the marks of oldID to newID, replacing any held there.
+func (t *coverageTracker) retarget(oldID, newID string) {
+	if set, ok := t.byDoc[oldID]; ok {
+		delete(t.byDoc, oldID)
+		t.byDoc[newID] = set
+	}
+}
+
 // lines returns a copy of docID's executed lines.
 func (t *coverageTracker) lines(docID string) map[int]bool {
 	return maps.Clone(t.byDoc[docID])

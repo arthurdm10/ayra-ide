@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions.
+- `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
 - `PgUp`, `PgDn`, `Home`, `End`, `Left` and `Right` scroll the control-flow graph.
 - Debug Binary can pass command-line arguments: type them in the **Program arguments** field beside the button. Quotes and backslashes work as in `sh`, without expansion or redirection. They are kept for each binary until you quit.
@@ -163,7 +163,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - On Linux, renaming or moving a file or folder in the Explorer no longer replaces a file that another program creates at the new path at the same moment.
 - Keys and shortcuts pressed just before the editor switched files, for example at a debugger stop, now act on the file that was on screen.
+- Find bar actions, clicks on breakpoints and fold arrows, and pastes made just before another tab is shown no longer change that tab.
+- The stop history and coverage marks of a file, and its machine-code bytes, follow it when it or its folder is renamed or moved.
+- The control-flow graph recognizes an exit system call when an instruction that only reads `eax`, such as `cmp`, comes after its number is set.
 - A malformed program file with a compressed or oversized section name table can no longer make the debugger use unbounded memory; it is debugged without symbols.
+- `Interrupt` now stops a program resumed from the GDB console, for example with `continue` or `stepi 100`. In an rr replay with rr 5.9.0, a counted `stepi` still ignores it.
 - In an rr replay, the GDB console now refuses commands that would silently do nothing, break reverse stepping or end the session.
 - `stepi` and `nexti` typed in the GDB console no longer leave the trap flag set after stepping `pushf`, `popf` or `iretq`.
 - A crash in an rr replay now shows the fault address when the instruction and registers determine it.
