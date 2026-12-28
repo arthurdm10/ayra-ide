@@ -57,6 +57,19 @@ func TestMoveEntryReportsWhatItCannotRewrite(t *testing.T) {
 	assert.Len(t, ctrl.Snapshot().Tabs, 1, "nothing was rewritten")
 }
 
+// Every move reports these lines, so a source full of them must not flood the log.
+func TestMoveEntryCapsUnreadableIncludes(t *testing.T) {
+	t.Parallel()
+	ctrl, root := openEntryWorkspace(t, "{}")
+	writeUnder(t, root, "data/blob.bin", "a")
+	writeUnder(t, root, "uses.s", strings.Repeat(".incbin \"da\\ta\"\n", maxMoveNotes+3))
+
+	require.NoError(t, ctrl.RenameEntry(root, "data", "assets"))
+	log := logText(ctrl)
+	assert.Equal(t, maxMoveNotes, strings.Count(log, "could not be checked, the file name"))
+	assert.Contains(t, log, "3 more lines could not be checked")
+}
+
 func TestReadSourcesSaysWhatItLeftOut(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

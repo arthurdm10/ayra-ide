@@ -25,7 +25,8 @@ const maxMoveSourceBytes = 64 << 20
 // that renaming in a huge folder does not wait for all of it.
 const maxMoveEntries = 200_000
 
-// maxMoveNotes is how many sources that were not read a move names one by one.
+// maxMoveNotes is how many sources that were not read, and how many lines whose
+// file cannot be told, a move names one by one.
 const maxMoveNotes = 10
 
 // includeSnapshot is what the include lines of a workspace meant before a file
@@ -61,8 +62,8 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 
 // readSources returns the assembly sources under root by workspace path, with
 // the open tabs over them, and says what it did not read: at most limit bytes are
-// taken from disk, and at most entries files and folders are visited. Folders that a workspace scan leaves out or does not follow
-// are left out too.
+// taken from disk, and at most entries files and folders are visited. Folders that
+// a workspace scan leaves out or does not follow are left out too.
 func readSources(ctx context.Context, root string, tabs []workspace.Document, limit, entries int) (files map[string]string, notes []string) {
 	files = make(map[string]string, len(tabs))
 	for _, tab := range tabs {
@@ -162,7 +163,7 @@ func isWorkspaceFile(root, id string) bool {
 
 // unrewritable names the include and incbin lines of s that RelocateIncludes
 // does not see: those that name a moved file by its absolute path, and those
-// whose file cannot be told at all.
+// whose file cannot be told at all, which every move reports.
 func unrewritable(s includeSnapshot, moved func(string) string, after func(string) bool) []string {
 	roots := []string{s.root}
 	if resolved, err := filepath.EvalSymlinks(s.root); err == nil && resolved != s.root {
@@ -176,6 +177,7 @@ func unrewritable(s includeSnapshot, moved func(string) string, after func(strin
 		})
 	}
 	var logs []string
+	unnamed := 0
 	for _, id := range slices.Sorted(maps.Keys(s.files)) {
 		src := s.files[id]
 		for _, ref := range slices.Concat(lang.ExtractIncludes(id, src, s.assembler), lang.ExtractIncbins(id, src, s.assembler)) {
@@ -184,8 +186,13 @@ func unrewritable(s includeSnapshot, moved func(string) string, after func(strin
 			}
 		}
 		for _, d := range lang.UnnamedDirectives(id, src, s.assembler) {
-			logs = append(logs, fmt.Sprintf("[include] %s:%d: could not be checked, the file name cannot be read from the line: %s", moved(id), d.Line, d.Text))
+			if unnamed++; unnamed <= maxMoveNotes {
+				logs = append(logs, fmt.Sprintf("[include] %s:%d: could not be checked, the file name cannot be read from the line: %s", moved(id), d.Line, d.Text))
+			}
 		}
+	}
+	if unnamed > maxMoveNotes {
+		logs = append(logs, fmt.Sprintf("[include] %d more lines could not be checked", unnamed-maxMoveNotes))
 	}
 	return logs
 }
