@@ -205,6 +205,6 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
 - An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
-- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once. A comment-only `ASSERT` followed by a directive such as `.align` or a macro definition is not checked this way.
+- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once.
 - A replay refuses to remove a watchpoint while the program runs; it is removed, and leaves the Watches list, at the next stop.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

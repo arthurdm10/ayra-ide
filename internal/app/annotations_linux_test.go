@@ -55,6 +55,23 @@ func TestGDBAssertSharingAUserBreakpoint(t *testing.T) {
 	}
 }
 
+// GDB binds an ASSERT past lines that look like code in the source text.
+func TestGDBAssertBeforeADirectiveSharesAStop(t *testing.T) {
+	const src = ".global _start\n_start:\n    nop\n# ASSERT $rax == 1\n    .align 16\n    .macro zero r\n    xor \\r, \\r\n    .endm\n    .if 0\n    ud2\n    .endif\n    mov $60, %eax\n    zero %edi\n    syscall\n"
+	c := gdbAnnotationController(t)
+	c.ToggleBreakpoint(c.Snapshot().ActiveTabID, 11) // the mov
+	c.StartDebug(src, c.Snapshot().ActiveTabID)
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+
+	continueTo(t, c, 12)
+	waitUntil(t, 5*time.Second, "the failed ASSERT", func() bool {
+		return len(logsWith(c, "[assert] FAILED line 4: $rax == 1")) == 1
+	})
+}
+
 // An ASSERT in an included file stops there, with that file in front.
 func TestGDBAssertInIncludedFile(t *testing.T) {
 	c := gdbAnnotationController(t)

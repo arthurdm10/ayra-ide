@@ -2542,6 +2542,19 @@ func TestGDBEngineStopNamesItsBreakpoint(t *testing.T) {
 	waitEvent(t, ch, EventExited, 5*time.Second)
 }
 
+// A comment above directives is bound to the next instruction.
+func TestGDBEngineStopListsBreakpointsHere(t *testing.T) {
+	eng, br := gdbFixture(t, ".global _start\n_start:\n    nop\n# comment\n    .align 16\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
+	above := Breakpoint{File: br.SourcePath, Line: 4, Condition: "$rax == 99"}
+	log := Breakpoint{File: br.SourcePath, Line: 4, LogMessage: "seen"}
+	mov := Breakpoint{File: br.SourcePath, Line: 6}
+	off := Breakpoint{File: br.SourcePath, Line: 6, Disabled: true}
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Breakpoints: []Breakpoint{above, log, mov, off}})
+	assert.Empty(t, entry.BreakpointsHere, "at the entry")
+	assert.ElementsMatch(t, []Breakpoint{above, log, mov}, stepWait(t, ch, eng.Continue).BreakpointsHere)
+	assert.Empty(t, stepWait(t, ch, eng.StepInstruction).BreakpointsHere, "after the step")
+}
+
 // The breakpoint an ASSERT annotation becomes stops only when the expression
 // is false, and an expression GDB cannot resolve is refused on every sync.
 func TestGDBEngineAssertAnnotationShape(t *testing.T) {

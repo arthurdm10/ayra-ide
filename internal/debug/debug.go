@@ -283,6 +283,9 @@ type Snapshot struct {
 	// it was set; nil when it named none. Where several share an address only
 	// one is named. Treat it as read-only.
 	Breakpoint *Breakpoint
+	// BreakpointsHere are all enabled source breakpoints bound to RIP, in no
+	// particular order, whether or not their condition held.
+	BreakpointsHere []Breakpoint
 }
 
 // ABIKind classifies a System V ABI violation found by the shadow call stack.

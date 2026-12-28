@@ -115,11 +115,11 @@ type gdbSession struct {
 	addrBPsApplied    bool
 
 	// bpMu serializes breakpoint updates; bpNums maps each source breakpoint set
-	// in GDB to its GDB number, bpAddrs to its resolved address, and addrBPNums
+	// in GDB to its GDB number, bpAddrs to the addresses it is bound to, and addrBPNums
 	// maps each validated instruction-address breakpoint to its GDB number.
 	bpMu            sync.Mutex
 	bpNums          map[Breakpoint]string
-	bpAddrs         map[Breakpoint]uint64
+	bpAddrs         map[Breakpoint][]uint64
 	logpoints       map[string]Breakpoint // GDB number -> logpoint or trace, for failure recovery
 	tracesOff       map[string]bool       // GDB numbers of the traces setTraces disabled
 	addrBPNums      map[uint64]string
@@ -380,7 +380,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		insnStart:      spec.InsnStart,
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
 		bpNums:         make(map[Breakpoint]string),
-		bpAddrs:        make(map[Breakpoint]uint64),
+		bpAddrs:        make(map[Breakpoint][]uint64),
 		logpoints:      make(map[string]Breakpoint),
 		tracesOff:      make(map[string]bool),
 		addrBPNums:     make(map[uint64]string),
@@ -654,7 +654,7 @@ func (s *gdbSession) reportFailedTraces(addr uint64) {
 	var traces []Breakpoint
 	s.bpMu.Lock()
 	for _, bp := range s.logpoints {
-		if bp.TraceID != 0 && s.bpAddrs[bp] == addr {
+		if bp.TraceID != 0 && slices.Contains(s.bpAddrs[bp], addr) {
 			traces = append(traces, bp)
 		}
 	}
@@ -691,12 +691,12 @@ func (s *gdbSession) isLogpointAddr(addr uint64) bool {
 	}
 	anyUnknown := false
 	for _, bp := range s.logpoints {
-		a := s.bpAddrs[bp]
-		if a == 0 {
+		at := s.bpAddrs[bp]
+		if len(at) == 0 {
 			anyUnknown = true
 			continue
 		}
-		if addr != 0 && a == addr {
+		if slices.Contains(at, addr) {
 			return true
 		}
 	}
@@ -1358,8 +1358,8 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 		if (bp.LogMessage != "" || bp.TraceID != 0) && !bp.Disabled {
 			s.logpoints[num] = bp
 		}
-		if addr, ok := parseHexUint64(extractField(rec.Line, "addr")); ok && addr != 0 {
-			s.bpAddrs[bp] = addr
+		if at := boundAddrs(rec.Line); len(at) > 0 {
+			s.bpAddrs[bp] = at
 		}
 	}
 	return errors.Join(errs...)
@@ -1396,16 +1396,32 @@ func deleteDropped(err error) bool {
 	return strings.Contains(err.Error(), "target is running")
 }
 
+// boundAddrRE does not match inside a condition or a log message, whose quotes
+// GDB escapes.
+var boundAddrRE = regexp.MustCompile(`,addr="(0x[0-9a-f]+)"`)
+
+// boundAddrs returns the addresses in GDB's description of one breakpoint. A
+// line of a file that two functions include has one in each.
+func boundAddrs(line string) []uint64 {
+	var out []uint64
+	for _, m := range boundAddrRE.FindAllStringSubmatch(line, -1) {
+		if addr, ok := parseHexUint64(m[1]); ok && addr != 0 {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
+
 func (s *gdbSession) handleBreakpointModified(line string) {
 	num := extractField(line, "number")
-	addr, ok := parseHexUint64(extractField(line, "addr"))
-	if num == "" || !ok || addr == 0 {
+	at := boundAddrs(line)
+	if num == "" || len(at) == 0 {
 		return
 	}
 	s.bpMu.Lock()
 	for bp, n := range s.bpNums {
 		if n == num {
-			s.bpAddrs[bp] = addr
+			s.bpAddrs[bp] = at
 			break
 		}
 	}
@@ -1427,6 +1443,20 @@ func (s *gdbSession) breakpointByNum(num string) *Breakpoint {
 	return nil
 }
 
+// sourceBreakpointsAt returns the enabled source breakpoints bound to addr, in no
+// particular order.
+func (s *gdbSession) sourceBreakpointsAt(addr uint64) []Breakpoint {
+	s.bpMu.Lock()
+	defer s.bpMu.Unlock()
+	var out []Breakpoint
+	for bp, at := range s.bpAddrs {
+		if !bp.Disabled && slices.Contains(at, addr) {
+			out = append(out, bp)
+		}
+	}
+	return out
+}
+
 func (s *gdbSession) breakpointAddrs() []uint64 {
 	s.bpMu.Lock()
 	defer s.bpMu.Unlock()
@@ -1434,8 +1464,11 @@ func (s *gdbSession) breakpointAddrs() []uint64 {
 		return nil
 	}
 	seen := make(map[uint64]struct{}, len(s.bpAddrs)+len(s.addrBPNums))
-	for bp, addr := range s.bpAddrs {
-		if addr != 0 && !bp.Disabled {
+	for bp, at := range s.bpAddrs {
+		if bp.Disabled {
+			continue
+		}
+		for _, addr := range at {
 			seen[addr] = struct{}{}
 		}
 	}
@@ -2113,6 +2146,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
 	snap.BreakpointAddrs = s.breakpointAddrs()
+	snap.BreakpointsHere = s.sourceBreakpointsAt(snap.RIP)
 	snap.Breakpoint = s.breakpointByNum(extractField(stoppedLine, "bkptno"))
 	var currentInsn string
 	for _, dl := range snap.Disasm {

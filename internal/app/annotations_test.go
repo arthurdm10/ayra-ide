@@ -690,9 +690,14 @@ func TestAssertSharingAStopIsReportedOnce(t *testing.T) {
 	}
 	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, src, 6)
 	file := dbg.getLastSpec().Breakpoints[0].File
+	here := []debug.Breakpoint{
+		{File: file, Line: 6},
+		{File: file, Line: 3, Condition: "!($rax == 2)"},
+		{File: file, Line: 2, Condition: "!($rax == 1)"},
+	}
 	stop := func(reason string, named *debug.Breakpoint, rip uint64) {
 		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
-			File: file, Line: 6, RIP: rip, StopReason: reason, Breakpoint: named,
+			File: file, Line: 6, RIP: rip, StopReason: reason, Breakpoint: named, BreakpointsHere: here,
 		}})
 		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == rip })
 	}
@@ -734,6 +739,7 @@ func TestAssertThatHoldsIsNotReportedAtASharedStop(t *testing.T) {
 	file := dbg.getLastSpec().Breakpoints[0].File
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
 		File: file, Line: 4, RIP: 0x401000, StopReason: "breakpoint-hit",
+		BreakpointsHere: []debug.Breakpoint{{File: file, Line: 2, Condition: "!($rax == 1)"}, {File: file, Line: 3, Condition: "!(bad)"}},
 	}})
 	waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401000 })
 	assert.Empty(t, logsWith(ctrl, "[assert] "))

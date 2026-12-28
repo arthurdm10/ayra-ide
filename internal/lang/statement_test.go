@@ -93,8 +93,6 @@ func TestFeaturesReadJoinedStatements(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 1, sig.ActiveParam)
 
-	// A line with only the rest of a statement binds no breakpoint of its own.
-	assert.Equal(t, 3, NextCodeLine("a.asm", "mov eax, \\\n 5\nnop\n", "nasm", 2))
 	// The lines of a joined macro are code, not a comment to fold.
 	assert.Empty(t, FoldRegions("a.asm", "%define A 1 \\\n + 2 \\\n + 3 \\\n + 4 \\\n + 5\n", "nasm"))
 }

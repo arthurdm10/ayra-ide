@@ -74,15 +74,6 @@ func TestParseAnnotations(t *testing.T) {
 	}
 }
 
-func TestNextCodeLine(t *testing.T) {
-	src := "; c\n\nl1: ; x\n  .L2:\nglobal _start\nsection .text\n%define N 1\nnop\nx: db 1\nalign 16\n"
-	for line, want := range map[int]int{1: 8, 8: 8, 9: 9, 10: 10, 11: 0} {
-		assert.Equal(t, want, NextCodeLine("a.asm", src, "nasm", line), "line %d", line)
-	}
-	gas := "# c\n.globl _start\n_start:\n.section .text\n.intel_syntax noprefix\n/* a\nb */\n1: .p2align 4\n"
-	assert.Equal(t, 8, NextCodeLine("a.s", gas, "gas", 1))
-}
-
 // includedIn is IncludedSources with files for the disk.
 func includedIn(files map[string]string, docID string, dirs ...string) []IncludedSource {
 	isFile := func(p string) bool { _, ok := files[p]; return ok }
