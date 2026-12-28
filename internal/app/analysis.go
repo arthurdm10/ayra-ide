@@ -3,9 +3,11 @@ package app
 import (
 	"cmp"
 	"context"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +33,7 @@ type Analysis struct {
 	// Partial reports that Listing does not cover the whole file: it was cut at
 	// the output cap, or is a window that starts further in.
 	Partial bool
+	Earlier bool // ListEarlier has code to show before Listing
 
 	Selected   int    // index into Listing.Insns; -1 = none
 	NavSeq     uint64 // +1 when the view should scroll to Selected
@@ -75,6 +78,12 @@ const (
 	// symbolReach is how far before an address its symbol may be for a new
 	// window to start there, so that decoding begins at a known instruction.
 	symbolReach = 1 << 20
+	// earlierShare is the output allowed for each byte of code before the first
+	// row, so that a window opened by ListEarlier normally reaches that row: a
+	// byte prints as 10 to 20 on average, and as about 40 in a run of nops.
+	earlierShare = 64
+	// defaultMaxOutput is what toolchain.DisasmOptions.MaxOutput = 0 stands for.
+	defaultMaxOutput = 32 << 20
 )
 
 // analysisWindow is the part of the file a listing covers. The zero value is
@@ -355,11 +364,14 @@ func (c *Controller) loadAnalysisLocked() {
 				c.appendLogLocked(fmt.Sprintf("[binary] %s: %s", view.Name, view.Err))
 			}
 		} else {
-			// Most recent first: the listing shown and the one before it.
-			c.an.cache = slices.DeleteFunc(c.an.cache, func(old analysisEntry) bool { return old.key == e.key })
-			c.an.cache = slices.Insert(c.an.cache, 0, e)
-			c.an.cache = c.an.cache[:min(len(c.an.cache), 2)]
 			c.showListingLocked(e, win)
+			if view.Listing == e.listing {
+				// Most recent first: the listing shown and the one before it, which
+				// a window that missed its destination must not push out.
+				c.an.cache = slices.DeleteFunc(c.an.cache, func(old analysisEntry) bool { return old.key == e.key })
+				c.an.cache = slices.Insert(c.an.cache, 0, e)
+				c.an.cache = c.an.cache[:min(len(c.an.cache), 2)]
+			}
 			if view.Opened && !c.an.logged {
 				c.an.logged = true
 				partial := ""
@@ -425,6 +437,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	}
 	c.an.shownWin = win
 	view.Partial = e.listing.Truncated || win != (analysisWindow{})
+	view.Earlier = win.hasStart && len(e.listing.Insns) > 0 && e.listing.Insns[0].Addr > codeStart(e.info)
 	c.binaryListingLocked(fileStamp{e.key.size, e.key.mtime})
 	if nav != nil {
 		c.applyNavLocked(nav, sel)
@@ -811,6 +824,77 @@ func (c *Controller) ContinueListing() {
 	c.loadNavLocked(&pendingNav{dest: dest, from: c.hereLocked(), kind: navContinue})
 	c.mu.Unlock()
 	c.notify()
+}
+
+// ListEarlier loads a window with the code before the first instruction listed,
+// and selects that instruction in it. It does nothing when there is none.
+func (c *Controller) ListEarlier() {
+	c.mu.Lock()
+	l := c.an.view.Listing
+	if c.closed || l == nil || !c.an.view.Earlier {
+		c.mu.Unlock()
+		return
+	}
+	info, first := c.an.view.Info, l.Insns[0]
+	dest := navLoc{addr: first.Addr}
+	if info.Type == "REL" {
+		dest.section = l.Sections[first.Section]
+	}
+	start := codeStart(info)
+	if reach := uint64(cmp.Or(c.an.maxOutput, defaultMaxOutput)) / earlierShare; first.Addr-start > reach {
+		start = firstKnownStart(info, dest.section, first.Addr-reach, first.Addr)
+	}
+	dest.win = analysisWindow{section: dest.section, start: start, hasStart: true}
+	c.loadNavLocked(&pendingNav{dest: dest, from: c.hereLocked(), kind: navContinue})
+	c.mu.Unlock()
+	c.notify()
+}
+
+// codeStart is the lowest address listed for a file: 0 for an object file, where
+// every section starts there.
+func codeStart(info *toolchain.ELFInfo) uint64 {
+	low := uint64(math.MaxUint64)
+	for _, s := range info.Sections {
+		if s.Alloc && s.Exec && s.Size > 0 {
+			low = min(low, s.Addr)
+		}
+	}
+	if len(info.Sections) == 0 {
+		for _, p := range info.Loads {
+			if p.Flags&elf.PF_X != 0 && p.Filesz > 0 {
+				low = min(low, p.Vaddr)
+			}
+		}
+	}
+	return low
+}
+
+// firstKnownStart is the first address in [from, to) where a code section or a
+// symbol of one starts, or from when there is none. section is for object files
+// only.
+func firstKnownStart(info *toolchain.ELFInfo, section string, from, to uint64) uint64 {
+	found := to
+	for _, s := range info.Sections {
+		if s.Alloc && s.Exec && s.Addr >= from && (section == "" || s.Name == section) {
+			found = min(found, s.Addr)
+		}
+	}
+	i, _ := slices.BinarySearchFunc(info.Symbols, from, func(s toolchain.ELFSymbol, a uint64) int { return cmp.Compare(s.Addr, a) })
+	for _, s := range info.Symbols[i:] {
+		if s.Addr >= found {
+			break
+		}
+		if s.Section == "" || section != "" && s.Section != section {
+			continue
+		}
+		if sec, ok := sectionOf(info, s.Section, s.Addr); ok && sec.Exec {
+			return s.Addr
+		}
+	}
+	if found < to {
+		return found
+	}
+	return from
 }
 
 // BinaryBack returns to the place left by the last jump. It does nothing when

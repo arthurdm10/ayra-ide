@@ -209,6 +209,9 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 	if s.btnContinueList.Clicked(gtx) {
 		s.ctrl.ContinueListing()
 	}
+	if s.btnEarlierList.Clicked(gtx) {
+		s.ctrl.ListEarlier()
+	}
 	if view == viewListing {
 		s.staticKeys(gtx, a)
 	}
@@ -267,6 +270,14 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 		}),
 		message(loading, false),
 		message(a.Err, true),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if view != viewListing || !a.Earlier {
+				return layout.Dimensions{}
+			}
+			return layout.UniformInset(unit.Dp(6)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.CompactButton(gtx, s.th, config.SectionEditor, &s.btnEarlierList, "Show earlier code…", p.Accent, false)
+			})
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.HDivider(gtx, p.Border)
 		}),

@@ -112,7 +112,7 @@ The history keeps 100 places, survives a change of flavor and is cleared by anot
 
 ## Partial listings
 
-A large program prints hundreds of megabytes of disassembly. `objdump` output is read up to 32 MiB (about 500,000 instructions), and the header then says `partial`: the listing stops there, not the program. Its last row, **Continue from 0x…**, loads what follows, and going to any address in a code section loads the part that holds it, starting at the enclosing symbol when that is less than 1 MiB before.
+A large program prints hundreds of megabytes of disassembly. `objdump` output is read up to 32 MiB (about 500,000 instructions), and the header then says `partial`: the listing stops there, not the program. Its last row, **Continue from 0x…**, loads what follows, and going to any address in a code section loads the part that holds it, starting at the enclosing symbol when that is less than 1 MiB before. When there is code before the first row, **Show earlier code…** above the listing loads a part that starts up to 512 KiB further back, and keeps your place. In an object file a part never leaves its section: go to a symbol of another section to list that one.
 
 A part that starts at a typed address with no symbol there is marked `unverified alignment`: decoding may begin in the middle of an instruction, so its first lines can be wrong. Parts that start at a section or segment, at a symbol, at the entry point, or where a verified part ended are not marked.
 

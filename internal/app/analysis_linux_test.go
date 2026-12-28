@@ -1044,3 +1044,65 @@ func TestGotoInsnInSectionsOfOneName(t *testing.T) {
 	require.Equal(t, i, a.Selected, "%+v", a.Listing.Insns)
 	require.True(t, a.CanBack)
 }
+
+func TestListEarlier(t *testing.T) {
+	t.Parallel()
+	// 1200 bytes of output reach 18 bytes back: b, not a or the middle of a mov.
+	src := "_start:\n" + strings.Repeat("\tmov eax, 1\n", 100) + "a:\n\tmov eax, 1\nb:\n" + strings.Repeat("\tmov eax, 1\n", 3) + "last:\n\tret\n"
+	const last = 0x401000 + 104*5
+	for name, tc := range map[string]struct {
+		link     bool
+		ldArgs   []string
+		base     uint64
+		start    uint64
+		anchored bool
+	}{
+		"symbols":  {link: true, base: 0x401000, start: last - 15, anchored: true},
+		"stripped": {link: true, ldArgs: []string{"-s"}, base: 0x401000, start: last - 18},
+		"object":   {start: last - 0x401000 - 15, anchored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl, a := openCapped(t, assemble(t, src, tc.link, tc.ldArgs...))
+			require.False(t, a.Earlier, "whole file")
+			ctrl.ListEarlier() // nothing before it
+			require.False(t, ctrl.Snapshot().Analysis.Busy)
+			at := tc.base + last - 0x401000
+			a = mustGoto(t, ctrl, fmt.Sprintf("0x%x", at), at)
+			require.Equal(t, at, a.Listing.Insns[0].Addr)
+			require.True(t, a.Earlier)
+
+			ctrl.ListEarlier()
+			b := waitAnalysis(t, ctrl, "earlier window", func(b Analysis) bool { return b.Seq > a.Seq })
+			require.Equal(t, tc.start, b.Listing.Insns[0].Addr)
+			require.Equal(t, tc.anchored, b.Listing.Anchored)
+			require.Equal(t, at, selectedAddr(b), "the row it was above")
+			require.Greater(t, b.NavSeq, a.NavSeq)
+			for b.Earlier {
+				seq := b.Seq
+				ctrl.ListEarlier()
+				b = waitAnalysis(t, ctrl, "earlier window", func(b Analysis) bool { return b.Seq > seq })
+			}
+			require.Equal(t, tc.base, b.Listing.Insns[0].Addr, "start of the code")
+			require.True(t, b.Listing.Anchored)
+		})
+	}
+}
+
+// A window that turns out not to hold the destination is not kept.
+func TestMissedWindowKeepsCache(t *testing.T) {
+	t.Parallel()
+	ctrl, first := openCapped(t, assemble(t, longProgram, true))
+	mustGoto(t, ctrl, "0x401320", 0x401320) // the window from _start ends before it
+	ctrl.BinaryBack()
+	require.Same(t, first.Listing, waitSelected(t, ctrl, 0x401000).Listing)
+
+	mustGoto(t, ctrl, "0x401320", 0x401320)
+	missed := analysisWindow{start: 0x401000, hasStart: true}
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	require.Len(t, ctrl.an.cache, 2)
+	for _, e := range ctrl.an.cache {
+		require.NotEqual(t, missed.start, e.key.opts.Start, "missed window cached")
+	}
+}
