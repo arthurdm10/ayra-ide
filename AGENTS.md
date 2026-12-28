@@ -90,6 +90,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/debugging.md` — program arguments and input, the GDB console, live disassembly, trace table, recording with Rec, Record and Replay (rr), FP control decoders, and source annotations
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad
+  - `docs/ai-explain.md` — Explain with AI: providers, what is sent, the preview, the mnemonic check, and the locks
   - `docs/credits.md` — every source of the lessons; add a row for each new entry in a lesson's `sources` (`TestCreditsListEverySource` checks it)
 - **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.
 - **Changelog (`CHANGELOG.md`):** Record user-visible changes under `[Unreleased]` using Keep a Changelog format.
