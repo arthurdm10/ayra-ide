@@ -3,6 +3,7 @@ package toolchain
 import (
 	"cmp"
 	"context"
+	"debug/elf"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -182,6 +183,10 @@ type cfgBuilder struct {
 	info *ELFInfo
 	mode int
 	main int // instruction index of the inferred main, or -1
+	// switches remembers what each indirect jump's table holds; file is the
+	// listed file, opened to read one.
+	switches map[int][]int
+	file     *elf.File
 }
 
 // sectionName is the name of the section of instruction i.
@@ -420,6 +425,7 @@ type cfgPass struct {
 	// what a walked block starts with: the pass is then repeated.
 	split   bool
 	unknown bool // some indirect jump goes nobody knows where
+	tables  bool // some indirect jump was read from its switch table
 	partial bool
 }
 
@@ -589,6 +595,15 @@ func (p *cfgPass) walk(n int) error {
 		case flowJump:
 			if isRel(inst) {
 				exit = p.jump(n, i, EdgeJump)
+			} else if cases := p.switchTargets(i); cases != nil {
+				p.tables = true
+				for _, c := range cases {
+					why := p.leaves(c)
+					if why == "" {
+						why = p.edge(n, c, EdgeJump)
+					}
+					exit = cmp.Or(why, exit)
+				}
 			} else {
 				exit = p.indirect(in, inst)
 			}
@@ -644,8 +659,8 @@ func (p *cfgPass) explore() error {
 	return nil
 }
 
-// detached explores the code of the entry's function that no edge leads to: the
-// cases of a switch, reached through an indirect jump.
+// detached explores the code of the entry's function that no edge leads to, such
+// as the cases of a switch whose table could not be read.
 func (p *cfgPass) detached() error {
 	r, ok := p.funcRange(p.entry)
 	if !ok {
@@ -689,7 +704,8 @@ func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
 		if err := p.explore(); err != nil {
 			return nil, nil, err
 		}
-		if p.unknown {
+		// Also after a table was read: code no case leads to is still shown.
+		if p.unknown || p.tables {
 			if err := p.detached(); err != nil {
 				return nil, nil, err
 			}
@@ -813,7 +829,8 @@ func (b *cfgBuilder) graphFor(insn int) (*CFG, error) {
 // lists. It returns ErrCFGUnsupported for other machines than x86, an error for
 // an index out of range, and ctx's error when cancelled.
 func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error) {
-	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1}
+	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}}
+	defer b.close()
 	switch info.Machine {
 	case "EM_X86_64":
 	case "EM_386":
