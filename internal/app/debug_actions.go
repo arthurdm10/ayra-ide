@@ -209,7 +209,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		// Taken before the build, so that a later change is noticed next time.
 		var now recordedRun
 		if replay {
-			now = newRecordedRun(prevBuild, plan, req.SourcePath, root)
+			now = newRecordedRun(baseCtx, prevBuild, plan, req.SourcePath, root)
 		}
 		reuse := opts.again && prevBuild != nil && recorded.br == prevBuild &&
 			!now.unsure && reflect.DeepEqual(recorded, now)

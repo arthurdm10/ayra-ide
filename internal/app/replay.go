@@ -2,10 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"hash/maphash"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -20,14 +25,27 @@ func (c *Controller) RecordAndReplay(src, tabID string) {
 	c.startDebug(src, tabID, startOptions{replay: true})
 }
 
+// maxIncbinBytes bounds what a start reads to compare incbin files. Past it the
+// run is recorded again: size and time alone can hide a change.
+const maxIncbinBytes = 256 << 20
+
+// incbinSeed seeds the content hashes, which never leave the process.
+var incbinSeed = maphash.MakeSeed()
+
+// incbinStamp tells one content of an incbin file from another. The time still
+// counts, for a file that is changed and put back while it is built.
+type incbinStamp struct {
+	fileStamp
+	sum uint64
+}
+
 // recordedRun is what the recording in br's build directory was made from.
 type recordedRun struct {
 	br       *toolchain.BuildResult
 	plan     buildPlan // Req.Source is the text that was built, also for a file on disk
 	included []lang.IncludedSource
-	// incbins stamps the files incbin lines can take in, by path. A write that
-	// keeps the size and restores the modification time goes unnoticed.
-	incbins map[string]fileStamp
+	// incbins stamps the files incbin lines can take in, by path.
+	incbins map[string]incbinStamp
 	// unsure is set when a file the build reads cannot be told, so that the
 	// recording is not used again.
 	unsure bool
@@ -36,29 +54,40 @@ type recordedRun struct {
 // newRecordedRun describes a run of plan, whose main source is read from path
 // when plan holds no text. root is the resolved source root. Call it before the
 // build, so that a file changed during the build or the recording counts as
-// changed, and off the frame loop.
-func newRecordedRun(br *toolchain.BuildResult, plan buildPlan, path, root string) recordedRun {
+// changed, and off the frame loop: it reads files until ctx is done.
+func newRecordedRun(ctx context.Context, br *toolchain.BuildResult, plan buildPlan, path, root string) recordedRun {
 	plan.Req.Source = builtSourceText(plan.Req.Source, path)
 	run := recordedRun{br: br, plan: plan, included: readIncludes(plan, plan.Req.Source, root)}
-	run.stampIncbins(root)
+	run.stampIncbins(ctx, root)
 	return run
 }
 
 // stampIncbins fills incbins from the lines of the built source and of every
 // included one, looked up as the build does.
-func (r *recordedRun) stampIncbins(root string) {
+func (r *recordedRun) stampIncbins(ctx context.Context, root string) {
 	assembler := string(r.plan.Assembler)
 	var dirs []string
 	if root != "" {
 		dirs = slices.Concat(r.plan.Req.IncludePaths, flagIncludeDirs(r.plan.Assembler, r.plan.Req.ExtraAsm, root))
 	}
-	r.incbins = make(map[string]fileStamp)
+	r.incbins = make(map[string]incbinStamp)
+	left := int64(maxIncbinBytes)
+	// stamp reports whether there is a file to build with. One that is there
+	// but cannot be compared leaves the run unsure, whatever else is found.
 	stamp := func(file string) bool {
-		st, err := os.Stat(file)
-		if err != nil || !st.Mode().IsRegular() {
+		if _, ok := r.incbins[file]; ok {
+			return true
+		}
+		if r.unsure {
 			return false
 		}
-		r.incbins[file] = fileStamp{st.Size(), st.ModTime().UnixNano()}
+		st, err := stampFile(ctx, file, left)
+		if err != nil {
+			r.unsure = !errors.Is(err, fs.ErrNotExist)
+			return false
+		}
+		left -= st.size
+		r.incbins[file] = st
 		return true
 	}
 	scan := func(id, text string) {
@@ -90,6 +119,52 @@ func (r *recordedRun) stampIncbins(root string) {
 			r.unsure = r.unsure || err != nil || st.Size() > 0
 		}
 		scan(inc.DocID, inc.Text)
+	}
+}
+
+// stampFile stamps the regular file at path, reading at most limit bytes of it.
+// Nothing else is opened: a device can act on that, and a FIFO would block. The
+// stamped size is the number of bytes read.
+func stampFile(ctx context.Context, path string, limit int64) (incbinStamp, error) {
+	var none incbinStamp
+	regular := func(st fs.FileInfo, err error) (fs.FileInfo, error) {
+		if err == nil && (!st.Mode().IsRegular() || st.Size() > limit) {
+			err = fmt.Errorf("%s: cannot compare", path)
+		}
+		return st, err
+	}
+	if _, err := regular(os.Stat(path)); err != nil {
+		return none, err
+	}
+	// Not blocking, and checked again: path can have been replaced since.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := regular(f.Stat())
+	if err != nil {
+		return none, err
+	}
+	var h maphash.Hash
+	h.SetSeed(incbinSeed)
+	var size int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return none, err
+		}
+		n, err := io.CopyN(&h, f, 1<<20)
+		size += n
+		// A file can grow, and some report no size.
+		if size > limit {
+			return none, fmt.Errorf("%s: cannot compare", path)
+		}
+		if errors.Is(err, io.EOF) {
+			return incbinStamp{fileStamp{size, st.ModTime().UnixNano()}, h.Sum64()}, nil
+		}
+		if err != nil {
+			return none, err
+		}
 	}
 }
 
