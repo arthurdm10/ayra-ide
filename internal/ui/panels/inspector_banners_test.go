@@ -115,6 +115,30 @@ func TestShortInspectorShowsARegisterRow(t *testing.T) {
 	}
 }
 
+// At 250% the previous value of a changed register is below the pane, and
+// scrolling the registers brings all of it in.
+func TestShortInspectorScrollsToThePreviousValue(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0))
+	top := func(label string) int {
+		for _, n := range ts.router.AppendSemantics(nil) {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds.Min.Y
+			}
+		}
+		require.FailNow(t, "not on screen: "+label)
+		return 0
+	}
+	const cur, prev = "0x00007FFFFFFFE042", "0x00007FFFFFFFE043"
+	height := top(prev) - top(cur)
+	pane := ts.lastBounds("Memory").Min.Y
+	require.Greater(t, top(prev)+height, pane, "cut at rest")
+
+	ts.shell.regList.Position.Offset = height
+	ts.shell.regList.Position.BeforeEnd = true
+	ts.settle()
+	assert.LessOrEqual(t, top(prev)+height, pane)
+}
+
 // A later register that also shows its previous value is as whole as the first.
 func TestShortInspectorFitsTheTallestRow(t *testing.T) {
 	for _, scale := range []float32{1.5, 2} {
@@ -163,19 +187,33 @@ func TestShortInspectorSplit(t *testing.T) {
 }
 
 func TestShortInspectorKeepsADraggedDivider(t *testing.T) {
-	ts := memoryShell(t, 860, 540, 1, longRegs)
+	for _, tt := range []struct {
+		w, h  int
+		scale float32
+	}{{860, 540, 1}, {1280, 800, 2.5}} { // the second one starts from a moved divider
+		t.Run(fmt.Sprint(tt.scale), func(t *testing.T) {
+			testDraggedDivider(t, tt.w, tt.h, tt.scale)
+		})
+	}
+}
+
+func testDraggedDivider(t *testing.T, w, h int, scale float32) {
+	ts := memoryShell(t, w, h, scale, longRegs)
+	auto := ts.shell.inspectorSplit.Ratio
 	before := ts.lastBounds("Memory").Min
-	grab := f32.Pt(float32(before.X+2), float32(before.Y-4-3))
+	// The bar ends just above the tab bar's padding.
+	grab := f32.Pt(float32(before.X+2), float32(before.Y)-7*scale)
 	ts.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: grab})
 	ts.frame()
 	ts.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: grab.Sub(f32.Pt(0, 40))})
 	ts.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: grab.Sub(f32.Pt(0, 40))})
 	ts.settle()
 	dragged := ts.shell.inspectorSplit.Ratio
-	require.Less(t, dragged, float32(0.52))
+	require.Less(t, dragged, auto)
 
+	ts.frame()
 	ts.resize(4000, 2000)
-	ts.resize(860, 540)
+	ts.resize(w, h)
 	assert.InDelta(t, dragged, ts.shell.inspectorSplit.Ratio, 1e-6)
 }
 
