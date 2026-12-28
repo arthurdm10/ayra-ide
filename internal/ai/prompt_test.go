@@ -1,0 +1,63 @@
+package ai
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBuildPrompt(t *testing.T) {
+	src := "mov rax, 1\nmov rdi, 1\nsyscall\nnotreal rax"
+	p := BuildPrompt(Grounding{Assembler: "nasm", Syntax: lang.SyntaxIntel, File: "hello.asm", FirstLine: 12, Source: src})
+	for _, want := range []string{
+		"Assembler: NASM, Intel syntax (destination operand first)",
+		"File: hello.asm, lines 12-15",
+		"```asm\n" + src + "\n```",
+		"- MOV: ",
+		"- SYSCALL: ",
+		"Debugger state: the program is not paused, so no register or flag values are known.",
+	} {
+		assert.Contains(t, p, want)
+	}
+	assert.Equal(t, 1, strings.Count(p, "- MOV: "), "MOV must be listed once")
+	assert.NotContains(t, p, "NOTREAL")
+	assert.NotContains(t, p, "felixcloutier")
+}
+
+func TestBuildPromptPausedATT(t *testing.T) {
+	state := []byte(`{"registers":[{"name":"rax","value":"0x000000000000002a"}]}`)
+	p := BuildPrompt(Grounding{Assembler: "gas", Syntax: lang.SyntaxATT, File: "a.s", FirstLine: 3, Source: "movq $1, %rax", State: state})
+	for _, want := range []string{
+		"Assembler: GAS, AT&T syntax (source operand first; % registers, $ immediates)",
+		"File: a.s, line 3",
+		"Debugger state (the program is paused; JSON, values in hex):\n" + string(state),
+	} {
+		assert.Contains(t, p, want)
+	}
+	assert.NotContains(t, p, "not paused")
+}
+
+func TestBuildPromptNoReference(t *testing.T) {
+	p := BuildPrompt(Grounding{Assembler: "nasm", File: "d.asm", FirstLine: 1, Source: "msg: db 'hi'"})
+	assert.NotContains(t, p, "Instruction reference")
+}
+
+func TestBuildPromptCapsReference(t *testing.T) {
+	words := strings.Fields("mov movzx movsx lea xchg bswap push pop add adc sub sbb inc dec neg mul imul div idiv and or xor not shl shr sar rol ror cmp test")
+	require.Len(t, words, 30)
+	p := BuildPrompt(Grounding{Assembler: "nasm", File: "m.asm", FirstLine: 1, Source: strings.Join(words, " rax\n")})
+
+	var refs []string
+	for line := range strings.SplitSeq(p, "\n") {
+		if strings.HasPrefix(line, "- ") {
+			refs = append(refs, line)
+		}
+	}
+	require.Len(t, refs, 24)
+	for _, line := range refs {
+		assert.LessOrEqual(t, strings.Count(line, " | "), 3, line)
+	}
+}
