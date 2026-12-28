@@ -378,10 +378,13 @@ func isEAX(a x86asm.Arg) bool {
 // Whatever is not listed counts as a write.
 func onlyReadsEAX(inst x86asm.Inst) bool {
 	switch inst.Op {
-	case x86asm.CMP, x86asm.TEST:
+	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ:
 		return true
-	case x86asm.MOV, x86asm.MOVZX, x86asm.MOVSX, x86asm.MOVSXD,
-		x86asm.ADD, x86asm.ADC, x86asm.SUB, x86asm.SBB, x86asm.AND, x86asm.OR, x86asm.XOR:
+	case x86asm.MOV, x86asm.MOVZX, x86asm.MOVSX, x86asm.MOVSXD, x86asm.MOVD, x86asm.MOVQ,
+		x86asm.ADD, x86asm.ADC, x86asm.SUB, x86asm.SBB, x86asm.AND, x86asm.OR, x86asm.XOR,
+		x86asm.CMOVA, x86asm.CMOVAE, x86asm.CMOVB, x86asm.CMOVBE, x86asm.CMOVE, x86asm.CMOVG, x86asm.CMOVGE,
+		x86asm.CMOVL, x86asm.CMOVLE, x86asm.CMOVNE, x86asm.CMOVNO, x86asm.CMOVNP, x86asm.CMOVNS, x86asm.CMOVO,
+		x86asm.CMOVP, x86asm.CMOVS:
 		return !isEAX(inst.Args[0]) // only the destination is written
 	}
 	return false
