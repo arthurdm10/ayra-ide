@@ -58,18 +58,18 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** undo reverts a rename only in the tab the editor shows, and only until another tab is shown, because the one editor loads each tab's text afresh and drops the undo history. Reverting it everywhere means renaming back, or closing each tab without saving. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
 - **Upgrade path:** an undo history per tab, then a workspace-level edit transaction in `internal/app` with one undo entry per rename.
 
-## Machine-code bytes cover the built file only
+## Machine-code bytes are hidden by any edit
 
 - **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go`.
-- **What was done (Milestone 9a, Task 6):** each build asks the assembler for a listing and maps the built file's lines to their bytes. Rows from included files are dropped, and the bytes are hidden while the tab's text differs from the built text.
-- **Ceiling:** an included file shows no bytes, and an edit hides every byte until the next build. The NASM rows are read by fixed columns and the GAS rows by tab, as nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47 write them (each tested); a different layout shows no bytes rather than wrong ones. Clang writes no listing, so its builds show no bytes. Its line table cannot stand in for one: data and alignment padding have no rows.
-- **Upgrade path:** keep listings per included file, and shift unchanged lines' bytes across edits by diffing against the built text. Read a Clang listing if LLVM adds one.
+- **What was done:** each build asks the assembler for a listing and maps the lines of the built file and of the files it includes to their bytes. A tab shows them while its text is the text that was built.
+- **Ceiling:** an edit hides every byte of that file until the next build. A file included more than once shows the bytes of the first time. One included from a macro or by an absolute path shows none, and with GAS it can hide bytes of the main source when its last row number is the one the main source stopped at. NASM 2.15 numbers included rows differently, so its included files show none. An included file renamed after the build shows none. The NASM rows are read by fixed columns and the GAS rows by tab (main-file rows tested with nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47; included files with nasm 3.02 and as 2.47); a different layout shows no bytes rather than wrong ones. Clang writes no listing, so its builds show no bytes. Its line table cannot stand in for one: data and alignment padding have no rows.
+- **Upgrade path:** shift unchanged lines' bytes across edits with `typedEdits` (`internal/app/line_edits.go`), hiding every line inside an edited span; `shift` alone calls some of those kept. Read a Clang listing if LLVM adds one.
 
 ## Clang includes are expanded as text
 
 - **Where:** `internal/toolchain/include_expand.go` (`expandIncludes`), `internal/toolchain/gas_linux.go` (`expandForClang`).
 - **What was done (Milestone 16):** Clang credits code from an `.include`d file to wrong lines of the including file, so a source with includes is written to one temporary file, with `# <line> "<file>"` markers naming the originals.
-- **Ceilings:** an include inside a macro or repeat block, after a label, or on a line with another statement is left to Clang and keeps its wrong lines; so does one whose file ends inside an open comment, string, macro or repeat block, whose conditional blocks do not pair up, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can add more than 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An unguarded include cycle, which Clang reads forever without a message, ends only at the build timeout.
+- **Ceilings:** an include inside a macro or repeat block, or on a line with another statement, is left to Clang and keeps its wrong lines (checked with Clang 23.1.5); so does one whose file ends inside an open comment, string, macro or repeat block, whose conditional blocks do not pair up, or whose path holds `"`, `\` or a newline. Expansion ignores `.ifndef` guards, so headers that include each other many times over can add more than 16 MiB; Clang then reads the original source, and the build warns that line numbers around includes can be wrong. An endless include cycle is reported only when no conditional block or `.end` could stop it; any other ends at the build timeout.
 - **Upgrade path:** drop the expansion when Clang tracks included files itself.
 
 ## ABI checker only sees single-stepped calls
@@ -135,12 +135,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** GDB names one breakpoint per stop. The other `ASSERT`s at that stop are found from the source text, so one followed by a directive such as `.align`, a conditional or a macro definition before its instruction is not checked there. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
 - **Upgrade path:** have the engine report the address each breakpoint is bound to.
 
-## Annotations in included files are looked up in the index, not on disk
+## Some included files are not scanned for annotations
 
-- **Where:** `internal/lang/annotations.go` (`IncludedSources`).
-- **What was done:** the files the built file includes are scanned too, looked up in the folder of the main source, the workspace root and `include_paths`, as a build does.
-- **Ceiling:** the lookup sees only the files the workspace tree lists. One in an ignored or linked folder, or past the tree's limits, is missed, and a later file of the same name is scanned instead. `-I` folders in `extra_asm_flags` are not searched. Only assembly extensions are read unless the file is open in a tab. An included tab with unsaved edits is scanned as edited although the assembler read the file on disk.
-- **Upgrade path:** look the files up on disk and in the folders of `extra_asm_flags`, and read them as the build read them.
+- **Where:** `internal/lang/annotations.go` (`IncludedSources`), `internal/app/listing.go` (`readIncludes`).
+- **What was done:** the files the built file includes are looked up and read on disk, in the folders a build searches, `-I` folders of `extra_asm_flags` included.
+- **Ceiling:** an include by absolute path or with a name built by a macro is not followed, and text past 16 MiB in total is not scanned; neither is reported. Includes in a false conditional block are scanned. A file in a `-I` folder that has the name of a bundled `io64` file is scanned although the build uses the bundled one. Files are read just after the build, so one saved in between is read in its new state.
+- **Upgrade path:** take the list of files from the program's line table.
 
 ## Format Document leaves joined lines as written
 
@@ -369,9 +369,9 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 ## A move does not follow every include line
 
 - **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
-- **What was done:** when a file or folder moves, include and incbin lines are looked up as each main source that reaches them would, and rewritten with one path that serves them all. Where there is none, the Console names the line. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs. `-I` folders in `extra_asm_flags` are not looked at.
-- **Ceiling:** a moved file that is found through such an `-I` folder breaks the build without a message, and so does a source past the limits of the tree, an incbin path with a `\` escape or one built by a macro. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. A key typed in the very frame the lines are changed in can put the old line back.
-- **Upgrade path:** export the `-I` parser of `internal/toolchain` (with NASM's `-i`) and add its folders to the search.
+- **What was done:** when a file or folder moves, include and incbin lines are looked up as each main source that reaches them would, `-I` folders of `extra_asm_flags` included, and rewritten with one path that serves them all. Where there is none, the Console names the line. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs.
+- **Ceiling:** a source past the limits of the tree, an include by absolute path, an incbin path with a `\` escape or one built by a macro breaks the build without a message. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. The bundled `io64` files are not known to the search, so a file of the same name in a `-I` folder is taken for the one the build uses. A key typed in the very frame the lines are changed in can put the old line back.
+- **Upgrade path:** read the sources from disk without the limits of the tree.
 
 ## VS Code themes are only looked for in the usual folders
 

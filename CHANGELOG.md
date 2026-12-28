@@ -130,6 +130,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 - **Import VS Code Theme…** also finds VSCodium themes, the built-in themes of the VS Code and VSCodium Snaps, and themes installed on macOS and Windows.
 - **Move Old Lesson Folders to Trash** in the Command Palette moves the folders of removed or renamed lessons to the trash.
+- Machine-code bytes are shown in included files too, and beside GAS lines longer than 99 characters.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -294,3 +295,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Rename File…** no longer replaces a file that appeared after its dialog closed, and renaming on macOS and Windows no longer replaces a file created at the same moment.
 - Outline, references, rename, completion, signature help, syscall hints and warnings read a statement that continues on the next line, after a block comment or a NASM `\`, as one.
 - The `rcx`/`r11` warning no longer appears after `cl` is written, after `cpuid`, `popcnt` and similar instructions, in the other branch of a conditional, or in included Intel-syntax files that do not state their syntax.
+- Renaming or moving a file updates include lines that find it through an `-I` folder in `extra_asm_flags`.
+- `WATCH`, `ASSERT` and `LOG` comments work in included files from ignored or linked folders, with any extension, and from `-I` folders in `extra_asm_flags`. Included files are read as saved, as the assembler reads them.
+- With Clang, code included on a line that starts with a label has the right line numbers, and a file that includes itself endlessly is reported at once instead of running into the build timeout.
