@@ -184,9 +184,9 @@ func TestFoldArrowAndLabelClicks(t *testing.T) {
 	assert.Empty(t, ts.folds())
 }
 
-// The editor hands over a click on an arrow after the folds of that frame were
-// applied, so the next frame must come without the user doing anything.
-func TestFoldArrowClickRequestsFrame(t *testing.T) {
+// A click on an arrow folds in the frame that reads it, without the user doing
+// anything more.
+func TestFoldArrowClickFoldsAtOnce(t *testing.T) {
 	ts, _ := newFoldShell(t)
 	ed, gtx := ts.shell.editor, newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)
 	x := gtx.Dp(ts.shell.folds.gutter.Width(gtx, nil, text.Parameters{}, 0))/2 - ed.GutterWidth()
@@ -196,11 +196,7 @@ func TestFoldArrowClickRequestsFrame(t *testing.T) {
 	start, _ := ed.ConvertPos(15, 0)
 	y := ed.TextView().RuneCoords(start).Round().Y - 3
 
-	ts.router.WakeupTime() // reading it clears earlier requests
 	ts.queueTextClick(image.Pt(x, y))
-	ts.frame()
-	at, ok := ts.router.WakeupTime()
-	require.True(t, ok && at.IsZero(), "no frame requested at once")
 	ts.frame()
 	assert.Equal(t, []textview.FoldRange{foldSecond}, ts.folds())
 	assert.Equal(t, 1, ts.shell.folds.shown, "labels on screen")

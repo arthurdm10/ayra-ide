@@ -188,14 +188,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			if s.findBar == nil || !s.findBar.Open() {
 				return layout.Dimensions{}
 			}
-			dims := s.findBar.Layout(gtx, s.th, s.editor, func() {
-				s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
-				s.refreshSyntaxFlavor(snap.Assembler)
-				s.rehighlight()
-				s.findBar.Refresh(s.editor.Text())
-				s.applyFindDecorations()
-				gtx.Execute(op.InvalidateCmd{})
-			})
+			dims := s.findBar.Layout(gtx, s.th, s.editor, func() { s.applyFindEdit(gtx, snap.Assembler) })
 			if s.findBar.version != s.appliedFindVer || s.cfgVersion != s.appliedFindCfgVer {
 				s.applyFindDecorations()
 			}
@@ -212,8 +205,6 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						// The status bar is laid out before this pane and gvcode's
 						// Layout can drain key events that arrived late, so redraw
 						// when the caret moves here or the bar shows a stale Ln/Col.
-						// A click on a fold arrow also arrives in Layout, too late for
-						// syncFolds.
 						s.syncFolds(gtx, snap)
 						line, col := s.editor.CaretPos()
 						dims := s.layoutEditorText(gtx)
@@ -224,7 +215,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.applyReveal(gtx, snap)
 						s.layoutSigHelpOverlay(gtx)
 						s.layoutHoverOverlay(gtx)
-						if l, c := s.editor.CaretPos(); l != line || c != col || s.folds.gutter.clicked > 0 {
+						if l, c := s.editor.CaretPos(); l != line || c != col {
 							gtx.Execute(op.InvalidateCmd{})
 						}
 						return dims

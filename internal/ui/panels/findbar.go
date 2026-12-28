@@ -223,16 +223,11 @@ func (f *FindBar) ReplaceAllMatches(ed *gvcode.Editor, onEdit func()) {
 	}
 }
 
-// Layout renders the inline Find/Replace bar and dispatches its interactions.
-func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvcode.Editor, onEdit func()) layout.Dimensions {
+// Update acts on the input queued for the bar. Shell calls it before it can load
+// another tab, so that the input reaches the text it was typed or clicked at.
+func (f *FindBar) Update(gtx layout.Context, ed *gvcode.Editor, onEdit func()) {
 	if !f.open {
-		return layout.Dimensions{}
-	}
-	p := th.Palette
-
-	if f.focusFind {
-		f.focusFind = false
-		gtx.Execute(key.FocusCmd{Tag: &f.findInput})
+		return
 	}
 	for {
 		ev, ok := f.findInput.Update(gtx)
@@ -293,8 +288,20 @@ func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvco
 		f.Close()
 		ed.ClearDecorations(findDecorationSource)
 		gtx.Execute(key.FocusCmd{Tag: ed})
+	}
+}
+
+// Layout renders the inline Find/Replace bar and dispatches its interactions.
+func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvcode.Editor, onEdit func()) layout.Dimensions {
+	if f.open && f.focusFind {
+		f.focusFind = false
+		gtx.Execute(key.FocusCmd{Tag: &f.findInput})
+	}
+	f.Update(gtx, ed, onEdit)
+	if !f.open {
 		return layout.Dimensions{}
 	}
+	p := th.Palette
 
 	f.Refresh(ed.Text())
 	counter := "0 / 0"
