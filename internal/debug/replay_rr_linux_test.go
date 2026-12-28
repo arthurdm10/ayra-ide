@@ -697,3 +697,21 @@ func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 	err = typed()
 	require.ErrorIs(t, err, ErrNoHistory, "typed at the start = %v, want ErrNoHistory", err)
 }
+
+func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
+	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.ErrorIs(t, eng.EvalConsole("set $rbx = 5"), ErrReplayReadOnly)
+	require.ErrorIs(t, eng.EvalConsole("print $_siginfo"), errReplaySiginfo)
+	require.NoError(t, eng.EvalConsole("set $mine = $rip"))
+	waitEvent(t, ch, EventStopped, rrTimeout)
+	require.NoError(t, eng.EvalConsole("set print pretty on"))
+	waitEvent(t, ch, EventStopped, rrTimeout)
+	rrDo(t, ch, eng.StepInstruction)
+	rrDo(t, ch, eng.ReverseStepInstruction) // still works
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason)
+	for _, cmd := range []string{"stepi", "si 3", "continue"} {
+		require.ErrorIs(t, eng.EvalConsole(cmd), ErrReplayEnd, "%q", cmd)
+	}
+	rrDo(t, ch, func() error { return eng.EvalConsole("reverse-stepi") })
+}

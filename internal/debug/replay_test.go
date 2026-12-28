@@ -74,3 +74,120 @@ func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
 	assert.Equal(t, want, got)
 	assert.Equal(t, "127.0.0.1:4316", <-ready)
 }
+
+func TestReplayRefusal(t *testing.T) {
+	regs := []string{"rax", "rsp", "eax", "al", "rip", "xmm0", "fs_base", ""}
+	const readOnly, siginfo, end, ok = "read-only", "$_siginfo", "end", ""
+	for _, tc := range []struct {
+		cmd   string
+		atEnd bool
+		want  string
+	}{
+		{cmd: "set var $rax = 1", want: readOnly},
+		{cmd: "set variable counter=1", want: readOnly},
+		{cmd: "set var counter", want: ok},
+		{cmd: "set $rax=1", want: readOnly},
+		{cmd: "set $pc = 0x401000", want: readOnly},
+		{cmd: "set $xmm0.v4_int32[0] = 1", want: readOnly},
+		{cmd: "set *(int*)0x402000 = 1", want: readOnly},
+		{cmd: "set {int}0x402000 = 1", want: readOnly},
+		{cmd: "set (long)counter = 1", want: readOnly},
+		{cmd: "set counter = 1", want: readOnly},
+		{cmd: "set counter += 1", want: readOnly},
+		{cmd: "set buf[0] = 1", want: readOnly},
+		{cmd: "set counter++", want: readOnly},
+		{cmd: "print $rax=1", want: readOnly},
+		{cmd: "p$rax=1", want: readOnly},
+		{cmd: "p/x $eax |= 1", want: readOnly},
+		{cmd: "print $al <<= 2", want: readOnly},
+		{cmd: "print $al >>= 2", want: readOnly},
+		{cmd: "inspect counter = 2", want: readOnly},
+		{cmd: "call counter = 2", want: readOnly},
+		{cmd: "output $rax++", want: readOnly},
+		{cmd: "output --$rax", want: readOnly},
+		{cmd: "x/4xg $rsp = 1", want: readOnly},
+		{cmd: "display $rax = 1", want: readOnly},
+		{cmd: `printf "%d", $rax = 1`, want: readOnly},
+		{cmd: "print *$p = 1", want: readOnly},
+		{cmd: "print $p->x = 1", want: readOnly},
+		{cmd: "print $x = $rax = 1", want: readOnly},
+
+		{cmd: "p/x$rax=1", want: readOnly},
+		{cmd: "x/4xg$rsp=1", want: readOnly},
+		{cmd: "jump 7", want: readOnly},
+		{cmd: "j *0x401000", want: readOnly},
+		{cmd: "return", want: readOnly},
+		{cmd: "ret 5", want: readOnly},
+		{cmd: "conti", atEnd: true, want: end},
+		{cmd: "ju 7", atEnd: true, want: end},
+
+		{cmd: "print $rax == 1", want: ok},
+		{cmd: "p $rax <= 1", want: ok},
+		{cmd: "p $rax >= 1", want: ok},
+		{cmd: "p $rax != 1", want: ok},
+		{cmd: "p $rax << 1 >> 2", want: ok},
+		{cmd: "print 'a' == '='", want: ok},
+		{cmd: `printf "rax=%d\n", $rax`, want: ok},
+		{cmd: "print -pretty -- $rax", want: ok},
+		{cmd: "print - -1", want: ok},
+		{cmd: "set $start = $rax", want: ok},
+		{cmd: "set var $i = 0", want: ok},
+		{cmd: "print $i++", want: ok},
+		{cmd: "print $total += $rax", want: ok},
+		{cmd: "set print pretty on", want: ok},
+		{cmd: "set disassembly-flavor intel", want: ok},
+		{cmd: "set args --level=2 ./in", want: ok},
+		{cmd: "set environment A=b", want: ok},
+		{cmd: "set listsize 20", want: ok},
+		{cmd: "shell A=1 env", want: ok},
+		{cmd: "echo a=1", want: ok},
+		{cmd: "break *0x401000 if $rax = 1", want: ok},
+
+		{cmd: "print $_siginfo", want: siginfo},
+		{cmd: "p $_siginfo.si_signo", want: siginfo},
+		{cmd: "ptype $_siginfo", want: siginfo},
+		{cmd: "display $_siginfo", want: siginfo},
+
+		{cmd: "stepi", want: ok},
+		{cmd: "continue", want: ok},
+		{cmd: "stepi", atEnd: true, want: end},
+		{cmd: "si 3", atEnd: true, want: end},
+		{cmd: "ni", atEnd: true, want: end},
+		{cmd: "nexti", atEnd: true, want: end},
+		{cmd: "step", atEnd: true, want: end},
+		{cmd: "s", atEnd: true, want: end},
+		{cmd: "next 2", atEnd: true, want: end},
+		{cmd: "c", atEnd: true, want: end},
+		{cmd: "continue 4", atEnd: true, want: end},
+		{cmd: "fg", atEnd: true, want: end},
+		{cmd: "finish", atEnd: true, want: end},
+		{cmd: "until 7", atEnd: true, want: end},
+		{cmd: "advance 7", atEnd: true, want: end},
+		{cmd: "jump 7", atEnd: true, want: end},
+		{cmd: "signal 0", atEnd: true, want: end},
+		{cmd: "reverse-stepi", atEnd: true, want: ok},
+		{cmd: "rc", atEnd: true, want: ok},
+		{cmd: "info registers", atEnd: true, want: ok},
+		{cmd: "set listsize 20", atEnd: true, want: ok},
+	} {
+		err := replayRefusal(tc.cmd, tc.atEnd, func(name string) bool { return slices.Contains(regs, name) })
+		switch tc.want {
+		case readOnly:
+			assert.ErrorIs(t, err, ErrReplayReadOnly, "%q", tc.cmd)
+		case end:
+			assert.ErrorIs(t, err, ErrReplayEnd, "%q", tc.cmd)
+		case siginfo:
+			assert.ErrorIs(t, err, errReplaySiginfo, "%q", tc.cmd)
+		default:
+			assert.NoError(t, err, "%q", tc.cmd)
+		}
+	}
+}
+
+func TestEvalConsoleAppliesReplayRefusals(t *testing.T) {
+	s := &gdbSession{replay: true, atHistoryEnd: true, regNames: []string{"rax"}, dead: make(chan struct{})}
+	e := &GDBEngine{sess: s}
+	require.ErrorIs(t, e.EvalConsole("set $rax = 1"), ErrReplayReadOnly)
+	require.ErrorIs(t, e.EvalConsole("print $_siginfo"), errReplaySiginfo)
+	require.ErrorIs(t, e.EvalConsole("stepi"), ErrReplayEnd)
+}

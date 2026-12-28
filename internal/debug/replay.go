@@ -15,7 +15,140 @@ import (
 	"strings"
 )
 
-var errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+var (
+	errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
+	errReplaySiginfo  = errors.New("$_siginfo cannot be read in an rr replay: it holds wrong values, and reading it stops reverse stepping from working")
+)
+
+var (
+	reSiginfo     = regexp.MustCompile(`\$_siginfo\b`)
+	reConvenience = regexp.MustCompile(`^\$([A-Za-z_]\w*)$`)
+	reIdentifier  = regexp.MustCompile(`^[A-Za-z_]\w*`)
+)
+
+// Console commands, each as its full name and its shortest abbreviation. An
+// ambiguous one, which GDB refuses anyway, may match too.
+var (
+	forwardCommands = [][2]string{
+		{"continue", "co"}, {"step", "s"}, {"stepi", "stepi"}, {"next", "n"}, {"nexti", "nexti"}, {"finish", "fin"},
+		{"until", "u"}, {"advance", "adv"}, {"jump", "j"}, {"signal", "sig"},
+		{"c", "c"}, {"fg", "fg"}, {"si", "si"}, {"ni", "ni"},
+	}
+	// expressionCommands evaluate an expression.
+	expressionCommands = [][2]string{
+		{"print", "p"}, {"printf", "printf"}, {"inspect", "ins"}, {"call", "cal"},
+		{"output", "ou"}, {"display", "disp"}, {"x", "x"},
+	}
+)
+
+// namesCommand reports whether word names one of commands.
+func namesCommand(word string, commands ...[2]string) bool {
+	return slices.ContainsFunc(commands, func(c [2]string) bool {
+		return strings.HasPrefix(c[0], word) && strings.HasPrefix(word, c[1])
+	})
+}
+
+// replayRefusal returns why the console command cmd must not run in an rr
+// replay, or nil. rr drops writes to the program while GDB reports success,
+// reading $_siginfo breaks later reverse commands, and running on from the end
+// of the recording ends the session. isRegister tells a register from a
+// convenience variable, which GDB keeps to itself. Commands that reach GDB
+// indirectly (aliases, sourced scripts, thread apply) are not seen.
+func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
+	if reSiginfo.MatchString(cmd) {
+		return errReplaySiginfo
+	}
+	word, rest := commandWord(cmd)
+	if atEnd && namesCommand(word, forwardCommands...) {
+		return ErrReplayEnd
+	}
+	// Both write $rip.
+	if namesCommand(word, [2]string{"jump", "j"}, [2]string{"return", "ret"}) {
+		return ErrReplayReadOnly
+	}
+	expr, ok := consoleExpression(word, strings.TrimSpace(rest))
+	if ok && writesProgram(expr, isRegister) {
+		return fmt.Errorf("%w (GDB's own variables, such as $i, can be set)", ErrReplayReadOnly)
+	}
+	return nil
+}
+
+// consoleExpression returns the expression that the command word evaluates.
+func consoleExpression(word, rest string) (string, bool) {
+	if word == "set" {
+		sub, after := commandWord(rest)
+		if slices.Contains([]string{"var", "vari", "varia", "variab", "variabl", "variable"}, sub) {
+			return strings.TrimSpace(after), true
+		}
+		// Otherwise it names a setting, unless it can only be an expression.
+		if rest != "" && strings.ContainsRune("$*{(", rune(rest[0])) {
+			return rest, true
+		}
+		name := reIdentifier.FindString(rest)
+		tail := rest[len(name):]
+		member := strings.HasPrefix(tail, "[") || strings.HasPrefix(tail, ".") || strings.HasPrefix(tail, "->")
+		tail = strings.TrimSpace(tail)
+		op, i := findAssignment(tail)
+		return rest, name != "" && (member || op != "" && i == 0 && (op != "++" && op != "--" || tail == op))
+	}
+	if !namesCommand(word, expressionCommands...) {
+		return "", false
+	}
+	if strings.HasPrefix(rest, "/") { // output format, which needs no space after it
+		rest = strings.TrimLeft(rest[1:], "-0123456789abcdefghijklmnopqrstuvwxyz")
+	} else if strings.HasPrefix(rest, "-") { // print options end at "--"
+		if _, after, found := strings.Cut(rest, "-- "); found {
+			rest = after
+		}
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// writesProgram reports whether expr assigns to anything but one convenience
+// variable.
+func writesProgram(expr string, isRegister func(string) bool) bool {
+	op, i := findAssignment(expr)
+	if op == "" {
+		return false
+	}
+	left, right := strings.TrimSpace(expr[:i]), expr[i+len(op):]
+	if next, _ := findAssignment(right); next != "" {
+		return true
+	}
+	if left == "" && (op == "++" || op == "--") {
+		left = strings.TrimSpace(right)
+	}
+	m := reConvenience.FindStringSubmatch(left)
+	// pc, sp, fp and ps are registers that GDB does not list.
+	return m == nil || isRegister(m[1]) || slices.Contains([]string{"pc", "sp", "fp", "ps"}, m[1])
+}
+
+// findAssignment returns the first operator in expr that writes, outside quoted
+// text, and its index, or "".
+func findAssignment(expr string) (string, int) {
+	for i := 0; i < len(expr); i++ {
+		if q := expr[i]; q == '"' || q == '\'' {
+			for i++; i < len(expr) && expr[i] != q; i++ {
+				if expr[i] == '\\' {
+					i++
+				}
+			}
+			continue
+		}
+		// Longest first, so that no comparison is read as an assignment.
+		for _, op := range []string{"<<=", ">>=", "==", "!=", "<=", ">=", "<<", ">>", "->", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "="} {
+			if !strings.HasPrefix(expr[i:], op) {
+				continue
+			}
+			if !slices.Contains([]string{"==", "!=", "<=", ">=", "<<", ">>", "->"}, op) {
+				return op, i
+			}
+			i += len(op) - 1
+			break
+		}
+	}
+	return "", 0
+}
 
 // rrReplayArgs returns the `rr` arguments that serve traceDir as a GDB remote
 // target on a free port. tty receives the recorded program output; "" leaves it

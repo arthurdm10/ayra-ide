@@ -921,6 +921,15 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
 	}
+	if s.replay {
+		s.gatherMu.Lock()
+		names := s.regNames
+		s.gatherMu.Unlock()
+		isRegister := func(name string) bool { return slices.Contains(names, name) }
+		if err := replayRefusal(trimmed, s.atReplayEnd(), isRegister); err != nil {
+			return err
+		}
+	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
 	}

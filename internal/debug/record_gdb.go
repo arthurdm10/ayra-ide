@@ -121,12 +121,7 @@ func (e *GDBEngine) ReverseContinue() error {
 // command with a similar name may not run at all. reverse-search does not: it
 // searches the source.
 func isReverseExec(cmd string) bool {
-	word := cmd
-	if i := strings.IndexFunc(cmd, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
-	}); i >= 0 {
-		word = cmd[:i]
-	}
+	word, _ := commandWord(cmd)
 	switch word {
 	case "rc", "rn", "rni", "rs", "rsi":
 		return true
@@ -136,6 +131,17 @@ func isReverseExec(cmd string) bool {
 	return strings.HasPrefix(word, "reverse-") &&
 		slices.ContainsFunc([]string{"reverse-continue", "reverse-finish", "reverse-nexti", "reverse-stepi"},
 			func(name string) bool { return strings.HasPrefix(name, word) })
+}
+
+// commandWord splits a console command after its first word, ending the word
+// where GDB does: "p/x $rax" and "p$rax" are both the command p.
+func commandWord(cmd string) (word, rest string) {
+	if i := strings.IndexFunc(cmd, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
+	}); i >= 0 {
+		return cmd[:i], cmd[i:]
+	}
+	return cmd, ""
 }
 
 // captureConsole runs a console command that has no MI form and returns the
