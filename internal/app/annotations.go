@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -23,7 +24,10 @@ type sessionAnnotations struct {
 	watchLines  []int    // source line of each entry in watches
 	watchFiles  []string // source file of each entry in watches
 	watchesDue  bool     // the session has stopped, so watches can be installed
-	problems    []string // "[annotation] <file>:<line>: <reason>"
+	// atMain is set for a libc build: the debugger runs it to main, and so
+	// prints a LOG on the first stop itself.
+	atMain   bool
+	problems []string // "[annotation] <file>:<line>: <reason>"
 	// unremoved holds the watchpoints a running replay refused to remove.
 	unremoved []int
 }
@@ -134,6 +138,11 @@ func includedSources(plan buildPlan, src, root string) (out []annotatedSource, s
 		skipped = append(skipped[:maxMoveNotes], fmt.Sprintf("[annotation] %d more includes were not scanned", n))
 	}
 	return out, skipped
+}
+
+// logs returns the breakpoints of the LOGs.
+func (out sessionAnnotations) logs() []debug.Breakpoint {
+	return slices.DeleteFunc(slices.Clone(out.breakpoints), func(bp debug.Breakpoint) bool { return bp.LogMessage == "" })
 }
 
 // add compiles the annotations of src, which the debugger knows as file.
@@ -259,15 +268,17 @@ func annotationProblem(file string, line int, reason string) string {
 
 // sharedFailedAsserts returns the failed ASSERTs bound to the address of the
 // stop snap, other than the one GDB names: it names one breakpoint per stop.
-// first marks the session's first stop: nothing was hit there and the
-// annotations may not be sent yet, so they are sent now. It calls the
-// debugger, so the caller holds no lock.
+// first marks the session's first stop: nothing was hit there, so the LOGs
+// there are printed if GDB cannot have done it, and the annotations may not be
+// sent yet, so they are sent now. It calls the debugger, so the caller holds no
+// lock.
 func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot, first bool) []debug.Breakpoint {
 	// A signal on the same instruction, or a repeated snapshot, is no new pass.
 	if snap.StopReason == "refresh" || !first && snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" {
 		return nil
 	}
 	if first {
+		c.printFirstLogs(gen, snap.RIP)
 		c.mu.Lock()
 		dbg, annotated := c.dbg, c.debugGen == gen && len(c.debugAnn.asserts) > 0
 		c.mu.Unlock()
@@ -299,6 +310,104 @@ func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot, first 
 		}
 		return err != nil || v == 0
 	})
+}
+
+// printFirstLogs prints the LOGs of session gen on the instruction at rip,
+// where it starts. GDB prints nothing there: a program it has started, or
+// attached to in a replay, has not run into any breakpoint. The LOGs were
+// inserted with the launch, so the debugger knows their addresses.
+func (c *Controller) printFirstLogs(gen uint64, rip uint64) {
+	c.mu.Lock()
+	dbg, logs := c.dbg, c.debugAnn.logs()
+	skip := c.closed || c.debugGen != gen || c.debugAnn.atMain || len(logs) == 0
+	c.mu.Unlock()
+	if skip {
+		return
+	}
+	due := slices.DeleteFunc(dbg.BreakpointsAt(rip), func(bp debug.Breakpoint) bool { return !slices.Contains(logs, bp) })
+	slices.SortFunc(due, compareBreakpoints)
+	for _, bp := range due {
+		text, err := renderLog(dbg, bp.LogMessage)
+		switch {
+		case err == nil:
+			c.AppendLog(gdbLogLines(text)...)
+		case !errors.Is(err, debug.ErrNotActive) && !c.isDebugGenStale(gen):
+			c.AppendLog(annotationProblem(bp.File, bp.Line, "LOG could not be printed: "+err.Error()))
+		}
+	}
+}
+
+// renderLog evaluates a LOG message at the current stop and formats it as GDB's
+// dprintf does.
+func renderLog(dbg debug.Engine, msg string) (string, error) {
+	format, args, err := debug.CompileLogMessage(msg)
+	if err != nil {
+		return "", err
+	}
+	format = strings.TrimSuffix(format, "\n")
+	var b strings.Builder
+	for i := 0; i < len(format); i++ {
+		switch rest := format[i:]; {
+		case strings.HasPrefix(rest, "%%") || strings.HasPrefix(rest, `\\`):
+			b.WriteByte(format[i])
+			i++
+		case format[i] == '%':
+			v, err := dbg.EvalAddress(args[0])
+			if err != nil {
+				return "", err
+			}
+			args = args[1:]
+			switch {
+			case strings.HasPrefix(rest, "%ld"):
+				b.WriteString(strconv.FormatInt(int64(v), 10))
+				i += len("%ld") - 1
+			case strings.HasPrefix(rest, "%s"):
+				s, err := cString(dbg, v)
+				if err != nil {
+					return "", err
+				}
+				b.WriteString(s)
+				i += len("%s") - 1
+			default: // %#lx, which writes 0 without a prefix
+				if v != 0 {
+					b.WriteString("0x")
+				}
+				b.WriteString(strconv.FormatUint(v, 16))
+				i += len("%#lx") - 1
+			}
+		default:
+			b.WriteByte(format[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// cString reads the C string at addr, cut after 4096 bytes.
+func cString(dbg debug.Engine, addr uint64) (string, error) {
+	if addr == 0 {
+		return "(null)", nil
+	}
+	const chunk, limit = 64, 4096
+	var out []byte
+	for len(out) < limit {
+		mem, err := dbg.ReadMemoryRange(addr+uint64(len(out)), chunk)
+		if err != nil {
+			return "", err
+		}
+		for i, b := range mem.Data {
+			if !mem.Valid[i] {
+				return "", fmt.Errorf("cannot read memory at 0x%x", addr+uint64(len(out)))
+			}
+			if b == 0 {
+				return string(out), nil
+			}
+			out = append(out, b)
+		}
+		if len(mem.Data) == 0 {
+			return "", fmt.Errorf("cannot read memory at 0x%x", addr+uint64(len(out)))
+		}
+	}
+	return string(out), nil
 }
 
 // removeWatchpoint removes watchpoint id from session gen. A running replay

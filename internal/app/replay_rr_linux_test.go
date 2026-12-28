@@ -376,3 +376,32 @@ func TestRRReplayAssertAtMain(t *testing.T) {
 	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
 	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
 }
+
+// The replay's first stop is the attach, or main in a libc build: a LOG there
+// is printed once either way.
+func TestRRReplayLogAtTheFirstStopPrintsOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		libc bool
+		src  string
+	}{
+		"ld":   {false, ".global _start\n_start:\n    nop   # LOG first\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n"},
+		"libc": {true, ".global main\nmain:\n    nop   # LOG first\n    xor %eax, %eax\n    ret\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestController(t, config.DefaultConfig(), []toolchain.Backend{toolchain.GASBackend{}}, debug.NewGDBEngine())
+			openProject(t, c, "main.s", tc.src, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: tc.libc})
+			c.RecordAndReplay(tc.src, activeTab(c))
+			waitUntil(t, 60*time.Second, "the first stop", func() bool {
+				s := c.Snapshot()
+				return !s.Busy && s.DebugState == DebugStopped
+			})
+			c.StepDebug("si")
+			waitUntil(t, 20*time.Second, "the next instruction", func() bool {
+				s := c.Snapshot()
+				return s.DebugState == DebugStopped && s.Debug.Line > 3
+			})
+
+			assert.Equal(t, []string{"[gdb] first"}, logsWith(c, "[gdb] first"), "logs %v", c.Snapshot().Logs)
+		})
+	}
+}
