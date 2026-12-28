@@ -253,7 +253,7 @@ The API key is read from the `AYRA_AI_API_KEY` environment variable and is never
 An optional `.ayra.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
 
 * **Optional by default:** If `.ayra.json` is absent, Ayra IDE uses built-in defaults and logs no warning.
-* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON or a value of the wrong type logs a warning to the Console panel, and the folder opens with defaults. A `.ayra.json` that is too large, is not a regular file or links outside the folder keeps the folder from opening; the Console says why.
+* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON or a value of the wrong type logs a warning to the Console panel, and the folder opens with defaults. An unknown key logs a warning that names it, and the other keys still apply. A `.ayra.json` that is too large, is not a regular file or links outside the folder keeps the folder from opening; the Console says why.
 * **Applying changes:** Saving `.ayra.json` does not apply it. Run **Refresh Workspace** (Command Palette or Explorer) to reload it. A changed `assembler` applies only when the folder is opened again.
 
 ### Example `.ayra.json`
@@ -285,7 +285,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
-| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. A `.ayra.json` that cannot be read or parsed also turns it off. See [AI Explain](ai-explain.md). |
+| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. A `.ayra.json` that cannot be read or parsed also turns it off, and so does a key that differs only in case, `_` or `-` (such as `disableAI`), unless its value is `false`. See [AI Explain](ai-explain.md). |
 
 ### Testcase Layout
 
