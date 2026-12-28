@@ -224,7 +224,8 @@ type ThemeInfo struct {
 // names that are unique, so a user can tell any two apart: a shared name gets
 // the ID appended. A custom theme with no usable name is named by its ID.
 //
-// It reads every custom theme file, so do not call it on every frame.
+// It reads every custom theme file, so do not call it on the UI goroutine;
+// an empty themesDir gives the built-ins without touching the disk.
 func ListThemeInfo(themesDir string) []ThemeInfo {
 	ids := ListThemes(themesDir)
 	out := make([]ThemeInfo, len(ids))
