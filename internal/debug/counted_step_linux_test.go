@@ -50,11 +50,6 @@ func startAsm(t *testing.T, body string) (*GDBEngine, <-chan Event, Snapshot) {
 func TestGDBCountedStepsDoNotLeaveTheTrapFlag(t *testing.T) {
 	for name, body := range flagPrograms {
 		for _, cmd := range []string{"stepi", "si", "nexti", "ni"} {
-			// GDB's nexti takes a pushed code address for a call, with a count of
-			// one too.
-			if name == "iretq" && strings.HasPrefix(cmd, "n") {
-				continue
-			}
 			t.Run(name+"/"+cmd, func(t *testing.T) {
 				t.Parallel()
 				n := strings.Count(body, "\n")

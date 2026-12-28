@@ -871,7 +871,8 @@ func (e *GDBEngine) stepInstruction(mi string, over bool) error {
 }
 
 // NextInstruction advances the target by a single machine instruction, stepping
-// over function calls (-exec-next-instruction).
+// over function calls and all repetitions of a string instruction. It sends
+// -exec-next-instruction only for a call (see nextMI).
 func (e *GDBEngine) NextInstruction() error {
 	return e.stepInstruction("-exec-next-instruction", true)
 }
@@ -1114,6 +1115,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return err
 	}
+	mi = s.nextMI(mi)
 
 	s.sawWatchLimit.Store(false)
 	s.clearRecordStop()
