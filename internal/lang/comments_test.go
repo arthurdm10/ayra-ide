@@ -329,7 +329,7 @@ func TestHoverIgnoresBlockComment(t *testing.T) {
 	t.Parallel()
 	doc, ok := HoverAt(blockSource, offsetOf(t, blockSource, "mov", 0), SyntaxATT, "gas", nil, nil)
 	assert.False(t, ok, "HoverAt inside a block comment = %+v, want none", doc)
-	fam, _ := RegisterOccurrences(blockSource, offsetOf(t, blockSource, "rcx", 0), "gas")
+	fam, _ := RegisterOccurrences(blockSource, TokenizeX86(blockSource, "gas"), offsetOf(t, blockSource, "rcx", 0))
 	assert.Empty(t, fam, "RegisterOccurrences inside a block comment = %q, want none", fam)
 	line, ok := NextInstructionLine(blockSource, 4, "gas")
 	assert.True(t, ok, "NextInstructionLine = %d, %v, want 7", line, ok)
