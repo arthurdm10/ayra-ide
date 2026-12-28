@@ -795,3 +795,77 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 	}
 	rrDo(t, ch, func() error { return eng.EvalConsole("reverse-stepi") })
 }
+
+// An interrupt waits for rr's next event, here the exit, where rr reports it
+// instead of the end.
+func TestRRReplayInterruptAtTheEndIsParked(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov ecx, 1500000000
+spin:
+    dec ecx
+    jnz spin
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.NoError(t, eng.Continue())
+	waitEvent(t, ch, EventRunning, rrTimeout)
+	time.Sleep(100 * time.Millisecond) // sooner, it stops at the start
+	parked := func(snap Snapshot) {
+		t.Helper()
+		require.Equal(t, "replay-end", snap.StopReason, "record %+v", snap.Record)
+		require.True(t, snap.Record.AtHistoryEnd, "record %+v", snap.Record)
+		require.ErrorIs(t, eng.Continue(), ErrReplayEnd)
+	}
+	parked(rrDo(t, ch, eng.Interrupt))
+	parked(rrDo(t, ch, func() error { return eng.EvalConsole("rsi 0") }))
+	for range 3 { // the first steps back may answer with the end again
+		if !rrDo(t, ch, eng.ReverseStepInstruction).Record.AtHistoryEnd {
+			return
+		}
+	}
+	require.FailNow(t, "still parked after stepping back")
+}
+
+func TestRRTypedRunParksAtTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	for range 3 {
+		rrDo(t, ch, eng.StepInstruction)
+	}
+	wantRRStart(t, rrDo(t, ch, func() error { return eng.EvalConsole("run") }), entry)
+	require.ErrorIs(t, eng.ReverseContinue(), ErrNoHistory)
+}
+
+// The registers and flags cannot tell the passes of this loop apart.
+func TestRRSameRegistersLaterAreNotTheStart(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+.global counter
+counter: .quad 3
+.text
+.global _start
+_start:
+    dec qword ptr [counter]
+    jz done
+    cmp rax, rax            # the flags of the start
+    jmp _start
+done:
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason)
+	for _, want := range []byte{1, 2, 3} {
+		snap := rrDo(t, ch, eng.ReverseContinue)
+		n, err := eng.ReadMemory(counterAddr(t, eng), 1)
+		require.NoError(t, err)
+		require.Equal(t, want, n[0], "counter")
+		require.Equal(t, want == 3, snap.Record.AtHistoryStart, "counter = %d", n[0])
+	}
+}

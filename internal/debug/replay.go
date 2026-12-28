@@ -3,6 +3,7 @@ package debug
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -276,18 +277,89 @@ func (s *gdbSession) readStartState(ctx context.Context) error {
 		cond = append(cond, fmt.Sprintf("(%s) == %d", expr, v))
 	}
 	s.startCond = strings.Join(cond, " && ")
+	s.startPos = s.replayPosition(ctx)
 	return nil
 }
 
-// atRecordingStart reports whether snap has the registers and flags of the start
-// of the recording. Call it holding gatherMu, once prevFlag is of the same stop.
-func (s *gdbSession) atRecordingStart(snap *Snapshot) bool {
+// replayPos is a place in a recording as rr counts it: the last recorded event
+// that has happened and the conditional branches run since the program started.
+// Instructions between two branches share one. The zero value means unknown.
+type replayPos struct{ event, ticks uint64 }
+
+var (
+	reRRReply     = regexp.MustCompile(`received: "([0-9a-f]+)"`)
+	reRRPosition  = regexp.MustCompile(`event: (\d+)\s+Current tick: (\d+)`)
+	reRRExitEvent = regexp.MustCompile("global_time:(\\d+), event:`EXIT' .*ticks:(\\d+)")
+)
+
+// newReplayPos builds a position from the submatches of a regexp, nil for
+// no match.
+func newReplayPos(m []string) replayPos {
+	if m == nil {
+		return replayPos{}
+	}
+	event, err1 := strconv.ParseUint(m[1], 10, 64)
+	ticks, err2 := strconv.ParseUint(m[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return replayPos{}
+	}
+	return replayPos{event, ticks}
+}
+
+// replayPosition asks rr where the replay is. It sends the packets that the
+// when and when-ticks commands of `rr gdbinit` do, which need GDB's Python.
+func (s *gdbSession) replayPosition(ctx context.Context) replayPos {
+	var reply []byte
+	for _, name := range []string{"when", "when-ticks"} {
+		text, err := s.captureConsole(ctx, "maint packet qRRCmd:"+name+":-1")
+		m := reRRReply.FindStringSubmatch(text)
+		if err != nil || m == nil {
+			return replayPos{}
+		}
+		b, _ := hex.DecodeString(m[1])
+		reply = append(reply, b...)
+	}
+	return newReplayPos(reRRPosition.FindStringSubmatch(string(reply)))
+}
+
+// recordingEnd returns the position at which rr reports the end of trace, just
+// before the recorded exit. It is unknown when the recording was cut off.
+func recordingEnd(ctx context.Context, rrPath, trace string) replayPos {
+	out, err := exec.CommandContext(ctx, rrPath, "dump", trace, "end").Output()
+	if err != nil {
+		return replayPos{}
+	}
+	pos := newReplayPos(reRRExitEvent.FindStringSubmatch(string(out)))
+	if pos.event > 0 {
+		pos.event--
+	}
+	return pos
+}
+
+// atUnreportedEnd reports whether the replay is at the end of the recording
+// although GDB did not say so. Call it holding gatherMu.
+func (s *gdbSession) atUnreportedEnd(ctx context.Context) bool {
+	if s.endPos == (replayPos{}) {
+		s.endPos = recordingEnd(ctx, s.rr.Path, s.rr.Args[len(s.rr.Args)-1])
+	}
+	return s.endPos != replayPos{} && s.replayPosition(ctx) == s.endPos
+}
+
+// atRecordingStart reports whether snap is the start of the recording: it has
+// the registers and flags of the start, and rr does not count it as a later
+// pass. Call it holding gatherMu, once prevFlag is of the same stop.
+func (s *gdbSession) atRecordingStart(ctx context.Context, snap *Snapshot) bool {
 	for _, r := range snap.Registers {
 		if r.Value != s.startRegs[strings.ToLower(r.Name)] {
 			return false
 		}
 	}
-	return s.prevFlag == s.startRegs["eflags"]
+	if s.prevFlag != s.startRegs["eflags"] {
+		return false
+	}
+	// Coming back, rr may count the event that led to the start as still ahead.
+	pos := s.replayPosition(ctx)
+	return pos.ticks == s.startPos.ticks && pos.event <= s.startPos.event
 }
 
 // guardStart makes a backward run stop at the start of the recording. GDB
@@ -461,21 +533,33 @@ func (s *gdbSession) atReplayEnd() bool {
 // step would end the session. It reads the raw *stopped record, because a
 // republished stop reports "refresh". Call it after noteReverseStop, holding
 // gatherMu.
-func (s *gdbSession) noteReplayStop(snap *Snapshot, stoppedLine string, republish bool) {
+func (s *gdbSession) noteReplayStop(ctx context.Context, snap *Snapshot, stoppedLine string, republish bool) {
 	if !s.replay {
 		return
 	}
 	reason, _ := replayStopReason(stoppedLine)
+	interrupted := extractField(stoppedLine, "signal-name") == "0"
+	s.recordMu.Lock()
+	backward, parked, wasAtEnd := s.lastExecReverse, s.atHistoryStart, s.atHistoryEnd
+	s.recordMu.Unlock()
+	// GDB does not always say a reverse command reached the start, so compare
+	// the state too. A typed "run" is back there after what looks like an
+	// interrupt.
+	atStart := (backward || republish || interrupted) && s.atRecordingStart(ctx, snap) || backward && parked
+	// An interrupt that takes effect at the end hides it, and so does a command
+	// that does not move ("rsi 0").
+	atEnd := reason == "replay-end" ||
+		(interrupted || wasAtEnd && snap.Signal == "" && snap.RIP == s.lastRIP) && s.atUnreportedEnd(ctx)
+
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
-	// GDB does not always say a reverse command reached the start, so compare
-	// the state too.
-	atStart := (s.lastExecReverse || republish) && s.atRecordingStart(snap) ||
-		s.lastExecReverse && s.atHistoryStart
-	s.atHistoryEnd = reason == "replay-end"
+	s.atHistoryEnd = atEnd
 	s.atHistoryStart = atStart || reason == "entry"
 	switch {
 	case s.atHistoryEnd:
+		if !republish {
+			snap.StopReason = "replay-end"
+		}
 		s.recordMsg = ErrReplayEnd.Error()
 	case atStart && reason != "entry":
 		snap.Signal = ""

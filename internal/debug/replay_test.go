@@ -75,6 +75,14 @@ func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:4316", <-ready)
 }
 
+func TestReplayPositionPatterns(t *testing.T) {
+	pos := newReplayPos(reRRPosition.FindStringSubmatch("Completed event: 15\nCurrent tick: 1500000000\n"))
+	assert.Equal(t, replayPos{15, 1500000000}, pos)
+	const end = "{\n  real_time:45474.506329 global_time:16, event:`%s' (state:X) tid:2960676, ticks:3\n}\n"
+	assert.Equal(t, replayPos{16, 3}, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "EXIT", 1))))
+	assert.Zero(t, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "SYSCALL: exit", 1))), "a recording that was cut off")
+}
+
 func TestReplayRefusal(t *testing.T) {
 	regs := []string{"rax", "rsp", "eax", "al", "rip", "xmm0", "fs_base", ""}
 	const readOnly, siginfo, end, ok = "read-only", "$_siginfo", "end", ""

@@ -173,6 +173,8 @@ type gdbSession struct {
 	startKnown   chan struct{}
 	startRegs    map[string]uint64 // displayRegOrder names and "eflags"
 	startCond    string            // GDB condition that holds only at the start
+	startPos     replayPos         // of the first instruction; set with startRegs
+	endPos       replayPos         // of the end, once a stop has asked for it; guarded by gatherMu
 	startGuard   string            // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
 	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
@@ -2069,7 +2071,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		s.lastInsnText = currentInsn
 	}
 	s.noteReverseStop(&snap)
-	s.noteReplayStop(&snap, stoppedLine, preserveDelta)
+	s.noteReplayStop(ctx, &snap, stoppedLine, preserveDelta)
 	if !preserveDelta {
 		s.checkRecordCap(ctx)
 	}
