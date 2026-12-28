@@ -77,3 +77,18 @@ func TestBuildPromptCapsReference(t *testing.T) {
 		assert.LessOrEqual(t, strings.Count(line, " | "), 3, line)
 	}
 }
+
+func TestPromptInsnText(t *testing.T) {
+	for src, want := range map[string]string{
+		"movq %xmm0, %rax\nret":                  "movq %xmm0, %rax",
+		"mov rax, 1; ret":                        "mov rax, 1; ret",
+		"nop":                                    "nop",
+		"nop # " + strings.Repeat("x", 300):      "nop # " + strings.Repeat("x", 250),
+		"nop # a" + strings.Repeat("é", 300):     "nop # a" + strings.Repeat("é", 124),
+		"nop #" + strings.Repeat("日", 90) + "\n": "nop #" + strings.Repeat("日", 83),
+	} {
+		got := promptInsnText([]rune(src))
+		assert.Equal(t, want, got)
+		assert.LessOrEqual(t, len(got), promptMaxInsn)
+	}
+}
