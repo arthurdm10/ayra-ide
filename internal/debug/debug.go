@@ -44,7 +44,7 @@ var ErrReplayReadOnly = errors.New("an rr replay is read-only: registers, flags,
 
 // ErrReplayEnd is returned by a forward execution command issued at the end
 // of an rr recording, where running on would end the session.
-var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to record a new run")
+var ErrReplayEnd = errors.New("end of the recording: step backward, or restart to replay it from the start")
 
 // ErrRecordedExit is returned by a forward execution command issued at a
 // recorded program's exit system call. GDB refuses to run it while recording,
