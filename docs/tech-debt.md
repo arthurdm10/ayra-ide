@@ -142,12 +142,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** the lookup sees only the files the workspace tree lists. One in an ignored or linked folder, or past the tree's limits, is missed, and a later file of the same name is scanned instead. `-I` folders in `extra_asm_flags` are not searched. Only assembly extensions are read unless the file is open in a tab. An included tab with unsaved edits is scanned as edited although the assembler read the file on disk.
 - **Upgrade path:** look the files up on disk and in the folders of `extra_asm_flags`, and read them as the build read them.
 
-## A line end always ends a statement
+## Format Document leaves joined lines as written
 
-- **Where:** `internal/lang/outline.go` (`codeLines`, `statements`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
-- **What was done (Milestone 16):** the source features read every `;`-separated statement and skip block comments that span lines, but they start a new statement on each line.
-- **Ceiling:** a GAS or Clang statement that goes on after a block comment with a line end in it (`mov $1, /*`, then `*/ %eax`) is read as two, and so is NASM code continued with `\` (comments and literals continued with it are read whole). A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces.
-- **Upgrade path:** let `statements` join such lines and map columns back to them.
+- **Where:** `internal/lang/outline.go` (`codeLines`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
+- **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on.
+- **Ceiling:** Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. `extractIncbins` gives the first line of a joined statement for a path on a later one; only its offsets are used.
+- **Upgrade path:** format the parts of a joined statement line by line, keeping its comments and `\` in place.
 
 ## Run Through This Line re-runs the program
 
@@ -156,11 +156,11 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** side effects repeat on every press (for example, `write` prints again), and latency includes a build plus a GDB launch.
 - **Upgrade path:** keep the session alive and inject the assembled bytes instead of relaunching.
 
-## Beginner lint is a straight-line heuristic
+## Beginner lint follows one path
 
 - **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`).
-- **What was done (Milestone 13, Task 3):** flags text sections whose last instruction is not an unconditional transfer, and straight-line reads of `rcx`/`r11` after `syscall` before they are overwritten.
-- **Ceiling:** stops at the first label or control transfer, and does not look inside macros or included files.
+- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second goes on after conditional jumps that are not taken, and past labels when the system call is known to return.
+- **Ceiling:** it does not follow a jump to its target, stops at a `call` and at the first jump after a label, and does not look inside macros or included files. Past a label it is silent when the system call number is not a constant set in the same block.
 - **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
 
 ## The Clang constant warning is a heuristic
@@ -168,7 +168,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/lang/clang.go` (`ClangMemoryConstants`), `internal/lang/clang_macro.go`.
 - **What was done (Milestone 16):** a Clang build warns where an Intel-syntax operand uses a constant computed from positions (`len = . - msg`) that Clang reads as an address, or whose minus sign or scale it drops inside `[...]`.
 - **Ceiling:** it appears on build, not while typing. It ignores `.if` conditions, reads a macro that uses itself once and at most 50,000 statements from macros, does not fill in the values of `.irp` and `.irpc` or follow `.altmacro`, skips an operand with a name that needs its double quotes (`"my len"`), and does not see files outside the workspace or found only through `include_paths` or `-I`.
-- **Upgrade path:** compare the assembled operand with the source, or drop the warning if Clang starts treating these constants as numbers.
+- **Upgrade path:** drop the warning if Clang starts treating these constants as numbers (23.1.5 does not). Comparing the assembled operand with the source would still need this scan to tell a constant from an address, and loses the place inside macros.
 
 ## Lesson step and objective IDs are progress keys
 

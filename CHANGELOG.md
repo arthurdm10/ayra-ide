@@ -156,6 +156,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The GDB integration tests pass on GDB 12.1 through 18.1 (Ubuntu 22.04 and 24.04, Debian bookworm and trixie, Alpine 3.19, Fedora 42, Arch), and on programs built with NASM. Breakpoints inside `%include` files need NASM 2.16 or newer; NASM 2.15 writes no line table for them.
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
+- The warning about reading `rcx` or `r11` after `syscall` also covers code after a conditional jump, and after a label when the system call is known to return.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -291,3 +292,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Find References and workspace search results follow a renamed or moved file, and those of a deleted file are removed.
 - A file moved to the path of a deleted one no longer takes over its execution history and coverage marks.
 - **Rename File…** no longer replaces a file that appeared after its dialog closed, and renaming on macOS and Windows no longer replaces a file created at the same moment.
+- Outline, references, rename, completion, signature help, syscall hints and warnings read a statement that continues on the next line, after a block comment or a NASM `\`, as one.
+- The `rcx`/`r11` warning no longer appears after `cl` is written, after `cpuid`, `popcnt` and similar instructions, in the other branch of a conditional, or in included Intel-syntax files that do not state their syntax.
