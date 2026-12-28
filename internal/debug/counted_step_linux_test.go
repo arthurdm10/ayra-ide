@@ -206,3 +206,92 @@ func TestGDBStopDuringCountedStep(t *testing.T) {
 	eng.Stop()
 	waitClosed(t, ch, 5*time.Second)
 }
+
+// stepLog runs loopBody to its end, by single steps when cmd is "", and returns
+// what the breakpoints on its pushfq (line 11) and popfq made GDB report.
+func stepLog(t *testing.T, cmd string, bps func(file string) []Breakpoint) (logged []string, stop Snapshot) {
+	t.Helper()
+	const steps = 14
+	eng, ch, snap := startAsm(t, loopBody)
+	require.NoError(t, eng.SetBreakpoints(bps(snap.File)))
+	collect := func() {
+		t.Helper()
+		for {
+			select {
+			case ev := <-ch:
+				switch ev.Kind {
+				case EventTrace:
+					logged = append(logged, fmt.Sprintf("trace %d %v", ev.Trace.ID, ev.Trace.Values))
+				case EventOutput:
+					for line := range strings.Lines(ev.Text) {
+						if strings.HasPrefix(line, "log ") {
+							logged = append(logged, line)
+						}
+					}
+				case EventStopped:
+					stop = ev.Snapshot
+					return
+				}
+			case <-time.After(10 * time.Second):
+				require.FailNow(t, "no stop")
+			}
+		}
+	}
+	if cmd != "" {
+		require.NoError(t, eng.EvalConsole(cmd))
+		collect()
+	} else {
+		for range steps {
+			require.NoError(t, eng.StepInstruction())
+			collect()
+			if stop.Breakpoint != nil && stop.Breakpoint.LogMessage == "" && stop.Breakpoint.TraceID == 0 {
+				break
+			}
+		}
+	}
+	assert.False(t, trapFlag(t, eng), "the trap flag is set")
+	return logged, stop
+}
+
+func TestGDBCountedStepPrintsAndStopsAsSingleSteps(t *testing.T) {
+	const push, pop = 11, 12
+	for name, bps := range map[string]func(string) []Breakpoint{
+		"log": func(f string) []Breakpoint {
+			return []Breakpoint{
+				{File: f, Line: push, LogMessage: "log push {$rcx:d}"},
+				{File: f, Line: pop, LogMessage: "log pop {$rcx:d}"},
+			}
+		},
+		"trace": func(f string) []Breakpoint {
+			return []Breakpoint{{File: f, Line: push, TraceID: 7, TraceExprs: "$rcx"}}
+		},
+		"skip count": func(f string) []Breakpoint {
+			return []Breakpoint{{File: f, Line: push, IgnoreCount: 5}}
+		},
+		"false condition": func(f string) []Breakpoint {
+			return []Breakpoint{{File: f, Line: push, Condition: "$rcx == 99"}}
+		},
+		"condition true later": func(f string) []Breakpoint {
+			return []Breakpoint{{File: f, Line: push, Condition: "$rcx == 2"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want, wantStop := stepLog(t, "", bps)
+			got, gotStop := stepLog(t, "stepi 14", bps)
+			assert.Equal(t, want, got)
+			assert.Equal(t, wantStop.Line, gotStop.Line)
+			// Each run builds its own copy of the source.
+			require.Equal(t, wantStop.Breakpoint == nil, gotStop.Breakpoint == nil)
+			if wantStop.Breakpoint != nil {
+				assert.Equal(t, wantStop.Breakpoint.Condition, gotStop.Breakpoint.Condition)
+			}
+			if name == "log" || name == "trace" {
+				assert.NotEmpty(t, got)
+			}
+			if name == "condition true later" {
+				assert.NotNil(t, gotStop.Breakpoint)
+			}
+		})
+	}
+}

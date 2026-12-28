@@ -148,6 +148,12 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 			}
 		}
 		run.n = min(run.n, left)
+		if done && stop == "" {
+			// The program ended, or still runs: the event worker reports
+			// what it does next.
+			s.counted.CompareAndSwap(c, nil)
+			return "", false
+		}
 		if !done {
 			stop, err = s.stepBatch(fmt.Sprintf("%s %d", c.mi, run.n))
 		}
