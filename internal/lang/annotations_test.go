@@ -93,5 +93,26 @@ func TestIncludedSourcesVisitsEachFileOnce(t *testing.T) {
 	assert.Equal(t, []IncludedSource{
 		{DocID: "src/a.inc", Text: "%include \"b.inc\"\n%include \"main.asm\"\n"},
 		{DocID: "src/b.inc", Text: "%include \"a.inc\"\n; ASSERT 1\n"},
-	}, idx.IncludedSources("src/main.asm"))
+	}, idx.IncludedSources("src/main.asm", nil))
+}
+
+func TestIncludedSourcesSearchesAsTheBuildDoes(t *testing.T) {
+	const main = "%include \"lib/mid.inc\"\n%include \"only.inc\"\n%include \"both.inc\"\n"
+	idx := BuildWorkspaceIndex(map[string]string{
+		"src/main.asm": main,
+		// No assembler searches the folder of the including file.
+		"lib/mid.inc":    "%include \"who.inc\"\n%include \"beside.inc\"\n",
+		"lib/who.inc":    "; beside the including file\n",
+		"src/who.inc":    "; beside the main source\n",
+		"lib/beside.inc": "; not found by a build\n",
+		"inc/only.inc":   "; through include_paths\n",
+		"both.inc":       "; root\n",
+		"inc/both.inc":   "; include_paths\n",
+	}, nil, "nasm")
+
+	var got []string
+	for _, inc := range idx.IncludedSources("src/main.asm", []string{"inc"}) {
+		got = append(got, inc.DocID)
+	}
+	assert.Equal(t, []string{"lib/mid.inc", "src/who.inc", "inc/only.inc", "both.inc"}, got)
 }

@@ -56,7 +56,7 @@ func RelocateIncludes(files map[string]string, includeDirs []string, assembler s
 	// left for files that only include each other.
 	sources := slices.Sorted(maps.Keys(all))
 	walk := func(main string, visit func(dirs []string, id, target, found string)) {
-		dirs := append([]string{path.Dir(main), "."}, includeDirs...)
+		dirs := buildSearchDirs(main, includeDirs)
 		r.walk(dirs, main, make(map[string]bool), visit)
 	}
 	included := make(map[string]bool)
@@ -262,6 +262,13 @@ func extractIncbins(docID, src, assembler string) []IncludeRef {
 		}
 	}
 	return refs
+}
+
+// buildSearchDirs returns the workspace folders in which the build of main looks
+// for every included file, in order: the folder of main, the root and
+// includeDirs. No assembler looks in the folder of the including file.
+func buildSearchDirs(main string, includeDirs []string) []string {
+	return append([]string{path.Dir(main), "."}, includeDirs...)
 }
 
 // findInclude returns the first path for which exists holds that target names in

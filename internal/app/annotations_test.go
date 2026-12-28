@@ -832,3 +832,39 @@ func TestAnnotationsInIncludedFiles(t *testing.T) {
 	assert.Equal(t, []string{"[assert] FAILED lib.inc line 4: $rax == 1"}, logsWith(ctrl, "[assert] "))
 	assert.Contains(t, ctrl.Snapshot().StatusText, "lib.inc line 4")
 }
+
+func TestAnnotationsInFilesFoundAsTheBuildFindsThem(t *testing.T) {
+	root := t.TempDir()
+	const main = ".include \"lib/mid.inc\"\n.include \"only.inc\"\nnop\n"
+	for name, text := range map[string]string{
+		".ayra.json":   `{"include_paths": ["inc"]}`,
+		"src/main.s":   main,
+		"lib/mid.inc":  ".include \"who.inc\"\n",
+		"lib/who.inc":  "nop # ASSERT $rax == 1\n",
+		"src/who.inc":  "nop # ASSERT $rax == 2\n",
+		"inc/only.inc": "nop # ASSERT $rax == 3\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+	}
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
+	ctrl.OpenFolder(root)
+	waitUntil(t, 2*time.Second, "folder open", func() bool { return ctrl.Snapshot().FileTree != nil })
+	require.NoError(t, ctrl.OpenFile("src/main.s"))
+	ctrl.StartDebug(main, activeTab(ctrl))
+	waitUntil(t, 2*time.Second, "annotations sent", func() bool {
+		_, n := dbg.lastBreakpoints()
+		return n > 0
+	})
+
+	real, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	built, _ := dbg.lastBreakpoints()
+	assert.ElementsMatch(t, []debug.Breakpoint{
+		{File: filepath.Join(real, "src", "who.inc"), Line: 1, Condition: "!($rax == 2)"},
+		{File: filepath.Join(real, "inc", "only.inc"), Line: 1, Condition: "!($rax == 3)"},
+	}, built)
+}

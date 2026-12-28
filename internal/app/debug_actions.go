@@ -244,7 +244,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		var ann sessionAnnotations
 		if annotate {
 			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler),
-				includedSources(idx, plan.DocID, root)...)
+				includedSources(idx, plan.DocID, root, req.IncludePaths)...)
 			c.AppendLog(ann.problems...)
 		}
 
