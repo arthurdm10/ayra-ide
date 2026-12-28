@@ -289,6 +289,41 @@ func BenchmarkCaretMove(b *testing.B) {
 	}
 }
 
+// BenchmarkInsert times a frame that inserts a character or a line at either end
+// of a large source. Unlike editor-typing, it makes all below the edit move.
+func BenchmarkInsert(b *testing.B) {
+	for _, end := range []string{"start", "end"} {
+		for _, kind := range []struct{ name, text string }{{"letter", "x"}, {"line", "\n"}, {"space", " "}} {
+			b.Run(end+"-"+kind.name, func(b *testing.B) {
+				ts := largeEditor(b)
+				ts.focus(ts.shell.editor)
+				at := len(typingLine)
+				if end == "end" {
+					at = ts.shell.editor.Len()
+				}
+				ts.shell.editor.SetCaret(at, at)
+				ts.settle()
+				edit := func(from, to int, text string) {
+					ts.router.Queue(key.EditEvent{Range: key.Range{Start: from, End: to}, Text: text})
+					ts.frame()
+				}
+				size := ts.shell.editor.Len()
+				edit(at, at, kind.text) // the first key after a jump lays out the whole text
+				require.Equal(b, size+1, ts.shell.editor.Len(), "typing does not reach the editor")
+				edit(at, at+1, "")
+				require.Equal(b, size, ts.shell.editor.Len(), "the character is not deleted")
+				b.ReportAllocs()
+				for b.Loop() {
+					edit(at, at, kind.text)
+					b.StopTimer()
+					edit(at, at+1, "")
+					b.StartTimer()
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkShellFirstFrame times what the UI adds to startup: a controller, a
 // shell and its first frame.
 func BenchmarkShellFirstFrame(b *testing.B) {
