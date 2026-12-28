@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,8 @@ const (
 	maxRunTimeoutSec         = 120
 	minTabWidth              = 1
 	maxTabWidth              = 16
+	minAITimeoutSec          = 5
+	maxAITimeoutSec          = 600
 	configAppDirName         = "ayra-ide"
 	configFileName           = "config.json"
 	themesSubdirName         = "themes"
@@ -166,6 +169,30 @@ type DebugConfig struct {
 	Annotations bool `json:"annotations"`
 }
 
+// DefaultAIBaseURL is the local Ollama endpoint, so the default sends nothing
+// off the machine.
+const DefaultAIBaseURL = "http://localhost:11434/v1"
+
+// AI providers accepted in AIConfig.Provider; unknown values normalize to
+// AIProviderHTTP.
+const (
+	AIProviderHTTP   = "http"
+	AIProviderClaude = "claude"
+	AIProviderCodex  = "codex"
+)
+
+// AIConfig holds the opt-in "Explain with AI" preferences. The API key is
+// deliberately absent so it is never written to disk.
+type AIConfig struct {
+	// Enabled is false unless the user turns it on.
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	// BaseURL and Model apply to AIProviderHTTP only.
+	BaseURL    string `json:"base_url"`
+	Model      string `json:"model"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
 // Config is the root persisted user configuration schema for Ayra IDE.
 type Config struct {
 	Version int    `json:"version"`
@@ -183,6 +210,7 @@ type Config struct {
 	Toolchain      ToolchainConfig     `json:"toolchain"`
 	Editor         EditorConfig        `json:"editor"`
 	Debug          DebugConfig         `json:"debug"`
+	AI             AIConfig            `json:"ai"`
 }
 
 // DefaultConfig returns a valid baseline configuration using bundled Go fonts
@@ -215,6 +243,7 @@ func DefaultConfig() Config {
 			SoftTabs: true,
 		},
 		Debug: DebugConfig{ABICheck: true, Annotations: true},
+		AI:    AIConfig{Provider: AIProviderHTTP, BaseURL: DefaultAIBaseURL, TimeoutSec: 120},
 	}
 }
 
@@ -380,7 +409,30 @@ func Normalize(cfg Config) Config {
 	out.Toolchain.RunTimeoutSec = min(max(out.Toolchain.RunTimeoutSec, minRunTimeoutSec), maxRunTimeoutSec)
 	out.Editor.TabWidth = min(max(out.Editor.TabWidth, minTabWidth), maxTabWidth)
 
+	out.AI.BaseURL = normalizeAIBaseURL(out.AI.BaseURL)
+	out.AI.Provider = strings.ToLower(strings.TrimSpace(out.AI.Provider))
+	switch out.AI.Provider {
+	case AIProviderHTTP, AIProviderClaude, AIProviderCodex:
+	default:
+		out.AI.Provider = AIProviderHTTP
+	}
+	out.AI.Model = strings.TrimSpace(out.AI.Model)
+	out.AI.TimeoutSec = min(max(out.AI.TimeoutSec, minAITimeoutSec), maxAITimeoutSec)
+
 	return out
+}
+
+// normalizeAIBaseURL falls back to DefaultAIBaseURL for anything that is not an
+// http(s) URL with a host, or that embeds credentials, which would end up on
+// disk and on screen. A query (where keys also go) or a fragment is rejected
+// too: the request path is appended to the URL.
+func normalizeAIBaseURL(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.ContainsAny(s, "?#") {
+		return DefaultAIBaseURL
+	}
+	return s
 }
 
 // DefaultPaths resolves the standard per-user config.json path and custom
