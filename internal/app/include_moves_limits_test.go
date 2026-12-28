@@ -64,9 +64,21 @@ func TestReadSourcesSaysWhatItLeftOut(t *testing.T) {
 	writeUnder(t, root, "b.s", strings.Repeat("nop\n", 100))
 	writeUnder(t, root, ".git/c.s", "nop\n")
 	writeUnder(t, root, "d.txt", "nop\n")
+	require.NoError(t, os.Symlink("gone", filepath.Join(root, "e.s")))
 
-	files, notes := readSources(context.Background(), root, nil, 16)
+	files, notes := readSources(context.Background(), root, nil, 16, 100)
 	assert.Equal(t, map[string]string{"a.s": "nop\n"}, files)
 	require.Len(t, notes, 1)
 	assert.Contains(t, notes[0], "b.s")
+
+	for i := range 15 {
+		writeUnder(t, root, fmt.Sprintf("big%02d.s", i), strings.Repeat("nop\n", 100))
+	}
+	_, notes = readSources(context.Background(), root, nil, 16, 100)
+	require.Len(t, notes, maxMoveNotes+1)
+	assert.Contains(t, notes[maxMoveNotes], "6 more")
+
+	_, notes = readSources(context.Background(), root, nil, 1<<20, 3)
+	require.Len(t, notes, 1)
+	assert.Contains(t, notes[0], "too many files")
 }

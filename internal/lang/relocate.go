@@ -249,11 +249,12 @@ func ExtractIncbins(docID, src, assembler string) []IncludeRef {
 				}
 				col := st.col + utf8.RuneCountInString(st.code[:m[i]])
 				target := st.code[m[i]:m[i+1]]
+				line, runeCol, _ := ln.at(col)
 				refs = append(refs, IncludeRef{
 					DocID:  docID,
 					Target: target,
-					Line:   ln.num,
-					Col:    col + 1,
+					Line:   line,
+					Col:    runeCol,
 					Start:  ln.start + col,
 					End:    ln.start + col + utf8.RuneCountInString(target),
 				})

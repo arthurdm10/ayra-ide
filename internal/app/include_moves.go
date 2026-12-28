@@ -21,6 +21,13 @@ import (
 // Explorer do not apply: a source past them is built all the same.
 const maxMoveSourceBytes = 64 << 20
 
+// maxMoveEntries bounds the files and folders a move visits to find them, so
+// that renaming in a huge folder does not wait for all of it.
+const maxMoveEntries = 200_000
+
+// maxMoveNotes is how many sources that were not read a move names one by one.
+const maxMoveNotes = 10
+
 // includeSnapshot is what the include lines of a workspace meant before a file
 // or folder was moved.
 type includeSnapshot struct {
@@ -48,23 +55,26 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 		return s
 	}
 	s.flagDirs = flagIncludeDirs(kind, proj.ExtraAsmFlags, s.root)
-	s.files, s.notes = readSources(c.baseCtx, s.root, tabs, maxMoveSourceBytes)
+	s.files, s.notes = readSources(c.baseCtx, s.root, tabs, maxMoveSourceBytes, maxMoveEntries)
 	return s
 }
 
 // readSources returns the assembly sources under root by workspace path, with
 // the open tabs over them, and says what it did not read: at most limit bytes are
-// taken from disk. Folders that a workspace scan leaves out or does not follow
+// taken from disk, and at most entries files and folders are visited. Folders that a workspace scan leaves out or does not follow
 // are left out too.
-func readSources(ctx context.Context, root string, tabs []workspace.Document, limit int) (files map[string]string, notes []string) {
+func readSources(ctx context.Context, root string, tabs []workspace.Document, limit, entries int) (files map[string]string, notes []string) {
 	files = make(map[string]string, len(tabs))
 	for _, tab := range tabs {
 		if isAsmSourcePath(tab.ID) || isScratchID(tab.ID) {
 			files[tab.ID] = tab.Content
 		}
 	}
+	unread := 0
 	missed := func(id string, err error) {
-		notes = append(notes, fmt.Sprintf("[include] %s was not checked for include lines: %v", id, err))
+		if unread++; unread <= maxMoveNotes {
+			notes = append(notes, fmt.Sprintf("[include] %s was not checked for include lines: %v", id, err))
+		}
 	}
 	osRoot, err := os.OpenRoot(root)
 	if err != nil {
@@ -75,8 +85,12 @@ func readSources(ctx context.Context, root string, tabs []workspace.Document, li
 
 	full := errors.New("too many bytes of source to read")
 	_ = fs.WalkDir(osRoot.FS(), ".", func(id string, d fs.DirEntry, err error) error {
+		entries--
 		switch {
 		case ctx.Err() != nil:
+			return fs.SkipAll
+		case entries < 0:
+			notes = append(notes, "[include] too many files to look through; some sources were not checked for include lines")
 			return fs.SkipAll
 		case err != nil:
 			missed(id, err)
@@ -95,11 +109,14 @@ func readSources(ctx context.Context, root string, tabs []workspace.Document, li
 		// Not for a FIFO, which would block, nor for a link to a folder. A link
 		// that leaves root fails here.
 		st, err := osRoot.Stat(id)
-		if err != nil {
+		switch {
+		// A broken link or one out of root, which the tree leaves out too.
+		case err != nil && d.Type()&fs.ModeSymlink != 0:
+			return nil
+		case err != nil:
 			missed(id, err)
 			return nil
-		}
-		if !st.Mode().IsRegular() {
+		case !st.Mode().IsRegular():
 			return nil
 		}
 		if st.Size() > int64(limit) {
@@ -117,6 +134,9 @@ func readSources(ctx context.Context, root string, tabs []workspace.Document, li
 		}
 		return nil
 	})
+	if unread > maxMoveNotes {
+		notes = append(notes, fmt.Sprintf("[include] %d more sources were not checked", unread-maxMoveNotes))
+	}
 	return files, notes
 }
 
@@ -164,7 +184,7 @@ func unrewritable(s includeSnapshot, moved func(string) string, after func(strin
 			}
 		}
 		for _, d := range lang.UnnamedDirectives(id, src, s.assembler) {
-			logs = append(logs, fmt.Sprintf("[include] %s:%d: could not be checked, the file name has an escape or is built by a macro: %s", moved(id), d.Line, d.Text))
+			logs = append(logs, fmt.Sprintf("[include] %s:%d: could not be checked, the file name cannot be read from the line: %s", moved(id), d.Line, d.Text))
 		}
 	}
 	return logs

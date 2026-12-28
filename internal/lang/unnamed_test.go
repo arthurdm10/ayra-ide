@@ -4,9 +4,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
+
+func TestExtractIncbinsLineOfAJoinedStatement(t *testing.T) {
+	t.Parallel()
+	refs := lang.ExtractIncbins("main.s", "/* a\n*/ .incbin \"b\"\n", "gas")
+	require.Len(t, refs, 1)
+	assert.Equal(t, 2, refs[0].Line)
+}
 
 func TestUnnamedDirectives(t *testing.T) {
 	t.Parallel()
