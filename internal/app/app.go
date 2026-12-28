@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/ai"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -218,6 +219,12 @@ type StateSnapshot struct {
 
 	// Themes is what the Settings theme list offers.
 	Themes ThemeList
+
+	// Explain is the Explain with AI dialog, nil while it is closed. Immutable.
+	Explain *ExplainState
+	// AILock is what turned AI Explain off, such as "the AYRA_AI environment
+	// variable", or "".
+	AILock string
 }
 
 // Controller coordinates headless IDE runtime state, configuration updates,
@@ -401,6 +408,13 @@ type Controller struct {
 	themeImport themeImport
 	themeList   themeList
 	activeTheme activeTheme
+
+	// Explain with AI state.
+	aiPolicy      ai.Policy
+	explain       *ExplainState // replaced, never modified, so snapshots share it
+	explainReq    explainRequest
+	explainGen    uint64             // +1 whenever the dialog closes or restarts
+	explainCancel context.CancelFunc // cancels the last request; nil before one
 
 	wg sync.WaitGroup
 }
@@ -686,6 +700,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Analysis:        c.an.view,
 		ThemeImport:     c.themeImport.state,
 		Themes:          c.themeList.state,
+		Explain:         c.explain,
+		AILock:          c.aiLockLocked(project),
 	}
 }
 

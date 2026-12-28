@@ -95,3 +95,17 @@ func TestAnalyzeSyscallsFindsConstantsDefinedLater(t *testing.T) {
 	assert.Equal(t, 60, hints[0].Spec.Number)
 	assert.Equal(t, 0, hints[1].Spec.Number)
 }
+
+func TestAnalyzeSyscallsForgetsRAXAtEveryConditionalJumpSpelling(t *testing.T) {
+	t.Parallel()
+
+	for _, jump := range []string{"jc", "jnbe", "jnle", "jna"} {
+		src := "mov eax, 60\n" + jump + " done\nsyscall\ndone:\n"
+		for _, hint := range lang.AnalyzeSyscalls(src, lang.SyntaxIntel, "nasm") {
+			assert.NotEqual(t, 60, hint.Spec.Number, jump)
+		}
+	}
+	hints := lang.AnalyzeSyscalls("mov eax, 60\nsyscall\n", lang.SyntaxIntel, "nasm")
+	require.Len(t, hints, 1)
+	assert.Equal(t, 60, hints[0].Spec.Number)
+}

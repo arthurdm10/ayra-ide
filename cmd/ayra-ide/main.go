@@ -10,10 +10,13 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/ai"
 	ideapp "github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -30,6 +33,7 @@ import (
 )
 
 func main() {
+	policy := takeAIPolicy() // first: nothing may start a process before it
 	deps := headless.Deps{Backends: toolchain.NewLinuxBackends(), Engine: debug.NewGDBEngine()}
 	code, handled, initialPath := runCLI(os.Args[1:], deps, os.Stdout, os.Stderr)
 	if handled {
@@ -43,12 +47,45 @@ func main() {
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)
-		if err := run(win, initialPath, deps); err != nil {
+		if err := run(win, initialPath, deps, policy); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
 	}()
 	gioapp.Main()
+}
+
+// takeAIPolicy reads the AI Explain policy and removes the API key from the
+// environment, so that no assembler, debugger or program of the user inherits it.
+func takeAIPolicy() ai.Policy {
+	policy := ai.EnvPolicy(os.Getenv)
+	_ = os.Unsetenv("AYRA_AI_API_KEY") // fails only for an invalid name
+	return policy
+}
+
+// closeOnSignal runs closeIDE on the first SIGINT, SIGHUP or SIGTERM and exits with 128
+// plus the signal's number. Without it an AI CLI would live on: it has its own
+// process group, which the terminal's Ctrl-C does not reach. A second signal
+// ends the process at once.
+func closeOnSignal(closeIDE func(), exit func(code int)) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM)
+	// A script's background job ignores Ctrl-C, and nohup the closed terminal.
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(sigs, sig)
+		}
+	}
+	go func() {
+		sig := <-sigs
+		signal.Stop(sigs)
+		closeIDE()
+		code := 128
+		if s, ok := sig.(syscall.Signal); ok {
+			code += int(s)
+		}
+		exit(code)
+	}()
 }
 
 // runDoctor prints one line per toolchain binary and returns the process exit
@@ -79,7 +116,7 @@ func runDoctor(w io.Writer) int {
 	return code
 }
 
-func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
+func run(win *gioapp.Window, initialPath string, deps headless.Deps, policy ai.Policy) error {
 	cfgPath, themesDir, pathErr := config.DefaultPaths()
 
 	cfg := config.DefaultConfig()
@@ -108,6 +145,8 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		redraw.Request,
 	)
 	defer ctrl.Close()
+	closeOnSignal(ctrl.Close, os.Exit)
+	ctrl.SetAIPolicy(policy)
 	ctrl.EnableBuildAnalysis()
 	ctrl.SetVSCodeEditors(config.DefaultVSCodeEditors())
 

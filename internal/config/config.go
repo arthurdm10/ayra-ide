@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,8 @@ const (
 	maxRunTimeoutSec         = 120
 	minTabWidth              = 1
 	maxTabWidth              = 16
+	minAITimeoutSec          = 5
+	maxAITimeoutSec          = 600
 	configAppDirName         = "ayra-ide"
 	configFileName           = "config.json"
 	themesSubdirName         = "themes"
@@ -65,9 +68,10 @@ const (
 	SectionStack     FontSection = "stack"
 	SectionMemory    FontSection = "memory"
 	SectionConsole   FontSection = "console"
+	SectionExplain   FontSection = "explain"
 )
 
-// AllFontSections returns all 7 supported typography sections in display order.
+// AllFontSections returns all 8 supported typography sections in display order.
 // A fresh slice is returned on each call so callers cannot mutate package state.
 func AllFontSections() []FontSection {
 	return []FontSection{
@@ -78,6 +82,7 @@ func AllFontSections() []FontSection {
 		SectionStack,
 		SectionMemory,
 		SectionConsole,
+		SectionExplain,
 	}
 }
 
@@ -98,6 +103,8 @@ func (s FontSection) Label() string {
 		return "Memory / Hex"
 	case SectionConsole:
 		return "Console & Logs"
+	case SectionExplain:
+		return "AI Explain"
 	default:
 		return string(s)
 	}
@@ -116,7 +123,7 @@ type FontConfig struct {
 	LineHeight float32 `json:"line_height"`
 }
 
-// FontsConfig groups independent typography settings for all 7 IDE regions.
+// FontsConfig groups independent typography settings for all 8 IDE regions.
 type FontsConfig struct {
 	Menu      FontConfig `json:"menu"`
 	Workspace FontConfig `json:"workspace"`
@@ -125,6 +132,7 @@ type FontsConfig struct {
 	Stack     FontConfig `json:"stack"`
 	Memory    FontConfig `json:"memory"`
 	Console   FontConfig `json:"console"`
+	Explain   FontConfig `json:"explain"`
 }
 
 // AccessibilityConfig holds global scaling, focus-indicator, and contrast preferences.
@@ -166,6 +174,30 @@ type DebugConfig struct {
 	Annotations bool `json:"annotations"`
 }
 
+// DefaultAIBaseURL is the local Ollama endpoint, so the default sends nothing
+// off the machine.
+const DefaultAIBaseURL = "http://localhost:11434/v1"
+
+// AI providers accepted in AIConfig.Provider; unknown values normalize to
+// AIProviderHTTP.
+const (
+	AIProviderHTTP   = "http"
+	AIProviderClaude = "claude"
+	AIProviderCodex  = "codex"
+)
+
+// AIConfig holds the opt-in "Explain with AI" preferences. The API key is
+// deliberately absent so it is never written to disk.
+type AIConfig struct {
+	// Enabled is false unless the user turns it on.
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	// BaseURL and Model apply to AIProviderHTTP only.
+	BaseURL    string `json:"base_url"`
+	Model      string `json:"model"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
 // Config is the root persisted user configuration schema for Ayra IDE.
 type Config struct {
 	Version int    `json:"version"`
@@ -183,6 +215,7 @@ type Config struct {
 	Toolchain      ToolchainConfig     `json:"toolchain"`
 	Editor         EditorConfig        `json:"editor"`
 	Debug          DebugConfig         `json:"debug"`
+	AI             AIConfig            `json:"ai"`
 }
 
 // DefaultConfig returns a valid baseline configuration using bundled Go fonts
@@ -205,6 +238,7 @@ func DefaultConfig() Config {
 			Stack:     FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
 			Memory:    FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
 			Console:   FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.35},
+			Explain:   FontConfig{Family: "Go Mono", Size: 13.0, LineHeight: 1.45},
 		},
 		Toolchain: ToolchainConfig{
 			DefaultAssembler: defaultAssembler,
@@ -215,6 +249,7 @@ func DefaultConfig() Config {
 			SoftTabs: true,
 		},
 		Debug: DebugConfig{ABICheck: true, Annotations: true},
+		AI:    AIConfig{Provider: AIProviderHTTP, BaseURL: DefaultAIBaseURL, TimeoutSec: 120},
 	}
 }
 
@@ -275,6 +310,8 @@ func (c Config) FontFor(sec FontSection) FontConfig {
 		return c.Fonts.Memory
 	case SectionConsole:
 		return c.Fonts.Console
+	case SectionExplain:
+		return c.Fonts.Explain
 	default:
 		return c.Fonts.Editor
 	}
@@ -297,6 +334,8 @@ func (c *Config) SetFont(sec FontSection, fc FontConfig) {
 		c.Fonts.Memory = fc
 	case SectionConsole:
 		c.Fonts.Console = fc
+	case SectionExplain:
+		c.Fonts.Explain = fc
 	}
 }
 
@@ -380,7 +419,30 @@ func Normalize(cfg Config) Config {
 	out.Toolchain.RunTimeoutSec = min(max(out.Toolchain.RunTimeoutSec, minRunTimeoutSec), maxRunTimeoutSec)
 	out.Editor.TabWidth = min(max(out.Editor.TabWidth, minTabWidth), maxTabWidth)
 
+	out.AI.BaseURL = normalizeAIBaseURL(out.AI.BaseURL)
+	out.AI.Provider = strings.ToLower(strings.TrimSpace(out.AI.Provider))
+	switch out.AI.Provider {
+	case AIProviderHTTP, AIProviderClaude, AIProviderCodex:
+	default:
+		out.AI.Provider = AIProviderHTTP
+	}
+	out.AI.Model = strings.TrimSpace(out.AI.Model)
+	out.AI.TimeoutSec = min(max(out.AI.TimeoutSec, minAITimeoutSec), maxAITimeoutSec)
+
 	return out
+}
+
+// normalizeAIBaseURL falls back to DefaultAIBaseURL for anything that is not an
+// http(s) URL with a host, or that embeds credentials, which would end up on
+// disk and on screen. A query (where keys also go) or a fragment is rejected
+// too: the request path is appended to the URL.
+func normalizeAIBaseURL(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.ContainsAny(s, "?#") {
+		return DefaultAIBaseURL
+	}
+	return s
 }
 
 // DefaultPaths resolves the standard per-user config.json path and custom

@@ -38,6 +38,7 @@ ayra-ide/
 │   └── ayra-ide/
 │       └── main.go                 # CLI flags, config load, manual DI wiring, Gio app.Main()
 ├── internal/
+│   ├── ai/                         # Opt-in Explain with AI: HTTP client, AI CLI runner, prompt, answer cross-check
 │   ├── config/                     # User settings, themes, per-section fonts, accessibility config
 │   │   ├── config.go               # Config schema, defaults, atomic JSON load/save
 │   │   ├── theme.go                # Built-in palettes, custom theme JSON loader, override merger
@@ -110,7 +111,7 @@ ayra-ide/
 ```
 
 ### Package Dependency Rules
-1. **Headless core (`config`, `workspace`, `lang`, `toolchain`, `debug`, `pty`, `app`, `tutorial`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
+1. **Headless core (`ai`, `config`, `workspace`, `lang`, `toolchain`, `debug`, `pty`, `app`, `tutorial`, `headless`)** MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`lang` emits neutral `Token{Start, End, Kind}` values mapped to `gvcode` tokens in `ui/panels/editor.go`.)
 2. **`internal/app`** imports only the headless core packages and accepts an `invalidate func()` callback so it stays testable without a Gio window.
 3. **`internal/ui/...`** imports `internal/app`, `internal/config`, and domain value types (`lang`, `toolchain`, `debug`, `workspace`), never executing shell commands or file I/O directly.
 4. **`cmd/ayra-ide/main.go`** performs all constructor wiring manually (no DI framework).

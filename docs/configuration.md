@@ -65,6 +65,11 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` and `keybindin
       "family": "Go Mono",
       "size": 12,
       "line_height": 1.35
+    },
+    "explain": {
+      "family": "Go Mono",
+      "size": 13,
+      "line_height": 1.45
     }
   },
   "toolchain": {
@@ -79,6 +84,13 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` and `keybindin
   "debug": {
     "abi_check": true,
     "annotations": true
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "http",
+    "base_url": "http://localhost:11434/v1",
+    "model": "",
+    "timeout_sec": 120
   }
 }
 ```
@@ -91,7 +103,7 @@ Top-level theme keys:
 
 ## Per-Section Typography (`fonts`)
 
-Each of the 7 IDE regions has independent typography settings under `fonts.<section>`:
+Each of the 8 IDE regions has independent typography settings under `fonts.<section>`:
 
 | Section Key | Settings Label | Default `family` | Default `size` (sp) | Default `line_height` | Fallback Family |
 | --- | --- | --- | --- | --- | --- |
@@ -102,6 +114,7 @@ Each of the 7 IDE regions has independent typography settings under `fonts.<sect
 | `stack` | Stack Panel | `Go Mono` | `12.0` | `1.30` | `Go Mono` |
 | `memory` | Memory / Hex | `Go Mono` | `12.0` | `1.30` | `Go Mono` |
 | `console` | Console & Logs | `Go Mono` | `12.0` | `1.35` | `Go Mono` |
+| `explain` | AI Explain | `Go Mono` | `13.0` | `1.45` | `Go Mono` |
 
 ### Fields & Clamping Bounds
 
@@ -125,7 +138,7 @@ line_height_sp = effective_size * section.line_height
 * **Bundled fonts:** `Go` (proportional sans) and `Go Mono` (monospace) are embedded in the binary and ready immediately at startup.
 * **Linux discovery:** On startup, Ayra IDE runs `fc-list --format=%{family}\t%{file}\n` asynchronously off the UI thread with a 4-second timeout and indexes `.ttf`, `.otf`, and `.ttc` files.
 * **Lazy loading & limits:** External font families are parsed from disk only when selected by at least one section. Non-regular files and files larger than `32 MiB` are skipped.
-* **Fallback behavior:** If a configured family is unavailable or fails to parse (or before `fc-list` finishes), the section renders with its built-in fallback (`Go` for `menu` and `workspace`; `Go Mono` for `editor`, `registers`, `stack`, `memory`, and `console`) and records a non-fatal warning.
+* **Fallback behavior:** If a configured family is unavailable or fails to parse (or before `fc-list` finishes), the section renders with its built-in fallback (`Go` for `menu` and `workspace`; `Go Mono` for `editor`, `registers`, `stack`, `memory`, `console`, and `explain`) and records a non-fatal warning.
 
 ## Keymap (`keymap_preset`)
 
@@ -178,7 +191,7 @@ The tabs on the left are **Appearance** (theme, accessibility and scale), **Colo
 * **Reduce Motion & Dim Unfocused:** Toggle `reduce_motion` and `dim_unfocused`.
 * **Scale & Focus Ring:** Adjust `ui_scale` in `±0.1` steps and `focus_ring_width_dp` in `±1 dp` steps.
 * **Color Overrides:** Choose any of the 29 palette tokens by name ([theming.md](theming.md) maps names to token keys), edit `#RRGGBB` / `#RRGGBBAA` hex values, apply overrides, or reset an individual token.
-* **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 7 sections.
+* **Per-Section Fonts:** Choose a discovered font family and adjust font `size` in `±0.5 sp` steps for each of the 8 sections.
 * **Keybindings:** Choose the keymap preset, search the commands and change their shortcuts.
 * **Reset Defaults:** Restores the entire configuration, custom shortcuts included, to `DefaultConfig()`.
 
@@ -227,12 +240,26 @@ The selected assembler decides where quotes end, whatever the file extension: wi
 | `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the ABI warning banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
 | `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file and the files it includes to debug sessions. See [Debugging](debugging.md#source-annotations). |
 
+### `ai`
+
+Opt-in "Explain with AI", off by default. See [AI Explain](ai-explain.md).
+
+| Key | Type | Default | Bounds | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | `bool` | `false` | `true` / `false` | Turns AI Explain on. |
+| `provider` | `string` | `"http"` | `"http"`, `"claude"`, `"codex"` | `"http"` calls an OpenAI-compatible endpoint; `"claude"` and `"codex"` run that CLI. Unknown values become `"http"`. |
+| `base_url` | `string` | `"http://localhost:11434/v1"` | `http` or `https` URL with a host, no `user:password@`, query or fragment | Endpoint for `"http"`. A trailing `/` is removed; an invalid value becomes the default. |
+| `model` | `string` | `""` | | Model for `"http"`; the CLIs use their own default. |
+| `timeout_sec` | `int` | `120` | `5` to `600` | Time limit for one request, in seconds. |
+
+The API key is read from the `AYRA_AI_API_KEY` environment variable and is never stored in `config.json`.
+
 ## Project Configuration (`.ayra.json`)
 
 An optional `.ayra.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
 
 * **Optional by default:** If `.ayra.json` is absent, Ayra IDE uses built-in defaults and logs no warning.
-* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON or a value of the wrong type logs a warning to the Console panel, and the folder opens with defaults. A `.ayra.json` that is too large, is not a regular file or links outside the folder keeps the folder from opening; the Console says why.
+* **Safe loading:** Opened through an `os.Root` handle with a regular-file check and a `1 MiB` size cap. Malformed JSON or a value of the wrong type logs a warning to the Console panel, and the folder opens with defaults. An unknown key logs a warning that names it, and the other keys still apply. A `.ayra.json` that is too large, is not a regular file or links outside the folder keeps the folder from opening; the Console says why.
 * **Applying changes:** Saving `.ayra.json` does not apply it. Run **Refresh Workspace** (Command Palette or Explorer) to reload it. A changed `assembler` applies only when the folder is opened again.
 
 ### Example `.ayra.json`
@@ -264,6 +291,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
+| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. A `.ayra.json` that cannot be read or parsed also turns it off, and so does a key that differs only in case, `_` or `-` (such as `disableAI`), unless its value is `false`. See [AI Explain](ai-explain.md). |
 
 ### Testcase Layout
 

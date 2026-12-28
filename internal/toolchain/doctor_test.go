@@ -2,6 +2,9 @@ package toolchain
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +25,25 @@ func TestCheckToolFound(t *testing.T) {
 	require.True(t, strings.HasPrefix(st.Version, "go version"), "got %+v, want Version starting with %q", st, "go version")
 }
 
+func TestCheckToolRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "bin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "claude"), []byte("#!/bin/sh\necho 1.0\n"), 0o755))
+	t.Chdir(dir)
+	t.Setenv("PATH", "bin")
+
+	st := checkTool(t.Context(), "claude", "--version")
+	require.ErrorIs(t, st.Err, exec.ErrDot)
+	assert.NotEmpty(t, st.Path, "reported as found but broken, not as missing")
+
+	t.Setenv("GODEBUG", "execerrdot=0")
+	st = checkTool(t.Context(), "claude", "--version")
+	require.NoError(t, st.Err)
+	assert.Equal(t, filepath.Join(dir, "bin", "claude"), st.Path)
+}
+
 func TestDoctorOrder(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // the order needs no tool, and a test must not start an AI CLI
 	var names, optional []string
 	for _, st := range Doctor(context.Background()) {
 		names = append(names, st.Name)
@@ -30,9 +51,9 @@ func TestDoctorOrder(t *testing.T) {
 			optional = append(optional, st.Name)
 		}
 	}
-	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr"}
+	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr", "claude", "codex"}
 	require.True(t, slices.Equal(names, want), "names = %v, want %v", names, want)
-	require.Equal(t, []string{"clang", "rr"}, optional, "optional = %v, want clang and rr", optional)
+	require.Equal(t, []string{"clang", "rr", "claude", "codex"}, optional, "optional = %v, want clang, rr, claude and codex", optional)
 }
 
 func TestStatusWord(t *testing.T) {

@@ -52,6 +52,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Import VS Code Theme… | `settings.importVSCodeTheme` |
 | `F12` | `Ctrl+B` | Go to Definition | `nav.gotoDefinition` |
 | `Shift+F12` | `Alt+F7` | Find References | `nav.findReferences` |
+| — | — | Explain with AI… | `ai.explain` |
 | `Ctrl+F` | `Ctrl+F` | Find in File | `edit.find` |
 | `Ctrl+H` | `Ctrl+R` | Replace in File | `edit.replace` |
 | `Ctrl+Shift+F` | `Ctrl+Shift+F` | Search in Workspace | `search.workspace` |

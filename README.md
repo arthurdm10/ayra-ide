@@ -12,16 +12,16 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 * **Lightweight & Native:** Single native Go binary with GPU-accelerated rendering via Gio (`gioui.org`).
 * **Accessible & Customizable:**
   * Live theme switching across 6 built-in presets (dark, light, color-vision-safe, and high-contrast), custom JSON themes, and per-token color overrides.
-  * Independent font family, size, and line-height settings for all 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), global UI scaling, and configurable focus rings.
+  * Independent font family, size, and line-height settings for all 8 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`, `explain`), global UI scaling, and configurable focus rings.
 * **Cross-Platform Seams:** Linux x86-64 (ELF64, GAS/NASM/Clang + GDB/MI3) first, with backend interfaces in `internal/toolchain` and `internal/debug` decoupled from `internal/ui`.
 
 ---
 
 ## Current Status
 
-Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is complete except 11 (AI "Explain") and 12 (Windows and macOS). What they deliver:
+Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is complete except 12 (Windows and macOS). What they deliver:
 
-* **Modular Architecture:** Entry point at `cmd/ayra-ide/` with a pure-Go headless core (`internal/{config,workspace,lang,toolchain,debug,pty,filedialog,app,tutorial,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
+* **Modular Architecture:** Entry point at `cmd/ayra-ide/` with a pure-Go headless core (`internal/{ai,config,workspace,lang,toolchain,debug,pty,filedialog,app,tutorial,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with Open Folder / Open File / New File / Save As through the system's file dialog, a right-click menu and drag and drop to create, rename, move and trash files and folders and duplicate files, multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.ayra.json` project config, and 6 starter templates. See [Configuration Reference](docs/configuration.md).
 * **Resizable Splits & Syntax-Flavor Indicator:** Draggable horizontal and vertical split panes across Explorer, Editor, Inspector, and Console, plus a persistent Intel / AT&T syntax-flavor indicator in the toolbar and status bar.
 * **Themes, Typography & Accessibility:** 6 built-in themes (`tokyo-night`, `gruvbox-dark`, `paper-light`, `cvd-safe-dark`, `high-contrast-dark`, `high-contrast-light`), custom JSON themes, VS Code theme import, per-token overrides, independent fonts for all 7 IDE sections with async `fc-list` discovery, and a live Settings modal (`Ctrl+,`, `Escape` to close).
@@ -41,6 +41,7 @@ Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-miles
 * **Binary Analysis (Milestone 14):** static disassembly of a build or any ELF file, with symbols, strings, cross-references, search, a control-flow graph and debugging of the opened binary. See [Binary Analysis](docs/binary-analysis.md).
 * **Trace Table (Milestone 15):** pick a line and see registers, flags and memory each time it runs, one row per pass. See [Debugging](docs/debugging.md#trace-table).
 * **Clang (Milestone 16):** a third assembler for GAS-syntax sources. See [Configuration Reference](docs/configuration.md#ide-owned-build-defaults--starter-templates).
+* **Explain with AI (opt-in, Milestone 11):** ask a local or hosted model, Claude Code or Codex to explain selected lines, after a preview of exactly what is sent. Off by default. See [AI Explain](docs/ai-explain.md).
 * **Interactive Tutorials & Learner Tools (Milestones 13 and 17–24):** the **Learn** Explorer tab runs 59 embedded lessons, each for GAS and for NASM, in nine packs (**First steps**, **Numbers and bits**, **Memory and data**, **Functions and the stack**, **Talking to Linux**, **Reading compiled code**, **Floating point and SIMD**, **Find the bug** and **Systems and a capstone**) checked against real builds, tests and debugger stops (with live predictions, line highlights and panel callouts), alongside **Run Through This Line** (`Ctrl+Enter`), the scratchpad template, and two beginner-mistake build warnings. See [Tutorials](docs/tutorials.md).
 
 ### Accessibility Scope
@@ -49,7 +50,7 @@ Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-
 
 ### Planned Next
 
-Milestones 11 (opt-in AI "Explain") and 12 (Windows and macOS backends) remain. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Milestone 12 (Windows and macOS backends) remains. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 
@@ -140,6 +141,7 @@ These run without a window or display server. Flags and formats are in [Command 
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.ayra.json` project config, starter templates, and session persistence.
+* [AI Explain](docs/ai-explain.md) — providers, what is sent, the preview, and the locks.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Credits](docs/credits.md) — every source behind the lessons.
 * [Changelog](CHANGELOG.md) — user-visible changes.

@@ -30,6 +30,7 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 		SectionStack,
 		SectionMemory,
 		SectionConsole,
+		SectionExplain,
 	}
 	require.True(t, slices.Equal(sections, wantSections), "AllFontSections() = %v, want %v", sections, wantSections)
 
@@ -401,4 +402,64 @@ func TestCloneCopiesKeybindings(t *testing.T) {
 	clone := cfg.Clone()
 	clone.Keybindings["run.run"] = "Ctrl+K"
 	assert.Equal(t, "Ctrl+J", cfg.Keybindings["run.run"], "editing a clone changed the original")
+}
+
+func TestDefaultConfigAIOff(t *testing.T) {
+	assert.Equal(t, AIConfig{Provider: AIProviderHTTP, BaseURL: DefaultAIBaseURL, TimeoutSec: 120}, DefaultConfig().AI)
+}
+
+func TestNormalizeAI(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{" http://localhost:1234/v1/ ", "http://localhost:1234/v1"},
+		{"https://api.example.com/v1", "https://api.example.com/v1"},
+		{"", DefaultAIBaseURL},
+		{"ftp://host/v1", DefaultAIBaseURL},
+		{"http://user:pw@host/v1", DefaultAIBaseURL}, // no credentials on disk or on screen
+		{"http:///v1", DefaultAIBaseURL},
+		{"not a url", DefaultAIBaseURL},
+		{"https://host/v1?api_key=k", DefaultAIBaseURL},
+		{"https://host/v1?", DefaultAIBaseURL},
+		{"https://host/v1#x", DefaultAIBaseURL},
+	} {
+		cfg := DefaultConfig()
+		cfg.AI.BaseURL = tc.in
+		assert.Equal(t, tc.want, Normalize(cfg).AI.BaseURL, "BaseURL %q", tc.in)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"", AIProviderHTTP},
+		{" Claude ", AIProviderClaude},
+		{"codex", AIProviderCodex},
+		{"/bin/sh", AIProviderHTTP},
+	} {
+		cfg := DefaultConfig()
+		cfg.AI.Provider = tc.in
+		assert.Equal(t, tc.want, Normalize(cfg).AI.Provider, "Provider %q", tc.in)
+	}
+	cfg := DefaultConfig()
+	cfg.AI.Model, cfg.AI.TimeoutSec = "  llama3.2 ", 0
+	got := Normalize(cfg).AI
+	assert.Equal(t, "llama3.2", got.Model)
+	assert.Equal(t, 5, got.TimeoutSec)
+	cfg.AI.TimeoutSec = 9999
+	assert.Equal(t, 600, Normalize(cfg).AI.TimeoutSec)
+}
+
+// A config.json written before this milestone has no "ai" key.
+func TestLoadWithoutAIKeyKeepsItOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"theme":"tokyo-night"}`), 0o600))
+	cfg, _, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultConfig().AI, cfg.AI)
+}
+
+// A config.json written before the AI Explain font existed keeps its own fonts
+// and gets the default for the new section.
+func TestLoadWithoutExplainFont(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"fonts":{"console":{"family":"Go","size":20,"line_height":1.5}}}`), 0o600))
+	cfg, _, err := Load(path)
+	require.NoError(t, err)
+	assert.InDelta(t, 20, cfg.Fonts.Console.Size, 0)
+	assert.Equal(t, DefaultConfig().Fonts.Explain, cfg.Fonts.Explain)
 }

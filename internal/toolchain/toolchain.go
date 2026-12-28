@@ -215,9 +215,7 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
-	cmd.WaitDelay = runWaitDelay
-	cmd.Cancel = func() error { return killProcessGroup(cmd) }
-	ownProcessGroup(cmd)
+	kill := KillGroupOnCancel(cmd)
 	if err := setup(cmd); err != nil {
 		return nil, fmt.Errorf("exec binary: %w", err)
 	}
@@ -230,9 +228,7 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 		err = cmd.Wait()
 	}
 	res := &RunResult{Duration: time.Since(start)}
-	if cmd.Process != nil {
-		_ = killProcessGroup(cmd) // children the program left running
-	}
+	kill() // children the program left running
 	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
 		err = nil // the program exited 0; only a child still held its output open
 	}

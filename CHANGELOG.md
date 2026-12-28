@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
+- **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
 - Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
 - `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
@@ -139,6 +141,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- An unknown key in `.ayra.json` logs a Console warning that names it.
+- An instruction name used as a symbol in an operand, such as `call wait`, is no longer highlighted as an instruction, and **Rename Symbol** accepts instruction names in GAS sources.
 - Typing in large source files is about ten times as fast at 50,000 lines, and adding or removing a line there no longer takes over half a second. Nor does the first key after a jump past line 10,000 or after the editor's width changed. The editor no longer copies the whole text on every frame.
 - The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
 - A `~` before machine-code bytes marks them as older than the text.
@@ -190,7 +194,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- **Ctrl-C** in the terminal the IDE was started from, closing that terminal, and `SIGTERM` now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
+- **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
+- Hover no longer says that ordinary instructions such as `setz`, `cmovz` or `andn` need APX.
+- `lock`, `pause`, `int3`, `sysretq` and every condition-code spelling are recognized, and `int 3` at the end of a program warns like `int3`.
+- AT&T `movq` between general registers is described as MOV, and the documentation link for `int` and `int3` works again.
 - Includes that cannot be scanned for annotations are named in the Console instead of being skipped silently.
 - A `LOG` on the instruction where a debug session first stops is printed, once.
 - Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.

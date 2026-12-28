@@ -50,6 +50,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** only the last rename can be undone as a whole, and it cannot be redone as a whole. The histories of hidden tabs are kept for the last 16 shown and 1,000,000 characters in total (about 280 bytes each, mostly laid-out text). Save As and renaming a file start a new history. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; retrying succeeds.
 - **Upgrade path:** let gvcode hand over the history of a text without its layout, so that more can be kept; a list of workspace edits in `internal/app` if more than one rename has to be undone.
 
+## A rename misses calls between overloaded NASM macros
+
+- **Where:** `instructionsNamed` in `internal/lang/index.go`.
+- **What was done (Milestone 11):** NASM does not expand a macro inside its own body, so when a macro is named like an instruction, that name in its body is left alone as the real instruction.
+- **Ceiling:** NASM macros can be overloaded by parameter count, and one overload can call another. Such a call inside the body of a macro of that name is not renamed either, so after the rename it runs the real instruction or no longer assembles.
+- **Upgrade path:** compare the operand count of the call with the parameter counts of each definition, and leave alone only a call that matches the body it stands in.
+
 ## Machine-code bytes are those of the last build
 
 - **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go` (`changedLines`, `old`), `internal/ui/panels/listing_gutter.go`.
@@ -350,3 +357,38 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** the signature hint drawn in `internal/ui/panels/hover.go`.
 - **What was found:** the hint sits just above the caret but reaches down over the upper half of the caret's line, so the text beside the caret is hard to read until the hint is dismissed with `Escape` (seen at 100%). It also stays while a comment is typed after the operands.
 - **Upgrade path:** place it clear of the caret's line, below it when there is no room above, and hide it when the caret is in a comment.
+
+## Explain waits for the whole answer
+
+- **Where:** `internal/ai/client.go` (`"stream": false`), `internal/app/explain.go`.
+- **What was done (Milestone 11):** one request returns one complete answer, which is published when it has all arrived.
+- **Ceilings:** a slow local model shows only "Waiting" for up to `ai.timeout_sec`, and a request that times out shows nothing of what was generated.
+- **Upgrade path:** server-sent-event streaming into `ExplainState`.
+
+## The mnemonic cross-check is a heuristic
+
+- **Where:** `internal/ai/check.go`.
+- **What was done (Milestone 11):** words in instruction position inside backticks or fenced blocks are looked up with the editor's classifier.
+- **Ceilings:** it sees no other text, checks the instruction word and not its operands, accepts an AT&T spelling inside an Intel explanation, lists at most 8 words, and can flag an ordinary word such as `stdout` that is absent from the selection.
+- **Upgrade path:** parse whole statements with the dialect's forms from `ISAEntry`.
+
+## Explain has no answer cache
+
+- **Where:** `internal/app/explain.go`.
+- **What was done (Milestone 11):** every Send makes a new request.
+- **Ceilings:** asking twice sends twice, and costs twice on a paid service.
+- **Upgrade path:** key a cache on a hash of the endpoint or CLI, the model and the prompt.
+
+## AI CLIs are contained only by their own options
+
+- **Where:** `internal/ai/cli.go`.
+- **What was done (Milestone 11):** Claude Code and Codex run in an empty temporary directory with their tightest options. Agy is not offered: in a test on 2026-12-28 (agy 1.6.4) it read and created files without asking.
+- **Ceilings:** Codex can read files outside its directory, a CLI update can change what a flag does (tested with Claude Code 2.1.358 and codex-cli 0.180.0), and there is no model choice.
+- **Upgrade path:** an OS sandbox such as Landlock or `bwrap`, and an `ai.cli_model` key.
+
+## The API key stays readable in the IDE's starting environment
+
+- **Where:** `takeAIPolicy` in `cmd/ayra-ide/main.go`.
+- **What was done (Milestone 11):** the IDE reads `AYRA_AI_API_KEY` once and unsets it, so no program it starts inherits it.
+- **Ceilings:** on Linux, unsetting a variable does not change `/proc/<pid>/environ`, which a program of the same user can probably read. That includes the program being debugged.
+- **Upgrade path:** read the key from the desktop's secret service or a file only the user can read.

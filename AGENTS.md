@@ -17,7 +17,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 ## Architecture & Boundary Rules
 
 1. **Headless Core Stays Pure Go (Zero UI Imports):**
-   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/elfsafe`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/filedialog`, `internal/app`, `internal/tutorial`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`internal/headless` imports `internal/app` to run CLI modes without a display server; `internal/tutorial` also imports neither `internal/toolchain` nor `internal/debug`.)
+   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/elfsafe`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/filedialog`, `internal/app`, `internal/tutorial`, `internal/headless`, and `internal/ai` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`internal/headless` imports `internal/app` to run CLI modes without a display server; `internal/tutorial` also imports neither `internal/toolchain` nor `internal/debug`.)
    - Keep every backend subsystem 100% unit-testable without a display server.
 2. **Thin Coordinator (`internal/app`):**
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
@@ -37,7 +37,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 
 - **Never block the Gio frame loop:** All subprocesses (`as`, `nasm`, `ld`, `gdb`), disk walks, and font scans run in goroutines with `context.Context` timeouts and push immutable snapshots to `internal/app`.
 - **No per-frame copies:** Do not copy the document or history, or allocate slices, inside `Layout` or on every `Snapshot`; cache or share immutable data.
-- **No hardcoded colors or fonts in panels:** Always read colors from `ResolvedTheme` and typography from the 7 typed sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`) scaled by `accessibility.ui_scale`.
+- **No hardcoded colors or fonts in panels:** Always read colors from `ResolvedTheme` and typography from the 8 typed sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`, `explain`) scaled by `accessibility.ui_scale`.
 - **Accessibility first:** Maintain visible focus rings (`focus_ring_width_dp`), keyboard shortcuts for core actions, `reduce_motion` and `dim_unfocused` support, and readable contrast across all built-in themes (including `cvd-safe-dark`, `high-contrast-dark`, and `high-contrast-light`), verified by automated WCAG 2.2 contrast tests in `internal/config/contrast_test.go`.
 - **Safe persistence & subprocesses:**
   - Save `config.json` and source files atomically (write temp file → sync → `os.Rename`).
@@ -90,6 +90,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
   - `docs/debugging.md` — program arguments and input, the GDB console, live disassembly, trace table, recording with Rec, Record and Replay (rr), FP control decoders, and source annotations
   - `docs/headless.md` — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, JSON schemas, and limits
   - `docs/tutorials.md` — Learn tab, interactive lessons, predictions, Run Through This Line, and scratchpad
+  - `docs/ai-explain.md` — Explain with AI: providers, what is sent, the preview, the mnemonic check, and the locks
   - `docs/credits.md` — every source of the lessons; add a row for each new entry in a lesson's `sources` (`TestCreditsListEverySource` checks it)
 - **Tech Debt (`docs/tech-debt.md`):** Record known shortcuts, ceilings, and upgrade paths when introduced, and remove entries once paid off.
 - **Changelog (`CHANGELOG.md`):** Record user-visible changes under `[Unreleased]` using Keep a Changelog format.
