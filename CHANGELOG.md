@@ -139,7 +139,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
-- Typing in large source files is about three times as fast at 50,000 lines, and adding or removing a line there no longer takes over half a second. The editor no longer copies the whole text on every frame.
+- Typing in large source files is about ten times as fast at 50,000 lines, and adding or removing a line there no longer takes over half a second. Nor does the first key after a jump past line 10,000 or after the editor's width changed. The editor no longer copies the whole text on every frame.
 - The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
 - A `~` before machine-code bytes marks them as older than the text.
 - While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
