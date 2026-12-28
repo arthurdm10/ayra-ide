@@ -20,10 +20,12 @@ type Mistake struct {
 	Message string
 }
 
-// BeginnerMistakes reports straight-line beginner mistakes in docID in line
-// order: falling past the last instruction of the text section without an exit
-// or unconditional transfer, and reading rcx or r11 (any width) after syscall
-// before overwriting it.
+// BeginnerMistakes reports beginner mistakes in docID in line order: falling past
+// the last instruction of the text section without an exit or unconditional
+// transfer, and reading rcx or r11 (any width) after syscall before overwriting
+// it. The second follows the code down from the syscall, as if no conditional
+// jump were taken, for as long as that path is certain to exist: past a label
+// only if the system call is known to return, and then up to the next jump.
 func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 	if idx == nil {
 		return nil
@@ -33,11 +35,13 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		return nil
 	}
 	rules := idx.rulesOf(docID)
-	assembler := "gas"
+	// A file that is included may have Intel syntax without saying so. AT&T syntax
+	// shows in its registers.
+	assembler, flavor := "gas", detectFlavor(rules, src, "")
 	if rules == dialectNASM {
-		assembler = "nasm"
+		assembler, flavor = "nasm", SyntaxIntel
 	}
-	att := detectFlavor(rules, src, assembler) == SyntaxATT
+	att := flavor == SyntaxATT
 
 	var (
 		out                []Mistake
@@ -49,10 +53,16 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		lastTextMnem       string
 		lastTextWasNonInsn bool
 		clobbered          = make(map[string]bool)
+		returns            bool // the last syscall is known to return
+		merged             bool // a label came after it
+		unclearLine        int  // the last line that may do what is not written there
 	)
+	hints := make(map[int]SyscallHint)
+	for _, h := range AnalyzeSyscalls(src, flavor, assembler) {
+		hints[h.SyscallLine] = h
+	}
 
 	for ln, st := range statements(rules, src) {
-		lineNum := ln.num
 		codeTrim := strings.TrimSpace(st.code)
 		if codeTrim == "" {
 			continue
@@ -84,10 +94,13 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 
 		inText := isTextSection(activeSection)
 
-		// Strip leading label definition(s); labels break straight-line tracking.
+		// Code that follows an exit is reached only through its label.
 		rest := codeTrim
 		if after, hadLabel := stripLeadingLabels(rest); hadLabel {
-			clear(clobbered)
+			merged = true
+			if !returns {
+				clear(clobbered)
+			}
 			rest = strings.TrimSpace(after)
 			if rest == "" {
 				continue
@@ -103,11 +116,16 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 				lastTextWasNonInsn = true
 			}
 			clear(clobbered)
+			unclearLine = ln.num
 			continue
 		}
 
 		// Other directives (.global, .intel_syntax, .align, data pseudo-ops).
 		if strings.HasPrefix(word, ".") || strings.HasPrefix(word, "%") {
+			if isConditionalDirective(word[1:]) {
+				clear(clobbered)
+				unclearLine = ln.num
+			}
 			continue
 		}
 
@@ -119,13 +137,14 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 				lastTextWasNonInsn = true
 			}
 			clear(clobbered)
+			unclearLine = ln.num
 			continue
 		}
 
 		runes := []rune(rest)
 		mnem := strings.ToLower(string(runes[tokens[0].Start:tokens[0].End]))
 		// rest is the end of the statement, spaces aside.
-		col := st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]) + 1
+		lineNum, col, _ := ln.at(st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]))
 
 		// Handle repeat prefixes (implicitly read rcx).
 		insnRest := strings.TrimSpace(rest[len(mnem):])
@@ -164,7 +183,12 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		if mnem == "syscall" {
 			clobbered["rcx"] = true
 			clobbered["r11"] = true
-		} else if isControlTransfer(mnem) {
+			hint, known := hints[lineNum]
+			returns = known && syscallReturns(hint.Spec.Number) && cmp.Or(hint.LoadLine, lineNum) > unclearLine
+			merged = false
+		} else if isControlTransfer(mnem) && (merged || isUnconditionalTerminator(mnem)) {
+			// Whoever comes in at a label may not have made the system call, and the
+			// jump may tell the two apart.
 			clear(clobbered)
 		}
 	}
@@ -177,6 +201,22 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
 	})
 	return slices.Clip(out)
+}
+
+// isConditionalDirective reports whether the directive name, without its '.' or
+// '%', begins, divides or ends code that may not be assembled.
+func isConditionalDirective(name string) bool {
+	return strings.HasPrefix(name, "if") || strings.HasPrefix(name, "el") || name == "endif"
+}
+
+// syscallReturns reports whether the program goes on after system call number.
+// It does after a failed execve, but few sources expect that.
+func syscallReturns(number int) bool {
+	switch number {
+	case 15, 59, 60, 231, 322: // rt_sigreturn, execve, exit, exit_group, execveat
+		return false
+	}
+	return true
 }
 
 func isTextSection(sec string) bool {
@@ -262,10 +302,20 @@ func isPureWriteMnemonic(mnem string, att bool) bool {
 	if strings.HasPrefix(base, "mov") && !isStringMov(base) {
 		return true
 	}
-	if base == "lea" || base == "pop" || strings.HasPrefix(base, "set") {
+	switch base {
+	case "lea", "pop", "popcnt", "lzcnt", "tzcnt", "bsf", "bsr", "rorx", "shlx", "shrx", "sarx",
+		"andn", "bextr", "pext", "pdep", "blsi", "blsr", "blsmsk", "cvtsd2si", "cvttsd2si", "cvtss2si", "cvttss2si":
 		return true
 	}
-	return false
+	return strings.HasPrefix(base, "set")
+}
+
+// onlyWrites reports whether an instruction with operands ops does not read its
+// destination, if that is a register.
+func onlyWrites(mnem string, ops []string, att bool) bool {
+	return isPureWriteMnemonic(mnem, att) ||
+		len(ops) == 3 && strings.HasPrefix(mnem, "imul") ||
+		len(ops) == 2 && isZeroingIdiomatic(mnem, ops[0], ops[1], att)
 }
 
 func isZeroingIdiomatic(mnem, op1, op2 string, att bool) bool {
@@ -365,7 +415,7 @@ func checkClobberRead(mnem, insnRest string, att bool, rules dialect, clobbered 
 		dstIdx = len(ops) - 1
 	}
 	_, dstIsPureReg := exactRegOperand(ops[dstIdx])
-	pureWrite := dstIsPureReg && isPureWriteMnemonic(mnem, att)
+	pureWrite := dstIsPureReg && onlyWrites(mnem, ops, att)
 	for i, op := range ops {
 		if pureWrite && i == dstIdx {
 			continue
@@ -378,6 +428,10 @@ func checkClobberRead(mnem, insnRest string, att bool, rules dialect, clobbered 
 }
 
 func applyClobberWrites(mnem, insnRest string, att bool, rules dialect, clobbered map[string]bool) {
+	if mnem == "cpuid" || mnem == "rdtscp" {
+		delete(clobbered, "rcx")
+		return
+	}
 	ops := splitOperands(insnRest, rules)
 	if len(ops) == 0 {
 		return
@@ -390,11 +444,11 @@ func applyClobberWrites(mnem, insnRest string, att bool, rules dialect, clobbere
 	if !ok {
 		return
 	}
-	isWrite := isPureWriteMnemonic(mnem, att) || (len(ops) == 2 && isZeroingIdiomatic(mnem, ops[0], ops[1], att))
-	if !isWrite {
+	if !onlyWrites(mnem, ops, att) {
 		return
 	}
-	if info, ok := LookupRegister(regName); ok && info.Bits >= 32 {
+	// A write of cl alone counts: what is read next is most likely that.
+	if info, ok := LookupRegister(regName); ok {
 		delete(clobbered, info.Parent)
 	}
 }
