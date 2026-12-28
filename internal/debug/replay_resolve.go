@@ -25,7 +25,7 @@ var (
 	errIndirectReverse = errors.New("a user-defined command, script or pipe cannot run an rr replay backward: type the reverse command itself")
 	errUnreadableEval  = errors.New("cannot tell which command this eval runs in an rr replay: type the command itself")
 
-	reHelpName  = regexp.MustCompile(`^[a-z0-9_!|-]+( [a-z0-9_-]+)*$`)
+	reHelpName  = regexp.MustCompile(`^[A-Za-z0-9_.!|-]+( [A-Za-z0-9_.-]+)*$`)
 	reUserName  = regexp.MustCompile(`^User (?:prefix)?command "(.+)":$`)
 	reUserStart = regexp.MustCompile(`(?m)^User (?:prefix)?command "`)
 	reArg       = regexp.MustCompile(`\$arg(c|\d+)`)
@@ -43,8 +43,9 @@ type replayResolver struct {
 	atEnd      bool
 	isRegister func(string) bool
 
-	users map[string][]string // user-defined commands and their bodies
-	help  map[string]string
+	users   map[string][]string // user-defined commands and their bodies
+	defined map[string][]string // those a sourced script is about to define
+	help    map[string]string
 }
 
 // resolve returns why cmd must not run, and the command the engine is to treat
@@ -114,11 +115,17 @@ func (r *replayResolver) expand(cmd string) (expanded string, aliased bool) {
 		if word == "" {
 			break
 		}
-		name, ok := aliasedCommand(r.query(word), word)
+		help := r.query(word)
+		name, ok := aliasedCommand(help, word)
 		if !ok {
 			break
 		}
 		aliased = true
+		// The same text answers for the command's own name: no second query.
+		first, _, _ := strings.Cut(help, ",")
+		if _, cached := r.help[first]; !cached {
+			r.help[first] = help
+		}
 		next := strings.TrimSuffix(cmd, inner) + name + rest
 		if next == cmd {
 			break
@@ -218,19 +225,22 @@ func (r *replayResolver) checkUser(cmd, word, rest string, aliased bool, depth i
 	if word == "" {
 		return nil
 	}
-	names := slices.Sorted(maps.Keys(r.users))
+	users := map[string][]string{}
+	maps.Copy(users, r.users)
+	maps.Copy(users, r.defined)
+	names := slices.Sorted(maps.Keys(users))
 	sub, after := commandWord(rest)
 	name, args := word, rest
 	switch {
-	case r.users[word+" "+sub] != nil:
+	case users[word+" "+sub] != nil:
 		name, args = word+" "+sub, after
-	case r.users[word] == nil && !aliased && !namesCommand(word, forwardCommands...) && !namesCommand(word, expressionCommands...):
+	case users[word] == nil && !aliased && !namesCommand(word, forwardCommands...) && !namesCommand(word, expressionCommands...):
 		matches := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !strings.HasPrefix(n, word) })
 		if len(matches) == 1 {
 			name = matches[0]
 		}
 	}
-	if err := r.checkLines(name, r.users[name], strings.Fields(args), depth); err != nil {
+	if err := r.checkLines(name, users[name], strings.Fields(args), depth); err != nil {
 		return err
 	}
 	runs := namesCommand(word, forwardCommands...) || isReverseExec(cmd)
@@ -240,7 +250,7 @@ func (r *replayResolver) checkUser(cmd, word, rest string, aliased bool, depth i
 			hooked, ok = strings.CutPrefix(hook, "hookpost-")
 		}
 		if ok && (hooked == word || !aliased && strings.HasPrefix(hooked, word) || hooked == "stop" && runs) {
-			if err := r.checkLines(hook, r.users[hook], nil, depth); err != nil {
+			if err := r.checkLines(hook, users[hook], nil, depth); err != nil {
 				return err
 			}
 		}
@@ -253,7 +263,11 @@ func (r *replayResolver) checkUser(cmd, word, rest string, aliased bool, depth i
 func (r *replayResolver) checkLines(from string, lines, args []string, depth int) error {
 	verbatim := false // Python, Guile or documentation up to "end"
 	skip := 0         // blocks deep inside a definition, which runs nothing yet
+	defining := ""    // the command whose body is being skipped
 	for _, line := range lines {
+		if defining != "" {
+			r.defined[defining] = append(r.defined[defining], line)
+		}
 		line = strings.TrimSpace(line)
 		if args != nil {
 			line = reArg.ReplaceAllStringFunc(line, func(m string) string {
@@ -275,13 +289,21 @@ func (r *replayResolver) checkLines(from string, lines, args []string, depth int
 		case word == "document" || rest == "" && slices.Contains([]string{"python", "py", "python-interactive", "pi", "guile", "gu", "compile"}, word):
 			verbatim = true
 		case word == "define" || word == "commands":
+			if skip == 0 && word == "define" {
+				if r.defined == nil {
+					r.defined = map[string][]string{}
+				}
+				defining, r.defined[rest] = rest, []string{}
+			}
 			skip++
 		case skip > 0:
 			switch word {
 			case "if", "while":
 				skip++
 			case "end":
-				skip--
+				if skip--; skip == 0 {
+					defining = ""
+				}
 			}
 		case word == "if" || word == "while":
 			if reSiginfo.MatchString(rest) {

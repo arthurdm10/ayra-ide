@@ -13,6 +13,7 @@ import (
 
 // Help and "show user" text as GDB 12.1 and 18.1 print it.
 var fakeHelp = map[string]string{
+	"RC.2":    "reverse-continue, RC.2, rc\nContinue backward.\n",
 	"xx":      "continue, xx, fg, c\nContinue program being debugged, after signal or breakpoint.\n",
 	"rr1":     "reverse-continue, rr1, rc\nContinue program being debugged but run it in reverse.\n",
 	"sv":      "set variable, sv, set var\nEvaluate expression EXP and assign result to variable VAR.\n",
@@ -122,6 +123,7 @@ func TestReplayResolve(t *testing.T) {
 		{cmd: "xx 3", run: "continue 3"},
 		{cmd: "xx", atEnd: true, err: ErrReplayEnd},
 		{cmd: "rr1", run: "reverse-continue"},
+		{cmd: "RC.2", run: "reverse-continue"},
 		{cmd: "qq xx", run: "with print pretty on -- continue"},
 		{cmd: "ta xx", run: "thread apply all continue"},
 		{cmd: "jj 7", err: ErrReplayReadOnly},
@@ -187,6 +189,34 @@ func TestReplayResolveWithoutGDB(t *testing.T) {
 	}
 	_, err := r.resolve("set $rax = 1")
 	assert.ErrorIs(t, err, ErrReplayReadOnly)
+}
+
+// An abbreviation costs no more round trips than a full name.
+func TestReplayResolveAsksOnce(t *testing.T) {
+	for _, cmd := range []string{"p $rax", "xx", "jj 1", "foo"} {
+		r, asked := fakeResolver(false), 0
+		ask := r.ask
+		r.ask = func(cmds ...string) (string, error) { asked++; return ask(cmds...) }
+		_, _ = r.resolve(cmd)
+		assert.Equal(t, 1, asked, "%q", cmd)
+	}
+}
+
+// A script can call what it has only just defined.
+func TestReplayResolveScriptDefinitions(t *testing.T) {
+	for script, want := range map[string]error{
+		"define mk\n set $arg0 = 1\nend\nmk $rax":             ErrReplayReadOnly,
+		"define mk\n if 1\n  return\n end\nend\nmk":           ErrReplayReadOnly,
+		"define mk\n jump 1\nend\necho unused":                nil,
+		"define hook-shell\n return\nend\nshell true":         ErrReplayReadOnly,
+		"define mk\n set $arg0 = 1\nend\nmk $mine":            nil,
+		"define mk\n python\nx = 1\n end\n return\nend\n\nmk": ErrReplayReadOnly,
+	} {
+		r := fakeResolver(false)
+		r.readScript = func(string) []string { return strings.Split(script, "\n") }
+		_, err := r.resolve("source s.gdb")
+		assert.ErrorIs(t, err, want, "%q", script)
+	}
 }
 
 func TestScriptLines(t *testing.T) {

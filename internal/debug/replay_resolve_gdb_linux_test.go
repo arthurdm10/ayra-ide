@@ -55,6 +55,7 @@ define pre sub
 end
 alias xx = continue
 alias rr1 = reverse-continue
+alias RC.2 = reverse-continue
 alias sv = set var
 alias spe = set print elements
 alias pp = print -pretty --
@@ -66,7 +67,7 @@ alias w2 = wr
 
 	isRegister := func(name string) bool { return name == "rax" }
 	for cmd, want := range map[string]string{
-		"xx": "continue", "rr1": "reverse-continue", "qq xx": "with print pretty on -- continue",
+		"xx": "continue", "rr1": "reverse-continue", "RC.2": "reverse-continue", "qq xx": "with print pretty on -- continue",
 		"sto": "sto",
 		// GDB 12 puts a string argument of eval into a program, so none here.
 		`eval "%c%c", 120, 120`: "continue",
