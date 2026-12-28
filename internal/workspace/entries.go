@@ -252,7 +252,7 @@ func checkEntryName(name string, isDir bool) error {
 		return errors.New("type a name")
 	case name == "." || name == ".." || strings.ContainsAny(name, "/\x00"):
 		return fmt.Errorf("%q is not a valid name", name)
-	case isDir && isIgnoredDir(name):
+	case isDir && IsIgnoredDir(name):
 		return fmt.Errorf("the Explorer hides folders named %q; choose another name", name)
 	}
 	return nil

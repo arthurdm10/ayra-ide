@@ -154,7 +154,7 @@ func (s *treeScanner) scanDir(node *FileNode, dirPath, relPath string, depth int
 				continue
 			}
 			if targetInfo.IsDir() {
-				if isIgnoredDir(name) {
+				if IsIgnoredDir(name) {
 					continue
 				}
 				// Never descend into symlinked directories to prevent cycles and root escapes.
@@ -186,7 +186,7 @@ func (s *treeScanner) scanDir(node *FileNode, dirPath, relPath string, depth int
 		}
 
 		if entry.IsDir() {
-			if isIgnoredDir(name) {
+			if IsIgnoredDir(name) {
 				continue
 			}
 			pending = append(pending, pendingChild{
@@ -234,7 +234,8 @@ func (s *treeScanner) scanDir(node *FileNode, dirPath, relPath string, depth int
 	return nil
 }
 
-func isIgnoredDir(name string) bool {
+// IsIgnoredDir reports whether workspace scans leave out folders called name.
+func IsIgnoredDir(name string) bool {
 	_, ignored := ignoredDirNames[name]
 	return ignored
 }
