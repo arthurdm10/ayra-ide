@@ -62,7 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ayra-ide --headless`: builds and debugs one file with no window or display (`--break`, `--steps`, `--until-exit`, `--stdin`, `--mem`) and prints the snapshot. Without `--assembler` it uses the assembler the project's `.ayra.json` selects, else chooses by file extension.
 - Versioned headless snapshot (`schema: 1`): registers, flags, stack, memory, diagnostics and console as JSON or plain text.
 - Format Document (`Shift+Alt+F`, `Ctrl+Alt+L` in the JetBrains preset): aligns labels, mnemonics, operands and trailing comments of the active tab using `editor.tab_width` and `editor.soft_tabs`. It changes only whitespace between tokens, never text inside strings, and leaves the tab unsaved. The rules are listed in [docs/configuration.md](docs/configuration.md).
-- Machine-code bytes: `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) shows the bytes the assembler emitted for each line in a gutter beside the text, read from the `nasm -l` / `as -aln` listing of the last build. The bytes cover the built file only and disappear while its text differs from what was built. The choice is saved as `editor.show_machine_code`.
+- Machine-code bytes: `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) shows the bytes the assembler emitted for each line in a gutter beside the text, read from the `nasm -l` / `as -aln` listing of the last build. The choice is saved as `editor.show_machine_code`.
 - Rename Symbol (`F2`, `Shift+F6` in the JetBrains preset): renames a label, macro or constant under the caret in every workspace file, including NASM `label.local` references and AT&T `$label` immediates, and excluding comments and strings (`"..."`, `'...'` and NASM backtick strings; `\` escapes a quote in backtick strings, and in `"..."` with GAS and Clang). Local labels are renamed only inside their own global label with NASM, and across the whole file with GAS and Clang. A name clash, a register or mnemonic name, or a file that changed on disk refuses the rename and changes nothing. Affected files open as unsaved tabs, so nothing is written until you save.
 - Build warnings for labels nothing refers to (`label 'x' is never referenced`) in the built file and the files it includes. `_start`, `main` and names listed in `global`, `.globl` or `.global` are exempt.
 - Breakpoint dialog (`Alt+F9`, or `Ctrl`+click on the breakpoint gutter): enable or disable a breakpoint, give it a condition, a skip count and a `{expr}` log message, with live validation. `Ctrl+F9` enables or disables the breakpoint on the caret line, drawn as `◆` in the gutter; hover shows its options.
@@ -138,6 +138,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
+- Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
+- Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
+- The warning that `syscall` overwrites `rcx` and `r11` now follows jumps to labels, loops and code past labels, so it finds reads it missed before.
+- The machine-code bytes column no longer empties on the first edit: unchanged lines keep the last build's bytes, and changed or added lines show none until you build again.
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
 - An include line shared by main sources that need different paths is now left alone and reported in the Console, instead of being rewritten for the first one.
 - Filtering very long symbol and string lists no longer stalls the window.
@@ -181,6 +186,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `Interrupt` ends a counted `stepi` or `nexti` in an rr replay, with rr 5.9.0 too.
+- A counted `stepi` or `nexti` typed in the GDB console no longer leaves the CPU's trap flag set after `pushfq`, `popfq` or `iretq`, except while Rec is on.
+- Restart Debugging in a replay records again when a file taken in with `incbin` changed.
+- Renaming or moving a file updates include lines in sources beyond what the Files tab lists, and the Console names the lines it cannot update, such as absolute paths and names built by a macro.
+- Format Document could change the program by dropping a space character literal such as `x=' `, by rewriting a line end inside a string in a CRLF file, or by adding a final newline after a GAS string that spans lines.
+- At high zoom a short inspector keeps a whole register row: it shows one value column (click a heading to choose it) and, if needed, gives the room to the half that has the focus, until you drag the divider.
+- Arrow and page keys move in parts through a row taller than its panel instead of skipping what does not fit.
+- An `ASSERT` on the instruction where a debug session first stops is now checked, including at `main` in a libc replay.
+- A refused annotation on a line with a breakpoint is logged once instead of on every breakpoint change.
+- The Trace tab shows why GDB refused a trace condition even when the line also has a breakpoint.
+- In an object file with several sections of one name, following a branch, Back, Forward, going to a symbol, changing the syntax and `--disasm --symbol` stay in the right section.
+- In x86-64 object files, functions without a sized symbol get their bounds from `.eh_frame`, so their control-flow graph stops at the end of the function.
+- The warning about `rcx` and `r11` after `syscall` no longer appears for code straight after an `exit` system call, or for the destination of instructions such as `pmovmskb` and `pextrd`.
+- The missing-exit warning no longer lands on the line before a macro named like an instruction.
+- Stripped 32-bit PIE programs linked dynamically, and stripped musl programs on x86-64 (except static PIE), get an inferred `main`.
+- In x86-64 object files, a jump from another section no longer stops the control-flow graph from recognizing exits elsewhere in the function.
 - On Linux, renaming or moving a file or folder in the Explorer no longer replaces a file that another program creates at the new path at the same moment.
 - Keys and shortcuts pressed just before the editor switched files, for example at a debugger stop, now act on the file that was on screen.
 - Find bar actions, clicks on breakpoints and fold arrows, and pastes made just before another tab is shown no longer change that tab.

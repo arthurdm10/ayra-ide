@@ -494,13 +494,14 @@ func TestLoadingDocumentDropsOldMarks(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
 	ts.moveCaretInto("rax, rax")
-	require.NotEmpty(t, editorMarks(s), "no marks with the caret on rax")
+	require.NotEmpty(t, s.occurrences.uses, "no marks with the caret on rax")
 	require.NotEqual(t, 0, s.regHighlightCount, "no marks with the caret on rax")
 
 	ts.ctrl.NewScratchTab("")
 	s.holdTab = false // as once a frame has applied the queued input
 	snap, _ := s.refreshState()
 	require.Equal(t, snap.ActiveTabID, s.loadedTabID, "loaded tab")
+	require.Empty(t, s.occurrences.uses, "the new tab still has marks")
 	require.Empty(t, editorMarks(s), "the new tab still has marks")
 	require.Equal(t, 0, s.regHighlightCount, "the new tab still has highlights")
 }
@@ -524,12 +525,10 @@ func TestOccurrencesAreOutlined(t *testing.T) {
 	s := ts.shell
 	check := func(what string, want int) {
 		t.Helper()
-		marks := editorMarks(s)
-		for _, d := range marks {
-			assert.Nil(t, d.Background, "%s: %v fills %d-%d", what, d.Source, d.Start, d.End)
-			assert.NotNil(t, d.Border, "%s: %v does not outline %d-%d", what, d.Source, d.Start, d.End)
+		for _, d := range editorMarks(s) {
+			assert.Nil(t, d.Background, "%s: %v fills %d-%d over the text", what, d.Source, d.Start, d.End)
 		}
-		assert.Len(t, marks, want, "%s: %d marks, want %d", what, len(marks), want)
+		assert.Len(t, s.occurrences.uses, want, "%s: marks", what)
 	}
 	text := s.editor.Text()
 

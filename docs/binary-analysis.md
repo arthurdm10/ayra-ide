@@ -82,7 +82,7 @@ Click a line, or move with `Up` / `Down`, to select it. `Enter` follows a call o
 
 ### How functions are found
 
-A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped program built with glibc, statically linked or not, `main` is inferred from the address the startup code passes to `__libc_start_main` (not in a dynamically linked 32-bit PIE program); it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
+A function starts at the entry point, at a function symbol, at a name declared `.globl` / `global`, at an address listed in the unwind information (`.eh_frame`, which survives stripping), at the start of a code section, and at the target of a `call`, except one to the next instruction, which only reads the address. A plain label does not start one: hand-written code uses them inside functions. In a stripped program built with glibc on x86-64 or 32-bit x86, or with musl on x86-64 (not static PIE), `main` is inferred from the address the startup code passes to `__libc_start_main`; it is named `main (inferred)`, and `Ctrl+G` `main` finds it.
 
 ### Switch tables
 
@@ -113,7 +113,7 @@ The field takes a symbol (`main`), a symbol plus an offset (`main+0x10`) or a he
 
 Following goes to the branch or call target, else to the address `objdump` notes beside the instruction, else to the symbol it names. A data address has no instruction, and the status line says which section holds it.
 
-The history keeps 100 places, survives a change of flavor and is cleared by another file or a new build. In an object file, an address is looked up in the section of the selected instruction.
+The history keeps 100 places, survives a change of flavor and is cleared by another file or a new build. In an object file, an address is looked up in the section of the selected instruction. A reference that names only a section, when several have that name, is not followed.
 
 ## Partial listings
 

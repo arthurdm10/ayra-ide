@@ -147,6 +147,8 @@ type gdbSession struct {
 	// ownStop receives the next stop record, which is then not published, while
 	// runToTemp runs the program.
 	ownStop atomic.Pointer[chan string]
+	// counted is the counted step being run, or nil.
+	counted atomic.Pointer[countedStep]
 
 	recordMaxInsns  int // LaunchSpec.RecordMaxInsns; 0 selects GDB's default
 	recordMode      RecordMode
@@ -522,6 +524,9 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 					s.gatherMu.Lock()
 					last := s.lastStop
 					s.gatherMu.Unlock()
+					if s.counted.Load() != nil { // it has moved on since
+						last = s.hereRecord(last)
+					}
 					switch {
 					case last == "":
 						s.running.Store(false)
@@ -541,7 +546,10 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 			case "running":
 				s.synthStop.Store(false)
 				s.running.Store(true)
-				s.emit(Event{Kind: EventRunning})
+				// A counted step is one resume, however it is run.
+				if c := s.counted.Load(); c == nil || !c.resumed.Swap(true) {
+					s.emit(Event{Kind: EventRunning})
+				}
 			case "stopped":
 				if attachStop {
 					attachStop = false
@@ -618,8 +626,8 @@ func (s *gdbSession) runToEntry(stoppedLine string) bool {
 // would wait forever. If -thread-info shows the thread stopped, it publishes a
 // "logpoint-error" stop at the logpoint so the user can inspect and Continue.
 func (s *gdbSession) recoverFailedLogpoint(text string) {
-	if !s.running.Load() || s.ended.Load() {
-		return
+	if !s.running.Load() || s.ended.Load() || s.counted.Load() != nil && s.ownStop.Load() == nil {
+		return // between two batches of a counted step the thread is stopped anyway
 	}
 	s.bpMu.Lock()
 	n := len(s.logpoints)
@@ -786,6 +794,7 @@ func (s *gdbSession) republishEdit(preserveDelta bool) {
 // publishStopAs is publishStop with an option to report the stop as a
 // "refresh" of the previous one rather than a new stop.
 func (s *gdbSession) publishStopAs(stoppedLine string, preserveDelta, refresh bool) {
+	s.abandonOwnStop()
 	if !preserveDelta {
 		s.clearTempCallBPs(context.Background())
 	}
@@ -967,7 +976,9 @@ var errApplyRuns = errors.New("thread apply and frame apply cannot run the progr
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
-// A plain stepi or nexti is StepInstruction or NextInstruction. In an rr replay
+// A stepi or nexti is StepInstruction or NextInstruction, and a counted one is
+// run by the engine (see countSteps), during which only "interrupt" is accepted.
+// In an rr replay
 // it refuses what replayRefusal does. No session runs the program through
 // "thread apply" or "frame apply", which keep GDB's answer and the stop from it.
 func (e *GDBEngine) EvalConsole(cmd string) error {
@@ -982,6 +993,14 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
 	}
+	// GDB is stopped between the batches of a counted step, and a command that
+	// resumed it would take over.
+	if s.counted.Load() != nil {
+		if trimmed == "interrupt" {
+			return e.Interrupt()
+		}
+		return ErrRunning
+	}
 	if s.replay {
 		s.gatherMu.Lock()
 		names := s.regNames
@@ -992,12 +1011,10 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		}
 	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
-	// the trap flag set. A counted step stays with GDB.
-	switch trimmed {
-	case "stepi", "si":
-		return e.StepInstruction()
-	case "nexti", "ni":
-		return e.NextInstruction()
+	// the trap flag set.
+	handled, trimmed, err := e.typedStep(s, trimmed)
+	if handled {
+		return err
 	}
 	// A console command resumes in the foreground, where GDB reads no
 	// -exec-interrupt until the program stops.
@@ -1108,6 +1125,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	s.lastExecSingle = !backward && (mi == "-exec-step-instruction" || mi == "-exec-next-instruction")
 	s.recordMu.Unlock()
 	if !backward {
+		if c := s.counted.Load(); c != nil {
+			go s.countSteps(c)
+			return nil
+		}
 		s.stopRecordingBeforeUnrecordable()
 		if s.runPastFlagInsn(mi) {
 			return nil
@@ -1186,9 +1207,25 @@ func (e *GDBEngine) Interrupt() error {
 	if !s.running.Load() {
 		return nil
 	}
+	// A counted step ends between two batches. Interrupting the stopped program
+	// there would leave a SIGINT for the next resume.
+	c := s.counted.Load()
+	if c != nil {
+		c.cancelled.Store(true)
+		select {
+		case <-c.done:
+			return nil
+		case <-s.dead:
+			return nil
+		case <-time.After(interruptGrace):
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	_, err := s.conn.command(ctx, "-exec-interrupt")
+	if c != nil {
+		return nil // the step ends after this batch in any case
+	}
 	return err
 }
 
@@ -1291,7 +1328,7 @@ func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
 // refuses them ("target is running"), and the caller sends the set again at a
 // stop.
 // Breakpoints with an empty File or a Line below 1 are ignored. Failures are
-// returned joined, one "F:N: <gdb message>" each; the other changes still
+// returned joined, one *BreakpointError each; the other changes still
 // apply. It returns ErrNotActive with no session.
 func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 	s := e.currentSession()
@@ -1299,6 +1336,15 @@ func (e *GDBEngine) SetBreakpoints(bps []Breakpoint) error {
 		return ErrNotActive
 	}
 	return s.setBreakpoints(context.Background(), bps)
+}
+
+// BreakpointsAt implements Engine.
+func (e *GDBEngine) BreakpointsAt(addr uint64) []Breakpoint {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return nil
+	}
+	return s.sourceBreakpointsAt(addr)
 }
 
 // breakpointWarning formats joined breakpoint failures as output text with
@@ -1320,7 +1366,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 	}
 	var errs []error
 	fail := func(bp Breakpoint, err error) {
-		errs = append(errs, fmt.Errorf("%s:%d: %w", bp.File, bp.Line, err))
+		errs = append(errs, &BreakpointError{Breakpoint: bp, Err: err})
 	}
 
 	want := make(map[Breakpoint]bool, len(bps))

@@ -19,8 +19,11 @@ const (
 	defaultSplitMinRatio float32 = 0.12
 	defaultSplitMaxRatio float32 = 0.88
 	defaultSplitRatio    float32 = 0.5
-	defaultSplitBarWidth         = unit.Dp(5)
+	defaultSplitBarWidth         = SplitBarWidth
 )
+
+// SplitBarWidth is the width of a SplitPane's divider whose BarWidth is zero.
+const SplitBarWidth = unit.Dp(5)
 
 // SplitPane arranges two child widgets along Axis with a draggable divider bar
 // between them, clamping Ratio within [MinRatio, MaxRatio].

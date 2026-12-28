@@ -117,7 +117,9 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 	// have done so by now; when none did, the panel region takes it.
 	if s.pressedTag != nil && s.pressedTag == region {
 		s.pressedTag = nil
-		if focused != id {
+		// Tab onto a button of the lower pane leaves the last panel as it was,
+		// which may be the registers.
+		if focused != id || (id == panelRegisters && s.regSplit.lower) {
 			s.focusPanel(gtx, id)
 			focused = id
 		}
@@ -158,7 +160,7 @@ func (s *Shell) panelFrame(gtx layout.Context, id panelID, list *widget.List, w 
 // moves the panel's focus, and scrolls list on navigation keys.
 func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.List) {
 	filters := make([]event.Filter, 0, len(panelScrollKeys)+2)
-	filters = append(filters, key.FocusFilter{Target: tag}, pointer.Filter{Target: tag, Kinds: pointer.Press})
+	filters = append(filters, key.FocusFilter{Target: tag}, pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
 	for _, n := range panelScrollKeys {
 		filters = append(filters, key.Filter{Focus: tag, Name: n})
 	}
@@ -168,6 +170,7 @@ func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.
 			return
 		}
 		if pe, ok := ev.(pointer.Event); ok {
+			s.regSplit.held = pe.Kind == pointer.Press
 			if pe.Kind == pointer.Press {
 				s.pressedTag = tag
 				gtx.Execute(op.InvalidateCmd{})
@@ -178,12 +181,12 @@ func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.
 		if !ok || ke.State != key.Press || list == nil || list.Position.Count == 0 {
 			continue
 		}
-		page := float32(list.Position.Count)
+		step, page := scrollSteps(list.Position)
 		switch ke.Name {
 		case key.NameUpArrow:
-			list.ScrollBy(-1)
+			list.ScrollBy(-step)
 		case key.NameDownArrow:
-			list.ScrollBy(1)
+			list.ScrollBy(step)
 		case key.NamePageUp:
 			list.ScrollBy(-page)
 		case key.NamePageDown:
@@ -195,4 +198,21 @@ func (s *Shell) handlePanelKeys(gtx layout.Context, tag event.Tag, list *widget.
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
+}
+
+// scrollSteps returns how many rows the arrow and page keys move a list by.
+// With no row whole on screen they move by part of one, so that no part of a
+// tall row is skipped.
+func scrollSteps(pos layout.Position) (step, page float32) {
+	whole := pos.Count
+	if pos.Offset > 0 {
+		whole--
+	}
+	if pos.OffsetLast < 0 {
+		whole--
+	}
+	if whole < 1 {
+		return 0.25, 0.25
+	}
+	return 1, float32(pos.Count)
 }

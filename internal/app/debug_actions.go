@@ -206,8 +206,13 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				root = r
 			}
 		}
+		// Taken before the build, so that a later change is noticed next time.
+		var now recordedRun
+		if replay {
+			now = newRecordedRun(prevBuild, plan, req.SourcePath, root)
+		}
 		reuse := opts.again && prevBuild != nil && recorded.br == prevBuild &&
-			reflect.DeepEqual(recorded, newRecordedRun(prevBuild, plan, req.SourcePath, root))
+			!now.unsure && reflect.DeepEqual(recorded, now)
 		if prevBuild != nil && !reuse {
 			_ = prevBuild.Cleanup()
 		}
@@ -255,7 +260,8 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			c.reportBuild(plan, br, nil, "")
 		}
 		if replay {
-			recorded = newRecordedRun(br, plan, br.SourcePath, root)
+			now.br = br
+			recorded = now
 		}
 		var ann sessionAnnotations
 		if annotate {
@@ -410,6 +416,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 	var partial strings.Builder // GDB splits console text across records
 	exited := false
 	abiPaused := false // the last non-refresh stop had no ABI checking
+	stopped := false   // a first stop was published
 	for {
 		var ev debug.Event
 		var ok bool
@@ -448,9 +455,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		}
 
 		var failed []debug.Breakpoint // ASSERTs, before GDB's one is added
+		first := false
 		if ev.Kind == debug.EventStopped {
+			first = !stopped && ev.Snapshot.StopReason != "refresh"
+			stopped = stopped || first
 			// Before the stop is published, so no resume can overtake it.
-			failed = c.sharedFailedAsserts(gen, ev.Snapshot)
+			failed = c.sharedFailedAsserts(gen, ev.Snapshot, first)
 		}
 
 		c.mu.Lock()
@@ -571,6 +581,15 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					stepDelta += "\n"
 				}
 				stepDelta += fmt.Sprintf("[assert] FAILED %s: %s", sourceLine(bp.File, c.debugBuiltPath, bp.Line), c.debugAnn.asserts[bp])
+			}
+			// A trace or Run Through This Line would run past the first stop.
+			// Run Through This Line still steps the line it is already on.
+			if first && len(failed) > 0 {
+				c.traceRun = false
+				if t := c.through; t != nil && (docID != t.docID || snap.Line != t.line) {
+					c.through = nil
+					c.appendLogLocked(fmt.Sprintf("[debug] stopped at line %d before reaching line %d", snap.Line, t.line))
+				}
 			}
 			if snap.StopReason != "refresh" {
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {

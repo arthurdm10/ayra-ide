@@ -153,7 +153,7 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 
 func (s *Shell) rehighlight() {
 	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range lang.TokenizeX86(s.editor.Text(), string(s.syntaxAsm)) {
+	for _, t := range s.sourceTokens(s.editor.Text()) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
@@ -216,6 +216,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.moveEditorFocus(gtx)
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.holdTab = true // until the input queued at this text is applied
+						s.paintOccurrences(gtx, dims.Size)
 						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)

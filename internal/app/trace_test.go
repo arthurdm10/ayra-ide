@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -277,21 +278,34 @@ func TestTraceCondition(t *testing.T) {
 	assert.Equal(t, "$rcx < 3", got[0].Condition)
 }
 
+// A trace shares its line with a user breakpoint: the refusal says which of the
+// two it is about.
 func TestTraceRefusedByTheDebugger(t *testing.T) {
-	trace := debug.Breakpoint{File: "a.s", Line: 4, TraceID: 1}
 	for name, tc := range map[string]struct {
-		msg  string
-		bps  []debug.Breakpoint
-		want string
+		refuseTrace bool
+		want        string
 	}{
-		"its line":      {`a.s:4: No symbol "rcx" in current context.`, []debug.Breakpoint{trace, {File: "a.s", Line: 5}}, `the trace is off: No symbol "rcx" in current context.`},
-		"another line":  {"a.s:40: no", []debug.Breakpoint{trace}, ""},
-		"a shared line": {"a.s:4: no", []debug.Breakpoint{{File: "a.s", Line: 4}, trace}, ""},
-		"an old trace":  {"a.s:4: no", []debug.Breakpoint{{File: "a.s", Line: 4, TraceID: 9}}, ""},
+		"the trace":          {true, `the trace is off: No symbol "rcx" in current context.`},
+		"another breakpoint": {false, ""},
 	} {
-		c := &Controller{trace: TraceState{ID: 1}}
-		c.refuseTraceLocked(tc.msg, tc.bps)
-		assert.Equal(t, tc.want, c.trace.Err, name)
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true}
+			dbg.setBPFn = func(bps []debug.Breakpoint) error {
+				for _, bp := range bps {
+					if (bp.TraceID != 0) == tc.refuseTrace {
+						return errors.Join(&debug.BreakpointError{Breakpoint: bp, Err: errors.New(`No symbol "rcx" in current context.`)})
+					}
+				}
+				return nil
+			}
+			ctrl := newThroughController(t, dbg)
+			id := activeTab(ctrl)
+			ctrl.ToggleBreakpoint(id, 5)
+			require.NoError(t, ctrl.TraceLine(throughSrc, id, TraceSpec{DocID: id, Line: 6, Columns: "rcx"}))
+			waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+			waitUntil(t, 2*time.Second, "refusal", func() bool { return len(logsWith(ctrl, "[debug] breakpoint ")) > 0 })
+			assert.Equal(t, tc.want, ctrl.Snapshot().Trace.Err)
+		})
 	}
 }
 

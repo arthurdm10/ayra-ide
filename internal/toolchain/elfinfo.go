@@ -17,6 +17,7 @@ import (
 // ELFSection is one section header. Its name is safe to display.
 type ELFSection struct {
 	Name               string
+	Index              int // of its section header
 	Addr, Size         uint64
 	Exec, Write, Alloc bool
 }
@@ -26,6 +27,7 @@ type ELFSymbol struct {
 	Name         string
 	Addr, Size   uint64
 	Section      string // "" for absolute and other section-less symbols
+	Index        int    // section header of Section, which names alone may not tell; 0 = none
 	Func, Global bool   // Global: GLOBAL or WEAK binding
 }
 
@@ -58,7 +60,10 @@ type ELFInfo struct {
 	Stripped      bool // no .symtab
 	Sections      []ELFSection
 	Symbols       []ELFSymbol // named and defined, sorted by address then name
-	Funcs         []ELFRange  // functions listed in .eh_frame, sorted by Start; nil when there are none
+	// Funcs are the functions listed in .eh_frame, sorted by Start; nil when
+	// there are none, and for an object file, where an address alone does not
+	// place one: see FuncRange.
+	Funcs []ELFRange
 
 	Interp    string   // program interpreter, "" for a static file
 	BuildID   string   // GNU build ID in hexadecimal
@@ -73,6 +78,9 @@ type ELFInfo struct {
 	StringsTruncated bool
 
 	imports map[uint64]string // GOT slot address to symbol name
+	// objFuncs are an object file's .eh_frame functions by section header
+	// index, each list sorted by Start.
+	objFuncs map[int][]ELFRange
 	// execSegments holds the start of each executable segment of a file without
 	// section headers, which is listed by segment.
 	execSegments []uint64
@@ -106,12 +114,12 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	if f.Class == elf.ELFCLASS64 {
 		e.Class = 64
 	}
-	for _, s := range f.Sections {
+	for i, s := range f.Sections {
 		if s.Type == elf.SHT_NULL {
 			continue
 		}
 		e.Sections = append(e.Sections, ELFSection{
-			Name: sanitize(s.Name), Addr: s.Addr, Size: s.Size,
+			Index: i, Name: sanitize(s.Name), Addr: s.Addr, Size: s.Size,
 			Exec: s.Flags&elf.SHF_EXECINSTR != 0, Write: s.Flags&elf.SHF_WRITE != 0, Alloc: s.Flags&elf.SHF_ALLOC != 0,
 		})
 	}
@@ -125,8 +133,9 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 		}
 	}
 	e.Symbols = metadataSymbols(f)
-	// In an object file the unwind addresses are unapplied relocations.
-	if f.Type != elf.ET_REL {
+	if f.Type == elf.ET_REL {
+		e.objFuncs = objectFuncs(f)
+	} else {
 		e.Funcs = ehFrameFuncs(f)
 	}
 	dynsyms, _ := f.DynamicSymbols() // damaged or absent: no imports
@@ -364,7 +373,7 @@ func (e *ELFInfo) StringAt(addr uint64) (string, bool) {
 }
 
 func compareSymbols(a, b ELFSymbol) int {
-	return cmp.Or(cmp.Compare(a.Addr, b.Addr), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Section, b.Section))
+	return cmp.Or(cmp.Compare(a.Addr, b.Addr), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Section, b.Section), cmp.Compare(a.Index, b.Index))
 }
 
 // metadataSymbols merges .symtab and .dynsym. Thread-local symbols are left out:
@@ -382,8 +391,8 @@ func metadataSymbols(f *elf.File) []ELFSymbol {
 			Func:   typ == elf.STT_FUNC || typ == elf.STT_GNU_IFUNC,
 			Global: bind == elf.STB_GLOBAL || bind == elf.STB_WEAK,
 		}
-		if int(s.Section) < len(names) {
-			sym.Section = names[s.Section]
+		if s.Section != elf.SHN_UNDEF && int(s.Section) < len(names) {
+			sym.Section, sym.Index = names[s.Section], int(s.Section)
 		}
 		out = append(out, sym)
 	}
@@ -417,25 +426,30 @@ func (e *ELFInfo) Lookup(name string) (ELFSymbol, bool) {
 
 // FuncRange returns the function containing addr when its extent is known:
 // an .eh_frame entry, else a Func symbol with a size. It is false otherwise;
-// labels alone do not show where a function ends. section names addr's section,
-// which only an object file needs: every section starts at address 0 there.
-func (e *ELFInfo) FuncRange(addr uint64, section string) (ELFRange, bool) {
-	i, found := slices.BinarySearchFunc(e.Funcs, addr, func(r ELFRange, a uint64) int { return cmp.Compare(r.Start, a) })
+// labels alone do not show where a function ends. section is the header index of
+// addr's section, needed in an object file, where addresses repeat between
+// sections; a linked file ignores it.
+func (e *ELFInfo) FuncRange(addr uint64, section int) (ELFRange, bool) {
+	funcs := e.Funcs
+	if e.Type == "REL" {
+		funcs = e.objFuncs[section]
+	}
+	i, found := slices.BinarySearchFunc(funcs, addr, func(r ELFRange, a uint64) int { return cmp.Compare(r.Start, a) })
 	if !found {
 		i--
 	}
-	if i >= 0 && addr < e.Funcs[i].End {
-		return e.Funcs[i], true
+	if i >= 0 && addr < funcs[i].End {
+		return funcs[i], true
 	}
 	if e.Type != "REL" {
 		sec, ok := e.sectionAt(addr)
 		if !ok {
 			return ELFRange{}, false
 		}
-		section = sec.Name
+		section = sec.Index
 	}
 	for _, s := range e.Symbols {
-		if s.Func && s.Section == section && addr >= s.Addr && addr-s.Addr < s.Size {
+		if s.Func && s.Index == section && addr >= s.Addr && addr-s.Addr < s.Size {
 			return ELFRange{s.Addr, s.Addr + s.Size}, true
 		}
 	}
@@ -536,19 +550,118 @@ const (
 	importNamesMax = 16 << 20
 )
 
-// ehFrameFuncs returns the address range of every FDE in .eh_frame, which
-// survives strip. It returns nil if anything is unexpected: a partial list would
-// be trusted as complete.
+// ehFrameFuncs returns the address range of every FDE in a linked file's
+// .eh_frame, which survives strip. It returns nil if anything is unexpected: a
+// partial list would be trusted as complete.
 func ehFrameFuncs(f *elf.File) []ELFRange {
 	sec := f.Section(".eh_frame")
-	if sec == nil || sec.Size > ehFrameMax {
-		return nil
-	}
-	data, err := sec.Data()
-	if err != nil {
+	if sec == nil {
 		return nil
 	}
 	var funcs []ELFRange
+	ok := eachFDE(f, sec, func(field int, enc byte, pointer []byte, size uint64) bool {
+		start := ehValue(f.ByteOrder, pointer, enc&0x08 != 0)
+		if enc&0x70 == ehPCRel {
+			start += sec.Addr + uint64(field)
+		}
+		if f.Class == elf.ELFCLASS32 {
+			start = uint64(uint32(start))
+		}
+		if start+size < start {
+			return false
+		}
+		funcs = append(funcs, ELFRange{start, start + size})
+		return true
+	})
+	if !ok {
+		return nil
+	}
+	slices.SortFunc(funcs, compareStarts)
+	return funcs
+}
+
+// objectFuncs is ehFrameFuncs for an x86-64 object file, where each FDE's start
+// is left to a relocation that names the function's section.
+func objectFuncs(f *elf.File) map[int][]ELFRange {
+	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Name == ".eh_frame" })
+	symtab := f.SectionByType(elf.SHT_SYMTAB)
+	if i < 0 || symtab == nil || f.Machine != elf.EM_X86_64 || f.Class != elf.ELFCLASS64 {
+		return nil
+	}
+	sec := f.Sections[i]
+	j := slices.IndexFunc(f.Sections, func(s *elf.Section) bool {
+		return s.Type == elf.SHT_RELA && int(s.Info) == i //nolint:misspell // ELF's "relocation with addend"
+	})
+	if j < 0 || f.Sections[j].Size > ehFrameMax ||
+		int(f.Sections[j].Link) >= len(f.Sections) || f.Sections[f.Sections[j].Link] != symtab {
+		return nil
+	}
+	data, err := f.Sections[j].Data()
+	if err != nil {
+		return nil
+	}
+	const entry = 24 // offset, info, addend
+	relocs := make(map[uint64][]byte, len(data)/entry)
+	for ; len(data) >= entry; data = data[entry:] {
+		at := f.ByteOrder.Uint64(data)
+		if _, twice := relocs[at]; twice {
+			return nil
+		}
+		relocs[at] = data[8:entry]
+	}
+	syms, err := f.Symbols() // without the null symbol at index 0
+	if err != nil {
+		return nil
+	}
+	funcs := map[int][]ELFRange{}
+	ok := eachFDE(f, sec, func(field int, enc byte, pointer []byte, size uint64) bool {
+		r, ok := relocs[uint64(field)]
+		// R_X86_64_PC32 fills a 4-byte pc-relative pointer, as GNU as and
+		// clang write.
+		if !ok || enc&0x70 != ehPCRel || len(pointer) != 4 {
+			return false
+		}
+		info := f.ByteOrder.Uint64(r)
+		n := info >> 32
+		if elf.R_X86_64(info&0xffffffff) != elf.R_X86_64_PC32 || n == 0 || n > uint64(len(syms)) {
+			return false
+		}
+		idx := int(syms[n-1].Section)
+		if idx >= len(f.Sections) || f.Sections[idx].Flags&elf.SHF_EXECINSTR == 0 {
+			return false
+		}
+		// The field is pc-relative, so the place cancels out: the start is the
+		// symbol plus the addend. A negative one wraps and fails the bound.
+		start, end := syms[n-1].Value+f.ByteOrder.Uint64(r[8:]), f.Sections[idx].Size
+		if start > end || size > end-start {
+			return false
+		}
+		funcs[idx] = append(funcs[idx], ELFRange{start, start + size})
+		return true
+	})
+	if !ok {
+		return nil
+	}
+	for _, list := range funcs {
+		slices.SortFunc(list, compareStarts)
+	}
+	return funcs
+}
+
+func compareStarts(a, b ELFRange) int { return cmp.Compare(a.Start, b.Start) }
+
+// eachFDE calls fde for every FDE of sec, with the offset of its start field,
+// the pointer encoding of its CIE, that field's bytes and the size, when the FDE
+// covers any code. It is false if the section or an entry is not as expected, or
+// if fde returns false.
+func eachFDE(f *elf.File, sec *elf.Section, fde func(field int, enc byte, pointer []byte, size uint64) bool) bool {
+	if sec.Size > ehFrameMax {
+		return false
+	}
+	data, err := sec.Data()
+	if err != nil {
+		return false
+	}
 	cies := map[int]byte{} // the pointer encoding of each CIE, by offset
 	for off := 0; off+4 <= len(data); {
 		length := int(f.ByteOrder.Uint32(data[off:]))
@@ -556,13 +669,13 @@ func ehFrameFuncs(f *elf.File) []ELFRange {
 			break // terminator
 		}
 		if length < 4 || length > len(data)-off-4 {
-			return nil
+			return false
 		}
 		body := data[off+4 : off+4+length]
 		if id := int(f.ByteOrder.Uint32(body)); id == 0 {
 			enc, ok := ehCIE(body[4:], f.Class)
 			if !ok {
-				return nil
+				return false
 			}
 			cies[off] = enc
 		} else {
@@ -570,27 +683,16 @@ func ehFrameFuncs(f *elf.File) []ELFRange {
 			enc, ok := cies[off+4-id]
 			width := ehWidth(enc, f.Class)
 			if !ok || length < 4+2*width {
-				return nil
-			}
-			start := ehValue(f.ByteOrder, body[4:4+width], enc&0x08 != 0)
-			if enc&0x70 == ehPCRel {
-				start += sec.Addr + uint64(off+8)
-			}
-			if f.Class == elf.ELFCLASS32 {
-				start = uint64(uint32(start))
+				return false
 			}
 			size := ehValue(f.ByteOrder, body[4+width:4+2*width], false)
-			if start+size < start {
-				return nil
-			}
-			if size > 0 {
-				funcs = append(funcs, ELFRange{start, start + size})
+			if size > 0 && !fde(off+8, enc, body[4:4+width], size) {
+				return false
 			}
 		}
 		off += 4 + length
 	}
-	slices.SortFunc(funcs, func(a, b ELFRange) int { return cmp.Compare(a.Start, b.Start) })
-	return funcs
+	return true
 }
 
 // ehPCRel is DW_EH_PE_pcrel: the pointer is relative to its own address.

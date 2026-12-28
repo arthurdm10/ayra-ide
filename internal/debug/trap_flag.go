@@ -25,28 +25,37 @@ func (s *gdbSession) runPastFlagInsn(mi string) (done bool) {
 	if !step && mi != "-exec-continue" || s.replay || s.currentRecordStatus().Mode == RecordFull {
 		return false
 	}
-	insn := s.insnAtStop()
+	stop, done := s.pastFlagInsn(s.insnAtStop(), step)
+	if stop != "" {
+		s.publishStop(stop, false)
+	}
+	return done
+}
+
+// pastFlagInsn runs the program past insn, the pushf, popf or iretq it is
+// stopped on, with a single step when step is true and until the next stop
+// otherwise. It returns the stop record that ends a step or interrupted the way
+// there, "" when the program ended or still runs. done is false when insn is
+// none of these or the program is to be resumed as usual from where it is now.
+func (s *gdbSession) pastFlagInsn(insn DisasmLine, step bool) (stop string, done bool) {
 	next, ok := s.addrAfterFlagInsn(insn)
 	if !ok {
-		return false
+		return "", false
 	}
 	// GDB steps to leave a breakpoint, so the ones here have to be off.
 	here, err := s.breakpointsAt(insn.Address)
 	if err != nil || !step && len(here) == 0 {
-		return false
+		return "", false
 	}
 	stop, reached, err := s.runToTemp(next, here)
 	if err != nil || reached && !step {
-		return false // mi resumes from wherever the program is now
+		return "", false // resume from wherever the program is now
 	}
 	if reached {
 		_, frame, _ := strings.Cut(stop, "frame=")
 		stop = `*stopped,reason="end-stepping-range",frame=` + frame
 	}
-	if stop != "" {
-		s.publishStop(stop, false)
-	}
-	return true
+	return stop, true
 }
 
 // isFlagInsn reports whether single-stepping mnemonic leaves the trap flag set.

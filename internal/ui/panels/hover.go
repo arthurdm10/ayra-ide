@@ -1,8 +1,12 @@
 package panels
 
 import (
+	"cmp"
 	"fmt"
 	"image"
+	"iter"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
@@ -12,15 +16,13 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/oligo/gvcode"
-	gvcolor "github.com/oligo/gvcode/color"
-	"github.com/oligo/gvcode/textstyle/decoration"
+	"github.com/oligo/gvcode/textview"
 )
-
-const occurrenceSource = "asm-occurrences"
 
 func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 	if ev.IsCancel {
@@ -107,44 +109,142 @@ func (s *Shell) updateCaretIntelligence() {
 	s.sigHelpActive = s.sigHelpFound
 }
 
-// markOccurrences outlines the other places the selected text, the register
-// family or the word at the caret occurs. A fill would look like the selection.
+// sourceTokens returns TokenizeX86's tokens of text as the selected assembler
+// reads it. The last answer is kept, so that a caret move reuses what
+// rehighlight worked out, while a text or assembler that differs in any way is
+// read again.
+func (s *Shell) sourceTokens(text string) []lang.Token {
+	if text != s.tokensText || s.syntaxAsm != s.tokensAsm {
+		s.tokens = lang.TokenizeX86(text, string(s.syntaxAsm))
+		s.tokensText, s.tokensAsm = text, s.syntaxAsm
+	}
+	return s.tokens
+}
+
+// occurrences are the other places that what is at the caret is used. All are
+// kept, and only those on screen are painted: a word can be on every line.
+type occurrences struct {
+	uses     [][2]int // rune offsets, in order
+	register bool     // the uses of a register family
+	textLen  int      // runes of the text that uses are offsets into
+	regions  []textview.Region
+}
+
+// markOccurrences finds the other places the selected text, the register family
+// or the word at the caret occurs. paintOccurrences outlines them.
 func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
-	s.editor.ClearDecorations(occurrenceSource)
 	s.regHighlightFamily = ""
 	s.regHighlightCount = 0
 	tv := s.editor.TextView()
-	border := gvcolor.MakeColor(s.th.Palette.TextMuted)
-	var decs []decoration.Decoration
-	outline := func(start, end int) {
-		decs = append(decs, decoration.Decoration{
-			Source:   occurrenceSource,
-			Priority: 1,
-			Start:    start,
-			End:      end,
-			Border:   &decoration.Border{Color: border},
-		})
-	}
+	o := &s.occurrences
+	o.uses, o.register, o.textLen = o.uses[:0], false, s.editor.Len()
 	if caretStart != caretEnd {
-		for _, at := range tv.FindAllTextOccurrences(caretStart, caretEnd) {
-			if at[0] != min(caretStart, caretEnd) {
-				outline(at[0], at[1])
-			}
-		}
-	} else if fam, spans := lang.RegisterOccurrences(text, caretStart, string(s.syntaxAsm)); fam != "" {
-		border = gvcolor.MakeColor(s.th.Palette.Register)
+		o.uses = slices.DeleteFunc(tv.FindAllTextOccurrences(caretStart, caretEnd), func(at [2]int) bool {
+			return at[0] == min(caretStart, caretEnd)
+		})
+	} else if fam, spans := lang.RegisterOccurrences(text, s.sourceTokens(text), caretStart); fam != "" {
 		for _, sp := range spans {
-			outline(sp.Start, sp.End)
+			o.uses = append(o.uses, [2]int{sp.Start, sp.End})
 		}
+		o.register = true
 		s.regHighlightFamily = fam
 		s.regHighlightCount = len(spans)
 	} else {
 		start, end := tv.WordBoundariesAt(caretStart, false)
-		for _, at := range tv.FindAllWordOccurrences(start, end, false) {
-			outline(at[0], at[1])
+		o.uses = tv.FindAllWordOccurrences(start, end, false)
+	}
+}
+
+// visibleUses yields the uses in the lines on screen, folded lines not among
+// them. The gutters' list of lines will not do: it goes by baselines, and so
+// leaves out a line that the top or the bottom cuts off.
+func (s *Shell) visibleUses() iter.Seq[[2]int] {
+	return func(yield func([2]int) bool) {
+		tv := s.editor.TextView()
+		view, margin := tv.Viewport(), tv.GetLineHeight().Ceil()
+		lines := tv.TextLayout().Paragraphs
+		first := sort.Search(len(lines), func(i int) bool { return lines[i].EndY >= view.Min.Y-margin })
+		uses := s.occurrences.uses
+		for _, line := range lines[first:] {
+			if line.StartY > view.Max.Y+margin {
+				return
+			}
+			if line.Hidden {
+				continue
+			}
+			i, _ := slices.BinarySearchFunc(uses, line.RuneOff+1, func(at [2]int, off int) int { return cmp.Compare(at[1], off) })
+			for uses = uses[i:]; len(uses) > 0 && uses[0][0] < line.RuneOff+line.Runes; uses = uses[1:] {
+				if !yield(uses[0]) {
+					return
+				}
+			}
 		}
 	}
-	_ = s.editor.AddDecorations(decs...)
+}
+
+// paintOccurrences outlines the uses on screen, as gvcode draws the border of a
+// decoration. A fill would look like the selection. It runs right after
+// Editor.Layout, in the editor's coordinates. It is not left to decorations,
+// which cost as much to add and remove off screen as on it. The completion list
+// is part of the editor, so while it is open nothing is painted over it.
+func (s *Shell) paintOccurrences(gtx layout.Context, size image.Point) {
+	o := &s.occurrences
+	if s.completion.IsActive() {
+		return
+	}
+	// Layout applies input that arrived late, after the uses were found.
+	if a, b := s.editor.Selection(); a != s.lastCaretStart || b != s.lastCaretEnd || s.editor.Len() != o.textLen {
+		return
+	}
+	gutterW := s.editor.GutterWidth()
+	if len(o.uses) == 0 || size.X <= gutterW {
+		return
+	}
+	border := s.th.Palette.TextMuted
+	if o.register {
+		border = s.th.Palette.Register
+	}
+	defer clip.Rect(image.Rect(gutterW, 0, size.X, size.Y)).Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt(gutterW, 0)).Push(gtx.Ops).Pop()
+	tv := s.editor.TextView()
+	lineHeight := tv.GetLineHeight().Ceil()
+	width := gtx.Dp(unit.Dp(1))
+	// The caret is painted already, so the outlines leave its place free.
+	var caret image.Rectangle
+	if gtx.Focused(s.editor) {
+		pos, ascent, descent := tv.CaretInfo()
+		half := gtx.Dp(tv.CaretWidth)
+		caret = image.Rect(pos.X-half, pos.Y-ascent, pos.X+half, pos.Y+descent)
+	}
+	stroke := func(r image.Rectangle) {
+		paint.FillShape(gtx.Ops, border, clip.Stroke{Path: clip.Rect(r).Path(), Width: float32(width)}.Op())
+	}
+	for at := range s.visibleUses() {
+		o.regions = tv.Regions(at[0], at[1], o.regions)
+		for _, region := range o.regions {
+			r := region.Bounds
+			if leading := lineHeight - r.Dy(); leading > 0 { // the whole line, as gvcode does
+				above := (leading + 1) / 2
+				r.Min.Y -= above
+				r.Max.Y += leading - above
+			}
+			area := r.Inset(-width) // where the stroke paints
+			if !area.Overlaps(caret) {
+				stroke(r)
+				continue
+			}
+			for _, side := range [2]image.Rectangle{
+				{Min: area.Min, Max: image.Pt(caret.Min.X, area.Max.Y)},
+				{Min: image.Pt(caret.Max.X, area.Min.Y), Max: area.Max},
+			} {
+				if !side.Empty() {
+					part := clip.Rect(side).Push(gtx.Ops)
+					stroke(r)
+					part.Pop()
+				}
+			}
+		}
+	}
 }
 
 func (s *Shell) layoutHoverOverlay(gtx layout.Context) {

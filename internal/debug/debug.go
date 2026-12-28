@@ -9,6 +9,7 @@ package debug
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // ErrNotActive is returned when a stepping, continue, memory read, or
@@ -335,6 +336,19 @@ type Breakpoint struct {
 	TraceExprs string
 }
 
+// BreakpointError is why SetBreakpoints could not set or remove one breakpoint.
+type BreakpointError struct {
+	Breakpoint Breakpoint
+	Err        error
+}
+
+func (e *BreakpointError) Error() string {
+	return fmt.Sprintf("%s:%d: %v", e.Breakpoint.File, e.Breakpoint.Line, e.Err)
+}
+
+// Unwrap returns the debugger's reason.
+func (e *BreakpointError) Unwrap() error { return e.Err }
+
 // LaunchSpec specifies the compiled binary, initial file:line breakpoints, and
 // the optional runtime environment used to start a debug session.
 type LaunchSpec struct {
@@ -406,8 +420,12 @@ type Engine interface {
 	// SetBreakpoints makes the session's breakpoints equal bps, so the editor
 	// can change them mid-session; it is allowed while the target runs. A
 	// breakpoint that cannot be set or removed does not stop the others: the
-	// failures come back joined, one "file:line: reason" per breakpoint.
+	// failures come back joined, one *BreakpointError each, which reads
+	// "file:line: reason".
 	SetBreakpoints(bps []Breakpoint) error
+	// BreakpointsAt is Snapshot.BreakpointsHere for addr as of now, for those
+	// set since the snapshot was taken. It returns nil with no session.
+	BreakpointsAt(addr uint64) []Breakpoint
 	// SetAddressBreakpoints makes the session's instruction-address breakpoints
 	// equal addrs. Every new address is validated against disassembled
 	// instruction starts; mid-instruction addresses are refused with

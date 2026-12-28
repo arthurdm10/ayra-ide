@@ -1019,7 +1019,7 @@ func TestNavigationDuringRebuildLeavesNoHistory(t *testing.T) {
 			require.NoError(t, ctrl.GotoBinary("0x401005"))
 			whileLoading(ctrl, func() {
 				commit()
-				assert.NoError(t, ctrl.gotoLocked(addr, "", navJump))
+				assert.NoError(t, ctrl.gotoLocked(addr, 0, navJump))
 			})
 			a := waitAnalysis(t, ctrl, "second build", func(a Analysis) bool { return a.Listing != old.Listing })
 			require.False(t, a.CanBack, "back")
@@ -1105,4 +1105,60 @@ func TestMissedWindowKeepsCache(t *testing.T) {
 	for _, e := range ctrl.an.cache {
 		require.NotEqual(t, missed.start, e.key.opts.Start, "missed window cached")
 	}
+}
+
+// Two sections of one name, both starting at 0, as -ffunction-sections and
+// hand-written sections give.
+func TestObjectFileSameNameSections(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	src := ".section .text.f,\"ax\",@progbits,unique,1\n.globl first\nfirst:\n\tnop\n\tnop\n\tnop\n\tret\n" +
+		".section .text.f,\"ax\",@progbits,unique,2\n.globl second\nsecond:\n\tjmp 1f\n\tnop\n1:\n\tret\n"
+	a := openAndWait(t, ctrl, assemble(t, src, false))
+	// text is unique to each section's instruction at 0 and 3.
+	at := func(a Analysis, addr uint64, text, desc string) {
+		t.Helper()
+		in := a.Listing.Insns[a.Selected]
+		require.Equal(t, addr, in.Addr, desc)
+		require.Equal(t, text, strings.Fields(in.Text)[0], desc)
+	}
+	symbol := func(name string) toolchain.ELFSymbol {
+		s, ok := a.Info.Lookup(name)
+		require.True(t, ok, name)
+		return s
+	}
+
+	require.NoError(t, ctrl.GotoSymbol(symbol("second")))
+	at(ctrl.Snapshot().Analysis, 0, "jmp", "symbol in the second section")
+	ctrl.FollowInsn(ctrl.Snapshot().Analysis.Selected)
+	at(ctrl.Snapshot().Analysis, 3, "ret", "branch target")
+	require.Equal(t, a.Listing.Headers[1], a.Listing.Header(ctrl.Snapshot().Analysis.Listing.Insns[ctrl.Snapshot().Analysis.Selected].Section))
+	ctrl.BinaryBack()
+	at(ctrl.Snapshot().Analysis, 0, "jmp", "back")
+	ctrl.BinaryForward()
+	at(ctrl.Snapshot().Analysis, 3, "ret", "forward")
+
+	b := toggleAndWait(t, ctrl, "att")
+	at(b, 3, "ret", "syntax change")
+	require.Equal(t, b.Listing.Headers[1], b.Listing.Header(b.Listing.Insns[b.Selected].Section), "syntax change")
+
+	// Equal addresses of two sections are two places.
+	require.NoError(t, ctrl.GotoSymbol(symbol("second")))
+	require.NoError(t, ctrl.GotoSymbol(symbol("first")))
+	at(ctrl.Snapshot().Analysis, 0, "nop", "first")
+	ctrl.BinaryBack()
+	at(ctrl.Snapshot().Analysis, 0, "jmp", "back to the equal address")
+}
+
+// A relocation against a section symbol prints only the section's name, which
+// does not say which of two is meant.
+func TestObjectFileFollowAmbiguousSection(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	src := ".section .data.f,\"aw\",@progbits,unique,1\nx: .byte 1\n.section .data.f,\"aw\",@progbits,unique,2\ny: .byte 2\n" +
+		".text\n_start:\n\tmov al, [rip+y]\n"
+	a := openAndWait(t, ctrl, assemble(t, src, false))
+	ctrl.FollowInsn(0)
+	require.Equal(t, a.NavSeq, ctrl.Snapshot().Analysis.NavSeq, "moved")
+	require.Contains(t, ctrl.Snapshot().StatusText, "several sections are named .data.f")
 }

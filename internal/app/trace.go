@@ -163,24 +163,6 @@ func (c *Controller) addTraceHit(gen uint64, hit debug.TraceHit) {
 	c.notify()
 }
 
-// refuseTraceLocked turns the trace off when msg, the debugger's reason for
-// refusing one of bps, is about it. Where another breakpoint shares its line, msg
-// may be about that one, and the trace is left alone.
-func (c *Controller) refuseTraceLocked(msg string, bps []debug.Breakpoint) {
-	i := slices.IndexFunc(bps, func(b debug.Breakpoint) bool { return b.TraceID != 0 && b.TraceID == c.trace.ID })
-	if i < 0 {
-		return
-	}
-	at := bps[i]
-	reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", at.File, at.Line))
-	for j, b := range bps {
-		ok = ok && (j == i || b.File != at.File || b.Line != at.Line)
-	}
-	if ok {
-		c.trace.Err = "the trace is off: " + reason
-	}
-}
-
 // stopsAtLocked reports whether a user breakpoint stops the program at the
 // first pass over line of document id.
 func (c *Controller) stopsAtLocked(id string, line int) bool {

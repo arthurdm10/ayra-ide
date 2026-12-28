@@ -1,7 +1,9 @@
 package lang_test
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,7 +60,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	intelRunes := []rune(intelSrc)
 	// Offset of "eax" on line 2.
 	eaxOff := len([]rune("mov rax, 1 ; rax in comment\nadd "))
-	fam, spans := lang.RegisterOccurrences(intelSrc, eaxOff, "")
+	fam, spans := lang.RegisterOccurrences(intelSrc, lang.TokenizeX86(intelSrc, ""), eaxOff)
 	require.Equal(t, "rax", fam, "Intel family = %q, want rax", fam)
 	require.Len(t, spans, 3, "Intel spans len")
 	for i, want := range []string{"rax", "eax", "al"} {
@@ -69,7 +71,7 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	attSrc := "movq %rdi, %rax\ncmpb $0, %dil\n"
 	attRunes := []rune(attSrc)
 	rdiOff := len([]rune("movq ")) + 1
-	fam, spans = lang.RegisterOccurrences(attSrc, rdiOff, "")
+	fam, spans = lang.RegisterOccurrences(attSrc, lang.TokenizeX86(attSrc, ""), rdiOff)
 	require.Equal(t, "rdi", fam, "AT&T family = %q, want rdi", fam)
 	require.Len(t, spans, 2, "AT&T spans len")
 	for i, want := range []string{"%rdi", "%dil"} {
@@ -78,7 +80,23 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 	}
 
 	// Caret on mnemonic returns empty.
-	mnemonicFam, mnemonicSpans := lang.RegisterOccurrences(intelSrc, 1, "")
+	mnemonicFam, mnemonicSpans := lang.RegisterOccurrences(intelSrc, lang.TokenizeX86(intelSrc, ""), 1)
 	assert.Empty(t, mnemonicFam, "caret on mnemonic")
 	assert.Empty(t, mnemonicSpans, "caret on mnemonic")
+}
+
+// Token offsets count runes, so text before a register that takes more than one
+// byte a rune must not shift what is read as its name.
+func TestRegisterOccurrencesAfterMultiByteText(t *testing.T) {
+	const src = "; é ☃ 𝄞\nmov eax, 1 ; ü\nadd RAX, rbx\n"
+	before, _, found := strings.Cut(src, "RAX")
+	require.True(t, found)
+	at := utf8.RuneCountInString(before)
+	fam, spans := lang.RegisterOccurrences(src, lang.TokenizeX86(src, ""), at)
+	require.Equal(t, "rax", fam)
+	var got []string
+	for _, sp := range spans {
+		got = append(got, string([]rune(src)[sp.Start:sp.End]))
+	}
+	assert.Equal(t, []string{"eax", "RAX"}, got)
 }

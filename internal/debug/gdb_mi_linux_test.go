@@ -2565,6 +2565,21 @@ func TestGDBEngineStopListsBreakpointsHere(t *testing.T) {
 	assert.Empty(t, stepWait(t, ch, eng.StepInstruction).BreakpointsHere, "after the step")
 }
 
+// At the entry stop GDB hits nothing, so what is bound there is asked for after
+// a later SetBreakpoints, and a refusal names its breakpoint.
+func TestGDBEngineBreakpointsAt(t *testing.T) {
+	eng, br := gdbFixture(t, ".global _start\n_start:\n    nop\n    mov $60, %eax\n    xor %edi, %edi\n    syscall\n")
+	_, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	bp := Breakpoint{File: br.SourcePath, Line: 3}
+	bad := Breakpoint{File: br.SourcePath, Line: 3, Condition: "nosuch"}
+	err := eng.SetBreakpoints([]Breakpoint{bp, bad})
+	refused, ok := errors.AsType[*BreakpointError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, bad, refused.Breakpoint)
+	assert.True(t, strings.HasPrefix(err.Error(), br.SourcePath+":3: "), "%v", err)
+	assert.Equal(t, []Breakpoint{bp}, eng.BreakpointsAt(entry.RIP))
+}
+
 // The breakpoint an ASSERT annotation becomes stops only when the expression
 // is false, and an expression GDB cannot resolve is refused on every sync.
 func TestGDBEngineAssertAnnotationShape(t *testing.T) {

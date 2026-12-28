@@ -294,9 +294,9 @@ func TestFormatFollowsAssembler(t *testing.T) {
 	pad := func(code, comment string) string { return code + strings.Repeat(" ", 40-len(code)) + comment }
 	for _, tt := range []struct{ name, assembler, in, want string }{
 		{"spanning comment", "gas", "/*\n * copy src,dst then  \n * mov a,b\n */\nnop\n", "/*\n * copy src,dst then  \n * mov a,b\n */\nnop\n"},
-		{"code around a spanning comment", "gas", "  mov a,b /* x,y\n  z */ mov a,b\n", "  mov a,b /* x,y\n  z */ mov a,b\n"},
-		{"comment before code", "gas", "  mov /* x,y */ a,b\n", "  mov /* x,y */ a,b\n"},
-		{"two comments", "gas", "  nop /* x,y */ # b,c\n", "  nop /* x,y */ # b,c\n"},
+		{"code around a spanning comment", "gas", "  mov a,b /* x,y\n  z */ ,c\n", "    mov     a, b /* x,y\n  z */ , c\n"},
+		{"comment before code", "gas", "  mov /* x,y */ a,b\n", "    mov /* x,y */ a, b\n"},
+		{"two comments", "gas", "  nop /* x,y */ # b,c\n", pad("    nop", "/* x,y */ # b,c") + "\n"},
 		{"trailing block comment", "gas", "    mov $1,%eax /* x,y */  \n", pad("    mov     $1, %eax", "/* x,y */") + "\n"},
 		{"CRLF in a comment", "gas", "/* a \r\n b */\r\n mov a,b\r\n", "/* a \r\n b */\r\n    mov     a, b\r\n"},
 		{"two statements", "gas", "    mov $1,%eax; mov  $2,%ebx;;nop ;  # x\n", "    mov     $1, %eax; mov $2, %ebx;; nop; # x\n"},
@@ -311,8 +311,8 @@ func TestFormatFollowsAssembler(t *testing.T) {
 		{"space character with CRLF", "gas", "    .byte ' \r\n", "    .byte   ' \r\n"},
 		{"space after a character", "gas", "    .byte 'a \n", "    .byte   'a\n"},
 		{"space after a backslash", "nasm", "nop ; a \\ \n mov a,b\n", "nop ; a \\ \n    mov     a, b\n"},
-		{"continued string", "nasm", " db 'a\\\n  b;  c,d'\r\n", " db 'a\\\r\n  b;  c,d'\r\n"},
-		{"continued comment", "nasm", " nop ; a\\\n b,c\n mov a,b\n", " nop ; a\\\n b,c\n    mov     a, b\n"},
+		{"continued string", "nasm", " db 'a\\\n  b;  c,d'\r\n", "    db      'a\\\r\n  b;  c,d'\r\n"},
+		{"continued comment", "nasm", " nop ; a\\\n b,c\n mov a,b\n", pad("    nop", "; a\\") + "\n b,c\n    mov     a, b\n"},
 		{"string over lines", "gas", " .ascii \"a,b\n  c;  d,e\"\n mov a,b\n", " .ascii \"a,b\n  c;  d,e\"\n    mov     a, b\n"},
 		{"literal after the first word", "nasm", " db'a,b  c',1\n", "    db'a,b  c',1\n"},
 		{"slash after a label", "gas", "a: / b,c\n", pad("a:", "/ b,c") + "\n"},
@@ -329,7 +329,7 @@ func TestHoverIgnoresBlockComment(t *testing.T) {
 	t.Parallel()
 	doc, ok := HoverAt(blockSource, offsetOf(t, blockSource, "mov", 0), SyntaxATT, "gas", nil, nil)
 	assert.False(t, ok, "HoverAt inside a block comment = %+v, want none", doc)
-	fam, _ := RegisterOccurrences(blockSource, offsetOf(t, blockSource, "rcx", 0), "gas")
+	fam, _ := RegisterOccurrences(blockSource, TokenizeX86(blockSource, "gas"), offsetOf(t, blockSource, "rcx", 0))
 	assert.Empty(t, fam, "RegisterOccurrences inside a block comment = %q, want none", fam)
 	line, ok := NextInstructionLine(blockSource, 4, "gas")
 	assert.True(t, ok, "NextInstructionLine = %d, %v, want 7", line, ok)

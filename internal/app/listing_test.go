@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -57,29 +60,151 @@ func TestListingPublishedAfterBuild(t *testing.T) {
 
 func TestListingOfIncludedTab(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
 	buildWithListing(t, ctrl, backend, root, mainListing)
 	require.NoError(t, ctrl.OpenFile("lib.inc"))
 	require.Equal(t, map[int][]byte{2: {0x48, 0xFF, 0xC0}, 3: {0xC3}}, ctrl.Snapshot().Listing)
 
-	ctrl.UpdateTabContent("lib.inc", ctrl.Snapshot().ActiveContent+"\n")
-	require.Empty(t, ctrl.Snapshot().Listing, "bytes beside an edited included file")
+	text := ctrl.Snapshot().ActiveContent
+	ctrl.UpdateTabContent("lib.inc", strings.Replace(text, "inc %rax", "inc %rbx", 1))
+	require.Equal(t, map[int][]byte{3: {0xC3}}, ctrl.Snapshot().Listing, "bytes beside an edited included line")
+	ctrl.UpdateTabContent("lib.inc", "\n"+text)
+	require.Equal(t, map[int][]byte{3: {0x48, 0xFF, 0xC0}, 4: {0xC3}}, ctrl.Snapshot().Listing, "bytes after a line added above")
+	ctrl.UpdateTabContent("lib.inc", text)
+	require.Equal(t, map[int][]byte{2: {0x48, 0xFF, 0xC0}, 3: {0xC3}}, ctrl.Snapshot().Listing, "bytes after undo")
 	require.NoError(t, ctrl.OpenFile("main.s"))
 	require.Equal(t, wantCall, ctrl.Snapshot().Listing[3])
 }
 
-func TestListingClearedOnEdit(t *testing.T) {
+func TestListingFollowsEdits(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
 	buildWithListing(t, ctrl, backend, root, mainListing)
 	text := ctrl.Snapshot().ActiveContent
 
+	ctrl.UpdateTabContent("main.s", strings.Replace(text, "call add_one", "call add_two", 1))
+	require.Empty(t, ctrl.Snapshot().Listing, "bytes beside an edited line")
+	ctrl.UpdateTabContent("main.s", "# top\n"+text+"    ret\n")
+	require.Equal(t, map[int][]byte{4: wantCall}, ctrl.Snapshot().Listing)
 	ctrl.UpdateTabContent("main.s", text)
-	require.NotNil(t, ctrl.Snapshot().Listing, "Listing cleared though the text is unchanged")
-	ctrl.UpdateTabContent("main.s", text+"    ret\n")
-	require.Nil(t, ctrl.Snapshot().Listing, "Listing kept after the text changed")
+	require.Equal(t, map[int][]byte{3: wantCall}, ctrl.Snapshot().Listing, "bytes after undo")
+}
+
+func TestListingOnlyWhileShown(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	snap := buildWithListing(t, ctrl, backend, root, mainListing)
+	require.Nil(t, snap.Listing, "bytes with the column hidden")
+	ctrl.UpdateTabContent("main.s", "\n"+snap.ActiveContent)
+	ctrl.ToggleListing()
+	require.Equal(t, map[int][]byte{4: wantCall}, ctrl.Snapshot().Listing)
+}
+
+func TestBuiltListingLinesOf(t *testing.T) {
+	const built = "a\nb\nc\nd\ne\n"
+	of := func(lines ...int) map[int][]byte { // bytes are the built line number
+		m := map[int][]byte{}
+		for i := 0; i < len(lines); i += 2 {
+			m[lines[i]] = []byte{byte(lines[i+1])}
+		}
+		return m
+	}
+	all := of(1, 1, 2, 2, 3, 3, 4, 4, 5, 5)
+	for _, tc := range []struct {
+		name, text string
+		want       map[int][]byte
+	}{
+		{"same text", built, all},
+		{"edit within a line", "a\nb\nC\nd\ne\n", of(1, 1, 2, 2, 4, 4, 5, 5)},
+		{"line added", "a\nb\nx\nc\nd\ne\n", of(1, 1, 2, 2, 4, 3, 5, 4, 6, 5)},
+		{"line removed", "a\nc\nd\ne\n", of(1, 1, 2, 3, 3, 4, 4, 5)},
+		// lineEdit.shift calls the first two lines of such a span kept.
+		{"two lines became three", "a\nx\ny\nz\nd\ne\n", of(1, 1, 5, 4, 6, 5)},
+		{"separate edits", "x\na\nB\nc\nd\ny\ne\n", of(2, 1, 4, 3, 5, 4, 7, 5)},
+		{"duplicated line", "a\nb\nb\nc\nd\ne\n", of(1, 1, 2, 2, 4, 3, 5, 4, 6, 5)},
+		{"line changed into its neighbor", "a\nc\nc\nd\ne\n", of(1, 1, 3, 3, 4, 4, 5, 5)},
+		{"nothing left", "z", of()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &builtListing{docID: "main.s", text: built, lines: all}
+			require.Equal(t, tc.want, l.linesOf("main.s", tc.text))
+		})
+	}
+}
+
+// Whatever the edits, a line shows bytes only with the text they were built from.
+func TestListingBytesStayWithTheirText(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	words := []string{"", "a", "b", "ab", "    ret", "label:", strings.Repeat("x", 5000)}
+	random := func(n int) []string {
+		lines := make([]string, n)
+		for i := range lines {
+			lines[i] = words[rng.IntN(len(words))]
+		}
+		return lines
+	}
+	for range 2000 {
+		built := random(1 + rng.IntN(12))
+		now := slices.Clone(built)
+		for range 1 + rng.IntN(3) {
+			at := rng.IntN(len(now) + 1)
+			now = slices.Replace(now, at, at+rng.IntN(len(now)-at+1), random(rng.IntN(3))...)
+		}
+		all := map[int][]byte{}
+		for i := range built {
+			all[i+1] = []byte{byte(i)}
+		}
+		text := strings.Join(now, "\n")
+		now = strings.Split(text, "\n") // no lines at all is one empty line
+		l := &builtListing{docID: "main.s", text: strings.Join(built, "\n"), lines: all}
+		for line, b := range l.linesOf("main.s", text) {
+			require.True(t, line >= 1 && line <= len(now), "line %d of %q, built from %q", line, text, l.text)
+			require.Equal(t, built[b[0]], now[line-1], "line %d of %q, built from %q", line, text, l.text)
+		}
+	}
+}
+
+func TestListingLinesOfAllocs(t *testing.T) {
+	l := &builtListing{docID: "main.s", text: "a\nb\n", lines: map[int][]byte{2: {0xC3}}}
+	for _, text := range []string{l.text, "x\na\nb\n"} {
+		l.linesOf("main.s", text)
+		require.Zero(t, testing.AllocsPerRun(10, func() { l.linesOf("main.s", text) }), "text %q compared again", text)
+	}
+}
+
+// BenchmarkListingAfterEdit is the first Snapshot after a key in a 50,000-line
+// file: typing in the one changed line, adding or removing a line, and typing
+// with a second change at the far end.
+func BenchmarkListingAfterEdit(b *testing.B) {
+	lines := make([]string, 50_000)
+	bytes := make(map[int][]byte, len(lines))
+	for i := range lines {
+		// Every other line repeats, as instructions do.
+		lines[i] = []string{fmt.Sprintf("label_%d:", i), "    mov rax, rbx"}[i%2]
+		bytes[i+1] = []byte{0x48, 0x89, 0xD8}
+	}
+	built := strings.Join(lines, "\n")
+	edit := func(line int, typed string) string {
+		label := fmt.Sprintf("label_%d:", line)
+		return strings.Replace(built, label, label+typed, 1)
+	}
+	for name, texts := range map[string][2]string{
+		"one edit":  {edit(25000, " "), edit(25000, "  ")},
+		"new line":  {edit(25000, " "), edit(25000, "\n")},
+		"two edits": {"; a\n" + edit(49998, " "), "; a\n" + edit(49998, "  ")},
+	} {
+		b.Run(name, func(b *testing.B) {
+			l := &builtListing{docID: "main.s", text: built, lines: bytes}
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				l.linesOf("main.s", texts[i%2])
+			}
+		})
+	}
 }
 
 func TestListingOnlyForBuiltDocument(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
 	buildWithListing(t, ctrl, backend, root, mainListing)
 
 	require.NoError(t, ctrl.OpenFile("lib.inc"))
@@ -93,6 +218,7 @@ func TestListingOnlyForBuiltDocument(t *testing.T) {
 
 func TestListingClearedOnFailedBuild(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
 	buildWithListing(t, ctrl, backend, root, mainListing)
 	require.NotNil(t, ctrl.Snapshot().Listing, "setup: no listing after the first build")
 

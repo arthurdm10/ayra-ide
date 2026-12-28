@@ -17,7 +17,7 @@ import (
 )
 
 // memoryShell is a stopped session with the Memory tab open.
-func memoryShell(t *testing.T, w, h int, scale float32, mutate ...func(*debug.Snapshot)) *testShell {
+func memoryShell(t testing.TB, w, h int, scale float32, mutate ...func(*debug.Snapshot)) *testShell {
 	t.Helper()
 	ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
 	ts.w, ts.h = w, h

@@ -50,12 +50,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** only the last rename can be undone as a whole, and it cannot be redone as a whole. The histories of hidden tabs are kept for the last 16 shown and 1,000,000 characters in total (about 280 bytes each, mostly laid-out text). Save As and renaming a file start a new history. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; retrying succeeds.
 - **Upgrade path:** let gvcode hand over the history of a text without its layout, so that more can be kept; a list of workspace edits in `internal/app` if more than one rename has to be undone.
 
-## Machine-code bytes are hidden by any edit
+## Machine-code bytes are those of the last build
 
-- **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go`.
-- **What was done:** each build asks the assembler for a listing and maps the lines of the built file and of the files it includes to their bytes. A tab shows them while its text is the text that was built.
-- **Ceiling:** an edit hides every byte of that file until the next build. A file included more than once shows the bytes of the first time. One included from a macro or by an absolute path shows none, and with GAS it can hide bytes of the main source when its last row number is the one the main source stopped at. NASM 2.15 numbers included rows differently, so its included files show none. An included file renamed after the build shows none. The NASM rows are read by fixed columns and the GAS rows by tab (main-file rows tested with nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47; included files with nasm 3.02 and as 2.47); a different layout shows no bytes rather than wrong ones. Clang writes no listing, so its builds show no bytes. Its line table cannot stand in for one: data and alignment padding have no rows.
-- **Upgrade path:** shift unchanged lines' bytes across edits with `typedEdits` (`internal/app/line_edits.go`), hiding every line inside an edited span; `shift` alone calls some of those kept. Read a Clang listing if LLVM adds one.
+- **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go` (`changedLines`).
+- **What was done:** each build asks the assembler for a listing and maps the lines of the built file and of the files it includes to their bytes. After an edit, lines outside the changed spans keep their bytes at their new numbers.
+- **Ceiling:** unchanged lines are not assembled again, and nothing marks their bytes as old: after an edit to a macro, an `.equ` or the distance of a jump, or a new comment or disabled block around a line, they can differ from what the next build gives. Between several edits some unchanged lines can show none, and of identical lines the bytes can move to another copy. With changes far apart in a 50,000-line file, each key costs about 5 ms. A file included more than once shows the bytes of the first time. One included from a macro or by an absolute path shows none, and with GAS it can hide bytes of the main source when its last row number is the one the main source stopped at. NASM 2.15 numbers included rows differently, so its included files show none. An included file renamed after the build shows none. The NASM rows are read by fixed columns and the GAS rows by tab (main-file rows tested with nasm 2.15.05, 2.16.01 and 3.02 and as 2.38, 2.40 and 2.47; included files with nasm 3.02 and as 2.47); a different layout shows no bytes rather than wrong ones. Clang writes no listing, so its builds show no bytes. Its line table cannot stand in for one: data and alignment padding have no rows.
+- **Upgrade path:** mark the column as old once the text differs from the built one. Read a Clang listing if LLVM adds one.
 
 ## Clang includes are expanded as text
 
@@ -96,15 +96,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `replayRefusal` in `internal/debug/replay.go`, `innerCommand` in `internal/debug/record_gdb.go`.
 - **What was done:** in a replay the console refuses assignments to the program, `$_siginfo`, `jump`, `return`, `set exec-direction reverse`, running the program through `thread apply` or `frame apply`, and forward commands at the end of the recording. It looks behind `with`, `thread apply` and `frame apply`.
-- **Ceiling:** aliases, user-defined commands, sourced scripts and `eval` get past it. With rr 5.9.0 and GDB 16.3, `Interrupt` does not stop a counted `stepi N`; with rr 5.10.0 and GDB 18.1 it does. Rare harmless spellings, such as `set listsize = 20`, are refused.
-- **Upgrade path:** step counted commands one at a time in the engine, where an interrupt can end the loop.
+- **Ceiling:** aliases, user-defined commands, sourced scripts and `eval` get past it. Rare harmless spellings, such as `set listsize = 20`, are refused.
+- **Upgrade path:** have GDB resolve the command before it is checked.
 
-## Restarting a replay misses a changed `incbin` file
+## A restarted replay can miss a changed input
 
-- **Where:** `newRecordedRun` in `internal/app/replay.go`.
-- **What was done:** restarting a live replay reuses its recording unless the source, an included source, the arguments, the assembler or the build settings changed.
-- **Ceiling:** a file taken in with `incbin` is not compared, so after a change to one the old recording is replayed. Found by reading the code, not tested. Stopping the session and choosing Record and Replay records again.
-- **Upgrade path:** compare the size and modification time of the files that `incbin` lines name.
+- **Where:** `stampIncbins` in `internal/app/replay.go`.
+- **What was done:** the files `incbin` lines name are compared by size and modification time. A name that cannot be read from the line, or an include by absolute path, records again on every restart.
+- **Ceiling:** a write that keeps the size and restores the modification time goes unnoticed. So does a directive whose keyword is itself built by a macro, and `incbin` lines in the bundled include files are not looked at.
+- **Upgrade path:** hash the contents, or take the list of files read from the assembler.
 
 ## Some replay crashes have no fault address
 
@@ -123,9 +123,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Annotations share GDB's breakpoints
 
 - **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
-- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that. GDB names one breakpoint per stop; the other `ASSERT`s there are found by the addresses GDB bound them to (`Snapshot.BreakpointsHere`).
-- **Ceiling:** An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
-- **Upgrade path:** evaluate the `ASSERT`s bound to the first stop's address once they have been sent, and have the engine say which breakpoint an error is about.
+- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that. GDB names one breakpoint per stop; the other `ASSERT`s there are found by the addresses GDB bound them to (`Snapshot.BreakpointsHere`). At the first stop, where GDB hits nothing, the annotations are sent before it is published and `Engine.BreakpointsAt` gives the `ASSERT`s to check.
+- **Ceiling:** A `LOG` on the instruction where the session first stops is not printed (in a libc build GDB may print one at `main`). A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
+- **Upgrade path:** format a first-stop `LOG` in the controller where GDB cannot have printed it.
 
 ## Some included files are not scanned for annotations
 
@@ -134,12 +134,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an include by absolute path or with a name built by a macro is not followed, and text past 16 MiB in total is not scanned; neither is reported. Includes in a false conditional block are scanned. A file in a `-I` folder that has the name of a bundled `io64` file is scanned although the build uses the bundled one. Files are read just after the build, so one saved in between is read in its new state.
 - **Upgrade path:** take the list of files from the program's line table.
 
-## Format Document leaves joined lines as written
+## Format Document keeps parts of joined lines as written
 
-- **Where:** `internal/lang/outline.go` (`codeLines`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
-- **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on.
-- **Ceiling:** Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. `extractIncbins` gives the first line of a joined statement for a path on a later one; only its offsets are used.
-- **Upgrade path:** format the parts of a joined statement line by line, keeping its comments and `\` in place.
+- **Where:** `internal/lang/format.go` (`FormatSource`, `formatter.line`), `internal/lang/outline.go` (`codeScanner`).
+- **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on. Format Document formats such statements line by line, keeping comments and the `\` in place.
+- **Ceiling:** later lines of a joined statement keep their leading space and get only comma and comment spacing. A comment that goes on in the next line is not aligned. Lines that start in a string or a continued line comment, end in an open GAS string, or end in `\` and spaces are kept as written. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it.
+- **Upgrade path:** none planned.
 
 ## Run Through This Line re-runs the program
 
@@ -148,12 +148,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** side effects repeat on every press (for example, `write` prints again). A press took about 90 ms on a small GAS program, of which the build was 3 ms.
 - **Upgrade path:** none planned. Injecting the assembled bytes into a live session would need relocations, symbols, line tables and breakpoints patched in the running process, and the line would run on the state earlier presses left.
 
-## Beginner lint follows one path
+## Beginner lint does not follow everything
 
-- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`).
-- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second goes on after conditional jumps that are not taken, and past labels when the system call is known to return.
-- **Ceiling:** it does not follow a jump to its target, stops at a `call` and at the first jump after a label, and does not look inside macros or included files. Past a label it is silent when the system call number is not a constant set in the same block.
-- **Upgrade path:** build a per-function control-flow graph after macro and include expansion.
+- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`), `internal/lang/beginner_flow.go`.
+- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second follows a graph of the file: jumps to labels, both ways of conditional jumps, and code past labels when the system call is known to return.
+- **Ceiling:** it does not follow calls, indirect jumps, macros, includes, conditional or repeat blocks, or section changes. Where paths join it stops at the next conditional jump, so a loop that tests its exit at the top and then reads `rcx` is missed. Past a label it is silent when the system call number is not a constant set in the same block.
+- **Upgrade path:** expand macros and includes first; tell correlated branches apart to keep tracking after a join.
 
 ## The Clang constant warning is a heuristic
 
@@ -185,10 +185,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## ELF metadata reads only the common unwind and object layouts
 
-- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `FuncRange`).
-- **What was done:** `.eh_frame` is read with every fixed-size absolute or PC-relative pointer encoding, and `FuncRange` takes the section, by name, for object files.
-- **Ceiling:** a file with LEB128, indirect or other relative pointers, or with 64-bit records, lists no functions from `.eh_frame`; none was found in `/usr/bin` and `/usr/lib`. The `.eh_frame` of an object file is not read because its addresses are unapplied relocations, so only sized function symbols bound its functions. Two sections with the same name are not told apart.
-- **Upgrade path:** apply the relocations of `.rela.eh_frame`, and store a section index with each range.
+- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `objectFuncs`), `isStart` in `internal/toolchain/cfg.go`.
+- **What was done:** `.eh_frame` is read with every fixed-size absolute or PC-relative pointer encoding, and in x86-64 object files through `.rela.eh_frame`, with each range kept by section header.
+- **Ceiling:** a file with LEB128, indirect or other relative pointers, or with 64-bit records, lists no functions from `.eh_frame`; none was found in `/usr/bin` and `/usr/lib`. i386 object files are not read, nor object files whose pointers are not 4-byte PC-relative ones with `R_X86_64_PC32`; there, only sized function symbols bound functions. In an object file these ranges bound a function but do not mark a place as the start of one.
+- **Upgrade path:** read `.rel.eh_frame` and the other relocation types, and have `isStart` accept the start of a `FuncRange`.
 
 ## The static disassembly is a linear sweep
 
@@ -204,12 +204,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** the parts are not one scrolling list, and a third window reruns `objdump` (0.6 to 0.8 s; a cached window holds about 110 MiB). In an object file a window covers one section, so neither button reaches another section; a symbol in it does. In a stripped file an earlier part usually starts at an unverified address, so it takes no breakpoints.
 - **Upgrade path:** keep an address index of the whole file and decode pages on demand.
 
-## Sections of one name are told apart only by a direct jump
+## Some paths still tell sections of one name apart only by name
 
-- **Where:** `findLoc` and `navLoc` in `internal/app/analysis.go`.
-- **What was done:** a click on a reference or a search hit selects that very instruction.
-- **Ceiling:** in an object file with two sections of the same name, following a branch, **Back**, **Forward**, a symbol and a change of flavor find the first one. A jump between equal addresses of the two adds no history entry.
-- **Upgrade path:** identify a section by its header index in `navLoc`, `ELFSymbol` and `Disassembly.Sections`.
+- **Where:** `FollowInsn` in `internal/app/analysis.go`; `isAnchor` and the `-j` windows in `internal/toolchain/disasm.go`; `symbolsAt`, `isStart`, `after` and `relocated` in `internal/toolchain/cfg.go`.
+- **What was done:** navigation, history, symbols and `FuncRange` identify a section by its header index.
+- **Ceiling:** a relocation against a section symbol, which `as` writes for a local label in another section, names only the section, so following it is refused when several share the name. A window is requested by name: if an earlier section of that name fills the output cap, the later one is out of reach, and `--disasm --symbol` lists nothing. A symbol in the other section can mark a window's alignment as verified. Graphs can mix the sections up.
+- **Upgrade path:** carry the relocation's target header in `Insn`, and match by `Disassembly.Header` in `cfg.go`.
 
 ## Control-flow graphs read only some switch tables
 
@@ -227,17 +227,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `entersUnseen` in `internal/toolchain/cfg.go`.
-- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists.
-- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph, a root that is no function start, or an object file with a relocated call or jump that names the function's section keeps it inside each block. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
-- **Upgrade path:** on x86-64, use the offset that `Insn.Symbol` keeps, so that only the block jumped to loses its value. Add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
+- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `cfgBuilder.relocated` in `internal/toolchain/cfg.go`.
+- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists. In an x86-64 object file, a block starts with nothing known where a relocated jump or call lands.
+- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph or a root that is no function start keeps it inside each block. So does an object file whose relocated destination is not in the listing, or a 32-bit object with a relocated call or jump naming the section or a plain label. A call or taken address into the middle of a block does not split it, so an exit after it can be wrong. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
+- **Upgrade path:** split blocks at those destinations too, and add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
 
-## `main` is inferred for glibc programs only
+## `main` is not inferred for every C program
 
 - **Where:** `InferredMain` in `internal/toolchain/cfg.go`.
-- **What was done:** `main` is read from the argument the startup code passes to `__libc_start_main`. In a stripped static program, where that has no name, glibc's `_start` is recognized by what it does.
-- **Ceiling:** glibc on x86 only. A dynamically linked 32-bit PIE reads the argument from its GOT and has no `main`. musl, which was not tested, calls `__libc_start_main` from a second function, which is not followed.
-- **Upgrade path:** read the GOT entry from the file, and follow musl's `_start_c`.
+- **What was done:** `main` is read from the argument the startup code passes to `__libc_start_main`, from the GOT in a 32-bit PIE, and from `_start_c` for musl on x86-64. In a stripped static program, where that function has no name, the startup code is recognized by what it does.
+- **Ceiling:** glibc on x86 and musl on x86-64 only. A musl static PIE, which is what plain `gcc -static` builds on current Alpine, relocates itself in `_start_c` and has no `main`. Neither does 32-bit musl, which was not tested.
+- **Upgrade path:** follow musl's static-PIE `_start_c` to its last call, and read the 32-bit startup code.
 
 ## Symbol names stop at 64 MiB per table
 
@@ -248,9 +248,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## One trace, first 10,000 rows
 
-- **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`, `refuseTraceLocked`).
+- **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`).
 - **What was done (Milestone 15):** one source line can be traced at a time, with an optional condition. Its rows are held in memory, and the trace removes itself at 10,000.
-- **Ceilings:** two lines cannot be compared side by side. A condition GDB refuses is shown in the Trace tab only when no other breakpoint is on that line; otherwise only the Console has it. A pass whose condition cannot be read adds a row.
+- **Ceilings:** two lines cannot be compared side by side. A pass whose condition cannot be read adds a row.
 - **Upgrade path:** a list of traces keyed by `TraceID`.
 
 ## The start of an rr recording is guarded by a breakpoint
@@ -263,10 +263,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Some steps over `pushfq` and `popfq` leave the trap flag set
 
-- **Where:** `runPastFlagInsn` in `internal/debug/trap_flag.go`.
-- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address.
-- **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
+- **Where:** `runPastFlagInsn` and `pastFlagInsn` in `internal/debug/trap_flag.go`; `typedStep` in `internal/debug/counted_step.go`.
+- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address. A counted `stepi N` or `nexti N` typed in the GDB console runs in the engine, in batches that stop short of these instructions.
+- **Ceilings:** GDB still steps these instructions by itself while Rec is on; for a typed step behind `with` or whose count assigns something (`stepi $i++`); for a log, trace, skip count or false condition on a `pushfq` during `Continue`; and in a signal handler entered partway through a batch. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`). A counted step asks GDB once for each basic block: `stepi 100000` took 6.0 s in a loop of two instructions, where GDB alone took 2.6 s.
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
+
+## Next over a pushed code address can run on
+
+- **Where:** `NextInstruction` in `internal/debug/gdb_mi.go`, which sends `-exec-next-instruction`.
+- **What was found:** GDB takes a `push` of a code address, as before a `ret` or `iretq` used as a jump, for a call. `nexti` then runs on, and the program can reach its exit (seen with GDB 18.1 alone, without the IDE). `stepi` stops after the `push`.
+- **Ceiling:** **Next** and a typed `nexti` do the same.
+- **Upgrade path:** send a single step from Next unless the instruction is a `call`, a `syscall` or has a repeat prefix.
 
 ## The editor component comes from a fork
 
@@ -291,10 +298,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Very short inspector columns cut a register row
 
-- **Where:** `internal/ui/panels/inspector.go` (`layoutShortRegisters`, `registerRowHeight`).
-- **What was done:** in a short column the flags, the banners and, if need be, the registers' header scroll inside the registers' half, and leave room for one whole register row. The lower pane keeps its height.
-- **Ceiling:** at 1280×800 and 250% zoom a register's values wrap to more lines than the half can hold, so only the first lines of a row show, and no whole memory row, until the divider is dragged. At 200% a changed register can show its current value but not all of its previous one, and there is one memory row. The room is measured from the first register, so a later one that wraps to more lines can be cut. The strip of a lesson callout in the registers panel is not counted.
-- **Upgrade path:** at high zoom show one value column in short panes, or let the split give the registers more than their ratio.
+- **Where:** `internal/ui/panels/inspector.go` (`fitShortRegisters`, `fitInspectorSplit`, `lowerHasFocus`).
+- **What was done:** where a row with its previous value does not fit, the registers show one value column. If that is still too tall, the divider gives the room to the half with the focus until the user drags it. At 1280×800 and 200% there is room for a changed row and one memory row. Arrow and page keys move through taller rows in parts.
+- **Ceiling:** the list does not scroll to a changed register, so one further down can be cut or out of view. In a real window at 1280×800 and 200%, on a desktop scaled to 125%, the last digit of a wrapped previous value lost its bottom edge. At 1280×800 and 250% a changed row does not fit whole, the two halves take turns by focus, and the memory list is a sliver under its controls. At 225%, and at 860×540 and 150%, a changed row is cut too. With BIN shown in a short window, the columns can change between one and all as banners come and go. Dragging a scrollbar or a selection in the half that is just gaining the focus was not tested. The widgets of each half are listed by hand in `lowerHasFocus`.
+- **Upgrade path:** scroll the whole inspector as one column, or let the memory controls scroll away with the memory rows.
 
 ## Renaming can still replace a file in two cases
 
@@ -305,10 +312,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## A move does not follow every include line
 
-- **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
-- **What was done:** when a file or folder moves, include and incbin lines are looked up as each main source that reaches them would, `-I` folders of `extra_asm_flags` included, and rewritten with one path that serves them all. Where there is none, the Console names the line. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs.
-- **Ceiling:** a source past the limits of the tree, an include by absolute path, an incbin path with a `\` escape or one built by a macro breaks the build without a message. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. The bundled `io64` files are not known to the search, so a file of the same name in a `-I` folder is taken for the one the build uses. A key typed in the very frame the lines are changed in can put the old line back.
-- **Upgrade path:** read the sources from disk without the limits of the tree.
+- **Where:** `internal/lang/relocate.go` (`RelocateIncludes`), `internal/app/include_moves.go`.
+- **What was done:** every assembly source under the folder and the open tabs is read, and lines are rewritten where one path serves every main source. The Console names the others, including absolute paths to a moved file and names that cannot be read from the line.
+- **Ceiling:** at most 64 MiB of source and 200,000 files and folders are read. Absolute and unreadable names are only reported, the latter after every move and the first ten one by one. A source reached only through an absolute or macro-built include counts as a main one, so its lines may be judged from the wrong folder, and a stray `.inc` file can cause a report. Included files without an assembly extension are not read. The bundled `io64` files are not known to the search, so a file of the same name in a `-I` folder is taken for the one the build uses. A key typed in the very frame the lines are changed in can put the old line back.
+- **Upgrade path:** take the include graph from the assembler.
 
 ## VS Code themes are only looked for in the usual folders
 
@@ -326,14 +333,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Large files are slow to edit
 
-- **Where:** `markOccurrences` in `internal/ui/panels/hover.go`, `RegisterOccurrences` in `internal/lang/registers.go`.
-- **What was done:** the gvcode fork no longer marks occurrences itself, searches words on the whole text at once, clears decorations in one pass, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. Each caret move still splits the whole source into tokens to find the register there, and outlines every use in the file.
-- **Ceiling:** a caret move on a word used on every line takes about 1 ms per 1,000 lines: 6 ms at 5,000 lines and 50 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
-- **Upgrade path:** keep the tokens of the last `rehighlight` for `RegisterOccurrences`, and outline only the uses near the visible lines.
+- **Where:** `markOccurrences`, `paintOccurrences` and `updateCaretIntelligence` in `internal/ui/panels/hover.go`.
+- **What was done:** the gvcode fork searches words on the whole text at once, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. A caret move reuses the tokens of the last `rehighlight`, and only the uses on screen are outlined, painted over the editor instead of added as decorations. The outlines are off while the completion list is open, since it is painted as part of the editor.
+- **Ceiling:** a caret move takes about 1 ms at 5,000 lines and 5 ms at 50,000. Every frame still copies the whole text (`Editor.Text`), and the tokens of the shown text are kept in memory. A bracket more than 5,000 characters from the caret is not highlighted. Typing in a source of 50,000 lines takes about 97 ms per key.
+- **Upgrade path:** have gvcode report a text version, so that the text is copied only when it changes; search for uses again only when the word at the caret changes.
 
 ## Fold regions are found again on every edit
 
 - **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
 - **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
-- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, a tenth of the 115 ms that typing there takes (measured again in December 2026). Not worth its own fix before the costs in "Large files are slow to edit".
+- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, an eighth of the 97 ms that typing there takes. Not worth its own fix before the other costs of typing.
 - **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.

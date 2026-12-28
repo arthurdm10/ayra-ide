@@ -668,6 +668,45 @@ func TestInferredMainStartup(t *testing.T) {
 	}
 }
 
+// The bytes are those of musl 1.2's crt1 as Alpine links it.
+func TestInferredMainMusl(t *testing.T) {
+	const (
+		start = "48 31 ed|48 89 e7|48 8d 35 66 2d 00 00|48 83 e4 f0|" + opCall + " -> c|"
+		args  = "c: 8b 37|48 8d 57 08|4c 8d 05 25 01 00 00|45 31 c9|48 8d 0d 56 ff ff ff|"
+		body  = "|main_: " + opRet + "|f: " + opRet
+		pie   = start + args + "48 8d 3d 8f ff ff ff #0x1036|" + opJmp + " <__libc_start_main@plt>" + body
+		fixed = start + args + "48 c7 c7 36 10 00 00|" + opJmp + " -> f" + body
+	)
+	with := func(code, old, new string) string {
+		require.Contains(t, code, old)
+		return strings.Replace(code, old, new, 1)
+	}
+	for name, tc := range map[string]struct {
+		code string
+		want string // label, or ""
+	}{
+		"dynamic":                  {pie, "main_"},
+		"static":                   {fixed, "main_"},
+		"static, other name":       {with(fixed, "-> f", "-> f <start>"), ""},
+		"other callee":             {with(pie, "__libc_start_main", "puts"), ""},
+		"other start":              {with(pie, "48 89 e7", "48 89 e6"), ""},
+		"argc not from the stack":  {with(pie, "8b 37", "8b 36"), ""},
+		"no argv":                  {with(pie, "48 8d 57 08", "48 8d 4f 08"), ""},
+		"finalizer passed":         {with(pie, "45 31 c9", "45 31 c0"), ""},
+		"unexpected instruction":   {with(pie, "45 31 c9", "45 31 c9|48 83 c7 08"), ""},
+		"main outside the listing": {with(pie, "#0x1036", "#0x9000"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProg(t, strings.Split(tc.code, "|")...)
+			addr, ok := InferredMain(p.d, p.info)
+			require.Equal(t, tc.want != "", ok, "%#x", addr)
+			if ok {
+				assert.Equal(t, p.addr(tc.want), addr)
+			}
+		})
+	}
+}
+
 func chain(t testing.TB, n int) *testProg {
 	lines := make([]string, n)
 	for i := range lines {

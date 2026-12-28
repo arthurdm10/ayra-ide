@@ -141,6 +141,18 @@ var frameScenarios = []frameScenario{
 		budget: 684,
 	},
 	{
+		// A short inspector column measures the register rows.
+		name: "debug-short",
+		setup: func(tb testing.TB) *testShell {
+			ts := memoryShell(tb, 1280, 800, 2.5, longRegs, changedReg(0))
+			require.True(tb, ts.shell.regCols.compact, "the registers show every column")
+			require.Greater(tb, ts.shell.inspectorSplit.Ratio, float32(0.52), "the divider did not move")
+			return ts
+		},
+		atRest: true,
+		budget: 544,
+	},
+	{
 		name:  "resize",
 		setup: func(tb testing.TB) *testShell { return newTestShell(tb, nil) },
 		step: func(ts *testShell, i int) {

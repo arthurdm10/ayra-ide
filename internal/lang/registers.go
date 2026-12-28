@@ -1,10 +1,12 @@
 package lang
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // RegisterInfo describes an x86-64 register's canonical 64-bit parent, bit width,
@@ -152,35 +154,47 @@ func ExtractSubRegister(name string, parentVal uint64) (val uint64, bits int, pa
 
 // RegisterOccurrences finds the register token at runeOff (if any) and returns
 // its canonical family name and every TokenRegister span in src belonging to
-// that same family. Comments and strings, as assembler reads them, and label
-// substrings are excluded.
-func RegisterOccurrences(src string, runeOff int, assembler string) (family string, spans []Token) {
-	tokens := TokenizeX86(src, assembler)
-	if len(tokens) == 0 {
-		return "", nil
-	}
-	runes := []rune(src)
-	for _, tok := range tokens {
-		if tok.Kind != TokenRegister {
-			continue
-		}
-		if tok.Start <= runeOff && runeOff <= tok.End {
-			family = RegisterFamily(string(runes[tok.Start:tok.End]))
+// that same family. tokens must be what TokenizeX86 returns for this very src,
+// so that comments, strings and label substrings are excluded.
+func RegisterOccurrences(src string, tokens []Token, runeOff int) (family string, spans []Token) {
+	i, _ := slices.BinarySearchFunc(tokens, runeOff, func(t Token, off int) int { return cmp.Compare(t.End, off) })
+	for ; i < len(tokens) && tokens[i].Start <= runeOff; i++ {
+		if tokens[i].Kind == TokenRegister {
+			name := tokenText{src: src}
+			family = RegisterFamily(name.of(tokens[i]))
 			break
 		}
 	}
 	if family == "" {
 		return "", nil
 	}
+	name := tokenText{src: src}
 	for _, tok := range tokens {
-		if tok.Kind != TokenRegister {
-			continue
-		}
-		if RegisterFamily(string(runes[tok.Start:tok.End])) == family {
+		if tok.Kind == TokenRegister && RegisterFamily(name.of(tok)) == family {
 			spans = append(spans, tok)
 		}
 	}
 	return family, spans
+}
+
+// tokenText cuts tokens, whose offsets count runes, out of src without copying
+// it. It reads forward only, so tokens must be asked for in order.
+type tokenText struct {
+	src           string
+	byteAt, runes int
+}
+
+func (t *tokenText) of(tok Token) string {
+	for ; t.runes < tok.Start; t.runes++ {
+		_, size := utf8.DecodeRuneInString(t.src[t.byteAt:])
+		t.byteAt += size
+	}
+	end := t.byteAt
+	for range tok.End - tok.Start {
+		_, size := utf8.DecodeRuneInString(t.src[end:])
+		end += size
+	}
+	return t.src[t.byteAt:end]
 }
 
 // AllRegisters returns a sorted copy of all known x86-64 register names

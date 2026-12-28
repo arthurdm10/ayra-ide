@@ -94,6 +94,9 @@ type Shell struct {
 	syntaxFlavor  lang.SyntaxFlavor
 	syntaxAsm     toolchain.Kind
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
+	tokens        []lang.Token     // of tokensText, as tokensAsm reads it
+	tokensText    string
+	tokensAsm     toolchain.Kind
 
 	// Language intelligence state (Milestone 5)
 	hoverActive        bool
@@ -105,6 +108,7 @@ type Shell struct {
 	sigHelpFound       bool
 	regHighlightFamily string
 	regHighlightCount  int
+	occurrences        occurrences
 	lastCaretStart     int
 	lastCaretEnd       int
 	lastCaretText      string
@@ -213,6 +217,7 @@ type Shell struct {
 	regValRows    []widget.Clickable
 	regEditBtns   []widget.Clickable
 	regCols       regColumns
+	regSplit      regSplit
 	regEditIdx    int
 	regEditName   string
 	regEditInput  widget.Editor
