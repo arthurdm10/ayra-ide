@@ -138,6 +138,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
 - Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
 - Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
 - The warning that `syscall` overwrites `rcx` and `r11` now follows jumps to labels, loops and code past labels, so it finds reads it missed before.
@@ -185,6 +186,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- A counted `stepi` or `nexti` typed in the GDB console no longer leaves the CPU's trap flag set after `pushfq`, `popfq` or `iretq`, except while Rec is on.
 - Restart Debugging in a replay records again when a file taken in with `incbin` changed.
 - Renaming or moving a file updates include lines in sources beyond what the Files tab lists, and the Console names the lines it cannot update, such as absolute paths and names built by a macro.
 - Format Document could change the program by dropping a space character literal such as `x=' `, by rewriting a line end inside a string in a CRLF file, or by adding a final newline after a GAS string that spans lines.

@@ -263,9 +263,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Some steps over `pushfq` and `popfq` leave the trap flag set
 
-- **Where:** `runPastFlagInsn` in `internal/debug/trap_flag.go`.
-- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address.
-- **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
+- **Where:** `runPastFlagInsn` and `pastFlagInsn` in `internal/debug/trap_flag.go`; `typedStep` in `internal/debug/counted_step.go`.
+- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address. A counted `stepi N` or `nexti N` typed in the GDB console runs in the engine, in batches that stop short of these instructions.
+- **Ceilings:** GDB still steps these instructions by itself while Rec is on; for a typed step behind `with` or whose count assigns something (`stepi $i++`); for a log, trace, skip count or false condition on a `pushfq` during `Continue`; and in a signal handler entered partway through a batch. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`). A counted step asks GDB once for each basic block: `stepi 100000` took 6.0 s in a loop of two instructions, where GDB alone took 2.6 s.
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
 
 ## The editor component comes from a fork
