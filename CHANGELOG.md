@@ -139,6 +139,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
+- A `~` before machine-code bytes marks them as older than the text.
 - While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
 - Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
 - Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
@@ -187,6 +189,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Machine-code bytes no longer touch the line numbers, and line numbers no longer run into the next column after a larger editor font.
+- At high zoom, the machine-code column no longer takes the whole editor and leaves "…" instead of the source.
 - In a short inspector, as at high zoom, a stop that changes a register scrolls the registers to show it, and a 64-bit value no longer wraps by a digit or two beside its edit button.
 - In an rr replay, the GDB console's refusals also apply to aliases, user-defined commands and their hooks, sourced GDB scripts, `eval`, `pipe` and `interpreter-exec console`. An alias of a reverse command is guarded at the start of the recording.
 - **Next** and a typed `nexti` no longer run on after a `push` of a code address, as before a `ret` or `iretq` used as a jump. **←Next** no longer runs to the start of the recording over the matching `pop`.
