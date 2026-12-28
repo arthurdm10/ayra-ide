@@ -73,8 +73,9 @@ type Disassembly struct {
 	// false, the first instructions may be misaligned garbage.
 	Anchored bool
 
-	xrefs []Xref // sorted by destination, then From
-	rel   bool   // object file: the same address repeats between sections
+	xrefs []Xref         // sorted by destination, then From
+	stubs map[string]int // import to the first branch to its PLT stub
+	rel   bool           // object file: the same address repeats between sections
 }
 
 // Find returns the instruction containing addr. When sections overlap it tries

@@ -575,27 +575,11 @@ func (c *Controller) GotoRef(addr uint64) error {
 // It fails as GotoRef does.
 func (c *Controller) GotoImport(name string) error {
 	return c.navigate(func() error {
-		info, stub := c.an.view.Info, name+"@plt"
-		// A stub is known only by the name objdump prints beside a branch to
-		// it, which the cross-reference index does not hold: scan.
 		return c.gotoUserLocked(func(l *toolchain.Disassembly) int {
-			fallback := -1
-			for i := range l.Insns {
-				in := &l.Insns[i]
-				slot := ""
-				if in.HasRef {
-					slot, _ = info.ImportAt(in.Ref)
-				}
-				// HasTarget takes a tail "jmp name@plt" too, and not the stub's
-				// own jump through the slot.
-				if (in.HasTarget && in.Symbol == stub) || (strings.HasPrefix(in.Text, "call") && slot == name) {
-					return i
-				}
-				if slot == name && fallback < 0 {
-					fallback = i
-				}
+			if i, ok := l.ImportUse(c.an.view.Info, name); ok {
+				return i
 			}
-			return fallback
+			return -1
 		})
 	})
 }
