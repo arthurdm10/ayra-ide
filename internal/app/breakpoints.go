@@ -461,13 +461,15 @@ func refusedWhileRunning(err error) bool {
 }
 
 // pendingLocked reports whether the session still lacks breakpoints or WATCH
-// annotations the controller wants of it.
+// annotations the controller wants of it, or keeps watchpoints it does not.
 func (c *Controller) pendingLocked() bool {
-	return c.bpSent != c.bpWant || c.addrSent != c.addrWant || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0
+	return c.bpSent != c.bpWant || c.addrSent != c.addrWant || c.debugAnn.watchesDue && len(c.debugAnn.watches) > 0 ||
+		len(c.debugAnn.unremoved) > 0
 }
 
 // applyPending gives session gen what it still lacks: breakpoints a replay
-// refused while its program ran, and WATCH annotations once it has stopped. It
+// or watchpoint removals refused while its program ran, and WATCH annotations
+// once it has stopped. It
 // runs after the launch, at every stop with something pending, and before every
 // resume, so that a resume cannot overtake a retry. Nothing pending is a no-op.
 // It reports false when the session was stopped or replaced meanwhile: a resume
@@ -485,6 +487,7 @@ func (c *Controller) applyPending(gen uint64) bool {
 	if addrs {
 		c.sendAddressBreakpoints(gen, 0, false)
 	}
+	c.retryRemovals(gen) // first: it frees debug registers
 	c.installWatches(gen)
 
 	c.mu.Lock()

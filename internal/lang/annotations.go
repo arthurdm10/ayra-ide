@@ -47,6 +47,38 @@ func ParseAnnotations(docID, src, assembler string) []Annotation {
 	return out
 }
 
+// NextCodeLine returns the first line at or after line that may assemble to an
+// instruction or data, which is where the debugger binds a breakpoint set on
+// line, or 0 if there is none. Blank, comment and label lines and common
+// directives that emit nothing are passed over; anything else counts as code.
+// Unlike NextInstructionLine, it therefore stops at data and macro invocations.
+func NextCodeLine(docID, src, assembler string, line int) int {
+	for ln := range codeLines(dialectOf(assembler, docID), src) {
+		if ln.num >= line && slices.ContainsFunc(ln.stmts, func(st statement) bool { return mayEmit(st.code) }) {
+			return ln.num
+		}
+	}
+	return 0
+}
+
+// mayEmit reports whether the statement code may put bytes in the program.
+func mayEmit(code string) bool {
+	fields := strings.Fields(code)
+	for len(fields) > 0 && strings.HasSuffix(fields[0], ":") {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 || len(fields) > 1 && strings.EqualFold(fields[1], "equ") {
+		return false
+	}
+	switch strings.ToLower(fields[0]) {
+	case "global", "extern", "default", "bits", "section", "segment", "%define",
+		".globl", ".global", ".extern", ".type", ".size", ".equ", ".set",
+		".section", ".text", ".data", ".bss", ".intel_syntax", ".att_syntax":
+		return false
+	}
+	return true
+}
+
 // parseAnnotation parses one comment, marker included; ok is false for an
 // ordinary comment. The caller sets Line.
 func parseAnnotation(comment string) (a Annotation, ok bool) {

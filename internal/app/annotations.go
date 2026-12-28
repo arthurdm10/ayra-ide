@@ -16,17 +16,20 @@ import (
 type sessionAnnotations struct {
 	breakpoints []debug.Breakpoint          // one per ASSERT and LOG
 	asserts     map[debug.Breakpoint]string // ASSERT breakpoint -> the expression as written
+	stopLines   map[debug.Breakpoint]int    // ASSERT breakpoint -> the line it stops on
 	watches     []debug.WatchpointSpec
 	watchLines  []int    // source line of each entry in watches
 	watchesDue  bool     // the session has stopped, so watches can be installed
 	problems    []string // "[annotation] <file>:<line>: <reason>"
+	// unremoved holds the watchpoints a running replay refused to remove.
+	unremoved []int
 }
 
 // compileAnnotations turns the annotations of src, built as file by assembler,
 // into debugger requests. A malformed or invalid annotation, or one that could
 // change the program (see forbiddenIn), becomes a problem line.
 func compileAnnotations(src, file, assembler string) sessionAnnotations {
-	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}}
+	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}, stopLines: map[debug.Breakpoint]int{}}
 	for _, a := range lang.ParseAnnotations(file, src, assembler) {
 		if a.Err != "" {
 			out.problems = append(out.problems, annotationProblem(file, a.Line, a.Err))
@@ -71,6 +74,7 @@ func compileAnnotations(src, file, assembler string) sessionAnnotations {
 		out.breakpoints = append(out.breakpoints, bp)
 		if a.Kind == lang.AnnotationAssert {
 			out.asserts[bp] = a.Text
+			out.stopLines[bp] = lang.NextCodeLine(file, src, assembler, a.Line)
 		}
 	}
 	return out
@@ -135,6 +139,106 @@ func forbiddenIn(expr string) string {
 
 func annotationProblem(file string, line int, reason string) string {
 	return fmt.Sprintf("[annotation] %s:%d: %s", filepath.Base(file), line, reason)
+}
+
+// sharedFailedAsserts returns the failed ASSERTs bound to the address of the
+// breakpoint stop snap, other than the one GDB names: it names one breakpoint
+// per stop. It calls the debugger, so the caller holds no lock.
+func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot) []debug.Breakpoint {
+	// A signal on the same instruction, or a repeated snapshot, is no new pass.
+	if snap.StopReason == "refresh" || snap.StopReason == "entry" ||
+		snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" || !atLineStart(snap) {
+		return nil
+	}
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		return nil
+	}
+	var due []debug.Breakpoint
+	for bp := range c.debugAnn.asserts {
+		if (snap.Breakpoint == nil || bp != *snap.Breakpoint) && c.debugAnn.stopLines[bp] == snap.Line &&
+			filepath.Clean(bp.File) == filepath.Clean(snap.File) {
+			due = append(due, bp)
+		}
+	}
+	dbg := c.dbg
+	c.mu.Unlock()
+	slices.SortFunc(due, compareBreakpoints)
+
+	return slices.DeleteFunc(due, func(bp debug.Breakpoint) bool {
+		// The condition is the negated expression: nonzero means failed.
+		v, err := dbg.EvalAddress(bp.Condition)
+		if err != nil && !errors.Is(err, debug.ErrNotActive) && !c.isDebugGenStale(gen) {
+			c.AppendLog(annotationProblem(bp.File, bp.Line, "ASSERT could not be checked: "+err.Error()))
+		}
+		return err != nil || v == 0
+	})
+}
+
+// atLineStart reports whether snap is on the first instruction of its source
+// line, the only one a line breakpoint is bound to.
+func atLineStart(snap debug.Snapshot) bool {
+	i := slices.IndexFunc(snap.Disasm, func(d debug.DisasmLine) bool { return d.Address == snap.RIP })
+	return i <= 0 || snap.Disasm[i-1].File != snap.File || snap.Disasm[i-1].Line != snap.Line
+}
+
+// removeWatchpoint removes watchpoint id from session gen. A running replay
+// refuses, yet GDB drops it, so it is removed again at the next stop.
+func (c *Controller) removeWatchpoint(dbg debug.Engine, gen uint64, id int) error {
+	err := dbg.RemoveWatchpoint(id)
+	if err == nil || !refusedWhileRunning(err) {
+		return err
+	}
+	c.mu.Lock()
+	stopped := false
+	if !c.closed && c.debugGen == gen {
+		c.debugAnn.unremoved = append(c.debugAnn.unremoved, id)
+		stopped = c.debugState == DebugStopped // the stop beat the refusal
+	}
+	c.mu.Unlock()
+	if stopped {
+		c.applyPending(gen)
+	}
+	return err
+}
+
+// retryRemovals removes the watchpoints a running replay refused to remove.
+// The caller holds bpSyncMu.
+func (c *Controller) retryRemovals(gen uint64) {
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		return
+	}
+	dbg, ids := c.dbg, slices.Clone(c.debugAnn.unremoved)
+	c.mu.Unlock()
+
+	for _, id := range ids {
+		// Removed meanwhile by another request: nothing left to do.
+		listed := slices.ContainsFunc(dbg.Watchpoints(), func(w debug.Watchpoint) bool { return w.ID == id })
+		var err error
+		if listed {
+			if err = dbg.RemoveWatchpoint(id); err != nil && refusedWhileRunning(err) {
+				return
+			}
+		}
+		c.mu.Lock()
+		if c.closed || c.debugGen != gen {
+			c.mu.Unlock()
+			return
+		}
+		c.debugAnn.unremoved = slices.DeleteFunc(c.debugAnn.unremoved, func(n int) bool { return n == id })
+		c.mu.Unlock()
+		switch {
+		case err != nil:
+			c.AppendLog("[watch] " + err.Error())
+		case listed:
+			c.syncWatchpoints(dbg, gen)
+			c.AppendLog(fmt.Sprintf("[watch] removed #%d", id))
+			c.notify()
+		}
+	}
 }
 
 // installWatches adds the WATCH annotations still to be installed, in source

@@ -201,7 +201,8 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - Only the file being built is scanned, not files it includes. Comments are read when the session starts.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
-- An `ASSERT` or `LOG` on the instruction where the session first stops (the first of `_start`, or of `main` in a libc build) is not checked there: the program is already stopped on it. It fires if execution comes back.
+- An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
-- If a breakpoint you set before the session started is at the same address as a failed `ASSERT`, the program stops but no `[assert]` line is shown.
+- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once. A comment-only `ASSERT` followed by a directive such as `.align` or a macro definition is not checked this way.
+- A replay refuses to remove a watchpoint while the program runs; it is removed, and leaves the Watches list, at the next stop.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

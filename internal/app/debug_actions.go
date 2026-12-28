@@ -438,6 +438,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			open = nil
 		}
 
+		var failed []debug.Breakpoint // ASSERTs, before GDB's one is added
+		if ev.Kind == debug.EventStopped {
+			// Before the stop is published, so no resume can overtake it.
+			failed = c.sharedFailedAsserts(gen, ev.Snapshot)
+		}
+
 		c.mu.Lock()
 		if c.closed || c.debugGen != gen {
 			c.mu.Unlock()
@@ -541,15 +547,21 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				c.statusText = fmt.Sprintf("%s @ 0x%x (no source)", verb, snap.RIP)
 			}
 			if bp := snap.Breakpoint; bp != nil && snap.StopReason != "refresh" {
-				// bp.Line is the annotation's line; a comment-only ASSERT
-				// stops further down.
-				if expr, ok := c.debugAnn.asserts[*bp]; ok {
-					c.statusText = fmt.Sprintf("Assertion failed @ line %d (RIP 0x%x)", bp.Line, snap.RIP)
-					if stepDelta != "" {
-						stepDelta += "\n"
-					}
-					stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, expr)
+				if _, ok := c.debugAnn.asserts[*bp]; ok {
+					failed = append(failed, *bp)
+					slices.SortFunc(failed, compareBreakpoints)
 				}
+			}
+			// bp.Line is the annotation's line; a comment-only ASSERT stops
+			// further down.
+			for i, bp := range failed {
+				if i == 0 {
+					c.statusText = fmt.Sprintf("Assertion failed @ line %d (RIP 0x%x)", bp.Line, snap.RIP)
+				}
+				if stepDelta != "" {
+					stepDelta += "\n"
+				}
+				stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, c.debugAnn.asserts[bp])
 			}
 			if snap.StopReason != "refresh" {
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {
