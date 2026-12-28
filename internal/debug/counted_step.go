@@ -1,0 +1,302 @@
+package debug
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// A counted step typed in the GDB console ("stepi 100") is run by the engine
+// rather than by GDB, so that an instruction which needs care gets it, as under
+// a plain step, and Interrupt can end it: rr 5.9 lets GDB go on counting after
+// one. To stay fast it asks GDB for as many instructions at once as cannot
+// include such an instruction.
+
+const (
+	stepInsn = "-exec-step-instruction"
+	nextInsn = "-exec-next-instruction"
+
+	// replayStepBatch is how many instructions a replay steps between two
+	// looks at Interrupt: about 15 ms of rr's time.
+	replayStepBatch = 100
+	// stepRunBytes is how far ahead stepRun disassembles.
+	stepRunBytes = 128
+	// interruptGrace is how long Interrupt waits for a counted step to end by
+	// itself before it interrupts the program, as during a long "nexti" call.
+	interruptGrace = 200 * time.Millisecond
+)
+
+// countedStep is a counted step in progress.
+type countedStep struct {
+	mi        string // stepInsn or nextInsn
+	n         int
+	cancelled atomic.Bool   // Interrupt was called
+	resumed   atomic.Bool   // EventRunning has been sent
+	done      chan struct{} // closed once nothing more is stepped
+}
+
+var reCount = regexp.MustCompile(`^-?(\d+|0x[0-9a-f]+)$`)
+
+// parseTypedStep splits the console command cmd into the MI command that steps
+// once and the count expression, "" for one step. ok is false for anything but
+// stepi and nexti.
+func parseTypedStep(cmd string) (mi, count string, ok bool) {
+	word, rest := commandWord(cmd)
+	switch word {
+	case "stepi", "si":
+		mi = stepInsn
+	case "nexti", "ni":
+		mi = nextInsn
+	default:
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest)
+	return mi, strings.TrimSpace(strings.TrimSuffix(rest, "&")), true
+}
+
+// typedStep runs the console command cmd if it is a stepi or nexti that the
+// engine can run. Otherwise GDB is to run rest, which is cmd, or cmd with its
+// count already evaluated so that GDB does not evaluate it again.
+func (e *GDBEngine) typedStep(s *gdbSession, cmd string) (handled bool, rest string, err error) {
+	mi, expr, ok := parseTypedStep(cmd)
+	if !ok {
+		return false, cmd, nil
+	}
+	plain := e.StepInstruction
+	if mi == nextInsn {
+		plain = e.NextInstruction
+	}
+	if expr == "" {
+		return true, "", plain()
+	}
+	// While recording GDB steps every instruction itself and explains its own
+	// refusals. An assignment must run once, so GDB gets it unread.
+	if op, _ := findAssignment(expr); op != "" || s.currentRecordStatus().Mode == RecordFull {
+		return false, cmd, nil
+	}
+	if s.running.Load() {
+		return true, "", ErrRunning
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-data-evaluate-expression "+miQuote(expr))
+	value := extractField(rec.Line, "value")
+	if err != nil || !reCount.MatchString(value) {
+		return false, cmd, nil // GDB says what is wrong with it
+	}
+	n, err := strconv.ParseInt(value, 0, 64)
+	switch {
+	case err != nil:
+		return false, cmd, nil
+	case n == 1:
+		return true, "", plain()
+	case n < 1 || n > math.MaxInt32: // GDB's own rules
+		word, _ := commandWord(cmd)
+		return false, word + " " + value, nil
+	}
+	return true, "", e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
+		s.gatherMu.Lock()
+		s.shadow.invalidate("shadow stack cleared by GDB console")
+		s.gatherMu.Unlock()
+		s.counted.Store(&countedStep{mi: mi, n: int(n), done: make(chan struct{})})
+		return fmt.Sprintf("%s %d", mi, n), "", nil
+	})
+}
+
+// countSteps runs c and publishes the one stop that ends it.
+func (s *gdbSession) countSteps(c *countedStep) {
+	line, publish := s.stepCounted(c)
+	close(c.done)
+	if publish {
+		s.publishStop(line, false)
+	}
+}
+
+// stepCounted steps until the count is done, something else stops the program or
+// Interrupt is called. It returns the stop record to publish, or false when
+// there is none: the program ended, or the event worker published the stop.
+func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
+	s.gatherMu.Lock()
+	pc, last := s.lastSnap.RIP, s.lastStop
+	s.gatherMu.Unlock()
+	runs := map[uint64]stepRun{}
+	line, left := "", c.n
+	for left > 0 && !c.cancelled.Load() {
+		// A replay has no flag to leak, so a stepi there needs no look ahead.
+		run := stepRun{n: replayStepBatch}
+		if !s.replay || c.mi == nextInsn {
+			r, ok := runs[pc]
+			if !ok {
+				r = s.stepRun(pc)
+				runs[pc] = r
+			}
+			run = r
+		}
+		var stop string
+		var done bool
+		var err error
+		if run.n == 0 {
+			run.n = 1
+			if !s.replay {
+				stop, done = s.pastFlagInsn(run.first, true)
+			}
+		}
+		run.n = min(run.n, left)
+		if done && stop == "" {
+			// The program ended, or still runs: the event worker reports
+			// what it does next.
+			s.counted.CompareAndSwap(c, nil)
+			return "", false
+		}
+		if !done {
+			stop, err = s.stepBatch(fmt.Sprintf("%s %d", c.mi, run.n))
+		}
+		if err != nil {
+			if s.sawWatchLimit.Load() {
+				s.bpMu.Lock()
+				used := len(s.watchpoints)
+				s.bpMu.Unlock()
+				err = watchpointLimitError(used)
+			}
+			if errors.Is(err, ErrNotActive) || s.isDead() {
+				return "", false
+			}
+			s.emit(Event{Kind: EventOutput, Text: err.Error() + "\n"})
+			return s.hereRecord(last), true
+		}
+		if stop == "" {
+			// Nothing ran if the program is still there, as with a user-defined
+			// command in place of GDB's.
+			return last, !s.ended.Load() && !s.isDead() && s.counted.Load() == c
+		}
+		line, left = stop, left-run.n
+		if extractField(stop, "reason") != "end-stepping-range" {
+			return stop, true
+		}
+		pc, _ = parseHexUint64(extractField(stop, "addr"))
+	}
+	if line == "" {
+		line = s.hereRecord(last)
+	}
+	if left > 0 { // only Interrupt leaves instructions over
+		signal := "SIGINT"
+		if s.replay {
+			signal = "0" // as rr reports an interrupt
+		}
+		_, frame, _ := strings.Cut(line, "frame=")
+		line = `*stopped,reason="signal-received",signal-name="` + signal + `",frame=` + frame
+	}
+	return line, true
+}
+
+// stepBatch sends the resume command mi and waits for the stop that ends it,
+// without publishing it. It returns "" when there is no such stop.
+func (s *gdbSession) stepBatch(mi string) (string, error) {
+	stopped := make(chan string, 1)
+	s.ownStop.Store(&stopped)
+	s.sawStop.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, mi)
+	if err != nil || rec.Class == "done" && !s.sawStop.Load() {
+		s.ownStop.Store(nil)
+		return "", err
+	}
+	select { // no timeout: a nexti can cross a call that waits for input
+	case stop := <-stopped:
+		return stop, nil
+	case <-s.dead:
+		return "", nil
+	}
+}
+
+// hereRecord returns a stop record for where the program is now, or fallback
+// when GDB does not say.
+func (s *gdbSession) hereRecord(fallback string) string {
+	info, err := s.threadInfo()
+	if err != nil {
+		return fallback
+	}
+	if line, ok := threadStopRecord(info, "end-stepping-range"); ok {
+		return line
+	}
+	return fallback
+}
+
+// abandonOwnStop tells whoever waits for a stop record that the event worker is
+// publishing the stop itself, which also ends a counted step.
+func (s *gdbSession) abandonOwnStop() {
+	s.counted.Store(nil)
+	s.takeOwnStop("")
+}
+
+// stepRun is what a counted step can do from one address: step n instructions at
+// once, or, when n is 0, give first its own care.
+type stepRun struct {
+	n     int
+	first DisasmLine
+}
+
+// stepRun looks ahead of pc for the instructions that can be stepped together:
+// those up to and including the first that moves control, but none that leaves
+// the trap flag set. An unreadable pc is left to a single step.
+func (s *gdbSession) stepRun(pc uint64) stepRun {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	var insns []DisasmLine
+	for _, size := range []uint64{stepRunBytes, 1} { // the longer range may leave the mapping
+		rec, err := s.conn.command(ctx, fmt.Sprintf("-data-disassemble -s 0x%x -e 0x%x -- 2", pc, pc+size))
+		if err == nil {
+			insns = parseDisasm(rec.Line)
+			break
+		}
+	}
+	if len(insns) == 0 {
+		return stepRun{}
+	}
+	run := stepRun{first: insns[0]}
+	for _, insn := range insns {
+		flags, moves := classifyInsn(insn.Bytes)
+		if flags {
+			break
+		}
+		run.n++
+		if moves {
+			break
+		}
+	}
+	return run
+}
+
+// classifyInsn reports whether the machine code insn saves or loads RFLAGS as a
+// whole (pushf, popf, iret), and whether it can go anywhere but to the next
+// instruction.
+func classifyInsn(insn []byte) (flags, moves bool) {
+	i := 0
+	for i < len(insn) && (strings.IndexByte("\x26\x2e\x36\x3e\x64\x65\x66\x67\xf0\xf2\xf3", insn[i]) >= 0 || insn[i]&0xf0 == 0x40) {
+		i++
+	}
+	if i >= len(insn) {
+		return false, true // unknown, so end the run here
+	}
+	switch op := insn[i]; {
+	case op == 0x9c || op == 0x9d || op == 0xcf:
+		return true, true
+	case op >= 0x70 && op <= 0x7f, op >= 0xe0 && op <= 0xe3, op >= 0xca && op <= 0xcd,
+		op == 0xc2, op == 0xc3, op == 0xe8, op == 0xe9, op == 0xeb, op == 0xf1:
+		return false, true
+	case op == 0xff && i+1 < len(insn): // indirect call and jmp
+		reg := insn[i+1] >> 3 & 7
+		return false, reg >= 2 && reg <= 5
+	case op == 0x0f && i+1 < len(insn): // syscall, sysenter, jcc
+		next := insn[i+1]
+		return false, next == 0x05 || next == 0x34 || next >= 0x80 && next <= 0x8f
+	}
+	return false, false
+}
