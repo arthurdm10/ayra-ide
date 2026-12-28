@@ -2225,6 +2225,23 @@ func TestGDBEngineABIChecker(t *testing.T) {
 		require.False(t, snap.ABI.Checked, "ABI after Continue = %+v, want unchecked with a Continue reason", snap.ABI)
 		require.Contains(t, snap.ABI.Reason, "Continue", "ABI after Continue = %+v, want unchecked with a Continue reason", snap.ABI)
 	})
+
+	t.Run("a_step_after_continue_is_checked", func(t *testing.T) {
+		eng, br := gdbFixture(t, recordExitProgram("mov ebx, 1\ncall f\njmp 1f\nf: push rbx\ncall g\npop rbx\nret\ng: mov ebx, 2\nret\n1: nop"))
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 9}}))
+		require.False(t, stepWait(t, ch, eng.Continue).ABI.Checked)
+		snap := stepWait(t, ch, eng.NextInstruction)
+		require.True(t, snap.ABI.Checked)
+		require.Len(t, snap.ABI.Violations, 1)
+		assert.Equal(t, "rbx", snap.ABI.Violations[0].Register)
+		// f was called during the Continue: its return is not checked.
+		for range 2 {
+			snap = stepWait(t, ch, eng.StepInstruction)
+		}
+		assert.Equal(t, 7, snap.Line)
+		assert.Empty(t, snap.ABI.Violations)
+	})
 }
 
 // bpPipelineSource has one loop whose lines the breakpoint tests address:
