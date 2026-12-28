@@ -19,7 +19,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"adc": {
 		Mnemonic:   "adc",
-		IntelForms: []string{"ADC r/m64, imm32", "ADC r/m64, imm8", "ADC r/m64, r64", "ADC r64, r/m64", "ADC AL, imm8", "ADC AL, imm8u", "ADC AX, imm16", "ADC EAX, imm32", "ADC RAX, imm32", "ADC r/m16, imm16", "ADC r/m16, imm8", "ADC r/m16, r16"},
+		IntelForms: []string{"ADC r/m64, imm32", "ADC r/m64, imm8", "ADC r/m64, r64", "ADC r64, r/m64", "ADC AL, imm8", "ADC AX, imm16", "ADC EAX, imm32", "ADC RAX, imm32", "ADC r/m16, imm16", "ADC r/m16, imm8", "ADC r/m16, r16", "ADC r/m32, imm32"},
 		ATTForms:   []string{"adcq imm32, r/m64", "adcq imm8, r/m64", "adcq r/m64, r64", "adcq r64, r/m64", "adcb imm8, AL", "adcb imm8, r/m8", "adcb r/m8, r8", "adcb r8, r/m8", "adcl imm32, EAX", "adcl imm32, r/m32", "adcl imm8, r/m32", "adcl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -36,7 +36,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"add": {
 		Mnemonic:   "add",
-		IntelForms: []string{"ADD r/m64, imm32", "ADD r/m64, imm8", "ADD r/m64, r64", "ADD r64, r/m64", "ADD AL, imm8", "ADD AL, imm8u", "ADD AX, imm16", "ADD EAX, imm32", "ADD RAX, imm32", "ADD r/m16, imm16", "ADD r/m16, imm8", "ADD r/m16, r16"},
+		IntelForms: []string{"ADD r/m64, imm32", "ADD r/m64, imm8", "ADD r/m64, r64", "ADD r64, r/m64", "ADD AL, imm8", "ADD AX, imm16", "ADD EAX, imm32", "ADD RAX, imm32", "ADD r/m16, imm16", "ADD r/m16, imm8", "ADD r/m16, r16", "ADD r/m32, imm32"},
 		ATTForms:   []string{"addq imm32, r/m64", "addq imm8, r/m64", "addq r/m64, r64", "addq r64, r/m64", "addb imm8, AL", "addb imm8, r/m8", "addb r/m8, r8", "addb r8, r/m8", "addl imm32, EAX", "addl imm32, r/m32", "addl imm8, r/m32", "addl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -149,7 +149,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"and": {
 		Mnemonic:   "and",
-		IntelForms: []string{"AND r/m64, imm32", "AND r/m64, imm8", "AND r/m64, r64", "AND r64, r/m64", "AND AL, imm8", "AND AL, imm8u", "AND AX, imm16", "AND EAX, imm32", "AND RAX, imm32", "AND r/m16, imm16", "AND r/m16, imm8", "AND r/m16, r16"},
+		IntelForms: []string{"AND r/m64, imm32", "AND r/m64, imm8", "AND r/m64, r64", "AND r64, r/m64", "AND AL, imm8", "AND AX, imm16", "AND EAX, imm32", "AND RAX, imm32", "AND r/m16, imm16", "AND r/m16, imm8", "AND r/m16, r16", "AND r/m32, imm32"},
 		ATTForms:   []string{"andq imm32, r/m64", "andq imm8, r/m64", "andq r/m64, r64", "andq r64, r/m64", "andb imm8, AL", "andb imm8, r/m8", "andb r/m8, r8", "andb r8, r/m8", "andl imm32, EAX", "andl imm32, r/m32", "andl imm8, r/m32", "andl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -990,7 +990,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"cmp": {
 		Mnemonic:   "cmp",
-		IntelForms: []string{"CMP r/m64, imm32", "CMP r/m64, imm8", "CMP r/m64, r64", "CMP r64, r/m64", "CMP AL, imm8", "CMP AL, imm8u", "CMP AX, imm16", "CMP EAX, imm32", "CMP RAX, imm32", "CMP r/m16, imm16", "CMP r/m16, imm8", "CMP r/m16, r16"},
+		IntelForms: []string{"CMP r/m64, imm32", "CMP r/m64, imm8", "CMP r/m64, r64", "CMP r64, r/m64", "CMP AL, imm8", "CMP AX, imm16", "CMP EAX, imm32", "CMP RAX, imm32", "CMP r/m16, imm16", "CMP r/m16, imm8", "CMP r/m16, r16", "CMP r/m32, imm32"},
 		ATTForms:   []string{"cmpq imm32, r/m64", "cmpq imm8, r/m64", "cmpq r/m64, r64", "cmpq r64, r/m64", "cmpb imm8, AL", "cmpb imm8, r/m8", "cmpb r/m8, r8", "cmpb r8, r/m8", "cmpl imm32, EAX", "cmpl imm32, r/m32", "cmpl imm8, r/m32", "cmpl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -3898,7 +3898,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"or": {
 		Mnemonic:   "or",
-		IntelForms: []string{"OR r/m64, imm32", "OR r/m64, imm8", "OR r/m64, r64", "OR r64, r/m64", "OR AL, imm8", "OR AL, imm8u", "OR AX, imm16", "OR EAX, imm32", "OR RAX, imm32", "OR r/m16, imm16", "OR r/m16, imm8", "OR r/m16, r16"},
+		IntelForms: []string{"OR r/m64, imm32", "OR r/m64, imm8", "OR r/m64, r64", "OR r64, r/m64", "OR AL, imm8", "OR AX, imm16", "OR EAX, imm32", "OR RAX, imm32", "OR r/m16, imm16", "OR r/m16, imm8", "OR r/m16, r16", "OR r/m32, imm32"},
 		ATTForms:   []string{"orq imm32, r/m64", "orq imm8, r/m64", "orq r/m64, r64", "orq r64, r/m64", "orb imm8, AL", "orb imm8, r/m8", "orb r/m8, r8", "orb r8, r/m8", "orl imm32, EAX", "orl imm32, r/m32", "orl imm8, r/m32", "orl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5107,7 +5107,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"rcl": {
 		Mnemonic:   "rcl",
-		IntelForms: []string{"RCL r/m64, 1", "RCL r/m64, CL", "RCL r/m64, imm8", "RCL r/m64, imm8u", "RCL r/m16, 1", "RCL r/m16, CL", "RCL r/m16, imm8", "RCL r/m16, imm8u", "RCL r/m32, 1", "RCL r/m32, CL", "RCL r/m32, imm8", "RCL r/m32, imm8u"},
+		IntelForms: []string{"RCL r/m64, 1", "RCL r/m64, CL", "RCL r/m64, imm8", "RCL r/m16, 1", "RCL r/m16, CL", "RCL r/m16, imm8", "RCL r/m32, 1", "RCL r/m32, CL", "RCL r/m32, imm8", "RCL r/m8, 1", "RCL r/m8, CL", "RCL r/m8, imm8"},
 		ATTForms:   []string{"rclq 1, r/m64", "rclq CL, r/m64", "rclq imm8, r/m64", "rclb 1, r/m8", "rclb CL, r/m8", "rclb imm8, r/m8", "rcll 1, r/m32", "rcll CL, r/m32", "rcll imm8, r/m32", "rclw 1, r/m16", "rclw CL, r/m16", "rclw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5131,7 +5131,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"rcr": {
 		Mnemonic:   "rcr",
-		IntelForms: []string{"RCR r/m64, 1", "RCR r/m64, CL", "RCR r/m64, imm8", "RCR r/m64, imm8u", "RCR r/m16, 1", "RCR r/m16, CL", "RCR r/m16, imm8", "RCR r/m16, imm8u", "RCR r/m32, 1", "RCR r/m32, CL", "RCR r/m32, imm8", "RCR r/m32, imm8u"},
+		IntelForms: []string{"RCR r/m64, 1", "RCR r/m64, CL", "RCR r/m64, imm8", "RCR r/m16, 1", "RCR r/m16, CL", "RCR r/m16, imm8", "RCR r/m32, 1", "RCR r/m32, CL", "RCR r/m32, imm8", "RCR r/m8, 1", "RCR r/m8, CL", "RCR r/m8, imm8"},
 		ATTForms:   []string{"rcrq 1, r/m64", "rcrq CL, r/m64", "rcrq imm8, r/m64", "rcrb 1, r/m8", "rcrb CL, r/m8", "rcrb imm8, r/m8", "rcrl 1, r/m32", "rcrl CL, r/m32", "rcrl imm8, r/m32", "rcrw 1, r/m16", "rcrw CL, r/m16", "rcrw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5240,7 +5240,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"rol": {
 		Mnemonic:   "rol",
-		IntelForms: []string{"ROL r/m64, 1", "ROL r/m64, CL", "ROL r/m64, imm8", "ROL r/m64, imm8u", "ROL r/m16, 1", "ROL r/m16, CL", "ROL r/m16, imm8", "ROL r/m16, imm8u", "ROL r/m32, 1", "ROL r/m32, CL", "ROL r/m32, imm8", "ROL r/m32, imm8u"},
+		IntelForms: []string{"ROL r/m64, 1", "ROL r/m64, CL", "ROL r/m64, imm8", "ROL r/m16, 1", "ROL r/m16, CL", "ROL r/m16, imm8", "ROL r/m32, 1", "ROL r/m32, CL", "ROL r/m32, imm8", "ROL r/m8, 1", "ROL r/m8, CL", "ROL r/m8, imm8"},
 		ATTForms:   []string{"rolq 1, r/m64", "rolq CL, r/m64", "rolq imm8, r/m64", "rolb 1, r/m8", "rolb CL, r/m8", "rolb imm8, r/m8", "roll 1, r/m32", "roll CL, r/m32", "roll imm8, r/m32", "rolw 1, r/m16", "rolw CL, r/m16", "rolw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5248,7 +5248,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"ror": {
 		Mnemonic:   "ror",
-		IntelForms: []string{"ROR r/m64, 1", "ROR r/m64, CL", "ROR r/m64, imm8", "ROR r/m64, imm8u", "ROR r/m16, 1", "ROR r/m16, CL", "ROR r/m16, imm8", "ROR r/m16, imm8u", "ROR r/m32, 1", "ROR r/m32, CL", "ROR r/m32, imm8", "ROR r/m32, imm8u"},
+		IntelForms: []string{"ROR r/m64, 1", "ROR r/m64, CL", "ROR r/m64, imm8", "ROR r/m16, 1", "ROR r/m16, CL", "ROR r/m16, imm8", "ROR r/m32, 1", "ROR r/m32, CL", "ROR r/m32, imm8", "ROR r/m8, 1", "ROR r/m8, CL", "ROR r/m8, imm8"},
 		ATTForms:   []string{"rorq 1, r/m64", "rorq CL, r/m64", "rorq imm8, r/m64", "rorb 1, r/m8", "rorb CL, r/m8", "rorb imm8, r/m8", "rorl 1, r/m32", "rorl CL, r/m32", "rorl imm8, r/m32", "rorw 1, r/m16", "rorw CL, r/m16", "rorw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5332,7 +5332,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"sar": {
 		Mnemonic:   "sar",
-		IntelForms: []string{"SAR r/m64, 1", "SAR r/m64, CL", "SAR r/m64, imm8", "SAR r/m64, imm8u", "SAR r/m16, 1", "SAR r/m16, CL", "SAR r/m16, imm8", "SAR r/m16, imm8u", "SAR r/m32, 1", "SAR r/m32, CL", "SAR r/m32, imm8", "SAR r/m32, imm8u"},
+		IntelForms: []string{"SAR r/m64, 1", "SAR r/m64, CL", "SAR r/m64, imm8", "SAR r/m16, 1", "SAR r/m16, CL", "SAR r/m16, imm8", "SAR r/m32, 1", "SAR r/m32, CL", "SAR r/m32, imm8", "SAR r/m8, 1", "SAR r/m8, CL", "SAR r/m8, imm8"},
 		ATTForms:   []string{"sarq 1, r/m64", "sarq CL, r/m64", "sarq imm8, r/m64", "sarb 1, r/m8", "sarb CL, r/m8", "sarb imm8, r/m8", "sarl 1, r/m32", "sarl CL, r/m32", "sarl imm8, r/m32", "sarw 1, r/m16", "sarw CL, r/m16", "sarw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5348,7 +5348,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"sbb": {
 		Mnemonic:   "sbb",
-		IntelForms: []string{"SBB r/m64, imm32", "SBB r/m64, imm8", "SBB r/m64, r64", "SBB r64, r/m64", "SBB AL, imm8", "SBB AL, imm8u", "SBB AX, imm16", "SBB EAX, imm32", "SBB RAX, imm32", "SBB r/m16, imm16", "SBB r/m16, imm8", "SBB r/m16, r16"},
+		IntelForms: []string{"SBB r/m64, imm32", "SBB r/m64, imm8", "SBB r/m64, r64", "SBB r64, r/m64", "SBB AL, imm8", "SBB AX, imm16", "SBB EAX, imm32", "SBB RAX, imm32", "SBB r/m16, imm16", "SBB r/m16, imm8", "SBB r/m16, r16", "SBB r/m32, imm32"},
 		ATTForms:   []string{"sbbq imm32, r/m64", "sbbq imm8, r/m64", "sbbq r/m64, r64", "sbbq r64, r/m64", "sbbb imm8, AL", "sbbb imm8, r/m8", "sbbb r/m8, r8", "sbbb r8, r/m8", "sbbl imm32, EAX", "sbbl imm32, r/m32", "sbbl imm8, r/m32", "sbbl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5822,7 +5822,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"shl": {
 		Mnemonic:   "shl",
-		IntelForms: []string{"SHL r/m64, 1", "SHL r/m64, CL", "SHL r/m64, imm8", "SHL r/m64, imm8u", "SHL r/m16, 1", "SHL r/m16, CL", "SHL r/m16, imm8", "SHL r/m16, imm8u", "SHL r/m32, 1", "SHL r/m32, CL", "SHL r/m32, imm8", "SHL r/m32, imm8u"},
+		IntelForms: []string{"SHL r/m64, 1", "SHL r/m64, CL", "SHL r/m64, imm8", "SHL r/m16, 1", "SHL r/m16, CL", "SHL r/m16, imm8", "SHL r/m32, 1", "SHL r/m32, CL", "SHL r/m32, imm8", "SHL r/m8, 1", "SHL r/m8, CL", "SHL r/m8, imm8"},
 		ATTForms:   []string{"shlq 1, r/m64", "shlq CL, r/m64", "shlq imm8, r/m64", "shlb 1, r/m8", "shlb CL, r/m8", "shlb imm8, r/m8", "shll 1, r/m32", "shll CL, r/m32", "shll imm8, r/m32", "shlw 1, r/m16", "shlw CL, r/m16", "shlw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -5846,7 +5846,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"shr": {
 		Mnemonic:   "shr",
-		IntelForms: []string{"SHR r/m64, 1", "SHR r/m64, CL", "SHR r/m64, imm8", "SHR r/m64, imm8u", "SHR r/m16, 1", "SHR r/m16, CL", "SHR r/m16, imm8", "SHR r/m16, imm8u", "SHR r/m32, 1", "SHR r/m32, CL", "SHR r/m32, imm8", "SHR r/m32, imm8u"},
+		IntelForms: []string{"SHR r/m64, 1", "SHR r/m64, CL", "SHR r/m64, imm8", "SHR r/m16, 1", "SHR r/m16, CL", "SHR r/m16, imm8", "SHR r/m32, 1", "SHR r/m32, CL", "SHR r/m32, imm8", "SHR r/m8, 1", "SHR r/m8, CL", "SHR r/m8, imm8"},
 		ATTForms:   []string{"shrq 1, r/m64", "shrq CL, r/m64", "shrq imm8, r/m64", "shrb 1, r/m8", "shrb CL, r/m8", "shrb imm8, r/m8", "shrl 1, r/m32", "shrl CL, r/m32", "shrl imm8, r/m32", "shrw 1, r/m16", "shrw CL, r/m16", "shrw imm8, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -6028,7 +6028,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"sub": {
 		Mnemonic:   "sub",
-		IntelForms: []string{"SUB r/m64, imm32", "SUB r/m64, imm8", "SUB r/m64, r64", "SUB r64, r/m64", "SUB AL, imm8", "SUB AL, imm8u", "SUB AX, imm16", "SUB EAX, imm32", "SUB RAX, imm32", "SUB r/m16, imm16", "SUB r/m16, imm8", "SUB r/m16, r16"},
+		IntelForms: []string{"SUB r/m64, imm32", "SUB r/m64, imm8", "SUB r/m64, r64", "SUB r64, r/m64", "SUB AL, imm8", "SUB AX, imm16", "SUB EAX, imm32", "SUB RAX, imm32", "SUB r/m16, imm16", "SUB r/m16, imm8", "SUB r/m16, r16", "SUB r/m32, imm32"},
 		ATTForms:   []string{"subq imm32, r/m64", "subq imm8, r/m64", "subq r/m64, r64", "subq r64, r/m64", "subb imm8, AL", "subb imm8, r/m8", "subb r/m8, r8", "subb r8, r/m8", "subl imm32, EAX", "subl imm32, r/m32", "subl imm8, r/m32", "subl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,
@@ -6110,7 +6110,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"test": {
 		Mnemonic:   "test",
-		IntelForms: []string{"TEST r/m64, imm32", "TEST r/m64, r64", "TEST AL, imm8", "TEST AL, imm8u", "TEST AX, imm16", "TEST EAX, imm32", "TEST RAX, imm32", "TEST r/m16, imm16", "TEST r/m16, r16", "TEST r/m32, imm32", "TEST r/m32, r32", "TEST r/m8, imm8"},
+		IntelForms: []string{"TEST r/m64, imm32", "TEST r/m64, r64", "TEST AL, imm8", "TEST AX, imm16", "TEST EAX, imm32", "TEST RAX, imm32", "TEST r/m16, imm16", "TEST r/m16, r16", "TEST r/m32, imm32", "TEST r/m32, r32", "TEST r/m8, imm8", "TEST r/m8, r8"},
 		ATTForms:   []string{"testq imm32, r/m64", "testq r64, r/m64", "testb imm8, AL", "testb imm8, r/m8", "testb r8, r/m8", "testl imm32, EAX", "testl imm32, r/m32", "testl r32, r/m32", "testq imm32, RAX", "testw imm16, AX", "testw imm16, r/m16", "testw r16, r/m16"},
 		Category:   "BASE",
 		CPL:        3,
@@ -11593,7 +11593,7 @@ var isaTable = map[string]ISAEntry{
 	},
 	"xor": {
 		Mnemonic:   "xor",
-		IntelForms: []string{"XOR r/m64, imm32", "XOR r/m64, imm8", "XOR r/m64, r64", "XOR r64, r/m64", "XOR AL, imm8", "XOR AL, imm8u", "XOR AX, imm16", "XOR EAX, imm32", "XOR RAX, imm32", "XOR r/m16, imm16", "XOR r/m16, imm8", "XOR r/m16, r16"},
+		IntelForms: []string{"XOR r/m64, imm32", "XOR r/m64, imm8", "XOR r/m64, r64", "XOR r64, r/m64", "XOR AL, imm8", "XOR AX, imm16", "XOR EAX, imm32", "XOR RAX, imm32", "XOR r/m16, imm16", "XOR r/m16, imm8", "XOR r/m16, r16", "XOR r/m32, imm32"},
 		ATTForms:   []string{"xorq imm32, r/m64", "xorq imm8, r/m64", "xorq r/m64, r64", "xorq r64, r/m64", "xorb imm8, AL", "xorb imm8, r/m8", "xorb r/m8, r8", "xorb r8, r/m8", "xorl imm32, EAX", "xorl imm32, r/m32", "xorl imm8, r/m32", "xorl r/m32, r32"},
 		Category:   "BASE",
 		CPL:        3,

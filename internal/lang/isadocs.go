@@ -106,8 +106,8 @@ var coreDocs = map[string]mnemonicDoc{
 	"rdseed":  {"Loads a hardware random seed into the destination register.", "CF modified; OF, SF, ZF, AF, PF cleared", "rdseed"},
 	"ud2":     {"Raises an undefined-opcode exception (#UD) intentionally.", "none", "ud2"},
 	"hlt":     {"Halts instruction execution until an external interrupt or reset (Ring 0).", "none", "hlt"},
-	"int":     {"Triggers a software interrupt vector.", "none", "int:into:int3:int1"},
-	"int3":    {"Triggers a breakpoint trap (#BP) for debuggers.", "none", "int:into:int3:int1"},
+	"int":     {"Triggers a software interrupt vector.", "none", "intn:into:int3:int1"},
+	"int3":    {"Triggers a breakpoint trap (#BP) for debuggers.", "none", "intn:into:int3:int1"},
 	"iretq":   {"Returns from a 64-bit interrupt or exception handler.", "restores RFLAGS from stack", "iret:iretd:iretq"},
 	"in":      {"Reads data from an I/O port into AL/AX/EAX.", "none", "in"},
 	"out":     {"Writes data from AL/AX/EAX to an I/O port.", "none", "out"},
@@ -401,7 +401,23 @@ func formatXEDFlags(raw string) string {
 	return raw
 }
 
+// sharedPages names the reference pages that cover several instructions and so
+// are not found under one mnemonic.
+var sharedPages = map[string]string{
+	"rep": "rep:repe:repz:repne:repnz", "repe": "rep:repe:repz:repne:repnz",
+	"wait": "wait:fwait", "xlat": "xlat:xlatb",
+	"movs": "movs:movsb:movsw:movsd:movsq", "lods": "lods:lodsb:lodsw:lodsd:lodsq",
+	"stos": "stos:stosb:stosw:stosd:stosq", "scas": "scas:scasb:scasw:scasd",
+	"cmps": "cmps:cmpsb:cmpsw:cmpsd:cmpsq", "ins": "ins:insb:insw:insd", "outs": "outs:outsb:outsw:outsd",
+	"fclex": "fclex:fnclex", "finit": "finit:fninit", "fsave": "fsave:fnsave",
+	"fstcw": "fstcw:fnstcw", "fstenv": "fstenv:fnstenv", "fstsw": "fstsw:fnstsw",
+	"xacquire": "xacquire:xrelease", "xrelease": "xacquire:xrelease",
+}
+
 func defaultDocSlug(canon string) string {
+	if page, ok := sharedPages[canon]; ok {
+		return page
+	}
 	switch {
 	case strings.HasPrefix(canon, "cmov"):
 		return "cmovcc"

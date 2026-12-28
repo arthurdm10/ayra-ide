@@ -38,6 +38,30 @@ func TestBeginnerMistakes(t *testing.T) {
 			want:  []Mistake{{Line: 4, Message: pastEndMsg}},
 		},
 		{
+			name:  "ends in int3",
+			docID: "main.s",
+			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    int3\n",
+			want:  []Mistake{{Line: 4, Message: pastEndMsg}},
+		},
+		{
+			name:  "ends in int 3",
+			docID: "main.s",
+			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    int 3\n",
+			want:  []Mistake{{Line: 4, Message: pastEndMsg}},
+		},
+		{
+			name:  "ends in int $3",
+			docID: "main.s",
+			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    int $3\n",
+			want:  []Mistake{{Line: 4, Message: pastEndMsg}},
+		},
+		{
+			name:  "ends in int 0x3",
+			docID: "main.s",
+			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    int 0x3\n",
+			want:  []Mistake{{Line: 4, Message: pastEndMsg}},
+		},
+		{
 			name:  "ends in jmp",
 			docID: "main.s",
 			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    jmp _start\n",

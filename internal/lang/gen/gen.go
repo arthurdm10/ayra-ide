@@ -583,6 +583,14 @@ func selectTopForms(forms []string, limit int) []string {
 			strings.Contains(f, "moffs")
 	}
 	out := slices.Clone(forms)
+	if len(out) > limit {
+		// x86.v0.2.csv lists some immediates twice, as imm8 and as imm8u. Those
+		// repeats go first, so they do not push the r/m8 forms past the limit.
+		out = slices.DeleteFunc(out, func(f string) bool {
+			base, unsigned := strings.CutSuffix(f, "imm8u")
+			return unsigned && slices.Contains(forms, base+"imm8")
+		})
+	}
 	slices.SortFunc(out, func(a, b string) int {
 		aSpec := isSpecial(a)
 		bSpec := isSpecial(b)

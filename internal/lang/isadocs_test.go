@@ -282,3 +282,39 @@ func TestATTMovqBetweenGeneralRegistersIsMOV(t *testing.T) {
 		assert.Equal(t, tc.want, help.Mnemonic, tc.src)
 	}
 }
+
+// Every URL here answered 200 when it was added.
+func TestHoverDocURLsOfSharedPages(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{
+		"rep": "rep:repe:repz:repne:repnz", "repe": "rep:repe:repz:repne:repnz",
+		"wait": "wait:fwait", "xlat": "xlat:xlatb",
+		"movs": "movs:movsb:movsw:movsd:movsq", "lods": "lods:lodsb:lodsw:lodsd:lodsq",
+		"stos": "stos:stosb:stosw:stosd:stosq", "scas": "scas:scasb:scasw:scasd",
+		"cmps": "cmps:cmpsb:cmpsw:cmpsd:cmpsq", "ins": "ins:insb:insw:insd", "outs": "outs:outsb:outsw:outsd",
+		"fclex": "fclex:fnclex", "finit": "finit:fninit", "fsave": "fsave:fnsave",
+		"fstcw": "fstcw:fnstcw", "fstenv": "fstenv:fnstenv", "fstsw": "fstsw:fnstsw",
+		"xacquire": "xacquire:xrelease", "xrelease": "xacquire:xrelease",
+		"int": "intn:into:int3:int1", "int3": "intn:into:int3:int1",
+		"lock": "lock", "pause": "pause", "sal": "sal:sar:shl:shr",
+		"jnbe": "jcc", "cmovnae": "cmovcc", "setc": "setcc",
+	}
+	for word, page := range pages {
+		doc, ok := lang.HoverAt(word, 0, lang.SyntaxIntel, "", nil, nil)
+		require.True(t, ok, word)
+		assert.Equal(t, "https://www.felixcloutier.com/x86/"+page, doc.DocURL, word)
+	}
+}
+
+func TestShiftsKeepTheirByteForms(t *testing.T) {
+	t.Parallel()
+
+	for _, mnem := range []string{"shl", "shr", "sar", "rol", "ror", "rcl", "rcr"} {
+		entry, ok := lang.LookupISA(mnem)
+		require.True(t, ok, mnem)
+		for _, src := range []string{"1", "CL", "imm8"} {
+			assert.Contains(t, entry.IntelForms, strings.ToUpper(mnem)+" r/m8, "+src, mnem)
+		}
+	}
+}

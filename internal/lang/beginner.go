@@ -193,6 +193,13 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 			lastTextLine = lineNum
 			lastTextCol = col
 			lastTextMnem = mnem
+			// "int 3" is the breakpoint INT3, not a way out like "int 0x80".
+			switch strings.TrimPrefix(insnRest, "$") {
+			case "3", "0x3", "3h", "03h":
+				if mnem == "int" {
+					lastTextMnem = "int3"
+				}
+			}
 			lastTextWasNonInsn = false
 		}
 

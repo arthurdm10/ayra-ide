@@ -191,6 +191,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
+- Hover no longer says that ordinary instructions such as `setz`, `cmovz` or `andn` need APX.
+- `lock`, `pause`, `int3`, `sysretq` and every condition-code spelling are recognized, and `int 3` at the end of a program warns like `int3`.
+- AT&T `movq` between general registers is described as MOV, and the documentation link for `int` and `int3` works again.
 - Includes that cannot be scanned for annotations are named in the Console instead of being skipped silently.
 - A `LOG` on the instruction where a debug session first stops is printed, once.
 - Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.
