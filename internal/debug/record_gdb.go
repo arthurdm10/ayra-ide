@@ -117,10 +117,14 @@ func (e *GDBEngine) ReverseContinue() error {
 }
 
 // isReverseExec reports whether the console command cmd runs the program
-// backward. It compares whole GDB command words, because a user-defined
+// backward, by itself or after a "with" prefix. It compares whole GDB command words, because a user-defined
 // command with a similar name may not run at all. reverse-search does not: it
 // searches the source.
 func isReverseExec(cmd string) bool {
+	cmd, applied := innerCommand(cmd)
+	if applied { // GDB never reports that it ran
+		return false
+	}
 	word, _ := commandWord(cmd)
 	switch word {
 	case "rc", "rn", "rni", "rs", "rsi":

@@ -944,8 +944,9 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	}
 	// A console command resumes in the foreground, where GDB reads no
 	// -exec-interrupt until the program stops.
-	word, _ := commandWord(trimmed)
-	if (namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
+	inner, applied := innerCommand(trimmed)
+	word, _ := commandWord(inner)
+	if (!applied && namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
 		trimmed += " &"
 	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {

@@ -764,7 +764,7 @@ func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 		{File: entry.File, Line: second, TraceID: 1, TraceExprs: "$rcx"},
 	})
 	require.NoError(t, err, "SetBreakpoints")
-	for _, cmd := range []string{"reverse-continue"} {
+	for _, cmd := range []string{"reverse-continue", "with print pretty on -- rc"} {
 		traces := 0
 		rrRunLog(t, ch, "", &traces, eng.Continue)
 		require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
