@@ -100,7 +100,9 @@ func (g *BreakpointGutter) HandleClick(line int, _ pointer.Source, _ int, mods k
 		return false
 	}
 	if mods.Contain(key.ModCtrl) && g.onEdit != nil {
-		g.onEdit(g.tabID, line)
+		if g.tabID != "" {
+			g.onEdit(g.tabID, line)
+		}
 		return true
 	}
 	g.ctrl.ToggleBreakpoint(g.tabID, line)

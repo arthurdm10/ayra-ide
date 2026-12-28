@@ -523,10 +523,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
 	// before saving, building, or switching tabs. Edits name loadedTabID: a
 	// debugger stop may have switched the active tab since the last paint.
+	stale := false
 	if !wasModalOpen {
 		// A tab switched since the last paint is not loaded yet. Its text may
 		// have been replaced meanwhile, and the editor's must not overwrite it.
-		held, stale := "", false
+		held := ""
 		if snap.ActiveTabID != s.loadedTabID {
 			text, open := s.ctrl.TabContent(s.loadedTabID)
 			held, stale = text, open && gvcode.StripLineEnding(text) != s.editor.Text()
@@ -629,7 +630,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
-	s.drainPaintedInput(bgGtx, snap.Assembler)
+	s.drainPaintedInput(bgGtx, snap.Assembler, stale)
 	// The queued input is applied: the new tab can be loaded and painted.
 	s.holdTab = false
 	if snap.ActiveTabID != s.loadedTabID {
@@ -785,8 +786,17 @@ func (s *Shell) applyFindEdit(gtx layout.Context, asm toolchain.Kind) {
 
 // drainPaintedInput acts on the input for the find bar, the gutters and the fold
 // arrows before anything can load another tab. Layout reads them too late: the
-// tab strip, laid out first, may have loaded one by then.
-func (s *Shell) drainPaintedInput(gtx layout.Context, asm toolchain.Kind) {
+// tab strip, laid out first, may have loaded one by then. When the text they were
+// made at was replaced meanwhile, replacements and breakpoint clicks do nothing.
+func (s *Shell) drainPaintedInput(gtx layout.Context, asm toolchain.Kind, stale bool) {
+	if stale {
+		s.findBar.stale = true
+		s.bpGutter.SetTabID("")
+		defer func() {
+			s.findBar.stale = false
+			s.bpGutter.SetTabID(s.loadedTabID)
+		}()
+	}
 	s.findBar.Update(gtx, s.editor, func() { s.applyFindEdit(gtx, asm) })
 	// gvcode hit-tests these clicks against the gutter it painted last.
 	for gutters := s.editor.GutterManager(); ; {
