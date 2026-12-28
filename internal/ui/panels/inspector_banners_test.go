@@ -10,6 +10,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"github.com/stretchr/testify/assert"
@@ -174,6 +175,168 @@ func TestShortInspectorColumnHeadingsChooseTheColumn(t *testing.T) {
 	assert.True(t, ts.shell.regCols.hidden[1])
 }
 
+// assertIdle checks that a settled shell asks for no further frame.
+func (ts *testShell) assertIdle() {
+	ts.t.Helper()
+	frameDueNow(&ts.router) // clears earlier requests
+	ts.frame()
+	assert.False(ts.t, frameDueNow(&ts.router), "a settled shell asked for another frame")
+}
+
+// At 250% the lower pane shows only its tabs until it has the focus. Then it
+// takes the room, and gives it back when the registers get the focus. All of it
+// by keyboard. The rows below wrap and are cut there, but scroll.
+func TestShortInspectorSplitFollowsTheFocus(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs, func(snap *debug.Snapshot) {
+		for i := range 16 {
+			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
+		}
+	})
+	registers := ts.shell.inspectorSplit.Ratio
+	require.Zero(t, ts.shell.memList.Position.Count, "no memory on screen")
+
+	ts.focus(ts.shell.editor)
+	cycleTo := func(tag event.Tag) {
+		for range panelCount {
+			if ts.focused(tag) {
+				return
+			}
+			ts.press(key.NameF6, key.ModShortcut)
+			ts.settle()
+		}
+		require.True(t, ts.focused(tag), "Ctrl+F6 reaches the panel")
+	}
+	cycleTo(&ts.shell.subFocus)
+	require.Positive(t, ts.shell.memList.Position.Count, "memory on screen")
+	first := ts.shell.memList.Position
+	ts.press(key.NameDownArrow, 0)
+	ts.settle()
+	assert.NotEqual(t, first, ts.shell.memList.Position, "the memory scrolls")
+	ts.assertIdle()
+
+	ts.shell.activeInspectorTab = inspectorTabStack
+	ts.settle()
+	pos := ts.shell.stackList.Position
+	assert.Positive(t, pos.Count, "stack on screen")
+	ts.press(key.NameDownArrow, 0)
+	ts.settle()
+	assert.NotEqual(t, pos, ts.shell.stackList.Position, "the stack scrolls")
+
+	lower := ts.shell.inspectorSplit.Ratio
+	ts.focus(ts.shell.editor)
+	ts.settle()
+	assert.InDelta(t, lower, ts.shell.inspectorSplit.Ratio, 1e-6, "focus elsewhere leaves the divider")
+
+	cycleTo(&ts.shell.regFocus)
+	assert.InDelta(t, registers, ts.shell.inspectorSplit.Ratio, 1e-6)
+	assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
+	ts.assertIdle()
+}
+
+// A click in the lower pane does what focus does, but the divider waits for the
+// button to lift so that the click lands where it was aimed.
+func TestShortInspectorSplitFollowsAClick(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs)
+	registers := ts.shell.inspectorSplit.Ratio
+	require.Zero(t, ts.shell.inspectorTabs.Position.First-int(inspectorTabMemory), "the strip starts at Memory")
+	at := center(ts.lastBounds("More tabs"))
+	ts.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+	for range 4 {
+		ts.frame()
+	}
+	assert.InDelta(t, registers, ts.shell.inspectorSplit.Ratio, 1e-6, "still while the button is down")
+	ts.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	ts.settle()
+	assert.Greater(t, ts.shell.inspectorTabs.Position.First, int(inspectorTabMemory), "the click landed")
+	assert.Less(t, ts.shell.inspectorSplit.Ratio, registers, "the lower pane took the room")
+	ts.assertIdle()
+}
+
+// At 250% a row is taller than its pane, and the keys reach all of it.
+func TestShortInspectorKeysReadTallRows(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs, changedReg(0), func(snap *debug.Snapshot) {
+		for i := range 16 {
+			snap.Stack = append(snap.Stack, debug.StackSlot{Offset: 8 * i, Address: 0x7fffffffe000 + uint64(8*i)})
+		}
+	})
+	top := func(label string) int {
+		for _, n := range ts.router.AppendSemantics(nil) {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds.Min.Y
+			}
+		}
+		require.FailNow(t, "not on screen: "+label)
+		return 0
+	}
+	const cur, prev = "0x00007FFFFFFFE042", "0x00007FFFFFFFE043"
+	start, height := top(cur), top(prev)-top(cur)
+	pane := ts.lastBounds("Memory").Min.Y
+
+	ts.focus(&ts.shell.regFocus)
+	for range 10 {
+		if top(prev)+height <= pane {
+			break
+		}
+		ts.press(key.NameDownArrow, 0)
+		ts.settle()
+	}
+	assert.LessOrEqual(t, top(prev)+height, pane, "the end of the previous value")
+	assert.GreaterOrEqual(t, top(prev), start, "the start of the previous value")
+
+	ts.shell.activeInspectorTab = inspectorTabStack
+	ts.focus(&ts.shell.subFocus)
+	list := &ts.shell.stackList.Position
+	require.Negative(t, list.OffsetLast, "the first row is cut")
+	for range 20 {
+		if list.Count > 1 || list.OffsetLast >= 0 {
+			break
+		}
+		ts.press(key.NameDownArrow, 0)
+		ts.settle()
+	}
+	assert.Zero(t, list.First, "no part of the first row was skipped")
+	assert.True(t, list.Count > 1 || list.OffsetLast >= 0, "the bottom of the first row")
+}
+
+// A button of a row counts as its half.
+func TestShortInspectorSplitFollowsRowButtons(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs)
+	registers := ts.shell.inspectorSplit.Ratio
+	ts.focus(&ts.shell.btnMemWrite)
+	ts.settle()
+	lower := ts.shell.inspectorSplit.Ratio
+	assert.Less(t, lower, registers, "a memory button")
+	ts.focus(&ts.shell.regValRows[0])
+	ts.settle()
+	assert.InDelta(t, registers, ts.shell.inspectorSplit.Ratio, 1e-6, "a register's value")
+}
+
+// With the lower pane focused, a click on what is left of the registers brings
+// them back: on the strip above them, and on their rows, also after Tab left the
+// registers for a button of the lower pane.
+func TestShortInspectorClickReopensTheRegisters(t *testing.T) {
+	for name, fromBar := range map[string]float32{"strip": 36, "rows": 5} {
+		t.Run(name, func(t *testing.T) {
+			ts := memoryShell(t, 1280, 800, 2.5, longRegs)
+			registers := ts.shell.inspectorSplit.Ratio
+			ts.focus(&ts.shell.regFocus)
+			ts.focus(&ts.shell.btnTabMemory)
+			ts.settle()
+			require.Less(t, ts.shell.inspectorSplit.Ratio, registers)
+
+			// The divider ends just above the tab bar's padding.
+			tab := ts.lastBounds("Memory").Min
+			at := f32.Pt(float32(tab.X), float32(tab.Y)-10-12-fromBar)
+			ts.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+			ts.frame()
+			ts.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+			ts.settle()
+			assert.InDelta(t, registers, ts.shell.inspectorSplit.Ratio, 1e-6)
+			ts.assertIdle()
+		})
+	}
+}
+
 // The registers get more than their share only while the column is too short.
 func TestShortInspectorSplit(t *testing.T) {
 	ts := memoryShell(t, 1280, 800, 2.5, longRegs)
@@ -215,6 +378,19 @@ func testDraggedDivider(t *testing.T, w, h int, scale float32) {
 	ts.resize(4000, 2000)
 	ts.resize(w, h)
 	assert.InDelta(t, dragged, ts.shell.inspectorSplit.Ratio, 1e-6)
+}
+
+// The measured row heights are remembered for the registers' values, not for
+// the slice that holds them.
+func TestShortInspectorMeasuresChangedRegisters(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2, longRegs)
+	gtx := newTestLayoutContext(&ts.ops, &ts.router, 420, 800)
+	tbl := ts.shell.registerTable(gtx, ts.ctrl.Snapshot())
+	height := ts.shell.tallestRowHeight(gtx, tbl, false)
+	tbl.regs[3].Changed, tbl.regs[3].PrevValue = true, 1
+	assert.Greater(t, ts.shell.tallestRowHeight(gtx, tbl, false), height, "a register changed")
+	tbl.regs[3].Changed = false
+	assert.Equal(t, height, ts.shell.tallestRowHeight(gtx, tbl, false), "and changed back")
 }
 
 // The strip of a lesson's callout takes from the registers' pane too.

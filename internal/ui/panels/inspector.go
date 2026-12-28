@@ -6,6 +6,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"image"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -96,8 +98,15 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					s.fitInspectorSplit(gtx, snap, roomy)
 					ratio := s.inspectorSplit.Ratio
-					// A ratio that Layout changes is one the user dragged.
-					defer func() { s.regSplit.dragged = s.regSplit.dragged || s.inspectorSplit.Ratio != ratio }()
+					defer func() {
+						st := &s.regSplit
+						// A ratio that Layout changes is one the user dragged.
+						st.dragged = st.dragged || s.inspectorSplit.Ratio != ratio
+						// A click moves the focus after the divider was placed.
+						if !st.dragged && !st.held && s.lowerHasFocus(gtx) != st.lower {
+							gtx.Execute(op.InvalidateCmd{})
+						}
+					}()
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
 							s.regCols.update(gtx)
@@ -202,18 +211,45 @@ func (s *Shell) layoutRegisterPanel(gtx layout.Context, tbl registerTable, heade
 type regSplit struct {
 	base    float32 // the ratio to return to
 	dragged bool
+	lower   bool // the lower pane had the focus last, of the two halves
+	held    bool // a pointer is down on a panel, so the divider stays put
+	strip   panelTag
 	tabsH   int // height of the lower pane down to its tabs, from the last frame
+	rows    rowHeights
 }
 
-// fitInspectorSplit gives the registers more than their share when a short
-// column cannot show a register row in it even with one value column. The
-// lower pane keeps at least its tabs. Banners and changed marks do not count,
-// so that a step does not move the divider.
+// rowHeights remembers measured register row heights, which cost too much to
+// measure in every frame. The registers are compared by value: every snapshot
+// copies them.
+type rowHeights struct {
+	regs    []debug.RegisterEntry // those the heights are of
+	keys    [4]rowKey             // a frame asks for at most three
+	heights [4]int
+	next    int
+}
+
+// rowKey is what a row height depends on besides the registers. A change of
+// theme, font or UI scale resolves a new theme.
+type rowKey struct {
+	th           *uitheme.ResolvedTheme
+	metric       unit.Metric
+	nameW, width int
+	cols         regColumnFit
+	changed      bool
+}
+
+// fitInspectorSplit moves the divider in a short column that cannot show a
+// register row in the registers' share even with one value column. The registers
+// then take what a row needs, down to the tabs of the lower pane, or, while the
+// lower pane has the focus, give it all they can. Banners and changed marks do
+// not count, so that a step does not move the divider. It waits for a pointer to
+// lift, so that nothing moves from under a click.
 func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, roomy bool) {
 	sp, st := s.inspectorSplit, &s.regSplit
-	if st.dragged {
+	if st.dragged || st.held {
 		return
 	}
+	st.lower = s.lowerHasFocus(gtx)
 	if st.base == 0 {
 		st.base = sp.Ratio
 	}
@@ -227,7 +263,111 @@ func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, ro
 	_, need := s.fitShortRegisters(pane, s.registerTable(pane, snap))
 	if top := min(need, total-st.tabsH); top > pane.Constraints.Max.Y {
 		sp.Ratio = min(float32(top)/float32(total), sp.MaxRatio)
+		if st.lower {
+			sp.Ratio = sp.MinRatio
+		}
 	}
+}
+
+// lowerHasFocus reports whether the focus is in the lower half of the
+// inspector. With the focus in neither half, the last answer stands. A widget
+// added to either half belongs in its list here.
+func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
+	for _, tag := range [...]event.Tag{
+		&s.regFocus, &s.regEditInput, &s.btnRegCopy, &s.regCols.top.tag, &s.btnHistBannerLive,
+		&s.regCols.btns[0], &s.regCols.btns[1], &s.regCols.btns[2],
+	} {
+		if gtx.Focused(tag) {
+			return false
+		}
+	}
+	if anyFocused(gtx, s.flagBtns[:]) || anyFocused(gtx, s.regValRows) || anyFocused(gtx, s.regEditBtns) {
+		return false
+	}
+
+	for _, tag := range [...]event.Tag{
+		&s.subFocus, &s.btnTabStack, &s.btnTabMemory, &s.btnTabDisasm, &s.btnTabSIMD,
+		&s.btnTabWatch, &s.btnTabVMMap, &s.btnTabHistory, &s.btnTabTrace,
+		&s.btnTabsLeft, &s.btnTabsRight, &s.btnDisasmPlace, &s.btnSubCopy,
+		&s.memInput, &s.memWriteAddr, &s.memWriteHex, &s.btnMemWrite,
+		&s.btnMemRSP, &s.btnMemRBP, &s.btnMemRIP, &s.btnMemRSI, &s.btnMemRDI,
+		&s.btnMemG1, &s.btnMemG2, &s.btnMemG4, &s.btnMemG8, &s.btnMemASCII,
+		&s.btnSIMDFmt, &s.simdEditInput,
+		&s.watchExprInput, &s.btnWatchAdd, &s.btnWatchW1, &s.btnWatchW2, &s.btnWatchW4, &s.btnWatchW8,
+		&s.btnWatchKW, &s.btnWatchKR, &s.btnWatchKA,
+		&s.btnHistPrev, &s.btnHistNext, &s.btnHistLive,
+		&s.traceCols, &s.traceSkip, &s.traceCond, &s.btnTraceSet, &s.btnTraceClear, &s.btnTraceFormat,
+	} {
+		if gtx.Focused(tag) {
+			return true
+		}
+	}
+	if anyFocused(gtx, s.stackValRows) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+		return true
+	}
+	for _, lanes := range s.simdLaneBtns {
+		if anyFocused(gtx, lanes) {
+			return true
+		}
+	}
+	// The disassembly's widgets are here unless it stands in the main panel.
+	if !s.disasmMain && s.disasmHasFocus(gtx) {
+		return true
+	}
+	return s.regSplit.lower
+}
+
+func (s *Shell) disasmHasFocus(gtx layout.Context) bool {
+	for _, tag := range [...]event.Tag{
+		&s.btnDisasmSyntax, &s.btnOpenBinary, &s.btnDebugBinary, &s.btnContinueList, &s.btnEarlierList,
+		&s.btnBinaryBack, &s.btnBinaryFwd, &s.btnCloseBinary, &s.binaryFilter, &s.binaryArgs, &s.gotoInput,
+	} {
+		if gtx.Focused(tag) {
+			return true
+		}
+	}
+	for i := range s.staticRows {
+		r := &s.staticRows[i]
+		if gtx.Focused(&r.click) || gtx.Focused(&r.follow) || gtx.Focused(&r.bp) || gtx.Focused(&r.run) || gtx.Focused(&r.setPC) {
+			return true
+		}
+	}
+	return anyFocused(gtx, s.viewTabs[:]) || anyFocused(gtx, s.disasmRows) || anyFocused(gtx, s.disasmBPRows) ||
+		anyFocused(gtx, s.disasmAddrRows) || anyFocused(gtx, s.disasmRunRows) || anyFocused(gtx, s.disasmSetPCRows)
+}
+
+func anyFocused(gtx layout.Context, btns []widget.Clickable) bool {
+	for i := range btns {
+		if gtx.Focused(&btns[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// layoutRegStrip draws what scrolls above the registers. A press on it gives the
+// registers their room back: with the lower pane focused it is most of what
+// shows of their half, and it is outside their panel.
+func (s *Shell) layoutRegStrip(gtx layout.Context, parts []scrollPart, limit int) layout.Dimensions {
+	st := &s.regSplit
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &st.strip, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
+		if !ok {
+			break
+		}
+		if pe, ok := ev.(pointer.Event); ok {
+			st.held = pe.Kind == pointer.Press
+			if st.held && st.lower {
+				s.pressedTag = &s.regFocus
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		}
+	}
+	dims := s.layoutShortBanners(gtx, parts, limit)
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &st.strip)
+	return dims
 }
 
 // fitShortRegisters narrows tbl to one value column when a changed row would
@@ -313,7 +453,7 @@ func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, part
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShortBanners(gtx, parts, min(limit, gtx.Constraints.Max.Y))
+			return s.layoutRegStrip(gtx, parts, min(limit, gtx.Constraints.Max.Y))
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutRegisterPanel(gtx, tbl, !headerScrolls)
@@ -810,6 +950,22 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 // lines and previous value included. With changed set, every row counts as one
 // that shows a previous value.
 func (s *Shell) tallestRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
+	c := &s.regSplit.rows
+	if !slices.Equal(c.regs, tbl.regs) {
+		c.regs = append(c.regs[:0], tbl.regs...)
+		c.keys = [len(c.keys)]rowKey{}
+	}
+	key := rowKey{s.th, gtx.Metric, tbl.nameW, tbl.valueW, tbl.cols, changed}
+	if i := slices.Index(c.keys[:], key); i >= 0 {
+		return c.heights[i]
+	}
+	i := c.next
+	c.next = (i + 1) % len(c.keys)
+	c.keys[i], c.heights[i] = key, s.measureRowHeight(gtx, tbl, changed)
+	return c.heights[i]
+}
+
+func (s *Shell) measureRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
 	defer op.Record(gtx.Ops).Stop()
 	name := s.th.Label(config.SectionRegisters, font.Bold, tbl.regs[0].Name).Layout(gtx).Size.Y
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(tbl.valueW, 0), gtx.Constraints.Max.Y)}
