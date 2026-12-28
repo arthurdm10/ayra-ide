@@ -37,7 +37,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 
 - **Never block the Gio frame loop:** All subprocesses (`as`, `nasm`, `ld`, `gdb`), disk walks, and font scans run in goroutines with `context.Context` timeouts and push immutable snapshots to `internal/app`.
 - **No per-frame copies:** Do not copy the document or history, or allocate slices, inside `Layout` or on every `Snapshot`; cache or share immutable data.
-- **No hardcoded colors or fonts in panels:** Always read colors from `ResolvedTheme` and typography from the 7 typed sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`) scaled by `accessibility.ui_scale`.
+- **No hardcoded colors or fonts in panels:** Always read colors from `ResolvedTheme` and typography from the 8 typed sections (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`, `explain`) scaled by `accessibility.ui_scale`.
 - **Accessibility first:** Maintain visible focus rings (`focus_ring_width_dp`), keyboard shortcuts for core actions, `reduce_motion` and `dim_unfocused` support, and readable contrast across all built-in themes (including `cvd-safe-dark`, `high-contrast-dark`, and `high-contrast-light`), verified by automated WCAG 2.2 contrast tests in `internal/config/contrast_test.go`.
 - **Safe persistence & subprocesses:**
   - Save `config.json` and source files atomically (write temp file → sync → `os.Rename`).

@@ -68,9 +68,10 @@ const (
 	SectionStack     FontSection = "stack"
 	SectionMemory    FontSection = "memory"
 	SectionConsole   FontSection = "console"
+	SectionExplain   FontSection = "explain"
 )
 
-// AllFontSections returns all 7 supported typography sections in display order.
+// AllFontSections returns all 8 supported typography sections in display order.
 // A fresh slice is returned on each call so callers cannot mutate package state.
 func AllFontSections() []FontSection {
 	return []FontSection{
@@ -81,6 +82,7 @@ func AllFontSections() []FontSection {
 		SectionStack,
 		SectionMemory,
 		SectionConsole,
+		SectionExplain,
 	}
 }
 
@@ -101,6 +103,8 @@ func (s FontSection) Label() string {
 		return "Memory / Hex"
 	case SectionConsole:
 		return "Console & Logs"
+	case SectionExplain:
+		return "AI Explain"
 	default:
 		return string(s)
 	}
@@ -119,7 +123,7 @@ type FontConfig struct {
 	LineHeight float32 `json:"line_height"`
 }
 
-// FontsConfig groups independent typography settings for all 7 IDE regions.
+// FontsConfig groups independent typography settings for all 8 IDE regions.
 type FontsConfig struct {
 	Menu      FontConfig `json:"menu"`
 	Workspace FontConfig `json:"workspace"`
@@ -128,6 +132,7 @@ type FontsConfig struct {
 	Stack     FontConfig `json:"stack"`
 	Memory    FontConfig `json:"memory"`
 	Console   FontConfig `json:"console"`
+	Explain   FontConfig `json:"explain"`
 }
 
 // AccessibilityConfig holds global scaling, focus-indicator, and contrast preferences.
@@ -233,6 +238,7 @@ func DefaultConfig() Config {
 			Stack:     FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
 			Memory:    FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.30},
 			Console:   FontConfig{Family: "Go Mono", Size: 12.0, LineHeight: 1.35},
+			Explain:   FontConfig{Family: "Go Mono", Size: 13.0, LineHeight: 1.45},
 		},
 		Toolchain: ToolchainConfig{
 			DefaultAssembler: defaultAssembler,
@@ -304,6 +310,8 @@ func (c Config) FontFor(sec FontSection) FontConfig {
 		return c.Fonts.Memory
 	case SectionConsole:
 		return c.Fonts.Console
+	case SectionExplain:
+		return c.Fonts.Explain
 	default:
 		return c.Fonts.Editor
 	}
@@ -326,6 +334,8 @@ func (c *Config) SetFont(sec FontSection, fc FontConfig) {
 		c.Fonts.Memory = fc
 	case SectionConsole:
 		c.Fonts.Console = fc
+	case SectionExplain:
+		c.Fonts.Explain = fc
 	}
 }
 

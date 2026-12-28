@@ -88,6 +88,8 @@ Agy is not offered: in the same test (agy 1.6.4) it read and created files witho
 4. Read the preview. It shows where the text goes and, for an endpoint, the model. Below are the full prompt under **Prompt:** and the fixed instructions under **Instructions (the same every time):**. The arrow keys, `PgUp` and `PgDn` scroll it.
 5. Press **Send**, or **Cancel** (`Escape`).
 
+To change the font of the preview and the answer, open Settings, go to **Fonts** and choose **AI Explain**.
+
 The preview opens every time. Its first line tells you where the text goes:
 
 - **Sends the text below to … on this machine**: the endpoint is `localhost` or a loopback address such as `127.0.0.1`. **Send** has the focus, so `Enter` sends.

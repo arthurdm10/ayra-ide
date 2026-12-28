@@ -197,9 +197,9 @@ func explainRows(st *app.ExplainState) []explainRow {
 	switch st.Phase {
 	case app.ExplainPreview:
 		rows = append(rows, heading("Prompt:"))
-		lines(config.SectionEditor, st.Prompt)
+		lines(config.SectionExplain, st.Prompt)
 		rows = append(rows, heading("Instructions (the same every time):"))
-		lines(config.SectionEditor, ai.SystemPrompt)
+		lines(config.SectionExplain, ai.SystemPrompt)
 	case app.ExplainWaiting:
 		rows = append(rows, menu("Waiting for "+cmp.Or(st.Model, st.Dest)+"…", explainPlain))
 	case app.ExplainDone:
@@ -207,7 +207,7 @@ func explainRows(st *app.ExplainState) []explainRow {
 		if len(st.Unverified) > 0 {
 			rows = append(rows, menu("Not in the instruction table: "+strings.Join(st.Unverified, ", ")+". The model may have invented them.", explainWarning))
 		}
-		lines(config.SectionConsole, st.Answer)
+		lines(config.SectionExplain, st.Answer)
 	case app.ExplainFailed:
 		rows = append(rows, menu(st.Err, explainError))
 	}

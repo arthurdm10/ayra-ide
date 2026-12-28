@@ -561,3 +561,26 @@ func TestExplainDialogPagesThroughOneLongLine(t *testing.T) {
 	assert.True(t, atEnd(), "the end was not reached")
 	assert.Greater(t, pages, 5)
 }
+
+// The prompt, the instructions and the answer follow the AI Explain font and
+// no other panel's; the frame of the dialog keeps the menu font.
+func TestExplainTextUsesItsOwnFont(t *testing.T) {
+	for name, st := range explainPhases() {
+		for _, row := range explainRows(st) {
+			assert.Contains(t, []config.FontSection{config.SectionMenu, config.SectionExplain}, row.section, "%s: %q", name, row.text)
+			if row.text != "" && (row.text == st.Answer || row.text == st.Prompt || strings.HasPrefix(row.text, "You explain x86-64")) {
+				assert.Equal(t, config.SectionExplain, row.section, "%s: %q", name, row.text)
+			}
+		}
+	}
+
+	height := func(size float32) int {
+		cfg := config.DefaultConfig()
+		cfg.Fonts.Explain.Size = size
+		gtx := newTestLayoutContext(new(op.Ops), new(input.Router), 1280, 800)
+		gtx.Constraints.Min = image.Point{}
+		th := uitheme.Resolve(cfg, "", uitheme.NewFontRegistry())
+		return layoutExplainRow(gtx, th, explainRow{text: "one line", section: config.SectionExplain}).Size.Y
+	}
+	assert.Greater(t, height(40), height(13))
+}

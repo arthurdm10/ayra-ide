@@ -12,7 +12,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 * **Lightweight & Native:** Single native Go binary with GPU-accelerated rendering via Gio (`gioui.org`).
 * **Accessible & Customizable:**
   * Live theme switching across 6 built-in presets (dark, light, color-vision-safe, and high-contrast), custom JSON themes, and per-token color overrides.
-  * Independent font family, size, and line-height settings for all 7 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`), global UI scaling, and configurable focus rings.
+  * Independent font family, size, and line-height settings for all 8 IDE regions (`menu`, `workspace`, `editor`, `registers`, `stack`, `memory`, `console`, `explain`), global UI scaling, and configurable focus rings.
 * **Cross-Platform Seams:** Linux x86-64 (ELF64, GAS/NASM/Clang + GDB/MI3) first, with backend interfaces in `internal/toolchain` and `internal/debug` decoupled from `internal/ui`.
 
 ---

@@ -30,6 +30,7 @@ func TestDefaultConfigAndNormalization(t *testing.T) {
 		SectionStack,
 		SectionMemory,
 		SectionConsole,
+		SectionExplain,
 	}
 	require.True(t, slices.Equal(sections, wantSections), "AllFontSections() = %v, want %v", sections, wantSections)
 
@@ -450,4 +451,15 @@ func TestLoadWithoutAIKeyKeepsItOff(t *testing.T) {
 	cfg, _, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultConfig().AI, cfg.AI)
+}
+
+// A config.json written before the AI Explain font existed keeps its own fonts
+// and gets the default for the new section.
+func TestLoadWithoutExplainFont(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"fonts":{"console":{"family":"Go","size":20,"line_height":1.5}}}`), 0o600))
+	cfg, _, err := Load(path)
+	require.NoError(t, err)
+	assert.InDelta(t, 20, cfg.Fonts.Console.Size, 0)
+	assert.Equal(t, DefaultConfig().Fonts.Explain, cfg.Fonts.Explain)
 }
