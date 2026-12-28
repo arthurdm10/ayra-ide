@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -114,16 +113,7 @@ func buildELF64(
 	}
 	// The current directory comes last, so the folder Ayra was started in never
 	// decides between two files of the same name.
-	extra := req.ExtraAsm
-	if kind == KindNASM { // -i is its other spelling of -I
-		extra = slices.Clone(extra)
-		for i, flag := range extra {
-			if dir, ok := strings.CutPrefix(flag, "-i"); ok {
-				extra[i] = "-I" + dir
-			}
-		}
-	}
-	incDirs = append(incDirs, extraIncludeDirs(extra, strings.TrimSpace(req.WorkDir))...)
+	incDirs = append(incDirs, ExtraIncludeDirs(kind, req.ExtraAsm, strings.TrimSpace(req.WorkDir))...)
 	incDirs = append(incDirs, ".")
 	for i, dir := range incDirs {
 		if incDirs[i], err = filepath.Abs(dir); err != nil {
@@ -264,8 +254,9 @@ func expandForClang(workDir, srcPath, src string, dirs []string) (path, expanded
 
 // listingArgs are the assembler flags that write a listing to path.
 // --listing-lhs-width=4 and --listing-cont-lines=8 make GAS print up to 16
-// bytes per row and 8 continuation rows (144 bytes per source line). Clang has no
-// listing option.
+// bytes per row and 8 continuation rows (144 bytes per source line).
+// --listing-rhs-width=200, the most it accepts, keeps long source lines apart.
+// Clang has no listing option.
 func listingArgs(kind Kind, path string) []string {
 	switch kind {
 	case KindNASM:
@@ -273,6 +264,6 @@ func listingArgs(kind Kind, path string) []string {
 	case KindClang:
 		return nil
 	default:
-		return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8"}
+		return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8", "--listing-rhs-width=200"}
 	}
 }

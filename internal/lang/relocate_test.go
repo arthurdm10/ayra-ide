@@ -207,7 +207,7 @@ func TestRelocateIncludes(t *testing.T) {
 			after := func(p string) bool {
 				return slices.ContainsFunc(disk, func(f string) bool { return moved(f) == p })
 			}
-			got, skipped := lang.RelocateIncludes(tt.files, tt.dirs, cmp.Or(tt.asm, "gas"), before, after, moved)
+			got, skipped := lang.RelocateIncludes(tt.files, tt.dirs, nil, cmp.Or(tt.asm, "gas"), before, after, moved)
 			assert.Equal(t, tt.want, got)
 			var lines []string
 			for _, s := range skipped {

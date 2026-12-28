@@ -2,33 +2,36 @@ package toolchain
 
 import (
 	"encoding/hex"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
 // nasmSourceCol is the 0-based column where NASM prints source text in a
 // listing (LIST_INDENT); a "<N>" nesting marker occupies the four before it.
 const nasmSourceCol = 40
 
-// ParseListing maps 1-based lines of source to the bytes the assembler
-// emitted for them, read from an assembler listing (nasm -l, or as -aln).
-// Lines that emit nothing are absent, and the result is never nil.
+// gasSourceWidth is the most source text GAS lists of a line, one less than the
+// largest --listing-rhs-width it accepts.
+const gasSourceWidth = 199
+
+// ParseListing maps 1-based lines to the bytes the assembler emitted for them,
+// read from an assembler listing (nasm -l, or as -aln). The first key is docID,
+// whose text is source, or the DocID of one of included, the files that source
+// includes. Lines that emit nothing are absent, and so are files without bytes.
 //
-// A listing row counts only when its line number is greater than the last
-// matched one and its source text equals that line of source, so rows from
-// included files (GAS restarts numbering there) and listings of a source that
-// was edited afterwards are dropped rather than misattributed. NASM macro
-// expansions are attributed to the line that invoked the macro; rows of
-// %include'd files are dropped.
-func ParseListing(kind Kind, listing, source string) map[int][]byte {
-	lp := listingParser{
-		lines: strings.Split(source, "\n"),
-		out:   map[int][]byte{},
-	}
-	for i := range lp.lines {
-		lp.lines[i] = strings.TrimRight(lp.lines[i], " \t\r")
-	}
+// A listing row counts only when its line number and its source text fit the
+// file it has to come from. Rows of a file that is not in included, and
+// listings of a source that was edited afterwards, are dropped rather than
+// misattributed. NASM macro expansions are attributed to the line that invoked
+// the macro. A file included more than once has the bytes of the first time.
+func ParseListing(kind Kind, listing, docID, source string, included []lang.IncludedSource) map[string]map[int][]byte {
+	lp := listingParser{kind: kind, included: included, out: map[string]map[int][]byte{}}
+	lp.push(docID, source, 0)
 	for row := range strings.SplitSeq(listing, "\n") {
 		row = strings.TrimRight(row, "\r")
 		if kind == KindNASM {
@@ -37,26 +40,83 @@ func ParseListing(kind Kind, listing, source string) map[int][]byte {
 			lp.gasRow(row)
 		}
 	}
+	maps.DeleteFunc(lp.out, func(_ string, lines map[int][]byte) bool { return len(lines) == 0 })
 	return lp.out
 }
 
 type listingParser struct {
-	lines []string
-	out   map[int][]byte
-	last  int // last source line matched
-	owner int // NASM: line receiving depth>0 rows; 0 drops them
-	cont  int // line a continuation row appends to; 0 when none pending
+	kind     Kind
+	included []lang.IncludedSource
+	out      map[string]map[int][]byte
+	stack    []*listingFile // the built file, then the includes being read
+	owner    listingLine    // NASM: receives the rows of a macro expansion
+	cont     listingLine    // receives a continuation row
+	foreign  int            // GAS: last row of a file that is not known, or 0
 }
 
-// match reports whether a depth-0 row numbered n with text belongs to source.
-func (lp *listingParser) match(n int, text string) bool {
-	return n > lp.last && n <= len(lp.lines) && strings.TrimRight(text, " \t\r") == lp.lines[n-1]
+// listingLine is a line that bytes go to. The zero value drops them.
+type listingLine struct {
+	out  map[int][]byte
+	line int
 }
 
-func (lp *listingParser) add(line int, b []byte) {
-	if len(b) > 0 {
-		lp.out[line] = append(lp.out[line], b...)
+func (l listingLine) add(b []byte) {
+	if l.out != nil && len(b) > 0 {
+		l.out[l.line] = append(l.out[l.line], b...)
 	}
+}
+
+// listingFile is one reading of a file.
+type listingFile struct {
+	id       string
+	lines    []string
+	includes map[int]string // line -> target as written
+	last     int            // last line matched
+	out      map[int][]byte // set at the first match; nil when an earlier reading has the bytes
+	depth    int            // NASM: the nesting marker of its rows
+	started  bool           // NASM: a row was seen
+	unknown  bool           // NASM: its rows cannot be placed
+}
+
+func (lp *listingParser) push(id, text string, depth int) {
+	f := &listingFile{id: id, lines: strings.Split(text, "\n"), includes: map[int]string{}, depth: depth}
+	for i := range f.lines {
+		f.lines[i] = strings.TrimRight(f.lines[i], " \t\r")
+	}
+	for _, inc := range lang.ExtractIncludes(id, text, string(lp.kind)) {
+		f.includes[inc.Line] = inc.Target
+	}
+	lp.stack = append(lp.stack, f)
+}
+
+// pushInclude starts the file that target names and reports whether it is known.
+func (lp *listingParser) pushInclude(target string, depth int) bool {
+	i := slices.IndexFunc(lp.included, func(inc lang.IncludedSource) bool { return inc.Target == target })
+	if target == "" || i < 0 {
+		return false
+	}
+	lp.push(lp.included[i].DocID, lp.included[i].Text, depth)
+	return true
+}
+
+// fits reports whether a row numbered n with text can be a line of f that comes
+// after the last one.
+func (f *listingFile) fits(n int, text string) bool {
+	if n <= f.last || n > len(f.lines) {
+		return false
+	}
+	trimmed := strings.TrimRight(text, " \t\r")
+	return trimmed == f.lines[n-1] || len(text) >= gasSourceWidth && strings.HasPrefix(f.lines[n-1], trimmed)
+}
+
+// place records that a row is line n of f.
+func (lp *listingParser) place(f *listingFile, n int) listingLine {
+	if _, taken := lp.out[f.id]; f.last == 0 && !taken {
+		f.out = map[int][]byte{}
+		lp.out[f.id] = f.out
+	}
+	f.last = n
+	return listingLine{f.out, n}
 }
 
 // nasmRow handles one row of a NASM listing:
@@ -77,10 +137,10 @@ func (lp *listingParser) nasmRow(row string) {
 	}
 	b, more := decodeNASMHex(hexField)
 
-	if lp.cont != 0 { // second half of a row ending in "-"
-		lp.add(lp.cont, b)
+	if lp.cont.line != 0 { // second half of a row ending in "-"
+		lp.cont.add(b)
 		if !more {
-			lp.cont = 0
+			lp.cont = listingLine{}
 		}
 		return
 	}
@@ -89,29 +149,42 @@ func (lp *listingParser) nasmRow(row string) {
 	if len(row) > nasmSourceCol {
 		text = row[nasmSourceCol:]
 	}
-	marker := ""
+	depth := 0
 	if len(row) > nasmSourceCol-4 {
-		marker = strings.TrimSpace(row[nasmSourceCol-4 : min(len(row), nasmSourceCol)])
-	}
-
-	target := 0
-	if marker != "" { // included file or macro expansion
-		target = lp.owner
-	} else { // depth 0: a line of the main source
-		lp.owner = 0
-		if lp.match(n, text) {
-			lp.last = n
-			target = n
-			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "%include") {
-				lp.owner = n
+		marker := strings.TrimSpace(row[nasmSourceCol-4 : min(len(row), nasmSourceCol)])
+		if marker != "" {
+			if depth, err = strconv.Atoi(strings.Trim(marker, "<>")); err != nil {
+				return
 			}
 		}
 	}
-	if target != 0 {
-		lp.add(target, b)
-		if more {
-			lp.cont = target
+
+	for len(lp.stack) > 1 && lp.stack[len(lp.stack)-1].depth > depth {
+		lp.stack = lp.stack[:len(lp.stack)-1]
+		lp.owner = listingLine{}
+	}
+	f := lp.stack[len(lp.stack)-1]
+	target := lp.owner // of a macro expansion
+	if depth == f.depth {
+		target, lp.owner = listingLine{}, listingLine{}
+		// nasm 2.15 does not number the rows of an included file from 1.
+		if !f.started && depth > 0 && n != 1 {
+			f.unknown = true
 		}
+		f.started = true
+		if !f.unknown && f.fits(n, text) {
+			target = lp.place(f, n)
+			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "%include") {
+				lp.owner = target
+			} else if !lp.pushInclude(f.includes[n], depth+1) {
+				lp.stack = append(lp.stack, &listingFile{depth: depth + 1, unknown: true})
+			}
+		}
+	}
+	target.add(b)
+	if more {
+		// Its rows are continuations even when the bytes are dropped.
+		lp.cont = listingLine{target.out, n}
 	}
 }
 
@@ -168,16 +241,53 @@ func (lp *listingParser) gasRow(row string) {
 		return
 	}
 
-	switch {
-	case !hasAddr && !hasText: // continuation of the previous row
-		if lp.cont != 0 && n == lp.cont {
-			lp.add(n, b)
+	if !hasAddr && !hasText { // continuation of the previous row
+		if n == lp.cont.line {
+			lp.cont.add(b)
 		}
-	case hasText && lp.match(n, text):
-		lp.last = n
-		lp.cont = n
-		lp.add(n, b)
-	default:
-		lp.cont = 0
+		return
 	}
+	lp.cont = listingLine{}
+	if !hasText {
+		return
+	}
+	if i := lp.gasFile(n, text); i >= 0 {
+		lp.stack = lp.stack[:i+1]
+		f := lp.stack[i]
+		lp.cont = lp.place(f, n)
+		lp.cont.add(b)
+		lp.pushInclude(f.includes[n], 0)
+	}
+}
+
+// gasFile returns the index in stack of the file that a row belongs to, or -1.
+// GAS does not say where an included file starts or ends, and lists only the
+// first reading of it, but it lists every line in order outside .nolist.
+func (lp *listingParser) gasFile(n int, text string) int {
+	// A row 1 that no file explains starts one that was included from a macro.
+	if lp.foreign > 0 && n == lp.foreign+1 {
+		lp.foreign = n
+		return -1
+	}
+	lp.foreign = 0
+	found := -1
+	for i, f := range slices.Backward(lp.stack) {
+		if !f.fits(n, text) {
+			continue
+		}
+		if n == f.last+1 {
+			return i
+		}
+		if i > 0 && f.last == 0 {
+			continue
+		}
+		if found >= 0 {
+			return -1
+		}
+		found = i
+	}
+	if found < 0 && n == 1 && lp.stack[0].last > 0 {
+		lp.foreign = n
+	}
+	return found
 }

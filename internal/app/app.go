@@ -512,10 +512,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeRel = active.RelPath
 		activeContent = active.Content
 	}
-	var listing map[int][]byte
-	if l := c.listing; l != nil && l.docID == activeID && l.text == activeContent {
-		listing = l.lines
-	}
+	listing := c.listing.linesOf(activeID, activeContent)
 	activeLine := 0
 	if c.debugState == DebugStopped && activeID != "" && activeID == c.stopDocID {
 		activeLine = c.activeLine

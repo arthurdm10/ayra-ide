@@ -35,3 +35,20 @@ func TestMoveEntryReportsAmbiguousInclude(t *testing.T) {
 	assert.Contains(t, logText(ctrl), `common.inc:1: "x.bin" was left as it is: a/main.s needs "x.bin", b/main.s needs "y.bin"`)
 	assert.NotContains(t, logText(ctrl), "include lines in")
 }
+
+func TestMoveEntryFollowsIncludeFoundThroughFlags(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "far.inc"), []byte("nop\n"), 0o644))
+	ctrl, root := openEntryWorkspace(t, `{"extra_asm_flags": ["-Wa,-I,vendor", "-I`+outside+`"]}`)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "vendor"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "vendor/v.inc"), []byte("nop\n"), 0o644))
+	ctrl.UpdateTabContent("src/main.s", ".include \"v.inc\"\n.include \"far.inc\"\n")
+
+	require.NoError(t, ctrl.RenameEntry(root, "vendor/v.inc", "w.inc"))
+	assert.Equal(t, ".include \"w.inc\"\n.include \"far.inc\"\n", ctrl.Snapshot().ActiveContent)
+
+	// The flags keep naming the old folder, so the line cannot rely on them.
+	require.NoError(t, ctrl.RenameEntry(root, "vendor", "deps"))
+	assert.Equal(t, ".include \"../deps/w.inc\"\n.include \"far.inc\"\n", ctrl.Snapshot().ActiveContent)
+}

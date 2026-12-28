@@ -2,8 +2,11 @@ package app
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
@@ -15,9 +18,31 @@ const maxListingBytes = 16 << 20
 // source the assembler read: Snapshot offers lines only while the document
 // still holds exactly that text, so edits hide stale bytes at once.
 type builtListing struct {
-	docID string
-	text  string
-	lines map[int][]byte // 1-based line -> bytes; shared read-only with snapshots
+	docID         string
+	text          string
+	lines         map[int][]byte // 1-based line -> bytes; shared read-only with snapshots
+	included      []lang.IncludedSource
+	includedLines map[string]map[int][]byte // by the DocID of included
+}
+
+// linesOf returns the bytes of the lines of document id, or nil when it was not
+// built with the text content.
+func (l *builtListing) linesOf(id, content string) map[int][]byte {
+	if l == nil {
+		return nil
+	}
+	if id == l.docID {
+		if content != l.text {
+			return nil
+		}
+		return l.lines
+	}
+	for i := range l.included {
+		if inc := &l.included[i]; inc.DocID == id && inc.Text == content {
+			return l.includedLines[id]
+		}
+	}
+	return nil
 }
 
 // ToggleListing shows or hides the machine-code bytes column and saves the
@@ -36,27 +61,51 @@ func loadListing(plan buildPlan, br *toolchain.BuildResult) *builtListing {
 	}
 	text := plan.Req.Source
 	if text == "" {
-		b, err := readCapped(plan.Req.SourcePath)
+		b, err := readCapped(plan.Req.SourcePath, maxListingBytes)
 		if err != nil {
 			return nil
 		}
 		text = string(b)
 	}
-	lst, err := readCapped(br.ListingPath)
+	lst, err := readCapped(br.ListingPath, maxListingBytes)
 	if err != nil {
 		return nil
 	}
-	lines := toolchain.ParseListing(br.Assembler, string(lst), text)
+	included := readIncludes(plan, text, plan.WorkDir)
+	lines := toolchain.ParseListing(br.Assembler, string(lst), plan.DocID, text, included)
 	if len(lines) == 0 {
 		return nil
 	}
-	return &builtListing{docID: plan.DocID, text: text, lines: lines}
+	return &builtListing{docID: plan.DocID, text: text, lines: lines[plan.DocID], included: included, includedLines: lines}
 }
 
-func readCapped(path string) ([]byte, error) {
+// readIncludes returns the files that src, the text plan was built from,
+// includes. They are looked up and read on disk under root, the source root, as
+// the assembler did, so unsaved tabs do not count. Files past maxListingBytes in
+// total count as empty. Call it off the frame loop.
+func readIncludes(plan buildPlan, src, root string) []lang.IncludedSource {
+	if root == "" {
+		return nil
+	}
+	dirs := slices.Concat(plan.Req.IncludePaths, flagIncludeDirs(plan.Assembler, plan.Req.ExtraAsm, root))
+	left := maxListingBytes
+	read := func(id string) string {
+		text, err := readCapped(filepath.Join(root, filepath.FromSlash(id)), left)
+		if err != nil {
+			return ""
+		}
+		left -= len(text)
+		return string(text)
+	}
+	isFile := func(id string) bool { return isWorkspaceFile(root, id) }
+	return lang.IncludedSources(plan.DocID, src, string(plan.Assembler), dirs, isFile, read)
+}
+
+// readCapped reads the file at path, or fails when it is larger than limit.
+func readCapped(path string, limit int) ([]byte, error) {
 	if st, err := os.Stat(path); err != nil {
 		return nil, err
-	} else if st.Size() > maxListingBytes {
+	} else if st.Size() > int64(limit) {
 		return nil, os.ErrInvalid
 	}
 	return os.ReadFile(path)

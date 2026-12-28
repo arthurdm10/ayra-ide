@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
@@ -18,6 +19,7 @@ type includeSnapshot struct {
 	root        string
 	files       map[string]string
 	includeDirs []string
+	flagDirs    []string
 	assembler   string
 }
 
@@ -25,16 +27,18 @@ type includeSnapshot struct {
 // older than the files, with the open tabs over it. Call it off the frame loop.
 func (c *Controller) includesBeforeMove() includeSnapshot {
 	c.mu.Lock()
+	proj, kind := c.ws.Project(), c.currentAssemblerLocked()
 	s := includeSnapshot{
 		root:        c.ws.Root(),
-		includeDirs: slices.Clone(c.ws.Project().IncludePaths),
-		assembler:   string(c.currentAssemblerLocked()),
+		includeDirs: slices.Clone(proj.IncludePaths),
+		assembler:   string(kind),
 	}
 	tabs := c.ws.Tabs()
 	c.mu.Unlock()
 	if s.root == "" {
 		return s
 	}
+	s.flagDirs = flagIncludeDirs(kind, proj.ExtraAsmFlags, s.root)
 	tree, err := workspace.ScanTree(s.root)
 	if err != nil {
 		return s // the rescan after the move reports it
@@ -42,6 +46,26 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 	s.files, _ = collectWorkspaceFilesCtx(c.baseCtx, s.root, tree, tabs, true)
 	maps.DeleteFunc(s.files, func(id, _ string) bool { return !isAsmSourcePath(id) && !isScratchID(id) })
 	return s
+}
+
+// flagIncludeDirs returns the folders that flags, the extra_asm_flags of the
+// project at root, add to the include search of kind, relative to root as
+// document IDs are. One outside root starts with "..".
+func flagIncludeDirs(kind toolchain.Kind, flags []string, root string) []string {
+	var dirs []string
+	for _, dir := range toolchain.ExtraIncludeDirs(kind, flags, root) {
+		if rel, err := filepath.Rel(root, dir); err == nil {
+			dirs = append(dirs, filepath.ToSlash(rel))
+		}
+	}
+	return dirs
+}
+
+// isWorkspaceFile reports whether the workspace path id, which can start with
+// "..", is a regular file on disk.
+func isWorkspaceFile(root, id string) bool {
+	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(id)))
+	return err == nil && st.Mode().IsRegular()
 }
 
 // followIncludes rewrites the include lines that the move from oldRel to newRel
@@ -61,8 +85,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	after := func(p string) bool {
 		isFile, ok := known[p]
 		if !ok {
-			st, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(p)))
-			isFile = err == nil && st.Mode().IsRegular()
+			isFile = isWorkspaceFile(s.root, p)
 			known[p] = isFile
 		}
 		return isFile
@@ -70,7 +93,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	before := func(p string) bool { return !workspace.IsAtOrUnder(p, newRel) && after(moved(p)) }
 	// RenameFile may have replaced this one.
 	delete(s.files, newRel)
-	edits, skipped := lang.RelocateIncludes(s.files, s.includeDirs, s.assembler, before, after, moved)
+	edits, skipped := lang.RelocateIncludes(s.files, s.includeDirs, s.flagDirs, s.assembler, before, after, moved)
 	if len(edits) == 0 && len(skipped) == 0 {
 		return
 	}

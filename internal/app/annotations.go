@@ -43,14 +43,12 @@ func compileAnnotations(src, file, assembler string, included ...annotatedSource
 	return out
 }
 
-// includedSources returns the files the build of docID includes, searching
-// includeDirs as it does, under root, its source root.
-func includedSources(idx *lang.WorkspaceIndex, docID, root string, includeDirs []string) []annotatedSource {
-	if idx == nil {
-		return nil
-	}
+// includedSources returns the files that src, the text plan was built from,
+// includes, by the paths the debugger knows them by. root is the resolved
+// source root.
+func includedSources(plan buildPlan, src, root string) []annotatedSource {
 	var out []annotatedSource
-	for _, inc := range idx.IncludedSources(docID, includeDirs) {
+	for _, inc := range readIncludes(plan, src, root) {
 		if file, ok := launchFile(inc.DocID, "", "", root, nil); ok {
 			out = append(out, annotatedSource{file: file, text: inc.Text})
 		}

@@ -629,7 +629,7 @@ func TestBuildWritesListing(t *testing.T) {
 			text, err := os.ReadFile(br.ListingPath)
 			require.NoError(t, err, "listing unreadable or empty")
 			require.NotEmpty(t, text, "listing unreadable or empty")
-			require.NotEmpty(t, toolchain.ParseListing(backend.Kind(), string(text), src), "ParseListing found no bytes in the listing:\n%s", text)
+			require.NotEmpty(t, toolchain.ParseListing(backend.Kind(), string(text), "main", src, nil), "ParseListing found no bytes in the listing:\n%s", text)
 			require.NoError(t, br.Cleanup())
 			_, err = os.Stat(br.ListingPath)
 			require.ErrorIs(t, err, os.ErrNotExist, "listing survived Cleanup")
@@ -855,4 +855,34 @@ func TestClangIncludes(t *testing.T) {
 		require.Equal(t, toolchain.SeverityWarning, d.Severity, "build log %q, want a warning about the includes", br.BuildLog)
 		require.Contains(t, d.Message, "more than 16 MiB", "build log %q, want a warning about the includes", br.BuildLog)
 	})
+}
+
+func TestClangIncludeCornerCases(t *testing.T) {
+	t.Parallel()
+	backend := toolchain.ClangBackend{}
+	if !backend.Available() {
+		t.Skip("clang is not installed")
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"a.inc":    " nop\n bad1\n",
+		"loop.inc": " nop\n.include \"loop.inc\"\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+	}
+	build := func(src string) string {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		br, err := backend.Build(ctx, toolchain.BuildRequest{Source: src, SourcePath: filepath.Join(dir, "main.s"), WorkDir: dir})
+		require.Error(t, err)
+		require.NoError(t, ctx.Err(), "Clang ran until the timeout")
+		require.NotNil(t, br)
+		return br.BuildLog
+	}
+
+	log := build("1: here: .include \"a.inc\"\n jmp here\n bad2\n")
+	assert.Contains(t, log, filepath.Join(dir, "a.inc")+":2:2: error:")
+	assert.Contains(t, log, "main.s:3:2: error:")
+
+	assert.Contains(t, build("nop\n.include \"loop.inc\"\n"), filepath.Join(dir, "loop.inc")+":2: error: endless include")
 }

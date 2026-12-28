@@ -49,34 +49,34 @@ func ParseAnnotations(docID, src, assembler string) []Annotation {
 
 // IncludedSource is a file that another source includes.
 type IncludedSource struct {
-	DocID string // as the index knows it
-	Text  string
+	DocID  string // its workspace path, which starts with ".." outside the workspace
+	Target string // as the first include of it is written
+	Text   string
 }
 
-// IncludedSources returns the files docID includes, directly or not, each once
-// and in include order, without docID itself. Includes are looked up as the
-// build of docID does it, with includeDirs, the project's include_paths; a file
-// the index holds no text for is left out.
-func (idx *WorkspaceIndex) IncludedSources(docID string, includeDirs []string) []IncludedSource {
+// IncludedSources returns the files that src, the text of docID, includes,
+// directly or not, each once and in include order, without docID itself.
+// Includes are looked up as the build of docID does it, with includeDirs
+// searched after the folder of docID and the root. isFile and read look at
+// workspace paths; read is asked only about files.
+func IncludedSources(docID, src, assembler string, includeDirs []string, isFile func(string) bool, read func(string) string) []IncludedSource {
 	dirs := buildSearchDirs(docID, includeDirs)
-	exists := func(p string) bool { return idx.pathSet[p] }
 	var out []IncludedSource
 	seen := map[string]bool{docID: true}
-	var walk func(id string)
-	walk = func(id string) {
-		for _, inc := range idx.includes[id] {
-			target, _ := findInclude(exists, dirs, inc.Target)
+	var walk func(id, src string)
+	walk = func(id, src string) {
+		for _, inc := range ExtractIncludes(id, src, assembler) {
+			target, _ := findInclude(isFile, dirs, inc.Target)
 			if target == "" || seen[target] {
 				continue
 			}
 			seen[target] = true
-			if text, ok := idx.files[target]; ok {
-				out = append(out, IncludedSource{DocID: target, Text: text})
-			}
-			walk(target)
+			text := read(target)
+			out = append(out, IncludedSource{DocID: target, Target: inc.Target, Text: text})
+			walk(target, text)
 		}
 	}
-	walk(docID)
+	walk(docID, src)
 	return out
 }
 

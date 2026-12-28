@@ -154,7 +154,7 @@ func TestFormattedSourceStillGetsListingBytes(t *testing.T) {
 		t.Cleanup(func() { _ = br.Cleanup() })
 		lst, err := os.ReadFile(br.ListingPath)
 		require.NoError(t, err)
-		assert.NotEmpty(t, toolchain.ParseListing(tpl.Kind, string(lst), formatted), "%s: no listing bytes for the formatted source:\n%s", tpl.ID, lst)
+		assert.NotEmpty(t, toolchain.ParseListing(tpl.Kind, string(lst), "main", formatted, nil), "%s: no listing bytes for the formatted source:\n%s", tpl.ID, lst)
 	}
 }
 
