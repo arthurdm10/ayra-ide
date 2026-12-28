@@ -521,6 +521,19 @@ func (s *codeScanner) mayJoin(line string) bool {
 	return false
 }
 
+// skipComment returns how many bytes of src, which come next, are inside an open
+// block comment, not counting its "*/". A caller may skip them: a comment that is
+// being typed goes on to the end of the source.
+func (s *codeScanner) skipComment(src string) int {
+	if s.block != blockInside {
+		return 0
+	}
+	if end := strings.Index(src, "*/"); end >= 0 {
+		return end
+	}
+	return len(src)
+}
+
 // inside reports whether the characters read so far end in an open literal or
 // a comment.
 func (s *codeScanner) inside() bool {
@@ -732,6 +745,17 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		ln.stmts = append(ln.stmts, st)
 	}
 	for i := 0; i < len(raw); {
+		// The inside of a comment, unless it stands after code to blank it out from.
+		if skip := s.skipComment(raw[i:]); skip > 0 && code.Len() == 0 {
+			if !ln.block {
+				blockStart = i
+			}
+			col += utf8.RuneCountInString(raw[i : i+skip])
+			i += skip
+			ln.block, ln.comment = true, raw[blockStart:i]
+			from, start = i, col
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(raw[i:])
 		next := i + size
 		class := s.step(r, byteAfter(raw, i))

@@ -157,11 +157,11 @@ func totalSize(sizes []blockSize) (total blockSize) {
 // is the last one. A block ends at a line end outside of comments that go on.
 func nextBlock(rules dialect, src string) (size blockSize, last bool) {
 	s := newCodeScanner(rules)
-	for start := 0; ; {
-		size.lines++
-		end := strings.IndexByte(src[start:], '\n')
-		last = end < 0
-		if last {
+	end := 0 // of the line
+	for start := 0; ; start = end + 1 {
+		start += s.skipComment(src[start:])
+		end = strings.IndexByte(src[start:], '\n')
+		if last = end < 0; last {
 			end = len(src)
 		} else {
 			end += start
@@ -172,16 +172,19 @@ func nextBlock(rules dialect, src string) (size blockSize, last bool) {
 			}
 		}
 		if last || s.block == blockNone && !s.continued {
-			size.bytes = end
-			if !last {
-				size.bytes++
-			}
-			size.runes = utf8.RuneCountInString(src[:size.bytes])
-			return size, last
+			break
 		}
 		s.step('\n', 0)
-		start = end + 1
 	}
+	if !last {
+		end++
+	}
+	block := src[:end]
+	size = blockSize{bytes: end, runes: utf8.RuneCountInString(block), lines: strings.Count(block, "\n")}
+	if last {
+		size.lines++
+	}
+	return size, last
 }
 
 // compareChunk is how much of two strings is compared at once.
