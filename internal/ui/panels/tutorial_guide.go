@@ -106,7 +106,7 @@ func (s *Shell) applyTutorialHighlightsFromPtr() {
 	if s.tutorialPtr == nil || s.tutorialPtr.Active == nil {
 		return
 	}
-	if decs := tutorialDecorations(s.editor.Text(), s.loadedTabID, string(s.syntaxAsm), s.tutorialPtr.Active.Highlights, s.th.Palette); len(decs) > 0 {
+	if decs := tutorialDecorations(s.sourceText(), s.loadedTabID, string(s.syntaxAsm), s.tutorialPtr.Active.Highlights, s.th.Palette); len(decs) > 0 {
 		_ = s.editor.AddDecorations(decs...)
 	}
 }
