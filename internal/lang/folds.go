@@ -61,6 +61,66 @@ type foldScan struct {
 	attached []bool          // by 1-based line: belongs to what comes below it
 }
 
+// foldEventKind is what a foldEvent says of its line.
+type foldEventKind uint8
+
+const (
+	foldBlank        foldEventKind = iota // no code and no comment
+	foldNote                              // a comment without code
+	foldCode                              // code that says nothing else
+	foldBegin                             // a block of foldEvent.block begins
+	foldEnd                               // a block of foldEvent.block ends
+	foldTextSection                       // a section with code begins
+	foldOtherSection                      // another section begins
+	foldName                              // a label is defined
+	foldEntry                             // a name is exported, typed as a function or called
+	foldJumped                            // a jump goes to a name
+	foldAttached                          // a directive that is written above its label
+	foldRuns                              // an instruction that the code after it follows
+	foldStops                             // one after which code is reached only by a jump or call
+)
+
+// foldEvent is one thing in a source that decides about folds.
+type foldEvent struct {
+	name  string
+	line  int32 // from 0, in its block
+	kind  foldEventKind
+	block FoldKind
+}
+
+// foldFacts is what folds need to know of a block of source. It does not depend
+// on what stands above, such as an open macro: scanFolds sees to that.
+type foldFacts struct {
+	lines  int
+	events []foldEvent // in order; what a repeated event would say is left out
+}
+
+func (f foldFacts) equal(o foldFacts) bool {
+	return f.lines == o.lines && slices.Equal(f.events, o.events)
+}
+
+// FoldCache gives the FoldRegions of a source that is edited, reading only the
+// lines that changed. The zero value is ready to use. It is not safe for
+// concurrent use.
+type FoldCache struct {
+	blocks  blockCache[foldFacts]
+	regions []FoldRegion
+}
+
+// Update returns the regions of src, which the caller must not change.
+func (c *FoldCache) Update(docID, src, assembler string) []FoldRegion {
+	rules := dialectOf(assembler, docID)
+	change := c.blocks.update(rules, src, false, func(block string) foldFacts { return readFoldFacts(rules, block) })
+	if change.new == 0 {
+		return c.regions
+	}
+	// Most edits are in an operand or a comment and say nothing new.
+	if !slices.EqualFunc(c.blocks.cut, c.blocks.facts[change.first:change.first+change.new], foldFacts.equal) {
+		c.regions = foldRegions(c.blocks.facts)
+	}
+	return c.regions
+}
+
 // FoldRegions returns the parts of src that can be folded, in order of their
 // first line, with an enclosing region before those inside it. Regions nest and
 // never cross, and no two start on the same line.
@@ -73,10 +133,12 @@ type foldScan struct {
 //
 // assembler decides how literals and comments are read, as in ExtractOutline.
 func FoldRegions(docID, src, assembler string) []FoldRegion {
-	if src == "" {
-		return nil
-	}
-	scan := scanFolds(dialectOf(assembler, docID), src)
+	return foldRegions([]foldFacts{readFoldFacts(dialectOf(assembler, docID), src)})
+}
+
+// foldRegions is FoldRegions for the facts of the source's blocks.
+func foldRegions(blocks []foldFacts) []FoldRegion {
+	scan := scanFolds(blocks)
 	last := len(scan.attached) - 1
 
 	// end returns the last line of a region that stops before the line next.
@@ -126,11 +188,97 @@ func (s *foldScan) isFunction(l foldLabel) bool {
 	return l.afterStop && !s.jumped[l.name]
 }
 
-func scanFolds(rules dialect, src string) *foldScan {
+// readFoldFacts reads the facts of block.
+func readFoldFacts(rules dialect, block string) foldFacts {
+	r := foldReader{foldFacts: foldFacts{lines: strings.Count(block, "\n") + 1}}
+	for ln := range codeLines(rules, block) {
+		r.line = int32(ln.num - 1)
+		if ln.isBlank() {
+			// An empty line inside a block comment has no comment text of its own.
+			if ln.comment != "" || ln.fixed {
+				r.add(foldNote, "")
+			} else {
+				r.add(foldBlank, "")
+			}
+			continue
+		}
+		before := len(r.events)
+		for _, st := range ln.stmts {
+			r.statement(strings.Trim(st.code, " \t\r"))
+		}
+		// Code ends a comment, which may also stand in the block above.
+		if len(r.events) == before && (before == 0 || r.events[before-1].kind == foldNote) {
+			r.add(foldCode, "")
+		}
+	}
+	if len(r.events) == 1 && r.events[0] == plainFold[0] {
+		r.events = plainFold
+	}
+	return r.foldFacts
+}
+
+// plainFold are the events of most lines, which share them.
+var plainFold = []foldEvent{{kind: foldRuns}}
+
+// foldReader collects the events of a block.
+type foldReader struct {
+	foldFacts
+	line int32
+}
+
+func (r *foldReader) add(kind foldEventKind, name string) {
+	r.events = append(r.events, foldEvent{kind: kind, name: name, line: r.line})
+}
+
+func (r *foldReader) statement(code string) {
+	op, rest := splitFirstWord(code)
+	op = strings.ToLower(op)
+	if kind, begins := foldBlock(op); kind != 0 {
+		event := foldEvent{kind: foldEnd, line: r.line, block: kind}
+		if begins {
+			event.kind = foldBegin
+		}
+		r.events = append(r.events, event)
+		return
+	}
+	if name, _, ok := parseSectionDirective(code); ok {
+		name, _, _ = strings.Cut(name, ",")
+		if isTextSection(strings.ToLower(name)) {
+			r.add(foldTextSection, "")
+		} else {
+			r.add(foldOtherSection, "")
+		}
+		return
+	}
+	for {
+		name, _, ok := parseLabelDef(code)
+		if !ok {
+			break
+		}
+		r.add(foldName, name)
+		_, code, _ = strings.Cut(code, ":")
+		code = strings.TrimLeft(code, " \t")
+		op, rest = splitFirstWord(code)
+		op = strings.ToLower(op)
+	}
+	switch {
+	case op == "" || r.directive(strings.TrimPrefix(op, "["), rest):
+	case strings.HasPrefix(op, ".") || strings.HasPrefix(op, "%"):
+	default:
+		r.instruction(op, rest)
+	}
+}
+
+// scanFolds goes through the events of all blocks in order.
+func scanFolds(blocks []foldFacts) *foldScan {
+	lines := 0
+	for i := range blocks {
+		lines += blocks[i].lines
+	}
 	s := &foldScan{
 		entries:  map[string]bool{},
 		jumped:   map[string]bool{},
-		attached: make([]bool, 1, strings.Count(src, "\n")+2),
+		attached: make([]bool, lines+1),
 	}
 	var (
 		open      []FoldRegion // macros and conditionals without their end yet
@@ -145,35 +293,35 @@ func scanFolds(rules dialect, src string) *foldScan {
 		}
 		comment = 0
 	}
-	for ln := range codeLines(rules, src) {
-		blank := ln.isBlank()
-		s.attached = append(s.attached, blank)
-		// An empty line inside a block comment has no comment text of its own.
-		if blank && (ln.comment != "" || ln.fixed) {
-			if comment == 0 {
-				comment = ln.num
-			}
-			continue
-		}
-		closeComment(ln.num)
-		if blank {
-			continue
-		}
-		for _, st := range ln.stmts {
-			code := strings.Trim(st.code, " \t\r")
-			op, rest := splitFirstWord(code)
-			op = strings.ToLower(op)
-			if kind, begins := foldBlock(op); kind != 0 {
-				if begins {
-					open = append(open, FoldRegion{Kind: kind, Line: ln.num})
-					if kind == FoldMacro {
-						macros++
-					}
-					continue
+	first := 1 // line of the block
+	for i := range blocks {
+		for j := range blocks[i].events {
+			e := &blocks[i].events[j]
+			line := first + int(e.line)
+			if e.kind == foldNote {
+				s.attached[line] = true
+				if comment == 0 {
+					comment = line
 				}
+				continue
+			}
+			if comment > 0 {
+				closeComment(line)
+			}
+			switch e.kind {
+			case foldBlank:
+				s.attached[line] = true
+				continue
+			case foldBegin:
+				open = append(open, FoldRegion{Kind: e.block, Line: line})
+				if e.block == FoldMacro {
+					macros++
+				}
+				continue
+			case foldEnd:
 				// An end closes the nearest block of its kind, and any left open in it.
 				for i, r := range slices.Backward(open) {
-					if r.Kind != kind {
+					if r.Kind != e.block {
 						continue
 					}
 					for _, dropped := range open[i:] {
@@ -182,7 +330,7 @@ func scanFolds(rules dialect, src string) *foldScan {
 						}
 					}
 					open = open[:i]
-					r.End = ln.num
+					r.End = line
 					s.regions = append(s.regions, r)
 					break
 				}
@@ -191,37 +339,25 @@ func scanFolds(rules dialect, src string) *foldScan {
 			if macros > 0 {
 				continue // the body is not code of this place
 			}
-			if name, _, ok := parseSectionDirective(code); ok {
-				name, _, _ = strings.Cut(name, ",")
-				inText, afterStop = isTextSection(strings.ToLower(name)), true
-				s.sections = append(s.sections, ln.num)
-				continue
-			}
-			for {
-				name, _, ok := parseLabelDef(code)
-				if !ok {
-					break
-				}
+			switch e.kind {
+			case foldTextSection, foldOtherSection:
+				inText, afterStop = e.kind == foldTextSection, true
+				s.sections = append(s.sections, line)
+			case foldName:
 				if inText {
-					s.labels = append(s.labels, foldLabel{name, ln.num, afterStop})
+					s.labels = append(s.labels, foldLabel{e.name, line, afterStop})
 				}
-				_, code, _ = strings.Cut(code, ":")
-				code = strings.TrimLeft(code, " \t")
-				op, rest = splitFirstWord(code)
-				op = strings.ToLower(op)
+			case foldEntry:
+				s.entries[e.name] = true
+			case foldJumped:
+				s.jumped[e.name] = true
+			case foldAttached:
+				s.attached[line] = true
+			case foldRuns, foldStops:
+				afterStop = e.kind == foldStops
 			}
-			if op == "" {
-				continue
-			}
-			if s.directive(strings.TrimPrefix(op, "["), rest) {
-				s.attached[ln.num] = true
-				continue
-			}
-			if strings.HasPrefix(op, ".") || strings.HasPrefix(op, "%") {
-				continue
-			}
-			afterStop = s.instruction(op, rest)
 		}
+		first += blocks[i].lines
 	}
 	closeComment(len(s.attached))
 	return s
@@ -245,41 +381,44 @@ func foldBlock(op string) (kind FoldKind, begins bool) {
 
 // directive notes the names that op declares and reports whether it is one that
 // is written above the label it is about.
-func (s *foldScan) directive(op, rest string) bool {
+func (r *foldReader) directive(op, rest string) bool {
 	switch op {
 	case "global", ".global", ".globl":
 		for name := range strings.SplitSeq(rest, ",") {
 			name, _, _ = strings.Cut(strings.Trim(name, " \t]"), ":")
-			s.entries[strings.TrimSpace(name)] = true
+			r.add(foldEntry, strings.TrimSpace(name))
 		}
-		return true
 	case ".type":
 		name, kind, _ := strings.Cut(rest, ",")
 		if strings.Contains(strings.ToLower(kind), "func") {
-			s.entries[strings.TrimSpace(name)] = true
+			r.add(foldEntry, strings.TrimSpace(name))
 		}
-		return true
 	case ".align", ".balign", ".p2align", "align", ".hidden", ".local", ".weak":
-		return true
+	default:
+		return false
 	}
-	return false
+	r.add(foldAttached, "")
+	return true
 }
 
-// instruction notes where op goes to and reports whether the code after it is
-// reached only by a jump or call.
-func (s *foldScan) instruction(op, operands string) (stops bool) {
+// instruction notes where op goes to and whether the code after it is reached
+// only by a jump or call.
+func (r *foldReader) instruction(op, operands string) {
 	base := strings.TrimSuffix(op, "q")
 	switch {
 	case base == "call":
-		s.entries[branchTarget(operands)] = true
+		r.add(foldEntry, branchTarget(operands))
 	case op[0] == 'j' || strings.HasPrefix(op, "loop"):
-		s.jumped[branchTarget(operands)] = true
+		r.add(foldJumped, branchTarget(operands))
 	}
 	switch base {
 	case "jmp", "ret", "hlt", "ud2":
-		return true
+		r.add(foldStops, "")
+		return
 	}
-	return false
+	if n := len(r.events); n == 0 || r.events[n-1].kind != foldRuns {
+		r.add(foldRuns, "")
+	}
 }
 
 // branchTarget returns the symbol in the operand of a jump or call, such as

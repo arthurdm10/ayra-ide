@@ -95,6 +95,7 @@ type Shell struct {
 	syntaxAsm     toolchain.Kind
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
 	tokens        []lang.Token     // of tokensText, as tokensAsm reads it
+	tokenCache    lang.TokenCache  // holds tokens
 	tokensText    string
 	tokensAsm     toolchain.Kind
 
@@ -112,9 +113,7 @@ type Shell struct {
 	lastCaretStart     int
 	lastCaretEnd       int
 	lastCaretText      string
-	syscallCacheText   string
-	syscallCacheFlavor lang.SyntaxFlavor
-	syscallCacheAsm    toolchain.Kind
+	syscallCache       lang.SyscallCache
 	syscallHints       []lang.SyscallHint
 	textCopy           string // the editor's text as sourceText last copied it
 	textBuf            []byte // what sourceText reads the buffer through

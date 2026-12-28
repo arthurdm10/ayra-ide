@@ -87,6 +87,47 @@ var (
 // "", each file's extension decides. Build a new index when the assembler
 // changes.
 func BuildWorkspaceIndex(files map[string]string, allRelPaths []string, assembler string) *WorkspaceIndex {
+	var c IndexCache
+	return c.Update(files, allRelPaths, assembler)
+}
+
+// IndexCache builds the index of a workspace again after an edit, reading only
+// what changed. The zero value is ready to use. It is not safe for concurrent
+// use, but the indexes it returns are.
+type IndexCache struct {
+	files map[string]*indexedFile
+}
+
+// indexedFile is what an IndexCache keeps of a file. The slices are shared with
+// the indexes, so they are replaced and never written to.
+type indexedFile struct {
+	src      string
+	rules    dialect
+	outline  []Symbol
+	includes []IncludeRef
+	blocks   *blockCache[outlineFacts] // made by the first edit, as few files get one
+}
+
+// update brings f up to date with the text of docID.
+func (f *indexedFile) update(docID, src string, rules dialect) {
+	switch {
+	case src == f.src && rules == f.rules:
+		return
+	case rules != f.rules:
+		f.blocks = nil
+		f.outline, f.includes = extractSymbols(docID, src, rules)
+	default:
+		if f.blocks == nil {
+			f.blocks = new(blockCache[outlineFacts])
+		}
+		f.blocks.update(rules, src, false, func(block string) outlineFacts { return readOutlineFacts(rules, block) })
+		f.outline, f.includes = joinOutline(docID, f.blocks.facts, f.blocks.sizes)
+	}
+	f.src, f.rules = src, rules
+}
+
+// Update returns what BuildWorkspaceIndex does.
+func (c *IndexCache) Update(files map[string]string, allRelPaths []string, assembler string) *WorkspaceIndex {
 	idx := &WorkspaceIndex{
 		assembler:   assembler,
 		files:       maps.Clone(files),
@@ -98,13 +139,26 @@ func BuildWorkspaceIndex(files map[string]string, allRelPaths []string, assemble
 	for _, p := range allRelPaths {
 		idx.pathSet[normalizeRel(p)] = true
 	}
+	if c.files == nil {
+		c.files = make(map[string]*indexedFile, len(files))
+	}
+	maps.DeleteFunc(c.files, func(docID string, _ *indexedFile) bool {
+		_, ok := files[docID]
+		return !ok
+	})
 	for _, docID := range slices.Sorted(maps.Keys(files)) {
 		idx.pathSet[normalizeRel(docID)] = true
-		src := files[docID]
-		syms := ExtractOutline(docID, src, assembler)
-		idx.outlines[docID] = syms
-		idx.includes[docID] = ExtractIncludes(docID, src, assembler)
-		for _, s := range syms {
+		src, rules := files[docID], dialectOf(assembler, docID)
+		file := c.files[docID]
+		if file == nil {
+			file = &indexedFile{src: src, rules: rules}
+			file.outline, file.includes = extractSymbols(docID, src, rules)
+			c.files[docID] = file
+		}
+		file.update(docID, src, rules)
+		idx.outlines[docID] = file.outline
+		idx.includes[docID] = file.includes
+		for _, s := range file.outline {
 			if s.Kind != SymbolLocalLabel && s.Kind != SymbolSection {
 				idx.globalSyms = append(idx.globalSyms, s)
 			}

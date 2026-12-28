@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -33,22 +34,13 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 	if ctx.Input == "" {
 		return true
 	}
-	src := p.shell.sourceText()
 	assembler := string(p.shell.syntaxAsm)
-	runes := []rune(src)
-	pos := min(max(ctx.Position.Runes, 0), len(runes))
-	upToCaret := string(runes[:pos])
-	if lang.InComment(upToCaret, assembler) {
+	before := p.shell.beforeCaret(ctx.Position.Runes)
+	if lang.InComment(before.text, assembler) {
 		return false
 	}
-	inQuote := lang.HasUnclosedQuote(upToCaret, assembler)
-	lineStart := pos
-	for lineStart > 0 && runes[lineStart-1] != '\n' {
-		lineStart--
-	}
-	before := string(runes[lineStart:pos])
-	beforeLower := strings.ToLower(before)
-	isIncludeLine := strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")
+	inQuote := lang.HasUnclosedQuote(before.text, assembler)
+	isIncludeLine := isInclude(before.line)
 	if isIncludeLine {
 		if ctx.Input == `"` || ctx.Input == "/" {
 			return inQuote
@@ -70,37 +62,25 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 }
 
 func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTriggerKind, ctx gvcode.CompletionContext) gvcode.EditRange {
-	src := p.shell.sourceText()
-	runes := []rune(src)
-	pos := min(max(ctx.Position.Runes, 0), len(runes))
+	before := p.shell.beforeCaret(ctx.Position.Runes)
+	column := utf8.RuneCountInString(before.line)
+	length := utf8.RuneCountInString(p.prefix(before))
+	return gvcode.EditRange{
+		Start: gvcode.Position{Line: before.lineNo, Column: column - length, Runes: before.runes - length},
+		End:   gvcode.Position{Line: before.lineNo, Column: column, Runes: before.runes},
+	}
+}
 
+// prefix returns the end of before that a completion replaces.
+func (p *asmTriggerPolicy) prefix(before caretText) string {
+	line := before.line
 	// Inside include quotes, replace up to the opening quote.
-	lineStart := pos
-	for lineStart > 0 && runes[lineStart-1] != '\n' {
-		lineStart--
+	if isInclude(line) && lang.HasUnclosedQuote(before.text, string(p.shell.syntaxAsm)) {
+		return line[strings.LastIndexAny(line, "\"'")+1:]
 	}
-	line0 := 0
-	for _, r := range runes[:lineStart] {
-		if r == '\n' {
-			line0++
-		}
-	}
-	before := string(runes[lineStart:pos])
-	beforeLower := strings.ToLower(before)
-	if (strings.Contains(beforeLower, ".include") || strings.Contains(beforeLower, "%include")) && lang.HasUnclosedQuote(string(runes[:pos]), string(p.shell.syntaxAsm)) {
-		start := pos
-		for start > lineStart && runes[start-1] != '"' && runes[start-1] != '\'' {
-			start--
-		}
-		return gvcode.EditRange{
-			Start: gvcode.Position{Line: line0, Column: start - lineStart, Runes: start},
-			End:   gvcode.Position{Line: line0, Column: pos - lineStart, Runes: pos},
-		}
-	}
-
-	start := pos
-	for start > lineStart {
-		ch := runes[start-1]
+	start := len(line)
+	for start > 0 {
+		ch := line[start-1]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
 			start--
 			continue
@@ -110,10 +90,13 @@ func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTrig
 		}
 		break
 	}
-	return gvcode.EditRange{
-		Start: gvcode.Position{Line: line0, Column: start - lineStart, Runes: start},
-		End:   gvcode.Position{Line: line0, Column: pos - lineStart, Runes: pos},
-	}
+	return line[start:]
+}
+
+// isInclude reports whether line has an include directive in it.
+func isInclude(line string) bool {
+	line = strings.ToLower(line)
+	return strings.Contains(line, ".include") || strings.Contains(line, "%include")
 }
 
 func (p *asmTriggerPolicy) ShouldCancel(_ gvcode.Trigger, kind gvcode.CompletionTriggerKind, _ string, _ gvcode.CompletionContext, prefix string) bool {
@@ -143,13 +126,9 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	c.manual = ctx.Input == ""
 	s := c.shell
 	rng := c.policy.PrefixRange(c.Trigger(), gvcode.AutoTrigger, ctx)
-	runes := []rune(s.sourceText())
-	start := min(max(rng.Start.Runes, 0), len(runes))
-	end := min(max(rng.End.Runes, start), len(runes))
-	prefix := string(runes[start:end])
-
+	before := s.beforeCaret(ctx.Position.Runes)
 	idx := s.ctrl.WorkspaceIndex()
-	items := idx.Complete(s.loadedTabID, string(runes[:end]), prefix, s.syntaxFlavor)
+	items := idx.Complete(s.loadedTabID, before.text, c.policy.prefix(before), s.syntaxFlavor)
 	out := make([]gvcode.CompletionCandidate, len(items))
 	for i, it := range items {
 		out[i] = gvcode.CompletionCandidate{

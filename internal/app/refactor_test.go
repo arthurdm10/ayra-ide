@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -229,4 +230,32 @@ func TestUndoRename(t *testing.T) {
 		ctrl.UpdateTabContent("main.s", main)
 		assert.NoError(t, ctrl.UndoRename(), "once the edit is undone")
 	})
+}
+
+// Navigation asks for an index on other goroutines while the editor types.
+func TestWorkspaceIndexConcurrently(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	const edits = 100
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range edits {
+				idx := ctrl.WorkspaceIndex()
+				if sym, ok := idx.LookupSymbol("main.s", "_start"); assert.True(t, ok) {
+					// The line and the text of one index are of the same edit.
+					_, refs := idx.FindReferences("main.s", sym.Start)
+					assert.NotEmpty(t, refs)
+				}
+			}
+		})
+	}
+	text := ctrl.Snapshot().ActiveContent
+	for range edits {
+		text = "nop\n" + text
+		ctrl.UpdateTabContent("main.s", text)
+	}
+	wg.Wait()
+	sym, ok := ctrl.WorkspaceIndex().LookupSymbol("main.s", "_start")
+	require.True(t, ok)
+	assert.Equal(t, edits+2, sym.Line)
 }

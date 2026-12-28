@@ -169,6 +169,12 @@ func tokenize(rules dialect, src string) []Token {
 	scan := newCodeScanner(rules)
 
 	for bytePos < n {
+		if skip := scan.skipComment(src[bytePos:]); skip > 0 {
+			runePos += utf8.RuneCountInString(src[bytePos : bytePos+skip])
+			bytePos += skip
+			tokens[len(tokens)-1].End = runePos
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(src[bytePos:])
 
 		class := scan.step(r, byteAfter(src, bytePos))

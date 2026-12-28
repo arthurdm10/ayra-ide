@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -77,7 +78,7 @@ func (s *Shell) clearHover() {
 // label, the outlined occurrences and the signature help.
 func (s *Shell) updateCaretIntelligence() {
 	text := s.sourceText()
-	s.analyzeSyscalls(text)
+	s.syscallHints = s.syscallCache.Update(text, s.syntaxFlavor, string(s.syntaxAsm))
 
 	line0, _ := s.editor.CaretPos()
 	if h, ok := lang.SyscallHintAtLine(s.syscallHints, line0+1); ok {
@@ -93,8 +94,9 @@ func (s *Shell) updateCaretIntelligence() {
 		s.lastCaretText = text
 		s.sigHelpDismissed = false
 		s.markOccurrences(text, caretStart, caretEnd)
-		// Not on every frame: it reads the source up to the caret.
-		s.sigHelp, s.sigHelpFound = lang.SignatureHelp(text, caretStart, s.syntaxFlavor, string(s.syntaxAsm))
+		// Not on every frame: it compares and looks through the source.
+		before := s.beforeCaret(caretStart)
+		s.sigHelp, s.sigHelpFound = lang.SignatureHelp(before.text, utf8.RuneCountInString(before.text), s.syntaxFlavor, string(s.syntaxAsm))
 	}
 
 	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
@@ -104,26 +106,45 @@ func (s *Shell) updateCaretIntelligence() {
 	s.sigHelpActive = s.sigHelpFound
 }
 
-// analyzeSyscalls finds the syscall hints of text again if they are not those
-// of text as it is read now.
-func (s *Shell) analyzeSyscalls(text string) {
-	if text == s.syscallCacheText && s.syntaxFlavor == s.syscallCacheFlavor && s.syntaxAsm == s.syscallCacheAsm {
-		return
-	}
-	s.syscallCacheText, s.syscallCacheFlavor, s.syscallCacheAsm = text, s.syntaxFlavor, s.syntaxAsm
-	s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor, string(s.syntaxAsm))
-}
-
 // sourceTokens returns TokenizeX86's tokens of text as the selected assembler
 // reads it. The last answer is kept, so that a caret move reuses what
 // rehighlight worked out, while a text or assembler that differs in any way is
 // read again.
 func (s *Shell) sourceTokens(text string) []lang.Token {
 	if text != s.tokensText || s.syntaxAsm != s.tokensAsm {
-		s.tokens = lang.TokenizeX86(text, string(s.syntaxAsm))
+		s.tokens = s.tokenCache.Update(text, string(s.syntaxAsm))
 		s.tokensText, s.tokensAsm = text, s.syntaxAsm
 	}
 	return s.tokens
+}
+
+// caretText is what stands before a caret, from the last place on from which the
+// source reads the same on its own as from its top.
+type caretText struct {
+	text   string
+	line   string // the part of text that is in the caret's line
+	lineNo int    // of the caret, from 0
+	runes  int    // offset of the caret in the source
+}
+
+// beforeCaret returns the text before the rune offset caret, which it limits to
+// the source. Completion calls it before rehighlight has seen the last key.
+func (s *Shell) beforeCaret(caret int) caretText {
+	src := s.sourceText()
+	s.sourceTokens(src) // brings the cache up to date
+	start, runes := s.tokenCache.StatementStart(caret)
+	end := start
+	for ; runes < caret && end < len(src); runes++ {
+		_, size := utf8.DecodeRuneInString(src[end:])
+		end += size
+	}
+	lineStart := strings.LastIndexByte(src[:end], '\n') + 1
+	return caretText{
+		text:   src[start:end],
+		line:   src[lineStart:end],
+		lineNo: strings.Count(src[:lineStart], "\n"),
+		runes:  runes,
+	}
 }
 
 // occurrences are the other places that what is at the caret is used. All are

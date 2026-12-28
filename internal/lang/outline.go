@@ -71,79 +71,7 @@ type IncludeRef struct {
 // assembler decides how literals and comments are read; if it is "", docID's
 // extension does.
 func ExtractOutline(docID, src, assembler string) []Symbol {
-	if src == "" {
-		return nil
-	}
-	rules := dialectOf(assembler, docID)
-
-	var (
-		symbols       []Symbol
-		activeSection string
-		lastGlobal    string
-		prevComment   string
-	)
-
-	for ln := range codeLines(rules, src) {
-		attached := commentText(ln.comment, ln.block)
-		if ln.isBlank() {
-			// Remember a comment-only line so the next declaration can attach it.
-			// The lines of a block comment without text, such as " */", keep it, and
-			// so does the rest of a comment that may have begun beside code.
-			if !ln.goesOn && (attached != "" || !ln.block) {
-				prevComment = attached
-			}
-			continue
-		}
-		attached = cmp.Or(attached, prevComment)
-		prevComment = ""
-
-		for _, st := range ln.stmts {
-			// A label is followed by the rest of its statement, which can declare more.
-			for code, col, more := st.code, st.col, true; more; {
-				sym := Symbol{DocID: docID, Comment: attached}
-				var (
-					colOff int
-					ok     bool
-				)
-				more = false
-				// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
-				// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
-				// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
-				// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
-				if sym.Name, colOff, ok = parseSectionDirective(code); ok {
-					sym.Kind = SymbolSection
-					activeSection = sym.Name
-				} else if sym.Name, colOff, ok = parseMacroDirective(code); ok {
-					sym.Kind = SymbolMacro
-				} else if sym.Name, colOff, ok = parseEquDirective(code); ok {
-					sym.Kind = SymbolEqu
-				} else if sym.Name, colOff, ok = parseLabelDef(code); ok {
-					more = true
-					if isLocalName(sym.Name) {
-						sym.Kind = SymbolLocalLabel
-						sym.Parent = lastGlobal
-					} else {
-						sym.Kind = SymbolLabel
-						lastGlobal = sym.Name
-					}
-				} else {
-					break
-				}
-				colOff += col
-				sym.Section = activeSection
-				sym.Line, sym.Col, sym.LineText = ln.at(colOff)
-				sym.LineText = strings.TrimSpace(sym.LineText)
-				sym.Start = ln.start + colOff
-				sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
-				symbols = append(symbols, sym)
-				if more {
-					_, code, _ = strings.Cut(code, ":")
-					col = colOff + utf8.RuneCountInString(sym.Name) + 1
-				}
-			}
-		}
-	}
-
+	symbols, _ := extractSymbols(docID, src, dialectOf(assembler, docID))
 	return symbols
 }
 
@@ -151,50 +79,188 @@ func ExtractOutline(docID, src, assembler string) []Symbol {
 // / `%include '...'` directives, returning exact quote-interior rune offsets.
 // assembler decides how literals and comments are read, as in ExtractOutline.
 func ExtractIncludes(docID, src, assembler string) []IncludeRef {
-	if src == "" {
-		return nil
-	}
-	rules := dialectOf(assembler, docID)
+	_, includes := extractSymbols(docID, src, dialectOf(assembler, docID))
+	return includes
+}
 
-	var refs []IncludeRef
-	for ln, st := range statements(rules, src) {
-		code := st.code
-		trimmed := strings.TrimLeft(code, " \t")
-		leadRunes := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
-		lower := strings.ToLower(trimmed)
-		var rest string
-		var kwLen int
-		switch {
-		case strings.HasPrefix(lower, ".include"):
-			kwLen = len(".include")
-			rest = trimmed[kwLen:]
-		case strings.HasPrefix(lower, "%include"):
-			kwLen = len("%include")
-			rest = trimmed[kwLen:]
+// extractSymbols returns the results of ExtractOutline and ExtractIncludes.
+func extractSymbols(docID, src string, rules dialect) ([]Symbol, []IncludeRef) {
+	return joinOutline(docID, []outlineFacts{readOutlineFacts(rules, src)}, []blockSize{{}})
+}
+
+// outlineFacts is what the outline and the includes need to know of a block of
+// source. Places are relative to the block, and what the source above decides,
+// such as the section, is left for joinOutline.
+type outlineFacts struct {
+	*outlineItems        // nil for most lines, which declare nothing
+	comment       string // stands on its own at the end, for the declaration below
+	goesOn        bool   // so does the comment above the block
+}
+
+// outlineItems are the declarations of a block.
+type outlineItems struct {
+	symbols  []Symbol
+	includes []IncludeRef
+	// commented is how many of symbols get the comment above the block.
+	commented int
+}
+
+// readOutlineFacts reads the facts of block.
+func readOutlineFacts(rules dialect, block string) outlineFacts {
+	facts := outlineFacts{goesOn: true}
+	var items outlineItems
+	for ln := range codeLines(rules, block) {
+		attached := commentText(ln.comment, ln.block)
+		if ln.isBlank() {
+			// Remember a comment-only line so the next declaration can attach it.
+			// The lines of a block comment without text, such as " */", keep it, and
+			// so does the rest of a comment that may have begun beside code.
+			if !ln.goesOn && (attached != "" || !ln.block) {
+				facts.comment, facts.goesOn = attached, false
+			}
+			continue
 		}
-		if rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
-			afterWS := strings.TrimLeft(rest, " \t")
-			wsRunes := utf8.RuneCountInString(rest) - utf8.RuneCountInString(afterWS)
-			if len(afterWS) >= 2 && (afterWS[0] == '"' || afterWS[0] == '\'') {
-				q := afterWS[0]
-				if closeIdx := strings.IndexByte(afterWS[1:], q); closeIdx > 0 {
-					target := afterWS[1 : 1+closeIdx]
-					colOff := st.col + leadRunes + kwLen + wsRunes + 1
-					start := ln.start + colOff
-					line, col, _ := ln.at(colOff)
-					refs = append(refs, IncludeRef{
-						DocID:  docID,
-						Target: target,
-						Line:   line,
-						Col:    col,
-						Start:  start,
-						End:    start + utf8.RuneCountInString(target),
-					})
-				}
+		before := len(items.symbols)
+		attached = cmp.Or(attached, facts.comment)
+		for _, st := range ln.stmts {
+			items.addSymbols(&ln, st, attached)
+			items.addInclude(&ln, st)
+		}
+		if facts.goesOn && attached == "" {
+			items.commented = len(items.symbols) - before
+		}
+		facts.comment, facts.goesOn = "", false
+	}
+	if len(items.symbols) > 0 || len(items.includes) > 0 {
+		found := items // so that a line without any costs no allocation
+		facts.outlineItems = &found
+	}
+	return facts
+}
+
+// addSymbols adds what st declares. comment is attached to it.
+func (o *outlineItems) addSymbols(ln *codeLine, st statement, comment string) {
+	// A label is followed by the rest of its statement, which can declare more.
+	for code, col, more := st.code, st.col, true; more; {
+		sym := Symbol{Comment: comment}
+		var (
+			colOff int
+			ok     bool
+		)
+		more = false
+		// 1. Section directive: `section .text`, `.section .rodata`, `.text`, `.data`, `.bss`, `.rodata`
+		// 2. Macros: GAS `.macro NAME`, NASM `%macro NAME`, `%define NAME`
+		// 3. Constants: GAS `.equ NAME, expr`, `.set NAME, expr`, NASM `NAME equ expr` / `NAME = expr`
+		// 4. Label definition: `name:` or `.local:` (outside quotes/comments)
+		if sym.Name, colOff, ok = parseSectionDirective(code); ok {
+			sym.Kind = SymbolSection
+		} else if sym.Name, colOff, ok = parseMacroDirective(code); ok {
+			sym.Kind = SymbolMacro
+		} else if sym.Name, colOff, ok = parseEquDirective(code); ok {
+			sym.Kind = SymbolEqu
+		} else if sym.Name, colOff, ok = parseLabelDef(code); ok {
+			more = true
+			sym.Kind = SymbolLabel
+			if isLocalName(sym.Name) {
+				sym.Kind = SymbolLocalLabel
+			}
+		} else {
+			break
+		}
+		colOff += col
+		sym.Line, sym.Col, sym.LineText = ln.at(colOff)
+		sym.LineText = strings.TrimSpace(sym.LineText)
+		sym.Start = ln.start + colOff
+		sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
+		o.symbols = append(o.symbols, sym)
+		if more {
+			_, code, _ = strings.Cut(code, ":")
+			col = colOff + utf8.RuneCountInString(sym.Name) + 1
+		}
+	}
+}
+
+// addInclude adds the file that st includes, if it does.
+func (o *outlineItems) addInclude(ln *codeLine, st statement) {
+	code := st.code
+	trimmed := strings.TrimLeft(code, " \t")
+	leadRunes := utf8.RuneCountInString(code) - utf8.RuneCountInString(trimmed)
+	lower := strings.ToLower(trimmed)
+	var rest string
+	var kwLen int
+	switch {
+	case strings.HasPrefix(lower, ".include"):
+		kwLen = len(".include")
+		rest = trimmed[kwLen:]
+	case strings.HasPrefix(lower, "%include"):
+		kwLen = len("%include")
+		rest = trimmed[kwLen:]
+	}
+	if rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+		afterWS := strings.TrimLeft(rest, " \t")
+		wsRunes := utf8.RuneCountInString(rest) - utf8.RuneCountInString(afterWS)
+		if len(afterWS) >= 2 && (afterWS[0] == '"' || afterWS[0] == '\'') {
+			q := afterWS[0]
+			if closeIdx := strings.IndexByte(afterWS[1:], q); closeIdx > 0 {
+				target := afterWS[1 : 1+closeIdx]
+				colOff := st.col + leadRunes + kwLen + wsRunes + 1
+				start := ln.start + colOff
+				line, col, _ := ln.at(colOff)
+				o.includes = append(o.includes, IncludeRef{
+					Target: target,
+					Line:   line,
+					Col:    col,
+					Start:  start,
+					End:    start + utf8.RuneCountInString(target),
+				})
 			}
 		}
 	}
-	return refs
+}
+
+// joinOutline puts the facts of a source's blocks, whose sizes are given,
+// together. The slices it returns are new.
+func joinOutline(docID string, blocks []outlineFacts, sizes []blockSize) (symbols []Symbol, includes []IncludeRef) {
+	var (
+		section, global string // the last ones
+		comment         string // the one above the block
+		at              blockSize
+	)
+	for i := range blocks {
+		facts := &blocks[i]
+		if items := facts.outlineItems; items != nil {
+			for j, sym := range items.symbols {
+				switch sym.Kind {
+				case SymbolSection:
+					section = sym.Name
+				case SymbolLabel:
+					global = sym.Name
+				case SymbolLocalLabel:
+					sym.Parent = global
+				}
+				if j < items.commented {
+					sym.Comment = comment
+				}
+				sym.DocID, sym.Section = docID, section
+				sym.Line += at.lines
+				sym.Start += at.runes
+				sym.End += at.runes
+				symbols = append(symbols, sym)
+			}
+			for _, inc := range items.includes {
+				inc.DocID = docID
+				inc.Line += at.lines
+				inc.Start += at.runes
+				inc.End += at.runes
+				includes = append(includes, inc)
+			}
+		}
+		if !facts.goesOn {
+			comment = facts.comment
+		}
+		at.add(sizes[i])
+	}
+	return symbols, includes
 }
 
 // commentText returns the text of comment, as found in codeLine.comment, without
@@ -443,6 +509,31 @@ func (s *codeScanner) step(r, next rune) textClass {
 	return textCode
 }
 
+// mayJoin reports whether line, which starts outside of comments and joined
+// lines, could go on in the next one. It spares reading most lines to find out.
+func (s *codeScanner) mayJoin(line string) bool {
+	switch s.rules {
+	case dialectGAS:
+		return strings.Contains(line, "/*")
+	case dialectNASM:
+		return strings.IndexByte(line, '\\') >= 0
+	}
+	return false
+}
+
+// skipComment returns how many bytes of src, which come next, are inside an open
+// block comment, not counting its "*/". A caller may skip them: a comment that is
+// being typed goes on to the end of the source.
+func (s *codeScanner) skipComment(src string) int {
+	if s.block != blockInside {
+		return 0
+	}
+	if end := strings.Index(src, "*/"); end >= 0 {
+		return end
+	}
+	return len(src)
+}
+
 // inside reports whether the characters read so far end in an open literal or
 // a comment.
 func (s *codeScanner) inside() bool {
@@ -654,6 +745,18 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		ln.stmts = append(ln.stmts, st)
 	}
 	for i := 0; i < len(raw); {
+		if code.Len() == 0 { // else each character has to be blanked out
+			if skip := s.skipComment(raw[i:]); skip > 0 {
+				if !ln.block {
+					blockStart = i
+				}
+				col += utf8.RuneCountInString(raw[i : i+skip])
+				i += skip
+				ln.block, ln.comment = true, raw[blockStart:i]
+				from, start = i, col
+				continue
+			}
+		}
 		r, size := utf8.DecodeRuneInString(raw[i:])
 		next := i + size
 		class := s.step(r, byteAfter(raw, i))
