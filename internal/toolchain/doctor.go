@@ -38,6 +38,10 @@ func Doctor(ctx context.Context) []ToolStatus {
 	clang.OptionalFor = "the Clang assembler"
 	rr := checkTool(ctx, "rr", "--version")
 	rr.OptionalFor = "Record and Replay"
+	claude := checkTool(ctx, "claude", "--version")
+	claude.OptionalFor = "AI Explain through Claude Code"
+	codex := checkTool(ctx, "codex", "--version")
+	codex.OptionalFor = "AI Explain through Codex"
 	return []ToolStatus{
 		checkTool(ctx, "as", "--version"),
 		checkTool(ctx, "ld", "--version"),
@@ -47,6 +51,8 @@ func Doctor(ctx context.Context) []ToolStatus {
 		checkTool(ctx, "nasm", "-v"),
 		clang,
 		rr,
+		claude,
+		codex,
 	}
 }
 

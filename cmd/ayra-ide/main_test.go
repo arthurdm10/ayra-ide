@@ -41,6 +41,8 @@ func TestDoctorOptionalToolDoesNotFail(t *testing.T) {
 	for _, want := range []string{
 		"opt     clang  not installed (needed only for the Clang assembler)\n",
 		"opt     rr  not installed (needed only for Record and Replay)\n",
+		"opt     claude  not installed (needed only for AI Explain through Claude Code)\n",
+		"opt     codex  not installed (needed only for AI Explain through Codex)\n",
 	} {
 		assert.Contains(t, out.String(), want)
 	}

@@ -23,6 +23,7 @@ func TestCheckToolFound(t *testing.T) {
 }
 
 func TestDoctorOrder(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // the order needs no tool, and a test must not start an AI CLI
 	var names, optional []string
 	for _, st := range Doctor(context.Background()) {
 		names = append(names, st.Name)
@@ -30,9 +31,9 @@ func TestDoctorOrder(t *testing.T) {
 			optional = append(optional, st.Name)
 		}
 	}
-	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr"}
+	want := []string{"as", "ld", "objdump", "gcc", "gdb", "nasm", "clang", "rr", "claude", "codex"}
 	require.True(t, slices.Equal(names, want), "names = %v, want %v", names, want)
-	require.Equal(t, []string{"clang", "rr"}, optional, "optional = %v, want clang and rr", optional)
+	require.Equal(t, []string{"clang", "rr", "claude", "codex"}, optional, "optional = %v, want clang, rr, claude and codex", optional)
 }
 
 func TestStatusWord(t *testing.T) {
