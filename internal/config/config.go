@@ -161,7 +161,8 @@ type DebugConfig struct {
 	// while stepping. Missing from older files, it defaults to true.
 	ABICheck bool `json:"abi_check"`
 	// Annotations applies the WATCH, ASSERT and LOG comments of the built file
-	// to debug sessions. Missing from older files, it defaults to true.
+	// and its includes to debug sessions. Missing from older files, it defaults
+	// to true.
 	Annotations bool `json:"annotations"`
 }
 

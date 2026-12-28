@@ -233,10 +233,18 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			_ = br.Cleanup()
 			return
 		}
-		c.reportBuild(plan, br, nil, "")
+		idx := c.reportBuild(plan, br, nil, "")
+		// GDB reports resolved paths; resolve root once so stops map back.
+		root := plan.WorkDir
+		if root != "" {
+			if r, err := filepath.EvalSymlinks(root); err == nil {
+				root = r
+			}
+		}
 		var ann sessionAnnotations
 		if annotate {
-			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler))
+			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler),
+				includedSources(idx, plan.DocID, root)...)
 			c.AppendLog(ann.problems...)
 		}
 
@@ -252,13 +260,6 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				traceDir = dir
 			}
 
-			// GDB reports resolved paths; resolve root once so stops map back.
-			root := plan.WorkDir
-			if root != "" {
-				if r, err := filepath.EvalSymlinks(root); err == nil {
-					root = r
-				}
-			}
 			// Read after the build and recording so toggles made during them are
 			// included.
 			c.mu.Lock()
@@ -556,12 +557,12 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			// further down.
 			for i, bp := range failed {
 				if i == 0 {
-					c.statusText = fmt.Sprintf("Assertion failed @ line %d (RIP 0x%x)", bp.Line, snap.RIP)
+					c.statusText = fmt.Sprintf("Assertion failed @ %s (RIP 0x%x)", sourceLine(bp.File, c.debugBuiltPath, bp.Line), snap.RIP)
 				}
 				if stepDelta != "" {
 					stepDelta += "\n"
 				}
-				stepDelta += fmt.Sprintf("[assert] FAILED line %d: %s", bp.Line, c.debugAnn.asserts[bp])
+				stepDelta += fmt.Sprintf("[assert] FAILED %s: %s", sourceLine(bp.File, c.debugBuiltPath, bp.Line), c.debugAnn.asserts[bp])
 			}
 			if snap.StopReason != "refresh" {
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {

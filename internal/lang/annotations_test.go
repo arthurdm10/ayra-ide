@@ -82,3 +82,16 @@ func TestNextCodeLine(t *testing.T) {
 	gas := "# c\n.globl _start\n_start:\n.section .text\n.intel_syntax noprefix\n/* a\nb */\n1: .p2align 4\n"
 	assert.Equal(t, 8, NextCodeLine("a.s", gas, "gas", 1))
 }
+
+func TestIncludedSourcesVisitsEachFileOnce(t *testing.T) {
+	idx := BuildWorkspaceIndex(map[string]string{
+		"src/main.asm": "%include \"a.inc\"\n%include \"b.inc\"\n%include \"missing.inc\"\n",
+		"src/a.inc":    "%include \"b.inc\"\n%include \"main.asm\"\n",
+		"src/b.inc":    "%include \"a.inc\"\n; ASSERT 1\n",
+		"other.inc":    "; ASSERT 2\n",
+	}, nil, "nasm")
+	assert.Equal(t, []IncludedSource{
+		{DocID: "src/a.inc", Text: "%include \"b.inc\"\n%include \"main.asm\"\n"},
+		{DocID: "src/b.inc", Text: "%include \"a.inc\"\n; ASSERT 1\n"},
+	}, idx.IncludedSources("src/main.asm"))
+}

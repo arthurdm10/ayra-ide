@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -49,4 +51,25 @@ func TestGDBAssertSharingAUserBreakpoint(t *testing.T) {
 		continueTo(t, c, 7)
 		assert.Len(t, logsWith(c, "[assert] FAILED line 6: $rcx == 0"), pass, "logs %v", c.Snapshot().Logs)
 	}
+}
+
+// An ASSERT in an included file stops there, with that file in front.
+func TestGDBAssertInIncludedFile(t *testing.T) {
+	c := gdbAnnotationController(t)
+	root := t.TempDir()
+	const main = ".global _start\n_start:\n    mov $1, %eax\n.include \"lib.inc\"\n    mov $60, %eax\n    syscall\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.s"), []byte(main), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib.inc"), []byte("    nop\n# ASSERT $eax == 2\n    nop\n"), 0o600))
+	c.OpenFolder(root)
+	waitUntil(t, 2*time.Second, "folder open", func() bool { return c.Snapshot().FileTree != nil })
+	require.NoError(t, c.OpenFile("main.s"))
+	c.StartDebug(main, activeTab(c))
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+
+	continueTo(t, c, 3)
+	assert.Equal(t, "lib.inc", c.Snapshot().ActiveTabID)
+	assert.Len(t, logsWith(c, "[assert] FAILED lib.inc line 2: $eax == 2"), 1, "logs %v", c.Snapshot().Logs)
 }

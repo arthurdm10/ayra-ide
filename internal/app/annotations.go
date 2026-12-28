@@ -11,25 +11,55 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
 
-// sessionAnnotations is what the built file's WATCH, ASSERT and LOG comments
-// became for one debug session.
+// sessionAnnotations is what the WATCH, ASSERT and LOG comments of the built
+// file and the files it includes became for one debug session.
 type sessionAnnotations struct {
 	breakpoints []debug.Breakpoint          // one per ASSERT and LOG
 	asserts     map[debug.Breakpoint]string // ASSERT breakpoint -> the expression as written
 	stopLines   map[debug.Breakpoint]int    // ASSERT breakpoint -> the line it stops on
 	watches     []debug.WatchpointSpec
 	watchLines  []int    // source line of each entry in watches
+	watchFiles  []string // source file of each entry in watches
 	watchesDue  bool     // the session has stopped, so watches can be installed
 	problems    []string // "[annotation] <file>:<line>: <reason>"
 	// unremoved holds the watchpoints a running replay refused to remove.
 	unremoved []int
 }
 
+// annotatedSource is the text of a source file of the program and the path the
+// debugger knows it by.
+type annotatedSource struct{ file, text string }
+
 // compileAnnotations turns the annotations of src, built as file by assembler,
-// into debugger requests. A malformed or invalid annotation, or one that could
-// change the program (see forbiddenIn), becomes a problem line.
-func compileAnnotations(src, file, assembler string) sessionAnnotations {
+// and of the files it includes into debugger requests. A malformed or invalid
+// annotation, or one that could change the program (see forbiddenIn), becomes a
+// problem line.
+func compileAnnotations(src, file, assembler string, included ...annotatedSource) sessionAnnotations {
 	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}, stopLines: map[debug.Breakpoint]int{}}
+	out.add(src, file, assembler)
+	for _, inc := range included {
+		out.add(inc.text, inc.file, assembler)
+	}
+	return out
+}
+
+// includedSources returns the files docID includes, as idx resolves them, under
+// root, the source root of the build.
+func includedSources(idx *lang.WorkspaceIndex, docID, root string) []annotatedSource {
+	if idx == nil {
+		return nil
+	}
+	var out []annotatedSource
+	for _, inc := range idx.IncludedSources(docID) {
+		if file, ok := launchFile(inc.DocID, "", "", root); ok {
+			out = append(out, annotatedSource{file: file, text: inc.Text})
+		}
+	}
+	return out
+}
+
+// add compiles the annotations of src, which the debugger knows as file.
+func (out *sessionAnnotations) add(src, file, assembler string) {
 	for _, a := range lang.ParseAnnotations(file, src, assembler) {
 		if a.Err != "" {
 			out.problems = append(out.problems, annotationProblem(file, a.Line, a.Err))
@@ -51,6 +81,7 @@ func compileAnnotations(src, file, assembler string) sessionAnnotations {
 			}
 			out.watches = append(out.watches, debug.WatchpointSpec{Expr: a.Text, Width: a.Width, Kind: kind})
 			out.watchLines = append(out.watchLines, a.Line)
+			out.watchFiles = append(out.watchFiles, file)
 			continue
 		case lang.AnnotationAssert:
 			bp.Condition = "!(" + a.Text + ")"
@@ -77,7 +108,15 @@ func compileAnnotations(src, file, assembler string) sessionAnnotations {
 			out.stopLines[bp] = lang.NextCodeLine(file, src, assembler, a.Line)
 		}
 	}
-	return out
+}
+
+// sourceLine names a line of file in a message: the file is left out for the
+// built one, builtPath.
+func sourceLine(file, builtPath string, line int) string {
+	if file == builtPath {
+		return fmt.Sprintf("line %d", line)
+	}
+	return fmt.Sprintf("%s line %d", filepath.Base(file), line)
 }
 
 // forbiddenIn says why the GDB expression expr must not be evaluated by an
@@ -258,8 +297,8 @@ func (c *Controller) installWatches(gen uint64) {
 			c.mu.Unlock()
 			return
 		}
-		dbg, file := c.dbg, c.debugBuiltPath
-		spec, line := c.debugAnn.watches[0], c.debugAnn.watchLines[0]
+		dbg, builtPath := c.dbg, c.debugBuiltPath
+		spec, line, file := c.debugAnn.watches[0], c.debugAnn.watchLines[0], c.debugAnn.watchFiles[0]
 		c.mu.Unlock()
 
 		wp, err := dbg.AddWatchpoint(spec)
@@ -279,11 +318,12 @@ func (c *Controller) installWatches(gen uint64) {
 			return
 		}
 		c.debugAnn.watches, c.debugAnn.watchLines = c.debugAnn.watches[1:], c.debugAnn.watchLines[1:]
+		c.debugAnn.watchFiles = c.debugAnn.watchFiles[1:]
 		if err != nil {
 			c.appendLogLocked(annotationProblem(file, line, err.Error()))
 		} else {
 			c.watchpoints = list
-			c.appendLogLocked(fmt.Sprintf("[watch] added #%d %s (WATCH, line %d)", wp.ID, wp.Wrapped, line))
+			c.appendLogLocked(fmt.Sprintf("[watch] added #%d %s (WATCH, %s)", wp.ID, wp.Wrapped, sourceLine(file, builtPath, line)))
 		}
 		c.mu.Unlock()
 		c.watchSyncMu.Unlock()

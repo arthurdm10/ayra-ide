@@ -51,8 +51,9 @@ func (c *Controller) displayNameForDocLocked(docID, fallback string) string {
 // and appends the formatted build output to the Console log in a single locked
 // update. When buildErr is non-nil, okLine is ignored and the BUILD ERROR
 // banner is logged; otherwise okLine (if non-empty) is logged before any
-// parsed warning rows.
-func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buildErr error, okLine string) {
+// parsed warning rows. It returns the workspace index it linted with, nil when
+// the build has no document.
+func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buildErr error, okLine string) *lang.WorkspaceIndex {
 	var rawLog, srcPath string
 	if br != nil {
 		rawLog = br.BuildLog
@@ -73,10 +74,11 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	// Lint before locking: the workspace index may read the disk.
 	var unreferenced []lang.Symbol
 	var mistakes []lang.Mistake
+	var idx *lang.WorkspaceIndex
 	if plan.DocID != "" {
 		// Not WorkspaceIndex: another assembler may have been selected since.
 		files, relPaths, _ := c.indexInputs()
-		idx := lang.BuildWorkspaceIndex(files, relPaths, string(plan.Assembler))
+		idx = lang.BuildWorkspaceIndex(files, relPaths, string(plan.Assembler))
 		unreferenced = idx.UnreferencedLabels(plan.DocID)
 		mistakes = idx.BeginnerMistakes(plan.DocID)
 		if br != nil && br.Assembler == toolchain.KindClang {
@@ -87,7 +89,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return
+		return idx
 	}
 
 	builtDisplay := c.displayNameForDocLocked(plan.DocID, "")
@@ -177,6 +179,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	c.mu.Unlock()
 
 	c.notify()
+	return idx
 }
 
 // GotoDiagnostic opens the document of diagnostic i and issues a one-shot

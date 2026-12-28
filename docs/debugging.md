@@ -137,7 +137,7 @@ A `*` marks a register that changed at the last stop, and its changed fields are
 
 ## Source annotations
 
-A comment in the built file that starts with `WATCH`, `ASSERT` or `LOG` acts on debug sessions:
+A comment in the built file, or in a file it includes, that starts with `WATCH`, `ASSERT` or `LOG` acts on debug sessions:
 
 | Comment | Effect |
 |---|---|
@@ -198,7 +198,7 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 ### Rules and limits
 
 - The keyword is upper case and directly follows a single comment marker of the selected assembler (`;` with NASM, `#` or `//` with GAS and Clang); one inside `/* */` is ignored. `;; ASSERT` or `# assert` is an ordinary comment, and gets no message.
-- Only the file being built is scanned, not files it includes. Comments are read when the session starts.
+- The built file and the files it includes, directly or not, are scanned, each once. Includes are found relative to the including file or to the workspace folder, not through the project's include paths. Comments are read when the session starts. An included file with unsaved edits is read from its tab, while the assembler reads the file on disk: save it first, or its annotations can land on the wrong lines.
 - In `ASSERT`, use `==`, not `=`, to test equality; the other comparisons (`!=`, `<`, `<=`, `>`, `>=`) work too. An annotation that would change the program (`=`, `+=`, `++`, `--`) or names `$_siginfo` or `$_shell` is refused with an `[annotation]` message, as are malformed ones and those GDB rejects. A function call in an annotation is not refused: it **runs that function in your program**.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
 - An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -776,4 +777,58 @@ func TestWatchRemovalRefusedWhileRunningIsRetriedAtTheStop(t *testing.T) {
 			assert.Empty(t, dbg.Watchpoints())
 		})
 	}
+}
+
+func TestAnnotationsInIncludedFiles(t *testing.T) {
+	root := t.TempDir()
+	const main = "# ASSERT $rax == 0\n.include \"lib.inc\"\n.include \"lib.inc\"\nnop\n"
+	for name, text := range map[string]string{
+		"main.s": main,
+		// A cycle, and a second file behind the first.
+		"lib.inc":    ".include \"sub.inc\"\n.include \"main.s\"\n# WATCH w\nnop # ASSERT $rax == 1\n# ASSERT\nnop # LOG hi\n",
+		"sub.inc":    "nop\n",
+		"unused.inc": "nop # ASSERT $rax == 9\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+	}
+	dbg := &fakeDebugEngine{available: true, startEvents: stoppedAt(debug.Snapshot{Line: 1})}
+	backend := &fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
+	ctrl.OpenFolder(root)
+	waitUntil(t, 2*time.Second, "folder open", func() bool { return ctrl.Snapshot().FileTree != nil })
+	// An unsaved tab is read as the workspace index reads it.
+	require.NoError(t, ctrl.OpenFile("sub.inc"))
+	ctrl.UpdateTabContent(activeTab(ctrl), "nop # ASSERT $rax == 2\n")
+	require.NoError(t, ctrl.OpenFile("main.s"))
+	// Unsaved text is staged, which the fake backend reads back.
+	ctrl.StartDebug(main+"nop\n", activeTab(ctrl))
+	waitUntil(t, 2*time.Second, "annotations sent and watch installed", func() bool {
+		_, n := dbg.lastBreakpoints()
+		return n > 0 && len(logsWith(ctrl, "[watch] added ")) == 1
+	})
+
+	real, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	lib, sub := filepath.Join(real, "lib.inc"), filepath.Join(real, "sub.inc")
+	built, _ := dbg.lastBreakpoints()
+	mainFile := filepath.Join(filepath.Dir(dbg.getLastSpec().BinaryPath), "main.s")
+	assert.ElementsMatch(t, []debug.Breakpoint{
+		{File: mainFile, Line: 1, Condition: "!($rax == 0)"},
+		{File: lib, Line: 4, Condition: "!($rax == 1)"},
+		{File: lib, Line: 6, LogMessage: "hi"},
+		{File: sub, Line: 1, Condition: "!($rax == 2)"},
+	}, built)
+	assert.Equal(t, []string{"[annotation] lib.inc:5: ASSERT needs an expression"}, logsWith(ctrl, "[annotation] "))
+	assert.True(t, strings.HasSuffix(logsWith(ctrl, "[watch] added ")[0], "(WATCH, lib.inc line 3)"), "%v", logsWith(ctrl, "[watch] "))
+
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{
+		File: lib, Line: 4, RIP: 0x401000, StopReason: "breakpoint-hit",
+		Breakpoint: &debug.Breakpoint{File: lib, Line: 4, Condition: "!($rax == 1)"},
+	}})
+	waitUntil(t, 2*time.Second, "stop in the included file", func() bool {
+		s := ctrl.Snapshot()
+		return s.ActiveTabID == "lib.inc" && s.ActiveLine == 4
+	})
+	assert.Equal(t, []string{"[assert] FAILED lib.inc line 4: $rax == 1"}, logsWith(ctrl, "[assert] "))
+	assert.Contains(t, ctrl.Snapshot().StatusText, "lib.inc line 4")
 }
