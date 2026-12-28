@@ -92,3 +92,24 @@ func TestPromptInsnText(t *testing.T) {
 		assert.LessOrEqual(t, len(got), promptMaxInsn)
 	}
 }
+
+// TestBuildPromptGroundsSynonymsAndMovq: the reference lines describe the
+// instruction the operands select, and an old instruction as an old one.
+func TestBuildPromptGroundsSynonymsAndMovq(t *testing.T) {
+	att := func(src string) string {
+		return BuildPrompt(Grounding{Assembler: "gas", Syntax: lang.SyntaxATT, File: "a.s", FirstLine: 1, Source: src})
+	}
+	general := att("movq $1, %rax")
+	assert.Contains(t, general, "- MOV: ")
+	assert.NotContains(t, general, "- MOVQ: ")
+	assert.Contains(t, att("movq %xmm0, %rax"), "- MOVQ: ")
+
+	old := att("setz %al\ncmovz %rbx, %rax")
+	assert.Contains(t, old, "- SETZ: ")
+	assert.Contains(t, old, "- CMOVZ: ")
+	assert.NotContains(t, old, "APX")
+}
+
+func TestUnverifiedMnemonicsKnowsPrefixesAndTraps(t *testing.T) {
+	assert.Empty(t, UnverifiedMnemonics("`lock`, `pause`, `int3`, `endbr64`, `jnbe` and `cmovnae`", "", "gas"))
+}
