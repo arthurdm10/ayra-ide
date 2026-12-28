@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// analyzeSyscallsEagerly and scanNumericConstsFields are AnalyzeSyscalls and
-// scanNumericConsts as they were before they read only what can matter.
+// analyzeSyscallsEagerly and scanNumericConstsFields are AnalyzeSyscalls and its
+// search for constants as they were before they read only what can matter.
 func analyzeSyscallsEagerly(src string, flavor SyntaxFlavor, assembler string) []SyscallHint {
 	if src == "" {
 		return nil
@@ -224,4 +224,36 @@ func BenchmarkAnalyzeSyscalls(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestSyscallCacheMatchesEager(t *testing.T) {
+	t.Parallel()
+	randomEdits(t, func() func(*testing.T, string, string) {
+		var c SyscallCache
+		return func(t *testing.T, src, assembler string) {
+			flavor := DetectSyntaxFlavor(src, assembler)
+			want := analyzeSyscallsEagerly(src, flavor, assembler)
+			assertItems(t, want, AnalyzeSyscalls(src, flavor, assembler), "the whole source")
+			assertItems(t, want, c.Update(src, flavor, assembler), "the changed lines")
+		}
+	})
+}
+
+// A line that moves takes its hint with it, though what it says is the same, and
+// a constant counts wherever it is defined.
+func TestSyscallCacheFollowsFarEdits(t *testing.T) {
+	t.Parallel()
+	var c SyscallCache
+	body := "mov eax, SYS_exit\nsyscall\n"
+	names := func(src string) (out []string) {
+		for _, h := range c.Update(src, SyntaxIntel, "nasm") {
+			out = append(out, fmt.Sprintf("%s %d %d", h.Spec.Name, h.LoadLine, h.SyscallLine))
+		}
+		return out
+	}
+	assert.Equal(t, []string{"exit 1 2"}, names(body+"SYS_exit equ 60\n"))
+	assert.Equal(t, []string{"write 1 2"}, names(body+"SYS_exit equ 1\n"))
+	assert.Equal(t, []string{"write 2 3"}, names("\n"+body+"SYS_exit equ 1\n"))
+	assert.Equal(t, []string{"read 2 3"}, names("\n"+body+"SYS_exit equ 1\nSYS_exit equ 0\n"), "the last definition counts")
+	assert.Empty(t, names("\n"+body))
 }

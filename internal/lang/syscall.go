@@ -1,6 +1,7 @@
 package lang
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -96,31 +97,88 @@ func LookupSyscall(num int) (SyscallSpec, bool) {
 // invalidate the tracked value. flavor gives the operand order, and assembler
 // decides what is a literal, a comment and a statement.
 func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []SyscallHint {
-	if src == "" {
-		return nil
-	}
+	return syscallHints([]syscallFacts{readSyscallFacts(dialectOf(assembler, ""), flavor, src)}, flavor)
+}
 
+// syscallEventKind is what a syscallEvent says.
+type syscallEventKind uint8
+
+const (
+	raxForgotten    syscallEventKind = iota // rax may hold anything from here on
+	raxLoaded                               // rax holds what syscallEvent.text says
+	raxZeroed                               // rax holds 0
+	syscallMade                             // a syscall, which also forgets rax
+	constantDefined                         // the constant syscallEvent.text is syscallEvent.value
+)
+
+// syscallEvent is one thing in a source that decides about syscall hints.
+type syscallEvent struct {
+	text  string
+	value int64
+	line  int32 // from 0, in its block
+	kind  syscallEventKind
+}
+
+// syscallFacts is what syscall hints need to know of a block of source.
+type syscallFacts struct {
+	lines  int
+	events []syscallEvent // in order, none for most lines
+}
+
+func (f syscallFacts) equal(o syscallFacts) bool {
+	return f.lines == o.lines && slices.Equal(f.events, o.events)
+}
+
+// SyscallCache gives the hints of AnalyzeSyscalls for a source that is edited,
+// reading only the lines that changed. The zero value is ready to use. It is not
+// safe for concurrent use.
+type SyscallCache struct {
+	blocks blockCache[syscallFacts]
+	flavor SyntaxFlavor
+	hints  []SyscallHint
+}
+
+// Update returns the hints of src, which the caller must not change.
+func (c *SyscallCache) Update(src string, flavor SyntaxFlavor, assembler string) []SyscallHint {
 	rules := dialectOf(assembler, "")
-	var (
-		consts   map[string]int64 // read when a syscall first needs them
-		hints    []SyscallHint
-		hasRAX   bool // rax holds raxVal, or what raxOp says if fromOp
-		raxVal   int64
-		raxOp    string
-		fromOp   bool
-		loadLine int
-	)
+	turned := flavor != c.flavor
+	c.flavor = flavor
+	change := c.blocks.update(rules, src, turned, func(block string) syscallFacts { return readSyscallFacts(rules, flavor, block) })
+	if change.new == 0 {
+		return c.hints
+	}
+	// The flavor also decides what an operand says.
+	if turned || !slices.EqualFunc(c.blocks.cut, c.blocks.facts[change.first:change.first+change.new], syscallFacts.equal) {
+		c.hints = syscallHints(c.blocks.facts, flavor)
+	}
+	return c.hints
+}
 
-	for ln, st := range statements(rules, src) {
-		lineNum := ln.num
+// readSyscallFacts reads the facts of block.
+func readSyscallFacts(rules dialect, flavor SyntaxFlavor, block string) syscallFacts {
+	facts := syscallFacts{lines: strings.Count(block, "\n") + 1}
+	forgotten := false // rax is, at this place in the block
+	for ln, st := range statements(rules, block) {
+		add := func(kind syscallEventKind, text string, value int64) {
+			facts.events = append(facts.events, syscallEvent{kind: kind, text: text, value: value, line: int32(ln.num - 1)})
+		}
+		forget := func() {
+			if !forgotten {
+				add(raxForgotten, "", 0)
+			}
+			forgotten = true
+		}
 		line := strings.TrimSpace(st.code)
 		if line == "" {
 			continue
 		}
+		if name, value, ok := numericConst(line); ok {
+			add(constantDefined, name, value)
+		}
 
 		// Any label starts a new basic block, clearing tracked rax state.
 		if colon := findLabelColon(line); colon >= 0 {
-			hasRAX = false
+			forget()
 			line = strings.TrimSpace(line[colon+1:])
 			if line == "" {
 				continue
@@ -129,55 +187,27 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 
 		op, rest := splitFirstWord(line)
 		opLower := strings.ToLower(op)
-		if opLower == "" {
-			continue
-		}
-
 		if opLower == "syscall" {
-			// An operand is read only here, so that a source whose loads never
-			// reach a syscall costs no search for constants.
-			if hasRAX && fromOp {
-				var ok bool
-				if raxVal, ok = parseConstOperand(raxOp, nil, flavor); !ok {
-					// It may name a constant, which can be defined anywhere.
-					if consts == nil {
-						consts = scanNumericConsts(rules, src)
-					}
-					raxVal, ok = parseConstOperand(raxOp, consts, flavor)
-				}
-				hasRAX = ok
-			}
-			if hasRAX {
-				if spec, ok := LookupSyscall(int(raxVal)); ok {
-					if loadLine == lineNum {
-						loadLine = 0
-					}
-					hints = append(hints, SyscallHint{
-						SyscallLine: lineNum,
-						LoadLine:    loadLine,
-						Spec:        spec,
-					})
-				}
-			}
-			hasRAX = false
+			add(syscallMade, "", 0)
+			forgotten = true
 			continue
 		}
 
 		// Control flow clobbers or merges rax state.
 		if isControlFlow(opLower) {
-			hasRAX = false
+			forget()
 			continue
 		}
 
 		// Zero-operand instructions that modify rax invalidate tracking.
 		switch opLower {
 		case "cpuid", "rdtsc", "rdtscp":
-			hasRAX = false
+			forget()
 			continue
 		}
 
 		// Every other instruction can only forget the value of rax.
-		if !hasRAX && !mayLoadRAX(opLower) {
+		if forgotten && !mayLoadRAX(opLower) {
 			continue
 		}
 
@@ -189,9 +219,8 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 		switch opLower {
 		case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq":
 			if len(args) == 2 && isRAXFamily(args[0]) && strings.EqualFold(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])) {
-				hasRAX, fromOp = true, false
-				raxVal = 0
-				loadLine = lineNum
+				add(raxZeroed, "", 0)
+				forgotten = false
 				continue
 			}
 		case "mov", "movb", "movw", "movl", "movq", "movabs", "movabsq":
@@ -203,9 +232,8 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 					dst, srcOp = args[0], args[1]
 				}
 				if isRAXFamily(dst) {
-					hasRAX, fromOp = true, true
-					raxOp = srcOp
-					loadLine = lineNum
+					add(raxLoaded, srcOp, 0)
+					forgotten = false
 					continue
 				}
 			}
@@ -213,10 +241,59 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 
 		// Any other instruction modifying the rax family invalidates tracking.
 		if writesRAX(opLower, args, flavor) {
-			hasRAX = false
+			forget()
 		}
 	}
+	return facts
+}
 
+// syscallHints goes through the events of all blocks in order.
+func syscallHints(blocks []syscallFacts, flavor SyntaxFlavor) []SyscallHint {
+	var (
+		consts   map[string]int64 // gathered when a syscall first needs them
+		hints    []SyscallHint
+		rax      *syscallEvent // what gave rax its value, or nil
+		loadLine int
+	)
+	first := 1 // line of the block
+	for i := range blocks {
+		for j := range blocks[i].events {
+			e := &blocks[i].events[j]
+			line := first + int(e.line)
+			switch e.kind {
+			case raxForgotten:
+				rax = nil
+			case raxLoaded, raxZeroed:
+				rax, loadLine = e, line
+			case syscallMade:
+				if rax == nil {
+					continue
+				}
+				// An operand is read only here, so that a source whose loads never
+				// reach a syscall costs little.
+				value, ok := int64(0), true
+				if rax.kind == raxLoaded {
+					if value, ok = parseConstOperand(rax.text, nil, flavor); !ok {
+						// It may name a constant, which can be defined anywhere.
+						if consts == nil {
+							consts = numericConsts(blocks)
+						}
+						value, ok = parseConstOperand(rax.text, consts, flavor)
+					}
+				}
+				rax = nil
+				spec, known := LookupSyscall(int(value))
+				if !ok || !known {
+					continue
+				}
+				if loadLine == line {
+					loadLine = 0
+				}
+				hints = append(hints, SyscallHint{SyscallLine: line, LoadLine: loadLine, Spec: spec})
+			}
+		}
+		first += blocks[i].lines
+	}
 	return hints
 }
 
@@ -231,40 +308,43 @@ func SyscallHintAtLine(hints []SyscallHint, line1 int) (SyscallHint, bool) {
 	return SyscallHint{}, false
 }
 
-func scanNumericConsts(rules dialect, src string) map[string]int64 {
+// numericConsts returns the constants that blocks define. The last definition of
+// a name counts.
+func numericConsts(blocks []syscallFacts) map[string]int64 {
 	consts := make(map[string]int64)
-	for _, st := range statements(rules, src) {
-		line := strings.TrimSpace(st.code)
-		if line == "" {
-			continue
-		}
-		// The first three fields, without a slice for every line.
-		var fields [3]string
-		n := 0
-		for field := range strings.FieldsSeq(line) {
-			fields[n] = field
-			if n++; n == len(fields) {
-				break
-			}
-		}
-		if n < len(fields) {
-			continue
-		}
-		if strings.EqualFold(fields[1], "equ") {
-			if v, ok := parseAsmInt(fields[2]); ok {
-				consts[fields[0]] = v
-			}
-			continue
-		}
-		if strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define") {
-			name := strings.TrimSuffix(fields[1], ",")
-			valStr := strings.TrimSuffix(fields[2], ",")
-			if v, ok := parseAsmInt(valStr); ok {
-				consts[name] = v
+	for i := range blocks {
+		for _, e := range blocks[i].events {
+			if e.kind == constantDefined {
+				consts[e.text] = e.value
 			}
 		}
 	}
 	return consts
+}
+
+// numericConst returns the constant that the statement line defines as a number.
+func numericConst(line string) (name string, value int64, ok bool) {
+	// The first three fields, without a slice for every line.
+	var fields [3]string
+	n := 0
+	for field := range strings.FieldsSeq(line) {
+		fields[n] = field
+		if n++; n == len(fields) {
+			break
+		}
+	}
+	if n < len(fields) {
+		return "", 0, false
+	}
+	if strings.EqualFold(fields[1], "equ") {
+		value, ok = parseAsmInt(fields[2])
+		return fields[0], value, ok
+	}
+	if strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define") {
+		value, ok = parseAsmInt(strings.TrimSuffix(fields[2], ","))
+		return strings.TrimSuffix(fields[1], ","), value, ok
+	}
+	return "", 0, false
 }
 
 func parseConstOperand(op string, consts map[string]int64, flavor SyntaxFlavor) (int64, bool) {
