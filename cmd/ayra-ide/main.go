@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/ai"
 	ideapp "github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -30,6 +31,7 @@ import (
 )
 
 func main() {
+	policy := takeAIPolicy() // first: nothing may start a process before it
 	deps := headless.Deps{Backends: toolchain.NewLinuxBackends(), Engine: debug.NewGDBEngine()}
 	code, handled, initialPath := runCLI(os.Args[1:], deps, os.Stdout, os.Stderr)
 	if handled {
@@ -43,12 +45,20 @@ func main() {
 			gioapp.Size(unit.Dp(1280), unit.Dp(800)),
 			gioapp.MinSize(unit.Dp(860), unit.Dp(540)),
 		)
-		if err := run(win, initialPath, deps); err != nil {
+		if err := run(win, initialPath, deps, policy); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)
 	}()
 	gioapp.Main()
+}
+
+// takeAIPolicy reads the AI Explain policy and removes the API key from the
+// environment, so that no assembler, debugger or program of the user inherits it.
+func takeAIPolicy() ai.Policy {
+	policy := ai.EnvPolicy(os.Getenv)
+	_ = os.Unsetenv("AYRA_AI_API_KEY") // fails only for an invalid name
+	return policy
 }
 
 // runDoctor prints one line per toolchain binary and returns the process exit
@@ -79,7 +89,7 @@ func runDoctor(w io.Writer) int {
 	return code
 }
 
-func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
+func run(win *gioapp.Window, initialPath string, deps headless.Deps, policy ai.Policy) error {
 	cfgPath, themesDir, pathErr := config.DefaultPaths()
 
 	cfg := config.DefaultConfig()
@@ -108,6 +118,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		redraw.Request,
 	)
 	defer ctrl.Close()
+	ctrl.SetAIPolicy(policy)
 	ctrl.EnableBuildAnalysis()
 	ctrl.SetVSCodeEditors(config.DefaultVSCodeEditors())
 

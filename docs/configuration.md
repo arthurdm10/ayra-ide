@@ -285,7 +285,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
-| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. See [AI Explain](ai-explain.md). |
+| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. A `.ayra.json` that cannot be read or parsed also turns it off. See [AI Explain](ai-explain.md). |
 
 ### Testcase Layout
 

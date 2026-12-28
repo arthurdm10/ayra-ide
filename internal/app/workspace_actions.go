@@ -343,9 +343,12 @@ func (c *Controller) RefreshWorkspace() {
 			c.diskAsmFiles = diskFiles
 			c.diskRelPaths = diskPaths
 		}
-		if projErr == nil {
-			c.ws.SetProject(proj)
+		if projErr != nil { // keep the last settings, but not the permission to use AI
+			broken := proj
+			proj = c.ws.Project()
+			proj.DisableAI, proj.Unreadable = broken.DisableAI, broken.Unreadable
 		}
+		c.ws.SetProject(proj)
 		c.mu.Unlock()
 
 		var logLines []string

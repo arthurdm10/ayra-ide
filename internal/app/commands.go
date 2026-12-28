@@ -53,6 +53,7 @@ const (
 	CmdSettingsToggle          CommandID = "settings.toggle"
 	CmdGotoDefinition          CommandID = "nav.gotoDefinition"
 	CmdFindReferences          CommandID = "nav.findReferences"
+	CmdExplain                 CommandID = "ai.explain"
 	CmdFind                    CommandID = "edit.find"
 	CmdReplace                 CommandID = "edit.replace"
 	CmdWorkspaceSearch         CommandID = "search.workspace"
@@ -177,6 +178,7 @@ var commands = []Command{
 	{CmdImportVSCodeTheme, "Import VS Code Theme…", ""},
 	{CmdGotoDefinition, "Go to Definition", "F12"},
 	{CmdFindReferences, "Find References", "Shift+F12"},
+	{CmdExplain, "Explain with AI…", ""},
 	{CmdFind, "Find in File", "Ctrl+F"},
 	{CmdReplace, "Replace in File", "Ctrl+H"},
 	{CmdWorkspaceSearch, "Search in Workspace", "Ctrl+Shift+F"},

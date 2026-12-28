@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 )
@@ -33,6 +34,10 @@ const (
 	promptMaxRefs  = 24
 	promptMaxForms = 4
 )
+
+// promptMaxInsn bounds the bytes HoverAt gets for one instruction. It analyzes
+// all its text, so the whole source would make the prompt's cost quadratic.
+const promptMaxInsn = 256
 
 // Grounding is what the IDE knows about the code to explain.
 type Grounding struct {
@@ -83,11 +88,12 @@ func BuildPrompt(g Grounding) string {
 // never its DocURL or anything behind it.
 func promptReference(g Grounding) string {
 	var refs, seen []string
+	runes := []rune(g.Source)
 	for _, tok := range lang.TokenizeX86(g.Source, g.Assembler) {
 		if tok.Kind != lang.TokenMnemonic && tok.Kind != lang.TokenUnusualMnemonic {
 			continue
 		}
-		doc, ok := lang.HoverAt(g.Source, tok.Start, g.Syntax, g.Assembler, nil, nil)
+		doc, ok := lang.HoverAt(promptInsnText(runes[tok.Start:]), 0, g.Syntax, g.Assembler, nil, nil)
 		if !ok || slices.Contains(seen, doc.Title) {
 			continue
 		}
@@ -104,4 +110,15 @@ func promptReference(g Grounding) string {
 		}
 	}
 	return strings.Join(refs, "\n")
+}
+
+// promptInsnText returns the start of src up to the end of its line, at most
+// promptMaxInsn bytes: a mnemonic with the operands that can decide its meaning.
+func promptInsnText(src []rune) string {
+	text, _, _ := strings.Cut(string(src[:min(len(src), promptMaxInsn)]), "\n")
+	for len(text) > promptMaxInsn {
+		_, size := utf8.DecodeLastRuneInString(text)
+		text = text[:len(text)-size]
+	}
+	return text
 }
