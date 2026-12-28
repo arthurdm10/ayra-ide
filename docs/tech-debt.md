@@ -378,3 +378,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 11):** Claude Code and Codex run in an empty temporary directory with their tightest options. Agy is not offered: in a test on 2026-12-28 (agy 1.6.4) it read and created files without asking.
 - **Ceilings:** Codex can read files outside its directory, a CLI update can change what a flag does (tested with Claude Code 2.1.358 and codex-cli 0.180.0), and there is no model choice.
 - **Upgrade path:** an OS sandbox such as Landlock or `bwrap`, and an `ai.cli_model` key.
+
+## The API key stays readable in the IDE's starting environment
+
+- **Where:** `takeAIPolicy` in `cmd/ayra-ide/main.go`.
+- **What was done (Milestone 11):** the IDE reads `AYRA_AI_API_KEY` once and unsets it, so no program it starts inherits it.
+- **Ceilings:** on Linux, unsetting a variable does not change `/proc/<pid>/environ`, which a program of the same user can probably read. That includes the program being debugged.
+- **Upgrade path:** read the key from the desktop's secret service or a file only the user can read.

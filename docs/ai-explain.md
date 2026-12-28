@@ -50,7 +50,7 @@ read -rs AYRA_AI_API_KEY && export AYRA_AI_API_KEY
 ./ayra-ide
 ```
 
-The key is sent only to the endpoint. The IDE does not write it to `config.json` or show it, and does not pass it to Claude Code, Codex or the `--doctor` checks. The other programs the IDE starts, including the program you run or debug, inherit your environment and can read it.
+The key is sent only to the endpoint. The IDE does not write it to `config.json` or show it, and removes it from its environment at startup, so the programs it starts do not inherit it. A program running under your own user account can probably still find it in the IDE's `/proc/<pid>/environ`, so do not run code you distrust while a key is set.
 
 Endpoint rules:
 
