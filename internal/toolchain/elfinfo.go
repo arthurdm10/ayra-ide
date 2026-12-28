@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"debug/elf"
@@ -129,7 +130,8 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 		e.Funcs = ehFrameFuncs(f)
 	}
 	dynsyms, _ := f.DynamicSymbols() // damaged or absent: no imports
-	e.imports = gotImports(f, dynsyms)
+	dynamic := readDynamic(f)
+	e.imports = gotImports(f, dynamic)
 
 	undefined := dynsyms
 	if f.Type == elf.ET_REL {
@@ -145,9 +147,9 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 
 	e.Interp = interpreter(f)
 	e.BuildID = buildID(f)
-	flags, flags1, needed := dynamicInfo(f)
+	flags, flags1 := dynamic.tags[elf.DT_FLAGS], dynamic.tags[elf.DT_FLAGS_1]
 	e.PIE = f.Type == elf.ET_DYN && (e.Dynamic || flags1&uint64(elf.DF_1_PIE) != 0)
-	e.Needed = needed
+	e.Needed = dynamic.neededNames(f)
 	e.Hardening = hardening(f, flags, flags1)
 	_, defined := e.Lookup("__stack_chk_fail")
 	_, imported := slices.BinarySearch(e.Imports, "__stack_chk_fail")
@@ -215,56 +217,83 @@ func buildID(f *elf.File) string {
 	return ""
 }
 
-// dynamicInfo reads the dynamic segment, as the loader does, so that it works
-// without section headers: DT_FLAGS, DT_FLAGS_1 and the DT_NEEDED names.
-func dynamicInfo(f *elf.File) (flags, flags1 uint64, needed []string) {
+// fileWord reads an address-sized field of f, which b must hold.
+func fileWord(f *elf.File, b []byte) uint64 {
+	if f.Class == elf.ELFCLASS64 {
+		return f.ByteOrder.Uint64(b)
+	}
+	return uint64(f.ByteOrder.Uint32(b))
+}
+
+func wordSize(f *elf.File) int {
+	if f.Class == elf.ELFCLASS64 {
+		return 8
+	}
+	return 4
+}
+
+// dynamicInfo is the dynamic segment, read as the loader reads it, so that it
+// works without section headers. The zero value is a static file's.
+type dynamicInfo struct {
+	tags   map[elf.DynTag]uint64 // the last value of each tag
+	needed []uint64              // DT_NEEDED string offsets, in the file's order
+}
+
+func readDynamic(f *elf.File) dynamicInfo {
+	d := dynamicInfo{tags: map[elf.DynTag]uint64{}}
 	i := slices.IndexFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_DYNAMIC })
 	if i < 0 {
-		return 0, 0, nil
+		return d
 	}
-	word := 4
-	if f.Class == elf.ELFCLASS64 {
-		word = 8
-	}
-	read := func(b []byte) uint64 {
-		if word == 8 {
-			return f.ByteOrder.Uint64(b)
-		}
-		return uint64(f.ByteOrder.Uint32(b))
-	}
-	var names []uint64
-	var strtab, strsz uint64
+	word := wordSize(f)
 	for data := progData(f.Progs[i], 0, dynamicMax); len(data) >= 2*word; data = data[2*word:] {
-		tag, val := elf.DynTag(read(data)), read(data[word:])
+		tag, val := elf.DynTag(fileWord(f, data)), fileWord(f, data[word:])
 		if tag == elf.DT_NULL {
 			break
 		}
-		switch tag {
-		case elf.DT_NEEDED:
-			names = append(names, val)
-		case elf.DT_STRTAB:
-			strtab = val
-		case elf.DT_STRSZ:
-			strsz = val
-		case elf.DT_FLAGS:
-			flags = val
-		case elf.DT_FLAGS_1:
-			flags1 = val
+		d.tags[tag] = val
+		if tag == elf.DT_NEEDED && len(d.needed) < neededMax {
+			d.needed = append(d.needed, val)
 		}
 	}
+	return d
+}
+
+// segmentAt reads the file's bytes from address addr to the end of its
+// segment. It is empty when no segment has contents there, and for address 0,
+// which stands for a missing dynamic entry: the ELF header is there, no table.
+func segmentAt(f *elf.File, addr uint64) *io.SectionReader {
 	for _, p := range f.Progs {
-		if len(names) == 0 || p.Type != elf.PT_LOAD || strtab < p.Vaddr || strtab-p.Vaddr >= p.Filesz {
-			continue
+		if addr != 0 && p.Type == elf.PT_LOAD && addr >= p.Vaddr && addr-p.Vaddr < p.Filesz {
+			off := addr - p.Vaddr
+			return io.NewSectionReader(p, int64(off), int64(p.Filesz-off))
 		}
-		table := progData(p, strtab-p.Vaddr, min(strsz, stringsMaxRead))
-		for _, off := range names[:min(len(names), neededMax)] {
-			if off < uint64(len(table)) {
-				needed = append(needed, cString(table[off:]))
-			}
-		}
-		break
 	}
-	return flags, flags1, needed
+	return io.NewSectionReader(bytes.NewReader(nil), 0, 0)
+}
+
+// loaded reads up to size bytes at addr; a damaged file gives what is there.
+func loaded(f *elf.File, addr, size uint64) []byte {
+	data, _ := io.ReadAll(io.LimitReader(segmentAt(f, addr), int64(size)))
+	return data
+}
+
+// strings is the dynamic string table, cut at stringsMaxRead.
+func (d dynamicInfo) strings(f *elf.File) []byte {
+	return loaded(f, d.tags[elf.DT_STRTAB], min(d.tags[elf.DT_STRSZ], stringsMaxRead))
+}
+
+func (d dynamicInfo) neededNames(f *elf.File) (names []string) {
+	if len(d.needed) == 0 {
+		return nil
+	}
+	table := d.strings(f)
+	for _, off := range d.needed {
+		if off < uint64(len(table)) {
+			names = append(names, cString(table[off:]))
+		}
+	}
+	return names
 }
 
 // hardening fills everything but Canary, which depends on symbols.
@@ -410,64 +439,77 @@ func (e *ELFInfo) FuncRange(addr uint64) (ELFRange, bool) {
 }
 
 // ImportAt returns the imported symbol bound to a GOT slot, without its version.
-// It is false for any other address and for files without section headers.
+// It is false for any other address.
 func (e *ELFInfo) ImportAt(slot uint64) (string, bool) {
 	name, ok := e.imports[slot]
 	return name, ok
 }
 
-// gotImports reads the GLOB_DAT and JMP_SLOT relocations against .dynsym, up to
-// relocMax bytes of them: a hostile file can declare thousands of sections over
-// the same data.
-func gotImports(f *elf.File, syms []elf.Symbol) map[uint64]string {
+// gotImports names the GOT slots of the GLOB_DAT and JMP_SLOT relocations the
+// loader would apply. It reads at most relocMax bytes of relocations, one at a
+// time, and names at most slotsMax slots with importNamesMax bytes of names.
+func gotImports(f *elf.File, d dynamicInfo) map[uint64]string {
 	// Both types are 6 and 7 on x86-64 and i386.
 	if f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_386 {
 		return nil
 	}
-	if len(syms) == 0 {
-		return nil
+	word, symSize := wordSize(f), int64(elf.Sym32Size)
+	if word == 8 {
+		symSize = elf.Sym64Size
 	}
 	imports := map[uint64]string{}
-	clean := map[uint64]string{} // many slots can name one symbol: copy it once
-	left := uint64(relocMax)
-	for _, s := range f.Sections {
-		if s.Type != elf.SHT_RELA && s.Type != elf.SHT_REL || //nolint:misspell // ELF's "relocation with addend"
-			int(s.Link) >= len(f.Sections) || f.Sections[s.Link].Type != elf.SHT_DYNSYM {
+	names := map[uint64]string{} // many slots can name one symbol: read it once
+	symbols, table := segmentAt(f, d.tags[elf.DT_SYMTAB]), d.strings(f)
+	left, nameLeft := uint64(relocMax), importNamesMax
+	for _, t := range []struct {
+		addr, size elf.DynTag
+		addend     bool
+	}{
+		{elf.DT_RELA, elf.DT_RELASZ, true}, //nolint:misspell // ELF's "relocation with addend"
+		{elf.DT_REL, elf.DT_RELSZ, false},
+		{elf.DT_JMPREL, elf.DT_PLTRELSZ, d.tags[elf.DT_PLTREL] == uint64(elf.DT_RELA)}, //nolint:misspell // as above
+	} {
+		if d.tags[t.size] == 0 {
 			continue
 		}
-		if s.Size > left {
-			continue
-		}
-		left -= s.Size
-		data, err := s.Data()
-		if err != nil {
-			continue
-		}
-		word := 4
-		if f.Class == elf.ELFCLASS64 {
-			word = 8
-		}
+		n := min(d.tags[t.size], left)
+		left -= n
+		r := bufio.NewReaderSize(io.LimitReader(segmentAt(f, d.tags[t.addr]), int64(n)), 64<<10)
 		size := 2 * word
-		if s.Type == elf.SHT_RELA { //nolint:misspell // as above
+		if t.addend {
 			size += word
 		}
-		for ; len(data) >= size; data = data[size:] {
-			var slot, sym, typ uint64
-			if word == 8 {
-				info := f.ByteOrder.Uint64(data[8:])
-				slot, sym, typ = f.ByteOrder.Uint64(data), info>>32, info&0xffffffff
-			} else {
-				info := f.ByteOrder.Uint32(data[4:])
-				slot, sym, typ = uint64(f.ByteOrder.Uint32(data)), uint64(info>>8), uint64(info&0xff)
+		var record [24]byte
+		for len(imports) < slotsMax {
+			if _, err := io.ReadFull(r, record[:size]); err != nil {
+				break // the end, or a file cut short
 			}
-			// DynamicSymbols omits the null symbol at index 0.
-			if (typ == uint64(elf.R_X86_64_GLOB_DAT) || typ == uint64(elf.R_X86_64_JMP_SLOT)) &&
-				sym > 0 && sym <= uint64(len(syms)) {
-				name, ok := clean[sym]
-				if !ok {
-					name = sanitize(syms[sym-1].Name)
-					clean[sym] = name
+			slot, info := fileWord(f, record[:]), fileWord(f, record[word:])
+			sym, typ := info>>32, info&0xffffffff
+			if word == 4 {
+				sym, typ = info>>8, info&0xff
+			}
+			if typ != uint64(elf.R_X86_64_GLOB_DAT) && typ != uint64(elf.R_X86_64_JMP_SLOT) || sym == 0 {
+				continue
+			}
+			name, ok := names[sym]
+			if !ok {
+				var b [4]byte // st_name comes first in both classes
+				if _, err := symbols.ReadAt(b[:], int64(sym)*symSize); err != nil {
+					continue
 				}
+				off := uint64(f.ByteOrder.Uint32(b[:]))
+				if off >= uint64(len(table)) {
+					continue
+				}
+				raw, _, _ := bytes.Cut(table[off:], []byte{0})
+				if nameLeft -= len(raw); nameLeft < 0 {
+					return imports
+				}
+				name = sanitize(string(raw))
+				names[sym] = name
+			}
+			if name != "" {
 				imports[slot] = name
 			}
 		}
@@ -484,8 +526,10 @@ const (
 	noteMax        = 1 << 20
 	neededMax      = 1000
 
-	ehFrameMax = 16 << 20
-	relocMax   = 16 << 20 // all relocation sections together
+	ehFrameMax     = 16 << 20
+	relocMax       = 128 << 20 // all dynamic relocations together, of which most name nothing
+	slotsMax       = 1 << 20
+	importNamesMax = 16 << 20
 	// ehPCRel32 is DW_EH_PE_pcrel|DW_EH_PE_sdata4, what GNU as and gcc write.
 	ehPCRel32 = 0x1b
 )

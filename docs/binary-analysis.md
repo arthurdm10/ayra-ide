@@ -40,7 +40,7 @@ A program you built here from assembly normally shows `Stack canary: off`: canar
 
 The listing shows the first 32 bytes of a referenced string as `; "text"`.
 
-At most 10,000 strings are kept, from the first 16 MiB of data, each cut at 256 bytes. A file without section headers has no symbols, imports or strings to list.
+At most 10,000 strings are kept, from the first 16 MiB of data, each cut at 256 bytes. A file without section headers has no symbols, imports or strings to list; calls through its GOT are still named, from the dynamic segment.
 
 ## References and search
 

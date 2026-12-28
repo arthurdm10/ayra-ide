@@ -6,6 +6,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,12 +141,7 @@ func TestELFSymbolBinding(t *testing.T) {
 // The loader needs no section headers, and neither does telling a static PIE.
 func TestELFInfoStaticPIEWithoutSections(t *testing.T) {
 	exe := buildExe(t, elfSrc, "-pie", "--no-dynamic-linker")
-	b, err := os.ReadFile(exe)
-	require.NoError(t, err)
-	clear(b[0x28:0x30]) // e_shoff
-	clear(b[0x3c:0x40]) // e_shnum, e_shstrndx
-	require.NoError(t, os.WriteFile(exe+".bare", b, 0o600))
-	e := readELF(t, exe+".bare")
+	e := readELF(t, patchELF(t, exe, dropSectionHeaders))
 	assert.True(t, e.PIE, "pie=%v dynamic=%v sections=%d", e.PIE, e.Dynamic, len(e.Sections))
 	assert.False(t, e.Dynamic, "pie=%v dynamic=%v sections=%d", e.PIE, e.Dynamic, len(e.Sections))
 	assert.Empty(t, e.Sections, "pie=%v dynamic=%v sections=%d", e.PIE, e.Dynamic, len(e.Sections))
@@ -198,69 +194,120 @@ func TestELFInfoFuncRangesPersonality(t *testing.T) {
 	require.True(t, slices.Equal(e.Funcs, want), "funcs = %+v, want %+v", e.Funcs, want)
 }
 
-func TestELFInfoImportAt(t *testing.T) {
+// importExe is an executable that calls ext through its GOT slot at slot.
+func importExe(t *testing.T) (exe string, slot uint64) {
+	t.Helper()
 	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
-	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
+	exe = buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
 		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
 	call := firstCall(t, disasm(t, exe, DisasmOptions{}))
 	require.True(t, call.HasRef, "call has no slot: %+v", call)
-	e := readELF(t, exe)
-	name, ok := e.ImportAt(call.Ref)
-	assert.True(t, ok, "ImportAt(%#x) = %q, %v", call.Ref, name, ok)
-	assert.Equal(t, "ext", name, "ImportAt(%#x) = %q, %v", call.Ref, name, ok)
-	name, ok = e.ImportAt(call.Ref + 1)
-	assert.False(t, ok, "ImportAt off slot = %q", name)
+	return exe, call.Ref
 }
 
-// A relocation section past the read budget is skipped, however valid: thousands
-// of headers can point at the same bytes, and compressed ones expand.
+// setDynamic changes the value of a tag in the dynamic segment of an ELF64 file.
+func setDynamic(t *testing.T, path string, tag elf.DynTag, value uint64) string {
+	t.Helper()
+	f, err := elf.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	i := slices.IndexFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_DYNAMIC })
+	require.GreaterOrEqual(t, i, 0, "no dynamic segment")
+	found := false
+	out := patchELF(t, path, func(b []byte) {
+		for d := b[f.Progs[i].Off:][:f.Progs[i].Filesz]; len(d) >= 16; d = d[16:] {
+			if elf.DynTag(binary.LittleEndian.Uint64(d)) == tag {
+				binary.LittleEndian.PutUint64(d[8:], value)
+				found = true
+			}
+		}
+	})
+	require.True(t, found, "no %v", tag)
+	return out
+}
+
+func dropSectionHeaders(b []byte) {
+	clear(b[0x28:0x30]) // e_shoff
+	clear(b[0x3c:0x40]) // e_shnum, e_shstrndx
+}
+
+func TestELFInfoImportAt(t *testing.T) {
+	exe, slot := importExe(t)
+	for name, path := range map[string]string{"sections": exe, "no sections": patchELF(t, exe, dropSectionHeaders)} {
+		e := readELF(t, path)
+		got, ok := e.ImportAt(slot)
+		assert.True(t, ok, "%s: ImportAt(%#x) = %q", name, slot, got)
+		assert.Equal(t, "ext", got, "%s: ImportAt(%#x)", name, slot)
+		got, ok = e.ImportAt(slot + 1)
+		assert.False(t, ok, "%s: ImportAt off slot = %q", name, got)
+	}
+}
+
+// i386 relocations have no addend, and their PLT slots are in DT_JMPREL.
+func TestELFInfoImportAtI386(t *testing.T) {
+	build := func(src string, ld ...string) string {
+		dir := t.TempDir()
+		asm, obj, out := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+		require.NoError(t, os.WriteFile(asm, []byte(src), 0o600))
+		for _, args := range [][]string{{"as", "--32", asm, "-o", obj}, append([]string{"ld", "-m", "elf_i386", obj, "-o", out}, ld...)} {
+			msg, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+			require.NoError(t, err, "%s: %s", args[0], msg)
+		}
+		return out
+	}
+	lib := build(".globl got, plt\n.type got,@function\n.type plt,@function\ngot: ret\nplt: ret\n", "-shared")
+	exe := build(".globl _start\n_start:\n\tcall *got@GOT(%ebx)\n\tcall plt@PLT\n", "-pie", "-z", "lazy", lib)
+	for name, path := range map[string]string{"sections": exe, "no sections": patchELF(t, exe, func(b []byte) {
+		clear(b[0x20:0x24]) // e_shoff
+		clear(b[0x30:0x34]) // e_shnum, e_shstrndx
+	})} {
+		e := readELF(t, path)
+		assert.Equal(t, 32, e.Class, name)
+		assert.ElementsMatch(t, []string{"got", "plt"}, slices.Collect(maps.Values(e.imports)), name)
+	}
+}
+
+func TestELFInfoImportAtMalformed(t *testing.T) {
+	exe, slot := importExe(t)
+	for _, tag := range []elf.DynTag{elf.DT_RELA, elf.DT_RELASZ, elf.DT_SYMTAB, elf.DT_STRTAB, elf.DT_STRSZ} { //nolint:misspell // ELF name
+		for _, value := range []uint64{0, 1, 0x7fffffffffffffff, 0xffffffffffffffff} {
+			e := readELF(t, setDynamic(t, exe, tag, value)) // must not panic
+			// An oversized length is cut to what the segment holds.
+			if value > 1 && (tag == elf.DT_RELASZ || tag == elf.DT_STRSZ) { //nolint:misspell // ELF name
+				got, _ := e.ImportAt(slot)
+				assert.Equal(t, "ext", got, "%v = %#x", tag, value)
+			} else if value != 1 { // address 1 holds bytes, which may read as anything
+				assert.Empty(t, e.imports, "%v = %#x", tag, value)
+			}
+		}
+	}
+}
+
+// A sparse file can back a segment of any size, so the declared sizes alone do
+// not bound what is read.
 func TestELFInfoImportAtBounded(t *testing.T) {
-	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
-	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
-		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
-	f, err := elf.Open(exe)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Type == elf.SHT_RELA }) //nolint:misspell // ELF name
-	require.GreaterOrEqual(t, i, 0, "no relocation section")
-	b, err := os.ReadFile(exe)
-	require.NoError(t, err)
-	// Grow the section, and the file under it, so that it still reads cleanly.
-	header := binary.LittleEndian.Uint64(b[0x28:]) + uint64(i)*64
-	binary.LittleEndian.PutUint64(b[header+0x20:], relocMax+f.Sections[i].Size)
-	big := exe + ".big"
-	require.NoError(t, os.WriteFile(big, append(b, make([]byte, relocMax+f.Sections[i].Size)...), 0o644))
-	assert.Empty(t, readELF(t, big).imports)
-}
-
-// debug/elf takes the size of a .zdebug* section from its ZLIB header inside
-// Data, after the budget check, so such a relocation section is not read at all.
-func TestELFInfoImportAtZdebug(t *testing.T) {
-	lib := buildExe(t, ".globl ext\n.type ext,@function\n.text\next:\n\tret\n", "-shared")
-	exe := buildExe(t, ".intel_syntax noprefix\n.globl _start\n.text\n_start:\n\tcall qword ptr [rip+ext@GOTPCREL]\n\tret\n",
-		"-pie", "-s", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", lib)
-	f, err := elf.Open(exe)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-	i := slices.IndexFunc(f.Sections, func(s *elf.Section) bool { return s.Name == ".rela.dyn" })
-	require.GreaterOrEqual(t, i, 0, "no .rela.dyn")
-	data, err := f.Sections[i].Data()
-	require.NoError(t, err)
-	// The same relocations, compressed, so that reading them would still work.
-	z := bytes.NewBuffer(binary.BigEndian.AppendUint64([]byte("ZLIB"), uint64(len(data))))
-	w := zlib.NewWriter(z)
-	_, err = w.Write(data)
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-	b, err := os.ReadFile(exe)
-	require.NoError(t, err)
-	header := binary.LittleEndian.Uint64(b[0x28:]) + uint64(i)*64
-	binary.LittleEndian.PutUint64(b[header+0x18:], uint64(len(b))) // sh_offset
-	binary.LittleEndian.PutUint64(b[header+0x20:], uint64(z.Len()))
-	b = bytes.Replace(b, []byte(".rela.dyn\x00"), []byte(".zdebug.x\x00"), 1)
-	packed := exe + ".zdebug"
-	require.NoError(t, os.WriteFile(packed, append(b, z.Bytes()...), 0o644))
-	assert.Empty(t, readELF(t, packed).imports)
+	exe, _ := importExe(t)
+	exe = setDynamic(t, exe, elf.DT_RELASZ, 1<<40) //nolint:misspell // ELF name
+	exe = setDynamic(t, exe, elf.DT_STRSZ, 1<<40)
+	big := patchELF(t, exe, func(b []byte) {
+		dropSectionHeaders(b)
+		// The first program header is grown to cover the file, sparse tail included.
+		for h := b[binary.LittleEndian.Uint64(b[0x20:]):]; ; h = h[56:] {
+			if elf.ProgType(binary.LittleEndian.Uint32(h)) == elf.PT_LOAD {
+				binary.LittleEndian.PutUint64(h[0x20:], 1<<30)
+				binary.LittleEndian.PutUint64(h[0x28:], 1<<30)
+				break
+			}
+		}
+	})
+	require.NoError(t, os.Truncate(big, 1<<30))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	readELF(t, big)
+	runtime.ReadMemStats(&after)
+	// io.ReadAll grows its buffer, so each 16 MiB read allocates several times that.
+	got := (after.TotalAlloc - before.TotalAlloc) >> 20
+	assert.LessOrEqual(t, got, uint64(256), "allocated %d MiB", got)
 }
 
 // compressSection returns a copy of exe whose section name is marked compressed
