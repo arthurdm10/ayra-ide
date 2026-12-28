@@ -233,11 +233,12 @@ func (e *includeExpander) find(target string) (string, fs.FileInfo) {
 // escapes that both Clang and the debugger read back.
 func markable(path string) bool { return !strings.ContainsAny(path, "\"\\\r\n") }
 
-// extraIncludeDirs returns the include directories that flags, extra arguments
-// for the assembler, name, as absolute paths in the order Clang searches them:
-// its own options first, then those passed on with -Wa or -Xassembler. Relative
+// ExtraIncludeDirs returns the include directories that flags, extra arguments
+// for the assembler kind, name, as absolute paths in the order it searches
+// them. A build searches them after BuildRequest.IncludePaths. Clang takes its
+// own options first, then those passed on with -Wa or -Xassembler. Relative
 // ones are taken from base, or from the current directory when that is "".
-func extraIncludeDirs(flags []string, base string) []string {
+func ExtraIncludeDirs(kind Kind, flags []string, base string) []string {
 	var driver, assembler []string
 	for i := 0; i < len(flags); i++ {
 		switch flag := flags[i]; {
@@ -255,11 +256,15 @@ func extraIncludeDirs(flags []string, base string) []string {
 	var dirs []string
 	for _, group := range [][]string{driver, assembler} {
 		for i := 0; i < len(group); i++ {
-			dir, found := strings.CutPrefix(group[i], "--include-directory=")
-			if !found {
-				dir, found = strings.CutPrefix(group[i], "-I")
+			flag := group[i]
+			if rest, ok := strings.CutPrefix(flag, "-i"); ok && kind == KindNASM {
+				flag = "-I" + rest // its other spelling
 			}
-			if group[i] == "-I" || group[i] == "--include-directory" {
+			dir, found := strings.CutPrefix(flag, "--include-directory=")
+			if !found {
+				dir, found = strings.CutPrefix(flag, "-I")
+			}
+			if flag == "-I" || flag == "--include-directory" {
 				i++
 				if i == len(group) {
 					break

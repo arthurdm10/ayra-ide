@@ -282,9 +282,11 @@ func TestExtraIncludeDirs(t *testing.T) {
 			}
 			want = append(want, dir)
 		}
-		got := extraIncludeDirs(strings.Fields(tt.args), "")
-		assert.True(t, slices.Equal(got, want), "extraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
+		got := ExtraIncludeDirs(KindClang, strings.Fields(tt.args), "")
+		assert.True(t, slices.Equal(got, want), "ExtraIncludeDirs(%q) = %q, want %q", tt.args, got, want)
 	}
+	assert.Equal(t, []string{"/a", "/r/b", "/r/c"}, ExtraIncludeDirs(KindNASM, []string{"-i/a", "-i", "b", "-Ic/"}, "/r"))
+	assert.Empty(t, ExtraIncludeDirs(KindGAS, []string{"-i/a"}, "/r"), "only NASM has -i")
 }
 
 func TestRelocateClangLog(t *testing.T) {

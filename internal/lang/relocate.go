@@ -29,13 +29,14 @@ type SkippedInclude struct {
 // between quotes, or main sources that share the line need different ones.
 //
 // files holds the sources by workspace path and includeDirs the include_paths of
-// the project, both as they were before the move. before and after report whether
+// the project, both as they were before the move. flagDirs are the folders that
+// extra_asm_flags add; a move does not change those. before and after report whether
 // a path was a file then and is one now; they are asked about paths outside the
-// workspace too, which start with "..". Targets are looked up the way a build does it: in the folder of the main
-// source, whichever file holds the directive, then in the root, then in
-// includeDirs. All assemblers look for incbin files the same way. Those are never
+// workspace too, which start with "..". Targets are looked up the way a build
+// does it: in the folder of the main source, whichever file holds the
+// directive, then in the root, in includeDirs and in flagDirs. All assemblers look for incbin files the same way. Those are never
 // read as sources.
-func RelocateIncludes(files map[string]string, includeDirs []string, assembler string, before, after func(string) bool, moved func(string) string) (map[string]map[string]string, []SkippedInclude) {
+func RelocateIncludes(files map[string]string, includeDirs, flagDirs []string, assembler string, before, after func(string) bool, moved func(string) string) (map[string]map[string]string, []SkippedInclude) {
 	r := relocation{
 		includes: make(map[string][]IncludeRef, len(files)),
 		incbins:  make(map[string][]IncludeRef),
@@ -56,7 +57,7 @@ func RelocateIncludes(files map[string]string, includeDirs []string, assembler s
 	// left for files that only include each other.
 	sources := slices.Sorted(maps.Keys(all))
 	walk := func(main string, visit func(dirs []string, id, target, found string)) {
-		dirs := buildSearchDirs(main, includeDirs)
+		dirs := append(buildSearchDirs(main, includeDirs), flagDirs...)
 		r.walk(dirs, main, make(map[string]bool), visit)
 	}
 	included := make(map[string]bool)
@@ -79,6 +80,7 @@ func RelocateIncludes(files map[string]string, includeDirs []string, assembler s
 			for _, dir := range includeDirs {
 				newDirs = append(newDirs, moved(path.Clean(dir)))
 			}
+			newDirs = append(newDirs, flagDirs...)
 			walk(main, func(dirs []string, id, target, found string) {
 				d := directive{id, target}
 				// An included file is no main source where one reaches the line.
