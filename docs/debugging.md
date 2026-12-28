@@ -39,7 +39,7 @@ Renaming or moving a source file in the Explorer does not end the session: its b
 
 A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. On a label or a comment, the next instruction is traced. If no debug session is open, the program is built and run. If one is open, press Continue.
 
-Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, up to 1,000,000, and the **Hit** column still counts them. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
+Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, up to 1,000,000, and the **Hit** column still counts them. **Only if** takes a GDB expression such as `$rcx < 10` (registers need the `$`) and leaves out the passes where it is false, for example all but the last ones of a long loop; Skip and Hit then count only the passes where it is true. A pass where it cannot be read adds a row, and the Console says why. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
 
 ### Columns
 
@@ -63,7 +63,7 @@ A label needs brackets: `[counter]` is the value stored there. A local label suc
 - A pass is not listed when the program is already paused on the line or starts there.
 - Going backward with `←Step`, `←Next` or `←Cont`, or with a reverse command typed in the GDB console, adds no rows. Going forward again adds the passes again.
 - A trace slows a loop to roughly 10,000 passes per second.
-- After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** to see later passes.
+- After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** or set **Only if** to see later passes.
 - If an address cannot be read, that cell says `unreadable` and the program pauses there.
 - If a column cannot be evaluated, for example because it names something the program does not have, the program pauses once, the tab shows the reason, and the trace is off until the next session.
 - A breakpoint on the program's first instruction still stops it; press Continue to go on.

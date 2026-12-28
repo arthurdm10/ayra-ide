@@ -26,6 +26,7 @@ func (s *Shell) openTrace(gtx layout.Context, snap app.StateSnapshot) {
 	s.traceDoc, s.traceLine, s.traceErr = s.loadedTabID, line0+1, ""
 	if spec := snap.Trace.Spec; snap.Trace.ID != 0 && spec.DocID == s.traceDoc && spec.Line == s.traceLine {
 		s.traceCols.SetText(spec.Columns)
+		s.traceCond.SetText(spec.Condition)
 		s.traceSkip.SetText("")
 		if spec.Skip > 0 {
 			s.traceSkip.SetText(strconv.Itoa(spec.Skip))
@@ -59,7 +60,9 @@ func (s *Shell) setTrace(snap app.StateSnapshot) {
 	// The field takes digits only. A number too large for an int becomes the
 	// largest one, which TraceLine refuses.
 	skip, _ := strconv.Atoi(s.traceSkip.Text())
-	err := s.ctrl.TraceLine(s.editor.Text(), s.loadedTabID, app.TraceSpec{DocID: docID, Line: line, Columns: s.traceCols.Text(), Skip: skip})
+	err := s.ctrl.TraceLine(s.editor.Text(), s.loadedTabID, app.TraceSpec{
+		DocID: docID, Line: line, Columns: s.traceCols.Text(), Condition: s.traceCond.Text(), Skip: skip,
+	})
 	if err != nil {
 		s.traceErr = err.Error()
 		return
@@ -82,7 +85,9 @@ func (s *Shell) traceStatus(snap app.StateSnapshot) string {
 	}
 	switch n := len(t.Rows); {
 	case t.Full:
-		return fmt.Sprintf("%sFirst %d rows. Raise Skip to see later ones.", where, n)
+		return fmt.Sprintf("%sFirst %d rows. Raise Skip or set a condition to see later ones.", where, n)
+	case n == 0 && t.Spec.Condition != "":
+		return where + "No rows yet. A row is added each time the line is reached and the condition is true."
 	case n == 0:
 		return where + "No rows yet. A row is added each time the line is reached."
 	case n == 1:
@@ -92,12 +97,12 @@ func (s *Shell) traceStatus(snap app.StateSnapshot) string {
 	}
 }
 
-// layoutTrace renders the Trace tab: the traced line, the column and skip
-// fields, and one table row per pass over the line, oldest first.
+// layoutTrace renders the Trace tab: the traced line, the column, skip and
+// condition fields, and one table row per pass over the line, oldest first.
 func (s *Shell) layoutTrace(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	submit := s.btnTraceSet.Clicked(gtx)
-	for _, ed := range [...]*widget.Editor{&s.traceCols, &s.traceSkip} {
+	for _, ed := range [...]*widget.Editor{&s.traceCols, &s.traceSkip, &s.traceCond} {
 		for {
 			ev, ok := ed.Update(gtx)
 			if !ok {
@@ -166,6 +171,21 @@ func (s *Shell) layoutTrace(gtx layout.Context, snap app.StateSnapshot) layout.D
 					gap,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.CompactButton(gtx, s.th, config.SectionStack, &s.btnTraceFormat, snap.RegisterFormat.String(), p.Accent, false)
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionStack, font.Normal, "Only if")
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}),
+					gap,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return components.TextField(gtx, s.th, config.SectionStack, &s.traceCond, "every pass, or a condition such as $rcx < 10")
 					}),
 				)
 			})

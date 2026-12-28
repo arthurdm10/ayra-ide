@@ -344,6 +344,7 @@ func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []d
 			continue
 		}
 		msg, dropped := e.Error(), false
+		c.refuseTraceLocked(msg, slices.Concat(user, ann))
 		for _, bp := range ann {
 			// The ": " keeps line 4 from matching line 40.
 			reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", bp.File, bp.Line))

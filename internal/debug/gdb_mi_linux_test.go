@@ -3109,6 +3109,32 @@ func TestGDBEngineTrace(t *testing.T) {
 		wantHits(t, hits, []uint64{1, 5})
 	})
 
+	t.Run("condition", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint {
+			bp := traceBP(f, 8, rcx, rax)
+			bp.Condition, bp.IgnoreCount = "$rcx < 3", 1 // only passes that meet it are skipped
+			return []Breakpoint{bp}
+		})
+		cont(t, eng)
+		hits, _, stop := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{1, 5})
+		assert.Nil(t, stop)
+	})
+
+	// A pass whose condition cannot be read is not lost: it adds a row.
+	t.Run("unreadable condition", func(t *testing.T) {
+		eng, ch, _ := launch(t, func(f string) []Breakpoint {
+			bp := traceBP(f, 8, rcx)
+			bp.Condition = "*(int*)0 == 1"
+			return []Breakpoint{bp}
+		})
+		cont(t, eng)
+		hits, out, stop := traceUntil(t, ch)
+		wantHits(t, hits, []uint64{3}, []uint64{2}, []uint64{1})
+		assert.Nil(t, stop)
+		assert.Contains(t, out, "Cannot access memory")
+	})
+
 	for _, first := range []string{"breakpoint first", "trace first"} {
 		t.Run(first, func(t *testing.T) {
 			eng, ch, file := launch(t, func(string) []Breakpoint { return nil })

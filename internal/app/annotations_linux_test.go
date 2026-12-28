@@ -93,3 +93,26 @@ func TestGDBAssertInIncludedFile(t *testing.T) {
 	waitUntil(t, 5*time.Second, "the included file in front", func() bool { return c.Snapshot().ActiveTabID == "lib.inc" })
 	assert.Len(t, logsWith(c, "[assert] FAILED lib.inc line 2: $eax == 2"), 1, "logs %v", c.Snapshot().Logs)
 }
+
+// A register without its $ is the likely mistake in a trace's condition. The
+// table says so instead of staying empty.
+func TestGDBTraceConditionIsRefused(t *testing.T) {
+	const src = ".global _start\n_start:\n    mov $3, %ecx\nagain:\n    nop\n    loop again\n    mov $60, %eax\n    syscall\n"
+	c := gdbAnnotationController(t)
+	id := activeTab(c)
+	c.UpdateTabContent(id, src)
+	trace := func(cond string) {
+		t.Helper()
+		require.NoError(t, c.TraceLine(src, id, TraceSpec{DocID: id, Line: 5, Columns: "rcx", Condition: cond}))
+	}
+	trace("rcx < 3")
+	waitUntil(t, 20*time.Second, "the refusal", func() bool { return c.Snapshot().Trace.Err != "" })
+	assert.Contains(t, c.Snapshot().Trace.Err, `No symbol "rcx" in current context`)
+	c.StopDebug()
+	waitUntil(t, 5*time.Second, "idle", func() bool { return !c.Snapshot().Busy })
+
+	trace("$rcx < 3")
+	waitUntil(t, 20*time.Second, "two rows", func() bool { return len(c.Snapshot().Trace.Rows) == 2 })
+	assert.Equal(t, []TraceRow{{Hit: 1, Values: []uint64{2}}, {Hit: 2, Values: []uint64{1}}}, c.Snapshot().Trace.Rows)
+	assert.Empty(t, c.Snapshot().Trace.Err)
+}

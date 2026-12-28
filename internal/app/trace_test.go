@@ -250,6 +250,8 @@ func TestTraceLineRejects(t *testing.T) {
 	}{
 		"bare label":     {TraceSpec{DocID: id, Line: 6, Columns: "counter"}, "[counter]"},
 		"negative skip":  {TraceSpec{DocID: id, Line: 6, Columns: "rax", Skip: -1}, "skip"},
+		"assignment":     {TraceSpec{DocID: id, Line: 6, Columns: "rax", Condition: "$rcx = 1"}, "=="},
+		"open bracket":   {TraceSpec{DocID: id, Line: 6, Columns: "rax", Condition: "($rcx < 1"}, "condition"},
 		"no instruction": {TraceSpec{DocID: id, Line: 50, Columns: "rax"}, "no instruction"},
 		"closed tab":     {TraceSpec{DocID: "gone.s", Line: 6, Columns: "rax"}, "not open"},
 		"too long":       {TraceSpec{DocID: id, Line: 6, Columns: "$" + strings.Repeat("a", 250) + strings.Repeat(",$"+strings.Repeat("a", 250), 4)}, "too long"},
@@ -262,6 +264,35 @@ func TestTraceLineRejects(t *testing.T) {
 	got := ctrl.Snapshot().Trace
 	assert.Equal(t, want.ID, got.ID, "trace changed")
 	assert.Equal(t, want.Spec, got.Spec, "trace changed")
+}
+
+func TestTraceCondition(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newThroughController(t, dbg)
+	id := ctrl.Snapshot().ActiveTabID
+	require.NoError(t, ctrl.TraceLine(throughSrc, id, TraceSpec{DocID: id, Line: 6, Columns: "rcx", Condition: " $rcx < 3 "}))
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	got := traceBPs(dbg.getLastSpec().Breakpoints)
+	require.Len(t, got, 1)
+	assert.Equal(t, "$rcx < 3", got[0].Condition)
+}
+
+func TestTraceRefusedByTheDebugger(t *testing.T) {
+	trace := debug.Breakpoint{File: "a.s", Line: 4, TraceID: 1}
+	for name, tc := range map[string]struct {
+		msg  string
+		bps  []debug.Breakpoint
+		want string
+	}{
+		"its line":      {`a.s:4: No symbol "rcx" in current context.`, []debug.Breakpoint{trace, {File: "a.s", Line: 5}}, `the trace is off: No symbol "rcx" in current context.`},
+		"another line":  {"a.s:40: no", []debug.Breakpoint{trace}, ""},
+		"a shared line": {"a.s:4: no", []debug.Breakpoint{{File: "a.s", Line: 4}, trace}, ""},
+		"an old trace":  {"a.s:4: no", []debug.Breakpoint{{File: "a.s", Line: 4, TraceID: 9}}, ""},
+	} {
+		c := &Controller{trace: TraceState{ID: 1}}
+		c.refuseTraceLocked(tc.msg, tc.bps)
+		assert.Equal(t, tc.want, c.trace.Err, name)
+	}
 }
 
 func TestClearTrace(t *testing.T) {
