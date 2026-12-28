@@ -225,7 +225,8 @@ func TestBeginnerMistakesPastJumpsAndLabels(t *testing.T) {
 		{"label after a jump", write + " js fail\nnext:\n mov rdi, rcx\n", []int{6}},
 		{"counter of an outer loop", "_start:\n mov ecx, 3\nagain:\n mov eax, 1\n syscall\nnext:\n loop again\n", []int{7}},
 		{"written before the label", write + " mov ecx, 1\nnext:\n mov rdi, rcx\n", nil},
-		{"jump after a label", write + "next:\n test rbx, rbx\n jz done\n mov rdi, rcx\n", nil},
+		{"jump after a label", write + "next:\n test rbx, rbx\n jz done\n mov rdi, rcx\n", []int{7}},
+		{"jump after a label that paths join at", write + "next:\n test rbx, rbx\n jz done\n mov rdi, rcx\n jmp next\n", nil},
 		{"exit", "_start:\n mov eax, 60\n syscall\nf:\n mov rax, rcx\n", nil},
 		{"exit_group", "_start:\n mov eax, 231\n syscall\nf:\n mov rax, rcx\n", nil},
 		{"execve", "_start:\n mov eax, 59\n syscall\nf:\n mov rax, rcx\n", nil},
@@ -355,5 +356,65 @@ func TestSplitOperands(t *testing.T) {
 	for _, tt := range tests {
 		got := splitOperands(tt.in, tt.rules)
 		assert.True(t, slices.Equal(got, tt.want), "splitOperands(%q, %v) = %q, want %q", tt.in, tt.rules, got, tt.want)
+	}
+}
+
+// The clobber warning follows jumps to the labels of the source, and only those.
+func TestBeginnerMistakesAlongJumps(t *testing.T) {
+	t.Parallel()
+	const write = "_start:\n mov eax, 1\n syscall\n" // lines 1 to 3
+	for _, tt := range []struct {
+		name, docID, src string
+		want             []int // lines
+	}{
+		{"jump forward", "a.asm", write + " jmp on\n ret\non:\n mov rdi, rcx\n", []int{7}},
+		{"short jump", "a.asm", write + " jmp short on\n ret\non:\n mov rdi, rcx\n", []int{7}},
+		{"conditional jump taken", "a.asm", write + " js fail\n ret\nfail:\n mov rdi, r11\n", []int{7}},
+		{"both ways, a mistake each", "a.asm", write + " js fail\n mov rdi, rcx\n ret\nfail:\n mov rdi, r11\n", []int{5, 8}},
+		{"two ways to one read", "a.asm", write + " js on\non:\n mov rdi, rcx\n", []int{6}},
+		{"back edge", "a.asm", "_start:\n mov ecx, 3\nagain:\n push rcx\n mov eax, 1\n syscall\n jmp again\n", []int{4}},
+		{"conditional back edge", "a.asm", "_start:\nagain:\n cmp rcx, 3\n mov eax, 1\n syscall\n jnz again\n", []int{3}},
+		{"overwritten on the way", "a.asm", write + " jmp on\non:\n mov ecx, 1\n mov rdi, rcx\n", nil},
+		{"a read is told once", "a.asm", write + "again:\n dec rcx\n jnz again\n", []int{5}},
+		{"loopne", "a.asm", write + " loopne _start\n", []int{4}},
+		{"after a jump", "a.asm", write + " jmp out\n mov rdi, rcx\nout:\n", nil},
+		{"after ret", "a.asm", write + " ret\n mov rdi, rcx\n", nil},
+		{"call", "a.asm", write + " call f\n mov rdi, rcx\n", nil},
+		{"read by a call", "a.asm", write + " call rcx\n", []int{4}},
+		{"int", "a.asm", write + " int 0x80\n mov rdi, rcx\n", nil},
+		{"indirect jump", "a.asm", write + " jmp rax\non:\n mov rdi, rcx\n", nil},
+		{"indirect jump in AT&T", "a.s", "_start:\n movl $1, %eax\n syscall\n jmp *%rax\non:\n movq %rcx, %rdi\n", nil},
+		{"unknown number", "a.asm", "_start:\n syscall\n jmp on\n ret\non:\n mov rdi, rcx\n", nil},
+		{"exit, then a jump", "a.asm", "_start:\n mov eax, 60\n syscall\n jmp on\non:\n mov rdi, rcx\n", nil},
+		{"straight after exit", "a.asm", "_start:\n mov eax, 60\n syscall\n mov rdi, rcx\n", nil},
+		{"label defined twice", "a.asm", write + " jmp on\non:\n ret\non:\n mov rdi, rcx\n", nil},
+		{"data label", "a.asm", write + " jmp on\nsection .data\non:\n mov rdi, rcx\n", nil},
+		{"into a condition", "a.asm", write + " jmp on\n ret\n%ifdef A\non:\n mov rdi, rcx\n%endif\n", nil},
+		{"out of a condition", "a.asm", "_start:\n%ifdef A\n mov eax, 1\n syscall\n jmp on\n%endif\n ret\non:\n mov rdi, rcx\n", nil},
+		{"repeated block", "a.s", "_start:\n.rept 0\n mov $1, %eax\n syscall\n jmp on\n.endr\n ret\non:\n mov %rcx, %rdi\n", nil},
+		{"macro between", "a.asm", write + " restore\n mov rdi, rcx\n", nil},
+		{"macro at the target", "a.asm", write + " jmp on\non:\n restore\n mov rdi, rcx\n", nil},
+		{"macro named like an instruction", "a.asm", "%imacro cdq 0\n mov ecx, 1\n%endmacro\n" + write + " cdq\n mov rdi, rcx\n", nil},
+		{"include at the target", "a.asm", write + " jmp on\non:\n%include \"a.inc\"\n mov rdi, rcx\n", nil},
+		{"two local labels of one name", "a.asm", "f:\n mov eax, 1\n syscall\n jmp .on\n.on:\n mov rdi, rcx\n ret\ng:\n mov eax, 1\n syscall\n jmp .on\n ret\n.on:\n mov rdi, r11\n", []int{6, 14}},
+		{"local label of another function", "a.asm", "f:\n ret\n.on:\n mov rdi, rcx\n ret\ng:\n mov eax, 1\n syscall\n jmp .on\n", nil},
+		{"qualified local label", "a.asm", "f:\n ret\n.on:\n mov rdi, rcx\n ret\ng:\n mov eax, 1\n syscall\n jmp f.on\n", []int{4}},
+		{"numeric label ahead", "a.s", "_start:\n mov $1, %eax\n syscall\n jmp 1f\n ret\n1:\n mov %rcx, %rdi\n ret\n1:\n mov %r11, %rdi\n", []int{7}},
+		{"numeric label behind", "a.s", "_start:\n1:\n push %rcx\n mov $1, %eax\n syscall\n jmp 1b\n", []int{3}},
+		{"numeric label a macro may define", "a.s", "_start:\n mov $1, %eax\n syscall\n jmp 1f\n ret\n restore\n1:\n mov %rcx, %rdi\n", nil},
+		{"numeric label an include may define", "a.s", "_start:\n1:\n push %rcx\n.include \"a.s\"\n mov $1, %eax\n syscall\n jmp 1b\n", nil},
+		// The program is not known to come from the system call here: the other way
+		// in does not make it, and the jump may tell the two apart.
+		{"jump after a join", "a.asm", "_start:\n test rbx, rbx\n jz on\n mov eax, 1\n syscall\non:\n test rbx, rbx\n jz out\n mov rdi, rcx\nout:\n", nil},
+		{"jump after a call target", "a.asm", write + "f:\n test rbx, rbx\n jz out\n mov rdi, rcx\nout:\n call f\n", nil},
+		{"read before the jump after a join", "a.asm", "_start:\n jz on\n mov eax, 1\n syscall\non:\n mov rdi, rcx\n", []int{6}},
+	} {
+		var got []int
+		for _, m := range beginnerMistakesFor(tt.docID, tt.src) {
+			if m.Message == clobberMistakeMsg {
+				got = append(got, m.Line)
+			}
+		}
+		assert.Equal(t, tt.want, got, tt.name)
 	}
 }
