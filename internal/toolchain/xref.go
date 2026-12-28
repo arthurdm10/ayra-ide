@@ -30,12 +30,15 @@ type Xref struct {
 }
 
 // SymbolNote is "<Symbol>", to show beside Text, and "" when there is no symbol
-// or Text already names it, as a direct branch does.
+// or Text already names it, as a direct branch does. A second symbol follows.
 func (in *Insn) SymbolNote() string {
 	if in.Symbol == "" {
 		return ""
 	}
 	note := "<" + in.Symbol + ">"
+	if in.Symbol2 != "" {
+		return note + " <" + in.Symbol2 + ">"
+	}
 	if strings.Contains(in.Text, note) {
 		return ""
 	}

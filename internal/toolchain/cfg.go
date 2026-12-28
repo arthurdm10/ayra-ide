@@ -249,18 +249,7 @@ func (b *cfgBuilder) isStart(i int) bool {
 // funcRange returns the extent of the function containing instruction i, when
 // it is known.
 func (b *cfgBuilder) funcRange(i int) (ELFRange, bool) {
-	in := &b.d.Insns[i]
-	if b.info.Type != "REL" {
-		return b.info.FuncRange(in.Addr)
-	}
-	// ELFInfo.FuncRange cannot tell an object file's sections apart.
-	name := b.sectionName(i)
-	for _, s := range b.info.Symbols {
-		if s.Func && s.Section == name && in.Addr >= s.Addr && in.Addr-s.Addr < s.Size {
-			return ELFRange{s.Addr, s.Addr + s.Size}, true
-		}
-	}
-	return ELFRange{}, false
+	return b.info.FuncRange(b.d.Insns[i].Addr, b.sectionName(i))
 }
 
 // name is what a function starting at instruction i is called.
