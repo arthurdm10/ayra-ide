@@ -149,12 +149,12 @@ func TestRecordingRefusesChords(t *testing.T) {
 	// Modifiers alone, and Shift let go before the key.
 	ts.router.Queue(
 		key.Event{Name: key.NameCtrl, State: key.Press},
-		key.Event{Name: "+", Modifiers: key.ModCtrl | key.ModShift, State: key.Press},
+		key.Event{Name: "*", Modifiers: key.ModCtrl | key.ModShift, State: key.Press},
 		key.Event{Name: key.NameShift, Modifiers: key.ModCtrl, State: key.Release},
 		key.Event{Name: "=", Modifiers: key.ModCtrl, State: key.Release},
 	)
 	ts.frame()
-	assert.Equal(t, map[string]string{"debug.stepOver": "Ctrl+Shift++"}, ts.customKeys())
+	assert.Equal(t, map[string]string{"debug.stepOver": "Ctrl+Shift+*"}, ts.customKeys())
 }
 
 func TestKeyConflict(t *testing.T) {
@@ -186,6 +186,16 @@ func TestKeyConflict(t *testing.T) {
 	assert.Empty(t, ts.customKeys())
 	assert.Equal(t, "F5", ts.shell.keymap.KeyFor(app.CmdDebugContinue))
 	assert.Equal(t, "F10", ts.shell.keymap.KeyFor(app.CmdStepOver))
+}
+
+func TestKeyConflictWithSecondChord(t *testing.T) {
+	ts, m := openSettingsTab(t, tabKeybindings, nil)
+	recordFor(ts, app.CmdStepOver)
+	ts.chord("+", key.ModCtrl|key.ModShift)
+	require.Equal(t, keyConflict{app.CmdStepOver, app.CmdZoomIn, "Ctrl+Shift++"}, m.keys.conflict)
+	ts.clickLabel("Replace", 0)
+	assert.Equal(t, map[string]string{"debug.stepOver": "Ctrl+Shift++"}, ts.customKeys())
+	assert.Equal(t, "Ctrl+=", ts.shell.keymap.KeyFor(app.CmdZoomIn))
 }
 
 func TestRecordingEndsWhenFocusMoves(t *testing.T) {

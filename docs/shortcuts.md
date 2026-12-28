@@ -113,6 +113,8 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 
 A `—` means the command has no default key and is reached through the Command Palette (`Ctrl+Shift+P`). The JetBrains column applies when `keymap_preset` is `jetbrains`; a command without a listed difference keeps its VS Code key in both. The text on this page names the default VS Code keys; look up the JetBrains ones in the table. Pick the preset in Settings (**Keybindings** tab) or set `keymap_preset` in `config.json` (see [configuration.md](configuration.md)).
 
+`Ctrl+Shift+=` (printed as `Ctrl` and `+` on many keyboards) also zooms in, in every preset. It comes with `Ctrl+=`: rebinding Zoom In, removing its key or giving `Ctrl+=` to another command drops it too, and another command can take `Ctrl+Shift+=` without touching `Ctrl+=`.
+
 ## Changing a shortcut
 
 The tables here list what the presets give. To change a key, open Settings (`Ctrl+,`) → **Keybindings**, find the command, click its key and press the new one. It applies when you release it and is saved to [`keybindings`](configuration.md#custom-keys-keybindings) in `config.json`.
