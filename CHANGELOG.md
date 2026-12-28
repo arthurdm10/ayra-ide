@@ -310,3 +310,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replay: the GDB console check also looks behind `with`, `thread apply` and `frame apply`, and refuses `set exec-direction reverse` and running the program through an apply command.
 - Replay: `with … -- reverse-continue` no longer ends the session at the start of the recording.
 - Replay: the crash banner gives the fault address for `fs:`/`gs:` operands, `bt` with a register bit number and `xlat`, and the right one for a negative absolute address.
+- A short inspector column, as in a small window or at high zoom, keeps a register row in view when flags or stop banners are shown. The registers' header scrolls with the banners when there is no room for it.
+- Screen readers get a lesson paragraph with code or bold text as one piece of text instead of word by word.

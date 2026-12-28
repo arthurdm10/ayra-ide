@@ -338,19 +338,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
   - When that happens at the exit `syscall`, the Console first says to turn Rec off and Continue, and then asks for the restart. Only the second line is right.
 - **Upgrade path:** macros that keep the flags without `lahf` (stepping over `pushfq` leaves the trap flag set, so it cannot simply replace it), and a GDB whose `i386_record_vex` no longer marks the thread as running after a refusal.
 
-## Formatted lesson text is read word by word
+## Very short inspector columns cut a register row
 
-- **Where:** `internal/ui/panels/learn.go` (`layoutProse`).
-- **What was done (tutorial waves, inline prose):** a paragraph with `code` or **bold** is laid out as one Gio label per word, because a label has a single font. Plain paragraphs are still one label.
-- **Ceiling:** assistive tools get the words of such a paragraph as separate labels. Gio offers no way to hide or merge the label that `widget.Label` adds for itself.
-- **Upgrade path:** shape the text and paint the glyphs in `layoutProse`, and add one semantic label for the block.
-
-## Very short inspector columns show no register rows
-
-- **Where:** `internal/ui/panels/inspector.go` (`layoutInspectorPane`, `layoutShortBanners`).
-- **What was done:** in a short column the banners scroll inside the registers' half, so the lower pane keeps its height.
-- **Ceiling:** with a banner shown, 860×540 and 1280×800 at 150% zoom show two whole memory rows but no whole register row. At 200% there is one memory row and no register row. At 250% the tabs show, but no whole memory or register row until the divider is dragged.
-- **Upgrade path:** let the whole inspector scroll as one column, or collapse the flags and banners to one line each.
+- **Where:** `internal/ui/panels/inspector.go` (`layoutShortRegisters`, `registerRowHeight`).
+- **What was done:** in a short column the flags, the banners and, if need be, the registers' header scroll inside the registers' half, and leave room for one whole register row. The lower pane keeps its height.
+- **Ceiling:** at 1280×800 and 250% zoom a register's values wrap to more lines than the half can hold, so only the first lines of a row show, and no whole memory row, until the divider is dragged. At 200% a changed register can show its current value but not all of its previous one, and there is one memory row. The room is measured from the first register, so a later one that wraps to more lines can be cut. The strip of a lesson callout in the registers panel is not counted.
+- **Upgrade path:** at high zoom show one value column in short panes, or let the split give the registers more than their ratio.
 
 ## Renaming can still replace a file in two cases
 
