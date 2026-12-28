@@ -449,6 +449,12 @@ func (s *codeScanner) inside() bool {
 	return s.quote != 0 || s.lineComment || s.block != blockNone
 }
 
+// isWordByte reports whether c is a letter, digit, '_' or '.', which step lets a
+// caller skip after another one of code.
+func isWordByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '.'
+}
+
 // byteAfter returns the byte after the one at i as a character, or 0. That is
 // enough for codeScanner.step, whose markers are ASCII.
 func byteAfter(s string, i int) rune {
@@ -647,15 +653,16 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		}
 		ln.stmts = append(ln.stmts, st)
 	}
-	for i, r := range raw {
+	for i := 0; i < len(raw); {
+		r, size := utf8.DecodeRuneInString(raw[i:])
+		next := i + size
 		class := s.step(r, byteAfter(raw, i))
 		if ln.block && (class == textComment || s.begins || class != textBlockComment && r != ' ' && r != '\t' && r != '\r') {
 			ln.fixed = true
 		}
 		if inLiteral = inLiteral && class == textLiteral && !s.begins; inLiteral {
 			// Not code, and without its opening quote it would be read as such.
-			_, size := utf8.DecodeRuneInString(raw[i:])
-			from, start = i+size, col+1
+			from, start = next, col+1
 		}
 		switch class {
 		case textSeparator:
@@ -673,12 +680,11 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 			if s.begins || !ln.block {
 				blockStart = i
 			}
-			_, size := utf8.DecodeRuneInString(raw[i:])
 			ln.block = true
-			ln.comment = raw[blockStart : i+size]
+			ln.comment = raw[blockStart:next]
 			if code.Len() == 0 {
 				if strings.TrimSpace(raw[from:i]) == "" {
-					from, start = i+size, col+1 // nothing to blank out yet
+					from, start = next, col+1 // nothing to blank out yet
 					break
 				}
 				code.WriteString(raw[from:i])
@@ -693,8 +699,22 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 				code.WriteRune(r)
 				text.WriteRune(r)
 			}
+			// The rest of a word changes nothing in s, so step need not see it.
+			if class == textCode && isWordByte(raw[i]) {
+				end := next
+				for end < len(raw) && isWordByte(raw[end]) {
+					end++
+				}
+				if code.Len() > 0 {
+					code.WriteString(raw[next:end])
+					text.WriteString(raw[next:end])
+				}
+				col += end - next
+				next = end
+			}
 		}
 		col++
+		i = next
 	}
 	flush(len(raw))
 	ln.fixed = ln.fixed || s.block != blockNone || s.continued || s.joinsString()
