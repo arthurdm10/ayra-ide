@@ -86,3 +86,12 @@ syscall
 		assert.Equal(t, 0, hints[0].Spec.Number, "ATT read hint")
 	}
 }
+
+func TestAnalyzeSyscallsFindsConstantsDefinedLater(t *testing.T) {
+	src := "bogus rax\n mov rax, SYS_exit\n syscall\n mov ebx, 1\n syscall\n" +
+		" xor eax, eax\n push rbx\n syscall\n SYS_exit equ 60\n"
+	hints := lang.AnalyzeSyscalls(src, lang.SyntaxIntel, "nasm")
+	require.Len(t, hints, 2)
+	assert.Equal(t, 60, hints[0].Spec.Number)
+	assert.Equal(t, 0, hints[1].Spec.Number)
+}

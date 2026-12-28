@@ -101,8 +101,8 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 	}
 
 	rules := dialectOf(assembler, "")
-	consts := scanNumericConsts(rules, src)
 	var (
+		consts   map[string]int64 // read when an operand first needs them
 		hints    []SyscallHint
 		hasRAX   bool
 		raxVal   int64
@@ -161,6 +161,11 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 			continue
 		}
 
+		// Every other instruction can only forget the value of rax.
+		if !hasRAX && !mayLoadRAX(opLower) {
+			continue
+		}
+
 		args := splitOperands(rest, rules)
 		if len(args) == 0 {
 			continue
@@ -183,7 +188,15 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 					dst, srcOp = args[0], args[1]
 				}
 				if isRAXFamily(dst) {
-					if v, ok := parseConstOperand(srcOp, consts, flavor); ok {
+					v, ok := parseConstOperand(srcOp, nil, flavor)
+					if !ok {
+						// It may name a constant, which can be defined anywhere.
+						if consts == nil {
+							consts = scanNumericConsts(rules, src)
+						}
+						v, ok = parseConstOperand(srcOp, consts, flavor)
+					}
+					if ok {
 						hasRAX = true
 						raxVal = v
 						loadLine = lineNum
@@ -222,14 +235,25 @@ func scanNumericConsts(rules dialect, src string) map[string]int64 {
 		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && strings.EqualFold(fields[1], "equ") {
+		// The first three fields, without a slice for every line.
+		var fields [3]string
+		n := 0
+		for field := range strings.FieldsSeq(line) {
+			fields[n] = field
+			if n++; n == len(fields) {
+				break
+			}
+		}
+		if n < len(fields) {
+			continue
+		}
+		if strings.EqualFold(fields[1], "equ") {
 			if v, ok := parseAsmInt(fields[2]); ok {
 				consts[fields[0]] = v
 			}
 			continue
 		}
-		if len(fields) >= 3 && (strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define")) {
+		if strings.EqualFold(fields[0], ".equ") || strings.EqualFold(fields[0], ".set") || strings.EqualFold(fields[0], "%define") {
 			name := strings.TrimSuffix(fields[1], ",")
 			valStr := strings.TrimSuffix(fields[2], ",")
 			if v, ok := parseAsmInt(valStr); ok {
@@ -330,4 +354,14 @@ func splitFirstWord(s string) (word, rest string) {
 		return s[:i], strings.TrimSpace(s[i+1:])
 	}
 	return s, ""
+}
+
+// mayLoadRAX reports whether the mnemonic op can give rax a known value.
+func mayLoadRAX(op string) bool {
+	switch op {
+	case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq",
+		"mov", "movb", "movw", "movl", "movq", "movabs", "movabsq":
+		return true
+	}
+	return false
 }
