@@ -36,9 +36,11 @@ type SizeReport struct {
 
 // AnalyzeSizes reads the loadable sections and symbols of an ELF64 binary.
 //
-// Assemblers record no size for code labels, so a symbol's size is the
-// distance to the next symbol or the end of its section; alignment padding
-// counts toward the symbol before it. A "parent.local" label is part of its
+// A function has the size its source gives it (".size" in GAS, "global f:function
+// (f.end-f)" in NASM), which includes any label inside it. Assemblers record 0
+// for a plain label, and NASM with debug information records one element for
+// data ("msg: db 1, 2, 3" has size 1). The size of those is the distance to the
+// next symbol or the end of the section, padding included. A "parent.local" label is part of its
 // parent, and the linker's own boundary symbols are left out.
 func AnalyzeSizes(binaryPath string) (SizeReport, error) {
 	r := SizeReport{Schema: 1, Sections: []SectionSize{}, Symbols: []SymbolSize{}}
@@ -113,7 +115,11 @@ func sectionSymbols(syms []elf.Symbol, idx elf.SectionIndex, sec *elf.Section) [
 		if i < len(in)-1 && in[i+1].Value != in[i].Value {
 			next = in[i+1].Value
 		}
-		out[i] = SymbolSize{Name: in[i].Name, Section: sec.Name, Addr: in[i].Value, Size: next - in[i].Value}
+		size := next - in[i].Value
+		if in[i].Size > 0 && elf.ST_TYPE(in[i].Info) == elf.STT_FUNC {
+			size = min(in[i].Size, sec.Addr+sec.Size-in[i].Value) // a damaged size can be anything
+		}
+		out[i] = SymbolSize{Name: in[i].Name, Section: sec.Name, Addr: in[i].Value, Size: size}
 	}
 	return out
 }

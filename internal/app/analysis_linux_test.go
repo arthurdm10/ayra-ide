@@ -916,6 +916,19 @@ func TestOpenBinaryRelativeToWorkspace(t *testing.T) {
 	require.Equal(t, filepath.Join(ctrl.Snapshot().WorkspaceRoot, "p"), a.Path)
 }
 
+func TestFollowRelocationInObject(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, assemble(t, "_start:\n\tcall g\n\tcall ext\n.section .text2,\"ax\"\n\tnop\ng:\n\tret\n", false))
+	ctrl.FollowInsn(0)
+	a := ctrl.Snapshot().Analysis
+	in := a.Listing.Insns[a.Selected]
+	require.Equal(t, "g", in.Label, "%+v", in)
+	require.Equal(t, uint64(1), in.Addr)
+	ctrl.FollowInsn(1)
+	require.Equal(t, "ext is not defined in this file", ctrl.Snapshot().StatusText)
+}
+
 func TestFollowEquRelocationInObject(t *testing.T) {
 	t.Parallel()
 	ctrl := analysisController(t, nil)

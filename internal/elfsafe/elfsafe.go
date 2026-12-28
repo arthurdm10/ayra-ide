@@ -14,24 +14,34 @@ import (
 	"strings"
 )
 
-// elf.Open reads the section name table itself: it would expand it to whatever
-// size the file claims and copy every section's name out of it, so a file that
-// abuses either is refused before it gets there.
+// elf.Open reads the headers and the section name table itself: it would expand
+// that table to whatever size the file claims and copy every section's name out
+// of it, so a file that abuses any of them is refused before it gets there.
 var (
 	// ErrCompressedNames reports a section name table marked as compressed.
 	ErrCompressedNames = errors.New("malformed ELF: compressed section name table")
 	// ErrLongNames reports section names too large to read.
 	ErrLongNames = errors.New("malformed ELF: section names too large")
+	// ErrTooManyHeaders reports more section or program headers than any real
+	// file has.
+	ErrTooManyHeaders = errors.New("malformed ELF: too many headers")
 )
 
-// CheckNames returns ErrCompressedNames or ErrLongNames for a file whose section
-// names elf.Open must not read. Headers it cannot read pass: elf.Open rejects
-// those itself.
-func CheckNames(r io.ReaderAt) error {
-	if compressedNames(r) {
+// CheckHeaders returns ErrTooManyHeaders, ErrCompressedNames or ErrLongNames for
+// a file whose headers or section names elf.Open must not read. Headers it cannot
+// read pass: elf.Open rejects those itself.
+func CheckHeaders(r io.ReaderAt) error {
+	t, ok := readRawSections(r)
+	switch {
+	case !ok:
+		return nil
+	case t.count > headersMax || t.segments > headersMax:
+		return ErrTooManyHeaders
+	case t.names == int(elf.SHN_UNDEF): // no name table to read
+		return nil
+	case t.compressedNames():
 		return ErrCompressedNames
-	}
-	if longSectionNames(r) {
+	case t.longNames():
 		return ErrLongNames
 	}
 	return nil
@@ -43,12 +53,16 @@ func checkFile(path string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }() // read-only
-	return CheckNames(f)
+	return CheckHeaders(f)
 }
 
 // namesMax bounds the bytes debug/elf copies out of one string table: every
 // section or symbol gets its own copy of its name, however many share it.
 const namesMax = 64 << 20
+
+// headersMax bounds a count taken from section 0, which holds the real one when
+// it does not fit the ELF header: a sparse file can back any number of headers.
+const headersMax = 1 << 20
 
 // nameLen is what debug/elf scans, and at most copies, for the name at off.
 func nameLen(table []byte, off uint32) int {
@@ -70,11 +84,12 @@ type rawSections struct {
 	shoff         int64
 	entsize, size int
 	count         uint64
+	segments      uint64
 	names         int // index of the section name table
 }
 
-// readRawSections is false for headers it cannot read or that name no section
-// name table: those are left for elf.Open to reject.
+// readRawSections is false for headers it cannot read, which are left for
+// elf.Open to reject, and for a file without sections.
 func readRawSections(r io.ReaderAt) (t rawSections, ok bool) {
 	var h [64]byte
 	n, _ := r.ReadAt(h[:], 0) // an ELF32 header is shorter
@@ -82,26 +97,29 @@ func readRawSections(r io.ReaderAt) (t rawSections, ok bool) {
 	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
 		t.order = binary.BigEndian
 	}
-	var linkAt, sizeAt int
+	var linkAt, sizeAt, infoAt int
 	if t.wide {
 		if n < 64 {
 			return t, false
 		}
 		t.shoff = int64(t.order.Uint64(h[0x28:]))
 		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x3a:])), uint64(t.order.Uint16(h[0x3c:])), int(t.order.Uint16(h[0x3e:]))
-		t.size, linkAt, sizeAt = 64, 0x28, 0x20
+		t.segments = uint64(t.order.Uint16(h[0x38:]))
+		t.size, linkAt, sizeAt, infoAt = 64, 0x28, 0x20, 0x2c
 	} else {
 		if n < 52 {
 			return t, false
 		}
 		t.shoff = int64(t.order.Uint32(h[0x20:]))
 		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x2e:])), uint64(t.order.Uint16(h[0x30:])), int(t.order.Uint16(h[0x32:]))
-		t.size, linkAt, sizeAt = 40, 0x18, 0x14
+		t.segments = uint64(t.order.Uint16(h[0x2c:]))
+		t.size, linkAt, sizeAt, infoAt = 40, 0x18, 0x14, 0x1c
 	}
-	if t.shoff <= 0 || t.names == int(elf.SHN_UNDEF) {
+	if t.shoff <= 0 {
 		return t, false
 	}
-	if t.count == 0 || t.names == int(elf.SHN_XINDEX) { // the real values are in section 0
+	const manySegments = 0xffff                                                       // PN_XNUM
+	if t.count == 0 || t.names == int(elf.SHN_XINDEX) || t.segments == manySegments { // the real values are in section 0
 		first := t.header(0)
 		if first == nil {
 			return t, false
@@ -112,8 +130,11 @@ func readRawSections(r io.ReaderAt) (t rawSections, ok bool) {
 		if t.names == int(elf.SHN_XINDEX) {
 			t.names = int(t.order.Uint32(first[linkAt:]))
 		}
+		if t.segments == manySegments {
+			t.segments = uint64(t.order.Uint32(first[infoAt:]))
+		}
 	}
-	return t, t.names != int(elf.SHN_UNDEF)
+	return t, true
 }
 
 func (t rawSections) header(i int) []byte {
@@ -134,20 +155,15 @@ func (t rawSections) word(b []byte) uint64 {
 
 // compressedNames reports whether the section name table's header has
 // SHF_COMPRESSED.
-func compressedNames(r io.ReaderAt) bool {
-	t, ok := readRawSections(r)
-	if !ok {
-		return false
-	}
+func (t rawSections) compressedNames() bool {
 	names := t.header(t.names)
 	return names != nil && elf.SectionFlag(t.word(names[8:]))&elf.SHF_COMPRESSED != 0
 }
 
-// longSectionNames reports whether elf.Open would read a name table, or copy
+// longNames reports whether elf.Open would read a name table, or copy
 // section names, of more than namesMax bytes. The table must not be compressed.
-func longSectionNames(r io.ReaderAt) bool {
-	t, ok := readRawSections(r)
-	if !ok || t.entsize < t.size { // a smaller entry never ends the loop below
+func (t rawSections) longNames() bool {
+	if t.entsize < t.size { // a smaller entry never ends the loop below
 		return false
 	}
 	names := t.header(t.names)
@@ -162,12 +178,12 @@ func longSectionNames(r io.ReaderAt) bool {
 	// A sparse file can really hold a table of any size, and elf.Open would read
 	// all of it.
 	if size > namesMax {
-		if n, _ := r.ReadAt(make([]byte, 1), off+namesMax); n == 1 {
+		if n, _ := t.r.ReadAt(make([]byte, 1), off+namesMax); n == 1 {
 			return true
 		}
 	}
 	// What the file does not hold, elf.Open rejects.
-	table, _ := io.ReadAll(io.NewSectionReader(r, off, size))
+	table, _ := io.ReadAll(io.NewSectionReader(t.r, off, size))
 	total := 0
 	for i := uint64(0); i < t.count && total <= namesMax; i++ {
 		h := t.header(int(i))
@@ -179,11 +195,15 @@ func longSectionNames(r io.ReaderAt) bool {
 	return total > namesMax
 }
 
-// longSymbolNames reports whether reading the symbol table s would copy more
-// than namesMax bytes of names.
+// longSymbolNames reports whether reading the symbol table s would read a table
+// of more than namesMax bytes, or copy more than that of names.
 func longSymbolNames(f *elf.File, s *elf.Section) bool {
 	if int64(s.Link) >= int64(len(f.Sections)) {
 		return false
+	}
+	// Checked before reading: a sparse file can back tables of any size.
+	if s.Size > namesMax || f.Sections[s.Link].Size > namesMax {
+		return true
 	}
 	syms, err := s.Data()
 	if err != nil {
@@ -212,9 +232,9 @@ func mayExpand(s *elf.Section) bool {
 }
 
 // Open is elf.Open made safe for a file that is not the IDE's own. A file that
-// CheckNames refuses is an error. Sections that may expand or whose reading
+// CheckHeaders refuses is an error. Sections that may expand or whose reading
 // would allocate without bound (compressed sections, the GNU version index and
-// symbol tables with more than 64 MiB of names) are made empty, so that no
+// symbol tables with more than 64 MiB of symbols or names) are made empty, so that no
 // later call reads them: by type they are no longer found, and their data is an
 // error. A parser panic is returned as an error, but only during Open: calls on
 // the returned file can still panic.

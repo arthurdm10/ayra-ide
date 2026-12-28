@@ -56,9 +56,10 @@ type Insn struct {
 	Text      string // instruction without objdump's comment
 	Target    uint64 // direct branch or call destination, when HasTarget
 	HasTarget bool
-	Ref       uint64 // address in objdump's "# addr" comment, when HasRef
+	Ref       uint64 // address in objdump's comment, as "# addr", when HasRef
 	HasRef    bool
 	Symbol    string // "<name+off>" operand or relocation symbol, without brackets
+	Symbol2   string // symbol of a second relocation, as in "movl $msg, buf(%rip)"
 }
 
 // Disassembly is a static listing of one file. It is immutable once returned, so
@@ -112,15 +113,17 @@ var (
 	headingRe     = regexp.MustCompile(`^([0-9a-f]+) <(.*)>:$`)
 	commentRe     = regexp.MustCompile(`# (?:0x)?([0-9a-f]+)(?: |$)`)
 	branchOperand = regexp.MustCompile(`^(?:0x)?([0-9a-f]+)(?: <.*>)?$`)
+	notedAddrRe   = regexp.MustCompile(`^ \(?([0-9a-f]+) <`)
+	relocRe       = regexp.MustCompile(`^[0-9a-f]+: \S+$`)
 	addendRe      = regexp.MustCompile(`[+-]0x[0-9a-f]+$`)
 )
 
-// parseObjdump reads at most limit bytes of `objdump -d -w` output. isSymbol
+// parseObjdump reads at most limit bytes of `objdump -d -w` output for machine. isSymbol
 // reports whether an ELF symbol called name is at exactly addr; headings it
 // rejects are objdump's own inventions and give no label. When the limit is
 // reached, truncated is true and the partial last line is dropped. It returns
 // only errors from r.
-func parseObjdump(r io.Reader, limit int64, isSymbol func(name string, addr uint64) bool) (sections []string, insns []Insn, truncated bool, err error) {
+func parseObjdump(r io.Reader, limit int64, machine elf.Machine, isSymbol func(name string, addr uint64) bool) (sections []string, insns []Insn, truncated bool, err error) {
 	capped := &io.LimitedReader{R: r, N: limit}
 	br := bufio.NewReaderSize(capped, disasmMaxLine)
 	var label string
@@ -152,13 +155,15 @@ func parseObjdump(r io.Reader, limit int64, isSymbol func(name string, addr uint
 				if addr, err := strconv.ParseUint(m[1], 16, 64); err == nil && isSymbol(m[2], addr) {
 					label, labelAddr = sanitize(m[2]), addr
 				}
-			} else if in, ok := parseInsn(s); ok && len(sections) > 0 {
+			} else if in, ok := parseInsn(s, machine); ok && len(sections) > 0 {
 				in.Section = int32(len(sections) - 1)
 				if in.Addr == labelAddr {
 					in.Label = label
 				}
 				label = ""
 				insns = append(insns, in)
+			} else if len(insns) > 0 {
+				addReloc(s, &insns[len(insns)-1], machine)
 			}
 		}
 		if readErr == io.EOF {
@@ -167,8 +172,9 @@ func parseObjdump(r io.Reader, limit int64, isSymbol func(name string, addr uint
 	}
 }
 
-// parseInsn parses "  addr:\topcodes\ttext[\toff: R_TYPE\tsymbol]".
-func parseInsn(line string) (Insn, bool) {
+// parseInsn parses "  addr:\topcodes\ttext[\toff: R_TYPE\tsymbol]". Outside x86
+// the text has tabs of its own, around the operands and the comment.
+func parseInsn(line string, machine elf.Machine) (Insn, bool) {
 	fields := strings.Split(line, "\t")
 	if len(fields) < 3 {
 		return Insn{}, false
@@ -185,28 +191,124 @@ func parseInsn(line string) (Insn, bool) {
 	// Non-x86 objdump groups bytes into words, so count digits, not fields.
 	in.Size = uint8((len(in.Opcodes) - strings.Count(in.Opcodes, " ")) / 2)
 
-	text := fields[2]
+	fields = fields[2:]
+	reloc := slices.IndexFunc(fields, relocRe.MatchString)
+	if reloc < 0 {
+		reloc = len(fields)
+	}
+	text := strings.Join(fields[:reloc], " ")
 	if open, end := strings.IndexByte(text, '<'), strings.LastIndexByte(text, '>'); open >= 0 && end > open {
 		in.Symbol = text[open+1 : end]
 	}
-	// Look for the comment before any symbol, whose name may contain "# 1".
-	before, _, _ := strings.Cut(text, "<")
-	if all := commentRe.FindAllStringSubmatchIndex(before, -1); all != nil {
-		last := all[len(all)-1]
-		if ref, err := strconv.ParseUint(before[last[2]:last[3]], 16, 64); err == nil {
-			in.Ref, in.HasRef = ref, true
-			text = text[:last[0]]
-		}
+	text, in.Ref, in.HasRef = cutComment(text, machine)
+	if isX86(machine) {
+		in.Target, in.HasTarget = branchTarget(text)
 	}
-	text = strings.TrimRight(text, " ")
-	in.Target, in.HasTarget = branchTarget(text)
 
-	if len(fields) >= 5 { // a relocation: the encoded destination is a placeholder
+	if reloc < len(fields) { // the encoded destination is a placeholder
 		in.Target, in.HasTarget, in.Ref, in.HasRef = 0, false, 0, false
-		in.Symbol = addendRe.ReplaceAllString(fields[4], "")
+		in.Symbol = relocSymbol(fields[reloc:], &in, machine)
 	}
 	in.Opcodes, in.Text, in.Symbol = sanitize(in.Opcodes), sanitize(text), sanitize(in.Symbol)
 	return in, true
+}
+
+func isX86(machine elf.Machine) bool { return machine == elf.EM_X86_64 || machine == elf.EM_386 }
+
+// cutComment removes objdump's comment from an instruction and returns the
+// address it notes, if any. A symbol's name may look like a comment, so none is
+// looked for inside the angle brackets.
+func cutComment(text string, machine elf.Machine) (insn string, ref uint64, hasRef bool) {
+	before, _, _ := strings.Cut(text, "<")
+	var marker string
+	switch machine {
+	case elf.EM_AARCH64:
+		marker = "//"
+	case elf.EM_ARM:
+		marker = "@"
+		if !strings.Contains(before, marker) {
+			marker = ";" // older binutils
+		}
+	default:
+		if all := commentRe.FindAllStringSubmatchIndex(before, -1); all != nil {
+			last := all[len(all)-1]
+			if ref, err := strconv.ParseUint(before[last[2]:last[3]], 16, 64); err == nil {
+				return strings.TrimRight(text[:last[0]], " "), ref, true
+			}
+		}
+		return strings.TrimRight(text, " "), 0, false
+	}
+	at := strings.Index(before, marker)
+	if at < 0 { // "b.cs 0 <f>  // b.hs"
+		end := strings.LastIndexByte(text, '>') + 1
+		if at = strings.Index(text[end:], marker); at < 0 {
+			return strings.TrimRight(text, " "), 0, false
+		}
+		at += end
+	}
+	// A number alone, as in "// #9029" or "@ 0xfa0", is an operand's value.
+	if m := notedAddrRe.FindStringSubmatch(text[at+len(marker):]); m != nil {
+		var err error
+		ref, err = strconv.ParseUint(m[1], 16, 64)
+		hasRef = err == nil
+	}
+	return strings.TrimRight(text[:at], " "), ref, hasRef
+}
+
+// relocSymbol is what the relocation in fields ("off: R_TYPE", "symbol+addend")
+// makes in refer to. On x86-64 that is "symbol+offset", without a zero offset:
+// the addend of a PC-relative field also holds the distance from the field to
+// the next instruction. Elsewhere it is the symbol alone.
+func relocSymbol(fields []string, in *Insn, machine elf.Machine) string {
+	if len(fields) < 2 {
+		return ""
+	}
+	at := addendRe.FindStringIndex(fields[1])
+	name, addend := fields[1], int64(0)
+	if at != nil {
+		var err error
+		if addend, err = strconv.ParseInt(name[at[0]:], 0, 64); err != nil {
+			addend = 0
+		}
+		name = name[:at[0]]
+	}
+	if machine != elf.EM_X86_64 {
+		return name
+	}
+	off, typ, _ := strings.Cut(fields[0], ": ")
+	if slices.ContainsFunc(pcRelative, func(s string) bool { return strings.Contains(typ, s) }) {
+		field, err := strconv.ParseUint(off, 16, 64)
+		if err != nil {
+			return name
+		}
+		addend += int64(in.Addr + uint64(in.Size) - field)
+	}
+	if addend == 0 {
+		return name
+	}
+	return fmt.Sprintf("%s%+#x", name, addend)
+}
+
+// pcRelative marks the names of the x86-64 relocations relative to their own
+// address.
+var pcRelative = []string{"PC", "PLT32", "GOTTPOFF", "TLSGD", "TLSLD"}
+
+// addReloc records the second relocation of in, which objdump prints on a line
+// of its own: "\toff: R_TYPE\tsymbol".
+func addReloc(line string, in *Insn, machine elf.Machine) {
+	fields := strings.Split(line, "\t")
+	if len(fields) < 3 || fields[0] != "" || !relocRe.MatchString(fields[1]) || in.Symbol2 != "" {
+		return
+	}
+	off, _, _ := strings.Cut(fields[1], ":")
+	// The line of its instruction may have been too long to read.
+	if at, err := strconv.ParseUint(off, 16, 64); err != nil || at-in.Addr >= uint64(in.Size) {
+		return
+	}
+	// RISC-V marks relaxable instructions with a relocation against nothing.
+	if s := sanitize(relocSymbol(fields[1:], in, machine)); s != "*ABS*" {
+		in.Symbol2 = s
+	}
 }
 
 // prefixes are the words objdump prints before a mnemonic.
@@ -252,7 +354,8 @@ func sanitize(s string) string {
 // or devices, which could block.
 func IsELF(path string) bool {
 	err := checkELF(path)
-	return err == nil || errors.Is(err, elfsafe.ErrCompressedNames) || errors.Is(err, elfsafe.ErrLongNames)
+	return err == nil || errors.Is(err, elfsafe.ErrCompressedNames) || errors.Is(err, elfsafe.ErrLongNames) ||
+		errors.Is(err, elfsafe.ErrTooManyHeaders)
 }
 
 func checkELF(path string) error {
@@ -275,7 +378,7 @@ func checkELF(path string) error {
 	if string(magic) != elf.ELFMAG {
 		return fmt.Errorf("%s: %w", sanitize(path), ErrNotELF)
 	}
-	if err := elfsafe.CheckNames(f); err != nil {
+	if err := elfsafe.CheckHeaders(f); err != nil {
 		return fmt.Errorf("%s: %w", sanitize(path), err)
 	}
 	return nil
@@ -319,7 +422,7 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 	ctx, cancel := context.WithTimeout(ctx, disasmTimeout)
 	defer cancel()
 	run := disasmRun{objdump: objdump, path: path, machine: f.Machine, left: cmp.Or(opts.MaxOutput, disasmMaxOutput)}
-	if f.Machine == elf.EM_X86_64 || f.Machine == elf.EM_386 {
+	if isX86(f.Machine) {
 		run.syntax = []string{"-M", d.Syntax}
 	}
 
@@ -492,7 +595,7 @@ func (r *disasmRun) objdumpRun(ctx context.Context, args []string, isSymbol func
 		return nil, nil, false, fmt.Errorf("starting objdump: %w", cmp.Or(ctx.Err(), err))
 	}
 	out := &countingReader{r: stdout}
-	sections, insns, truncated, readErr := parseObjdump(out, r.left, isSymbol)
+	sections, insns, truncated, readErr := parseObjdump(out, r.left, r.machine, isSymbol)
 	r.left = max(r.left-out.n, 0)
 	if truncated || readErr != nil {
 		stop()
@@ -507,7 +610,7 @@ func (r *disasmRun) objdumpRun(ctx context.Context, args []string, isSymbol func
 		return nil, nil, false, fmt.Errorf("reading objdump output: %w", readErr)
 	case waitErr != nil:
 		msg, _, _ := strings.Cut(strings.TrimSpace(string(stderr.b)), "\n")
-		if r.machine != elf.EM_X86_64 && r.machine != elf.EM_386 {
+		if !isX86(r.machine) {
 			msg += " (" + r.machine.String() + ")"
 		}
 		return nil, nil, false, fmt.Errorf("objdump: %s: %w", sanitize(msg), waitErr)
