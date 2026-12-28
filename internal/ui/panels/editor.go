@@ -8,7 +8,6 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
-	"image"
 	"slices"
 	"strings"
 
@@ -18,7 +17,6 @@ import (
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 )
 
@@ -27,6 +25,11 @@ import (
 func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
 	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
 	s.syntaxAsm = asm
+	raw := "" // the quotes inside which a backslash is an ordinary character
+	if asm == toolchain.KindNASM {
+		raw = `'"`
+	}
+	s.editor.WithOptions(gvcode.WithRawQuotes(raw))
 }
 
 func (s *Shell) applyEditorStyle(cfg config.Config) {
@@ -36,6 +39,7 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 		gvcode.WithTextSize(edStyle.Size),
 		gvcode.WithLineHeight(edStyle.LineHeight, 1.0),
 		gvcode.WithColorScheme(s.th.EditorColorScheme()),
+		gvcode.WithCaretBlink(!s.th.ReduceMotion),
 	)
 	s.applyIndent(s.editor.Text(), cfg.Editor)
 }
@@ -204,18 +208,20 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						// The status bar is laid out before this pane and gvcode's
 						// Layout can drain key events that arrived late, so redraw
-						// when the caret moves here or the bar shows a stale Ln/Col.
+						// when the caret moves here, or the bar shows a stale Ln/Col and
+						// the text the marks of the word that was at the caret.
 						s.syncFolds(gtx, snap)
-						line, col := s.editor.CaretPos()
-						dims := s.layoutEditorText(gtx)
-						s.paintSteadyCaret(gtx)
+						s.updateCaretIntelligence() // marks what this frame paints
+						start, end := s.editor.Selection()
+						dims := s.editor.Layout(gtx, s.th.Shaper)
+						s.holdTab = true // until the input queued at this text is applied
 						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)
 						s.applyReveal(gtx, snap)
 						s.layoutSigHelpOverlay(gtx)
 						s.layoutHoverOverlay(gtx)
-						if l, c := s.editor.CaretPos(); l != line || c != col {
+						if a, b := s.editor.Selection(); a != start || b != end {
 							gtx.Execute(op.InvalidateCmd{})
 						}
 						return dims
@@ -224,41 +230,6 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 			)
 		}),
 	)
-}
-
-// layoutEditorText lays out the code editor without the fills gvcode paints over
-// each occurrence of the word at the caret or of the selected text, which make
-// it unreadable. gvcode adds them while it paints and has no switch for them, so
-// a frame that moves the caret is painted again without them
-// (docs/tech-debt.md).
-func (s *Shell) layoutEditorText(gtx layout.Context) layout.Dimensions {
-	rec := op.Record(gtx.Ops)
-	dims := s.editor.Layout(gtx, s.th.Shaper)
-	call := rec.Stop()
-	if s.updateCaretIntelligence() {
-		s.editor.ClearDecorations("_word_highlight")
-		s.editor.ClearDecorations("_selection_highlight")
-		rec = op.Record(gtx.Ops)
-		dims = s.editor.Layout(gtx, s.th.Shaper)
-		call = rec.Stop()
-	}
-	call.Add(gtx.Ops)
-	s.holdTab = true // until the input queued at this text is applied
-	return dims
-}
-
-// paintSteadyCaret draws a non-blinking caret over gvcode's blinking one when
-// accessibility.reduce_motion is on. gvcode has no switch to stop the blink,
-// so the overlay repaints the rectangle it draws (docs/tech-debt.md).
-func (s *Shell) paintSteadyCaret(gtx layout.Context) {
-	if !s.th.ReduceMotion || !gtx.Enabled() || !gtx.Focused(s.editor) || s.editor.Mode() == gvcode.ModeReadOnly {
-		return
-	}
-	rec := op.Record(gtx.Ops)
-	paint.ColorOp{Color: s.th.Palette.Text}.Add(gtx.Ops)
-	material := rec.Stop()
-	defer op.Offset(image.Pt(s.editor.GutterWidth(), 0)).Push(gtx.Ops).Pop()
-	s.editor.TextView().PaintCaret(gtx, material)
 }
 
 func (s *Shell) layoutEditorInfoBar(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {

@@ -1250,20 +1250,36 @@ func TestConsoleFollowsNewOutputOnlyAtEnd(t *testing.T) {
 	require.Equal(t, 0, p.Offset, "short log position")
 }
 
-// gvcode closes brackets as you type and skips over the one it added. For quotes
-// it adds one but never skips it, which leaves an extra quote, so that is off.
+// The editor closes brackets and quotes as you type, and moves over the closing
+// one it added when you type that too.
 func TestTypedQuotesStayBalanced(t *testing.T) {
-	ts := newTestShell(t, nil)
-	ts.frame()
-	ts.focus(ts.shell.editor)
-	ts.frame()
-	const typed = `cmp al, 'a' "b" [c]`
-	ts.shell.editor.SetText("")
-	for _, r := range typed {
-		at, _ := ts.shell.editor.Selection()
-		ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: string(r)})
-		ts.frame()
+	for asm, typed := range map[toolchain.Kind]string{
+		toolchain.KindGAS:  `.ascii "a\"b" '\\' [c]`,
+		toolchain.KindNASM: `db 'a', '\', "b\", [c]`,
+	} {
+		t.Run(string(asm), func(t *testing.T) {
+			ts := newTestShell(t, nil)
+			ts.ctrl = app.NewController(config.DefaultConfig(), "", "", []toolchain.Backend{stubToolchainBackend{kind: asm}}, ts.dbg, nil)
+			t.Cleanup(ts.ctrl.Close)
+			ts.shell = NewShell(ts.ctrl, nil)
+			t.Cleanup(ts.shell.Close)
+			ts.frame()
+			require.Equal(t, asm, ts.shell.syntaxAsm)
+			ts.focus(ts.shell.editor)
+			ts.shell.editor.SetText("")
+			typeRune := func(r rune) {
+				at, _ := ts.shell.editor.Selection()
+				ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at}, Text: string(r)})
+				ts.frame()
+			}
+			for _, r := range typed {
+				typeRune(r)
+			}
+			assert.Equal(t, typed, ts.shell.editor.Text(), "typed text")
+
+			typeRune(' ')
+			typeRune('"')
+			assert.Equal(t, typed+` ""`, ts.shell.editor.Text(), "an opening quote is closed")
+		})
 	}
-	got := ts.shell.editor.Text()
-	assert.Equal(t, typed, got, "typed %q, editor holds %q", typed, got)
 }

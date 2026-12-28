@@ -6,12 +6,15 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/widget/material"
 	"github.com/oligo/gvcode/gutter"
 )
 
@@ -67,8 +70,17 @@ func placeInlays(paras []gutter.Paragraph, runeAt func(off int) (rune, bool), in
 	return out
 }
 
+// inlayLabel returns the one-line label of an inlay. Without room for all of it,
+// it ends with "…" after a whole entry: a value cut short reads as another one.
+func inlayLabel(th *uitheme.ResolvedTheme, entries string) material.LabelStyle {
+	l := th.Label(config.SectionEditor, font.Normal, entries)
+	l.MaxLines = 1
+	l.WrapPolicy = text.WrapWords
+	return l
+}
+
 // paintHistoryInlays draws end-of-line register/flag delta annotations over
-// the visible editor paragraphs. gvcode v0.8.2 has no inlay decoration, so it
+// the visible editor paragraphs. gvcode has no inlay decoration, so it
 // anchors them with the exported TextView.RuneCoords and the paragraph
 // geometry CoverageGutter caches during the editor's own layout (the
 // docs/tech-debt.md gvcode note). It runs right after Editor.Layout, in the
@@ -105,9 +117,8 @@ func (s *Shell) paintHistoryInlays(gtx layout.Context, snap app.StateSnapshot, e
 		}
 		lblGtx := gtx
 		lblGtx.Constraints = layout.Constraints{Max: image.Pt(editorSize.X-pl.pos.X-gtx.Dp(unit.Dp(4)), editorSize.Y-max(0, pl.pos.Y))}
-		l := s.th.Label(config.SectionEditor, font.Normal, pl.text)
+		l := inlayLabel(s.th, pl.text)
 		l.Color = col
-		l.MaxLines = 1
 		stack := op.Offset(pl.pos).Push(gtx.Ops)
 		l.Layout(lblGtx)
 		stack.Pop()

@@ -121,3 +121,16 @@ func TestSteadyCaretLaysOutWithFocus(t *testing.T) {
 	ts.focus(ts.shell.editor)
 	require.True(t, ts.focused(ts.shell.editor), "editor lost focus")
 }
+
+// A blinking caret asks for the frame of its next blink, a steady one for none.
+func TestReduceMotionStopsEditorCaretBlink(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.ReduceMotion = reduce })
+		ts.focus(ts.shell.editor)
+		ts.settle()
+		ts.router.WakeupTime() // forgets the requests of earlier frames
+		ts.frame()
+		_, asked := ts.router.WakeupTime()
+		assert.Equal(t, !reduce, asked, "reduce_motion %v: a frame is asked for", reduce)
+	}
+}

@@ -364,7 +364,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		gvcode.WithGutter(listingGutter),
 		gvcode.WithGutter(foldArrows),
 		gvcode.WithGutterGap(unit.Dp(8)),
-		gvcode.WithQuotePairs(nil), // it would add a second closing quote
+		gvcode.WithOccurrenceHighlights(false), // markOccurrences outlines them
 	)
 
 	s := &Shell{
@@ -861,7 +861,6 @@ func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
 		s.restoreFolds()
 		s.clearHover()
 		s.updateCaretIntelligence() // the info bar is laid out before the text
-		s.lastCaretText = ""        // layoutEditorText checks the new text too
 		return true
 	}
 	if snap.TextVersion != s.loadedTextVersion {

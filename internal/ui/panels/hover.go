@@ -72,9 +72,8 @@ func (s *Shell) clearHover() {
 }
 
 // updateCaretIntelligence refreshes what depends on the caret: the syscall
-// label, the outlined occurrences and the signature help. It reports whether
-// the caret, the selection or the text changed since the last call.
-func (s *Shell) updateCaretIntelligence() (changed bool) {
+// label, the outlined occurrences and the signature help.
+func (s *Shell) updateCaretIntelligence() {
 	text := s.editor.Text()
 	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor || s.syntaxAsm != s.syscallCacheAsm {
 		s.syscallCacheText = text
@@ -91,8 +90,7 @@ func (s *Shell) updateCaretIntelligence() (changed bool) {
 	}
 
 	caretStart, caretEnd := s.editor.Selection()
-	changed = caretStart != s.lastCaretStart || caretEnd != s.lastCaretEnd || text != s.lastCaretText
-	if changed {
+	if caretStart != s.lastCaretStart || caretEnd != s.lastCaretEnd || text != s.lastCaretText {
 		s.lastCaretStart = caretStart
 		s.lastCaretEnd = caretEnd
 		s.lastCaretText = text
@@ -104,15 +102,13 @@ func (s *Shell) updateCaretIntelligence() (changed bool) {
 
 	if s.sigHelpDismissed || (s.completion != nil && s.completion.IsActive()) {
 		s.sigHelpActive = false
-		return changed
+		return
 	}
 	s.sigHelpActive = s.sigHelpFound
-	return changed
 }
 
 // markOccurrences outlines the other places the selected text, the register
-// family or the word at the caret occurs. It never fills them, because gvcode
-// paints a decoration's background over the text.
+// family or the word at the caret occurs. A fill would look like the selection.
 func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
 	s.editor.ClearDecorations(occurrenceSource)
 	s.regHighlightFamily = ""
