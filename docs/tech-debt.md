@@ -234,10 +234,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `cfgBuilder.relocated` in `internal/toolchain/cfg.go`.
-- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists. In an x86-64 object file, a block starts with nothing known where a relocated jump or call lands.
-- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph or a root that is no function start keeps it inside each block. So does an object file whose relocated destination is not in the listing, or a 32-bit object with a relocated call or jump naming the section or a plain label. A call or taken address into the middle of a block does not split it, so an exit after it can be wrong. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
-- **Upgrade path:** split blocks at those destinations too, and add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
+- **Where:** `eaxValue`, `onlyReadsEAX`, `takenByImmediate`, `otherWays` and `relocated` in `internal/toolchain/cfg.go`.
+- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists. A block is split where the listing shows another way in: a jump from outside the graph, or an address taken by a `lea`, an immediate or a relocation.
+- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph or a root that is no function start keeps the constant inside each block. So does an object file whose relocated destination is not in the listing, or a 32-bit object with a relocated call or jump naming the section or a plain label. An address held only in data (jump or pointer tables) is not seen, so a number can still be carried past it and an exit shown wrongly. Neither is one taken in a 32-bit object file or in 32-bit position-independent code, one held as an immediate in another file, or a reference from code that is not listed. `imul` and instructions not listed drop the constant even when they only read it. `endbr64` drops it on purpose: an indirect jump may land there with another value.
+- **Upgrade path:** read data relocations and pointer tables into code, and add to `onlyReadsEAX` what real programs need.
 
 ## `main` is not inferred for every C program
 

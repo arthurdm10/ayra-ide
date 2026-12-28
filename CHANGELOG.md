@@ -189,6 +189,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.
+- `bt`, `cmov`, `movd`, `movq` and `rep stos` no longer make a control-flow graph forget the system call number.
 - Machine-code bytes no longer touch the line numbers, and line numbers no longer run into the next column after a larger editor font.
 - At high zoom, the machine-code column no longer takes the whole editor and leaves "…" instead of the source.
 - In a short inspector, as at high zoom, a stop that changes a register scrolls the registers to show it, and a 64-bit value no longer wraps by a digit or two beside its edit button.
