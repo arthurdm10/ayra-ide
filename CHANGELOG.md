@@ -187,6 +187,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- In an rr replay, the GDB console's refusals also apply to aliases, user-defined commands and their hooks, sourced GDB scripts, `eval`, `pipe` and `interpreter-exec console`. An alias of a reverse command is guarded at the start of the recording.
 - **Next** and a typed `nexti` no longer run on after a `push` of a code address, as before a `ret` or `iretq` used as a jump. **←Next** no longer runs to the start of the recording over the matching `pop`.
 - **Next** runs every repetition of a `rep` string instruction instead of one.
 - **Restart Debugging** in a replay records again when an `incbin` file was rewritten with the same size and modification time.

@@ -92,12 +92,19 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an interrupt takes effect only at rr's next recorded event, which in a loop without system calls is the end of the recording. When rr does not give its position, or the recording has no exit event, only GDB's own stops mark the ends. If the program's first thread exits before its other threads, an interrupt at that exit is taken for the end.
 - **Upgrade path:** no way to interrupt sooner was found in rr 5.9.0; re-probe newer rr.
 
-## The replay console check does not follow indirect commands
+## The replay console check cannot see everything a command runs
 
-- **Where:** `replayRefusal` in `internal/debug/replay.go`, `innerCommand` in `internal/debug/record_gdb.go`.
-- **What was done:** in a replay the console refuses assignments to the program, `$_siginfo`, `jump`, `return`, `set exec-direction reverse`, running the program through `thread apply` or `frame apply`, and forward commands at the end of the recording. It looks behind `with`, `thread apply` and `frame apply`.
-- **Ceiling:** aliases, user-defined commands, sourced scripts and `eval` get past it. Rare harmless spellings, such as `set listsize = 20`, are refused.
-- **Upgrade path:** have GDB resolve the command before it is checked.
+- **Where:** `internal/debug/replay_resolve.go`.
+- **What was done:** before the check, GDB is asked what an alias stands for and what user-defined commands hold. Sourced GDB scripts are read, and `eval` is formatted with `printf`.
+- **Ceiling:** not seen: what Python or Guile runs; scripts GDB finds only on its search path; `interpreter-exec mi`; calls nested deeper than 8; aliases a script defines and then uses; an `eval` GDB cannot format (on GDB 12, string arguments without a program). Whether the replay is at its end is read once, so a user-defined command or script that starts earlier and steps past the end can end the session.
+- **Upgrade path:** none known for Python. For the rest, check again at each stop, and follow GDB's search path.
+
+## A `define` typed in the GDB console breaks the session
+
+- **Where:** `EvalConsole` in `internal/debug/gdb_mi.go`.
+- **What was found:** GDB then reads the engine's next MI commands as lines of the definition (seen with GDB 18.1 alone in MI mode). `document`, `commands`, `if`, `while` and a bare `python` probably do the same; they were not tried.
+- **Ceiling:** the session has to be restarted. A `define` in a file loaded with `source` works.
+- **Upgrade path:** refuse commands that read further lines, with a message that names `source`.
 
 ## A restarted replay can miss a changed input
 
@@ -258,7 +265,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`), `internal/debug/record_gdb.go` (`isReverseExec`).
 - **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count. Checked again with rr 5.10.0: it still does.
 - **What was done:** `←Next`, `←Cont` and the reverse commands typed in the GDB console, also behind `with`, set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
-- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there on the way back, and the Console says it reached the start; going backward again continues. A program sent backward by an alias, a user-defined command, a sourced script or `eval` is not guarded, and its traces add rows. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there on the way back, and the Console says it reached the start; going backward again continues. Aliases and `eval` are guarded like the command they stand for, and a user-defined command, script or pipe that runs backward is refused. Python, and a script that is not read, are not guarded, and their traces add rows. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
 ## Some steps over `pushfq` and `popfq` leave the trap flag set

@@ -170,8 +170,9 @@ func commandWord(cmd string) (word, rest string) {
 }
 
 // captureConsole runs console commands that have no MI form, in one round trip,
-// and returns the text handleRecord captured while they were in flight. It captures only while it
-// holds the connection, so that the output of other commands stays theirs.
+// and returns the text handleRecord captured while they were in flight. It
+// captures only while it holds the connection, so that the output of other
+// commands stays theirs.
 func (s *gdbSession) captureConsole(ctx context.Context, cmds ...string) (string, error) {
 	mi := "-interpreter-exec console"
 	for _, cmd := range cmds {
