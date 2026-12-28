@@ -913,6 +913,8 @@ func (c *Controller) Folds(id string) []workspace.Fold {
 func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string) {
 	oldRoot := c.ws.Root()
 	c.ws = mgr
+	c.wsSeq++
+	c.lastRename = nil
 	c.diskAsmFiles = files
 	c.diskRelPaths = paths
 	c.resetLangStateLocked()

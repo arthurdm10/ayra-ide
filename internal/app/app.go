@@ -171,6 +171,7 @@ type StateSnapshot struct {
 	Tutorial *TutorialState
 
 	WorkspaceRoot string
+	WorkspaceSeq  uint64 // +1 whenever another set of documents replaces the open one, also from the same folder
 	WorkspaceName string
 	Project       workspace.ProjectConfig
 	FileTree      *workspace.FileNode
@@ -335,6 +336,8 @@ type Controller struct {
 	docVersion   uint64
 	textVersion  uint64
 	wsGen        uint64
+	wsSeq        uint64 // StateSnapshot.WorkspaceSeq
+	lastRename   *renamed
 	treeGen      uint64
 	scratchLibc  map[string]bool
 	watchingDisk bool
@@ -619,6 +622,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		CoverageLines:      c.coverage.lines(activeID),
 		CoverageCount:      c.coverage.count(activeID),
 		WorkspaceRoot:      c.ws.Root(),
+		WorkspaceSeq:       c.wsSeq,
 		WorkspaceName:      c.ws.Name(),
 		Project:            project,
 		FileTree:           c.ws.Tree(),

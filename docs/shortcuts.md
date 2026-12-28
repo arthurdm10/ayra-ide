@@ -27,6 +27,7 @@ Shortcuts work wherever focus is, except that the `gdb` preset's letters act onl
 | — | — | Continue until Syscall | `debug.continueToSyscall` |
 | — | — | Toggle ABI Checker (System V) | `debug.toggleAbiCheck` |
 | `F2` | `Shift+F6` | Rename Symbol… | `refactor.renameSymbol` |
+| — | — | Undo Last Rename | `refactor.undoRename` |
 | `Shift+Alt+F` | `Ctrl+Alt+L` | Format Document | `edit.formatDocument` |
 | — | — | Toggle Machine-Code Bytes | `view.toggleMachineCode` |
 | — | — | Continue until Call | `debug.continueToCall` |
@@ -166,9 +167,15 @@ While the **Disassembly** tab is in front of the source (see [binary-analysis.md
 | Toggle Breakpoint | the selected instruction |
 | Run to Cursor, Set Next Instruction | the selected instruction, while the program is paused |
 | Find in File | Search Disassembly, in a static listing |
-| Edit or Enable/Disable Breakpoint, Run Through This Line, Trace This Line, Replace, Rename Symbol, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
+| Edit or Enable/Disable Breakpoint, Run Through This Line, Trace This Line, Replace, Rename Symbol, Undo Last Rename, Format Document, Go to Definition, Find References | nothing: the Console says that a source tab is needed |
 
 In a static disassembly the selected instruction counts only in the **Listing** and **Graph** views, which show it. Run, Debug, the step commands and Save work as they do on the source. `Escape` goes from the graph to the listing, and from there to the source; `Ctrl+W` moves the panel back to the inspector. The panel takes the editor's place in the `Ctrl+F6` order, and the `gdb` preset's letters work in it.
+
+## Undo
+
+Each tab has its own undo history, which is still there after you look at another tab. It covers what Format Document, Rename Symbol and a reload from disk changed: each is one step. Only the 16 tabs shown last keep their history, and fewer when they are very large; closing a tab, or opening another folder, ends it.
+
+**Undo Last Rename** (Command Palette) takes a rename back in every file it changed, and leaves the files unsaved. It changes nothing if one of them was edited since: undo that edit first.
 
 ## Code folding
 
