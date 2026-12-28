@@ -9,7 +9,7 @@ import (
 )
 
 // BenchmarkBeginnerMistakes lints 50,000 lines, with and without system calls.
-// The lint runs on every build and while typing.
+// The lint runs on every build.
 func BenchmarkBeginnerMistakes(b *testing.B) {
 	blocks := map[string]string{
 		"syscalls": "f%d:\n mov rcx, 10\n.again:\n mov eax, 1\n mov edi, 1\n syscall\n test rax, rax\n js .fail\n dec rbx\n jnz .again\n.fail:\n ret\n",

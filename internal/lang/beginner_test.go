@@ -418,3 +418,43 @@ func TestBeginnerMistakesAlongJumps(t *testing.T) {
 		assert.Equal(t, tt.want, got, tt.name)
 	}
 }
+
+// These only write their general register, so what syscall left there is not read.
+func TestBeginnerMistakesWriteOnlyInstructions(t *testing.T) {
+	t.Parallel()
+	for _, insn := range []string{
+		"pmovmskb", "vpmovmskb", "vmovmskps", "vmovd", "vcvtsd2si", "vcvttss2si", "rdrand", "rdseed",
+		"pextrb", "pextrw", "pextrd", "pextrq", "vpextrq", "extractps", "vextractps",
+	} {
+		src, att := "_start:\n mov eax, 1\n syscall\n jmp on\non:\n ", "_start:\n movl $1, %eax\n syscall\n jmp on\non:\n "
+		operands, attOperands := " ecx, xmm0\n", " %xmm0, %ecx\n"
+		switch {
+		case strings.Contains(insn, "extr"):
+			operands, attOperands = " ecx, xmm0, 1\n", " $1, %xmm0, %ecx\n"
+		case strings.HasPrefix(insn, "rd"):
+			operands, attOperands = " ecx\n", " %ecx\n"
+		}
+		assert.Empty(t, beginnerMistakesFor("a.asm", src+insn+operands+" ret\n"), "Intel %s", insn)
+		assert.Empty(t, beginnerMistakesFor("a.s", att+insn+attOperands+" ret\n"), "AT&T %s", insn)
+	}
+}
+
+func TestBeginnerMistakesCorners(t *testing.T) {
+	t.Parallel()
+	lines := func(docID, src, message string) (out []int) {
+		for _, m := range beginnerMistakesFor(docID, src) {
+			if m.Message == message {
+				out = append(out, m.Line)
+			}
+		}
+		return out
+	}
+	assert.Empty(t, lines("a.asm", "%macro cdq 0\n ret\n%endmacro\n_start:\n mov eax, 1\n cdq\n", pastEndMistakeMsg),
+		"a macro named like an instruction may exit")
+	assert.Empty(t, lines("a.asm", "f:\n mov eax, 1\n syscall\n.sub:\n test rbx, rbx\n jz .out\n mov rdi, rcx\n.out:\n ret\ng:\n call f.sub\n", clobberMistakeMsg),
+		"a qualified call target is a join")
+	assert.Empty(t, lines("a.asm", "f:\n mov eax, 1\n syscall\n.sub:\n test rbx, rbx\n jz .out\n mov rdi, rcx\n.out:\n call .sub\n ret\n", clobberMistakeMsg),
+		"a local call target is a join")
+	assert.Empty(t, lines("a.s", "_start:\n mov $1, %eax; syscall; mov %ebx, %eax; syscall\nf:\n mov %rcx, %rdi\n ret\n", clobberMistakeMsg),
+		"two system calls on a line")
+}

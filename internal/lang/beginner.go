@@ -58,6 +58,8 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		lastTextWasNonInsn bool
 		unclearLine        int // the last line that may do what is not written there
 		macros             = map[string]bool{}
+		syscallLine        int // of the last syscall, and its node
+		syscallNode        int
 		flow               = newFlowGraph(rules, att, strings.Count(src, "\n")+1)
 	)
 	hints := make(map[int]SyscallHint)
@@ -162,6 +164,9 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		lineNum, col, _ := ln.at(st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]))
 
 		if macros[mnem] {
+			if inText {
+				lastTextWasNonInsn = true
+			}
 			flow.opaque()
 			unclearLine = ln.num
 			continue
@@ -194,6 +199,12 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		node.mnem, node.operands, node.falls = mnem, insnRest, fallsThrough(mnem)
 		if mnem == "syscall" {
 			hint, known := hints[lineNum]
+			// A hint is for a line, so it does not say which of two calls it means.
+			if lineNum == syscallLine {
+				known = false
+				flow.nodes[syscallNode].gen = localClobber.of(rcxBit | r11Bit)
+			}
+			syscallLine, syscallNode = lineNum, len(flow.nodes)
 			switch {
 			case known && neverReturns(hint.Spec.Number):
 			case known && !replacesProgram(hint.Spec.Number) && cmp.Or(hint.LoadLine, lineNum) > unclearLine:
@@ -205,7 +216,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		at := flow.add(node)
 		switch {
 		case mnem == "call" || mnem == "callq":
-			flow.entered[insnRest] = true
+			flow.entered[flow.key(insnRest)] = true
 		case unsureDepth == 0 && (strings.HasPrefix(mnem, "jmp") || isConditionalJump(mnem)):
 			flow.jump(at, insnRest)
 		}
@@ -305,26 +316,31 @@ func isImplicitRCXRead(mnem string) bool {
 	return false
 }
 
+// isPureWriteMnemonic reports whether mnem does not read its destination
+// register.
 func isPureWriteMnemonic(mnem string, att bool) bool {
-	base := mnem
-	if att && len(base) > 1 {
-		if base == "mov" || base == "lea" || base == "pop" {
-			return true
-		}
-		last := base[len(base)-1]
-		if last == 'b' || last == 'w' || last == 'l' || last == 'q' {
-			base = base[:len(base)-1]
-		}
-	}
-	if strings.HasPrefix(base, "mov") && !isStringMov(base) {
+	if isPureWrite(mnem) {
 		return true
 	}
-	switch base {
+	// AT&T syntax may add the operand size, but pmovmskb and pextrq end in a
+	// letter of their own.
+	n := len(mnem) - 1
+	return att && n > 0 && strings.IndexByte("bwlq", mnem[n]) >= 0 && isPureWrite(mnem[:n])
+}
+
+func isPureWrite(mnem string) bool {
+	if strings.HasPrefix(mnem, "mov") && !isStringMov(mnem) {
+		return true
+	}
+	switch mnem {
 	case "lea", "pop", "popcnt", "lzcnt", "tzcnt", "bsf", "bsr", "rorx", "shlx", "shrx", "sarx",
-		"andn", "bextr", "pext", "pdep", "blsi", "blsr", "blsmsk", "cvtsd2si", "cvttsd2si", "cvtss2si", "cvttss2si":
+		"andn", "bextr", "pext", "pdep", "blsi", "blsr", "blsmsk", "cvtsd2si", "cvttsd2si", "cvtss2si", "cvttss2si",
+		"vcvtsd2si", "vcvttsd2si", "vcvtss2si", "vcvttss2si", "vmovd", "vmovq", "vmovmskps", "vmovmskpd",
+		"pmovmskb", "vpmovmskb", "pextrb", "pextrw", "pextrd", "pextrq", "vpextrb", "vpextrw", "vpextrd", "vpextrq",
+		"extractps", "vextractps", "rdrand", "rdseed":
 		return true
 	}
-	return strings.HasPrefix(base, "set")
+	return strings.HasPrefix(mnem, "set")
 }
 
 // onlyWrites reports whether an instruction with operands ops does not read its
