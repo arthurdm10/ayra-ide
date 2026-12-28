@@ -252,7 +252,7 @@ func (b *cfgBuilder) isStart(i int) bool {
 // funcRange returns the extent of the function containing instruction i, when
 // it is known.
 func (b *cfgBuilder) funcRange(i int) (ELFRange, bool) {
-	return b.info.FuncRange(b.d.Insns[i].Addr, b.sectionName(i))
+	return b.info.FuncRange(b.d.Insns[i].Addr, b.d.Header(b.d.Insns[i].Section))
 }
 
 // name is what a function starting at instruction i is called.

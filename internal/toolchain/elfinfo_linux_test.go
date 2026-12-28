@@ -155,11 +155,11 @@ func TestELFInfoFuncRanges(t *testing.T) {
 	at := e.Entry
 	want := []ELFRange{{at, at + 2}, {at + 2, at + 5}}
 	require.True(t, slices.Equal(e.Funcs, want), "funcs = %+v, want %+v", e.Funcs, want)
-	r, ok := e.FuncRange(at+3, ".text")
+	r, ok := e.FuncRange(at+3, 0)
 	if assert.True(t, ok, "FuncRange = %+v, %v", r, ok) {
 		assert.Equal(t, want[1], r, "FuncRange = %+v, %v", r, ok)
 	}
-	r, ok = e.FuncRange(at+5, ".text")
+	r, ok = e.FuncRange(at+5, 0)
 	assert.False(t, ok, "past the end: %+v", r)
 
 	f, err := elf.Open(exe)
@@ -185,7 +185,7 @@ func TestELFInfoFuncRanges(t *testing.T) {
 	// Without .eh_frame, a sized function symbol still bounds its function.
 	sized := readELF(t, buildExe(t, ".globl _start\n.text\n_start:\n\tnop\n\tret\n.type _start, @function\n.size _start, .-_start\n"))
 	start := lookup(t, sized, "_start")
-	r, ok = sized.FuncRange(start.Addr+1, ".text")
+	r, ok = sized.FuncRange(start.Addr+1, 0)
 	assert.True(t, ok, "sized symbol: %+v, %v", r, ok)
 	assert.Equal(t, ELFRange{start.Addr, start.Addr + 2}, r, "sized symbol: %+v, %v", r, ok)
 }
@@ -196,11 +196,11 @@ func TestELFInfoFuncRangeObject(t *testing.T) {
 	const fn = ".type %[1]s, @function\n%[1]s:\n\t.skip %[2]d, 0x90\n.size %[1]s, .-%[1]s\n"
 	e := readELF(t, buildObject(t, ".text\n"+fmt.Sprintf(fn, "f", 2)+".section .text2,\"ax\"\n"+fmt.Sprintf(fn, "g", 5)))
 	for section, want := range map[string]ELFRange{".text": {0, 2}, ".text2": {0, 5}} {
-		r, ok := e.FuncRange(1, section)
+		r, ok := e.FuncRange(1, lookup(t, e, map[string]string{".text": "f", ".text2": "g"}[section]).Index)
 		assert.True(t, ok, section)
 		assert.Equal(t, want, r, section)
 	}
-	r, ok := e.FuncRange(3, ".text")
+	r, ok := e.FuncRange(3, lookup(t, e, "f").Index)
 	assert.False(t, ok, "past the end of f: %+v", r)
 }
 
@@ -587,4 +587,51 @@ b: .ascii "tab\there\1"
 	big := readELF(t, buildExe(t, ".globl _start\n_start: ret\n.section .rodata\n.fill 16<<20, 1, 0\n.asciz \"beyond\"\n"))
 	assert.Empty(t, big.Strings, "read cap: %v, truncated=%v", big.Strings, big.StringsTruncated)
 	assert.True(t, big.StringsTruncated, "read cap: %v, truncated=%v", big.Strings, big.StringsTruncated)
+}
+
+func TestSameNameSections(t *testing.T) {
+	t.Parallel()
+	// An empty and a NOBITS section of the name are not listed by objdump.
+	obj := buildObject(t, `.section .text.f,"ax",@progbits,unique,1
+.type a,@function
+a:
+	ret
+.size a, .-a
+.section .text.f,"ax",@progbits,unique,2
+.section .text.f,"ax",@progbits,unique,3
+.type b,@function
+b:
+	nop
+.size b, 1
+.type b2,@function
+b2:
+	nop
+	ret
+.size b2, .-b2
+.section .text.f,"axG",@progbits,g,comdat,unique,4
+c:
+	ret
+`)
+	e := readELF(t, obj)
+	a, b2, c := lookup(t, e, "a"), lookup(t, e, "b2"), lookup(t, e, "c")
+	assert.NotEqual(t, a.Index, b2.Index, "one name, two sections")
+	for _, s := range []ELFSymbol{a, b2} {
+		r, ok := e.FuncRange(s.Addr, s.Index)
+		require.True(t, ok, s.Name)
+		assert.Equal(t, ELFRange{s.Addr, s.Addr + s.Size}, r, s.Name)
+	}
+	_, ok := e.FuncRange(2, a.Index)
+	assert.False(t, ok, "the other section's function")
+
+	d := disasm(t, obj, DisasmOptions{})
+	require.Len(t, d.Sections, 3)
+	require.Len(t, d.Headers, 3)
+	assert.Equal(t, a.Index, d.Headers[0])
+	assert.Equal(t, b2.Index, d.Headers[1])
+	assert.Equal(t, c.Index, d.Headers[2])
+	// objdump skips a section that ends before the start address, and with -j
+	// lists NOBITS ones too.
+	d = disasm(t, obj, DisasmOptions{Section: ".text.f", Start: 1, HasStart: true})
+	require.Len(t, d.Headers, 1)
+	assert.Equal(t, b2.Index, d.Headers[0])
 }

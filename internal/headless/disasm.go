@@ -88,18 +88,20 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 	req := toolchain.DisasmOptions{Syntax: syntax}
 	var end uint64 // start of the symbol after opts.Symbol, when hasEnd
 	var hasEnd bool
+	var sym toolchain.ELFSymbol
 	if opts.Symbol != "" {
-		sym, ok := info.Lookup(opts.Symbol)
+		var ok bool
+		sym, ok = info.Lookup(opts.Symbol)
 		if !ok {
 			return usage(stderr, "no symbol %q in %s", opts.Symbol, opts.Path)
 		}
-		if !slices.ContainsFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Exec && s.Name == sym.Section }) {
+		if !slices.ContainsFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Exec && s.Index == sym.Index }) {
 			return usage(stderr, "symbol %q is not in a code section", opts.Symbol)
 		}
 		// The section matters in object files, where all of them start at 0.
 		req.Section, req.Start, req.HasStart, req.StartAnchored = sym.Section, sym.Addr, true, true
 		if i := slices.IndexFunc(info.Symbols, func(s toolchain.ELFSymbol) bool {
-			return s.Section == sym.Section && s.Addr > sym.Addr
+			return s.Index == sym.Index && s.Addr > sym.Addr
 		}); i >= 0 {
 			end, hasEnd = info.Symbols[i].Addr, true
 		}
@@ -109,6 +111,13 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 		return usage(stderr, "%v", err)
 	}
 	insns, truncated := d.Insns, d.Truncated
+	// Several sections may have the symbol's section name, and so be listed.
+	if opts.Symbol != "" {
+		insns = slices.DeleteFunc(insns, func(in toolchain.Insn) bool {
+			h := d.Header(in.Section) // 0: not known, as for a segment
+			return h != 0 && h != sym.Index
+		})
+	}
 	if hasEnd {
 		if i := slices.IndexFunc(insns, func(in toolchain.Insn) bool { return in.Addr >= end }); i >= 0 {
 			insns, truncated = insns[:i], false // the whole symbol was decoded

@@ -97,7 +97,7 @@ type analysisWindow struct {
 // navLoc is a place in the file. It holds an address, not an index, so that it
 // survives a syntax change.
 type navLoc struct {
-	section string // object files only
+	section int // header index, object files only
 	addr    uint64
 	win     analysisWindow // the window it was seen in, or to load for it
 }
@@ -408,7 +408,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 		}
 		if !ok && nav.kind != navContinue && (!win.hasStart || win.start != nav.dest.addr) {
 			// The window ended before the address: start at the address itself.
-			c.an.win = analysisWindow{section: cmp.Or(win.section, nav.dest.section), start: nav.dest.addr, hasStart: true, anchored: nav.kind == navFollow}
+			c.an.win = analysisWindow{section: cmp.Or(win.section, sectionName(e.info, nav.dest.section)), start: nav.dest.addr, hasStart: true, anchored: nav.kind == navFollow}
 			c.loadAnalysisLocked()
 			return
 		}
@@ -422,7 +422,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 	} else if old := view.Listing; old != e.listing && old != nil && sel >= 0 && sel < len(old.Insns) {
 		in := old.Insns[sel]
 		sel = -1
-		if i, ok := e.listing.Find(in.Addr, int32(slices.Index(e.listing.Sections, old.Sections[in.Section]))); ok {
+		if i, ok := e.listing.Find(in.Addr, sameSection(old, e.listing, in.Section)); ok {
 			sel = i
 		}
 	}
@@ -479,7 +479,7 @@ func (c *Controller) GotoSymbol(sym toolchain.ELFSymbol) error {
 		if err := checkPlaced(c.an.view.Info, sym); err != nil {
 			return err
 		}
-		return c.gotoLocked(sym.Addr, sym.Section, navJump)
+		return c.gotoLocked(sym.Addr, sym.Index, navJump)
 	})
 }
 
@@ -506,7 +506,7 @@ func (c *Controller) jumpToInsnLocked(i int) {
 	in := c.an.view.Listing.Insns[i]
 	dest := navLoc{addr: in.Addr, win: c.an.shownWin}
 	if c.an.view.Info.Type == "REL" {
-		dest.section = c.an.view.Listing.Sections[in.Section]
+		dest.section = c.an.view.Listing.Header(in.Section)
 	}
 	nav := &pendingNav{dest: dest, from: c.hereLocked(), kind: navJump}
 	c.dropPendingLocked()
@@ -741,7 +741,7 @@ func (c *Controller) gotoExprLocked(expr string) error {
 	addr, section, err := resolveExpr(c.an.view.Info, expr)
 	if err != nil && expr == "main" {
 		if main, ok := toolchain.InferredMain(c.an.view.Listing, c.an.view.Info); ok {
-			if err := c.gotoLocked(main, "", navJump); err != nil {
+			if err := c.gotoLocked(main, 0, navJump); err != nil {
 				return err
 			}
 			c.appendLogLocked("main inferred from the call to __libc_start_main")
@@ -766,9 +766,9 @@ func (c *Controller) FollowInsn(i int) {
 	}
 	c.an.view.Selected = i
 	in, info := l.Insns[i], c.an.view.Info
-	section := ""
+	section := 0
 	if info.Type == "REL" {
-		section = l.Sections[in.Section]
+		section = l.Header(in.Section)
 	}
 	var err error
 	switch {
@@ -786,12 +786,18 @@ func (c *Controller) FollowInsn(i int) {
 				}
 			}
 		}
+		named := func(s toolchain.ELFSection) bool { return s.Name == name }
 		if s, defined := info.Lookup(name); defined {
 			if err = checkPlaced(info, s); err == nil {
-				err = c.gotoLocked(s.Addr+uint64(off), s.Section, navJump)
+				err = c.gotoLocked(s.Addr+uint64(off), s.Index, navJump)
 			}
-		} else if i := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == name }); i >= 0 {
-			err = c.gotoLocked(info.Sections[i].Addr+uint64(off), name, navJump)
+		} else if i := slices.IndexFunc(info.Sections, named); i >= 0 {
+			// A relocation against a section symbol prints only the name.
+			if slices.ContainsFunc(info.Sections[i+1:], named) {
+				err = fmt.Errorf("several sections are named %s", name)
+			} else {
+				err = c.gotoLocked(info.Sections[i].Addr+uint64(off), info.Sections[i].Index, navJump)
+			}
 		} else {
 			err = fmt.Errorf("%s is not defined in this file", name)
 		}
@@ -818,9 +824,9 @@ func (c *Controller) ContinueListing() {
 	last := l.Insns[len(l.Insns)-1]
 	dest := navLoc{addr: last.Addr + uint64(last.Size)}
 	if c.an.view.Info.Type == "REL" {
-		dest.section = l.Sections[last.Section]
+		dest.section = l.Header(last.Section)
 	}
-	dest.win = analysisWindow{section: dest.section, start: dest.addr, hasStart: true, anchored: l.Anchored}
+	dest.win = analysisWindow{section: sectionName(c.an.view.Info, dest.section), start: dest.addr, hasStart: true, anchored: l.Anchored}
 	c.loadNavLocked(&pendingNav{dest: dest, from: c.hereLocked(), kind: navContinue})
 	c.mu.Unlock()
 	c.notify()
@@ -838,13 +844,13 @@ func (c *Controller) ListEarlier() {
 	info, first := c.an.view.Info, l.Insns[0]
 	dest := navLoc{addr: first.Addr}
 	if info.Type == "REL" {
-		dest.section = l.Sections[first.Section]
+		dest.section = l.Header(first.Section)
 	}
 	start := codeStart(info)
 	if reach := uint64(cmp.Or(c.an.maxOutput, defaultMaxOutput)) / earlierShare; first.Addr-start > reach {
 		start = firstKnownStart(info, dest.section, first.Addr-reach, first.Addr)
 	}
-	dest.win = analysisWindow{section: dest.section, start: start, hasStart: true}
+	dest.win = analysisWindow{section: sectionName(info, dest.section), start: start, hasStart: true}
 	c.loadNavLocked(&pendingNav{dest: dest, from: c.hereLocked(), kind: navContinue})
 	c.mu.Unlock()
 	c.notify()
@@ -872,10 +878,10 @@ func codeStart(info *toolchain.ELFInfo) uint64 {
 // firstKnownStart is the first address in [from, to) where a code section or a
 // symbol of one starts, or from when there is none. section is for object files
 // only.
-func firstKnownStart(info *toolchain.ELFInfo, section string, from, to uint64) uint64 {
+func firstKnownStart(info *toolchain.ELFInfo, section int, from, to uint64) uint64 {
 	found := to
 	for _, s := range info.Sections {
-		if s.Alloc && s.Exec && s.Addr >= from && (section == "" || s.Name == section) {
+		if s.Alloc && s.Exec && s.Addr >= from && (section == 0 || s.Index == section) {
 			found = min(found, s.Addr)
 		}
 	}
@@ -884,10 +890,10 @@ func firstKnownStart(info *toolchain.ELFInfo, section string, from, to uint64) u
 		if s.Addr >= found {
 			break
 		}
-		if s.Section == "" || section != "" && s.Section != section {
+		if s.Index == 0 || section != 0 && s.Index != section {
 			continue
 		}
-		if sec, ok := sectionOf(info, s.Section, s.Addr); ok && sec.Exec {
+		if sec, ok := sectionOf(info, s.Index, s.Addr); ok && sec.Exec {
 			return s.Addr
 		}
 	}
@@ -927,16 +933,16 @@ func (c *Controller) stepHistory(kind navKind) {
 }
 
 // gotoLocked selects the instruction at addr, loading a window around it when
-// the shown one does not hold it. section is used for object files only; ""
+// the shown one does not hold it. section is used for object files only; 0
 // means the selected instruction's. kind is navJump, or navFollow for the
 // debugger's RIP, which a window may start at: it is executing there.
-func (c *Controller) gotoLocked(addr uint64, section string, kind navKind) error {
+func (c *Controller) gotoLocked(addr uint64, section int, kind navKind) error {
 	l, info := c.an.view.Listing, c.an.view.Info
 	rel := info.Type == "REL"
 	if !rel {
-		section = ""
-	} else if sel := c.an.view.Selected; section == "" && sel >= 0 && sel < len(l.Insns) {
-		section = l.Sections[l.Insns[sel].Section]
+		section = 0
+	} else if sel := c.an.view.Selected; section == 0 && sel >= 0 && sel < len(l.Insns) {
+		section = l.Header(l.Insns[sel].Section)
 	}
 	dest := navLoc{section: section, addr: addr, win: c.an.shownWin}
 	nav := &pendingNav{dest: dest, from: c.hereLocked(), kind: kind}
@@ -957,11 +963,11 @@ func (c *Controller) gotoLocked(addr uint64, section string, kind navKind) error
 			return fmt.Errorf("0x%x is data (%s)", addr, sec.Name)
 		}
 		if rel {
-			nav.dest.section, win.section = sec.Name, sec.Name
+			nav.dest.section, win.section = sec.Index, sec.Name
 		}
 		// Symbols are sorted by address.
 		for _, s := range slices.Backward(info.Symbols) {
-			if s.Addr <= addr && s.Section == sec.Name {
+			if s.Addr <= addr && s.Index == sec.Index {
 				if addr-s.Addr < symbolReach {
 					win.start = s.Addr
 				}
@@ -1003,7 +1009,7 @@ func (c *Controller) hereLocked() navLoc {
 	}
 	loc := navLoc{addr: l.Insns[sel].Addr, win: c.an.shownWin}
 	if c.an.view.Info.Type == "REL" {
-		loc.section = l.Sections[l.Insns[sel].Section]
+		loc.section = l.Header(l.Insns[sel].Section)
 	}
 	return loc
 }
@@ -1048,20 +1054,44 @@ func (c *Controller) resetNavLocked() {
 
 // findLoc returns the instruction of d containing loc.
 func findLoc(info *toolchain.ELFInfo, d *toolchain.Disassembly, loc navLoc) (int, bool) {
-	sec := int32(slices.Index(d.Sections, loc.section))
+	sec := int32(-1)
+	if loc.section != 0 {
+		sec = int32(slices.Index(d.Headers, loc.section))
+	}
 	i, ok := d.Find(loc.addr, sec)
 	// Sections of an object file overlap: another one's instruction is no match.
-	if ok && info.Type == "REL" && loc.section != "" && d.Insns[i].Section != sec {
+	if ok && info.Type == "REL" && loc.section != 0 && d.Insns[i].Section != sec {
 		return 0, false
 	}
 	return i, ok
 }
 
-// sectionOf returns the loaded section named name that contains addr or, when
-// name is "", any that does, preferring code.
-func sectionOf(info *toolchain.ELFInfo, name string, addr uint64) (found toolchain.ELFSection, ok bool) {
+// sameSection is the section of d that matches section s of old: the same header
+// under the same name, else, in a rebuilt file, the first of that name.
+func sameSection(old, d *toolchain.Disassembly, s int32) int32 {
+	for i, name := range d.Sections {
+		if name == old.Sections[s] && d.Header(int32(i)) == old.Header(s) {
+			return int32(i)
+		}
+	}
+	return int32(slices.Index(d.Sections, old.Sections[s]))
+}
+
+// sectionName is the name of the section with header index, "" for none.
+func sectionName(info *toolchain.ELFInfo, index int) string {
 	for _, s := range info.Sections {
-		if !s.Alloc || addr < s.Addr || addr-s.Addr >= s.Size || name != "" && s.Name != name {
+		if s.Index == index {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// sectionOf returns the loaded section with header index that contains addr or,
+// when index is 0, any that does, preferring code.
+func sectionOf(info *toolchain.ELFInfo, index int, addr uint64) (found toolchain.ELFSection, ok bool) {
+	for _, s := range info.Sections {
+		if !s.Alloc || addr < s.Addr || addr-s.Addr >= s.Size || index != 0 && s.Index != index {
 			continue
 		}
 		if !ok || s.Exec {
@@ -1074,23 +1104,23 @@ func sectionOf(info *toolchain.ELFInfo, name string, addr uint64) (found toolcha
 	return found, ok
 }
 
-// resolveExpr evaluates a GotoBinary expression. section is the symbol's, ""
-// for a plain address.
-func resolveExpr(info *toolchain.ELFInfo, expr string) (addr uint64, section string, err error) {
+// resolveExpr evaluates a GotoBinary expression. section is the symbol's header
+// index, 0 for a plain address.
+func resolveExpr(info *toolchain.ELFInfo, expr string) (addr uint64, section int, err error) {
 	if s, ok := info.Lookup(expr); ok {
-		return s.Addr, s.Section, checkPlaced(info, s)
+		return s.Addr, s.Index, checkPlaced(info, s)
 	}
 	if name, offset, ok := cutLast(expr, "+"); ok {
 		s, found := info.Lookup(strings.TrimSpace(name))
 		n, isHex := parseHex(offset)
 		if found && isHex {
-			return s.Addr + n, s.Section, checkPlaced(info, s)
+			return s.Addr + n, s.Index, checkPlaced(info, s)
 		}
 	}
 	if n, ok := parseHex(expr); ok {
-		return n, "", nil
+		return n, 0, nil
 	}
-	return 0, "", fmt.Errorf("unknown symbol %q", expr)
+	return 0, 0, fmt.Errorf("unknown symbol %q", expr)
 }
 
 // checkPlaced refuses a symbol of an object file that is in no section, such

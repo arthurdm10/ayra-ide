@@ -17,6 +17,7 @@ import (
 // ELFSection is one section header. Its name is safe to display.
 type ELFSection struct {
 	Name               string
+	Index              int // of its section header
 	Addr, Size         uint64
 	Exec, Write, Alloc bool
 }
@@ -26,6 +27,7 @@ type ELFSymbol struct {
 	Name         string
 	Addr, Size   uint64
 	Section      string // "" for absolute and other section-less symbols
+	Index        int    // section header of Section, which names alone may not tell; 0 = none
 	Func, Global bool   // Global: GLOBAL or WEAK binding
 }
 
@@ -106,12 +108,12 @@ func ReadELFInfo(path string) (*ELFInfo, error) {
 	if f.Class == elf.ELFCLASS64 {
 		e.Class = 64
 	}
-	for _, s := range f.Sections {
+	for i, s := range f.Sections {
 		if s.Type == elf.SHT_NULL {
 			continue
 		}
 		e.Sections = append(e.Sections, ELFSection{
-			Name: sanitize(s.Name), Addr: s.Addr, Size: s.Size,
+			Index: i, Name: sanitize(s.Name), Addr: s.Addr, Size: s.Size,
 			Exec: s.Flags&elf.SHF_EXECINSTR != 0, Write: s.Flags&elf.SHF_WRITE != 0, Alloc: s.Flags&elf.SHF_ALLOC != 0,
 		})
 	}
@@ -364,7 +366,7 @@ func (e *ELFInfo) StringAt(addr uint64) (string, bool) {
 }
 
 func compareSymbols(a, b ELFSymbol) int {
-	return cmp.Or(cmp.Compare(a.Addr, b.Addr), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Section, b.Section))
+	return cmp.Or(cmp.Compare(a.Addr, b.Addr), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Section, b.Section), cmp.Compare(a.Index, b.Index))
 }
 
 // metadataSymbols merges .symtab and .dynsym. Thread-local symbols are left out:
@@ -382,8 +384,8 @@ func metadataSymbols(f *elf.File) []ELFSymbol {
 			Func:   typ == elf.STT_FUNC || typ == elf.STT_GNU_IFUNC,
 			Global: bind == elf.STB_GLOBAL || bind == elf.STB_WEAK,
 		}
-		if int(s.Section) < len(names) {
-			sym.Section = names[s.Section]
+		if s.Section != elf.SHN_UNDEF && int(s.Section) < len(names) {
+			sym.Section, sym.Index = names[s.Section], int(s.Section)
 		}
 		out = append(out, sym)
 	}
@@ -417,9 +419,10 @@ func (e *ELFInfo) Lookup(name string) (ELFSymbol, bool) {
 
 // FuncRange returns the function containing addr when its extent is known:
 // an .eh_frame entry, else a Func symbol with a size. It is false otherwise;
-// labels alone do not show where a function ends. section names addr's section,
-// which only an object file needs: every section starts at address 0 there.
-func (e *ELFInfo) FuncRange(addr uint64, section string) (ELFRange, bool) {
+// labels alone do not show where a function ends. section is the header index of
+// addr's section, needed in an object file, where addresses repeat between
+// sections; a linked file ignores it.
+func (e *ELFInfo) FuncRange(addr uint64, section int) (ELFRange, bool) {
 	i, found := slices.BinarySearchFunc(e.Funcs, addr, func(r ELFRange, a uint64) int { return cmp.Compare(r.Start, a) })
 	if !found {
 		i--
@@ -432,10 +435,10 @@ func (e *ELFInfo) FuncRange(addr uint64, section string) (ELFRange, bool) {
 		if !ok {
 			return ELFRange{}, false
 		}
-		section = sec.Name
+		section = sec.Index
 	}
 	for _, s := range e.Symbols {
-		if s.Func && s.Section == section && addr >= s.Addr && addr-s.Addr < s.Size {
+		if s.Func && s.Index == section && addr >= s.Addr && addr-s.Addr < s.Size {
 			return ELFRange{s.Addr, s.Addr + s.Size}, true
 		}
 	}

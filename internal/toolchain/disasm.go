@@ -67,8 +67,11 @@ type Insn struct {
 type Disassembly struct {
 	Path, Syntax string
 	Sections     []string
-	Insns        []Insn // file order; addresses ascend within a section
-	Truncated    bool   // the output cap was reached
+	// Headers holds the section header index of each of Sections, since names
+	// may repeat; 0 where there is none or it is not known.
+	Headers   []int
+	Insns     []Insn // file order; addresses ascend within a section
+	Truncated bool   // the output cap was reached
 	// Anchored reports that decoding began at a known instruction start. When
 	// false, the first instructions may be misaligned garbage.
 	Anchored bool
@@ -76,6 +79,14 @@ type Disassembly struct {
 	xrefs []Xref         // sorted by destination, then From
 	stubs map[string]int // import to the first branch to its PLT stub
 	rel   bool           // object file: the same address repeats between sections
+}
+
+// Header returns the section header index of Sections[section], 0 if unknown.
+func (d *Disassembly) Header(section int32) int {
+	if section < 0 || int(section) >= len(d.Headers) {
+		return 0
+	}
+	return d.Headers[section]
 }
 
 // Find returns the instruction containing addr. When sections overlap it tries
@@ -493,15 +504,15 @@ func (r *disasmRun) sections(ctx context.Context, f *elf.File, syms []elf.Symbol
 	// each symbol to its section.
 	type placed struct {
 		symbol
-		section string
+		section int
 	}
 	known := make(map[symbol]bool, len(syms))
 	inSection := make(map[placed]bool)
 	names := sectionNames(f)
 	for _, s := range syms {
 		known[symbol{s.Name, s.Value}] = true
-		if f.Type == elf.ET_REL && int(s.Section) < len(names) {
-			inSection[placed{symbol{sanitize(s.Name), s.Value}, names[s.Section]}] = true
+		if f.Type == elf.ET_REL {
+			inSection[placed{symbol{sanitize(s.Name), s.Value}, int(s.Section)}] = true
 		}
 	}
 
@@ -524,15 +535,39 @@ func (r *disasmRun) sections(ctx context.Context, f *elf.File, syms []elf.Symbol
 		base, version, versioned := strings.Cut(name, "@")
 		return versioned && version != "plt" && known[symbol{base, addr}]
 	})
+	d.Headers = sectionHeaders(f, names, opts, d.Sections)
 	if f.Type == elf.ET_REL {
 		for i := range d.Insns {
 			in := &d.Insns[i]
-			if in.Label != "" && !inSection[placed{symbol{in.Label, in.Addr}, d.Sections[in.Section]}] {
+			if in.Label != "" && !inSection[placed{symbol{in.Label, in.Addr}, d.Headers[in.Section]}] {
 				in.Label = ""
 			}
 		}
 	}
 	return err
+}
+
+// sectionHeaders finds the header of each section objdump listed. It prints only
+// names, but keeps header order, so the nth heading of a name is the nth header
+// of that name among those it lists: with -j any that has a size, else code with
+// file contents, and in both cases one that does not end before the start.
+func sectionHeaders(f *elf.File, names []string, opts DisasmOptions, printed []string) []int {
+	listed := map[string][]int{}
+	for i, s := range f.Sections {
+		if s.Size == 0 ||
+			opts.Section == "" && (s.Flags&elf.SHF_EXECINSTR == 0 || s.Type == elf.SHT_NOBITS) ||
+			opts.HasStart && opts.Start >= s.Addr && opts.Start-s.Addr >= s.Size {
+			continue
+		}
+		listed[names[i]] = append(listed[names[i]], i)
+	}
+	headers := make([]int, len(printed))
+	for i, name := range printed {
+		if q := listed[name]; len(q) > 0 {
+			headers[i], listed[name] = q[0], q[1:]
+		}
+	}
+	return headers
 }
 
 // segments disassembles the executable PT_LOAD segments of a file that has no
@@ -575,6 +610,7 @@ func (r *disasmRun) segments(ctx context.Context, f *elf.File, opts DisasmOption
 			insns[i].Section = int32(len(d.Sections))
 		}
 		d.Sections = append(d.Sections, name)
+		d.Headers = append(d.Headers, 0)
 		d.Insns = append(d.Insns, insns...)
 		if truncated {
 			d.Truncated = true
