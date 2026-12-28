@@ -345,7 +345,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	}
 
 	snap := ctrl.Snapshot()
-	th := uitheme.Resolve(snap.Config, ctrl.ThemesDir(), fonts)
+	th := uitheme.ResolveTheme(snap.Config, snap.Theme, fonts)
 	bpGutter := NewBreakpointGutter(ctrl, th)
 	diagGutter := NewDiagnosticGutter(th)
 	covGutter := NewCoverageGutter(th)
@@ -867,7 +867,7 @@ func (s *Shell) syncTheme(snap app.StateSnapshot) bool {
 	if snap.ConfigVersion == s.cfgVersion && fontCount == s.knownFonts {
 		return false
 	}
-	s.th = uitheme.Resolve(snap.Config, s.ctrl.ThemesDir(), s.fonts)
+	s.th = uitheme.ResolveTheme(snap.Config, snap.Theme, s.fonts)
 	s.dimTh = dimmedTheme(s.th)
 	if snap.Config.KeymapPreset != s.keymap.Preset || !maps.Equal(snap.Config.Keybindings, s.customKeys) {
 		s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)

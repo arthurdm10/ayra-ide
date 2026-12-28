@@ -59,13 +59,20 @@ type ResolvedTheme struct {
 //
 // Missing or invalid themes, color overrides, or fonts never fail resolution;
 // fallbacks are applied and descriptive messages are recorded in Warnings.
+//
+// It may read a theme file; the frame loop uses ResolveTheme.
 func Resolve(cfg config.Config, themesDir string, reg *FontRegistry) *ResolvedTheme {
+	return ResolveTheme(cfg, config.LoadTheme(cfg.Theme, themesDir), reg)
+}
+
+// ResolveTheme is Resolve with the colors of theme, whatever cfg.Theme is.
+func ResolveTheme(cfg config.Config, theme *config.ThemePalette, reg *FontRegistry) *ResolvedTheme {
 	cfg = config.Normalize(cfg)
 	if reg == nil {
 		reg = NewFontRegistry()
 	}
 
-	palette, palWarnings := config.ResolvePalette(cfg, themesDir)
+	palette, palWarnings := theme.Resolve(cfg)
 
 	allSections := config.AllFontSections()
 	requested := make([]string, 0, len(allSections))
