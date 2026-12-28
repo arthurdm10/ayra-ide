@@ -338,3 +338,38 @@ table: .long c0, c1
 	g := controlFlow(t, disasm(t, exe, DisasmOptions{}), readELF(t, exe), 0)
 	checkDump(t, g, "0-1 2-3 4-4[returns] 6-6[returns] 7-7[returns] | 0>4T 0>1N 1>2J 1>3J")
 }
+
+// In an object file, a jump from another section is known only by its relocation.
+func TestControlFlowExitRelocatedJump(t *testing.T) {
+	requireGCC(t)
+	for target, exits := range map[string]bool{"local": false, "_start": true, "far": true} {
+		t.Run(target, func(t *testing.T) {
+			src := fmt.Sprintf(`.globl _start, far
+.type _start, @function
+_start:
+	test %%edi, %%edi
+	je out
+	mov $60, %%eax
+	jne quit
+	nop
+quit:	nop
+local:	nop
+	syscall
+out:	ret
+.size _start, .-_start
+far:	ret
+.section .text.unlikely,"ax",@progbits
+	mov $20, %%eax
+	jmp %s
+`, target)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
+			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
+			assert.Equal(t, exits, strings.Contains(dump(g), "exits the program"), dump(g))
+		})
+	}
+}

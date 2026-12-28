@@ -499,10 +499,29 @@ func (p *cfgPass) arrive(n int, v eaxConst) {
 	}
 }
 
+// entersUnseen reports whether a call or jump of an object file reaches somewhere
+// in a section through a relocation, which is how code gets there from another
+// section, such as a function's .cold part. The listing does not say where it
+// goes, unless that is a function's start.
+func (b *cfgBuilder) entersUnseen(section int32) bool {
+	name := b.d.Sections[section]
+	return slices.ContainsFunc(b.d.Insns, func(in Insn) bool {
+		if in.HasTarget || in.Symbol != name && !slices.ContainsFunc(b.info.Symbols, func(s ELFSymbol) bool {
+			return s.Name == in.Symbol && s.Section == name && !s.Func && !s.Global
+		}) {
+			return false
+		}
+		kind, inst := classify(&in, b.mode)
+		return (kind == flowCall || kind == flowBranch || kind == flowJump) && isRel(inst)
+	})
+}
+
 // otherWays forgets the value of a block that is also entered in a way the graph
 // has no edge for, at its start or further in: a jump from code outside it, a
 // call, or a taken address.
 func (p *cfgPass) otherWays() {
+	anywhere := p.info.Type == "REL" && slices.ContainsFunc(p.blocks, func(b CFGBlock) bool { return p.in[b.First].known }) &&
+		p.entersUnseen(p.d.Insns[p.entry].Section)
 	unseen := func(x Xref) bool {
 		_, inside := p.owner[x.From]
 		return !inside || x.Kind != XrefJump
@@ -512,7 +531,7 @@ func (p *cfgPass) otherWays() {
 			continue
 		}
 		for i := b.First; i <= b.Last; i++ {
-			if in := &p.d.Insns[i]; slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
+			if in := &p.d.Insns[i]; anywhere || slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
 				p.arrive(n, eaxConst{})
 				break
 			}
