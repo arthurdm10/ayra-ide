@@ -358,6 +358,11 @@ type Controller struct {
 	pending *pendingAction // action held back by unsaved edits
 	quitOK  bool           // the user already confirmed quitting
 
+	// indexCache is guarded by indexMu instead of mu, so that nothing else waits
+	// while an index is built. Do not take mu while holding indexMu.
+	indexMu    sync.Mutex
+	indexCache lang.IndexCache
+
 	// Language intelligence & workspace search state.
 	diskAsmFiles    map[string]string
 	diskRelPaths    []string

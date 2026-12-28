@@ -85,7 +85,7 @@ var frameScenarios = []frameScenario{
 			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at + 1}, Text: text})
 		},
 		headlessOnly: true,
-		budget:       110_228,
+		budget:       1_332,
 	},
 	{
 		name: "debug-stopped",

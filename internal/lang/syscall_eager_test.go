@@ -257,3 +257,13 @@ func TestSyscallCacheFollowsFarEdits(t *testing.T) {
 	assert.Equal(t, []string{"read 2 3"}, names("\n"+body+"SYS_exit equ 1\nSYS_exit equ 0\n"), "the last definition counts")
 	assert.Empty(t, names("\n"+body))
 }
+
+// The two flavors can find the same facts and still read them differently.
+func TestSyscallCacheFollowsFlavor(t *testing.T) {
+	t.Parallel()
+	var c SyscallCache
+	const src = "mov 60, %eax\nsyscall\n"
+	assert.Len(t, c.Update(src, SyntaxIntel, "gas"), 1, "60 is a number")
+	assert.Empty(t, c.Update(src, SyntaxATT, "gas"), "60 is an address")
+	assert.Len(t, c.Update(src, SyntaxIntel, "gas"), 1)
+}

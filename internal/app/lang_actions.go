@@ -24,10 +24,12 @@ const (
 // WorkspaceIndex builds an immutable symbol and include index across open tabs
 // and cached on-disk assembly files in the active workspace without performing
 // per-call disk walks on the UI thread. The files are read by the rules of the
-// selected assembler.
+// selected assembler, and after an edit only the lines that changed.
 func (c *Controller) WorkspaceIndex() *lang.WorkspaceIndex {
 	files, relPaths, assembler := c.indexInputs()
-	return lang.BuildWorkspaceIndex(files, relPaths, assembler)
+	c.indexMu.Lock()
+	defer c.indexMu.Unlock()
+	return c.indexCache.Update(files, relPaths, assembler)
 }
 
 // indexInputs returns the document texts a WorkspaceIndex is built from: open
