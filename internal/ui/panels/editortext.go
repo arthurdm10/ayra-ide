@@ -1,6 +1,9 @@
 package panels
 
-import "io"
+import (
+	"errors"
+	"io"
+)
 
 // textChunk is how much of the editor's buffer sourceText compares at a time.
 // Finding where a chunk starts walks the buffer's pieces, so small chunks are
@@ -35,7 +38,7 @@ func sameText(src textSource, text string, buf []byte) bool {
 	}
 	for off := 0; off < len(text); {
 		n, err := src.ReadAt(buf, int64(off))
-		if n <= 0 || n > len(text)-off || string(buf[:n]) != text[off:off+n] || err != nil && err != io.EOF {
+		if n <= 0 || n > len(text)-off || string(buf[:n]) != text[off:off+n] || err != nil && !errors.Is(err, io.EOF) {
 			return false
 		}
 		off += n

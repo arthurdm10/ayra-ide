@@ -22,8 +22,11 @@ func assertSourceText(tb testing.TB, ts *testShell, step string) {
 func TestSourceTextFollowsEveryEdit(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ed := ts.shell.editor
-	// Longer than a few chunks, so that changes fall on both sides of a border.
-	text := strings.Repeat("    mov rax, 1 # ação 😀\r\n", 3*textChunk/24)
+	// A chunk far smaller than the text, so that changes fall on both sides of
+	// borders, which also split runes.
+	const chunk = 64
+	ts.shell.textBuf = make([]byte, chunk)
+	text := strings.Repeat("    mov rax, 1 # ação 😀\r\n", 40)
 	ed.SetText(text)
 	assertSourceText(t, ts, "SetText")
 
@@ -33,7 +36,7 @@ func TestSourceTextFollowsEveryEdit(t *testing.T) {
 		n := ed.Len()
 		start := rng.IntN(n + 1)
 		if i%5 == 0 && n > 0 { // the last rune, and around a chunk border
-			start = []int{n - 1, textChunk - 2, textChunk, 0}[rng.IntN(4)]
+			start = []int{n - 1, chunk - 2, chunk, 0}[rng.IntN(4)]
 		}
 		switch rng.IntN(8) {
 		case 0:
