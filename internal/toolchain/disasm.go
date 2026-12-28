@@ -252,7 +252,8 @@ func sanitize(s string) string {
 // or devices, which could block.
 func IsELF(path string) bool {
 	err := checkELF(path)
-	return err == nil || errors.Is(err, elfsafe.ErrCompressedNames) || errors.Is(err, elfsafe.ErrLongNames)
+	return err == nil || errors.Is(err, elfsafe.ErrCompressedNames) || errors.Is(err, elfsafe.ErrLongNames) ||
+		errors.Is(err, elfsafe.ErrTooManyHeaders)
 }
 
 func checkELF(path string) error {
@@ -275,7 +276,7 @@ func checkELF(path string) error {
 	if string(magic) != elf.ELFMAG {
 		return fmt.Errorf("%s: %w", sanitize(path), ErrNotELF)
 	}
-	if err := elfsafe.CheckNames(f); err != nil {
+	if err := elfsafe.CheckHeaders(f); err != nil {
 		return fmt.Errorf("%s: %w", sanitize(path), err)
 	}
 	return nil
