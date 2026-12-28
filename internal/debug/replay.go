@@ -59,8 +59,7 @@ func namesCommand(word string, commands ...[2]string) bool {
 // reading $_siginfo breaks later reverse commands, and running on from the end
 // of the recording ends the session. Going backward unnoticed can end it at the
 // start. isRegister tells a register from a convenience variable, which GDB keeps
-// to itself. Commands that reach GDB indirectly (aliases, sourced scripts, eval)
-// are not seen.
+// to itself. It reads only the text of cmd; replayResolver finds what cmd runs.
 func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
 	if reSiginfo.MatchString(cmd) {
 		return errReplaySiginfo

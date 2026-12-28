@@ -1006,8 +1006,15 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		names := s.regNames
 		s.gatherMu.Unlock()
 		isRegister := func(name string) bool { return slices.Contains(names, name) }
-		if err := replayRefusal(trimmed, s.atReplayEnd(), isRegister); err != nil {
+		atEnd := s.atReplayEnd()
+		if err := replayRefusal(trimmed, atEnd, isRegister); err != nil {
 			return err
+		}
+		if !s.running.Load() && s.conn != nil {
+			var err error
+			if trimmed, err = s.resolveReplayCommand(trimmed, atEnd, isRegister); err != nil {
+				return err
+			}
 		}
 	}
 	// Typed steps run like the buttons, which keep a pushf or popf from leaving
@@ -1653,13 +1660,18 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.recordMu.Unlock()
 		}
 	}
-	if rec.Kind == '~' {
+	if rec.Kind == '~' || rec.Kind == '&' {
 		s.recordMu.Lock()
-		defer s.recordMu.Unlock()
-		if s.capturing {
+		capturing := s.capturing
+		if capturing && rec.Kind == '~' { // errors reach the caller through the command
 			s.captured.WriteString(rec.Text)
+		}
+		s.recordMu.Unlock()
+		if capturing {
 			return true
 		}
+	}
+	if rec.Kind == '~' {
 		return false
 	}
 	if rec.Kind == '&' && isWatchpointLimitMsg(rec.Text) {

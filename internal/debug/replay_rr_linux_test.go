@@ -800,6 +800,42 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 	rrDo(t, ch, func() error { return eng.EvalConsole("reverse-stepi") })
 }
 
+// What the console is checked for is what a command runs, not how it is typed.
+func TestRRReplayConsoleResolvesIndirectCommands(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{
+		{File: entry.File, Line: lineOf(t, rrCountdown, "second"), LogMessage: "rcx={$rcx:d}"},
+	}), "SetBreakpoints")
+	script := filepath.Join(t.TempDir(), "defs.gdb")
+	require.NoError(t, os.WriteFile(script, []byte(`define wr
+  set $arg0 = 5
+end
+define mine
+  set $seen = $rcx
+end
+`), 0o600))
+	typed := func(cmd string) {
+		t.Helper()
+		require.NoError(t, eng.EvalConsole(cmd), "%q", cmd)
+		waitEvent(t, ch, EventStopped, rrTimeout)
+	}
+	typed("source " + script)
+	typed("alias rr1 = reverse-continue")
+	typed("alias sv = set var")
+	require.ErrorIs(t, eng.EvalConsole("sv $rcx = 5"), ErrReplayReadOnly)
+	require.ErrorIs(t, eng.EvalConsole("wr $rcx"), ErrReplayReadOnly)
+	require.ErrorIs(t, eng.EvalConsole(`eval "set $rcx = %d", 5`), ErrReplayReadOnly)
+	typed("mine")
+
+	rrRunLog(t, ch, "", nil, eng.Continue)
+	backward := func() error { return eng.EvalConsole("rr1") }
+	snap, got := rrRunLog(t, ch, "rcx=", nil, backward)
+	require.Equal(t, []string{"rcx=1", "rcx=2", "rcx=3"}, got)
+	wantRRStart(t, snap, entry)
+	require.ErrorIs(t, backward(), ErrNoHistory)
+}
+
 // An interrupt waits for rr's next event, here the exit, where rr reports it
 // instead of the end.
 func TestRRReplayInterruptAtTheEndIsParked(t *testing.T) {
