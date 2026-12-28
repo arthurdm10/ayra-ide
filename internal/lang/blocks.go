@@ -157,7 +157,7 @@ func totalSize(sizes []blockSize) (total blockSize) {
 // is the last one. A block ends at a line end outside of comments that go on.
 func nextBlock(rules dialect, src string) (size blockSize, last bool) {
 	s := newCodeScanner(rules)
-	end := 0 // of the line
+	var end int // of the line
 	for start := 0; ; start = end + 1 {
 		start += s.skipComment(src[start:])
 		end = strings.IndexByte(src[start:], '\n')
