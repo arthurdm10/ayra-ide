@@ -1,6 +1,22 @@
 package toolchain
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// ToolEnv is the environment of a child that runs in dir rather than in the
+// user's directory: without the AI API key, which no subprocess may see, and
+// with no PWD or OLDPWD naming the project.
+func ToolEnv(dir string) []string {
+	// Go adds PWD itself only when Env is nil.
+	return append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == "AYRA_AI_API_KEY" || name == "OLDPWD"
+	}), "PWD="+dir)
+}
 
 // KillGroupOnCancel puts cmd in its own process group, makes cancellation kill
 // the group, and returns a function that kills what is left of it after Wait.

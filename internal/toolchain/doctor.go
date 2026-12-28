@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -76,7 +78,13 @@ func StatusWord(st ToolStatus) string {
 func checkTool(ctx context.Context, name string, args ...string) ToolStatus {
 	st := ToolStatus{Name: name}
 	path, err := exec.LookPath(name)
+	if err == nil {
+		path, err = filepath.Abs(path) // the probe runs in another directory
+	}
 	if err != nil {
+		if errors.Is(err, exec.ErrDot) {
+			st.Path = path // found through a relative PATH entry, so not "missing"
+		}
 		st.Err = err
 		return st
 	}
@@ -84,7 +92,12 @@ func checkTool(ctx context.Context, name string, args ...string) ToolStatus {
 
 	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+	// Not the user's project or environment: a version probe needs neither, and
+	// an AI CLI must not get the API key.
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir = os.TempDir()
+	cmd.Env = ToolEnv(cmd.Dir)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		st.Err = fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 		return st

@@ -94,6 +94,9 @@ ls -A > "$R/ls"
 tr '\0' '\n' < /proc/$$/environ > "$R/env"
 echo ' the answer '`)
 			t.Setenv("AYRA_AI_API_KEY", "sk-secret")
+			here, err := os.Getwd()
+			require.NoError(t, err)
+			t.Setenv("OLDPWD", here)
 			c, ok := LookupCLI(tt.provider)
 			require.True(t, ok)
 
@@ -109,14 +112,13 @@ echo ' the answer '`)
 			assert.Equal(t, tt.stdin, cliRead(t, filepath.Join(rec, "stdin")))
 
 			dir := strings.TrimSpace(cliRead(t, filepath.Join(rec, "pwd")))
-			here, err := os.Getwd()
-			require.NoError(t, err)
 			assert.NotEqual(t, here, dir)
 			assert.Empty(t, cliRead(t, filepath.Join(rec, "ls")))
 			assert.NoDirExists(t, dir)
 
 			env := cliRead(t, filepath.Join(rec, "env"))
 			assert.NotContains(t, env, "AYRA_AI_API_KEY")
+			assert.NotContains(t, env, "OLDPWD=")
 			assert.NotContains(t, env, here, "the environment names the project directory")
 		})
 	}
@@ -153,12 +155,30 @@ func TestCLICompleteErrors(t *testing.T) {
 		})
 	}
 
-	t.Run("long message is cut", func(t *testing.T) {
-		cliFake(t, "claude", "head -c 3000 /dev/zero | tr '\\0' x >&2; exit 1")
-		_, err := claude.Complete(t.Context(), "s", "u")
-		require.Error(t, err)
-		assert.Equal(t, "Claude Code: "+strings.Repeat("x", 200), err.Error())
-	})
+	// Codex warns on stderr before it says why it failed.
+	cut := []struct{ name, script, want string }{
+		{"codex warnings first", "printf '%0299d\\n' 0 >&2; echo 'ERROR: Not logged in' >&2", strings.Repeat("0", 299) + "\nERROR: Not logged in"},
+		{"starts at a whole line", "i=0; while [ $i -lt 100 ]; do echo \"warning $i: ................................................\" >&2; i=$((i+1)); done; echo 'ERROR: Not logged in' >&2", ""},
+		{"one long line", "head -c 6000 /dev/zero | tr '\\0' x >&2", strings.Repeat("x", 400)},
+		{"stdout tail", "head -c 6000 /dev/zero | tr '\\0' x; echo END", strings.Repeat("x", 397) + "END"},
+		{"rune boundary", "printf '\\303\\251' >&2; head -c 399 /dev/zero | tr '\\0' x >&2", strings.Repeat("x", 399)},
+	}
+	for _, tt := range cut {
+		t.Run(tt.name, func(t *testing.T) {
+			cliFake(t, "codex", tt.script+"; exit 1")
+			codex, ok := LookupCLI("codex")
+			require.True(t, ok)
+			_, err := codex.Complete(t.Context(), "s", "u")
+			require.Error(t, err)
+			if tt.want != "" {
+				assert.Equal(t, "Codex: "+tt.want, err.Error())
+				return
+			}
+			assert.True(t, strings.HasPrefix(err.Error(), "Codex: warning "), err.Error())
+			assert.True(t, strings.HasSuffix(err.Error(), "\nERROR: Not logged in"), err.Error())
+			assert.LessOrEqual(t, len(err.Error()), len("Codex: ")+400)
+		})
+	}
 
 	t.Run("too much output", func(t *testing.T) {
 		pidFile := filepath.Join(t.TempDir(), "pid")

@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
@@ -17,7 +17,7 @@ import (
 const (
 	cliStdoutLimit  = 1 << 20
 	cliStderrLimit  = 4 << 10
-	cliMessageLimit = 200
+	cliMessageLimit = 400
 )
 
 // CLI is an AI command-line agent used as an Explain provider. Only the values
@@ -90,15 +90,11 @@ func (c CLI) Complete(ctx context.Context, system, user string) (string, error) 
 	defer stop()
 	over := false
 	stdout := &cliOutput{limit: cliStdoutLimit, full: func() { over = true; stop() }}
-	stderr := &cliOutput{limit: cliStderrLimit}
+	stderr := &cliTail{}
 
 	cmd := exec.CommandContext(runCtx, path, args...)
 	cmd.Dir = dir
-	// PWD and OLDPWD would tell the CLI which project the IDE was started in.
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return name == "AYRA_AI_API_KEY" || name == "OLDPWD"
-	}), "PWD="+dir)
+	cmd.Env = toolchain.ToolEnv(dir)
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -116,11 +112,10 @@ func (c CLI) Complete(ctx context.Context, system, user string) (string, error) 
 	case over:
 		return "", fmt.Errorf("%s: the answer is over 1 MiB", c.Name)
 	case err != nil:
-		msg := cmp.Or(strings.TrimSpace(stderr.buf.String()), answer)
+		msg := cmp.Or(cliMessage(string(stderr.buf)), cliMessage(answer))
 		if msg == "" {
 			return "", fmt.Errorf("%s: %w", c.Name, err)
 		}
-		msg = strings.ToValidUTF8(msg[:min(len(msg), cliMessageLimit)], "")
 		return "", fmt.Errorf("%s: %s", c.Name, msg)
 	case answer == "":
 		return "", fmt.Errorf("%s returned no text", c.Name)
@@ -140,8 +135,39 @@ type cliOutput struct {
 func (w *cliOutput) Write(p []byte) (int, error) {
 	keep := min(len(p), w.limit-w.buf.Len())
 	w.buf.Write(p[:keep])
-	if keep < len(p) && w.full != nil {
+	if keep < len(p) {
 		w.full()
 	}
 	return len(p), nil
+}
+
+// cliTail keeps the last cliStderrLimit bytes a CLI writes: a CLI prints its
+// warnings first and the reason it failed last.
+type cliTail struct{ buf []byte }
+
+func (w *cliTail) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	if drop := len(w.buf) - cliStderrLimit; drop > 0 {
+		w.buf = w.buf[:copy(w.buf, w.buf[drop:])]
+	}
+	return len(p), nil
+}
+
+// cliMessage cuts what a failed CLI printed to its end, at most cliMessageLimit
+// bytes, starting at a whole line when one begins there.
+func cliMessage(s string) string {
+	s = strings.TrimSpace(s)
+	if cut := len(s) - cliMessageLimit; cut > 0 {
+		for cut < len(s) && !utf8.RuneStart(s[cut]) {
+			cut++
+		}
+		tail := s[cut:]
+		if s[cut-1] != '\n' {
+			if _, rest, found := strings.Cut(tail, "\n"); found {
+				tail = rest
+			}
+		}
+		s = strings.TrimSpace(tail)
+	}
+	return strings.ToValidUTF8(s, "")
 }
