@@ -23,8 +23,9 @@ import (
 // refreshSyntaxFlavor adopts asm and the text as it is now. Call it before
 // rehighlight, which reads the text as asm does.
 func (s *Shell) refreshSyntaxFlavor(asm toolchain.Kind) {
-	s.syntaxFlavor = lang.DetectSyntaxFlavor(s.editor.Text(), string(asm))
-	s.syntaxAsm = asm
+	s.syntaxAsm = asm // sourceTokens reads as it does
+	text := s.sourceText()
+	s.syntaxFlavor = lang.SyntaxFlavorOfTokens(s.sourceTokens(text), text, string(asm))
 	raw := "" // the quotes inside which a backslash is an ordinary character
 	if asm == toolchain.KindNASM {
 		raw = `'"`
@@ -41,7 +42,7 @@ func (s *Shell) applyEditorStyle(cfg config.Config) {
 		gvcode.WithColorScheme(s.th.EditorColorScheme()),
 		gvcode.WithCaretBlink(!s.th.ReduceMotion),
 	)
-	s.applyIndent(s.editor.Text(), cfg.Editor)
+	s.applyIndent(s.sourceText(), cfg.Editor)
 }
 
 // applyIndent sets what Tab inserts and how wide a tab is for text, which the
@@ -76,7 +77,7 @@ type rewrite struct {
 // brings the old text back; SetText would drop the undo history. It reports
 // whether the text differed.
 func (s *Shell) rewriteText(content string) bool {
-	before, after := s.editor.Text(), gvcode.StripLineEnding(content)
+	before, after := s.sourceText(), gvcode.StripLineEnding(content)
 	if before == after {
 		return false
 	}
@@ -153,7 +154,7 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 
 func (s *Shell) rehighlight() {
 	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range s.sourceTokens(s.editor.Text()) {
+	for _, t := range s.sourceTokens(s.sourceText()) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue

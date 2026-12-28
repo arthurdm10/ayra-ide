@@ -29,7 +29,7 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 		s.hoverActive = false
 		return
 	}
-	text := s.editor.Text()
+	text := s.sourceText()
 	runeOff := ev.Pos.Runes
 	if runeOff <= 0 && ev.Pos.Line > 0 {
 		runeOff = lineColToRuneOff(text, ev.Pos.Line+1, ev.Pos.Column+1)
@@ -76,7 +76,7 @@ func (s *Shell) clearHover() {
 // updateCaretIntelligence refreshes what depends on the caret: the syscall
 // label, the outlined occurrences and the signature help.
 func (s *Shell) updateCaretIntelligence() {
-	text := s.editor.Text()
+	text := s.sourceText()
 	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor || s.syntaxAsm != s.syscallCacheAsm {
 		s.syscallCacheText = text
 		s.syscallCacheFlavor = s.syntaxFlavor

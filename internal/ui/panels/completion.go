@@ -33,7 +33,7 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 	if ctx.Input == "" {
 		return true
 	}
-	src := p.shell.editor.Text()
+	src := p.shell.sourceText()
 	assembler := string(p.shell.syntaxAsm)
 	runes := []rune(src)
 	pos := min(max(ctx.Position.Runes, 0), len(runes))
@@ -70,7 +70,7 @@ func (p *asmTriggerPolicy) CanStart(trigger gvcode.Trigger, ctx gvcode.Completio
 }
 
 func (p *asmTriggerPolicy) PrefixRange(_ gvcode.Trigger, _ gvcode.CompletionTriggerKind, ctx gvcode.CompletionContext) gvcode.EditRange {
-	src := p.shell.editor.Text()
+	src := p.shell.sourceText()
 	runes := []rune(src)
 	pos := min(max(ctx.Position.Runes, 0), len(runes))
 
@@ -143,7 +143,7 @@ func (c *asmCompletor) Suggest(ctx gvcode.CompletionContext) []gvcode.Completion
 	c.manual = ctx.Input == ""
 	s := c.shell
 	rng := c.policy.PrefixRange(c.Trigger(), gvcode.AutoTrigger, ctx)
-	runes := []rune(s.editor.Text())
+	runes := []rune(s.sourceText())
 	start := min(max(rng.Start.Runes, 0), len(runes))
 	end := min(max(rng.End.Runes, start), len(runes))
 	prefix := string(runes[start:end])
@@ -259,7 +259,7 @@ func (p *asmCompletionPopup) onConfirm(idx int) {
 	p.cmp.OnConfirm(idx)
 	p.reset()
 	s := p.shell
-	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.sourceText())
 	s.refreshSyntaxFlavor(s.syntaxAsm)
 	s.rehighlight()
 }

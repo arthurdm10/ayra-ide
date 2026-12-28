@@ -136,7 +136,7 @@ func (s *Shell) applyReveal(gtx layout.Context, snap app.StateSnapshot) {
 		return
 	}
 	if snap.Reveal.Line > 0 {
-		off := lineColOffset(s.editor.Text(), snap.Reveal.Line, snap.Reveal.Col)
+		off := lineColOffset(s.sourceText(), snap.Reveal.Line, snap.Reveal.Col)
 		s.editor.SetCaret(off, off)
 	}
 	gtx.Execute(key.FocusCmd{Tag: s.editor})

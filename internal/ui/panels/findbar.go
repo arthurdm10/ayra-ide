@@ -24,6 +24,8 @@ const findDecorationSource = "asm-find"
 // editor info bar. ReplaceAll uses gvcode.Editor.ReplaceAll so multiple
 // replacements revert in a single undo step.
 type FindBar struct {
+	text func() string // the text of the shown editor, or nil
+
 	open        bool
 	replaceMode bool
 	focusFind   bool
@@ -107,6 +109,15 @@ func (f *FindBar) opts() lang.SearchOptions {
 		WholeWord:     f.wholeWord,
 		Regex:         f.regex,
 	}
+}
+
+// editorText returns ed's text, without copying an unchanged one where the
+// shell gave the bar its cache.
+func (f *FindBar) editorText(ed *gvcode.Editor) string {
+	if f.text != nil {
+		return f.text()
+	}
+	return ed.Text()
 }
 
 // Refresh recomputes match spans whenever the query, options, or text change.
@@ -236,7 +247,7 @@ func (f *FindBar) Update(gtx layout.Context, ed *gvcode.Editor, onEdit func()) {
 			break
 		}
 		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
-			f.Refresh(ed.Text())
+			f.Refresh(f.editorText(ed))
 			if !f.navigated && len(f.matches) > 0 {
 				m := f.matches[f.activeIdx]
 				ed.SetCaret(m.Start, m.End)
@@ -253,7 +264,7 @@ func (f *FindBar) Update(gtx layout.Context, ed *gvcode.Editor, onEdit func()) {
 			break
 		}
 		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
-			f.Refresh(ed.Text())
+			f.Refresh(f.editorText(ed))
 			f.ReplaceActive(ed, onEdit)
 		}
 	}
@@ -270,19 +281,19 @@ func (f *FindBar) Update(gtx layout.Context, ed *gvcode.Editor, onEdit func()) {
 		f.replaceMode = !f.replaceMode
 	}
 	if f.btnPrev.Clicked(gtx) {
-		f.Refresh(ed.Text())
+		f.Refresh(f.editorText(ed))
 		f.PrevMatch(ed)
 	}
 	if f.btnNext.Clicked(gtx) {
-		f.Refresh(ed.Text())
+		f.Refresh(f.editorText(ed))
 		f.NextMatch(ed)
 	}
 	if f.btnReplace.Clicked(gtx) {
-		f.Refresh(ed.Text())
+		f.Refresh(f.editorText(ed))
 		f.ReplaceActive(ed, onEdit)
 	}
 	if f.btnAll.Clicked(gtx) {
-		f.Refresh(ed.Text())
+		f.Refresh(f.editorText(ed))
 		f.ReplaceAllMatches(ed, onEdit)
 	}
 	if f.btnClose.Clicked(gtx) {
@@ -304,7 +315,7 @@ func (f *FindBar) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ed *gvco
 	}
 	p := th.Palette
 
-	f.Refresh(ed.Text())
+	f.Refresh(f.editorText(ed))
 	counter := "0 / 0"
 	counterColor := p.TextMuted
 	if f.errMsg != "" {

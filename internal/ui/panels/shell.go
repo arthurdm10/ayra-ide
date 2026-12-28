@@ -116,6 +116,8 @@ type Shell struct {
 	syscallCacheFlavor lang.SyntaxFlavor
 	syscallCacheAsm    toolchain.Kind
 	syscallHints       []lang.SyscallHint
+	textCopy           string // the editor's text as sourceText last copied it
+	textBuf            []byte // what sourceText reads the buffer through
 	activeSyscallLabel string
 	findBar            *FindBar
 	appliedFindVer     uint64
@@ -360,6 +362,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	foldArrows := newFoldGutter(th)
 
 	s := &Shell{
+		textBuf:    make([]byte, textChunk),
 		ctrl:       ctrl,
 		fonts:      fonts,
 		th:         th,
@@ -450,6 +453,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 
 	s.applyEditorStyle(snap.Config)
 	s.findBar = newFindBar()
+	s.findBar.text = s.sourceText
 
 	s.editor.SetText(snap.ActiveContent)
 	s.applyIndent(snap.ActiveContent, snap.Config.Editor)
@@ -539,7 +543,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		held := ""
 		if snap.ActiveTabID != s.loadedTabID {
 			text, open := s.ctrl.TabContent(s.loadedTabID)
-			held, stale = text, open && gvcode.StripLineEnding(text) != s.editor.Text()
+			held, stale = text, open && gvcode.StripLineEnding(text) != s.sourceText()
 		}
 		edChanged := false
 		for {
@@ -549,7 +553,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			}
 			switch e := evt.(type) {
 			case gvcode.ChangeEvent:
-				text := s.editor.Text()
+				text := s.sourceText()
 				if stale {
 					s.ctrl.AppendLog("[ui] keys typed in " + s.loadedTabID + " were not applied: its text was replaced")
 				} else {
@@ -775,7 +779,7 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 		}
 	}
 	if docReloaded && s.findBar != nil && s.findBar.Open() {
-		s.findBar.Refresh(s.editor.Text())
+		s.findBar.Refresh(s.sourceText())
 		s.applyFindDecorations()
 	}
 	s.syncLiveSelection(snap)
@@ -785,10 +789,10 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 
 // applyFindEdit stores a replacement the find bar made in the loaded tab.
 func (s *Shell) applyFindEdit(gtx layout.Context, asm toolchain.Kind) {
-	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.sourceText())
 	s.refreshSyntaxFlavor(asm)
 	s.rehighlight()
-	s.findBar.Refresh(s.editor.Text())
+	s.findBar.Refresh(s.sourceText())
 	s.applyFindDecorations()
 	gtx.Execute(op.InvalidateCmd{})
 }
@@ -833,7 +837,7 @@ func (s *Shell) applyFindDecorations() {
 
 func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 	s.editor.ClearDecorations(diagDecorationSource)
-	if decs := diagnosticDecorations(s.editor.Text(), snap.Diagnostics, s.loadedTabID, s.th.Palette); len(decs) > 0 {
+	if decs := diagnosticDecorations(s.sourceText(), snap.Diagnostics, s.loadedTabID, s.th.Palette); len(decs) > 0 {
 		_ = s.editor.AddDecorations(decs...)
 	}
 	s.diagGutter.SetDiagnostics(snap.Diagnostics, s.loadedTabID)
@@ -1201,15 +1205,15 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdTutorialTrashOld:
 		s.ctrl.TrashOldLessons()
 	case app.CmdRun:
-		s.ctrl.RunBuildAndExec(s.editor.Text(), s.loadedTabID)
+		s.ctrl.RunBuildAndExec(s.sourceText(), s.loadedTabID)
 	case app.CmdRunTestcases:
-		s.ctrl.RunTestcases(s.editor.Text(), s.loadedTabID)
+		s.ctrl.RunTestcases(s.sourceText(), s.loadedTabID)
 	case app.CmdSizeReport:
-		s.ctrl.ShowSizeReport(s.editor.Text(), s.loadedTabID)
+		s.ctrl.ShowSizeReport(s.sourceText(), s.loadedTabID)
 	case app.CmdDebugContinue:
 		switch snap.DebugState {
 		case app.DebugIdle:
-			s.ctrl.StartDebug(s.editor.Text(), s.loadedTabID)
+			s.ctrl.StartDebug(s.sourceText(), s.loadedTabID)
 		case app.DebugStopped:
 			s.ctrl.StepDebug("continue")
 		default:
@@ -1218,7 +1222,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdDebugStop:
 		s.ctrl.StopDebug()
 	case app.CmdDebugRestart:
-		s.ctrl.RestartDebug(s.editor.Text(), s.loadedTabID)
+		s.ctrl.RestartDebug(s.sourceText(), s.loadedTabID)
 	case app.CmdDebugInterrupt:
 		s.ctrl.InterruptDebug()
 	case app.CmdToggleBreakpoint:
@@ -1246,7 +1250,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		s.ctrl.RunToCursor(s.loadedTabID, line)
 	case app.CmdRunThroughLine:
 		line, _ := s.editor.CaretPos()
-		s.ctrl.RunThroughLine(s.editor.Text(), s.loadedTabID, line)
+		s.ctrl.RunThroughLine(s.sourceText(), s.loadedTabID, line)
 	case app.CmdTraceLine:
 		s.openTrace(gtx, snap)
 		return false
@@ -1284,7 +1288,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		if snap.DebugState != app.DebugIdle {
 			return false
 		}
-		s.ctrl.RecordAndReplay(s.editor.Text(), s.loadedTabID)
+		s.ctrl.RecordAndReplay(s.sourceText(), s.loadedTabID)
 	case app.CmdReverseStepInto:
 		s.ctrl.ReverseStepDebug("rsi")
 	case app.CmdReverseStepOver:
@@ -1412,13 +1416,13 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 	case app.CmdFind:
 		seed := singleLineSelection(s.editor)
 		s.findBar.OpenFind(seed)
-		s.findBar.Refresh(s.editor.Text())
+		s.findBar.Refresh(s.sourceText())
 		s.applyFindDecorations()
 		return false
 	case app.CmdReplace:
 		seed := singleLineSelection(s.editor)
 		s.findBar.OpenReplace(seed)
-		s.findBar.Refresh(s.editor.Text())
+		s.findBar.Refresh(s.sourceText())
 		s.applyFindDecorations()
 		return false
 	case app.CmdWorkspaceSearch:
