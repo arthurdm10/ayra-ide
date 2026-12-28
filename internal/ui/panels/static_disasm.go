@@ -464,13 +464,8 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		bg, addrColor, sideColor = p.ActiveRIPBg, p.Text, p.Text
 		weight = font.Bold
 	}
-	symbol := ""
-	// A direct branch already names its symbol in the instruction.
-	if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
-		symbol = "<" + in.Symbol + ">"
-	}
 	// The string first: it is what a narrow column should keep.
-	symbol = strings.TrimSpace(str + " " + symbol)
+	symbol := strings.TrimSpace(str + " " + in.SymbolNote())
 
 	cell := func(weight font.Weight, txt string, fg color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {

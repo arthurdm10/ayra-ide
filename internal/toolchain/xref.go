@@ -29,6 +29,19 @@ type Xref struct {
 	Kind XrefKind
 }
 
+// SymbolNote is "<Symbol>", to show beside Text, and "" when there is no symbol
+// or Text already names it, as a direct branch does.
+func (in *Insn) SymbolNote() string {
+	if in.Symbol == "" {
+		return ""
+	}
+	note := "<" + in.Symbol + ">"
+	if strings.Contains(in.Text, note) {
+		return ""
+	}
+	return note
+}
+
 // dest is where x points: the address, and for an object file the section,
 // which is 0 otherwise.
 func (d *Disassembly) dest(x Xref) (section int32, addr uint64) {

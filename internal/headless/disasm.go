@@ -166,8 +166,8 @@ func writeListing(w io.Writer, sections []string, insns []toolchain.Insn) error 
 		if in.HasRef {
 			note = append(note, fmt.Sprintf("%x", in.Ref))
 		}
-		if in.Symbol != "" && !strings.Contains(in.Text, "<"+in.Symbol+">") {
-			note = append(note, "<"+in.Symbol+">")
+		if symbol := in.SymbolNote(); symbol != "" {
+			note = append(note, symbol)
 		}
 		if note != nil {
 			_, _ = fmt.Fprintf(b, "\t# %s", strings.Join(note, " "))

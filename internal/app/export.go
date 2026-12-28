@@ -325,8 +325,8 @@ func FormatListingText(d *toolchain.Disassembly, around int) (text, label string
 			fmt.Fprintf(&b, "%s:\n", in.Label)
 		}
 		fmt.Fprintf(&b, "0x%016X  %-24s  %s", in.Addr, in.Opcodes, in.Text)
-		if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
-			fmt.Fprintf(&b, "  <%s>", in.Symbol)
+		if note := in.SymbolNote(); note != "" {
+			b.WriteString("  " + note)
 		}
 		b.WriteByte('\n')
 	}
