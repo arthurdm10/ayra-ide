@@ -407,3 +407,15 @@ func TestClangMemoryConstantsMacroAddressAdvice(t *testing.T) {
 	require.Contains(t, got[0].Message, "`len` in an address inside this macro")
 	require.Contains(t, got[0].Message, "in the macro, give the whole value its own name first, such as `n = -\\x` for a parameter `x`, and add that.")
 }
+
+// Commenting out a large part of a source with a "/*" beside code must not hold
+// up a Clang build, which reads the whole comment as one piece.
+func TestSplitClangStatementsLongCommentAfterCode(t *testing.T) {
+	t.Parallel()
+	src := "nop /* " + strings.Repeat("mov rax, 1 é\n", 80_000) + "*/ ret; nop"
+	start := time.Now()
+	stmts, open := lang.SplitClangStatements(src, lang.ClangNothing)
+	assert.Less(t, time.Since(start), 2*time.Second, "reading the comment takes longer the more of it is left")
+	assert.Equal(t, []string{"nop   ret", "nop"}, stmts)
+	assert.Equal(t, lang.ClangNothing, open)
+}

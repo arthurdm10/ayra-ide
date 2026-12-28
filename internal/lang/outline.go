@@ -745,16 +745,17 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 		ln.stmts = append(ln.stmts, st)
 	}
 	for i := 0; i < len(raw); {
-		// The inside of a comment, unless it stands after code to blank it out from.
-		if skip := s.skipComment(raw[i:]); skip > 0 && code.Len() == 0 {
-			if !ln.block {
-				blockStart = i
+		if code.Len() == 0 { // else each character has to be blanked out
+			if skip := s.skipComment(raw[i:]); skip > 0 {
+				if !ln.block {
+					blockStart = i
+				}
+				col += utf8.RuneCountInString(raw[i : i+skip])
+				i += skip
+				ln.block, ln.comment = true, raw[blockStart:i]
+				from, start = i, col
+				continue
 			}
-			col += utf8.RuneCountInString(raw[i : i+skip])
-			i += skip
-			ln.block, ln.comment = true, raw[blockStart:i]
-			from, start = i, col
-			continue
 		}
 		r, size := utf8.DecodeRuneInString(raw[i:])
 		next := i + size
