@@ -242,7 +242,7 @@ Opt-in "Explain with AI", off by default. See [AI Explain](ai-explain.md).
 | --- | --- | --- | --- | --- |
 | `enabled` | `bool` | `false` | `true` / `false` | Turns AI Explain on. |
 | `provider` | `string` | `"http"` | `"http"`, `"claude"`, `"codex"` | `"http"` calls an OpenAI-compatible endpoint; `"claude"` and `"codex"` run that CLI. Unknown values become `"http"`. |
-| `base_url` | `string` | `"http://localhost:11434/v1"` | `http` or `https` URL with a host, no `user:password@` | Endpoint for `"http"`. A trailing `/` is removed; an invalid value becomes the default. |
+| `base_url` | `string` | `"http://localhost:11434/v1"` | `http` or `https` URL with a host, no `user:password@`, query or fragment | Endpoint for `"http"`. A trailing `/` is removed; an invalid value becomes the default. |
 | `model` | `string` | `""` | | Model for `"http"`; the CLIs use their own default. |
 | `timeout_sec` | `int` | `120` | `5` to `600` | Time limit for one request, in seconds. |
 

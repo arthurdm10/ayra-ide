@@ -416,6 +416,9 @@ func TestNormalizeAI(t *testing.T) {
 		{"http://user:pw@host/v1", DefaultAIBaseURL}, // no credentials on disk or on screen
 		{"http:///v1", DefaultAIBaseURL},
 		{"not a url", DefaultAIBaseURL},
+		{"https://host/v1?api_key=k", DefaultAIBaseURL},
+		{"https://host/v1?", DefaultAIBaseURL},
+		{"https://host/v1#x", DefaultAIBaseURL},
 	} {
 		cfg := DefaultConfig()
 		cfg.AI.BaseURL = tc.in

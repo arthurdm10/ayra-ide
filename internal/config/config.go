@@ -424,11 +424,12 @@ func Normalize(cfg Config) Config {
 
 // normalizeAIBaseURL falls back to DefaultAIBaseURL for anything that is not an
 // http(s) URL with a host, or that embeds credentials, which would end up on
-// disk and on screen.
+// disk and on screen. A query (where keys also go) or a fragment is rejected
+// too: the request path is appended to the URL.
 func normalizeAIBaseURL(raw string) string {
 	s := strings.TrimRight(strings.TrimSpace(raw), "/")
 	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.ContainsAny(s, "?#") {
 		return DefaultAIBaseURL
 	}
 	return s
