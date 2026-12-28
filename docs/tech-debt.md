@@ -323,12 +323,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 - **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, for Step Out from a breakpoint on one, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count.
 
-## Lines edited in two places at once are one edit
+## Undo does not bring back a deleted line's breakpoint
 
-- **Where:** `diffLines` in `internal/app/line_edits.go`.
-- **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. One change of the text counts as one edit from its first to its last changed line.
-- **Ceiling:** when a file is reloaded from disk with lines added in two places, a breakpoint between them keeps its line number. Undo brings a deleted line back without its breakpoint.
-- **Upgrade path:** use a real line diff for changes that do not come from typing.
+- **Where:** `moveLinesLocked` in `internal/app/line_edits.go`.
+- **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. A reload from disk is compared with a patience diff, so changes in several places are separate edits; a change made in the editor counts as one edit from its first to its last changed line.
+- **Ceiling:** undo brings a deleted line back without its breakpoint.
+- **Upgrade path:** remember the breakpoints an edit removed, and restore them when the text returns to what it was.
 
 ## The editor component comes from a fork
 
@@ -373,19 +373,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 - **Ceiling:** with a banner shown, 860×540 and 1280×800 at 150% zoom show two whole memory rows but no whole register row. At 200% there is one memory row and no register row. At 250% the tabs show, but no whole memory or register row until the divider is dragged.
 - **Upgrade path:** let the whole inspector scroll as one column, or collapse the flags and banners to one line each.
 
-## Search results keep the old path of a moved file
-
-- **Where:** `retargetDocLocked` in `internal/app/workspace_actions.go`.
-- **What was done:** breakpoints, stops, history, coverage, machine-code bytes and diagnostics follow a renamed or moved file, also during a session.
-- **Ceiling:** the lists of Find References and the workspace search keep the old path until they are run again. Deleting a file keeps its history and coverage, which a file later moved to that path takes over if it has none.
-- **Upgrade path:** retarget both lists, or clear them on a move, and drop the history and coverage of a deleted file.
-
 ## Renaming can still replace a file in two cases
 
-- **Where:** `internal/workspace/rename_linux.go`, `internal/workspace/rename_other.go` (`renameNoReplace`); `RenameFile` in `internal/workspace/manager.go`.
-- **What was done:** Linux renames and moves an Explorer entry with `renameat2` and `RENAME_NOREPLACE`. Other systems, file systems without the flag and sandboxes that deny the call check that the name is free, then call `os.Rename`. The **Rename File…** command replaces its target by design, after the file dialog has asked.
-- **Ceiling:** without the flag, a file that another program creates between the check and the rename is replaced. So is one created at the path chosen in **Rename File…** after its dialog closed.
-- **Upgrade path:** `renamex_np` with `RENAME_EXCL` on macOS and `MoveFileEx` without `MOVEFILE_REPLACE_EXISTING` on Windows; for the command, pass down whether the user agreed to replace a file.
+- **Where:** `internal/workspace/rename.go` (`renameNoReplace`, `renameByLink`) and `rename_*.go`; `RenameFile` in `internal/app/workspace_actions.go`.
+- **What was done:** Linux, macOS and Windows rename with a call that refuses to replace. Where the system, the file system or a sandbox does not offer it, a file is renamed through a hard link, which refuses too. **Rename File…** replaces only a file that was there when its dialog closed. The macOS and Windows calls are compiled and vetted but have never been run.
+- **Ceiling:** without that call, a folder or a symlink, and a file where hard links do not work either, are checked and then renamed with `os.Rename`, so a file created in between can be replaced. The file dialog does not say whether it asked, so a file created between its question and the check right after it closes counts as agreed to.
+- **Upgrade path:** run the workspace tests on macOS and Windows; a file dialog of our own that returns whether the user agreed to replace.
 
 ## A move does not follow every include line
 

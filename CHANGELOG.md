@@ -285,3 +285,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Restarting a debug session while the previous one is still starting stops it and logs `[debug] restart ignored while busy` (also when a Run is still executing) instead of doing nothing silently.
 - Output a debugged program wrote without a trailing newline could be lost; it now goes to the program's terminal instead of GDB's output.
 - Closing a tab (`Ctrl+W` or `×`), opening another folder, closing the folder, or closing the window no longer discards unsaved edits silently: a prompt offers **Save**, **Discard**, or **Cancel** (`Escape`). For a scratch buffer, which has no file yet, it offers **Save As…** instead of Save.
+- Breakpoints, the trace, the paused line and the marks beside the code stay on their lines when another program changes an open file in several places.
+- Find References and workspace search results follow a renamed or moved file, and those of a deleted file are removed.
+- A file moved to the path of a deleted one no longer takes over its execution history and coverage marks.
+- **Rename File…** no longer replaces a file that appeared after its dialog closed, and renaming on macOS and Windows no longer replaces a file created at the same moment.
