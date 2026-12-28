@@ -49,7 +49,9 @@ func TestGDBAssertSharingAUserBreakpoint(t *testing.T) {
 
 	for pass := 1; pass <= 2; pass++ {
 		continueTo(t, c, 7)
-		assert.Len(t, logsWith(c, "[assert] FAILED line 6: $rcx == 0"), pass, "logs %v", c.Snapshot().Logs)
+		waitUntil(t, 5*time.Second, "one report per pass", func() bool {
+			return len(logsWith(c, "[assert] FAILED line 6: $rcx == 0")) == pass
+		})
 	}
 }
 
@@ -70,6 +72,7 @@ func TestGDBAssertInIncludedFile(t *testing.T) {
 	})
 
 	continueTo(t, c, 3)
-	assert.Equal(t, "lib.inc", c.Snapshot().ActiveTabID)
+	// The log and the tab follow the stop.
+	waitUntil(t, 5*time.Second, "the included file in front", func() bool { return c.Snapshot().ActiveTabID == "lib.inc" })
 	assert.Len(t, logsWith(c, "[assert] FAILED lib.inc line 2: $eax == 2"), 1, "logs %v", c.Snapshot().Logs)
 }
