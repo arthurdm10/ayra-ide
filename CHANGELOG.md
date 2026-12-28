@@ -305,3 +305,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Following a relocated operand in an x86-64 object file goes to the label, not to the start of its section.
 - Listings for other architectures show the operands, not only the mnemonics.
 - A crafted sparse ELF file can no longer exhaust memory through its symbol tables or header counts.
+- Replay: `Interrupt` that takes effect at the end of the recording now shows `End of recording`, and a typed `run` is recognised as the start.
+- Replay: a loop back to the entry point with unchanged registers is no longer taken for the start of the recording.
+- Replay: the GDB console check also looks behind `with`, `thread apply` and `frame apply`, and refuses `set exec-direction reverse` and running the program through an apply command.
+- Replay: `with … -- reverse-continue` no longer ends the session at the start of the recording.
+- Replay: the crash banner gives the fault address for `fs:`/`gs:` operands, `bt` with a register bit number and `xlat`, and the right one for a negative absolute address.
