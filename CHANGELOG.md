@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
 - Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
 - `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
@@ -191,6 +192,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
+- Hover no longer says that ordinary instructions such as `setz`, `cmovz` or `andn` need APX.
+- `lock`, `pause`, `int3`, `sysretq` and every condition-code spelling are recognized, and `int 3` at the end of a program warns like `int3`.
+- AT&T `movq` between general registers is described as MOV, and the documentation link for `int` and `int3` works again.
 - Includes that cannot be scanned for annotations are named in the Console instead of being skipped silently.
 - A `LOG` on the instruction where a debug session first stops is printed, once.
 - Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.
