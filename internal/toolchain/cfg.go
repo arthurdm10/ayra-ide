@@ -903,7 +903,8 @@ func (g *CFG) BlockAt(insn int) (int, bool) {
 // InferredMain finds main in a program that has no symbol for it, from the
 // argument its startup code passes to __libc_start_main. In a statically linked
 // program that function has no name either, and glibc's startup code is known by
-// what it does. It is false for a file with a main symbol, for other machines
+// what it does. musl's passes
+// the argument from a second function, which is read too. It is false for a file with a main symbol, for other machines
 // than x86, for a 32-bit program that reads the argument from memory other than
 // its GOT, and when the startup code is not in the listing or does not look as
 // expected.
@@ -926,6 +927,11 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 	i, ok := b.at(info.Entry, -1)
 	if !ok {
 		return 0, false
+	}
+	if b.mode == 64 {
+		if stage, ok := b.muslStart(i); ok {
+			return b.muslMain(stage)
+		}
 	}
 	var main eaxConst                  // the argument: what rdi holds, or was pushed last
 	fromGOT := false                   // main is the address of the GOT entry that holds it
@@ -1006,6 +1012,83 @@ func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 				v.n += value(src).n
 			}
 			known[dst] = v
+		}
+	}
+	return 0, false
+}
+
+// muslStart matches musl's x86-64 _start at instruction i, which calls a second
+// function with the stack pointer, and returns where that one begins.
+func (b *cfgBuilder) muslStart(i int) (int, bool) {
+	var call *Insn
+	for j, want := range [...]struct {
+		op       x86asm.Op
+		dst, src x86asm.Arg // src nil: any
+	}{
+		{x86asm.XOR, x86asm.RBP, x86asm.RBP},
+		{x86asm.MOV, x86asm.RDI, x86asm.RSP},
+		{x86asm.LEA, x86asm.RSI, nil}, // _DYNAMIC
+		{x86asm.AND, x86asm.RSP, nil},
+		{op: x86asm.CALL},
+	} {
+		if i+j >= len(b.d.Insns) {
+			return 0, false
+		}
+		call = &b.d.Insns[i+j]
+		inst, ok := decode(call, b.mode)
+		if !ok || inst.Op != want.op || want.dst != nil && inst.Args[0] != want.dst || want.src != nil && inst.Args[1] != want.src {
+			return 0, false
+		}
+	}
+	if !call.HasTarget {
+		return 0, false
+	}
+	return b.at(call.Target, call.Section)
+}
+
+// muslMain reads main from musl's _start_c at instruction i, which loads argc
+// and argv from the stack it was given and passes control to __libc_start_main.
+// A statically linked program has no name for that one, so every argument must
+// be set as musl sets it, and any other instruction is refused. A static PIE
+// relocates itself there first and is not read.
+func (b *cfgBuilder) muslMain(i int) (uint64, bool) {
+	var main eaxConst
+	argc, argv, noFini := false, false, false
+	for end := min(i+startupInsns, len(b.d.Insns)); i < end; i++ {
+		in := &b.d.Insns[i]
+		kind, inst := classify(in, b.mode)
+		dst, src := inst.Args[0], inst.Args[1]
+		mem, _ := src.(x86asm.Mem)
+		imm, isImm := src.(x86asm.Imm)
+		// rdi still points at argc until main replaces it.
+		fromStack := !main.known && mem.Base == x86asm.RDI && mem.Index == 0
+		toRDI := dst == x86asm.RDI || dst == x86asm.EDI
+		switch {
+		case kind == flowCall || kind == flowJump:
+			callee := b.calleeName(in, inst)
+			unnamed := callee == "" && isRel(inst) && in.Symbol == ""
+			if !argc || !argv || !noFini || !main.known || !unnamed && callee != "__libc_start_main" {
+				return 0, false
+			}
+			_, ok := b.at(main.n, -1)
+			return main.n, ok
+		case kind != flowOther:
+			return 0, false
+		case inst.Op == x86asm.MOV && (dst == x86asm.ESI || dst == x86asm.RSI) && fromStack && mem.Disp == 0:
+			argc = true
+		case inst.Op == x86asm.LEA && dst == x86asm.RDX && fromStack && mem.Disp == 8:
+			argv = true
+		case inst.Op == x86asm.XOR && dst == x86asm.R9L && src == x86asm.R9L:
+			noFini = true
+		case inst.Op == x86asm.LEA && toRDI && mem.Base == x86asm.RIP && in.HasRef:
+			main = eaxConst{in.Ref, true}
+		case inst.Op == x86asm.MOV && toRDI && isImm:
+			main = eaxConst{uint64(imm), true}
+		// _init and _fini.
+		case (inst.Op == x86asm.LEA || inst.Op == x86asm.MOV) &&
+			(dst == x86asm.RCX || dst == x86asm.ECX || dst == x86asm.R8 || dst == x86asm.R8L):
+		default:
+			return 0, false
 		}
 	}
 	return 0, false
