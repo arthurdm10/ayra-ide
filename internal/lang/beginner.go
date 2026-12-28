@@ -52,7 +52,6 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 	)
 
 	for ln, st := range statements(rules, src) {
-		lineNum := ln.num
 		codeTrim := strings.TrimSpace(st.code)
 		if codeTrim == "" {
 			continue
@@ -125,7 +124,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		runes := []rune(rest)
 		mnem := strings.ToLower(string(runes[tokens[0].Start:tokens[0].End]))
 		// rest is the end of the statement, spaces aside.
-		col := st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]) + 1
+		lineNum, col, _ := ln.at(st.col + utf8.RuneCountInString(st.code[:strings.LastIndex(st.code, rest)]))
 
 		// Handle repeat prefixes (implicitly read rcx).
 		insnRest := strings.TrimSpace(rest[len(mnem):])

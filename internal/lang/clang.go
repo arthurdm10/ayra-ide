@@ -77,7 +77,7 @@ type clangConstantScan struct {
 // clangStmt is a statement as written, before macro arguments are filled in.
 type clangStmt struct {
 	docID string
-	line  int
+	ln    codeLine // without its stmts, which are gone when a macro is read
 	statement
 	// caller is the statement that used the macro this one belongs to, or nil,
 	// and args the values it gave the macro's parameters.
@@ -93,7 +93,7 @@ func (s *clangConstantScan) doc(docID string) {
 
 	for ln, st := range statements(dialectGAS, s.idx.files[docID]) {
 		if text := strings.TrimSpace(st.text); text != "" {
-			s.read(text, &clangStmt{docID: docID, line: ln.num, statement: st})
+			s.read(text, &clangStmt{docID: docID, ln: ln, statement: st})
 		}
 	}
 }
@@ -118,7 +118,7 @@ func (s *clangConstantScan) read(stmt string, at *clangStmt) {
 		// Only its own: a line can hold several, with a syntax switch between.
 		first, end := at.col, at.col+utf8.RuneCountInString(at.code)
 		for _, inc := range s.idx.includes[at.docID] {
-			if inc.Line != at.line || inc.Col <= first || inc.Col > end {
+			if start := inc.Start - at.ln.start; start < first || start >= end {
 				continue
 			}
 			if resolved, ok := s.idx.resolveIncludePath(at.docID, inc.Target); ok {
@@ -240,9 +240,8 @@ func (s *clangConstantScan) misread(stmt string, at *clangStmt) {
 }
 
 func (s *clangConstantScan) report(at *clangStmt, col int, message string) {
-	s.found = append(s.found, Mistake{
-		DocID: at.docID, Line: at.line, Col: at.col + max(1, col), Message: message,
-	})
+	line, col, _ := at.ln.at(at.col + max(1, col) - 1)
+	s.found = append(s.found, Mistake{DocID: at.docID, Line: line, Col: col, Message: message})
 }
 
 // origin returns the statement that wrote name, which is at itself or the macro

@@ -53,9 +53,10 @@ func scanIdents(rules dialect, src string, fn func(identOcc)) {
 				if i == 0 || runes[i-1] != '%' {
 					wi := i + immediateSkip(runes[i:j])
 					start := ln.start + st.col
+					line, col, text := ln.at(st.col + wi)
 					fn(identOcc{
 						word: string(runes[wi:j]), start: start + wi, end: start + j,
-						line: ln.num, col: st.col + wi + 1, lineText: strings.TrimSpace(ln.raw), parent: parent,
+						line: line, col: col, lineText: strings.TrimSpace(text), parent: parent,
 					})
 				}
 				i = j

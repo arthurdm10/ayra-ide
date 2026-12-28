@@ -203,7 +203,7 @@ func TestBeginnerMistakesReadEveryStatement(t *testing.T) {
 		{"clobber in a later statement", "gas", " syscall; mov %rcx, %rax; ret\n", []Mistake{{Line: 1, Col: 11, Message: clobberMistakeMsg}}},
 		{"clobber in a block comment", "gas", " syscall\n/*\n mov %rcx, %rax\n*/ ret\n", nil},
 		{"code in a block comment", "gas", " ret\n/*\n nop\n*/\n", nil},
-		{"after a block comment", "gas", " ret /* é\n é */ nop\n", []Mistake{{Line: 2, Col: 7, Message: pastEndMistakeMsg}}},
+		{"after a block comment", "gas", " ret /* é\n é */; nop\n", []Mistake{{Line: 2, Col: 8, Message: pastEndMistakeMsg}}},
 	} {
 		idx := BuildWorkspaceIndex(map[string]string{"a.s": tt.src}, nil, tt.assembler)
 		got := idx.BeginnerMistakes("a.s")

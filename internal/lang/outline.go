@@ -100,7 +100,7 @@ func ExtractOutline(docID, src, assembler string) []Symbol {
 		for _, st := range ln.stmts {
 			// A label is followed by the rest of its statement, which can declare more.
 			for code, col, more := st.code, st.col, true; more; {
-				sym := Symbol{DocID: docID, Line: ln.num, Comment: attached, LineText: strings.TrimSpace(ln.raw)}
+				sym := Symbol{DocID: docID, Comment: attached}
 				var (
 					colOff int
 					ok     bool
@@ -131,7 +131,8 @@ func ExtractOutline(docID, src, assembler string) []Symbol {
 				}
 				colOff += col
 				sym.Section = activeSection
-				sym.Col = colOff + 1
+				sym.Line, sym.Col, sym.LineText = ln.at(colOff)
+				sym.LineText = strings.TrimSpace(sym.LineText)
 				sym.Start = ln.start + colOff
 				sym.End = sym.Start + utf8.RuneCountInString(sym.Name)
 				symbols = append(symbols, sym)
@@ -180,11 +181,12 @@ func ExtractIncludes(docID, src, assembler string) []IncludeRef {
 					target := afterWS[1 : 1+closeIdx]
 					colOff := st.col + leadRunes + kwLen + wsRunes + 1
 					start := ln.start + colOff
+					line, col, _ := ln.at(colOff)
 					refs = append(refs, IncludeRef{
 						DocID:  docID,
 						Target: target,
-						Line:   ln.num,
-						Col:    colOff + 1,
+						Line:   line,
+						Col:    col,
 						Start:  start,
 						End:    start + utf8.RuneCountInString(target),
 					})
@@ -349,7 +351,10 @@ func (s *codeScanner) startLine() {
 		return
 	}
 	s.quoteScanner = quoteScanner{rules: s.rules}
-	s.lineComment, s.stmt = false, stmtStart
+	s.lineComment = false
+	if s.block == blockNone { // a statement goes on after a comment that spans lines
+		s.stmt = stmtStart
+	}
 }
 
 // joinsString reports whether an open string goes on over the line end.
@@ -456,7 +461,7 @@ func byteAfter(s string, i int) rune {
 // statement is one statement of a line. code is its text as written, but with a
 // space for each character of a comment, so that offsets into it stay valid.
 type statement struct {
-	code string
+	code string // as long as the source it is from, also where that spans lines
 	text string // code with one space for each whole comment
 	col  int    // characters before code in the line
 }
@@ -467,6 +472,7 @@ type codeLine struct {
 	start   int         // characters before the line in the source
 	raw     string      // the whole line
 	stmts   []statement // at least one, but any may be blank; valid until the next line
+	source  string      // the source from this line on
 	comment string      // its last comment with markers, "" if it has none
 	block   bool        // comment is (part of) a block comment
 	// goesOn says that comment is the rest of one from the line before, so it has
@@ -476,10 +482,39 @@ type codeLine struct {
 	// another comment, so code and comment do not simply follow each other, or
 	// that the line is joined to the one before or after it.
 	fixed bool
+	// within says that the line starts inside a statement of a line before, and
+	// joined that it has code of that one. The code is in that statement, on the
+	// line where it starts, so the first of stmts is blank here.
+	within, joined bool
+	open           bool // the last of stmts goes on in the next line
+}
+
+// at returns the place of the character that is off characters after the start
+// of the line, and the text of the line it is on. That can be a later line, as a
+// statement can go on there. line and col are 1-based.
+func (ln *codeLine) at(off int) (line, col int, text string) {
+	line, text = ln.num, ln.raw
+	if !ln.open {
+		return line, off + 1, text
+	}
+	rest := ln.source
+	for {
+		n := utf8.RuneCountInString(text)
+		if off <= n || len(text) == len(rest) {
+			return line, off + 1, text
+		}
+		off -= n + 1
+		line++
+		rest = rest[len(text)+1:]
+		text, _, _ = strings.Cut(rest, "\n")
+	}
 }
 
 // isBlank reports whether the line has no code.
 func (ln *codeLine) isBlank() bool {
+	if ln.joined {
+		return false
+	}
 	for _, st := range ln.stmts {
 		if strings.TrimSpace(st.code) != "" {
 			return false
@@ -488,30 +523,94 @@ func (ln *codeLine) isBlank() bool {
 	return true
 }
 
-// codeLines yields the lines of src. It keeps track of block comments that span
-// lines, so whoever reads a source line by line must read it through this.
+// codeLines yields the lines of src. It keeps track of block comments and
+// statements that span lines, so whoever reads a source line by line must read it
+// through this.
 func codeLines(rules dialect, src string) iter.Seq[codeLine] {
-	return newCodeScanner(rules).lines(src)
+	return func(yield func(codeLine) bool) {
+		s := newCodeScanner(rules)
+		s.lines(src)(yield)
+	}
 }
 
-// lines is codeLines for a scanner with options set.
-func (s codeScanner) lines(src string) iter.Seq[codeLine] {
+// lines is codeLines for a scanner with options set. Afterwards s is at the end
+// of src.
+func (s *codeScanner) lines(src string) iter.Seq[codeLine] {
 	return func(yield func(codeLine) bool) {
-		s := s
-		var ln codeLine
+		ln := codeLine{source: src}
 		for raw := range strings.SplitSeq(src, "\n") {
 			ln.num++
 			s.split(&ln, raw)
+
+			ln.within, ln.joined = ln.open, ln.open && !isBlankCode(ln.stmts[0].code)
+			if ln.joined {
+				ln.stmts[0] = statement{}
+			}
+			within := ln.open && len(ln.stmts) == 1
+			last := &ln.stmts[len(ln.stmts)-1]
+			goesOn := s.block != blockNone || s.continued && !s.lineComment
+			ln.open = goesOn && (within || !isBlankCode(last.code))
+			if ln.open && !within {
+				s.join(last, ln.source[len(raw):])
+			}
+
 			if !yield(ln) {
 				return
 			}
 			ln.start += utf8.RuneCountInString(raw) + 1
+			ln.source = ln.source[min(len(raw)+1, len(ln.source)):]
 		}
 	}
 }
 
-// statements yields every statement of src with its line. A statement that goes
-// on after a block comment with a line end in it is yielded as two.
+// isBlankCode reports whether code has nothing but spaces and the '\' with which
+// NASM continues a line.
+func isBlankCode(code string) bool { return strings.Trim(code, " \t\r\\") == "" }
+
+// join adds to st, at whose line end s is, its code in the lines below. tail is
+// the source from that line end on. Line ends become spaces, as does the '\'
+// before them. st takes nothing from a comment that is never closed.
+func (s codeScanner) join(st *statement, tail string) {
+	if s.continued {
+		blank := func(text string) string {
+			body := strings.TrimSuffix(strings.TrimSuffix(text, "\r"), `\`)
+			return body + strings.Repeat(" ", len(text)-len(body))
+		}
+		st.code, st.text = blank(st.code), blank(st.text)
+	}
+	var (
+		code, text strings.Builder
+		found      bool
+	)
+	for i, r := range tail {
+		goesOn := s.continued || s.block != blockNone
+		class := s.step(r, byteAfter(tail, i))
+		if class == textSeparator || class == textComment || r == '\n' && !goesOn {
+			break
+		}
+		if class == textBlockComment {
+			code.WriteByte(' ')
+			if s.begins {
+				text.WriteByte(' ')
+			}
+			continue
+		}
+		if r == '\n' || r == '\r' || s.continued {
+			r = ' '
+		}
+		found = found || r != ' ' && r != '\t'
+		code.WriteRune(r)
+		text.WriteRune(r)
+	}
+	if found {
+		st.code += code.String()
+		st.text += text.String()
+	}
+}
+
+// statements yields every statement of src with the line it starts on. One that
+// goes on after a block comment with a line end in it, or after a NASM '\', is
+// whole: codeLine.at finds the place of a character in it.
 func statements(rules dialect, src string) iter.Seq2[codeLine, statement] {
 	return func(yield func(codeLine, statement) bool) {
 		for ln := range codeLines(rules, src) {
@@ -604,11 +703,12 @@ func (s *codeScanner) split(ln *codeLine, raw string) {
 // caret at its end, and whether that is inside a comment.
 func lastStatement(rules dialect, before string) (code string, inComment bool) {
 	s := newCodeScanner(rules)
-	var ln codeLine
-	for raw := range strings.SplitSeq(before, "\n") {
-		s.split(&ln, raw)
+	for ln := range s.lines(before) {
+		if !ln.within || len(ln.stmts) > 1 {
+			code = ln.stmts[len(ln.stmts)-1].code
+		}
 	}
-	return ln.stmts[len(ln.stmts)-1].code, s.lineComment || s.block != blockNone
+	return code, s.lineComment || s.block != blockNone
 }
 
 // InComment reports whether before, a source up to the caret, ends inside a
