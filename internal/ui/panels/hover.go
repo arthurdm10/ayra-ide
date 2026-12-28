@@ -29,7 +29,7 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 		s.hoverActive = false
 		return
 	}
-	text := s.editor.Text()
+	text := s.sourceText()
 	runeOff := ev.Pos.Runes
 	if runeOff <= 0 && ev.Pos.Line > 0 {
 		runeOff = lineColToRuneOff(text, ev.Pos.Line+1, ev.Pos.Column+1)
@@ -76,13 +76,8 @@ func (s *Shell) clearHover() {
 // updateCaretIntelligence refreshes what depends on the caret: the syscall
 // label, the outlined occurrences and the signature help.
 func (s *Shell) updateCaretIntelligence() {
-	text := s.editor.Text()
-	if text != s.syscallCacheText || s.syntaxFlavor != s.syscallCacheFlavor || s.syntaxAsm != s.syscallCacheAsm {
-		s.syscallCacheText = text
-		s.syscallCacheFlavor = s.syntaxFlavor
-		s.syscallCacheAsm = s.syntaxAsm
-		s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor, string(s.syntaxAsm))
-	}
+	text := s.sourceText()
+	s.analyzeSyscalls(text)
 
 	line0, _ := s.editor.CaretPos()
 	if h, ok := lang.SyscallHintAtLine(s.syscallHints, line0+1); ok {
@@ -107,6 +102,16 @@ func (s *Shell) updateCaretIntelligence() {
 		return
 	}
 	s.sigHelpActive = s.sigHelpFound
+}
+
+// analyzeSyscalls finds the syscall hints of text again if they are not those
+// of text as it is read now.
+func (s *Shell) analyzeSyscalls(text string) {
+	if text == s.syscallCacheText && s.syntaxFlavor == s.syscallCacheFlavor && s.syntaxAsm == s.syscallCacheAsm {
+		return
+	}
+	s.syscallCacheText, s.syscallCacheFlavor, s.syscallCacheAsm = text, s.syntaxFlavor, s.syntaxAsm
+	s.syscallHints = lang.AnalyzeSyscalls(text, s.syntaxFlavor, string(s.syntaxAsm))
 }
 
 // sourceTokens returns TokenizeX86's tokens of text as the selected assembler

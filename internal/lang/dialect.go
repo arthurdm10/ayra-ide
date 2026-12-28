@@ -1,6 +1,9 @@
 package lang
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // SyntaxFlavor identifies the x86-64 assembly operand syntax dialect shown in
 // the toolbar and status bar. Its string value is the user-facing label.
@@ -33,42 +36,57 @@ func DetectSyntaxFlavor(src, assembler string) SyntaxFlavor {
 // detectFlavor is DetectSyntaxFlavor for a source read by rules, which the
 // source's name may have decided.
 func detectFlavor(rules dialect, src, assembler string) SyntaxFlavor {
+	if strings.EqualFold(strings.TrimSpace(assembler), "nasm") {
+		return SyntaxIntel
+	}
+	return SyntaxFlavorOfTokens(tokenize(rules, src), src, assembler)
+}
+
+// SyntaxFlavorOfTokens is DetectSyntaxFlavor for a caller that already has the
+// tokens of src, so that the source is read only once. tokens must be what
+// TokenizeX86 returns for this very src and assembler.
+func SyntaxFlavorOfTokens(tokens []Token, src, assembler string) SyntaxFlavor {
 	asm := strings.ToLower(strings.TrimSpace(assembler))
 	if asm == "nasm" {
 		return SyntaxIntel
 	}
-
-	tokens := tokenize(rules, src)
 	if len(tokens) == 0 {
 		return defaultFlavor(asm, false)
 	}
 
-	runes := []rune(src)
+	// Tokens are in order and their offsets count runes, so one walk finds where
+	// each one is in the bytes.
+	runes, pos := 0, 0
+	seek := func(to int) {
+		for ; runes < to && pos < len(src); runes++ {
+			_, size := utf8.DecodeRuneInString(src[pos:])
+			pos += size
+		}
+	}
 	var directive SyntaxFlavor
 	attMarker := false
 
 	for _, tok := range tokens {
 		switch tok.Kind {
 		case TokenDirective:
-			// Length pre-checks avoid building a string for every directive.
-			switch tok.End - tok.Start {
-			case len(".intel_syntax"):
-				if strings.EqualFold(string(runes[tok.Start:tok.End]), ".intel_syntax") {
+			// Length pre-checks avoid reading the text of every directive.
+			if n := tok.End - tok.Start; n == len(".intel_syntax") || n == len(".att_syntax") {
+				seek(tok.Start)
+				start := pos
+				seek(tok.End)
+				switch word := src[start:pos]; {
+				case strings.EqualFold(word, ".intel_syntax"):
 					directive = SyntaxIntel
-				}
-			case len(".att_syntax"):
-				if strings.EqualFold(string(runes[tok.Start:tok.End]), ".att_syntax") {
+				case strings.EqualFold(word, ".att_syntax"):
 					directive = SyntaxATT
 				}
 			}
 		case TokenRegister:
-			if runes[tok.Start] == '%' {
-				attMarker = true
-			}
+			seek(tok.Start)
+			attMarker = attMarker || src[pos] == '%'
 		case TokenNumber:
-			if runes[tok.Start] == '$' {
-				attMarker = true
-			}
+			seek(tok.Start)
+			attMarker = attMarker || src[pos] == '$'
 		}
 	}
 

@@ -68,7 +68,7 @@ func (s *Shell) setFolds(folds []textview.FoldRange) {
 // the closed folds to them. A fold whose region is gone opens.
 func (s *Shell) refreshFolds() {
 	g := s.folds.gutter
-	g.regions = lang.FoldRegions(s.loadedTabID, s.editor.Text(), string(s.syntaxAsm))
+	g.regions = lang.FoldRegions(s.loadedTabID, s.sourceText(), string(s.syntaxAsm))
 	tv := s.editor.TextView()
 	var fitted []textview.FoldRange
 	for _, f := range tv.Folds() {
@@ -91,7 +91,7 @@ func (s *Shell) saveFolds() {
 	s.folds.saved = folds
 	var out []workspace.Fold
 	line, next := 0, 0
-	for text := range strings.SplitSeq(s.editor.Text(), "\n") {
+	for text := range strings.SplitSeq(s.sourceText(), "\n") {
 		if line++; next == len(folds) {
 			break
 		}
@@ -110,7 +110,7 @@ func (s *Shell) restoreFolds() {
 	saved := s.ctrl.Folds(s.loadedTabID)
 	var folds []textview.FoldRange
 	if len(saved) > 0 {
-		lines := strings.Split(s.editor.Text(), "\n")
+		lines := strings.Split(s.sourceText(), "\n")
 		for _, f := range saved {
 			if r, ok := g.regionFrom(f.Line); ok && strings.TrimSpace(lines[f.Line-1]) == f.Text {
 				folds = append(folds, foldRange(r))
