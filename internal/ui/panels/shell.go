@@ -108,6 +108,7 @@ type Shell struct {
 	sigHelpFound       bool
 	regHighlightFamily string
 	regHighlightCount  int
+	occurrences        occurrences
 	lastCaretStart     int
 	lastCaretEnd       int
 	lastCaretText      string

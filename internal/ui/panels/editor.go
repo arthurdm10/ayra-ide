@@ -216,6 +216,7 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.moveEditorFocus(gtx)
 						dims := s.editor.Layout(gtx, s.th.Shaper)
 						s.holdTab = true // until the input queued at this text is applied
+						s.paintOccurrences(gtx, dims.Size)
 						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)

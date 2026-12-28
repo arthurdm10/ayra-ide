@@ -294,6 +294,9 @@ func (p *asmCompletionPopup) Layout(gtx layout.Context, items []gvcode.Completio
 	gtx.Constraints.Min.X = min(gtx.Dp(unit.Dp(240)), gtx.Constraints.Max.X)
 	gtx.Constraints.Min.Y = 0
 
+	// Deferred, to stay above what the shell paints over the editor's text.
+	list := op.Record(gtx.Ops)
+	defer func() { op.Defer(gtx.Ops, list.Stop()) }()
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(unit.Dp(4)))

@@ -89,7 +89,9 @@ func TestRegisterOccurrencesIntelAndATT(t *testing.T) {
 // byte a rune must not shift what is read as its name.
 func TestRegisterOccurrencesAfterMultiByteText(t *testing.T) {
 	const src = "; é ☃ 𝄞\nmov eax, 1 ; ü\nadd RAX, rbx\n"
-	at := utf8.RuneCountInString(src[:strings.Index(src, "RAX")])
+	before, _, found := strings.Cut(src, "RAX")
+	require.True(t, found)
+	at := utf8.RuneCountInString(before)
 	fam, spans := lang.RegisterOccurrences(src, lang.TokenizeX86(src, ""), at)
 	require.Equal(t, "rax", fam)
 	var got []string

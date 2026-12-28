@@ -1,8 +1,12 @@
 package panels
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
+	"gioui.org/io/key"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,4 +44,56 @@ func TestRegisterUsesFollowTheText(t *testing.T) {
 	require.True(t, ts.ctrl.SelectTab(first))
 	ts.settle()
 	uses("rax", 3)
+}
+
+// Every use in the file counts, and those on screen are outlined: also the ones
+// that follow a fold or that scrolling or unfolding brings into view.
+func TestUsesOnScreenAreOutlined(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	text := "call f\ncall g\nmov rax, 1\nf:\n" + strings.Repeat("    mov rax, 2\n", 500) + "    ret\ng:\n    mov rax, 3\n" + strings.Repeat("    nop\n", 500) + "    mov rax, 4\n"
+	s.editor.SetText(text)
+	ts.ctrl.UpdateTabContent(s.loadedTabID, text)
+	s.rehighlight()
+	ts.settle()
+	ts.moveCaretInto("rax")
+	const all = 503
+	require.Equal(t, all, s.regHighlightCount, "uses in the file")
+
+	// lines returns the 1-based lines of the outlined uses.
+	lines := func() (out []int) {
+		for at := range s.visibleUses() {
+			out = append(out, 1+strings.Count(text[:at[0]], "\n"))
+		}
+		return out
+	}
+	first := lines()
+	require.NotEmpty(t, first, "nothing is outlined")
+	assert.Less(t, len(first), 100, "uses far below the screen are outlined")
+	assert.True(t, slices.IsSorted(first), "outlined twice or out of order: %v", first)
+
+	s.toggleFold(4) // f, the 500 lines of it
+	ts.settle()
+	assert.Contains(t, lines(), 507, "the use past the fold")
+	assert.NotContains(t, lines(), 12, "a use inside the fold")
+
+	s.setFolds(nil)
+	ts.settle()
+	assert.Contains(t, lines(), 12, "a use that unfolding showed")
+	assert.NotContains(t, lines(), 507)
+
+	s.editor.TextView().ScrollRel(0, 1<<30)
+	ts.frame()
+	assert.Contains(t, lines(), 1008, "the use that scrolling showed")
+	assert.NotContains(t, lines(), 3)
+	assert.Equal(t, all, s.regHighlightCount, "scrolling changed the count")
+
+	// A selected text is outlined everywhere but where it is selected.
+	ts.press(key.NameHome, key.ModShortcut)
+	ts.moveCaretInto("mov")
+	ts.press(key.NameRightArrow, key.ModShift)
+	selected, _ := s.editor.Selection()
+	for at := range s.visibleUses() {
+		assert.NotContains(t, []int{selected - 1, selected}, at[0], "the selection is outlined")
+	}
 }
