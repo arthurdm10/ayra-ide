@@ -44,6 +44,21 @@ print:
     syscall
     ret
 `, []string{"section 1-12", "func 3-6", "func 9-12"}},
+		{"continued lines are code, not a comment", "nasm", `; one
+; two
+; three
+%define sum(a, b) \
+    a + \
+    b + \
+    1
+_start:
+    mov eax, \
+        1
+    ; one \
+      two \
+      three
+    ret
+`, []string{"comment 1-3", "func 8-14", "comment 11-13"}},
 		{"a plain loop label stays in its function", "gas", `.text
 .globl main
 main:
