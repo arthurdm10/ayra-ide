@@ -214,7 +214,8 @@ type regSplit struct {
 	lower   bool // the lower pane had the focus last, of the two halves
 	held    bool // a pointer is down on a panel, so the divider stays put
 	strip   panelTag
-	tabsH   int // height of the lower pane down to its tabs, from the last frame
+	stop    liveStopKey // the last stop whose changes the registers have shown
+	tabsH   int         // height of the lower pane down to its tabs, from the last frame
 	rows    rowHeights
 }
 
@@ -436,6 +437,7 @@ func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, part
 	line := gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight)
 
 	tbl, _ = s.fitShortRegisters(gtx, tbl)
+	tbl.short = true
 	s.regCols.compact = tbl.compact
 
 	probe := gtx.Disabled()
@@ -957,6 +959,8 @@ type registerTable struct {
 	head           regColumnFit // of the headings
 	compact        bool         // the rows show one value column
 	zebra, canEdit bool
+	short          bool        // the column is too short for many rows
+	stop           liveStopKey // the stop on show, zero while the program runs
 }
 
 func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) registerTable {
@@ -965,6 +969,9 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 		nameW:   gtx.Dp(unit.Dp(float32(s.th.Section(config.SectionRegisters).Size) * 3.6)),
 		zebra:   snap.ZebraRows,
 		canEdit: snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0,
+	}
+	if snap.DebugState == app.DebugStopped || snap.HistoryCursor >= 0 {
+		tbl.stop = liveStopKey{snap.StopSeq, snap.HistoryCursor}
 	}
 	if len(tbl.regs) == 0 {
 		tbl.regs = placeholderRegEntries
@@ -1024,6 +1031,48 @@ func (s *Shell) rowHeight(gtx layout.Context, tbl registerTable, r debug.Registe
 		height += s.layoutRegValue(gtx, tbl.cols, prev, font.Normal, s.th.Palette.Text).Size.Y
 	}
 	return height + 2*gtx.Dp(2)
+}
+
+// revealChanged scrolls a short column's registers, once at each stop on show,
+// just enough to bring the first changed one into view. It leaves them alone
+// when a changed row is already whole there, or the list is in use. RIP changes
+// at nearly every step, so it does not count.
+func (s *Shell) revealChanged(gtx layout.Context, tbl registerTable) {
+	if tbl.stop == (liveStopKey{}) || tbl.stop == s.regSplit.stop {
+		return
+	}
+	s.regSplit.stop = tbl.stop
+	moved := func(r debug.RegisterEntry) bool { return r.Changed && r.Name != "RIP" }
+	target := slices.IndexFunc(tbl.regs, moved)
+	if !tbl.short || target < 0 || s.regListInUse(gtx) {
+		return
+	}
+
+	view := gtx.Constraints.Max.Y
+	probe := gtx.Disabled()
+	probe.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+	pos := &s.regList.Position
+	for i, y := max(pos.First, 0), -pos.Offset; i < len(tbl.regs) && y < view; i++ {
+		h := s.rowHeight(probe, tbl, tbl.regs[i], false)
+		if moved(tbl.regs[i]) && y >= 0 && y+h <= view {
+			return
+		}
+		y += h
+	}
+	offset := 0
+	if target > pos.First { // below: its bottom at the bottom of the view
+		offset = min(s.rowHeight(probe, tbl, tbl.regs[target], false)-view, 0)
+	}
+	pos.First, pos.Offset, pos.BeforeEnd = target, offset, true
+}
+
+// regListInUse reports whether the user is editing a register, has the focus on
+// a row, or holds the list.
+func (s *Shell) regListInUse(gtx layout.Context) bool {
+	pressed := func(c widget.Clickable) bool { return c.Pressed() }
+	return s.regEditIdx >= 0 || s.regList.List.Dragging() || s.regList.Scrollbar.Dragging() ||
+		anyFocused(gtx, s.regValRows) || anyFocused(gtx, s.regEditBtns) ||
+		slices.ContainsFunc(s.regValRows, pressed) || slices.ContainsFunc(s.regEditBtns, pressed)
 }
 
 // layoutRegistersHeader draws the title of the registers and the headings of
@@ -1197,6 +1246,9 @@ func (s *Shell) layoutRegisters(gtx layout.Context, tbl registerTable) layout.Di
 	for len(s.regEditBtns) < len(regs) {
 		s.regEditBtns = append(s.regEditBtns, widget.Clickable{})
 	}
+
+	// Before the field closes, so that an open one holds the list still.
+	s.revealChanged(gtx, tbl)
 
 	if !canEdit {
 		s.regEditIdx = -1
