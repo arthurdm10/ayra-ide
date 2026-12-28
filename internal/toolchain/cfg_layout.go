@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"unicode/utf8"
 )
@@ -21,6 +22,9 @@ const (
 	// cfgMaxSpan is the most layers a forward edge crosses with dummy nodes;
 	// longer ones run in a lane, so that a shared exit stays cheap.
 	cfgMaxSpan = 8
+	// cfgSweeps is how often the layers are sorted. On real functions, eight
+	// sweeps leave few more crossings than fifty.
+	cfgSweeps = 8
 )
 
 // layoutCFG places g's blocks and edges in character cells, so that it runs once,
@@ -276,7 +280,8 @@ func (l *cfgLayout) link(up, down int) {
 }
 
 // order adds the dummy nodes and sorts each layer by the average position of
-// each node's neighbors, sweeping down and up twice.
+// each node's neighbors, sweeping down and up in turn. A sweep can make things
+// worse, so the order with the fewest crossings is kept.
 func (l *cfgLayout) order() error {
 	l.chains = make([][]int, len(l.g.Edges))
 	for i, e := range l.g.Edges {
@@ -304,7 +309,9 @@ func (l *cfgLayout) order() error {
 		l.layers[n.layer] = append(l.layers[n.layer], i)
 	}
 	mean := make([]float64, len(l.nodes))
-	for sweep := range 4 {
+	var best [][]int
+	fewest := math.MaxInt
+	for sweep := 0; sweep < cfgSweeps && fewest > 0; sweep++ {
 		down := sweep%2 == 0
 		for i := range l.layers {
 			if err := l.ctx.Err(); err != nil {
@@ -333,8 +340,36 @@ func (l *cfgLayout) order() error {
 				pos[v] = p
 			}
 		}
+		if n := l.crossings(pos); n < fewest {
+			fewest, best = n, make([][]int, len(l.layers))
+			for i, layer := range l.layers {
+				best[i] = slices.Clone(layer)
+			}
+		}
 	}
+	l.layers = best
 	return nil
+}
+
+// crossings counts the pairs of links between neighboring layers that cross, with
+// each node at its position in its layer.
+func (l *cfgLayout) crossings(pos []int) int {
+	n := 0
+	var ends []int // where the links from the nodes so far end, sorted
+	for _, layer := range l.layers {
+		ends = ends[:0]
+		for _, v := range layer {
+			for _, to := range l.nodes[v].down {
+				after, _ := slices.BinarySearch(ends, pos[to]+1)
+				n += len(ends) - after
+			}
+			for _, to := range l.nodes[v].down {
+				at, _ := slices.BinarySearch(ends, pos[to])
+				ends = slices.Insert(ends, at, pos[to])
+			}
+		}
+	}
+	return n
 }
 
 // place sets every node's column, with the layers centered on each other.

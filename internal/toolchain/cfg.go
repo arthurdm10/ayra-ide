@@ -68,7 +68,9 @@ type CFG struct {
 }
 
 const (
-	maxCFGBlocks    = 500
+	// maxCFGBlocks is above the largest functions of gdb (4,068 blocks), node and
+	// sqlite. Laying one of that size out takes some 20 ms.
+	maxCFGBlocks    = 5000
 	maxCFGBlockCols = 56 // longer lines are cut; blocks show every instruction
 )
 
@@ -186,6 +188,7 @@ type cfgBuilder struct {
 	// switches remembers what each indirect jump's table holds; file is the
 	// listed file, opened to read one.
 	switches map[int][]int
+	scanned  *swScan // of the function a table was last read for
 	file     *elf.File
 }
 
@@ -297,7 +300,8 @@ func (b *cfgBuilder) after(i int) (int, string) {
 	return 0, "runs off the end"
 }
 
-// eaxConst is the constant in eax at some point. The zero value is unknown.
+// eaxConst is the constant in eax, or another register, at some point. The zero
+// value is unknown.
 type eaxConst struct {
 	n     uint64
 	known bool
@@ -487,10 +491,29 @@ func (p *cfgPass) arrive(n int, v eaxConst) {
 	}
 }
 
+// entersUnseen reports whether a call or jump of an object file reaches somewhere
+// in a section through a relocation, which is how code gets there from another
+// section, such as a function's .cold part. The listing does not say where it
+// goes, unless that is a function's start.
+func (b *cfgBuilder) entersUnseen(section int32) bool {
+	name := b.d.Sections[section]
+	return slices.ContainsFunc(b.d.Insns, func(in Insn) bool {
+		if in.HasTarget || in.Symbol != name && !slices.ContainsFunc(b.info.Symbols, func(s ELFSymbol) bool {
+			return s.Name == in.Symbol && s.Section == name && !s.Func && !s.Global
+		}) {
+			return false
+		}
+		kind, inst := classify(&in, b.mode)
+		return (kind == flowCall || kind == flowBranch || kind == flowJump) && isRel(inst)
+	})
+}
+
 // otherWays forgets the value of a block that is also entered in a way the graph
 // has no edge for, at its start or further in: a jump from code outside it, a
 // call, or a taken address.
 func (p *cfgPass) otherWays() {
+	anywhere := p.info.Type == "REL" && slices.ContainsFunc(p.blocks, func(b CFGBlock) bool { return p.in[b.First].known }) &&
+		p.entersUnseen(p.d.Insns[p.entry].Section)
 	unseen := func(x Xref) bool {
 		_, inside := p.owner[x.From]
 		return !inside || x.Kind != XrefJump
@@ -500,7 +523,7 @@ func (p *cfgPass) otherWays() {
 			continue
 		}
 		for i := b.First; i <= b.Last; i++ {
-			if in := &p.d.Insns[i]; slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
+			if in := &p.d.Insns[i]; anywhere || slices.ContainsFunc(p.d.XrefsTo(in.Addr, in.Section), unseen) {
 				p.arrive(n, eaxConst{})
 				break
 			}
@@ -666,6 +689,14 @@ func (p *cfgPass) explore() error {
 	return nil
 }
 
+// isPadding reports what assemblers fill the space between blocks with: nop, int3
+// and, in 32-bit code, "lea esi,[esi+0]".
+func isPadding(inst x86asm.Inst) bool {
+	mem, _ := inst.Args[1].(x86asm.Mem)
+	return inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3) ||
+		inst.Op == x86asm.LEA && inst.Mode == 32 && inst.Args[0] == mem.Base && mem.Index == 0 && mem.Disp == 0
+}
+
 // detached explores the code of the entry's function that no edge leads to, such
 // as the cases of a switch whose table could not be read.
 func (p *cfgPass) detached() error {
@@ -682,8 +713,8 @@ func (p *cfgPass) detached() error {
 		if _, covered := p.owner[i]; covered || p.inPLT(p.d.Insns[i].Addr) {
 			continue
 		}
-		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && (inst.Op == x86asm.NOP || inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(3)) {
-			continue // padding
+		if inst, ok := decode(&p.d.Insns[i], p.mode); ok && isPadding(inst) {
+			continue
 		}
 		if _, ok := p.block(i); !ok {
 			return nil // full
@@ -868,45 +899,115 @@ func (g *CFG) BlockAt(insn int) (int, bool) {
 }
 
 // InferredMain finds main in a program that has no symbol for it, from the
-// argument its startup code passes to __libc_start_main. It is false for a file
-// with a main symbol, for other machines than x86-64, and when the startup code
-// is not in the listing or does not look as expected.
+// argument its startup code passes to __libc_start_main. In a statically linked
+// program that function has no name either, and glibc's startup code is known by
+// what it does. It is false for a file with a main symbol, for other machines
+// than x86, for a 32-bit program that reads the argument from memory, as a
+// dynamically linked PIE does, and when the startup code is not in the listing or
+// does not look as expected.
 func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
-	if info.Machine != "EM_X86_64" || info.Entry == 0 || info.Type == "REL" {
+	b := &cfgBuilder{d: d, info: info, mode: 64}
+	switch info.Machine {
+	case "EM_X86_64":
+	case "EM_386":
+		b.mode = 32
+	default:
+		return 0, false
+	}
+	if info.Entry == 0 || info.Type == "REL" {
 		return 0, false
 	}
 	if _, ok := info.Lookup("main"); ok {
 		return 0, false
 	}
-	i, ok := d.Find(info.Entry, -1)
-	if !ok || d.Insns[i].Addr != info.Entry {
+	i, ok := b.at(info.Entry, -1)
+	if !ok {
 		return 0, false
 	}
-	b := &cfgBuilder{d: d, info: info, mode: 64}
-	var main uint64
-	found := false
+	var main eaxConst                  // the argument: what rdi holds, or was pushed last
+	known := map[x86asm.Arg]eaxConst{} // what eax and ebx hold in 32-bit code
+	thunk := -1                        // the function that reads the program counter for it
+	noFrame, popsArgc := false, false  // glibc's _start clears ebp and pops argc
+	value := func(a x86asm.Arg) eaxConst {
+		if imm, ok := a.(x86asm.Imm); ok {
+			return eaxConst{uint64(imm), true}
+		}
+		return known[a]
+	}
 	for end := min(i+startupInsns, len(d.Insns)); i < end; i++ {
 		in := &d.Insns[i]
 		kind, inst := classify(in, b.mode)
-		if kind == flowCall {
-			if !found || b.calleeName(in, inst) != "__libc_start_main" {
+		dst, src := inst.Args[0], inst.Args[1]
+		mem, _ := src.(x86asm.Mem)
+		switch {
+		case kind == flowCall && b.mode == 32 && thunk < 0 && b.readsPC(in):
+			thunk, _ = b.at(in.Target, in.Section)
+			known[x86asm.EBX] = eaxConst{in.Addr + uint64(in.Size), true}
+		case kind == flowCall:
+			callee := b.calleeName(in, inst)
+			// Without a name, the call must be the last thing all of _start does.
+			if callee == "" && isRel(inst) && noFrame && popsArgc && i+1 < len(d.Insns) {
+				if next, _ := decode(&d.Insns[i+1], b.mode); next.Op == x86asm.HLT {
+					callee = "__libc_start_main"
+				}
+			}
+			if !main.known || callee != "__libc_start_main" {
 				return 0, false
 			}
-			if j, ok := d.Find(main, -1); ok && d.Insns[j].Addr == main {
-				return main, true
+			addr := main.n
+			if b.mode == 32 {
+				addr = uint64(uint32(addr))
 			}
+			j, ok := b.at(addr, -1)
+			// 32-bit startup code passes the address of a jump to main.
+			if ok && thunk >= 0 && j == thunk+2 && d.Insns[j].HasTarget {
+				addr = d.Insns[j].Target
+				_, ok = b.at(addr, -1)
+			}
+			if !ok {
+				return 0, false
+			}
+			return addr, true
+		case kind != flowOther:
 			return 0, false
-		}
-		switch src := inst.Args[1].(type) {
-		case x86asm.Mem:
-			if inst.Op == x86asm.LEA && inst.Args[0] == x86asm.RDI && src.Base == x86asm.RIP && in.HasRef {
-				main, found = in.Ref, true
+		case inst.Op == x86asm.XOR && dst == x86asm.EBP && src == x86asm.EBP:
+			noFrame = true
+		case inst.Op == x86asm.POP:
+			popsArgc = popsArgc || dst == x86asm.RSI || dst == x86asm.ESI
+		case inst.Op == x86asm.PUSH && b.mode == 32:
+			main = value(dst)
+		case b.mode == 64 && inst.Op == x86asm.LEA && dst == x86asm.RDI && mem.Base == x86asm.RIP && in.HasRef:
+			main = eaxConst{in.Ref, true}
+		case b.mode == 64 && inst.Op == x86asm.MOV && (dst == x86asm.RDI || dst == x86asm.EDI):
+			main = value(src)
+		case dst == x86asm.EAX || dst == x86asm.EBX:
+			v := eaxConst{}
+			switch {
+			case inst.Op == x86asm.MOV:
+				v = value(src)
+			case inst.Op == x86asm.LEA && mem.Index == 0:
+				v = known[mem.Base]
+				v.n += uint64(mem.Disp)
+			case inst.Op == x86asm.ADD && value(src).known:
+				v = known[dst]
+				v.n += value(src).n
 			}
-		case x86asm.Imm:
-			if inst.Op == x86asm.MOV && (inst.Args[0] == x86asm.RDI || inst.Args[0] == x86asm.EDI) {
-				main, found = uint64(src), true
-			}
+			known[dst] = v
 		}
 	}
 	return 0, false
+}
+
+// readsPC reports a 32-bit call to a function that only returns its return
+// address in ebx.
+func (b *cfgBuilder) readsPC(call *Insn) bool {
+	i, ok := b.at(call.Target, call.Section)
+	if !ok || !call.HasTarget || i+1 >= len(b.d.Insns) {
+		return false
+	}
+	load, _ := decode(&b.d.Insns[i], b.mode)
+	ret, _ := classify(&b.d.Insns[i+1], b.mode)
+	mem, _ := load.Args[1].(x86asm.Mem)
+	return ret == flowReturn && load.Op == x86asm.MOV && load.Args[0] == x86asm.EBX &&
+		mem.Base == x86asm.ESP && mem.Index == 0 && mem.Disp == 0
 }

@@ -98,15 +98,15 @@ func TestClassifyAgreesWithObjdump(t *testing.T) {
 	}
 }
 
-// buildC compiles src with gcc and returns the unstripped and stripped copies.
-func buildC(t *testing.T, src string, flags ...string) (string, string) {
+// buildC compiles src with cc and returns the unstripped and stripped copies.
+func buildC(t *testing.T, cc, src string, flags ...string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	c, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p")
 	require.NoError(t, os.WriteFile(c, []byte(src), 0o644))
 	ctx := context.Background()
-	out, err := exec.CommandContext(ctx, "gcc", append(flags, c, "-o", exe)...).CombinedOutput()
-	require.NoError(t, err, "gcc: %v: %s", err, out)
+	out, err := exec.CommandContext(ctx, cc, append(flags, c, "-o", exe)...).CombinedOutput()
+	require.NoError(t, err, "%s: %v: %s", cc, err, out)
 	out, err = exec.CommandContext(ctx, "strip", "-o", exe+".stripped", exe).CombinedOutput()
 	require.NoError(t, err, "strip: %v: %s", err, out)
 	return exe, exe + ".stripped"
@@ -128,9 +128,9 @@ int main(int argc, char **argv) {
 	return 0;
 }
 `
-	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}} {
+	for name, flags := range map[string][]string{"pie": {"-O2", "-fPIE", "-pie"}, "no pie": {"-O2", "-no-pie", "-fno-pie"}, "static": {"-O2", "-static"}, "static pie": {"-O2", "-static-pie"}} {
 		t.Run(name, func(t *testing.T) {
-			exe, stripped := buildC(t, src, flags...)
+			exe, stripped := buildC(t, "gcc", src, flags...)
 			want := lookup(t, readELF(t, exe), "main").Addr
 			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
 			got, ok := InferredMain(d, info)
@@ -141,7 +141,7 @@ int main(int argc, char **argv) {
 	}
 }
 
-func TestControlFlowSwitchGCC(t *testing.T) {
+func TestControlFlowSwitchCompilers(t *testing.T) {
 	requireGCC(t)
 	// Calls with different shapes keep gcc from turning the switch into a table
 	// of values.
@@ -159,14 +159,26 @@ __attribute__((noipa)) void pick(int n) {
 }
 int main(int argc, char **argv) { pick(argc); return 0; }
 `
-	for name, flags := range map[string][]string{
-		"pie":        {"-O2", "-fPIE", "-pie"},
-		"pie cet":    {"-O2", "-fPIE", "-pie", "-fcf-protection=full"},
-		"no pie":     {"-O2", "-no-pie", "-fno-pie"},
-		"no pie cet": {"-O2", "-no-pie", "-fno-pie", "-fcf-protection=full"},
+	for name, cmd := range map[string][]string{
+		"pie":             {"gcc", "-O2", "-fPIE", "-pie"},
+		"pie cet":         {"gcc", "-O2", "-fPIE", "-pie", "-fcf-protection=full"},
+		"no pie":          {"gcc", "-O2", "-no-pie", "-fno-pie"},
+		"no pie cet":      {"gcc", "-O2", "-no-pie", "-fno-pie", "-fcf-protection=full"},
+		"pie O0":          {"gcc", "-O0", "-fjump-tables", "-fPIE", "-pie"},
+		"no pie O0":       {"gcc", "-O0", "-fjump-tables", "-no-pie", "-fno-pie"},
+		"pie Os":          {"gcc", "-Os", "-fPIE", "-pie"},
+		"clang pie":       {"clang", "-O2", "-fPIE", "-pie"},
+		"clang no pie":    {"clang", "-O2", "-no-pie", "-fno-pie"},
+		"clang pie O0":    {"clang", "-O0", "-fPIE", "-pie"},
+		"clang no pie O0": {"clang", "-O0", "-no-pie", "-fno-pie"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			exe, stripped := buildC(t, src, flags...)
+			if cmd[0] == "clang" {
+				if _, err := exec.LookPath("clang"); err != nil {
+					t.Skip("clang not available on PATH")
+				}
+			}
+			exe, stripped := buildC(t, cmd[0], src, cmd[1:]...)
 			pick := lookup(t, readELF(t, exe), "pick")
 			d, info := disasm(t, stripped, DisasmOptions{}), readELF(t, stripped)
 			entry := findAddr(t, d, pick.Addr)
@@ -204,6 +216,7 @@ func TestControlFlowSwitchTables(t *testing.T) {
 		relative = "cmp edi, 1\n ja out\n lea rdx, [rip+table]\n mov edi, edi\n movsxd rax, dword ptr [rdx+rdi*4]\n add rax, rdx\n jmp rax"
 		abs2     = ".quad c0, c1"
 		rel2     = ".long c0-table, c1-table"
+		loop     = "next:\n movzx edi, byte ptr [rsi]\n inc rsi\n cmp edi, 1\n je next\n cmp edi, 1\n ja out\n movsxd rax, dword ptr [rdx+rdi*4]\n add rax, rdx\n jmp rax"
 	)
 	for _, tc := range []struct {
 		name, code, table, section string
@@ -224,6 +237,28 @@ func TestControlFlowSwitchTables(t *testing.T) {
 		{name: "table past its section", code: "cmp edi, 4000\n ja out\n jmp qword ptr [rdi*8+table]", table: abs2},
 		{name: "huge bound", code: "cmp edi, 0x7fffffff\n ja out\n jmp qword ptr [rdi*8+table]", table: abs2},
 		{name: "writable table", code: absolute, table: abs2, section: ".data"},
+		{name: "extended before the check", code: "movzx eax, byte ptr [rsi]\n cmp al, 1\n ja out\n jmp qword ptr [rax*8+table]", table: abs2, read: true},
+		{name: "flags kept past another branch", code: "movzx eax, dil\n cmp eax, 1\n je c0\n ja out\n jmp qword ptr [rax*8+table]", table: abs2, read: true},
+		{name: "flags lost before the branch", code: "movzx eax, dil\n cmp eax, 1\n test esi, esi\n ja out\n jmp qword ptr [rax*8+table]", table: abs2},
+		{name: "check that jumps to the switch", code: "cmp edi, 2\n jb in\n ret\nin:\n mov edi, edi\n jmp qword ptr [rdi*8+table]", table: abs2, read: true},
+		{name: "check that jumps away from the switch", code: "cmp edi, 2\n jb out\n mov edi, edi\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "check of memory", code: "cmp byte ptr [rsi], 1\n ja out\n movzx eax, byte ptr [rsi]\n jmp qword ptr [rax*8+table]", table: abs2, read: true},
+		{name: "checked memory written", code: "cmp byte ptr [rsi], 1\n ja out\n mov byte ptr [rdx], 9\n movzx eax, byte ptr [rsi]\n jmp qword ptr [rax*8+table]", table: abs2},
+		{name: "checked memory of another address", code: "cmp byte ptr [rsi], 1\n ja out\n add rsi, 1\n movzx eax, byte ptr [rsi]\n jmp qword ptr [rax*8+table]", table: abs2},
+		{name: "clang without optimization", code: "mov ecx, edi\n mov qword ptr [rsp-16], rcx\n sub edi, 1\n ja out\n mov rax, qword ptr [rsp-16]\n mov rax, qword ptr [rax*8+table]\n jmp rax", table: abs2, read: true},
+		{name: "gcc without optimization", code: "cmp dword ptr [rsp-4], 1\n ja out\n mov eax, dword ptr [rsp-4]\n lea rdx, [rax*4]\n lea rax, [rip+table]\n mov eax, dword ptr [rdx+rax]\n cdqe\n lea rdx, [rip+table]\n add rax, rdx\n jmp rax", table: rel2, read: true},
+		{name: "only a mask", code: "and edi, 1\n jmp qword ptr [rdi*8+table]", table: abs2},
+		{name: "mask of a copy", code: "mov eax, edi\n and eax, 15\n cmp al, 1\n ja out\n and edi, 15\n jmp qword ptr [rdi*8+table]", table: abs2, read: true},
+		{
+			name: "bound wider than the table", table: abs2 + "\ntable2: .quad c1, c0",
+			code: "test esi, esi\n jne two\n cmp edi, 3\n ja out\n jmp qword ptr [rdi*8+table]\ntwo:\n cmp edi, 1\n ja out\n jmp qword ptr [rdi*8+table2]",
+		},
+		{name: "table set before a loop", code: "lea rdx, [rip+table]\n" + loop, table: rel2, read: true},
+		{name: "table not set on one way", code: "test esi, esi\n je in\n lea rdx, [rip+table]\nin:\n" + loop, table: rel2},
+		{name: "two tables", code: "lea rdx, [rip+table]\n test esi, esi\n je in\n lea rdx, [rip+table+4]\nin:\n" + loop, table: rel2},
+		{name: "table register lost in a call", code: "lea rdx, [rip+table]\n call other\n" + loop, table: rel2},
+		{name: "table register kept by a call", code: "lea rbx, [rip+table]\n call other\n" + strings.ReplaceAll(loop, "rdx", "rbx"), table: rel2, read: true},
+		{name: "case in the cold part", code: absolute, table: ".quad c0, cold", read: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			section := cmp.Or(tc.section, ".section .rodata")
@@ -242,6 +277,10 @@ out: ret
 .type other, @function
 other: ret
 .size other, .-other
+.type _start.cold, @function
+_start.cold: nop
+cold: ret
+.size _start.cold, .-_start.cold
 %s
 table: %s
 `, tc.code, section, tc.table)
@@ -269,6 +308,68 @@ table: %s
 				assert.Zero(t, edges, dump(g))
 				assert.Equal(t, exitUnknown, g.Blocks[from].Exit, dump(g))
 			}
+		})
+	}
+}
+
+func TestControlFlowSwitchTable32Bit(t *testing.T) {
+	requireGCC(t)
+	const src = `.intel_syntax noprefix
+.globl _start
+.type _start, @function
+_start:
+	cmp byte ptr [esi], 1
+	ja out
+	movzx eax, byte ptr [esi]
+	jmp dword ptr [eax*4+table]
+c0:	ret
+	.byte 0x8d, 0x74, 0x26, 0x00 # lea esi,[esi+eiz*1+0x0]
+c1:	ret
+out:	ret
+.size _start, .-_start
+.section .rodata
+table: .long c0, c1
+`
+	dir := t.TempDir()
+	s, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p")
+	require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+	out, err := exec.CommandContext(t.Context(), "gcc", "-m32", "-nostdlib", "-static", "-no-pie", s, "-o", exe).CombinedOutput()
+	require.NoError(t, err, "gcc: %s", out)
+	g := controlFlow(t, disasm(t, exe, DisasmOptions{}), readELF(t, exe), 0)
+	checkDump(t, g, "0-1 2-3 4-4[returns] 6-6[returns] 7-7[returns] | 0>4T 0>1N 1>2J 1>3J")
+}
+
+// In an object file, a jump from another section is known only by its relocation.
+func TestControlFlowExitRelocatedJump(t *testing.T) {
+	requireGCC(t)
+	for target, exits := range map[string]bool{"local": false, "_start": true, "far": true} {
+		t.Run(target, func(t *testing.T) {
+			src := fmt.Sprintf(`.globl _start, far
+.type _start, @function
+_start:
+	test %%edi, %%edi
+	je out
+	mov $60, %%eax
+	jne quit
+	nop
+quit:	nop
+local:	nop
+	syscall
+out:	ret
+.size _start, .-_start
+far:	ret
+.section .text.unlikely,"ax",@progbits
+	mov $20, %%eax
+	jmp %s
+`, target)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
+			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
+			assert.Equal(t, exits, strings.Contains(dump(g), "exits the program"), dump(g))
 		})
 	}
 }

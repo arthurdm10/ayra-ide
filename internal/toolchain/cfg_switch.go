@@ -3,35 +3,80 @@ package toolchain
 import (
 	"debug/elf"
 	"encoding/binary"
+	"math"
 	"slices"
+	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
 )
 
-// A switch table is read only when it has the shape gcc gives one on x86-64 and
+// A switch table is read only when it has a shape compilers give one and
 // everything about it checks out: a wrong edge is worse than none.
 const (
 	maxSwitchCases = 4096
-	// switchScan bounds the instructions between the bounds check and the jump.
-	switchScan = 16
+	// switchScan bounds the instructions followed back from the jump.
+	switchScan = 48
 )
 
-// regState is what a register holds between a bounds check and a table jump.
-type regState struct {
-	kind  regKind
-	table uint64 // the table's address, for all but regIndex
-}
-
-type regKind uint8
+// swKind says what a value on the way to a table jump is.
+type swKind uint8
 
 const (
-	regUnknown regKind = iota
-	regNarrow          // the checked value is in its low 8 or 16 bits only
-	regIndex           // the whole register is the checked index
-	regTable           // address of the table
-	regOffset          // an entry of the table
-	regTarget          // table plus entry
+	swNumber   swKind = iota
+	swEntry           // a register's contents where the followed code starts
+	swTable           // address of a table
+	swScaled          // number times 4
+	swOffset32        // a 4-byte entry of a table of offsets, not sign-extended
+	swOffset          // the same, sign-extended
+	swTarget          // the address an entry stands for
 )
+
+// swValue is one value the code before a table jump computes. A register or
+// memory operand that receives a copy holds the same value, so a check of one
+// also bounds the others.
+type swValue struct {
+	kind  swKind
+	max   uint64 // the largest it can be, for a number
+	since int    // position in the path of the check that set max, or -1
+	reg   int    // for swEntry
+	table uint64
+	index int // the number that selected the entry
+	size  int // of an entry in bytes
+}
+
+// swSlot is a memory operand, named by the values of its registers.
+type swSlot struct {
+	base, index int
+	scale       uint8
+	disp        int64
+	bits        int
+}
+
+// swMask is a number cut to some of its bits.
+type swMask struct {
+	of   int
+	mask uint64
+}
+
+// swStep is an instruction on the only way to a table jump.
+type swStep struct {
+	insn  int
+	taken bool // the way follows the jump rather than the next instruction
+}
+
+// swEval follows values along that way.
+type swEval struct {
+	b      *cfgBuilder
+	path   []swStep
+	at     int // position in path
+	values []swValue
+	regs   [16]int
+	slots  map[swSlot]int
+	masks  map[swMask]int
+	// The flags are those of comparing number cmp with bound, unless cmp is -1.
+	cmp   int
+	bound uint64
+}
 
 // gpr returns the number of the general register r is part of, and r's width.
 func gpr(r x86asm.Arg) (int, int, bool) {
@@ -58,10 +103,9 @@ func gpr(r x86asm.Arg) (int, int, bool) {
 }
 
 // switchTargets returns the instructions the indirect jump at i can go to, when
-// it is a switch: "cmp reg,N; ja default" followed by a jump through N+1
-// entries of 8-byte addresses, or of 4-byte offsets from the table. It returns
-// nil for any other jump, and when a case is not an instruction of the jump's
-// own function.
+// it is a switch: a jump through a table of addresses, or of 4-byte offsets from
+// the table, whose index is checked first. It returns nil for any other jump, and when a case is not an instruction of the jump's own
+// function.
 func (b *cfgBuilder) switchTargets(i int) []int {
 	to, ok := b.switches[i]
 	if !ok {
@@ -71,149 +115,511 @@ func (b *cfgBuilder) switchTargets(i int) []int {
 	return to
 }
 
-// prev returns the instruction that ends where instruction i starts.
-func (b *cfgBuilder) prev(i int) (int, x86asm.Inst, bool) {
-	if i == 0 {
-		return 0, x86asm.Inst{}, false
-	}
-	p, in := &b.d.Insns[i-1], &b.d.Insns[i]
-	if p.Section != in.Section || p.Addr+uint64(p.Size) != in.Addr {
-		return 0, x86asm.Inst{}, false
-	}
-	inst, ok := decode(p, b.mode)
-	return i - 1, inst, ok
-}
-
-// keepsFlags reports the operations allowed between the check and its ja.
-func keepsFlags(op x86asm.Op) bool {
-	switch op {
-	case x86asm.MOV, x86asm.MOVZX, x86asm.MOVSX, x86asm.MOVSXD, x86asm.LEA, x86asm.PUSH, x86asm.NOP:
-		return true
-	}
-	return false
-}
-
-// writesFirst reports the operations allowed after the ja: each writes no
-// register but its first operand (or the stack pointer).
+// writesFirst reports the operations that write no general register but their
+// first operand (or the stack pointer), and no memory but that operand.
 func writesFirst(op x86asm.Op) bool {
 	switch op {
 	case x86asm.ADD, x86asm.SUB, x86asm.XOR, x86asm.AND, x86asm.OR, x86asm.SHL, x86asm.SHR, x86asm.SAR,
-		x86asm.CMP, x86asm.TEST:
+		x86asm.NEG, x86asm.NOT, x86asm.INC, x86asm.DEC, x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.CDQE:
 		return true
 	}
 	return keepsFlags(op)
 }
 
+// keepsFlags reports those of them that leave the flags alone.
+func keepsFlags(op x86asm.Op) bool {
+	switch op {
+	case x86asm.MOV, x86asm.MOVZX, x86asm.MOVSX, x86asm.MOVSXD, x86asm.LEA, x86asm.PUSH, x86asm.NOP, x86asm.CDQE,
+		x86asm.MOVD, x86asm.MOVQ, x86asm.MOVAPS, x86asm.MOVUPS, x86asm.MOVDQA, x86asm.MOVDQU, x86asm.PXOR, x86asm.XORPS:
+		return true
+	}
+	return false
+}
+
+// comesFrom returns the instructions that lead to instruction i: the one before
+// it, unless control does not fall through that, and the jumps to it. It is false
+// when i is a function start or referred to in another way than by jumps.
+func (b *cfgBuilder) comesFrom(i int) ([]swStep, bool) {
+	in := &b.d.Insns[i]
+	if b.isStart(i) {
+		return nil, false
+	}
+	var from []swStep
+	if i > 0 {
+		p := &b.d.Insns[i-1]
+		kind, inst := classify(p, b.mode)
+		ends := kind == flowJump || kind == flowReturn || kind == flowStop ||
+			kind == flowCall && slices.Contains(noReturn, b.calleeName(p, inst))
+		if p.Section == in.Section && p.Addr+uint64(p.Size) == in.Addr && !ends {
+			from = append(from, swStep{insn: i - 1})
+		}
+	}
+	for _, x := range b.d.XrefsTo(in.Addr, in.Section) {
+		if x.Kind != XrefJump {
+			return nil, false
+		}
+		from = append(from, swStep{x.From, true})
+	}
+	return from, true
+}
+
+// pathTo returns the instructions every way to jmp runs through last, in order.
+// It starts after the first one whose effect swEval does not follow.
+func (b *cfgBuilder) pathTo(jmp int) []swStep {
+	path := []swStep{{insn: jmp}}
+	for len(path) < switchScan {
+		from, ok := b.comesFrom(path[len(path)-1].insn)
+		if !ok || len(from) != 1 {
+			break
+		}
+		kind, inst := classify(&b.d.Insns[from[0].insn], b.mode)
+		if kind != flowBranch && kind != flowJump && !writesFirst(inst.Op) {
+			break
+		}
+		path = append(path, from[0])
+	}
+	slices.Reverse(path)
+	return path
+}
+
 func (b *cfgBuilder) readSwitch(jmp int) []int {
-	if b.mode != 64 || b.info.Type == "REL" {
+	if b.info.Type == "REL" {
 		return nil
 	}
-	// Back from the jump to the ja, then to the cmp.
-	ja, cmp := -1, -1
-	for i, n := jmp, 0; cmp < 0; n++ {
-		j, inst, ok := b.prev(i)
-		switch i = j; {
-		case !ok || n == switchScan:
-			return nil
-		case ja < 0 && inst.Op == x86asm.JA:
-			ja = i
-		case ja < 0 && !writesFirst(inst.Op):
-			return nil
-		case ja >= 0 && inst.Op == x86asm.CMP:
-			cmp = i
-		case ja >= 0 && !keepsFlags(inst.Op):
-			return nil
-		}
-	}
-	check, _ := decode(&b.d.Insns[cmp], b.mode)
-	fam, width, ok := gpr(check.Args[0])
-	bound, isImm := check.Args[1].(x86asm.Imm)
-	if !ok || !isImm || bound < 0 || bound >= maxSwitchCases {
+	fn, ok := b.funcRange(jmp)
+	if !ok {
 		return nil
 	}
-	// Another way in would skip the check.
-	for i := cmp + 1; i <= jmp; i++ {
-		in := &b.d.Insns[i]
-		if b.isStart(i) || len(b.d.XrefsTo(in.Addr, in.Section)) > 0 {
-			return nil
-		}
+	e := &swEval{b: b, path: b.pathTo(jmp), slots: map[swSlot]int{}, masks: map[swMask]int{}, cmp: -1}
+	for r := range e.regs {
+		e.regs[r] = e.add(swValue{kind: swEntry, max: math.MaxUint32, since: -1, reg: r})
 	}
-
-	var regs [16]regState
-	regs[fam].kind = regNarrow
-	if width >= 32 {
-		regs[fam].kind = regIndex
+	for ; e.at < len(e.path)-1; e.at++ {
+		e.step()
 	}
-	for i := cmp + 1; i < jmp; i++ {
-		if i != ja {
-			stepSwitch(&regs, &b.d.Insns[i], check.Args[0], b.mode)
-		}
-	}
-
 	inst, _ := decode(&b.d.Insns[jmp], b.mode)
-	var table uint64
-	var size int
+	var target swValue
 	switch dst := inst.Args[0].(type) {
 	case x86asm.Reg:
 		f, w, ok := gpr(dst)
-		if !ok || w != 64 || regs[f].kind != regTarget {
+		if !ok || w != b.mode {
 			return nil
 		}
-		table, size = regs[f].table, 4
+		target = e.values[e.regs[f]]
 	case x86asm.Mem:
-		// Absolute entries are only final in a program linked at its address.
-		f, w, ok := gpr(dst.Index)
-		if !ok || w != 64 || regs[f].kind != regIndex || dst.Base != 0 || dst.Segment != 0 || dst.Scale != 8 || b.info.Type != "EXEC" {
-			return nil
-		}
-		table, size = uint64(dst.Disp), 8
-	default:
+		target = e.entry(dst)
+	}
+	if target.kind != swTarget {
 		return nil
 	}
-	return b.cases(jmp, cmp, table, int(bound)+1, size)
+	index := e.values[target.index]
+	// A mask or a narrow type is no proof of the table's length: with a default
+	// that cannot happen, compilers leave out the check and the unused entries.
+	if index.since < 0 || index.max >= maxSwitchCases {
+		return nil
+	}
+	return b.cases(jmp, fn, e.path[index.since+1:], target.table, int(index.max)+1, target.size)
 }
 
-// stepSwitch applies one of the instructions readSwitch allows. checked is the
-// register the bounds check compared.
-func stepSwitch(regs *[16]regState, in *Insn, checked x86asm.Arg, mode int) {
-	inst, _ := decode(in, mode)
-	f, w, ok := gpr(inst.Args[0])
-	if !ok || inst.Op == x86asm.PUSH || inst.Op == x86asm.CMP || inst.Op == x86asm.TEST || inst.Op == x86asm.NOP {
+func (e *swEval) add(v swValue) int {
+	e.values = append(e.values, v)
+	return len(e.values) - 1
+}
+
+// number adds a number that no check has bounded yet.
+func (e *swEval) number(limit uint64) int { return e.add(swValue{max: limit, since: -1}) }
+
+// masked returns number n cut to the bits of mask.
+func (e *swEval) masked(n int, mask uint64) int {
+	if mask&(mask+1) == 0 && e.values[n].max <= mask {
+		return n
+	}
+	key := swMask{n, mask}
+	m, ok := e.masks[key]
+	if !ok {
+		m = e.number(mask)
+		e.masks[key] = m
+	}
+	return m
+}
+
+// limit notes that number n is at most limit from here on.
+func (e *swEval) limit(n int, limit uint64) {
+	if v := &e.values[n]; limit <= v.max {
+		v.max, v.since = limit, e.at
+	}
+}
+
+// lowBits is the mask of a register or memory operand of that width. A 64-bit
+// one is trusted to hold no more than 32 bits, as compilers ensure for the index
+// of a 32-bit check.
+func lowBits(width int) uint64 { return 1<<min(width, 32) - 1 }
+
+func (e *swEval) slot(m x86asm.Mem, bits int) (swSlot, bool) {
+	s := swSlot{base: -1, index: -1, scale: m.Scale, disp: m.Disp, bits: bits}
+	if m.Segment != 0 {
+		return s, false
+	}
+	for reg, to := range map[x86asm.Reg]*int{m.Base: &s.base, m.Index: &s.index} {
+		if reg == 0 {
+			continue
+		}
+		r, w, ok := gpr(reg)
+		if !ok || w != e.b.mode {
+			return s, false // relative to rip, or an address of another width
+		}
+		*to = e.regs[r]
+	}
+	return s, true
+}
+
+// read returns the value of operand a and its width. The value of a part of a
+// register or of a new memory operand is a number.
+func (e *swEval) read(a x86asm.Arg, memBits int) (int, int) {
+	if r, w, ok := gpr(a); ok {
+		if reg := a.(x86asm.Reg); reg >= x86asm.AH && reg <= x86asm.BH {
+			return e.number(lowBits(8)), 8
+		}
+		if n := e.regs[r]; w == e.b.mode || e.values[n].kind == swOffset32 && w == 32 {
+			return n, w
+		} else {
+			return e.masked(n, lowBits(w)), w
+		}
+	}
+	if m, ok := a.(x86asm.Mem); ok && memBits > 0 {
+		s, ok := e.slot(m, memBits)
+		if !ok {
+			return e.number(lowBits(memBits)), memBits
+		}
+		n, ok := e.slots[s]
+		if !ok {
+			n = e.number(lowBits(memBits))
+			e.slots[s] = n
+		}
+		return n, memBits
+	}
+	return e.number(math.MaxUint32), 64
+}
+
+// store forgets what the memory that m may overlap held.
+func (e *swEval) store(m x86asm.Mem, bits int) {
+	to, ok := e.slot(m, bits)
+	for s := range e.slots {
+		apart := ok && bits > 0 && s.base == to.base && s.index < 0 && to.index < 0 &&
+			(s.disp+int64(s.bits/8) <= to.disp || to.disp+int64(bits/8) <= s.disp)
+		if !apart {
+			delete(e.slots, s)
+		}
+	}
+}
+
+// entry returns what is read from memory operand m when that is an address in a
+// table: "[index*8+table]", or index*4 in 32-bit code.
+func (e *swEval) entry(m x86asm.Mem) swValue {
+	size := e.b.mode / 8
+	r, w, ok := gpr(m.Index)
+	// Absolute entries are only final in a program linked at its address.
+	if !ok || w != e.b.mode || m.Base != 0 || m.Segment != 0 || int(m.Scale) != size || e.b.info.Type != "EXEC" {
+		return swValue{max: math.MaxUint32, since: -1}
+	}
+	return swValue{kind: swTarget, table: uint64(m.Disp) & (1<<(e.b.mode-1)<<1 - 1), index: e.regs[r], size: size}
+}
+
+// tableOf returns the address of the table value n is, looking for where a
+// register was set when that was before the path.
+func (e *swEval) tableOf(n int) (uint64, bool) {
+	v := &e.values[n]
+	if v.kind == swEntry {
+		if table, ok := e.b.heldTable(e.path[0].insn, v.reg); ok {
+			v.kind, v.table = swTable, table
+		}
+	}
+	return v.table, v.kind == swTable
+}
+
+// offset returns what is read from m when that is a 4-byte offset in a table:
+// "[table+index*4]", or the sum of the two in registers.
+func (e *swEval) offset(m x86asm.Mem, kind swKind) (swValue, bool) {
+	base, w, ok := gpr(m.Base)
+	index, iw, okIndex := gpr(m.Index)
+	if !ok || !okIndex || w != 64 || iw != 64 || m.Disp != 0 || m.Segment != 0 {
+		return swValue{}, false
+	}
+	b, i := e.regs[base], e.regs[index]
+	if m.Scale == 1 {
+		if e.values[i].kind != swScaled {
+			b, i = i, b
+		}
+		if e.values[i].kind != swScaled {
+			return swValue{}, false
+		}
+		i = e.values[i].index
+	} else if m.Scale != 4 {
+		return swValue{}, false
+	}
+	table, ok := e.tableOf(b)
+	return swValue{kind: kind, table: table, index: i, size: 4}, ok
+}
+
+// step applies the instruction at e.at.
+func (e *swEval) step() {
+	in := &e.b.d.Insns[e.path[e.at].insn]
+	kind, inst := classify(in, e.b.mode)
+	if kind == flowBranch || kind == flowJump {
+		e.branch(inst.Op, e.path[e.at].taken)
 		return
 	}
-	var out regState
-	src, sw, isReg := gpr(inst.Args[1])
-	mem, isMem := inst.Args[1].(x86asm.Mem)
+	dst, src := inst.Args[0], inst.Args[1]
+	memBits := inst.MemBytes * 8
+	imm, isImm := src.(x86asm.Imm)
+	mem, isMem := src.(x86asm.Mem)
+	r, w, isReg := gpr(dst)
+
+	cmp := -1
+	if isImm && (inst.Op == x86asm.CMP || inst.Op == x86asm.SUB) {
+		n, width := e.read(dst, memBits)
+		cmp, e.bound = n, uint64(imm)&(1<<(width-1)<<1-1)
+	}
+	if cmp >= 0 || !keepsFlags(inst.Op) {
+		e.cmp = cmp
+	}
+
+	switch inst.Op {
+	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.NOP:
+		return
+	case x86asm.PUSH:
+		clear(e.slots)
+		e.regs[4] = e.number(math.MaxUint32)
+		return
+	case x86asm.CDQE:
+		r, w, isReg = 0, 64, true
+	}
+	if to, ok := dst.(x86asm.Mem); ok {
+		e.store(to, memBits)
+		if _, sw, ok := gpr(src); ok && inst.Op == x86asm.MOV {
+			if s, ok := e.slot(to, sw); ok {
+				e.slots[s], _ = e.read(src, 0)
+			}
+		}
+		return
+	}
+	if !isReg {
+		return // a vector register
+	}
+
+	out := -1
 	switch {
-	case inst.Op == x86asm.MOVZX && isReg && inst.Args[1] == checked && regs[src].kind == regNarrow && w >= 32:
-		out.kind = regIndex
-	case (inst.Op == x86asm.MOV || inst.Op == x86asm.MOVZX) && isReg && w >= 32:
-		if s := regs[src]; s.kind == regIndex || s.kind != regNarrow && sw == 64 {
-			out = s
+	case w < 32: // the rest of the register stays
+	case inst.Op == x86asm.CDQE:
+		if v := e.values[e.regs[0]]; v.kind == swOffset32 {
+			v.kind = swOffset
+			out = e.add(v)
 		}
-	case inst.Op == x86asm.LEA && isMem && mem.Base == x86asm.RIP && in.HasRef && w == 64:
-		out = regState{regTable, in.Ref}
-	case inst.Op == x86asm.MOVSXD && isMem && w == 64 && mem.Scale == 4 && mem.Disp == 0 && mem.Segment == 0:
-		base, _, okBase := gpr(mem.Base)
-		index, _, okIndex := gpr(mem.Index)
-		if okBase && okIndex && regs[base].kind == regTable && regs[index].kind == regIndex {
-			out = regState{regOffset, regs[base].table}
+	case inst.Op == x86asm.MOV && isMem && w == e.b.mode && mem.Base == 0 && mem.Index != 0:
+		out = e.add(e.entry(mem))
+	case inst.Op == x86asm.MOV && isMem && w == 32 && mem.Index != 0:
+		if v, ok := e.offset(mem, swOffset32); ok {
+			out = e.add(v)
 		}
-	case inst.Op == x86asm.ADD && isReg && w == 64 && sw == 64:
-		a, b := regs[f], regs[src]
-		if a.table == b.table && (a.kind == regOffset && b.kind == regTable || a.kind == regTable && b.kind == regOffset) {
-			out = regState{regTarget, a.table}
+	case (inst.Op == x86asm.MOV || inst.Op == x86asm.MOVZX) && !isImm:
+		out, _ = e.read(src, memBits)
+	case inst.Op == x86asm.MOVSXD && isMem && w == 64:
+		if v, ok := e.offset(mem, swOffset); ok {
+			out = e.add(v)
+		}
+	case inst.Op == x86asm.MOVSXD:
+		if n, _ := e.read(src, 0); e.values[n].max <= math.MaxInt32 {
+			out = n
+		}
+	case inst.Op == x86asm.LEA && w == 64 && mem.Base == x86asm.RIP && in.HasRef:
+		out = e.add(swValue{kind: swTable, table: in.Ref})
+	case inst.Op == x86asm.LEA && w == 64 && mem.Base == 0 && mem.Scale == 4 && mem.Disp == 0:
+		if i, iw, ok := gpr(mem.Index); ok && iw == 64 {
+			out = e.add(swValue{kind: swScaled, index: e.regs[i]})
+		}
+	case inst.Op == x86asm.AND && isImm && imm >= 0:
+		n, _ := e.read(dst, 0)
+		out = e.masked(n, uint64(imm))
+	case inst.Op == x86asm.ADD && w == 64:
+		if from, sw, ok := gpr(src); ok && sw == 64 {
+			off, base := e.regs[r], e.regs[from]
+			if e.values[off].kind != swOffset {
+				off, base = base, off
+			}
+			v := e.values[off]
+			if table, ok := e.tableOf(base); ok && v.kind == swOffset && table == v.table {
+				v.kind = swTarget
+				out = e.add(v)
+			}
 		}
 	}
-	regs[f] = out
+	if out < 0 {
+		out = e.number(math.MaxUint32)
+	}
+	e.regs[r] = out
+}
+
+// branch notes what a conditional jump that was or was not taken says about the
+// number compared last.
+func (e *swEval) branch(op x86asm.Op, taken bool) {
+	if e.cmp < 0 {
+		return
+	}
+	switch {
+	case op == x86asm.JA && !taken, op == x86asm.JBE && taken:
+		e.limit(e.cmp, e.bound)
+	case op == x86asm.JAE && !taken, op == x86asm.JB && taken:
+		if e.bound > 0 {
+			e.limit(e.cmp, e.bound-1)
+		}
+	}
+}
+
+// heldTable returns the address that every way to instruction i leaves in
+// register reg, when each of them last sets it with "lea reg,[rip+…]". Compilers
+// do that once, before a loop with a switch in it.
+func (b *cfgBuilder) heldTable(i, reg int) (uint64, bool) {
+	fn, ok := b.funcRange(i)
+	if !ok || b.mode != 64 {
+		return 0, false
+	}
+	var table uint64
+	found := false
+	seen := map[int]bool{i: true}
+	for todo := []int{i}; len(todo) > 0; {
+		i := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if r, ok := b.funcRange(i); !ok || r != fn {
+			return 0, false
+		}
+		from, ok := b.comesFrom(i)
+		if !ok {
+			return 0, false
+		}
+		if len(from) == 0 {
+			if inst, ok := decode(&b.d.Insns[i], b.mode); ok && isPadding(inst) {
+				continue
+			}
+			// A case of some switch.
+			for _, j := range b.scan(fn).jumps {
+				from = append(from, swStep{insn: j})
+			}
+		}
+		for _, f := range from {
+			if seen[f.insn] {
+				continue
+			}
+			seen[f.insn] = true
+			in := &b.d.Insns[f.insn]
+			inst, _ := decode(in, b.mode)
+			if inst.Op == x86asm.LEA && in.HasRef {
+				if r, w, _ := gpr(inst.Args[0]); r == reg {
+					if w != 64 || found && table != in.Ref {
+						return 0, false
+					}
+					table, found = in.Ref, true
+					continue
+				}
+			}
+			if b.mayWrite(in, reg) {
+				return 0, false
+			}
+			todo = append(todo, f.insn)
+		}
+	}
+	return table, found
+}
+
+// mayWrite reports whether an instruction may change general register reg.
+func (b *cfgBuilder) mayWrite(in *Insn, reg int) bool {
+	saved := reg == 3 || reg == 5 || reg >= 12 // rbx, rbp, r12 to r15: kept by calls
+	kind, inst := classify(in, b.mode)
+	switch kind {
+	case flowCall, flowSyscall, flowInt80:
+		return !saved
+	case flowBranch, flowJump:
+		return reg == 1 // loop counts in rcx
+	}
+	if inst.Op == 0 {
+		// Mostly vector instructions, which name every register they write.
+		return in.Opcodes != "f3 0f 1e fa" && !saved || strings.Contains(in.Text, regStems[reg])
+	}
+	known := writesFirst(inst.Op) && inst.Op != x86asm.CDQE || inst.Op == x86asm.POP
+	for i, a := range inst.Args {
+		if r, _, ok := gpr(a); ok && r == reg && (i == 0 || !known) {
+			return inst.Op != x86asm.CMP && inst.Op != x86asm.TEST && inst.Op != x86asm.BT && inst.Op != x86asm.PUSH
+		}
+	}
+	// The others may write a register they do not name, but none of r8 to r15,
+	// nor rbp.
+	return !known && reg < 8 && reg != 5
+}
+
+// regStems are the letters all names of a register share.
+var regStems = [16]string{"a", "c", "d", "b", "sp", "bp", "si", "di", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"}
+
+// swScan is what reading the tables of one function needs from all of it.
+type swScan struct {
+	fn    ELFRange
+	refs  []uint64 // the addresses its instructions name, sorted
+	jumps []int    // indirect jumps that may be switches
+}
+
+func (b *cfgBuilder) scan(fn ELFRange) *swScan {
+	if b.scanned != nil && b.scanned.fn == fn {
+		return b.scanned
+	}
+	s := &swScan{fn: fn}
+	first, _ := b.d.Find(fn.Start, -1)
+	popped := false // since the last branch: the jump leaves the function
+	for i := first; i < len(b.d.Insns) && b.d.Insns[i].Addr < fn.End; i++ {
+		in := &b.d.Insns[i]
+		if in.HasRef {
+			s.refs = append(s.refs, in.Ref)
+		}
+		kind, inst := classify(in, b.mode)
+		for _, a := range inst.Args {
+			if m, ok := a.(x86asm.Mem); ok && m.Base == 0 {
+				s.refs = append(s.refs, uint64(m.Disp)&(1<<(b.mode-1)<<1-1))
+			}
+		}
+		switch {
+		case inst.Op == x86asm.POP:
+			popped = true
+		case kind == flowJump && !isRel(inst) && !popped:
+			s.jumps = append(s.jumps, i)
+		}
+		if kind != flowOther {
+			popped = false
+		}
+	}
+	slices.Sort(s.refs)
+	b.scanned = s
+	return s
+}
+
+// coldPart reports whether r is the part of function fn that compilers move away
+// from the rest, as only their symbols tell.
+func (b *cfgBuilder) coldPart(fn, r ELFRange) bool {
+	i, ok := b.d.Find(fn.Start, -1)
+	j, okCold := b.d.Find(r.Start, -1)
+	if !ok || !okCold {
+		return false
+	}
+	return slices.ContainsFunc(b.symbolsAt(i), func(f ELFSymbol) bool {
+		return f.Func && slices.ContainsFunc(b.symbolsAt(j), func(c ELFSymbol) bool { return c.Func && c.Name == f.Name+".cold" })
+	})
 }
 
 // cases reads the n entries of size bytes at table and returns the instructions
-// they name, each once, in listing order; nil when one is not a case of the
-// function holding the jump.
-func (b *cfgBuilder) cases(jmp, cmp int, table uint64, n, size int) []int {
-	fn, ok := b.funcRange(jmp)
-	if !ok {
+// they name, each once, in listing order; nil when one is not a case of fn, the
+// function holding the jump. No case leads to an instruction of after, which
+// follow the check of the index.
+func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n, size int) []int {
+	// A bound may be wider than the table when the compiler knew more about the
+	// index. The entries past its end are then those of the function's next table.
+	refs := b.scan(fn).refs
+	if i, _ := slices.BinarySearch(refs, table+1); i < len(refs) && refs[i] < table+uint64(n*size) {
 		return nil
 	}
 	data, ok := b.constData(table, n*size)
@@ -224,16 +630,19 @@ func (b *cfgBuilder) cases(jmp, cmp int, table uint64, n, size int) []int {
 	var out []int
 	for ; len(data) >= size; data = data[size:] {
 		var addr uint64
-		if size == 8 {
+		switch entry := binary.LittleEndian.Uint32(data); {
+		case size == 8:
 			addr = binary.LittleEndian.Uint64(data)
-		} else {
-			addr = table + uint64(int64(int32(binary.LittleEndian.Uint32(data))))
+		case b.mode == 32:
+			addr = uint64(entry)
+		default:
+			addr = table + uint64(int64(int32(entry)))
 		}
 		i, ok := b.at(addr, section)
-		if !ok || addr < fn.Start || addr >= fn.End || b.d.Insns[i].Section != section || i > cmp && i <= jmp || b.inPLT(addr) {
+		if !ok || b.d.Insns[i].Section != section || b.inPLT(addr) || slices.ContainsFunc(after, func(s swStep) bool { return s.insn == i }) {
 			return nil
 		}
-		if r, ok := b.funcRange(i); !ok || r != fn {
+		if r, ok := b.funcRange(i); !ok || r != fn && !b.coldPart(fn, r) {
 			return nil
 		}
 		out = append(out, i)

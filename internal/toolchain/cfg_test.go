@@ -633,6 +633,41 @@ func TestInferredMain(t *testing.T) {
 	assert.Equal(t, 2, g.Blocks[0].First, "graph: %s", dump(g))
 }
 
+// Startup code whose call to __libc_start_main has no name, as in a stripped
+// static program, or whose arguments are on the stack, as in 32-bit code.
+func TestInferredMainStartup(t *testing.T) {
+	const (
+		static = "31 ed|5e|" + testLeaRDI + " #0x1010|" + opCall + " -> f|f4|f: " + opRet
+		stub   = "31 ed|5e|" + opCall + " -> pc|81 c3 17 00 00 00|8d 83 00 00 00 00|50|" + opCall + " -> f|f4|" +
+			"pc: 8b 1c 24|" + opRet + "|" + opJmp + " -> main_|f: " + opRet + "|main_: " + opRet
+		pushed = "31 ed|5e|68 0e 10 00 00|" + opCall + " -> f|f4|f: " + opRet
+	)
+	for name, tc := range map[string]struct {
+		code, machine string
+		want          int // instruction, or -1
+	}{
+		"static":               {static, "EM_X86_64", 5},
+		"static, frame kept":   {strings.Replace(static, "31 ed", "31 c0", 1), "EM_X86_64", -1},
+		"static, no arguments": {strings.Replace(static, "5e", "90", 1), "EM_X86_64", -1},
+		"static, call returns": {strings.Replace(static, "f4", "90", 1), "EM_X86_64", -1},
+		"static, other name":   {strings.Replace(static, "-> f", "-> f <start>", 1), "EM_X86_64", -1},
+		"32-bit":               {pushed, "EM_386", 5},
+		"32-bit jump to main":  {stub, "EM_386", 12},
+		"32-bit, other thunk":  {strings.Replace(stub, "8b 1c 24", "8b 0c 24", 1), "EM_386", -1},
+		"32-bit, from memory":  {strings.Replace(stub, "8d 83", "8b 83", 1), "EM_386", -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProg(t, strings.Split(tc.code, "|")...)
+			p.info.Machine = tc.machine
+			addr, ok := InferredMain(p.d, p.info)
+			require.Equal(t, tc.want >= 0, ok, "%#x", addr)
+			if ok {
+				assert.Equal(t, p.d.Insns[tc.want].Addr, addr)
+			}
+		})
+	}
+}
+
 func chain(t testing.TB, n int) *testProg {
 	lines := make([]string, n)
 	for i := range lines {
@@ -649,14 +684,14 @@ func chain(t testing.TB, n int) *testProg {
 }
 
 func TestControlFlowLimit(t *testing.T) {
-	p := chain(t, 2000)
+	p := chain(t, 3*maxCFGBlocks)
 	g := p.graph(t, 0)
 	if assert.Len(t, g.Blocks, maxCFGBlocks) {
 		assert.Equal(t, "not shown", g.Blocks[maxCFGBlocks-1].Exit, "last exit")
 	}
 	assert.True(t, g.Partial, "partial")
 	assert.Equal(t, "f", g.Name)
-	const sel = 1499
+	const sel = maxCFGBlocks + 99
 	g = p.graph(t, sel)
 	want := fmt.Sprintf("f+0x%x", sel*2)
 	assert.Len(t, g.Blocks, maxCFGBlocks, "blocks %d, partial %v, name %q, want %q", len(g.Blocks), g.Partial, g.Name, want)
@@ -897,6 +932,44 @@ func TestCFGLayoutIrreducible(t *testing.T) {
 }
 
 // sharedExit is a chain of n blocks that each also jump to the last one.
+// The last sweep is not always the best: this graph can be drawn without a
+// crossing, and one more sweep brings two back.
+func TestCFGLayoutCrossings(t *testing.T) {
+	g := &CFG{Blocks: make([]CFGBlock, 11), insns: make([]Insn, 11)}
+	for i := range g.Blocks {
+		g.Blocks[i] = CFGBlock{First: i, Last: i}
+	}
+	for _, e := range [][2]int{{0, 2}, {0, 1}, {1, 4}, {2, 5}, {2, 8}, {3, 6}, {3, 9}, {4, 5}, {5, 6}, {6, 9}, {6, 8}, {7, 8}, {8, 10}, {9, 10}} {
+		g.Edges = append(g.Edges, CFGEdge{From: e[0], To: e[1]})
+	}
+	l := &cfgLayout{ctx: t.Context(), g: g}
+	for _, phase := range []func() error{l.size, l.layer, l.order} {
+		require.NoError(t, phase())
+	}
+	pos := make([]int, len(l.nodes))
+	for _, layer := range l.layers {
+		for p, v := range layer {
+			pos[v] = p
+		}
+	}
+	type link struct{ layer, from, to int }
+	var links []link
+	for v, n := range l.nodes {
+		for _, to := range n.down {
+			links = append(links, link{n.layer, pos[v], pos[to]})
+		}
+	}
+	crossings := 0
+	for i, a := range links {
+		for _, b := range links[:i] {
+			if a.layer == b.layer && (a.from-b.from)*(a.to-b.to) < 0 {
+				crossings++
+			}
+		}
+	}
+	assert.Zero(t, crossings, "%v", l.layers)
+}
+
 func sharedExit(n int) *CFG {
 	g := &CFG{Blocks: make([]CFGBlock, n)}
 	for i := range g.Blocks {
@@ -908,17 +981,42 @@ func sharedExit(n int) *CFG {
 	return g
 }
 
+// fan is a switch: one block leads to all others, and those to the last.
+func fan(n int) *CFG {
+	g := &CFG{Blocks: make([]CFGBlock, n), insns: make([]Insn, n)}
+	for i := range g.Blocks {
+		g.Blocks[i] = CFGBlock{First: i, Last: i}
+		if i > 0 && i < n-1 {
+			g.Edges = append(g.Edges, CFGEdge{From: 0, To: i}, CFGEdge{From: i, To: n - 1})
+		}
+	}
+	return g
+}
+
 func TestCFGLayoutTime(t *testing.T) {
-	chained := chain(t, maxCFGBlocks).graph(t, 0)
-	for name, g := range map[string]*CFG{"chain": chained, "shared exit": sharedExit(maxCFGBlocks)} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		graph func(n int) *CFG
+		width int // at most
+		// checked is the size of the graph that is also verified, which is too
+		// slow for the largest ones.
+		checked int
+	}{
+		// One lane serves every edge to the shared exit.
+		{"chain", func(n int) *CFG { return chain(t, n).graph(t, 0) }, 100, 300},
+		{"shared exit", sharedExit, 100, 300},
+		{"fan", fan, 20 * maxCFGBlocks, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := tc.graph(maxCFGBlocks)
 			require.Len(t, g.Blocks, maxCFGBlocks, "%d blocks", len(g.Blocks))
 			start := time.Now()
 			require.NoError(t, layoutCFG(context.Background(), g))
 			assert.LessOrEqual(t, time.Since(start), time.Second)
+			assert.LessOrEqual(t, g.W, tc.width, "width")
+			g = tc.graph(tc.checked)
+			require.NoError(t, layoutCFG(context.Background(), g))
 			checkLayout(t, g)
-			// One lane serves every edge to the shared exit.
-			assert.LessOrEqual(t, g.W, 100, "width")
 		})
 	}
 	ctx := &cancelAfter{Context: context.Background(), n: 20}
