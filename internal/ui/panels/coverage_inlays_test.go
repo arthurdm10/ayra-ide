@@ -7,6 +7,8 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
 
+	"gioui.org/layout"
+	"gioui.org/op"
 	"github.com/oligo/gvcode/gutter"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,4 +108,16 @@ func TestPlaceInlaysAllocs(t *testing.T) {
 	}
 	small, large := measure(100), measure(1_000_000)
 	require.LessOrEqual(t, large, small, "allocations grew with document size: %v -> %v", small, large)
+}
+
+// However little room an inlay has, it shows whole entries only.
+func TestInlayIsNotCutInsideAValue(t *testing.T) {
+	ts := newTestShell(t, nil)
+	label := inlayLabel(ts.shell.th, "← RAX=0x1122334455667788 ZF=1")
+	widths := map[int]bool{}
+	for room := 60; room <= 400; room += 5 {
+		gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Constraints{Max: image.Pt(room, 100)}}
+		widths[label.Layout(gtx).Size.X] = true
+	}
+	assert.Len(t, widths, 3, "it can end after the arrow, after RAX and after ZF")
 }
