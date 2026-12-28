@@ -58,6 +58,7 @@ make vet            # go vet -tags "novulkan windowbench" ./...
 make lint           # golangci-lint run (configured in .golangci.yml)
 make perf           # allocation tests without -race; fails if TestShellFrameAllocs did not run (part of make ci)
 make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
+make bench-compare  # fails if a frame got slower than on the merge base with main; BASE=main BENCH_THRESHOLD=10 (percent)
 make bench-window   # drawing time per scenario in a real window (needs a desktop session); WINDOW_COUNT=6
 make ci             # build, vet, lint, perf, doctor, -race -count=1 (skips fail, so it needs clang), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
@@ -70,7 +71,7 @@ make check-links    # fetches every lesson source and archive URL (needs network
   - testify evaluates message arguments even when the check passes, so never pass one that can panic or has side effects (`err.Error()`, `xs[0]`).
   - Call `require` only from the test goroutine, and keep testify out of `testing.AllocsPerRun` closures and benchmark loops.
 - Name a test that measures allocations with `Allocs` in the function name; `make perf` selects them with `-run Allocs`. When a change needs a larger frame budget, raise it in `frameScenarios` (`internal/ui/panels/shell_bench_test.go`) in the same commit.
-- Compare the timings of two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
+- `make bench-compare` checks a branch for slower frames; it needs the network once for benchstat and is best run on an idle machine. Compare the timings of any two commits with `go run golang.org/x/perf/cmd/benchstat@latest old.txt new.txt` on two `make bench` files from the same machine.
 - Name GDB integration tests in `internal/debug` with `GDB` in the function name; `make gdb-matrix` selects them with `-test.run GDB`. It runs all `internal/headless` tests. Leave `GDB` out of the name of an `internal/debug` test that needs gcc: the containers have none, and a skipped test fails the row.
 - Run `make gdb-matrix` after changing `internal/debug` or `internal/headless`: GDB 12–18 differ in argument quoting and `record full` behavior, so passing on the local GDB is not enough.
 
