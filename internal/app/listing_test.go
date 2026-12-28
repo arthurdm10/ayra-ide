@@ -15,6 +15,7 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // mainListing is a GAS listing of main.s from newBreakpointWorkspace.
@@ -245,4 +246,62 @@ func TestABICheckAndMachineCodeTogglesPersist(t *testing.T) {
 	snap := next.Snapshot()
 	require.False(t, snap.ABICheck, "restarted ABICheck=%v ShowListing=%v, want false true", snap.ABICheck, snap.ShowListing)
 	require.True(t, snap.ShowListing, "restarted ABICheck=%v ShowListing=%v, want false true", snap.ABICheck, snap.ShowListing)
+}
+
+// The bytes are marked old while any text of the build differs from what was
+// built, and the column keeps the width of the built file's longest run.
+func TestListingMarkedOldAfterEdit(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
+	snap := buildWithListing(t, ctrl, backend, root, mainListing)
+	require.False(t, snap.ListingOld, "old right after the build")
+	require.Equal(t, len(wantCall), snap.ListingBytes, "longest run")
+	built := snap.ActiveContent
+
+	ctrl.UpdateTabContent("main.s", strings.Replace(built, "call add_one", "nop", 1))
+	snap = ctrl.Snapshot()
+	require.True(t, snap.ListingOld, "not old after an edit")
+	require.Empty(t, snap.Listing, "the changed line keeps its bytes")
+	require.NotNil(t, snap.Listing, "a built document whose byte lines all changed")
+	require.Equal(t, len(wantCall), snap.ListingBytes, "the width follows the edit")
+
+	ctrl.UpdateTabContent("main.s", strings.Clone(built))
+	require.False(t, ctrl.Snapshot().ListingOld, "still old after the built text is back")
+
+	// An edit of an included file can change what every other file assembles to.
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	lib := ctrl.Snapshot().ActiveContent
+	require.False(t, ctrl.Snapshot().ListingOld, "an unedited include")
+	ctrl.UpdateTabContent("lib.inc", lib+"    nop\n")
+	require.True(t, ctrl.Snapshot().ListingOld, "not old in the edited include")
+	require.True(t, ctrl.SelectTab("main.s"))
+	require.True(t, ctrl.Snapshot().ListingOld, "main.s not old after an edit of its include")
+	ctrl.UpdateTabContent("lib.inc", lib)
+	require.False(t, ctrl.Snapshot().ListingOld, "still old after the include is restored")
+
+	ctrl.UpdateTabContent("main.s", built+"    nop\n")
+	snap = buildWithListing(t, ctrl, backend, root, mainListing)
+	require.False(t, snap.ListingOld, "old after a new build")
+}
+
+// A tab that is no part of the build does not make the bytes old.
+func TestListingNotOldForOtherTabs(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
+	buildWithListing(t, ctrl, backend, root, mainListing)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "other.s"), []byte("nop\n"), 0o600))
+	require.NoError(t, ctrl.OpenFile("other.s"))
+	ctrl.UpdateTabContent("other.s", "ret\n")
+	require.False(t, ctrl.Snapshot().ListingOld, "a file with no bytes")
+	require.True(t, ctrl.SelectTab("main.s"))
+	require.False(t, ctrl.Snapshot().ListingOld)
+}
+
+func TestListingOldAllocs(t *testing.T) {
+	built := "a\nb\n"
+	l := &builtListing{docID: "main.s", text: built}
+	docs := []workspace.Document{{ID: "main.s", Content: strings.Clone(built) + "c"}}
+	require.True(t, l.old(docs))
+	require.Zero(t, testing.AllocsPerRun(10, func() { l.old(docs) }))
 }
