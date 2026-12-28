@@ -873,3 +873,22 @@ done:
 		require.Equal(t, want == 3, snap.Record.AtHistoryStart, "counter = %d", n[0])
 	}
 }
+
+func TestRRReplayCrashThroughFS(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov eax, 158            # arch_prctl
+    mov edi, 0x1002
+    mov esi, 0x2000
+    syscall
+    mov rax, fs:[-8]
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	snap := rrDo(t, ch, eng.Continue)
+	require.Equal(t, "SIGSEGV", snap.Signal)
+	require.NotNil(t, snap.Crash)
+	require.Equal(t, uint64(0x1ff8), snap.Crash.FaultAddr, "%s", snap.Crash.Summary)
+}

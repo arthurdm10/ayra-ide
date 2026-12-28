@@ -232,14 +232,17 @@ func TestReplayFaultAddressWithoutALiveStop(t *testing.T) {
 		return &Snapshot{Signal: "SIGSEGV", RIP: rip, VMMap: maps, Disasm: []DisasmLine{{Address: rip, Bytes: code}}}
 	}
 	// Whether $rip can hold such an address depends on the CPU.
-	code, addr, ok := faultAddress(stop(1 << 63))
+	code, addr, ok := faultAddress(stop(1<<63), nil)
 	assert.True(t, ok)
 	assert.Equal(t, siKernel, code)
 	assert.Zero(t, addr, "a non-canonical address has no si_addr")
 	// mov al, [0x10], and vmovups xmm0, [0x10], which x86asm is not trusted with.
-	_, addr, ok = faultAddress(stop(0x401000, 0x8a, 0x04, 0x25, 0x10, 0, 0, 0))
+	_, addr, ok = faultAddress(stop(0x401000, 0x8a, 0x04, 0x25, 0x10, 0, 0, 0), nil)
 	assert.True(t, ok)
 	assert.Equal(t, uint64(0x10), addr)
-	_, _, ok = faultAddress(stop(0x401000, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x10, 0, 0, 0))
+	_, _, ok = faultAddress(stop(0x401000, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x10, 0, 0, 0), nil)
 	assert.False(t, ok, "VEX")
+	// mov eax, fs:[0x10], from a GDB that does not list fs_base.
+	_, _, ok = faultAddress(stop(0x401000, 0x64, 0x8b, 0x04, 0x25, 0x10, 0, 0, 0), nil)
+	assert.False(t, ok, "fs without its base")
 }

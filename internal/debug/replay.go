@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -587,14 +588,14 @@ func (s *gdbSession) noteReplayStop(ctx context.Context, snap *Snapshot, stopped
 // replayCrash explains a fatal signal at the stop snap without $_siginfo, which
 // in a replay holds wrong values and, once read, disables reverse execution.
 // The fault address comes from the instruction and the registers instead, and
-// is left out when they do not settle it.
-func replayCrash(snap *Snapshot) *CrashInfo {
+// is left out when they do not settle it. regs holds the registers by GDB name.
+func replayCrash(snap *Snapshot, regs map[string]uint64) *CrashInfo {
 	var code int
 	var addr uint64
 	known := false
 	switch snap.Signal {
 	case "SIGSEGV":
-		code, addr, known = faultAddress(snap)
+		code, addr, known = faultAddress(snap, regs)
 	case "SIGFPE":
 		if inst, ok := decodeAtRIP(snap); ok && (inst.Op == x86asm.DIV || inst.Op == x86asm.IDIV) {
 			code, addr, known = fpeIntDiv, snap.RIP, true
@@ -667,7 +668,7 @@ func (a memAccess) fault(maps []ProcMap) (code int, addr uint64, faults bool) {
 // faultAddress returns the si_code and si_addr of a SIGSEGV at the stop. It is
 // false unless exactly one memory access of the instruction faults under the
 // memory maps.
-func faultAddress(snap *Snapshot) (code int, addr uint64, ok bool) {
+func faultAddress(snap *Snapshot, regs map[string]uint64) (code int, addr uint64, ok bool) {
 	if len(snap.VMMap) == 0 {
 		return 0, 0, false
 	}
@@ -683,7 +684,7 @@ func faultAddress(snap *Snapshot) (code int, addr uint64, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	accesses, ok := memAccesses(inst, snap)
+	accesses, ok := memAccesses(inst, snap.RIP, regs)
 	if !ok {
 		return 0, 0, false
 	}
@@ -703,10 +704,17 @@ func faultAddress(snap *Snapshot) (code int, addr uint64, ok bool) {
 // memAccesses lists the memory that inst reads and writes at the stop. It is
 // false when one of them cannot be worked out. An instruction it knows nothing
 // about has none.
-func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
-	regs := make(map[string]uint64, len(snap.Registers))
-	for _, r := range snap.Registers {
-		regs[r.Name] = r.Value
+func memAccesses(inst x86asm.Inst, rip uint64, regs map[string]uint64) ([]memAccess, bool) {
+	// value returns the 64-bit register that holds r.
+	value := func(r x86asm.Reg) (uint64, bool) {
+		switch {
+		case r >= x86asm.AX && r <= x86asm.R15W:
+			r += x86asm.RAX - x86asm.AX
+		case r >= x86asm.EAX && r <= x86asm.R15L:
+			r += x86asm.RAX - x86asm.EAX
+		}
+		v, known := regs[strings.ToLower(r.String())]
+		return v, known
 	}
 	// An address-size prefix cuts every address to 32 bits.
 	mask := ^uint64(0)
@@ -717,9 +725,24 @@ func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
 	if inst.DataSize == 16 {
 		stackSize = 2
 	}
-	segmented := slices.ContainsFunc(inst.Prefix[:], func(p x86asm.Prefix) bool {
-		return p&0xff == x86asm.PrefixFS || p&0xff == x86asm.PrefixGS
-	})
+	// Only fs and gs have a base in 64-bit code.
+	var segBase uint64
+	for _, p := range inst.Prefix {
+		var name string
+		switch p & 0xff {
+		case x86asm.PrefixFS:
+			name = "fs_base"
+		case x86asm.PrefixGS:
+			name = "gs_base"
+		default:
+			continue
+		}
+		base, known := regs[name]
+		if !known {
+			return nil, false
+		}
+		segBase = base
+	}
 
 	var out []memAccess
 	op := inst.Op.String()
@@ -727,12 +750,9 @@ func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
 	case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ, x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ,
 		x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ, x86asm.SCASB, x86asm.SCASW, x86asm.SCASD, x86asm.SCASQ,
 		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ:
-		if segmented {
-			return nil, false
-		}
 		size := map[byte]int{'B': 1, 'W': 2, 'D': 4, 'Q': 8}[op[len(op)-1]]
-		src := memAccess{addr: regs["RSI"] & mask, size: size}
-		dst := memAccess{addr: regs["RDI"] & mask, size: size}
+		src := memAccess{addr: segBase + regs["rsi"]&mask, size: size}
+		dst := memAccess{addr: regs["rdi"] & mask, size: size}
 		switch op[:len(op)-1] {
 		case "MOVS":
 			dst.write = true
@@ -747,15 +767,17 @@ func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
 		}
 		return []memAccess{src}, true
 	case x86asm.PUSH, x86asm.PUSHF, x86asm.PUSHFQ, x86asm.CALL:
-		out = append(out, memAccess{addr: regs["RSP"] - uint64(stackSize), size: stackSize, write: true})
+		out = append(out, memAccess{addr: regs["rsp"] - uint64(stackSize), size: stackSize, write: true})
 	case x86asm.POP, x86asm.POPF, x86asm.POPFQ, x86asm.RET:
-		out = append(out, memAccess{addr: regs["RSP"], size: stackSize})
+		out = append(out, memAccess{addr: regs["rsp"], size: stackSize})
 	case x86asm.LEAVE:
-		return []memAccess{{addr: regs["RBP"], size: stackSize}}, true
+		return []memAccess{{addr: regs["rbp"], size: stackSize}}, true
 	case x86asm.LEA, x86asm.NOP, x86asm.PREFETCHNTA, x86asm.PREFETCHT0, x86asm.PREFETCHT1, x86asm.PREFETCHT2, x86asm.PREFETCHW:
 		return nil, true
-	case x86asm.LCALL, x86asm.LJMP, x86asm.LRET, x86asm.ENTER, x86asm.XLATB:
+	case x86asm.LCALL, x86asm.LJMP, x86asm.LRET, x86asm.ENTER:
 		return nil, false
+	case x86asm.XLATB:
+		return []memAccess{{addr: segBase + (regs["rbx"]+regs["rax"]&0xff)&mask, size: 1}}, true
 	}
 
 	for i, arg := range inst.Args {
@@ -764,42 +786,52 @@ func memAccesses(inst x86asm.Inst, snap *Snapshot) ([]memAccess, bool) {
 			continue
 		}
 		size := inst.MemBytes
+		// x86asm does not extend the sign of a displacement that has no base. The
+		// address in a movabs (opcodes a0 to a3) has none.
+		if mem.Base == 0 && mem.Disp>>32 == 0 && inst.Opcode>>26 != 0xa0>>2 {
+			mem.Disp = int64(int32(mem.Disp))
+		}
+		addr := uint64(mem.Disp)
 		switch inst.Op {
 		case x86asm.PUSH, x86asm.POP, x86asm.CALL, x86asm.JMP:
 			size = stackSize
 		case x86asm.BT, x86asm.BTS, x86asm.BTR, x86asm.BTC:
-			if _, imm := inst.Args[1].(x86asm.Imm); !imm {
-				return nil, false // the bit number reaches beyond the operand
+			if bit, isReg := inst.Args[1].(x86asm.Reg); isReg {
+				// The signed bit number reaches beyond the operand.
+				v, known := value(bit)
+				if !known {
+					return nil, false
+				}
+				unused := 64 - inst.DataSize
+				n := int64(v<<unused) >> unused
+				size = inst.DataSize / 8
+				addr += uint64(n >> bits.TrailingZeros(uint(inst.DataSize)) * int64(size))
 			}
 		}
 		// pop computes an rsp-relative destination after moving rsp.
-		if size == 0 || mem.Segment == x86asm.FS || mem.Segment == x86asm.GS ||
+		if size == 0 ||
 			inst.Op == x86asm.POP && (mem.Base == x86asm.RSP || mem.Base == x86asm.ESP) {
 			return nil, false
 		}
-		addr := uint64(mem.Disp)
 		for _, part := range []struct {
 			reg   x86asm.Reg
 			scale uint64
 		}{{mem.Base, 1}, {mem.Index, uint64(mem.Scale)}} {
-			reg := part.reg
-			switch {
-			case reg == 0:
+			switch part.reg {
+			case 0:
 				continue
-			case reg == x86asm.RIP || reg == x86asm.EIP:
-				addr += snap.RIP + uint64(inst.Len)
+			case x86asm.RIP, x86asm.EIP:
+				addr += rip + uint64(inst.Len)
 				continue
-			case reg >= x86asm.EAX && reg <= x86asm.R15L:
-				reg += x86asm.RAX - x86asm.EAX
 			}
-			v, known := regs[reg.String()]
+			v, known := value(part.reg)
 			if !known {
 				return nil, false
 			}
 			addr += v * part.scale
 		}
 		out = append(out, memAccess{
-			addr:  addr & mask,
+			addr:  segBase + addr&mask,
 			size:  size,
 			write: i == 0 && writesFirstOperand(inst.Op),
 			// Legacy SSE takes only aligned 16-byte operands, but for these.

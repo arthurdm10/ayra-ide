@@ -2078,7 +2078,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
-		snap.Crash = replayCrash(&snap) // never $_siginfo here
+		snap.Crash = replayCrash(&snap, raw) // never $_siginfo here
 	} else if isFatalSignal(snap.Signal) {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
@@ -2230,7 +2230,7 @@ func parseQuotedList(line string) []string {
 }
 
 // scalarRegs are the registers a snapshot reads besides the SIMD pieces.
-var scalarRegs = append(slices.Clone(displayRegOrder), "eflags", "mxcsr", "fctrl", "fstat")
+var scalarRegs = append(slices.Clone(displayRegOrder), "eflags", "mxcsr", "fctrl", "fstat", "fs_base", "gs_base")
 
 // scalarRegsCommand returns the MI command that reads scalarRegs, given GDB's
 // register names in number order. Without numbers GDB also formats every vector
