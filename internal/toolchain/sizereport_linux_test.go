@@ -81,6 +81,30 @@ func TestAnalyzeSizesGASWithBSS(t *testing.T) {
 	require.Contains(t, symbols, "buf .bss 64")
 }
 
+// A recorded size leaves out the padding after a function and keeps the labels
+// inside it, but cannot reach past the section.
+func TestAnalyzeSizesRecorded(t *testing.T) {
+	gas := buildGAS(t, ".global _start\n.text\n_start: nop\ninner: ret\n.type _start, @function\n.size _start, .-_start\n.balign 16\n"+
+		"plain: ret\n.balign 16\nhuge: ret\n.type huge, @function\n.size huge, 0x7fffffffffffffff\n").BinaryPath
+	want := map[string][]string{gas: {"plain .text 16", "inner .text 15", "_start .text 2", "huge .text 1"}}
+
+	if nasm := (toolchain.NASMBackend{}); nasm.Available() {
+		br, err := nasm.Build(t.Context(), toolchain.BuildRequest{Source: "section .text\nglobal _start:function (_start.end-_start)\n" +
+			"_start: nop\n ret\n.end:\nalign 16\nplain: ret\n"})
+		if br != nil {
+			t.Cleanup(func() { _ = br.Cleanup() })
+		}
+		require.NoError(t, err, "build:\n%s", buildLog(br))
+		want[br.BinaryPath] = []string{"_start .text 2", "plain .text 1"}
+	}
+	for path, want := range want {
+		r, err := toolchain.AnalyzeSizes(path)
+		require.NoError(t, err)
+		_, symbols := stripAddrs(r)
+		assert.Equal(t, want, symbols)
+	}
+}
+
 func TestAnalyzeSizesNotELF(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"a.txt": "hello"})
 	for _, p := range []string{filepath.Join(dir, "a.txt"), filepath.Join(dir, "nope")} {

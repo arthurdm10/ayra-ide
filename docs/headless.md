@@ -103,7 +103,7 @@ A failed case's `diff` joins these with `; `:
 
 Builds `FILE` and lists its loadable sections (`code`, `data`, `rodata`, `bss`) in file order and its symbols, largest first. `--format` is `json` (default: `schema`, `sections`, `symbols`, `total`) or `text`. `.ayra.json` does not affect the build.
 
-Assemblers record no size for code labels, so a symbol's size is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the symbol before it. NASM local labels (`parent.local`) are part of their parent, and the linker's own `__bss_start`, `_edata` and `_end` are not listed. The IDE command `Show Size Report` prints the same tables in the Console.
+A function has the size its source records (`.size` in GAS, `global f:function (f.end-f)` in NASM), which includes the labels inside it. Assemblers record no reliable size for other labels, so theirs is the distance to the next symbol in its section, or to the section's end; alignment padding counts toward the label before it. NASM local labels (`parent.local`) are part of their parent, and the linker's own `__bss_start`, `_edata` and `_end` are not listed. The IDE command `Show Size Report` prints the same tables in the Console.
 
 ## `--disasm FILE`
 
