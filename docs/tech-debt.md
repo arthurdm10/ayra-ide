@@ -88,8 +88,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## An interrupt in a replay waits for rr's next event
 
 - **Where:** `internal/debug/replay.go` (`noteReplayStop`, `replayPosition`).
-- **What was done:** the engine parks a replay at both ends. It compares rr's event and tick count (`when`, `when-ticks`) with those of the first instruction and of the recorded exit (`rr dump TRACE end`).
-- **Ceiling:** an interrupt takes effect only at rr's next recorded event, which in a loop without system calls is the end of the recording. When rr does not give its position, or the recording has no exit event, only GDB's own `SIGKILL` stop marks the end.
+- **What was done:** the engine parks a replay at both ends. It compares rr's event and tick count (`when`, `when-ticks`) with those of the first instruction and of the recorded exit of the debugged process (`rr dump -t PID TRACE`).
+- **Ceiling:** an interrupt takes effect only at rr's next recorded event, which in a loop without system calls is the end of the recording. When rr does not give its position, or the recording has no exit event, only GDB's own stops mark the ends. If the program's first thread exits before its other threads, an interrupt at that exit is taken for the end.
 - **Upgrade path:** no way to interrupt sooner was found in rr 5.9.0; re-probe newer rr.
 
 ## The replay console check does not follow indirect commands
