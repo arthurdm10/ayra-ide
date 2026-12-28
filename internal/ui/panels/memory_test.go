@@ -17,13 +17,16 @@ import (
 )
 
 // memoryShell is a stopped session with the Memory tab open.
-func memoryShell(t *testing.T, w, h int, scale float32) *testShell {
+func memoryShell(t *testing.T, w, h int, scale float32, mutate ...func(*debug.Snapshot)) *testShell {
 	t.Helper()
 	ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
 	ts.w, ts.h = w, h
 	snap := debug.Snapshot{Line: 1, RIP: 0x401000, RSP: 0x7fffffffe000}
 	for _, f := range placeholderFlagEntries {
 		snap.Flags = append(snap.Flags, debug.FlagEntry{Name: f.Name})
+	}
+	for _, f := range mutate {
+		f(&snap)
 	}
 	startStoppedWithRichSnap(t, ts, snap)
 	ts.shell.activeInspectorTab = inspectorTabMemory

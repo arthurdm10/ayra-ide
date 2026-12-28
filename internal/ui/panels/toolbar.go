@@ -6,11 +6,13 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+	"image"
 	"image/color"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 )
@@ -27,52 +29,7 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 				func(gtx layout.Context) layout.Dimensions {
 					gtx = fullWidth(gtx)
 					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
-								l.Color = p.Text
-								return l.Layout(gtx)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.Accent)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(16)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, snap.DebugState == app.DebugIdle)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								// In a session F5 continues and Restart has its own key;
-								// a Debug button there would start over from the active tab.
-								if snap.DebugState != app.DebugIdle {
-									return layout.Dimensions{}
-								}
-								return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, s.keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
-							}),
-							layout.Flexed(1, flexSpacer),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								label := "ASM: " + strings.ToUpper(string(snap.Assembler))
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnAsm, label, p.Directive, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
-								fg := p.Warning
-								if intel {
-									fg = p.Accent
-								}
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSyntax, "Syntax: "+flavor, fg, false)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnLearn, "Learn", p.Accent, s.explorer.activeTab == explorerTabLearn)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.CompactButton(gtx, s.th, config.SectionMenu, &s.btnSettings, "Settings", p.Accent, s.settings.Open())
-							}),
-						)
+						return s.layoutTopRow(gtx, snap)
 					})
 				},
 			)
@@ -101,6 +58,80 @@ func (s *Shell) layoutToolbar(gtx layout.Context, snap app.StateSnapshot) layout
 			)
 		}),
 	)
+}
+
+// layoutTopRow puts the run buttons on the left and the settings buttons at the
+// right end of one line. When both do not fit, they wrap as components.Flow
+// does, in the same order.
+func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	const gap = unit.Dp(6)
+	button := func(btn *widget.Clickable, label string, fg color.NRGBA, filled bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButton(gtx, s.th, config.SectionMenu, btn, label, fg, filled)
+		}
+	}
+
+	// Each group is laid out once and then placed: laying a button out twice to
+	// measure it would register it twice.
+	group := func(children ...layout.Widget) (op.CallOp, image.Point) {
+		m := op.Record(gtx.Ops)
+		gtx := gtx
+		gtx.Constraints.Min = image.Point{} // Flow would report at least this
+		size := components.Flow(gtx, gap, children...).Size
+		return m.Stop(), size
+	}
+	left, leftSize := group(
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
+				l.Color = p.Text
+				return l.Layout(gtx)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.Accent)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnRun, components.IconPlay, s.keyLabel("Run", app.CmdRun), p.Success, snap.DebugState == app.DebugIdle)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			// In a session F5 continues and Restart has its own key;
+			// a Debug button there would start over from the active tab.
+			if snap.DebugState != app.DebugIdle {
+				return layout.Dimensions{}
+			}
+			return components.CompactButtonWithIcon(gtx, s.th, config.SectionMenu, &s.btnDebug, components.IconDebug, s.keyLabel("Debug", app.CmdDebugContinue), p.Accent, false)
+		},
+	)
+	flavor, intel := flavorLabel(s.syntaxFlavor, snap.DisasmFlavor)
+	syntaxFg := p.Warning
+	if intel {
+		syntaxFg = p.Accent
+	}
+	right, rightSize := group(
+		button(&s.btnAsm, "ASM: "+strings.ToUpper(string(snap.Assembler)), p.Directive, false),
+		button(&s.btnSyntax, "Syntax: "+flavor, syntaxFg, false),
+		button(&s.btnLearn, "Learn", p.Accent, s.explorer.activeTab == explorerTabLearn),
+		button(&s.btnSettings, "Settings", p.Accent, s.settings.Open()),
+	)
+
+	size := image.Pt(gtx.Constraints.Max.X, max(leftSize.Y, rightSize.Y))
+	at := image.Pt(size.X-rightSize.X, (size.Y-rightSize.Y)/2)
+	leftY := (size.Y - leftSize.Y) / 2
+	if leftSize.X+gtx.Dp(gap)+rightSize.X > size.X {
+		at, leftY = image.Pt(0, leftSize.Y+gtx.Dp(gap)), 0
+		size.Y = at.Y + rightSize.Y
+	}
+	off := op.Offset(image.Pt(0, leftY)).Push(gtx.Ops)
+	left.Add(gtx.Ops)
+	off.Pop()
+	off = op.Offset(at).Push(gtx.Ops)
+	right.Add(gtx.Ops)
+	off.Pop()
+	return layout.Dimensions{Size: size}
 }
 
 // layoutDebugControls shows only the debug actions valid in state: stepping
