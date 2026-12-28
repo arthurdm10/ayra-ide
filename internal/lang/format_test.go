@@ -169,7 +169,7 @@ func TestFormatSourceNASMBackslashIsLiteral(t *testing.T) {
 func TestFormatSourceKeepsText(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, asm, in, want string }{
-		{"two block comments", "gas", "\tmov $1, %eax /* a */ /* b */\n", "\tmov $1, %eax /* a */ /* b */\n"},
+		{"two block comments", "gas", "\tmov $1, %eax /* a */ /* b */\n", "\tmov     $1, %eax" + strings.Repeat(" ", 20) + "/* a */ /* b */\n"},
 		{"CRLF after an unclosed character", "gas", "\t.byte '\r\n\tnop\r\n", "\t.byte   '\r\n\tnop\r\n"},
 		{"CRLF after an unclosed escape", "gas", "\t.byte '\\\r\n\tnop\r\n", "\t.byte   '\\\r\n\tnop\r\n"},
 		{"no-break space before the mnemonic", "nasm", "\u00a0mov eax, 1\n", "\u00a0mov    eax, 1\n"},
