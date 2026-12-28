@@ -130,6 +130,8 @@ func TestGDBAssertAtTheFirstStop(t *testing.T) {
 		s := c.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
 	})
+	// The log follows the stop.
+	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
 	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
 	assert.Contains(t, c.Snapshot().StatusText, "Assertion failed @ line 3")
 }
@@ -155,5 +157,7 @@ func TestGDBAssertAtTheFirstStopOfALibcBuild(t *testing.T) {
 		s := c.Snapshot()
 		return !s.Busy && s.DebugState == DebugStopped
 	})
+	// The log follows the stop.
+	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
 	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
 }

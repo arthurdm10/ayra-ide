@@ -577,8 +577,13 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				stepDelta += fmt.Sprintf("[assert] FAILED %s: %s", sourceLine(bp.File, c.debugBuiltPath, bp.Line), c.debugAnn.asserts[bp])
 			}
 			// A trace or Run Through This Line would run past the first stop.
+			// Run Through This Line still steps the line it is already on.
 			if first && len(failed) > 0 {
-				c.through, c.traceRun = nil, false
+				c.traceRun = false
+				if t := c.through; t != nil && (docID != t.docID || snap.Line != t.line) {
+					c.through = nil
+					c.appendLogLocked(fmt.Sprintf("[debug] stopped at line %d before reaching line %d", snap.Line, t.line))
+				}
 			}
 			if snap.StopReason != "refresh" {
 				if c.through != nil && c.advanceThroughLocked(gen, snap, docID) {

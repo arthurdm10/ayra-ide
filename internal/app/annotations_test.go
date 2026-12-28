@@ -203,6 +203,8 @@ func TestAssertAtTheFirstStop(t *testing.T) {
 			snap := debug.Snapshot{Line: 2, RIP: 0x401000, StopReason: reason}
 			dbg.startEvents = stoppedAt(snap)
 			ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "_start:\n  nop # ASSERT $rax == 1\n")
+			// The log follows the stop.
+			waitUntil(t, 2*time.Second, "the report", func() bool { return len(logsWith(ctrl, "[assert] ")) > 0 })
 			assert.Equal(t, []string{"[assert] FAILED line 2: $rax == 1"}, logsWith(ctrl, "[assert] "))
 			assert.Contains(t, ctrl.Snapshot().StatusText, "Assertion failed @ line 2")
 
@@ -839,6 +841,38 @@ func TestAssertThatHoldsIsNotReportedAtASharedStop(t *testing.T) {
 	assert.Empty(t, logsWith(ctrl, "[assert] "))
 	base := filepath.Base(file)
 	assert.Equal(t, []string{"[annotation] " + base + ":3: ASSERT could not be checked: No symbol"}, logsWith(ctrl, "[annotation] "))
+}
+
+// Run Through This Line does not leave a failed ASSERT at the first stop
+// behind, but still steps the line when that is the one asked for.
+func TestAssertAtTheFirstStopAndRunThrough(t *testing.T) {
+	const src = "_start:\n  nop # ASSERT $rax == 1\n  nop\n"
+	for name, tc := range map[string]struct {
+		line0 int
+		steps int32
+	}{
+		"its line": {1, 1},
+		"below":    {2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true}
+			dbg.evalFn = func(string) (uint64, error) { return 1, nil }
+			dbg.atFn = func(uint64) []debug.Breakpoint {
+				sent, _ := dbg.lastBreakpoints()
+				return sent
+			}
+			ctrl := newThroughController(t, dbg)
+			id := activeTab(ctrl)
+			ctrl.UpdateTabContent(id, src)
+			ctrl.RunThroughLine(src, id, tc.line0)
+			waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+			sendEntry(dbg, 2)
+			waitUntil(t, 2*time.Second, "the report", func() bool { return len(logsWith(ctrl, "[assert] ")) == 1 })
+			ctrl.Close()
+			assert.Equal(t, int(tc.steps), dbg.countCalls("ni"))
+			assert.Equal(t, 0, dbg.countCalls("continue"))
+		})
+	}
 }
 
 // replayEngine refuses watchpoint removals while running, as a replay does.
