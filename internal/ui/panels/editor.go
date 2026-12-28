@@ -10,6 +10,7 @@ import (
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -153,8 +154,14 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 }
 
 func (s *Shell) rehighlight() {
+	text := s.sourceText()
+	// The syscall hints, which updateCaretIntelligence reads next, are found
+	// while the folds are: each reads the whole source, and together they take
+	// little longer than one. Nothing else touches the hints until Wait.
+	var syscalls sync.WaitGroup
+	syscalls.Go(func() { s.analyzeSyscalls(text) })
 	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range s.sourceTokens(s.sourceText()) {
+	for _, t := range s.sourceTokens(text) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
@@ -167,6 +174,7 @@ func (s *Shell) rehighlight() {
 	}
 	s.editor.SetSyntaxTokens(s.syntaxTokens...)
 	s.refreshFolds()
+	syscalls.Wait()
 	s.applyTutorialHighlightsFromPtr()
 }
 
