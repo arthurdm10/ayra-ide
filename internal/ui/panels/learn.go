@@ -16,8 +16,10 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -26,6 +28,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"golang.org/x/image/math/fixed"
 )
 
 // LearnPanel renders the Explorer's Learn tab: the lesson catalog and the
@@ -900,7 +903,7 @@ func layoutBodyBlock(gtx layout.Context, th *uitheme.ResolvedTheme, blk tutorial
 	p := th.Palette
 	if blk.Spans != nil {
 		return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layoutProse(gtx, th, blk.Spans)
+			return layoutProse(gtx, th, blk)
 		})
 	}
 	if !blk.Code {
@@ -925,10 +928,12 @@ type proseWord struct {
 }
 
 // layoutProse wraps a paragraph whose runs differ in font, which one Gio label
-// cannot do: each word is a label of its own, set on a shared baseline. Words
+// cannot do: each word is shaped by itself and set on a shared baseline. Words
 // without a space between them, such as `rax` and a comma, stay together. A
-// code span wraps at its spaces and stays tinted across them.
-func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial.InlineSpan) layout.Dimensions {
+// code span wraps at its spaces and stays tinted across them. Assistive tools
+// get the whole paragraph as one label.
+func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, blk tutorial.Block) layout.Dimensions {
+	spans := blk.Spans
 	width := gtx.Constraints.Max.X
 	// The distance between baselines in a label of the section.
 	pitch := func(sec config.FontSection) int {
@@ -948,7 +953,7 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 		wgtx.Constraints = layout.Constraints{Max: image.Pt(max(width-indent-2*pad, 0), gtx.Constraints.Max.Y)}
 		m := op.Record(gtx.Ops)
 		off := op.Offset(image.Pt(pad, 0)).Push(gtx.Ops)
-		d := th.Label(sec, weight, s).Layout(wgtx)
+		d := paintWord(wgtx, th.Label(sec, weight, s))
 		off.Pop()
 		return proseWord{
 			call: m.Stop(), width: d.Size.X + 2*pad, height: d.Size.Y, ascent: d.Size.Y - d.Baseline,
@@ -1052,7 +1057,50 @@ func layoutProse(gtx layout.Context, th *uitheme.ResolvedTheme, spans []tutorial
 	flush()
 
 	height := baseline + descent
+	area := clip.Rect{Max: image.Pt(width, height)}.Push(gtx.Ops)
+	semantic.LabelOp(blk.Text).Add(gtx.Ops)
+	area.Pop()
 	return layout.Dimensions{Size: image.Pt(width, height), Baseline: height - firstAscent}
+}
+
+// paintWord draws l as its Layout does, but without the semantic label that
+// Layout adds. Only the fields that ResolvedTheme.Label sets count.
+func paintWord(gtx layout.Context, l material.LabelStyle) layout.Dimensions {
+	l.Shaper.LayoutString(text.Parameters{
+		Font:       l.Font,
+		PxPerEm:    fixed.I(gtx.Sp(l.TextSize)),
+		MaxWidth:   gtx.Constraints.Max.X,
+		Locale:     gtx.Locale,
+		LineHeight: fixed.I(gtx.Sp(l.LineHeight)),
+	}, l.Text)
+
+	var buf [32]text.Glyph
+	line := buf[:0]
+	var bounds image.Rectangle
+	baseline, first := 0, true
+	for g, ok := l.Shaper.NextGlyph(); ok; g, ok = l.Shaper.NextGlyph() {
+		box := image.Rect(g.X.Floor(), int(g.Y)-g.Ascent.Ceil(), (g.X + g.Advance).Ceil(), int(g.Y)+g.Descent.Ceil())
+		if first {
+			bounds, baseline, first = box, int(g.Y), false
+		}
+		// Not Union, which skips the empty box of a glyph without an advance.
+		bounds.Min.X, bounds.Min.Y = min(bounds.Min.X, box.Min.X), min(bounds.Min.Y, box.Min.Y)
+		bounds.Max.X, bounds.Max.Y = max(bounds.Max.X, box.Max.X), max(bounds.Max.Y, box.Max.Y)
+
+		line = append(line, g)
+		if g.Flags&text.FlagLineBreak == 0 && len(line) < cap(line) {
+			continue
+		}
+		off := op.Affine(f32.AffineId().Offset(f32.Pt(float32(line[0].X)/64, float32(line[0].Y)))).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, l.Color, clip.Outline{Path: l.Shaper.Shape(line)}.Op())
+		if bitmaps := l.Shaper.Bitmaps(line); bitmaps != (op.CallOp{}) {
+			bitmaps.Add(gtx.Ops)
+		}
+		off.Pop()
+		line = line[:0]
+	}
+	size := gtx.Constraints.Constrain(bounds.Size())
+	return layout.Dimensions{Size: size, Baseline: size.Y - baseline}
 }
 
 func layoutBorderedBox(gtx layout.Context, th *uitheme.ResolvedTheme, sec config.FontSection, text string, fg color.NRGBA) layout.Dimensions {
