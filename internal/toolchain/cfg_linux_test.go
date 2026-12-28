@@ -520,6 +520,7 @@ func TestControlFlowSwitchObjectRefused(t *testing.T) {
 		{name: "bound left to the linker", code: "cmp edi, offset flat:limit\n ja out\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1"},
 		{name: "checked memory of another symbol", code: "cmp byte ptr [rsi+one], 1\n ja out\n movzx eax, byte ptr [rsi+two]\n jmp qword ptr [rax*8+table]", table: ".quad c0, c1"},
 		{name: "jumped into from another section", code: "cmp edi, 1\n ja out\nin:\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1", more: ".section .text.unlikely,\"ax\"\n jmp in"},
+		{name: "address taken in another section", code: "cmp edi, 1\n ja out\nin:\n jmp qword ptr [rdi*8+table]", table: ".quad c0, c1", more: ".section .text.unlikely,\"ax\"\n lea rax, [rip+in]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := fmt.Sprintf(`.intel_syntax noprefix
@@ -551,6 +552,41 @@ table: %s
 			g := controlFlow(t, d, info, entry)
 			indirect := slices.ContainsFunc(g.Blocks, func(b CFGBlock) bool { return b.Exit == exitUnknown })
 			assert.Equal(t, !tc.read, indirect, dump(g))
+		})
+	}
+}
+
+// In an object file a relocation may be all that says an address is taken.
+func TestControlFlowExitRelocatedAddress(t *testing.T) {
+	requireGCC(t)
+	for name, take := range map[string]string{
+		"lea":     "lea mid(%rip), %rax",
+		"mov":     "mov $mid, %edi",
+		"movabs":  "movabs $mid, %rax",
+		"store":   "movq $mid, var(%rip)",
+		"nothing": "nop",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := fmt.Sprintf(`.globl _start
+.type _start, @function
+_start:
+	mov $60, %%eax
+mid:	syscall
+	ret
+.size _start, .-_start
+.section .text.unlikely,"ax",@progbits
+	%s
+.data
+var:	.quad 0
+`, take)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			d, info := disasm(t, o, DisasmOptions{}), readELF(t, o)
+			g := controlFlow(t, d, info, slices.IndexFunc(d.Insns, func(in Insn) bool { return in.Label == "_start" }))
+			assert.Equal(t, take == "nop", strings.Contains(dump(g), "exits the program"), dump(g))
 		})
 	}
 }

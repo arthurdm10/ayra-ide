@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -79,6 +80,10 @@ type Disassembly struct {
 	xrefs []Xref         // sorted by destination, then From
 	stubs map[string]int // import to the first branch to its PLT stub
 	rel   bool           // object file: the same address repeats between sections
+
+	// immediates is what takenByImmediate found, once for all graphs.
+	immediatesOnce sync.Once
+	immediates     map[int]bool
 }
 
 // Header returns the section header index of Sections[section], 0 if unknown.

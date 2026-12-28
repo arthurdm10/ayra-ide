@@ -367,6 +367,17 @@ func TestControlFlowExitSyscall(t *testing.T) {
 		{"rdsspd eax", "f3 0f 1e c8", falls}, // endbr's neighbour
 		{"rdpmc", "0f 33", falls},
 		{"icebp", "f1", falls},
+		{"bt eax", "0f a3 c8", exits},
+		{"bt with rax as the bit", "48 0f a3 c2", exits},
+		{"bts eax", "0f ab c8", falls},
+		{"cmov from eax", "0f 44 d8", exits},
+		{"cmov into eax", "0f 44 c3", falls},
+		{"movd from eax", "66 0f 6e c0", exits},
+		{"movd into eax", "66 0f 7e c0", falls},
+		{"movq from rax", "66 48 0f 6e c0", exits},
+		{"rep stosb", "f3 aa", exits},
+		{"rep stosq", "f3 48 ab", exits},
+		{"xchg", "87 d8", falls},
 		{"fnstsw ax", "df e0", falls},
 		{"fstsw ax", "9b df e0", falls},
 		{"vmcall", "0f 01 c1", falls},
@@ -441,6 +452,65 @@ func TestControlFlowExitAcrossBlocks(t *testing.T) {
 	b, ok = g.BlockAt(p.at["l"])
 	require.True(t, ok)
 	assert.Equal(t, falls, g.Blocks[b].Exit, "graph = %q", dump(g))
+}
+
+// A block is split where code may come in unseen, and what was known before is
+// not carried past that point.
+func TestControlFlowSplitsWaysIn(t *testing.T) {
+	const (
+		split = "0-1 2-3[returns] | 0>1N"
+		whole = "0-2[exits the program] |"
+	)
+	for _, tc := range []struct {
+		name  string
+		file  string // ELF type
+		lines []string
+		want  string
+	}{
+		{"lea", "EXEC", []string{testLeaRDI + " #0x100c", opMov, "m: " + opSys, opRet}, split},
+		{"lea, position independent", "DYN", []string{testLeaRDI + " #0x100c", opMov, "m: " + opSys, opRet}, split},
+		{"load from code is no way in", "EXEC", []string{"48 8b 05 00 00 00 00 #0x100c", opMov, "m: " + opSys, opRet}, whole},
+		{"mov immediate", "EXEC", []string{"bf 0a 10 00 00", opMov, "m: " + opSys, opRet}, split},
+		{"push immediate", "EXEC", []string{"68 0a 10 00 00", opMov, "m: " + opSys, opRet}, split},
+		{"movabs", "EXEC", []string{"48 bf 0f 10 00 00 00 00 00 00", opMov, "m: " + opSys, opRet}, split},
+		{"store of an immediate", "EXEC", []string{"c7 04 24 0c 10 00 00", opMov, "m: " + opSys, opRet}, split},
+		{"absolute lea", "EXEC", []string{"8d 04 25 0c 10 00 00", opMov, "m: " + opSys, opRet}, split},
+		// Where addresses are small, a constant that looks like one is not one.
+		{"immediate, position independent", "DYN", []string{"bf 0a 10 00 00", opMov, "m: " + opSys, opRet}, whole},
+		{"compared immediate", "EXEC", []string{"3d 0a 10 00 00", opMov, "m: " + opSys, opRet}, whole},
+		{"address taken in an unresolved graph", "EXEC", []string{testLeaRDI + " #0x100c", opMov, "m: " + opSys, opJmpR},
+			"0-1 2-3[indirect jump: targets unknown] | 0>1N"},
+		// The number set after the way in still counts.
+		{"number after the way in", "EXEC", []string{testLeaRDI + " #0x1007", "m: " + opMov, opSys, opRet},
+			"0-0 1-2[exits the program] | 0>1N"},
+		{"jump from another function", "EXEC", []string{opMov, "m: " + opSys, opRet, "g: " + opJmp + " -> m"},
+			"0-0 1-2[returns] | 0>1N"},
+		// A called address is a function start, so the graph ends there.
+		{"call from another function", "EXEC", []string{opMov, "m: " + opSys, opRet, "g: " + opCall + " -> m"},
+			"0-0[continues in m] |"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProg(t, tc.lines...)
+			p.info.Type = tc.file
+			if _, ok := p.at["g"]; ok {
+				p.symbol("g").Global = true
+			}
+			checkDump(t, p.graph(t, 0), tc.want)
+		})
+	}
+}
+
+// Immediates are found without section headers, and in 32-bit code.
+func TestControlFlowSplitsAtImmediate(t *testing.T) {
+	const split = "0-1 2-3[returns] | 0>1N"
+	lines := []string{"bf 0a 10 00 00", opMov, "m: " + opSys, opRet}
+	p := newProg(t, lines...)
+	p.info.Sections = nil
+	checkDump(t, p.graph(t, 0), split)
+
+	p = newProg(t, "bf 0a 10 00 00", "b8 01 00 00 00", "m: "+opInt, opRet)
+	p.info.Machine = "EM_386"
+	checkDump(t, p.graph(t, 0), split)
 }
 
 func TestControlFlowWindowEdges(t *testing.T) {
