@@ -197,18 +197,33 @@ func (c *miConn) hasPending(match func(miRecord) bool) bool {
 // ctx.Err() if ctx finishes first; a late result for an abandoned command is
 // dropped.
 func (c *miConn) command(ctx context.Context, mi string) (miRecord, error) {
-	if err := ctx.Err(); err != nil {
+	if err := c.acquire(ctx); err != nil {
 		return miRecord{}, err
+	}
+	defer c.release()
+	return c.send(ctx, mi)
+}
+
+// acquire waits until no other command is in flight and keeps others from
+// starting until release.
+func (c *miConn) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	select {
 	case c.cmdSem <- struct{}{}:
-		defer func() { <-c.cmdSem }()
+		return nil
 	case <-ctx.Done():
-		return miRecord{}, ctx.Err()
+		return ctx.Err()
 	case <-c.doneCh:
-		return miRecord{}, ErrNotActive
+		return ErrNotActive
 	}
+}
 
+func (c *miConn) release() { <-c.cmdSem }
+
+// send is command for a caller that holds the connection through acquire.
+func (c *miConn) send(ctx context.Context, mi string) (miRecord, error) {
 	tok := int(c.nextTok.Add(1))
 	ch := make(chan miRecord, 1)
 	c.mu.Lock()

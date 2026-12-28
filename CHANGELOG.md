@@ -342,6 +342,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A crafted sparse ELF file can no longer exhaust memory through its symbol tables or header counts.
 - Replay: `Interrupt` that takes effect at the end of the recording now shows `End of recording`, and a typed `run` is recognised as the start.
 - Replay: a loop back to the entry point with unchanged registers is no longer taken for the start of the recording.
+- Replay: both ends of the recording are now also recognised with rr 5.7, and the end also when a child process outlives the program.
+- Replay: output of a command typed in the GDB console no longer gets lost when another command finishes just before it.
 - Replay: the GDB console check also looks behind `with`, `thread apply` and `frame apply`, and refuses `set exec-direction reverse` and running the program through an apply command.
 - Replay: `with … -- reverse-continue` no longer ends the session at the start of the recording.
 - Replay: the crash banner gives the fault address for `fs:`/`gs:` operands, `bt` with a register bit number and `xlat`, and the right one for a negative absolute address.

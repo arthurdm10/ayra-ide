@@ -315,12 +315,23 @@ func newReplayPos(m []string) replayPos {
 	return replayPos{event, ticks}
 }
 
+// parseRRPosition reads rr's replies to when and when-ticks. hexName reports
+// that rr did not find the commands because it wants their names in hex.
+func parseRRPosition(reply string) (pos replayPos, hexName bool) {
+	pos = newReplayPos(reRRPosition.FindStringSubmatch(reply))
+	// rr 5.7 counts the event that comes next, and later versions the last one.
+	if pos.event > 0 && strings.HasPrefix(reply, "Current event:") {
+		pos.event--
+	}
+	return pos, strings.HasPrefix(reply, "Command '") && strings.Contains(reply, "' not found.")
+}
+
 // replayPosition asks rr where the replay is. It sends the packets that the
 // when and when-ticks commands of `rr gdbinit` do, which need GDB's Python.
 func (s *gdbSession) replayPosition(ctx context.Context) replayPos {
-	// rr 5.7 wants the name in hex, and later versions a thread behind it. It
-	// also counts the event that comes next, where they count the last one.
-	for ahead, format := range []string{"%s:-1", "%x"} {
+	// rr 5.7 wants the name in hex, which later versions die of, and those want a
+	// thread behind it.
+	for _, format := range []string{"%s:-1", "%x"} {
 		var reply []byte
 		for _, name := range []string{"when", "when-ticks"} {
 			text, err := s.captureConsole(ctx, "maint packet qRRCmd:"+fmt.Sprintf(format, name))
@@ -331,40 +342,47 @@ func (s *gdbSession) replayPosition(ctx context.Context) replayPos {
 			b, _ := hex.DecodeString(m[1])
 			reply = append(reply, b...)
 		}
-		if pos := newReplayPos(reRRPosition.FindStringSubmatch(string(reply))); pos.event > 0 {
-			pos.event -= uint64(ahead)
+		if pos, hexName := parseRRPosition(string(reply)); !hexName {
 			return pos
 		}
 	}
 	return replayPos{}
 }
 
-// recordingEnd returns the position at which rr reports the end of trace, just
-// before the recorded exit. It is unknown when the recording was cut off.
-func recordingEnd(ctx context.Context, rrPath, trace string) replayPos {
-	out, err := exec.CommandContext(ctx, rrPath, "dump", trace, "end").Output()
-	if err != nil {
-		return replayPos{}
-	}
-	pos := newReplayPos(reRRExitEvent.FindStringSubmatch(string(out)))
+// parseRRExit returns the position just before the exit in the output of rr dump.
+func parseRRExit(dump string) replayPos {
+	pos := newReplayPos(reRRExitEvent.FindStringSubmatch(dump))
 	if pos.event > 0 {
 		pos.event--
 	}
 	return pos
 }
 
+// recordingEnd returns the position at which rr reports the end of trace, just
+// before the recorded exit of process pid: a child may exit after it. It is
+// unknown when the recording was cut off.
+func recordingEnd(ctx context.Context, rrPath, trace string, pid int) replayPos {
+	out, err := exec.CommandContext(ctx, rrPath, "dump", "-t", strconv.Itoa(pid), trace).Output()
+	if err != nil {
+		return replayPos{}
+	}
+	return parseRRExit(string(out))
+}
+
 // atUnreportedEnd reports whether the replay is at the end of the recording
 // although GDB did not say so. Call it holding gatherMu.
 func (s *gdbSession) atUnreportedEnd(ctx context.Context) bool {
 	if s.endPos == (replayPos{}) {
-		s.endPos = recordingEnd(ctx, s.rr.Path, s.rr.Args[len(s.rr.Args)-1])
+		s.endPos = recordingEnd(ctx, s.rr.Path, s.rr.Args[len(s.rr.Args)-1], s.ensureInferiorPID(ctx))
 	}
 	return s.endPos != replayPos{} && s.replayPosition(ctx) == s.endPos
 }
 
 // atRecordingStart reports whether snap is the start of the recording: it has
 // the registers and flags of the start, and rr does not count it as a later
-// pass. Call it holding gatherMu, once prevFlag is of the same stop.
+// pass. When rr does not say, it is not the start: GDB itself refuses to go back
+// from there, while a stop wrongly taken for it cuts off the history before it.
+// Call it holding gatherMu, once prevFlag is of the same stop.
 func (s *gdbSession) atRecordingStart(ctx context.Context, snap *Snapshot) bool {
 	for _, r := range snap.Registers {
 		if r.Value != s.startRegs[strings.ToLower(r.Name)] {
@@ -376,7 +394,7 @@ func (s *gdbSession) atRecordingStart(ctx context.Context, snap *Snapshot) bool 
 	}
 	// Coming back, rr may count the event that led to the start as still ahead.
 	pos := s.replayPosition(ctx)
-	return pos.ticks == s.startPos.ticks && pos.event <= s.startPos.event
+	return pos.event > 0 && pos.ticks == s.startPos.ticks && pos.event <= s.startPos.event
 }
 
 // guardStart makes a backward run stop at the start of the recording. GDB

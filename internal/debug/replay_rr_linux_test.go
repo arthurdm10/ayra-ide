@@ -835,6 +835,44 @@ spin:
 	require.FailNow(t, "still parked after stepping back")
 }
 
+// The recording ends with the exit of a child that outlives the program.
+func TestRRReplayInterruptAtTheEndBeforeAChildExits(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov eax, 57             # fork
+    syscall
+    mov ecx, 1500000000
+    test eax, eax
+    jnz spin
+    mov eax, 34             # pause
+    syscall
+spin:
+    dec ecx
+    jnz spin
+    mov ebx, 1              # only the exit is left
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	for range 3 { // past the fork, whose event an interrupt would stop at
+		rrDo(t, ch, eng.StepInstruction)
+	}
+	for range 5 { // the first interrupts stop where rr switched to the child
+		require.NoError(t, eng.Continue())
+		waitEvent(t, ch, EventRunning, rrTimeout)
+		time.Sleep(50 * time.Millisecond)
+		if snap := rrDo(t, ch, eng.Interrupt); reg(t, snap, "RBX") == 1 {
+			require.Equal(t, "replay-end", snap.StopReason, "record %+v", snap.Record)
+			require.ErrorIs(t, eng.Continue(), ErrReplayEnd)
+			return
+		}
+	}
+	require.FailNow(t, "the exit was not reached")
+}
+
 func TestRRTypedRunParksAtTheStart(t *testing.T) {
 	eng, spec := rrFixture(t, rrCountdown, "", false)
 	ch, entry := rrStart(t, eng, spec)

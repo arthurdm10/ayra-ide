@@ -1,9 +1,11 @@
 package debug
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,12 +77,110 @@ func TestReadReplayLogDropsOnlyTheLaunchIntroduction(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:4316", <-ready)
 }
 
-func TestReplayPositionPatterns(t *testing.T) {
-	pos := newReplayPos(reRRPosition.FindStringSubmatch("Completed event: 15\nCurrent tick: 1500000000\n"))
-	assert.Equal(t, replayPos{15, 1500000000}, pos)
+func TestParseRRPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		want        replayPos
+		hexName     bool
+	}{
+		{"rr 5.8 and later", "Completed event: 15\nCurrent tick: 1500000000\n", replayPos{15, 1500000000}, false},
+		{"rr 5.7 counts the event ahead", "Current event: 15\nCurrent tick: 0\n", replayPos{14, 0}, false},
+		{"rr 5.7 without the name in hex", "Command '' not found.\nCommand '' not found.\n", replayPos{}, true},
+		{"unknown wording", "Event 15, tick 3\n", replayPos{}, false},
+		{"no event yet", "Current event: 0\nCurrent tick: 0\n", replayPos{}, false},
+	} {
+		pos, hexName := parseRRPosition(tc.reply)
+		assert.Equal(t, tc.want, pos, tc.name)
+		assert.Equal(t, tc.hexName, hexName, tc.name)
+	}
+}
+
+func TestParseRRExit(t *testing.T) {
 	const end = "{\n  real_time:45474.506329 global_time:16, event:`%s' (state:X) tid:2960676, ticks:3\n}\n"
-	assert.Equal(t, replayPos{16, 3}, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "EXIT", 1))))
-	assert.Zero(t, newReplayPos(reRRExitEvent.FindStringSubmatch(strings.Replace(end, "%s", "SYSCALL: exit", 1))), "a recording that was cut off")
+	exit := strings.Replace(end, "%s", "EXIT", 1)
+	assert.Equal(t, replayPos{15, 3}, parseRRExit(exit))
+	assert.Zero(t, parseRRExit(strings.Replace(end, "%s", "SYSCALL: exit", 1)), "a recording that was cut off")
+}
+
+// The hex packet ends a replay with rr 5.8 and later.
+func TestReplayPositionSendsHexOnlyWhenAsked(t *testing.T) {
+	received := func(text string) string { return fmt.Sprintf(`~"received: \"%x\"\n"`, text) }
+	for _, tc := range []struct {
+		name    string
+		replies []string
+		want    replayPos
+	}{
+		{"unknown wording", []string{"Event 15\n", "Tick 3\n"}, replayPos{}},
+		{"rr 5.7", []string{"Command '' not found.\n", "Command '' not found.\n", "Current event: 15\n", "Current tick: 3\n"}, replayPos{14, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, srv := newTestSession(t)
+			got := make(chan replayPos, 1)
+			go func() { got <- s.replayPosition(t.Context()) }()
+			for i, reply := range tc.replies {
+				cmd := srv.readCmd(t)
+				assert.Equal(t, i >= 2, !strings.Contains(cmd, ":-1"), cmd)
+				srv.send(t, received(reply), fmt.Sprintf("%d^done", i+1))
+			}
+			assert.Equal(t, tc.want, <-got)
+		})
+	}
+}
+
+func TestUnknownPositionIsNotTheRecordingStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start replayPos
+		reply string
+		want  bool
+	}{
+		{"known", replayPos{15, 0}, "Completed event: 15\nCurrent tick: 0\n", true},
+		{"unknown now", replayPos{15, 0}, "?", false},
+		{"unknown at the start", replayPos{}, "Completed event: 15\nCurrent tick: 0\n", false},
+		{"never known", replayPos{}, "?", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, srv := newTestSession(t)
+			s.startPos = tc.start
+			got := make(chan bool, 1)
+			go func() { got <- s.atRecordingStart(t.Context(), &Snapshot{}) }()
+			for i := range 2 {
+				srv.readCmd(t)
+				srv.send(t, fmt.Sprintf(`~"received: \"%x\"\n"`, tc.reply), fmt.Sprintf("%d^done", i+1))
+			}
+			assert.Equal(t, tc.want, <-got)
+		})
+	}
+}
+
+// Text of the command that GDB is still running is not the captured command's.
+func TestCaptureConsoleLeavesOtherOutputAlone(t *testing.T) {
+	s, srv := newTestSession(t)
+	typed := make(chan error, 1)
+	go func() { _, err := s.conn.command(t.Context(), "-typed"); typed <- err }()
+	srv.readCmd(t)
+	captured := make(chan string, 1)
+	go func() {
+		text, err := s.captureConsole(t.Context(), "info proc mappings")
+		assert.NoError(t, err)
+		captured <- text
+	}()
+	time.Sleep(50 * time.Millisecond) // until it waits for its turn
+	srv.send(t, `~"typed\n"`, "1^done")
+	require.NoError(t, <-typed)
+	srv.readCmd(t)
+	srv.send(t, `~"maps\n"`, "2^done")
+	assert.Equal(t, "maps\n", <-captured)
+	assert.True(t, s.conn.hasPending(func(rec miRecord) bool { return rec.Text == "typed\n" }), "typed output is lost")
+}
+
+// newTestSession returns a session whose GDB is the test.
+func newTestSession(t *testing.T) (*gdbSession, *miServer) {
+	t.Helper()
+	conn, srv := newTestMIConn(t)
+	s := &gdbSession{conn: conn}
+	conn.setOnRecord(s.handleRecord)
+	return s, srv
 }
 
 func TestReplayRefusal(t *testing.T) {
