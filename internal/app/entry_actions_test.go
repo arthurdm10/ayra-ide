@@ -254,7 +254,7 @@ func TestMoveEntryReportsIncludeItCannotWrite(t *testing.T) {
 	ctrl.UpdateTabContent("src/main.s", ".include \"lib.inc\"\n")
 	require.NoError(t, ctrl.RenameEntry(root, "src/lib.inc", "it's.inc"))
 	assert.Equal(t, ".include \"lib.inc\"\n", ctrl.Snapshot().ActiveContent)
-	assert.Contains(t, logText(ctrl), "src/main.s includes lib.inc")
+	assert.Contains(t, logText(ctrl), `src/main.s:1: "lib.inc" was left as it is`)
 }
 
 func TestRenameFileRewritesIncludes(t *testing.T) {
