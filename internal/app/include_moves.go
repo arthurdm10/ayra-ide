@@ -61,6 +61,13 @@ func flagIncludeDirs(kind toolchain.Kind, flags []string, root string) []string 
 	return dirs
 }
 
+// isWorkspaceFile reports whether the workspace path id, which can start with
+// "..", is a regular file on disk.
+func isWorkspaceFile(root, id string) bool {
+	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(id)))
+	return err == nil && st.Mode().IsRegular()
+}
+
 // followIncludes rewrites the include lines that the move from oldRel to newRel
 // broke. Like RenameSymbol it opens every affected file as a tab, leaves it
 // unsaved and writes nothing to disk. It works on the text the tabs have by now,
@@ -78,8 +85,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	after := func(p string) bool {
 		isFile, ok := known[p]
 		if !ok {
-			st, err := os.Stat(filepath.Join(s.root, filepath.FromSlash(p)))
-			isFile = err == nil && st.Mode().IsRegular()
+			isFile = isWorkspaceFile(s.root, p)
 			known[p] = isFile
 		}
 		return isFile

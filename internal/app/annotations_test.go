@@ -786,7 +786,7 @@ func TestAnnotationsInIncludedFiles(t *testing.T) {
 		"main.s": main,
 		// A cycle, and a second file behind the first.
 		"lib.inc":    ".include \"sub.inc\"\n.include \"main.s\"\n# WATCH w\nnop # ASSERT $rax == 1\n# ASSERT\nnop # LOG hi\n",
-		"sub.inc":    "nop\n",
+		"sub.inc":    "nop # ASSERT $rax == 2\n",
 		"unused.inc": "nop # ASSERT $rax == 9\n",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
@@ -796,9 +796,9 @@ func TestAnnotationsInIncludedFiles(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{backend}, dbg)
 	ctrl.OpenFolder(root)
 	waitUntil(t, 2*time.Second, "folder open", func() bool { return ctrl.Snapshot().FileTree != nil })
-	// An unsaved tab is read as the workspace index reads it.
+	// The assembler does not see an unsaved tab of an included file.
 	require.NoError(t, ctrl.OpenFile("sub.inc"))
-	ctrl.UpdateTabContent(activeTab(ctrl), "nop # ASSERT $rax == 2\n")
+	ctrl.UpdateTabContent(activeTab(ctrl), "\nnop # ASSERT $rax == 3\n")
 	require.NoError(t, ctrl.OpenFile("main.s"))
 	// Unsaved text is staged, which the fake backend reads back.
 	ctrl.StartDebug(main+"nop\n", activeTab(ctrl))
@@ -835,14 +835,18 @@ func TestAnnotationsInIncludedFiles(t *testing.T) {
 
 func TestAnnotationsInFilesFoundAsTheBuildFindsThem(t *testing.T) {
 	root := t.TempDir()
-	const main = ".include \"lib/mid.inc\"\n.include \"only.inc\"\nnop\n"
+	const main = ".include \"lib/mid.inc\"\n.include \"only.inc\"\n.include \"gen.txt\"\n.include \"far.inc\"\nnop\n"
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "far.inc"), []byte("nop # ASSERT $rax == 5\n"), 0o600))
 	for name, text := range map[string]string{
-		".ayra.json":   `{"include_paths": ["inc"]}`,
+		".ayra.json":   `{"include_paths": ["inc"], "extra_asm_flags": ["-Itarget", "-I` + outside + `"]}`,
 		"src/main.s":   main,
 		"lib/mid.inc":  ".include \"who.inc\"\n",
 		"lib/who.inc":  "nop # ASSERT $rax == 1\n",
 		"src/who.inc":  "nop # ASSERT $rax == 2\n",
 		"inc/only.inc": "nop # ASSERT $rax == 3\n",
+		// The Files tab shows neither the folder nor the kind of file.
+		"target/gen.txt": "nop # ASSERT $rax == 4\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -854,7 +858,8 @@ func TestAnnotationsInFilesFoundAsTheBuildFindsThem(t *testing.T) {
 	ctrl.OpenFolder(root)
 	waitUntil(t, 2*time.Second, "folder open", func() bool { return ctrl.Snapshot().FileTree != nil })
 	require.NoError(t, ctrl.OpenFile("src/main.s"))
-	ctrl.StartDebug(main, activeTab(ctrl))
+	// Unsaved text is staged, which the fake backend reads back.
+	ctrl.StartDebug(main+"nop\n", activeTab(ctrl))
 	waitUntil(t, 2*time.Second, "annotations sent", func() bool {
 		_, n := dbg.lastBreakpoints()
 		return n > 0
@@ -866,5 +871,7 @@ func TestAnnotationsInFilesFoundAsTheBuildFindsThem(t *testing.T) {
 	assert.ElementsMatch(t, []debug.Breakpoint{
 		{File: filepath.Join(real, "src", "who.inc"), Line: 1, Condition: "!($rax == 2)"},
 		{File: filepath.Join(real, "inc", "only.inc"), Line: 1, Condition: "!($rax == 3)"},
+		{File: filepath.Join(real, "target", "gen.txt"), Line: 1, Condition: "!($rax == 4)"},
+		{File: filepath.Join(outside, "far.inc"), Line: 1, Condition: "!($rax == 5)"},
 	}, built)
 }

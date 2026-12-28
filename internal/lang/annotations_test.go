@@ -83,22 +83,28 @@ func TestNextCodeLine(t *testing.T) {
 	assert.Equal(t, 8, NextCodeLine("a.s", gas, "gas", 1))
 }
 
+// includedIn is IncludedSources with files for the disk.
+func includedIn(files map[string]string, docID string, dirs ...string) []IncludedSource {
+	isFile := func(p string) bool { _, ok := files[p]; return ok }
+	return IncludedSources(docID, files[docID], "nasm", dirs, isFile, func(p string) string { return files[p] })
+}
+
 func TestIncludedSourcesVisitsEachFileOnce(t *testing.T) {
-	idx := BuildWorkspaceIndex(map[string]string{
+	files := map[string]string{
 		"src/main.asm": "%include \"a.inc\"\n%include \"b.inc\"\n%include \"missing.inc\"\n",
 		"src/a.inc":    "%include \"b.inc\"\n%include \"main.asm\"\n",
 		"src/b.inc":    "%include \"a.inc\"\n; ASSERT 1\n",
 		"other.inc":    "; ASSERT 2\n",
-	}, nil, "nasm")
+	}
 	assert.Equal(t, []IncludedSource{
 		{DocID: "src/a.inc", Text: "%include \"b.inc\"\n%include \"main.asm\"\n"},
 		{DocID: "src/b.inc", Text: "%include \"a.inc\"\n; ASSERT 1\n"},
-	}, idx.IncludedSources("src/main.asm", nil))
+	}, includedIn(files, "src/main.asm"))
 }
 
 func TestIncludedSourcesSearchesAsTheBuildDoes(t *testing.T) {
 	const main = "%include \"lib/mid.inc\"\n%include \"only.inc\"\n%include \"both.inc\"\n"
-	idx := BuildWorkspaceIndex(map[string]string{
+	files := map[string]string{
 		"src/main.asm": main,
 		// No assembler searches the folder of the including file.
 		"lib/mid.inc":    "%include \"who.inc\"\n%include \"beside.inc\"\n",
@@ -108,10 +114,10 @@ func TestIncludedSourcesSearchesAsTheBuildDoes(t *testing.T) {
 		"inc/only.inc":   "; through include_paths\n",
 		"both.inc":       "; root\n",
 		"inc/both.inc":   "; include_paths\n",
-	}, nil, "nasm")
+	}
 
 	var got []string
-	for _, inc := range idx.IncludedSources("src/main.asm", []string{"inc"}) {
+	for _, inc := range includedIn(files, "src/main.asm", "inc") {
 		got = append(got, inc.DocID)
 	}
 	assert.Equal(t, []string{"lib/mid.inc", "src/who.inc", "inc/only.inc", "both.inc"}, got)

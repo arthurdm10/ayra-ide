@@ -36,13 +36,13 @@ func loadListing(plan buildPlan, br *toolchain.BuildResult) *builtListing {
 	}
 	text := plan.Req.Source
 	if text == "" {
-		b, err := readCapped(plan.Req.SourcePath)
+		b, err := readCapped(plan.Req.SourcePath, maxListingBytes)
 		if err != nil {
 			return nil
 		}
 		text = string(b)
 	}
-	lst, err := readCapped(br.ListingPath)
+	lst, err := readCapped(br.ListingPath, maxListingBytes)
 	if err != nil {
 		return nil
 	}
@@ -53,10 +53,11 @@ func loadListing(plan buildPlan, br *toolchain.BuildResult) *builtListing {
 	return &builtListing{docID: plan.DocID, text: text, lines: lines}
 }
 
-func readCapped(path string) ([]byte, error) {
+// readCapped reads the file at path, or fails when it is larger than limit.
+func readCapped(path string, limit int) ([]byte, error) {
 	if st, err := os.Stat(path); err != nil {
 		return nil, err
-	} else if st.Size() > maxListingBytes {
+	} else if st.Size() > int64(limit) {
 		return nil, os.ErrInvalid
 	}
 	return os.ReadFile(path)

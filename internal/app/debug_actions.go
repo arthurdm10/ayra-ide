@@ -233,7 +233,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			_ = br.Cleanup()
 			return
 		}
-		idx := c.reportBuild(plan, br, nil, "")
+		c.reportBuild(plan, br, nil, "")
 		// GDB reports resolved paths; resolve root once so stops map back.
 		root := plan.WorkDir
 		if root != "" {
@@ -243,8 +243,8 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		}
 		var ann sessionAnnotations
 		if annotate {
-			ann = compileAnnotations(builtSourceText(req.Source, br.SourcePath), br.SourcePath, string(plan.Assembler),
-				includedSources(idx, plan.DocID, root, req.IncludePaths)...)
+			src := builtSourceText(req.Source, br.SourcePath)
+			ann = compileAnnotations(src, br.SourcePath, string(plan.Assembler), includedSources(plan, src, root)...)
 			c.AppendLog(ann.problems...)
 		}
 
