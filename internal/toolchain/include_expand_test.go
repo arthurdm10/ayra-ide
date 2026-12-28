@@ -85,9 +85,24 @@ func TestExpandIncludes(t *testing.T) {
 			want:  "# 1 \"DIR/main.s\"\nnop\n.include \"none.s\"\n# 3 \"DIR/main.s\"\nret\n",
 		},
 		{
-			name:  "cycle",
-			files: map[string]string{"main.s": ".include \"a.s\"\n", "a.s": ".include \"main.s\"\ncld\n"},
-			want:  "# 1 \"DIR/main.s\"\n# 1 \"DIR/a.s\"\n.include \"main.s\"\n# 2 \"DIR/a.s\"\ncld\n# 2 \"DIR/main.s\"\n",
+			name:  "guarded cycle",
+			files: map[string]string{"main.s": ".ifndef G\n.include \"a.s\"\n.endif\n", "a.s": ".include \"main.s\"\ncld\n"},
+			want:  "# 1 \"DIR/main.s\"\n.ifndef G\n# 1 \"DIR/a.s\"\n.include \"main.s\"\n# 2 \"DIR/a.s\"\ncld\n# 3 \"DIR/main.s\"\n.endif\n",
+		},
+		{
+			name:  "cycle after .end",
+			files: map[string]string{"main.s": "nop\n.end\n.include \"main.s\"\n"},
+			want:  "# 1 \"DIR/main.s\"\nnop\n.end\n.include \"main.s\"\n# 4 \"DIR/main.s\"\n",
+		},
+		{
+			name:  "after labels",
+			files: map[string]string{"main.s": "nop\n1: l: .include \"a.s\"\nret\n", "a.s": "cld\n"},
+			want:  "# 1 \"DIR/main.s\"\nnop\n1: l: \n# 1 \"DIR/a.s\"\ncld\n# 3 \"DIR/main.s\"\nret\n",
+		},
+		{
+			name:  "missing file after a label",
+			files: map[string]string{"main.s": "l: .include \"none.s\"\n"},
+			want:  "# 1 \"DIR/main.s\"\nl: .include \"none.s\"\n# 2 \"DIR/main.s\"\n",
 		},
 		{
 			name:  "followed by a statement",
@@ -211,7 +226,7 @@ func TestExpandIncludesUnquotablePath(t *testing.T) {
 }
 
 // TestExpandIncludesSymlinkCycle: a file is recognised by identity, so a cycle
-// spelled through a directory link ends too.
+// spelled through a directory link is found too.
 func TestExpandIncludesSymlinkCycle(t *testing.T) {
 	dir := t.TempDir()
 	src := ".include \"self/main.s\"\n"
@@ -219,9 +234,12 @@ func TestExpandIncludesSymlinkCycle(t *testing.T) {
 	if err := os.Symlink(".", filepath.Join(dir, "self")); err != nil {
 		t.Skip(err)
 	}
-	got, _, err := expandIncludes(filepath.Join(dir, "main.s"), src, []string{dir})
-	require.NoError(t, err, "got %q", got)
-	require.Equal(t, 1, strings.Count(got, ".include"), "got %q", got)
+	main := filepath.Join(dir, "main.s")
+	_, _, err := expandIncludes(main, src, []string{dir})
+	require.EqualError(t, err, main+":1: error: endless include: \"self/main.s\" is still being read here, and no .if stops it")
+	d, ok := ParseDiagnostic(err.Error())
+	require.True(t, ok)
+	assert.Equal(t, main, d.File)
 }
 
 func TestExpandIncludesLimit(t *testing.T) {
