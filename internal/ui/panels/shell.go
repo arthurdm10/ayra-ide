@@ -71,6 +71,7 @@ type Shell struct {
 	themeImport  themeImportDialog // drawn over Settings, which can open it
 	palette      *CommandPalette
 	bpDialog     *BreakpointDialog
+	explain      *ExplainDialog
 	// paletteChosen is the command picked in the palette, run at the start of
 	// the next frame when the background is no longer disabled.
 	paletteChosen app.CommandID
@@ -401,6 +402,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		settings:     NewSettingsModal(),
 		palette:      NewCommandPalette(),
 		bpDialog:     NewBreakpointDialog(),
+		explain:      NewExplainDialog(),
 		regCols:      newRegColumns(),
 		regEditIdx:   -1,
 		simdEditLane: -1,
@@ -523,6 +525,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.bpGutter.SetActiveLine(snap.ActiveLine)
 
 	s.dropLatePaste(gtx)
+
+	// Closed, or behind another question: it starts on its default button again.
+	if s.explain.shown != nil && (snap.Explain == nil || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.explorerPromptOpen()) {
+		s.explain = NewExplainDialog()
+		s.focusEditor = true // once no dialog is left
+	}
 
 	wasModalOpen := s.modalOpen(snap)
 	if s.focusEditor && !wasModalOpen {
@@ -745,6 +753,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 				}
 				return dims
 			}
+			if snap.Explain != nil {
+				dims, answer := s.explain.Layout(gtx, s.th, s.ctrl, snap.Explain)
+				s.copyText(gtx, "explanation", answer)
+				return dims
+			}
 			if id, ok := s.palette.Layout(gtx, s.th, s.keymap); ok {
 				// Run it next frame, once the editor is enabled and can take focus.
 				s.palette.Close()
@@ -758,7 +771,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 
 // modalOpen reports whether a dialog is over the window.
 func (s *Shell) modalOpen(snap app.StateSnapshot) bool {
-	return s.settings.Open() || s.themeImport.IsOpen() || snap.Unsaved != nil || snap.BinaryConfirm != "" || s.explorerPromptOpen() || s.palette.IsOpen() || s.bpDialog.IsOpen()
+	return s.settings.Open() || s.themeImport.IsOpen() || snap.Unsaved != nil || snap.BinaryConfirm != "" || snap.Explain != nil || s.explorerPromptOpen() || s.palette.IsOpen() || s.bpDialog.IsOpen()
 }
 
 func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
@@ -948,6 +961,15 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 		if s.explorerPromptOpen() {
 			if ke.Name == key.NameEscape {
 				s.explorer.ClosePrompt()
+			}
+			continue
+		}
+		if snap.Explain != nil {
+			if ke.Name == key.NameEscape {
+				s.ctrl.CloseExplain()
+				s.closedModal(gtx)
+				snap = s.ctrl.Snapshot()
+				changed = true
 			}
 			continue
 		}
@@ -1411,6 +1433,10 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		caret, _ := s.editor.Selection()
 		s.ctrl.FindReferences(s.loadedTabID, caret)
 		s.activeConsoleTab = consoleTabRefs
+		return true
+	case app.CmdExplain:
+		start, end := s.editor.Selection()
+		s.ctrl.PrepareExplain(s.loadedTabID, min(start, end), max(start, end))
 		return true
 	case app.CmdFind:
 		seed := singleLineSelection(s.editor)

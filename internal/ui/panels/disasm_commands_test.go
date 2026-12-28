@@ -32,7 +32,7 @@ func (ts *testShell) lastLog() string {
 
 var sourceOnly = []app.CommandID{
 	app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdTraceLine, app.CmdReplace,
-	app.CmdRenameSymbol, app.CmdUndoRename, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences,
+	app.CmdRenameSymbol, app.CmdUndoRename, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences, app.CmdExplain,
 }
 
 func TestDisasmFrontNeverTouchesSource(t *testing.T) {
