@@ -167,6 +167,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The stop history and coverage marks of a file, and its machine-code bytes, follow it when it or its folder is renamed or moved.
 - The control-flow graph recognizes an exit system call when an instruction that only reads `eax`, such as `cmp`, comes after its number is set.
 - A malformed program file with a compressed or oversized section name table can no longer make the debugger use unbounded memory; it is debugged without symbols.
+- `Interrupt` now stops a program resumed from the GDB console, for example with `continue` or `stepi 100`. In an rr replay with rr 5.9.0, a counted `stepi` still ignores it.
 - In an rr replay, the GDB console now refuses commands that would silently do nothing, break reverse stepping or end the session.
 - `stepi` and `nexti` typed in the GDB console no longer leave the trap flag set after stepping `pushf`, `popf` or `iretq`.
 - A crash in an rr replay now shows the fault address when the instruction and registers determine it.

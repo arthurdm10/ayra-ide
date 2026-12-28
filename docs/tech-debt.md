@@ -104,8 +104,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `replayRefusal` in `internal/debug/replay.go`.
 - **What was done:** in a replay the console refuses assignments to the program, `$_siginfo`, `jump`, `return`, and forward commands at the end of the recording.
-- **Ceiling:** aliases, sourced scripts, `thread apply`, `eval` and `set exec-direction reverse` get past it. A counted `stepi N` or `continue N` can still run off the end and end the session. Rare harmless spellings, such as `set listsize = 20`, are refused.
-- **Upgrade path:** step counted commands one at a time in the engine.
+- **Ceiling:** aliases, sourced scripts, `thread apply`, `eval` and `set exec-direction reverse` get past it. With rr 5.9.0 and GDB 16.3, `Interrupt` does not stop a counted `stepi N`; with rr 5.10.0 and GDB 18.1 it does. `Interrupt` is untested after a typed `run` or `starti`, which still run in GDB's foreground. Rare harmless spellings, such as `set listsize = 20`, are refused.
+- **Upgrade path:** step counted commands one at a time in the engine, where an interrupt can end the loop.
 
 ## Restarting a replay records a new run
 
