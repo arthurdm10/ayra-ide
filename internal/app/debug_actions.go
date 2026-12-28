@@ -206,8 +206,13 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				root = r
 			}
 		}
+		// Taken before the build, so that a later change is noticed next time.
+		var now recordedRun
+		if replay {
+			now = newRecordedRun(prevBuild, plan, req.SourcePath, root)
+		}
 		reuse := opts.again && prevBuild != nil && recorded.br == prevBuild &&
-			reflect.DeepEqual(recorded, newRecordedRun(prevBuild, plan, req.SourcePath, root))
+			!now.unsure && reflect.DeepEqual(recorded, now)
 		if prevBuild != nil && !reuse {
 			_ = prevBuild.Cleanup()
 		}
@@ -255,7 +260,8 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			c.reportBuild(plan, br, nil, "")
 		}
 		if replay {
-			recorded = newRecordedRun(br, plan, br.SourcePath, root)
+			now.br = br
+			recorded = now
 		}
 		var ann sessionAnnotations
 		if annotate {

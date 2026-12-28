@@ -47,7 +47,7 @@ func RelocateIncludes(files map[string]string, includeDirs, flagDirs []string, a
 	all := make(map[string]bool, len(files)) // the sources with a directive
 	for id, src := range files {
 		r.includes[id] = ExtractIncludes(id, src, assembler)
-		r.incbins[id] = extractIncbins(id, src, assembler)
+		r.incbins[id] = ExtractIncbins(id, src, assembler)
 		if len(r.includes[id])+len(r.incbins[id]) > 0 {
 			all[id] = true
 		}
@@ -228,9 +228,9 @@ var (
 	nasmIncbin = regexp.MustCompile("(?i)^\\s*(?:[^\\s:\"'`]+(?:\\s*:\\s*|\\s+))?incbin\\s*(?:\"([^\"]+)\"|'([^']+)'|`([^`\\\\]+)`)")
 )
 
-// extractIncbins is ExtractIncludes for `.incbin` and `incbin`. Their files are
+// ExtractIncbins is ExtractIncludes for `.incbin` and `incbin`. Their files are
 // not sources, so the symbol index must not get them.
-func extractIncbins(docID, src, assembler string) []IncludeRef {
+func ExtractIncbins(docID, src, assembler string) []IncludeRef {
 	rules := dialectOf(assembler, docID)
 	var res []*regexp.Regexp
 	if rules != dialectNASM {
@@ -266,6 +266,77 @@ func extractIncbins(docID, src, assembler string) []IncludeRef {
 	return refs
 }
 
+// The start of an include or incbin directive, after any labels.
+var (
+	gasFileDirective  = regexp.MustCompile(`(?i)(?:^|[\s:])\.(?:include|incbin)\b`)
+	nasmFileDirective = regexp.MustCompile(`(?i)(?:^|[\s:])(?:%include|incbin)\b`)
+)
+
+// UnnamedDirective is an include or incbin directive whose file cannot be told
+// from its text.
+type UnnamedDirective struct {
+	Line int    // 1-based
+	Text string // the statement, trimmed
+}
+
+// UnnamedDirectives returns the include and incbin directives of src that
+// ExtractIncludes and ExtractIncbins get no file name from: the name is built by
+// a macro, or written with a '\' escape, or the directive is in a form they do
+// not read, such as `times 2 incbin`.
+func UnnamedDirectives(docID, src, assembler string) []UnnamedDirective {
+	rules := dialectOf(assembler, docID)
+	var res []*regexp.Regexp
+	if rules != dialectNASM {
+		res = append(res, gasFileDirective)
+	}
+	if rules != dialectGAS {
+		res = append(res, nasmFileDirective)
+	}
+	named := slices.Concat(ExtractIncludes(docID, src, assembler), ExtractIncbins(docID, src, assembler))
+	// Escapes are part of a GAS name, not of a NASM "..." one.
+	named = slices.DeleteFunc(named, func(ref IncludeRef) bool {
+		return rules != dialectNASM && strings.Contains(ref.Target, `\`)
+	})
+	var out []UnnamedDirective
+	for ln, st := range statements(rules, src) {
+		if !slices.ContainsFunc(res, func(re *regexp.Regexp) bool { return outsideLiteral(rules, re, st.code) }) {
+			continue
+		}
+		from := ln.start + st.col
+		to := from + utf8.RuneCountInString(st.code)
+		if !slices.ContainsFunc(named, func(ref IncludeRef) bool { return ref.Start >= from && ref.Start < to }) {
+			line, _, _ := ln.at(st.col + utf8.RuneCountInString(st.code) - utf8.RuneCountInString(strings.TrimLeft(st.code, " \t\r\n")))
+			out = append(out, UnnamedDirective{Line: line, Text: strings.TrimSpace(st.code)})
+		}
+	}
+	return out
+}
+
+// outsideLiteral reports whether re matches code outside its literals.
+func outsideLiteral(rules dialect, re *regexp.Regexp, code string) bool {
+	for _, m := range re.FindAllStringIndex(code, -1) {
+		q := quoteScanner{rules: rules}
+		// The match starts with the character before the directive.
+		for _, r := range code[:m[0]] {
+			q.quoted(r)
+		}
+		if q.quote == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// SearchPaths returns every workspace path at which the build of main looks for
+// target, the preferred one first. A missing file can appear there later.
+func SearchPaths(main string, includeDirs []string, target string) []string {
+	dirs := buildSearchDirs(main, includeDirs)
+	for i, dir := range dirs {
+		dirs[i] = path.Join(dir, target)
+	}
+	return dirs
+}
+
 // buildSearchDirs returns the workspace folders in which the build of main looks
 // for every included file, in order: the folder of main, the root and
 // includeDirs. No assembler looks in the folder of the including file.
@@ -292,7 +363,7 @@ func findInclude(exists func(string) bool, dirs []string, target string) (string
 // replaced. assembler decides how src is read, as in ExtractIncludes.
 func RewriteIncludes(docID, src, assembler string, targets map[string]string) (string, int) {
 	var edits []textEdit
-	for _, inc := range slices.Concat(ExtractIncludes(docID, src, assembler), extractIncbins(docID, src, assembler)) {
+	for _, inc := range slices.Concat(ExtractIncludes(docID, src, assembler), ExtractIncbins(docID, src, assembler)) {
 		if to := targets[inc.Target]; to != "" {
 			edits = append(edits, textEdit{inc.Start, inc.End, to})
 		}

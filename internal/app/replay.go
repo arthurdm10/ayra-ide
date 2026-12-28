@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -24,13 +25,72 @@ type recordedRun struct {
 	br       *toolchain.BuildResult
 	plan     buildPlan // Req.Source is the text that was built, also for a file on disk
 	included []lang.IncludedSource
+	// incbins stamps the files incbin lines can take in, by path. A write that
+	// keeps the size and restores the modification time goes unnoticed.
+	incbins map[string]fileStamp
+	// unsure is set when a file the build reads cannot be told, so that the
+	// recording is not used again.
+	unsure bool
 }
 
 // newRecordedRun describes a run of plan, whose main source is read from path
-// when plan holds no text. root is the resolved source root.
+// when plan holds no text. root is the resolved source root. Call it before the
+// build, so that a file changed during the build or the recording counts as
+// changed, and off the frame loop.
 func newRecordedRun(br *toolchain.BuildResult, plan buildPlan, path, root string) recordedRun {
 	plan.Req.Source = builtSourceText(plan.Req.Source, path)
-	return recordedRun{br: br, plan: plan, included: readIncludes(plan, plan.Req.Source, root)}
+	run := recordedRun{br: br, plan: plan, included: readIncludes(plan, plan.Req.Source, root)}
+	run.stampIncbins(root)
+	return run
+}
+
+// stampIncbins fills incbins from the lines of the built source and of every
+// included one, looked up as the build does.
+func (r *recordedRun) stampIncbins(root string) {
+	assembler := string(r.plan.Assembler)
+	var dirs []string
+	if root != "" {
+		dirs = slices.Concat(r.plan.Req.IncludePaths, flagIncludeDirs(r.plan.Assembler, r.plan.Req.ExtraAsm, root))
+	}
+	r.incbins = make(map[string]fileStamp)
+	stamp := func(file string) bool {
+		st, err := os.Stat(file)
+		if err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+		r.incbins[file] = fileStamp{st.Size(), st.ModTime().UnixNano()}
+		return true
+	}
+	scan := func(id, text string) {
+		if len(lang.UnnamedDirectives(id, text, assembler)) > 0 {
+			r.unsure = true
+		}
+		// What an included file holds is not followed out of the workspace.
+		for _, ref := range lang.ExtractIncludes(id, text, assembler) {
+			r.unsure = r.unsure || filepath.IsAbs(ref.Target)
+		}
+		for _, ref := range lang.ExtractIncbins(id, text, assembler) {
+			found := false
+			switch {
+			case filepath.IsAbs(ref.Target):
+				found = stamp(ref.Target)
+			case root != "":
+				for _, p := range lang.SearchPaths(r.plan.DocID, dirs, ref.Target) {
+					found = stamp(filepath.Join(root, filepath.FromSlash(p))) || found
+				}
+			}
+			r.unsure = r.unsure || !found
+		}
+	}
+	scan(r.plan.DocID, r.plan.Req.Source)
+	for _, inc := range r.included {
+		// Empty text of a file that is not: past what readIncludes reads.
+		if inc.Text == "" {
+			st, err := os.Stat(filepath.Join(root, filepath.FromSlash(inc.DocID)))
+			r.unsure = r.unsure || err != nil || st.Size() > 0
+		}
+		scan(inc.DocID, inc.Text)
+	}
 }
 
 // recordRun records one run of br's program into its build directory and
