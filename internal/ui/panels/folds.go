@@ -126,6 +126,13 @@ func (s *Shell) restoreFolds() {
 // syncFolds acts on clicked arrows and labels, follows focus mode and saves what
 // changed. It runs before the editor is laid out.
 func (s *Shell) syncFolds(gtx layout.Context, snap app.StateSnapshot) {
+	s.applyFoldClicks(gtx)
+	s.syncFocusMode(snap)
+	s.saveFolds()
+}
+
+// applyFoldClicks folds or unfolds what was clicked in the loaded tab.
+func (s *Shell) applyFoldClicks(gtx layout.Context) {
 	g := s.folds.gutter
 	if g.clicked > 0 {
 		s.toggleFold(g.clicked)
@@ -145,8 +152,6 @@ func (s *Shell) syncFolds(gtx layout.Context, snap app.StateSnapshot) {
 			}
 		}
 	}
-	s.syncFocusMode(snap)
-	s.saveFolds()
 }
 
 // toggleFold folds or unfolds the region that starts on the 1-based line.

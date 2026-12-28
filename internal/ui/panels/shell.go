@@ -85,7 +85,9 @@ type Shell struct {
 	loadedTabID       string
 	// holdTab keeps the painted tab in the editor, so that the input queued at
 	// it is not applied to a tab that was switched to since.
-	holdTab       bool
+	holdTab bool
+	// pasteTab is the tab that asked for the clipboard text still on its way.
+	pasteTab      string
 	diagVersion   uint64
 	revealSeq     uint64
 	followed      pausedLine
@@ -452,6 +454,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.applyKeymap(snap.Config.KeymapPreset, snap.Config.Keybindings)
 
 	s.applyEditorStyle(snap.Config)
+	s.bindPaste()
 	s.findBar = newFindBar()
 	dc := &completion.DefaultCompletion{Editor: ed}
 	ed.WithOptions(gvcode.WithAutoCompletion(dc))
@@ -469,6 +472,29 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.rehighlight()
 	s.restoreFolds()
 	return s
+}
+
+// bindPaste ties a paste to the tab that asked for it: the clipboard text
+// arrives a frame after Ctrl+V, and another tab can be loaded by then. It
+// replaces gvcode's own Ctrl+V command, which keeps no note of the asker.
+func (s *Shell) bindPaste() {
+	s.editor.RegisterCommand(s, key.Filter{Name: "V", Required: key.ModShortcut},
+		func(gtx layout.Context, _ key.Event) gvcode.EditorEvent {
+			if s.editor.Mode() != gvcode.ModeReadOnly {
+				s.pasteTab = s.loadedTabID
+				gtx.Execute(clipboard.ReadCmd{Tag: s.editor})
+			}
+			return nil
+		})
+	s.editor.WithOptions(gvcode.AddBeforePasteHook(func(text string) string {
+		asked := s.pasteTab
+		s.pasteTab = ""
+		if asked != "" && asked != s.loadedTabID {
+			s.ctrl.AppendLog("[ui] paste into " + asked + " was not applied: another tab is shown")
+			return "" // gvcode inserts nothing and keeps the selection
+		}
+		return text
+	}))
 }
 
 // Close releases background resources owned by Shell, canceling any in-flight
@@ -621,6 +647,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
+	s.drainPaintedInput(bgGtx, snap.Assembler)
 	// The queued input is applied: the new tab can be loaded and painted.
 	s.holdTab = false
 	if snap.ActiveTabID != s.loadedTabID {
@@ -762,6 +789,30 @@ func (s *Shell) refreshState() (app.StateSnapshot, *uitheme.ResolvedTheme) {
 	s.syncLiveSelection(snap)
 	s.syncMainTab(snap)
 	return snap, s.th
+}
+
+// applyFindEdit stores a replacement the find bar made in the loaded tab.
+func (s *Shell) applyFindEdit(gtx layout.Context, asm toolchain.Kind) {
+	s.ctrl.UpdateTabContent(s.loadedTabID, s.editor.Text())
+	s.refreshSyntaxFlavor(asm)
+	s.rehighlight()
+	s.findBar.Refresh(s.editor.Text())
+	s.applyFindDecorations()
+	gtx.Execute(op.InvalidateCmd{})
+}
+
+// drainPaintedInput acts on the input for the find bar, the gutters and the fold
+// arrows before anything can load another tab. Layout reads them too late: the
+// tab strip, laid out first, may have loaded one by then.
+func (s *Shell) drainPaintedInput(gtx layout.Context, asm toolchain.Kind) {
+	s.findBar.Update(gtx, s.editor, func() { s.applyFindEdit(gtx, asm) })
+	// gvcode hit-tests these clicks against the gutter it painted last.
+	for gutters := s.editor.GutterManager(); ; {
+		if _, ok := gutters.Update(gtx); !ok {
+			break
+		}
+	}
+	s.applyFoldClicks(gtx)
 }
 
 func (s *Shell) applyFindDecorations() {
