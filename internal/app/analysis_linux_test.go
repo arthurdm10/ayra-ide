@@ -850,3 +850,16 @@ func TestContinuedWindowDoesNotOutliveFile(t *testing.T) {
 	ctrl.ToggleBinaryBreakpoint(mid)
 	require.Empty(t, ctrl.Snapshot().BinaryBreakpoints, "mid-instruction breakpoint accepted")
 }
+
+// A branch to the address is not a use of the data there.
+func TestGotoRefSkipsBranches(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	a := openAndWait(t, ctrl, assemble(t, "_start:\n\tcall f\n\tlea rax, [rip+f]\nf:\n\tret\n", true))
+	f, ok := a.Info.Lookup("f")
+	require.True(t, ok)
+	require.NoError(t, ctrl.GotoRef(f.Addr))
+	a = ctrl.Snapshot().Analysis
+	require.True(t, strings.HasPrefix(a.Listing.Insns[a.Selected].Text, "lea"), "selected %q", a.Listing.Insns[a.Selected].Text)
+	require.EqualError(t, ctrl.GotoRef(f.Addr+1), "no direct reference found")
+}
