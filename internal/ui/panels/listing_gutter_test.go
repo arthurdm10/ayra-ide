@@ -83,6 +83,12 @@ func TestListingGutterPaintsOnlyVisibleLinesWithBytes(t *testing.T) {
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(1000, 100))}
 	g.Width(gtx, shaper, ctx.TextParams, 21)
+	// The gap before the bytes is where they are painted, not only room in the
+	// width.
+	digit := shapedWidth(shaper, ctx.TextParams, "0")
+	for _, row := range g.visibleRows(ctx) {
+		require.GreaterOrEqual(t, row.x, digit, "bytes painted against the line numbers")
+	}
 	dims := g.Layout(gtx, ctx)
 	require.Equal(t, image.Pt(1000, 100), dims.Size, "Layout size = %v, want the full constraint", dims.Size)
 }
@@ -192,5 +198,19 @@ func TestListingGutterOldMark(t *testing.T) {
 	for _, left := range []map[int][]byte{{1: {0x48, 0x89}}, {}} {
 		g.SetListing(true, left, 5, true)
 		require.Equal(t, width, g.Width(gtx, shaper, params, 2), "width with lines %v", left)
+	}
+}
+
+// Width runs on every frame: a column that does not change is not measured
+// again, shown or hidden.
+func TestListingGutterWidthAllocs(t *testing.T) {
+	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Collection()))
+	params := text.Parameters{Font: font.Font{Typeface: "Go Mono"}, PxPerEm: fixed.I(14)}
+	g := NewListingGutter()
+	g.SetListing(true, map[int][]byte{1: {0x48}}, 9, false)
+	for _, width := range []int{2000, 300} {
+		gtx := listingTestGtx(width, 1)
+		g.Width(gtx, shaper, params, 1)
+		require.Zero(t, testing.AllocsPerRun(10, func() { g.Width(gtx, shaper, params, 1) }), "width %d", width)
 	}
 }

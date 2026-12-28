@@ -268,16 +268,21 @@ func TestListingMarkedOldAfterEdit(t *testing.T) {
 	ctrl.UpdateTabContent("main.s", strings.Clone(built))
 	require.False(t, ctrl.Snapshot().ListingOld, "still old after the built text is back")
 
-	// An edit of an included file can change what every other file assembles to.
+	// An include is read from disk: its unsaved edit marks its own bytes only,
+	// and a build leaves the others unmarked. Saved, it marks every file.
 	require.NoError(t, ctrl.OpenFile("lib.inc"))
-	lib := ctrl.Snapshot().ActiveContent
 	require.False(t, ctrl.Snapshot().ListingOld, "an unedited include")
-	ctrl.UpdateTabContent("lib.inc", lib+"    nop\n")
+	ctrl.UpdateTabContent("lib.inc", ctrl.Snapshot().ActiveContent+"    nop\n")
 	require.True(t, ctrl.Snapshot().ListingOld, "not old in the edited include")
 	require.True(t, ctrl.SelectTab("main.s"))
-	require.True(t, ctrl.Snapshot().ListingOld, "main.s not old after an edit of its include")
-	ctrl.UpdateTabContent("lib.inc", lib)
-	require.False(t, ctrl.Snapshot().ListingOld, "still old after the include is restored")
+	require.False(t, ctrl.Snapshot().ListingOld, "main.s old for an edit no build would read")
+	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld, "old right after a build")
+
+	require.True(t, ctrl.SelectTab("lib.inc"))
+	require.True(t, ctrl.Snapshot().ListingOld, "the unsaved include shows the bytes of the saved one")
+	require.NoError(t, ctrl.SaveTab("lib.inc"))
+	require.True(t, ctrl.SelectTab("main.s"))
+	require.True(t, ctrl.Snapshot().ListingOld, "main.s not old after its include was saved")
 
 	ctrl.UpdateTabContent("main.s", built+"    nop\n")
 	snap = buildWithListing(t, ctrl, backend, root, mainListing)
@@ -302,6 +307,6 @@ func TestListingOldAllocs(t *testing.T) {
 	built := "a\nb\n"
 	l := &builtListing{docID: "main.s", text: built}
 	docs := []workspace.Document{{ID: "main.s", Content: strings.Clone(built) + "c"}}
-	require.True(t, l.old(docs))
-	require.Zero(t, testing.AllocsPerRun(10, func() { l.old(docs) }))
+	require.True(t, l.old("main.s", docs))
+	require.Zero(t, testing.AllocsPerRun(10, func() { l.old("main.s", docs) }))
 }

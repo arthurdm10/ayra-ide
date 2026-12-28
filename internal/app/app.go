@@ -153,8 +153,8 @@ type StateSnapshot struct {
 	// of the active document to the bytes the last build's assembler emitted,
 	// for the lines unchanged since; it is nil when the toggle is off or the
 	// document was not built. ListingBytes is the most bytes a built line of the
-	// document has, whatever was edited since. ListingOld means a text of the
-	// build has changed, so the next build can give other bytes.
+	// document has, whatever was edited since. ListingOld means a text has
+	// changed since the build, so the next build can give other bytes.
 	ShowListing  bool
 	Listing      map[int][]byte
 	ListingBytes int
@@ -536,7 +536,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 	var listingOld bool
 	if c.cfg.Editor.ShowMachineCode { // comparing the text costs time on every edit
 		if listing = c.listing.linesOf(activeID, activeContent); listing != nil {
-			listingBytes, listingOld = c.listing.moved.longest, c.listing.old(docs)
+			listingBytes, listingOld = c.listing.moved.longest, c.listing.old(activeID, docs)
 		}
 	}
 	activeLine := 0

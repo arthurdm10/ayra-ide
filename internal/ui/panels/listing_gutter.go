@@ -41,17 +41,28 @@ type ListingGutter struct {
 	lines   map[int][]byte // 1-based line -> bytes; read-only, shared with the snapshot
 	longest int            // most bytes on a built line, so edits leave the width alone
 	old     bool           // the text changed since the build
-	pane    int            // the editor's width Width last fitted the column to
 	bytes   int            // bytes shown per line; 0 hides the column
 	x       int            // where a row starts in the column, in px
+	width   unit.Dp        // of the column, for fitted
+	fitted  listingFit     // what bytes, x and width were worked out for
 	buf     []byte
 	rows    []listingRow
 }
 
-// listingRow is one visible line that has bytes: its top Y in the viewport.
+// listingFit is everything the width of the column depends on.
+type listingFit struct {
+	shaper           *text.Shaper
+	font             font.Font
+	pxPerEm          fixed.Int26_6
+	pxPerDp          float32
+	pane, mostOnLine int
+}
+
+// listingRow is one visible line that has bytes: where they are painted in the
+// column, at the top of the line.
 type listingRow struct {
-	y int
-	b []byte
+	x, y int
+	b    []byte
 }
 
 var _ gutter.GutterProvider = (*ListingGutter)(nil)
@@ -63,6 +74,7 @@ type lineNumberGutter struct {
 	*providers.LineNumberProvider
 	font    font.Font
 	pxPerEm fixed.Int26_6
+	pxPerDp float32
 }
 
 func newLineNumberGutter() *lineNumberGutter {
@@ -70,9 +82,9 @@ func newLineNumberGutter() *lineNumberGutter {
 }
 
 func (g *lineNumberGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, lineCount int) unit.Dp {
-	if g.font != params.Font || g.pxPerEm != params.PxPerEm {
+	if g.font != params.Font || g.pxPerEm != params.PxPerEm || g.pxPerDp != gtx.Metric.PxPerDp {
 		g.LineNumberProvider = providers.NewLineNumberProviderWithMinDigits(3)
-		g.font, g.pxPerEm = params.Font, params.PxPerEm
+		g.font, g.pxPerEm, g.pxPerDp = params.Font, params.PxPerEm, gtx.Metric.PxPerDp
 	}
 	return g.LineNumberProvider.Width(gtx, shaper, params, lineCount)
 }
@@ -99,14 +111,24 @@ func (g *ListingGutter) visible() bool { return g.show && g.lines != nil && g.lo
 // or is too narrow to be of use. gtx.Constraints.Max.X is the width of the
 // whole editor, which the column does not change, so it cannot flicker.
 func (g *ListingGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, _ int) unit.Dp {
-	g.bytes = 0
 	if !g.visible() {
+		g.bytes, g.fitted = 0, listingFit{}
 		return 0
 	}
-	params = listingParams(params)
-	g.pane = gtx.Constraints.Max.X
+	fit := listingFit{shaper, params.Font, params.PxPerEm, gtx.Metric.PxPerDp, gtx.Constraints.Max.X, g.longest}
+	if fit != g.fitted {
+		g.fitted = fit
+		g.fit(gtx, shaper, listingParams(params))
+	}
+	return g.width
+}
+
+// fit sets how many bytes of a line are shown, where, and in what width.
+func (g *ListingGutter) fit(gtx layout.Context, shaper *text.Shaper, params text.Parameters) {
+	g.bytes, g.width = 0, 0
+	pane := gtx.Constraints.Max.X
 	digit := g.textWidth(shaper, params, append(g.buf[:0], '0'))
-	budget := min(gtx.Constraints.Max.X/listingShare, gtx.Constraints.Max.X-listingReserve*digit)
+	budget := min(pane/listingShare, pane-listingReserve*digit)
 	pad := gtx.Dp(listingPadDp)
 	var sample [listingMaxBytes + 1]byte
 	longest := min(g.longest, len(sample))
@@ -115,11 +137,10 @@ func (g *ListingGutter) Width(gtx layout.Context, shaper *text.Shaper, params te
 		row := appendListingBytes(append(g.buf[:0], ' '), sample[:longest], n)
 		// One digit of space parts the bytes from the line numbers.
 		if w := digit + g.textWidth(shaper, params, row) + pad; w <= budget {
-			g.bytes, g.x = n, digit
-			return unit.Dp(float32(w) / gtx.Metric.PxPerDp)
+			g.bytes, g.x, g.width = n, digit, unit.Dp(float32(w)/gtx.Metric.PxPerDp)
+			return
 		}
 	}
-	return 0
 }
 
 // listingParams shapes a row on one line: the editor's own width, which the
@@ -173,7 +194,7 @@ func (g *ListingGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) lay
 		if len(glyphs) == 0 {
 			continue
 		}
-		offset := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(g.x+glyphs[0].X.Floor()), float32(row.y)))).Push(gtx.Ops)
+		offset := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(row.x+glyphs[0].X.Floor()), float32(row.y)))).Push(gtx.Ops)
 		outline := clip.Outline{Path: ctx.Shaper.Shape(glyphs)}.Op().Push(gtx.Ops)
 		material.Add(gtx.Ops)
 		paint.PaintOp{}.Add(gtx.Ops)
@@ -198,7 +219,7 @@ func (g *ListingGutter) visibleRows(ctx gutter.GutterContext) []listingRow {
 			break
 		}
 		if b, ok := g.lines[para.Index+1]; ok {
-			g.rows = append(g.rows, listingRow{y: para.StartY - ctx.Viewport.Min.Y, b: b})
+			g.rows = append(g.rows, listingRow{x: g.x, y: para.StartY - ctx.Viewport.Min.Y, b: b})
 		}
 	}
 	return g.rows

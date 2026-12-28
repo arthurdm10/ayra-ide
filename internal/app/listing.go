@@ -86,27 +86,29 @@ func (l *builtListing) linesOf(id, content string) map[int][]byte {
 	return m.lines
 }
 
-// old reports whether a tab holds a text of the build that differs from what
-// was built. An edit of a macro or a constant can change the bytes of any file,
-// so the answer is one for all of them. Each text is compared once, not on
-// every frame.
-func (l *builtListing) old(tabs []workspace.Document) bool {
+// old reports whether the bytes shown for document shown can differ from what
+// the next build gives: its text, or that of the built file, differs from what
+// was built, or another file of the build was changed and saved. An edit of a
+// macro or a constant can change the bytes of any file. Includes are read from
+// disk, so their unsaved edits change nothing elsewhere. Each text is compared
+// once, not on every frame.
+func (l *builtListing) old(shown string, tabs []workspace.Document) bool {
 	old := false
 	for i := range tabs {
-		id, content := tabs[i].ID, tabs[i].Content
-		text, _, ok := l.builtOf(id)
+		tab := &tabs[i]
+		text, _, ok := l.builtOf(tab.ID)
 		if !ok {
 			continue
 		}
-		s, ok := l.seen[id]
-		if !ok || s.content != content {
+		s, ok := l.seen[tab.ID]
+		if !ok || s.content != tab.Content {
 			if l.seen == nil {
 				l.seen = map[string]seenText{}
 			}
-			s = seenText{content: content, old: content != text}
-			l.seen[id] = s
+			s = seenText{content: tab.Content, old: tab.Content != text}
+			l.seen[tab.ID] = s
 		}
-		old = old || s.old
+		old = old || s.old && (tab.ID == shown || tab.ID == l.docID || !tab.Dirty)
 	}
 	return old
 }

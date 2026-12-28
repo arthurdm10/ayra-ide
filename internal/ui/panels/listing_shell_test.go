@@ -74,7 +74,7 @@ func TestShellListingLeavesTheSource(t *testing.T) {
 		if g.bytes == 0 {
 			return 0
 		}
-		return (g.pane - shell.editor.GutterWidth()) / g.x
+		return (g.fitted.pane - shell.editor.GutterWidth()) / g.x
 	}
 	for _, uiScale := range []float32{1, 1.25, 2, 2.5} {
 		ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.UIScale = uiScale })
@@ -82,7 +82,7 @@ func TestShellListingLeavesTheSource(t *testing.T) {
 			for _, width := range []int{1280, 1920, 2560, 3840} {
 				n := columns(width, desktop)
 				g := shell.lstGutter
-				t.Logf("ui %v desktop %v window %d: pane %d, %d bytes, gutter %d, source %d digits", uiScale, desktop, width, g.pane, g.bytes, shell.editor.GutterWidth(), n)
+				t.Logf("ui %v desktop %v window %d: pane %d, %d bytes, gutter %d, source %d digits", uiScale, desktop, width, g.fitted.pane, g.bytes, shell.editor.GutterWidth(), n)
 				if g.bytes > 0 {
 					require.GreaterOrEqual(t, n, 20, "source columns")
 				}
