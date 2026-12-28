@@ -185,6 +185,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Restart Debugging in a replay records again when a file taken in with `incbin` changed.
+- Renaming or moving a file updates include lines in sources beyond what the Files tab lists, and the Console names the lines it cannot update, such as absolute paths and names built by a macro.
 - Format Document could change the program by dropping a space character literal such as `x=' `, by rewriting a line end inside a string in a CRLF file, or by adding a final newline after a GAS string that spans lines.
 - At high zoom a short inspector keeps a whole register row: it shows one value column (click a heading to choose it) and, if needed, gives the room to the half that has the focus, until you drag the divider.
 - Arrow and page keys move in parts through a row taller than its panel instead of skipping what does not fit.

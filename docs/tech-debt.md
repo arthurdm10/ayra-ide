@@ -99,12 +99,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** aliases, user-defined commands, sourced scripts and `eval` get past it. With rr 5.9.0 and GDB 16.3, `Interrupt` does not stop a counted `stepi N`; with rr 5.10.0 and GDB 18.1 it does. Rare harmless spellings, such as `set listsize = 20`, are refused.
 - **Upgrade path:** step counted commands one at a time in the engine, where an interrupt can end the loop.
 
-## Restarting a replay misses a changed `incbin` file
+## A restarted replay can miss a changed input
 
-- **Where:** `newRecordedRun` in `internal/app/replay.go`.
-- **What was done:** restarting a live replay reuses its recording unless the source, an included source, the arguments, the assembler or the build settings changed.
-- **Ceiling:** a file taken in with `incbin` is not compared, so after a change to one the old recording is replayed. Found by reading the code, not tested. Stopping the session and choosing Record and Replay records again.
-- **Upgrade path:** compare the size and modification time of the files that `incbin` lines name.
+- **Where:** `stampIncbins` in `internal/app/replay.go`.
+- **What was done:** the files `incbin` lines name are compared by size and modification time. A name that cannot be read from the line, or an include by absolute path, records again on every restart.
+- **Ceiling:** a write that keeps the size and restores the modification time goes unnoticed. So does a directive whose keyword is itself built by a macro, and `incbin` lines in the bundled include files are not looked at.
+- **Upgrade path:** hash the contents, or take the list of files read from the assembler.
 
 ## Some replay crashes have no fault address
 
@@ -138,7 +138,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/lang/format.go` (`FormatSource`, `formatter.line`), `internal/lang/outline.go` (`codeScanner`).
 - **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on. Format Document formats such statements line by line, keeping comments and the `\` in place.
-- **Ceiling:** later lines of a joined statement keep their leading space and get only comma and comment spacing. A comment that goes on in the next line is not aligned. Lines that start in a string or a continued line comment, end in an open GAS string, or end in `\` and spaces are kept as written. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. `extractIncbins` gives the first line of a joined statement for a path on a later one; only its offsets are used.
+- **Ceiling:** later lines of a joined statement keep their leading space and get only comma and comment spacing. A comment that goes on in the next line is not aligned. Lines that start in a string or a continued line comment, end in an open GAS string, or end in `\` and spaces are kept as written. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it.
 - **Upgrade path:** none planned.
 
 ## Run Through This Line re-runs the program
@@ -305,10 +305,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## A move does not follow every include line
 
-- **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
-- **What was done:** when a file or folder moves, include and incbin lines are looked up as each main source that reaches them would, `-I` folders of `extra_asm_flags` included, and rewritten with one path that serves them all. Where there is none, the Console names the line. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs.
-- **Ceiling:** a source past the limits of the tree, an include by absolute path, an incbin path with a `\` escape or one built by a macro breaks the build without a message. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. The bundled `io64` files are not known to the search, so a file of the same name in a `-I` folder is taken for the one the build uses. A key typed in the very frame the lines are changed in can put the old line back.
-- **Upgrade path:** read the sources from disk without the limits of the tree.
+- **Where:** `internal/lang/relocate.go` (`RelocateIncludes`), `internal/app/include_moves.go`.
+- **What was done:** every assembly source under the folder and the open tabs is read, and lines are rewritten where one path serves every main source. The Console names the others, including absolute paths to a moved file and names that cannot be read from the line.
+- **Ceiling:** at most 64 MiB of source and 200,000 files and folders are read. Absolute and unreadable names are only reported, the latter after every move and the first ten one by one. A source reached only through an absolute or macro-built include counts as a main one, so its lines may be judged from the wrong folder, and a stray `.inc` file can cause a report. Included files without an assembly extension are not read. The bundled `io64` files are not known to the search, so a file of the same name in a `-I` folder is taken for the one the build uses. A key typed in the very frame the lines are changed in can put the old line back.
+- **Upgrade path:** take the include graph from the assembler.
 
 ## VS Code themes are only looked for in the usual folders
 
