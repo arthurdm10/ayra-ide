@@ -11,8 +11,11 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -55,119 +58,74 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		},
 		func(gtx layout.Context) layout.Dimensions {
+			m := op.Record(gtx.Ops)
+			part := gtx
+			part.Constraints.Min.Y = 0
+			flagsHeight := s.layoutFlagsSection(part, snap).Size.Y
+			flags := m.Stop()
+			m = op.Record(gtx.Ops)
+			part.Constraints.Max.Y = 1 << 20
+			bannersHeight := s.layoutBanners(part, snap).Size.Y
+			banners := m.Stop()
+
+			// With room to spare the flags and banners stand above the split.
+			// In a short column the banners take from the registers' half only,
+			// scrolling if need be, and in a shorter one the flags go with them.
+			line := gtx.Sp(s.th.Section(config.SectionMemory).LineHeight)
+			roomy := gtx.Constraints.Max.Y-flagsHeight-bannersHeight >= bannersRoomLines*line
+			flagsScroll := !roomy && gtx.Constraints.Max.Y-flagsHeight < flagsRoomLines*line
+
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				// RFLAGS section
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", "Decoded CPU Flags")
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutFlagsStrip(gtx, dbg.Flags, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// Branch Explainer banner (shown only when stopped on a conditional jump)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Branch == nil {
-						return layout.Dimensions{}
+					var dims layout.Dimensions
+					if !flagsScroll {
+						flags.Add(gtx.Ops)
+						dims.Size = image.Pt(gtx.Constraints.Max.X, flagsHeight)
 					}
-					return s.layoutBranchBanner(gtx, dbg.Branch)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Branch == nil {
-						return layout.Dimensions{}
+					if roomy {
+						off := op.Offset(image.Pt(0, dims.Size.Y)).Push(gtx.Ops)
+						banners.Add(gtx.Ops)
+						off.Pop()
+						dims.Size.Y += bannersHeight
 					}
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// Syscall banner (shown on syscall-entry / syscall-return stops)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Syscall == nil {
-						return layout.Dimensions{}
-					}
-					return s.layoutSyscallBanner(gtx, snap.LastSyscall, dbg.Syscall)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Syscall == nil {
-						return layout.Dimensions{}
-					}
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// Crash Explainer banner (shown on fatal signals)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Crash == nil {
-						return layout.Dimensions{}
-					}
-					return s.layoutCrashBanner(gtx, dbg.Crash)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if dbg.Crash == nil {
-						return layout.Dimensions{}
-					}
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// ABI banner (System V violations found at this stop)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutABIBanner(gtx, abiBannerViolations(snap))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(abiBannerViolations(snap)) == 0 {
-						return layout.Dimensions{}
-					}
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// History banner (shown while a past stop is inspected read-only)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
-						return layout.Dimensions{}
-					}
-					return s.layoutHistoryBanner(gtx, snap)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
-						return layout.Dimensions{}
-					}
-					return components.HDivider(gtx, p.Border)
-				}),
-
-				// Why-flag-changed banner (shown when the last forward instruction changed flags)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(dbg.FlagReasons) == 0 {
-						return layout.Dimensions{}
-					}
-					return s.layoutFlagReasonsBanner(gtx, dbg.FlagReasons)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(dbg.FlagReasons) == 0 {
-						return layout.Dimensions{}
-					}
-					return components.HDivider(gtx, p.Border)
+					return dims
 				}),
 
 				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
-							return s.panelFrame(gtx, panelRegisters, &s.regList, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.layoutRegistersHeader(gtx, snap)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return components.HDivider(gtx, p.Border)
-									}),
-									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutRegisters(gtx, dbg.Registers, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
-									}),
-								)
-							})
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									switch {
+									case roomy:
+										// The banners stood here and had the focus.
+										if gtx.Focused(&s.regCols.top.tag) {
+											s.focusPanel(gtx, panelRegisters)
+										}
+										s.regCols.top.list.Position = layout.Position{}
+										return layout.Dimensions{}
+									case flagsScroll:
+										return s.layoutShortBanners(gtx, []op.CallOp{flags, banners}, []int{flagsHeight, bannersHeight})
+									}
+									return s.layoutShortBanners(gtx, []op.CallOp{banners}, []int{bannersHeight})
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return s.panelFrame(gtx, panelRegisters, &s.regList, func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return s.layoutRegistersHeader(gtx, snap)
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return components.HDivider(gtx, p.Border)
+											}),
+											layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutRegisters(gtx, dbg.Registers, snap.ZebraRows, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
+											}),
+										)
+									})
+								}),
+							)
 						},
 						func(gtx layout.Context) layout.Dimensions {
 							list := &s.stackList
@@ -223,6 +181,211 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 			)
 		},
 	)
+}
+
+// bannerScroll scrolls the banners above the registers when they take more
+// than their share of the registers' half of the inspector.
+type bannerScroll struct {
+	list widget.List
+	tag  panelTag
+}
+
+// Heights in memory text lines of what the flags and banners leave of the
+// inspector column.
+const (
+	// bannersRoomLines is what the split needs for the banners to stand above
+	// it: enough in each half for some registers and memory rows.
+	bannersRoomLines = 16
+	// flagsRoomLines is the least the split can take with the flags above it.
+	flagsRoomLines = 8
+)
+
+// layoutFlagsSection draws the RFLAGS header and strip.
+func (s *Shell) layoutFlagsSection(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	divider := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return components.HDivider(gtx, p.Border)
+	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.PanelHeader(gtx, s.th, config.SectionRegisters, "RFLAGS", "Decoded CPU Flags")
+		}),
+		divider,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutFlagsStrip(gtx, snap.Debug.Flags, snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0)
+		}),
+		divider,
+	)
+}
+
+// layoutBanners draws the banners of the stop, each followed by a divider.
+func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
+	p := s.th.Palette
+	dbg := snap.Debug
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		// Branch Explainer banner (shown only when stopped on a conditional jump)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Branch == nil {
+				return layout.Dimensions{}
+			}
+			return s.layoutBranchBanner(gtx, dbg.Branch)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Branch == nil {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// Syscall banner (shown on syscall-entry / syscall-return stops)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Syscall == nil {
+				return layout.Dimensions{}
+			}
+			return s.layoutSyscallBanner(gtx, snap.LastSyscall, dbg.Syscall)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Syscall == nil {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// Crash Explainer banner (shown on fatal signals)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Crash == nil {
+				return layout.Dimensions{}
+			}
+			return s.layoutCrashBanner(gtx, dbg.Crash)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.Crash == nil {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// ABI banner (System V violations found at this stop)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutABIBanner(gtx, abiBannerViolations(snap))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(abiBannerViolations(snap)) == 0 {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// History banner (shown while a past stop is inspected read-only)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
+				return layout.Dimensions{}
+			}
+			return s.layoutHistoryBanner(gtx, snap)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if snap.HistoryCursor < 0 || snap.HistoryCursor >= len(snap.History) {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// Why-flag-changed banner (shown when the last forward instruction changed flags)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(dbg.FlagReasons) == 0 {
+				return layout.Dimensions{}
+			}
+			return s.layoutFlagReasonsBanner(gtx, dbg.FlagReasons)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(dbg.FlagReasons) == 0 {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+	)
+}
+
+// layoutShortBanners draws parts, one under the other, at the top of the
+// registers' half. They leave it about three lines, or take half of it when
+// that is more; past that they scroll.
+func (s *Shell) layoutShortBanners(gtx layout.Context, parts []op.CallOp, heights []int) layout.Dimensions {
+	limit := max(gtx.Constraints.Max.Y-3*gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight), gtx.Constraints.Max.Y/2)
+
+	m := op.Record(gtx.Ops)
+	height := 0
+	for i, part := range parts {
+		off := op.Offset(image.Pt(0, height)).Push(gtx.Ops)
+		part.Add(gtx.Ops)
+		off.Pop()
+		height += heights[i]
+	}
+	content := m.Stop()
+
+	top := &s.regCols.top
+	// While it holds the focus it stays a target, even if a step just removed
+	// the banner that made it scroll.
+	if height <= limit && !gtx.Focused(&top.tag) {
+		top.list.Position = layout.Position{}
+		content.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, height)}
+	}
+	return s.layoutBannerScroll(gtx, top, content, height, limit)
+}
+
+// layoutBannerScroll shows limit pixels of the height tall content. The region
+// takes the keyboard focus, and scrolls with the arrow, page, home and end keys.
+func (s *Shell) layoutBannerScroll(gtx layout.Context, top *bannerScroll, content op.CallOp, height, limit int) layout.Dimensions {
+	line := gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight)
+	filters := []event.Filter{key.FocusFilter{Target: &top.tag}}
+	for _, n := range panelScrollKeys {
+		filters = append(filters, key.Filter{Focus: &top.tag, Name: n})
+	}
+	for {
+		ev, ok := gtx.Event(filters...)
+		if !ok {
+			break
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		pos := &top.list.Position
+		switch ke.Name {
+		case key.NameUpArrow:
+			pos.Offset -= line
+		case key.NameDownArrow:
+			pos.Offset += line
+		case key.NamePageUp:
+			pos.Offset -= max(limit-line, line)
+		case key.NamePageDown:
+			pos.Offset += max(limit-line, line)
+		case key.NameHome:
+			pos.Offset = 0
+		case key.NameEnd:
+			pos.Offset = height
+		}
+		pos.Offset = max(min(pos.Offset, height-limit), 0)
+		gtx.Execute(op.InvalidateCmd{})
+	}
+
+	gtx.Constraints.Min.Y = 0
+	gtx.Constraints.Max.Y = limit
+	area := clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, min(height, limit))}.Push(gtx.Ops)
+	defer area.Pop()
+	// Before the content, so that Tab reaches the region, then its buttons.
+	event.Op(gtx.Ops, &top.tag)
+	top.list.Axis = layout.Vertical
+	list := material.List(s.th.Material, &top.list)
+	list.AnchorStrategy = material.Overlay
+	dims := list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		content.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, height)}
+	})
+	if gtx.Focused(&top.tag) {
+		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)
+	}
+	return dims
 }
 
 func (s *Shell) layoutFlagsStrip(gtx layout.Context, flags []debug.FlagEntry, canEdit bool) layout.Dimensions {
