@@ -334,7 +334,7 @@ func TestTokenizeX86_EdgeCases(t *testing.T) {
 		},
 		{
 			name: "negative and restricted AT&T size suffixes",
-			src:  "nopq retl syscallq btb bswapw leab pushb popb cmoveb bswapb\nbswapl bswapq btw btl btq cmoveq",
+			src:  "nopq\nretl\nsyscallq\nbtb\nbswapw\nleab\npushb\npopb\ncmoveb\nbswapb\nbswapl\nbswapq\nbtw\nbtl\nbtq\ncmoveq",
 			want: []expectedToken{
 				{"bswapl", lang.TokenMnemonic},
 				{"bswapq", lang.TokenMnemonic},
@@ -386,7 +386,7 @@ func TestTokenizeX86_EdgeCases(t *testing.T) {
 func TestTokenizeX86_UnusualAndModernISA(t *testing.T) {
 	t.Parallel()
 
-	src := "syscall cpuid rdtsc ud2 hlt\nin al, dx\nout dx, al\nvmcall\naesenc sha1msg1 vpternlogd push2 kmovw\nk0 k7 r16 r31d %r20"
+	src := "syscall\ncpuid\nrdtsc\nud2\nhlt\nin al, dx\nout dx, al\nvmcall\naesenc\nsha1msg1\nvpternlogd\npush2\nkmovw\nk0 k7 r16 r31d %r20"
 	want := []expectedToken{
 		{"syscall", lang.TokenUnusualMnemonic},
 		{"cpuid", lang.TokenUnusualMnemonic},

@@ -60,8 +60,12 @@ func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	name, _ := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil, assembler).FindReferences(docID, runeOff)
-	if name == "" || lang.ValidateSymbolName(name) != nil {
+	name, refs := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil, assembler).FindReferences(docID, runeOff)
+	if name == "" || lang.ValidateSymbolName(name, assembler) != nil {
+		return "", false
+	}
+	// GAS takes "mov" for a label too, but without one it is the instruction.
+	if _, isISA := lang.LookupISA(name); isISA && !slices.ContainsFunc(refs, func(r lang.Reference) bool { return r.IsDef }) {
 		return "", false
 	}
 	return name, true

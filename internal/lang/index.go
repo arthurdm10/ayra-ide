@@ -304,8 +304,18 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 				defSet[s.Start] = true
 			}
 		}
+		// A symbol may be named like an instruction, such as "wait" in GAS. Where
+		// the word is the instruction, it does not refer to the symbol.
+		instructions := make(map[int]bool)
+		if isMnemonic(strings.ToLower(ident)) {
+			for _, t := range tokenize(rules, fileSrc) {
+				if t.Kind == TokenMnemonic || t.Kind == TokenUnusualMnemonic {
+					instructions[t.Start] = true
+				}
+			}
+		}
 		scanIdents(rules, fileSrc, func(o identOcc) {
-			if o.word != ident || isLocal && localScope(rules, o.parent) != targetParent {
+			if o.word != ident || instructions[o.start] && !defSet[o.start] || isLocal && localScope(rules, o.parent) != targetParent {
 				return
 			}
 			refs = append(refs, Reference{

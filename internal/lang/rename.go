@@ -67,8 +67,13 @@ func scanIdents(rules dialect, src string, fn func(identOcc)) {
 	}
 }
 
-// ValidateSymbolName reports why name cannot be a label, macro or constant.
-func ValidateSymbolName(name string) error {
+// ValidateSymbolName reports why name cannot be a label, macro or constant for
+// assembler. NASM reserves instruction names; GAS takes them as labels.
+func ValidateSymbolName(name, assembler string) error {
+	return validateName(dialectOf(assembler, ""), name)
+}
+
+func validateName(rules dialect, name string) error {
 	if name == "" {
 		return errors.New("name is empty")
 	}
@@ -86,7 +91,7 @@ func ValidateSymbolName(name string) error {
 	if _, ok := LookupRegister(name); ok {
 		return fmt.Errorf("%q is a register name", name)
 	}
-	if _, ok := LookupISA(name); ok {
+	if _, ok := LookupISA(name); ok && rules == dialectNASM {
 		return fmt.Errorf("%q is an instruction name", name)
 	}
 	return nil
@@ -151,7 +156,7 @@ func (idx *WorkspaceIndex) RenameEdits(docID string, runeOff int, newName string
 	if def == nil {
 		return oldName, nil, 0, fmt.Errorf("%q is not a label, macro or constant defined in the workspace", oldName)
 	}
-	if err := ValidateSymbolName(newName); err != nil {
+	if err := validateName(idx.rulesOf(def.DocID), newName); err != nil {
 		return oldName, nil, 0, err
 	}
 	if newName == oldName {

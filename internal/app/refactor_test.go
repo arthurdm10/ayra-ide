@@ -112,6 +112,8 @@ func TestSymbolAt(t *testing.T) {
 	require.False(t, ok, "SymbolAt inside a comment returned a symbol")
 	_, ok = ctrl.SymbolAt("main.s", off("rax"))
 	require.False(t, ok, "SymbolAt on a register returned a symbol")
+	_, ok = ctrl.SymbolAt("main.s", off("mov"))
+	require.False(t, ok, "SymbolAt on an instruction returned a symbol")
 }
 
 func TestFormatDocumentReplacesContent(t *testing.T) {

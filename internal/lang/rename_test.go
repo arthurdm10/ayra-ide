@@ -25,10 +25,10 @@ func offsetOf(t *testing.T, src, sub string, nth int) int {
 func TestValidateSymbolName(t *testing.T) {
 	t.Parallel()
 	for _, ok := range []string{"total", "_x1", ".loop"} {
-		assert.NoError(t, ValidateSymbolName(ok), "ValidateSymbolName(%q)", ok)
+		assert.NoError(t, ValidateSymbolName(ok, "nasm"), "ValidateSymbolName(%q)", ok)
 	}
 	for _, bad := range []string{"", ".", "$", "$foo", "1abc", "a-b", "rax", "RAX", "mov"} {
-		assert.Error(t, ValidateSymbolName(bad), "ValidateSymbolName(%q) = nil, want an error", bad)
+		assert.Error(t, ValidateSymbolName(bad, "nasm"), "ValidateSymbolName(%q) = nil, want an error", bad)
 	}
 }
 
