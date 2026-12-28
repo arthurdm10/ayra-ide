@@ -10,6 +10,7 @@ import (
 
 type startOptions struct {
 	replay  bool
+	again   bool // replay the live session's recording if the program is still the same
 	through *throughTarget
 	trace   bool // continue past the first stop, for the trace table
 	orDisk  bool // build the document's file when it has no tab

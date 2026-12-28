@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -138,7 +139,8 @@ func (c *Controller) StartDebug(src, tabID string) {
 // run under rr and the session debugs that recording. With opts.through, the
 // session runs to the target instruction and steps it once. With opts.trace, it
 // continues past its first stop. With opts.orDisk, docID may have no tab: its file
-// is then built.
+// is then built. With opts.again, a live replay starts over on its own recording,
+// without a build, unless the program's text or build settings changed since.
 func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	replay := opts.replay
 	c.mu.Lock()
@@ -165,6 +167,8 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	kind := c.currentAssemblerLocked()
 	backend := c.backends[kind]
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
+	recorded := c.recorded
+	c.recorded = recordedRun{}
 	c.through = opts.through
 	c.traceRun = opts.trace
 	c.trace.reset()
@@ -195,12 +199,21 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		if wasDebugging {
 			dbg.Stop()
 		}
-		if prevBuild != nil {
+		// GDB reports resolved paths; resolve root once so stops map back.
+		root := plan.WorkDir
+		if root != "" {
+			if r, err := filepath.EvalSymlinks(root); err == nil {
+				root = r
+			}
+		}
+		reuse := opts.again && prevBuild != nil && recorded.br == prevBuild &&
+			reflect.DeepEqual(recorded, newRecordedRun(prevBuild, plan, req.SourcePath, root))
+		if prevBuild != nil && !reuse {
 			_ = prevBuild.Cleanup()
 		}
 
 		var rrPath string
-		if replay {
+		if replay && !reuse {
 			var err error
 			if rrPath, err = exec.LookPath("rr"); err != nil {
 				c.setStatus(statusErr, "rr not installed")
@@ -209,38 +222,40 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 			}
 		}
 
-		if backend == nil || !backend.Available() {
-			c.setStatus(statusErr, fmt.Sprintf("Assembler %s unavailable", strings.ToUpper(string(kind))))
-			c.AppendLog(fmt.Sprintf("[build] assembler %s is not available", kind))
-			return
-		}
-
-		buildCtx, cancelBuild := context.WithTimeout(baseCtx, defaultBuildTimeout)
-		defer cancelBuild()
-
-		br, err := backend.Build(buildCtx, req)
-		if err != nil {
-			if br != nil {
-				_ = br.Cleanup()
-			}
-			if c.isDebugGenStale(gen) {
+		br := prevBuild
+		if reuse {
+			c.AppendLog("[rr] replaying the same recording")
+		} else {
+			if backend == nil || !backend.Available() {
+				c.setStatus(statusErr, fmt.Sprintf("Assembler %s unavailable", strings.ToUpper(string(kind))))
+				c.AppendLog(fmt.Sprintf("[build] assembler %s is not available", kind))
 				return
 			}
-			c.setStatus(statusErr, "Build failed")
-			c.reportBuild(plan, br, err, "")
-			return
-		}
-		if c.isDebugGenStale(gen) {
-			_ = br.Cleanup()
-			return
-		}
-		c.reportBuild(plan, br, nil, "")
-		// GDB reports resolved paths; resolve root once so stops map back.
-		root := plan.WorkDir
-		if root != "" {
-			if r, err := filepath.EvalSymlinks(root); err == nil {
-				root = r
+
+			buildCtx, cancelBuild := context.WithTimeout(baseCtx, defaultBuildTimeout)
+			defer cancelBuild()
+
+			var err error
+			br, err = backend.Build(buildCtx, req)
+			if err != nil {
+				if br != nil {
+					_ = br.Cleanup()
+				}
+				if c.isDebugGenStale(gen) {
+					return
+				}
+				c.setStatus(statusErr, "Build failed")
+				c.reportBuild(plan, br, err, "")
+				return
 			}
+			if c.isDebugGenStale(gen) {
+				_ = br.Cleanup()
+				return
+			}
+			c.reportBuild(plan, br, nil, "")
+		}
+		if replay {
+			recorded = newRecordedRun(br, plan, br.SourcePath, root)
 		}
 		var ann sessionAnnotations
 		if annotate {
@@ -252,7 +267,9 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		lp := launchPlan{br: br, docID: plan.DocID, ann: ann}
 		lp.prepare = func(cs *consoleSession) (debug.LaunchSpec, string, bool) {
 			var traceDir string
-			if replay {
+			if reuse {
+				traceDir = filepath.Join(br.WorkDir, toolchain.ReplayTraceDir)
+			} else if replay {
 				// Ends cs itself when there is no recording to replay.
 				dir, ok := c.recordRun(gen, rrPath, br, plan, cs, runTimeout)
 				if !ok {
@@ -273,6 +290,9 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				stdinPath = c.debugStdin
 			}
 			c.resumeErr = ""
+			if replay && c.debugGen == gen {
+				c.recorded = recorded
+			}
 			c.mu.Unlock()
 			if syntax == "" && lang.DetectSyntaxFlavor(builtSourceText(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 				syntax = "intel"
@@ -1118,8 +1138,10 @@ func (c *Controller) InterruptDebug() {
 // have switched the active tab to an included file, which is not the program. A
 // program from a scratch tab that was closed since cannot be rebuilt: the session
 // ends and the log says why. Otherwise it starts src as tab tabID, like
-// StartDebug. Either way it keeps the last debug session's mode, so a replay is
-// recorded again even after it ended. While a start or a Run still holds busy the
+// StartDebug. Either way it keeps the last debug session's mode. A live replay
+// starts over on the same recording, and goes on when its document cannot be
+// built any more. It is recorded again when the program was edited, moved or
+// given other build settings or arguments since, or when it had ended. While a start or a Run still holds busy the
 // new session cannot begin; the stop still applies and the dropped restart is
 // logged rather than silently lost. While an opened binary is being debugged, it
 // restarts that binary and ignores src and tabID.
@@ -1134,7 +1156,12 @@ func (c *Controller) RestartDebug(src, tabID string) {
 		t := s.binaryTarget
 		binary = &t
 	}
+	opts.again = opts.replay && c.debugBuild != nil && binary == nil && !c.busy
 	c.mu.Unlock()
+	if opts.again {
+		c.startDebug(src, tabID, opts) // ends the session but keeps its recording
+		return
+	}
 
 	c.StopDebug()
 	c.mu.Lock()
