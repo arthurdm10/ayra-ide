@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"debug/elf"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/arthurdm10/ayra-ide/internal/elfsafe"
 )
 
 // Limits on one disassembly: a large binary prints hundreds of megabytes, and a
@@ -32,14 +33,6 @@ const (
 // ErrNotELF reports a file that does not start with the ELF magic, so callers
 // can tell "wrong kind of file" from a broken or unreadable binary.
 var ErrNotELF = errors.New("not an ELF file")
-
-// elf.Open reads the section name table itself: it would expand it to whatever
-// size the file claims and copy every section's name out of it, so a file that
-// abuses either is refused before it gets there.
-var (
-	errCompressedNames = errors.New("malformed ELF: compressed section name table")
-	errLongNames       = errors.New("malformed ELF: section names too large")
-)
 
 // DisasmOptions selects what to decode. The zero value is the whole file in AT&T syntax.
 type DisasmOptions struct {
@@ -259,7 +252,7 @@ func sanitize(s string) string {
 // or devices, which could block.
 func IsELF(path string) bool {
 	err := checkELF(path)
-	return err == nil || errors.Is(err, errCompressedNames) || errors.Is(err, errLongNames)
+	return err == nil || errors.Is(err, elfsafe.ErrCompressedNames) || errors.Is(err, elfsafe.ErrLongNames)
 }
 
 func checkELF(path string) error {
@@ -282,208 +275,15 @@ func checkELF(path string) error {
 	if string(magic) != elf.ELFMAG {
 		return fmt.Errorf("%s: %w", sanitize(path), ErrNotELF)
 	}
-	if compressedNames(f) {
-		return fmt.Errorf("%s: %w", sanitize(path), errCompressedNames)
-	}
-	if longSectionNames(f) {
-		return fmt.Errorf("%s: %w", sanitize(path), errLongNames)
+	if err := elfsafe.CheckNames(f); err != nil {
+		return fmt.Errorf("%s: %w", sanitize(path), err)
 	}
 	return nil
 }
 
-// namesMax bounds the bytes debug/elf copies out of one string table: every
-// section or symbol gets its own copy of its name, however many share it.
-const namesMax = 64 << 20
-
-// nameLen is what debug/elf scans, and at most copies, for the name at off.
-func nameLen(table []byte, off uint32) int {
-	if uint64(off) >= uint64(len(table)) {
-		return 0
-	}
-	if n := bytes.IndexByte(table[off:], 0); n >= 0 {
-		return n
-	}
-	return len(table) - int(off)
-}
-
-// rawSections is the section header table read without debug/elf, to judge a
-// file before elf.Open parses it.
-type rawSections struct {
-	r             io.ReaderAt
-	order         binary.ByteOrder
-	wide          bool
-	shoff         int64
-	entsize, size int
-	count         uint64
-	names         int // index of the section name table
-}
-
-// readRawSections is false for headers it cannot read or that name no section
-// name table: those are left for elf.Open to reject.
-func readRawSections(r io.ReaderAt) (t rawSections, ok bool) {
-	var h [64]byte
-	n, _ := r.ReadAt(h[:], 0) // an ELF32 header is shorter
-	t = rawSections{r: r, order: binary.LittleEndian, wide: elf.Class(h[elf.EI_CLASS]) == elf.ELFCLASS64}
-	if elf.Data(h[elf.EI_DATA]) == elf.ELFDATA2MSB {
-		t.order = binary.BigEndian
-	}
-	var linkAt, sizeAt int
-	if t.wide {
-		if n < 64 {
-			return t, false
-		}
-		t.shoff = int64(t.order.Uint64(h[0x28:]))
-		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x3a:])), uint64(t.order.Uint16(h[0x3c:])), int(t.order.Uint16(h[0x3e:]))
-		t.size, linkAt, sizeAt = 64, 0x28, 0x20
-	} else {
-		if n < 52 {
-			return t, false
-		}
-		t.shoff = int64(t.order.Uint32(h[0x20:]))
-		t.entsize, t.count, t.names = int(t.order.Uint16(h[0x2e:])), uint64(t.order.Uint16(h[0x30:])), int(t.order.Uint16(h[0x32:]))
-		t.size, linkAt, sizeAt = 40, 0x18, 0x14
-	}
-	if t.shoff <= 0 || t.names == int(elf.SHN_UNDEF) {
-		return t, false
-	}
-	if t.count == 0 || t.names == int(elf.SHN_XINDEX) { // the real values are in section 0
-		first := t.header(0)
-		if first == nil {
-			return t, false
-		}
-		if t.count == 0 {
-			t.count = t.word(first[sizeAt:])
-		}
-		if t.names == int(elf.SHN_XINDEX) {
-			t.names = int(t.order.Uint32(first[linkAt:]))
-		}
-	}
-	return t, t.names != int(elf.SHN_UNDEF)
-}
-
-func (t rawSections) header(i int) []byte {
-	b := make([]byte, t.size)
-	if _, err := t.r.ReadAt(b, t.shoff+int64(i)*int64(t.entsize)); err != nil {
-		return nil
-	}
-	return b
-}
-
-// word reads an address-sized field.
-func (t rawSections) word(b []byte) uint64 {
-	if t.wide {
-		return t.order.Uint64(b)
-	}
-	return uint64(t.order.Uint32(b))
-}
-
-// compressedNames reports whether the section name table's header has
-// SHF_COMPRESSED.
-func compressedNames(r io.ReaderAt) bool {
-	t, ok := readRawSections(r)
-	if !ok {
-		return false
-	}
-	names := t.header(t.names)
-	return names != nil && elf.SectionFlag(t.word(names[8:]))&elf.SHF_COMPRESSED != 0
-}
-
-// longSectionNames reports whether elf.Open would copy more than namesMax bytes
-// of section names. The table must not be compressed.
-func longSectionNames(r io.ReaderAt) bool {
-	t, ok := readRawSections(r)
-	if !ok || t.entsize < t.size { // a smaller entry never ends the loop below
-		return false
-	}
-	names := t.header(t.names)
-	if names == nil {
-		return false
-	}
-	offAt, sizeAt := 0x10, 0x14
-	if t.wide {
-		offAt, sizeAt = 0x18, 0x20
-	}
-	// What the file does not hold, elf.Open rejects.
-	table, _ := io.ReadAll(io.NewSectionReader(r, int64(t.word(names[offAt:])), int64(t.word(names[sizeAt:]))))
-	total := 0
-	for i := uint64(0); i < t.count && total <= namesMax; i++ {
-		h := t.header(int(i))
-		if h == nil {
-			break
-		}
-		total += nameLen(table, t.order.Uint32(h))
-	}
-	return total > namesMax
-}
-
-// longSymbolNames reports whether reading the symbol table s would copy more
-// than namesMax bytes of names.
-func longSymbolNames(f *elf.File, s *elf.Section) bool {
-	if int64(s.Link) >= int64(len(f.Sections)) {
-		return false
-	}
-	syms, err := s.Data()
-	if err != nil {
-		return false
-	}
-	table, err := f.Sections[s.Link].Data()
-	if err != nil {
-		return false
-	}
-	size := elf.Sym32Size
-	if f.Class == elf.ELFCLASS64 {
-		size = elf.Sym64Size
-	}
-	total := 0
-	for ; len(syms) >= size && total <= namesMax; syms = syms[size:] {
-		total += nameLen(table, f.ByteOrder.Uint32(syms))
-	}
-	return total > namesMax
-}
-
-// mayExpand reports whether debug/elf would decompress s when reading it, to
-// whatever size the file claims. No symbol, string, version, dynamic, relocation
-// or unwind section is ever really compressed.
-func mayExpand(s *elf.Section) bool {
-	return s.Flags&elf.SHF_COMPRESSED != 0 || strings.HasPrefix(s.Name, ".zdebug")
-}
-
-// openELF is elf.Open made safe for a file that is not the IDE's own. Sections
-// that may expand or whose reading would allocate without bound are made empty,
-// so that no later call reads them: by type they are no longer found, and their
-// data is an error. A parser panic is returned as an error. It does not cover
-// the section names, which elf.Open reads itself: call checkELF first.
-func openELF(path string) (f *elf.File, err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			f, err = nil, fmt.Errorf("malformed ELF: %v", p)
-		}
-	}()
-	if f, err = elf.Open(path); err != nil {
-		return nil, err
-	}
-	for _, s := range f.Sections {
-		if mayExpand(s) {
-			s.Type = elf.SHT_NOBITS
-		}
-	}
-	seen := map[elf.SectionType]bool{}
-	for _, s := range f.Sections {
-		switch typ := s.Type; typ {
-		case elf.SHT_GNU_VERSYM:
-			// Without it debug/elf skips the version tables, whose entries can
-			// share one long chain. This package reads no versions.
-			s.Type = elf.SHT_NOBITS
-		case elf.SHT_SYMTAB, elf.SHT_DYNSYM:
-			// Only the first of each is ever read, so only it is measured.
-			if seen[typ] || longSymbolNames(f, s) {
-				s.Type = elf.SHT_NOBITS
-			}
-			seen[typ] = true
-		}
-	}
-	return f, nil
-}
+// openELF is elfsafe.Open: every reader of a file that may not be the IDE's
+// own opens it through here.
+func openELF(path string) (*elf.File, error) { return elfsafe.Open(path) }
 
 // Disassemble decodes an ELF file with objdump without running it. Files without
 // section headers are decoded one executable segment at a time, as sections

@@ -338,53 +338,6 @@ func TestELFInfoCompressedSectionNames(t *testing.T) {
 	assert.True(t, IsELF(path), "IsELF = false")
 }
 
-// The check reads raw headers, so it needs both classes and byte orders.
-func TestELFInfoSectionNameCheck(t *testing.T) {
-	for _, class := range []elf.Class{elf.ELFCLASS32, elf.ELFCLASS64} {
-		for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
-			// The ELF header, then section 0 and section 1, the name table.
-			ehsize, shsize, shoffAt, entAt, linkAt := 52, 40, 0x20, 0x2e, 0x18
-			if class == elf.ELFCLASS64 {
-				ehsize, shsize, shoffAt, entAt, linkAt = 64, 64, 0x28, 0x3a, 0x28
-			}
-			file := func(shstrndx uint16, flags elf.SectionFlag) []byte {
-				b := make([]byte, ehsize+2*shsize)
-				copy(b, elf.ELFMAG)
-				b[elf.EI_CLASS], b[elf.EI_DATA] = byte(class), byte(elf.ELFDATA2LSB)
-				if order == binary.BigEndian {
-					b[elf.EI_DATA] = byte(elf.ELFDATA2MSB)
-				}
-				names := b[ehsize+shsize:]
-				if class == elf.ELFCLASS64 {
-					order.PutUint64(b[shoffAt:], uint64(ehsize))
-					order.PutUint64(names[8:], uint64(flags))
-				} else {
-					order.PutUint32(b[shoffAt:], uint32(ehsize))
-					order.PutUint32(names[8:], uint32(flags))
-				}
-				order.PutUint16(b[entAt:], uint16(shsize))
-				order.PutUint16(b[entAt+4:], shstrndx)
-				order.PutUint32(b[ehsize+linkAt:], 1) // for SHN_XINDEX
-				return b
-			}
-			for name, tt := range map[string]struct {
-				b    []byte
-				want bool
-			}{
-				"compressed": {file(1, elf.SHF_COMPRESSED), true},
-				"extended":   {file(uint16(elf.SHN_XINDEX), elf.SHF_COMPRESSED), true},
-				"plain":      {file(1, elf.SHF_ALLOC), false},
-				"undefined":  {file(0, elf.SHF_COMPRESSED), false},
-				"outside":    {file(9, elf.SHF_COMPRESSED), false},
-				"cut":        {file(1, elf.SHF_COMPRESSED)[:ehsize+shsize], false},
-				"header":     {file(1, elf.SHF_COMPRESSED)[:20], false},
-			} {
-				assert.Equal(t, tt.want, compressedNames(bytes.NewReader(tt.b)), "%v %v %s", class, order, name)
-			}
-		}
-	}
-}
-
 func TestHardening(t *testing.T) {
 	const ldso = "--dynamic-linker=/lib64/ld-linux-x86-64.so.2"
 	tests := []struct {

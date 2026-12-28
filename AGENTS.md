@@ -17,7 +17,7 @@ See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/
 ## Architecture & Boundary Rules
 
 1. **Headless Core Stays Pure Go (Zero UI Imports):**
-   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/filedialog`, `internal/app`, `internal/tutorial`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`internal/headless` imports `internal/app` to run CLI modes without a display server; `internal/tutorial` also imports neither `internal/toolchain` nor `internal/debug`.)
+   - `internal/config`, `internal/workspace`, `internal/lang`, `internal/elfsafe`, `internal/toolchain`, `internal/debug`, `internal/pty`, `internal/filedialog`, `internal/app`, `internal/tutorial`, and `internal/headless` MUST NOT import `gioui.org` or `github.com/oligo/gvcode`. (`internal/headless` imports `internal/app` to run CLI modes without a display server; `internal/tutorial` also imports neither `internal/toolchain` nor `internal/debug`.)
    - Keep every backend subsystem 100% unit-testable without a display server.
 2. **Thin Coordinator (`internal/app`):**
    - Owns mutex-guarded runtime state and orchestrates async goroutines (assemble/link, run, GDB steps, memory reads, folder/font scans).
