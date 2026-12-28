@@ -173,6 +173,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The `io64` macros can be recorded: `Rec` no longer ends at the first one, and `←Step`, `←Next` and `←Cont` go back through them.
 - Each tab keeps its undo history, caret and scroll position while another tab is shown. A reload from disk can be undone.
 - Restart Debugging in a replay goes back to the start of the same recording, so input is not typed again. It records a new run only when the program, its arguments or its build settings changed.
+- Record and Replay is now also verified with rr 5.7.0 and GDB 15.1, and with rr 5.9.0 and GDB 17.1.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).

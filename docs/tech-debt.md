@@ -113,12 +113,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** none is given for VEX/EVEX instructions, two bad operands, far transfers, `enter` or `SIGBUS`.
 - **Upgrade path:** decode VEX operands, which needs a table of operand sizes, alignment and writes that x86asm does not have.
 
-## rr is verified in two combinations
+## rr before 5.7 is unverified
 
 - **Where:** `scripts/rr-test.sh`.
-- **What was done (Milestone 10):** rr 5.9.0 with GDB 16.3 runs in the `make rr-test` container; rr 5.10.0 with GDB 18.1 was checked by hand on the development machine.
-- **Ceiling:** other pairs are untested.
-- **Upgrade path:** add rows to `scripts/rr-test.sh` as `scripts/gdb-matrix.sh` does.
+- **What was done:** `make rr-test` runs the replay tests with rr 5.7.0 and GDB 15, 5.9.0 and 16, 5.9.0 and 17, and 5.10.0 and 18, each pair from one distribution's packages.
+- **Ceiling:** rr 5.5.0 with GDB 12 (Ubuntu 22.04) and rr 5.6.0 with GDB 13 (Debian bookworm) are untested: they do not know the AMD Zen 4 processor of the development machine. rr 5.7.0 is tested only without its syscall buffer (`rr record -n`), because with it rr needs `kernel.perf_event_paranoid` at 1 or lower.
+- **Upgrade path:** on a machine with an older processor and `kernel.perf_event_paranoid=1`, add the two rows and drop the `-n` wrapper.
 
 ## Annotations share GDB's breakpoints
 
@@ -317,12 +317,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** portable and custom `--extensions-dir` installs and other forks are not found. Built-in themes are not found on Windows, in a Flatpak, or on macOS for editors other than VS Code. A theme in use in a Flatpak is not marked as such. VS Code OSS and VSCodium share an extension folder, so with VSCodium its themes name both. Any theme can still be opened from a file.
 - **Upgrade path:** add entries to `DefaultVSCodeEditors`; a Flatpak needs a second settings path per editor.
 
-## Frame cost is gated by allocation counts only
+## Frame timings are gated only on demand
 
-- **Where:** `internal/ui/panels/shell_bench_test.go` (`frameScenarios`, `TestShellFrameAllocs`), `make perf`.
-- **What was done:** `make ci` checks the allocations of a frame in eight states of the whole shell against a budget, and that a settled shell asks for no frame. `make bench` prints timings, which are compared by hand.
-- **Ceilings:** a slowdown that neither allocates nor asks for frames passes the gate. The drawing step, which costs about five times the layout, is timed on demand by `make bench-window` and gates nothing; its numbers compare only at one window size. GPU execution time and frame pacing are not measured.
-- **Upgrade path:** a script that runs `make bench` on `main` and on the branch and fails on a significant slowdown.
+- **Where:** `internal/ui/panels/shell_bench_test.go` (`frameScenarios`, `TestShellFrameAllocs`), `make perf`, `scripts/bench-compare.sh`.
+- **What was done:** `make ci` checks the allocations of a frame in the states of `frameScenarios` against a budget, and that a settled shell asks for no frame. `make bench-compare` times the frames of the merge base with `main` and of the working tree in turns, and fails on a significant slowdown of more than 10%.
+- **Ceilings:** `make bench-compare` is not part of `make ci`: it takes about six minutes, and a loaded machine can hide a slowdown. A slowdown under 10% passes. The drawing step, which costs about five times the layout, is timed on demand by `make bench-window` and gates nothing; its numbers compare only at one window size. GPU execution time and frame pacing are not measured.
+- **Upgrade path:** run `make bench-compare` on an idle, dedicated machine for every branch, with a lower `BENCH_THRESHOLD`.
 
 ## Large files are slow to edit
 
