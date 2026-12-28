@@ -70,8 +70,8 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	before := func(p string) bool { return !workspace.IsAtOrUnder(p, newRel) && after(moved(p)) }
 	// RenameFile may have replaced this one.
 	delete(s.files, newRel)
-	edits := lang.RelocateIncludes(s.files, s.includeDirs, s.assembler, before, after, moved)
-	if len(edits) == 0 {
+	edits, skipped := lang.RelocateIncludes(s.files, s.includeDirs, s.assembler, before, after, moved)
+	if len(edits) == 0 && len(skipped) == 0 {
 		return
 	}
 
@@ -83,12 +83,10 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	prevActive := c.ws.ActiveID()
 	var changed, logs []string
 	count := 0
+	for _, sk := range skipped {
+		logs = append(logs, fmt.Sprintf("[include] %s:%d: %q was left as it is: %s; change it by hand", sk.Source, sk.Line, sk.Target, sk.Reason))
+	}
 	for _, id := range slices.Sorted(maps.Keys(edits)) {
-		for _, target := range slices.Sorted(maps.Keys(edits[id])) {
-			if edits[id][target] == "" {
-				logs = append(logs, fmt.Sprintf("[include] %s includes %s, which moved to a path that cannot be written in quotes; change it by hand", id, target))
-			}
-		}
 		doc, open := c.ws.DocumentByID(id)
 		if !open {
 			var err error

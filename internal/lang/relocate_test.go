@@ -1,6 +1,8 @@
 package lang_test
 
 import (
+	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -21,6 +23,9 @@ func TestRelocateIncludes(t *testing.T) {
 		dirs     []string
 		old, new string
 		want     edits
+		binaries []string // files on disk that are no source
+		asm      string   // assembler, "gas" if empty
+		skipped  []string // "source:line:target" of the lines reported
 	}{
 		{
 			name:  "renamed file",
@@ -113,7 +118,70 @@ func TestRelocateIncludes(t *testing.T) {
 			name:  "path that cannot be written between quotes",
 			files: map[string]string{"main.s": inc("lib.inc"), "lib.inc": ""},
 			old:   "lib.inc", new: `l"b.inc`,
-			want: edits{"main.s": {"lib.inc": ""}},
+			want: edits{}, skipped: []string{"main.s:1:lib.inc"},
+		},
+		{
+			name:     "incbin of a binary",
+			files:    map[string]string{"main.s": "a: .INCBIN \"blob.bin\", 2, 3\n"},
+			binaries: []string{"blob.bin"},
+			old:      "blob.bin", new: "data/blob.bin",
+			want: edits{"main.s": {"blob.bin": "data/blob.bin"}},
+		},
+		{
+			name:     "NASM incbin after a label without a colon",
+			files:    map[string]string{"main.asm": "blob incbin `blob.bin`,2\n"},
+			binaries: []string{"blob.bin"},
+			old:      "blob.bin", new: "b.bin", asm: "nasm",
+			want: edits{"main.asm": {"blob.bin": "b.bin"}},
+		},
+		{
+			name:     "incbin is searched from the main source",
+			files:    map[string]string{"main.s": inc("lib/a.inc"), "lib/a.inc": ".incbin \"blob.bin\"\n"},
+			binaries: []string{"blob.bin", "lib/blob.bin"},
+			old:      "blob.bin", new: "b.bin",
+			want: edits{"lib/a.inc": {"blob.bin": "b.bin"}},
+		},
+		{
+			name:     "incbin in a comment or literal",
+			files:    map[string]string{"main.s": "# .incbin \"x.bin\"\n.ascii \".incbin \\\"x.bin\\\"\"\n"},
+			binaries: []string{"x.bin"},
+			old:      "x.bin", new: "y.bin",
+			want: edits{},
+		},
+		{
+			name: "an incbin does not make a source an included one",
+			files: map[string]string{
+				"a.s": ".incbin \"src/b.s\"\n", "src/b.s": inc("x.inc"), "src/x.inc": "",
+			},
+			old: "src/x.inc", new: "src/y.inc",
+			want: edits{"src/b.s": {"x.inc": "y.inc"}},
+		},
+		{
+			name: "main sources reach different files through a shared line",
+			files: map[string]string{
+				"a/main.s": inc("../common.inc"), "b/main.s": inc("../common.inc"),
+				"common.inc": "nop\n" + inc("x.inc"), "a/x.inc": "", "b/x.inc": "",
+			},
+			old: "b/x.inc", new: "b/y.inc",
+			want: edits{}, skipped: []string{"common.inc:2:x.inc"},
+		},
+		{
+			name: "a move that no main source notices is not reported",
+			files: map[string]string{
+				"a/main.s": inc("../common.inc"), "b/main.s": inc("../common.inc"),
+				"common.inc": inc("x.inc"), "a/x.inc": "", "b/x.inc": "", "o.inc": "",
+			},
+			old: "o.inc", new: "p.inc",
+			want: edits{},
+		},
+		{
+			name: "one rewrite serves every main source",
+			files: map[string]string{
+				"src/a.s": inc("../shared.inc"), "src/b.s": inc("../shared.inc"),
+				"shared.inc": inc("lib.inc"), "src/lib.inc": "",
+			},
+			old: "src/a.s", new: "a.s",
+			want: edits{"a.s": {"../shared.inc": "shared.inc"}, "shared.inc": {"lib.inc": "src/lib.inc"}},
 		},
 	}
 	for _, tt := range tests {
@@ -125,12 +193,19 @@ func TestRelocateIncludes(t *testing.T) {
 				}
 				return p
 			}
-			before := func(p string) bool { _, ok := tt.files[p]; return ok }
+			disk := slices.AppendSeq(slices.Clone(tt.binaries), maps.Keys(tt.files))
+			before := func(p string) bool { return slices.Contains(disk, p) }
 			after := func(p string) bool {
-				return slices.ContainsFunc(slices.Collect(maps.Keys(tt.files)), func(f string) bool { return moved(f) == p })
+				return slices.ContainsFunc(disk, func(f string) bool { return moved(f) == p })
 			}
-			got := lang.RelocateIncludes(tt.files, tt.dirs, "gas", before, after, moved)
+			got, skipped := lang.RelocateIncludes(tt.files, tt.dirs, cmp.Or(tt.asm, "gas"), before, after, moved)
 			assert.Equal(t, tt.want, got)
+			var lines []string
+			for _, s := range skipped {
+				lines = append(lines, fmt.Sprintf("%s:%d:%s", s.Source, s.Line, s.Target))
+				assert.NotEmpty(t, s.Reason)
+			}
+			assert.Equal(t, tt.skipped, lines)
 		})
 	}
 }
@@ -141,4 +216,25 @@ func TestRewriteIncludes(t *testing.T) {
 	got, n := lang.RewriteIncludes("main.asm", src, "nasm", map[string]string{"a.inc": "lib/é.inc", "c.inc": ""})
 	assert.Equal(t, 2, n)
 	assert.Equal(t, "; \xe9 é %include \"a.inc\"\n%include 'lib/é.inc' ; \"a.inc\"\r\n  %INCLUDE \"lib/é.inc\"\n%include \"b.inc\"\n%include \"c.inc\"\n", got)
+}
+
+func TestRewriteIncbin(t *testing.T) {
+	t.Parallel()
+	to := map[string]string{"a.bin": "d/a.bin"}
+	for _, tt := range []struct{ assembler, src, want string }{
+		{
+			"gas",
+			"x: y: .incbin \"a.bin\",,3 # \"a.bin\"\n.include \"a.bin\"; .incbin\"a.bin\" , 2\n.incbin 'a.bin'\n",
+			"x: y: .incbin \"d/a.bin\",,3 # \"a.bin\"\n.include \"d/a.bin\"; .incbin\"d/a.bin\" , 2\n.incbin 'a.bin'\n",
+		},
+		{
+			"nasm",
+			"x: incbin 'a.bin',2,3 ; incbin \"a.bin\"\n.l INCBIN `a.bin`\ndb \"incbin 'a.bin'\"\n",
+			"x: incbin 'd/a.bin',2,3 ; incbin \"a.bin\"\n.l INCBIN `d/a.bin`\ndb \"incbin 'a.bin'\"\n",
+		},
+	} {
+		got, n := lang.RewriteIncludes("main", tt.src, tt.assembler, to)
+		assert.Equal(t, tt.want, got, tt.assembler)
+		assert.Positive(t, n, tt.assembler)
+	}
 }
