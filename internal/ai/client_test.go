@@ -147,3 +147,81 @@ func TestCompleteStripsThinkBlock(t *testing.T) {
 		assert.Equal(t, want, got)
 	}
 }
+
+// Some servers write "/" as "\/", so the key only shows up once decoded.
+func TestCompleteRedactsDecodedAndStatusLineKey(t *testing.T) {
+	const key = "ab/cd"
+	for name, h := range map[string]http.HandlerFunc{
+		"escaped message":    httpReply(401, `{"error":{"message":"bad key ab\/cd"}}`),
+		"escaped other body": httpReply(401, `{"detail":"bad key ab\/cd"}`),
+		"cut at the cap":     httpReply(401, `{"error":"`+strings.Repeat("a", 497)+`ab\/cd"}`),
+		"decode error":       httpReply(200, `{"ab/cd":1,"ab/cd":2}`),
+		"status line": func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(conn, "HTTP/1.1 401 bad key ab/cd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ep := httpEndpoint(t, h)
+			ep.APIKey = key
+			_, err := Complete(t.Context(), ep, "S", "U")
+			require.Error(t, err)
+			msg := err.Error()
+			assert.NotContains(t, msg, key)
+			assert.NotContains(t, msg, `ab\/cd`)
+			assert.NotContains(t, msg, "aab")
+		})
+	}
+}
+
+func TestCompleteRedactionKeepsContextErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// The key is part of the URL, which the transport error quotes.
+	_, err := Complete(ctx, Endpoint{BaseURL: "http://127.0.0.1:1/sk-secret", APIKey: "sk-secret"}, "S", "U")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), "sk-secret")
+}
+
+func TestCompleteCleansServerMessage(t *testing.T) {
+	// 499 bytes, then a two-byte rune straddling the 500-byte cap.
+	long := strings.Repeat("a", 495) + "\\u001b\\n\\t.é" + "TAIL"
+	_, err := Complete(t.Context(), httpEndpoint(t, httpReply(500, `{"error":"`+long+`"}`)), "S", "U")
+	require.Error(t, err)
+	assert.Equal(t, "500 Internal Server Error: "+strings.Repeat("a", 495)+"   .", err.Error())
+}
+
+func TestCompleteKeepsStatusOnReadError(t *testing.T) {
+	ep := httpEndpoint(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "cut")
+	})
+	_, err := Complete(t.Context(), ep, "S", "U")
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Contains(t, err.Error(), "502")
+}
+
+// The preview names one destination: plain http must not detour through a proxy.
+func TestHTTPClientProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+	t.Setenv("NO_PROXY", "")
+	transport, ok := httpClient.Transport.(*http.Transport)
+	require.True(t, ok)
+	for scheme, want := range map[string]string{"http": "", "https": "proxy.invalid:3128"} {
+		req, err := http.NewRequest(http.MethodPost, scheme+"://api.example.com/v1", nil)
+		require.NoError(t, err)
+		proxy, err := transport.Proxy(req)
+		require.NoError(t, err)
+		host := ""
+		if proxy != nil {
+			host = proxy.Host
+		}
+		assert.Equal(t, want, host, scheme)
+	}
+}
