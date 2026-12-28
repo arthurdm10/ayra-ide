@@ -73,8 +73,9 @@ type Disassembly struct {
 	// false, the first instructions may be misaligned garbage.
 	Anchored bool
 
-	xrefs []Xref // sorted by destination, then From
-	rel   bool   // object file: the same address repeats between sections
+	xrefs []Xref         // sorted by destination, then From
+	stubs map[string]int // import to the first branch to its PLT stub
+	rel   bool           // object file: the same address repeats between sections
 }
 
 // Find returns the instruction containing addr. When sections overlap it tries
@@ -417,7 +418,7 @@ func Disassemble(ctx context.Context, path string, opts DisasmOptions) (*Disasse
 		d.Syntax = "intel"
 	}
 	syms := elfSymbols(f)
-	d.Anchored = !opts.HasStart || opts.StartAnchored || isAnchor(f, syms, opts.Start)
+	d.Anchored = !opts.HasStart || opts.StartAnchored || isAnchor(f, syms, opts.Section, opts.Start)
 
 	ctx, cancel := context.WithTimeout(ctx, disasmTimeout)
 	defer cancel()
@@ -458,11 +459,20 @@ func elfSymbols(f *elf.File) []elf.Symbol {
 	})
 }
 
-func isAnchor(f *elf.File, syms []elf.Symbol, addr uint64) bool {
+// isAnchor reports whether an instruction is known to start at addr. section is
+// its section's displayed name, which only an object file needs: its addresses
+// repeat between sections.
+func isAnchor(f *elf.File, syms []elf.Symbol, section string, addr uint64) bool {
+	placed := func(s elf.Symbol) bool {
+		if int(s.Section) >= len(f.Sections) {
+			return false // a constant, not an address
+		}
+		return f.Type != elf.ET_REL || sanitize(f.Sections[s.Section].Name) == section
+	}
 	return f.Entry != 0 && addr == f.Entry ||
 		slices.ContainsFunc(f.Sections, func(s *elf.Section) bool { return s.Flags&elf.SHF_ALLOC != 0 && s.Addr == addr }) ||
 		slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && p.Vaddr == addr }) ||
-		slices.ContainsFunc(syms, func(s elf.Symbol) bool { return s.Value == addr })
+		slices.ContainsFunc(syms, func(s elf.Symbol) bool { return s.Value == addr && placed(s) })
 }
 
 // disasmRun is one Disassemble call's objdump settings and remaining output budget.

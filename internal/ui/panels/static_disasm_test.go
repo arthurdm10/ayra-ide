@@ -2,6 +2,9 @@ package panels
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -294,4 +297,37 @@ func TestStaticCopyPanel(t *testing.T) {
 	short, shortLabel := app.FormatListingText(testListing(3), -1)
 	require.Equal(t, 3, strings.Count(short, "nop"), "short listing: %q", short)
 	require.Equal(t, "disassembly", shortLabel, "short listing: %q", short)
+}
+
+// A window that starts further in offers the code before it.
+func TestShowEarlierCode(t *testing.T) {
+	const label = "Show earlier code…"
+	dir := t.TempDir()
+	src, obj, exe := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+	// More than 32 MiB of listing.
+	require.NoError(t, os.WriteFile(src, []byte(".globl _start\n_start:\n.skip 1500000, 0x90\nlast:\n\tret\n"), 0o600))
+	for _, args := range [][]string{{"as", "--64", src, "-o", obj}, {"ld", obj, "-o", exe}} {
+		out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
+	}
+	ts := newTestShell(t, nil)
+	ts.ctrl.OpenBinary(exe)
+	waitAnalysis(t, ts.ctrl)
+	ts.shell.activeInspectorTab = inspectorTabDisasm
+	ts.frame()
+	require.True(t, ts.ctrl.Snapshot().Analysis.Listing.Truncated)
+	require.NotContains(t, labels(&ts.router), label, "at the start of the file")
+
+	require.NoError(t, ts.ctrl.GotoBinary("last"))
+	waitAnalysis(t, ts.ctrl)
+	ts.frame()
+	require.Contains(t, labels(&ts.router), label)
+	last := ts.ctrl.Snapshot().Analysis.Listing.Insns[0].Addr
+	ts.shell.btnEarlierList.Click()
+	ts.frame()
+	waitAnalysis(t, ts.ctrl)
+	ts.frame()
+	a := ts.ctrl.Snapshot().Analysis
+	require.Equal(t, last, a.Listing.Insns[a.Selected].Addr)
+	require.Equal(t, a.Selected-3, ts.shell.staticList.Position.First, "rows above the one that was first")
 }

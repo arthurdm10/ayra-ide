@@ -663,3 +663,43 @@ func TestDebugBinaryProgramReceivesArgs(t *testing.T) {
 	require.GreaterOrEqual(t, len(logs), i+len(want), "logs %q", logs)
 	require.Equal(t, want, logs[i:i+len(want)])
 }
+
+// A stop far from its symbol misses the window started there. The program is
+// executing at the address, so the window started at it is trusted.
+func TestFollowRetryKeepsAnchor(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := analysisController(t, dbg)
+	ctrl.mu.Lock()
+	ctrl.an.maxOutput = 1200
+	ctrl.mu.Unlock()
+	first := openAndWait(t, ctrl, assemble(t, longProgram, true))
+	debugAgreed(t, ctrl)
+	waitUntil(t, 5*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	stopSession(dbg, first.Info.Entry)
+	waitStop(t, ctrl, 1)
+	const far = 0x401320
+	stopSession(dbg, far)
+	waitStop(t, ctrl, 2)
+	waitSelected(t, ctrl, far)
+	ctrl.ToggleBinaryBreakpoint(far)
+	s := ctrl.Snapshot()
+	require.Equal(t, []uint64{far}, s.BinaryBreakpoints, "status %q", s.StatusText)
+}
+
+// Another stop on the way to the entry point is the first one shown: say that
+// the program has not started yet.
+func TestDebugBinaryHopInterrupted(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true, startEvents: append(
+		stoppedAt(debug.Snapshot{RIP: 0x1000, LoadBiasKnown: true}),
+		stoppedAt(debug.Snapshot{RIP: 0x2000, LoadBiasKnown: true, StopReason: "signal-received"})...)}
+	ctrl := analysisController(t, dbg)
+	if a := openAndWait(t, ctrl, "/usr/bin/true"); !a.Info.Dynamic {
+		t.Skip("static /usr/bin/true")
+	}
+	debugAgreed(t, ctrl)
+	s := waitStop(t, ctrl, 1)
+	require.Equal(t, uint64(0x2000), s.Debug.RIP)
+	require.True(t, hasLogContaining(s.Logs, "[debug] stopped before the entry point"), "logs %q", s.Logs)
+}

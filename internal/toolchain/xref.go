@@ -66,7 +66,7 @@ func (d *Disassembly) compareDest(x Xref, section int32, addr uint64) int {
 // buildXrefs indexes the references by destination. rel says that d lists an
 // object file, whose sections have their own address spaces.
 func (d *Disassembly) buildXrefs(rel bool) {
-	d.rel = rel
+	d.rel, d.stubs = rel, map[string]int{}
 	for i := range d.Insns {
 		in := &d.Insns[i]
 		kind := XrefData
@@ -75,6 +75,12 @@ func (d *Disassembly) buildXrefs(rel bool) {
 			kind = XrefJump
 			if m, _ := mnemonic(in.Text); m == "call" || m == "callq" {
 				kind = XrefCall
+			}
+			// Only the name objdump prints beside a branch tells a stub.
+			if name, ok := strings.CutSuffix(in.Symbol, "@plt"); ok {
+				if _, seen := d.stubs[name]; !seen {
+					d.stubs[name] = i
+				}
 			}
 		case !in.HasRef:
 			continue
@@ -100,6 +106,33 @@ func (d *Disassembly) XrefsTo(addr uint64, section int32) []Xref {
 	// Equal counting as less finds the first reference past addr.
 	hi, _ := slices.BinarySearchFunc(d.xrefs, addr, func(x Xref, a uint64) int { return cmp.Or(d.compareDest(x, section, a), -1) })
 	return d.xrefs[lo:hi:hi]
+}
+
+// ImportUse returns the first instruction that branches to the PLT stub of the
+// import name or calls it through a GOT slot; failing that, the first other one
+// that refers to such a slot, as the stub does. info is the listed file's.
+func (d *Disassembly) ImportUse(info *ELFInfo, name string) (int, bool) {
+	use, called := d.stubs[name]
+	other, referred := 0, false
+	for slot, imported := range info.imports {
+		if imported != name {
+			continue
+		}
+		for _, x := range d.XrefsTo(slot, 0) {
+			switch {
+			case strings.HasPrefix(d.Insns[x.From].Text, "call"):
+				if !called || x.From < use {
+					use, called = x.From, true
+				}
+			case !referred || x.From < other:
+				other, referred = x.From, true
+			}
+		}
+	}
+	if called {
+		return use, true
+	}
+	return other, referred
 }
 
 // errBytePattern explains the syntax of a byte search.

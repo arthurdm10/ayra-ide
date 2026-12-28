@@ -128,6 +128,9 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 	outside := ""
 	if outsideBinary(snap) {
 		outside = "Outside " + snap.BinaryName
+		if snap.BinaryUnlisted {
+			outside = snap.BinaryName + " is not in the static listing"
+		}
 	}
 	if len(lines) == 0 {
 		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

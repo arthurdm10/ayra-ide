@@ -274,6 +274,7 @@ type Shell struct {
 	gotoInput       widget.Editor
 	gotoErr         string
 	btnContinueList widget.Clickable
+	btnEarlierList  widget.Clickable
 	btnDebugBinary  widget.Clickable
 	binaryPrompt    binaryPrompt
 

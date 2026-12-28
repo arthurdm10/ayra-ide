@@ -249,3 +249,22 @@ func TestDisassembleVersionedSymbols(t *testing.T) {
 	byLabel(t, d, "f@@V1")
 	byLabel(t, d, "g@@Base")
 }
+
+// In an object file another section's symbol has the same address, and a
+// constant's value is no address at all.
+func TestDisassembleAnchoredBySection(t *testing.T) {
+	requireAnchored := func(want bool, path string, opts DisasmOptions) {
+		t.Helper()
+		opts.HasStart = true
+		assert.Equal(t, want, disasm(t, path, opts).Anchored, "%+v", opts)
+	}
+	obj := buildObject(t, ".text\n_start:\n\tcall g\nh:\n\tret\n.section .text2,\"ax\"\n\tnop\ng:\n\tret\n")
+	requireAnchored(false, obj, DisasmOptions{Section: ".text", Start: 1}) // g's address, inside the call
+	requireAnchored(true, obj, DisasmOptions{Section: ".text2", Start: 1})
+	requireAnchored(true, obj, DisasmOptions{Section: ".text", Start: 5})
+	requireAnchored(true, obj, DisasmOptions{Section: ".text", Start: 0})
+
+	exe := buildExe(t, ".globl _start, size\n.equ size, 0x401001\n_start:\n\tcall f\nf:\n\tret\n", "-Ttext=0x401000")
+	requireAnchored(false, exe, DisasmOptions{Start: 0x401001})
+	requireAnchored(true, exe, DisasmOptions{Start: 0x401005})
+}

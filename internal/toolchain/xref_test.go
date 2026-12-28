@@ -5,6 +5,7 @@ package toolchain
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -157,5 +158,62 @@ func TestSymbolNote(t *testing.T) {
 	} {
 		in := Insn{Text: tt.text, Symbol: tt.symbol}
 		assert.Equal(t, tt.want, in.SymbolNote(), "%q naming %q", tt.text, tt.symbol)
+	}
+}
+
+// scanImportUse is what ImportUse answers, found by looking at every
+// instruction.
+func scanImportUse(d *Disassembly, info *ELFInfo, name string) (int, bool) {
+	other := -1
+	for i := range d.Insns {
+		in := &d.Insns[i]
+		slot := ""
+		if in.HasRef {
+			slot, _ = info.ImportAt(in.Ref)
+		}
+		if in.HasTarget && in.Symbol == name+"@plt" || strings.HasPrefix(in.Text, "call") && slot == name {
+			return i, true
+		}
+		if slot == name && other < 0 {
+			other = i
+		}
+	}
+	return max(other, 0), other >= 0
+}
+
+func TestImportUse(t *testing.T) {
+	slots := &ELFInfo{imports: map[uint64]string{0x3fc0: "puts", 0x3fc8: "exit", 0x3fd0: "exit", 0x3fd8: "environ", 0x3fe0: "unused"}}
+	d := &Disassembly{Sections: []string{".text"}, Insns: []Insn{
+		{Addr: 0, Text: "jmp *0x3fc0", Ref: 0x3fc0, HasRef: true}, // the stub of puts
+		{Addr: 1, Text: "mov 0x3fd8,%rax", Ref: 0x3fd8, HasRef: true},
+		{Addr: 2, Text: "jmp 0", Target: 0, HasTarget: true, Symbol: "puts@plt"},
+		{Addr: 3, Text: "call 0", Target: 0, HasTarget: true, Symbol: "puts@plt"},
+		{Addr: 4, Text: "call *0x3fd0", Ref: 0x3fd0, HasRef: true},
+		{Addr: 5, Text: "call *0x3fc8", Ref: 0x3fc8, HasRef: true},
+	}}
+	d.buildXrefs(false)
+	for name, want := range map[string]int{"puts": 2, "exit": 4, "environ": 1, "unused": -1, "absent": -1} {
+		got, ok := d.ImportUse(slots, name)
+		assert.Equal(t, want >= 0, ok, name)
+		assert.Equal(t, max(want, 0), got, name)
+	}
+}
+
+func TestImportUseMatchesScan(t *testing.T) {
+	exe, err := exec.LookPath("objdump")
+	if err != nil {
+		t.Skip("objdump not installed")
+	}
+	info, err := ReadELFInfo(exe)
+	require.NoError(t, err)
+	d := disasm(t, exe, DisasmOptions{})
+	if len(info.Imports) == 0 {
+		t.Skip("static objdump")
+	}
+	for _, name := range info.Imports {
+		want, wantOK := scanImportUse(d, info, name)
+		got, ok := d.ImportUse(info, name)
+		assert.Equal(t, wantOK, ok, name)
+		assert.Equal(t, want, got, name)
 	}
 }

@@ -118,6 +118,9 @@ type StateSnapshot struct {
 	// file, and outside a binary session.
 	BinaryPC       uint64
 	BinaryPCInside bool
+	// BinaryUnlisted reports that the shown stop is inside the debugged binary,
+	// but Analysis shows another file or another version of it.
+	BinaryUnlisted bool
 	ResumeError    string // why the last StepDebug or ContinueUntil command did not resume the program; "" when it did
 	Busy           bool
 	DebugState     DebugState
@@ -551,11 +554,15 @@ func (c *Controller) Snapshot() StateSnapshot {
 	}
 	var binaryName string
 	var bias, pc uint64
-	var pcInside bool
+	var pcInside, unlisted bool
 	if s := c.bin.session; s != nil {
 		binaryName, bias = s.name, s.bias
-		if file, inside := s.fileAddr(debugSnap.RIP); inside && c.viewShowsSessionLocked() {
-			pc, pcInside = file, true
+		if file, inside := s.fileAddr(debugSnap.RIP); inside {
+			if c.viewShowsSessionLocked() {
+				pc, pcInside = file, true
+			} else {
+				unlisted = true
+			}
 		}
 	}
 	var historyInlays map[int]string
@@ -580,6 +587,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		BinaryLoadBias:     bias,
 		BinaryPC:           pc,
 		BinaryPCInside:     pcInside,
+		BinaryUnlisted:     unlisted,
 		Watchpoints:        slices.Clone(c.watchpoints),
 		WatchLimit:         debug.MaxHardwareWatchpoints,
 		SyscallCatch:       c.syscallCatch,

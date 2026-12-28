@@ -374,6 +374,8 @@ func (c *Controller) hopToEntry(gen uint64, h *entryHop, ev *debug.Event) bool {
 		for i := range snap.SIMD {
 			snap.SIMD[i].Changed = false
 		}
+	} else if !c.isDebugGenStale(gen) {
+		c.AppendLog("[debug] stopped before the entry point")
 	}
 	return false
 }
