@@ -43,14 +43,15 @@ var unusualMnemonics = map[string]bool{
 	"vmfunc": true, "invept": true, "invvpid": true,
 }
 
-// conditionSynonyms maps a second spelling of a condition code to the one
-// x86.csv lists.
+// conditionSynonyms maps every other spelling of a condition code to the one
+// x86.csv describes in full.
 var conditionSynonyms = map[string]string{
-	"z": "e", "nz": "ne", "nb": "ae", "nbe": "a", "nl": "ge", "nle": "g",
+	"c": "b", "nae": "b", "nb": "ae", "nc": "ae", "z": "e", "nz": "ne", "na": "be",
+	"nbe": "a", "pe": "p", "po": "np", "nge": "l", "nl": "ge", "ng": "le", "nle": "g",
 }
 
 // conditionFamilies are the mnemonic prefixes that take a condition code.
-var conditionFamilies = []string{"cmov", "set"}
+var conditionFamilies = []string{"j", "cmov", "set"}
 
 // forbiddenATTAliases rejects AT&T forms known to be invalid in GAS x86-64.
 var forbiddenATTAliases = map[string]bool{
@@ -132,7 +133,7 @@ func Generate(dataDir string) ([]byte, error) {
 		return nil, fmt.Errorf("read xed extensions: %w", err)
 	}
 
-	addConditionSynonyms(entries)
+	addConditionSynonyms(entries, attAliases)
 
 	// Ensure canonical aliases never map to themselves or forbidden forms.
 	for alias, canon := range attAliases {
@@ -150,24 +151,38 @@ func Generate(dataDir string) ([]byte, error) {
 
 // addConditionSynonyms describes each synonym spelling as its x86.csv twin.
 // Without this, the only rows under "setz" are XED's APX encodings, which would
-// make an ordinary instruction look like one that needs APX.
-func addConditionSynonyms(entries map[string]*accumEntry) {
+// make an ordinary instruction look like one that needs APX. It also registers
+// the suffixed AT&T names of the synonyms, such as "cmovzq".
+func addConditionSynonyms(entries map[string]*accumEntry, attAliases map[string]string) {
+	synonyms := slices.Sorted(maps.Keys(conditionSynonyms))
+	// Only XED records flags, and it may do so under either spelling. Every twin
+	// gets them before the first copy is made.
 	for _, family := range conditionFamilies {
-		for syn, code := range conditionSynonyms {
+		for _, syn := range synonyms {
+			twin, old := entries[family+conditionSynonyms[syn]], entries[family+syn]
+			if twin != nil && old != nil && twin.xedFlags == "" {
+				twin.xedFlags = old.xedFlags
+			}
+		}
+	}
+	for _, family := range conditionFamilies {
+		for _, syn := range synonyms {
+			code := conditionSynonyms[syn]
 			name, twinName := family+syn, family+code
 			twin := entries[twinName]
 			if twin == nil {
 				continue
-			}
-			// Only XED records flags, and it may do so under either spelling.
-			if old := entries[name]; old != nil && twin.xedFlags == "" {
-				twin.xedFlags = old.xedFlags
 			}
 			e := *twin
 			e.mnemonic = name
 			e.intelForms = renameForms(twin.intelForms, strings.ToUpper(twinName), strings.ToUpper(name))
 			e.attForms = renameForms(twin.attForms, twinName, name)
 			entries[name] = &e
+			for _, form := range e.attForms {
+				if op, _, _ := strings.Cut(form, " "); op != name {
+					attAliases[op] = name
+				}
+			}
 		}
 	}
 }
@@ -199,7 +214,7 @@ func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[s
 		if inst.Mode64 == "I" || inst.HasTag("pseudo") || inst.HasTag("pseudo64") {
 			continue
 		}
-		mnem := normalizeMnemonic(inst.IntelOpcode())
+		mnem := intelMnemonic(inst.Intel)
 		if mnem == "" {
 			continue
 		}
@@ -210,7 +225,7 @@ func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[s
 			e.addCPUID(tag)
 		}
 		gnuOp := normalizeMnemonic(inst.GNUOpcode())
-		if gnuOp != "" && gnuOp != mnem && !forbiddenATTAliases[gnuOp] {
+		if gnuOp != "" && gnuOp != mnem && mnem != "int3" && !forbiddenATTAliases[gnuOp] {
 			if _, exists := entries[gnuOp]; !exists {
 				attAliases[gnuOp] = mnem
 			}
@@ -229,6 +244,17 @@ func readX86LegacyCSV(path string, entries map[string]*accumEntry, attAliases ma
 	cr := csv.NewReader(f)
 	cr.Comment = '#'
 	cr.FieldsPerRecord = -1
+	// Rows tagged pseudo repeat an encoding under another name. They are kept
+	// only for names no other row has: prefixes (LOCK, REP), PAUSE, SAL, WAIT
+	// and the operand-less string operations.
+	var pseudo [][]string
+	add := func(mnem string, rec []string) {
+		e := getOrCreate(entries, mnem)
+		e.addIntelForm(rec[0])
+		for tag := range strings.SplitSeq(rec[4], ",") {
+			e.addCPUID(tag)
+		}
+	}
 	for {
 		rec, err := cr.Read()
 		if errors.Is(err, io.EOF) {
@@ -240,18 +266,21 @@ func readX86LegacyCSV(path string, entries map[string]*accumEntry, attAliases ma
 		if len(rec) < 6 {
 			continue
 		}
-		intel, valid64, cpuid, tags := rec[0], rec[3], rec[4], rec[5]
-		if valid64 == "I" || hasCSVTag(tags, "pseudo") || hasCSVTag(tags, "pseudo64") {
-			continue
+		intel, valid64, tags := rec[0], rec[3], rec[5]
+		mnem := intelMnemonic(intel)
+		switch {
+		case valid64 == "I" || mnem == "" || hasCSVTag(tags, "pseudo64"):
+		case hasCSVTag(tags, "pseudo"):
+			pseudo = append(pseudo, rec)
+		default:
+			add(mnem, rec)
 		}
-		mnem := normalizeMnemonic(firstWord(intel))
-		if mnem == "" {
-			continue
-		}
-		e := getOrCreate(entries, mnem)
-		e.addIntelForm(intel)
-		for tag := range strings.SplitSeq(cpuid, ",") {
-			e.addCPUID(tag)
+	}
+	missing := make(map[string]bool)
+	for _, rec := range pseudo {
+		if mnem := intelMnemonic(rec[0]); entries[mnem] == nil || missing[mnem] {
+			missing[mnem] = true
+			add(mnem, rec)
 		}
 	}
 	return nil
@@ -594,6 +623,15 @@ func normalizeMnemonic(s string) string {
 		}
 	}
 	return s
+}
+
+// intelMnemonic returns the mnemonic of an Intel-syntax form. "INT 3" is the
+// one-byte breakpoint instruction INT3, not INT with an operand.
+func intelMnemonic(form string) string {
+	if strings.TrimSpace(form) == "INT 3" {
+		return "int3"
+	}
+	return normalizeMnemonic(firstWord(form))
 }
 
 func firstWord(s string) string {

@@ -395,7 +395,8 @@ func isControlFlow(op string) bool {
 		switch op {
 		case "je", "jz", "jne", "jnz", "jg", "jge", "jl", "jle",
 			"ja", "jae", "jb", "jbe", "js", "jns", "jo", "jno",
-			"jp", "jpe", "jnp", "jpo", "jrcxz", "jecxz":
+			"jp", "jpe", "jnp", "jpo", "jrcxz", "jecxz",
+			"jc", "jnae", "jnb", "jnc", "jna", "jnbe", "jnge", "jnl", "jng", "jnle":
 			return true
 		}
 	}

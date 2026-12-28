@@ -155,12 +155,48 @@ func TestSignatureHelpIntelAndATT(t *testing.T) {
 	assert.False(t, onLabel, "expected no signature help on bare label")
 }
 
+var conditionSynonyms = map[string]string{
+	"c": "b", "nae": "b", "nb": "ae", "nc": "ae", "z": "e", "nz": "ne", "na": "be",
+	"nbe": "a", "pe": "p", "po": "np", "nge": "l", "nl": "ge", "ng": "le", "nle": "g",
+}
+
+func TestEveryConditionSpellingAndPrefixIsAMnemonic(t *testing.T) {
+	t.Parallel()
+
+	words := []string{"lock", "pause", "int3", "endbr32", "sysretq", "sysretl", "jnbe", "cmovnae"}
+	for _, family := range []string{"j", "cmov", "set"} {
+		for syn, cc := range conditionSynonyms {
+			words = append(words, family+syn, family+cc)
+		}
+	}
+	for syn, cc := range conditionSynonyms {
+		for _, suffix := range []string{"w", "l", "q"} {
+			words = append(words, "cmov"+syn+suffix, "cmov"+cc+suffix)
+		}
+	}
+	for _, word := range words {
+		tokens := lang.TokenizeX86(word, "")
+		require.Len(t, tokens, 1, word)
+		assert.Contains(t, []lang.TokenKind{lang.TokenMnemonic, lang.TokenUnusualMnemonic}, tokens[0].Kind, word)
+
+		label := lang.TokenizeX86(word+":", "")
+		require.Len(t, label, 1, word)
+		assert.Equal(t, lang.TokenLabel, label[0].Kind, word)
+	}
+
+	int3, ok := lang.LookupISA("int3")
+	require.True(t, ok)
+	assert.Equal(t, "int3", int3.Mnemonic)
+	doc, ok := lang.HoverAt("jnbe done", 1, lang.SyntaxIntel, "", nil, nil)
+	require.True(t, ok)
+	assert.Equal(t, "https://www.felixcloutier.com/x86/jcc", doc.DocURL)
+}
+
 func TestConditionSynonymsMatchTheirTwin(t *testing.T) {
 	t.Parallel()
 
-	pairs := map[string]string{"z": "e", "nz": "ne", "nb": "ae", "nbe": "a", "nl": "ge", "nle": "g"}
-	for _, family := range []string{"cmov", "set"} {
-		for syn, cc := range pairs {
+	for _, family := range []string{"j", "cmov", "set"} {
+		for syn, cc := range conditionSynonyms {
 			got, ok := lang.LookupISA(family + syn)
 			require.True(t, ok, "%s%s", family, syn)
 			want, ok := lang.LookupISA(family + cc)

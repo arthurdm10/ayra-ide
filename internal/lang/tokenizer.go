@@ -84,7 +84,7 @@ var mnemonics = map[string]struct{}{
 	"call": {}, "callq": {}, "ret": {}, "retq": {},
 	// System & misc
 	"syscall": {}, "sysenter": {}, "int": {}, "nop": {}, "hlt": {},
-	"endbr64": {}, "ud2": {}, "cpuid": {}, "rdtsc": {},
+	"endbr32": {}, "endbr64": {}, "ud2": {}, "cpuid": {}, "rdtsc": {},
 	// String operations
 	"rep": {}, "repe": {}, "repz": {}, "repne": {}, "repnz": {},
 	"movsb": {}, "movsw": {}, "movsl": {}, "movsd": {}, "movsq": {},
@@ -132,7 +132,8 @@ var attSuffixableMnemonics = map[string]attSuffixMask{
 	"cmova": attSuffixWLQ, "cmovae": attSuffixWLQ, "cmovb": attSuffixWLQ, "cmovbe": attSuffixWLQ,
 	"cmovs": attSuffixWLQ, "cmovns": attSuffixWLQ, "cmovo": attSuffixWLQ, "cmovno": attSuffixWLQ,
 	"push": attSuffixWLQ, "pop": attSuffixWLQ,
-	"add": attSuffixBWLQ, "adc": attSuffixBWLQ, "sub": attSuffixBWLQ, "sbb": attSuffixBWLQ,
+	"sysret": attSuffixLQ,
+	"add":    attSuffixBWLQ, "adc": attSuffixBWLQ, "sub": attSuffixBWLQ, "sbb": attSuffixBWLQ,
 	"inc": attSuffixBWLQ, "dec": attSuffixBWLQ, "neg": attSuffixBWLQ,
 	"mul": attSuffixBWLQ, "imul": attSuffixBWLQ, "div": attSuffixBWLQ, "idiv": attSuffixBWLQ,
 	"and": attSuffixBWLQ, "or": attSuffixBWLQ, "xor": attSuffixBWLQ, "not": attSuffixBWLQ,

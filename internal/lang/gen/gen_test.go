@@ -29,6 +29,8 @@ func TestGenerateFromMiniFixtures(t *testing.T) {
 		`"SYSCALL","0F 05","I","V","",""`,
 		`"BADMODE r32","0F FF","V","I","",""`,
 		`"PSEUDOOP r32","0F FE","V","V","","pseudo"`,
+		`"MOV r32, imm32alias","B8","V","V","","pseudo"`,
+		`"INT 3","CC","V","V","",""`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "x86.csv"), []byte(x86CSV), 0o644))
 
@@ -87,12 +89,14 @@ func TestGenerateFromMiniFixtures(t *testing.T) {
 	src := string(out1)
 	for _, want := range []string{
 		`"mov"`, `"adc"`, `"sha1msg1"`, `"aesenc"`, `"syscall"`,
-		`"vaddps"`, `"vmcall"`, `"push2"`,
+		`"vaddps"`, `"vmcall"`, `"push2"`, `"int3"`,
+		// A pseudo row is the only source of this name.
+		`"pseudoop"`,
 		`"SHA"`, `"AES"`, `"AVX512F_512"`, `"VTX"`, `"APX_F_N3"`,
 	} {
 		assert.Contains(t, src, want, "generated output missing")
 	}
-	for _, unwanted := range []string{`"badmode"`, `"pseudoop"`} {
+	for _, unwanted := range []string{`"badmode"`, `imm32alias`} {
 		assert.NotContains(t, src, unwanted, "generated output should exclude")
 	}
 }
