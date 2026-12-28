@@ -91,7 +91,11 @@ A jump through a `switch` table gets an edge to each case when the code has a sh
 * the index is compared with a constant, and `ja` or a similar jump leads away when it is too large. The index may be a part of a register, a copy, or a value in memory;
 * the jump goes through 8-byte addresses, as in `jmp [reg*8+table]` (4-byte ones in 32-bit programs), or through 4-byte offsets that are added to the table's address (PIE programs and libraries). The table's address may be set before a loop.
 
-Every entry must be an instruction of the same function or of its `.cold` part, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown. So it does in an object file, in 32-bit position-independent code, in a function whose extent is not known, for a `.cold` case of a stripped program, and when only a mask such as `and eax, 15` limits the index: the table can be shorter than the mask allows.
+Every entry must be an instruction of the same function or of its `.cold` part, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown.
+
+In an x86-64 object file, the table's address and its entries are relocations, and the same rules apply to what they name; every entry must be relocated and stay in the function's own section, so a table with a `.cold` case is not read there.
+
+The jump also stays unknown in a 32-bit object file, in 32-bit position-independent code, in a function whose extent is not known, for a `.cold` case of a stripped program, and when only a mask such as `and eax, 15` limits the index: the table can be shorter than the mask allows.
 
 ### What the graph cannot show
 
