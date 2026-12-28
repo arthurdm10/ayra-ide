@@ -103,7 +103,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 						// A ratio that Layout changes is one the user dragged.
 						st.dragged = st.dragged || s.inspectorSplit.Ratio != ratio
 						// A click moves the focus after the divider was placed.
-						if !st.dragged && !st.held && s.lowerHasFocus(gtx) != st.lower {
+						if !roomy && !st.dragged && !st.held && s.lowerHasFocus(gtx) != st.lower {
 							gtx.Execute(op.InvalidateCmd{})
 						}
 					}()
@@ -249,13 +249,16 @@ func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, ro
 	if st.dragged || st.held {
 		return
 	}
-	st.lower = s.lowerHasFocus(gtx)
 	if st.base == 0 {
 		st.base = sp.Ratio
 	}
 	sp.Ratio = st.base
+	if roomy {
+		return
+	}
+	st.lower = s.lowerHasFocus(gtx)
 	total := gtx.Constraints.Max.Y - gtx.Dp(components.SplitBarWidth)
-	if roomy || st.tabsH == 0 || total <= 0 {
+	if st.tabsH == 0 || total <= 0 {
 		return
 	}
 	pane := gtx.Disabled()
