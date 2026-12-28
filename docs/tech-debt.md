@@ -18,8 +18,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Some input queued around a tab switch is not tied to the painted text
 
 - **Where:** `internal/ui/panels/shell.go` (`Layout`, `drainPaintedInput`, `bindPaste`).
-- **What was done:** queued editor input, shortcuts, palette commands, toolbar clicks, find bar input and clicks in the gutters are applied to the painted tab before another one is loaded. If that tab's text was replaced meanwhile, typed keys are dropped and logged. So is a paste that arrives when another tab is shown.
-- **Ceiling:** a key pressed while the frame that shows a new tab is being built goes to the new tab: Gio delivers it after that frame, and key events carry no time (found by reading the code). Find bar replacements and gutter clicks are not dropped when the text was replaced. A reload of the tab already on screen loads before the keys, so they edit the new text of the same file.
+- **What was done:** queued editor input, shortcuts, palette commands, toolbar clicks, find bar input and clicks in the gutters are applied to the painted tab before another one is loaded. If that tab's text was replaced meanwhile, typed keys are dropped and logged, and find bar replacements and breakpoint clicks are dropped. So is a paste that arrives when another tab is shown.
+- **Ceiling:** a key pressed while the frame that shows a new tab is being built goes to the new tab: Gio delivers it after that frame, and key events carry no time (checked in Gio v0.10.3). A reload of the tab already on screen loads before the keys, so they edit the new text of the same file.
 - **Upgrade path:** timestamps on Gio's key events, to tell at which frame a key was pressed.
 
 ## EOL history inlays are drawn as overlays
@@ -45,10 +45,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Rename Symbol leaves every changed file as an unsaved tab
 
-- **Where:** `internal/app/refactor.go` (`RenameSymbol`), `internal/lang/rename.go` (`RenameEdits`).
-- **What was done (Milestone 9a, Task 4):** a rename opens every affected file as an unsaved tab and writes nothing to disk. The index reads open tabs over cached disk text, so unsaved edits are renamed along with the saved text. Comments and strings are never rewritten.
-- **Ceiling:** undo reverts a rename only in the tab the editor shows, and only until another tab is shown, because the one editor loads each tab's text afresh and drops the undo history. Reverting it everywhere means renaming back, or closing each tab without saving. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; the abort reloads the workspace files, so retrying the rename succeeds.
-- **Upgrade path:** an undo history per tab, then a workspace-level edit transaction in `internal/app` with one undo entry per rename.
+- **Where:** `internal/app/refactor.go` (`RenameSymbol`, `UndoRename`), `internal/ui/panels/tab_editors.go`.
+- **What was done:** a rename opens every affected file as an unsaved tab and writes nothing to disk. Each tab keeps its own undo history while another is shown, and Undo Last Rename takes the rename back in every file, or in none if one was edited since.
+- **Ceiling:** only the last rename can be undone as a whole, and it cannot be redone as a whole. The histories of hidden tabs are kept for the last 16 shown and 1,000,000 characters in total (about 280 bytes each, mostly laid-out text). Save As and renaming a file start a new history. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; retrying succeeds.
+- **Upgrade path:** let gvcode hand over the history of a text without its layout, so that more can be kept; a list of workspace edits in `internal/app` if more than one rename has to be undone.
 
 ## Machine-code bytes are hidden by any edit
 
@@ -268,26 +268,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
 
-## Undo does not bring back a deleted line's breakpoint
-
-- **Where:** `moveLinesLocked` in `internal/app/line_edits.go`.
-- **What was done:** breakpoints, the trace, the paused line and the marks beside the code move with their text. A reload from disk is compared with a patience diff, so changes in several places are separate edits; a change made in the editor counts as one edit from its first to its last changed line.
-- **Ceiling:** undo brings a deleted line back without its breakpoint.
-- **Upgrade path:** remember the breakpoints an edit removed, and restore them when the text returns to what it was.
-
 ## The editor component comes from a fork
 
 - **Where:** `go.mod` (`replace github.com/oligo/gvcode => github.com/arthurdm10/gvcode`), `internal/ui/panels/editor.go` (`rewriteText`, `restoreCaret`).
 - **What was done (Clang backend review):** gvcode v0.8.2 gave a redo the cursor saved before the operation, so redoing a deletion selected the text that took its place and the next key replaced it. The fork is v0.8.2 with that fix, code folding (`textview/fold.go`, `internal/layout/fold.go`), speedups for large files (`RemoveMarker`, `matchingBracketsWithin`, `findAll`, `RemoveBySource`, `decorationsMoved`), decoration backgrounds painted under the text, a gutter laid out from the text of the same frame, typed closing quotes that move over the one it added, and the options `WithOccurrenceHighlights`, `WithCaretBlink` and `WithRawQuotes`. Apart from it, `rewriteText` never hands the editor a lone insertion or deletion, because the editor merges a lone insertion into earlier typing and does not select it on undo.
 - **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
 - **Upgrade path:** send them upstream, and drop the `replace` line once a release has them.
-
-## The active custom theme is read on the UI goroutine
-
-- **Where:** `internal/ui/panels/shell.go` (`syncTheme`), `loadCustomPalette` in `internal/config`.
-- **What was done:** the theme list is scanned in the background, but the file of the theme in use is read in the frame that sees the configuration change.
-- **Ceiling:** a slow disk delays that one frame.
-- **Upgrade path:** load the palette in a goroutine and publish it through `internal/app`.
 
 ## Rec ends at instructions GDB cannot record
 
@@ -349,5 +335,5 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
 - **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
-- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, on top of the costs in "Large files are slow to edit".
+- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, a tenth of the 115 ms that typing there takes (measured again in December 2026). Not worth its own fix before the costs in "Large files are slow to edit".
 - **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.

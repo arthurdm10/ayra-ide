@@ -134,6 +134,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Typing an opening quote in the editor also adds the closing one, and typing the closing one moves over it.
 - `main` is inferred in stripped statically linked programs and in most 32-bit ones.
 - **Show earlier code…** above a partial listing loads the code before its first row.
+- Undo Last Rename (Command Palette) takes a Rename Symbol back in every file it changed.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -169,6 +170,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Debug Binary shows GDB's own messages from the start of a dynamic program, including warnings, and the ABI checker is on from its first stop.
 - Debugging no longer needs a temporary directory that allows execution for its launcher, and leaves no launcher directory behind when the IDE is killed.
 - The `io64` macros can be recorded: `Rec` no longer ends at the first one, and `←Step`, `←Next` and `←Cont` go back through them.
+- Each tab keeps its undo history, caret and scroll position while another tab is shown. A reload from disk can be undone.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -335,3 +337,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Step Out from a breakpoint on `pushf`, `popf` or `iretq` left the trap flag set.
 - `thread apply` and `frame apply` with a command that runs the program lost its stop. They are refused, with the reason.
 - A user-defined GDB command that replaces one such as `rc` without running the program left the session at `Running…`.
+- Undoing the deletion of a line brings its breakpoint back.
+- A custom theme on a slow disk no longer delays a frame when settings change.
+- A find bar replacement or breakpoint click made just before a tab switch no longer hits another place when that file was reloaded meanwhile.
