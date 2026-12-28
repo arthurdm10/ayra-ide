@@ -10,7 +10,6 @@ import (
 	"gioui.org/unit"
 	"github.com/oligo/gvcode"
 	"github.com/oligo/gvcode/addons/completion"
-	"github.com/oligo/gvcode/gutter/providers"
 	gvwidget "github.com/oligo/gvcode/widget"
 )
 
@@ -42,7 +41,7 @@ const (
 func (s *Shell) newTabEditor() tabEditor {
 	ed := gvwidget.NewEditor(s.th.Material)
 	ed.WithOptions(
-		gvcode.WithGutter(providers.NewLineNumberProviderWithMinDigits(3)),
+		gvcode.WithGutter(newLineNumberGutter()),
 		gvcode.WithGutter(s.bpGutter),
 		gvcode.WithGutter(s.diagGutter),
 		gvcode.WithGutter(s.covGutter),

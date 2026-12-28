@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -11,23 +12,40 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"github.com/oligo/gvcode/gutter"
+	"github.com/oligo/gvcode/gutter/providers"
+	"golang.org/x/image/math/fixed"
 )
 
 const (
 	listingMaxBytes = 8 // bytes shown per line before the run ends in an ellipsis
 	listingPadDp    = 6 // space reserved after the bytes
 	hexDigits       = "0123456789ABCDEF"
+
+	// The column takes at most 1/listingShare of the editor, and leaves
+	// listingReserve digit widths to the other gutters and the source. It is
+	// hidden when not even listingMinBytes of a longer run fit.
+	listingShare    = 3
+	listingReserve  = 32
+	listingMinBytes = 3
+
+	listingOldMark = '~' // before the bytes of a text that changed since its build
+	listingNoLimit = 1 << 20
 )
 
 // ListingGutter shows the machine-code bytes the assembler emitted for each
 // line, between the line numbers and the text. It is empty, with width 0,
 // until a build has produced a listing for the displayed document and the
-// column is toggled on.
+// column is toggled on. Width decides what fits, and Layout paints that.
 type ListingGutter struct {
-	show  bool
-	lines map[int][]byte // 1-based line -> bytes; read-only, shared with the snapshot
-	buf   []byte
-	rows  []listingRow
+	show    bool
+	lines   map[int][]byte // 1-based line -> bytes; read-only, shared with the snapshot
+	longest int            // most bytes on a built line, so edits leave the width alone
+	old     bool           // the text changed since the build
+	pane    int            // the editor's width Width last fitted the column to
+	bytes   int            // bytes shown per line; 0 hides the column
+	x       int            // where a row starts in the column, in px
+	buf     []byte
+	rows    []listingRow
 }
 
 // listingRow is one visible line that has bytes: its top Y in the viewport.
@@ -38,12 +56,34 @@ type listingRow struct {
 
 var _ gutter.GutterProvider = (*ListingGutter)(nil)
 
+// lineNumberGutter is gvcode's line numbers, measured again when the font
+// changes. gvcode keeps the width until the count of digits grows, so after a
+// larger editor font the numbers run into the column beside them.
+type lineNumberGutter struct {
+	*providers.LineNumberProvider
+	font    font.Font
+	pxPerEm fixed.Int26_6
+}
+
+func newLineNumberGutter() *lineNumberGutter {
+	return &lineNumberGutter{LineNumberProvider: providers.NewLineNumberProviderWithMinDigits(3)}
+}
+
+func (g *lineNumberGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, lineCount int) unit.Dp {
+	if g.font != params.Font || g.pxPerEm != params.PxPerEm {
+		g.LineNumberProvider = providers.NewLineNumberProviderWithMinDigits(3)
+		g.font, g.pxPerEm = params.Font, params.PxPerEm
+	}
+	return g.LineNumberProvider.Width(gtx, shaper, params, lineCount)
+}
+
 // NewListingGutter returns a hidden ListingGutter.
 func NewListingGutter() *ListingGutter { return &ListingGutter{} }
 
-// SetListing sets whether the column is shown and the bytes it shows.
-func (g *ListingGutter) SetListing(show bool, lines map[int][]byte) {
-	g.show, g.lines = show, lines
+// SetListing sets whether the column is shown, the bytes of the lines, the
+// longest run of the build and whether the text has changed since.
+func (g *ListingGutter) SetListing(show bool, lines map[int][]byte, longest int, old bool) {
+	g.show, g.lines, g.longest, g.old = show, lines, longest, old
 }
 
 // ID returns the unique gvcode gutter provider identifier.
@@ -52,50 +92,75 @@ func (g *ListingGutter) ID() string { return "asm-listing" }
 // Priority places the column between the line numbers (100) and the text.
 func (g *ListingGutter) Priority() int { return 50 }
 
-func (g *ListingGutter) visible() bool { return g.show && len(g.lines) > 0 }
+func (g *ListingGutter) visible() bool { return g.show && g.lines != nil && g.longest > 0 }
 
-// Width fits the longest run being shown, so it is 0 when the column is
-// hidden or has nothing to show.
+// Width fits the longest run of the build, or as many of its bytes as the
+// editor has room for. It is 0 when the column is hidden, has nothing to show
+// or is too narrow to be of use. gtx.Constraints.Max.X is the width of the
+// whole editor, which the column does not change, so it cannot flicker.
 func (g *ListingGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, _ int) unit.Dp {
+	g.bytes = 0
 	if !g.visible() {
 		return 0
 	}
-	longest := 0
-	for _, b := range g.lines {
-		longest = max(longest, len(b))
-	}
+	params = listingParams(params)
+	g.pane = gtx.Constraints.Max.X
+	digit := g.textWidth(shaper, params, append(g.buf[:0], '0'))
+	budget := min(gtx.Constraints.Max.X/listingShare, gtx.Constraints.Max.X-listingReserve*digit)
+	pad := gtx.Dp(listingPadDp)
 	var sample [listingMaxBytes + 1]byte
-	g.buf = appendListingBytes(g.buf[:0], sample[:min(longest, len(sample))])
-	params.MinWidth = 0
-	shaper.LayoutString(params, string(g.buf))
+	longest := min(g.longest, len(sample))
+	for n := min(longest, listingMaxBytes); n >= min(longest, listingMinBytes); n-- {
+		// The blank is the place of the old mark, kept so that text stays put.
+		row := appendListingBytes(append(g.buf[:0], ' '), sample[:longest], n)
+		// One digit of space parts the bytes from the line numbers.
+		if w := digit + g.textWidth(shaper, params, row) + pad; w <= budget {
+			g.bytes, g.x = n, digit
+			return unit.Dp(float32(w) / gtx.Metric.PxPerDp)
+		}
+	}
+	return 0
+}
+
+// listingParams shapes a row on one line: the editor's own width, which the
+// column narrows, would cut it to "…".
+func listingParams(params text.Parameters) text.Parameters {
+	params.MinWidth, params.MaxWidth, params.MaxLines = 0, listingNoLimit, 1
+	params.Alignment = text.Start
+	return params
+}
+
+// textWidth returns the width of row in px. It keeps row as the scratch buffer.
+func (g *ListingGutter) textWidth(shaper *text.Shaper, params text.Parameters, row []byte) int {
+	g.buf = row
+	shaper.LayoutString(params, string(row))
 	var w int
 	for {
 		gl, ok := shaper.NextGlyph()
 		if !ok {
-			break
+			return w
 		}
 		w += gl.Advance.Ceil()
 	}
-	return unit.Dp(float32(w)/gtx.Metric.PxPerDp) + listingPadDp
 }
 
-// Layout paints each visible line's bytes in the colour of the line numbers.
+// Layout paints each visible line's bytes in the colour of the line numbers,
+// after a "~" when the text changed since the build.
 func (g *ListingGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) layout.Dimensions {
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)
-	if !g.visible() || ctx.Colors == nil {
+	if g.bytes == 0 || !g.visible() || ctx.Colors == nil {
 		return layout.Dimensions{Size: size}
 	}
-	params := ctx.TextParams
-	params.MinWidth = 0
-	params.MaxLines = 1
+	params := listingParams(ctx.TextParams)
+	// A font that is not monospaced can draw bytes wider than the sample.
+	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	colour := op.Record(gtx.Ops)
 	paint.ColorOp{Color: ctx.Colors.Text.NRGBA()}.Add(gtx.Ops)
 	material := colour.Stop()
 
 	var glyphs []text.Glyph
 	for _, row := range g.visibleRows(ctx) {
-		b := row.b
-		g.buf = appendListingBytes(g.buf[:0], b)
+		g.buf = g.appendRow(g.buf[:0], row.b)
 		ctx.Shaper.LayoutString(params, string(g.buf))
 		glyphs = glyphs[:0]
 		for {
@@ -108,7 +173,7 @@ func (g *ListingGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) lay
 		if len(glyphs) == 0 {
 			continue
 		}
-		offset := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(glyphs[0].X.Floor()), float32(row.y)))).Push(gtx.Ops)
+		offset := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(g.x+glyphs[0].X.Floor()), float32(row.y)))).Push(gtx.Ops)
 		outline := clip.Outline{Path: ctx.Shaper.Shape(glyphs)}.Op().Push(gtx.Ops)
 		material.Add(gtx.Ops)
 		paint.PaintOp{}.Add(gtx.Ops)
@@ -139,20 +204,30 @@ func (g *ListingGutter) visibleRows(ctx gutter.GutterContext) []listingRow {
 	return g.rows
 }
 
+// appendRow appends what a line with bytes b shows.
+func (g *ListingGutter) appendRow(dst, b []byte) []byte {
+	mark := byte(' ')
+	if g.old {
+		mark = listingOldMark
+	}
+	return appendListingBytes(append(dst, mark), b, g.bytes)
+}
+
 // FormatListingBytes renders b as uppercase hex pairs separated by spaces,
 // at most eight of them; a longer run ends in "…".
 func FormatListingBytes(b []byte) string {
-	return string(appendListingBytes(nil, b))
+	return string(appendListingBytes(nil, b, listingMaxBytes))
 }
 
-func appendListingBytes(dst, b []byte) []byte {
-	for i, v := range b[:min(len(b), listingMaxBytes)] {
+// appendListingBytes is FormatListingBytes into dst, with at most limit bytes.
+func appendListingBytes(dst, b []byte, limit int) []byte {
+	for i, v := range b[:min(len(b), limit)] {
 		if i > 0 {
 			dst = append(dst, ' ')
 		}
 		dst = append(dst, hexDigits[v>>4], hexDigits[v&0xF])
 	}
-	if len(b) > listingMaxBytes {
+	if len(b) > limit {
 		dst = append(dst, " …"...)
 	}
 	return dst
