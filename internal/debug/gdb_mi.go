@@ -140,6 +140,7 @@ type gdbSession struct {
 	lastCreatedBP string
 	inferiorPID   atomic.Int64
 	sawWatchLimit atomic.Bool
+	sawStop       atomic.Bool // GDB reported a stop since runExec or EvalConsole last sent a command
 	// synthStop is set while a stop synthesized after a failed logpoint is the
 	// latest one, so a real *stopped for the same pause is not published twice.
 	synthStop atomic.Bool
@@ -1020,6 +1021,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 			return err
 		}
 	}
+	s.sawStop.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(trimmed))
 	cancel()
@@ -1035,7 +1037,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		s.gatherMu.Unlock()
 		return nil
 	}
-	if !s.running.Load() && !s.ended.Load() {
+	if !s.running.Load() && !s.ended.Load() && !s.sawStop.Load() { // else that stop is the refresh
 		s.gatherMu.Lock()
 		last := s.lastStop
 		s.gatherMu.Unlock()
@@ -1111,10 +1113,13 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 			return nil
 		}
 	}
+	s.sawStop.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	rec, err := s.conn.command(ctx, mi)
 	cancel()
-	if err == nil && rec.Class == "done" { // a user-defined command in place of GDB's
+	// A user-defined command in place of GDB's runs nothing. A step of zero
+	// instructions does not either, but GDB sends a stop for it.
+	if err == nil && rec.Class == "done" && !s.sawStop.Load() {
 		s.recordMu.Lock()
 		s.lastExecReverse, s.atHistoryStart = savedReverse, savedAtStart
 		s.recordMu.Unlock()
@@ -1556,6 +1561,8 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 		s.noteRecordStop(extractField(rec.Line, "msg"))
 	case rec.Kind == '^' && rec.Class == "running":
 		s.running.Store(true) // before the worker can see the stop that ends this run
+	case rec.Kind == '*' && rec.Class == "stopped":
+		s.sawStop.Store(true)
 	}
 	if rec.Kind == '~' || rec.Kind == '&' {
 		if isNoHistoryMsg(rec.Text) {

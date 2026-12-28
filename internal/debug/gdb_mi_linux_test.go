@@ -2090,6 +2090,16 @@ func TestGDBUserCommandInPlaceOfReverseContinue(t *testing.T) {
 	require.Less(t, at.RIP, stepWait(t, ch, eng.StepInstruction).RIP)
 }
 
+// GDB answers a step of no instructions with a stop, and then with "done" as for a
+// command that ran nothing. That stop must not be published twice.
+func TestGDBStepOfZeroStopsOnce(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nnop"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	at := stepWait(t, ch, eng.StepInstruction)
+	require.Equal(t, at.RIP, stepWait(t, ch, func() error { return eng.EvalConsole("stepi 0") }).RIP)
+	require.Less(t, at.RIP, stepWait(t, ch, eng.StepInstruction).RIP)
+}
+
 // GDB can record every instruction of the io64 macros, so a program that uses
 // them runs backward to its start.
 func TestGDBRecordThroughIO64Macro(t *testing.T) {
