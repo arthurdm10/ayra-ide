@@ -86,6 +86,7 @@ type SettingsModal struct {
 	lastSyncVer     uint64
 	hexErr          string
 	sectionCtrls    []sectionFontControls
+	ai              settingsAIControls
 
 	// rowRoom holds, for each row of the last frame, the space around it
 	// inside the scrolling body, and rowHeights the heights it comes from.
@@ -102,6 +103,7 @@ func NewSettingsModal() *SettingsModal {
 	m.list.Axis = layout.Vertical
 	m.keys.init()
 	m.hexEditor.SingleLine = true
+	m.ai.init()
 	return m
 }
 
@@ -162,6 +164,7 @@ func (m *SettingsModal) dismissPopup() bool {
 func (m *SettingsModal) resetTransientState() {
 	m.hexErr = ""
 	m.lastSyncKey = ""
+	m.ai.synced = false
 	m.keys.reset()
 }
 
@@ -196,6 +199,7 @@ func (m *SettingsModal) Layout(
 	}
 
 	m.syncHexEditor(th, snap)
+	m.syncAIFields(gtx, snap)
 
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -332,6 +336,10 @@ func (m *SettingsModal) handleActions(
 		ctrl.UpdateConfig(func(c *config.Config) {
 			c.Accessibility.FocusRingWidthDp = roundStep(c.Accessibility.FocusRingWidthDp+1.0, 1.0)
 		})
+		updated = true
+	}
+
+	if m.handleAIActions(gtx, ctrl, snap) {
 		updated = true
 	}
 
@@ -525,7 +533,7 @@ func (m *SettingsModal) layoutTabs(gtx layout.Context, th *uitheme.ResolvedTheme
 
 func (m *SettingsModal) appearanceRows(th *uitheme.ResolvedTheme, snap app.StateSnapshot, room *components.Room) []layout.Widget {
 	p := th.Palette
-	return []layout.Widget{
+	rows := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
 			return m.sectionHeading(gtx, th, "THEME & ACCESSIBILITY")
 		},
@@ -583,6 +591,7 @@ func (m *SettingsModal) appearanceRows(th *uitheme.ResolvedTheme, snap app.State
 			})
 		},
 	}
+	return append(rows, m.aiRows(th, snap)...)
 }
 
 func (m *SettingsModal) colorRows(th *uitheme.ResolvedTheme, room *components.Room) []layout.Widget {
