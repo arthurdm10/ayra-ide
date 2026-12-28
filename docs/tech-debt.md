@@ -195,34 +195,22 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/disasm.go`, `internal/app/analysis.go`.
 - **What was done (Milestone 14):** `objdump -d` decodes each code section from start to end. A window that starts at a typed address is only marked `unverified alignment`.
-- **Ceiling:** data in code is shown as instructions and can put the following ones out of step, and code reached by jumping into the middle of an instruction is not shown.
-- **Upgrade path:** follow jumps from the entry point and symbols (recursive descent) and show the rest as data.
-
-In an object file `isAnchor` matches a symbol of any section, so a window starting mid-instruction can show as anchored. Upgrade: match the symbol's section too.
+- **Ceiling:** data in code is shown as instructions and can put the following ones out of step, and code reached by jumping into the middle of an instruction is not shown. Measured on 5,248 system files, 8 of 2.7 million functions started out of step, in hand-written assembly with text in its code or in files not looked into. `objdump` starts afresh at every symbol; in a stripped program 0 to 3 instructions were lost after a string.
+- **Upgrade path:** follow jumps from the entry point and symbols (recursive descent) and show the rest as data. Not worth it at that rate.
 
 ## The static disassembly is read one capped window at a time
 
 - **Where:** `internal/app/analysis.go`.
-- **What was done (Milestone 14):** `objdump` output is cut at 32 MiB; going elsewhere runs it again from a new start, and two windows are cached.
-- **Ceiling:** nothing scrolls above the first row of a window, and a third window reruns `objdump`. In an object file a window covers one section, so **Continue from** does not reach the sections after it; a symbol in them does. A missed window is cached like any other and evicts the previous one.
+- **What was done:** `objdump` output is cut at 32 MiB; going elsewhere runs it again from a new start, and two windows are cached. **Continue from** and **Show earlier code** load the neighboring parts, and a window that missed its destination is not cached.
+- **Ceiling:** the parts are not one scrolling list, and a third window reruns `objdump` (0.6 to 0.8 s; a cached window holds about 110 MiB). In an object file a window covers one section, so neither button reaches another section; a symbol in it does. In a stripped file an earlier part usually starts at an unverified address, so it takes no breakpoints.
 - **Upgrade path:** keep an address index of the whole file and decode pages on demand.
 
-## Rare navigation and reload cases
+## Sections of one name are told apart only by a direct jump
 
-Known and left, all in `internal/app/analysis.go` unless named:
-
-- The retry of a follow that missed its window drops the anchor, so a breakpoint in that window can be refused; it takes a very large gap between the symbol and the target.
-- The first syntax toggle can change nothing; a second press works.
-- A failed build copy leaves a stale load running or drops its error.
-- Navigation made while the file is being rebuilt can leave odd history entries (most are cleared when the new file is listed).
-- `GotoInsn` can pick the wrong one of two sections with the same name.
-- No log line says when another stop interrupts the first-stop hop of Debug Binary on its way to the entry point (`internal/app/debug_binary.go`).
-- `Outside <name>` can be wrong after the listing is closed, replaced or reloaded during a session.
-- No test runs the UI's load-bias arithmetic (run-to, set next instruction) with a non-zero bias.
-
-## Import jumps scan the listing
-
-A click on an import looks through every loaded instruction: a PLT stub is known only by the name `objdump` prints beside the branches to it, which the cross-reference index does not hold. Upgrade: record the stub addresses while parsing and look them up with `XrefsTo`.
+- **Where:** `findLoc` and `navLoc` in `internal/app/analysis.go`.
+- **What was done:** a click on a reference or a search hit selects that very instruction.
+- **Ceiling:** in an object file with two sections of the same name, following a branch, **Back**, **Forward**, a symbol and a change of flavor find the first one. A jump between equal addresses of the two adds no history entry.
+- **Upgrade path:** identify a section by its header index in `navLoc`, `ELFSymbol` and `Disassembly.Sections`.
 
 ## Control-flow graphs read only some switch tables
 

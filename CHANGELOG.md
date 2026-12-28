@@ -133,6 +133,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Machine-code bytes are shown in included files too, and beside GAS lines longer than 99 characters.
 - Typing an opening quote in the editor also adds the closing one, and typing the closing one moves over it.
 - `main` is inferred in stripped statically linked programs and in most 32-bit ones.
+- **Show earlier code…** above a partial listing loads the code before its first row.
 
 ### Changed
 - Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
@@ -321,3 +322,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With `reduce_motion` on, the code editor's caret no longer blinks underneath the steady one.
 - A register value in an end-of-line history inlay is never cut short.
 - In an object file, the graph no longer says `exits the program` when a jump from another section may bring another system call number.
+- The first change of disassembly flavor while a file loads takes effect.
+- A build whose binary could not be copied for analysis keeps showing the error.
+- A click on a reference or search hit goes to the right one of two sections with the same name.
+- A breakpoint can be set where a debugged binary stopped far from the nearest symbol.
+- The Disasm tab no longer says `Outside <name>` when the program is inside a file that is not listed.
+- The console says when Debug Binary stops before the entry point.
+- A listing of an object file that starts inside an instruction is no longer taken for verified because another section has a symbol at that address.
