@@ -85,7 +85,7 @@ func RelocateIncludes(files map[string]string, includeDirs []string, assembler s
 				if _, done := uses[d]; done {
 					return
 				}
-				if n := len(pass[d]); n == 0 || pass[d][n-1].main != main {
+				if n := len(pass[d]); n == 0 || pass[d][n-1].main != moved(main) {
 					pass[d] = append(pass[d], r.use(dirs, newDirs, main, target, found))
 				}
 			})
@@ -133,7 +133,7 @@ type use struct {
 	main    string   // its path after the move
 	newDirs []string // the folders it searches then
 	want    string   // the file the directive has to name
-	to      string   // a target that does so, or ""
+	to      []string // the targets that do so, the preferred one first
 }
 
 // walk calls visit for every directive that a build searching dirs reads from
@@ -161,7 +161,7 @@ func (r *relocation) walk(dirs []string, id string, seen map[string]bool, visit 
 func (r *relocation) use(dirs, newDirs []string, main, target, found string) use {
 	u := use{main: r.moved(main), newDirs: newDirs, want: r.moved(found)}
 	if r.names(u, target) {
-		u.to = target
+		u.to = []string{target}
 		return u
 	}
 	if strings.ContainsAny(u.want, "\"'`\\\r\n") {
@@ -176,8 +176,7 @@ func (r *relocation) use(dirs, newDirs []string, main, target, found string) use
 			continue
 		}
 		if rel = filepath.ToSlash(rel); r.names(u, rel) {
-			u.to = rel
-			break
+			u.to = append(u.to, rel)
 		}
 	}
 	return u
@@ -193,10 +192,10 @@ func (r *relocation) names(u use, target string) bool {
 func (r *relocation) settle(target string, uses []use) (string, bool) {
 	candidates := []string{target}
 	for _, u := range uses {
-		candidates = append(candidates, u.to)
+		candidates = append(candidates, u.to...)
 	}
 	for _, c := range candidates {
-		if c != "" && !slices.ContainsFunc(uses, func(u use) bool { return !r.names(u, c) }) {
+		if !slices.ContainsFunc(uses, func(u use) bool { return !r.names(u, c) }) {
 			return c, true
 		}
 	}
@@ -205,14 +204,15 @@ func (r *relocation) settle(target string, uses []use) (string, bool) {
 
 // skipReason says why settle found no target for uses.
 func skipReason(uses []use) string {
-	if !slices.ContainsFunc(uses, func(u use) bool { return u.to != "" }) {
+	if !slices.ContainsFunc(uses, func(u use) bool { return len(u.to) > 0 }) {
 		return "the file moved to a path that cannot be written in quotes"
 	}
 	needs := make([]string, len(uses))
 	for i, u := range uses {
-		needs[i] = u.main + " needs " + strconv.Quote(u.to)
-		if u.to == "" {
+		if len(u.to) == 0 {
 			needs[i] = u.main + " has no way to name " + u.want
+		} else {
+			needs[i] = u.main + " needs " + strconv.Quote(u.to[0])
 		}
 	}
 	return strings.Join(needs, ", ")

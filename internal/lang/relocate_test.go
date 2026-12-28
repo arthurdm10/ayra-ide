@@ -175,6 +175,15 @@ func TestRelocateIncludes(t *testing.T) {
 			want: edits{},
 		},
 		{
+			name: "the path that serves every main source is no one's first choice",
+			files: map[string]string{
+				"src/a.s": inc("../shared.inc"), "tools/b.s": inc("../shared.inc"),
+				"shared.inc": inc("../lib/x.inc"), "lib/x.inc": "",
+			},
+			old: "src/a.s", new: "deep/er/a.s",
+			want: edits{"deep/er/a.s": {"../shared.inc": "../../shared.inc"}, "shared.inc": {"../lib/x.inc": "lib/x.inc"}},
+		},
+		{
 			name: "one rewrite serves every main source",
 			files: map[string]string{
 				"src/a.s": inc("../shared.inc"), "src/b.s": inc("../shared.inc"),
