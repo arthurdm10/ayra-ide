@@ -30,6 +30,9 @@ type regColumns struct {
 	hidden [len(regColumnModes)]bool
 	btns   [len(regColumnModes)]widget.Clickable
 	top    bannerScroll // the banners above the table
+	// compact says a short pane shows one value column, and pick which.
+	compact bool
+	pick    int
 }
 
 // newRegColumns starts with BIN hidden: it seldom fits a panel on one line.
@@ -42,9 +45,36 @@ func newRegColumns() regColumns {
 func (c *regColumns) update(gtx layout.Context) {
 	for col := range c.btns {
 		if c.btns[col].Clicked(gtx) {
-			c.toggle(col)
+			c.click(col)
 		}
 	}
+}
+
+// one returns the column a short pane shows: the picked one, or the first
+// shown. ok is false when every column is hidden.
+func (c *regColumns) one() (col int, ok bool) {
+	if !c.hidden[c.pick] {
+		return c.pick, true
+	}
+	for _, col := range c.order {
+		if !c.hidden[col] {
+			return col, true
+		}
+	}
+	return 0, false
+}
+
+// click toggles col. In a short pane, a column that is not on screen is shown
+// there first.
+func (c *regColumns) click(col int) {
+	if c.compact {
+		if one, ok := c.one(); ok && one != col && !c.hidden[col] {
+			c.pick = col
+			return
+		}
+		c.pick = col
+	}
+	c.toggle(col)
 }
 
 // toggle hides col, moving it to the last place, or shows it, returning it to

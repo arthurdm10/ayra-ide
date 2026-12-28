@@ -3,6 +3,7 @@ package panels
 import (
 	"fmt"
 	"image"
+	"path/filepath"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -60,50 +61,150 @@ func TestBannersLeaveMemoryRows(t *testing.T) {
 	}
 }
 
-// At rest a short inspector shows a whole register row, whose values wrap in a
-// narrow column. Where a row is taller than the registers' half can be, it
-// shows the row's first line.
+// longRegs fills the registers with addresses, the longest values common in them.
+func longRegs(snap *debug.Snapshot) {
+	for _, r := range placeholderRegEntries {
+		snap.Registers = append(snap.Registers, debug.RegisterEntry{Name: r.Name, Value: 0x7fffffffe000})
+	}
+	snap.Registers[0].Value = 0x7fffffffe042
+}
+
+func changedReg(i int) func(*debug.Snapshot) {
+	return func(snap *debug.Snapshot) {
+		snap.Registers[i].Changed = true
+		snap.Registers[i].PrevValue = 0x7fffffffe043
+	}
+}
+
+// At rest a short inspector shows a whole register row. At 250% a row with a
+// previous value is taller than the column can give it, and shows the whole
+// current value.
 func TestShortInspectorShowsARegisterRow(t *testing.T) {
-	long := func(snap *debug.Snapshot) {
-		for _, r := range placeholderRegEntries {
-			snap.Registers = append(snap.Registers, debug.RegisterEntry{Name: r.Name, Value: 0x7fffffffe000})
-		}
-		snap.Registers[0].Value = 0x7fffffffe042
-	}
-	changed := func(snap *debug.Snapshot) {
-		snap.Registers[0].Changed = true
-		snap.Registers[0].PrevValue = 0x7fffffffe043
-	}
 	for _, tt := range []struct {
 		w, h                int
 		scale               float32
 		whole, wholeChanged bool // with an unchanged row, and with one that also shows its previous value
+		memRows             int
 	}{
-		{860, 540, 1, true, true},
-		{1280, 800, 1.5, true, true},
-		{1280, 800, 2, true, false},
-		{1280, 800, 2.5, false, false},
+		{860, 540, 1, true, true, 2},
+		{1280, 800, 1, true, true, 2},
+		{1280, 800, 1.5, true, true, 2},
+		{1280, 800, 2, true, true, 1},
+		{1280, 800, 2.5, true, false, 0},
 	} {
 		for _, c := range []struct {
 			name   string
 			mutate []func(*debug.Snapshot)
 			whole  bool
 		}{
-			{"plain", []func(*debug.Snapshot){long}, tt.whole},
-			{"flags", []func(*debug.Snapshot){long, flagBanner}, tt.whole},
-			{"crash", []func(*debug.Snapshot){long, withBanners}, tt.whole},
-			{"changed", []func(*debug.Snapshot){long, changed, withBanners}, tt.wholeChanged},
+			{"plain", []func(*debug.Snapshot){longRegs}, tt.whole},
+			{"flags", []func(*debug.Snapshot){longRegs, flagBanner}, tt.whole},
+			{"crash", []func(*debug.Snapshot){longRegs, withBanners}, tt.whole},
+			{"changed", []func(*debug.Snapshot){longRegs, changedReg(0), withBanners}, tt.wholeChanged},
 		} {
 			t.Run(fmt.Sprintf("%dx%d@%v/%s", tt.w, tt.h, tt.scale, c.name), func(t *testing.T) {
 				ts := memoryShell(t, tt.w, tt.h, tt.scale, c.mutate...)
 				if c.whole {
 					assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
 				}
+				assert.GreaterOrEqual(t, ts.wholeMemRows(), tt.memRows, "whole memory rows")
 				line := int(float32(ts.shell.th.Section(config.SectionRegisters).LineHeight) * tt.scale)
 				assert.GreaterOrEqual(t, ts.lastBounds("0x00007FFFFFFFE042").Dy(), line, "height shown of the value of RAX")
 			})
 		}
 	}
+}
+
+// A later register that also shows its previous value is as whole as the first.
+func TestShortInspectorFitsTheTallestRow(t *testing.T) {
+	for _, scale := range []float32{1.5, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			ts := memoryShell(t, 1280, 800, scale, longRegs, changedReg(3), withBanners)
+			ts.shell.regList.ScrollTo(3)
+			ts.settle()
+			assert.Equal(t, 3, ts.shell.regList.Position.First)
+			assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
+		})
+	}
+}
+
+// A short pane shows one value column, and its headings choose which.
+func TestShortInspectorColumnHeadingsChooseTheColumn(t *testing.T) {
+	const hex, dec = "0x00007FFFFFFFE042", "140737488347202"
+	wide := memoryShell(t, 1280, 800, 1, longRegs)
+	assert.Subset(t, labels(&wide.router), []string{hex, dec}, "both columns at 100%")
+
+	ts := memoryShell(t, 1280, 800, 2, longRegs)
+	assert.Contains(t, labels(&ts.router), hex)
+	assert.NotContains(t, labels(&ts.router), dec)
+
+	ts.shell.regCols.btns[1].Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), dec)
+	assert.NotContains(t, labels(&ts.router), hex)
+	assert.Equal(t, [3]bool{false, false, true}, ts.shell.regCols.hidden, "no column was hidden")
+
+	ts.shell.regCols.btns[1].Click()
+	ts.settle()
+	assert.Contains(t, labels(&ts.router), hex, "hiding the column on screen shows another")
+	assert.True(t, ts.shell.regCols.hidden[1])
+}
+
+// The registers get more than their share only while the column is too short.
+func TestShortInspectorSplit(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2.5, longRegs)
+	assert.Greater(t, ts.shell.inspectorSplit.Ratio, float32(0.52))
+	ts.resize(4000, 2000)
+	assert.InDelta(t, 0.52, ts.shell.inspectorSplit.Ratio, 1e-6, "a tall column has the usual split")
+
+	for _, scale := range []float32{1, 2} {
+		assert.InDelta(t, 0.52, memoryShell(t, 1280, 800, scale, longRegs).shell.inspectorSplit.Ratio, 1e-6, "at %v", scale)
+	}
+}
+
+func TestShortInspectorKeepsADraggedDivider(t *testing.T) {
+	ts := memoryShell(t, 860, 540, 1, longRegs)
+	before := ts.lastBounds("Memory").Min
+	grab := f32.Pt(float32(before.X+2), float32(before.Y-4-3))
+	ts.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: grab})
+	ts.frame()
+	ts.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: grab.Sub(f32.Pt(0, 40))})
+	ts.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: grab.Sub(f32.Pt(0, 40))})
+	ts.settle()
+	dragged := ts.shell.inspectorSplit.Ratio
+	require.Less(t, dragged, float32(0.52))
+
+	ts.resize(4000, 2000)
+	ts.resize(860, 540)
+	assert.InDelta(t, dragged, ts.shell.inspectorSplit.Ratio, 1e-6)
+}
+
+// The strip of a lesson's callout takes from the registers' pane too.
+func TestShortInspectorCountsTheCalloutStrip(t *testing.T) {
+	ts := memoryShell(t, 1280, 800, 2)
+	dir := t.TempDir()
+	ts.ctrl.SetTutorialPaths(filepath.Join(dir, "lessons"), filepath.Join(dir, "progress.json"))
+	waitUntilTrue(t, "tutorial loaded", func() bool {
+		ts.frame()
+		return ts.ctrl.Snapshot().Tutorial != nil
+	})
+	ts.ctrl.StartLesson("first-steps", "registers-arithmetic", "gas")
+	waitUntilTrue(t, "lesson active", func() bool {
+		ts.frame()
+		tut := ts.ctrl.Snapshot().Tutorial
+		return tut != nil && tut.Active != nil
+	})
+	ts.shell.openLearn()
+	ts.settle()
+	require.Contains(t, labels(&ts.router), "Step target")
+	// Starting a lesson ends the session, so stop again.
+	snap := debug.Snapshot{Line: 1, RIP: 0x401000, RSP: 0x7fffffffe000}
+	longRegs(&snap)
+	changedReg(0)(&snap)
+	startStoppedWithRichSnap(t, ts, snap)
+	ts.settle()
+	require.Contains(t, labels(&ts.router), "Step target")
+	assert.GreaterOrEqual(t, ts.wholeRegRows(), 1, "whole register rows")
 }
 
 func TestBannersLeaveTheLowerPaneAtHighZoom(t *testing.T) {

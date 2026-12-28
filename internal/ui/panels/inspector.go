@@ -94,6 +94,10 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 
 				// Resizable Registers (top) / Stack|Memory|Disasm|SIMD|Watch tabs (bottom)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					s.fitInspectorSplit(gtx, snap, roomy)
+					ratio := s.inspectorSplit.Ratio
+					// A ratio that Layout changes is one the user dragged.
+					defer func() { s.regSplit.dragged = s.regSplit.dragged || s.inspectorSplit.Ratio != ratio }()
 					return s.inspectorSplit.Layout(gtx, s.th,
 						func(gtx layout.Context) layout.Dimensions {
 							s.regCols.update(gtx)
@@ -104,6 +108,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 									s.focusPanel(gtx, panelRegisters)
 								}
 								s.regCols.top.list.Position = layout.Position{}
+								s.regCols.compact = false
 								return s.layoutRegisterPanel(gtx, tbl, true)
 							}
 							if !flagsScroll {
@@ -130,9 +135,16 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 								list = &s.traceList
 							}
 							return s.panelFrame(gtx, panelInspector, list, func(gtx layout.Context) layout.Dimensions {
+								// The callout strip is already off Max.Y.
+								strip := s.calloutHeight(gtx, panelInspector)
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.layoutInspectorTabBar(gtx, snap)
+										dims := s.layoutInspectorTabBar(gtx, snap)
+										if h := strip + dims.Size.Y + gtx.Dp(1); h != s.regSplit.tabsH {
+											s.regSplit.tabsH = h
+											gtx.Execute(op.InvalidateCmd{})
+										}
+										return dims
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return components.HDivider(gtx, p.Border)
@@ -185,9 +197,91 @@ func (s *Shell) layoutRegisterPanel(gtx layout.Context, tbl registerTable, heade
 	})
 }
 
+// regSplit moves the inspector's divider for short columns until the user
+// drags it.
+type regSplit struct {
+	base    float32 // the ratio to return to
+	dragged bool
+	tabsH   int // height of the lower pane down to its tabs, from the last frame
+}
+
+// fitInspectorSplit gives the registers more than their share when a short
+// column cannot show a register row in it even with one value column. The
+// lower pane keeps at least its tabs. Banners and changed marks do not count,
+// so that a step does not move the divider.
+func (s *Shell) fitInspectorSplit(gtx layout.Context, snap app.StateSnapshot, roomy bool) {
+	sp, st := s.inspectorSplit, &s.regSplit
+	if st.dragged {
+		return
+	}
+	if st.base == 0 {
+		st.base = sp.Ratio
+	}
+	sp.Ratio = st.base
+	total := gtx.Constraints.Max.Y - gtx.Dp(components.SplitBarWidth)
+	if roomy || st.tabsH == 0 || total <= 0 {
+		return
+	}
+	pane := gtx.Disabled()
+	pane.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, int(st.base*float32(total))))
+	_, need := s.fitShortRegisters(pane, s.registerTable(pane, snap))
+	if top := min(need, total-st.tabsH); top > pane.Constraints.Max.Y {
+		sp.Ratio = min(float32(top)/float32(total), sp.MaxRatio)
+	}
+}
+
+// fitShortRegisters narrows tbl to one value column when a changed row would
+// not fit gtx otherwise. It also returns the height such a row needs, with the
+// callout strip and one line of what scrolls above the registers.
+func (s *Shell) fitShortRegisters(gtx layout.Context, tbl registerTable) (registerTable, int) {
+	probe := gtx.Disabled()
+	probe.Constraints.Min.Y = 0
+	probe.Constraints.Max.Y = 1 << 20
+	chrome := s.calloutHeight(probe, panelRegisters) + gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight) + gtx.Dp(4)
+	row := s.tallestRowHeight(probe, tbl, true)
+	if row > gtx.Constraints.Max.Y-chrome {
+		tbl = s.oneColumnTable(probe, tbl)
+		row = s.tallestRowHeight(probe, tbl, true)
+	}
+	return tbl, chrome + row
+}
+
+// oneColumnTable gives one value column all the room of the rows, with a name
+// column no wider than the names.
+func (s *Shell) oneColumnTable(gtx layout.Context, tbl registerTable) registerTable {
+	m := op.Record(gtx.Ops)
+	name := gtx
+	name.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	nameW := s.th.Label(config.SectionRegisters, font.Bold, "RAX").Layout(name).Size.X + gtx.Dp(4)
+	m.Stop()
+	if nameW < tbl.nameW {
+		tbl.valueW += tbl.nameW - nameW
+		tbl.nameW = nameW
+	}
+	if col, ok := s.regCols.one(); ok {
+		tbl.compact = true
+		tbl.cols = regColumnFit{}
+		tbl.cols.w[col] = max(tbl.valueW, 0)
+	}
+	return tbl
+}
+
+// calloutHeight returns the height of the lesson callout strip of panel id.
+func (s *Shell) calloutHeight(gtx layout.Context, id panelID) int {
+	target, text, ok := tutorialCalloutTarget(s.tutorialPtr)
+	if !ok || target != id {
+		return 0
+	}
+	defer op.Record(gtx.Ops).Stop()
+	gtx.Constraints.Min.Y = 0
+	gtx.Constraints.Max.Y = 1 << 20
+	empty := func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
+	return s.calloutStrip(text, empty)(gtx).Size.Y
+}
+
 // layoutShortRegisters draws parts, one under the other, above the registers,
-// and scrolls them so that one register row stays whole. The registers' header
-// scrolls with them when it would leave less than a line of them.
+// and scrolls them so that the tallest register row stays whole. The registers'
+// header scrolls with them when it would leave less than a line of them.
 func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, parts ...scrollPart) layout.Dimensions {
 	height := 0
 	for _, part := range parts {
@@ -195,13 +289,16 @@ func (s *Shell) layoutShortRegisters(gtx layout.Context, tbl registerTable, part
 	}
 	line := gtx.Sp(s.th.Section(config.SectionRegisters).LineHeight)
 
+	tbl, _ = s.fitShortRegisters(gtx, tbl)
+	s.regCols.compact = tbl.compact
+
 	probe := gtx.Disabled()
 	probe.Constraints.Min.Y = 0
 	probe.Constraints.Max.Y = 1 << 20
 	m := op.Record(gtx.Ops)
 	header := s.layoutRegistersHeader(probe, tbl).Size.Y
 	m.Stop()
-	limit := gtx.Constraints.Max.Y - s.registerRowHeight(probe, tbl)
+	limit := gtx.Constraints.Max.Y - s.calloutHeight(probe, panelRegisters) - s.tallestRowHeight(probe, tbl, false)
 	headerScrolls := limit-header < min(line+gtx.Dp(10), height) // a banner line and its padding
 	if headerScrolls {
 		limit = max(limit, line+gtx.Dp(4)) // the height of a flag
@@ -684,7 +781,9 @@ func (s *Shell) layoutCrashBanner(gtx layout.Context, cr *debug.CrashInfo) layou
 type registerTable struct {
 	regs           []debug.RegisterEntry
 	nameW, valueW  int
-	cols           regColumnFit
+	cols           regColumnFit // of the rows
+	head           regColumnFit // of the headings
+	compact        bool         // the rows show one value column
 	zebra, canEdit bool
 }
 
@@ -703,25 +802,34 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 		tbl.valueW -= gtx.Sp(s.th.Section(config.SectionRegisters).Size) + gtx.Dp(unit.Dp(6))
 	}
 	tbl.cols = s.fitRegColumns(gtx, tbl.regs, tbl.valueW)
+	tbl.head = tbl.cols
 	return tbl
 }
 
-// registerRowHeight returns the height of the first register's row, wrapped
-// lines and previous value included.
-func (s *Shell) registerRowHeight(gtx layout.Context, tbl registerTable) int {
-	r := tbl.regs[0]
+// tallestRowHeight returns the height of the tallest register row, wrapped
+// lines and previous value included. With changed set, every row counts as one
+// that shows a previous value.
+func (s *Shell) tallestRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
 	defer op.Record(gtx.Ops).Stop()
-	height := s.th.Label(config.SectionRegisters, font.Bold, r.Name).Layout(gtx).Size.Y
-	weight := font.Normal
-	if r.Changed {
-		weight = font.Bold
-	}
+	name := s.th.Label(config.SectionRegisters, font.Bold, tbl.regs[0].Name).Layout(gtx).Size.Y
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(tbl.valueW, 0), gtx.Constraints.Max.Y)}
-	height = max(height, s.layoutRegValue(gtx, tbl.cols, r.Value, weight, s.th.Palette.Text).Size.Y)
-	if r.Changed {
-		height += s.layoutRegValue(gtx, tbl.cols, r.PrevValue, font.Normal, s.th.Palette.Text).Size.Y
+	tallest := 0
+	for _, r := range tbl.regs {
+		weight := font.Normal
+		if r.Changed {
+			weight = font.Bold
+		}
+		height := max(name, s.layoutRegValue(gtx, tbl.cols, r.Value, weight, s.th.Palette.Text).Size.Y)
+		if r.Changed || changed {
+			prev := r.Value
+			if r.Changed {
+				prev = r.PrevValue
+			}
+			height += s.layoutRegValue(gtx, tbl.cols, prev, font.Normal, s.th.Palette.Text).Size.Y
+		}
+		tallest = max(tallest, height)
 	}
-	return height + 2*gtx.Dp(2)
+	return tallest + 2*gtx.Dp(2)
 }
 
 // layoutRegistersHeader draws the title of the registers and the headings of
@@ -741,8 +849,12 @@ func (s *Shell) layoutRegistersHeader(gtx layout.Context, tbl registerTable) lay
 						return layout.Dimensions{Size: image.Pt(min(tbl.nameW, gtx.Constraints.Max.X), 0)}
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.regCols.layout(gtx, tbl.cols, func(gtx layout.Context, col int) layout.Dimensions {
-							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), !s.regCols.hidden[col])
+						return s.regCols.layout(gtx, tbl.head, func(gtx layout.Context, col int) layout.Dimensions {
+							shown := !s.regCols.hidden[col]
+							if one, ok := s.regCols.one(); ok && tbl.compact {
+								shown = col == one
+							}
+							return components.ColumnToggle(gtx, s.th, config.SectionRegisters, &s.regCols.btns[col], regColumnModes[col].String(), shown)
 						})
 					}),
 				)
