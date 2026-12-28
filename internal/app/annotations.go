@@ -43,14 +43,14 @@ func compileAnnotations(src, file, assembler string, included ...annotatedSource
 	return out
 }
 
-// includedSources returns the files docID includes, as idx resolves them, under
-// root, the source root of the build.
-func includedSources(idx *lang.WorkspaceIndex, docID, root string) []annotatedSource {
+// includedSources returns the files the build of docID includes, searching
+// includeDirs as it does, under root, its source root.
+func includedSources(idx *lang.WorkspaceIndex, docID, root string, includeDirs []string) []annotatedSource {
 	if idx == nil {
 		return nil
 	}
 	var out []annotatedSource
-	for _, inc := range idx.IncludedSources(docID) {
+	for _, inc := range idx.IncludedSources(docID, includeDirs) {
 		if file, ok := launchFile(inc.DocID, "", "", root, nil); ok {
 			out = append(out, annotatedSource{file: file, text: inc.Text})
 		}

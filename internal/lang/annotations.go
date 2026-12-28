@@ -54,16 +54,19 @@ type IncludedSource struct {
 }
 
 // IncludedSources returns the files docID includes, directly or not, each once
-// and in include order, without docID itself. Includes are resolved as for
-// UnreferencedLabels; a file the index holds no text for is left out.
-func (idx *WorkspaceIndex) IncludedSources(docID string) []IncludedSource {
+// and in include order, without docID itself. Includes are looked up as the
+// build of docID does it, with includeDirs, the project's include_paths; a file
+// the index holds no text for is left out.
+func (idx *WorkspaceIndex) IncludedSources(docID string, includeDirs []string) []IncludedSource {
+	dirs := buildSearchDirs(docID, includeDirs)
+	exists := func(p string) bool { return idx.pathSet[p] }
 	var out []IncludedSource
 	seen := map[string]bool{docID: true}
 	var walk func(id string)
 	walk = func(id string) {
 		for _, inc := range idx.includes[id] {
-			target, ok := idx.resolveIncludePath(id, inc.Target)
-			if !ok || seen[target] {
+			target, _ := findInclude(exists, dirs, inc.Target)
+			if target == "" || seen[target] {
 				continue
 			}
 			seen[target] = true
