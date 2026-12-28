@@ -9,6 +9,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // maxListingBytes caps the listing file read after a build; a macro-heavy
@@ -26,6 +27,13 @@ type builtListing struct {
 	included      []lang.IncludedSource
 	includedLines map[string]map[int][]byte // by the DocID of included
 	moved         movedListing              // the latest edited text asked for
+	seen          map[string]seenText       // by DocID, the texts old has compared
+}
+
+// seenText keeps whether a text differs from the built one.
+type seenText struct {
+	content string
+	old     bool
 }
 
 // movedListing keeps the bytes of one edited text, so that it is compared with
@@ -34,6 +42,7 @@ type movedListing struct {
 	id, text string
 	edits    lineEdits      // from the built text to text
 	lines    map[int][]byte // shared read-only with snapshots
+	longest  int            // most bytes on one built line of the document
 }
 
 // linesOf returns the bytes of the lines of document id, which holds content,
@@ -42,7 +51,7 @@ func (l *builtListing) linesOf(id, content string) map[int][]byte {
 	if l == nil {
 		return nil
 	}
-	text, lines := l.builtOf(id)
+	text, lines, _ := l.builtOf(id)
 	if lines == nil {
 		return nil
 	}
@@ -50,6 +59,12 @@ func (l *builtListing) linesOf(id, content string) map[int][]byte {
 	m := &l.moved
 	if m.id == id && m.text == content {
 		return m.lines
+	}
+	if m.id != id {
+		m.longest = 0
+		for _, b := range lines {
+			m.longest = max(m.longest, len(b))
+		}
 	}
 	var edits lineEdits
 	if content != text {
@@ -69,6 +84,33 @@ func (l *builtListing) linesOf(id, content string) map[int][]byte {
 	}
 	m.id, m.text, m.edits = id, content, edits
 	return m.lines
+}
+
+// old reports whether the bytes shown for document shown can differ from what
+// the next build gives: its text, or that of the built file, differs from what
+// was built, or another file of the build was changed and saved. An edit of a
+// macro or a constant can change the bytes of any file. Includes are read from
+// disk, so their unsaved edits change nothing elsewhere. Each text is compared
+// once, not on every frame.
+func (l *builtListing) old(shown string, tabs []workspace.Document) bool {
+	old := false
+	for i := range tabs {
+		tab := &tabs[i]
+		text, _, ok := l.builtOf(tab.ID)
+		if !ok {
+			continue
+		}
+		s, ok := l.seen[tab.ID]
+		if !ok || s.content != tab.Content {
+			if l.seen == nil {
+				l.seen = map[string]seenText{}
+			}
+			s = seenText{content: tab.Content, old: tab.Content != text}
+			l.seen[tab.ID] = s
+		}
+		old = old || s.old && (tab.ID == shown || tab.ID == l.docID || !tab.Dirty)
+	}
+	return old
 }
 
 // changedLines is reloadEdits for two texts that differ, without splitting the
@@ -101,17 +143,18 @@ func changedLines(old, new string) lineEdits {
 	return lineEdits(nil).diff(a, b, strings.Count(old[:head], "\n")+1, maxDiffDepth)
 }
 
-// builtOf returns the text document id was built with and the bytes of its lines.
-func (l *builtListing) builtOf(id string) (string, map[int][]byte) {
+// builtOf returns the text document id was built with and the bytes of its
+// lines, and whether the build read it at all.
+func (l *builtListing) builtOf(id string) (string, map[int][]byte, bool) {
 	if id == l.docID {
-		return l.text, l.lines
+		return l.text, l.lines, true
 	}
 	for i := range l.included {
 		if inc := &l.included[i]; inc.DocID == id {
-			return inc.Text, l.includedLines[id]
+			return inc.Text, l.includedLines[id], true
 		}
 	}
-	return "", nil
+	return "", nil, false
 }
 
 // ToggleListing shows or hides the machine-code bytes column and saves the

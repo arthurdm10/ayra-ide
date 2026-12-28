@@ -172,7 +172,7 @@ func (s *Shell) rehighlight() {
 func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	s.covGutter.SetLines(snap.CoverageLines)
-	s.lstGutter.SetListing(snap.ShowListing, snap.Listing)
+	s.lstGutter.SetListing(snap.ShowListing, snap.Listing, snap.ListingBytes, snap.ListingOld)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions
