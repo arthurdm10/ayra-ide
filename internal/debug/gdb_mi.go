@@ -961,11 +961,14 @@ func (e *GDBEngine) Continue() error {
 	})
 }
 
+var errApplyRuns = errors.New("thread apply and frame apply cannot run the program: type the command without them")
+
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
 // A plain stepi or nexti is StepInstruction or NextInstruction. In an rr replay
-// it refuses what replayRefusal does.
+// it refuses what replayRefusal does. No session runs the program through
+// "thread apply" or "frame apply", which keep GDB's answer and the stop from it.
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -999,8 +1002,13 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	// -exec-interrupt until the program stops.
 	inner, applied := innerCommand(trimmed)
 	word, _ := commandWord(inner)
-	if (!applied && namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
-		trimmed += " &"
+	if namesCommand(word, forwardCommands...) || isReverseExec(inner) {
+		if applied {
+			return errApplyRuns
+		}
+		if !strings.HasSuffix(trimmed, "&") {
+			trimmed += " &"
+		}
 	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))

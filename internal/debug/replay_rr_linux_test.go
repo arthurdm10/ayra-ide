@@ -785,7 +785,7 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 	ch, _ := rrStart(t, eng, spec)
 	require.ErrorIs(t, eng.EvalConsole("set $rbx = 5"), ErrReplayReadOnly)
 	require.ErrorIs(t, eng.EvalConsole("print $_siginfo"), errReplaySiginfo)
-	require.ErrorIs(t, eng.EvalConsole("thread apply all stepi"), errReplayApply)
+	require.ErrorIs(t, eng.EvalConsole("thread apply all stepi"), errApplyRuns)
 	require.ErrorIs(t, eng.EvalConsole("set exec-direction reverse"), errReplayReverse)
 	require.NoError(t, eng.EvalConsole("set $mine = $rip"))
 	waitEvent(t, ch, EventStopped, rrTimeout)

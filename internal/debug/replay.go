@@ -21,7 +21,6 @@ import (
 
 var (
 	errReplaySyscalls = fmt.Errorf("syscall catchpoints are not available in an rr replay: %w", errors.ErrUnsupported)
-	errReplayApply    = errors.New("thread apply and frame apply cannot run the program in an rr replay: type the command without them")
 	errReplayReverse  = errors.New("exec-direction cannot be set to reverse in an rr replay: use reverse-stepi, reverse-continue or the ← buttons")
 	errReplaySiginfo  = errors.New("$_siginfo cannot be read in an rr replay: it holds wrong values, and reading it stops reverse stepping from working")
 )
@@ -59,9 +58,9 @@ func namesCommand(word string, commands ...[2]string) bool {
 // replay, or nil. rr drops writes to the program while GDB reports success,
 // reading $_siginfo breaks later reverse commands, and running on from the end
 // of the recording ends the session. Going backward unnoticed can end it at the
-// start, and GDB swallows the stop of a program that "thread apply" ran. isRegister tells a register from a
-// convenience variable, which GDB keeps to itself. Commands that reach GDB
-// indirectly (aliases, sourced scripts, eval) are not seen.
+// start. isRegister tells a register from a convenience variable, which GDB keeps
+// to itself. Commands that reach GDB indirectly (aliases, sourced scripts, eval)
+// are not seen.
 func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
 	if reSiginfo.MatchString(cmd) {
 		return errReplaySiginfo
@@ -69,7 +68,7 @@ func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
 	if reSetReverse.MatchString(cmd) {
 		return errReplayReverse
 	}
-	cmd, applied := innerCommand(cmd)
+	cmd, _ = innerCommand(cmd)
 	word, rest := commandWord(cmd)
 	forward := namesCommand(word, forwardCommands...)
 	if atEnd && forward {
@@ -78,9 +77,6 @@ func replayRefusal(cmd string, atEnd bool, isRegister func(string) bool) error {
 	// Both write $rip.
 	if namesCommand(word, [2]string{"jump", "j"}, [2]string{"return", "ret"}) {
 		return ErrReplayReadOnly
-	}
-	if applied && (forward || isReverseExec(cmd)) {
-		return errReplayApply
 	}
 	expr, ok := consoleExpression(word, strings.TrimSpace(rest))
 	if ok && writesProgram(expr, isRegister) {
