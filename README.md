@@ -19,7 +19,7 @@ A lightweight, accessible, customizable native IDE built specifically for **Asse
 
 ## Current Status
 
-Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is complete except 11 (AI "Explain") and 12 (Windows and macOS). What they deliver:
+Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is complete except 12 (Windows and macOS). What they deliver:
 
 * **Modular Architecture:** Entry point at `cmd/ayra-ide/` with a pure-Go headless core (`internal/{ai,config,workspace,lang,toolchain,debug,pty,filedialog,app,tutorial,headless}`) and Gio UI layer (`internal/ui/{theme,components,panels}`).
 * **Workspaces, Multi-Tab Editor & Templates:** Recursive `.s`/`.S`/`.asm`/`.inc` Explorer sidebar with Open Folder / Open File / New File / Save As through the system's file dialog, a right-click menu and drag and drop to create, rename, move and trash files and folders and duplicate files, multi-tab editing with dirty tracking and atomic saves (`Ctrl+S`, `Ctrl+W`, `Ctrl+N`), session restore, `.ayra.json` project config, and 6 starter templates. See [Configuration Reference](docs/configuration.md).
@@ -41,7 +41,7 @@ Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-miles
 * **Binary Analysis (Milestone 14):** static disassembly of a build or any ELF file, with symbols, strings, cross-references, search, a control-flow graph and debugging of the opened binary. See [Binary Analysis](docs/binary-analysis.md).
 * **Trace Table (Milestone 15):** pick a line and see registers, flags and memory each time it runs, one row per pass. See [Debugging](docs/debugging.md#trace-table).
 * **Clang (Milestone 16):** a third assembler for GAS-syntax sources. See [Configuration Reference](docs/configuration.md#ide-owned-build-defaults--starter-templates).
-* **Explain with AI (opt-in, Milestone 11):** ask a local or hosted model to explain selected lines, after a preview of exactly what is sent. Off by default. See [AI Explain](docs/ai-explain.md).
+* **Explain with AI (opt-in, Milestone 11):** ask a local or hosted model, Claude Code or Codex to explain selected lines, after a preview of exactly what is sent. Off by default. See [AI Explain](docs/ai-explain.md).
 * **Interactive Tutorials & Learner Tools (Milestones 13 and 17–24):** the **Learn** Explorer tab runs 59 embedded lessons, each for GAS and for NASM, in nine packs (**First steps**, **Numbers and bits**, **Memory and data**, **Functions and the stack**, **Talking to Linux**, **Reading compiled code**, **Floating point and SIMD**, **Find the bug** and **Systems and a capstone**) checked against real builds, tests and debugger stops (with live predictions, line highlights and panel callouts), alongside **Run Through This Line** (`Ctrl+Enter`), the scratchpad template, and two beginner-mistake build warnings. See [Tutorials](docs/tutorials.md).
 
 ### Accessibility Scope
@@ -50,7 +50,7 @@ Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-
 
 ### Planned Next
 
-Milestones 11 (opt-in AI "Explain") and 12 (Windows and macOS backends) remain. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
+Milestone 12 (Windows and macOS backends) remains. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
 
 ---
 

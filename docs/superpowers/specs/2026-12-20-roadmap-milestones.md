@@ -196,7 +196,9 @@ Two scoped deviations: the decoders are read-only, and `LOG` uses the `{expr}` p
 * **Bitfield decoders** for `MXCSR` and x87 FCW/FSW.
 * **Source-comment annotations** (`; WATCH`, `; ASSERT`, `; LOG`).
 
-### Milestone 11: Opt-In Grounded AI "Explain"
+### Milestone 11: Opt-In Grounded AI "Explain" — **Complete (2026-12-28)**
+Scoped deviations: one OpenAI-compatible protocol plus the Claude Code and Codex CLIs, no streaming, and a cross-check of mnemonics only. Tried with real providers through the controller: Claude Code 2.1.358 and codex-cli 0.180.0, including a cancelled request. Ollama, LM Studio and hosted HTTP endpoints are tested only against a local test server.
+
 * Strictly opt-in and instructor-lockable through config or environment; local models (Ollama, LM Studio) supported.
 * Grounded in Milestone 9's snapshots (registers, flags, dialect) and cross-checked mechanically against Milestone 5's ISA table to flag invented mnemonics.
 
