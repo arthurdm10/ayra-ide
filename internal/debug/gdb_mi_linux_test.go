@@ -2076,16 +2076,16 @@ func TestGDBRecordRefusalFromConsole(t *testing.T) {
 	}
 }
 
-// The io64 macros save the flags with lahf, which GDB cannot record. Rec ends
-// there, but the program must still run to its end.
+// GDB can record every instruction of the io64 macros, so a program that uses
+// them runs backward to its start.
 func TestGDBRecordThroughIO64Macro(t *testing.T) {
-	const body = "mov rbx, 42\nPRINT_DEC rbx\nNEWLINE\nmov edi, 0\nmov eax, 60\nsyscall\n"
+	const body = "mov rbx, 42\nGET_DEC rcx\nPRINT_DEC rbx\nPRINT_HEX rbx\nPRINT_STRING msg\nNEWLINE\nmov edi, 0\nmov eax, 60\nsyscall\n"
 	for _, tc := range []struct {
 		backend toolchain.Backend
 		head    string
 	}{
-		{toolchain.GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.text\n.global _start\n_start:\n"},
-		{toolchain.NASMBackend{}, "%include \"io64.inc\"\nsection .text\nglobal _start\n_start:\n"},
+		{toolchain.GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.data\nmsg: .asciz \"ok\"\n.text\n.global _start\n_start:\n"},
+		{toolchain.NASMBackend{}, "%include \"io64.inc\"\nsection .data\nmsg: db \"ok\", 0\nsection .text\nglobal _start\n_start:\n"},
 	} {
 		t.Run(fmt.Sprintf("%T", tc.backend), func(t *testing.T) {
 			t.Parallel()
@@ -2099,27 +2099,15 @@ func TestGDBRecordThroughIO64Macro(t *testing.T) {
 			}
 			require.NoError(t, err, "build")
 			t.Cleanup(eng.Stop)
-			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, StdinPath: os.DevNull})
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, StdinPath: os.DevNull})
 			startRecording(t, eng, ch)
 
-			var reasons []string
-			for range 5 {
-				require.NoError(t, eng.Continue())
-				for ev := range ch {
-					if ev.Kind == EventExited {
-						assert.Zero(t, ev.ExitCode)
-						require.NotEmpty(t, reasons, "recording never ended")
-						assert.Contains(t, reasons[0], "0x9f")
-						return
-					}
-					if ev.Kind == EventStopped {
-						require.Equal(t, RecordReadOnly, ev.Snapshot.Record.Mode)
-						reasons = append(reasons, ev.Snapshot.Record.Message)
-						break
-					}
-				}
-			}
-			require.FailNow(t, "the program did not end after 5 Continues")
+			exit := stepWait(t, ch, eng.Continue)
+			require.Equal(t, RecordFull, exit.Record.Mode, exit.Record.Message)
+			require.Equal(t, uint64(60), regOf(t, exit, "RAX"), "stopped at %s", exit.CurrentInsn)
+			start := stepWait(t, ch, eng.ReverseContinue)
+			assert.Equal(t, entry.RIP, start.RIP)
+			assert.True(t, start.Record.AtHistoryStart)
 		})
 	}
 }

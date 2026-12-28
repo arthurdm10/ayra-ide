@@ -77,7 +77,7 @@ A label needs brackets: `[counter]` is the value stored there. A local label suc
 
 This happens at:
 
-- `lahf` and `sahf`. The printing and reading macros of `io64` use `lahf`. A recording ends at the first such macro.
+- `lahf` and `sahf`.
 - AVX instructions: all of them on GDB 12 to 15, and many on GDB 16 to 18. No version records FMA (`vfmadd…`) or AVX-512.
 - Some other instructions, such as `aesenc`, `movbe` and `int 0x80`, and system calls that GDB does not know.
 - A write to an invalid address. Continue then shows the crash and its explanation.
