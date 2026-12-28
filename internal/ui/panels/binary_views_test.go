@@ -88,12 +88,12 @@ func TestSymbolFilterRunsOnce(t *testing.T) {
 		frame()
 	}
 	require.Equal(t, 1, shell.filterPasses, "%d filter passes for 100 frames", shell.filterPasses)
-	require.NotEmpty(t, shell.binaryItems, "filtered")
-	require.Contains(t, ctrl.Snapshot().Analysis.Info.Symbols[shell.binaryItems[0]].Name, "start", "filtered = %v", shell.binaryItems)
+	require.NotEmpty(t, shell.rowFilter.shown.items, "filtered")
+	require.Contains(t, ctrl.Snapshot().Analysis.Info.Symbols[shell.rowFilter.shown.items[0]].Name, "start", "filtered = %v", shell.rowFilter.shown.items)
 	shell.binaryFilter.SetText("no such symbol")
 	frame()
 	require.Equal(t, 2, shell.filterPasses)
-	require.Empty(t, shell.binaryItems)
+	require.Empty(t, shell.rowFilter.shown.items)
 }
 
 func TestStringJumpsToUser(t *testing.T) {
@@ -300,4 +300,106 @@ func shownItems(s *Shell) []int {
 		items = append(items, s.binaryRowFor(j).item)
 	}
 	return items
+}
+
+// bigInfo has enough symbols to be filtered off the UI thread. Each name ends
+// in its index.
+func bigInfo(prefix string, n int) *toolchain.ELFInfo {
+	info := &toolchain.ELFInfo{Symbols: make([]toolchain.ELFSymbol, n)}
+	for i := range info.Symbols {
+		info.Symbols[i].Name = fmt.Sprintf("%s_%d", prefix, i)
+	}
+	return info
+}
+
+func TestSymbolFilterInBackground(t *testing.T) {
+	ctrl, shell := newStaticTestShell(t, config.DefaultConfig())
+	ctrl.OpenBinary(buildViewsBinary(t))
+	waitAnalysis(t, ctrl)
+	shell.binaryView = viewSymbols
+	snap := ctrl.Snapshot()
+	old := bigInfo("old", asyncFilterMin)
+	snap.Analysis.Info = old
+
+	var router input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		shell.layoutStaticDisasm(newTestLayoutContext(&ops, &router, 500, 600), snap)
+		router.Frame(&ops)
+	}
+	settle := func() *filterResult {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			frame()
+			r := shell.rowFilter.shown
+			if r.key.query == shell.binaryFilter.Text() && r.key.info == snap.Analysis.Info {
+				return r
+			}
+			require.True(t, time.Now().Before(deadline), "no result for %q", shell.binaryFilter.Text())
+			time.Sleep(time.Millisecond)
+		}
+	}
+	all := settle() // no query: in the frame
+	require.Len(t, all.items, asyncFilterMin)
+
+	// The rows stay while the pass runs, and a newer query wins.
+	shell.binaryFilter.SetText("_1")
+	frame()
+	require.Same(t, all, shell.rowFilter.shown)
+	require.NotEmpty(t, shell.binaryShownRows)
+	shell.binaryFilter.SetText("_123")
+	frame()
+	found := settle()
+	require.Equal(t, 123, found.items[0])
+	shell.rowFilter.wg.Wait()
+	frame()
+	require.Same(t, found, shell.rowFilter.shown, "a superseded pass took over")
+
+	// Back to the shown query while the other pass has a result waiting: that
+	// result is superseded.
+	shell.binaryFilter.SetText("_1234")
+	frame()
+	shell.rowFilter.wg.Wait()
+	shell.binaryFilter.SetText("_123")
+	frame()
+	require.Nil(t, shell.rowFilter.next)
+	require.Same(t, found, shell.rowFilter.shown)
+
+	// Rows of the file shown before stay while the new one is filtered, drawn
+	// from their own file, and take no click.
+	snap.Analysis.Info = bigInfo("old", 2*asyncFilterMin)
+	shell.binaryFilter.SetText("_39999") // an index past the next file's end
+	before := settle()
+	require.GreaterOrEqual(t, before.items[0], asyncFilterMin)
+	snap.Analysis.Info = bigInfo("new", asyncFilterMin)
+	shell.binaryRowFor(0).click.Click()
+	frame()
+	require.Same(t, before, shell.rowFilter.shown)
+	require.NotEmpty(t, shell.binaryShownRows)
+	require.Empty(t, shell.binaryMsg)
+	require.Equal(t, viewSymbols, shell.binaryView, "a row of the old file was followed")
+	settle()
+
+	// A new file supersedes the rows, even with fewer symbols than they index.
+	// Until its own arrive, the old ones are drawn and take no click.
+	shell.binaryFilter.SetText("_1999") // only high indexes
+	old19 := settle()
+	require.Equal(t, 1999, old19.items[0])
+	snap.Analysis.Info = bigInfo("new", 10)
+	snap.Analysis.Info.Symbols[0].Name = "new_1999"
+	shell.binaryRowFor(0).click.Click()
+	frame()
+	require.Empty(t, shell.binaryMsg)
+	require.Equal(t, viewSymbols, shell.binaryView, "a row of the old file was followed")
+	require.Equal(t, []int{0}, shell.rowFilter.shown.items, "a short list is filtered at once")
+
+	// Close waits for a pass under way.
+	snap.Analysis.Info = old
+	shell.binaryFilter.SetText("_5")
+	frame()
+	require.NotNil(t, shell.rowFilter.next)
+	shell.Close()
+	require.Nil(t, shell.rowFilter.next)
 }

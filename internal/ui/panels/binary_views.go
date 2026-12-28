@@ -2,10 +2,12 @@ package panels
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"image/color"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -40,11 +42,136 @@ var viewNames = [viewCount]string{"Listing", "Graph", "Overview", "Symbols", "St
 
 var xrefNames = [...]string{toolchain.XrefCall: "call", toolchain.XrefJump: "jump", toolchain.XrefData: "data"}
 
-// binaryKey is what the Overview lines and the filtered items depend on.
+// binaryKey is what the Overview lines, the search and the last click's message
+// depend on.
 type binaryKey struct {
 	view  binaryView
 	seq   uint64
 	query string
+}
+
+// asyncFilterMin is the list length from which a query is matched off the UI
+// thread. A shorter list is done in the frame, so that it never flickers.
+const asyncFilterMin = 20_000
+
+// filterKey is what the rows of the Symbols and Strings views depend on.
+type filterKey struct {
+	view  binaryView
+	info  *toolchain.ELFInfo
+	query string
+}
+
+// filterResult is the rows of one filter pass. It is immutable, and its items
+// index into its own key.info, which may be of an earlier file.
+type filterResult struct {
+	key   filterKey
+	items []int           // symbols then imports, or strings, matching the query
+	data  map[string]bool // names of the sections that hold no code
+}
+
+// binaryRowFilter keeps the rows on screen while their successors are matched
+// in the background. It belongs to the UI thread.
+type binaryRowFilter struct {
+	shown  *filterResult
+	want   filterKey            // of the pass under way
+	next   <-chan *filterResult // its result; nil when none is under way
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// sync drops the pass under way unless it is for k, takes its result if it is
+// there, and starts the pass k needs unless the rows or that pass are already
+// for k. redraw is called from another goroutine when a background result is
+// ready. It reports whether a pass was started.
+func (f *binaryRowFilter) sync(k filterKey, redraw func()) bool {
+	if f.next != nil && f.want != k {
+		f.stop() // superseded: its result is not shown, even if it is ready
+	}
+	select {
+	case f.shown = <-f.next:
+		f.stop()
+	default:
+	}
+	if f.shown != nil && f.shown.key == k {
+		return false
+	}
+	if f.next != nil {
+		return false
+	}
+	n := len(k.info.Symbols) + len(k.info.Imports)
+	if k.view == viewStrings {
+		n = len(k.info.Strings)
+	}
+	if k.query == "" || n < asyncFilterMin {
+		f.shown = filterRows(context.Background(), k)
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	// Each pass has a channel of its own: a superseded one cannot be received.
+	next := make(chan *filterResult, 1)
+	f.want, f.next, f.cancel = k, next, cancel
+	f.wg.Go(func() {
+		if r := filterRows(ctx, k); r != nil {
+			next <- r
+			redraw()
+		}
+	})
+	return true
+}
+
+// stop abandons the pass under way, if any.
+func (f *binaryRowFilter) stop() {
+	if f.cancel != nil {
+		f.cancel()
+	}
+	f.next, f.cancel = nil, nil
+}
+
+// close stops the pass under way and waits for every goroutine to end.
+func (f *binaryRowFilter) close() {
+	f.stop()
+	f.wg.Wait()
+}
+
+// filterRows matches k.query, ignoring case. It returns nil once ctx is done.
+func filterRows(ctx context.Context, k filterKey) *filterResult {
+	r := &filterResult{key: k}
+	query := strings.ToLower(k.query)
+	seen := 0
+	match := func(i int, text string) bool {
+		if seen%4096 == 0 && ctx.Err() != nil {
+			return false
+		}
+		seen++
+		if query == "" || strings.Contains(strings.ToLower(text), query) {
+			r.items = append(r.items, i)
+		}
+		return true
+	}
+	info := k.info
+	if k.view == viewStrings {
+		for i, str := range info.Strings {
+			if !match(i, str.Text) {
+				return nil
+			}
+		}
+		return r
+	}
+	r.data = make(map[string]bool, len(info.Sections))
+	for _, sec := range slices.Backward(info.Sections) {
+		r.data[sec.Name] = !sec.Exec // the first of a name wins
+	}
+	for i, sym := range info.Symbols {
+		if !match(i, sym.Name) {
+			return nil
+		}
+	}
+	for i, name := range info.Imports {
+		if !match(len(info.Symbols)+i, name) {
+			return nil
+		}
+	}
+	return r
 }
 
 // shownView is the chosen view, or the listing while there is nothing else to show.
@@ -110,20 +237,26 @@ func (s *Shell) layoutViewTabs(gtx layout.Context, a app.Analysis) layout.Dimens
 // and two visible ones could share a slot and lose each other's clicks.
 func (s *Shell) binaryRowFor(j int) *staticRow { return pooledRow(&s.binaryRows, j) }
 
-// binaryViewBody handles the clicks of the view's rows, rebuilds its content if
-// the view, listing or filter changed, and returns what draws it.
+// binaryViewBody handles the clicks of the view's rows, brings its content up to
+// the view, listing and filter, and returns what draws it.
 func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryView) layout.Widget {
 	info := a.Info
 	// Clicks are read before the items change under the rows.
 	for _, j := range s.binaryShownRows {
 		r := s.binaryRowFor(j)
 		i := r.item
-		if !r.click.Clicked(gtx) || s.binaryKey.view != view || s.binaryKey.seq != a.Seq {
+		if !r.click.Clicked(gtx) || s.binaryKey.view != view {
+			continue
+		}
+		byInsn := view == viewRefs || view == viewSearch
+		// The row was drawn from the listing, or from the filtered rows, which
+		// may still be those of the file shown before.
+		if byInsn && s.binaryKey.seq != a.Seq || !byInsn && s.rowFilter.shown.key.info != info {
 			continue
 		}
 		var err error
 		switch {
-		case view == viewRefs || view == viewSearch:
+		case byInsn:
 			err = s.ctrl.GotoInsn(i)
 		case view == viewStrings:
 			err = s.ctrl.GotoRef(info.Strings[i].Addr)
@@ -148,11 +281,18 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 	}
 	if k != s.binaryKey {
 		s.binaryKey, s.binaryMsg = k, ""
-		s.filterPasses++
-		s.buildBinaryView(info, view, strings.ToLower(k.query))
+		s.binaryLines = nil
+		if view == viewOverview {
+			s.binaryLines = overviewLines(info)
+		}
 		if view == viewSearch && k.query != a.Query {
 			s.ctrl.SearchBinary(k.query) // the latest query wins
 			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	if view == viewSymbols || view == viewStrings {
+		if s.rowFilter.sync(filterKey{view, info, k.query}, s.ctrl.Redraw) {
+			s.filterPasses++
 		}
 	}
 
@@ -167,35 +307,6 @@ func (s *Shell) binaryViewBody(gtx layout.Context, a app.Analysis, view binaryVi
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		return s.layoutBinaryItems(gtx, a, view)
-	}
-}
-
-// buildBinaryView fills binaryLines or binaryItems. query is lower case.
-func (s *Shell) buildBinaryView(info *toolchain.ELFInfo, view binaryView, query string) {
-	s.binaryLines, s.binaryItems = nil, s.binaryItems[:0]
-	match := func(i int, text string) {
-		if query == "" || strings.Contains(strings.ToLower(text), query) {
-			s.binaryItems = append(s.binaryItems, i)
-		}
-	}
-	switch view {
-	case viewOverview:
-		s.binaryLines = overviewLines(info)
-	case viewSymbols:
-		s.binaryData = make(map[string]bool, len(info.Sections))
-		for _, sec := range slices.Backward(info.Sections) {
-			s.binaryData[sec.Name] = !sec.Exec // the first of a name wins
-		}
-		for i, sym := range info.Symbols {
-			match(i, sym.Name)
-		}
-		for i, name := range info.Imports {
-			match(len(info.Symbols)+i, name)
-		}
-	case viewStrings:
-		for i, str := range info.Strings {
-			match(i, str.Text)
-		}
 	}
 }
 
@@ -240,7 +351,6 @@ func overviewLines(e *toolchain.ELFInfo) []string {
 // row by row from what the listing and the snapshot already hold.
 func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binaryView) layout.Dimensions {
 	p := s.th.Palette
-	info := a.Info
 	note := func(txt string, danger bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if txt == "" {
@@ -256,9 +366,16 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binar
 			})
 		})
 	}
-	n := len(s.binaryItems)
-	item := func(j int) (int, string) { return s.binaryItems[j], "" }
-	count := fmt.Sprintf("%d shown", n)
+	// The filtered rows, and the file they are of.
+	var items []int
+	info := a.Info
+	count := "Filtering…" // no rows of this view yet
+	if found := s.rowFilter.shown; found != nil && found.key.view == view {
+		items, info = found.items, found.key.info
+		count = fmt.Sprintf("%d shown", len(items))
+	}
+	n := len(items)
+	item := func(j int) (int, string) { return items[j], "" }
 	field, failure := "Filter", s.binaryMsg
 	partial := ""
 	if a.Partial {
@@ -322,6 +439,9 @@ func (s *Shell) layoutBinaryItems(gtx layout.Context, a app.Analysis, view binar
 func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryView, j, i int, kind string) layout.Dimensions {
 	p := s.th.Palette
 	info := a.Info
+	if view == viewSymbols || view == viewStrings {
+		info = s.rowFilter.shown.key.info
+	}
 	s.binaryShownRows = append(s.binaryShownRows, j)
 	r := s.binaryRowFor(j)
 	if r.item != i {
@@ -343,7 +463,7 @@ func (s *Shell) layoutBinaryRow(gtx layout.Context, a app.Analysis, view binaryV
 		if sym.Func {
 			kind = "func"
 		}
-		if s.binaryData[sym.Section] {
+		if s.rowFilter.shown.data[sym.Section] {
 			kind = "data"
 		}
 		addr, text, side = fmt.Sprintf("0x%-10x ", sym.Addr), sym.Name, kind+" "+sym.Section
