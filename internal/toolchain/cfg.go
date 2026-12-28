@@ -193,6 +193,7 @@ type cfgBuilder struct {
 	relocations map[int32]relocation // by section, of an object file
 	scanned     *swScan              // of the function a table was last read for
 	file        *elf.File
+	obj         objectRelocs // of an object file, read for its tables
 }
 
 // sectionName is the name of the section of instruction i.

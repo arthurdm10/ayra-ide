@@ -545,6 +545,7 @@ const (
 	neededMax      = 1000
 
 	ehFrameMax     = 16 << 20
+	relaMax        = 32 << 20  // the relocations of one section of an object file
 	relocMax       = 128 << 20 // all dynamic relocations together, of which most name nothing
 	slotsMax       = 1 << 20
 	importNamesMax = 16 << 20
@@ -589,25 +590,9 @@ func objectFuncs(f *elf.File) map[int][]ELFRange {
 		return nil
 	}
 	sec := f.Sections[i]
-	j := slices.IndexFunc(f.Sections, func(s *elf.Section) bool {
-		return s.Type == elf.SHT_RELA && int(s.Info) == i //nolint:misspell // ELF's "relocation with addend"
-	})
-	if j < 0 || f.Sections[j].Size > ehFrameMax ||
-		int(f.Sections[j].Link) >= len(f.Sections) || f.Sections[f.Sections[j].Link] != symtab {
+	relocs := sectionRelocations(f, i)
+	if relocs == nil {
 		return nil
-	}
-	data, err := f.Sections[j].Data()
-	if err != nil {
-		return nil
-	}
-	const entry = 24 // offset, info, addend
-	relocs := make(map[uint64][]byte, len(data)/entry)
-	for ; len(data) >= entry; data = data[entry:] {
-		at := f.ByteOrder.Uint64(data)
-		if _, twice := relocs[at]; twice {
-			return nil
-		}
-		relocs[at] = data[8:entry]
 	}
 	syms, err := f.Symbols() // without the null symbol at index 0
 	if err != nil {
@@ -621,9 +606,8 @@ func objectFuncs(f *elf.File) map[int][]ELFRange {
 		if !ok || enc&0x70 != ehPCRel || len(pointer) != 4 {
 			return false
 		}
-		info := f.ByteOrder.Uint64(r)
-		n := info >> 32
-		if elf.R_X86_64(info&0xffffffff) != elf.R_X86_64_PC32 || n == 0 || n > uint64(len(syms)) {
+		n := uint64(elf.R_SYM64(r.Info))
+		if elf.R_X86_64(elf.R_TYPE64(r.Info)) != elf.R_X86_64_PC32 || n == 0 || n > uint64(len(syms)) {
 			return false
 		}
 		idx := int(syms[n-1].Section)
@@ -632,7 +616,7 @@ func objectFuncs(f *elf.File) map[int][]ELFRange {
 		}
 		// The field is pc-relative, so the place cancels out: the start is the
 		// symbol plus the addend. A negative one wraps and fails the bound.
-		start, end := syms[n-1].Value+f.ByteOrder.Uint64(r[8:]), f.Sections[idx].Size
+		start, end := syms[n-1].Value+uint64(r.Addend), f.Sections[idx].Size
 		if start > end || size > end-start {
 			return false
 		}
@@ -646,6 +630,36 @@ func objectFuncs(f *elf.File) map[int][]ELFRange {
 		slices.SortFunc(list, compareStarts)
 	}
 	return funcs
+}
+
+// sectionRelocations returns the relocations that patch section i of a 64-bit
+// object file, by the offset they apply to. It is nil when there are none, when
+// they are too large to read or use another symbol table than .symtab, and when
+// two apply to the same offset.
+func sectionRelocations(f *elf.File, i int) map[uint64]elf.Rela64 {
+	symtab := f.SectionByType(elf.SHT_SYMTAB)
+	patchesIt := func(s *elf.Section) bool {
+		return s.Type == elf.SHT_RELA && int(s.Info) == i //nolint:misspell // ELF's "relocation with addend"
+	}
+	j := slices.IndexFunc(f.Sections, patchesIt)
+	if j < 0 || symtab == nil || slices.ContainsFunc(f.Sections[j+1:], patchesIt) || f.Sections[j].Size > relaMax ||
+		int(f.Sections[j].Link) >= len(f.Sections) || f.Sections[f.Sections[j].Link] != symtab {
+		return nil
+	}
+	data, err := f.Sections[j].Data()
+	if err != nil {
+		return nil
+	}
+	const entry = 24 // offset, info, addend
+	relocs := make(map[uint64]elf.Rela64, len(data)/entry)
+	for ; len(data) >= entry; data = data[entry:] {
+		at := f.ByteOrder.Uint64(data)
+		if _, twice := relocs[at]; twice {
+			return nil
+		}
+		relocs[at] = elf.Rela64{Off: at, Info: f.ByteOrder.Uint64(data[8:]), Addend: int64(f.ByteOrder.Uint64(data[16:]))}
+	}
+	return relocs
 }
 
 func compareStarts(a, b ELFRange) int { return cmp.Compare(a.Start, b.Start) }

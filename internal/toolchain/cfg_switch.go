@@ -144,6 +144,13 @@ func (b *cfgBuilder) comesFrom(i int) ([]swStep, bool) {
 	if b.isStart(i) {
 		return nil, false
 	}
+	// A relocated jump, as from the function's cold part, is not in the
+	// references.
+	if b.info.Type == "REL" {
+		if r := b.relocated(in.Section); r.anywhere || slices.Contains(r.targets, i) {
+			return nil, false
+		}
+	}
 	var from []swStep
 	if i > 0 {
 		p := &b.d.Insns[i-1]
@@ -183,7 +190,7 @@ func (b *cfgBuilder) pathTo(jmp int) []swStep {
 }
 
 func (b *cfgBuilder) readSwitch(jmp int) []int {
-	if b.info.Type == "REL" {
+	if b.info.Type == "REL" && b.mode != 64 {
 		return nil
 	}
 	fn, ok := b.funcRange(jmp)
@@ -257,7 +264,8 @@ func lowBits(width int) uint64 { return 1<<min(width, 32) - 1 }
 
 func (e *swEval) slot(m x86asm.Mem, bits int) (swSlot, bool) {
 	s := swSlot{base: -1, index: -1, scale: m.Scale, disp: m.Disp, bits: bits}
-	if m.Segment != 0 {
+	// A relocation leaves the displacement unknown: two such operands may differ.
+	if m.Segment != 0 || e.b.dispRelocated(e.insn(), m) {
 		return s, false
 	}
 	for reg, to := range map[x86asm.Reg]*int{m.Base: &s.base, m.Index: &s.index} {
@@ -272,6 +280,9 @@ func (e *swEval) slot(m x86asm.Mem, bits int) (swSlot, bool) {
 	}
 	return s, true
 }
+
+// insn is the instruction at e.at.
+func (e *swEval) insn() int { return e.path[e.at].insn }
 
 // read returns the value of operand a and its width. The value of a part of a
 // register or of a new memory operand is a number.
@@ -319,10 +330,21 @@ func (e *swEval) entry(m x86asm.Mem) swValue {
 	size := e.b.mode / 8
 	r, w, ok := gpr(m.Index)
 	// Absolute entries are only final in a program linked at its address.
-	if !ok || w != e.b.mode || m.Base != 0 || m.Segment != 0 || int(m.Scale) != size || e.b.info.Type != "EXEC" {
-		return swValue{max: math.MaxUint32, since: -1}
+	unknown := swValue{max: math.MaxUint32, since: -1}
+	if !ok || w != e.b.mode || m.Base != 0 || m.Segment != 0 || int(m.Scale) != size {
+		return unknown
 	}
-	return swValue{kind: swTarget, table: uint64(m.Disp) & (1<<(e.b.mode-1)<<1 - 1), index: e.regs[r], size: size}
+	table := uint64(m.Disp) & (1<<(e.b.mode-1)<<1 - 1)
+	switch e.b.info.Type {
+	case "EXEC":
+	case "REL":
+		if table, ok = e.b.ref(e.insn()); !ok {
+			return unknown
+		}
+	default:
+		return unknown
+	}
+	return swValue{kind: swTarget, table: table, index: e.regs[r], size: size}
 }
 
 // tableOf returns the address of the table value n is, looking for where a
@@ -342,7 +364,7 @@ func (e *swEval) tableOf(n int) (uint64, bool) {
 func (e *swEval) offset(m x86asm.Mem, kind swKind) (swValue, bool) {
 	base, w, ok := gpr(m.Base)
 	index, iw, okIndex := gpr(m.Index)
-	if !ok || !okIndex || w != 64 || iw != 64 || m.Disp != 0 || m.Segment != 0 {
+	if !ok || !okIndex || w != 64 || iw != 64 || m.Disp != 0 || m.Segment != 0 || e.b.dispRelocated(e.insn(), m) {
 		return swValue{}, false
 	}
 	b, i := e.regs[base], e.regs[index]
@@ -363,7 +385,7 @@ func (e *swEval) offset(m x86asm.Mem, kind swKind) (swValue, bool) {
 
 // step applies the instruction at e.at.
 func (e *swEval) step() {
-	in := &e.b.d.Insns[e.path[e.at].insn]
+	in := &e.b.d.Insns[e.insn()]
 	kind, inst := classify(in, e.b.mode)
 	if kind == flowBranch || kind == flowJump {
 		e.branch(inst.Op, e.path[e.at].taken)
@@ -376,7 +398,8 @@ func (e *swEval) step() {
 	r, w, isReg := gpr(dst)
 
 	cmp := -1
-	if isImm && (inst.Op == x86asm.CMP || inst.Op == x86asm.SUB) {
+	// A relocated immediate is a placeholder, and no bound.
+	if isImm && (inst.Op == x86asm.CMP || inst.Op == x86asm.SUB) && len(e.b.patches(e.insn())) == 0 {
 		n, width := e.read(dst, memBits)
 		cmp, e.bound = n, uint64(imm)&(1<<(width-1)<<1-1)
 	}
@@ -431,9 +454,11 @@ func (e *swEval) step() {
 		if n, _ := e.read(src, 0); e.values[n].max <= math.MaxInt32 {
 			out = n
 		}
-	case inst.Op == x86asm.LEA && w == 64 && mem.Base == x86asm.RIP && in.HasRef:
-		out = e.add(swValue{kind: swTable, table: in.Ref})
-	case inst.Op == x86asm.LEA && w == 64 && mem.Base == 0 && mem.Scale == 4 && mem.Disp == 0:
+	case inst.Op == x86asm.LEA && w == 64 && mem.Base == x86asm.RIP:
+		if table, ok := e.b.ref(e.insn()); ok {
+			out = e.add(swValue{kind: swTable, table: table})
+		}
+	case inst.Op == x86asm.LEA && w == 64 && mem.Base == 0 && mem.Scale == 4 && mem.Disp == 0 && !e.b.dispRelocated(e.insn(), mem):
 		if i, iw, ok := gpr(mem.Index); ok && iw == 64 {
 			out = e.add(swValue{kind: swScaled, index: e.regs[i]})
 		}
@@ -501,7 +526,7 @@ func (b *cfgBuilder) heldTable(i, reg int) (uint64, bool) {
 				continue
 			}
 			// A case of some switch.
-			for _, j := range b.scan(fn).jumps {
+			for _, j := range b.scan(fn, b.d.Insns[i].Section).jumps {
 				from = append(from, swStep{insn: j})
 			}
 		}
@@ -512,12 +537,13 @@ func (b *cfgBuilder) heldTable(i, reg int) (uint64, bool) {
 			seen[f.insn] = true
 			in := &b.d.Insns[f.insn]
 			inst, _ := decode(in, b.mode)
-			if inst.Op == x86asm.LEA && in.HasRef {
-				if r, w, _ := gpr(inst.Args[0]); r == reg {
-					if w != 64 || found && table != in.Ref {
+			if mem, _ := inst.Args[1].(x86asm.Mem); inst.Op == x86asm.LEA && mem.Base == x86asm.RIP {
+				ref, ok := b.ref(f.insn)
+				if r, w, _ := gpr(inst.Args[0]); ok && r == reg {
+					if w != 64 || found && table != ref {
 						return 0, false
 					}
-					table, found = in.Ref, true
+					table, found = ref, true
 					continue
 				}
 			}
@@ -560,22 +586,29 @@ var regStems = [16]string{"a", "c", "d", "b", "sp", "bp", "si", "di", "r8", "r9"
 
 // swScan is what reading the tables of one function needs from all of it.
 type swScan struct {
-	fn    ELFRange
-	refs  []uint64 // the addresses its instructions name, sorted
-	jumps []int    // indirect jumps that may be switches
+	fn      ELFRange
+	section int32
+	refs    []uint64 // the addresses its instructions name, sorted
+	jumps   []int    // indirect jumps that may be switches
 }
 
-func (b *cfgBuilder) scan(fn ELFRange) *swScan {
-	if b.scanned != nil && b.scanned.fn == fn {
+func (b *cfgBuilder) scan(fn ELFRange, section int32) *swScan {
+	if b.scanned != nil && b.scanned.fn == fn && b.scanned.section == section {
 		return b.scanned
 	}
-	s := &swScan{fn: fn}
-	first, _ := b.d.Find(fn.Start, -1)
+	s := &swScan{fn: fn, section: section}
+	first, _ := b.d.Find(fn.Start, section)
 	popped := false // since the last branch: the jump leaves the function
-	for i := first; i < len(b.d.Insns) && b.d.Insns[i].Addr < fn.End; i++ {
+	// In an object file the next section starts over at address 0.
+	for i := first; i < len(b.d.Insns) && b.d.Insns[i].Section == section && b.d.Insns[i].Addr < fn.End; i++ {
 		in := &b.d.Insns[i]
 		if in.HasRef {
 			s.refs = append(s.refs, in.Ref)
+		}
+		for _, r := range b.patches(i) {
+			if ref, ok := b.dataPlace(i, r); ok {
+				s.refs = append(s.refs, ref)
+			}
 		}
 		kind, inst := classify(in, b.mode)
 		for _, a := range inst.Args {
@@ -600,9 +633,9 @@ func (b *cfgBuilder) scan(fn ELFRange) *swScan {
 
 // coldPart reports whether r is the part of function fn that compilers move away
 // from the rest, as only their symbols tell.
-func (b *cfgBuilder) coldPart(fn, r ELFRange) bool {
-	i, ok := b.d.Find(fn.Start, -1)
-	j, okCold := b.d.Find(r.Start, -1)
+func (b *cfgBuilder) coldPart(fn, r ELFRange, section int32) bool {
+	i, ok := b.d.Find(fn.Start, section)
+	j, okCold := b.d.Find(r.Start, section)
 	if !ok || !okCold {
 		return false
 	}
@@ -618,31 +651,22 @@ func (b *cfgBuilder) coldPart(fn, r ELFRange) bool {
 func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n, size int) []int {
 	// A bound may be wider than the table when the compiler knew more about the
 	// index. The entries past its end are then those of the function's next table.
-	refs := b.scan(fn).refs
+	section := b.d.Insns[jmp].Section
+	refs := b.scan(fn, section).refs
 	if i, _ := slices.BinarySearch(refs, table+1); i < len(refs) && refs[i] < table+uint64(n*size) {
 		return nil
 	}
-	data, ok := b.constData(table, n*size)
+	addrs, ok := b.tableEntries(section, table, n, size)
 	if !ok {
 		return nil
 	}
-	section := b.d.Insns[jmp].Section
 	var out []int
-	for ; len(data) >= size; data = data[size:] {
-		var addr uint64
-		switch entry := binary.LittleEndian.Uint32(data); {
-		case size == 8:
-			addr = binary.LittleEndian.Uint64(data)
-		case b.mode == 32:
-			addr = uint64(entry)
-		default:
-			addr = table + uint64(int64(int32(entry)))
-		}
+	for _, addr := range addrs {
 		i, ok := b.at(addr, section)
 		if !ok || b.d.Insns[i].Section != section || b.inPLT(addr) || slices.ContainsFunc(after, func(s swStep) bool { return s.insn == i }) {
 			return nil
 		}
-		if r, ok := b.funcRange(i); !ok || r != fn && !b.coldPart(fn, r) {
+		if r, ok := b.funcRange(i); !ok || r != fn && !b.coldPart(fn, r, section) {
 			return nil
 		}
 		out = append(out, i)
@@ -651,27 +675,44 @@ func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n
 	return slices.Compact(out)
 }
 
+// tableEntries returns the addresses the n entries of size bytes at table stand
+// for, to be looked up in the code section.
+func (b *cfgBuilder) tableEntries(section int32, table uint64, n, size int) ([]uint64, bool) {
+	if b.info.Type == "REL" {
+		return b.relocatedTable(b.d.Header(section), table, n, size)
+	}
+	data, ok := b.constData(table, n*size)
+	if !ok {
+		return nil, false
+	}
+	out := make([]uint64, 0, n)
+	for ; len(data) >= size; data = data[size:] {
+		switch entry := binary.LittleEndian.Uint32(data); {
+		case size == 8:
+			out = append(out, binary.LittleEndian.Uint64(data))
+		case b.mode == 32:
+			out = append(out, uint64(entry))
+		default:
+			out = append(out, table+uint64(int64(int32(entry))))
+		}
+	}
+	return out, true
+}
+
 // constData reads n bytes at addr from a read-only section of the listed file.
 func (b *cfgBuilder) constData(addr uint64, n int) ([]byte, bool) {
 	return b.sectionData(elf.SHF_ALLOC, addr, n)
 }
 
 // sectionData reads n bytes at addr from a section of the listed file that has
-// exactly the flags want, of those for loading, writing and running. The file is
-// opened on the first call and stays open until close.
+// exactly the flags want, of those for loading, writing and running.
 func (b *cfgBuilder) sectionData(want elf.SectionFlag, addr uint64, n int) ([]byte, bool) {
-	if b.file == nil {
-		if checkELF(b.d.Path) != nil {
-			return nil, false
-		}
-		f, err := openELF(b.d.Path)
-		if err != nil {
-			return nil, false
-		}
-		b.file = f
+	f, ok := b.elfFile()
+	if !ok {
+		return nil, false
 	}
 	const kind = elf.SHF_ALLOC | elf.SHF_WRITE | elf.SHF_EXECINSTR
-	for _, s := range b.file.Sections {
+	for _, s := range f.Sections {
 		if s.Type != elf.SHT_PROGBITS || s.Flags&kind != want || addr < s.Addr || addr-s.Addr > s.Size || s.Size-(addr-s.Addr) < uint64(n) {
 			continue
 		}
@@ -683,6 +724,21 @@ func (b *cfgBuilder) sectionData(want elf.SectionFlag, addr uint64, n int) ([]by
 		return data, true
 	}
 	return nil, false
+}
+
+// elfFile opens the listed file on the first call. It stays open until close.
+func (b *cfgBuilder) elfFile() (*elf.File, bool) {
+	if b.file == nil {
+		if checkELF(b.d.Path) != nil {
+			return nil, false
+		}
+		f, err := openELF(b.d.Path)
+		if err != nil {
+			return nil, false
+		}
+		b.file = f
+	}
+	return b.file, true
 }
 
 func (b *cfgBuilder) close() {
