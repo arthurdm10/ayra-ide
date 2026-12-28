@@ -29,6 +29,7 @@ type explainTone uint8
 
 const (
 	explainPlain explainTone = iota
+	explainMuted
 	explainWarning
 	explainError
 )
@@ -55,6 +56,7 @@ type ExplainDialog struct {
 	btnSend   widget.Clickable // also Retry
 	btnCancel widget.Clickable // also Close
 	btnCopy   widget.Clickable
+	sizer     widget.Clickable // measures labels; never on screen
 
 	scrimTag bool
 	panelTag bool
@@ -75,6 +77,12 @@ func NewExplainDialog() *ExplainDialog {
 // to ctrl. copyText is the answer on the frame Copy was pressed, else "".
 func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ctrl *app.Controller, st *app.ExplainState) (dims layout.Dimensions, copyText string) {
 	if d.shown != st {
+		// What was pressed so far was meant for the state on screen until now.
+		for _, btn := range []*widget.Clickable{&d.btnSend, &d.btnCancel, &d.btnCopy} {
+			for btn.Clicked(gtx) {
+			}
+			*btn = widget.Clickable{}
+		}
 		d.shown, d.rows = st, explainRows(st)
 		d.list.Position = layout.Position{}
 		gtx.Execute(key.FocusCmd{Tag: d.defaultFocus(st)})
@@ -111,9 +119,9 @@ func explainCanSend(st *app.ExplainState) bool {
 	return st.Phase == app.ExplainPreview || st.Phase == app.ExplainFailed
 }
 
-// defaultFocus never lets a bare Enter send the first request off this machine.
+// defaultFocus never lets a bare Enter send anything off this machine.
 func (d *ExplainDialog) defaultFocus(st *app.ExplainState) *widget.Clickable {
-	if st.Phase == app.ExplainFailed || (st.Phase == app.ExplainPreview && st.Local) {
+	if st.Local && explainCanSend(st) {
 		return &d.btnSend
 	}
 	return &d.btnCancel
@@ -147,6 +155,27 @@ func (d *ExplainDialog) scrollByKeys(gtx layout.Context) {
 	}
 }
 
+// explainDestination says where the text goes, or went.
+func explainDestination(st *app.ExplainState) explainRow {
+	model := ""
+	if st.Model != "" {
+		model = " (model " + st.Model + ")"
+	}
+	row := explainRow{section: config.SectionMenu}
+	switch {
+	case st.Phase != app.ExplainPreview:
+		row.text, row.tone = "Sent to "+st.Dest+"."+model, explainMuted
+	case st.Local:
+		row.text = "Sends the text below to " + st.Dest + " on this machine" + model + "."
+	default:
+		row.text, row.tone = "Sends the text below to "+st.Dest+". It leaves this machine."+model, explainWarning
+		if st.Note != "" {
+			row.text += " " + st.Note
+		}
+	}
+	return row
+}
+
 // explainRows returns the text of st from top to bottom.
 func explainRows(st *app.ExplainState) []explainRow {
 	menu := func(text string, tone explainTone) explainRow {
@@ -163,25 +192,13 @@ func explainRows(st *app.ExplainState) []explainRow {
 		}
 	}
 
-	if st.Local {
-		rows = append(rows, menu("Sends the text below to "+st.Dest+" on this machine (model "+st.Model+").", explainPlain))
-	} else {
-		dest := "Sends the text below to " + st.Dest + ". It leaves this machine."
-		if st.Model != "" {
-			dest += " (model " + st.Model + ")"
-		}
-		if st.Note != "" {
-			dest += " " + st.Note
-		}
-		rows = append(rows, menu(dest, explainWarning))
-	}
-
+	rows = append(rows, explainDestination(st))
 	switch st.Phase {
 	case app.ExplainPreview:
-		rows = append(rows, heading("Instructions:"))
-		lines(config.SectionEditor, ai.SystemPrompt)
 		rows = append(rows, heading("Prompt:"))
 		lines(config.SectionEditor, st.Prompt)
+		rows = append(rows, heading("Instructions (the same every time):"))
+		lines(config.SectionEditor, ai.SystemPrompt)
 	case app.ExplainWaiting:
 		rows = append(rows, menu("Waiting for "+cmp.Or(st.Model, st.Dest)+"…", explainPlain))
 	case app.ExplainDone:
@@ -250,7 +267,11 @@ func layoutExplainRow(gtx layout.Context, th *uitheme.ResolvedTheme, r explainRo
 		case explainError:
 			return components.IconLabel(gtx, th, r.section, r.weight, components.IconClose, r.text, th.Palette.Danger)
 		}
-		return th.Label(r.section, r.weight, r.text).Layout(gtx)
+		l := th.Label(r.section, r.weight, r.text)
+		if r.tone == explainMuted {
+			l.Color = th.Palette.TextMuted
+		}
+		return l.Layout(gtx)
 	}
 	if r.section != config.SectionMenu {
 		// Line height only spaces the lines a row wraps to. Without this, the
@@ -262,23 +283,47 @@ func layoutExplainRow(gtx layout.Context, th *uitheme.ResolvedTheme, r explainRo
 	return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, row)
 }
 
+// layoutButtons gives the button that dismisses the dialog and the one that acts
+// a place each, which no phase moves or gives to the other. A click that comes
+// just after the phase changed then finds the same kind of button, or none.
 func (d *ExplainDialog) layoutButtons(gtx layout.Context, th *uitheme.ResolvedTheme, st *app.ExplainState) layout.Dimensions {
-	button := func(btn *widget.Clickable, label string) layout.FlexChild {
+	place := func(btn *widget.Clickable, label string, labels ...string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.CompactButton(gtx, th, config.SectionMenu, btn, label, th.Palette.Accent, btn == d.defaultFocus(st))
+			gtx.Constraints.Min = image.Pt(min(d.buttonWidth(gtx, th, labels...), gtx.Constraints.Max.X), 0)
+			return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if label == "" {
+					return layout.Dimensions{}
+				}
+				return components.CompactButton(gtx, th, config.SectionMenu, btn, label, th.Palette.Accent, btn == d.defaultFocus(st))
+			})
 		})
 	}
-	gap := layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout)
-	flex := layout.Flex{Alignment: layout.Middle}
-	space := layout.Flexed(1, flexSpacer)
+	dismiss, act, action := "Cancel", &d.btnSend, ""
 	switch st.Phase {
 	case app.ExplainPreview:
-		return flex.Layout(gtx, space, button(&d.btnCancel, "Cancel"), gap, button(&d.btnSend, "Send"))
+		action = "Send"
 	case app.ExplainDone:
-		return flex.Layout(gtx, space, button(&d.btnCopy, "Copy"), gap, button(&d.btnCancel, "Close"))
+		dismiss, act, action = "Close", &d.btnCopy, "Copy"
 	case app.ExplainFailed:
-		return flex.Layout(gtx, space, button(&d.btnCancel, "Close"), gap, button(&d.btnSend, "Retry"))
-	default:
-		return flex.Layout(gtx, space, button(&d.btnCancel, "Cancel"))
+		dismiss, action = "Close", "Retry"
 	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, flexSpacer),
+		place(&d.btnCancel, dismiss, "Cancel", "Close"),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+		place(act, action, "Send", "Retry", "Copy"),
+	)
+}
+
+// buttonWidth returns the width of the widest button with one of labels.
+func (d *ExplainDialog) buttonWidth(gtx layout.Context, th *uitheme.ResolvedTheme, labels ...string) int {
+	gtx = gtx.Disabled()
+	gtx.Constraints.Min = image.Point{}
+	width := 0
+	for _, label := range labels {
+		m := op.Record(gtx.Ops)
+		width = max(width, components.CompactButton(gtx, th, config.SectionMenu, &d.sizer, label, th.Palette.Accent, false).Size.X)
+		m.Stop()
+	}
+	return width
 }
