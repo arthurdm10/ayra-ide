@@ -156,7 +156,12 @@ func HoverAt(src string, runeOff int, flavor SyntaxFlavor, assembler string, liv
 		case TokenComment, TokenString, TokenNumber:
 			return HoverDoc{}, false
 		case TokenMnemonic, TokenUnusualMnemonic:
-			doc, ok := hoverMnemonic(word, flavor)
+			operands := ""
+			for _, st := range statements(dialectOf(assembler, ""), string(runes[tok.End:])) {
+				operands = st.code
+				break
+			}
+			doc, ok := hoverMnemonic(word, operands, flavor)
 			if ok && scHintStr != "" {
 				doc.SyscallHint = scHintStr
 			}
@@ -191,9 +196,22 @@ func HoverAt(src string, runeOff int, flavor SyntaxFlavor, assembler string, liv
 	return HoverDoc{}, false
 }
 
-func hoverMnemonic(word string, flavor SyntaxFlavor) (HoverDoc, bool) {
+// operandMnemonic is CanonicalMnemonic for a mnemonic whose operands are
+// known. In AT&T syntax "movq" is MOV with a size suffix unless an operand is an
+// XMM or MMX register, which makes it the SIMD instruction MOVQ.
+func operandMnemonic(word, operands string, flavor SyntaxFlavor) (string, bool) {
+	if flavor == SyntaxATT && strings.EqualFold(word, "movq") {
+		lower := strings.ToLower(operands)
+		if !strings.Contains(lower, "%xmm") && !strings.Contains(lower, "%mm") {
+			return "mov", true
+		}
+	}
+	return CanonicalMnemonic(word)
+}
+
+func hoverMnemonic(word, operands string, flavor SyntaxFlavor) (HoverDoc, bool) {
 	lower := strings.ToLower(word)
-	canon, ok := CanonicalMnemonic(lower)
+	canon, ok := operandMnemonic(lower, operands, flavor)
 	if !ok {
 		return HoverDoc{}, false
 	}
@@ -336,7 +354,7 @@ func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor, assembler strin
 		return SigHelp{}, false
 	}
 	mnem := strings.ToLower(trimmed[:spaceIdx])
-	canon, ok := CanonicalMnemonic(mnem)
+	canon, ok := operandMnemonic(mnem, trimmed[spaceIdx+1:], flavor)
 	if !ok {
 		return SigHelp{}, false
 	}

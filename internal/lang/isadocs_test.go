@@ -254,3 +254,31 @@ func TestAPXIsNotRequiredByOldInstructions(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []string{"BMI1"}, andn.CPUID)
 }
+
+func TestATTMovqBetweenGeneralRegistersIsMOV(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		src    string
+		flavor lang.SyntaxFlavor
+		want   string
+	}{
+		{"movq $1, %rax", lang.SyntaxATT, "MOV"},
+		{"movq (%rsp), %rax # not %xmm0", lang.SyntaxATT, "MOV"},
+		{"movq %rax, %rbx; movq %rax, %xmm0", lang.SyntaxATT, "MOV"},
+		{"movq %rax, %xmm0", lang.SyntaxATT, "MOVQ"},
+		{"movq %MM1, %rax", lang.SyntaxATT, "MOVQ"},
+		{"movq rax, xmm0", lang.SyntaxIntel, "MOVQ"},
+		{"movq rax, rbx", lang.SyntaxIntel, "MOVQ"},
+	} {
+		doc, ok := lang.HoverAt(tc.src, 1, tc.flavor, "", nil, nil)
+		require.True(t, ok, tc.src)
+		assert.Equal(t, tc.want, doc.Title, tc.src)
+
+		first, _, _ := strings.Cut(tc.src, ";")
+		first, _, _ = strings.Cut(first, "#")
+		help, ok := lang.SignatureHelp(first, len(first), tc.flavor, "")
+		require.True(t, ok, tc.src)
+		assert.Equal(t, tc.want, help.Mnemonic, tc.src)
+	}
+}
