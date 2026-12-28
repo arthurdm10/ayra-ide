@@ -340,14 +340,14 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Large files are slow to edit
 
-- **Where:** `markOccurrences`, `paintOccurrences` and `updateCaretIntelligence` in `internal/ui/panels/hover.go`.
-- **What was done:** the gvcode fork searches words on the whole text at once, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. A caret move reuses the tokens of the last `rehighlight`, and only the uses on screen are outlined, painted over the editor instead of added as decorations. The outlines are off while the completion list is open, since it is painted as part of the editor.
-- **Ceiling:** a caret move takes about 1 ms at 5,000 lines and 5 ms at 50,000. Every frame still copies the whole text (`Editor.Text`), and the tokens of the shown text are kept in memory. A bracket more than 5,000 characters from the caret is not highlighted. Typing in a source of 50,000 lines takes about 97 ms per key.
-- **Upgrade path:** have gvcode report a text version, so that the text is copied only when it changes; search for uses again only when the word at the caret changes.
+- **Where:** `internal/ui/panels` (`editortext.go`, `editor.go`, `hover.go`) and the gvcode fork.
+- **What was done:** the text is copied only when the buffer's bytes differ from the last copy. Highlighting and flavor detection share one tokenizing pass, and syscall hints are found while the fold regions are. The gvcode fork searches words on the whole text at once, looks for moved decorations only after an edit, and looks for the brackets around the caret at most 5,000 characters away. Only the uses on screen are outlined, painted over the editor instead of added as decorations. The outlines are off while the completion list is open, since it is painted as part of the editor.
+- **Ceiling:** typing in a source of 50,000 lines takes about 63 ms per key, about 36 ms of it gvcode laying out the whole document. A caret move takes about 1 ms at 5,000 lines and 3–4 ms at 50,000. Each read of the text still compares all of it. Signature help reads the source up to the caret, about 11 ms at the end of such a file. gvcode allocates about 2.3 MiB per frame for the gutter. A bracket more than 5,000 characters from the caret is not highlighted.
+- **Upgrade path:** in gvcode, lay out only the edited paragraphs (`TextLayout.Layout`), size the gutter's list for the visible lines (`buildGutterContext`), and report a text version.
 
 ## Fold regions are found again on every edit
 
 - **Where:** `internal/ui/panels/folds.go` (`refreshFolds`), `internal/lang/folds.go`.
-- **What was done:** each change of the text scans the whole source for regions, as syntax highlighting does.
-- **Ceiling:** about 12 ms per edit in a source of 50,000 lines, an eighth of the 97 ms that typing there takes. Not worth its own fix before the other costs of typing.
-- **Upgrade path:** share one scan of the source with the tokenizer and the outline, or scan again only from the edited function on.
+- **What was done:** each change of the text scans the whole source, at the same time as the syscall analysis.
+- **Ceiling:** about 10 ms per edit in a source of 50,000 lines. Scanning only the edited part was not tried: whether a label starts a function depends on calls, jumps and `.globl` anywhere in the file, and block comments carry downward.
+- **Upgrade path:** share one pass over the lines with the tokenizer and the syscall analysis, or cache each line's facts and redo only the file-wide step.
