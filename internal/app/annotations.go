@@ -177,13 +177,23 @@ func annotationProblem(file string, line int, reason string) string {
 }
 
 // sharedFailedAsserts returns the failed ASSERTs bound to the address of the
-// breakpoint stop snap, other than the one GDB names: it names one breakpoint
-// per stop. It calls the debugger, so the caller holds no lock.
-func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot) []debug.Breakpoint {
+// stop snap, other than the one GDB names: it names one breakpoint per stop.
+// first marks the session's first stop: nothing was hit there and the
+// annotations may not be sent yet, so they are sent now. It calls the
+// debugger, so the caller holds no lock.
+func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot, first bool) []debug.Breakpoint {
 	// A signal on the same instruction, or a repeated snapshot, is no new pass.
-	if snap.StopReason == "refresh" || snap.StopReason == "entry" ||
-		snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" {
+	if snap.StopReason == "refresh" || !first && snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" {
 		return nil
+	}
+	if first {
+		c.mu.Lock()
+		dbg, annotated := c.dbg, c.debugGen == gen && len(c.debugAnn.asserts) > 0
+		c.mu.Unlock()
+		if !annotated || !c.applyPending(gen) {
+			return nil
+		}
+		snap.BreakpointsHere = dbg.BreakpointsAt(snap.RIP)
 	}
 	c.mu.Lock()
 	if c.closed || c.debugGen != gen {
@@ -320,12 +330,11 @@ func (c *Controller) installWatches(gen uint64) {
 }
 
 // dropRefusedAnnotations returns the log lines for err, the result of sending
-// the user and annotation breakpoints to session gen. A refused annotation is
-// removed from the session, so it is reported once instead of being retried on
-// every change. On a line that also has a user breakpoint the refusal may be
-// that one's, so it is left as an ordinary breakpoint error. A refusal because
-// the program is running is neither logged nor dropped; refused reports one, so
-// that the caller tries again.
+// the user's breakpoints and trace (user) and the annotations' (ann) to session
+// gen. A refused annotation is removed from the session, so it is reported once
+// instead of being retried on every change. A refused trace is turned off. A
+// refusal because the program is running is neither logged nor dropped; refused
+// reports one, so that the caller tries again.
 func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []debug.Breakpoint) (out []string, refused bool) {
 	// The engine joins one error per refused breakpoint; a reason may itself
 	// span lines.
@@ -343,23 +352,20 @@ func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []d
 			refused = true
 			continue
 		}
-		msg, dropped := e.Error(), false
-		c.refuseTraceLocked(msg, slices.Concat(user, ann))
-		for _, bp := range ann {
-			// The ": " keeps line 4 from matching line 40.
-			reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", bp.File, bp.Line))
-			if !ok || slices.ContainsFunc(user, func(u debug.Breakpoint) bool { return u.File == bp.File && u.Line == bp.Line }) {
+		if be, ok := errors.AsType[*debug.BreakpointError](e); ok {
+			bp := be.Breakpoint
+			if slices.Contains(ann, bp) {
+				c.debugAnn.breakpoints = slices.DeleteFunc(c.debugAnn.breakpoints, func(b debug.Breakpoint) bool { return b == bp })
+				delete(c.debugAnn.asserts, bp)
+				out = append(out, annotationProblem(bp.File, bp.Line, strings.ReplaceAll(strings.TrimSpace(be.Err.Error()), "\n", " ")))
 				continue
 			}
-			c.debugAnn.breakpoints = slices.DeleteFunc(c.debugAnn.breakpoints, func(b debug.Breakpoint) bool { return b == bp })
-			delete(c.debugAnn.asserts, bp)
-			out = append(out, annotationProblem(bp.File, bp.Line, strings.ReplaceAll(strings.TrimSpace(reason), "\n", " ")))
-			dropped = true
-			break
+			// A failed removal is not in user, and says nothing about the trace.
+			if bp.TraceID != 0 && bp.TraceID == c.trace.ID && slices.Contains(user, bp) {
+				c.trace.Err = "the trace is off: " + be.Err.Error()
+			}
 		}
-		if !dropped {
-			out = append(out, splitPrefixedLines(msg, "[debug] breakpoint ")...)
-		}
+		out = append(out, splitPrefixedLines(e.Error(), "[debug] breakpoint ")...)
 	}
 	return out, refused
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 func gdbAnnotationController(t *testing.T) *Controller {
@@ -105,6 +106,8 @@ func TestGDBTraceConditionIsRefused(t *testing.T) {
 		t.Helper()
 		require.NoError(t, c.TraceLine(src, id, TraceSpec{DocID: id, Line: 5, Columns: "rcx", Condition: cond}))
 	}
+	// A breakpoint on the same line must not hide whose refusal it is.
+	require.NoError(t, c.SetBreakpointOptions(id, 4, BreakpointOptions{Disabled: true}))
 	trace("rcx < 3")
 	waitUntil(t, 20*time.Second, "the refusal", func() bool { return c.Snapshot().Trace.Err != "" })
 	assert.Contains(t, c.Snapshot().Trace.Err, `No symbol "rcx" in current context`)
@@ -115,4 +118,46 @@ func TestGDBTraceConditionIsRefused(t *testing.T) {
 	waitUntil(t, 20*time.Second, "two rows", func() bool { return len(c.Snapshot().Trace.Rows) == 2 })
 	assert.Equal(t, []TraceRow{{Hit: 1, Values: []uint64{2}}, {Hit: 2, Values: []uint64{1}}}, c.Snapshot().Trace.Rows)
 	assert.Empty(t, c.Snapshot().Trace.Err)
+}
+
+// GDB does not stop at a breakpoint on the instruction the program starts on,
+// so the ASSERT there is found by its address once it is bound.
+func TestGDBAssertAtTheFirstStop(t *testing.T) {
+	const src = ".global _start\n_start:\n# ASSERT $rsp == 0\n    nop\n    mov $60, %eax\n    syscall\n"
+	c := gdbAnnotationController(t)
+	c.StartDebug(src, activeTab(c))
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	// The log follows the stop.
+	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
+	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
+	assert.Contains(t, c.Snapshot().StatusText, "Assertion failed @ line 3")
+}
+
+// openLibc opens a link_libc project whose main starts with a failing ASSERT.
+func openLibc(t *testing.T, c *Controller) {
+	t.Helper()
+	const src = ".global main\nmain:\n# ASSERT $rsp == 0\n    nop\n    xor %eax, %eax\n    ret\n"
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(src), 0o600))
+	require.NoError(t, workspace.SaveProjectConfig(dir, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: true}))
+	c.OpenFolder(dir)
+	waitUntil(t, 5*time.Second, "the folder", func() bool { return c.Snapshot().ActiveTabID == "main.s" })
+}
+
+// A libc build first stops at main, on the temporary breakpoint that runs it
+// there, and the ASSERT on it is reported once.
+func TestGDBAssertAtTheFirstStopOfALibcBuild(t *testing.T) {
+	c := gdbAnnotationController(t)
+	openLibc(t, c)
+	c.StartDebug(c.Snapshot().ActiveContent, activeTab(c))
+	waitUntil(t, 20*time.Second, "the stop at main", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+	// The log follows the stop.
+	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
+	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
 }

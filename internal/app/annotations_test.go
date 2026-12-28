@@ -123,10 +123,10 @@ func TestAnnotationRejectedByDebuggerIsDroppedOnce(t *testing.T) {
 		var errs []error
 		for _, bp := range bps {
 			if bp.Line == refuse && bp.Condition != "" {
-				errs = append(errs, fmt.Errorf("%s:%d: No symbol \"that\" in current context.\nsecond line", bp.File, bp.Line))
+				errs = append(errs, &debug.BreakpointError{Breakpoint: bp, Err: errors.New("No symbol \"that\" in current context.\nsecond line")})
 			}
 			if bp.Line == 2 {
-				errs = append(errs, fmt.Errorf("%s:%d: No line 2", bp.File, bp.Line))
+				errs = append(errs, &debug.BreakpointError{Breakpoint: bp, Err: errors.New("No line 2")})
 			}
 		}
 		return errors.Join(errs...)
@@ -150,25 +150,92 @@ func TestAnnotationRejectedByDebuggerIsDroppedOnce(t *testing.T) {
 	assert.NotEmpty(t, logsWith(ctrl, "[debug] breakpoint "), "the user breakpoint's error was not logged")
 }
 
-// A refusal that may belong to the user's breakpoint keeps the annotation.
-func TestAnnotationOnUserBreakpointLineIsKept(t *testing.T) {
-	dbg := &fakeDebugEngine{}
-	dbg.setBPFn = func(bps []debug.Breakpoint) error {
-		for _, bp := range bps {
-			if bp.Condition != "" {
-				return fmt.Errorf("%s:%d: refused", bp.File, bp.Line)
+// The refusal says which breakpoint it is about, so a user breakpoint on the
+// same line does not hide whose it is.
+func TestAnnotationRefusedOnAUserBreakpointLine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refuseAnnotation bool
+		logged           string
+		sent             []int
+	}{
+		"the annotation": {true, "[annotation] ", []int{1, 2}},
+		"the user's":     {false, "[debug] breakpoint ", []int{1, 2, 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{}
+			dbg.setBPFn = func(bps []debug.Breakpoint) error {
+				for _, bp := range bps {
+					if (bp.Condition != "") == tc.refuseAnnotation && bp.Line == 2 {
+						return errors.Join(&debug.BreakpointError{Breakpoint: bp, Err: errors.New("refused")})
+					}
+				}
+				return nil
 			}
-		}
-		return nil
+			ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop # ASSERT $rax == 1\n", 2)
+			waitUntil(t, 2*time.Second, "refusal logged", func() bool { return len(logsWith(ctrl, tc.logged)) > 0 })
+			ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
+			waitUntil(t, 2*time.Second, "next set", func() bool {
+				got, _ := dbg.lastBreakpoints()
+				return slices.Equal(bpLines(got), tc.sent)
+			})
+			ctrl.Close() // waits for the sync to finish logging
+			if tc.refuseAnnotation {
+				assert.Len(t, logsWith(ctrl, "[annotation] "), 1)
+				assert.Empty(t, logsWith(ctrl, "[debug] breakpoint "))
+			} else {
+				assert.Empty(t, logsWith(ctrl, "[annotation] "))
+			}
+		})
 	}
-	ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "nop\nnop # ASSERT $rax == 1\n", 2)
-	waitUntil(t, 2*time.Second, "refusal logged", func() bool { return len(logsWith(ctrl, "[debug] breakpoint ")) > 0 })
-	ctrl.ToggleBreakpoint(ctrl.Snapshot().ActiveTabID, 0)
-	waitUntil(t, 2*time.Second, "annotation still sent", func() bool {
-		got, _ := dbg.lastBreakpoints()
-		return slices.Equal(bpLines(got), []int{1, 2, 2})
-	})
-	assert.Empty(t, logsWith(ctrl, "[annotation] "), "annotation lines")
+}
+
+// The annotations are not sent yet when the debugger publishes the first stop,
+// so the controller sends them and then asks what is bound there.
+func TestAssertAtTheFirstStop(t *testing.T) {
+	for _, reason := range []string{"entry", "breakpoint-hit"} {
+		t.Run(reason, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true}
+			dbg.evalFn = func(string) (uint64, error) { return 1, nil } // it failed
+			dbg.atFn = func(addr uint64) []debug.Breakpoint {
+				sent, _ := dbg.lastBreakpoints()
+				return slices.DeleteFunc(slices.Clone(sent), func(b debug.Breakpoint) bool { return addr != 0x401000 || b.Line != 2 })
+			}
+			snap := debug.Snapshot{Line: 2, RIP: 0x401000, StopReason: reason}
+			dbg.startEvents = stoppedAt(snap)
+			ctrl := startAnnotated(t, config.DefaultConfig(), dbg, "_start:\n  nop # ASSERT $rax == 1\n")
+			// The log follows the stop.
+			waitUntil(t, 2*time.Second, "the report", func() bool { return len(logsWith(ctrl, "[assert] ")) > 0 })
+			assert.Equal(t, []string{"[assert] FAILED line 2: $rax == 1"}, logsWith(ctrl, "[assert] "))
+			assert.Contains(t, ctrl.Snapshot().StatusText, "Assertion failed @ line 2")
+
+			// A later stop of that kind is not the first one.
+			dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 2, RIP: 0x401001, StopReason: "entry"}})
+			waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().Debug.RIP == 0x401001 })
+			assert.Len(t, logsWith(ctrl, "[assert] "), 1)
+		})
+	}
+}
+
+// A failed ASSERT holds the program at the first stop, which a trace would
+// otherwise run past.
+func TestAssertAtTheFirstStopHoldsATrace(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	dbg.evalFn = func(string) (uint64, error) { return 1, nil }
+	ctrl := newThroughController(t, dbg)
+	id := activeTab(ctrl)
+	const src = "_start:\n  nop # ASSERT $rax == 1\n  nop\n"
+	ctrl.UpdateTabContent(id, src)
+	dbg.atFn = func(uint64) []debug.Breakpoint {
+		sent, _ := dbg.lastBreakpoints()
+		return slices.DeleteFunc(slices.Clone(sent), func(b debug.Breakpoint) bool { return b.Condition == "" })
+	}
+	require.NoError(t, ctrl.TraceLine(src, id, TraceSpec{DocID: id, Line: 3, Columns: "rcx"}))
+	waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+	sendEntry(dbg, 2)
+	waitStopped(t, ctrl)
+	ctrl.Close()
+	assert.Len(t, logsWith(ctrl, "[assert] "), 1)
+	assert.Equal(t, 0, dbg.countCalls("continue"))
 }
 
 func TestAnnotationProblemsDoNotBlockLaunch(t *testing.T) {
@@ -335,7 +402,7 @@ func assertNoRefusalLogged(t *testing.T, ctrl *Controller) {
 func TestAnnotationRefusedWhileRunningIsKept(t *testing.T) {
 	dbg, refuse, accepted := refusingEngine()
 	refuse.Store(true)
-	ctrl := launch(t, dbg, "nop\nnop # ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop\nnop # LOG seen\n")
 	waitUntil(t, 2*time.Second, "refused", func() bool { return setCount(dbg) == 1 })
 	stopAt(t, ctrl, dbg, 1)
 	waitUntil(t, 2*time.Second, "refused again", func() bool { return setCount(dbg) == 2 })
@@ -386,11 +453,40 @@ func TestStopDuringRefusedSyncStillRetries(t *testing.T) {
 		<-release
 		return errRunningRefusal
 	}
-	ctrl := launch(t, dbg, "nop # ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop # LOG seen\n")
 	await(t, entered, "the sync")
 	stopAt(t, ctrl, dbg, 1)
 	close(release)
 	waitUntil(t, 2*time.Second, "retry", func() bool { return calls.Load() == 2 })
+}
+
+// A replay of a libc build reaches main while the launch's send is still in
+// flight and about to be refused: the ASSERT there waits for the retry.
+func TestAssertAtAFirstStopDuringARefusedSync(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	dbg := &fakeDebugEngine{available: true}
+	dbg.setBPFn = func([]debug.Breakpoint) error {
+		if calls.Add(1) > 1 {
+			return nil
+		}
+		close(entered)
+		<-release
+		return errRunningRefusal
+	}
+	dbg.evalFn = func(string) (uint64, error) { return 1, nil }
+	dbg.atFn = func(uint64) []debug.Breakpoint {
+		if calls.Load() < 2 {
+			return nil
+		}
+		sent, _ := dbg.lastBreakpoints()
+		return sent
+	}
+	ctrl := launch(t, dbg, "nop # ASSERT $rax == 1\n")
+	await(t, entered, "the sync")
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{Line: 1, RIP: 0x401000, StopReason: "breakpoint-hit"}})
+	close(release)
+	waitUntil(t, 2*time.Second, "the report", func() bool { return len(logsWith(ctrl, "[assert] FAILED line 1")) == 1 })
 }
 
 // A resume pressed while the retry is in flight must not overtake it.
@@ -408,7 +504,7 @@ func TestResumeWaitsForThePendingRetry(t *testing.T) {
 		}
 		return nil
 	}
-	ctrl := launch(t, dbg, "nop # ASSERT $rax == 1\n")
+	ctrl := launch(t, dbg, "nop # LOG seen\n")
 	waitUntil(t, 2*time.Second, "refused", func() bool { return calls.Load() == 1 })
 	stopAt(t, ctrl, dbg, 1)
 	await(t, entered, "the sync")
@@ -745,6 +841,38 @@ func TestAssertThatHoldsIsNotReportedAtASharedStop(t *testing.T) {
 	assert.Empty(t, logsWith(ctrl, "[assert] "))
 	base := filepath.Base(file)
 	assert.Equal(t, []string{"[annotation] " + base + ":3: ASSERT could not be checked: No symbol"}, logsWith(ctrl, "[annotation] "))
+}
+
+// Run Through This Line does not leave a failed ASSERT at the first stop
+// behind, but still steps the line when that is the one asked for.
+func TestAssertAtTheFirstStopAndRunThrough(t *testing.T) {
+	const src = "_start:\n  nop # ASSERT $rax == 1\n  nop\n"
+	for name, tc := range map[string]struct {
+		line0 int
+		steps int32
+	}{
+		"its line": {1, 1},
+		"below":    {2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dbg := &fakeDebugEngine{available: true}
+			dbg.evalFn = func(string) (uint64, error) { return 1, nil }
+			dbg.atFn = func(uint64) []debug.Breakpoint {
+				sent, _ := dbg.lastBreakpoints()
+				return sent
+			}
+			ctrl := newThroughController(t, dbg)
+			id := activeTab(ctrl)
+			ctrl.UpdateTabContent(id, src)
+			ctrl.RunThroughLine(src, id, tc.line0)
+			waitUntil(t, 2*time.Second, "start", func() bool { return dbg.startCalls.Load() == 1 && !ctrl.Snapshot().Busy })
+			sendEntry(dbg, 2)
+			waitUntil(t, 2*time.Second, "the report", func() bool { return len(logsWith(ctrl, "[assert] ")) == 1 })
+			ctrl.Close()
+			assert.Equal(t, int(tc.steps), dbg.countCalls("ni"))
+			assert.Equal(t, 0, dbg.countCalls("continue"))
+		})
+	}
 }
 
 // replayEngine refuses watchpoint removals while running, as a replay does.
