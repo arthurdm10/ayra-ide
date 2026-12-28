@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -112,6 +113,8 @@ func TestSymbolAt(t *testing.T) {
 	require.False(t, ok, "SymbolAt inside a comment returned a symbol")
 	_, ok = ctrl.SymbolAt("main.s", off("rax"))
 	require.False(t, ok, "SymbolAt on a register returned a symbol")
+	_, ok = ctrl.SymbolAt("main.s", off("mov"))
+	require.False(t, ok, "SymbolAt on an instruction returned a symbol")
 }
 
 func TestFormatDocumentReplacesContent(t *testing.T) {
@@ -258,4 +261,29 @@ func TestWorkspaceIndexConcurrently(t *testing.T) {
 	sym, ok := ctrl.WorkspaceIndex().LookupSymbol("main.s", "_start")
 	require.True(t, ok)
 	assert.Equal(t, edits+2, sym.Line)
+}
+
+// Names that only a new label may not take can still be renamed away from.
+func TestRenameASymbolNamedLikeAnOperator(t *testing.T) {
+	t.Parallel()
+
+	for _, assembler := range []toolchain.Kind{toolchain.KindGAS, toolchain.KindNASM} {
+		for _, old := range []string{"le", "offset", "mod", "word"} {
+			backend := &fakeBackend{kind: assembler, available: true, baseDir: t.TempDir()}
+			ctrl := NewController(config.DefaultConfig(), "", "", []toolchain.Backend{backend}, &fakeDebugEngine{}, nil)
+			t.Cleanup(ctrl.Close)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "main.s")
+			require.NoError(t, os.WriteFile(path, []byte("_start:\n    call "+old+"\n"+old+":\n    ret\n"), 0o644))
+			ctrl.OpenFolder(dir)
+			waitUntil(t, 2*time.Second, "OpenFolder ready", func() bool { return ctrl.Snapshot().ActiveTabID == "main.s" })
+			off := mainOffset(t, ctrl, old)
+
+			got, ok := ctrl.SymbolAt("main.s", off)
+			require.True(t, ok, "%s %s", assembler, old)
+			assert.Equal(t, old, got)
+			require.NoError(t, ctrl.RenameSymbol("main.s", off, "done"), "%s %s", assembler, old)
+			assert.Equal(t, "_start:\n    call done\ndone:\n    ret\n", ctrl.Snapshot().ActiveContent, "%s %s", assembler, old)
+		}
+	}
 }

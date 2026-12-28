@@ -43,6 +43,16 @@ var unusualMnemonics = map[string]bool{
 	"vmfunc": true, "invept": true, "invvpid": true,
 }
 
+// conditionSynonyms maps every other spelling of a condition code to the one
+// x86.csv describes in full.
+var conditionSynonyms = map[string]string{
+	"c": "b", "nae": "b", "nb": "ae", "nc": "ae", "z": "e", "nz": "ne", "na": "be",
+	"nbe": "a", "pe": "p", "po": "np", "nge": "l", "nl": "ge", "ng": "le", "nle": "g",
+}
+
+// conditionFamilies are the mnemonic prefixes that take a condition code.
+var conditionFamilies = []string{"j", "cmov", "set"}
+
 // forbiddenATTAliases rejects AT&T forms known to be invalid in GAS x86-64.
 var forbiddenATTAliases = map[string]bool{
 	"nopq": true, "retl": true, "syscallq": true,
@@ -123,6 +133,8 @@ func Generate(dataDir string) ([]byte, error) {
 		return nil, fmt.Errorf("read xed extensions: %w", err)
 	}
 
+	addConditionSynonyms(entries, attAliases)
+
 	// Ensure canonical aliases never map to themselves or forbidden forms.
 	for alias, canon := range attAliases {
 		if alias == canon || forbiddenATTAliases[alias] {
@@ -135,6 +147,52 @@ func Generate(dataDir string) ([]byte, error) {
 	}
 
 	return renderGoSource(entries, attAliases)
+}
+
+// addConditionSynonyms describes each synonym spelling as its x86.csv twin.
+// Without this, the only rows under "setz" are XED's APX encodings, which would
+// make an ordinary instruction look like one that needs APX. It also registers
+// the suffixed AT&T names of the synonyms, such as "cmovzq".
+func addConditionSynonyms(entries map[string]*accumEntry, attAliases map[string]string) {
+	synonyms := slices.Sorted(maps.Keys(conditionSynonyms))
+	// Only XED records flags, and it may do so under either spelling. Every twin
+	// gets them before the first copy is made.
+	for _, family := range conditionFamilies {
+		for _, syn := range synonyms {
+			twin, old := entries[family+conditionSynonyms[syn]], entries[family+syn]
+			if twin != nil && old != nil && twin.xedFlags == "" {
+				twin.xedFlags = old.xedFlags
+			}
+		}
+	}
+	for _, family := range conditionFamilies {
+		for _, syn := range synonyms {
+			code := conditionSynonyms[syn]
+			name, twinName := family+syn, family+code
+			twin := entries[twinName]
+			if twin == nil {
+				continue
+			}
+			e := *twin
+			e.mnemonic = name
+			e.intelForms = renameForms(twin.intelForms, strings.ToUpper(twinName), strings.ToUpper(name))
+			e.attForms = renameForms(twin.attForms, twinName, name)
+			entries[name] = &e
+			for _, form := range e.attForms {
+				if op, _, _ := strings.Cut(form, " "); op != name {
+					attAliases[op] = name
+				}
+			}
+		}
+	}
+}
+
+func renameForms(forms []string, from, to string) []string {
+	out := make([]string, len(forms))
+	for i, f := range forms {
+		out[i] = strings.Replace(f, from, to, 1)
+	}
+	return out
 }
 
 func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[string]string) error {
@@ -156,7 +214,7 @@ func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[s
 		if inst.Mode64 == "I" || inst.HasTag("pseudo") || inst.HasTag("pseudo64") {
 			continue
 		}
-		mnem := normalizeMnemonic(inst.IntelOpcode())
+		mnem := intelMnemonic(inst.Intel)
 		if mnem == "" {
 			continue
 		}
@@ -167,7 +225,7 @@ func readX86V02CSV(path string, entries map[string]*accumEntry, attAliases map[s
 			e.addCPUID(tag)
 		}
 		gnuOp := normalizeMnemonic(inst.GNUOpcode())
-		if gnuOp != "" && gnuOp != mnem && !forbiddenATTAliases[gnuOp] {
+		if gnuOp != "" && gnuOp != mnem && mnem != "int3" && !forbiddenATTAliases[gnuOp] {
 			if _, exists := entries[gnuOp]; !exists {
 				attAliases[gnuOp] = mnem
 			}
@@ -186,6 +244,17 @@ func readX86LegacyCSV(path string, entries map[string]*accumEntry, attAliases ma
 	cr := csv.NewReader(f)
 	cr.Comment = '#'
 	cr.FieldsPerRecord = -1
+	// Rows tagged pseudo repeat an encoding under another name. They are kept
+	// only for names no other row has: prefixes (LOCK, REP), PAUSE, SAL, WAIT
+	// and the operand-less string operations.
+	var pseudo [][]string
+	add := func(mnem string, rec []string) {
+		e := getOrCreate(entries, mnem)
+		e.addIntelForm(rec[0])
+		for tag := range strings.SplitSeq(rec[4], ",") {
+			e.addCPUID(tag)
+		}
+	}
 	for {
 		rec, err := cr.Read()
 		if errors.Is(err, io.EOF) {
@@ -197,18 +266,21 @@ func readX86LegacyCSV(path string, entries map[string]*accumEntry, attAliases ma
 		if len(rec) < 6 {
 			continue
 		}
-		intel, valid64, cpuid, tags := rec[0], rec[3], rec[4], rec[5]
-		if valid64 == "I" || hasCSVTag(tags, "pseudo") || hasCSVTag(tags, "pseudo64") {
-			continue
+		intel, valid64, tags := rec[0], rec[3], rec[5]
+		mnem := intelMnemonic(intel)
+		switch {
+		case valid64 == "I" || mnem == "" || hasCSVTag(tags, "pseudo64"):
+		case hasCSVTag(tags, "pseudo"):
+			pseudo = append(pseudo, rec)
+		default:
+			add(mnem, rec)
 		}
-		mnem := normalizeMnemonic(firstWord(intel))
-		if mnem == "" {
-			continue
-		}
-		e := getOrCreate(entries, mnem)
-		e.addIntelForm(intel)
-		for tag := range strings.SplitSeq(cpuid, ",") {
-			e.addCPUID(tag)
+	}
+	missing := make(map[string]bool)
+	for _, rec := range pseudo {
+		if mnem := intelMnemonic(rec[0]); entries[mnem] == nil || missing[mnem] {
+			missing[mnem] = true
+			add(mnem, rec)
 		}
 	}
 	return nil
@@ -233,23 +305,57 @@ func readXEDExtensions(xedDir string, entries map[string]*accumEntry) error {
 	if err != nil {
 		return fmt.Errorf("read xed objects: %w", err)
 	}
+
+	// known holds the instructions that exist without APX. Their APX objects
+	// describe optional encodings, so they must not add requirements or forms.
+	known := make(map[string]bool, len(entries))
+	for mnem := range entries {
+		known[mnem] = true
+	}
+	for _, obj := range objs {
+		if !isAPXObject(obj) {
+			known[xedMnemonic(obj)] = true
+		}
+	}
+	// APX objects go last, so that they never create a known entry before its
+	// own objects have given it CPUID tags.
+	slices.SortStableFunc(objs, func(a, b *xeddata.Object) int {
+		switch {
+		case isAPXObject(a) == isAPXObject(b):
+			return 0
+		case isAPXObject(a):
+			return 1
+		default:
+			return -1
+		}
+	})
+
 	for _, obj := range objs {
 		if strings.EqualFold(obj.RealOpcode, "N") {
 			continue
 		}
-		mnem := normalizeMnemonic(cmp.Or(obj.DisasmIntel, obj.Disasm, strings.ToLower(obj.Iclass)))
+		mnem := xedMnemonic(obj)
 		if mnem == "" {
 			continue
+		}
+		isaSet, extension, insts := obj.ISASet, obj.Extension, obj.Insts
+		if isAPXObject(obj) {
+			if known[mnem] {
+				isaSet, extension, insts = "", "", nil
+			} else if base := apxPromotedFrom(obj.ISASet); base != "" {
+				// The only object for this instruction is its APX encoding, but
+				// the instruction itself needs just the feature it came from.
+				isaSet = ""
+				if strings.HasPrefix(extension, "APX") {
+					extension = base
+				}
+			}
 		}
 		existed := entries[mnem] != nil
 		e := getOrCreate(entries, mnem)
 		if !existed || len(e.cpuidSet) > 0 {
-			if obj.ISASet != "" {
-				e.addCPUID(obj.ISASet)
-			}
-			if obj.Extension != "" {
-				e.addCPUID(obj.Extension)
-			}
+			e.addCPUID(isaSet)
+			e.addCPUID(extension)
 		}
 		if obj.CPL != "" {
 			if cpl, err := strconv.Atoi(strings.TrimSpace(obj.CPL)); err == nil && cpl >= 0 && cpl <= 3 {
@@ -261,13 +367,31 @@ func readXEDExtensions(xedDir string, entries map[string]*accumEntry) error {
 		if e.xedFlags == "" && obj.Flags != "" {
 			e.xedFlags = cleanForm(obj.Flags)
 		}
-		for _, inst := range obj.Insts {
+		for _, inst := range insts {
 			if form := xedInstToIntelForm(db, mnem, inst); form != "" {
 				e.addIntelForm(form)
 			}
 		}
 	}
 	return nil
+}
+
+func xedMnemonic(obj *xeddata.Object) string {
+	return normalizeMnemonic(cmp.Or(obj.DisasmIntel, obj.Disasm, strings.ToLower(obj.Iclass)))
+}
+
+func isAPXObject(obj *xeddata.Object) bool {
+	return strings.Contains(obj.Extension, "APX") || strings.Contains(obj.ISASet, "APX")
+}
+
+// apxPromotedFrom returns the older feature an APX ISA set re-encodes, such as
+// "BMI1" for "APX_F_BMI1_N3", or "" when the set names no older feature.
+func apxPromotedFrom(isaSet string) string {
+	base, ok := strings.CutPrefix(isaSet, "APX_F_")
+	if base = strings.TrimSuffix(base, "_N3"); !ok || base == "N3" {
+		return ""
+	}
+	return base
 }
 
 func xedInstToIntelForm(db *xeddata.Database, mnem string, inst *xeddata.Inst) string {
@@ -459,6 +583,14 @@ func selectTopForms(forms []string, limit int) []string {
 			strings.Contains(f, "moffs")
 	}
 	out := slices.Clone(forms)
+	if len(out) > limit {
+		// x86.v0.2.csv lists some immediates twice, as imm8 and as imm8u. Those
+		// repeats go first, so they do not push the r/m8 forms past the limit.
+		out = slices.DeleteFunc(out, func(f string) bool {
+			base, unsigned := strings.CutSuffix(f, "imm8u")
+			return unsigned && slices.Contains(forms, base+"imm8")
+		})
+	}
 	slices.SortFunc(out, func(a, b string) int {
 		aSpec := isSpecial(a)
 		bSpec := isSpecial(b)
@@ -499,6 +631,15 @@ func normalizeMnemonic(s string) string {
 		}
 	}
 	return s
+}
+
+// intelMnemonic returns the mnemonic of an Intel-syntax form. "INT 3" is the
+// one-byte breakpoint instruction INT3, not INT with an operand.
+func intelMnemonic(form string) string {
+	if strings.TrimSpace(form) == "INT 3" {
+		return "int3"
+	}
+	return normalizeMnemonic(firstWord(form))
 }
 
 func firstWord(s string) string {
