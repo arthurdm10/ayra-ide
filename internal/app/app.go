@@ -150,8 +150,9 @@ type StateSnapshot struct {
 	ABICheck        bool // config debug.abi_check: the System V ABI checker reports violations
 
 	// ShowListing is the machine-code bytes toggle. Listing maps 1-based lines
-	// of the active document to the bytes the assembler emitted; it is nil
-	// unless the document is the last one built and is unedited since.
+	// of the active document to the bytes the last build's assembler emitted,
+	// for the lines unchanged since; it is nil when the toggle is off or the
+	// document was not built.
 	ShowListing bool
 	Listing     map[int][]byte
 
@@ -526,7 +527,10 @@ func (c *Controller) Snapshot() StateSnapshot {
 		activeRel = active.RelPath
 		activeContent = active.Content
 	}
-	listing := c.listing.linesOf(activeID, activeContent)
+	var listing map[int][]byte
+	if c.cfg.Editor.ShowMachineCode { // comparing the text costs time on every edit
+		listing = c.listing.linesOf(activeID, activeContent)
+	}
 	activeLine := 0
 	if c.debugState == DebugStopped && activeID != "" && activeID == c.stopDocID {
 		activeLine = c.activeLine
