@@ -947,11 +947,10 @@ func (g *CFG) BlockAt(insn int) (int, bool) {
 // InferredMain finds main in a program that has no symbol for it, from the
 // argument its startup code passes to __libc_start_main. In a statically linked
 // program that function has no name either, and glibc's startup code is known by
-// what it does. musl's passes
-// the argument from a second function, which is read too. It is false for a file with a main symbol, for other machines
-// than x86, for a 32-bit program that reads the argument from memory other than
-// its GOT, and when the startup code is not in the listing or does not look as
-// expected.
+// what it does. musl's passes the argument from a second function, which is read
+// too. It is false for a file with a main symbol, for other machines than x86,
+// for a 32-bit program that reads the argument from memory other than its GOT,
+// and when the startup code is not in the listing or does not look as expected.
 func InferredMain(d *Disassembly, info *ELFInfo) (uint64, bool) {
 	b := &cfgBuilder{d: d, info: info, mode: 64}
 	defer b.close()

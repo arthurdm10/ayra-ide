@@ -227,17 +227,17 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `entersUnseen` in `internal/toolchain/cfg.go`.
-- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists.
-- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph, a root that is no function start, or an object file with a relocated call or jump that names the function's section keeps it inside each block. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
-- **Upgrade path:** on x86-64, use the offset that `Insn.Symbol` keeps, so that only the block jumped to loses its value. Add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
+- **Where:** `eaxValue`, `onlyReadsEAX`, `cfgPass.arrive` and `cfgBuilder.relocated` in `internal/toolchain/cfg.go`.
+- **What was done:** the constant in `eax` is joined across edges, and kept by the instructions `onlyReadsEAX` lists. In an x86-64 object file, a block starts with nothing known where a relocated jump or call lands.
+- **Ceiling:** one unresolved indirect jump (a tail call through a register is one), a partial graph or a root that is no function start keeps it inside each block. So does an object file whose relocated destination is not in the listing, or a 32-bit object with a relocated call or jump naming the section or a plain label. A call or taken address into the middle of a block does not split it, so an exit after it can be wrong. Any other instruction naming `eax` without a tracked effect drops it, even one that only reads it (`bt`, `cmov` from `eax`). `endbr64` drops it on purpose: an indirect jump may land there with another value.
+- **Upgrade path:** split blocks at those destinations too, and add to `onlyReadsEAX` what real programs need; glibc and its loader need nothing more.
 
-## `main` is inferred for glibc programs only
+## `main` is not inferred for every C program
 
 - **Where:** `InferredMain` in `internal/toolchain/cfg.go`.
-- **What was done:** `main` is read from the argument the startup code passes to `__libc_start_main`. In a stripped static program, where that has no name, glibc's `_start` is recognized by what it does.
-- **Ceiling:** glibc on x86 only. A dynamically linked 32-bit PIE reads the argument from its GOT and has no `main`. musl, which was not tested, calls `__libc_start_main` from a second function, which is not followed.
-- **Upgrade path:** read the GOT entry from the file, and follow musl's `_start_c`.
+- **What was done:** `main` is read from the argument the startup code passes to `__libc_start_main`, from the GOT in a 32-bit PIE, and from `_start_c` for musl on x86-64. In a stripped static program, where that function has no name, the startup code is recognized by what it does.
+- **Ceiling:** glibc on x86 and musl on x86-64 only. A musl static PIE, which is what plain `gcc -static` builds on current Alpine, relocates itself in `_start_c` and has no `main`. Neither does 32-bit musl, which was not tested.
+- **Upgrade path:** follow musl's static-PIE `_start_c` to its last call, and read the 32-bit startup code.
 
 ## Symbol names stop at 64 MiB per table
 

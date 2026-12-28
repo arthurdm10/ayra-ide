@@ -182,6 +182,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Stripped 32-bit PIE programs linked dynamically, and stripped musl programs on x86-64 (except static PIE), get an inferred `main`.
+- In x86-64 object files, a jump from another section no longer stops the control-flow graph from recognizing exits elsewhere in the function.
 - On Linux, renaming or moving a file or folder in the Explorer no longer replaces a file that another program creates at the new path at the same moment.
 - Keys and shortcuts pressed just before the editor switched files, for example at a debugger stop, now act on the file that was on screen.
 - Find bar actions, clicks on breakpoints and fold arrows, and pastes made just before another tab is shown no longer change that tab.
