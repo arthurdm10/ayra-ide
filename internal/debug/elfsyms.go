@@ -1,14 +1,14 @@
 package debug
 
 import (
-	"bytes"
 	"cmp"
 	"debug/elf"
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
+
+	"github.com/arthurdm10/ayra-ide/internal/elfsafe"
 )
 
 type elfSym struct {
@@ -39,42 +39,9 @@ type elfSymbols struct {
 	hasBias bool
 }
 
-// namesMax bounds the bytes debug/elf copies out of one symbol string table.
-const namesMax = 64 << 20
-
-// longSymbolNames reports whether reading the symbol table s would copy more
-// than namesMax bytes of names: every symbol gets its own copy, however many
-// share it.
-func longSymbolNames(f *elf.File, s *elf.Section) bool {
-	if int64(s.Link) >= int64(len(f.Sections)) {
-		return false
-	}
-	syms, err := s.Data()
-	if err != nil {
-		return false
-	}
-	table, err := f.Sections[s.Link].Data()
-	if err != nil {
-		return false
-	}
-	size := elf.Sym32Size
-	if f.Class == elf.ELFCLASS64 {
-		size = elf.Sym64Size
-	}
-	total := 0
-	for ; len(syms) >= size && total <= namesMax; syms = syms[size:] {
-		if off := uint64(f.ByteOrder.Uint32(syms)); off < uint64(len(table)) {
-			if n := bytes.IndexByte(table[off:], 0); n >= 0 {
-				total += n
-			} else {
-				total += len(table) - int(off) // scanned, though never copied
-			}
-		}
-	}
-	return total > namesMax
-}
-
-// loadELFSymbols returns nil when the file cannot be read.
+// loadELFSymbols returns nil when the file cannot be read or elfsafe refuses it.
+// The session goes on without what comes from the file: symbol names, symbol
+// lookup and the load bias, and so whatever needs a file address.
 func loadELFSymbols(binPath string) (es *elfSymbols) {
 	if binPath == "" {
 		return nil
@@ -84,7 +51,7 @@ func loadELFSymbols(binPath string) (es *elfSymbols) {
 			es = nil
 		}
 	}()
-	ef, err := elf.Open(binPath)
+	ef, err := elfsafe.Open(binPath)
 	if err != nil {
 		return nil
 	}
@@ -117,29 +84,6 @@ func loadELFSymbols(binPath string) (es *elfSymbols) {
 			if _, exists := es.byName[sym.Name]; !exists {
 				es.byName[sym.Name] = sym.Value
 			}
-		}
-	}
-	// Real symbol, string and version tables are never compressed, and
-	// debug/elf would expand one to whatever size a hostile header declares.
-	// An SHT_NOBITS section is not found by type and reading it fails.
-	for _, s := range ef.Sections {
-		if s.Flags&elf.SHF_COMPRESSED != 0 || strings.HasPrefix(s.Name, ".zdebug") {
-			s.Type = elf.SHT_NOBITS
-		}
-	}
-	// Without the version index debug/elf skips the version tables, whose
-	// entries can share one long chain. Only the first symbol table of each type
-	// is ever read, so only it is measured.
-	seen := map[elf.SectionType]bool{}
-	for _, s := range ef.Sections {
-		switch typ := s.Type; typ {
-		case elf.SHT_GNU_VERSYM:
-			s.Type = elf.SHT_NOBITS
-		case elf.SHT_SYMTAB, elf.SHT_DYNSYM:
-			if seen[typ] || longSymbolNames(ef, s) {
-				s.Type = elf.SHT_NOBITS
-			}
-			seen[typ] = true
 		}
 	}
 	if syms, err := ef.Symbols(); err == nil {
