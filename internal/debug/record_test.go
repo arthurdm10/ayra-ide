@@ -166,6 +166,8 @@ func TestIsReverseExec(t *testing.T) {
 		"reverse-next": true, "reverse-nexti": true, "rn": true, "rni": true, "reverse-finish": true,
 		"reverse-search main": false, "reverse": false, "rev main": false, "record": false,
 		"rc_info": false, "rs2": false, "rc.x": false, "reverse-find": false, "reverse-cool": false, "reverse-": false,
+		"with print pretty on -- rc": true, "w language c -- with width 0 -- reverse-stepi 2": true,
+		"with print pretty on -- stepi": false, "with rc": false, "thread apply all rc": false, "with width 0 -- taas rc": false,
 		"help reverse-continue": false, "print rc": false, "stepi": false, "": false,
 	} {
 		assert.Equal(t, want, isReverseExec(cmd), "isReverseExec(%q)", cmd)

@@ -117,10 +117,14 @@ func (e *GDBEngine) ReverseContinue() error {
 }
 
 // isReverseExec reports whether the console command cmd runs the program
-// backward. It compares whole GDB command words, because a user-defined
+// backward, by itself or after a "with" prefix. It compares whole GDB command words, because a user-defined
 // command with a similar name may not run at all. reverse-search does not: it
 // searches the source.
 func isReverseExec(cmd string) bool {
+	cmd, applied := innerCommand(cmd)
+	if applied { // GDB never reports that it ran
+		return false
+	}
 	word, _ := commandWord(cmd)
 	switch word {
 	case "rc", "rn", "rni", "rs", "rsi":
@@ -131,6 +135,27 @@ func isReverseExec(cmd string) bool {
 	return strings.HasPrefix(word, "reverse-") &&
 		slices.ContainsFunc([]string{"reverse-continue", "reverse-finish", "reverse-nexti", "reverse-stepi"},
 			func(name string) bool { return strings.HasPrefix(name, word) })
+}
+
+var (
+	reWithPrefix = regexp.MustCompile(`^(?:w|with)\s.*?--\s+`)
+	// thread apply and frame apply, with their IDs and flags, and their shorthands.
+	reApplyPrefix = regexp.MustCompile(`^(?:(?:t|th|thr|thre|threa|thread|f|fr|fra|fram|frame)\s+a\w*\s+(?:(?:all|level|[-$*.\d]\S*)\s+)+|(?:taas|tfaas|faas)\s+(?:-\S+\s+)*)`)
+)
+
+// innerCommand returns the command that cmd runs once its "with SETTING --",
+// "thread apply" and "frame apply" prefixes are gone. applied reports one of
+// the last two.
+func innerCommand(cmd string) (inner string, applied bool) {
+	for {
+		if loc := reWithPrefix.FindStringIndex(cmd); loc != nil {
+			cmd = cmd[loc[1]:]
+		} else if loc := reApplyPrefix.FindStringIndex(cmd); loc != nil {
+			cmd, applied = cmd[loc[1]:], true
+		} else {
+			return cmd, applied
+		}
+	}
 }
 
 // commandWord splits a console command after its first word, ending the word

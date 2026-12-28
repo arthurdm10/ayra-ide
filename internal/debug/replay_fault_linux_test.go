@@ -26,6 +26,10 @@ xor edx, edx
 mov eax, 10
 syscall
 `
+	// setBase calls arch_prctl.
+	setBase := func(code, base string) string {
+		return "mov eax, 158\nmov edi, " + code + "\nmov esi, " + base + "\nsyscall\n"
+	}
 	for _, tc := range []struct {
 		name, body string
 		unknown    bool
@@ -55,8 +59,16 @@ syscall
 		{name: "integer division by zero", body: "xor ecx, ecx\ndiv rcx"},
 		{name: "illegal instruction", body: "ud2"},
 		{name: "both string operands", body: "xor esi, esi\nxor edi, edi\nmovsb", unknown: true},
-		{name: "bit offset in a register", body: "mov eax, 64\nbt qword ptr [0x10], rax", unknown: true},
-		{name: "fs segment", body: "mov rax, fs:[0]", unknown: true},
+		{name: "bit offset in a register", body: "mov eax, 200\nbt qword ptr [0x10], rax"},
+		{name: "negative bit offset", body: "mov eax, -1\nbt dword ptr [0x100], eax"},
+		{name: "16-bit bit offset", body: "mov eax, 0x1fff0\nbt word ptr [0x100], ax"},
+		{name: "xlatb", body: "mov ebx, 0x100\nmov eax, 0x1234\nxlatb"},
+		{name: "fs segment without a base", body: "mov rax, fs:[0]"},
+		{name: "fs segment", body: setBase("0x1002", "0x2000") + "mov ecx, 8\nmov rax, fs:[rcx+4]"},
+		{name: "gs segment", body: setBase("0x1001", "0x2000") + "mov byte ptr gs:[0x18], 1"},
+		{name: "gs base below the address", body: setBase("0x1001", "0x2000") + "mov eax, gs:[-0x1000]"},
+		{name: "absolute address with the top bit of 32 set", body: "movabs eax, [0xfffff000]"},
+		{name: "string source in fs", body: pages + setBase("0x1002", "0x2000") + "mov esi, 8\nmov rdi, rbx\nmovs byte ptr es:[rdi], byte ptr fs:[rsi]"},
 		{name: "privileged instruction", body: "hlt", unknown: true},
 		{name: "call to non-canonical", body: "movabs rax, 0x8000000000000000\ncall rax", unknown: true},
 	} {
@@ -67,7 +79,11 @@ syscall
 			snap := stepWait(t, ch, eng.Continue)
 			require.NotNil(t, snap.Crash, "stop = %q on %q", snap.Signal, snap.CurrentInsn)
 
-			got := replayCrash(&snap)
+			s := eng.currentSession()
+			s.gatherMu.Lock()
+			regs := s.prevRegs
+			s.gatherMu.Unlock()
+			got := replayCrash(&snap, regs)
 			require.NotNil(t, got)
 			if tc.unknown {
 				assert.Zero(t, got.Code, "%s", got.Summary)

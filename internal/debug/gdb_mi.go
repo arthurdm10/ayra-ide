@@ -173,6 +173,8 @@ type gdbSession struct {
 	startKnown   chan struct{}
 	startRegs    map[string]uint64 // displayRegOrder names and "eflags"
 	startCond    string            // GDB condition that holds only at the start
+	startPos     replayPos         // of the first instruction; set with startRegs
+	endPos       replayPos         // of the end, once a stop has asked for it; guarded by gatherMu
 	startGuard   string            // GDB number of guardStart's breakpoint, "" if unset; guarded by bpMu
 	atHistoryEnd bool
 	rr           *exec.Cmd  // the `rr replay` server; guarded by killMu until reaping
@@ -942,8 +944,9 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	}
 	// A console command resumes in the foreground, where GDB reads no
 	// -exec-interrupt until the program stops.
-	word, _ := commandWord(trimmed)
-	if (namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
+	inner, applied := innerCommand(trimmed)
+	word, _ := commandWord(inner)
+	if (!applied && namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
 		trimmed += " &"
 	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
@@ -2069,13 +2072,13 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		s.lastInsnText = currentInsn
 	}
 	s.noteReverseStop(&snap)
-	s.noteReplayStop(&snap, stoppedLine, preserveDelta)
+	s.noteReplayStop(ctx, &snap, stoppedLine, preserveDelta)
 	if !preserveDelta {
 		s.checkRecordCap(ctx)
 	}
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
-		snap.Crash = replayCrash(&snap) // never $_siginfo here
+		snap.Crash = replayCrash(&snap, raw) // never $_siginfo here
 	} else if isFatalSignal(snap.Signal) {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {
@@ -2227,7 +2230,7 @@ func parseQuotedList(line string) []string {
 }
 
 // scalarRegs are the registers a snapshot reads besides the SIMD pieces.
-var scalarRegs = append(slices.Clone(displayRegOrder), "eflags", "mxcsr", "fctrl", "fstat")
+var scalarRegs = append(slices.Clone(displayRegOrder), "eflags", "mxcsr", "fctrl", "fstat", "fs_base", "gs_base")
 
 // scalarRegsCommand returns the MI command that reads scalarRegs, given GDB's
 // register names in number order. Without numbers GDB also formats every vector

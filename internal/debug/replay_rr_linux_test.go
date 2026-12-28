@@ -764,18 +764,20 @@ func TestRRConsoleReverseContinueIsGuarded(t *testing.T) {
 		{File: entry.File, Line: second, TraceID: 1, TraceExprs: "$rcx"},
 	})
 	require.NoError(t, err, "SetBreakpoints")
-	traces := 0
-	rrRunLog(t, ch, "", &traces, eng.Continue)
-	require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
-	traces = 0
-	typed := func() error { return eng.EvalConsole("reverse-continue") }
-	snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
-	want := []string{"rcx=1", "rcx=2", "rcx=3"}
-	require.True(t, slices.Equal(got, want), "backward = %v with %d trace rows, want %v and none", got, traces, want)
-	require.Equal(t, 0, traces, "backward = %v with %d trace rows, want %v and none", got, traces, want)
-	wantRRStart(t, snap, entry)
-	err = typed()
-	require.ErrorIs(t, err, ErrNoHistory, "typed at the start = %v, want ErrNoHistory", err)
+	for _, cmd := range []string{"reverse-continue", "with print pretty on -- rc"} {
+		traces := 0
+		rrRunLog(t, ch, "", &traces, eng.Continue)
+		require.Equal(t, 3, traces, "%d trace rows forward, want 3", traces)
+		traces = 0
+		typed := func() error { return eng.EvalConsole(cmd) }
+		snap, got := rrRunLog(t, ch, "rcx=", &traces, typed)
+		want := []string{"rcx=1", "rcx=2", "rcx=3"}
+		require.True(t, slices.Equal(got, want), "%s = %v with %d trace rows, want %v and none", cmd, got, traces, want)
+		require.Equal(t, 0, traces, "%s = %v with %d trace rows, want %v and none", cmd, got, traces, want)
+		wantRRStart(t, snap, entry)
+		err = typed()
+		require.ErrorIs(t, err, ErrNoHistory, "%s at the start = %v, want ErrNoHistory", cmd, err)
+	}
 }
 
 func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
@@ -783,6 +785,8 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 	ch, _ := rrStart(t, eng, spec)
 	require.ErrorIs(t, eng.EvalConsole("set $rbx = 5"), ErrReplayReadOnly)
 	require.ErrorIs(t, eng.EvalConsole("print $_siginfo"), errReplaySiginfo)
+	require.ErrorIs(t, eng.EvalConsole("thread apply all stepi"), errReplayApply)
+	require.ErrorIs(t, eng.EvalConsole("set exec-direction reverse"), errReplayReverse)
 	require.NoError(t, eng.EvalConsole("set $mine = $rip"))
 	waitEvent(t, ch, EventStopped, rrTimeout)
 	require.NoError(t, eng.EvalConsole("set print pretty on"))
@@ -794,4 +798,97 @@ func TestRRReplayConsoleRefusesWhatWouldMislead(t *testing.T) {
 		require.ErrorIs(t, eng.EvalConsole(cmd), ErrReplayEnd, "%q", cmd)
 	}
 	rrDo(t, ch, func() error { return eng.EvalConsole("reverse-stepi") })
+}
+
+// An interrupt waits for rr's next event, here the exit, where rr reports it
+// instead of the end.
+func TestRRReplayInterruptAtTheEndIsParked(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov ecx, 1500000000
+spin:
+    dec ecx
+    jnz spin
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.NoError(t, eng.Continue())
+	waitEvent(t, ch, EventRunning, rrTimeout)
+	time.Sleep(100 * time.Millisecond) // sooner, it stops at the start
+	parked := func(snap Snapshot) {
+		t.Helper()
+		require.Equal(t, "replay-end", snap.StopReason, "record %+v", snap.Record)
+		require.True(t, snap.Record.AtHistoryEnd, "record %+v", snap.Record)
+		require.ErrorIs(t, eng.Continue(), ErrReplayEnd)
+	}
+	parked(rrDo(t, ch, eng.Interrupt))
+	parked(rrDo(t, ch, func() error { return eng.EvalConsole("rsi 0") }))
+	for range 3 { // the first steps back may answer with the end again
+		if !rrDo(t, ch, eng.ReverseStepInstruction).Record.AtHistoryEnd {
+			return
+		}
+	}
+	require.FailNow(t, "still parked after stepping back")
+}
+
+func TestRRTypedRunParksAtTheStart(t *testing.T) {
+	eng, spec := rrFixture(t, rrCountdown, "", false)
+	ch, entry := rrStart(t, eng, spec)
+	for range 3 {
+		rrDo(t, ch, eng.StepInstruction)
+	}
+	wantRRStart(t, rrDo(t, ch, func() error { return eng.EvalConsole("run") }), entry)
+	require.ErrorIs(t, eng.ReverseContinue(), ErrNoHistory)
+}
+
+// The registers and flags cannot tell the passes of this loop apart.
+func TestRRSameRegistersLaterAreNotTheStart(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.data
+.global counter
+counter: .quad 3
+.text
+.global _start
+_start:
+    dec qword ptr [counter]
+    jz done
+    cmp rax, rax            # the flags of the start
+    jmp _start
+done:
+    mov eax, 60
+    syscall
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	require.Equal(t, "replay-end", rrDo(t, ch, eng.Continue).StopReason)
+	for _, want := range []byte{1, 2, 3} {
+		snap := rrDo(t, ch, eng.ReverseContinue)
+		n, err := eng.ReadMemory(counterAddr(t, eng), 1)
+		require.NoError(t, err)
+		require.Equal(t, want, n[0], "counter")
+		require.Equal(t, want == 3, snap.Record.AtHistoryStart, "counter = %d", n[0])
+	}
+}
+
+func TestRRReplayCrashThroughFS(t *testing.T) {
+	const src = `.intel_syntax noprefix
+.text
+.global _start
+_start:
+    mov eax, 158            # arch_prctl
+    mov edi, 0x1002
+    mov esi, 0x2000
+    syscall
+    mov rax, fs:[-8]
+`
+	eng, spec := rrFixture(t, src, "", false)
+	ch, _ := rrStart(t, eng, spec)
+	snap := rrDo(t, ch, eng.Continue)
+	require.Equal(t, "SIGSEGV", snap.Signal)
+	require.NotNil(t, snap.Crash)
+	require.Equal(t, uint64(0x1ff8), snap.Crash.FaultAddr, "%s", snap.Crash.Summary)
 }
