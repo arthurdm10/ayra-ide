@@ -10,8 +10,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/ai"
@@ -59,6 +61,28 @@ func takeAIPolicy() ai.Policy {
 	policy := ai.EnvPolicy(os.Getenv)
 	_ = os.Unsetenv("AYRA_AI_API_KEY") // fails only for an invalid name
 	return policy
+}
+
+// closeOnSignal runs closeIDE on the first SIGINT or SIGTERM and exits with 128
+// plus the signal's number. Without it an AI CLI would live on: it has its own
+// process group, which the terminal's Ctrl-C does not reach. A second signal
+// ends the process at once.
+func closeOnSignal(closeIDE func(), exit func(code int)) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM)
+	if !signal.Ignored(syscall.SIGINT) { // a script's background job ignores Ctrl-C
+		signal.Notify(sigs, syscall.SIGINT)
+	}
+	go func() {
+		sig := <-sigs
+		signal.Stop(sigs)
+		closeIDE()
+		code := 128
+		if s, ok := sig.(syscall.Signal); ok {
+			code += int(s)
+		}
+		exit(code)
+	}()
 }
 
 // runDoctor prints one line per toolchain binary and returns the process exit
@@ -118,6 +142,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps, policy ai.P
 		redraw.Request,
 	)
 	defer ctrl.Close()
+	closeOnSignal(ctrl.Close, os.Exit)
 	ctrl.SetAIPolicy(policy)
 	ctrl.EnableBuildAnalysis()
 	ctrl.SetVSCodeEditors(config.DefaultVSCodeEditors())

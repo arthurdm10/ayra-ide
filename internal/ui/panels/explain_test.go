@@ -421,6 +421,8 @@ func TestExplainRowsNameDestination(t *testing.T) {
 	local := app.ExplainState{Dest: "localhost:1", Local: true, Model: "m"}
 	remote := app.ExplainState{Dest: "api.example.com", Model: "m"}
 	cli := app.ExplainState{Dest: "Codex", Note: "A note."}
+	localNote, remoteNote := local, remote
+	localNote.Note, remoteNote.Note = "A note.", "A note."
 	for _, tc := range []struct {
 		st      app.ExplainState
 		preview string
@@ -429,6 +431,8 @@ func TestExplainRowsNameDestination(t *testing.T) {
 	}{
 		{local, "Sends the text below to localhost:1 on this machine (model m).", explainPlain, "Sent to localhost:1. (model m)"},
 		{remote, "Sends the text below to api.example.com. It leaves this machine. (model m)", explainWarning, "Sent to api.example.com. (model m)"},
+		{localNote, "Sends the text below to localhost:1 on this machine (model m). A note.", explainPlain, "Sent to localhost:1. (model m)"},
+		{remoteNote, "Sends the text below to api.example.com. It leaves this machine. (model m) A note.", explainWarning, "Sent to api.example.com. (model m)"},
 		{cli, "Sends the text below to Codex. It leaves this machine. A note.", explainWarning, "Sent to Codex."},
 	} {
 		tc.st.Phase = app.ExplainPreview

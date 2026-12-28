@@ -141,6 +141,7 @@ These run without a window or display server. Flags and formats are in [Command 
 * [Command Line](docs/headless.md) — `--headless`, `--grade`, `--size`, `--disasm`, `--doctor`, their JSON schemas and limits.
 * [Keyboard Shortcuts](docs/shortcuts.md) — every shortcut and its command ID.
 * [Configuration Reference](docs/configuration.md) — `config.json` defaults, per-section fonts, accessibility, `.ayra.json` project config, starter templates, and session persistence.
+* [AI Explain](docs/ai-explain.md) — providers, what is sent, the preview, and the locks.
 * [Theming Guide](docs/theming.md) — built-in theme IDs, high-contrast behavior, custom JSON theme format, and all 29 color token keys.
 * [Credits](docs/credits.md) — every source behind the lessons.
 * [Changelog](CHANGELOG.md) — user-visible changes.

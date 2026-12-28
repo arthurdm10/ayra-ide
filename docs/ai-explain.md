@@ -6,7 +6,7 @@ The answer can be wrong and still sound sure. Check it against the Registers pan
 
 ## Turn it on
 
-1. Open Settings (`Ctrl+,`) and go to **AI Explain (optional)**.
+1. Open Settings (`Ctrl+,`), choose the **Appearance** tab and scroll down to **AI EXPLAIN (OPTIONAL)**.
 2. Click **AI Explain** so that it shows ON.
 3. Choose a **Provider**: **HTTP endpoint**, **Claude Code** or **Codex**.
 4. For **HTTP endpoint**, fill in **Endpoint (OpenAI-compatible)** and **Model**, then press **Apply** or `Enter`.
@@ -85,29 +85,31 @@ Agy is not offered: in the same test (agy 1.6.4) it read and created files witho
 1. Select the lines. With no selection, the line with the cursor is used. The limit is 100 lines and 8 KiB.
 2. To include register values, pause your program in the debugger first.
 3. Press `Ctrl+Shift+P`, type `Explain` and choose **Explain with AI…**. It has no shortcut of its own; you can [give it one](shortcuts.md#changing-a-shortcut).
-4. Read the preview. It shows where the text goes, the model, the fixed instructions and the full prompt. `PgUp` and `PgDn` scroll it.
+4. Read the preview. It shows where the text goes and, for an endpoint, the model. Below are the full prompt under **Prompt:** and the fixed instructions under **Instructions (the same every time):**. The arrow keys, `PgUp` and `PgDn` scroll it.
 5. Press **Send**, or **Cancel** (`Escape`).
 
 The preview opens every time. Its first line tells you where the text goes:
 
-- **On this machine:** the endpoint is `localhost` or a loopback address such as `127.0.0.1`. **Send** has the focus, so `Enter` sends.
-- **⚠ It leaves this machine:** every other address, and always Claude Code and Codex. **Cancel** has the focus, so move to **Send** with `Tab` or click it.
+- **Sends the text below to … on this machine**: the endpoint is `localhost` or a loopback address such as `127.0.0.1`. **Send** has the focus, so `Enter` sends.
+- **⚠ Sends the text below to …. It leaves this machine.**: every other address, and always Claude Code and Codex. **Cancel** has the focus, so move to **Send** with `Tab` or click it.
 
-While it waits, **Cancel** stops the request. The answer arrives all at once, not word by word. **Copy** copies it, **Close** dismisses it. After an error, **Retry** sends the same text again. A request is given up after 120 seconds (`ai.timeout_sec`). The Console notes each send, with its size and destination.
+For an endpoint, the same line also says **Your API key is sent with it.** when a key is set, and **The connection is not encrypted.** when the address is plain `http` and not on this machine. The key itself is never shown. For Claude Code and Codex it says what the command may do besides reading your text.
+
+While it waits, **Cancel** stops the request and closes the dialog. Closing the IDE, or ending it with `Ctrl+C` in its terminal, also stops it. The answer arrives all at once, not word by word. **Copy** copies it, **Close** dismisses it. After an error, **Retry** sends the same text again; it has the focus only for an endpoint on this machine, otherwise **Close** has it. After **Send**, the first line reads **Sent to …**, even if the connection failed. A request is given up after 120 seconds (`ai.timeout_sec`). The Console notes each send, with its size and destination.
 
 ## What is sent
 
 - The fixed instructions shown in the preview.
 - The whole lines you selected, with their comments.
 - The assembler (GAS or NASM), the syntax (Intel or AT&T), the tab's file name and the line numbers.
-- The IDE's own short summary of each instruction in those lines (up to 24).
-- Only while the program is paused: the general-purpose registers, the flags, the top 8 stack slots (with symbol names), the instruction about to run, the stop reason or signal, and the file and line where it stopped. These values come from your program and may include its data.
+- The IDE's own short summary of each instruction in those lines (up to 24), with its operand forms, flags and required CPU features.
+- Only while the program is paused: the general-purpose registers, the flags, the top 8 stack slots (with symbol names), the instruction about to run, the stop reason or signal, the disassembly syntax and, if the program stopped in the tab in front, that file and line. These values come from your program and may include its data.
 
 An endpoint also gets the model name, and the API key if you set one.
 
 ## What is never sent
 
-- Other lines of the file, or other files.
+- Other lines of the file, or other files, except the instruction about to run while paused.
 - Console output and the program's input.
 - Memory dumps.
 - Build errors and warnings.
@@ -129,7 +131,7 @@ No warning does not mean the answer is right.
 ## Lock it off (for instructors)
 
 - Start the IDE with `AYRA_AI=off`. Any value other than `on`, `1`, `true`, `yes` or empty locks it, so a typo also locks.
-- Or put `"disable_ai": true` in the project's `.ayra.json`. It applies to that open folder. After an edit, run **Refresh Workspace**. A `.ayra.json` with invalid JSON or a value of the wrong type also locks Explain, so a typo cannot drop the lock.
+- Or put `"disable_ai": true` in the project's `.ayra.json`. It applies to that open folder. After an edit, run **Refresh Workspace**. A `.ayra.json` with invalid JSON or a value of the wrong type also locks Explain. So does a misspelled key such as `disableAI` or `disable-ai`, unless its value is `false`. The Console warns about every key it does not know. A typo that changes the letters, such as `disabel_ai`, only gets that warning, so check that Settings shows **LOCKED**.
 
 While locked, Settings shows **LOCKED** and names what turned it off. A project file can only turn AI off: it cannot turn it on or choose where text goes.
 
@@ -142,6 +144,7 @@ The lock stops this feature of the IDE. It does not stop a learner who changes t
 | `AI Explain is off. Turn it on in Settings.` | Turn it on. |
 | `AI Explain is turned off by …` | It is locked. The message names the lock. |
 | `AI Explain has no model. Set one in Settings.` | Fill in **Model**. |
+| `Nothing to explain.` | Put the cursor on a line with text, or select some. |
 | `Select at most 100 lines to explain.` | Select fewer or shorter lines. |
 | `No answer from … after 120 s.` | A local model may still be loading. Try again, or raise `ai.timeout_sec`. |
 | `… is not installed` | Install the command and check that it is on your `PATH`. |

@@ -42,6 +42,12 @@ func (e Endpoint) Host() string {
 	return u.Host
 }
 
+// Encrypted reports whether the connection is https. An unparsable URL is not.
+func (e Endpoint) Encrypted() bool {
+	u, err := url.Parse(e.BaseURL)
+	return err == nil && u.Scheme == "https"
+}
+
 // Local reports whether the prompt stays on this machine: the host is
 // "localhost" or a loopback IP. Anything else, including an unparsable URL,
 // counts as remote.

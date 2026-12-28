@@ -40,7 +40,7 @@ type ExplainState struct {
 	Dest       string   // where the prompt goes: "localhost:11434" or "Claude Code"
 	Local      bool     // an HTTP endpoint on this machine; always false for a CLI
 	Model      string   // "" for a CLI, which uses its own default
-	Note       string   // CLI.Note; "" for HTTP
+	Note       string   // what else the user should know before Send; may be ""
 	Prompt     string   // the exact user message
 	Answer     string   // ExplainDone
 	Unverified []string // ExplainDone: instruction words the ISA table lacks
@@ -103,19 +103,21 @@ func (c *Controller) PrepareExplain(docID string, startRune, endRune int) {
 	refusal := c.explainOffLocked()
 	doc, _ := c.ws.DocumentByID(docID) // a missing one has nothing to explain
 	gen := c.explainGen
+	hasKey := c.aiPolicy.APIKey != ""
 	c.mu.Unlock()
 
 	// Without the lock: a large selection takes a while.
 	var st *ExplainState
 	var req explainRequest
 	if refusal == "" {
-		st, req, refusal = newExplain(snap, doc, startRune, endRune)
+		st, req, refusal = newExplain(snap, doc, startRune, endRune, hasKey)
 	}
 	c.openExplain(gen, doc, st, req, refusal)
 }
 
 // newExplain builds the preview of a prompt about doc, or says why it cannot.
-func newExplain(snap StateSnapshot, doc workspace.Document, startRune, endRune int) (st *ExplainState, req explainRequest, refusal string) {
+// hasKey says that an endpoint will also get the API key.
+func newExplain(snap StateSnapshot, doc workspace.Document, startRune, endRune int, hasKey bool) (st *ExplainState, req explainRequest, refusal string) {
 	cfg := snap.Config.AI
 	if cfg.Provider == config.AIProviderHTTP && cfg.Model == "" {
 		return nil, req, "AI Explain has no model. Set one in Settings."
@@ -148,6 +150,14 @@ func newExplain(snap StateSnapshot, doc workspace.Document, startRune, endRune i
 	} else {
 		req.endpoint = ai.Endpoint{BaseURL: cfg.BaseURL, Model: cfg.Model}
 		st.Dest, st.Local, st.Model = req.endpoint.Host(), req.endpoint.Local(), cfg.Model
+		var notes []string
+		if hasKey {
+			notes = append(notes, "Your API key is sent with it.")
+		}
+		if !st.Local && !req.endpoint.Encrypted() {
+			notes = append(notes, "The connection is not encrypted.")
+		}
+		st.Note = strings.Join(notes, " ")
 	}
 	return st, req, ""
 }

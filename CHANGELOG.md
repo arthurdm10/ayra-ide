@@ -140,6 +140,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- An unknown key in `.ayra.json` logs a Console warning that names it.
+- An instruction name used as a symbol in an operand, such as `call wait`, is no longer highlighted as an instruction, and **Rename Symbol** accepts instruction names in GAS sources.
 - Typing in large source files is about ten times as fast at 50,000 lines, and adding or removing a line there no longer takes over half a second. Nor does the first key after a jump past line 10,000 or after the editor's width changed. The editor no longer copies the whole text on every frame.
 - The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
 - A `~` before machine-code bytes marks them as older than the text.
@@ -191,6 +193,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- **Ctrl-C** in the terminal the IDE was started from, and `SIGTERM`, now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
+- **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
 - Hover no longer says that ordinary instructions such as `setz`, `cmovz` or `andn` need APX.
 - `lock`, `pause`, `int3`, `sysretq` and every condition-code spelling are recognized, and `int 3` at the end of a program warns like `int3`.

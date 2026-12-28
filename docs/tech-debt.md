@@ -50,6 +50,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** only the last rename can be undone as a whole, and it cannot be redone as a whole. The histories of hidden tabs are kept for the last 16 shown and 1,000,000 characters in total (about 280 bytes each, mostly laid-out text). Save As and renaming a file start a new history. A file changed outside the IDE aborts the rename with a "changed on disk" message instead of merging; retrying succeeds.
 - **Upgrade path:** let gvcode hand over the history of a text without its layout, so that more can be kept; a list of workspace edits in `internal/app` if more than one rename has to be undone.
 
+## A rename misses calls between overloaded NASM macros
+
+- **Where:** `instructionsNamed` in `internal/lang/index.go`.
+- **What was done (Milestone 11):** NASM does not expand a macro inside its own body, so when a macro is named like an instruction, that name in its body is left alone as the real instruction.
+- **Ceiling:** NASM macros can be overloaded by parameter count, and one overload can call another. Such a call inside the body of a macro of that name is not renamed either, so after the rename it runs the real instruction or no longer assembles.
+- **Upgrade path:** compare the operand count of the call with the parameter counts of each definition, and leave alone only a call that matches the body it stands in.
+
 ## Machine-code bytes are those of the last build
 
 - **Where:** `internal/toolchain/listing.go` (`ParseListing`), `internal/app/listing.go` (`changedLines`, `old`), `internal/ui/panels/listing_gutter.go`.
