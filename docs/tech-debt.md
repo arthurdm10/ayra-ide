@@ -185,10 +185,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## ELF metadata reads only the common unwind and object layouts
 
-- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `FuncRange`).
-- **What was done:** `.eh_frame` is read with every fixed-size absolute or PC-relative pointer encoding, and `FuncRange` takes the section, by name, for object files.
-- **Ceiling:** a file with LEB128, indirect or other relative pointers, or with 64-bit records, lists no functions from `.eh_frame`; none was found in `/usr/bin` and `/usr/lib`. The `.eh_frame` of an object file is not read because its addresses are unapplied relocations, so only sized function symbols bound its functions. Two sections with the same name are not told apart.
-- **Upgrade path:** apply the relocations of `.rela.eh_frame`, and store a section index with each range.
+- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `objectFuncs`), `isStart` in `internal/toolchain/cfg.go`.
+- **What was done:** `.eh_frame` is read with every fixed-size absolute or PC-relative pointer encoding, and in x86-64 object files through `.rela.eh_frame`, with each range kept by section header.
+- **Ceiling:** a file with LEB128, indirect or other relative pointers, or with 64-bit records, lists no functions from `.eh_frame`; none was found in `/usr/bin` and `/usr/lib`. i386 object files are not read, nor object files whose pointers are not 4-byte PC-relative ones with `R_X86_64_PC32`; there, only sized function symbols bound functions. In an object file these ranges bound a function but do not mark a place as the start of one.
+- **Upgrade path:** read `.rel.eh_frame` and the other relocation types, and have `isStart` accept the start of a `FuncRange`.
 
 ## The static disassembly is a linear sweep
 
@@ -204,12 +204,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** the parts are not one scrolling list, and a third window reruns `objdump` (0.6 to 0.8 s; a cached window holds about 110 MiB). In an object file a window covers one section, so neither button reaches another section; a symbol in it does. In a stripped file an earlier part usually starts at an unverified address, so it takes no breakpoints.
 - **Upgrade path:** keep an address index of the whole file and decode pages on demand.
 
-## Sections of one name are told apart only by a direct jump
+## Some paths still tell sections of one name apart only by name
 
-- **Where:** `findLoc` and `navLoc` in `internal/app/analysis.go`.
-- **What was done:** a click on a reference or a search hit selects that very instruction.
-- **Ceiling:** in an object file with two sections of the same name, following a branch, **Back**, **Forward**, a symbol and a change of flavor find the first one. A jump between equal addresses of the two adds no history entry.
-- **Upgrade path:** identify a section by its header index in `navLoc`, `ELFSymbol` and `Disassembly.Sections`.
+- **Where:** `FollowInsn` in `internal/app/analysis.go`; `isAnchor` and the `-j` windows in `internal/toolchain/disasm.go`; `symbolsAt`, `isStart`, `after` and `relocated` in `internal/toolchain/cfg.go`.
+- **What was done:** navigation, history, symbols and `FuncRange` identify a section by its header index.
+- **Ceiling:** a relocation against a section symbol, which `as` writes for a local label in another section, names only the section, so following it is refused when several share the name. A window is requested by name: if an earlier section of that name fills the output cap, the later one is out of reach, and `--disasm --symbol` lists nothing. A symbol in the other section can mark a window's alignment as verified. Graphs can mix the sections up.
+- **Upgrade path:** carry the relocation's target header in `Insn`, and match by `Disassembly.Header` in `cfg.go`.
 
 ## Control-flow graphs read only some switch tables
 

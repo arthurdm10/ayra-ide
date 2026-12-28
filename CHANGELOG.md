@@ -183,6 +183,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- In an object file with several sections of one name, following a branch, Back, Forward, going to a symbol, changing the syntax and `--disasm --symbol` stay in the right section.
+- In x86-64 object files, functions without a sized symbol get their bounds from `.eh_frame`, so their control-flow graph stops at the end of the function.
 - The warning about `rcx` and `r11` after `syscall` no longer appears for code straight after an `exit` system call, or for the destination of instructions such as `pmovmskb` and `pextrd`.
 - The missing-exit warning no longer lands on the line before a macro named like an instruction.
 - Stripped 32-bit PIE programs linked dynamically, and stripped musl programs on x86-64 (except static PIE), get an inferred `main`.
