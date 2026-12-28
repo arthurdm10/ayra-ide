@@ -29,7 +29,7 @@ func recordStatusText(rec debug.RecordStatus) string {
 	case debug.RecordReplay:
 		switch {
 		case rec.AtHistoryEnd:
-			return "End of the recording: step backward, or restart to record a new run"
+			return "End of the recording: step backward, or restart to replay it from the start"
 		case rec.AtHistoryStart:
 			return "Start of the recording"
 		}

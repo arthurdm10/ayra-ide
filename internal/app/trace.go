@@ -19,7 +19,10 @@ type TraceSpec struct {
 	DocID   string
 	Line    int    // 1-based
 	Columns string // see ParseTraceColumns
-	Skip    int    // passes over the line to ignore before the first row
+	// Condition is a GDB expression. Passes for which it is false are neither
+	// rows nor counted by Skip and TraceRow.Hit. "" takes every pass.
+	Condition string
+	Skip      int // passes to ignore before the first row
 }
 
 // TraceRow is one pass over the traced line.
@@ -74,7 +77,7 @@ func (t TraceState) breakpoint(builtID, builtPath, root string, moves entryMoves
 		exprs[i] = col.Expr
 	}
 	return debug.Breakpoint{
-		File: file, Line: t.Spec.Line, IgnoreCount: t.Spec.Skip,
+		File: file, Line: t.Spec.Line, Condition: t.Spec.Condition, IgnoreCount: t.Spec.Skip,
 		TraceID: t.ID, TraceExprs: strings.Join(exprs, "\n"),
 	}, true
 }
@@ -87,6 +90,10 @@ func (c *Controller) TraceLine(src, tabID string, spec TraceSpec) error {
 	cols, err := ParseTraceColumns(spec.Columns)
 	if err != nil {
 		return err
+	}
+	spec.Condition = strings.TrimSpace(spec.Condition)
+	if why := forbiddenIn(spec.Condition); why != "" {
+		return errors.New("the condition " + why)
 	}
 	c.mu.Lock()
 	doc, open := c.ws.DocumentByID(spec.DocID)
@@ -154,6 +161,24 @@ func (c *Controller) addTraceHit(gen uint64, hit debug.TraceHit) {
 	}
 	c.mu.Unlock()
 	c.notify()
+}
+
+// refuseTraceLocked turns the trace off when msg, the debugger's reason for
+// refusing one of bps, is about it. Where another breakpoint shares its line, msg
+// may be about that one, and the trace is left alone.
+func (c *Controller) refuseTraceLocked(msg string, bps []debug.Breakpoint) {
+	i := slices.IndexFunc(bps, func(b debug.Breakpoint) bool { return b.TraceID != 0 && b.TraceID == c.trace.ID })
+	if i < 0 {
+		return
+	}
+	at := bps[i]
+	reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", at.File, at.Line))
+	for j, b := range bps {
+		ok = ok && (j == i || b.File != at.File || b.Line != at.Line)
+	}
+	if ok {
+		c.trace.Err = "the trace is off: " + reason
+	}
 }
 
 // stopsAtLocked reports whether a user breakpoint stops the program at the

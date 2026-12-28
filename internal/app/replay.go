@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
@@ -16,6 +17,20 @@ import (
 // is recorded; Stop discards the recording.
 func (c *Controller) RecordAndReplay(src, tabID string) {
 	c.startDebug(src, tabID, startOptions{replay: true})
+}
+
+// recordedRun is what the recording in br's build directory was made from.
+type recordedRun struct {
+	br       *toolchain.BuildResult
+	plan     buildPlan // Req.Source is the text that was built, also for a file on disk
+	included []lang.IncludedSource
+}
+
+// newRecordedRun describes a run of plan, whose main source is read from path
+// when plan holds no text. root is the resolved source root.
+func newRecordedRun(br *toolchain.BuildResult, plan buildPlan, path, root string) recordedRun {
+	plan.Req.Source = builtSourceText(plan.Req.Source, path)
+	return recordedRun{br: br, plan: plan, included: readIncludes(plan, plan.Req.Source, root)}
 }
 
 // recordRun records one run of br's program into its build directory and

@@ -145,7 +145,7 @@ func TestRecordStatusTextReplay(t *testing.T) {
 	}{
 		{replay, "Replaying an rr recording: step backward freely; registers and memory are read-only"},
 		{start, "Start of the recording"},
-		{end, "End of the recording: step backward, or restart to record a new run"},
+		{end, "End of the recording: step backward, or restart to replay it from the start"},
 	} {
 		assert.Equal(t, tt.want, recordStatusText(tt.rec), "recordStatusText(%+v)", tt.rec)
 	}

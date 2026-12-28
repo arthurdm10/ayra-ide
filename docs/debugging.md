@@ -39,7 +39,7 @@ Renaming or moving a source file in the Explorer does not end the session: its b
 
 A trace table shows how registers, flags and memory change each time the program reaches one line, for example each pass of a loop. Put the caret on the line, choose **Trace This Line…** (`Ctrl+Shift+F9`), type the columns in the **Trace** tab and press `Enter`. On a label or a comment, the next instruction is traced. If no debug session is open, the program is built and run. If one is open, press Continue.
 
-Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, up to 1,000,000, and the **Hit** column still counts them. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
+Each row holds the values **just before the line runs**. The program does not stop for a row. **Skip** leaves out that many passes first, up to 1,000,000, and the **Hit** column still counts them. **Only if** takes a GDB expression such as `$rcx < 10` (registers need the `$`) and leaves out the passes where it is false, for example all but the last ones of a long loop; Skip and Hit then count only the passes where it is true. A pass where it cannot be read adds a row, and the Console says why. The `HEX` / `DEC` / `UINT` / `BIN` button beside **Clear** changes how the values are shown, and `Copy` copies the table as tab-separated text for a spreadsheet.
 
 ### Columns
 
@@ -63,7 +63,7 @@ A label needs brackets: `[counter]` is the value stored there. A local label suc
 - A pass is not listed when the program is already paused on the line or starts there.
 - Going backward with `←Step`, `←Next` or `←Cont`, or with a reverse command typed in the GDB console, adds no rows. Going forward again adds the passes again.
 - A trace slows a loop to roughly 10,000 passes per second.
-- After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** to see later passes.
+- After 10,000 rows the trace stops and the program goes on at full speed. Raise **Skip** or set **Only if** to see later passes.
 - If an address cannot be read, that cell says `unreadable` and the program pauses there.
 - If a column cannot be evaluated, for example because it names something the program does not have, the program pauses once, the tab shows the reason, and the trace is off until the next session.
 - A breakpoint on the program's first instruction still stops it; press Continue to go on.
@@ -115,7 +115,7 @@ A recorded program also pauses at the `syscall` that ends it, because GDB does n
 - `Interrupt` takes effect at rr's next recorded event, such as a system call or signal; in a loop without system calls that is the end of the recording. With rr 5.9.0, `Interrupt` does not stop a counted command typed in the GDB console, such as `stepi 100`; use `Stop`.
 - A crash is shown with the same banner as in an ordinary session. rr does not report the fault address, so it is worked out from the instruction, the registers and the memory maps. The banner leaves it out when that does not settle it, for example when both operands of a `movs` are bad, or with an AVX instruction. Stepping or continuing forward from it reaches `End of recording`. Going backward, the first `←Step` stays on the faulting instruction and the second moves back.
 - Commands typed in the GDB console work, and the reverse ones behave like the `←` buttons. The console refuses what would mislead or break the replay: assignments to registers or memory (`set var x = 1`, `print $rax = 1`), which rr silently drops; `jump` and `return`; anything that names `$_siginfo`, which stops reverse stepping from working; forward commands such as `stepi` or `continue` at `End of recording`; and `set exec-direction reverse`. GDB's own variables (`set $i = 0`) and settings (`set print pretty on`) work as usual. The check looks behind `with`, `thread apply` and `frame apply`, but not into aliases, user-defined commands, sourced scripts or `eval`: running backward through one of those can end the session at the start of the recording.
-- `Restart Debugging` records a new run, so input must be typed again.
+- `Restart Debugging` goes back to the start of the same recording, so no input has to be typed again. It builds and records a new run instead when the program's source, a file it includes, its arguments or its build settings changed since. To record a new run of an unchanged program, use **Record and Replay** again.
 - The **Program Input** row has no effect on a replay: it repeats the input typed while recording.
 - A `LOG` prints again when execution passes it going backward.
 - Breakpoints changed while the replay is running take effect at its next stop. The exception is a breakpoint on an address the Disasm tab has not shown yet: it is removed again, with a message in the Console, so set it once the replay has stopped.
@@ -205,6 +205,6 @@ In GAS, write `# LOG read {$rax:d} bytes` the same way.
 - x86-64 has four hardware watchpoints, shared between `WATCH` comments and the ones you add yourself. Extra ones are reported and skipped.
 - An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it; it fires if execution comes back. The exception is an `ASSERT` on the first instruction of `main` in a libc build, which is checked there.
 - Annotations do not wait for a resume typed in the GDB console, and in a libc replay they are not yet in force for code that runs before `main`, such as constructors.
-- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once. A comment-only `ASSERT` followed by a directive such as `.align` or a macro definition is not checked this way.
+- The debugger names one breakpoint per stop. When your own breakpoint, or another `ASSERT`, shares the address, the other `ASSERT`s there are checked as well and each failure is logged once.
 - A replay refuses to remove a watchpoint while the program runs; it is removed, and leaves the Watches list, at the next stop.
 - `debug.annotations` in [`config.json`](configuration.md) turns annotations off. Headless and grading runs ignore them.

@@ -180,6 +180,7 @@ type Shell struct {
 	// the next trace, until it is set; traceErr is why it was refused.
 	traceCols     widget.Editor
 	traceSkip     widget.Editor
+	traceCond     widget.Editor
 	btnTraceSet   widget.Clickable
 	btnTraceClear widget.Clickable
 	traceList     widget.List
@@ -429,6 +430,8 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.traceList.Axis = layout.Vertical
 	s.traceCols.SingleLine = true
 	s.traceCols.Submit = true
+	s.traceCond.SingleLine = true
+	s.traceCond.Submit = true
 	s.traceSkip.SingleLine = true
 	s.traceSkip.Submit = true
 	s.traceSkip.Filter = "0123456789"

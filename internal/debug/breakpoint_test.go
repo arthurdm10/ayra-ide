@@ -146,3 +146,18 @@ func TestLogpointStopRecord(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "record-stopped", stopReason(line))
 }
+
+// GDB 12, 16 and 18 describe a line that two functions include like this.
+func TestBoundAddrs(t *testing.T) {
+	const locations = `,locations=[{number="2.1",enabled="y",addr="0x0000000000401001",func="_start",line="1"},{number="2.2",enabled="y",addr="0x0000000000401011",func="f",line="1"}]}`
+	for name, tc := range map[string]struct {
+		line string
+		want []uint64
+	}{
+		"one":      {`^done,bkpt={number="1",type="breakpoint",enabled="y",addr="0x0000000000401010",func="_start",times="0"}`, []uint64{0x401010}},
+		"multiple": {`^done,bkpt={number="2",type="dprintf",enabled="y",addr="<MULTIPLE>",times="0",script={"printf \"x,addr=\\\"0x12\\\"\\n\""}` + locations, []uint64{0x401001, 0x401011}},
+		"pending":  {`^done,bkpt={number="3",type="breakpoint",enabled="y",addr="<PENDING>",pending="a.s:1"}`, nil},
+	} {
+		assert.Equal(t, tc.want, boundAddrs(tc.line), name)
+	}
+}

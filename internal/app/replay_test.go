@@ -270,6 +270,57 @@ func TestRestartKeepsReplayMode(t *testing.T) {
 	require.Empty(t, dbg.getLastSpec().ReplayTrace, "plain restart replayed")
 }
 
+// A live replay restarts on its recording as long as the program is the same.
+func TestRestartReplaysTheSameRecording(t *testing.T) {
+	installFakeRR(t, fakeRRRun)
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newReplayController(t, dbg)
+	root := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0o600))
+	}
+	const src = ".include \"lib.inc\"\n.globl _start\n_start:\n mov $60, %eax\n mov $CODE, %edi\n syscall\n"
+	write("main.s", src)
+	write("lib.inc", ".set CODE, 3\n")
+	ctrl.OpenFolder(root)
+	waitUntil(t, 5*time.Second, "folder", func() bool { return ctrl.Snapshot().WorkspaceRoot != "" })
+	require.NoError(t, ctrl.OpenFile("main.s"))
+
+	starts := func(n int32) string {
+		t.Helper()
+		waitUntil(t, 15*time.Second, "start", func() bool { return dbg.startCalls.Load() == n && !ctrl.Snapshot().Busy })
+		trace := dbg.getLastSpec().ReplayTrace
+		require.FileExists(t, filepath.Join(trace, "version"))
+		return trace
+	}
+	ctrl.RecordAndReplay(src, "main.s")
+	first := starts(1)
+
+	ctrl.RestartDebug("", "main.s")
+	require.Equal(t, first, starts(2), "the unchanged program was recorded again")
+	ctrl.RestartDebug("", "main.s")
+	require.Equal(t, first, starts(3), "the second restart recorded again")
+	assert.Len(t, logsWith(ctrl, "[rr] recorded exit code = 3"), 1)
+
+	write("lib.inc", ".set CODE, 4\n")
+	ctrl.RestartDebug("", "main.s")
+	second := starts(4)
+	require.NotEqual(t, first, second, "an edited include kept the old recording")
+	assertGone(t, first)
+	assert.Len(t, logsWith(ctrl, "[rr] recorded exit code = 4"), 1)
+
+	ctrl.UpdateTabContent("main.s", strings.Replace(src, "$CODE", "$5", 1))
+	ctrl.RestartDebug("", "main.s")
+	third := starts(5)
+	require.NotEqual(t, second, third, "an edited source kept the old recording")
+	assert.Len(t, logsWith(ctrl, "[rr] recorded exit code = 5"), 1)
+
+	ctrl.StopDebug()
+	waitIdle(t, ctrl)
+	assertGone(t, third)
+}
+
 // A session that ended by itself leaves no build to restart, only its mode.
 func TestRestartAfterTheSessionEndedKeepsItsMode(t *testing.T) {
 	installFakeRR(t, fakeRRRun)

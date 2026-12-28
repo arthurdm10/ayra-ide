@@ -16,7 +16,6 @@ import (
 type sessionAnnotations struct {
 	breakpoints []debug.Breakpoint          // one per ASSERT and LOG
 	asserts     map[debug.Breakpoint]string // ASSERT breakpoint -> the expression as written
-	stopLines   map[debug.Breakpoint]int    // ASSERT breakpoint -> the line it stops on
 	watches     []debug.WatchpointSpec
 	watchLines  []int    // source line of each entry in watches
 	watchFiles  []string // source file of each entry in watches
@@ -35,7 +34,7 @@ type annotatedSource struct{ file, text string }
 // annotation, or one that could change the program (see forbiddenIn), becomes a
 // problem line.
 func compileAnnotations(src, file, assembler string, included ...annotatedSource) sessionAnnotations {
-	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}, stopLines: map[debug.Breakpoint]int{}}
+	out := sessionAnnotations{asserts: map[debug.Breakpoint]string{}}
 	out.add(src, file, assembler)
 	for _, inc := range included {
 		out.add(inc.text, inc.file, assembler)
@@ -103,7 +102,6 @@ func (out *sessionAnnotations) add(src, file, assembler string) {
 		out.breakpoints = append(out.breakpoints, bp)
 		if a.Kind == lang.AnnotationAssert {
 			out.asserts[bp] = a.Text
-			out.stopLines[bp] = lang.NextCodeLine(file, src, assembler, a.Line)
 		}
 	}
 }
@@ -184,7 +182,7 @@ func annotationProblem(file string, line int, reason string) string {
 func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot) []debug.Breakpoint {
 	// A signal on the same instruction, or a repeated snapshot, is no new pass.
 	if snap.StopReason == "refresh" || snap.StopReason == "entry" ||
-		snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" || !atLineStart(snap) {
+		snap.Breakpoint == nil && snap.StopReason != "breakpoint-hit" {
 		return nil
 	}
 	c.mu.Lock()
@@ -193,9 +191,8 @@ func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot) []debu
 		return nil
 	}
 	var due []debug.Breakpoint
-	for bp := range c.debugAnn.asserts {
-		if (snap.Breakpoint == nil || bp != *snap.Breakpoint) && c.debugAnn.stopLines[bp] == snap.Line &&
-			filepath.Clean(bp.File) == filepath.Clean(snap.File) {
+	for _, bp := range snap.BreakpointsHere {
+		if _, ok := c.debugAnn.asserts[bp]; ok && (snap.Breakpoint == nil || bp != *snap.Breakpoint) {
 			due = append(due, bp)
 		}
 	}
@@ -211,13 +208,6 @@ func (c *Controller) sharedFailedAsserts(gen uint64, snap debug.Snapshot) []debu
 		}
 		return err != nil || v == 0
 	})
-}
-
-// atLineStart reports whether snap is on the first instruction of its source
-// line, the only one a line breakpoint is bound to.
-func atLineStart(snap debug.Snapshot) bool {
-	i := slices.IndexFunc(snap.Disasm, func(d debug.DisasmLine) bool { return d.Address == snap.RIP })
-	return i <= 0 || snap.Disasm[i-1].File != snap.File || snap.Disasm[i-1].Line != snap.Line
 }
 
 // removeWatchpoint removes watchpoint id from session gen. A running replay
@@ -354,6 +344,7 @@ func (c *Controller) dropRefusedAnnotations(gen uint64, err error, user, ann []d
 			continue
 		}
 		msg, dropped := e.Error(), false
+		c.refuseTraceLocked(msg, slices.Concat(user, ann))
 		for _, bp := range ann {
 			// The ": " keeps line 4 from matching line 40.
 			reason, ok := strings.CutPrefix(msg, fmt.Sprintf("%s:%d: ", bp.File, bp.Line))

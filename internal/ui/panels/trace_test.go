@@ -72,10 +72,12 @@ func TestTracePanelSetsTrace(t *testing.T) {
 	ts := traceShell(t, 6)
 	ts.openTrace()
 	ts.shell.traceSkip.SetText("4")
+	ts.shell.traceCond.SetText("$rcx < 3")
 	tr := ts.submitTrace("rcx, [rsi]")
 	require.Equal(t, "rcx, [rsi]", tr.Spec.Columns)
 	require.Equal(t, 6, tr.Spec.Line)
 	require.Equal(t, 4, tr.Spec.Skip)
+	require.Equal(t, "$rcx < 3", tr.Spec.Condition)
 	require.Empty(t, ts.shell.traceErr)
 	got := ts.submitTrace("counter")
 	assert.Equal(t, tr.ID, got.ID, "a refused edit changed the trace")
@@ -97,14 +99,17 @@ func TestTraceShortcutOnSameLineKeepsColumns(t *testing.T) {
 	ts := traceShell(t, 6)
 	ts.openTrace()
 	ts.shell.traceSkip.SetText("2")
+	ts.shell.traceCond.SetText("$rcx < 3")
 	ts.submitTrace("rcx, ZF")
 	ts.shell.traceCols.SetText("half an edi")
 	ts.shell.traceSkip.SetText("")
+	ts.shell.traceCond.SetText("")
 	ts.caretTo(6)
 	ts.openTrace()
 	cols, skip := ts.shell.traceCols.Text(), ts.shell.traceSkip.Text()
 	assert.Equal(t, "rcx, ZF", cols)
 	assert.Equal(t, "2", skip)
+	assert.Equal(t, "$rcx < 3", ts.shell.traceCond.Text())
 }
 
 // tracedRows gives the running session n rows of one column.
@@ -145,7 +150,7 @@ func TestTraceNeedsSourceTab(t *testing.T) {
 func TestTracePanelFocusCycles(t *testing.T) {
 	ts := traceShell(t, 6)
 	ts.openTrace()
-	for name, ed := range map[string]any{"columns": &ts.shell.traceCols, "skip": &ts.shell.traceSkip} {
+	for name, ed := range map[string]any{"columns": &ts.shell.traceCols, "skip": &ts.shell.traceSkip, "condition": &ts.shell.traceCond} {
 		ts.focus(ed)
 		ts.shell.lastPanel = panelEditor
 		got := ts.shell.focusedPanel(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h))
@@ -160,7 +165,7 @@ func TestTraceLayoutWithManyRows(t *testing.T) {
 	n := ts.shell.traceList.Position.Count
 	assert.NotEqual(t, 0, n)
 	assert.Less(t, n, 200)
-	got, want := ts.shell.traceStatus(ts.ctrl.Snapshot()), "First 10000 rows. Raise Skip to see later ones."
+	got, want := ts.shell.traceStatus(ts.ctrl.Snapshot()), "First 10000 rows. Raise Skip or set a condition to see later ones."
 	assert.Equal(t, want, got, "status")
 }
 

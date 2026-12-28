@@ -298,6 +298,7 @@ type Controller struct {
 	debugSnap      debug.Snapshot
 	debugBuild     *toolchain.BuildResult
 	debugReplay    bool // the last debug start was an rr replay
+	recorded       recordedRun
 	bin            binaryDebugState
 	through        *throughTarget
 	debugAnn       sessionAnnotations

@@ -55,6 +55,23 @@ func TestGDBAssertSharingAUserBreakpoint(t *testing.T) {
 	}
 }
 
+// GDB binds an ASSERT past lines that look like code in the source text.
+func TestGDBAssertBeforeADirectiveSharesAStop(t *testing.T) {
+	const src = ".global _start\n_start:\n    nop\n# ASSERT $rax == 1\n    .align 16\n    .macro zero r\n    xor \\r, \\r\n    .endm\n    .if 0\n    ud2\n    .endif\n    mov $60, %eax\n    zero %edi\n    syscall\n"
+	c := gdbAnnotationController(t)
+	c.ToggleBreakpoint(c.Snapshot().ActiveTabID, 11) // the mov
+	c.StartDebug(src, c.Snapshot().ActiveTabID)
+	waitUntil(t, 20*time.Second, "entry stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+
+	continueTo(t, c, 12)
+	waitUntil(t, 5*time.Second, "the failed ASSERT", func() bool {
+		return len(logsWith(c, "[assert] FAILED line 4: $rax == 1")) == 1
+	})
+}
+
 // An ASSERT in an included file stops there, with that file in front.
 func TestGDBAssertInIncludedFile(t *testing.T) {
 	c := gdbAnnotationController(t)
@@ -75,4 +92,27 @@ func TestGDBAssertInIncludedFile(t *testing.T) {
 	// The log and the tab follow the stop.
 	waitUntil(t, 5*time.Second, "the included file in front", func() bool { return c.Snapshot().ActiveTabID == "lib.inc" })
 	assert.Len(t, logsWith(c, "[assert] FAILED lib.inc line 2: $eax == 2"), 1, "logs %v", c.Snapshot().Logs)
+}
+
+// A register without its $ is the likely mistake in a trace's condition. The
+// table says so instead of staying empty.
+func TestGDBTraceConditionIsRefused(t *testing.T) {
+	const src = ".global _start\n_start:\n    mov $3, %ecx\nagain:\n    nop\n    loop again\n    mov $60, %eax\n    syscall\n"
+	c := gdbAnnotationController(t)
+	id := activeTab(c)
+	c.UpdateTabContent(id, src)
+	trace := func(cond string) {
+		t.Helper()
+		require.NoError(t, c.TraceLine(src, id, TraceSpec{DocID: id, Line: 5, Columns: "rcx", Condition: cond}))
+	}
+	trace("rcx < 3")
+	waitUntil(t, 20*time.Second, "the refusal", func() bool { return c.Snapshot().Trace.Err != "" })
+	assert.Contains(t, c.Snapshot().Trace.Err, `No symbol "rcx" in current context`)
+	c.StopDebug()
+	waitUntil(t, 5*time.Second, "idle", func() bool { return !c.Snapshot().Busy })
+
+	trace("$rcx < 3")
+	waitUntil(t, 20*time.Second, "two rows", func() bool { return len(c.Snapshot().Trace.Rows) == 2 })
+	assert.Equal(t, []TraceRow{{Hit: 1, Values: []uint64{2}}, {Hit: 2, Values: []uint64{1}}}, c.Snapshot().Trace.Rows)
+	assert.Empty(t, c.Snapshot().Trace.Err)
 }

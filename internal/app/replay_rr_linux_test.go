@@ -78,6 +78,7 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 		return StateSnapshot{}
 	}
 
+	ctrl.UpdateTabContent(activeTab(ctrl), rrProgram)
 	ctrl.RecordAndReplay(rrProgram, activeTab(ctrl))
 	wait("the recording", func(s StateSnapshot) bool { return s.ProgramRunning })
 	require.NoError(t, ctrl.SendConsoleInput("abc\n"))
@@ -112,6 +113,17 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 	}
 	require.True(t, strings.HasPrefix(snap.StatusText, "End of recording"), "state %v, status %q", snap.DebugState, snap.StatusText)
 	require.Equal(t, DebugStopped, snap.DebugState, "state %v, status %q", snap.DebugState, snap.StatusText)
+
+	// A restart has the input of the same recording.
+	ctrl.RestartDebug("", activeTab(ctrl))
+	wait("the restarted replay", func(s StateSnapshot) bool {
+		return s.DebugState == DebugStopped && s.RecordStatus.Mode == debug.RecordReplay && s.Debug.StopReason == "entry" && !s.Busy
+	})
+	require.Len(t, logsWith(ctrl, "[rr] recorded exit code"), 1)
+	snap = stop(ctrl.StepDebug, "continue")
+	i = slices.IndexFunc(snap.Debug.Registers, func(r debug.RegisterEntry) bool { return strings.EqualFold(r.Name, "r12") })
+	require.GreaterOrEqual(t, i, 0)
+	require.Equal(t, uint64(4), snap.Debug.Registers[i].Value, "r12 is not the length of the recorded input")
 }
 
 // processArgs returns the argument list of every live process, by pid.
