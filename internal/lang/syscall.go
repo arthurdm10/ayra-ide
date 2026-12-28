@@ -102,10 +102,12 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 
 	rules := dialectOf(assembler, "")
 	var (
-		consts   map[string]int64 // read when an operand first needs them
+		consts   map[string]int64 // read when a syscall first needs them
 		hints    []SyscallHint
-		hasRAX   bool
+		hasRAX   bool // rax holds raxVal, or what raxOp says if fromOp
 		raxVal   int64
+		raxOp    string
+		fromOp   bool
 		loadLine int
 	)
 
@@ -132,6 +134,19 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 		}
 
 		if opLower == "syscall" {
+			// An operand is read only here, so that a source whose loads never
+			// reach a syscall costs no search for constants.
+			if hasRAX && fromOp {
+				var ok bool
+				if raxVal, ok = parseConstOperand(raxOp, nil, flavor); !ok {
+					// It may name a constant, which can be defined anywhere.
+					if consts == nil {
+						consts = scanNumericConsts(rules, src)
+					}
+					raxVal, ok = parseConstOperand(raxOp, consts, flavor)
+				}
+				hasRAX = ok
+			}
 			if hasRAX {
 				if spec, ok := LookupSyscall(int(raxVal)); ok {
 					if loadLine == lineNum {
@@ -174,7 +189,7 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 		switch opLower {
 		case "xor", "xorb", "xorw", "xorl", "xorq", "sub", "subb", "subw", "subl", "subq":
 			if len(args) == 2 && isRAXFamily(args[0]) && strings.EqualFold(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])) {
-				hasRAX = true
+				hasRAX, fromOp = true, false
 				raxVal = 0
 				loadLine = lineNum
 				continue
@@ -188,21 +203,9 @@ func AnalyzeSyscalls(src string, flavor SyntaxFlavor, assembler string) []Syscal
 					dst, srcOp = args[0], args[1]
 				}
 				if isRAXFamily(dst) {
-					v, ok := parseConstOperand(srcOp, nil, flavor)
-					if !ok {
-						// It may name a constant, which can be defined anywhere.
-						if consts == nil {
-							consts = scanNumericConsts(rules, src)
-						}
-						v, ok = parseConstOperand(srcOp, consts, flavor)
-					}
-					if ok {
-						hasRAX = true
-						raxVal = v
-						loadLine = lineNum
-					} else {
-						hasRAX = false
-					}
+					hasRAX, fromOp = true, true
+					raxOp = srcOp
+					loadLine = lineNum
 					continue
 				}
 			}
