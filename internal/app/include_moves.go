@@ -1,7 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,6 +17,10 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
+// maxMoveSourceBytes bounds the sources a move reads. The tree limits of the
+// Explorer do not apply: a source past them is built all the same.
+const maxMoveSourceBytes = 64 << 20
+
 // includeSnapshot is what the include lines of a workspace meant before a file
 // or folder was moved.
 type includeSnapshot struct {
@@ -21,6 +29,7 @@ type includeSnapshot struct {
 	includeDirs []string
 	flagDirs    []string
 	assembler   string
+	notes       []string // the sources that were not read
 }
 
 // includesBeforeMove reads the workspace from disk, since the index cache can be
@@ -39,13 +48,76 @@ func (c *Controller) includesBeforeMove() includeSnapshot {
 		return s
 	}
 	s.flagDirs = flagIncludeDirs(kind, proj.ExtraAsmFlags, s.root)
-	tree, err := workspace.ScanTree(s.root)
-	if err != nil {
-		return s // the rescan after the move reports it
-	}
-	s.files, _ = collectWorkspaceFilesCtx(c.baseCtx, s.root, tree, tabs, true)
-	maps.DeleteFunc(s.files, func(id, _ string) bool { return !isAsmSourcePath(id) && !isScratchID(id) })
+	s.files, s.notes = readSources(c.baseCtx, s.root, tabs, maxMoveSourceBytes)
 	return s
+}
+
+// readSources returns the assembly sources under root by workspace path, with
+// the open tabs over them, and says what it did not read: at most limit bytes are
+// taken from disk. Folders that a workspace scan leaves out or does not follow
+// are left out too.
+func readSources(ctx context.Context, root string, tabs []workspace.Document, limit int) (files map[string]string, notes []string) {
+	files = make(map[string]string, len(tabs))
+	for _, tab := range tabs {
+		if isAsmSourcePath(tab.ID) || isScratchID(tab.ID) {
+			files[tab.ID] = tab.Content
+		}
+	}
+	missed := func(id string, err error) {
+		notes = append(notes, fmt.Sprintf("[include] %s was not checked for include lines: %v", id, err))
+	}
+	osRoot, err := os.OpenRoot(root)
+	if err != nil {
+		missed(root, err)
+		return files, notes
+	}
+	defer func() { _ = osRoot.Close() }()
+
+	full := errors.New("too many bytes of source to read")
+	_ = fs.WalkDir(osRoot.FS(), ".", func(id string, d fs.DirEntry, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return fs.SkipAll
+		case err != nil:
+			missed(id, err)
+			return nil
+		case d.IsDir():
+			if id != "." && workspace.IsIgnoredDir(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		case !isAsmSourcePath(id):
+			return nil
+		}
+		if _, open := files[id]; open {
+			return nil
+		}
+		// Not for a FIFO, which would block, nor for a link to a folder. A link
+		// that leaves root fails here.
+		st, err := osRoot.Stat(id)
+		if err != nil {
+			missed(id, err)
+			return nil
+		}
+		if !st.Mode().IsRegular() {
+			return nil
+		}
+		if st.Size() > int64(limit) {
+			missed(id, full)
+			return nil
+		}
+		data, err := osRoot.ReadFile(id)
+		if err != nil {
+			missed(id, err)
+			return nil
+		}
+		limit -= len(data)
+		if !bytes.ContainsRune(data, 0) {
+			files[id] = string(data)
+		}
+		return nil
+	})
+	return files, notes
 }
 
 // flagIncludeDirs returns the folders that flags, the extra_asm_flags of the
@@ -66,6 +138,36 @@ func flagIncludeDirs(kind toolchain.Kind, flags []string, root string) []string 
 func isWorkspaceFile(root, id string) bool {
 	st, err := os.Stat(filepath.Join(root, filepath.FromSlash(id)))
 	return err == nil && st.Mode().IsRegular()
+}
+
+// unrewritable names the include and incbin lines of s that RelocateIncludes
+// does not see: those that name a moved file by its absolute path, and those
+// whose file cannot be told at all.
+func unrewritable(s includeSnapshot, moved func(string) string, after func(string) bool) []string {
+	roots := []string{s.root}
+	if resolved, err := filepath.EvalSymlinks(s.root); err == nil && resolved != s.root {
+		roots = append(roots, resolved)
+	}
+	namesMoved := func(target string) bool {
+		return filepath.IsAbs(target) && slices.ContainsFunc(roots, func(root string) bool {
+			rel, err := filepath.Rel(root, target)
+			id := filepath.ToSlash(rel)
+			return err == nil && moved(id) != id && after(moved(id))
+		})
+	}
+	var logs []string
+	for _, id := range slices.Sorted(maps.Keys(s.files)) {
+		src := s.files[id]
+		for _, ref := range slices.Concat(lang.ExtractIncludes(id, src, s.assembler), lang.ExtractIncbins(id, src, s.assembler)) {
+			if namesMoved(ref.Target) {
+				logs = append(logs, fmt.Sprintf("[include] %s:%d: %q names a moved file by its absolute path; change it by hand", moved(id), ref.Line, ref.Target))
+			}
+		}
+		for _, d := range lang.UnnamedDirectives(id, src, s.assembler) {
+			logs = append(logs, fmt.Sprintf("[include] %s:%d: could not be checked, the file name has an escape or is built by a macro: %s", moved(id), d.Line, d.Text))
+		}
+	}
+	return logs
 }
 
 // followIncludes rewrites the include lines that the move from oldRel to newRel
@@ -94,7 +196,8 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 	// RenameFile may have replaced this one.
 	delete(s.files, newRel)
 	edits, skipped := lang.RelocateIncludes(s.files, s.includeDirs, s.flagDirs, s.assembler, before, after, moved)
-	if len(edits) == 0 && len(skipped) == 0 {
+	logs := slices.Concat(s.notes, unrewritable(s, moved, after))
+	if len(edits) == 0 && len(skipped) == 0 && len(logs) == 0 {
 		return
 	}
 
@@ -104,7 +207,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 		return
 	}
 	prevActive := c.ws.ActiveID()
-	var changed, logs []string
+	var changed []string
 	count := 0
 	for _, sk := range skipped {
 		logs = append(logs, fmt.Sprintf("[include] %s:%d: %q was left as it is: %s; change it by hand", sk.Source, sk.Line, sk.Target, sk.Reason))
