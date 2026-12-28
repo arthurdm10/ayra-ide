@@ -134,12 +134,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an include by absolute path or with a name built by a macro is not followed, and text past 16 MiB in total is not scanned; neither is reported. Includes in a false conditional block are scanned. A file in a `-I` folder that has the name of a bundled `io64` file is scanned although the build uses the bundled one. Files are read just after the build, so one saved in between is read in its new state.
 - **Upgrade path:** take the list of files from the program's line table.
 
-## Format Document leaves joined lines as written
+## Format Document keeps parts of joined lines as written
 
-- **Where:** `internal/lang/outline.go` (`codeLines`, `codeScanner`), `internal/lang/format.go` (`formatLine`).
-- **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on.
-- **Ceiling:** Format Document leaves lines as written when a block comment spans line ends or stands before code, or when a NASM line is continued or ends in `\` and spaces. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. `extractIncbins` gives the first line of a joined statement for a path on a later one; only its offsets are used.
-- **Upgrade path:** format the parts of a joined statement line by line, keeping its comments and `\` in place.
+- **Where:** `internal/lang/format.go` (`FormatSource`, `formatter.line`), `internal/lang/outline.go` (`codeScanner`).
+- **What was done:** the source features read a statement that goes on after a block comment with a line end in it, or after a NASM `\`, as one, and name the line each word is on. Format Document formats such statements line by line, keeping comments and the `\` in place.
+- **Ceiling:** later lines of a joined statement keep their leading space and get only comma and comment spacing. A comment that goes on in the next line is not aligned. Lines that start in a string or a continued line comment, end in an open GAS string, or end in `\` and spaces are kept as written. A GAS or Clang `"..."` that spans lines is read whole only by Format Document and by the include expansion of a Clang build, so that a string being typed does not swallow the source below it. `extractIncbins` gives the first line of a joined statement for a path on a later one; only its offsets are used.
+- **Upgrade path:** none planned.
 
 ## Run Through This Line re-runs the program
 

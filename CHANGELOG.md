@@ -138,6 +138,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Trace tab has an **Only if** field: a GDB condition, such as `$rcx < 10`, that a pass must meet to add a row.
 
 ### Changed
+- Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
 - Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
 - The warning that `syscall` overwrites `rcx` and `r11` now follows jumps to labels, loops and code past labels, so it finds reads it missed before.
 - The machine-code bytes column no longer empties on the first edit: unchanged lines keep the last build's bytes, and changed or added lines show none until you build again.
@@ -184,6 +185,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Format Document could change the program by dropping a space character literal such as `x=' `, by rewriting a line end inside a string in a CRLF file, or by adding a final newline after a GAS string that spans lines.
 - At high zoom a short inspector keeps a whole register row: it shows one value column (click a heading to choose it) and, if needed, gives the room to the half that has the focus, until you drag the divider.
 - Arrow and page keys move in parts through a row taller than its panel instead of skipping what does not fit.
 - An `ASSERT` on the instruction where a debug session first stops is now checked, including at `main` in a libc replay.
