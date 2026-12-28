@@ -39,8 +39,9 @@ type elfSymbols struct {
 	hasBias bool
 }
 
-// loadELFSymbols returns nil when the file cannot be read or elfsafe refuses it,
-// which costs the session its symbols and nothing else.
+// loadELFSymbols returns nil when the file cannot be read or elfsafe refuses it.
+// The session goes on without what comes from the file: symbol names, symbol
+// lookup and the load bias, and so whatever needs a file address.
 func loadELFSymbols(binPath string) (es *elfSymbols) {
 	if binPath == "" {
 		return nil
