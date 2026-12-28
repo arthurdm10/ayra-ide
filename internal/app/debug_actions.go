@@ -266,7 +266,10 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 		var ann sessionAnnotations
 		if annotate {
 			src := builtSourceText(req.Source, br.SourcePath)
-			ann = compileAnnotations(src, br.SourcePath, string(plan.Assembler), includedSources(plan, src, root)...)
+			included, skipped := includedSources(plan, src, root)
+			ann = compileAnnotations(src, br.SourcePath, string(plan.Assembler), included...)
+			ann.problems = append(ann.problems, skipped...)
+			ann.atMain = req.LinkLibc
 			c.AppendLog(ann.problems...)
 		}
 
@@ -300,6 +303,8 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 				c.recorded = recorded
 			}
 			c.mu.Unlock()
+			// A LOG must be in place for the first instruction that runs.
+			launchBPs = append(launchBPs, ann.logs()...)
 			if syntax == "" && lang.DetectSyntaxFlavor(builtSourceText(req.Source, br.SourcePath), string(kind)) == lang.SyntaxIntel {
 				syntax = "intel"
 			}

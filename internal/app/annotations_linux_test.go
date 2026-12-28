@@ -1,7 +1,9 @@
 package app
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -160,4 +162,107 @@ func TestGDBAssertAtTheFirstStopOfALibcBuild(t *testing.T) {
 	// The log follows the stop.
 	waitUntil(t, 5*time.Second, "the report", func() bool { return len(logsWith(c, "[assert] ")) > 0 })
 	assert.Equal(t, []string{"[assert] FAILED line 3: $rsp == 0"}, logsWith(c, "[assert] "), "logs %v", c.Snapshot().Logs)
+}
+
+// startGDBSession debugs src and waits for the first stop.
+func startGDBSession(t *testing.T, c *Controller, src string) {
+	t.Helper()
+	c.StartDebug(src, c.Snapshot().ActiveTabID)
+	waitUntil(t, 20*time.Second, "first stop", func() bool {
+		s := c.Snapshot()
+		return !s.Busy && s.DebugState == DebugStopped
+	})
+}
+
+// finish runs the stopped program to its end.
+func finish(t *testing.T, c *Controller) {
+	t.Helper()
+	c.StepDebug("continue")
+	waitUntil(t, 10*time.Second, "exit", func() bool { return c.Snapshot().DebugState == DebugIdle })
+}
+
+// openProject opens a project whose file holds src.
+func openProject(t *testing.T, c *Controller, file, src string, cfg workspace.ProjectConfig) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(src), 0o600))
+	require.NoError(t, workspace.SaveProjectConfig(dir, cfg))
+	c.OpenFolder(dir)
+	waitUntil(t, 5*time.Second, "the folder", func() bool { return c.Snapshot().ActiveTabID == file })
+	require.Equal(t, cfg.Assembler, string(c.Snapshot().Assembler), "logs %v", c.Snapshot().Logs)
+}
+
+// GDB prints nothing for the instruction it is stopped on when the session
+// starts, unless a libc build ran to it.
+func TestGDBLogAtTheFirstStopPrintsOnce(t *testing.T) {
+	const body = "    mov $-1, %rax   # LOG start {$rsp != 0:d} {$rip - $rip} {255} {-1:d} {&msg:s} {{%}}\n" +
+		"    nop             # LOG next\n"
+	for name, tc := range map[string]struct {
+		libc bool
+		src  string
+	}{
+		"ld":   {false, ".data\nmsg: .asciz \"hi\"\n.text\n.global _start\n_start:\n" + body + "    mov $60, %eax\n    syscall\n"},
+		"libc": {true, ".data\nmsg: .asciz \"hi\"\n.text\n.global main\nmain:\n" + body + "    mov $0, %eax\n    ret\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := gdbAnnotationController(t)
+			if tc.libc {
+				if _, err := exec.LookPath("gcc"); err != nil {
+					t.Skip("gcc not available on PATH")
+				}
+				openProject(t, c, "main.s", tc.src, workspace.ProjectConfig{Assembler: "gas", EntryFile: "main.s", LinkLibc: true})
+			}
+			startGDBSession(t, c, tc.src)
+			finish(t, c)
+
+			assert.Equal(t, []string{"[gdb] start 1 0 0xff -1 hi {%}"}, logsWith(c, "[gdb] start "), "logs %v", c.Snapshot().Logs)
+			assert.Len(t, logsWith(c, "[gdb] next"), 1, "logs %v", c.Snapshot().Logs)
+		})
+	}
+}
+
+func TestGDBLogAtTheFirstStopThatCannotBeRead(t *testing.T) {
+	c := gdbAnnotationController(t)
+	startGDBSession(t, c, ".global _start\n_start:\n    nop   # LOG {8:s}\n    mov $60, %eax\n    syscall\n")
+
+	assert.Len(t, logsWith(c, "[annotation] "), 1, "logs %v", c.Snapshot().Logs)
+}
+
+func TestGDBAnnotationsInAnAbsoluteInclude(t *testing.T) {
+	for name, tc := range map[string]struct {
+		backend   toolchain.Backend
+		file, src string // src has a %s for the included file
+		inc       string
+	}{
+		"gas": {
+			toolchain.GASBackend{}, "main.s", ".global _start\n_start:\n.include %q\n    mov $60, %%eax\n    syscall\n",
+			"    mov $1, %ebx\n    nop   # LOG inside {$ebx:d}\n",
+		},
+		"clang": {
+			toolchain.ClangBackend{}, "main.s", ".global _start\n_start:\n.include %q\n    mov $60, %%eax\n    syscall\n",
+			"    mov $1, %ebx\n    nop   # LOG inside {$ebx:d}\n",
+		},
+		"nasm": {
+			toolchain.NASMBackend{}, "main.asm", "section .text\nglobal _start\n_start:\n%%include %q\n    mov eax, 60\n    syscall\n",
+			"    mov ebx, 1\n    nop   ; LOG inside {$ebx:d}\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng := debug.NewGDBEngine()
+			if !eng.Available() || !tc.backend.Available() {
+				t.Skip("assembler or gdb not available on PATH")
+			}
+			c := newTestController(t, config.DefaultConfig(), []toolchain.Backend{tc.backend}, eng)
+			inc := filepath.Join(t.TempDir(), "outside.inc")
+			require.NoError(t, os.WriteFile(inc, []byte(tc.inc), 0o600))
+			src := fmt.Sprintf(tc.src, inc)
+			openProject(t, c, tc.file, src, workspace.ProjectConfig{Assembler: string(tc.backend.Kind()), EntryFile: tc.file})
+
+			startGDBSession(t, c, src)
+			finish(t, c)
+
+			assert.Len(t, logsWith(c, "[gdb] inside 1"), 1, "logs %v", c.Snapshot().Logs)
+			assert.Empty(t, logsWith(c, "[annotation]"))
+		})
+	}
 }
