@@ -193,7 +193,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
-- **Ctrl-C** in the terminal the IDE was started from, and `SIGTERM`, now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
+- **Ctrl-C** in the terminal the IDE was started from, closing that terminal, and `SIGTERM` now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
 - **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
 - Hover no longer says that ordinary instructions such as `setz`, `cmovz` or `andn` need APX.

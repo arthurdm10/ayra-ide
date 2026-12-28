@@ -21,7 +21,7 @@ import (
 )
 
 func TestCloseOnSignalStopsAICLI(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			// Keeps a signal the code under test misses from killing the test binary.
 			guard := make(chan os.Signal, 1)

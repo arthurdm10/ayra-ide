@@ -63,15 +63,18 @@ func takeAIPolicy() ai.Policy {
 	return policy
 }
 
-// closeOnSignal runs closeIDE on the first SIGINT or SIGTERM and exits with 128
+// closeOnSignal runs closeIDE on the first SIGINT, SIGHUP or SIGTERM and exits with 128
 // plus the signal's number. Without it an AI CLI would live on: it has its own
 // process group, which the terminal's Ctrl-C does not reach. A second signal
 // ends the process at once.
 func closeOnSignal(closeIDE func(), exit func(code int)) {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM)
-	if !signal.Ignored(syscall.SIGINT) { // a script's background job ignores Ctrl-C
-		signal.Notify(sigs, syscall.SIGINT)
+	// A script's background job ignores Ctrl-C, and nohup the closed terminal.
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(sigs, sig)
+		}
 	}
 	go func() {
 		sig := <-sigs
