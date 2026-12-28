@@ -1062,3 +1062,38 @@ func TestLessonOpenFile(t *testing.T) {
 	assert.Equal(t, s.Reveal.Seq, after.Reveal.Seq)
 	assert.Contains(t, strings.Join(after.Logs, "\n"), "../outside.s")
 }
+
+func TestTrashOldLessonsKeepsOpenAndRefused(t *testing.T) {
+	dir := t.TempDir()
+	lessonsDir := filepath.Join(dir, "lessons")
+	old := func(pack string) string {
+		d := filepath.Join(lessonsDir, pack, "01-old", "gas")
+		require.NoError(t, os.MkdirAll(d, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(d, ".ayra.json"), []byte("{}"), 0o600))
+		return d
+	}
+	gone, open, refused := old("gone"), old("open"), old("refused")
+	ctrl, _ := newTutorialController(t, lessonsDir, filepath.Join(dir, "progress.json"), 42, &fakeDebugEngine{available: true})
+	trashDir := t.TempDir()
+	ctrl.trash = func(_ context.Context, p string) error {
+		if p == refused {
+			return errors.New("no trash here")
+		}
+		return os.Rename(p, filepath.Join(trashDir, filepath.Base(filepath.Dir(filepath.Dir(p)))))
+	}
+	current := startLessonAndWait(t, ctrl, "first-steps", "first-program", "gas").WorkspaceRoot
+	ctrl.OpenFolder(open)
+	waitUntil(t, 5*time.Second, "old lesson open", func() bool { return ctrl.Snapshot().WorkspaceRoot == open })
+
+	ctrl.TrashOldLessons()
+	waitUntil(t, 5*time.Second, "cleanup logged", func() bool {
+		log := strings.Join(ctrl.Snapshot().Logs, "\n")
+		return strings.Contains(log, "moved to trash: "+gone) && strings.Contains(log, "kept "+open+": it is open") &&
+			strings.Contains(log, "kept "+refused+": move to trash: no trash here")
+	})
+	assert.NoDirExists(t, filepath.Join(lessonsDir, "gone"), "the emptied pack folder goes too")
+	assert.FileExists(t, filepath.Join(trashDir, "gone", ".ayra.json"))
+	for _, kept := range []string{open, refused, current} {
+		assert.DirExists(t, kept)
+	}
+}

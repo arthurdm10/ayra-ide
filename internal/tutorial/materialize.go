@@ -3,10 +3,12 @@ package tutorial
 import (
 	"bytes"
 	"debug/elf"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
@@ -46,6 +48,50 @@ func Match(lessonsDir, root string, lessons []Lesson) (Lesson, string, bool) {
 		}
 	}
 	return Lesson{}, "", false
+}
+
+// Leftovers returns the lesson folders under lessonsDir that belong to none of
+// lessons: those of a lesson, or an assembler variant of one, that was removed or
+// renamed. They can hold the learner's work, so ask before touching them.
+//
+// Only a real <pack>/<lesson>/<syntax> folder with a project file counts, as
+// Materialize writes it. Symlinks, hidden folders and anything else the user put
+// there are left out. Without lessons it returns nothing, since then every folder
+// would look abandoned.
+func Leftovers(lessonsDir string, lessons []Lesson) ([]string, error) {
+	if strings.TrimSpace(lessonsDir) == "" || len(lessons) == 0 {
+		return nil, nil
+	}
+	known := make(map[string]bool)
+	for _, l := range lessons {
+		for _, v := range l.Variants {
+			known[Dir(lessonsDir, l, v.Syntax)] = true
+		}
+	}
+	dirs := []string{lessonsDir}
+	for range 3 { // pack, lesson, syntax
+		var next []string
+		for _, dir := range dirs {
+			entries, err := os.ReadDir(dir)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("list lesson folders: %w", err)
+			}
+			for _, e := range entries {
+				if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+					next = append(next, filepath.Join(dir, e.Name()))
+				}
+			}
+		}
+		dirs = next
+	}
+	return slices.DeleteFunc(dirs, func(dir string) bool {
+		syntax := filepath.Base(dir)
+		info, err := os.Lstat(filepath.Join(dir, workspace.ProjectFileName))
+		return known[dir] || syntax != "gas" && syntax != "nasm" || err != nil || !info.Mode().IsRegular()
+	}), nil
 }
 
 func resolveCleanPath(p string) string {
