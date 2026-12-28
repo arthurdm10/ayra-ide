@@ -264,3 +264,71 @@ func TestBinaryPromptMessageIsOneLine(t *testing.T) {
 	want := "Debugging runs this program with your permissions. Ayra IDE does not sandbox it. Run /tmp/a??b?"
 	require.Equal(t, want, got)
 }
+
+// "Outside g" is about where the program is, not about what the tab shows.
+func TestUnlistedBinaryIsNotOutside(t *testing.T) {
+	ts := newTestShell(t, nil)
+	ts.ctrl.OpenBinary(buildCFGBinary(t))
+	waitAnalysis(t, ts.ctrl)
+	entry := ts.ctrl.Snapshot().Analysis.Info.Entry
+	ts.shell.activeInspectorTab = inspectorTabDisasm
+	startBinary(t, ts, entry)
+	const unlisted = "g is not in the static listing"
+	require.NotContains(t, labels(&ts.router), unlisted)
+
+	ts.ctrl.CloseBinary()
+	ts.frame()
+	ts.frame()
+	require.Contains(t, labels(&ts.router), unlisted)
+	require.NotContains(t, labels(&ts.router), "Outside g")
+
+	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{RIP: 0x7f0000001000, LoadBiasKnown: true}})
+	waitStops(t, ts, 2)
+	require.Contains(t, labels(&ts.router), "Outside g")
+}
+
+// The listing has file addresses, and the program of a PIE runs elsewhere.
+func TestStaticActionsAddLoadBias(t *testing.T) {
+	const bias = 0x555555554000
+	ts := mainDisasm(t)
+	s := ts.shell
+	insns := ts.ctrl.Snapshot().Analysis.Listing.Insns
+	stop := debug.Snapshot{RIP: insns[0].Addr + bias, LoadBias: bias, LoadBiasKnown: true}
+	ts.dbg.startSnap = stop
+	ts.ctrl.DebugBinary(false)
+	ts.ctrl.DebugBinary(true)
+	waitStops(t, ts, 1)
+	require.Equal(t, fmt.Sprintf("0x%x", insns[0].Addr), markedAddr(t, ts))
+
+	ts.ctrl.SelectInsn(3)
+	ts.frame()
+	jumps := int32(0)
+	for name, tc := range map[string]struct {
+		row        int
+		run, setPC func()
+	}{
+		"row buttons": {2, s.staticRowFor(2).run.Click, s.staticRowFor(2).setPC.Click},
+		"commands":    {3, func() { ts.command(app.CmdRunToCursor) }, func() { ts.command(app.CmdSetNextInstruction) }},
+	} {
+		want := insns[tc.row].Addr + bias
+		stops := ts.ctrl.Snapshot().StopSeq
+		tc.setPC()
+		ts.frame()
+		jumps++
+		waitUntilTrue(t, name+": set next instruction", func() bool { return ts.dbg.setPCs.Load() == jumps })
+		assert.Equal(t, want, ts.dbg.setPC.Load(), "%s: set next instruction", name)
+		waitStops(t, ts, stops+1)
+		ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: stop})
+		waitStops(t, ts, stops+2)
+		ts.ctrl.SelectInsn(3)
+		ts.frame()
+
+		tc.run()
+		ts.frame()
+		waitUntilTrue(t, name+": run", func() bool { return ts.dbg.ranTo.Load() == want })
+		ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: stop})
+		waitStops(t, ts, stops+3)
+		ts.ctrl.SelectInsn(3)
+		ts.frame()
+	}
+}

@@ -153,7 +153,7 @@ While the session is paused:
 
 * an arrow marks the current instruction, and the listing and the [graph](#control-flow-graph) follow it, without adding to **Back** / **Forward**;
 * `|→` on a row sets the next instruction, and `→|` runs to the row;
-* outside the file (a shared library, the loader) the tab shows the live GDB window, headed `Outside <name>`. The listing returns with the program. It does the same if the file is rebuilt during the session and listed again, because the new listing does not describe the running program.
+* outside the file (a shared library, the loader) the tab shows the live GDB window, headed `Outside <name>`. The listing returns with the program. When you close the listing, open another file, or the file is rebuilt during the session and listed again, the tab shows the live window too, headed `<name> is not in the static listing`: that listing does not describe the running program.
 
 The first column of each row of an opened binary sets and clears a breakpoint (`●`), also while idle. Setting one needs a listing that starts on a known instruction boundary (not one marked `unverified alignment`). Breakpoints are kept when you move around the file and dropped when it changes. Your own builds use breakpoints in the source editor instead.
 

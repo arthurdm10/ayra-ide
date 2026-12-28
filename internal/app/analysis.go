@@ -56,6 +56,7 @@ type Analysis struct {
 type analysisTarget struct {
 	name, path string
 	syntax     string // used until the user chooses one
+	err        string // why the build after this one could not be copied here
 }
 
 type analysisKey struct {
@@ -231,7 +232,7 @@ func (c *Controller) showTargetLocked(t analysisTarget, opened bool) {
 	if c.an.view.Listing != nil {
 		seq++
 	}
-	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, Seq: seq, Selected: -1, NavSeq: c.an.view.NavSeq}
+	c.an.view = Analysis{Name: t.name, Path: t.path, Opened: opened, Seq: seq, Selected: -1, NavSeq: c.an.view.NavSeq, Err: t.err}
 	c.resetNavLocked()
 }
 
@@ -286,8 +287,10 @@ func copyToDir(dir, src string) (string, error) {
 // opened binary is shown.
 func (c *Controller) commitBuildAnalysisLocked(b *buildCopy, name string) {
 	if b.err != nil {
+		// The build before it stays listed, under this error.
+		c.an.build.err = printable(b.err.Error())
 		if !c.an.view.Opened {
-			c.an.view.Err = printable(b.err.Error())
+			c.an.view.Err = c.an.build.err
 		}
 		return
 	}
@@ -307,13 +310,18 @@ func (c *Controller) commitBuildAnalysisLocked(b *buildCopy, name string) {
 	c.loadAnalysisLocked()
 }
 
+// shownTargetLocked is the file the view is of.
+func (c *Controller) shownTargetLocked() analysisTarget {
+	if c.an.view.Opened {
+		return c.an.opened
+	}
+	return c.an.build
+}
+
 // loadAnalysisLocked loads the shown target in the background, replacing any
 // load under way.
 func (c *Controller) loadAnalysisLocked() {
-	t := c.an.build
-	if c.an.view.Opened {
-		t = c.an.opened
-	}
+	t := c.shownTargetLocked()
 	if c.an.cancel != nil {
 		c.an.cancel()
 	}
@@ -327,7 +335,7 @@ func (c *Controller) loadAnalysisLocked() {
 		Section: win.section, Start: win.start, HasStart: win.hasStart, StartAnchored: win.anchored,
 		MaxOutput: c.an.maxOutput,
 	}
-	c.an.view.Busy, c.an.view.Err = true, ""
+	c.an.view.Busy, c.an.view.Err = true, t.err
 
 	c.wg.Go(func() {
 		defer cancel()
@@ -388,7 +396,7 @@ func (c *Controller) showListingLocked(e analysisEntry, win analysisWindow) {
 		}
 		if !ok && nav.kind != navContinue && (!win.hasStart || win.start != nav.dest.addr) {
 			// The window ended before the address: start at the address itself.
-			c.an.win = analysisWindow{section: cmp.Or(win.section, nav.dest.section), start: nav.dest.addr, hasStart: true}
+			c.an.win = analysisWindow{section: cmp.Or(win.section, nav.dest.section), start: nav.dest.addr, hasStart: true, anchored: nav.kind == navFollow}
 			c.loadAnalysisLocked()
 			return
 		}
@@ -474,12 +482,22 @@ func (c *Controller) GotoInsn(i int) error {
 		if i < 0 || i >= len(l.Insns) {
 			return errors.New("no such instruction")
 		}
-		section := ""
-		if c.an.view.Info.Type == "REL" {
-			section = l.Sections[l.Insns[i].Section]
-		}
-		return c.gotoLocked(l.Insns[i].Addr, section, navJump)
+		c.jumpToInsnLocked(i)
+		return nil
 	})
+}
+
+// jumpToInsnLocked jumps to instruction i of the shown listing. Looking its
+// address up again could find another section's: names repeat in object files.
+func (c *Controller) jumpToInsnLocked(i int) {
+	in := c.an.view.Listing.Insns[i]
+	dest := navLoc{addr: in.Addr, win: c.an.shownWin}
+	if c.an.view.Info.Type == "REL" {
+		dest.section = c.an.view.Listing.Sections[in.Section]
+	}
+	nav := &pendingNav{dest: dest, from: c.hereLocked(), kind: navJump}
+	c.dropPendingLocked()
+	c.applyNavLocked(nav, i)
 }
 
 // SearchBinary searches the listing for query, as Disassembly.Search reads it,
@@ -595,7 +613,8 @@ func (c *Controller) gotoUserLocked(find func(*toolchain.Disassembly) int) error
 	}
 	switch {
 	case found >= 0:
-		return c.gotoLocked(l.Insns[found].Addr, "", navJump)
+		c.jumpToInsnLocked(found)
+		return nil
 	case c.an.view.Partial:
 		return errors.New("no direct reference found in the loaded part")
 	}

@@ -31,7 +31,7 @@ type stubDebugEngine struct {
 	syscallCatches, contSyscalls, contCalls                                 atomic.Int32
 	evalAddr                                                                atomic.Uint64 // address every EvalAddress resolves to
 	evalFail                                                                atomic.Bool   // EvalAddress reports an unknown symbol
-	ranTo                                                                   atomic.Uint64
+	ranTo, setPC                                                            atomic.Uint64
 	startSnap                                                               debug.Snapshot // the entry stop, when set before Start
 
 	mu          sync.Mutex
@@ -101,7 +101,8 @@ func (e *stubDebugEngine) WriteMemory(uint64, []byte) error {
 	e.writeMems.Add(1)
 	return nil
 }
-func (e *stubDebugEngine) SetNextInstruction(uint64) error {
+func (e *stubDebugEngine) SetNextInstruction(a uint64) error {
+	e.setPC.Store(a)
 	e.setPCs.Add(1)
 	e.stopped()
 	return nil

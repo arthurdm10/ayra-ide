@@ -937,3 +937,110 @@ func TestFollowEquRelocationInObject(t *testing.T) {
 	ctrl.FollowInsn(0)
 	require.Equal(t, "answer has no address in this object file", ctrl.Snapshot().StatusText)
 }
+
+// whileLoading runs start under the lock, so that no load it begins can finish
+// before it returns.
+func whileLoading(ctrl *Controller, start func()) {
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	start()
+}
+
+// The first press must change the syntax even before there is a listing to read
+// the current one from.
+func TestFirstSyntaxToggleWhileLoading(t *testing.T) {
+	t.Parallel()
+	bin := buildProgram(t, "p")
+	for name, tc := range map[string]struct{ first, next, want string }{
+		"first listing": {next: "intel", want: "att"},
+		"old listing":   {first: "intel", next: "att", want: "intel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := analysisController(t, nil)
+			ctrl.mu.Lock()
+			ctrl.an.build = analysisTarget{name: "p", path: bin, syntax: tc.next}
+			ctrl.an.view.Name, ctrl.an.view.Path, ctrl.an.view.Busy = "p", bin, true // as while it is read
+			if tc.first != "" {
+				ctrl.an.view.Listing = &toolchain.Disassembly{Syntax: tc.first}
+			}
+			ctrl.mu.Unlock()
+			toggleAndWait(t, ctrl, tc.want)
+		})
+	}
+}
+
+// The failure of a build's copy stays on screen until another build replaces it,
+// whatever happens to the listing of the build before it.
+func TestFailedBuildCopyKeepsError(t *testing.T) {
+	t.Parallel()
+	bin, dir := buildProgram(t, "p"), t.TempDir()
+	staged := func() *buildCopy {
+		path, err := copyToDir(dir, bin)
+		require.NoError(t, err)
+		return &buildCopy{path: path, syntax: "intel"}
+	}
+	failed := &buildCopy{err: fmt.Errorf("disk full")}
+	ctrl := analysisController(t, nil)
+	whileLoading(ctrl, func() {
+		ctrl.commitBuildAnalysisLocked(staged(), "p.s")
+		ctrl.commitBuildAnalysisLocked(failed, "p.s")
+	})
+	a := waitAnalysis(t, ctrl, "earlier build", listed)
+	require.Equal(t, "disk full", a.Err, "after the load under way")
+	require.Equal(t, "disk full", toggleAndWait(t, ctrl, "att").Err, "after another load")
+
+	whileLoading(ctrl, func() { ctrl.commitBuildAnalysisLocked(staged(), "p.s") })
+	require.Empty(t, waitAnalysis(t, ctrl, "new build", listed).Err)
+
+	openAndWait(t, ctrl, bin)
+	whileLoading(ctrl, func() { ctrl.commitBuildAnalysisLocked(failed, "p.s") })
+	require.Empty(t, ctrl.Snapshot().Analysis.Err, "shown over the opened binary")
+	ctrl.CloseBinary()
+	require.Equal(t, "disk full", waitAnalysis(t, ctrl, "build listing", listed).Err, "after closing the binary")
+}
+
+// What is navigated in the old listing while a new build loads leaves no trace.
+func TestNavigationDuringRebuildLeavesNoHistory(t *testing.T) {
+	t.Parallel()
+	const far = 0x4013e8
+	bin, dir := assemble(t, longProgram, true), t.TempDir()
+	for name, addr := range map[string]uint64{"inside the window": 0x40100a, "outside it": far} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := analysisController(t, nil)
+			commit := func() {
+				path, err := copyToDir(dir, bin)
+				require.NoError(t, err)
+				ctrl.commitBuildAnalysisLocked(&buildCopy{path: path, syntax: "intel"}, "p.s")
+			}
+			whileLoading(ctrl, func() { ctrl.an.maxOutput = 1200; commit() })
+			old := waitAnalysis(t, ctrl, "first build", listed)
+			require.NoError(t, ctrl.GotoBinary("0x401005"))
+			whileLoading(ctrl, func() {
+				commit()
+				assert.NoError(t, ctrl.gotoLocked(addr, "", navJump))
+			})
+			a := waitAnalysis(t, ctrl, "second build", func(a Analysis) bool { return a.Listing != old.Listing })
+			require.False(t, a.CanBack, "back")
+			require.False(t, a.CanForward, "forward")
+			require.Equal(t, uint64(0x401000), a.Listing.Insns[0].Addr, "window")
+		})
+	}
+}
+
+// Two sections of an object file may share a name.
+func TestGotoInsnInSectionsOfOneName(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	src := "_start:\n\tnop\n\tnop\n.section .text.f,\"axG\",@progbits,a,comdat\n\tnop\n\tret\n" +
+		".section .text.f,\"axG\",@progbits,b,comdat\n\tnop\n\tleave\n"
+	a := openAndWait(t, ctrl, assemble(t, src, false))
+	require.Equal(t, []string{".text", ".text.f", ".text.f"}, a.Listing.Sections)
+	i := slices.IndexFunc(a.Listing.Insns, func(in toolchain.Insn) bool { return in.Text == "leave" })
+	require.Positive(t, i)
+	require.NoError(t, ctrl.GotoInsn(i))
+	a = ctrl.Snapshot().Analysis
+	require.Equal(t, i, a.Selected, "%+v", a.Listing.Insns)
+	require.True(t, a.CanBack)
+}

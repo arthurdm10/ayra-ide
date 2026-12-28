@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -90,10 +91,10 @@ func (c *Controller) ToggleDisassemblyFlavor() {
 	static := c.debugState == DebugIdle || c.bin.session != nil
 	if static {
 		// A load under way already has the requested syntax.
-		if l := c.an.view.Listing; l != nil && (!c.an.view.Busy || c.analysisSyntax == "") {
+		if l := c.an.view.Listing; l != nil && !c.an.view.Busy {
 			cur = l.Syntax
-		} else if c.analysisSyntax != "" {
-			cur = c.analysisSyntax
+		} else {
+			cur = cmp.Or(c.analysisSyntax, c.shownTargetLocked().syntax, cur)
 		}
 	}
 	if cur == "" {
