@@ -107,6 +107,18 @@ func (s *Shell) updateCaretIntelligence() {
 	s.sigHelpActive = s.sigHelpFound
 }
 
+// sourceTokens returns TokenizeX86's tokens of text as the selected assembler
+// reads it. The last answer is kept, so that a caret move reuses what
+// rehighlight worked out, while a text or assembler that differs in any way is
+// read again.
+func (s *Shell) sourceTokens(text string) []lang.Token {
+	if text != s.tokensText || s.syntaxAsm != s.tokensAsm {
+		s.tokens = lang.TokenizeX86(text, string(s.syntaxAsm))
+		s.tokensText, s.tokensAsm = text, s.syntaxAsm
+	}
+	return s.tokens
+}
+
 // markOccurrences outlines the other places the selected text, the register
 // family or the word at the caret occurs. A fill would look like the selection.
 func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
@@ -131,7 +143,7 @@ func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
 				outline(at[0], at[1])
 			}
 		}
-	} else if fam, spans := lang.RegisterOccurrences(text, caretStart, string(s.syntaxAsm)); fam != "" {
+	} else if fam, spans := lang.RegisterOccurrences(text, s.sourceTokens(text), caretStart); fam != "" {
 		border = gvcolor.MakeColor(s.th.Palette.Register)
 		for _, sp := range spans {
 			outline(sp.Start, sp.End)

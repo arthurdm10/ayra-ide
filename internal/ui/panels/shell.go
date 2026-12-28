@@ -94,6 +94,9 @@ type Shell struct {
 	syntaxFlavor  lang.SyntaxFlavor
 	syntaxAsm     toolchain.Kind
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
+	tokens        []lang.Token     // of tokensText, as tokensAsm reads it
+	tokensText    string
+	tokensAsm     toolchain.Kind
 
 	// Language intelligence state (Milestone 5)
 	hoverActive        bool

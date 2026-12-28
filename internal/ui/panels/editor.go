@@ -153,7 +153,7 @@ func caretAfterRewrite(old, text []rune, caret int) int {
 
 func (s *Shell) rehighlight() {
 	s.syntaxTokens = s.syntaxTokens[:0]
-	for _, t := range lang.TokenizeX86(s.editor.Text(), string(s.syntaxAsm)) {
+	for _, t := range s.sourceTokens(s.editor.Text()) {
 		scope := uitheme.ScopeForToken(t.Kind)
 		if scope == "" {
 			continue
