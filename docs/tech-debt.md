@@ -130,15 +130,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Annotations share GDB's breakpoints
 
 - **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
-- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that. GDB names one breakpoint per stop; the other `ASSERT`s there are found by the addresses GDB bound them to (`Snapshot.BreakpointsHere`). At the first stop, where GDB hits nothing, the annotations are sent before it is published and `Engine.BreakpointsAt` gives the `ASSERT`s to check.
-- **Ceiling:** A `LOG` on the instruction where the session first stops is not printed (in a libc build GDB may print one at `main`). A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
-- **Upgrade path:** format a first-stop `LOG` in the controller where GDB cannot have printed it.
+- **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that. GDB names one breakpoint per stop; the other `ASSERT`s there are found by the addresses GDB bound them to (`Snapshot.BreakpointsHere`). At the first stop, where GDB hits nothing, the annotations are sent before it is published and `Engine.BreakpointsAt` gives the `ASSERT`s to check. `LOG`s also go in with the launch. In a libc build GDB prints one at `main`; otherwise GDB prints nothing on the first instruction, so `printFirstLogs` formats it.
+- **Ceiling:** A `LOG` that GDB refuses is reported twice, by the launch warning and by the `[annotation]` line. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
+- **Upgrade path:** drop the launch warning for annotation breakpoints.
 
 ## Some included files are not scanned for annotations
 
-- **Where:** `internal/lang/annotations.go` (`IncludedSources`), `internal/app/listing.go` (`readIncludes`).
-- **What was done:** the files the built file includes are looked up and read on disk, in the folders a build searches, `-I` folders of `extra_asm_flags` included.
-- **Ceiling:** an include by absolute path or with a name built by a macro is not followed, and text past 16 MiB in total is not scanned; neither is reported. Includes in a false conditional block are scanned. A file in a `-I` folder that has the name of a bundled `io64` file is scanned although the build uses the bundled one. Files are read just after the build, so one saved in between is read in its new state.
+- **Where:** `internal/app/annotations.go` (`includedSources`).
+- **What was done:** the files the built file includes are looked up and read on disk, in the folders a build searches, absolute paths included. Include names that cannot be read, unreadable files and text past 16 MiB are named in the Console.
+- **Ceiling:** a file named by a macro or with a `\` escape is reported, not scanned. Includes in a false conditional block are scanned. Files are read just after the build, so one saved in between is read in its new state.
 - **Upgrade path:** take the list of files from the program's line table.
 
 ## Format Document keeps parts of joined lines as written

@@ -189,6 +189,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.
+- Includes that cannot be scanned for annotations are named in the Console instead of being skipped silently.
+- A `LOG` on the instruction where a debug session first stops is printed, once.
 - Control-flow graphs no longer show `exits the program` when a jump from outside the graph or a taken address can enter between the system call number and the system call. Blocks now split at those places.
 - `bt`, `cmov`, `movd`, `movq` and `rep stos` no longer make a control-flow graph forget the system call number.
 - Machine-code bytes no longer touch the line numbers, and line numbers no longer run into the next column after a larger editor font.
