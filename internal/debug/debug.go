@@ -201,9 +201,10 @@ type SyscallEvent struct {
 }
 
 // CrashInfo explains a fatal signal stop using $_siginfo, /proc/<pid>/maps,
-// and the faulting disassembled instruction. A replay session uses neither of
-// the first two (reading $_siginfo there disables reverse execution), so Code
-// and FaultAddr are 0.
+// and the faulting disassembled instruction. A replay session must not read
+// $_siginfo (that disables reverse execution), so it derives Code and FaultAddr
+// from the instruction and registers, and leaves them 0 when those do not
+// settle them.
 type CrashInfo struct {
 	Signal    string
 	Code      int

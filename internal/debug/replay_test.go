@@ -191,3 +191,21 @@ func TestEvalConsoleAppliesReplayRefusals(t *testing.T) {
 	require.ErrorIs(t, e.EvalConsole("print $_siginfo"), errReplaySiginfo)
 	require.ErrorIs(t, e.EvalConsole("stepi"), ErrReplayEnd)
 }
+
+func TestReplayFaultAddressWithoutALiveStop(t *testing.T) {
+	maps := []ProcMap{{Start: 0x401000, End: 0x402000, Perms: "r-xp"}}
+	stop := func(rip uint64, code ...byte) *Snapshot {
+		return &Snapshot{Signal: "SIGSEGV", RIP: rip, VMMap: maps, Disasm: []DisasmLine{{Address: rip, Bytes: code}}}
+	}
+	// Whether $rip can hold such an address depends on the CPU.
+	code, addr, ok := faultAddress(stop(1 << 63))
+	assert.True(t, ok)
+	assert.Equal(t, siKernel, code)
+	assert.Zero(t, addr, "a non-canonical address has no si_addr")
+	// mov al, [0x10], and vmovups xmm0, [0x10], which x86asm is not trusted with.
+	_, addr, ok = faultAddress(stop(0x401000, 0x8a, 0x04, 0x25, 0x10, 0, 0, 0))
+	assert.True(t, ok)
+	assert.Equal(t, uint64(0x10), addr)
+	_, _, ok = faultAddress(stop(0x401000, 0xc5, 0xf8, 0x10, 0x04, 0x25, 0x10, 0, 0, 0))
+	assert.False(t, ok, "VEX")
+}

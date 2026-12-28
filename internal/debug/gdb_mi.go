@@ -2069,7 +2069,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	}
 	snap.Record = s.currentRecordStatus()
 	if isFatalSignal(snap.Signal) && s.replay {
-		snap.Crash = replayCrash(snap.Signal, currentInsn) // never $_siginfo here
+		snap.Crash = replayCrash(&snap) // never $_siginfo here
 	} else if isFatalSignal(snap.Signal) {
 		var siCode int
 		if cRec, cErr := s.conn.command(ctx, `-data-evaluate-expression "(int)$_siginfo.si_code"`); cErr == nil {

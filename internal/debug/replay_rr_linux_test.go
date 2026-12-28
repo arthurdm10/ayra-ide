@@ -408,9 +408,9 @@ func TestRRReplayCrash(t *testing.T) {
 	require.Equal(t, line, fault.Line, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
 	require.NotNil(t, fault.Crash, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
 	require.False(t, fault.Record.AtHistoryEnd, "fault stop = %q line %d crash %v record %+v", fault.Signal, fault.Line, fault.Crash, fault.Record)
-	require.Zero(t, fault.Crash.FaultAddr)
-	require.Equal(t, 0, fault.Crash.Code)
-	require.Contains(t, fault.Crash.Summary, "does not report the fault address")
+	require.Equal(t, uint64(0x10), fault.Crash.FaultAddr)
+	require.Equal(t, segvMapErr, fault.Crash.Code)
+	require.Equal(t, "Null pointer dereference at 0x10", fault.Crash.Summary)
 	// Ruling 14: the first reverse step answers with the same fault.
 	snap := rrDo(t, ch, eng.ReverseStepInstruction)
 	require.Equal(t, fault.RIP, snap.RIP, "first reverse step")
