@@ -40,6 +40,19 @@ func TestBuildPromptPausedATT(t *testing.T) {
 	assert.NotContains(t, p, "not paused")
 }
 
+func TestBuildPromptReferenceLine(t *testing.T) {
+	p := BuildPrompt(Grounding{Assembler: "gas", Syntax: lang.SyntaxATT, File: "a.s", FirstLine: 1, Source: "addq $1, %rax\nhlt"})
+	assert.Contains(t, p, "\n- ADD: Adds source to destination and stores the sum in destination. Forms: addq imm32, r/m64 | addq imm8, r/m64 | addq r/m64, r64 | addq r64, r/m64. Flags: OF, SF, ZF, AF, PF, CF modified.\n")
+	assert.Contains(t, p, " Requires: UNUSUAL.")
+}
+
+func TestBuildPromptOutfencesSource(t *testing.T) {
+	for src, fence := range map[string]string{"nop ; ``": "```", "nop ; ```": "````", "nop ; `````": "``````"} {
+		p := BuildPrompt(Grounding{Assembler: "nasm", File: "a.asm", FirstLine: 1, Source: src})
+		assert.Contains(t, p, "\n\n"+fence+"asm\n"+src+"\n"+fence+"\n\n")
+	}
+}
+
 func TestBuildPromptNoReference(t *testing.T) {
 	p := BuildPrompt(Grounding{Assembler: "nasm", File: "d.asm", FirstLine: 1, Source: "msg: db 'hi'"})
 	assert.NotContains(t, p, "Instruction reference")

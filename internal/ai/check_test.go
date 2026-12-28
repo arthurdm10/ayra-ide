@@ -26,12 +26,27 @@ func TestUnverifiedMnemonics(t *testing.T) {
 		{"unterminated fence", "```asm\nfakeop rax", []string{"fakeop"}},
 		{"triple backticks inline", "```fakeop```\nthen words here", []string{"fakeop"}},
 		{"document order", "`one`\n```\ntwo\n```\n`three`", []string{"one", "two", "three"}},
+		{"two spaces", "`x  = y`", nil},
+		{"after a prefix", "`rep fakeop`", []string{"fakeop"}},
+		{"prefixed real", "`rep movsb`", nil},
+		{"flags", "`cf`, `PF`, `af`, `zf`, `sf`, `tf`, `if`, `df`, `of`, `rflags`, `EFLAGS`", nil},
 		{"empty", "", nil},
 	} {
 		for _, assembler := range []string{"gas", "nasm"} {
 			assert.Equal(t, tc.want, UnverifiedMnemonics(tc.answer, source, assembler), "%s, %s", tc.name, assembler)
 		}
 	}
+}
+
+// lock itself is left unasserted: whether it is known is up to internal/lang.
+func TestUnverifiedMnemonicsAfterLock(t *testing.T) {
+	assert.Contains(t, UnverifiedMnemonics("`lock fooop`", "", "gas"), "fooop")
+}
+
+func TestUnverifiedMnemonicsSourceWords(t *testing.T) {
+	const source = "Counter: dq 0"
+	assert.Nil(t, UnverifiedMnemonics("`COUNTER`", source, "nasm"))
+	assert.Equal(t, []string{"count"}, UnverifiedMnemonics("`count`", source, "nasm"), "part of a word is not the word")
 }
 
 func TestUnverifiedMnemonicsCap(t *testing.T) {

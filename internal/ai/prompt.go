@@ -58,10 +58,16 @@ func BuildPrompt(g Grounding) string {
 		lines = fmt.Sprintf("lines %d-%d", g.FirstLine, g.FirstLine+n)
 	}
 
+	// Longer than any backtick run in the source, so it cannot close early.
+	fence := "```"
+	for strings.Contains(g.Source, fence) {
+		fence += "`"
+	}
+
 	parts := []string{
 		fmt.Sprintf("Assembler: %s, %s", assembler, syntax),
 		fmt.Sprintf("File: %s, %s", g.File, lines),
-		"```asm\n" + g.Source + "\n```",
+		fence + "asm\n" + g.Source + "\n" + fence,
 	}
 	if refs := promptReference(g); refs != "" {
 		parts = append(parts, "Instruction reference (from the IDE's instruction table; treat it as ground truth):\n"+refs)
