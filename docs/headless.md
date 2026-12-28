@@ -124,7 +124,7 @@ A listing stops after 32 MiB of `objdump` output (about 500,000 instructions). I
  "insns": [{"addr": 4198418, "section": ".text", "bytes": "e8 00 00 00 00", "text": "call   401017 <f>", "target": 4198423, "symbol": "f"}]}
 ```
 
-`path` is `FILE` as given. Each instruction has `addr`, `section`, `bytes` and `text`, and when they apply `label` (the symbol at `addr`), `target` (where a direct jump or call goes), `ref` (the address `objdump` notes for a memory operand) and `symbol` (the name `objdump` or a relocation gives the operand). In an object file every section starts at address 0, and a relocated operand has no `target` or `ref`.
+`path` is `FILE` as given. Each instruction has `addr`, `section`, `bytes` and `text`, and when they apply `label` (the symbol at `addr`), `target` (where a direct jump or call goes), `ref` (the address `objdump` notes for a memory operand) and `symbol` (the name `objdump` or a relocation gives the operand). In an object file every section starts at address 0, and a relocated operand has no `target` or `ref`. Its `symbol` may carry an offset, as in `.data+0x8`; of an instruction with two relocations, it is the first one's, and only the text format shows both.
 
 ## `--doctor`
 

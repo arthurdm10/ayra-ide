@@ -123,7 +123,7 @@ A part that starts at a typed address with no symbol there is marked `unverified
 * data placed in a code section (strings, jump tables, constants) is shown as instructions, often nonsensical ones, and the decoding can stay misaligned for a few instructions after it;
 * code that jumps into the middle of an instruction is shown as the outer instruction only;
 * in a stripped file there are few or no labels, and addresses may be named after the nearest dynamic symbol, which says nothing about the code there;
-* in an object file (`.o`) every section starts at address 0, and call targets are not filled in yet: the symbol column names them.
+* in an object file (`.o`) every section starts at address 0, and call targets are not filled in yet: the symbol column names them, as a symbol or as a section and an offset (`.data+0x8`).
 
 ## Debug Binary
 

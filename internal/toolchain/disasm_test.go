@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"debug/elf"
 	"fmt"
 	"io"
 	"runtime"
@@ -18,7 +19,7 @@ func allSymbols(string, uint64) bool { return true }
 
 func parseString(t *testing.T, s string, isSymbol func(string, uint64) bool) ([]string, []Insn) {
 	t.Helper()
-	sections, insns, truncated, err := parseObjdump(strings.NewReader(s), 1<<20, isSymbol)
+	sections, insns, truncated, err := parseObjdump(strings.NewReader(s), 1<<20, elf.EM_X86_64, isSymbol)
 	require.NoError(t, err, "parseObjdump: truncated=%v err=%v", truncated, err)
 	require.False(t, truncated, "parseObjdump: truncated=%v err=%v", truncated, err)
 	return sections, insns
@@ -62,6 +63,64 @@ func TestParseObjdump(t *testing.T) {
 	}
 }
 
+// The lines are recorded from binutils-multiarch 2.44 (Debian trixie), except
+// the ";" one, which is how older versions mark an ARM comment.
+func TestParseObjdumpMachines(t *testing.T) {
+	type want struct {
+		text, symbol string
+		ref          uint64
+		hasRef       bool
+	}
+	for _, tt := range []struct {
+		machine elf.Machine
+		line    string
+		want    want
+	}{
+		{elf.EM_AARCH64, "   0:\ta9be7bfd \tstp\tx29, x30, [sp, #-32]!", want{text: "stp x29, x30, [sp, #-32]!"}},
+		{elf.EM_AARCH64, "   0:\t528468a0 \tmov\tw0, #0x2345                \t// #9029", want{text: "mov w0, #0x2345"}},
+		{elf.EM_AARCH64, "   4:\t54000002 \tb.cs\t0 <_start>  // b.hs, b.nlast", want{text: "b.cs 0 <_start>", symbol: "_start"}},
+		{elf.EM_AARCH64, "   c:\t90000008 \tadrp\tx8, 0 <g>\tc: R_AARCH64_ADR_GOT_PAGE\tg", want{text: "adrp x8, 0 <g>", symbol: "g"}},
+		{elf.EM_ARM, "   2017c:\te59f1018 \tldr\tr1, [pc, #24]\t@ 2019c <g+0x20>", want{"ldr r1, [pc, #24]", "g+0x20", 0x2019c, true}},
+		{elf.EM_ARM, "   2017c:\te59f1018 \tldr\tr1, [pc, #24]\t; 2019c <g+0x20>", want{"ldr r1, [pc, #24]", "g+0x20", 0x2019c, true}},
+		{elf.EM_ARM, "   0:\t4800      \tldr\tr0, [pc, #0]\t@ (4 <lit>)", want{"ldr r0, [pc, #0]", "lit", 4, true}},
+		{elf.EM_ARM, "   2018c:\te3021345 \tmovw\tr1, #9029\t@ 0x2345", want{text: "movw r1, #9029"}},
+		{elf.EM_RISCV, "   1121c:\tfe058593          \taddi\ta1,a1,-32 # 101f4 <t>", want{"addi a1,a1,-32", "t", 0x101f4, true}},
+		{elf.EM_RISCV, "   8:\t00008502          \tjr\ta0", want{text: "jr a0"}},
+		{elf.EM_PPC64, "    10010240:\t02 00 4c 3c \taddis   r2,r12,2", want{text: "addis   r2,r12,2"}},
+		{elf.EM_S390, "   a:\tc4 18 00 00 00 00 \tlgrl\t%r1,a <f+0xa>\tc: R_390_GOTENT\tg+0x2", want{text: "lgrl %r1,a <f+0xa>", symbol: "g"}},
+	} {
+		_, insns, _, err := parseObjdump(strings.NewReader(objHead+tt.line+"\n"), 1<<20, tt.machine, allSymbols)
+		require.NoError(t, err)
+		if !assert.Len(t, insns, 1, "%q", tt.line) {
+			continue
+		}
+		in := insns[0]
+		assert.Equal(t, tt.want, want{in.Text, in.Symbol, in.Ref, in.HasRef}, "%v %q", tt.machine, tt.line)
+		assert.False(t, in.HasTarget, "%v %q", tt.machine, tt.line)
+	}
+}
+
+func TestParseObjdumpRelocations(t *testing.T) {
+	const two = "   e:\tc7 05 00 00 00 00 00 00 00 00 \tmovl   $0x0,0x0(%rip)        # 18 <_start+0x18>\t10: R_X86_64_PC32\t"
+	for name, tt := range map[string]struct{ lines, symbol, symbol2, note string }{
+		"both":            {two + ".bss-0x4\n\t14: R_X86_64_32\t.data+0x8\n", ".bss+0x4", ".data+0x8", "<.bss+0x4> <.data+0x8>"},
+		"nothing":         {two + "z-0x8\n\t14: R_X86_64_NONE\t*ABS*\n", "z", "", "<z>"},
+		"third":           {two + "z-0x8\n\t14: R_X86_64_32\ta\n\t14: R_X86_64_32\tb\n", "z", "a", "<z> <a>"},
+		"other line":      {two + "z-0x8\n\t99: R_X86_64_32\ta\n", "z", "", "<z>"},
+		"before":          {two + "z-0x9\n", "z-0x1", "", "<z-0x1>"},
+		"huge addend":     {two + "z+0xffffffffffffffffff\n", "z+0x8", "", "<z+0x8>"},
+		"offset overflow": {two + "z+0x7fffffffffffffff\n", "z-0x7ffffffffffffff9", "", "<z-0x7ffffffffffffff9>"},
+	} {
+		_, insns := parseString(t, objHead+tt.lines, allSymbols)
+		if assert.Len(t, insns, 1, name) {
+			assert.Equal(t, []string{tt.symbol, tt.symbol2, tt.note}, []string{insns[0].Symbol, insns[0].Symbol2, insns[0].SymbolNote()}, name)
+		}
+	}
+	// Without an instruction to belong to, it is ignored.
+	_, insns := parseString(t, objHead+"\t14: R_X86_64_32\ta\n", allSymbols)
+	assert.Empty(t, insns)
+}
+
 func TestParseObjdumpLabelsAndSections(t *testing.T) {
 	sections, insns := parseString(t, objHead+
 		"  401000:\t90\tnop\n  401001:\t90\tnop\n"+
@@ -100,12 +159,12 @@ func TestParseObjdumpLimit(t *testing.T) {
 		}
 		fmt.Fprintf(&b, "  %x:\t90                   \tnop\n", 0x401000+i)
 	}
-	_, insns, truncated, err := parseObjdump(strings.NewReader(b.String()), int64(limit), allSymbols)
+	_, insns, truncated, err := parseObjdump(strings.NewReader(b.String()), int64(limit), elf.EM_X86_64, allSymbols)
 	require.NoError(t, err, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
 	require.True(t, truncated, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
 	require.Len(t, insns, 50, "len=%d truncated=%v err=%v, want 50 true nil", len(insns), truncated, err)
 	// A limit equal to the input size cuts nothing.
-	_, insns, truncated, err = parseObjdump(strings.NewReader(b.String()), int64(b.Len()), allSymbols)
+	_, insns, truncated, err = parseObjdump(strings.NewReader(b.String()), int64(b.Len()), elf.EM_X86_64, allSymbols)
 	require.NoError(t, err, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
 	require.False(t, truncated, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
 	require.Len(t, insns, 100, "len=%d truncated=%v err=%v, want 100 false nil", len(insns), truncated, err)
@@ -174,7 +233,7 @@ func TestDisassemblyHeapBudget(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	src := io.MultiReader(strings.NewReader(objHead), &repeatLines{addr: 0x401000})
-	sections, insns, truncated, err := parseObjdump(src, 32<<20, allSymbols)
+	sections, insns, truncated, err := parseObjdump(src, 32<<20, elf.EM_X86_64, allSymbols)
 	// Disassemble also indexes the references, one per instruction here.
 	d := &Disassembly{Sections: sections, Insns: insns}
 	d.buildXrefs(false)

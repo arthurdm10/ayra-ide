@@ -761,16 +761,23 @@ func (c *Controller) FollowInsn(i int) {
 	case in.HasRef:
 		err = c.gotoLocked(in.Ref, section, navJump)
 	case in.Symbol != "":
-		addr, sec, lookupErr := resolveExpr(info, in.Symbol)
-		if s := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == in.Symbol }); lookupErr != nil && s >= 0 {
-			addr, sec, lookupErr = info.Sections[s].Addr, in.Symbol, nil
+		name, off := in.Symbol, int64(0)
+		// "msg+0x8" of a relocation, unless a symbol is really called that.
+		if _, whole := info.Lookup(name); !whole {
+			if i := strings.LastIndexAny(name, "+-"); i > 0 {
+				if n, parseErr := strconv.ParseInt(name[i:], 0, 64); parseErr == nil {
+					name, off = name[:i], n
+				}
+			}
 		}
-		if _, defined := info.Lookup(in.Symbol); lookupErr != nil && !defined {
-			err = fmt.Errorf("%s is not defined in this file", in.Symbol)
-		} else if lookupErr != nil {
-			err = lookupErr
+		if s, defined := info.Lookup(name); defined {
+			if err = checkPlaced(info, s); err == nil {
+				err = c.gotoLocked(s.Addr+uint64(off), s.Section, navJump)
+			}
+		} else if i := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == name }); i >= 0 {
+			err = c.gotoLocked(info.Sections[i].Addr+uint64(off), name, navJump)
 		} else {
-			err = c.gotoLocked(addr, sec, navJump)
+			err = fmt.Errorf("%s is not defined in this file", name)
 		}
 	default:
 		err = errors.New("nothing to follow on this instruction")

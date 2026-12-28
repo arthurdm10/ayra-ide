@@ -142,6 +142,17 @@ func TestDisassembleObject(t *testing.T) {
 	assert.Len(t, one.Insns, 1, "section .text2")
 }
 
+// as names a local label by its section and an addend.
+func TestDisassembleObjectOffsets(t *testing.T) {
+	d := disasm(t, buildObject(t, ".data\n.zero 8\nbuf: .quad 1\n.bss\n.zero 4\nz: .zero 8\n.text\n"+
+		"mov buf(%rip),%rax\nmovl $buf,z(%rip)\ncall g\nmov $buf,%rcx\nmov ext@GOTPCREL(%rip),%rax\n.section .text2,\"ax\"\nnop\ng: ret\n"), DisasmOptions{})
+	var got [][2]string
+	for _, in := range d.Insns[:5] {
+		got = append(got, [2]string{in.Symbol, in.Symbol2})
+	}
+	assert.Equal(t, [][2]string{{".data+0x8"}, {".bss+0x4", ".data+0x8"}, {".text2+0x1"}, {".data+0x8"}, {"ext"}}, got)
+}
+
 func TestDisassembleStart(t *testing.T) {
 	exe := buildExe(t, disasmSrc)
 	all := disasm(t, exe, DisasmOptions{})
