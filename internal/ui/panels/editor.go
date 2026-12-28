@@ -252,6 +252,7 @@ func (s *Shell) layoutEditorText(gtx layout.Context) layout.Dimensions {
 		call = rec.Stop()
 	}
 	call.Add(gtx.Ops)
+	s.holdTab = true // until the input queued at this text is applied
 	return dims
 }
 

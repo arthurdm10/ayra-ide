@@ -83,14 +83,17 @@ type Shell struct {
 	loadedTextVersion uint64
 	lastRewrite       rewrite
 	loadedTabID       string
-	diagVersion       uint64
-	revealSeq         uint64
-	followed          pausedLine
-	tutorialPtr       *app.TutorialState
-	tutorialDocID     string
-	syntaxFlavor      lang.SyntaxFlavor
-	syntaxAsm         toolchain.Kind
-	syntaxTokens      []gvsyntax.Token // the highlighting; the editor keeps its own copy
+	// holdTab keeps the painted tab in the editor, so that the input queued at
+	// it is not applied to a tab that was switched to since.
+	holdTab       bool
+	diagVersion   uint64
+	revealSeq     uint64
+	followed      pausedLine
+	tutorialPtr   *app.TutorialState
+	tutorialDocID string
+	syntaxFlavor  lang.SyntaxFlavor
+	syntaxAsm     toolchain.Kind
+	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
 
 	// Language intelligence state (Milestone 5)
 	completion         *completion.DefaultCompletion
@@ -486,6 +489,13 @@ func (s *Shell) SetSettingsOpen(v bool) {
 // theme/font snapshots whenever configuration or discovered system fonts change.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	snap, _ := s.refreshState()
+	// A tab switched since the last paint is not loaded yet. Its text may also
+	// have been replaced meanwhile, and must not be overwritten by the editor's.
+	stale := false
+	if snap.ActiveTabID != s.loadedTabID {
+		text, open := s.ctrl.TabContent(s.loadedTabID)
+		stale = open && gvcode.StripLineEnding(text) != s.editor.Text()
+	}
 	if snap.Analysis.Listing == nil { // nothing left of a closed binary
 		s.staticFile, s.gotoErr = "", ""
 	}
@@ -511,7 +521,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	// Drain editor edits BEFORE shortcuts and clicks so same-frame typing plus
 	// Ctrl+S / Ctrl+N / Ctrl+W / Save / Run / Debug flushes to the loaded tab
 	// before saving, building, or switching tabs. Edits name loadedTabID: a
-	// debugger stop may have switched the active tab since refreshState.
+	// debugger stop may have switched the active tab since the last paint.
 	if !wasModalOpen {
 		edChanged := false
 		for {
@@ -522,7 +532,11 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 			switch e := evt.(type) {
 			case gvcode.ChangeEvent:
 				text := s.editor.Text()
-				s.ctrl.UpdateTabContent(s.loadedTabID, text)
+				if stale {
+					s.ctrl.AppendLog("[ui] keys typed in " + s.loadedTabID + " were not applied: its text was replaced")
+				} else {
+					s.ctrl.UpdateTabContent(s.loadedTabID, text)
+				}
 				s.restoreCaret(text)
 				s.refreshSyntaxFlavor(snap.Assembler)
 				s.rehighlight()
@@ -537,7 +551,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		if edChanged {
 			snap, _ = s.refreshState()
 			s.bpGutter.SetActiveLine(snap.ActiveLine)
-			s.followed.line1 = snap.ActiveLine // an edit moved it, not the debugger: do not scroll
+			if snap.ActiveTabID == s.loadedTabID {
+				s.followed.line1 = snap.ActiveLine // an edit moved it, not the debugger: do not scroll
+			}
 		}
 	}
 
@@ -602,6 +618,12 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		snap, _ = s.refreshState()
 		s.bpGutter.SetActiveLine(snap.ActiveLine)
 	}
+	// The queued input is applied: the new tab can be loaded and painted.
+	s.holdTab = false
+	if snap.ActiveTabID != s.loadedTabID {
+		snap, _ = s.refreshState()
+		s.bpGutter.SetActiveLine(snap.ActiveLine)
+	}
 
 	// A zoom or Settings change above may have installed a new scale.
 	gtx.Metric = uitheme.ScaleMetric(baseMetric, s.th.UIScale)
@@ -616,6 +638,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		if s.focusEditor && !s.modalOpen(snap) {
 			gtx.Execute(op.InvalidateCmd{}) // the next frame moves the focus
+		}
+		if s.holdTab && snap.ActiveTabID != s.loadedTabID {
+			gtx.Execute(op.InvalidateCmd{}) // the next frame loads the new tab
 		}
 		if s.explorerPromptOpen() && !modalOpen {
 			gtx.Execute(op.InvalidateCmd{}) // the next frame shows the dialog
@@ -761,6 +786,9 @@ func (s *Shell) applyDiagnostics(snap app.StateSnapshot) {
 }
 
 func (s *Shell) syncDocument(snap app.StateSnapshot) bool {
+	if s.holdTab && snap.ActiveTabID != s.loadedTabID {
+		return false
+	}
 	if snap.DocVersion != s.loadedDocVersion || snap.ActiveTabID != s.loadedTabID {
 		s.saveFolds()
 		s.editor.SetText(snap.ActiveContent)
@@ -924,11 +952,23 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 			s.dispatchHook(id)
 			continue
 		}
-		if ok && s.dispatch(gtx, id, snap) {
+		if ok && s.runQueued(gtx, id, snap) {
 			// The next key is meant for the tab this one may have brought up.
 			snap, _ = s.refreshState()
 			changed = true
 		}
+	}
+	return changed
+}
+
+// runQueued dispatches a command the user gave. One that switches tabs itself
+// lets the next refresh load the tab it brought up, for the keys that follow.
+func (s *Shell) runQueued(gtx layout.Context, id app.CommandID, snap app.StateSnapshot) bool {
+	front := s.ctrl.Snapshot().ActiveTabID
+	changed := s.dispatch(gtx, id, snap)
+	// Stepping or closing from the held tab can leave the active tab as it was.
+	if id == app.CmdTabNext || id == app.CmdTabPrev || id == app.CmdTabClose || s.ctrl.Snapshot().ActiveTabID != front {
+		s.holdTab = false
 	}
 	return changed
 }
@@ -1357,7 +1397,7 @@ func (s *Shell) runPaletteCommand(gtx layout.Context, id app.CommandID) {
 	s.pressedTag = nil
 	gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 	if id != app.CmdPalette {
-		s.dispatch(gtx, id, s.ctrl.Snapshot())
+		s.runQueued(gtx, id, s.ctrl.Snapshot())
 	}
 	gtx.Execute(op.InvalidateCmd{})
 }

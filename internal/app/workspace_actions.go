@@ -853,6 +853,15 @@ func (c *Controller) UpdateTabContent(id, content string) {
 	}
 }
 
+// TabContent returns the text of open tab id, which need not be the active one;
+// ok is false once the tab is closed.
+func (c *Controller) TabContent(id string) (content string, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, ok := c.ws.DocumentByID(id)
+	return doc.Content, ok
+}
+
 // SetFolds records what the editor has folded in tab id, for when the tab is
 // shown again and for the next session. The session file is written with the
 // next change of tabs or when the controller closes, not on every fold. The

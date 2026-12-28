@@ -161,6 +161,7 @@ func TestPredictionInputCountsAsExplorerFocus(t *testing.T) {
 		return a != nil && a.Title == "Registers and arithmetic"
 	})
 	ts.ctrl.LessonGoto(1)
+	ts.frame() // a tab the lesson opened during a frame is loaded by the next one
 	ts.startDebugSession()
 	explorePath := filepath.Join(ts.ctrl.Snapshot().WorkspaceRoot, "explore.s")
 	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "breakpoint-hit", File: explorePath, Line: 8, RIP: 0x401008}})
