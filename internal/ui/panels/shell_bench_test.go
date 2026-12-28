@@ -61,7 +61,7 @@ var frameScenarios = []frameScenario{
 			return ts
 		},
 		atRest: true,
-		budget: 889,
+		budget: 878,
 	},
 	{
 		name: "editor-typing",
@@ -85,7 +85,7 @@ var frameScenarios = []frameScenario{
 			ts.router.Queue(key.EditEvent{Range: key.Range{Start: at, End: at + 1}, Text: text})
 		},
 		headlessOnly: true,
-		budget:       385_471,
+		budget:       165_268,
 	},
 	{
 		name: "debug-stopped",
@@ -252,6 +252,28 @@ func BenchmarkShellFrame(b *testing.B) {
 				frame()
 			}
 		})
+	}
+}
+
+// BenchmarkCaretMove times a frame that moves the caret one character, with the
+// caret on a word or a register that nearly every line uses.
+func BenchmarkCaretMove(b *testing.B) {
+	for _, lines := range []int{5_000, 50_000} {
+		for _, on := range []string{"mov", "rax"} {
+			b.Run(fmt.Sprintf("%s-%d", on, lines), func(b *testing.B) {
+				ts := newTestShell(b, nil)
+				text := largeSource(lines)
+				ts.shell.editor.SetText(text)
+				ts.ctrl.UpdateTabContent(ts.shell.loadedTabID, text)
+				ts.settle()
+				ts.moveCaretInto(on)
+				keys := []key.Name{key.NameRightArrow, key.NameLeftArrow}
+				b.ReportAllocs()
+				for i := 0; b.Loop(); i++ {
+					ts.press(keys[i%2], 0)
+				}
+			})
+		}
 	}
 }
 

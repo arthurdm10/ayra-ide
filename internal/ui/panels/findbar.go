@@ -143,7 +143,7 @@ func (f *FindBar) Refresh(text string) {
 }
 
 // Decorations outlines every match and underlines the active one. It fills
-// neither, because gvcode paints a decoration's background over the text.
+// neither: a fill would look like the selection.
 func (f *FindBar) Decorations(p config.Palette) []decoration.Decoration {
 	if !f.open || len(f.matches) == 0 {
 		return nil

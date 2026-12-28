@@ -517,8 +517,8 @@ func (ts *testShell) moveCaretInto(at string) {
 	ts.press(key.NameRightArrow, 0)
 }
 
-// gvcode paints a decoration's background over the text, so a fill would hide
-// the very words it points at.
+// A fill would look like the selection. gvcode's own highlights are fills, so
+// they must stay off.
 func TestOccurrencesAreOutlined(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
@@ -526,7 +526,7 @@ func TestOccurrencesAreOutlined(t *testing.T) {
 		t.Helper()
 		marks := editorMarks(s)
 		for _, d := range marks {
-			assert.Nil(t, d.Background, "%s: %v fills %d-%d over the text", what, d.Source, d.Start, d.End)
+			assert.Nil(t, d.Background, "%s: %v fills %d-%d", what, d.Source, d.Start, d.End)
 			assert.NotNil(t, d.Border, "%s: %v does not outline %d-%d", what, d.Source, d.Start, d.End)
 		}
 		assert.Len(t, marks, want, "%s: %d marks, want %d", what, len(marks), want)
