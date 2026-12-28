@@ -174,7 +174,7 @@ func TestBeginnerMistakes(t *testing.T) {
 			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    syscall\n    pop rcx\n    mov rax, rcx\n    jmp _start\n",
 		},
 		{
-			name:  "label between syscall and read",
+			name:  "label between a syscall of unknown number and read",
 			docID: "main.s",
 			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    syscall\nnext:\n    mov rax, rcx\n    jmp _start\n",
 		},
@@ -206,6 +206,54 @@ func TestBeginnerMistakes(t *testing.T) {
 				assert.Equal(t, tc.want[i].Message, got[i].Message, "mistake[%d]", i)
 			}
 		})
+	}
+}
+
+// The clobber warning goes on past conditional jumps and labels only where the
+// code after them is certain to run with the overwritten registers.
+func TestBeginnerMistakesPastJumpsAndLabels(t *testing.T) {
+	t.Parallel()
+	const write = "_start:\n mov eax, 1\n syscall\n"
+	for _, tt := range []struct {
+		name, src string
+		want      []int // lines
+	}{
+		{"not taken jump", write + " test rax, rax\n js fail\n mov rdi, rcx\n", []int{6}},
+		{"not taken jump, unknown call", " syscall\n js fail\n mov rdi, rcx\n", []int{3}},
+		{"jump taken", write + " jmp next\n mov rdi, rcx\n", nil},
+		{"label after a call that returns", write + "next:\n mov rdi, rcx\n", []int{5}},
+		{"label after a jump", write + " js fail\nnext:\n mov rdi, rcx\n", []int{6}},
+		{"counter of an outer loop", "_start:\n mov ecx, 3\nagain:\n mov eax, 1\n syscall\nnext:\n loop again\n", []int{7}},
+		{"written before the label", write + " mov ecx, 1\nnext:\n mov rdi, rcx\n", nil},
+		{"jump after a label", write + "next:\n test rbx, rbx\n jz done\n mov rdi, rcx\n", nil},
+		{"exit", "_start:\n mov eax, 60\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"exit_group", "_start:\n mov eax, 231\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"execve", "_start:\n mov eax, 59\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"unknown number", "_start:\n mov eax, ebx\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"macro may set the number", "_start:\n mov eax, 1\n leave_program\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"include may set the number", "_start:\n mov eax, 1\n%include \"a.inc\"\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"condition may choose the number", "_start:\n mov eax, 60\n%ifdef A\n mov eax, 1\n%endif\n syscall\nf:\n mov rax, rcx\n", nil},
+		{"other branch of a condition", "%ifdef A\n syscall\n%else\n mov rax, rcx\n%endif\n", nil},
+		{"shift count", write + " mov cl, 4\n shl rax, cl\n", nil},
+		{"flag", write + " setz cl\n movzx ecx, cl\n", nil},
+		{"cpuid", write + " cpuid\n mov edi, ecx\n", nil},
+		{"three-operand imul", write + " imul rcx, rax, 8\n mov rdi, rcx\n", nil},
+		{"imul that reads it", write + " imul rdi, rcx, 8\n", []int{4}},
+		{"popcnt", write + " popcnt rcx, rax\n", nil},
+	} {
+		var got []int
+		for _, m := range beginnerMistakesFor("a.asm", tt.src+" ret\n") {
+			assert.Equal(t, clobberMistakeMsg, m.Message, tt.name)
+			got = append(got, m.Line)
+		}
+		assert.Equal(t, tt.want, got, tt.name)
+	}
+}
+
+func TestBeginnerMistakesInIncludedIntelSource(t *testing.T) {
+	t.Parallel()
+	for _, docID := range []string{"io.s", "io.inc"} {
+		assert.Empty(t, beginnerMistakesFor(docID, " syscall\n movzx ecx, byte ptr [rsp]\n ret\n"), docID)
 	}
 }
 
