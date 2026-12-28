@@ -318,17 +318,25 @@ func newReplayPos(m []string) replayPos {
 // replayPosition asks rr where the replay is. It sends the packets that the
 // when and when-ticks commands of `rr gdbinit` do, which need GDB's Python.
 func (s *gdbSession) replayPosition(ctx context.Context) replayPos {
-	var reply []byte
-	for _, name := range []string{"when", "when-ticks"} {
-		text, err := s.captureConsole(ctx, "maint packet qRRCmd:"+name+":-1")
-		m := reRRReply.FindStringSubmatch(text)
-		if err != nil || m == nil {
-			return replayPos{}
+	// rr 5.7 wants the name in hex, and later versions a thread behind it. It
+	// also counts the event that comes next, where they count the last one.
+	for ahead, format := range []string{"%s:-1", "%x"} {
+		var reply []byte
+		for _, name := range []string{"when", "when-ticks"} {
+			text, err := s.captureConsole(ctx, "maint packet qRRCmd:"+fmt.Sprintf(format, name))
+			m := reRRReply.FindStringSubmatch(text)
+			if err != nil || m == nil {
+				return replayPos{}
+			}
+			b, _ := hex.DecodeString(m[1])
+			reply = append(reply, b...)
 		}
-		b, _ := hex.DecodeString(m[1])
-		reply = append(reply, b...)
+		if pos := newReplayPos(reRRPosition.FindStringSubmatch(string(reply))); pos.event > 0 {
+			pos.event -= uint64(ahead)
+			return pos
+		}
 	}
-	return newReplayPos(reRRPosition.FindStringSubmatch(string(reply)))
+	return replayPos{}
 }
 
 // recordingEnd returns the position at which rr reports the end of trace, just
