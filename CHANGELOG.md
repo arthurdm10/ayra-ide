@@ -184,6 +184,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- At high zoom a short inspector keeps a whole register row: it shows one value column (click a heading to choose it) and, if needed, gives the room to the half that has the focus, until you drag the divider.
+- Arrow and page keys move in parts through a row taller than its panel instead of skipping what does not fit.
 - An `ASSERT` on the instruction where a debug session first stops is now checked, including at `main` in a libc replay.
 - A refused annotation on a line with a breakpoint is logged once instead of on every breakpoint change.
 - The Trace tab shows why GDB refused a trace condition even when the line also has a breakpoint.

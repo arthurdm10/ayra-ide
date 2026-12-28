@@ -291,10 +291,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Very short inspector columns cut a register row
 
-- **Where:** `internal/ui/panels/inspector.go` (`layoutShortRegisters`, `registerRowHeight`).
-- **What was done:** in a short column the flags, the banners and, if need be, the registers' header scroll inside the registers' half, and leave room for one whole register row. The lower pane keeps its height.
-- **Ceiling:** at 1280×800 and 250% zoom a register's values wrap to more lines than the half can hold, so only the first lines of a row show, and no whole memory row, until the divider is dragged. At 200% a changed register can show its current value but not all of its previous one, and there is one memory row. The room is measured from the first register, so a later one that wraps to more lines can be cut. The strip of a lesson callout in the registers panel is not counted.
-- **Upgrade path:** at high zoom show one value column in short panes, or let the split give the registers more than their ratio.
+- **Where:** `internal/ui/panels/inspector.go` (`fitShortRegisters`, `fitInspectorSplit`, `lowerHasFocus`).
+- **What was done:** where a row with its previous value does not fit, the registers show one value column. If that is still too tall, the divider gives the room to the half with the focus until the user drags it. At 1280×800 and 200% a changed row and one memory row are whole. Arrow and page keys move through taller rows in parts.
+- **Ceiling:** at 1280×800 and 250% a changed row does not fit whole, the two halves take turns by focus, and the memory list is a sliver under its controls. At 225%, and at 860×540 and 150%, a changed row is cut too. With BIN shown in a short window, the columns can change between one and all as banners come and go. Dragging a scrollbar or a selection in the half that is just gaining the focus was not tested. The widgets of each half are listed by hand in `lowerHasFocus`.
+- **Upgrade path:** scroll the whole inspector as one column, or let the memory controls scroll away with the memory rows.
 
 ## Renaming can still replace a file in two cases
 
