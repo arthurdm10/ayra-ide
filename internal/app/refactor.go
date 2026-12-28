@@ -61,9 +61,7 @@ func (c *Controller) SymbolAt(docID string, runeOff int) (string, bool) {
 		return "", false
 	}
 	name, refs := lang.BuildWorkspaceIndex(map[string]string{docID: doc.Content}, nil, assembler).FindReferences(docID, runeOff)
-	// The symbol has its name already, so the check is the lenient GAS one: NASM
-	// too has macros named like instructions.
-	if name == "" || lang.ValidateSymbolName(name, "gas") != nil {
+	if name == "" || lang.ValidateSymbolText(name) != nil {
 		return "", false
 	}
 	// Without a definition, "mov" is the instruction.

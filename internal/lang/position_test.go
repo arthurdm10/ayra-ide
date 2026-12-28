@@ -194,3 +194,18 @@ func TestRenameToAnInstructionNameDependsOnTheAssembler(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, src, edits["main.s"])
 }
+
+func TestRenameReachesDefineValuesAndNewNamesFollowTheAssembler(t *testing.T) {
+	t.Parallel()
+
+	src := "outs:\n    ret\n%define P outs\n    call P\n"
+	idx := lang.BuildWorkspaceIndex(map[string]string{"main.asm": src}, nil, "nasm")
+	_, edits, _, err := idx.RenameEdits("main.asm", 0, "done")
+	require.NoError(t, err)
+	assert.Equal(t, "done:\n    ret\n%define P done\n    call P\n", edits["main.asm"])
+
+	for _, name := range []string{"le", "offset", "mod", "word"} {
+		assert.NoError(t, lang.ValidateSymbolName(name, "nasm"), name)
+		assert.Error(t, lang.ValidateSymbolName(name, "gas"), name)
+	}
+}

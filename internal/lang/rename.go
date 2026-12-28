@@ -85,6 +85,22 @@ func ValidateSymbolName(name, assembler string) error {
 }
 
 func validateName(rules dialect, name string) error {
+	if err := ValidateSymbolText(name); err != nil {
+		return err
+	}
+	if _, ok := LookupISA(name); ok && rules == dialectNASM {
+		return fmt.Errorf("%q is an instruction name", name)
+	}
+	if rules != dialectNASM && gasKeywords[strings.ToLower(name)] {
+		return fmt.Errorf("%q is an operator or size in GAS Intel syntax", name)
+	}
+	return nil
+}
+
+// ValidateSymbolText reports why name cannot be a symbol at all. It is the
+// check for a symbol that has its name already; a new name also has to pass
+// ValidateSymbolName.
+func ValidateSymbolText(name string) error {
 	if name == "" {
 		return errors.New("name is empty")
 	}
@@ -101,12 +117,6 @@ func validateName(rules dialect, name string) error {
 	}
 	if _, ok := LookupRegister(name); ok {
 		return fmt.Errorf("%q is a register name", name)
-	}
-	if _, ok := LookupISA(name); ok && rules == dialectNASM {
-		return fmt.Errorf("%q is an instruction name", name)
-	}
-	if rules != dialectNASM && gasKeywords[strings.ToLower(name)] {
-		return fmt.Errorf("%q is an operator or size in GAS Intel syntax", name)
 	}
 	return nil
 }

@@ -308,7 +308,9 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 		}
 		instructions := instructionsNamed(rules, fileSrc, ident, macro)
 		scanIdents(rules, fileSrc, func(o identOcc) {
-			if o.word != ident || instructions[o.start] && !defSet[o.start] || isLocal && localScope(rules, o.parent) != targetParent {
+			// A %define value can name a label NASM does not reserve, such as "outs".
+			isInstruction := instructions[o.start] && !defSet[o.start] && !defineDirectives[strings.ToLower(firstWord(o.lineText))]
+			if o.word != ident || isInstruction || isLocal && localScope(rules, o.parent) != targetParent {
 				return
 			}
 			refs = append(refs, Reference{
