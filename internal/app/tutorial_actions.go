@@ -2,8 +2,10 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -362,6 +364,67 @@ func (c *Controller) LessonReset() {
 		c.loadFolderAsync(gen, pendingAction{kind: pendingOpenFolder, arg: dir}, curAsm, asmList, true)
 	})
 	c.mu.Unlock()
+}
+
+// TrashOldLessons moves the folders of lessons that no longer exist to the trash,
+// where the learner can get their work back, and names each in the log. It never
+// deletes one: a folder the trash does not take stays, and so does the open one.
+func (c *Controller) TrashOldLessons() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || !c.tutorialLoaded || c.lessonsDir == "" {
+		return
+	}
+	lessonsDir, lessons := c.lessonsDir, c.lessons
+	c.wg.Go(func() {
+		dirs, err := tutorial.Leftovers(lessonsDir, lessons)
+		if err != nil {
+			c.AppendLog(fmt.Sprintf("[tutorial] %v", err))
+			return
+		}
+		if len(dirs) == 0 {
+			c.AppendLog("[tutorial] no folders of old lessons")
+			return
+		}
+		for _, dir := range dirs {
+			c.AppendLog("[tutorial] " + c.trashOldLesson(dir))
+		}
+	})
+}
+
+// trashOldLesson moves dir to the trash, with the lesson and pack folders above
+// it when that leaves them empty, and returns what happened.
+func (c *Controller) trashOldLesson(dir string) string {
+	c.mu.Lock()
+	root := c.ws.Root()
+	c.mu.Unlock()
+	if isInside(dir, root) {
+		return "kept " + dir + ": it is open"
+	}
+	ctx, cancel := context.WithTimeout(c.baseCtx, trashTimeout)
+	defer cancel()
+	if err := c.trash(ctx, dir); err != nil {
+		return fmt.Sprintf("kept %s: move to trash: %v", dir, err)
+	}
+	lesson := filepath.Dir(dir)
+	if os.Remove(lesson) == nil { // fails unless empty
+		_ = os.Remove(filepath.Dir(lesson))
+	}
+	return "moved to trash: " + dir
+}
+
+// isInside reports whether path is dir or below it, also through symlinks.
+func isInside(dir, path string) bool {
+	if path == "" {
+		return false
+	}
+	for _, p := range []*string{&dir, &path} {
+		if resolved, err := filepath.EvalSymlinks(*p); err == nil {
+			*p = resolved
+		}
+	}
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // LessonReturn reopens the project folder that was open before the learner

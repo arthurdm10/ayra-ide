@@ -195,3 +195,46 @@ func TestMatch(t *testing.T) {
 		assert.False(t, ok, "Match unexpectedly accepted %q", reject)
 	}
 }
+
+func TestLeftoversListsOnlyUnknownLessonFolders(t *testing.T) {
+	base := t.TempDir()
+	lessonsDir := filepath.Join(base, "lessons")
+	kept := sampleLesson()
+	_, err := Materialize(lessonsDir, kept, "gas")
+	require.NoError(t, err)
+	project := func(parts ...string) string {
+		dir := filepath.Join(append([]string{lessonsDir}, parts...)...)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".ayra.json"), []byte("{}"), 0o600))
+		return dir
+	}
+	want := []string{
+		project("first-steps", "01-first-program", "nasm"), // the sample has no NASM variant
+		project("first-steps", "99-removed", "gas"),
+		project("gone-pack", "01-old", "nasm"),
+	}
+
+	// None of these is a lesson folder that Materialize wrote.
+	project("first-steps", "99-removed", "my-notes")
+	project("first-steps", "99-removed", ".lesson-123")
+	project("mine", "gas")
+	require.NoError(t, os.MkdirAll(filepath.Join(lessonsDir, "gone-pack", "02-no-project", "gas"), 0o755))
+	outside := filepath.Join(base, "outside")
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, "01-x", "gas"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "01-x", "gas", ".ayra.json"), []byte("{}"), 0o600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(lessonsDir, "linked-pack")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "01-x"), filepath.Join(lessonsDir, "gone-pack", "03-linked")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "01-x", "gas"), filepath.Join(lessonsDir, "first-steps", "99-removed", "nasm")))
+
+	got, err := Leftovers(lessonsDir, []Lesson{kept})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, got)
+
+	got, err = Leftovers(lessonsDir, nil)
+	require.NoError(t, err)
+	assert.Empty(t, got, "without lessons nothing is known to be abandoned")
+
+	got, err = Leftovers(filepath.Join(base, "absent"), []Lesson{kept})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
