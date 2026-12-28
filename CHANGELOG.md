@@ -186,6 +186,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- **Next** and a typed `nexti` no longer run on after a `push` of a code address, as before a `ret` or `iretq` used as a jump. **←Next** no longer runs to the start of the recording over the matching `pop`.
+- **Next** runs every repetition of a `rep` string instruction instead of one.
 - **Restart Debugging** in a replay records again when an `incbin` file was rewritten with the same size and modification time.
 - `Interrupt` ends a counted `stepi` or `nexti` in an rr replay, with rr 5.9.0 too.
 - A counted `stepi` or `nexti` typed in the GDB console no longer leaves the CPU's trap flag set after `pushfq`, `popfq` or `iretq`, except while Rec is on.

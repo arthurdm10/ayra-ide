@@ -265,15 +265,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `runPastFlagInsn` and `pastFlagInsn` in `internal/debug/trap_flag.go`; `typedStep` in `internal/debug/counted_step.go`.
 - **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address. A counted `stepi N` or `nexti N` typed in the GDB console runs in the engine, in batches that stop short of these instructions.
-- **Ceilings:** GDB still steps these instructions by itself while Rec is on; for a typed step behind `with` or whose count assigns something (`stepi $i++`); for a log, trace, skip count or false condition on a `pushfq` during `Continue`; and in a signal handler entered partway through a batch. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`). A counted step asks GDB once for each basic block: `stepi 100000` took 6.0 s in a loop of two instructions, where GDB alone took 2.6 s.
+- **Ceilings:** GDB still steps these instructions by itself while Rec is on; for a typed step behind `with` or whose count assigns something (`stepi $i++`); for a log, trace, skip count or false condition on a `pushfq` during `Continue`; and in a signal handler entered partway through a batch. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`). A counted step asks GDB once for each basic block, and `nexti` once more for each call: `stepi 100000` took 6.0 s in a loop of two instructions, where GDB alone took 2.6 s.
 - **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
 
-## Next over a pushed code address can run on
+## Some typed `nexti` commands can still run on
 
-- **Where:** `NextInstruction` in `internal/debug/gdb_mi.go`, which sends `-exec-next-instruction`.
-- **What was found:** GDB takes a `push` of a code address, as before a `ret` or `iretq` used as a jump, for a call. `nexti` then runs on, and the program can reach its exit (seen with GDB 18.1 alone, without the IDE). `stepi` stops after the `push`.
-- **Ceiling:** **Next** and a typed `nexti` do the same.
-- **Upgrade path:** send a single step from Next unless the instruction is a `call`, a `syscall` or has a repeat prefix.
+- **Where:** `typedStep` and `nextMI` in `internal/debug/counted_step.go`.
+- **What was done:** GDB takes an instruction that leaves a code address on top of the stack, such as a `push` before a `ret` used as a jump, for a call, and `nexti` runs on. The engine sends `nexti` only for a `call`, going back too, and runs a repeated string instruction to the next address.
+- **Ceilings:** GDB still gets the command as typed for `nexti N` while Rec is on, after `with … --`, for a count that assigns, and for `reverse-nexti` and `rni`. **←Next** goes back one repetition of a `rep` instruction. A `rep` that runs for more than 5 seconds ends in a breakpoint stop instead of a finished step.
+- **Upgrade path:** run a counted step under Rec in the engine, stopping short of the instructions GDB cannot record; send a typed `reverse-nexti` the way of the button.
 
 ## The editor component comes from a fork
 
