@@ -1159,6 +1159,21 @@ func TestGDBEngineEvalConsoleContinue(t *testing.T) {
 	waitClosed(t, ch, 5*time.Second)
 }
 
+// A typed resume runs in the background, so Pause works as it does for the
+// buttons. GDB still counts: the interrupt ends the count.
+func TestGDBEngineInterruptTypedResume(t *testing.T) {
+	for _, cmd := range []string{"continue", "c 3", "stepi 100000000", "nexti 100000000&", "step 100000000"} {
+		t.Run(cmd, func(t *testing.T) {
+			eng, br := gdbFixture(t, ".intel_syntax noprefix\n.global _start\n_start:\n    jmp _start\n")
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+			require.NoError(t, eng.EvalConsole(cmd))
+			waitEvent(t, ch, EventRunning, 5*time.Second)
+			require.NoError(t, eng.Interrupt())
+			assert.Equal(t, "SIGINT", waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.Signal)
+		})
+	}
+}
+
 func TestGDBEngineLiveEditsAndSetNextInsn(t *testing.T) {
 	const src = `.intel_syntax noprefix
 .data

@@ -275,6 +275,86 @@ func TestRRReplayEndOfRecording(t *testing.T) {
 	atEnd(rrDo(t, ch, eng.Continue))
 }
 
+// rrLoopProgram replays far longer than a test waits: rr stops at each syscall.
+const rrLoopProgram = `.intel_syntax noprefix
+.section .text
+.global _start
+_start:
+    mov rbx, 100000
+again:
+    mov rax, 39
+    syscall
+    dec rbx
+    jnz again
+    mov rax, 60
+    syscall
+`
+
+// GDB ends a count at any stop it did not make, the end of the recording
+// included, so a counted command typed in the console leaves the replay usable.
+func TestRRReplayCountedCommandsStopAtTheEnd(t *testing.T) {
+	// console runs cmd and returns its one stop.
+	console := func(t *testing.T, eng *GDBEngine, ch <-chan Event, cmd string) Snapshot {
+		t.Helper()
+		snap := rrDo(t, ch, func() error { return eng.EvalConsole(cmd) })
+		for quiet := time.After(200 * time.Millisecond); ; {
+			select {
+			case ev := <-ch:
+				require.NotEqual(t, EventStopped, ev.Kind, "%q stopped twice", cmd)
+				require.NotEqual(t, EventExited, ev.Kind, "%q ended the session", cmd)
+			case <-quiet:
+				return snap
+			}
+		}
+	}
+	parked := func(t *testing.T, eng *GDBEngine, ch <-chan Event, snap Snapshot) {
+		t.Helper()
+		require.Equal(t, "replay-end", snap.StopReason, "signal %q record %+v", snap.Signal, snap.Record)
+		for _, cmd := range []string{"stepi 5", "continue 2"} {
+			require.ErrorIs(t, eng.EvalConsole(cmd), ErrReplayEnd, cmd)
+		}
+		require.False(t, rrDo(t, ch, eng.ReverseStepInstruction).Record.AtHistoryEnd)
+	}
+
+	for _, cmd := range []string{"stepi 1000", "nexti 1000", "step 1000", "next 1000", "continue 5"} {
+		t.Run(cmd, func(t *testing.T) {
+			eng, spec := rrFixture(t, rrProgram, "abc\n", false)
+			ch, _ := rrStart(t, eng, spec)
+			parked(t, eng, ch, console(t, eng, ch, cmd))
+		})
+	}
+
+	t.Run("a breakpoint cuts a count short", func(t *testing.T) {
+		eng, spec := rrFixture(t, rrProgram, "abc\n", false)
+		ch, entry := rrStart(t, eng, spec)
+		line := lineOf(t, rrProgram, "inhelper")
+		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: line}}))
+		wantAt(t, console(t, eng, ch, "stepi 1000"), "breakpoint-hit", line)
+		// The count is the breakpoint's ignore count, and runs out of recording.
+		parked(t, eng, ch, console(t, eng, ch, "continue 5"))
+	})
+
+	t.Run("a signal cuts a count short", func(t *testing.T) {
+		eng, spec := rrFixture(t, rrCrashProgram, "", false)
+		ch, _ := rrStart(t, eng, spec)
+		require.Equal(t, "SIGSEGV", console(t, eng, ch, "stepi 1000").Signal)
+		parked(t, eng, ch, console(t, eng, ch, "stepi 1000"))
+	})
+
+	// A typed count is not tried: with rr 5.9.0 and GDB 16.3 an interrupt is
+	// ignored while stepping.
+	t.Run("Interrupt", func(t *testing.T) {
+		eng, spec := rrFixture(t, rrLoopProgram, "", false)
+		ch, _ := rrStart(t, eng, spec)
+		require.NoError(t, eng.EvalConsole("continue"))
+		waitEvent(t, ch, EventRunning, rrTimeout)
+		time.Sleep(100 * time.Millisecond) // let the replay get going
+		snap := rrDo(t, ch, eng.Interrupt)
+		require.Equal(t, "signal-received", snap.StopReason, "record %+v", snap.Record)
+		rrDo(t, ch, eng.ReverseStepInstruction)
+	})
+}
+
 func TestRRReplayIsReadOnly(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	ch, entry := rrStart(t, eng, spec)
