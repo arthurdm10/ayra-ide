@@ -52,3 +52,32 @@ func TestClassifyInsn(t *testing.T) {
 		assert.Equal(t, tc.moves, moves, name)
 	}
 }
+
+func TestInsnsToStepOver(t *testing.T) {
+	for name, tc := range map[string]struct {
+		insn      []byte
+		call, rep bool
+	}{
+		"call rel":      {[]byte{0xe8, 0, 0, 0, 0}, true, false},
+		"call reg":      {[]byte{0xff, 0xd0}, true, false},
+		"call r8":       {[]byte{0x41, 0xff, 0xd0}, true, false},
+		"call far":      {[]byte{0xff, 0x18}, true, false},
+		"jmp reg":       {[]byte{0xff, 0xe0}, false, false},
+		"push mem":      {[]byte{0xff, 0x30}, false, false},
+		"push":          {[]byte{0x50}, false, false},
+		"syscall":       {[]byte{0x0f, 0x05}, false, false},
+		"rep stosb":     {[]byte{0xf3, 0xaa}, false, true},
+		"rep movsq":     {[]byte{0xf3, 0x48, 0xa5}, false, true},
+		"repne scasb":   {[]byte{0xf2, 0xae}, false, true},
+		"rep insw":      {[]byte{0x66, 0xf3, 0x6d}, false, true},
+		"stosb":         {[]byte{0xaa}, false, false},
+		"pause":         {[]byte{0xf3, 0x90}, false, false},
+		"rep ret":       {[]byte{0xf3, 0xc3}, false, false},
+		"endbr64":       {[]byte{0xf3, 0x0f, 0x1e, 0xfa}, false, false},
+		"test al, imm8": {[]byte{0xa8, 0xf3}, false, false},
+		"nothing":       {nil, false, false},
+	} {
+		assert.Equal(t, tc.call, isCall(tc.insn), name)
+		assert.Equal(t, tc.rep, isRepString(tc.insn), name)
+	}
+}
