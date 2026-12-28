@@ -629,7 +629,7 @@ func TestBuildWritesListing(t *testing.T) {
 			text, err := os.ReadFile(br.ListingPath)
 			require.NoError(t, err, "listing unreadable or empty")
 			require.NotEmpty(t, text, "listing unreadable or empty")
-			require.NotEmpty(t, toolchain.ParseListing(backend.Kind(), string(text), src), "ParseListing found no bytes in the listing:\n%s", text)
+			require.NotEmpty(t, toolchain.ParseListing(backend.Kind(), string(text), "main", src, nil), "ParseListing found no bytes in the listing:\n%s", text)
 			require.NoError(t, br.Cleanup())
 			_, err = os.Stat(br.ListingPath)
 			require.ErrorIs(t, err, os.ErrNotExist, "listing survived Cleanup")

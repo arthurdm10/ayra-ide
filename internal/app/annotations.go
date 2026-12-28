@@ -44,26 +44,11 @@ func compileAnnotations(src, file, assembler string, included ...annotatedSource
 }
 
 // includedSources returns the files that src, the text plan was built from,
-// includes. They are looked up and read on disk under root, the resolved source
-// root, as the assembler did, so unsaved tabs do not count. Files past
-// maxListingBytes in total count as empty. Call it off the frame loop.
+// includes, by the paths the debugger knows them by. root is the resolved
+// source root.
 func includedSources(plan buildPlan, src, root string) []annotatedSource {
-	if root == "" {
-		return nil
-	}
-	dirs := slices.Concat(plan.Req.IncludePaths, flagIncludeDirs(plan.Assembler, plan.Req.ExtraAsm, root))
-	left := maxListingBytes
-	read := func(id string) string {
-		text, err := readCapped(filepath.Join(root, filepath.FromSlash(id)), left)
-		if err != nil {
-			return ""
-		}
-		left -= len(text)
-		return string(text)
-	}
-	isFile := func(id string) bool { return isWorkspaceFile(root, id) }
 	var out []annotatedSource
-	for _, inc := range lang.IncludedSources(plan.DocID, src, string(plan.Assembler), dirs, isFile, read) {
+	for _, inc := range readIncludes(plan, src, root) {
 		if file, ok := launchFile(inc.DocID, "", "", root, nil); ok {
 			out = append(out, annotatedSource{file: file, text: inc.Text})
 		}

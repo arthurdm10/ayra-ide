@@ -16,7 +16,8 @@ import (
 // `nop`, `mov eax, 7`):
 //
 //	nasm -Xgnu -f elf64 -g -F dwarf -l nasm.lst -o n.o nasm.asm
-//	as --64 -g -aln=gas.lst --listing-lhs-width=4 --listing-cont-lines=8 -o g.o gas.s
+//	as --64 -g -aln=gas.lst --listing-lhs-width=4 --listing-cont-lines=8 \
+//	  --listing-rhs-width=200 -o g.o gas.s
 //
 // nasm.lst is from nasm 3.02; nasm 2.16.01 writes the same file. nasm-2.15.lst
 // is from nasm 2.15.05, which numbers an included file's rows on from the
@@ -29,6 +30,11 @@ func fixture(t *testing.T, name string) string {
 	b, err := os.ReadFile("testdata/listing/" + name)
 	require.NoError(t, err)
 	return string(b)
+}
+
+// parseMain is ParseListing for a source whose included files are not known.
+func parseMain(kind Kind, listing, source string) map[int][]byte {
+	return ParseListing(kind, listing, "main", source, nil)["main"]
 }
 
 func hexBytes(s string) []byte {
@@ -53,7 +59,7 @@ func TestParseListingNASM(t *testing.T) {
 	t.Parallel()
 	for _, lst := range nasmListings {
 		t.Run(lst, func(t *testing.T) {
-			got := ParseListing(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
+			got := parseMain(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
 			wantBytes(t, got, 7, "68 69 0A")
 			wantBytes(t, got, 11, "48 BF 88 77 66 55 44 33 22 11") // continuation joined
 			wantBytes(t, got, 12, "48 8D 35 00 00 00 00")          // relocation brackets stripped
@@ -65,7 +71,7 @@ func TestParseListingNASM(t *testing.T) {
 
 func TestParseListingGAS(t *testing.T) {
 	t.Parallel()
-	got := ParseListing(KindGAS, fixture(t, "gas.lst"), fixture(t, "gas.s"))
+	got := parseMain(KindGAS, fixture(t, "gas.lst"), fixture(t, "gas.s"))
 	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
 	wantBytes(t, got, 8, "B8 3C 00 00 00")
 	want := []byte("012345678901234567890123456789")
@@ -78,7 +84,7 @@ func TestParseListingMacroBytesGoToInvocation(t *testing.T) {
 	t.Parallel()
 	for _, lst := range nasmListings {
 		t.Run(lst, func(t *testing.T) {
-			got := ParseListing(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
+			got := parseMain(KindNASM, fixture(t, lst), fixture(t, "nasm.asm"))
 			wantBytes(t, got, 15, "B8 3C 00 00 00 BF 00 00 00 00 0F 05")
 			for _, line := range []int{2, 3, 4} {
 				b, ok := got[line]
@@ -91,9 +97,9 @@ func TestParseListingMacroBytesGoToInvocation(t *testing.T) {
 func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 	t.Parallel()
 	nasmSrc, gasSrc := fixture(t, "nasm.asm"), fixture(t, "gas.s")
-	parsed := map[string]map[int][]byte{"gas.lst": ParseListing(KindGAS, fixture(t, "gas.lst"), gasSrc)}
+	parsed := map[string]map[int][]byte{"gas.lst": parseMain(KindGAS, fixture(t, "gas.lst"), gasSrc)}
 	for _, lst := range nasmListings {
-		parsed[lst] = ParseListing(KindNASM, fixture(t, lst), nasmSrc)
+		parsed[lst] = parseMain(KindNASM, fixture(t, lst), nasmSrc)
 		_, ok := parsed[lst][14]
 		assert.False(t, ok, "%s: %%include line 14 has bytes", lst)
 	}
@@ -106,7 +112,7 @@ func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 	}
 
 	edited := strings.Replace(gasSrc, "mov eax, 60", "mov eax, 61", 1)
-	got := ParseListing(KindGAS, fixture(t, "gas.lst"), edited)
+	got := parseMain(KindGAS, fixture(t, "gas.lst"), edited)
 	assert.NotContains(t, got, 8, "edited line 8 still has bytes")
 	wantBytes(t, got, 7, "48 BF 88 77 66 55 44 33 22 11")
 	wantBytes(t, got, 11, "0F 05")
@@ -115,11 +121,10 @@ func TestParseListingSkipsIncludedAndMismatchedLines(t *testing.T) {
 func TestParseListingEmpty(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []Kind{KindNASM, KindGAS} {
-		got := ParseListing(kind, "", "ret\n")
-		assert.NotNil(t, got, "%s", kind)
+		got := parseMain(kind, "", "ret\n")
 		assert.Empty(t, got, "%s", kind)
 		junk := "     1 0000\n   7 0000 48BF88\nabc\n\n     3 00000000 48B\n   9      zz\n"
-		assert.Empty(t, ParseListing(kind, junk, "ret\n"), "%s: truncated rows produced", kind)
+		assert.Empty(t, parseMain(kind, junk, "ret\n"), "%s: truncated rows produced", kind)
 	}
 }
 
@@ -132,7 +137,20 @@ func TestParseListingRejectsRestartedNumbering(t *testing.T) {
 		"   2                  \t.include \"x\"\n" +
 		"   1 0001 90       \tnop\n" +
 		"   3 0002 C3       \tret\n"
-	got := ParseListing(KindGAS, lst, src)
+	got := parseMain(KindGAS, lst, src)
 	wantBytes(t, got, 1, "90")
 	wantBytes(t, got, 3, "C3")
+}
+
+// A file that a macro includes is not known. Its rows go on where the main
+// source stopped, with the same text.
+func TestParseListingHidesRowsOfUnknownInclude(t *testing.T) {
+	t.Parallel()
+	src := " nop\n inc \"x\"\n ret\n cld\n"
+	lst := "   1 0000 90       \t nop\n" +
+		"   2                  \t inc \"x\"\n" +
+		"   1 0001 FC       \t cld\n" +
+		"   2 0002 FC       \t cld\n" +
+		"   3 0003 F3C3     \t ret\n"
+	assert.Equal(t, map[int][]byte{1: {0x90}}, parseMain(KindGAS, lst, src))
 }

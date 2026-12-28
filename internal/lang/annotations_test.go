@@ -97,8 +97,8 @@ func TestIncludedSourcesVisitsEachFileOnce(t *testing.T) {
 		"other.inc":    "; ASSERT 2\n",
 	}
 	assert.Equal(t, []IncludedSource{
-		{DocID: "src/a.inc", Text: "%include \"b.inc\"\n%include \"main.asm\"\n"},
-		{DocID: "src/b.inc", Text: "%include \"a.inc\"\n; ASSERT 1\n"},
+		{DocID: "src/a.inc", Target: "a.inc", Text: "%include \"b.inc\"\n%include \"main.asm\"\n"},
+		{DocID: "src/b.inc", Target: "b.inc", Text: "%include \"a.inc\"\n; ASSERT 1\n"},
 	}, includedIn(files, "src/main.asm"))
 }
 

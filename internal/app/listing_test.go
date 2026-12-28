@@ -16,9 +16,11 @@ import (
 
 // mainListing is a GAS listing of main.s from newBreakpointWorkspace.
 const mainListing = "   1                \t.include \"lib.inc\"\n" +
-	"   1 0000 48FFC0    \t    inc %rax\n" + // a row from the included file
+	"   1                \tadd_one:\n" + // the included file
+	"   2 0000 48FFC0    \t    inc %rax\n" +
+	"   3 0003 C3        \t    ret\n" +
 	"   2                \t_start:\n" +
-	"   3 0000 E8000000  \t    call add_one\n" +
+	"   3 0004 E8000000  \t    call add_one\n" +
 	"   3      00\n"
 
 // buildWithListing makes the fake assembler leave listing text for main.s and
@@ -53,6 +55,18 @@ func TestListingPublishedAfterBuild(t *testing.T) {
 	require.False(t, ok, "Listing[1] = % X, want the included file's row dropped", snap.Listing[1])
 }
 
+func TestListingOfIncludedTab(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	buildWithListing(t, ctrl, backend, root, mainListing)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.Equal(t, map[int][]byte{2: {0x48, 0xFF, 0xC0}, 3: {0xC3}}, ctrl.Snapshot().Listing)
+
+	ctrl.UpdateTabContent("lib.inc", ctrl.Snapshot().ActiveContent+"\n")
+	require.Empty(t, ctrl.Snapshot().Listing, "bytes beside an edited included file")
+	require.NoError(t, ctrl.OpenFile("main.s"))
+	require.Equal(t, wantCall, ctrl.Snapshot().Listing[3])
+}
+
 func TestListingClearedOnEdit(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	buildWithListing(t, ctrl, backend, root, mainListing)
@@ -69,7 +83,10 @@ func TestListingOnlyForBuiltDocument(t *testing.T) {
 	buildWithListing(t, ctrl, backend, root, mainListing)
 
 	require.NoError(t, ctrl.OpenFile("lib.inc"))
-	require.Nil(t, ctrl.Snapshot().Listing, "lib.inc shows main.s's machine code")
+	require.NotEqual(t, wantCall, ctrl.Snapshot().Listing[3], "lib.inc shows main.s's machine code")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "other.s"), []byte("_start:\n"), 0o600))
+	require.NoError(t, ctrl.OpenFile("other.s"))
+	require.Nil(t, ctrl.Snapshot().Listing, "a file that was not built shows machine code")
 	require.True(t, ctrl.SelectTab("main.s"), "switching back to main.s did not restore its listing")
 	require.NotNil(t, ctrl.Snapshot().Listing, "switching back to main.s did not restore its listing")
 }

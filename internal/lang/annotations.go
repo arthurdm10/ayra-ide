@@ -49,8 +49,9 @@ func ParseAnnotations(docID, src, assembler string) []Annotation {
 
 // IncludedSource is a file that another source includes.
 type IncludedSource struct {
-	DocID string // its workspace path, which starts with ".." outside the workspace
-	Text  string
+	DocID  string // its workspace path, which starts with ".." outside the workspace
+	Target string // as the first include of it is written
+	Text   string
 }
 
 // IncludedSources returns the files that src, the text of docID, includes,
@@ -71,7 +72,7 @@ func IncludedSources(docID, src, assembler string, includeDirs []string, isFile 
 			}
 			seen[target] = true
 			text := read(target)
-			out = append(out, IncludedSource{DocID: target, Text: text})
+			out = append(out, IncludedSource{DocID: target, Target: inc.Target, Text: text})
 			walk(target, text)
 		}
 	}

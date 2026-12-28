@@ -201,7 +201,7 @@ Run and Debug give the program a real terminal. Its output appears in the Consol
 | --- | --- | --- | --- | --- |
 | `tab_width` | `int` | `4` | `[1, 16]` | Visual width (and space count when `soft_tabs` is `true`) of an indentation level. |
 | `soft_tabs` | `bool` | `true` | `true` / `false` | Inserts spaces on Tab when `true`, or literal `\t` characters when `false`. |
-| `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
+| `show_machine_code` | `bool` | `false` | `true` / `false` | Shows the bytes the assembler emitted for each line beside the editor text after a build, in the built file and the files it includes. A file included more than once shows the bytes of the first time, and an edited one shows none until the next build. Files included from a macro or by an absolute path show none, and neither do included files with NASM 2.15. `Toggle Machine-Code Bytes` (`view.toggleMachineCode`) flips and saves it. |
 
 The Tab key goes on with the indent a file already has. In a file indented with spaces it inserts as many spaces as the file's most common indent, and in a file indented with tabs it inserts a tab, whatever `soft_tabs` says. A file without indented lines follows both settings, and a tab character is `tab_width` columns wide, except in a file indented with spaces, where it is as wide as the file's indent.
 

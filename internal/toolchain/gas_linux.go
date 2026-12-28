@@ -254,8 +254,9 @@ func expandForClang(workDir, srcPath, src string, dirs []string) (path, expanded
 
 // listingArgs are the assembler flags that write a listing to path.
 // --listing-lhs-width=4 and --listing-cont-lines=8 make GAS print up to 16
-// bytes per row and 8 continuation rows (144 bytes per source line). Clang has no
-// listing option.
+// bytes per row and 8 continuation rows (144 bytes per source line).
+// --listing-rhs-width=200, the most it accepts, keeps long source lines apart.
+// Clang has no listing option.
 func listingArgs(kind Kind, path string) []string {
 	switch kind {
 	case KindNASM:
@@ -263,6 +264,6 @@ func listingArgs(kind Kind, path string) []string {
 	case KindClang:
 		return nil
 	default:
-		return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8"}
+		return []string{"-aln=" + path, "--listing-lhs-width=4", "--listing-cont-lines=8", "--listing-rhs-width=200"}
 	}
 }
