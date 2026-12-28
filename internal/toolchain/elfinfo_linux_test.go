@@ -712,3 +712,31 @@ func TestELFInfoObjectFuncRangesDamaged(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 }
+
+// The graph is what uses these bounds: each function alone, though neither a2
+// nor its neighbour has a sized symbol.
+func TestControlFlowObjectUnwindBounds(t *testing.T) {
+	t.Parallel()
+	obj := buildObject(t, unwindObject)
+	e, d := readELF(t, obj), disasm(t, obj, DisasmOptions{})
+	for _, want := range []struct {
+		symbol     string
+		addr       uint64
+		start, end uint64
+	}{{"a", 3, 2, 5}, {"b", 2, 0, 4}} {
+		sec := int32(slices.Index(d.Headers, lookup(t, e, want.symbol).Index))
+		insn, ok := d.findIn(want.addr, sec)
+		require.True(t, ok, want.symbol)
+		g := controlFlow(t, d, e, insn)
+		var addrs []uint64
+		for _, b := range g.Blocks {
+			for i := b.First; i <= b.Last; i++ {
+				addrs = append(addrs, d.Insns[i].Addr)
+				assert.Equal(t, sec, d.Insns[i].Section, want.symbol)
+			}
+		}
+		require.NotEmpty(t, addrs, want.symbol)
+		assert.Equal(t, want.start, slices.Min(addrs), want.symbol)
+		assert.Equal(t, want.end-1, slices.Max(addrs), want.symbol)
+	}
+}
