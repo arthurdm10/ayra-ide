@@ -28,23 +28,28 @@ var formatDataWords = map[string]bool{
 
 // FormatSource aligns labels, mnemonics, operands and trailing comments. It
 // never changes a token's text, only the whitespace between tokens, and is
-// idempotent. Text inside quotes is opaque, and so are lines on which a block
-// comment spans line ends or stands before code, those of a GAS string that spans
-// them, and those NASM joins with '\' or would if the space after it were
-// trimmed. Existing line endings (LF or
-// CRLF) are kept, and the result ends with exactly one newline.
+// idempotent. Text inside quotes and comments is opaque, the space before a
+// comment that goes on in the next line stays as written, and so does the '\'
+// with which NASM continues a line, with the space around it.
+//
+// Lines that are kept as written: those that start in a literal or a line
+// comment, or end in an open GAS string; those of a block comment that have no
+// code, unless the comment starts and ends on them; a NASM line that would
+// continue if the space after its '\' were trimmed; and in a source of unknown
+// dialect any line that ends in '\'. Existing line endings (LF or CRLF) are
+// kept, and the result ends with exactly one newline. The end of the source stays
+// as it is if that is in a block comment or an open string, and if a GAS string
+// spans lines in a source that has no newline at its end.
 func FormatSource(src string, opts FormatOptions) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
-	rules := dialectOf(opts.Assembler, opts.DocID)
-	tw := opts.TabWidth
-	if tw < 1 {
-		tw = 4
+	f := formatter{rules: dialectOf(opts.Assembler, opts.DocID), tw: opts.TabWidth, indent: "\t"}
+	if f.tw < 1 {
+		f.tw = 4
 	}
-	indent := "\t"
 	if opts.SoftTabs {
-		indent = strings.Repeat(" ", tw)
+		f.indent = strings.Repeat(" ", f.tw)
 	}
 	eol := "\n"
 	if strings.Contains(src, "\r\n") {
@@ -52,80 +57,256 @@ func FormatSource(src string, opts FormatOptions) string {
 	}
 
 	var lines []string
-	scan := newCodeScanner(rules)
+	scan := newCodeScanner(f.rules)
 	scan.joinStrings = true
-	for ln := range scan.lines(src) {
-		lines = append(lines, formatLine(ln, tw, indent, rules))
-	}
-	for len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return strings.Join(lines, eol) + eol
-}
-
-func formatLine(ln codeLine, tw int, indent string, rules dialect) string {
-	raw := strings.TrimSuffix(ln.raw, "\r")
-	if ln.fixed || rules != dialectGAS && strings.HasSuffix(strings.TrimRight(raw, " \t\r"), `\`) {
-		return raw
-	}
-	comment := strings.TrimRight(ln.comment, " \t\r")
-	code := trimCode(ln.stmts[0].code, rules)
-	var tail strings.Builder // the statements after the first
-	for _, st := range ln.stmts[1:] {
-		tail.WriteByte(';')
-		if text := trimCode(st.code, rules); text != "" {
-			tail.WriteString(" " + formatStatement(text, 0, rules))
+	inStmt := false  // a statement goes on from the lines above
+	spanned := false // a line starts inside a string
+	var parts []linePart
+	for line := range strings.SplitSeq(src, "\n") {
+		ln := formatInput{raw: strings.TrimSuffix(line, "\r"), inStmt: inStmt, continued: scan.continued}
+		if len(lines) > 0 {
+			scan.step('\n', 0)
 		}
-	}
-	if code == "" && tail.Len() == 0 && comment == "" {
-		return ""
-	}
-	atCol0 := ln.raw[0] != ' ' && ln.raw[0] != '\t'
+		ln.inBlock = scan.block != blockNone
+		spanned = spanned || scan.quote != 0
+		verbatim := scan.quote != 0 || scan.lineComment
 
-	if code == "" && tail.Len() == 0 {
-		if atCol0 {
-			return comment
-		}
-		return indent + comment
-	}
-
-	label, rest := splitFormatLabel(code, atCol0)
-	var head, stmt string
-	col := 0 // display column where stmt starts
-	switch {
-	case label != "" && rest != "":
-		n := utf8.RuneCountInString(label)
-		if n < tw {
-			head, col = label+strings.Repeat(" ", tw-n), tw
-			if indent == "\t" {
-				head = label + "\t"
+		parts = parts[:0]
+		from := 0
+		var class textClass
+		for i, r := range ln.raw {
+			c := scan.step(r, byteAfter(ln.raw, i))
+			if c == textLiteral {
+				c = textCode
 			}
-		} else {
-			head, col = label+" ", n+1
+			if i > 0 && (c != class || c == textSeparator) {
+				parts = append(parts, linePart{class, ln.raw[from:i]})
+				from = i
+			}
+			class = c
 		}
-	case label != "":
-		head = label
-	case !atCol0:
-		head, col = indent, tw
-	}
-	if rest != "" {
-		stmt = formatStatement(rest, formatMnemonicWidth, rules)
-	}
+		if ln.raw != "" {
+			parts = append(parts, linePart{class, ln.raw[from:]})
+		}
+		ln.parts, ln.opensBlock = parts, scan.block != blockNone
 
-	out := head + stmt + tail.String()
-	if comment == "" {
+		for _, p := range parts {
+			switch p.class {
+			case textSeparator:
+				inStmt = false
+			case textCode:
+				inStmt = inStmt || !isBlankCode(p.text)
+			}
+		}
+		inStmt = inStmt && (ln.opensBlock || scan.continued && !scan.lineComment)
+
+		trimmed := strings.TrimRight(ln.raw, " \t\r")
+		if strings.HasSuffix(trimmed, `\`) {
+			switch {
+			case f.rules == dialectNeutral || f.rules == dialectNASM && trimmed != ln.raw:
+				verbatim = true
+			case f.rules == dialectNASM && !scan.lineComment:
+				// The line is one part of code: take the '\' and its space off it.
+				body := strings.TrimRight(strings.TrimSuffix(ln.raw, `\`), " \t")
+				ln.suffix = ln.raw[len(body):]
+				parts[0].text = body
+				verbatim = verbatim || body == ""
+			}
+		}
+
+		out, end := ln.raw, eol
+		if !verbatim && !scan.joinsString() {
+			out = f.line(ln) + ln.suffix
+		}
+		if ln.opensBlock || scan.joinsString() {
+			end = "\n" // inside a string or comment the line end is text
+			if strings.HasSuffix(line, "\r") {
+				end = "\r\n"
+			}
+		}
+		lines = append(lines, out+strings.TrimSuffix(end, "\n"))
+	}
+	// With a GAS string that spans lines, a newline added to a source without
+	// one at its end can change what GAS reads.
+	_, last, _ := strings.CutLast(src, "\n")
+	noEOL := spanned && f.rules == dialectGAS && strings.TrimSpace(last) != ""
+	if scan.block != blockNone || scan.joinsString() || noEOL {
+		out := strings.TrimSuffix(strings.Join(lines, "\n"), "\r") // the end of the source is text
+		if strings.HasSuffix(src, "\r") {
+			out += "\r"
+		}
 		return out
 	}
-	width := col + utf8.RuneCountInString(stmt)
-	if label != "" && rest == "" {
-		width = utf8.RuneCountInString(label)
+	for len(lines) > 0 && strings.TrimSuffix(lines[len(lines)-1], "\r") == "" {
+		lines = lines[:len(lines)-1]
 	}
-	width += utf8.RuneCountInString(tail.String())
-	pad := 1
-	if width < formatCommentCol {
-		pad = formatCommentCol - width
+	return strings.TrimSuffix(strings.Join(lines, "\n"), "\r") + eol
+}
+
+type formatter struct {
+	rules  dialect
+	tw     int
+	indent string
+}
+
+// linePart is a run of one class on a line: code with its literals, a comment,
+// or a ';' between statements.
+type linePart struct {
+	class textClass
+	text  string
+}
+
+// formatInput is one line and what the lines around it mean for it.
+type formatInput struct {
+	raw        string
+	parts      []linePart
+	suffix     string // the NASM '\' that continues the line, and the space before it
+	continued  bool   // the line before ends in that '\'
+	inStmt     bool   // the line starts inside a statement
+	inBlock    bool   // the line starts inside a block comment
+	opensBlock bool   // the line ends inside one
+}
+
+// line formats ln, without its suffix.
+func (f formatter) line(ln formatInput) string {
+	parts := ln.parts
+	// lastCode is the last part that is code or a ';', and label says whether
+	// the first code starts with one.
+	lastCode, label, seen := -1, false, false
+	for i, p := range parts {
+		code := ""
+		if p.class == textCode {
+			code = trimCode(p.text, f.rules)
+		}
+		if code != "" || p.class == textSeparator {
+			lastCode = i
+			if !seen {
+				_, _, label = parseLabelDef(code)
+				seen = true
+			}
+		}
 	}
-	return out + strings.Repeat(" ", pad) + comment
+	// Space at the start of a continued line can be the space between two
+	// tokens, or its absence can join them, so it stays.
+	keepLead := ln.continued || ln.inStmt
+	lead := ln.raw[:len(ln.raw)-len(strings.TrimLeft(ln.raw, " \t"))]
+	atCol0 := lead == ""
+	if !keepLead {
+		switch {
+		case atCol0 || label && !ln.inStmt:
+			lead = ""
+		default:
+			lead = f.indent
+		}
+	}
+	if lastCode < 0 {
+		text := strings.Trim(ln.raw, " \t\r")
+		switch {
+		case ln.inBlock || ln.opensBlock:
+			return ln.raw // moving one line of a comment would break its shape
+		case text == "" || ln.suffix != "":
+			return ""
+		}
+		return lead + text
+	}
+
+	var out strings.Builder
+	if ln.inBlock {
+		out.WriteString(parts[0].text) // the end of the comment
+		parts, lastCode = parts[1:], lastCode-1
+	} else {
+		out.WriteString(lead)
+		if parts[0].class == textCode && trimCode(parts[0].text, f.rules) == "" {
+			parts, lastCode = parts[1:], lastCode-1 // lead stands for it
+		}
+	}
+	var (
+		gap          string // the space since the last thing written
+		wrote        bool   // there is code or a ';' in out
+		afterSep     bool
+		afterComment = ln.inBlock
+		first        = true       // in the first statement of the line
+		fresh        = !ln.inStmt // no word of the statement yet, apart from a label
+	)
+	for i, p := range parts {
+		switch p.class {
+		case textSeparator:
+			if afterComment {
+				out.WriteString(gap)
+			}
+			out.WriteByte(';')
+			gap, wrote, afterSep, afterComment, first, fresh = "", true, true, false, false, true
+		case textCode:
+			text := trimCode(p.text, f.rules)
+			if text == "" {
+				gap += p.text
+				continue
+			}
+			before := p.text[:len(p.text)-len(strings.TrimLeft(p.text, " \t"))]
+			switch {
+			case afterSep:
+				out.WriteByte(' ')
+			case wrote || afterComment:
+				out.WriteString(gap + before)
+			}
+			switch {
+			case !fresh:
+				out.WriteString(formatOperands(text, f.rules))
+			case !first:
+				out.WriteString(formatStatement(text, 0, f.rules))
+				fresh = false
+			default:
+				name, rest := splitFormatLabel(text, atCol0 && !wrote && !afterComment)
+				out.WriteString(name)
+				if rest == "" {
+					break
+				}
+				if name != "" {
+					n := utf8.RuneCountInString(name)
+					switch {
+					case afterComment || n >= f.tw:
+						out.WriteByte(' ')
+					case f.indent == "\t":
+						out.WriteByte('\t')
+					default:
+						out.WriteString(strings.Repeat(" ", f.tw-n))
+					}
+				}
+				out.WriteString(formatStatement(rest, formatMnemonicWidth, f.rules))
+				fresh = false
+			}
+			gap = p.text[len(before)+len(text):]
+			wrote, afterSep, afterComment = true, false, false
+		default:
+			// A comment that goes on in the next line is no trailing one: the
+			// statement may go on after it, and space added before it can
+			// change what GAS reads.
+			if wrote && i > lastCode && !ln.opensBlock {
+				pad := max(1, formatCommentCol-columns(out.String(), f.tw))
+				out.WriteString(strings.Repeat(" ", pad))
+				for _, c := range parts[i:] {
+					out.WriteString(c.text)
+				}
+				return strings.TrimRight(out.String(), " \t\r")
+			}
+			out.WriteString(gap + p.text)
+			gap, afterSep, afterComment = "", false, true
+		}
+	}
+	return out.String()
+}
+
+// columns is the width of s with tab stops every tw columns.
+func columns(s string, tw int) int {
+	n := 0
+	for _, r := range s {
+		if r == '\t' {
+			n += tw - n%tw
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 // trimCode removes the space around code. In GAS a character literal can be a
@@ -164,7 +345,10 @@ func splitFormatLabel(code string, atCol0 bool) (label, rest string) {
 		return "", code
 	}
 	next, _ := splitFirstWord(after)
-	if after == "" || formatDataWords[strings.ToLower(next)] {
+	if after == "" {
+		return code, "" // whole, see trimCode
+	}
+	if formatDataWords[strings.ToLower(next)] {
 		return word, after
 	}
 	return "", code
@@ -193,7 +377,7 @@ func cutFirstWord(code string) (word, rest string) {
 func formatStatement(stmt string, width int, rules dialect) string {
 	word, operands := cutFirstWord(stmt)
 	if operands == "" {
-		return word
+		return stmt // a space at its end is a GAS character, see trimCode
 	}
 	if strings.ContainsAny(word, "\"'`") {
 		return stmt

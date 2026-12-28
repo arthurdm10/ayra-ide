@@ -214,7 +214,11 @@ The Tab key goes on with the indent a file already has. In a file indented with 
 5. A comma outside quotes has no space before it and one after it.
 6. With GAS and Clang, `;` separates statements: the first is formatted as above, and each later one follows its `;` after one space, with one space before its operands.
 7. A trailing comment starts at column 40, or one space after code that is longer; a comment-only line keeps column 0 or gets one indent.
-8. Text inside quotes is never touched, nor is a line on which a `/* */` comment spans line ends or stands before code. The selected assembler decides where quotes end, whatever the file extension: with NASM only backtick strings take `\` escapes, so `"C:\"` ends at its last quote; with GAS and Clang `\"` is an escaped quote. It also decides what a comment is: `;` with NASM; `#`, `//` and `/* */` with GAS and Clang.
+8. A line with a `/* */` comment on it is formatted too: the code around the comment follows the rules above, and the space around a comment inside a statement is kept. A comment that goes on in the next line is not moved to column 40.
+9. A statement that goes on in the next line, after such a comment or a NASM `\`, is formatted line by line. The later lines keep their leading space and get only the comma and trailing-comment rules; the `\` and the space before it stay.
+10. Text inside quotes and comments is never touched. These lines are kept as written: a line that starts in a string or a `;`, `#` or `//` comment, a line that ends in an open GAS string, the lines of a comment block that have no code, and a NASM line that ends in `\` and spaces, which would continue if they were trimmed. A source that ends in a comment block or an open string keeps its end, as does one with a GAS string over several lines and no newline at its end.
+
+The selected assembler decides where quotes end, whatever the file extension: with NASM only backtick strings take `\` escapes, so `"C:\"` ends at its last quote; with GAS and Clang `\"` is an escaped quote. It also decides what a comment is: `;` with NASM; `#`, `//` and `/* */` with GAS and Clang.
 
 ### `debug`
 
