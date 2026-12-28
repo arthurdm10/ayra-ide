@@ -3,12 +3,15 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
 // sessionAnnotations is what the WATCH, ASSERT and LOG comments of the built
@@ -43,16 +46,94 @@ func compileAnnotations(src, file, assembler string, included ...annotatedSource
 }
 
 // includedSources returns the files that src, the text plan was built from,
-// includes, by the paths the debugger knows them by. root is the resolved
-// source root.
-func includedSources(plan buildPlan, src, root string) []annotatedSource {
-	var out []annotatedSource
-	for _, inc := range readIncludes(plan, src, root) {
-		if file, ok := launchFile(inc.DocID, "", "", root, nil); ok {
-			out = append(out, annotatedSource{file: file, text: inc.Text})
+// includes, by the paths the debugger knows them by, and a problem line for each
+// include whose annotations cannot be read. root is the resolved source root.
+// Unlike readIncludes it follows absolute paths: the build has read those files,
+// and the debugger knows them by those names.
+func includedSources(plan buildPlan, src, root string) (out []annotatedSource, skipped []string) {
+	assembler := string(plan.Assembler)
+	var dirs []string
+	if root != "" {
+		dirs = slices.Concat(plan.Req.IncludePaths, flagIncludeDirs(plan.Assembler, plan.Req.ExtraAsm, root))
+	}
+	// An ID is a path, relative to root unless it is absolute.
+	onDisk := func(id string) string {
+		id = filepath.FromSlash(id)
+		if filepath.IsAbs(id) {
+			return id
+		}
+		return filepath.Join(root, id)
+	}
+	isFile := func(id string) bool {
+		if root == "" && !filepath.IsAbs(id) {
+			return false
+		}
+		st, err := os.Stat(onDisk(id))
+		return err == nil && st.Mode().IsRegular()
+	}
+	find := func(target string) string {
+		candidates := []string{target}
+		if !filepath.IsAbs(target) {
+			candidates = lang.SearchPaths(plan.DocID, dirs, target)
+			// The build has its bundled files ahead of the folders of the flags:
+			// only its own folder, the root and include_paths come first.
+			if _, ok := toolchain.BundledInclude(target); ok {
+				candidates = candidates[:min(len(candidates), 2+len(plan.Req.IncludePaths))]
+			}
+		}
+		if i := slices.IndexFunc(candidates, isFile); i >= 0 {
+			return candidates[i]
+		}
+		return "" // bundled, or in a conditional block that is not built
+	}
+	left := maxListingBytes
+	read := func(id string) string {
+		text, err := readCapped(onDisk(id), left)
+		if err != nil {
+			why := err.Error()
+			if errors.Is(err, os.ErrInvalid) {
+				why = fmt.Sprintf("past %d MiB of included text", maxListingBytes>>20)
+			}
+			skipped = append(skipped, fmt.Sprintf("[annotation] %s: not scanned: %s", path.Base(id), why))
+			return ""
+		}
+		left -= len(text)
+		return string(text)
+	}
+	included := lang.WalkIncludes(plan.DocID, src, assembler, find, read)
+
+	unnamed := func(id, text string) {
+		for _, d := range lang.UnnamedDirectives(id, text, assembler) {
+			// A binary file holds no comments.
+			if !strings.Contains(strings.ToLower(d.Text), "incbin") {
+				skipped = append(skipped, fmt.Sprintf("[annotation] %s:%d: included file not scanned, its name cannot be read: %s", path.Base(id), d.Line, d.Text))
+			}
 		}
 	}
-	return out
+	unnamed(plan.DocID, src)
+	var seen []os.FileInfo
+	for _, inc := range included {
+		unnamed(inc.DocID, inc.Text)
+		// Two names of one file would set each of its annotations twice.
+		if st, err := os.Stat(onDisk(inc.DocID)); err == nil {
+			if slices.ContainsFunc(seen, func(s os.FileInfo) bool { return os.SameFile(s, st) }) {
+				continue
+			}
+			seen = append(seen, st)
+		}
+		file := filepath.FromSlash(inc.DocID)
+		if !filepath.IsAbs(file) {
+			var ok bool
+			if file, ok = launchFile(inc.DocID, "", "", root, nil); !ok {
+				continue
+			}
+		}
+		out = append(out, annotatedSource{file: file, text: inc.Text})
+	}
+	if n := len(skipped) - maxMoveNotes; n > 0 {
+		skipped = append(skipped[:maxMoveNotes], fmt.Sprintf("[annotation] %d more includes were not scanned", n))
+	}
+	return out, skipped
 }
 
 // add compiles the annotations of src, which the debugger knows as file.
