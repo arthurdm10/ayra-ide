@@ -95,6 +95,7 @@ type Shell struct {
 	syntaxAsm     toolchain.Kind
 	syntaxTokens  []gvsyntax.Token // the highlighting; the editor keeps its own copy
 	tokens        []lang.Token     // of tokensText, as tokensAsm reads it
+	tokenCache    lang.TokenCache  // holds tokens
 	tokensText    string
 	tokensAsm     toolchain.Kind
 

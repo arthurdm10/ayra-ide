@@ -46,13 +46,13 @@ func randomEdits(t *testing.T, start func() func(t *testing.T, src, assembler st
 			src := pieces(rng.IntN(60))
 			assembler := assemblers[rng.IntN(len(assemblers))]
 			for step := range 40 {
-				switch {
+				switch roll := rng.IntN(75); {
 				case step == 0:
-				case rng.IntN(15) == 0:
+				case roll < 5:
 					assembler = assemblers[rng.IntN(len(assemblers))]
-				case rng.IntN(25) == 0:
+				case roll < 8:
 					src = pieces(rng.IntN(60))
-				case rng.IntN(25) == 0:
+				case roll < 11:
 					src = ""
 				default:
 					// By characters, but without making others of bytes that are not UTF-8.
@@ -73,6 +73,16 @@ func randomEdits(t *testing.T, start func() func(t *testing.T, src, assembler st
 			}
 		})
 	}
+}
+
+// assertItems is assert.Equal, but takes a nil slice for an empty one.
+func assertItems[T any](t *testing.T, want, got []T, msg string) {
+	t.Helper()
+	if len(want) == 0 {
+		assert.Empty(t, got, msg)
+		return
+	}
+	assert.Equal(t, want, got, msg)
 }
 
 // readBlock is a read for blockCache.update that keeps the block itself.
