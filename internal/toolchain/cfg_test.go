@@ -932,6 +932,44 @@ func TestCFGLayoutIrreducible(t *testing.T) {
 }
 
 // sharedExit is a chain of n blocks that each also jump to the last one.
+// The last sweep is not always the best: this graph can be drawn without a
+// crossing, and one more sweep brings two back.
+func TestCFGLayoutCrossings(t *testing.T) {
+	g := &CFG{Blocks: make([]CFGBlock, 11), insns: make([]Insn, 11)}
+	for i := range g.Blocks {
+		g.Blocks[i] = CFGBlock{First: i, Last: i}
+	}
+	for _, e := range [][2]int{{0, 2}, {0, 1}, {1, 4}, {2, 5}, {2, 8}, {3, 6}, {3, 9}, {4, 5}, {5, 6}, {6, 9}, {6, 8}, {7, 8}, {8, 10}, {9, 10}} {
+		g.Edges = append(g.Edges, CFGEdge{From: e[0], To: e[1]})
+	}
+	l := &cfgLayout{ctx: t.Context(), g: g}
+	for _, phase := range []func() error{l.size, l.layer, l.order} {
+		require.NoError(t, phase())
+	}
+	pos := make([]int, len(l.nodes))
+	for _, layer := range l.layers {
+		for p, v := range layer {
+			pos[v] = p
+		}
+	}
+	type link struct{ layer, from, to int }
+	var links []link
+	for v, n := range l.nodes {
+		for _, to := range n.down {
+			links = append(links, link{n.layer, pos[v], pos[to]})
+		}
+	}
+	crossings := 0
+	for i, a := range links {
+		for _, b := range links[:i] {
+			if a.layer == b.layer && (a.from-b.from)*(a.to-b.to) < 0 {
+				crossings++
+			}
+		}
+	}
+	assert.Zero(t, crossings, "%v", l.layers)
+}
+
 func sharedExit(n int) *CFG {
 	g := &CFG{Blocks: make([]CFGBlock, n)}
 	for i := range g.Blocks {
