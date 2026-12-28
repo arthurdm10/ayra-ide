@@ -786,7 +786,7 @@ func (c *Controller) CheckDisk() {
 		case workspace.DiskReloaded:
 			if i := slices.IndexFunc(before, func(d workspace.Document) bool { return d.ID == ch.ID }); i >= 0 {
 				after, _ := c.ws.DocumentByID(ch.ID)
-				c.linesEditedLocked(ch.ID, before[i].Content, after.Content)
+				c.linesReloadedLocked(ch.ID, before[i].Content, after.Content)
 			}
 			if ch.ID == activeID {
 				c.docVersion++

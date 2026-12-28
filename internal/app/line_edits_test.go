@@ -2,7 +2,11 @@ package app
 
 import (
 	"maps"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,10 +41,7 @@ func TestLineEditShift(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, kept := tt.line, true
-			if e, ok := diffLines(tt.old, tt.new); ok {
-				got, kept = e.shift(tt.line)
-			}
+			got, kept := typedEdits(tt.old, tt.new).shift(tt.line)
 			assert.Equal(t, tt.want, got, "line %d -> %d, kept %t; want %d, kept %t", tt.line, got, kept, tt.want, !tt.lost)
 			assert.NotEqual(t, tt.lost, kept, "line %d -> %d, kept %t; want %d, kept %t", tt.line, got, kept, tt.want, !tt.lost)
 		})
@@ -96,4 +97,123 @@ func TestBuiltLinesFollowEdits(t *testing.T) {
 	}
 	assert.Equal(t, 3, c.activeLine, "paused line")
 	assert.Equal(t, 9, c.builtLineLocked("other", 9), "unedited document")
+}
+
+// Another program can change a file in several places. Everything that is on a
+// line between them has to stay on that line's text.
+func TestReloadWithLinesAddedInTwoPlaces(t *testing.T) {
+	t.Parallel()
+	const (
+		id  = "src/main.s"
+		old = "_start:\n    nop\n    mov eax, 1\n    nop\n    mov eax, 60\n    syscall\n"
+		// Two lines above "mov eax, 1", one below it, and one line less at the end.
+		changed = "# new\n_start:\n    push 1\n    nop\n    mov eax, 1\n    pop rax\n    nop\n    mov eax, 60\n"
+	)
+	for _, discard := range []bool{false, true} {
+		ctrl, root := openEntryWorkspace(t, "{}")
+		file := filepath.Join(root, id)
+		ctrl.UpdateTabContent(id, old)
+		require.NoError(t, ctrl.SaveTab(id))
+		ctrl.ToggleBreakpoint(id, 2) // 0-based: mov eax, 1
+		ctrl.ToggleBreakpoint(id, 3) // the nop below it, which is in the text twice
+		recordStop(ctrl, id, 3)
+		ctrl.mu.Lock()
+		ctrl.trace = TraceState{ID: 1, Spec: TraceSpec{DocID: id, Line: 3}}
+		ctrl.stopDocID, ctrl.activeLine = id, 3
+		ctrl.diags = []Diagnostic{{DocID: id, Line: 3}}
+		ctrl.builtLines = map[string][]int{}
+		ctrl.mu.Unlock()
+
+		if discard {
+			ctrl.UpdateTabContent(id, old+"# mine\n")
+		}
+		require.NoError(t, os.WriteFile(file, []byte(changed), 0o644))
+		if discard {
+			require.NoError(t, ctrl.SaveTab(id))
+			_, err := ctrl.ResolveUnsaved(UnsavedDiscard)
+			require.NoError(t, err)
+		} else {
+			ctrl.CheckDisk()
+		}
+
+		s := ctrl.Snapshot()
+		require.Equal(t, changed, s.ActiveContent)
+		assert.Equal(t, []int{5, 7}, s.Breakpoints, "breakpoints")
+		assert.Equal(t, 5, s.Trace.Spec.Line, "trace")
+		assert.Equal(t, map[int]bool{5: true}, s.CoverageLines, "executed lines")
+		assert.Contains(t, s.HistoryInlays, 5, "notes")
+		if assert.Len(t, s.Diagnostics, 1) {
+			assert.Equal(t, 5, s.Diagnostics[0].Line, "error marks")
+		}
+		ctrl.mu.Lock()
+		assert.Equal(t, 5, ctrl.activeLine, "paused line")
+		for line, built := range []int{0, 0, 1, 0, 2, 3, 0, 4, 5} {
+			assert.Equal(t, built, ctrl.builtLineLocked(id, line), "built line of %d", line)
+		}
+		ctrl.mu.Unlock()
+	}
+}
+
+// A kept line outside the edits has the same text in both versions, and the
+// edits account for every line.
+func TestReloadEditsMatchTheTexts(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 3000 {
+		var a, b []string
+		for range rng.IntN(30) {
+			line := string(rune('a' + rng.IntN(20)))
+			if rng.IntN(5) > 0 {
+				a = append(a, line)
+			}
+			if rng.IntN(5) > 0 {
+				b = append(b, line)
+			}
+		}
+		old, changed := strings.Join(a, "\n"), strings.Join(b, "\n")
+		a, b = strings.Split(old, "\n"), strings.Split(changed, "\n")
+		edits := reloadEdits(old, changed)
+		edited := map[int]bool{}
+		grown := 0
+		for _, e := range edits {
+			for i := range e.old {
+				edited[e.at+i] = true
+			}
+			grown += e.new - e.old
+		}
+		require.Equal(t, len(b)-len(a), grown, "%q -> %q: %v", old, changed, edits)
+		for i, text := range a {
+			if edited[i+1] {
+				continue
+			}
+			to, kept := edits.shift(i + 1)
+			require.True(t, kept, "%q -> %q: %v, line %d", old, changed, edits, i+1)
+			require.Equal(t, text, b[to-1], "%q -> %q: %v, line %d", old, changed, edits, i+1)
+		}
+	}
+}
+
+// BenchmarkLineEdits compares a key that adds a line with a reload of a large
+// file changed all over.
+func BenchmarkLineEdits(b *testing.B) {
+	lines := make([]string, 100_000)
+	for i := range lines {
+		lines[i] = "    mov eax, " + strings.Repeat("1", i%7) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676%26))
+	}
+	old := strings.Join(lines, "\n")
+	typed := strings.Join(slices.Insert(slices.Clone(lines), 50_000, ""), "\n")
+	for i := 0; i < len(lines); i += 10 {
+		lines[i] += "\n    nop"
+	}
+	reloaded := strings.Join(lines, "\n")
+	b.Run("typed", func(b *testing.B) {
+		for b.Loop() {
+			typedEdits(old, typed)
+		}
+	})
+	b.Run("reloaded", func(b *testing.B) {
+		for b.Loop() {
+			reloadEdits(old, reloaded)
+		}
+	})
 }
