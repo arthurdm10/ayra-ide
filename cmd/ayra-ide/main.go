@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arthurdm10/ayra-ide/internal/ai"
 	ideapp "github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
@@ -108,6 +109,7 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps) error {
 		redraw.Request,
 	)
 	defer ctrl.Close()
+	ctrl.SetAIPolicy(ai.EnvPolicy(os.Getenv))
 	ctrl.EnableBuildAnalysis()
 	ctrl.SetVSCodeEditors(config.DefaultVSCodeEditors())
 

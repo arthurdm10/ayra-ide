@@ -53,6 +53,9 @@ type ProjectConfig struct {
 	// DisableAI turns AI Explain off for this project. There is no field to
 	// turn it on: a project file is untrusted.
 	DisableAI bool `json:"disable_ai,omitzero"`
+	// Unreadable reports that the file exists but LoadProjectConfig could not
+	// use it. DisableAI is then set, because the file may have asked for that.
+	Unreadable bool `json:"-"`
 }
 
 // Clone returns a deep copy of p so callers can modify slice fields without
@@ -185,17 +188,19 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 // os.Root handle so symlinks cannot escape the workspace root.
 //
 // A missing .ayra.json returns a zero ProjectConfig with no warnings or error.
-// Malformed JSON returns a zero ProjectConfig with a warning and nil error so
-// opening a workspace folder is never blocked. Oversized files fail with
-// ErrFileTooLarge, and other I/O errors are returned wrapped.
+// Malformed JSON returns a warning and nil error so opening a workspace folder
+// is never blocked. Oversized files fail with ErrFileTooLarge, and other I/O
+// errors are returned wrapped. In all these cases the ProjectConfig has only
+// DisableAI and Unreadable set, so that a typo cannot turn AI Explain back on.
 func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
+	unreadable := ProjectConfig{DisableAI: true, Unreadable: true}
 	if strings.TrimSpace(root) == "" {
-		return ProjectConfig{}, nil, fmt.Errorf("empty workspace root")
+		return unreadable, nil, fmt.Errorf("empty workspace root")
 	}
 
 	dirRoot, err := os.OpenRoot(filepath.Clean(root))
 	if err != nil {
-		return ProjectConfig{}, nil, fmt.Errorf("open workspace root %q: %w", root, err)
+		return unreadable, nil, fmt.Errorf("open workspace root %q: %w", root, err)
 	}
 	defer func() { _ = dirRoot.Close() }()
 
@@ -206,10 +211,10 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}, nil, nil
 		}
-		return ProjectConfig{}, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
+		return unreadable, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
 	}
 	if !preInfo.Mode().IsRegular() {
-		return ProjectConfig{}, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
+		return unreadable, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
 	}
 
 	f, err := dirRoot.Open(ProjectFileName)
@@ -217,30 +222,30 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}, nil, nil
 		}
-		return ProjectConfig{}, nil, fmt.Errorf("open %s: %w", ProjectFileName, err)
+		return unreadable, nil, fmt.Errorf("open %s: %w", ProjectFileName, err)
 	}
 	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
-		return ProjectConfig{}, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
+		return unreadable, nil, fmt.Errorf("stat %s: %w", ProjectFileName, err)
 	}
 	if !info.Mode().IsRegular() {
-		return ProjectConfig{}, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
+		return unreadable, nil, fmt.Errorf("%s is not a regular file", ProjectFileName)
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(f, maxProjectConfigBytes+1))
 	if err != nil {
-		return ProjectConfig{}, nil, fmt.Errorf("read %s: %w", ProjectFileName, err)
+		return unreadable, nil, fmt.Errorf("read %s: %w", ProjectFileName, err)
 	}
 	if len(raw) > maxProjectConfigBytes {
-		return ProjectConfig{}, nil, fmt.Errorf("%s exceeds %d bytes: %w", ProjectFileName, maxProjectConfigBytes, ErrFileTooLarge)
+		return unreadable, nil, fmt.Errorf("%s exceeds %d bytes: %w", ProjectFileName, maxProjectConfigBytes, ErrFileTooLarge)
 	}
 
 	var cfg ProjectConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		warn := fmt.Sprintf("failed to parse %s (%v); ignoring project config", ProjectFileName, err)
-		return ProjectConfig{}, []string{warn}, nil
+		return unreadable, []string{warn}, nil
 	}
 
 	norm, warnings := NormalizeProjectConfig(root, cfg)
