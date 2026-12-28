@@ -352,6 +352,7 @@ type Controller struct {
 	searchCancel    context.CancelFunc
 	searchQuery     string
 	searchResults   []lang.FileMatch
+	searchMoves     entryMoves // made while a search runs, which knows the old paths
 	searchTruncated bool
 	searchBusy      bool
 	searchErr       string

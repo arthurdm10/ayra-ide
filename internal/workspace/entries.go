@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// ErrExists reports that an entry operation would have replaced something. The
-// names come from the user's typing or a drop, and nothing has asked about
-// replacing, unlike the file dialog that CreateFile and RenameFile rely on.
+// ErrExists reports that an operation would have replaced something that nothing
+// has asked the user about: the entry operations get names from typing or a drop,
+// and RenameFile can find a file that was not there when the file dialog closed.
 var ErrExists = errors.New("already exists")
 
 // CreateEntry creates the empty file, or the folder, name in the folder dirRel

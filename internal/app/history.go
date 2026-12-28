@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 const maxStopHistory = 256
@@ -103,6 +104,17 @@ func (h *stopHistory) retarget(oldID, newID string) {
 		case oldID:
 			e.DocID = newID
 		case newID:
+			e.DocID = ""
+		}
+	}
+}
+
+// forget leaves the stops in the files at or under rel without a document. They
+// stay in the history, whose entries the user can be stepping through.
+func (h *stopHistory) forget(rel string) {
+	h.buf = slices.Clone(h.buf) // snapshots still read the old one
+	for i := range h.buf {
+		if e := &h.buf[i]; workspace.IsAtOrUnder(e.DocID, rel) {
 			e.DocID = ""
 		}
 	}

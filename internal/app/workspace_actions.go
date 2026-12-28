@@ -651,8 +651,19 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 // open tab metadata in place, moves the file's breakpoints, debug-session, and
 // diagnostic references to the new name, bumps DocVersion, persists session
 // state, and logs the rename. The paths in .ayra.json and the include lines of
-// the sources follow as in RenameEntry. Call it off the frame loop.
+// the sources follow as in RenameEntry. Call it off the frame loop, as soon as
+// the user has chosen newRel: a file that is there by now is replaced, since the
+// file dialog has asked, and one that appears later is workspace.ErrExists.
 func (c *Controller) RenameFile(oldRel, newRel string) error {
+	openRoot, err := c.openRoot()
+	if err != nil {
+		return err
+	}
+	replace := false
+	if abs, _, err := workspace.SafeJoin(openRoot, newRel); err == nil {
+		_, err = os.Lstat(abs)
+		replace = err == nil
+	}
 	includes := c.includesBeforeMove()
 	c.mu.Lock()
 	if c.closed {
@@ -661,13 +672,14 @@ func (c *Controller) RenameFile(oldRel, newRel string) error {
 	}
 	root := c.ws.Root()
 	_, oldID, _ := workspace.SafeJoin(root, oldRel)
-	doc, err := c.ws.RenameFile(oldRel, newRel)
+	doc, err := c.ws.RenameFile(oldRel, newRel, replace)
 	if err != nil {
 		c.mu.Unlock()
 		return err
 	}
 	c.recordMoveLocked(oldID, doc.ID)
 	c.retargetDocLocked(oldID, doc.ID)
+	c.retargetResultsLocked(oldID, doc.ID)
 	c.setDiskCacheOnRenameLocked(oldID, doc)
 	projectDirty := c.projectDirtyLocked()
 	c.treeGen++
@@ -692,7 +704,8 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		return errControllerClosed
 	}
 	oldTitle := id
-	if prev, ok := c.ws.DocumentByID(id); ok && prev.Title != "" {
+	prev, ok := c.ws.DocumentByID(id)
+	if ok && prev.Title != "" {
 		oldTitle = prev.Title
 	}
 	doc, err := c.ws.SaveAs(id, relPath)
@@ -701,6 +714,9 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		return err
 	}
 	c.retargetDocLocked(id, doc.ID)
+	if prev.Scratch { // a file stays where it was, with what was found in it
+		c.retargetResultsLocked(id, doc.ID)
+	}
 	c.setDiskCacheOnSaveAsLocked(id, doc)
 	delete(c.scratchLibc, id)
 	c.treeGen++
@@ -786,7 +802,7 @@ func (c *Controller) CheckDisk() {
 		case workspace.DiskReloaded:
 			if i := slices.IndexFunc(before, func(d workspace.Document) bool { return d.ID == ch.ID }); i >= 0 {
 				after, _ := c.ws.DocumentByID(ch.ID)
-				c.linesEditedLocked(ch.ID, before[i].Content, after.Content)
+				c.linesReloadedLocked(ch.ID, before[i].Content, after.Content)
 			}
 			if ch.ID == activeID {
 				c.docVersion++

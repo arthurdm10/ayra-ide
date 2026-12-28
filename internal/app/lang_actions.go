@@ -238,6 +238,7 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 	}
 	c.searchBusy = true
 	c.searchResults = nil
+	c.searchMoves = nil
 	root := c.ws.Root()
 	tree := c.ws.Tree()
 	openTabs := c.ws.Tabs()
@@ -285,6 +286,7 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 
 		c.mu.Lock()
 		if !c.closed && c.searchGen == gen && c.wsGen == wsGen {
+			moveMatches(results, c.searchMoves)
 			c.searchResults = results
 			c.searchTruncated = truncated
 			c.searchErr = searchErr
