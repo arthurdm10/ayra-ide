@@ -525,7 +525,8 @@ func (ln *codeLine) isBlank() bool {
 
 // codeLines yields the lines of src. It keeps track of block comments and
 // statements that span lines, so whoever reads a source line by line must read it
-// through this.
+// through this. FormatSource, which needs every character's class, steps a
+// codeScanner itself.
 func codeLines(rules dialect, src string) iter.Seq[codeLine] {
 	return func(yield func(codeLine) bool) {
 		s := newCodeScanner(rules)
