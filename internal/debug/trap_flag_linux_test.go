@@ -220,3 +220,32 @@ func TestGDBConsoleStepsDoNotLeaveTheTrapFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestGDBStepOutFromBreakpointOnPushfq(t *testing.T) {
+	t.Run("one call", func(t *testing.T) {
+		t.Parallel()
+		eng, br := gdbFixture(t, recordExitProgram("call f\nnop\njmp 1f\nf: pushfq\npopfq\nret\n1: nop"))
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 8}}))
+		require.Equal(t, StepOutFinish, stepWait(t, ch, eng.Continue).StepOut.Method)
+		out := stepWait(t, ch, eng.StepOut)
+		assert.Equal(t, 6, out.Line)
+		assert.Empty(t, out.Signal)
+		assert.False(t, trapFlag(t, eng))
+	})
+	t.Run("recursive", func(t *testing.T) {
+		t.Parallel()
+		eng, br := gdbFixture(t, recordExitProgram("mov ebx, 3\ncall f\njmp 2f\nf: pushfq\ndec ebx\njz 1f\ncall f\n1: popfq\nret\n2: nop"))
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 8}}))
+		stepWait(t, ch, eng.Continue)
+		second := stepWait(t, ch, eng.Continue)
+		third := stepWait(t, ch, eng.StepOut)
+		require.Equal(t, uint64(1), regOf(t, third, "RBX"))
+		// The third call returns to the same address as the second one, but first.
+		require.NoError(t, eng.SetBreakpoints(nil))
+		out := stepWait(t, ch, eng.Continue)
+		assert.Equal(t, 12, out.Line)
+		assert.Equal(t, second.RSP+8, out.RSP)
+	})
+}

@@ -170,21 +170,33 @@ fail:
 	})
 }
 
-// Each macro runs once with SF, OF and AF set and once with CF and PF set.
+// Each macro runs with every combination of the six arithmetic flags, including
+// those that no single arithmetic instruction gives.
 func TestBundledIO64KeepsFlags(t *testing.T) {
+	macros := []string{"PRINT_DEC rbx", "PRINT_HEX rbx", "PRINT_STRING msg", "GET_DEC rbx", "NEWLINE"}
 	var body strings.Builder
-	for _, macro := range []string{"PRINT_DEC rbx", "PRINT_HEX rbx", "PRINT_STRING msg", "GET_DEC rbx", "NEWLINE"} {
-		for _, sum := range [][2]int{{127, 1}, {200, 103}} {
-			fmt.Fprintf(&body, `    mov al, %d
-    add al, %d
-    pushfq
-    pop r12
+	for _, macro := range macros {
+		for combo := range 64 {
+			flags := 0x202 // IF and the bit that is always set
+			for i, bit := range []int{0, 2, 4, 6, 7, 11} {
+				flags |= combo >> i & 1 << bit
+			}
+			fmt.Fprintf(&body, `    mov r12d, %d
+    mov r14, rsp
+    lea r15, [r12 + 1]
+    push r12
+    popfq
     %s
     pushfq
     pop r13
     cmp r12, r13
     jne fail
-`, sum[0], sum[1], macro)
+    cmp r14, rsp
+    jne fail
+    sub r15, r12
+    cmp r15, 1
+    jne fail
+`, flags, macro)
 		}
 	}
 	const exits = `    mov edi, 0
@@ -212,7 +224,8 @@ fail:
 				defer func() { _ = br.Cleanup() }()
 			}
 			require.NoError(t, err, "build")
-			got, want := runWithStdin(t, br.BinaryPath, "5\n6\n"), "000x00000000000000000x0000000000000000okok\n\n"
+			got := runWithStdin(t, br.BinaryPath, strings.Repeat("5\n", 64))
+			want := strings.Repeat("0", 64) + strings.Repeat("0x0000000000000000", 64) + strings.Repeat("ok", 64) + strings.Repeat("\n", 64)
 			require.Equal(t, want, got, "stdout")
 		})
 	}

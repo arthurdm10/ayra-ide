@@ -4,12 +4,11 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Debugged programs start through a shell
 
-- **Where:** `internal/debug/gdb_mi.go` (`launcherScript`, `writeLauncher`, `pinShell`, `-gdb-set startup-with-shell on`).
-- **What was done (Milestones 3a and 14):** GDB composes the shell command that starts a program and does not quote every path or argument, so for each session the engine writes a `/bin/sh` script into a private temporary directory, with every word single-quoted, and gives it to GDB as `SHELL`. The script ignores GDB's command line. Anything that is not a program start (the console's `shell`, `pipe` and `make`) it hands to `/bin/sh`. The program's original `SHELL` is restored with `set environment` / `unset environment` before the entry command.
+- **Where:** `internal/debug/gdb_mi.go` (`launcherScript`, `pinShell`, `-gdb-set startup-with-shell on`), `internal/debug/launcher_linux.go` (`writeLauncher`).
+- **What was done (Milestones 3a and 14):** GDB composes the shell command that starts a program and does not quote every path or argument, so for each session the engine writes a `/bin/sh` script into a file that exists only in memory (`memfd_create`), with every word single-quoted, and gives GDB its `/proc/<pid>/fd/<n>` path as `SHELL`. The script ignores GDB's command line. Anything that is not a program start (the console's `shell`, `pipe` and `make`) it hands to `/bin/sh`. The program's original `SHELL` is restored with `set environment` / `unset environment` before the entry command.
 - **Ceilings:**
   - The host must have a POSIX `/bin/sh`.
-  - The temporary directory (`$TMPDIR`, or `/tmp`) must allow execution: a `noexec` one stops every launch, including Debug Binary on a file that lives elsewhere.
-  - The launcher directory stays behind if the IDE is killed during a session.
+  - `/proc` must be mounted, and the kernel must allow executable memory files: `vm.memfd_noexec=2` stops every launch.
   - Arguments and redirections typed in the GDB console (`run a b`, `set args`, `starti <file`) are ignored, and so is a `file` command: `run` starts the program the session was opened with. So does a console `shell` command that itself begins with `exec `.
   - The program sees a slightly different environment from the one it would get without a shell: whatever `/bin/sh` exports at startup, plus GDB's `LINES`/`COLUMNS`.
   - A `SHELL` value with leading or trailing whitespace is restored trimmed, because GDB's `set environment` trims it.
@@ -69,8 +68,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/debug/shadow_stack.go`, `internal/debug/abi.go`.
 - **What was done (Milestone 9a, Task 1):** the shadow call stack pushes a frame when a `call` is stepped and checks callee-saved registers and stack alignment when its `ret` is stepped.
-- **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack, so calls made during them are not checked, and the Console says so once.
-- **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
+- **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack. Calls made during them are not checked, nor are the returns of functions entered before or during them. The Console says so once, and checking resumes at the next stepped `call`.
+- **Upgrade path:** temporary breakpoints on `call` and `ret` while running. GDB alone needs about 43 µs for each hit, before any register is read, so a program with a million calls would take over a minute.
 
 ## Sizes of plain labels and data are estimated from address gaps
 
@@ -84,7 +83,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/debug/syscall.go` (`ContinueUntilExit`, `catchExits`), used by `--until-exit` and `--dump`.
 - **What was done (Milestone 9b):** GDB catches only the exit calls, but it still halts the program at each system call to look at its number.
 - **Ceiling:** about 20 µs per call. A program that made 500,000 of them took 9.5 s, close to the 10 s default of `--headless` and past the 5 s default of `--grade`.
-- **Upgrade path:** none known in GDB itself. A seccomp filter installed by the launcher script, which stops the program only for the exit calls, is untested.
+- **Upgrade path:** none known without side effects. A seccomp filter that traps only the exit calls (`setpriv --no-new-privs --seccomp-filter` as GDB's `exec-wrapper`) ran 100,000 calls in 0.12 s instead of 2.4 s. But child processes inherit it and die with `SIGSYS` when they exit, it forces `no_new_privs`, and it needs a `setpriv` with that option.
 
 ## An interrupt in a replay waits for rr's next event
 
@@ -247,13 +246,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** a real binary past it shows as stripped. The largest string table in `/usr/bin` and `/usr/lib` of a desktop system is 12 MB.
 - **Upgrade path:** read the tables without copying every name.
 
-## Debug Binary holds back GDB's startup messages
-
-- **Where:** `internal/app/debug_binary.go` (`hopToEntry`).
-- **What was done (Milestone 14, Task 10):** a dynamic program is run from the loader stop to its entry point, and GDB's console messages of that stretch are dropped when it arrives there.
-- **Ceilings:** a GDB warning printed while starting a dynamic binary is not shown unless the hop fails. In a stripped binary the ABI checker stays off after the hop, without saying so; when GDB can name `_start`, it resumes at the next step.
-- **Upgrade path:** an engine launch option that stops at the entry point itself, so nothing has to be filtered.
-
 ## One trace, first 10,000 rows
 
 - **Where:** `internal/app/trace.go` (`TraceState`, `MaxTraceRows`).
@@ -266,15 +258,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Where:** `internal/debug/replay.go` (`guardStart`, `readStartState`), `internal/debug/record_gdb.go` (`isReverseExec`).
 - **What was found (Milestone 15):** rr 5.9 and 5.10 can abort (`replay_step_to_mark`: "Current mark … is already after target") when told to continue backward from the first instruction of a recording. GDB does that by itself after a breakpoint on the second instruction that does not stop the program: a `LOG`, or a breakpoint with a Skip count. Checked again with rr 5.10.0: it still does.
 - **What was done:** `←Next`, `←Cont` and the reverse commands typed in the GDB console, also behind `with`, set a GDB breakpoint on the first instruction, which holds only while every general register and the flags have their starting values.
-- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there on the way back, and the Console says it reached the start; going backward again continues. A program sent backward by an alias, a user-defined command, a sourced script or `eval` is not guarded, and its traces add rows. A user-defined command that replaces a built-in one such as `rc` and does not run the program leaves the session at `Running…`. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
+- **Ceilings:** a program that jumps back to its entry point with all of those unchanged stops there on the way back, and the Console says it reached the start; going backward again continues. A program sent backward by an alias, a user-defined command, a sourced script or `eval` is not guarded, and its traces add rows. Under `record full`, GDB 18.1 can stop one instruction after the start when it had already reached the start once and `record goto` then moved it.
 - **Upgrade path:** drop the guard once rr refuses to go back past the start without aborting.
 
 ## Some steps over `pushfq` and `popfq` leave the trap flag set
 
 - **Where:** `runPastFlagInsn` in `internal/debug/trap_flag.go`.
-- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step.
-- **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, for Step Out from a breakpoint on one, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
-- **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count.
+- **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step. Step Out from one runs to a temporary breakpoint at the return address.
+- **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
+- **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count. It does not help when a `popfq` follows directly, because GDB steps that one too.
 
 ## Undo does not bring back a deleted line's breakpoint
 
@@ -299,10 +291,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Rec ends at instructions GDB cannot record
 
-- **Where:** `internal/debug/record.go` (`recordRefuses`, `vexRecorded`), `internal/debug/record_gdb.go` (`stopRecordingBeforeUnrecordable`, `recoverSilentRefusal`, `publishRecordStop`), `internal/toolchain/io64`.
+- **Where:** `internal/debug/record.go` (`recordRefuses`, `vexRecorded`), `internal/debug/record_gdb.go` (`stopRecordingBeforeUnrecordable`, `recoverSilentRefusal`, `publishRecordStop`).
 - **What was done:** Rec uses GDB's `record full`, which refuses some instructions. Before each forward command the engine checks the next instruction and ends the recording first if GDB would refuse it, because GDB often cannot resume after its own refusal. A refusal in the middle of a run is reported with GDB's reason, including those GDB sends no stop for.
 - **Ceilings:**
-  - The `io64` macros save the flags with `lahf`, which no GDB records, so a program that uses them cannot be stepped backward past a macro.
   - The opcodes GDB records are copied from its source for GDB 16, 17 and 18. Newer versions use the list of GDB 18, so an instruction they learn to record still ends the recording.
   - The session must still be restarted after a refusal when:
     - GDB was resuming by itself (off a breakpoint, or in `Next` over a call) and the instruction is a VEX one on GDB 16 or later;
@@ -310,7 +301,7 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
     - the breakpoint on the instruction, or on the `syscall` that ends the program, has a false condition, or is a logpoint or a trace;
     - the resume was typed in the GDB console.
   - When that happens at the exit `syscall`, the Console first says to turn Rec off and Continue, and then asks for the restart. Only the second line is right.
-- **Upgrade path:** macros that keep the flags without `lahf` (stepping over `pushfq` leaves the trap flag set, so it cannot simply replace it), and a GDB whose `i386_record_vex` no longer marks the thread as running after a refusal.
+- **Upgrade path:** a GDB whose `i386_record_vex` no longer marks the thread as running after a refusal.
 
 ## Very short inspector columns cut a register row
 

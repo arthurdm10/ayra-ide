@@ -166,6 +166,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Moving the caret in large files is about 6 to 9 times faster, and typing about twice as fast.
 - The control-flow graph shows functions of up to 5,000 blocks (was 500), with fewer crossing edges.
 - Many more `switch` tables get an edge per case: those of clang, of unoptimized code, of loops in PIE programs, of 32-bit programs, and with cases in the `.cold` part.
+- Debug Binary shows GDB's own messages from the start of a dynamic program, including warnings, and the ABI checker is on from its first stop.
+- Debugging no longer needs a temporary directory that allows execution for its launcher, and leaves no launcher directory behind when the IDE is killed.
+- The `io64` macros can be recorded: `Rec` no longer ends at the first one, and `←Step`, `←Next` and `←Cont` go back through them.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -327,5 +330,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A click on a reference or search hit goes to the right one of two sections with the same name.
 - A breakpoint can be set where a debugged binary stopped far from the nearest symbol.
 - The Disasm tab no longer says `Outside <name>` when the program is inside a file that is not listed.
-- The console says when Debug Binary stops before the entry point.
 - A listing of an object file that starts inside an instruction is no longer taken for verified because another section has a symbol at that address.
+- The ABI checker stayed off after a Continue until the program was back in `_start` or `main`. It resumes at the next stepped `call`.
+- Step Out from a breakpoint on `pushf`, `popf` or `iretq` left the trap flag set.
+- `thread apply` and `frame apply` with a command that runs the program lost its stop. They are refused, with the reason.
+- A user-defined GDB command that replaces one such as `rc` without running the program left the session at `Running…`.

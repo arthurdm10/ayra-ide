@@ -12,9 +12,9 @@
 # All PRINT_* macros and NEWLINE preserve all GPRs and the arithmetic flags.
 # GET_DEC preserves them too, except its destination register.
 #
-# The flags are kept with lahf and seto and put back with add and sahf. A
-# debugger that steps over pushfq or popfq leaves the trap flag set, and then
-# Continue stops after every instruction.
+# The flags are read with pushfq and put back with ordinary arithmetic. A debugger
+# that steps over popfq leaves the trap flag set, and then Continue stops after
+# every instruction; lahf and sahf cannot be recorded for stepping backward.
 # rsp moves by 16 before each call, so an aligned stack stays aligned.
 
 .ifndef _AYRA_IO64_IMPL
@@ -37,11 +37,40 @@ __ayra_write_all:
 .Layra_write_done:
     ret
 
+# The end of every routine: puts back the arithmetic flags of the pushfq image at
+# [rsp], then rax, and returns to the user's program. Each flag comes from an
+# instruction that leaves the others alone or runs before them.
+__ayra_restore:
+    push rcx
+    push rdx
+    mov eax, [rsp + 16]
+    mov edx, eax
+    shr edx, 1
+    and edx, 8                  # dl = 8 if AF: adding it carries out of bit 3
+    mov ecx, eax
+    sar cl, 1
+    and cl, 0xc2
+    xor cl, 2                   # cl = a byte with this SF and PF
+    sub cl, dl
+    and eax, 0x801
+    neg al
+    shl ah, 4
+    xor al, ah                  # bit 0 = CF, bit 7 = CF ^ OF
+    and qword ptr [rsp + 16], 0x40# ZF
+    add cl, dl                  # SF, PF, AF
+    ror al, 1                   # CF, OF
+    mov eax, 0x40
+    mov edx, 0
+    cmpxchg8b qword ptr [rsp + 16]# ZF: is the image's ZF bit set?
+    pop rdx
+    pop rcx
+    lea rsp, [rsp + 8]
+    pop rax
+    ret
+
 __ayra_newline:
     push rax
-    lahf
-    seto al
-    push rax
+    pushfq
     push rcx
     push rdx
     push rsi
@@ -58,17 +87,11 @@ __ayra_newline:
     pop rsi
     pop rdx
     pop rcx
-    pop rax
-    add al, 127
-    sahf
-    pop rax
-    ret
+    jmp __ayra_restore
 
 __ayra_print_dec:
     push rax
-    lahf
-    seto al
-    push rax
+    pushfq
     push rcx
     push rdx
     push rsi
@@ -112,17 +135,11 @@ __ayra_print_dec:
     pop rsi
     pop rdx
     pop rcx
-    pop rax
-    add al, 127
-    sahf
-    pop rax
-    ret
+    jmp __ayra_restore
 
 __ayra_print_hex:
     push rax
-    lahf
-    seto al
-    push rax
+    pushfq
     push rcx
     push rdx
     push rsi
@@ -164,17 +181,11 @@ __ayra_print_hex:
     pop rsi
     pop rdx
     pop rcx
-    pop rax
-    add al, 127
-    sahf
-    pop rax
-    ret
+    jmp __ayra_restore
 
 __ayra_print_str:
     push rax
-    lahf
-    seto al
-    push rax
+    pushfq
     push rcx
     push rdx
     push rsi
@@ -202,17 +213,11 @@ __ayra_print_str:
     pop rsi
     pop rdx
     pop rcx
-    pop rax
-    add al, 127
-    sahf
-    pop rax
-    ret
+    jmp __ayra_restore
 
 __ayra_get_dec:
     push rax
-    lahf
-    seto al
-    push rax
+    pushfq
     push rcx
     push rdx
     push rsi
@@ -282,11 +287,7 @@ __ayra_get_dec:
     pop rsi
     pop rdx
     pop rcx
-    pop rax
-    add al, 127
-    sahf
-    pop rax
-    ret
+    jmp __ayra_restore
 
 .popsection
 

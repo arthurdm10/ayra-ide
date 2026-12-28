@@ -305,7 +305,6 @@ type launchPlan struct {
 	// binary marks an opened file: its breakpoints wait for the first published
 	// stop, which tells the load address.
 	binary bool
-	hop    *entryHop // non-nil only for a dynamic opened binary
 	// prepare completes the launch once the console exists: it returns the
 	// spec, without TTY, and the resolved source root. When it returns false it
 	// has already ended the console and discarded br.
@@ -368,7 +367,7 @@ func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 	c.debugBuiltID = c.sessionMoves.current(plan.docID)
 	c.debugBuiltPath = br.SourcePath
 	c.debugRoot = root
-	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs, plan.hop) })
+	c.wg.Go(func() { c.consumeDebugEvents(gen, events, br, cs) })
 	// Sends the annotations, and toggles made since the spec's were read.
 	if !plan.binary {
 		c.wg.Go(func() { c.applyPending(gen) })
@@ -385,7 +384,7 @@ func (c *Controller) launchDebugLockedOut(gen uint64, plan launchPlan) bool {
 // the channel closes (every Stop path) or the controller shuts down. A session
 // that ends on its own turns idle only after its last output and exit line are
 // logged, so a caller that waits for idle sees the whole log.
-func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult, cs *consoleSession, hop *entryHop) {
+func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, br *toolchain.BuildResult, cs *consoleSession) {
 	open := cs // nil once ended
 	defer func() { c.endConsole(open) }()
 	var partial strings.Builder // GDB splits console text across records
@@ -401,18 +400,6 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		}
 		if !ok {
 			break
-		}
-		if hop != nil {
-			if c.hopToEntry(gen, hop, &ev) {
-				continue
-			}
-			if hop.done {
-				if !c.isDebugGenStale(gen) {
-					c.AppendLog(gdbLogLines(hop.output.String())...)
-				}
-				// The hop cleared the shadow stack; do not report that as news.
-				hop, abiPaused = nil, true
-			}
 		}
 		if ev.Kind == debug.EventOutput {
 			if c.isDebugGenStale(gen) {

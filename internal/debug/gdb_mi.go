@@ -61,8 +61,9 @@ type gdbSession struct {
 	stdout *os.File
 	conn   *miConn
 
-	// launcherDir holds the script the program starts through; "" in a replay.
-	launcherDir string
+	// launcher is the script the program starts through; nil in a replay. The
+	// console's run needs it open for the whole session.
+	launcher *os.File
 
 	events   chan Event
 	dead     chan struct{} // closed by kill; unblocks emitters and marks the session as going away
@@ -126,6 +127,11 @@ type gdbSession struct {
 	nextWatchID     int
 	syscallCatchNum string
 	tempCallBPs     []string
+
+	// stopAtEntry is set until the first stop of a LaunchSpec.StopAtEntry session,
+	// and entryBP is the breakpoint runToEntry then set. Only runEvents uses them.
+	stopAtEntry bool
+	entryBP     string
 
 	// recordMu guards synchronous MI notify fields captured by onRecord before
 	// command result waiters wake up, and the execution-recording state below.
@@ -314,17 +320,18 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 	cmd := exec.Command("gdb", "--interpreter=mi3", "--quiet", "--nx", "--", spec.BinaryPath)
 	configureProcessGroup(cmd)
-	shell, launcherDir := "/bin/sh", ""
+	shell := "/bin/sh"
+	var launcher *os.File
 	if !replay {
-		if launcherDir, shell, err = writeLauncher(script); err != nil {
+		if launcher, shell, err = writeLauncher(script); err != nil {
 			return nil, fmt.Errorf("write the program launcher: %w", err)
 		}
 	}
-	// The session takes the directory over; until then every return removes it.
+	// The session takes the launcher over; until then every return closes it.
 	owned := false
 	defer func() {
 		if !owned {
-			_ = os.RemoveAll(launcherDir)
+			_ = launcher.Close()
 		}
 	}()
 	var restoreShell string
@@ -358,7 +365,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 	}
 	s := &gdbSession{
 		cmd:            cmd,
-		launcherDir:    launcherDir,
+		launcher:       launcher,
 		stdin:          stdin,
 		stdout:         pr,
 		conn:           newMIConn(pr, stdin),
@@ -380,6 +387,8 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 
 		recordMaxInsns: spec.RecordMaxInsns,
 		recordMax:      defaultRecordMaxInsns,
+
+		stopAtEntry: spec.StopAtEntry && !spec.StopAtMain && !replay,
 	}
 	if spec.RecordMaxInsns > 0 {
 		s.recordMax = spec.RecordMaxInsns
@@ -398,7 +407,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		prev.shutdown()
 	}
 	go e.runEvents(s)
-	owned = true // teardown removes it
+	owned = true // teardown closes it
 
 	fail := func(err error) (<-chan Event, error) {
 		stopped := s.isDead()
@@ -564,10 +573,42 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if extractField(line, "signal-name") == "0" && s.claimRecordStop() {
 					line = recordStopLine(line)
 				}
+				if s.stopAtEntry {
+					s.stopAtEntry = false
+					if s.runToEntry(line) {
+						continue
+					}
+				} else if s.entryBP != "" && extractField(line, "bkptno") == s.entryBP {
+					_, frame, _ := strings.Cut(line, "frame=")
+					line = `*stopped,signal-name="0",frame=` + frame // as starti reports it
+				}
 				s.publishStop(line, false)
 			}
 		}
 	}
+}
+
+// runToEntry resumes a program that stoppedLine reports in the dynamic loader,
+// to stop at its entry point. It reports false when the program is there
+// already, as a static one is, or cannot be sent there.
+func (s *gdbSession) runToEntry(stoppedLine string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	entry, err := readAuxvEntry(s.ensureInferiorPID(ctx))
+	if err == nil {
+		if at, _ := parseHexUint64(extractField(stoppedLine, "addr")); at == entry {
+			return false
+		}
+		var rec miRecord
+		if rec, err = s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", entry)); err == nil {
+			s.entryBP = extractField(rec.Line, "number")
+			if _, err = s.conn.command(ctx, "-exec-continue"); err == nil {
+				return true
+			}
+		}
+	}
+	s.emit(Event{Kind: EventOutput, Text: fmt.Sprintf("stopped in the program loader, not at the entry point: %v\n", err)})
+	return false
 }
 
 // recoverFailedLogpoint handles a GDB log-stream record that arrives while the
@@ -700,7 +741,7 @@ func (e *GDBEngine) teardown(s *gdbSession) {
 	s.killMu.Unlock()
 	_ = s.stdin.Close()
 	_ = s.cmd.Wait()
-	_ = os.RemoveAll(s.launcherDir) // "" for a replay, which removes nothing
+	_ = s.launcher.Close() // an error for a replay, which has none
 	_ = s.stdout.Close()
 	if s.rr != nil {
 		_ = s.rr.Wait()
@@ -831,20 +872,21 @@ func (e *GDBEngine) NextInstruction() error {
 func (e *GDBEngine) StepOut() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.gatherMu.Lock()
-		st := s.lastStepOut
+		st, rsp := s.lastStepOut, s.lastRSP
 		s.gatherMu.Unlock()
 
 		switch st.Method {
 		case StepOutFinish:
-			return "-exec-finish", "", nil
-		case StepOutShadow:
-			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-			rec, err := s.conn.command(ctx, fmt.Sprintf("-break-insert -t *0x%x", st.ReturnAddr))
-			cancel()
-			if err != nil {
-				return "", "", fmt.Errorf("step out temp breakpoint at 0x%x: %w", st.ReturnAddr, err)
+			insn := s.insnAtStop()
+			if s.replay || !isFlagInsn(mnemonicOf(insn.Text)) {
+				return "-exec-finish", "", nil
 			}
-			return "-exec-continue", extractField(rec.Line, "number"), nil
+			// GDB would single-step it. The condition skips returns of deeper calls.
+			num, err := s.tempBreak(fmt.Sprintf("-c \"$rsp > 0x%x\" *0x%x", rsp, st.ReturnAddr))
+			return "-exec-continue", num, err
+		case StepOutShadow:
+			num, err := s.tempBreak(fmt.Sprintf("*0x%x", st.ReturnAddr))
+			return "-exec-continue", num, err
 		default:
 			reason := st.Reason
 			if reason == "" {
@@ -853,6 +895,17 @@ func (e *GDBEngine) StepOut() error {
 			return "", "", fmt.Errorf("step out unavailable: %s", reason)
 		}
 	})
+}
+
+// tempBreak sets a temporary breakpoint for StepOut and returns its number.
+func (s *gdbSession) tempBreak(args string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	rec, err := s.conn.command(ctx, "-break-insert -t "+args)
+	if err != nil {
+		return "", fmt.Errorf("step out temporary breakpoint: %w", err)
+	}
+	return extractField(rec.Line, "number"), nil
 }
 
 // RunToLocation sets a temporary breakpoint at bp and resumes execution.
@@ -908,11 +961,14 @@ func (e *GDBEngine) Continue() error {
 	})
 }
 
+var errApplyRuns = errors.New("thread apply and frame apply cannot run the program: type the command without them")
+
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
 // A plain stepi or nexti is StepInstruction or NextInstruction. In an rr replay
-// it refuses what replayRefusal does.
+// it refuses what replayRefusal does. No session runs the program through
+// "thread apply" or "frame apply", which keep GDB's answer and the stop from it.
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -946,8 +1002,13 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	// -exec-interrupt until the program stops.
 	inner, applied := innerCommand(trimmed)
 	word, _ := commandWord(inner)
-	if (!applied && namesCommand(word, forwardCommands...) || isReverseExec(trimmed)) && !strings.HasSuffix(trimmed, "&") {
-		trimmed += " &"
+	if namesCommand(word, forwardCommands...) || isReverseExec(inner) {
+		if applied {
+			return errApplyRuns
+		}
+		if !strings.HasSuffix(trimmed, "&") {
+			trimmed += " &"
+		}
 	}
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
@@ -1051,8 +1112,18 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	_, err = s.conn.command(ctx, mi)
+	rec, err := s.conn.command(ctx, mi)
 	cancel()
+	if err == nil && rec.Class == "done" { // a user-defined command in place of GDB's
+		s.recordMu.Lock()
+		s.lastExecReverse, s.atHistoryStart = savedReverse, savedAtStart
+		s.recordMu.Unlock()
+		s.gatherMu.Lock()
+		s.shadow = savedShadow
+		last := s.lastStop
+		s.gatherMu.Unlock()
+		s.publishStop(last, true)
+	}
 	if err == nil {
 		return nil
 	}
@@ -2368,24 +2439,4 @@ func launcherScript(program string, args []string, stdinPath string) (string, er
 		words[len(words)-1] = "<" + words[len(words)-1]
 	}
 	return launcherHeader + "exec " + strings.Join(words, " ") + "\n", nil
-}
-
-// writeLauncher writes script as an executable in a new private directory, which
-// the caller removes. The returned paths are absolute: GDB runs the script from
-// the program's working directory.
-func writeLauncher(script string) (dir, path string, err error) {
-	tmp, err := filepath.Abs(os.TempDir())
-	if err != nil {
-		return "", "", err
-	}
-	if dir, err = os.MkdirTemp(tmp, "ayra-ide-launch-*"); err != nil {
-		return "", "", err
-	}
-	// GDB treats a shell whose name ends in "csh" differently.
-	path = filepath.Join(dir, "launcher")
-	if err = os.WriteFile(path, []byte(script), 0o700); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", "", err
-	}
-	return dir, path, nil
 }

@@ -49,22 +49,27 @@ func (s *gdbSession) runPastFlagInsn(mi string) (done bool) {
 	return true
 }
 
+// isFlagInsn reports whether single-stepping mnemonic leaves the trap flag set.
+func isFlagInsn(mnemonic string) bool {
+	return strings.HasPrefix(mnemonic, "pushf") || strings.HasPrefix(mnemonic, "popf") || mnemonic == "iretq"
+}
+
 // addrAfterFlagInsn returns the address that runs after insn, or false when insn
 // is not a pushf, popf or iretq or that address cannot hold a breakpoint.
 func (s *gdbSession) addrAfterFlagInsn(insn DisasmLine) (uint64, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	next := insn.Address + uint64(len(insn.Bytes))
-	switch m := mnemonicOf(insn.Text); {
-	case strings.HasPrefix(m, "pushf"), strings.HasPrefix(m, "popf"):
-	case m == "iretq":
+	m := mnemonicOf(insn.Text)
+	if !isFlagInsn(m) {
+		return 0, false
+	}
+	if m == "iretq" {
 		target, err := s.readMemory(ctx, "$rsp", 8)
 		if err != nil || len(target) < 8 {
 			return 0, false
 		}
 		next = binary.LittleEndian.Uint64(target)
-	default:
-		return 0, false
 	}
 	_, err := s.readMemory(ctx, fmt.Sprintf("0x%x", next), 1)
 	return next, err == nil

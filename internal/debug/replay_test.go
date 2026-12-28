@@ -85,7 +85,7 @@ func TestReplayPositionPatterns(t *testing.T) {
 
 func TestReplayRefusal(t *testing.T) {
 	regs := []string{"rax", "rsp", "eax", "al", "rip", "xmm0", "fs_base", ""}
-	const readOnly, siginfo, end, apply, reverse, ok = "read-only", "$_siginfo", "end", "apply", "reverse", ""
+	const readOnly, siginfo, end, reverse, ok = "read-only", "$_siginfo", "end", "reverse", ""
 	for _, tc := range []struct {
 		cmd   string
 		atEnd bool
@@ -164,9 +164,6 @@ func TestReplayRefusal(t *testing.T) {
 		{cmd: "thread apply all print $rax", want: ok},
 		{cmd: "thread apply all -ascending bt", want: ok},
 		{cmd: "with print pretty on -- p $rax", want: ok},
-		{cmd: "thread apply all rc", want: apply},
-		{cmd: "thread apply 1-2 -- stepi", want: apply},
-		{cmd: "with width 0 -- faas continue", want: apply},
 		{cmd: "thread apply all continue", atEnd: true, want: end},
 		{cmd: "with width 0 -- stepi 5", atEnd: true, want: end},
 		{cmd: "with width 0 -- stepi 5", want: ok},
@@ -206,8 +203,6 @@ func TestReplayRefusal(t *testing.T) {
 			assert.ErrorIs(t, err, ErrReplayReadOnly, "%q", tc.cmd)
 		case end:
 			assert.ErrorIs(t, err, ErrReplayEnd, "%q", tc.cmd)
-		case apply:
-			assert.ErrorIs(t, err, errReplayApply, "%q", tc.cmd)
 		case reverse:
 			assert.ErrorIs(t, err, errReplayReverse, "%q", tc.cmd)
 		case siginfo:
@@ -224,6 +219,15 @@ func TestEvalConsoleAppliesReplayRefusals(t *testing.T) {
 	require.ErrorIs(t, e.EvalConsole("set $rax = 1"), ErrReplayReadOnly)
 	require.ErrorIs(t, e.EvalConsole("print $_siginfo"), errReplaySiginfo)
 	require.ErrorIs(t, e.EvalConsole("stepi"), ErrReplayEnd)
+}
+
+func TestEvalConsoleRefusesToRunThroughApply(t *testing.T) {
+	for _, replay := range []bool{false, true} {
+		e := &GDBEngine{sess: &gdbSession{replay: replay}}
+		for _, cmd := range []string{"thread apply all rc", "thread apply 1-2 -- stepi", "with width 0 -- faas continue", "frame apply 1 stepi &"} {
+			assert.ErrorIs(t, e.EvalConsole(cmd), errApplyRuns, "%q", cmd)
+		}
+	}
 }
 
 func TestReplayFaultAddressWithoutALiveStop(t *testing.T) {

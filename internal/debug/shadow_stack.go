@@ -77,14 +77,16 @@ func (ss *shadowStack) clone() shadowStack {
 
 // armBeforeStep records the call at rip, if any, so the next stop can push
 // its frame (step into) or check it at once (step over). saved holds the
-// callee-saved registers at rip.
+// callee-saved registers at rip. A cleared stack starts again here: the frames
+// it lost stay unchecked, but this call can be checked.
 func (ss *shadowStack) armBeforeStep(disasm []DisasmLine, rip, rsp uint64, saved [6]uint64, over bool) {
 	ss.pending = nil
-	if !ss.valid || rip == 0 || rsp == 0 {
+	if rip == 0 || rsp == 0 {
 		return
 	}
 	for _, dl := range disasm {
 		if dl.Address == rip && len(dl.Bytes) > 0 && isCallInstruction(dl.Bytes) {
+			ss.valid, ss.invalidationReason = true, ""
 			ss.pending = &shadowFrame{
 				returnAddr: rip + uint64(len(dl.Bytes)),
 				entryRSP:   rsp - 8,

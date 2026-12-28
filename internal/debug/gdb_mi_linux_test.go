@@ -697,6 +697,36 @@ main:
 	require.Equal(t, 0, ev.ExitCode, "exit code = %d, want 0 (argc 2: the spaced argument is one element)", ev.ExitCode)
 }
 
+// TestGDBStopAtEntry starts the system's shell, a stripped dynamic program, and
+// a static one: both must stop first at their own entry point.
+func TestGDBStopAtEntry(t *testing.T) {
+	_, br := gdbFixture(t, "")
+	for _, bin := range []string{"/bin/sh", br.BinaryPath} {
+		t.Run(filepath.Base(bin), func(t *testing.T) {
+			ef, err := elf.Open(bin)
+			require.NoError(t, err)
+			entry := ef.Entry
+			require.NoError(t, ef.Close())
+
+			eng := NewGDBEngine()
+			t.Cleanup(eng.Stop)
+			ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: bin, Args: []string{"-c", ":"}, StopAtEntry: true})
+			require.True(t, snap.LoadBiasKnown)
+			assert.Equal(t, entry, snap.RIP-snap.LoadBias)
+			assert.Equal(t, "entry", snap.StopReason)
+			assert.True(t, snap.ABI.Checked, "the ABI checker is off: %q", snap.ABI.Reason)
+			assert.False(t, slices.ContainsFunc(snap.Registers, func(r RegisterEntry) bool { return r.Changed }))
+
+			require.NoError(t, eng.StepInstruction())
+			next := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+			assert.NotEqual(t, snap.RIP, next.RIP)
+			assert.True(t, next.ABI.Checked)
+			require.NoError(t, eng.Continue())
+			waitEvent(t, ch, EventExited, 5*time.Second)
+		})
+	}
+}
+
 func TestGDBEngineDisassemblyAndFlavor(t *testing.T) {
 	eng, br := gdbFixture(t, "")
 	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
@@ -2046,16 +2076,30 @@ func TestGDBRecordRefusalFromConsole(t *testing.T) {
 	}
 }
 
-// The io64 macros save the flags with lahf, which GDB cannot record. Rec ends
-// there, but the program must still run to its end.
+// A user-defined rc that does not run the program must not leave the session
+// running.
+func TestGDBUserCommandInPlaceOfReverseContinue(t *testing.T) {
+	eng, br := gdbFixture(t, recordExitProgram("nop\nnop\nnop"))
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	script := filepath.Join(t.TempDir(), "rc.gdb")
+	require.NoError(t, os.WriteFile(script, []byte("define rc\necho mine\\n\nend\n"), 0o600))
+	stepWait(t, ch, func() error { return eng.EvalConsole("source " + script) })
+	startRecording(t, eng, ch)
+	at := stepWait(t, ch, eng.StepInstruction)
+	require.Equal(t, at.RIP, stepWait(t, ch, func() error { return eng.EvalConsole("rc") }).RIP)
+	require.Less(t, at.RIP, stepWait(t, ch, eng.StepInstruction).RIP)
+}
+
+// GDB can record every instruction of the io64 macros, so a program that uses
+// them runs backward to its start.
 func TestGDBRecordThroughIO64Macro(t *testing.T) {
-	const body = "mov rbx, 42\nPRINT_DEC rbx\nNEWLINE\nmov edi, 0\nmov eax, 60\nsyscall\n"
+	const body = "mov rbx, 42\nGET_DEC rcx\nPRINT_DEC rbx\nPRINT_HEX rbx\nPRINT_STRING msg\nNEWLINE\nmov edi, 0\nmov eax, 60\nsyscall\n"
 	for _, tc := range []struct {
 		backend toolchain.Backend
 		head    string
 	}{
-		{toolchain.GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.text\n.global _start\n_start:\n"},
-		{toolchain.NASMBackend{}, "%include \"io64.inc\"\nsection .text\nglobal _start\n_start:\n"},
+		{toolchain.GASBackend{}, ".intel_syntax noprefix\n.include \"io64.s\"\n.data\nmsg: .asciz \"ok\"\n.text\n.global _start\n_start:\n"},
+		{toolchain.NASMBackend{}, "%include \"io64.inc\"\nsection .data\nmsg: db \"ok\", 0\nsection .text\nglobal _start\n_start:\n"},
 	} {
 		t.Run(fmt.Sprintf("%T", tc.backend), func(t *testing.T) {
 			t.Parallel()
@@ -2069,27 +2113,15 @@ func TestGDBRecordThroughIO64Macro(t *testing.T) {
 			}
 			require.NoError(t, err, "build")
 			t.Cleanup(eng.Stop)
-			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, StdinPath: os.DevNull})
+			ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, StdinPath: os.DevNull})
 			startRecording(t, eng, ch)
 
-			var reasons []string
-			for range 5 {
-				require.NoError(t, eng.Continue())
-				for ev := range ch {
-					if ev.Kind == EventExited {
-						assert.Zero(t, ev.ExitCode)
-						require.NotEmpty(t, reasons, "recording never ended")
-						assert.Contains(t, reasons[0], "0x9f")
-						return
-					}
-					if ev.Kind == EventStopped {
-						require.Equal(t, RecordReadOnly, ev.Snapshot.Record.Mode)
-						reasons = append(reasons, ev.Snapshot.Record.Message)
-						break
-					}
-				}
-			}
-			require.FailNow(t, "the program did not end after 5 Continues")
+			exit := stepWait(t, ch, eng.Continue)
+			require.Equal(t, RecordFull, exit.Record.Mode, exit.Record.Message)
+			require.Equal(t, uint64(60), regOf(t, exit, "RAX"), "stopped at %s", exit.CurrentInsn)
+			start := stepWait(t, ch, eng.ReverseContinue)
+			assert.Equal(t, entry.RIP, start.RIP)
+			assert.True(t, start.Record.AtHistoryStart)
 		})
 	}
 }
@@ -2206,6 +2238,23 @@ func TestGDBEngineABIChecker(t *testing.T) {
 		snap := stepWait(t, ch, eng.Continue)
 		require.False(t, snap.ABI.Checked, "ABI after Continue = %+v, want unchecked with a Continue reason", snap.ABI)
 		require.Contains(t, snap.ABI.Reason, "Continue", "ABI after Continue = %+v, want unchecked with a Continue reason", snap.ABI)
+	})
+
+	t.Run("a_step_after_continue_is_checked", func(t *testing.T) {
+		eng, br := gdbFixture(t, recordExitProgram("mov ebx, 1\ncall f\njmp 1f\nf: push rbx\ncall g\npop rbx\nret\ng: mov ebx, 2\nret\n1: nop"))
+		ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 9}}))
+		require.False(t, stepWait(t, ch, eng.Continue).ABI.Checked)
+		snap := stepWait(t, ch, eng.NextInstruction)
+		require.True(t, snap.ABI.Checked)
+		require.Len(t, snap.ABI.Violations, 1)
+		assert.Equal(t, "rbx", snap.ABI.Violations[0].Register)
+		// f was called during the Continue: its return is not checked.
+		for range 2 {
+			snap = stepWait(t, ch, eng.StepInstruction)
+		}
+		assert.Equal(t, 7, snap.Line)
+		assert.Empty(t, snap.ABI.Violations)
 	})
 }
 
@@ -2862,7 +2911,7 @@ func TestGDBStartRunsHostileNames(t *testing.T) {
 		require.NoError(t, os.Symlink("d[1]", filepath.Join(dir, "safe")))
 		// The script names the resolved directory, so argv[0] does too.
 		startSession(t, eng, LaunchSpec{BinaryPath: filepath.Join(dir, "safe", "p")})
-		script, err := os.ReadFile(filepath.Join(eng.currentSession().launcherDir, "launcher"))
+		script, err := os.ReadFile(fmt.Sprintf("/proc/self/fd/%d", eng.currentSession().launcher.Fd()))
 		require.NoError(t, err)
 		real, err := filepath.EvalSymlinks(filepath.Join(dir, "d[1]"))
 		require.NoError(t, err)
@@ -2905,46 +2954,22 @@ func TestGDBStartArgumentsAndStdin(t *testing.T) {
 	require.Equal(t, len(arg)+5, exitCode(t, eng, ch), "exit code")
 }
 
-// The launcher must outlive the first run, and go away with the session.
+// The launcher must outlive the first run and go away with the session. It needs
+// no temporary directory, which may forbid execution or keep what a killed IDE
+// left there.
 func TestGDBStartLauncherLifetime(t *testing.T) {
 	eng, image, entry := programImage(t, exitSevenSrc)
 	path := filepath.Join(t.TempDir(), "p[1]")
 	writeProgram(t, path, image)
 
-	// A relative, awkward TMPDIR: the launcher's path must still work from WorkDir.
-	t.Chdir(t.TempDir())
-	require.NoError(t, os.Mkdir("tmp [dir]", 0o700))
-	t.Setenv("TMPDIR", "tmp [dir]")
-	launchers := func() []string {
-		t.Helper()
-		entries, err := os.ReadDir("tmp [dir]")
-		require.NoError(t, err)
-		var names []string
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "ayra-ide-launch-") {
-				names = append(names, e.Name())
-			}
-		}
-		return names
-	}
-
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: path, WorkDir: t.TempDir()})
-	require.Len(t, launchers(), 1, "launcher directories during the session")
+	launcher := eng.currentSession().launcher
 	require.NoError(t, eng.EvalConsole("starti"), "restart")
 	require.Equal(t, entry, waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot.RIP, "restart stopped")
 	require.Equal(t, 7, exitCode(t, eng, ch), "exit code after restart")
 	eng.Stop()
-	require.Empty(t, launchers(), "left after Stop")
-
-	// GDB starts, then cannot run the program.
-	_, err := eng.Start(t.Context(), LaunchSpec{BinaryPath: filepath.Join(t.TempDir(), "missing")})
-	require.Error(t, err, "started a missing program")
-	require.Empty(t, launchers(), "left after a failed start")
-	// GDB itself does not start.
-	t.Setenv("PATH", "")
-	_, err = eng.Start(t.Context(), LaunchSpec{BinaryPath: path})
-	require.Error(t, err, "started without gdb")
-	require.Empty(t, launchers(), "left after gdb failed to start")
+	require.ErrorIs(t, launcher.Close(), os.ErrClosed, "still open after Stop")
 }
 
 // A session keeps running the file it started with, whatever a symlinked
