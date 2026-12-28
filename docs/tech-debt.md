@@ -16,12 +16,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
   - A `SHELL` value that contains a control character is not restored, and the program sees the launcher's path.
 - **Upgrade path:** on GDB 17 and later, which quote correctly with `startup-with-shell off`, skip the shell entirely. That needs a GDB version probe and a second launch path, avoided on purpose.
 
-## A key pressed just before a tab switch is drawn goes to the new tab
+## Some input queued before a tab switch is drawn still goes to the new tab
 
-- **Where:** `internal/ui/panels/shell.go` (`Layout`, `refreshState`).
-- **What was done:** commands act on the tab whose text the editor holds (`loadedTabID`), so the text on screen is never built or saved as another file.
-- **Ceiling:** a frame loads the active tab into the editor before it reads the queued keys. A key pressed after the last painted frame, when a debugger stop has just switched files, acts on the new file. A slow frame makes that time longer. Commands and typed text always go to the same tab.
-- **Upgrade path:** read the queued editor and shortcut events before `refreshState` loads another tab.
+- **Where:** `internal/ui/panels/shell.go` (`Layout`, `holdTab`).
+- **What was done:** the editor keeps the painted tab until the next frame has applied the queued editor input, shortcuts, palette command and toolbar clicks to it. If that tab's text was replaced meanwhile, typed keys are dropped and logged.
+- **Ceiling:** found by reading the code, these can still act on the new tab: a paste, whose text arrives a frame after `Ctrl+V`; `Enter` or a button in the find bar and a click in the breakpoint or fold gutter, which are read during layout; and a key pressed while the frame that shows the new tab is being built. A reload of the tab already on screen loads before the keys, so they edit the new text of the same file.
+- **Upgrade path:** read the find bar and gutter events before the tab is loaded, and tie a paste to the tab that asked for it.
 
 ## EOL history inlays are drawn as overlays
 
@@ -50,12 +50,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 6, Task 3):** neither gvcode nor Gio's `widget.Editor` can turn caret blinking off, because the blink runs on an unexported start time. With `accessibility.reduce_motion` on, a steady caret is painted on top of the blinking one.
 - **Ceiling:** the code editor overlay draws the same rectangle gvcode draws, so it looks identical. Single-line fields draw a rectangle that spans from one text height above the baseline to 0.3 below it and is 2 dp wide, so the steady caret is slightly taller than Gio's. The blinking caret is still painted underneath.
 - **Upgrade path:** a blink option in Gio, and one in gvcode or in the fork that `go.mod` points to.
-
-## `Ctrl+Shift+=` does not zoom in
-
-- **Where:** `internal/app/commands.go` (`CmdZoomIn`), `internal/app/keymaps.go` (`Binding`).
-- **What was done (Milestone 6, Task 2):** zoom in is bound to `Ctrl+=` only. Gio reports `+` with Shift held, and a binding holds one chord, so `Ctrl+Shift+=` (the chord many keyboards print as `Ctrl++`) does nothing. A user can bind it in Settings instead of `Ctrl+=`, but not both.
-- **Upgrade path:** allow a second chord per command in `Binding`, then bind `Ctrl+Shift+=` (reported as `Ctrl+Shift++`) to the same command.
 
 ## Rename Symbol leaves every changed file as an unsaved tab
 
@@ -106,12 +100,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an interrupt takes effect only at rr's next recorded event. When that is the end of the recording it is reported as "signal 0", not as the end, so the next forward command ends the session (`Replay ended`) instead of being refused. A typed `rsi 0` at the end makes the engine forget it is there, with the same result.
 - **Upgrade path:** ask rr for its event and tick position (`when` / `when-ticks`, from `rr gdbinit`) to recognise both ends. No way to interrupt sooner was found in rr 5.9.0; re-probe newer rr.
 
-## The GDB console is unfiltered during a replay
+## The replay console check reads only the typed command
 
-- **Where:** `internal/debug/gdb_mi.go` (`EvalConsole`).
-- **What was done (Milestone 10):** console commands pass through unchanged, around the engine's replay guards. The exception is a reverse command, which runs like the `←` buttons.
-- **Ceiling:** rr drops `set var` and `print $rax=…` while GDB reports success; `print $_siginfo` leaves every later reverse command stuck; `stepi` at the end of the recording ends the session.
-- **Upgrade path:** in a replay, refuse console commands that assign, that name `$_siginfo`, or that run forward from the end.
+- **Where:** `replayRefusal` in `internal/debug/replay.go`.
+- **What was done:** in a replay the console refuses assignments to the program, `$_siginfo`, `jump`, `return`, and forward commands at the end of the recording.
+- **Ceiling:** aliases, sourced scripts, `thread apply`, `eval` and `set exec-direction reverse` get past it. A counted `stepi N` or `continue N` can still run off the end and end the session. Rare harmless spellings, such as `set listsize = 20`, are refused.
+- **Upgrade path:** step counted commands one at a time in the engine.
 
 ## Restarting a replay records a new run
 
@@ -120,12 +114,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** input has to be typed again, and the new run can differ from the one being studied.
 - **Upgrade path:** keep the build and trace across the restart and start a second `rr replay` of the same trace.
 
-## No fault address for a crash in a replay
+## Some replay crashes have no fault address
 
-- **Where:** `internal/debug/replay.go` (`replayCrash`).
-- **What was done (Milestone 10):** `$_siginfo` holds wrong values under rr and reading it disables reverse execution, so the crash banner names only the signal and instruction.
-- **Ceiling:** the learner is not told which address faulted.
-- **Upgrade path:** decode the faulting instruction's memory operand from the registers.
+- **Where:** `faultAddress` in `internal/debug/replay.go`.
+- **What was done:** `$_siginfo` cannot be used under rr, so the address comes from the one memory access of the instruction that the memory maps say would fault.
+- **Ceiling:** none is given for `fs:`/`gs:` operands, VEX/EVEX instructions, two bad operands, `bt` with a register offset, far transfers, `enter`, `xlat` or `SIGBUS`.
+- **Upgrade path:** read `$fs_base`/`$gs_base`, and decode VEX operands.
 
 ## rr is verified in two combinations
 
@@ -138,15 +132,15 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/app/annotations.go`; `syncBreakpoints` and `applyPending` in `internal/app/breakpoints.go`.
 - **What was done:** `ASSERT` and `LOG` comments are ordinary GDB breakpoints, sent right after the launch. A replay refuses changes while its program runs (a libc replay is still running to `main` then), so they are sent again at the next stop, and every resume from the IDE waits for that.
-- **Ceiling:** GDB names one breakpoint per stop, the oldest whose condition holds, so a user breakpoint on the same address (same line, or the code line after a comment-only `ASSERT`) stops the program without the `[assert] FAILED` line. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked there, because the program is already stopped on it. A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. Removing a watchpoint while a replay runs is refused, yet GDB drops it: the Watches list keeps showing it, and it counts toward the limit of four, until it is removed again at a stop. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
-- **Upgrade path:** on a stop, evaluate the other `ASSERT` expressions bound to that address; retry refused watchpoint removals as breakpoints are.
+- **Ceiling:** GDB names one breakpoint per stop. The other `ASSERT`s at that stop are found from the source text, so one followed by a directive such as `.align`, a conditional or a macro definition before its instruction is not checked there. An `ASSERT` or `LOG` on the instruction where the session first stops is not checked (except an `ASSERT` at `main` in a libc build). A refused annotation on a line with a user breakpoint is logged again on every breakpoint change. A watchpoint hit on the instruction just before an `ASSERT` or user breakpoint is one stop, which may not print the old and new values. A resume typed in the GDB console does not wait for annotations or breakpoints still to be sent. An address breakpoint on an address never disassembled cannot be checked while a replay runs, so it is rolled back with a logged message instead of being sent again.
+- **Upgrade path:** have the engine report the address each breakpoint is bound to.
 
-## Annotations are found in the built file only
+## Annotations in included files are found without the build's search
 
-- **Where:** `internal/lang/annotations.go` (`ParseAnnotations`).
-- **What was done (Milestone 10):** only the built file's comments are scanned.
-- **Ceiling:** comments in `%include` / `.include` files are not scanned.
-- **Upgrade path:** scan the files it includes, as the unreferenced-label warnings do (`WorkspaceIndex.UnreferencedLabels`).
+- **Where:** `internal/lang/annotations.go` (`IncludedSources`).
+- **What was done:** the files the built file includes are scanned too, as the workspace index resolves them.
+- **Ceiling:** the project's `include_paths` are not searched. A nested include is resolved from the including file's folder, while a build uses the main source's folder, so a file can be missed or the wrong one scanned. Only assembly extensions are read unless the file is open in a tab. An included tab with unsaved edits is scanned as edited although the assembler read the file on disk.
+- **Upgrade path:** resolve includes as the build does, and read included files as the build read them.
 
 ## A line end always ends a statement
 
@@ -243,32 +237,20 @@ Known and left, all in `internal/app/analysis.go` unless named:
 - A failed build copy leaves a stale load running or drops its error.
 - Navigation made while the file is being rebuilt can leave odd history entries (most are cleared when the new file is listed).
 - `GotoInsn` can pick the wrong one of two sections with the same name.
-- A `.equ` symbol of an object file jumps somewhere unrelated. Fix: refuse an empty section in `REL` files.
-- `GotoImport` does not see a tail `jmp name@plt` as a use of the import, so an import reached only that way lands on its stub.
-- Open Binary resolves a relative path against the process's working directory, not the workspace.
-- `--disasm` says `use --symbol` for a truncated listing even when a symbol was given (`internal/headless/disasm.go`).
 - No log line says when another stop interrupts the first-stop hop of Debug Binary on its way to the entry point (`internal/app/debug_binary.go`).
 - `Outside <name>` can be wrong after the listing is closed, replaced or reloaded during a session.
 - No test runs the UI's load-bias arithmetic (run-to, set next instruction) with a non-zero bias.
 
-## String and import jumps scan the listing
+## Import jumps scan the listing
 
-A click on a string or import looks through every loaded instruction, and only the loaded window, for the first reference. Upgrade: use the cross-reference index (`XrefsTo`), which covers the same window.
+A click on an import looks through every loaded instruction: a PLT stub is known only by the name `objdump` prints beside the branches to it, which the cross-reference index does not hold. Upgrade: record the stub addresses while parsing and look them up with `XrefsTo`.
 
-## The symbol and string filter runs on the UI thread
+## Control-flow graphs read only some switch tables
 
-Changing the filter lowercases and searches every name in the frame that sees the change, which can drop frames with hundreds of thousands of symbols. Upgrade: filter in a goroutine and publish the result.
-
-## The "show the symbol unless the text names it" rule is repeated
-
-`internal/ui/panels/static_disasm.go`, `internal/toolchain/cfg_layout.go`, `internal/app/export.go` and `internal/headless/disasm.go` each test it. Upgrade: a method on `toolchain.Insn`.
-
-## Control-flow graphs do not read switch tables
-
-- **Where:** `internal/toolchain/cfg.go`.
-- **What was done (Milestone 14):** the cases behind an indirect jump are explored from every uncovered instruction of the function's extent and shown detached, with no edge from the jump.
-- **Ceiling:** which case follows the jump is not shown; without a known extent the cases are missing; a case gcc moved to the function's `.cold` part is outside the extent. One graph is built per unreached label (cancellable).
-- **Upgrade path:** read the table and its bound from the jumping block and add real edges. `gcc -O2` has two shapes, both with the bound in the same block: without PIE, `cmp edi,N; ja default; jmp QWORD PTR [rdi*8+table]`; with PIE, `cmp edi,N; ja default; lea rdx,[rip+table]; movsxd rax,DWORD PTR [rdx+rdi*4]; add rax,rdx; jmp rax`.
+- **Where:** `internal/toolchain/cfg_switch.go`.
+- **What was done:** `cmp reg,N; ja` followed by gcc's absolute (non-PIE) or relative (PIE) x86-64 table jump gets an edge per case. The cases of any other indirect jump are shown detached.
+- **Ceiling:** not read: object files, 32-bit code, a bound from `and` or a narrow type, a table address set up before the check (gcc hoists it out of loops in PIE code), and any table with a case in the `.cold` part. A function without a known extent reads none. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide.
+- **Upgrade path:** carry the table address across blocks, and accept `and` as a bound and `.cold` targets.
 
 ## The control-flow graph layout is basic
 
@@ -284,12 +266,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** a larger function is never seen whole.
 - **Upgrade path:** raise the limit once the layout and its drawing are measured on such functions, or collapse regions.
 
-## Exit detection sees one block only
+## Exit detection gives up on whole graphs
 
-- **Where:** `eaxValue` in `internal/toolchain/cfg.go`.
-- **What was done (Milestone 14):** an exit system call is recognized when `eax` gets its number inside the same block.
-- **Ceiling:** with the number set in an earlier block, or computed, the graph goes on past the `syscall` or `int 0x80`.
-- **Upgrade path:** carry the known value of `eax` along the edges.
+- **Where:** `eaxValue` and `cfgPass.arrive` in `internal/toolchain/cfg.go`.
+- **What was done:** the constant in `eax` is joined across edges.
+- **Ceiling:** one unresolved indirect jump, a partial graph or a root that is no function start keeps it inside each block. `endbr64` and any instruction naming `eax` without a tracked effect (`cmp eax,…` included) drop it. In an object file, a jump into the function from another section through a relocation is not seen.
+- **Upgrade path:** model the instructions that only read `eax`, and `endbr64`.
 
 ## `main` is inferred for one kind of program
 
@@ -305,26 +287,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** a file without section headers has none, so calls and jumps through a slot end as `indirect jump: targets unknown` or are not named.
 - **Upgrade path:** read the relocations through `PT_DYNAMIC`.
 
-## The graph canvas has no paging keys
-
-- **Where:** `internal/ui/panels/cfg_view.go`.
-- **What was done (Milestone 14):** `Up` / `Down` move the selection and the canvas follows it; the wheel and dragging scroll.
-- **Ceiling:** the canvas has no `PgUp`, `PgDn`, `Home`, `End` or sideways keys.
-- **Upgrade path:** move the view by a canvas height or width on those keys.
-
-## The debugger does not check the section name table
-
-- **Where:** `internal/debug/elfsyms.go` (`loadELFSymbols`).
-- **What was done (Milestone 14):** before symbols are read, compressed sections, the GNU version index and symbol tables whose names would copy more than 64 MiB are ignored, and a parser panic only costs the symbols.
-- **Ceiling:** `elf.Open` reads and copies the section names itself, before any of that, so a hostile file can still make it allocate without bound. `internal/toolchain` refuses such a file (`compressedNames`, `longSectionNames`), so only one that never went through the disassembler reaches the debugger unchecked. The two packages repeat the other rules.
-- **Upgrade path:** move the checks to a package both can import.
-
 ## Symbol names stop at 64 MiB per table
 
-- **Where:** `namesMax` in `internal/toolchain/disasm.go` and `internal/debug/elfsyms.go`.
-- **What was done (Milestone 14):** `debug/elf` copies each symbol's name, so a table whose names add up to more is ignored whole, and a file whose section names do is refused.
-- **Ceiling:** a real binary past it shows as stripped. The largest measured, `libLLVM` with 47,628 symbols, is well under it.
-- **Upgrade path:** read the tables without copying every name.
+- **Where:** `namesMax` in `internal/elfsafe/elfsafe.go`.
+- **What was done (Milestone 14):** `debug/elf` copies each symbol's name, so a table whose names add up to more is ignored whole. A file is refused if its section names do, or if its section name table is larger than that.
+- **Ceiling:** a real binary past it shows as stripped. The largest measured, `libLLVM` with 47,628 symbols, is well under it. Two costs are bounded only by the file's size, which a sparse file can make huge: a symbol table and its strings are read whole before being measured, and a section count taken from section 0 makes the check and `elf.Open` walk every header.
+- **Upgrade path:** read the tables without copying every name, and cap their size and the section count.
 
 ## Debug Binary holds back GDB's startup messages
 
@@ -352,8 +320,8 @@ Changing the filter lowercases and searches every name in the frame that sees th
 
 - **Where:** `runPastFlagInsn` in `internal/debug/trap_flag.go`.
 - **What was done:** Step, Next and Continue run a `pushf`, `popf` or `iretq` to a temporary breakpoint, because single-stepping one leaves the CPU's trap flag in the program. Clearing the flag afterwards does not last: after a stepped `popf` it comes back with the next step.
-- **Ceilings:** GDB still steps these instructions by itself for `stepi` typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, for Step Out from a breakpoint on one, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
-- **Upgrade path:** send `stepi` and `nexti` typed in the console through `StepInstruction` and `NextInstruction`, and put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count.
+- **Ceilings:** GDB still steps these instructions by itself for a counted `stepi N` or `nexti N` (or any spelling other than a plain `stepi`, `si`, `nexti` or `ni`) typed in the GDB console, for a log, trace, skip count or false condition on a `pushfq`, for Step Out from a breakpoint on one, and while Rec is on. `Continue` then stops with `SIGTRAP` after every instruction until `set $eflags = $eflags & ~0x100` is typed in the GDB console. A stepped `syscall` also shows the flag in `r11` (`0x302`).
+- **Upgrade path:** put a breakpoint that repairs the pushed value behind each `pushfq` that has a log or a skip count.
 
 ## Lines edited in two places at once are one edit
 
@@ -369,12 +337,12 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** new gvcode releases do not arrive with `go get -u`: the fork has to be rebased onto them and the `replace` line given its new commit.
 - **Upgrade path:** send them upstream, and drop the `replace` line once a release has them.
 
-## Settings reads custom themes on the UI goroutine
+## The active custom theme is read on the UI goroutine
 
-- **Where:** `internal/ui/panels/settings.go` (`themeOptions`), `internal/config/theme.go` (`ListThemeInfo`).
-- **What was done:** every custom theme file is read for its name when Settings opens and again when the theme list opens, not on every frame.
-- **Ceiling:** many or large theme files, or a slow disk, delay that one frame.
-- **Upgrade path:** scan the themes directory in a goroutine and publish the list through `internal/app`, as the font scan does.
+- **Where:** `internal/ui/panels/shell.go` (`syncTheme`), `loadCustomPalette` in `internal/config`.
+- **What was done:** the theme list is scanned in the background, but the file of the theme in use is read in the frame that sees the configuration change.
+- **Ceiling:** a slow disk delays that one frame.
+- **Upgrade path:** load the palette in a goroutine and publish it through `internal/app`.
 
 ## Rec ends at instructions GDB cannot record
 
@@ -398,40 +366,33 @@ Changing the filter lowercases and searches every name in the frame that sees th
 - **Ceiling:** assistive tools get the words of such a paragraph as separate labels. Gio offers no way to hide or merge the label that `widget.Label` adds for itself.
 - **Upgrade path:** shape the text and paint the glyphs in `layoutProse`, and add one semantic label for the block.
 
-## Banners leave about one memory row in a very short window
+## Very short inspector columns show no register rows
 
-- **Where:** `internal/ui/panels/inspector.go` (`layoutInspectorPane`), `internal/ui/panels/memory.go` (`layoutMemControls`).
-- **What was done:** in a short pane the Memory controls take the height of one row and scroll, which leaves two whole memory rows at 860×540 and at 1280×800 with 150% zoom.
-- **Ceiling:** the banners above the registers take their height from the same column. With the flag banner shown, about one row is left at those sizes, and at 1280×800 with 250% zoom the pane has no height, until a divider is dragged.
-- **Upgrade path:** limit the height of the banners and let them scroll, or give the lower pane a minimum height.
+- **Where:** `internal/ui/panels/inspector.go` (`layoutInspectorPane`, `layoutShortBanners`).
+- **What was done:** in a short column the banners scroll inside the registers' half, so the lower pane keeps its height.
+- **Ceiling:** with a banner shown, 860×540 and 1280×800 at 150% zoom show two whole memory rows but no whole register row. At 200% there is one memory row and no register row. At 250% the tabs show, but no whole memory or register row until the divider is dragged.
+- **Upgrade path:** let the whole inspector scroll as one column, or collapse the flags and banners to one line each.
 
-## The top toolbar row does not wrap
+## Moved files keep old history and coverage
 
-- **Where:** `internal/ui/panels/toolbar.go` (`layoutToolbar`).
-- **What was done (debug workspace layout):** the debug buttons wrap onto more lines, but the row with Run, ASM, Syntax, Learn and Settings is still one line.
-- **Ceiling:** below about 670 dp, such as a 1280 px window at 200% zoom, its last labels are cut with `…`. `Ctrl+,` and the Command Palette still reach them.
-- **Upgrade path:** lay the row out with `components.Flow`.
+- **Where:** `retargetDocLocked` in `internal/app/workspace_actions.go`.
+- **What was done:** breakpoints, stops and diagnostics follow a renamed or moved file, also during a session.
+- **Ceiling:** stop history and coverage marks are keyed by document ID and do not follow it.
+- **Upgrade path:** retarget both with the other per-document state.
 
-## Explorer moves and a running debug session
+## Renaming can still replace a file in two cases
 
-- **Where:** `internal/app/entry_actions.go` (`retargetEntryLocked`), `internal/app/breakpoints.go` (`docForFile`, `launchFile`).
-- **What was done:** breakpoints and diagnostics follow a renamed or moved entry, and the debugged main file keeps the path it was built from. Included files are mapped by their current path only.
-- **Ceiling:** after an included file moves during a session, GDB still knows its old path, so its breakpoints and stops no longer match it until the session is restarted.
-- **Upgrade path:** keep a map from each document's current path to its path at build time for the session.
+- **Where:** `internal/workspace/rename_linux.go`, `internal/workspace/rename_other.go` (`renameNoReplace`); `RenameFile` in `internal/workspace/manager.go`.
+- **What was done:** Linux renames and moves an Explorer entry with `renameat2` and `RENAME_NOREPLACE`. Other systems, file systems without the flag and sandboxes that deny the call check that the name is free, then call `os.Rename`. The **Rename File…** command replaces its target by design, after the file dialog has asked.
+- **Ceiling:** without the flag, a file that another program creates between the check and the rename is replaced. So is one created at the path chosen in **Rename File…** after its dialog closed.
+- **Upgrade path:** `renamex_np` with `RENAME_EXCL` on macOS and `MoveFileEx` without `MOVEFILE_REPLACE_EXISTING` on Windows; for the command, pass down whether the user agreed to replace a file.
 
-## Renaming checks for a free name first
-
-- **Where:** `internal/workspace/entries.go` (`checkFree`).
-- **What was done:** Rename and Move check that the new path is free, then call `os.Rename`, which replaces an existing file.
-- **Ceiling:** a file that another program creates between the two calls is replaced.
-- **Upgrade path:** `renameat2` with `RENAME_NOREPLACE` on Linux, behind a `_linux.go` file.
-
-## A move rewrites include lines for one main source
+## A move does not follow every include line
 
 - **Where:** `internal/lang/relocate.go` (`RelocateIncludes`).
-- **What was done:** when a file or folder moves, an include line is resolved as in a build of the first main source (by path) that reaches it. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs. `.incbin` lines and `-I` folders in `extra_asm_flags` are not looked at.
-- **Ceiling:** if main sources in different folders reach different files through the same line of a shared file, only the first one is right after the move. A moved `.incbin` file, or one in such an `-I` folder, breaks the build without a message, and so does a source past the limits of the tree. A key typed in the very frame the lines are changed in can put the old line back.
-- **Upgrade path:** report such a line in the Console instead of choosing, and extract `.incbin` / `incbin` targets like includes.
+- **What was done:** when a file or folder moves, include and incbin lines are looked up as each main source that reaches them would, and rewritten with one path that serves them all. Where there is none, the Console names the line. The sources read are those of the Explorer tree (at most 2000 entries, 12 levels) and the open tabs. `-I` folders in `extra_asm_flags` are not looked at.
+- **Ceiling:** a moved file that is found through such an `-I` folder breaks the build without a message, and so does a source past the limits of the tree, an incbin path with a `\` escape or one built by a macro. Any source that nothing includes counts as a main one, so a stray `.inc` file can cause a report. A key typed in the very frame the lines are changed in can put the old line back.
+- **Upgrade path:** export the `-I` parser of `internal/toolchain` (with NASM's `-i`) and add its folders to the search.
 
 ## VS Code themes are only looked for on Linux
 

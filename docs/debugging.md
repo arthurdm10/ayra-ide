@@ -27,7 +27,7 @@ Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 - **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
 - **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function.
 
-Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag.
+Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag. When the window is too short for them, the banners scroll: use the mouse wheel, or `Tab` to them and use the arrows, `PgUp`, `PgDn`, `Home` and `End`.
 
 Renaming or moving a source file in the Explorer does not end the session: its breakpoints and stops still match, although the debugger knows the path the program was built from. A new file created at that old path is not part of the running program until you start again.
 

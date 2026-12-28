@@ -2376,7 +2376,8 @@ func TestActionsKeepToTheirTabAfterAStop(t *testing.T) {
 	const edited = "_start:\n    nop\n"
 	ctrl.UpdateTabContent("main.s", edited)
 	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{File: root + "/lib.inc", Line: 2, RIP: 0x401000}})
-	for ctrl.Snapshot().ActiveTabID != "lib.inc" { // the save races with the stop
+	for shown := false; !shown; { // the save races with the stop
+		shown = ctrl.Snapshot().ActiveTabID == "lib.inc"
 		require.NoError(t, ctrl.SaveTab("main.s"))
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "main.s"))

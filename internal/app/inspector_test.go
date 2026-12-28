@@ -247,10 +247,14 @@ func TestMemoryChangedFollowsStops(t *testing.T) {
 // Those bytes are not the ones of the stop, so they must not hide the change.
 func TestLateMemoryReadKeepsTheMarks(t *testing.T) {
 	var written, hold atomic.Bool
-	gate := make(chan struct{})
+	gate, held := make(chan struct{}), make(chan struct{}, 1)
 	dbg := &fakeDebugEngine{available: true}
 	dbg.readMemRangeFn = func(addr uint64, length int) (debug.MemoryRegion, error) {
 		if addr == 0x7fff1000 && hold.Load() {
+			select {
+			case held <- struct{}{}:
+			default:
+			}
 			<-gate
 		}
 		reg := debug.MemoryRegion{Address: addr, Data: make([]byte, length), Valid: slices.Repeat([]bool{true}, length)}
@@ -271,6 +275,7 @@ func TestLateMemoryReadKeepsTheMarks(t *testing.T) {
 	waitUntil(t, 2*time.Second, "memory of stop 1", read)
 	hold.Store(true)
 	stop(2)
+	waitUntil(t, 2*time.Second, "the read of stop 2", func() bool { return len(held) == 1 })
 	ctrl.StepDebug("si")
 	require.Equal(t, DebugRunning, ctrl.Snapshot().DebugState)
 	written.Store(true)

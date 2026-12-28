@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions.
+- Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
+- `PgUp`, `PgDn`, `Home`, `End`, `Left` and `Right` scroll the control-flow graph.
 - Debug Binary can pass command-line arguments: type them in the **Program arguments** field beside the button. Quotes and backslashes work as in `sh`, without expansion or redirection. They are kept for each binary until you quit.
 - **Code folding** for functions, labels, macros, sections, conditional blocks and long comments, with gutter arrows, `Ctrl+Alt+[` and `Ctrl+Alt+]`. **Fold All Functions** gives an overview of a file, and **focus mode** keeps only the current function open, following the debugger. See [docs/shortcuts.md](docs/shortcuts.md#code-folding).
 - Ayra IDE has a license: GPL 3.0 or later. The starter templates, the `io64` macros and the lesson code are under 0BSD, so your own programs can use them freely.
@@ -127,6 +130,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project guidelines and documentation standards (`AGENTS.md`, `README.md`).
 
 ### Changed
+- Moving or renaming a file in the Explorer now also updates `.incbin` / `incbin` lines that name it.
+- An include line shared by main sources that need different paths is now left alone and reported in the Console, instead of being rewritten for the first one.
+- Filtering very long symbol and string lists no longer stalls the window.
+- Settings no longer waits on the disk to list custom themes; the list fills in when the background scan ends.
 - **New File**, **Rename Symbol** and the Explorer's other questions open as dialogs in the middle of the window, instead of inside the Explorer. No shortcut acts behind them.
 - The Explorer's **+File** button is now an icon, and its **Rename** button is gone: use the right-click menu, or **Rename File…** in the Command Palette.
 - Open Folder, New File, Rename File, Save As and Open Binary ask for files and folders with the system's file dialog; the fields for typing a path are gone. The dialog is the one of your desktop (XDG portal), or `zenity` or `kdialog` where there is no portal. Save As, New File and Rename can now replace a file, once the dialog has confirmed it.
@@ -154,6 +161,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- On Linux, renaming or moving a file or folder in the Explorer no longer replaces a file that another program creates at the new path at the same moment.
+- Keys and shortcuts pressed just before the editor switched files, for example at a debugger stop, now act on the file that was on screen.
+- A malformed program file with a compressed or oversized section name table can no longer make the debugger use unbounded memory; it is debugged without symbols.
+- In an rr replay, the GDB console now refuses commands that would silently do nothing, break reverse stepping or end the session.
+- `stepi` and `nexti` typed in the GDB console no longer leave the trap flag set after stepping `pushf`, `popf` or `iretq`.
+- A crash in an rr replay now shows the fault address when the instruction and registers determine it.
+- A failed `ASSERT` is now reported when your breakpoint or another `ASSERT` shares its address.
+- A watchpoint removed while a replay runs now leaves the Watches list at the next stop.
+- Breakpoints and stops in an included file still match after it is renamed or moved during a debug session.
+- The top toolbar row wraps onto more lines at high zoom and in narrow windows instead of cutting its labels.
+- In short windows, debugger banners scroll instead of squeezing the Stack, Memory and other tabs out of view.
+- A `.equ` constant of an object file is no longer followed to an unrelated address.
+- Clicking an import reached only by a tail `jmp name@plt` goes to that jump instead of the PLT stub.
+- Open Binary resolves a relative path against the open folder.
+- `--disasm` no longer suggests `--symbol` when one was given.
+- The disassembly now shows a referenced symbol whose name is only the end of the one in the instruction text.
+- The control-flow graph recognizes an exit system call whose number was set in an earlier block.
+- `Ctrl+Shift+=` now zooms in, as `Ctrl+=` does.
 - Moving the caret onto or off a register or word that is used many times no longer stalls the editor in a large source, and sources without brackets no longer slow down every frame. At 50,000 lines the stall was up to 20 seconds and is now about 0.3. A matching bracket more than 5,000 characters from the caret is no longer highlighted.
 - Stepping over `pushfq`, `popfq` or `iretq`, or continuing from a breakpoint on one, no longer makes the program stop with `SIGTRAP` after every instruction.
 - Save, Save As, Rename File, Close Tab, Run, Run Testcases, the size report and the commands that start debugging always use the file whose text is in the editor. When a debugger stop switched files at the same moment, they could build the text on screen as the other file.
