@@ -684,14 +684,14 @@ func chain(t testing.TB, n int) *testProg {
 }
 
 func TestControlFlowLimit(t *testing.T) {
-	p := chain(t, 2000)
+	p := chain(t, 3*maxCFGBlocks)
 	g := p.graph(t, 0)
 	if assert.Len(t, g.Blocks, maxCFGBlocks) {
 		assert.Equal(t, "not shown", g.Blocks[maxCFGBlocks-1].Exit, "last exit")
 	}
 	assert.True(t, g.Partial, "partial")
 	assert.Equal(t, "f", g.Name)
-	const sel = 1499
+	const sel = maxCFGBlocks + 99
 	g = p.graph(t, sel)
 	want := fmt.Sprintf("f+0x%x", sel*2)
 	assert.Len(t, g.Blocks, maxCFGBlocks, "blocks %d, partial %v, name %q, want %q", len(g.Blocks), g.Partial, g.Name, want)
@@ -981,17 +981,42 @@ func sharedExit(n int) *CFG {
 	return g
 }
 
+// fan is a switch: one block leads to all others, and those to the last.
+func fan(n int) *CFG {
+	g := &CFG{Blocks: make([]CFGBlock, n), insns: make([]Insn, n)}
+	for i := range g.Blocks {
+		g.Blocks[i] = CFGBlock{First: i, Last: i}
+		if i > 0 && i < n-1 {
+			g.Edges = append(g.Edges, CFGEdge{From: 0, To: i}, CFGEdge{From: i, To: n - 1})
+		}
+	}
+	return g
+}
+
 func TestCFGLayoutTime(t *testing.T) {
-	chained := chain(t, maxCFGBlocks).graph(t, 0)
-	for name, g := range map[string]*CFG{"chain": chained, "shared exit": sharedExit(maxCFGBlocks)} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		graph func(n int) *CFG
+		width int // at most
+		// checked is the size of the graph that is also verified, which is too
+		// slow for the largest ones.
+		checked int
+	}{
+		// One lane serves every edge to the shared exit.
+		{"chain", func(n int) *CFG { return chain(t, n).graph(t, 0) }, 100, 300},
+		{"shared exit", sharedExit, 100, 300},
+		{"fan", fan, 20 * maxCFGBlocks, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := tc.graph(maxCFGBlocks)
 			require.Len(t, g.Blocks, maxCFGBlocks, "%d blocks", len(g.Blocks))
 			start := time.Now()
 			require.NoError(t, layoutCFG(context.Background(), g))
 			assert.LessOrEqual(t, time.Since(start), time.Second)
+			assert.LessOrEqual(t, g.W, tc.width, "width")
+			g = tc.graph(tc.checked)
+			require.NoError(t, layoutCFG(context.Background(), g))
 			checkLayout(t, g)
-			// One lane serves every edge to the shared exit.
-			assert.LessOrEqual(t, g.W, 100, "width")
 		})
 	}
 	ctx := &cancelAfter{Context: context.Background(), n: 20}

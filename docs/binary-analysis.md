@@ -98,7 +98,7 @@ Every entry must be an instruction of the same function or of its `.cold` part, 
 * Where an indirect jump goes, other than a `switch` table as described below: the block says `indirect jump: targets unknown`. The case blocks appear, marked `via indirect jump` and without an edge from the jump, only when the function's extent is known (a sized symbol or unwind information).
 * An exit system call whose number is not the same constant on every way there. `eax` is followed from block to block only when every way into the blocks is known: not in a graph with an unresolved indirect jump, a partial graph, or one that does not start at a function.
 * Calls that never return, other than `exit`, `_exit`, `_Exit`, `quick_exit`, `abort`, `__stack_chk_fail`, `__assert_fail`, `__cxa_throw` and `_Unwind_Resume`: the graph goes on after them.
-* Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 500 blocks.
+* Code outside the loaded part of a [partial listing](#partial-listings). The header says `partial`, as it does for a function of more than 5,000 blocks.
 
 ## Navigation
 

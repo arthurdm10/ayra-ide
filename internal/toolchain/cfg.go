@@ -68,7 +68,9 @@ type CFG struct {
 }
 
 const (
-	maxCFGBlocks    = 500
+	// maxCFGBlocks is above the largest functions of gdb (4,068 blocks), node and
+	// sqlite. Laying one of that size out takes some 20 ms.
+	maxCFGBlocks    = 5000
 	maxCFGBlockCols = 56 // longer lines are cut; blocks show every instruction
 )
 

@@ -771,14 +771,14 @@ func TestGraphSelectionBeyondLimit(t *testing.T) {
 	t.Parallel()
 	var src strings.Builder
 	src.WriteString("_start:\n")
-	for i := range 2000 {
+	for i := range 12_000 {
 		fmt.Fprintf(&src, "\tjz .L%d\n.L%d:\n", i, i)
 	}
 	src.WriteString("\tret\n")
 
 	ctrl := analysisController(t, nil)
 	openAndWait(t, ctrl, assemble(t, src.String(), true))
-	const sel = 1500
+	const sel = 6000
 	ctrl.SelectInsn(sel)
 	ctrl.SetGraphOpen(true)
 	a := waitGraph(t, ctrl, "graph", graphHolds)
