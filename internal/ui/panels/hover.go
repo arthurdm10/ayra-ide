@@ -6,6 +6,7 @@ import (
 	"image"
 	"iter"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
@@ -154,12 +155,23 @@ func (s *Shell) markOccurrences(text string, caretStart, caretEnd int) {
 	}
 }
 
-// visibleUses yields the uses in the lines the editor painted last, which folded
-// lines are not among.
+// visibleUses yields the uses in the lines on screen, folded lines not among
+// them. The gutters' list of lines will not do: it goes by baselines, and so
+// leaves out a line that the top or the bottom cuts off.
 func (s *Shell) visibleUses() iter.Seq[[2]int] {
 	return func(yield func([2]int) bool) {
+		tv := s.editor.TextView()
+		view, margin := tv.Viewport(), tv.GetLineHeight().Ceil()
+		lines := tv.TextLayout().Paragraphs
+		first := sort.Search(len(lines), func(i int) bool { return lines[i].EndY >= view.Min.Y-margin })
 		uses := s.occurrences.uses
-		for _, line := range s.covGutter.visible {
+		for _, line := range lines[first:] {
+			if line.StartY > view.Max.Y+margin {
+				return
+			}
+			if line.Hidden {
+				continue
+			}
 			i, _ := slices.BinarySearchFunc(uses, line.RuneOff+1, func(at [2]int, off int) int { return cmp.Compare(at[1], off) })
 			for uses = uses[i:]; len(uses) > 0 && uses[0][0] < line.RuneOff+line.Runes; uses = uses[1:] {
 				if !yield(uses[0]) {
@@ -173,9 +185,13 @@ func (s *Shell) visibleUses() iter.Seq[[2]int] {
 // paintOccurrences outlines the uses on screen, as gvcode draws the border of a
 // decoration. A fill would look like the selection. It runs right after
 // Editor.Layout, in the editor's coordinates. It is not left to decorations,
-// which cost as much to add and remove off screen as on it.
+// which cost as much to add and remove off screen as on it. The completion list
+// is part of the editor, so while it is open nothing is painted over it.
 func (s *Shell) paintOccurrences(gtx layout.Context, size image.Point) {
 	o := &s.occurrences
+	if s.completion.IsActive() {
+		return
+	}
 	// Layout applies input that arrived late, after the uses were found.
 	if a, b := s.editor.Selection(); a != s.lastCaretStart || b != s.lastCaretEnd || s.editor.Len() != o.textLen {
 		return

@@ -97,3 +97,37 @@ func TestUsesOnScreenAreOutlined(t *testing.T) {
 		assert.NotContains(t, []int{selected - 1, selected}, at[0], "the selection is outlined")
 	}
 }
+
+// A line cut off by the top or the bottom of the editor is on screen too.
+func TestUsesInCutOffLinesAreOutlined(t *testing.T) {
+	ts := newTestShell(t, nil)
+	s := ts.shell
+	text := "call f\n" + strings.Repeat("f:\n    mov rax, 1\n    mov rax, 2\n    mov rax, 3\n    ret\n", 30)
+	s.editor.SetText(text)
+	ts.ctrl.UpdateTabContent(s.loadedTabID, text)
+	s.rehighlight()
+	ts.settle()
+	ts.moveCaretInto("rax")
+	tv := s.editor.TextView()
+	// scroll checks, at every pixel of two lines, that no use on screen is missed.
+	scroll := func(what string) {
+		t.Helper()
+		for range 2 * tv.GetLineHeight().Ceil() {
+			tv.ScrollRel(0, 1)
+			ts.frame()
+			outlined := slices.Collect(s.visibleUses())
+			for _, at := range s.occurrences.uses {
+				if len(tv.Regions(at[0], at[1], nil)) > 0 {
+					require.Contains(t, outlined, at, "%s, scrolled to %d: line %d", what, tv.ScrollOff().Y, 1+strings.Count(text[:at[0]], "\n"))
+				}
+			}
+		}
+	}
+	scroll("unfolded")
+	for line := 2; line < len(s.folds.gutter.regions)*5; line += 10 {
+		s.toggleFold(line) // every other function
+	}
+	ts.settle()
+	require.NotEmpty(t, tv.Folds(), "nothing is folded")
+	scroll("folded")
+}
