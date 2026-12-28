@@ -59,3 +59,39 @@ func TestLoadProjectConfigUnreadableDisablesAI(t *testing.T) {
 	assert.True(t, m.Project().DisableAI)
 	assert.True(t, m.Project().Unreadable)
 }
+
+// An unknown key must not go unnoticed: it may be a misspelled disable_ai.
+func TestLoadProjectConfigUnknownKeys(t *testing.T) {
+	tests := []struct {
+		content string
+		unknown string // the key the warning names; "" for no warning
+		locked  bool
+	}{
+		{`{"disableAI": true}`, "disableAI", true},
+		{`{"Disable_AI": true}`, "Disable_AI", true},
+		{`{"disable-ai": true}`, "disable-ai", true},
+		{`{"disableAI": "yes"}`, "disableAI", true},
+		{`{"disableAI": false}`, "disableAI", false},
+		{`{"disableAI": false, "disable_ai": true}`, "disableAI", true},
+		{`{"linker": "lld", "args": ["a"]}`, "linker", false},
+		{`{"assembler": "gas", "entry_file": "a.s", "include_paths": ["."], "args": ["a"], "extra_asm_flags": ["-g"],
+			"extra_link_flags": ["-s"], "link_libc": true, "tests_dir": "cases", "disable_ai": false}`, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.content, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, ProjectFileName), []byte(tt.content), 0o600))
+			cfg, warnings, err := LoadProjectConfig(root)
+			require.NoError(t, err)
+			assert.Equal(t, tt.locked, cfg.DisableAI)
+			assert.False(t, cfg.Unreadable)
+			if tt.unknown == "" {
+				assert.Empty(t, warnings)
+				return
+			}
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0], `unknown key "`+tt.unknown+`"`)
+			assert.Equal(t, tt.locked && !strings.Contains(tt.content, `"disable_ai"`), strings.Contains(warnings[0], "AI Explain"))
+		})
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -51,7 +52,8 @@ type ProjectConfig struct {
 	LinkLibc       bool     `json:"link_libc,omitzero"`
 	TestsDir       string   `json:"tests_dir,omitempty"` // testcase directory; "tests" when empty
 	// DisableAI turns AI Explain off for this project. There is no field to
-	// turn it on: a project file is untrusted.
+	// turn it on: a project file is untrusted. LoadProjectConfig also sets it for
+	// a misspelled key.
 	DisableAI bool `json:"disable_ai,omitzero"`
 	// Unreadable reports that the file exists but LoadProjectConfig could not
 	// use it. DisableAI is then set, because the file may have asked for that.
@@ -192,6 +194,9 @@ func NormalizeProjectConfig(root string, cfg ProjectConfig) (ProjectConfig, []st
 // is never blocked. Oversized files fail with ErrFileTooLarge, and other I/O
 // errors are returned wrapped. In all these cases the ProjectConfig has only
 // DisableAI and Unreadable set, so that a typo cannot turn AI Explain back on.
+//
+// An unknown key returns a warning. One that differs from disable_ai only in
+// case, "_" and "-" also sets DisableAI, unless its value is false.
 func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 	unreadable := ProjectConfig{DisableAI: true, Unreadable: true}
 	if strings.TrimSpace(root) == "" {
@@ -242,14 +247,30 @@ func LoadProjectConfig(root string) (ProjectConfig, []string, error) {
 		return unreadable, nil, fmt.Errorf("%s exceeds %d bytes: %w", ProjectFileName, maxProjectConfigBytes, ErrFileTooLarge)
 	}
 
-	var cfg ProjectConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	var file struct {
+		ProjectConfig
+		Unknown map[string]jsontext.Value `json:",embed"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
 		warn := fmt.Sprintf("failed to parse %s (%v); ignoring project config", ProjectFileName, err)
 		return unreadable, []string{warn}, nil
 	}
 
-	norm, warnings := NormalizeProjectConfig(root, cfg)
-	return norm, warnings, nil
+	cfg, warnings := NormalizeProjectConfig(root, file.ProjectConfig)
+	for _, key := range slices.Sorted(maps.Keys(file.Unknown)) {
+		warn := fmt.Sprintf("unknown key %q in %s; ignoring", key, ProjectFileName)
+		if isMisspelledDisableAI(key) && string(file.Unknown[key]) != "false" && !cfg.DisableAI {
+			cfg.DisableAI = true
+			warn = fmt.Sprintf("unknown key %q in %s; turning AI Explain off, as disable_ai does", key, ProjectFileName)
+		}
+		warnings = append(warnings, warn)
+	}
+	return cfg, warnings, nil
+}
+
+// isMisspelledDisableAI reports whether an unknown key was meant as disable_ai.
+func isMisspelledDisableAI(key string) bool {
+	return strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key)) == "disableai"
 }
 
 // SaveProjectConfig normalizes cfg and writes .ayra.json atomically into root
