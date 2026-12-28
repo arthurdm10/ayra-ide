@@ -417,8 +417,9 @@ func (e *ELFInfo) Lookup(name string) (ELFSymbol, bool) {
 
 // FuncRange returns the function containing addr when its extent is known:
 // an .eh_frame entry, else a Func symbol with a size. It is false otherwise;
-// labels alone do not show where a function ends.
-func (e *ELFInfo) FuncRange(addr uint64) (ELFRange, bool) {
+// labels alone do not show where a function ends. section names addr's section,
+// which only an object file needs: every section starts at address 0 there.
+func (e *ELFInfo) FuncRange(addr uint64, section string) (ELFRange, bool) {
 	i, found := slices.BinarySearchFunc(e.Funcs, addr, func(r ELFRange, a uint64) int { return cmp.Compare(r.Start, a) })
 	if !found {
 		i--
@@ -426,12 +427,15 @@ func (e *ELFInfo) FuncRange(addr uint64) (ELFRange, bool) {
 	if i >= 0 && addr < e.Funcs[i].End {
 		return e.Funcs[i], true
 	}
-	sec, ok := e.sectionAt(addr)
-	if !ok {
-		return ELFRange{}, false
+	if e.Type != "REL" {
+		sec, ok := e.sectionAt(addr)
+		if !ok {
+			return ELFRange{}, false
+		}
+		section = sec.Name
 	}
 	for _, s := range e.Symbols {
-		if s.Func && s.Section == sec.Name && addr >= s.Addr && addr-s.Addr < s.Size {
+		if s.Func && s.Section == section && addr >= s.Addr && addr-s.Addr < s.Size {
 			return ELFRange{s.Addr, s.Addr + s.Size}, true
 		}
 	}
@@ -530,8 +534,6 @@ const (
 	relocMax       = 128 << 20 // all dynamic relocations together, of which most name nothing
 	slotsMax       = 1 << 20
 	importNamesMax = 16 << 20
-	// ehPCRel32 is DW_EH_PE_pcrel|DW_EH_PE_sdata4, what GNU as and gcc write.
-	ehPCRel32 = 0x1b
 )
 
 // ehFrameFuncs returns the address range of every FDE in .eh_frame, which
@@ -547,7 +549,7 @@ func ehFrameFuncs(f *elf.File) []ELFRange {
 		return nil
 	}
 	var funcs []ELFRange
-	cies := map[int]bool{} // offsets of the accepted CIEs
+	cies := map[int]byte{} // the pointer encoding of each CIE, by offset
 	for off := 0; off+4 <= len(data); {
 		length := int(f.ByteOrder.Uint32(data[off:]))
 		if length == 0 {
@@ -558,20 +560,30 @@ func ehFrameFuncs(f *elf.File) []ELFRange {
 		}
 		body := data[off+4 : off+4+length]
 		if id := int(f.ByteOrder.Uint32(body)); id == 0 {
-			if !ehCIE(body[4:], f.Class) {
+			enc, ok := ehCIE(body[4:], f.Class)
+			if !ok {
 				return nil
 			}
-			cies[off] = true
+			cies[off] = enc
 		} else {
 			// id is the distance back from this field to the FDE's CIE.
-			if !cies[off+4-id] || length < 12 {
+			enc, ok := cies[off+4-id]
+			width := ehWidth(enc, f.Class)
+			if !ok || length < 4+2*width {
 				return nil
 			}
-			start := sec.Addr + uint64(off+8) + uint64(int64(int32(f.ByteOrder.Uint32(body[4:]))))
+			start := ehValue(f.ByteOrder, body[4:4+width], enc&0x08 != 0)
+			if enc&0x70 == ehPCRel {
+				start += sec.Addr + uint64(off+8)
+			}
 			if f.Class == elf.ELFCLASS32 {
 				start = uint64(uint32(start))
 			}
-			if size := uint64(f.ByteOrder.Uint32(body[8:])); size > 0 {
+			size := ehValue(f.ByteOrder, body[4+width:4+2*width], false)
+			if start+size < start {
+				return nil
+			}
+			if size > 0 {
 				funcs = append(funcs, ELFRange{start, start + size})
 			}
 		}
@@ -581,16 +593,60 @@ func ehFrameFuncs(f *elf.File) []ELFRange {
 	return funcs
 }
 
-// ehCIE reports whether the CIE starting at its version byte says its FDEs use
-// ehPCRel32.
-func ehCIE(b []byte, class elf.Class) bool {
+// ehPCRel is DW_EH_PE_pcrel: the pointer is relative to its own address.
+const ehPCRel = 0x10
+
+// ehWidth is the size in bytes of a pointer encoded as enc, 0 for a LEB128
+// number or an unknown format.
+func ehWidth(enc byte, class elf.Class) int {
+	switch enc & 0x0f {
+	case 0x00:
+		if class == elf.ELFCLASS64 {
+			return 8
+		}
+		return 4
+	case 0x02, 0x0a:
+		return 2
+	case 0x03, 0x0b:
+		return 4
+	case 0x04, 0x0c:
+		return 8
+	}
+	return 0
+}
+
+// ehValue reads all of b, whose length ehWidth gave.
+func ehValue(order binary.ByteOrder, b []byte, signed bool) uint64 {
+	var v uint64
+	switch len(b) {
+	case 2:
+		v = uint64(order.Uint16(b))
+	case 4:
+		v = uint64(order.Uint32(b))
+	case 8:
+		v = order.Uint64(b)
+	}
+	if signed {
+		shift := 64 - 8*len(b)
+		v = uint64(int64(v<<shift) >> shift)
+	}
+	return v
+}
+
+// ehCIE returns the pointer encoding of the FDEs of the CIE starting at its
+// version byte. It is false for one it cannot read: only absolute and PC-relative
+// pointers of a fixed size, not indirect ones, are known.
+func ehCIE(b []byte, class elf.Class) (enc byte, ok bool) {
 	if len(b) < 2 || b[0] != 1 && b[0] != 3 {
-		return false
+		return 0, false
 	}
 	version := b[0]
 	aug, b, ok := bytes.Cut(b[1:], []byte{0})
-	if !ok || len(aug) == 0 || aug[0] != 'z' {
-		return false
+	if !ok || len(aug) > 0 && aug[0] != 'z' {
+		return 0, false
+	}
+	if len(aug) == 0 { // no augmentation data: plain addresses
+		return 0, true
 	}
 	// skip drops n bytes; leb one LEB128 number, signed or not.
 	skip := func(n int) {
@@ -623,39 +679,28 @@ func ehCIE(b []byte, class elf.Class) bool {
 		leb()
 	}
 	leb() // augmentation data length
-	encoded := false
 	for _, c := range aug[1:] {
 		switch c {
 		case 'R':
-			if next() != ehPCRel32 {
-				return false
+			enc = next()
+			if apply := enc & 0xf0; apply != 0 && apply != ehPCRel || ehWidth(enc, class) == 0 {
+				return 0, false
 			}
-			encoded = true
 		case 'L':
 			skip(1)
 		case 'P': // personality routine: its encoding, then the pointer
-			switch next() & 0x0f {
-			case 0x00:
-				if class == elf.ELFCLASS64 {
-					skip(8)
-				} else {
-					skip(4)
-				}
-			case 0x02, 0x0a:
-				skip(2)
-			case 0x03, 0x0b:
-				skip(4)
-			case 0x04, 0x0c:
-				skip(8)
-			case 0x01, 0x09:
+			personality := next()
+			if width := ehWidth(personality, class); width > 0 {
+				skip(width)
+			} else if personality&0x07 == 0x01 {
 				leb()
-			default:
-				return false
+			} else {
+				return 0, false
 			}
 		case 'S', 'B': // flags without data
 		default:
-			return false
+			return 0, false
 		}
 	}
-	return ok && encoded
+	return enc, ok
 }
