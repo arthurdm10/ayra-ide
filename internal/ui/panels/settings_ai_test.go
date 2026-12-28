@@ -1,12 +1,14 @@
 package panels
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/arthurdm10/ayra-ide/internal/ai"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,4 +115,56 @@ func TestSettingsAIKeyboard(t *testing.T) {
 		ts.ctrl.UpdateConfig(func(c *config.Config) { c.AI.Provider = config.AIProviderHTTP })
 		ts.frame()
 	}
+}
+
+func (ts *testShell) settingsAIShows(text string) bool {
+	return slices.ContainsFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool {
+		return n.Desc.Label == text
+	})
+}
+
+func TestSettingsAIUnappliedText(t *testing.T) {
+	ts, m := openSettings(t)
+	require.False(t, ts.settingsAIShows("Not applied yet."))
+	m.ai.endpoint.SetText("http://localhost:1234/v1")
+	m.ai.model.SetText("qwen")
+	ts.frame()
+	require.True(t, ts.settingsAIShows("Not applied yet."))
+
+	kept := func(after string) {
+		t.Helper()
+		assert.Equal(t, "http://localhost:1234/v1", m.ai.endpoint.Text(), after)
+		assert.Equal(t, "qwen", m.ai.model.Text(), after)
+	}
+	ts.clickAt(center(ts.lastBounds("OFF")))
+	require.True(t, ts.settingsAISaved().Enabled)
+	kept("toggle")
+	ts.clickLabel("○ Codex", 0)
+	ts.clickLabel("○ HTTP endpoint", 0)
+	kept("provider")
+	m.selectTab(tabColors)
+	ts.frame()
+	ts.ctrl.UpdateConfig(func(c *config.Config) { c.Accessibility.ReduceMotion = true })
+	m.selectTab(tabAppearance)
+	ts.frame()
+	ts.frame()
+	kept("another tab")
+
+	ts.clickLabel("Apply", 0)
+	saved := ts.settingsAISaved()
+	assert.Equal(t, "http://localhost:1234/v1", saved.BaseURL)
+	assert.Equal(t, "qwen", saved.Model)
+	assert.False(t, ts.settingsAIShows("Not applied yet."))
+
+	// Closing Settings or resetting the defaults drops what was not applied.
+	m.ai.model.SetText("typed")
+	m.SetOpen(false)
+	m.SetOpen(true)
+	ts.frame()
+	assert.Equal(t, "qwen", m.ai.model.Text())
+	ts.ctrl.UpdateConfig(func(c *config.Config) { *c = config.DefaultConfig() })
+	ts.frame()
+	m.ai.model.SetText("typed")
+	ts.clickLabel("Reset Defaults", 0)
+	assert.Empty(t, m.ai.model.Text())
 }

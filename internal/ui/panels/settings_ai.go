@@ -26,8 +26,8 @@ type settingsAIControls struct {
 	endpoint, model widget.Editor
 	btnApply        widget.Clickable
 
-	synced    bool // false to refill the fields from the config
-	syncedVer uint64
+	synced                  bool   // false to refill the fields from the config
+	syncedBase, syncedModel string // the stored values the fields were filled from
 }
 
 func (c *settingsAIControls) init() {
@@ -70,19 +70,21 @@ func (m *SettingsModal) handleAIActions(gtx layout.Context, ctrl *app.Controller
 	if apply {
 		base, model := c.endpoint.Text(), strings.TrimSpace(c.model.Text())
 		update(func(a *config.AIConfig) { a.BaseURL, a.Model = base, model })
+		// A rejected URL may leave the stored values as they were.
+		c.synced = false
 	}
 	return updated
 }
 
-// syncAIFields refills the fields after a configuration change, so that a
-// rejected endpoint visibly returns to the default, and keeps keyboard focus in
-// the section when the provider hides the control that had it.
+// syncAIFields refills the fields when their stored values change or after
+// Apply, keeping unapplied text through other settings changes. It also keeps
+// keyboard focus in the section when the provider hides the control that had it.
 func (m *SettingsModal) syncAIFields(gtx layout.Context, snap app.StateSnapshot) {
 	c, cfg := &m.ai, snap.Config.AI
-	if !c.synced || c.syncedVer != snap.ConfigVersion {
+	if !c.synced || c.syncedBase != cfg.BaseURL || c.syncedModel != cfg.Model {
 		c.endpoint.SetText(cfg.BaseURL)
 		c.model.SetText(cfg.Model)
-		c.synced, c.syncedVer = true, snap.ConfigVersion
+		c.synced, c.syncedBase, c.syncedModel = true, cfg.BaseURL, cfg.Model
 	}
 	if cfg.Provider == config.AIProviderHTTP {
 		return
@@ -169,7 +171,21 @@ func (m *SettingsModal) aiRows(th *uitheme.ResolvedTheme, snap app.StateSnapshot
 		field("Model", &c.model, "e.g. llama3.2")
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 			return m.settingRow(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
-				return components.CompactButton(gtx, th, config.SectionMenu, &c.btnApply, "Apply", p.Success, true)
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if c.endpoint.Text() == cfg.BaseURL && c.model.Text() == cfg.Model {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							l := th.Label(config.SectionMenu, font.Normal, "Not applied yet.")
+							l.Color = p.TextMuted
+							return l.Layout(gtx)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.CompactButton(gtx, th, config.SectionMenu, &c.btnApply, "Apply", p.Success, true)
+					}),
+				)
 			})
 		})
 	}

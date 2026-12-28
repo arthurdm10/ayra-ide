@@ -123,6 +123,7 @@ func (m *SettingsModal) Toggle() {
 func (m *SettingsModal) SetOpen(v bool) {
 	m.open = v
 	m.themes = nil
+	m.ai.synced = false
 	m.dismissPopup()
 	m.resetTransientState()
 }
@@ -164,7 +165,6 @@ func (m *SettingsModal) dismissPopup() bool {
 func (m *SettingsModal) resetTransientState() {
 	m.hexErr = ""
 	m.lastSyncKey = ""
-	m.ai.synced = false
 	m.keys.reset()
 }
 
@@ -253,6 +253,7 @@ func (m *SettingsModal) handleActions(
 
 	if m.btnResetDefaults.Clicked(gtx) {
 		m.resetTransientState()
+		m.ai.synced = false
 		ctrl.UpdateConfig(func(c *config.Config) {
 			*c = config.DefaultConfig()
 		})
