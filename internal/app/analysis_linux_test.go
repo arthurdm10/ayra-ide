@@ -863,3 +863,64 @@ func TestGotoRefSkipsBranches(t *testing.T) {
 	require.True(t, strings.HasPrefix(a.Listing.Insns[a.Selected].Text, "lea"), "selected %q", a.Listing.Insns[a.Selected].Text)
 	require.EqualError(t, ctrl.GotoRef(f.Addr+1), "no direct reference found")
 }
+
+// An absolute symbol of an object file is a number, not a place in it.
+func TestGotoEquInObject(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	a := openAndWait(t, ctrl, assemble(t, ".equ answer, 1\n_start:\n\tmov eax, answer\n\tret\n", false))
+	const want = "answer has no address in this object file"
+	answer, ok := a.Info.Lookup("answer")
+	require.True(t, ok)
+	require.EqualError(t, ctrl.GotoSymbol(answer), want)
+	require.EqualError(t, ctrl.GotoBinary("answer"), want)
+	require.EqualError(t, ctrl.GotoBinary("answer+1"), want)
+	require.NoError(t, ctrl.GotoBinary("5"), "a typed address still goes to the current section")
+	require.NoError(t, ctrl.GotoBinary("_start"))
+}
+
+func TestGotoImportSeesTailJump(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lib, main := filepath.Join(dir, "lib.so"), filepath.Join(dir, "main")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lib.s"), []byte(".globl imp\n.type imp,@function\nimp:\n\tret\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.s"), []byte(".globl _start\n_start:\n\tnop\n\tjmp imp@plt\n"), 0o600))
+	for _, args := range [][]string{
+		{"as", "-o", "lib.o", "lib.s"}, {"ld", "-shared", "-o", lib, "lib.o"},
+		{"as", "-o", "main.o", "main.s"}, {"ld", "-o", main, "main.o", lib, "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"},
+	} {
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s: %s", args[0], out)
+	}
+	ctrl := analysisController(t, nil)
+	openAndWait(t, ctrl, main)
+	require.NoError(t, ctrl.GotoImport("imp"))
+	a := ctrl.Snapshot().Analysis
+	in := a.Listing.Insns[a.Selected]
+	require.Equal(t, "imp@plt", in.Symbol, "selected %q", in.Text)
+	require.True(t, in.HasTarget, "selected the stub %q", in.Text)
+}
+
+func TestOpenBinaryRelativeToWorkspace(t *testing.T) {
+	t.Parallel()
+	bin := assemble(t, "_start:\n\tret\n", true)
+	ctrl := analysisController(t, nil)
+	dir := filepath.Dir(bin)
+	ctrl.OpenFolder(dir)
+	waitUntil(t, 10*time.Second, "folder open", func() bool { return ctrl.Snapshot().WorkspaceRoot != "" })
+	ctrl.OpenBinary("p")
+	a := waitAnalysis(t, ctrl, "relative open", func(a Analysis) bool { return a.Listing != nil || a.Err != "" })
+	require.Empty(t, a.Err)
+	require.Equal(t, filepath.Join(ctrl.Snapshot().WorkspaceRoot, "p"), a.Path)
+}
+
+func TestFollowEquRelocationInObject(t *testing.T) {
+	t.Parallel()
+	ctrl := analysisController(t, nil)
+	// Set after its use, the constant stays in a relocation naming it.
+	openAndWait(t, ctrl, assemble(t, "_start:\n\tcall answer\n\tret\n.globl answer\n.equ answer, 5\n", false))
+	ctrl.FollowInsn(0)
+	require.Equal(t, "answer has no address in this object file", ctrl.Snapshot().StatusText)
+}

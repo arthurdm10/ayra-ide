@@ -34,8 +34,8 @@ A program you built here from assembly normally shows `Stack canary: off`: canar
 
 **Symbols** lists the symbols, then the imports; **Strings** lists runs of at least 4 printable ASCII characters (tab included) in loaded data sections. Type in **Filter** to keep the names or texts that contain it, ignoring case.
 
-* A symbol goes to its address. A data symbol has no instruction, and the view says so.
-* An import goes to its first call, else to the first instruction using its GOT slot. Object files have no jumps from import rows.
+* A symbol goes to its address. A data symbol has no instruction, and the view says so. Neither has a `.equ` constant of an object file, which is a number rather than an address.
+* An import goes to its first call or tail jump, else to the first instruction using its GOT slot. Object files have no jumps from import rows.
 * A string goes to the first instruction that refers to its address, else the view says `no direct reference found`. Only the loaded part of a partial listing is searched, and object files have no resolved references.
 
 The listing shows the first 32 bytes of a referenced string as `; "text"`.

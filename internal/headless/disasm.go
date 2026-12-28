@@ -142,7 +142,11 @@ func RunDisasm(ctx context.Context, opts DisasmOptions, deps Deps, stdout, stder
 		return usage(stderr, "write listing: %v", err)
 	}
 	if truncated && len(insns) > 0 {
-		_, _ = fmt.Fprintf(stderr, "ayra-ide: listing stops at 0x%x; use --symbol\n", insns[len(insns)-1].Addr)
+		hint := ""
+		if opts.Symbol == "" {
+			hint = "; use --symbol"
+		}
+		_, _ = fmt.Fprintf(stderr, "ayra-ide: listing stops at 0x%x%s\n", insns[len(insns)-1].Addr, hint)
 	}
 	return exitOK
 }

@@ -124,6 +124,11 @@ func TestRunDisasmCap(t *testing.T) {
 	require.Equal(t, 0, code)
 	require.Contains(t, stderr, "ayra-ide: listing stops at 0x")
 	require.Contains(t, stderr, "use --symbol")
+	// With a symbol already given, that advice leads nowhere.
+	code, _, stderr = runDisasm(t, DisasmOptions{Path: path, Format: "text", Symbol: "_start"})
+	require.Equal(t, 0, code)
+	require.Contains(t, stderr, "ayra-ide: listing stops at 0x")
+	require.NotContains(t, stderr, "--symbol")
 	r := disasmJSON(t, DisasmOptions{Path: path, Symbol: "f"})
 	require.False(t, r.Truncated)
 	require.Equal(t, []string{"ret"}, texts(r))
