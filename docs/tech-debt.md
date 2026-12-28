@@ -79,12 +79,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack, so calls made during them are not checked, and the Console says so once.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running, so the stack survives `Continue`.
 
-## Symbol sizes are estimated from address gaps
+## Sizes of plain labels and data are estimated from address gaps
 
 - **Where:** `internal/toolchain/sizereport.go`.
-- **What was done (Milestone 9b, Task 5):** a symbol's size is the distance to the next symbol in its section.
-- **Ceiling:** alignment padding is charged to the preceding symbol.
-- **Upgrade path:** honor `st_size` when an assembler sets it reliably.
+- **What was done:** a function has its recorded `st_size`; any other symbol's size is the distance to the next symbol in its section.
+- **Ceiling:** alignment padding is charged to the preceding plain label or data symbol. GAS, NASM and Clang record 0 for those, and NASM with debug information records one element for data. A label inside a sized function is counted in both.
+- **Upgrade path:** none until assemblers record sizes for them.
 
 ## Runs to the exit stop inside GDB at every system call
 
@@ -184,19 +184,19 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** a plain sentence that describes one assembler's behavior without quoting its syntax (the wording of an error, a count of lines) reaches the other assembler's learners unless the editor adds a marker.
 - **Upgrade path:** none known that is cheap. Flagging unmarked text with "assembler", "directive", "syntax" or "report" was tried on 2,431 texts: all 34 hits were true of both assemblers, and only 14 of the 44 page paragraphs with markers contain one of the words. Compare the two dumps of `TestDumpLessonText` when editing a lesson.
 
-## The objdump parser assumes x86 comment syntax
+## The objdump parser analyzes only x86
 
-- **Where:** `internal/toolchain/disasm.go` (`parseInsn`).
-- **What was done (Milestone 14):** only `# addr` comments are read, and only the first relocation on a line. Files for other architectures are listed by a multi-architecture objdump without further analysis.
-- **Ceiling:** the addend is cut from a relocation symbol in an object file, so the listing is right but following the reference lands on the section start. Other architectures comment with `//` or `;`, so their `Ref` is missing and the comment stays in the text. An instruction with two relocations names only one symbol. A byte search matches the hex as printed, which groups little-endian words on some architectures.
-- **Upgrade path:** select the comment marker from `elf.Machine`, and keep a list of relocation symbols.
+- **Where:** `internal/toolchain/disasm.go` (`parseInsn`, `cutComment`, `relocSymbol`).
+- **What was done:** the comment marker follows the machine, and up to two relocations are read per instruction. Files for other architectures are listed by a multi-architecture objdump. The `;` marker of older ARM output was not checked against real output.
+- **Ceiling:** other architectures have no branch targets. The addend is cut from their relocation symbols, and i386 keeps it in the instruction bytes, so following one lands on the start of the symbol or section. Following an instruction with two relocations goes to the first, and `--disasm` JSON has only that one. A byte search matches the hex as printed, which groups little-endian words on some architectures.
+- **Upgrade path:** a branch table per `elf.Machine`, and the addend rules of each.
 
 ## ELF metadata reads only the common unwind and object layouts
 
-- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `sectionAt`).
-- **What was done (Milestone 14):** `.eh_frame` is read only with the `0x1b` pointer encoding (what GNU `as` and `gcc` write), and a lookup by address alone picks the first code section containing it.
-- **Ceiling:** a file built with another encoding, or with 64-bit records, lists no functions from `.eh_frame`. In an object file, where every section starts at 0, `FuncRange` answers for the first code section only, and `.eh_frame` is not read because its addresses are unapplied relocations. A relocation section that takes the total past 16 MiB is skipped, so its GOT slots have no import name. No test covers i386 `SHT_REL`, the truncation of a 32-bit `.eh_frame`, or `buildID` / `dynamicInfo` on malformed segments (bounds-safe as read).
-- **Upgrade path:** decode the other DWARF pointer encodings, and take the section index as a second argument for object files.
+- **Where:** `internal/toolchain/elfinfo.go` (`ehFrameFuncs`, `FuncRange`).
+- **What was done:** `.eh_frame` is read with every fixed-size absolute or PC-relative pointer encoding, and `FuncRange` takes the section, by name, for object files.
+- **Ceiling:** a file with LEB128, indirect or other relative pointers, or with 64-bit records, lists no functions from `.eh_frame`; none was found in `/usr/bin` and `/usr/lib`. The `.eh_frame` of an object file is not read because its addresses are unapplied relocations, so only sized function symbols bound its functions. Two sections with the same name are not told apart.
+- **Upgrade path:** apply the relocations of `.rela.eh_frame`, and store a section index with each range.
 
 ## The static disassembly is a linear sweep
 
@@ -266,19 +266,12 @@ A click on an import looks through every loaded instruction: a PLT stub is known
 - **Ceiling:** dynamically linked x86-64 programs only; a statically linked or 32-bit stripped program has no `main`.
 - **Upgrade path:** recognize the static call to `__libc_start_main` and the 32-bit push of the argument.
 
-## No GOT names without section headers
-
-- **Where:** `internal/toolchain/elfinfo.go`.
-- **What was done (Milestone 14):** GOT slots are named from the relocation sections.
-- **Ceiling:** a file without section headers has none, so calls and jumps through a slot end as `indirect jump: targets unknown` or are not named.
-- **Upgrade path:** read the relocations through `PT_DYNAMIC`.
-
 ## Symbol names stop at 64 MiB per table
 
-- **Where:** `namesMax` in `internal/elfsafe/elfsafe.go`.
-- **What was done (Milestone 14):** `debug/elf` copies each symbol's name, so a table whose names add up to more is ignored whole. A file is refused if its section names do, or if its section name table is larger than that.
-- **Ceiling:** a real binary past it shows as stripped. The largest measured, `libLLVM` with 47,628 symbols, is well under it. Two costs are bounded only by the file's size, which a sparse file can make huge: a symbol table and its strings are read whole before being measured, and a section count taken from section 0 makes the check and `elf.Open` walk every header.
-- **Upgrade path:** read the tables without copying every name, and cap their size and the section count.
+- **Where:** `namesMax` and `headersMax` in `internal/elfsafe/elfsafe.go`.
+- **What was done:** `debug/elf` copies each symbol's name, so a symbol table is ignored whole if it, its string table or its names add up to more. A file is refused if its section names do, or if it has more than 2^20 section or program headers.
+- **Ceiling:** a real binary past it shows as stripped. The largest string table in `/usr/bin` and `/usr/lib` of a desktop system is 12 MB.
+- **Upgrade path:** read the tables without copying every name.
 
 ## Debug Binary holds back GDB's startup messages
 

@@ -158,6 +158,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Run output now appears on one terminal as the program writes it, with stdout and stderr interleaved in order and each line prefixed `│`. A prompt without a trailing newline shows immediately.
 - `toolchain.run_timeout_sec` accepts `0`, meaning no time limit (the default stays `5`).
 - The warning about reading `rcx` or `r11` after `syscall` also covers code after a conditional jump, and after a label when the system call is known to return.
+- The size report uses the recorded size of a function (`.size`, or NASM's `global f:function (f.end-f)`), without padding and including the labels inside it.
+- In an x86-64 object file, a relocated operand shows its offset (`.data+0x8`), and both symbols of an instruction with two relocations are listed.
 
 ### Removed
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
@@ -298,3 +300,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Renaming or moving a file updates include lines that find it through an `-I` folder in `extra_asm_flags`.
 - `WATCH`, `ASSERT` and `LOG` comments work in included files from ignored or linked folders, with any extension, and from `-I` folders in `extra_asm_flags`. Included files are read as saved, as the assembler reads them.
 - With Clang, code included on a line that starts with a label has the right line numbers, and a file that includes itself endlessly is reported at once instead of running into the build timeout.
+- Calls and jumps through the GOT are named in files without section headers, and in files with more than 16 MiB of relocations.
+- Functions are found in `.eh_frame` data with absolute or 64-bit pointers.
+- Following a relocated operand in an x86-64 object file goes to the label, not to the start of its section.
+- Listings for other architectures show the operands, not only the mnemonics.
+- A crafted sparse ELF file can no longer exhaust memory through its symbol tables or header counts.
