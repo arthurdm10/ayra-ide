@@ -50,6 +50,9 @@ type ProjectConfig struct {
 	ExtraLinkFlags []string `json:"extra_link_flags,omitempty"`
 	LinkLibc       bool     `json:"link_libc,omitzero"`
 	TestsDir       string   `json:"tests_dir,omitempty"` // testcase directory; "tests" when empty
+	// DisableAI turns AI Explain off for this project. There is no field to
+	// turn it on: a project file is untrusted.
+	DisableAI bool `json:"disable_ai,omitzero"`
 }
 
 // Clone returns a deep copy of p so callers can modify slice fields without

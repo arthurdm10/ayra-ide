@@ -79,6 +79,13 @@ This matches `config.DefaultConfig()` verbatim (`theme_overrides` and `keybindin
   "debug": {
     "abi_check": true,
     "annotations": true
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "http",
+    "base_url": "http://localhost:11434/v1",
+    "model": "",
+    "timeout_sec": 120
   }
 }
 ```
@@ -227,6 +234,20 @@ The selected assembler decides where quotes end, whatever the file extension: wi
 | `abi_check` | `bool` | `true` | `true` / `false` | Reports System V ABI violations (changed callee-saved registers, a misaligned stack at a `call`) in the Console and the ABI warning banner while stepping. `Toggle ABI Checker (System V)` (`debug.toggleAbiCheck`) flips and saves it. |
 | `annotations` | `bool` | `true` | `true` / `false` | Applies WATCH, ASSERT and LOG comments of the built file and the files it includes to debug sessions. See [Debugging](debugging.md#source-annotations). |
 
+### `ai`
+
+Opt-in "Explain with AI", off by default. See [AI Explain](ai-explain.md).
+
+| Key | Type | Default | Bounds | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | `bool` | `false` | `true` / `false` | Turns AI Explain on. |
+| `provider` | `string` | `"http"` | `"http"`, `"claude"`, `"codex"` | `"http"` calls an OpenAI-compatible endpoint; `"claude"` and `"codex"` run that CLI. Unknown values become `"http"`. |
+| `base_url` | `string` | `"http://localhost:11434/v1"` | `http` or `https` URL with a host, no `user:password@` | Endpoint for `"http"`. A trailing `/` is removed; an invalid value becomes the default. |
+| `model` | `string` | `""` | | Model for `"http"`; the CLIs use their own default. |
+| `timeout_sec` | `int` | `120` | `5` to `600` | Time limit for one request, in seconds. |
+
+The API key is read from the `AYRA_AI_API_KEY` environment variable and is never stored in `config.json`.
+
 ## Project Configuration (`.ayra.json`)
 
 An optional `.ayra.json` file in the root directory of an opened workspace folder overrides assembler selection, entry file, include paths, runtime arguments, and linker settings for that project.
@@ -264,6 +285,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 | `extra_link_flags` | `[]string` | `[]` | Extra flags appended directly to the linker command (blank elements are dropped). |
 | `link_libc` | `bool` | `false` | When `true`, links with `gcc -no-pie -g` for libc `main` programs instead of `ld` (requires `gcc` on `PATH`). |
 | `tests_dir` | `string` | `""` | Workspace-relative directory of testcase fixtures for `Run Testcases`; `tests` when empty, `"."` for the workspace root. |
+| `disable_ai` | `bool` | `false` | `true` turns AI Explain off for this project. A project file cannot turn it on. See [AI Explain](ai-explain.md). |
 
 ### Testcase Layout
 
