@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -92,8 +91,8 @@ func (g *CFG) Line(block, i int) (text string, insn int) {
 		if insn < len(g.insns) {
 			in := &g.insns[insn]
 			text = in.Text
-			if in.Symbol != "" && !strings.Contains(in.Text, in.Symbol+">") {
-				text += " <" + in.Symbol + ">"
+			if note := in.SymbolNote(); note != "" {
+				text += " " + note
 			}
 		}
 	case b.First < len(g.insns):

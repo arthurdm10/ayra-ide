@@ -155,12 +155,19 @@ type buildCopy struct {
 }
 
 // OpenBinary shows the static disassembly of the ELF file at path, which stays
-// shown until CloseBinary whatever is built meanwhile. The file is only read.
+// shown until CloseBinary whatever is built meanwhile. The file is only read,
+// and a relative path starts at the open folder.
 // It loads in the background; a file that cannot be analyzed sets Analysis.Err.
 // Blank paths and calls after Close are ignored.
 func (c *Controller) OpenBinary(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
+	}
+	c.mu.Lock()
+	root := c.ws.Root()
+	c.mu.Unlock()
+	if !filepath.IsAbs(path) && root != "" {
+		path = filepath.Join(root, path)
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -448,6 +455,9 @@ func (c *Controller) GotoSymbol(sym toolchain.ELFSymbol) error {
 		if c.closed || c.an.view.Listing == nil {
 			return errNoListing
 		}
+		if err := checkPlaced(c.an.view.Info, sym); err != nil {
+			return err
+		}
 		return c.gotoLocked(sym.Addr, sym.Section, navJump)
 	})
 }
@@ -530,32 +540,50 @@ func (c *Controller) searchLocked(query string) {
 // resolved references; it fails when no instruction is found.
 func (c *Controller) GotoRef(addr uint64) error {
 	return c.navigate(func() error {
-		return c.gotoUserLocked(func(in *toolchain.Insn) (bool, bool) {
-			return in.HasRef && in.Ref == addr, false
+		return c.gotoUserLocked(func(l *toolchain.Disassembly) int {
+			// A branch to addr is not a use of the data there.
+			refs := l.XrefsTo(addr, 0)
+			if i := slices.IndexFunc(refs, func(x toolchain.Xref) bool { return x.Kind == toolchain.XrefData }); i >= 0 {
+				return refs[i].From
+			}
+			return -1
 		})
 	})
 }
 
-// GotoImport selects the first call of the imported symbol name, through its
-// PLT stub or its GOT slot; failing that, the first other reference to the slot.
+// GotoImport selects the first use of the imported symbol name: a branch to its
+// PLT stub or a call through its GOT slot; failing that, the first other
+// reference to the slot, such as the stub itself.
 // It fails as GotoRef does.
 func (c *Controller) GotoImport(name string) error {
 	return c.navigate(func() error {
 		info, stub := c.an.view.Info, name+"@plt"
-		return c.gotoUserLocked(func(in *toolchain.Insn) (bool, bool) {
-			slot := ""
-			if in.HasRef {
-				slot, _ = info.ImportAt(in.Ref)
+		// A stub is known only by the name objdump prints beside a branch to
+		// it, which the cross-reference index does not hold: scan.
+		return c.gotoUserLocked(func(l *toolchain.Disassembly) int {
+			fallback := -1
+			for i := range l.Insns {
+				in := &l.Insns[i]
+				slot := ""
+				if in.HasRef {
+					slot, _ = info.ImportAt(in.Ref)
+				}
+				// HasTarget takes a tail "jmp name@plt" too, and not the stub's
+				// own jump through the slot.
+				if (in.HasTarget && in.Symbol == stub) || (strings.HasPrefix(in.Text, "call") && slot == name) {
+					return i
+				}
+				if slot == name && fallback < 0 {
+					fallback = i
+				}
 			}
-			call := strings.HasPrefix(in.Text, "call")
-			return call && (in.Symbol == stub || slot == name), slot == name
+			return fallback
 		})
 	})
 }
 
-// gotoUserLocked goes to the first instruction match calls exact, else to the
-// first it calls a fallback. It scans the window, so it is for clicks only.
-func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback bool)) error {
+// gotoUserLocked goes to the instruction find returns, -1 for none.
+func (c *Controller) gotoUserLocked(find func(*toolchain.Disassembly) int) error {
 	l := c.an.view.Listing
 	if c.closed || l == nil {
 		return errNoListing
@@ -563,16 +591,7 @@ func (c *Controller) gotoUserLocked(match func(*toolchain.Insn) (exact, fallback
 	found := -1
 	// Addresses of an object file are unrelated to its unfilled references.
 	if c.an.view.Info.Type != "REL" {
-		for i := range l.Insns {
-			exact, fallback := match(&l.Insns[i])
-			if exact {
-				found = i
-				break
-			}
-			if fallback && found < 0 {
-				found = i
-			}
-		}
+		found = find(l)
 	}
 	switch {
 	case found >= 0:
@@ -746,8 +765,10 @@ func (c *Controller) FollowInsn(i int) {
 		if s := slices.IndexFunc(info.Sections, func(s toolchain.ELFSection) bool { return s.Name == in.Symbol }); lookupErr != nil && s >= 0 {
 			addr, sec, lookupErr = info.Sections[s].Addr, in.Symbol, nil
 		}
-		if lookupErr != nil {
+		if _, defined := info.Lookup(in.Symbol); lookupErr != nil && !defined {
 			err = fmt.Errorf("%s is not defined in this file", in.Symbol)
+		} else if lookupErr != nil {
+			err = lookupErr
 		} else {
 			err = c.gotoLocked(addr, sec, navJump)
 		}
@@ -963,19 +984,28 @@ func sectionOf(info *toolchain.ELFInfo, name string, addr uint64) (found toolcha
 // for a plain address.
 func resolveExpr(info *toolchain.ELFInfo, expr string) (addr uint64, section string, err error) {
 	if s, ok := info.Lookup(expr); ok {
-		return s.Addr, s.Section, nil
+		return s.Addr, s.Section, checkPlaced(info, s)
 	}
 	if name, offset, ok := cutLast(expr, "+"); ok {
 		s, found := info.Lookup(strings.TrimSpace(name))
 		n, isHex := parseHex(offset)
 		if found && isHex {
-			return s.Addr + n, s.Section, nil
+			return s.Addr + n, s.Section, checkPlaced(info, s)
 		}
 	}
 	if n, ok := parseHex(expr); ok {
 		return n, "", nil
 	}
 	return 0, "", fmt.Errorf("unknown symbol %q", expr)
+}
+
+// checkPlaced refuses a symbol of an object file that is in no section, such
+// as a .equ constant: its value is not an address there.
+func checkPlaced(info *toolchain.ELFInfo, s toolchain.ELFSymbol) error {
+	if info.Type == "REL" && s.Section == "" {
+		return fmt.Errorf("%s has no address in this object file", s.Name)
+	}
+	return nil
 }
 
 func cutLast(s, sep string) (before, after string, found bool) {

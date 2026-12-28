@@ -284,10 +284,9 @@ type Shell struct {
 	binaryList      widget.List
 	binaryRows      []staticRow     // clickables of the Symbols and Strings rows
 	binaryShownRows []int           // list positions laid out in the last frame
-	binaryItems     []int           // symbols then imports, or strings, matching the filter
+	rowFilter       binaryRowFilter // the rows of the Symbols and Strings views
 	binaryLines     []string        // the Overview
-	binaryData      map[string]bool // names of the sections that hold no code
-	binaryKey       binaryKey       // what binaryItems and binaryLines were made from
+	binaryKey       binaryKey       // what binaryLines and the last search were made from
 	binaryMsg       string          // why the last click went nowhere
 	filterPasses    int             // times the above were rebuilt
 	btnBinaryBack   widget.Clickable
@@ -475,6 +474,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 // Close releases background resources owned by Shell, canceling any in-flight
 // native folder picker goroutine spawned by the Explorer panel.
 func (s *Shell) Close() {
+	s.rowFilter.close()
 	if s.explorer != nil {
 		s.explorer.Close()
 	}

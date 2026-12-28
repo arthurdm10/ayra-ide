@@ -145,3 +145,17 @@ func TestSearchCancelled(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled, "Search(%q) err", query)
 	}
 }
+
+func TestSymbolNote(t *testing.T) {
+	for _, tt := range []struct{ text, symbol, want string }{
+		{"ret", "", ""},
+		{"call 401000 <f>", "f", ""},
+		{"call 401000 <std::f<int>>", "std::f<int>", ""},
+		{"mov eax,DWORD PTR [rip+0x0]", "f", "<f>"},
+		// A relocation may name a symbol that only ends the one in the text.
+		{"call 5 <my_exit>", "exit", "<exit>"},
+	} {
+		in := Insn{Text: tt.text, Symbol: tt.symbol}
+		assert.Equal(t, tt.want, in.SymbolNote(), "%q naming %q", tt.text, tt.symbol)
+	}
+}
