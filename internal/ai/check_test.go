@@ -30,6 +30,7 @@ func TestUnverifiedMnemonics(t *testing.T) {
 		{"after a prefix", "`rep fakeop`", []string{"fakeop"}},
 		{"prefixed real", "`rep movsb`", nil},
 		{"flags", "`cf`, `PF`, `af`, `zf`, `sf`, `tf`, `if`, `df`, `of`, `rflags`, `EFLAGS`", nil},
+		{"size suffix", "the `q` suffix means 64 bits", nil},
 		{"empty", "", nil},
 	} {
 		for _, assembler := range []string{"gas", "nasm"} {

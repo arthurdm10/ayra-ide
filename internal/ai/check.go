@@ -28,7 +28,8 @@ func UnverifiedMnemonics(answer, source, assembler string) []string {
 	var unknown []string
 	for _, code := range checkCode(answer) {
 		for _, word := range checkInsnWords(code) {
-			if len(lang.TokenizeX86(word, assembler)) > 0 || slices.Contains(checkFlags, word) ||
+			// One letter is a size suffix such as AT&T's q, never an instruction.
+			if len(word) == 1 || len(lang.TokenizeX86(word, assembler)) > 0 || slices.Contains(checkFlags, word) ||
 				slices.Contains(known, word) || slices.Contains(unknown, word) {
 				continue
 			}
