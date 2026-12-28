@@ -186,8 +186,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
--- **Restart Debugging** in a replay records again when an `incbin` file was rewritten with the same size and modification time.
- `Interrupt` ends a counted `stepi` or `nexti` in an rr replay, with rr 5.9.0 too.
+- **Restart Debugging** in a replay records again when an `incbin` file was rewritten with the same size and modification time.
+- `Interrupt` ends a counted `stepi` or `nexti` in an rr replay, with rr 5.9.0 too.
 - A counted `stepi` or `nexti` typed in the GDB console no longer leaves the CPU's trap flag set after `pushfq`, `popfq` or `iretq`, except while Rec is on.
 - Restart Debugging in a replay records again when a file taken in with `incbin` changed.
 - Renaming or moving a file updates include lines in sources beyond what the Files tab lists, and the Console names the lines it cannot update, such as absolute paths and names built by a macro.
