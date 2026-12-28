@@ -500,6 +500,19 @@ func TestControlFlowSplitsWaysIn(t *testing.T) {
 	}
 }
 
+// Immediates are found without section headers, and in 32-bit code.
+func TestControlFlowSplitsAtImmediate(t *testing.T) {
+	const split = "0-1 2-3[returns] | 0>1N"
+	lines := []string{"bf 0a 10 00 00", opMov, "m: " + opSys, opRet}
+	p := newProg(t, lines...)
+	p.info.Sections = nil
+	checkDump(t, p.graph(t, 0), split)
+
+	p = newProg(t, "bf 0a 10 00 00", "b8 01 00 00 00", "m: "+opInt, opRet)
+	p.info.Machine = "EM_386"
+	checkDump(t, p.graph(t, 0), split)
+}
+
 func TestControlFlowWindowEdges(t *testing.T) {
 	p := newProg(t, opNop, opJne+" -> 0x9000", opNop, opRet)
 	// The window starts 16 bytes into its section, with no symbol to go by.

@@ -576,18 +576,17 @@ func (b *cfgBuilder) takenByImmediate() map[int]bool {
 // scanImmediates reads the whole listing for takenByImmediate.
 func (b *cfgBuilder) scanImmediates() map[int]bool {
 	found := map[int]bool{}
+	// The listing, not the section headers, which a file may do without.
 	low, high := uint64(math.MaxUint64), uint64(0)
-	for _, s := range b.info.Sections {
-		if s.Exec {
-			low, high = min(low, s.Addr), max(high, s.Addr+s.Size)
-		}
+	for i := range b.d.Insns {
+		low, high = min(low, b.d.Insns[i].Addr), max(high, b.d.Insns[i].Addr)
 	}
 	for i := range b.d.Insns {
 		in := &b.d.Insns[i]
 		// Such a constant is the last 4 bytes of its instruction, or 8 of a
 		// movabs: looking there first spares decoding the whole listing.
-		if v, ok := lastBytes(in.Opcodes, 4); !ok || v < low || v >= high {
-			if v, ok = lastBytes(in.Opcodes, 8); !ok || v < low || v >= high {
+		if v, ok := lastBytes(in.Opcodes, 4); !ok || v < low || v > high {
+			if v, ok = lastBytes(in.Opcodes, 8); !ok || v < low || v > high {
 				continue
 			}
 		}
@@ -643,7 +642,7 @@ func (p *cfgPass) otherWays() {
 		_, inside := p.owner[x.From]
 		return !inside || x.Kind != XrefJump
 	}
-	// Reading code, or calling past the next instruction to learn where it is,
+	// Reading code, or calling the next instruction to learn where it is,
 	// is no way in.
 	entered := func(i int) bool {
 		in := &p.d.Insns[i]
