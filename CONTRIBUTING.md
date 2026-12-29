@@ -6,6 +6,8 @@ Bug reports, lesson corrections and pull requests are welcome. For a larger chan
 
 For a bug, include your distribution, the output of `./ayra-ide --doctor`, and the smallest source file that shows it. For a mistake in a lesson, name the lesson and the step, and link a source if you have one.
 
+Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## Setting up
 
 [README.md](README.md#build-it) lists the packages you need. `make ci` also needs `nasm`, `clang`, the 32-bit GCC libraries (`gcc-multilib` on Ubuntu) and [golangci-lint](https://golangci-lint.run) 2.x, because a skipped test counts as a failure. A few tests depend on how recent assemblers behave and fail on Ubuntu 24.04. The pull request check runs on Ubuntu 26.04.
