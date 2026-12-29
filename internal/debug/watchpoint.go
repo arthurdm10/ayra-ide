@@ -135,6 +135,9 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 		Wrapped: wrapped,
 		GDBNum:  num,
 	}
+	ctx, cancel = context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	s.lookAtGuard(ctx, &wp)
 	s.watchpoints = append(s.watchpoints, wp)
 	return wp, nil
 }

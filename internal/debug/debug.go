@@ -78,6 +78,10 @@ type Watchpoint struct {
 	Spec    WatchpointSpec
 	Wrapped string // sanitized C width-cast expression sent to GDB
 	GDBNum  string // GDB breakpoint/watchpoint number
+
+	// What lookAtGuard last found, for a guard.
+	seen uint64
+	hits int
 }
 
 // EventKind identifies what an Event reports.
@@ -303,10 +307,10 @@ type Snapshot struct {
 	// BreakpointsHere are all enabled source breakpoints bound to RIP, in no
 	// particular order, whether or not their condition held.
 	BreakpointsHere []Breakpoint
-	// GuardHit is the write to a guarded stack slot that caused this stop, the
-	// first if there were several; see its Unproven. It is nil when the slot is known
-	// to be in use for something else, though StopReason is then "watchpoint-trigger"
-	// all the same.
+	// GuardHit is the change of a guarded stack slot at this stop, the first if
+	// there were several; see its Unproven. StopReason need not say so: a breakpoint
+	// can be at the same instruction. It is nil when the slot is known to be in use
+	// for something else, though StopReason can then be "watchpoint-trigger".
 	GuardHit *GuardHit
 	// GuardsReleased are the guards removed at this stop because their function is
 	// not running any more or, going backward, not yet.

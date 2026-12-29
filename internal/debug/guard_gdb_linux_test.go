@@ -134,6 +134,8 @@ func TestGDBGuardRepeatedStore(t *testing.T) {
 		"finished": {3, "mov eax, 5", true},
 		// The instruction before a rep that is still running can write too.
 		"either": {8, "mov [rsp], rax", false},
+		// rdi is where the rep would be had it stored to the slot.
+		"undecoded": {8, "add rdi, 24\n    vmovdqu [rsp+16], ymm0", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachAssembler(t, fmt.Sprintf(`_start:
@@ -243,6 +245,131 @@ func TestGDBGuardMissesKernelWrite(t *testing.T) {
 		assert.Equal(t, uint32(0x464c457f), uint32(snap.Frames[0].Found), "the start of an ELF file")
 		require.Len(t, s.eng.Watchpoints(), 1)
 		assert.Equal(t, g, s.eng.Watchpoints()[0].Spec.Guard)
+	})
+}
+
+// GDB notices what the kernel wrote only at the next store of the program, which
+// then seems to have changed all of the slot.
+func TestGDBGuardAfterKernelWrite(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    sub rsp, 16
+    nop             # before
+    mov rax, 0x0068732f6e69622f
+    mov [rsp], rax  # "/bin/sh"
+    mov rdi, rsp
+    xor esi, esi
+    mov eax, 2
+    syscall
+    mov rdi, rax
+    mov rsi, rsp
+    mov edx, 23
+    xor eax, eax
+    syscall
+    mov rcx, rsp
+    xor edx, edx
+    mov [rcx+rax], dl
+    nop
+    ret
+`, func(t *testing.T, s *frameSession) {
+		before, g := s.guardAt("before", "")
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "watchpoint-trigger", snap.StopReason)
+		require.NotNil(t, snap.GuardHit)
+		assert.Equal(t, GuardHit{Guard: g, Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: snap.Stack[2].Value}, *snap.GuardHit)
+	})
+}
+
+// The stop record names only the breakpoint that was set first.
+func TestGDBGuardAtBreakpoint(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("after")}))
+		before, g := s.guardAt("before", "")
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "breakpoint-hit", snap.StopReason)
+		require.NotNil(t, snap.GuardHit)
+		assert.Contains(t, snap.GuardHit.Insn, "mov")
+		assert.Equal(t, GuardHit{
+			Guard: g, Insn: snap.GuardHit.Insn, File: s.path, Line: s.line("return").Line,
+			Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage,
+		}, *snap.GuardHit)
+		assert.Nil(t, stepWait(t, s.ch, s.eng.StepInstruction).GuardHit)
+	})
+}
+
+func TestGDBGuardAtBreakpointInLoop(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    sub rsp, 16
+    nop             # before
+    mov eax, 0x41
+    mov ecx, 14
+next:
+    mov [rsp+rcx], al # writer
+    inc rcx         # inc
+    cmp rcx, 19
+    jne next
+    nop
+    ret
+`, func(t *testing.T, s *frameSession) {
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("inc")}))
+		before, _ := s.guardAt("before", "")
+		value := before.Frames[0].ReturnAddr
+		for i := range 5 {
+			snap := stepWait(t, s.ch, s.eng.Continue)
+			require.Equal(t, s.line("inc").Line, snap.Line)
+			if i < 2 { // still in the buffer
+				require.Nil(t, snap.GuardHit)
+				continue
+			}
+			require.NotNil(t, snap.GuardHit, "byte %d", i-2)
+			assert.Equal(t, s.line("writer").Line, snap.GuardHit.Line)
+			assert.Equal(t, value, snap.GuardHit.Old)
+			shift := 8 * (i - 2)
+			value = value&^(0xff<<shift) | 0x41<<shift
+			assert.Equal(t, value, snap.GuardHit.New)
+		}
+	})
+}
+
+// A new call of the same function changes the slot, which is no damage.
+func TestGDBGuardCalledAgain(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+    call f
+`+framesExit+`f:
+    nop             # f
+    ret
+`, func(t *testing.T, s *frameSession) {
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("f")}))
+		first := stepWait(t, s.ch, s.eng.Continue)
+		require.NotEmpty(t, first.Frames, first.FramesReason)
+		guardSlot(t, s.eng, first.Frames[0], "")
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "breakpoint-hit", snap.StopReason)
+		require.NotEqual(t, first.Stack[0].Value, snap.Stack[0].Value)
+		assert.Nil(t, snap.GuardHit)
+	})
+}
+
+func TestGDBGuardAtBreakpointBackward(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		before := s.to("before")
+		stepWait(t, s.ch, func() error { return s.eng.SetRecording(true) })
+		_, g := s.guardAt("after", "")
+		// A guard set after its breakpoint, though the breakpoint was not reached yet.
+		require.NoError(t, s.eng.RemoveWatchpoint(s.eng.Watchpoints()[0].ID))
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("return")}))
+		_, err := s.eng.AddWatchpoint(WatchpointSpec{Guard: g})
+		require.NoError(t, err)
+		snap := stepWait(t, s.ch, s.eng.ReverseContinue)
+		require.Equal(t, s.line("return").Line, snap.Line)
+		require.NotNil(t, snap.GuardHit, snap.StopReason)
+		assert.Equal(t, before.Frames[0].ReturnAddr, snap.GuardHit.Old)
+		assert.Equal(t, uint64(framesDamage), snap.GuardHit.New)
+		assert.Equal(t, s.line("return").Line, snap.GuardHit.Line)
 	})
 }
 
