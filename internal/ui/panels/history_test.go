@@ -36,7 +36,7 @@ func pushStop(t *testing.T, ts *testShell, snap debug.Snapshot, n int) {
 	events := ts.dbg.events
 	ts.dbg.mu.Unlock()
 	events <- debug.Event{Kind: debug.EventStopped, Snapshot: snap}
-	waitForCondition(t, 2*time.Second, "history entry", func() bool { return len(ts.ctrl.Snapshot().History) == n })
+	waitUntilTrue(t, "history entry", func() bool { return len(ts.ctrl.Snapshot().History) == n })
 }
 
 // The history commands and the History tab's buttons move the controller's
@@ -46,7 +46,7 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	ts := newTestShell(t, nil)
 	s := ts.shell
 	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
-	waitForCondition(t, 2*time.Second, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
+	waitUntilTrue(t, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
 	pushStop(t, ts, debug.Snapshot{Line: 2, RIP: 0x401001}, 2)
 	pushStop(t, ts, debug.Snapshot{Line: 3, RIP: 0x401002}, 3)
 
@@ -86,13 +86,13 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 	// Recording on: ←Step, ←Next and ←Cont each call their engine method.
 	pushStop(t, ts, debug.Snapshot{Line: 4, RIP: 0x401003, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 4)
 	run(app.CmdReverseStepInto)
-	waitForCondition(t, 2*time.Second, "reverse step", func() bool { return ts.dbg.steps.Load() == 1 })
+	waitUntilTrue(t, "reverse step", func() bool { return ts.dbg.steps.Load() == 1 })
 	// The reverse step reports its own stop; wait for it, or it races the next one.
-	waitForCondition(t, 2*time.Second, "reverse stop", func() bool { return len(ts.ctrl.Snapshot().History) == 5 })
+	waitUntilTrue(t, "reverse stop", func() bool { return len(ts.ctrl.Snapshot().History) == 5 })
 	pushStop(t, ts, debug.Snapshot{Line: 5, RIP: 0x401004, Record: debug.RecordStatus{Mode: debug.RecordFull, Max: 200000}}, 6)
 	s.btnRevNext.Click()
 	ts.frame()
-	waitForCondition(t, 2*time.Second, "reverse next", func() bool { return ts.dbg.nexts.Load() == 1 })
+	waitUntilTrue(t, "reverse next", func() bool { return ts.dbg.nexts.Load() == 1 })
 }
 
 // Banners, the recording status line, register-pointer legend and the reverse
@@ -100,7 +100,7 @@ func TestHistoryCommandsAndButtonsDriveController(t *testing.T) {
 func TestHistoryBannersRenderAcrossThemes(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
-	waitForCondition(t, 2*time.Second, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
+	waitUntilTrue(t, "stopped", func() bool { return len(ts.ctrl.Snapshot().History) == 1 })
 	ts.dbg.evalAddr.Store(0x7fff0000)
 	pushStop(t, ts, debug.Snapshot{
 		Line: 2, RIP: 0x401001, RSP: 0x7fff0000, RBP: 0x7fff0008,

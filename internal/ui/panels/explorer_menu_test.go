@@ -73,7 +73,7 @@ func newExplorerRig(t *testing.T, files ...string) *explorerRig {
 	r.th = uitheme.Resolve(cfg, "", uitheme.NewFontRegistry())
 	r.asked = answerDialog(r.exp, "", filedialog.ErrCanceled)
 	r.ctrl.OpenFolder(dir)
-	waitForCondition(t, 3*time.Second, "folder", func() bool { return r.ctrl.Snapshot().FileTree != nil })
+	waitUntilTrue(t, "folder", func() bool { return r.ctrl.Snapshot().FileTree != nil })
 	r.root = r.ctrl.Snapshot().WorkspaceRoot
 	r.frame()
 	r.frame()
@@ -100,7 +100,7 @@ func (r *explorerRig) settle() {
 // waitRow waits until rel is, or is not, in the tree.
 func (r *explorerRig) waitRow(rel string, want bool) {
 	r.t.Helper()
-	waitForCondition(r.t, 3*time.Second, "row "+rel, func() bool {
+	waitUntilTrue(r.t, "row "+rel, func() bool {
 		r.frame()
 		return hasVisibleRelPath(r.exp.visibleRows, rel) == want
 	})
@@ -323,7 +323,7 @@ func TestExplorerPromptClosesOnFolderSwitch(t *testing.T) {
 
 	other := t.TempDir()
 	r.ctrl.OpenFolder(other)
-	waitForCondition(t, 3*time.Second, "other folder", func() bool { return r.ctrl.Snapshot().WorkspaceRoot != r.root })
+	waitUntilTrue(t, "other folder", func() bool { return r.ctrl.Snapshot().WorkspaceRoot != r.root })
 	r.frame()
 	assert.Equal(t, explorerModeNone, r.exp.mode)
 	assert.False(t, r.exp.menu.IsOpen())
@@ -350,7 +350,7 @@ func TestExplorerMenuShortcut(t *testing.T) {
 		}
 		ts := newTestShell(t, mutate)
 		ts.ctrl.OpenFolder(dir)
-		waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+		waitUntilTrue(t, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
 		require.NoError(t, ts.ctrl.OpenFile("zb.s"))
 		ts.frame()
 		ts.frame()
@@ -408,7 +408,7 @@ func TestShellKeepsCaretOnExplorerChange(t *testing.T) {
 	}
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenFolder(dir)
-	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	waitUntilTrue(t, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
 	root := ts.ctrl.Snapshot().WorkspaceRoot
 	require.NoError(t, ts.ctrl.OpenFile("a.s"))
 	ts.frame()
@@ -429,7 +429,7 @@ func TestShellDeleteIsDialog(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), []byte("nop\n"), 0o644))
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenFolder(dir)
-	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	waitUntilTrue(t, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
 	ts.frame()
 	ts.frame()
 	exp := ts.shell.explorer
@@ -472,7 +472,7 @@ func TestShellPromptsAreDialogs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), []byte("nop\n"), 0o644))
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenFolder(dir)
-	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	waitUntilTrue(t, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
 	ts.frame()
 	ts.frame()
 	exp := ts.shell.explorer

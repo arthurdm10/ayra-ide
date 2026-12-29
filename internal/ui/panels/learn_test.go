@@ -664,36 +664,38 @@ func TestLearnOpensPagesAtTheTop(t *testing.T) {
 }
 
 func TestLearnRendersEveryStep(t *testing.T) {
-	for _, themeID := range config.ListThemes("") {
-		for _, scale := range []float32{1.0, 2.0} {
-			t.Run(fmt.Sprintf("%s at %v", themeID, scale), func(t *testing.T) {
-				t.Parallel()
-				ts, _ := newLearnTestShell(t, func(c *config.Config) {
-					c.Theme = themeID
-					c.Accessibility.UIScale = scale
-					c.Accessibility.ReduceMotion = true
-				})
-				ts.shell.explorerSplit.Ratio = 0.35
-				ts.shell.explorer.OpenLearn()
-				ts.frame()
-
-				for i, card := range ts.ctrl.Snapshot().Tutorial.Catalog {
-					// Both versions have the same steps; alternate to draw both.
-					syntax := []string{"gas", "nasm"}[i%2]
-					ts.ctrl.StartLesson(card.PackID, card.ID, syntax)
-					waitUntilTrue(t, "lesson active "+card.ID, func() bool {
-						ts.frame()
-						a := ts.ctrl.Snapshot().Tutorial.Active
-						return a != nil && a.Title == card.Title
+	for _, scale := range []float32{1.0, 2.0} {
+		t.Run(fmt.Sprintf("scale %v", scale), func(t *testing.T) {
+			t.Parallel() // only the scales: each shell needs much memory with the race detector
+			for _, themeID := range config.ListThemes("") {
+				t.Run(themeID, func(t *testing.T) {
+					ts, _ := newLearnTestShell(t, func(c *config.Config) {
+						c.Theme = themeID
+						c.Accessibility.UIScale = scale
+						c.Accessibility.ReduceMotion = true
 					})
-					steps := ts.ctrl.Snapshot().Tutorial.Active.Steps
-					for i := range steps {
-						ts.ctrl.LessonGoto(i)
-						ts.frame()
+					ts.shell.explorerSplit.Ratio = 0.35
+					ts.shell.explorer.OpenLearn()
+					ts.frame()
+
+					for i, card := range ts.ctrl.Snapshot().Tutorial.Catalog {
+						// Both versions have the same steps; alternate to draw both.
+						syntax := []string{"gas", "nasm"}[i%2]
+						ts.ctrl.StartLesson(card.PackID, card.ID, syntax)
+						waitUntilTrue(t, "lesson active "+card.ID, func() bool {
+							ts.frame()
+							a := ts.ctrl.Snapshot().Tutorial.Active
+							return a != nil && a.Title == card.Title
+						})
+						steps := ts.ctrl.Snapshot().Tutorial.Active.Steps
+						for i := range steps {
+							ts.ctrl.LessonGoto(i)
+							ts.frame()
+						}
 					}
-				}
-			})
-		}
+				})
+			}
+		})
 	}
 }
 

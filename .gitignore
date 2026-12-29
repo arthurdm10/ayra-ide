@@ -18,7 +18,5 @@ coverage.txt
 *~
 reports/
 research_notes/
-# make ci output
-.ci-test.log
-# gdb-matrix output
+# test-fast, bench and gdb-matrix output
 build/

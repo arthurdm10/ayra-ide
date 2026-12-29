@@ -218,7 +218,7 @@ func TestDebugShortcutsFireWithEditorFocused(t *testing.T) {
 	}
 	waitFor := func(what string, cond func() bool) {
 		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(hangLimit)
 		for !cond() {
 			require.False(t, time.Now().After(deadline), "timed out waiting for %s", what)
 			time.Sleep(5 * time.Millisecond)
@@ -309,9 +309,14 @@ func TestRestartShortcutRestartsSession(t *testing.T) {
 	waitUntilTrue(t, "restart", func() bool { return dbg.starts.Load() == 2 && dbg.stops.Load() >= 1 })
 }
 
+// hangLimit ends a wait that will never succeed. Only a hang takes this long, even
+// with the race detector on a busy machine, and a shard has time for many of them
+// before its own timeout hides which tests failed.
+const hangLimit = 10 * time.Second
+
 func waitUntilTrue(t testing.TB, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second) // only a hang takes this long, even with the race detector on a busy machine
+	deadline := time.Now().Add(hangLimit)
 	for !cond() {
 		require.False(t, time.Now().After(deadline), "timed out waiting for %s", what)
 		time.Sleep(5 * time.Millisecond)

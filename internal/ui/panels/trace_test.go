@@ -3,7 +3,6 @@ package panels
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -125,7 +124,7 @@ func tracedRows(t *testing.T, ts *testShell, n int) app.TraceState {
 	for i := range n {
 		ts.dbg.sendEvent(debug.Event{Kind: debug.EventTrace, Trace: debug.TraceHit{ID: id, Values: []uint64{uint64(i)}}})
 	}
-	waitForCondition(t, 5*time.Second, "rows", func() bool { return len(ts.ctrl.Snapshot().Trace.Rows) == n })
+	waitUntilTrue(t, "rows", func() bool { return len(ts.ctrl.Snapshot().Trace.Rows) == n })
 	return ts.ctrl.Snapshot().Trace
 }
 
