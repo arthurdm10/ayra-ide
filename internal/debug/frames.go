@@ -62,7 +62,8 @@ type CallFrame struct {
 	Overwritten bool   // the return address was replaced since it was last proven
 	Found       uint64 // the value now in ReturnSlot
 	// Slots runs from Low up to ReturnSlot. It stops at 64 slots, so in a large
-	// frame ReturnSlot is not among them.
+	// frame ReturnSlot is not among them. It is empty when the outermost function
+	// has popped argc, which leaves ReturnSlot below Low.
 	Slots []SlotLabel
 }
 
@@ -139,7 +140,7 @@ func unwindFrames(r frameReader, rip, rsp, rbp uint64, last []CallFrame) (frames
 // possible return addresses were called for. reason is "" when it found one.
 func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f frameFit, reason string) {
 	reason = reasonNoEffect
-	var damaged *frameFit
+	var damaged, outermost *frameFit
 	var viaPointer []frameFit // their slot follows a call through a pointer
 	near := len(syms)
 	syms = slices.Clip(syms) // appending must not write to the reader's slice
@@ -166,7 +167,10 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		if !ok && reason == reasonNoEffect {
 			reason = reasonStack
 		}
-		if !ok || slot < regs.rsp { // below rsp only leftovers of earlier calls remain
+		outer := sym.Addr == r.entryPoint && r.initialRSP != 0 && slot == r.initialRSP
+		// Below rsp only leftovers of earlier calls remain. The entry point has no
+		// return address to prove and may have popped argc.
+		if !ok || slot < regs.rsp && !outer {
 			continue
 		}
 		c := frameFit{
@@ -177,13 +181,13 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			},
 			point: p, partial: eff.Indirect,
 		}
-		if r.initialRSP != 0 && slot == r.initialRSP {
-			// This slot is argc, not a return address. A nearer function with a
-			// damaged return address goes before the entry point: the walk of
-			// _start can run past its exit into that function.
-			if sym.Addr == r.entryPoint && damaged == nil {
+		if outer {
+			// A nearer function with a damaged return address goes before the entry
+			// point: the walk of _start can run past its exit into that function.
+			// So does any function proven by a direct call, still to be looked for.
+			if damaged == nil {
 				c.Outermost, c.ReturnAddr = true, 0
-				return c, ""
+				outermost = &c
 			}
 			continue
 		}
@@ -198,9 +202,17 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			continue
 		case direct:
 			reason = reasonOtherCall
-			// The function that was called may have jumped here, from anywhere.
-			if to := r.symsBelow(target, 1); i < near && len(to) > 0 && to[0].Addr == target && !slices.Contains(syms, to[0]) {
+			// The function that was called may have jumped here, from anywhere. When
+			// its code cannot rule that out, the value is no proof of damage.
+			to := r.symsBelow(target, 1)
+			if len(to) == 0 || to[0].Addr != target {
+				continue
+			}
+			if i < near && !slices.Contains(syms, to[0]) {
 				syms = append(syms, to[0])
+			}
+			if r.effect(target).Indirect {
+				continue
 			}
 		case reason != reasonOtherCall:
 			reason = reasonNoCall
@@ -209,6 +221,9 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			c.Overwritten, c.ReturnAddr = true, old.ReturnAddr
 			damaged = &c
 		}
+	}
+	if outermost != nil {
+		return *outermost, ""
 	}
 	// A label inside the function can fit the same slot, so a name needs one
 	// check that only a single candidate passes.
@@ -258,10 +273,10 @@ func (r frameReader) labelSlots(f frameFit, old *CallFrame) []SlotLabel {
 		l := SlotLabel{Addr: a, Value: v}
 		push := slices.IndexFunc(f.point.Pushes, func(p slotPush) bool { return f.ReturnSlot+uint64(p.Off) == a })
 		switch {
-		case a == f.ReturnSlot && f.Outermost:
-			l.Kind = SlotArgc
-		case a == f.ReturnSlot:
+		case a == f.ReturnSlot && !f.Outermost:
 			l.Kind = SlotReturn
+		case a == f.ReturnSlot && push < 0: // the program can pop argc and push over it
+			l.Kind = SlotArgc
 		case f.partial:
 		case push < 0:
 			// With rsp unknown, a push may have gone unrecorded.

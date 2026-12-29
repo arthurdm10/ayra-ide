@@ -72,9 +72,7 @@ type frameProgram struct {
 func newFrameProgram(t *testing.T) *frameProgram {
 	t.Helper()
 	mem := map[uint64]DisasmLine{}
-	call := func(from, to uint64) string {
-		return "e8" + hex.EncodeToString(binary.LittleEndian.AppendUint32(nil, uint32(to-from-5)))
-	}
+	call := func(from, to uint64) string { return rel32("e8", from, to) }
 	p := &frameProgram{words: map[uint64]uint64{argcAt: 1}, ret: map[string]uint64{}}
 	pc := uint64(fnStart)
 	add := func(insn string) {
@@ -118,21 +116,32 @@ func newFrameProgram(t *testing.T) *frameProgram {
 	layout(t, mem, fnPushy, "55", "48 89 e5", "48 83 e4 f0", "53", "90", "c9", "c3")
 	layout(t, mem, libcRet-2, "ff d0", "90")
 
-	p.syms = []frameSym{
-		{"_start", fnStart},
-		{"keep_text", p.keep},
-		{"factorial", fnFactorial},
-		{"again", lblAgain},
-		{"aligned", fnAligned},
-		{"outer", fnOuter},
-		{"jumpy", fnJumpy},
-		{"leaf", fnLeaf},
-		{"spin", lblSpin},
-		{"main", fnMain},
-		{"tail", fnTail},
-		{"big", fnBig},
-		{"pushy", fnPushy},
-	}
+	p.load(mem,
+		frameSym{"_start", fnStart},
+		frameSym{"keep_text", p.keep},
+		frameSym{"factorial", fnFactorial},
+		frameSym{"again", lblAgain},
+		frameSym{"aligned", fnAligned},
+		frameSym{"outer", fnOuter},
+		frameSym{"jumpy", fnJumpy},
+		frameSym{"leaf", fnLeaf},
+		frameSym{"spin", lblSpin},
+		frameSym{"main", fnMain},
+		frameSym{"tail", fnTail},
+		frameSym{"big", fnBig},
+		frameSym{"pushy", fnPushy},
+	)
+	return p
+}
+
+// rel32 encodes a call (e8) or a jump (e9) at from.
+func rel32(op string, from, to uint64) string {
+	return op + hex.EncodeToString(binary.LittleEndian.AppendUint32(nil, uint32(to-from-5)))
+}
+
+// load sets the code and its symbols, given in address order.
+func (p *frameProgram) load(mem map[uint64]DisasmLine, syms ...frameSym) {
+	p.syms = syms
 	code := map[uint64]byte{}
 	for _, l := range mem {
 		for i, b := range l.Bytes {
@@ -166,7 +175,6 @@ func newFrameProgram(t *testing.T) *frameProgram {
 		entryPoint:   fnStart,
 		expired:      func() bool { return false },
 	}
-	return p
 }
 
 // put stores vals from addr up.
@@ -556,7 +564,7 @@ func TestUnwindFrames(t *testing.T) {
 		{name: "no symbols", change: func(p *frameProgram) { p.syms = nil }, reason: "no symbols for this code"},
 		{name: "not in any function", rip: fnEnd - 1, change: func(*frameProgram) {}, reason: "cannot tell how the stack was used here"},
 		{name: "initial rsp unknown", change: func(p *frameProgram) { p.initialRSP = 0 }, want: 1, reason: noCall},
-		{name: "another entry point", change: func(p *frameProgram) { p.entryPoint = fnMain }, want: 1, reason: "cannot tell how the stack was used here"},
+		{name: "another entry point", change: func(p *frameProgram) { p.entryPoint = fnMain }, want: 1, reason: noCall},
 		{name: "entry point of another name", change: func(p *frameProgram) { p.syms[0].Name = "begin" }, want: 2},
 		{
 			name: "out of time",
@@ -579,6 +587,107 @@ func TestUnwindFrames(t *testing.T) {
 			frames, reason := unwindFrames(p.frameReader, rip, rsp, 0, nil)
 			assert.Len(t, frames, tc.want)
 			assert.Equal(t, tc.reason, reason)
+		})
+	}
+}
+
+// smallProgram loads functions given as an address, a name and instructions.
+func smallProgram(t *testing.T, funcs ...smallFunc) *frameProgram {
+	t.Helper()
+	mem := map[uint64]DisasmLine{}
+	var syms []frameSym
+	for _, f := range funcs {
+		layout(t, mem, f.addr, f.code...)
+		syms = append(syms, frameSym{f.name, f.addr})
+	}
+	p := &frameProgram{words: map[uint64]uint64{argcAt: 1, argcAt + 8: 0x7f00}}
+	p.load(mem, syms...)
+	return p
+}
+
+type smallFunc struct {
+	addr uint64
+	name string
+	code []string
+}
+
+func TestUnwindFramesEntryPoint(t *testing.T) {
+	const f = 0x1100
+	exit := []string{"b8 3c 00 00 00", "0f 05"}
+	leaf := smallFunc{f, "f", []string{"53", "90", "5b", "c3"}}
+
+	t.Run("argc popped", func(t *testing.T) {
+		p := smallProgram(t, smallFunc{fnStart, "_start", append([]string{"5f", rel32("e8", 0x1001, f)}, exit...)}, leaf)
+		frames, reason := unwindFrames(p.frameReader, 0x1001, argcAt+8, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []CallFrame{{
+			Func: "_start", Entry: fnStart, RIP: 0x1001, Low: argcAt + 8, ReturnSlot: argcAt, Outermost: true, Found: 1,
+		}}, frames)
+
+		p.put(argcAt-8, 9, 0x1006) // the return address replaces argc
+		frames, reason = unwindFrames(p.frameReader, f+1, argcAt-8, 0, nil)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"f", "_start"}, frameNames(frames))
+		assert.Equal(t, uint64(argcAt), frames[0].ReturnSlot)
+		assert.True(t, frames[1].Outermost)
+		assert.Equal(t, uint64(argcAt+8), frames[1].Low)
+		assert.Empty(t, frames[1].Slots)
+	})
+
+	t.Run("push over argc", func(t *testing.T) {
+		p := smallProgram(t, smallFunc{fnStart, "_start", append([]string{"5f", "57", "90"}, exit...)})
+		frames, _ := unwindFrames(p.frameReader, 0x1002, argcAt, 0, nil)
+		require.Len(t, frames, 1)
+		assert.Equal(t, []SlotLabel{{Addr: argcAt, Value: 1, Kind: SlotPushed, Reg: "rdi"}}, frames[0].Slots)
+	})
+
+	t.Run("a direct call goes before the entry point", func(t *testing.T) {
+		const below = 0xf00
+		p := smallProgram(t,
+			smallFunc{below, "below", []string{rel32("e9", below, f)}},
+			smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, below), "50", rel32("e9", 0x1006, f)}},
+			smallFunc{f, "common", []string{"90", "c3"}})
+		p.put(argcAt-8, 0x1005)
+		frames, reason := unwindFrames(p.frameReader, f, argcAt-8, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"below", "_start"}, frameNames(frames))
+	})
+}
+
+// A called function that also has an indirect jump is still proven where its
+// direct jump leads.
+func TestUnwindFramesPartialTarget(t *testing.T) {
+	p := smallProgram(t,
+		smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, 0x1200), "b8 3c 00 00 00", "0f 05"}},
+		smallFunc{0x1100, "f", []string{"90", "c3"}},
+		smallFunc{0x1200, "dispatch", []string{"74 02", "ff e0", rel32("e9", 0x1204, 0x1100)}})
+	p.put(argcAt-8, 0x1005)
+	frames, reason := unwindFrames(p.frameReader, 0x1100, argcAt-8, 0, nil)
+	assert.Empty(t, reason)
+	assert.Equal(t, []string{"dispatch", "_start"}, frameNames(frames))
+}
+
+func TestUnwindFramesDispatcher(t *testing.T) {
+	const f, dispatch = 0x1100, 0x1200
+	for _, tc := range []struct {
+		name  string
+		funcs []smallFunc
+	}{
+		{name: "jumps through a register", funcs: []smallFunc{{dispatch, "dispatch", []string{"ff e0"}}}},
+		{name: "has no symbol"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := smallProgram(t, append([]smallFunc{
+				{fnStart, "_start", []string{rel32("e8", 0x1000, f), rel32("e8", 0x1005, dispatch), "b8 3c 00 00 00", "0f 05"}},
+				{f, "f", []string{"53", "90", "5b", "c3"}},
+			}, tc.funcs...)...)
+			p.put(argcAt-16, 9, 0x1005)
+			last, _ := unwindFrames(p.frameReader, f+1, argcAt-16, 0, nil)
+			require.Equal(t, []string{"f", "_start"}, frameNames(last))
+			p.put(argcAt-8, 0x100a)
+			frames, reason := unwindFrames(p.frameReader, f+1, argcAt-16, 0, last)
+			assert.Empty(t, frames)
+			assert.Equal(t, "the value where the return address should be follows a call to another function", reason)
 		})
 	}
 }
