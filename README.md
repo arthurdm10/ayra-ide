@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/hicolor/256x256/apps/ayra-ide.png" alt="Ayra IDE" width="112" height="112">
+</p>
+
 # Ayra IDE
 
 A lightweight, accessible, customizable native IDE built specifically for **Assembly programming** (starting with **Linux x86-64**), written in **Go** with **[Gio](https://gioui.org/)**.
@@ -54,6 +58,9 @@ Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-
 
 ```text
 ayra-ide/
+├── assets/
+│   ├── ayra-ide.desktop   # Linux desktop entry for launchers and docks
+│   └── icons/hicolor/     # Reworked PNG icons (32×32 through 512×512)
 ├── cmd/
 │   └── ayra-ide/          # Entry point: config load, manual wiring, Gio window loop
 ├── internal/
@@ -68,6 +75,7 @@ ayra-ide/
 │   ├── tutorial/         # Embedded lessons: loading, objective checks, saved progress
 │   ├── headless/         # Windowless modes: snapshot, batch grader, size report, disassembly
 │   └── ui/
+│       ├── appicon/      # Embedded PNG icons decoded once for toolbar and X11 _NET_WM_ICON
 │       ├── theme/        # Config-to-Gio theme resolver & async fc-list font registry
 │       ├── components/   # Reusable flat IDE widgets (buttons, pills, dividers, splits, tabs)
 │       └── panels/       # IDE shell, Explorer sidebar, breakpoint gutter, live Settings modal
@@ -100,6 +108,8 @@ ayra-ide/
 ```bash
 make build                # compiles ./ayra-ide (uses -tags novulkan for OpenGL ES/EGL)
 make run                  # builds and launches the IDE (restores previous session)
+make install              # installs binary, hicolor icons, and .desktop entry to ~/.local (override PREFIX/DESTDIR)
+make uninstall            # removes installed binary, hicolor icons, and .desktop entry
 ./ayra-ide [folder|file]   # open a workspace folder, open a file in its parent folder, or restore session
 make test                 # runs unit, build, execution, and GDB stepping tests
 make test-fast            # runs the same tests in parallel shards (RACE=1 adds -race)

@@ -84,9 +84,23 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 	left, leftSize := group(
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
-				l.Color = p.Text
-				return l.Layout(gtx)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						px := max(gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)+gtx.Dp(4), 1)
+						if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.Y > 0 {
+							px = max(min(px, min(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)), 1)
+						}
+						gtx.Constraints.Min = image.Pt(px, px)
+						gtx.Constraints.Max = image.Pt(px, px)
+						return widget.Image{Src: s.brandIcon, Fit: widget.Contain, Position: layout.Center}.Layout(gtx)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := s.th.Label(config.SectionMenu, font.Bold, "Ayra IDE")
+						l.Color = p.Text
+						return l.Layout(gtx)
+					}),
+				)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {

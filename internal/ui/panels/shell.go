@@ -17,6 +17,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/filedialog"
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
+	"github.com/arthurdm10/ayra-ide/internal/ui/appicon"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
@@ -26,6 +27,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"github.com/oligo/gvcode"
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
@@ -48,6 +50,7 @@ type Shell struct {
 	ctrl       *app.Controller
 	fonts      *uitheme.FontRegistry
 	th         *uitheme.ResolvedTheme
+	brandIcon  paint.ImageOp
 	cfgVersion uint64
 	knownFonts int
 
@@ -366,6 +369,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 		ctrl:       ctrl,
 		fonts:      fonts,
 		th:         th,
+		brandIcon:  paint.NewImageOp(appicon.ToolbarImage()),
 		cfgVersion: snap.ConfigVersion,
 		knownFonts: len(fonts.Families()),
 		explorer:   NewExplorerPanel(),
