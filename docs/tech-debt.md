@@ -78,6 +78,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack. Calls made during them are not checked, nor are the returns of functions entered before or during them. The Console says so once, and checking resumes at the next stepped `call`.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running. GDB alone needs about 43 µs for each hit, before any register is read, so a program with a million calls would take over a minute.
 
+## A large function without a nearby known instruction is walked at a stop
+
+- **Where:** `insnsBefore` in `internal/debug/disasm.go`.
+- **What was done:** x86 code cannot be read backward, so the listing before the program counter starts at an instruction seen before or at the start of the function, and GDB disassembles the code from there in pieces of 2 KiB.
+- **Ceiling:** the walk may take 1 s. After that, the Disasm tab starts at the current instruction for this stop. It happens only for a stop that is very far into a function and near no earlier stop.
+- **Upgrade path:** start from the nearest line of the program's line table.
+
 ## Sizes of plain labels and data are estimated from address gaps
 
 - **Where:** `internal/toolchain/sizereport.go`.

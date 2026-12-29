@@ -117,7 +117,8 @@ func balancedBrackets(s string) error {
 // CompileLogMessage turns a "{expr}" template into a GDB dprintf format and
 // its argument expressions. Text is literal; {expr} prints expr in hex,
 // {expr:d} as a signed decimal and {expr:s} as a C string; {{ and }} are
-// literal braces. The format always ends in a newline.
+// literal braces. The format always ends in a newline. A backslash stays as it
+// is, because -dprintf-insert escapes the format itself.
 func CompileLogMessage(msg string) (format string, args []string, err error) {
 	if strings.ContainsAny(msg, "\x00\r\n") {
 		return "", nil, errors.New("must be a single line")
@@ -151,8 +152,6 @@ func CompileLogMessage(msg string) (format string, args []string, err error) {
 			return "", nil, errors.New(`stray "}" (write "}}" for a literal brace)`)
 		case '%':
 			b.WriteString("%%")
-		case '\\':
-			b.WriteString(`\\`)
 		default:
 			b.WriteByte(c)
 		}

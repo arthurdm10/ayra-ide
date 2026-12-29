@@ -87,6 +87,10 @@ const (
 	EventExited                       // the target process ended; the channel closes next
 	EventOutput                       // debugger console/log/target text to show verbatim
 	EventTrace                        // a trace breakpoint was reached; Event.Trace holds the values
+	// EventBreakpointsDeleted reports breakpoints of SetBreakpoints and
+	// SetAddressBreakpoints that a console command, such as delete or clear,
+	// removed: Event.Breakpoints and Event.BreakpointAddrs.
+	EventBreakpointsDeleted
 )
 
 // Event is one asynchronous notification from a debug session. Execution
@@ -98,6 +102,9 @@ type Event struct {
 	ExitCode int      // EventExited; -1 when killed by a signal
 	Text     string   // EventOutput: debugger stream text; EventExited: signal name, if any
 	Trace    TraceHit // EventTrace
+
+	Breakpoints     []Breakpoint // EventBreakpointsDeleted, in no particular order
+	BreakpointAddrs []uint64     // EventBreakpointsDeleted
 }
 
 // MaxTraceValues is the most expressions one trace breakpoint can evaluate.
@@ -245,6 +252,7 @@ type StepOutState struct {
 	Method     StepOutMethod
 	Reason     string // explanation when Disabled, or short label ("unwind" / "shadow stack")
 	ReturnAddr uint64 // expected caller return address when enabled
+	entryRSP   uint64 // for StepOutShadow, where the return address is on the stack
 }
 
 // Snapshot is an immutable view of the CPU state captured whenever the target

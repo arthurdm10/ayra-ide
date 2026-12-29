@@ -19,7 +19,7 @@ func TestCompileLogMessage(t *testing.T) {
 		{"hex and decimal", "rax={$rax} rcx={$rcx:d}", "rax=%#lx rcx=%ld\n", []string{"(unsigned long)($rax)", "(long)($rcx)"}},
 		{"string", "s={&msg:s}", "s=%s\n", []string{"(char*)(&msg)"}},
 		{"literal braces and percent", "100% {{ok}}", "100%% {ok}\n", nil},
-		{"literal backslash", `a\b`, `a\\b` + "\n", nil},
+		{"literal backslash", `a\b`, `a\b` + "\n", nil},
 		{"no placeholders", "hit", "hit\n", nil},
 	}
 	for _, tc := range ok {
@@ -134,15 +134,15 @@ func TestLogpointStopRecord(t *testing.T) {
 	t.Parallel()
 
 	stopped := `^done,threads=[{id="1",target-id="process 1",frame={level="0",addr="0x0000000000401009",func="loop",file="t.s",fullname="/w/t.s",line="9"},state="stopped"}],current-thread-id="1"`
-	line, ok := threadStopRecord(stopped, "logpoint-error")
+	line, ok := threadStopRecord(stopped, "logpoint-error", nil)
 	require.True(t, ok, "threadStopRecord(stopped) = %q, %v", line, ok)
 	require.Equal(t, "logpoint-error", extractField(line, "reason"), "threadStopRecord(stopped) = %q, %v", line, ok)
 	require.Equal(t, "/w/t.s", extractField(line, "fullname"), "threadStopRecord(stopped) = %q, %v", line, ok)
 	require.Equal(t, "9", extractField(line, "line"), "threadStopRecord(stopped) = %q, %v", line, ok)
 	running := strings.Replace(stopped, `state="stopped"`, `state="running"`, 1)
-	_, ok = threadStopRecord(running, "logpoint-error")
+	_, ok = threadStopRecord(running, "logpoint-error", nil)
 	require.False(t, ok, "a running thread produced a stop record")
-	line, ok = threadStopRecord(stopped, "record-stopped")
+	line, ok = threadStopRecord(stopped, "record-stopped", nil)
 	require.True(t, ok)
 	require.Equal(t, "record-stopped", stopReason(line))
 }

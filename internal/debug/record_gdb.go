@@ -24,13 +24,12 @@ func (e *GDBEngine) SetRecording(enabled bool) error {
 	if s.replay {
 		return errors.New("an rr replay is already a complete recording")
 	}
-	if s.running.Load() {
-		return ErrRunning
-	}
 	if s.wedged.Load() {
 		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
 	}
-	s.editMu.Lock()
+	if err := s.lockStopped(); err != nil {
+		return err
+	}
 	defer s.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -411,7 +410,7 @@ func (s *gdbSession) recoverSilentRefusal() bool {
 	if err != nil || s.conn.hasPendingResult() || !s.claimRecordStop() {
 		return true
 	}
-	line, _ := threadStopRecord(info, "record-stopped")
+	line, _ := threadStopRecord(info, "record-stopped", nil)
 	s.publishRecordStop(info, line, false)
 	return true
 }
@@ -478,6 +477,7 @@ func (s *gdbSession) publishRecordStop(info, line string, preserveDelta bool) {
 		s.publishStop(line, preserveDelta)
 		return
 	}
+	s.abandonOwnStop()
 	s.gatherMu.Lock()
 	cached := s.lastSnap
 	s.gatherMu.Unlock()

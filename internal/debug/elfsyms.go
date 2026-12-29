@@ -33,6 +33,7 @@ type elfSymbols struct {
 	segs      []elfSeg
 	syms      []elfSym
 	byName    map[string]uint64
+	absolute  map[string]uint64 // constants (equ, .set), which are not addresses
 
 	mu      sync.RWMutex
 	bias    uint64
@@ -58,9 +59,10 @@ func loadELFSymbols(binPath string) (es *elfSymbols) {
 	defer func() { _ = ef.Close() }()
 
 	es = &elfSymbols{
-		isPIE:  ef.Type == elf.ET_DYN,
-		entry:  ef.Entry,
-		byName: make(map[string]uint64),
+		isPIE:    ef.Type == elf.ET_DYN,
+		entry:    ef.Entry,
+		byName:   make(map[string]uint64),
+		absolute: make(map[string]uint64),
 	}
 	for _, p := range ef.Progs {
 		if p.Type == elf.PT_INTERP {
@@ -74,6 +76,10 @@ func loadELFSymbols(binPath string) (es *elfSymbols) {
 	collect := func(list []elf.Symbol) {
 		for _, sym := range list {
 			if sym.Name == "" || sym.Section == elf.SHN_UNDEF || elf.ST_TYPE(sym.Info) == elf.STT_FILE {
+				continue
+			}
+			if sym.Section == elf.SHN_ABS {
+				es.absolute[sym.Name] = sym.Value
 				continue
 			}
 			es.syms = append(es.syms, elfSym{
@@ -172,7 +178,8 @@ func (es *elfSymbols) lookup(name string) (uint64, bool) {
 	}
 	v, ok := es.byName[name]
 	if !ok {
-		return 0, false
+		v, ok = es.absolute[name]
+		return v, ok
 	}
 	bias, ready := es.loadBias()
 	if !ready {

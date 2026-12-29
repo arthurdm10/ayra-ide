@@ -5,6 +5,6 @@ package debug
 // write and ioprio_get in the 64-bit table. At the stop RIP is just past the
 // two-byte instruction.
 var exitCatches = []exitCatch{
-	{"60 231", "*(unsigned short*)($rip-2) == 0x050f"},
-	{"1 252", "*(unsigned short*)($rip-2) == 0x80cd"},
+	{"60", "231", "*(unsigned short*)($rip-2) == 0x050f"},
+	{"1", "252", "*(unsigned short*)($rip-2) == 0x80cd"},
 }

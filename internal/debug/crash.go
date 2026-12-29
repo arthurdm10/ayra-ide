@@ -151,6 +151,12 @@ func ExplainCrash(sig string, siCode int, faultAddr, rip uint64, insn string, ma
 		}
 
 	case "SIGBUS":
+		if siCode == siKernel { // the CPU's stack fault
+			info.CodeName = "SI_KERNEL"
+			info.Summary = "Memory access through rsp or rbp with an address the CPU does not allow (it reports no address)"
+			info.Hint = "rsp or rbp, or an address computed from it, is outside the valid 64-bit range. Check what last wrote the register: a wrong pop, leave or mov, or a saved rbp that was overwritten on the stack."
+			return info
+		}
 		info.Summary = fmt.Sprintf("Bus error at 0x%x (misaligned or invalid backing store)", faultAddr)
 		info.Hint = "Check pointer alignment or truncated memory-mapped files."
 
