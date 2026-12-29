@@ -637,14 +637,19 @@ func replayCrash(snap *Snapshot, regs map[string]uint64) *CrashInfo {
 	}
 }
 
-// decodeAtRIP decodes the instruction at the stop. It refuses VEX and EVEX
-// encodings, which x86asm does not decode reliably.
+// decodeAtRIP decodes the instruction at the stop, as decodeInsn does.
 func decodeAtRIP(snap *Snapshot) (x86asm.Inst, bool) {
 	i := slices.IndexFunc(snap.Disasm, func(l DisasmLine) bool { return l.Address == snap.RIP })
 	if i < 0 {
 		return x86asm.Inst{}, false
 	}
-	inst, err := x86asm.Decode(snap.Disasm[i].Bytes, 64)
+	return decodeInsn(snap.Disasm[i].Bytes)
+}
+
+// decodeInsn decodes the instruction that code starts with. It refuses VEX and
+// EVEX encodings, which x86asm does not decode reliably.
+func decodeInsn(code []byte) (x86asm.Inst, bool) {
+	inst, err := x86asm.Decode(code, 64)
 	if err != nil || slices.ContainsFunc(inst.Prefix[:], func(p x86asm.Prefix) bool { return p.IsVEX() || p.IsEVEX() }) {
 		return x86asm.Inst{}, false
 	}

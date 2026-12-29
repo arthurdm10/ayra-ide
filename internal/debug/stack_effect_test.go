@@ -1,0 +1,200 @@
+package debug
+
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const stackTestEntry = 0x1000
+
+// layout places the instructions, written as hex, one after another from addr
+// and returns the address of each.
+func layout(t *testing.T, mem map[uint64][]byte, addr uint64, insns ...string) []uint64 {
+	t.Helper()
+	var addrs []uint64
+	for _, s := range insns {
+		b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+		require.NoError(t, err)
+		mem[addr] = b
+		addrs = append(addrs, addr)
+		addr += uint64(len(b))
+	}
+	return addrs
+}
+
+func analyzeMem(mem map[uint64][]byte) stackEffect {
+	return analyzeStack(stackTestEntry, func(a uint64) (DisasmLine, bool) {
+		b, ok := mem[a]
+		return DisasmLine{Address: a, Bytes: b}, ok
+	})
+}
+
+func TestAnalyzeStack(t *testing.T) {
+	const (
+		pushRBX  = "53"
+		popRBX   = "5b"
+		pushRBP  = "55"
+		popRBP   = "5d"
+		movRBPSP = "48 89 e5"
+		sub32    = "48 83 ec 20"
+		add8     = "48 83 c4 08"
+		align16  = "48 83 e4 f0"
+		movRBX   = "48 c7 c3 05 00 00 00"
+		call     = "e8 00 01 00 00"
+		leave    = "c9"
+		ret      = "c3"
+		nop      = "90"
+	)
+	at := func(rsp int64, pushes ...slotPush) stackPoint {
+		return stackPoint{RSP: rsp, RSPKnown: true, Pushes: pushes}
+	}
+	framed := func(p stackPoint, rbp int64) stackPoint {
+		p.RBP, p.RBPKnown = rbp, true
+		return p
+	}
+	lost := func(pushes ...slotPush) stackPoint { return stackPoint{Pushes: pushes} }
+	rbx := slotPush{Off: -8, Reg: "rbx", Saved: true}
+	rbp := slotPush{Off: -8, Reg: "rbp", Saved: true}
+	rbxDirty := slotPush{Off: -8, Reg: "rbx"}
+
+	for _, tc := range []struct {
+		name     string
+		code     []string
+		want     map[int]stackPoint // by instruction index
+		indirect bool
+	}{
+		{name: "entry", code: []string{ret}, want: map[int]stackPoint{0: at(0)}},
+		{
+			name: "push and at ret",
+			code: []string{pushRBX, movRBX, popRBX, ret},
+			want: map[int]stackPoint{0: at(0), 1: at(-8, rbx), 2: at(-8, rbx), 3: at(0)},
+		},
+		{
+			name: "frame pointer",
+			code: []string{pushRBP, movRBPSP, sub32, nop, leave, ret},
+			want: map[int]stackPoint{3: framed(at(-40, rbp), -8), 5: at(0)},
+		},
+		{
+			name: "realigned and leave after",
+			code: []string{pushRBP, movRBPSP, sub32, align16, nop, leave, ret},
+			want: map[int]stackPoint{4: framed(lost(rbp), -8), 6: at(0)},
+		},
+		{
+			name: "pop while realigned forgets the pushes",
+			code: []string{pushRBX, align16, "50", "58", nop, ret}, // push rax; pop rax
+			want: map[int]stackPoint{3: lost(rbxDirty), 4: lost()},
+		},
+		{
+			name: "pop rbp epilogue",
+			code: []string{pushRBP, movRBPSP, sub32, "48 89 ec", popRBP, ret}, // mov rsp,rbp
+			want: map[int]stackPoint{4: framed(at(-8, rbp), -8), 5: at(0)},
+		},
+		{
+			name: "temporary",
+			code: []string{"57", call, add8, ret},
+			want: map[int]stackPoint{1: at(-8, slotPush{Off: -8, Reg: "rdi"}), 2: at(-8, slotPush{Off: -8, Reg: "rdi"}), 3: at(0)},
+		},
+		{name: "not restored", code: []string{pushRBX, add8, ret}, want: map[int]stackPoint{1: at(-8, rbxDirty)}},
+		{name: "written first", code: []string{movRBX, pushRBX, popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbxDirty)}},
+		{name: "low byte written first", code: []string{"b3 01", pushRBX, popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbxDirty)}},
+		{name: "cpuid writes rbx", code: []string{"0f a2", pushRBX, popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbxDirty)}},
+		{name: "compared first", code: []string{"48 85 db", pushRBX, popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx)}},
+		{
+			name: "restored register is unwritten again",
+			code: []string{pushRBX, movRBX, popRBX, pushRBX, popRBX, ret},
+			want: map[int]stackPoint{4: at(-8, rbx)},
+		},
+		{
+			name: "paths agree",
+			code: []string{"74 04", pushRBX, popRBX, "eb 02", pushRBX, popRBX, nop, ret},
+			want: map[int]stackPoint{6: at(0)},
+		},
+		{
+			name: "paths differ",
+			code: []string{"74 01", pushRBX, nop, ret},
+			want: map[int]stackPoint{2: lost()},
+		},
+		{
+			name: "written on one path",
+			code: []string{"74 07", movRBX, pushRBX, popRBX, ret},
+			want: map[int]stackPoint{3: at(-8, rbxDirty)},
+		},
+		{
+			name: "early return",
+			code: []string{pushRBX, "74 02", popRBX, ret, nop, popRBX, ret},
+			want: map[int]stackPoint{4: at(-8, rbx), 6: at(0)},
+		},
+		{name: "indirect jump", code: []string{"ff e0", nop}, want: map[int]stackPoint{0: at(0)}, indirect: true},
+		{name: "lea", code: []string{"48 8d 64 24 e8", nop, ret}, want: map[int]stackPoint{1: at(-24)}},
+		{
+			name: "wide immediates",
+			code: []string{"48 81 ec 00 01 00 00", "48 83 c4 f8", "48 8d a4 24 00 ff ff ff", nop}, // sub 256; add -8; lea -256
+			want: map[int]stackPoint{1: at(-256), 2: at(-264), 3: at(-520)},
+		},
+		{
+			name: "negative 32-bit immediates",
+			code: []string{pushRBX, "48 81 c4 00 ff ff ff", "48 81 e4 00 ff ff ff", nop}, // add rsp,-256; and rsp,-256
+			want: map[int]stackPoint{2: at(-264, rbxDirty), 3: lost(rbxDirty)},
+		},
+		{name: "VEX", code: []string{pushRBX, "c5 f8 77", popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx), 3: at(0)}},
+		{name: "operand size", code: []string{"66 50", "9c", nop}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
+		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", nop}, want: map[int]stackPoint{2: lost()}}, // mov rsp,rax
+		{
+			name: "loop",
+			code: []string{pushRBX, "ff c9", "75 fb", nop, ret}, // push rbx; dec ecx; jnz push
+			want: map[int]stackPoint{0: lost(), 1: lost(), 3: lost()},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := map[uint64][]byte{}
+			addrs := layout(t, mem, stackTestEntry, tc.code...)
+			got := analyzeMem(mem)
+			assert.Equal(t, uint64(stackTestEntry), got.Entry)
+			assert.Equal(t, tc.indirect, got.Indirect, "Indirect")
+			for i, want := range tc.want {
+				p, ok := got.Points[addrs[i]]
+				require.True(t, ok, "instruction %d is not reached", i)
+				if len(p.Pushes) == 0 {
+					p.Pushes = nil
+				}
+				assert.Equal(t, want, p, "instruction %d", i)
+			}
+		})
+	}
+}
+
+func TestAnalyzeStackLimits(t *testing.T) {
+	t.Run("jump out is followed", func(t *testing.T) {
+		mem := map[uint64][]byte{}
+		layout(t, mem, stackTestEntry, "53", "e9 fa 0f 00 00") // push rbx; jmp 0x2000
+		layout(t, mem, 0x2000, "90")
+		got := analyzeMem(mem)
+		assert.Equal(t, int64(-8), got.Points[0x2000].RSP)
+		assert.True(t, got.Points[0x2000].RSPKnown)
+	})
+	t.Run("jump past the window ends the path", func(t *testing.T) {
+		mem := map[uint64][]byte{}
+		layout(t, mem, stackTestEntry, "e9 fb ff 00 00") // jmp 0x11000
+		layout(t, mem, 0x11000, "90")
+		got := analyzeMem(mem)
+		assert.Len(t, got.Points, 1)
+		assert.False(t, got.Indirect)
+	})
+	for name, insn := range map[string]string{
+		"instruction limit": "90",
+		"byte limit":        "66 2e 0f 1f 84 00 00 00 00 00", // 10-byte nop
+	} {
+		t.Run(name, func(t *testing.T) {
+			mem := map[uint64][]byte{}
+			layout(t, mem, stackTestEntry, strings.Split(strings.Repeat(insn+",", 5000), ",")[:5000]...)
+			got := analyzeMem(mem)
+			assert.True(t, got.Indirect)
+			assert.LessOrEqual(t, len(got.Points), stackWalkInsns)
+			assert.NotEmpty(t, got.Points)
+		})
+	}
+}
