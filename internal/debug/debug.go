@@ -247,19 +247,32 @@ type StepOutState struct {
 	ReturnAddr uint64 // expected caller return address when enabled
 }
 
+// StackPreviewSlots is how many slots a Snapshot's Stack has when no call frame
+// reaches further up. Output with a fixed size, such as exports, stops there.
+const StackPreviewSlots = 16
+
 // Snapshot is an immutable view of the CPU state captured whenever the target
 // stops.
 type Snapshot struct {
-	Line            int    // 1-based source line (0 if unavailable)
-	File            string // frame fullname; "" when the stop has no source
-	RIP             uint64
-	RSP             uint64
-	RBP             uint64
-	Registers       []RegisterEntry
-	Flags           []FlagEntry
-	SIMD            []SIMDRegister
-	FPControl       []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
-	Stack           []StackSlot
+	Line      int    // 1-based source line (0 if unavailable)
+	File      string // frame fullname; "" when the stop has no source
+	RIP       uint64
+	RSP       uint64
+	RBP       uint64
+	Registers []RegisterEntry
+	Flags     []FlagEntry
+	SIMD      []SIMDRegister
+	FPControl []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
+	// Stack runs from rsp up: StackPreviewSlots slots, or as many as it takes to
+	// cover Frames, up to 64. Only the first StackPreviewSlots have a Chain.
+	Stack []StackSlot
+	// Frames are the function calls on the stack, the current one first, as far
+	// as they could be proven. FramesReason says why there are no more; it is ""
+	// at the program's entry point, at main and where the callers are not the
+	// program's own code. Treat the frames as read-only: the engine compares the
+	// next stop with them.
+	Frames          []CallFrame
+	FramesReason    string
 	Disasm          []DisasmLine // instruction window around RIP
 	DisasmFlavor    string       // "intel" or "att"
 	BreakpointAddrs []uint64     // sorted active breakpoint addresses (source + address BPs)

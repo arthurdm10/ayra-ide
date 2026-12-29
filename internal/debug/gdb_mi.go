@@ -24,7 +24,7 @@ import (
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
-	stackPreviewSize = 128 // top 16 qwords (16 * 8 bytes)
+	stackPreviewSize = StackPreviewSlots * 8
 
 	eventBuffer    = 64
 	commandTimeout = 5 * time.Second // every MI command issued after startup
@@ -108,6 +108,7 @@ type gdbSession struct {
 	lastRSP           uint64
 	lastCalleeSaved   [6]uint64 // callee-saved registers at the last stop, for the ABI checker
 	shadow            shadowStack
+	frames            frameMemory
 	lastStepOut       StepOutState
 	syms              *elfSymbols
 	insnStart         func(fileAddr uint64) bool // LaunchSpec.InsnStart; may be nil
@@ -379,6 +380,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		flavor:         flavor,
 		knownInsns:     make(map[uint64]DisasmLine),
 		shadow:         shadowStack{valid: true},
+		frames:         frameMemory{budget: unwindBudget},
 		syms:           loadELFSymbols(spec.BinaryPath),
 		insnStart:      spec.InsnStart,
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
@@ -1042,6 +1044,11 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if !s.running.Load() {
 		s.clearRecordStop()
 		s.dropStartGuard()
+		if namesCommand(word, newRunCommands...) {
+			s.gatherMu.Lock()
+			s.frames.last = nil
+			s.gatherMu.Unlock()
+		}
 		if err := s.setTraces(true); err != nil { // the command may resume the program
 			return err
 		}
@@ -1897,6 +1904,8 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	// register, flag, and SIMD deltas from the previous step.
 	s.gatherMu.Lock()
 	clear(s.knownInsns)
+	clear(s.frames.insns)
+	clear(s.frames.effects)
 	s.gatherMu.Unlock()
 	s.republishEdit(true)
 	return nil
@@ -1933,6 +1942,7 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	}
 	s.gatherMu.Lock()
 	s.shadow.invalidate("shadow stack cleared by Set Next Instruction")
+	s.frames.last = nil
 	s.gatherMu.Unlock()
 	if !s.running.Load() && !s.ended.Load() {
 		s.publishStopAs(`*stopped,reason="pc-changed"`, false, true)
@@ -2285,6 +2295,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
+	s.unwind(ctx, &snap, preserveDelta)
 
 	s.lastDisasm = snap.Disasm
 	if snap.File == "" && snap.Line == 0 {

@@ -188,7 +188,7 @@ func NewHeadlessSnapshot(s StateSnapshot) HeadlessSnapshot {
 	for _, f := range s.Debug.Flags {
 		h.Flags = append(h.Flags, HeadlessFlag{Name: f.Name, Set: f.Set})
 	}
-	for _, sl := range s.Debug.Stack {
+	for _, sl := range s.Debug.Stack[:min(len(s.Debug.Stack), debug.StackPreviewSlots)] {
 		h.Stack = append(h.Stack, HeadlessStackSlot{Offset: sl.Offset, Address: Hex64(sl.Address), Value: Hex64(sl.Value), Symbol: sl.Symbol})
 	}
 	if len(s.MemoryRegion.Data) > 0 || s.MemoryError != "" {

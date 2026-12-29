@@ -94,6 +94,7 @@ func (e *GDBEngine) runReverseExec(mi string) error {
 		s.recordMu.Unlock()
 		s.gatherMu.Lock()
 		s.shadow.invalidate("shadow stack cleared by reverse execution")
+		s.frames.last = nil
 		s.gatherMu.Unlock()
 		return mi, "", nil
 	})

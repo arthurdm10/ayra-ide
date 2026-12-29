@@ -1301,6 +1301,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	for i := range out.Stack {
 		out.Stack[i].Chain = slices.Clone(out.Stack[i].Chain)
 	}
+	out.Frames = slices.Clone(in.Frames)
+	for i := range out.Frames {
+		out.Frames[i].Slots = slices.Clone(out.Frames[i].Slots)
+	}
 	out.FlagReasons = slices.Clone(in.FlagReasons)
 	out.VMMap = slices.Clone(in.VMMap)
 	out.Disasm = make([]debug.DisasmLine, len(in.Disasm))

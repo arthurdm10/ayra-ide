@@ -966,3 +966,27 @@ _start:
 	require.NotNil(t, snap.Crash)
 	require.Equal(t, uint64(0x1ff8), snap.Crash.FaultAddr, "%s", snap.Crash.Summary)
 }
+
+func TestRRFrames(t *testing.T) {
+	src := ".intel_syntax noprefix\n.text\n.global _start\n" + overflow
+	eng, spec := rrFixture(t, src, "", false)
+	ch, snap := rrStart(t, eng, spec)
+	ampleBudget(eng)
+	stop := func(marker string) Breakpoint { return Breakpoint{File: snap.File, Line: lineOf(t, src, marker)} }
+	before := rrDo(t, ch, func() error { return eng.RunToLocation(stop("before")) })
+	require.Equal(t, []string{"f", "_start"}, frameNames(before.Frames), before.FramesReason)
+	assert.True(t, before.Frames[1].Outermost)
+	noneOverwritten(t, before.Frames)
+	after := rrDo(t, ch, func() error { return eng.RunToLocation(stop("after")) })
+	require.Equal(t, []string{"f", "_start"}, frameNames(after.Frames), after.FramesReason)
+	assert.True(t, after.Frames[0].Overwritten)
+	assert.Equal(t, before.Frames[0].ReturnAddr, after.Frames[0].ReturnAddr)
+
+	// Going back forgets the frames, and the ones found there count again.
+	for range 2 {
+		snap = rrDo(t, ch, eng.ReverseStepInstruction)
+	}
+	require.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+	noneOverwritten(t, snap.Frames)
+	require.True(t, rrDo(t, ch, func() error { return eng.RunToLocation(stop("after")) }).Frames[0].Overwritten)
+}
