@@ -138,20 +138,25 @@ func unwindFrames(r frameReader, rip, rsp, rbp uint64, last []CallFrame) (frames
 
 // fit finds the function that regs are in, among syms and the functions that the
 // possible return addresses were called for. reason is "" when it found one.
+//
+// A return address that an earlier call left on the stack can fit as well as the
+// real one, so a direct call proves a function only when nothing else does.
 func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f frameFit, reason string) {
 	reason = reasonNoEffect
+	var called []frameFit // proven by a direct call
 	var damaged, outermost *frameFit
+	entryFits := false
 	var viaPointer []frameFit // their slot follows a call through a pointer
 	unsure := false           // code that was not followed may lead to rip
 	near := len(syms)
-	syms = slices.Clip(syms) // appending must not write to the reader's slice
+	syms = r.withCalled(syms, regs.rsp)
 	for i := 0; i < len(syms); i++ {
 		sym := syms[i]
 		if i > 0 && sym.Addr == syms[i-1].Addr {
 			continue
 		}
 		if r.expired() {
-			break
+			return frameFit{}, reasonTime
 		}
 		eff := r.effect(sym.Addr)
 		p, ok := eff.Points[regs.rip]
@@ -186,7 +191,7 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		if outer {
 			// A nearer function with a damaged return address goes before the entry
 			// point: the walk of _start can run past its exit into that function.
-			// So does any function proven by a direct call, still to be looked for.
+			entryFits = true
 			if damaged == nil {
 				c.Outermost, c.ReturnAddr = true, 0
 				outermost = &c
@@ -195,7 +200,8 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		}
 		target, direct, indirect := r.callsBefore(value)
 		if direct && target == sym.Addr {
-			return c, ""
+			called = append(called, c)
+			continue
 		}
 		switch {
 		case indirect:
@@ -210,7 +216,7 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			if len(to) == 0 || to[0].Addr != target {
 				continue
 			}
-			if i < near && !slices.Contains(syms, to[0]) {
+			if i < near && !hasSym(syms, target) {
 				syms = append(syms, to[0])
 			}
 			if r.effect(target).Indirect {
@@ -224,12 +230,15 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			damaged = &c
 		}
 	}
-	if outermost != nil {
-		return *outermost, ""
-	}
-	// What was not looked at could fit better, or as well.
-	if r.expired() {
+	switch {
+	case r.expired(): // the last function may not have been looked at
 		return frameFit{}, reasonTime
+	case len(called) == 1 && !entryFits:
+		return called[0], ""
+	case len(called) > 0:
+		return frameFit{}, reasonNoEffect
+	case outermost != nil:
+		return *outermost, ""
 	}
 	// A label inside the function can fit the same slot, so a name needs one
 	// check that only a single candidate passes.
@@ -265,6 +274,30 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		reason = reasonNoEffect
 	}
 	return frameFit{}, reason
+}
+
+// withCalled returns syms and the functions that the stack from rsp up holds
+// return addresses of: one that jumped here need not be near rip.
+func (r frameReader) withCalled(syms []frameSym, rsp uint64) []frameSym {
+	all := slices.Clip(syms) // appending must not write to the reader's slice
+	for i := range uint64(maxFrameSlots) {
+		value, ok := r.qword(rsp + i*8)
+		if !ok || len(all) == len(syms)+maxFrameSyms {
+			break
+		}
+		target, direct, _ := r.callsBefore(value)
+		if !direct || hasSym(all, target) {
+			continue
+		}
+		if to := r.symsBelow(target, 1); len(to) > 0 && to[0].Addr == target {
+			all = append(all, to[0])
+		}
+	}
+	return all
+}
+
+func hasSym(syms []frameSym, addr uint64) bool {
+	return slices.ContainsFunc(syms, func(s frameSym) bool { return s.Addr == addr })
 }
 
 // rememberedFrame returns the frame of the function at entry with this return

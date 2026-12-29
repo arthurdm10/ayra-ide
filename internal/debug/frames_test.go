@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/hex"
 	"slices"
@@ -571,8 +572,8 @@ func TestUnwindFrames(t *testing.T) {
 		{
 			name: "out of time",
 			change: func(p *frameProgram) {
-				done, effect := false, p.effect
-				p.effect = func(a uint64) stackEffect { done = done || a == fnFactorial; return effect(a) }
+				done, below := false, p.symsBelow
+				p.symsBelow = func(a uint64, n int) []frameSym { done = done || a == p.ret["factorial"]; return below(a, n) }
 				p.expired = func() bool { return done }
 			},
 			want: 1, reason: "took too long",
@@ -715,7 +716,7 @@ func TestUnwindFramesEntryPoint(t *testing.T) {
 		}
 	})
 
-	t.Run("found before the time ran out", func(t *testing.T) {
+	t.Run("found when the time ran out", func(t *testing.T) {
 		p := smallProgram(t,
 			smallFunc{0xf00, "below", []string{"90", "c3"}},
 			smallFunc{fnStart, "_start", append([]string{"90"}, exit...)})
@@ -723,11 +724,11 @@ func TestUnwindFramesEntryPoint(t *testing.T) {
 		p.effect = func(a uint64) stackEffect { done = true; return effect(a) }
 		p.expired = func() bool { return done }
 		frames, reason := unwindFrames(p.frameReader, 0x1001, argcAt, 0, nil)
-		assert.Empty(t, reason)
-		assert.Equal(t, []string{"_start"}, frameNames(frames))
+		assert.Empty(t, frames, "another function could fit as well")
+		assert.Equal(t, reasonTime, reason)
 	})
 
-	t.Run("a direct call goes before the entry point", func(t *testing.T) {
+	t.Run("a direct call that the entry point could have replaced", func(t *testing.T) {
 		const below = 0xf00
 		p := smallProgram(t,
 			smallFunc{below, "below", []string{rel32("e9", below, f)}},
@@ -735,8 +736,8 @@ func TestUnwindFramesEntryPoint(t *testing.T) {
 			smallFunc{f, "common", []string{"90", "c3"}})
 		p.put(argcAt-8, 0x1005)
 		frames, reason := unwindFrames(p.frameReader, f, argcAt-8, 0, nil)
-		assert.Empty(t, reason)
-		assert.Equal(t, []string{"below", "_start"}, frameNames(frames))
+		assert.Empty(t, frames)
+		assert.Equal(t, reasonNoEffect, reason)
 	})
 }
 
@@ -865,5 +866,85 @@ func TestUnwindFramesReasonNotDamage(t *testing.T) {
 			assert.Empty(t, frames)
 			assert.Equal(t, reasonNoEffect, reason)
 		})
+	}
+}
+
+// A return address left over from an earlier call passes the same proof as a
+// live one, so a proof counts only when it is the only one.
+func TestUnwindFramesOnlyExplanation(t *testing.T) {
+	const f, leftover = 0x1200, 0x1005
+	// bails pushes rbx and leaves through to, or returns.
+	bails := func(at, to uint64) smallFunc {
+		return smallFunc{at, "check", []string{"53", "74 02", "5b", "c3", rel32("e9", at+5, to)}}
+	}
+	exit := []string{"b8 3c 00 00 00", "0f 05"}
+	for _, check := range []uint64{0xf00, 0x1100} { // on either side of the code that calls it
+		t.Run("entry point also fits", func(t *testing.T) {
+			const fail = 0x100e
+			p := smallProgram(t, inOrder(bails(check, fail),
+				smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, check), "48 83 ec 10", rel32("e9", 0x1009, fail)}},
+				smallFunc{fail, "fail", exit})...)
+			p.put(argcAt-16, 0, leftover)
+			frames, reason := unwindFrames(p.frameReader, fail, argcAt-16, 0, nil)
+			assert.Empty(t, frames)
+			assert.Equal(t, reasonNoEffect, reason)
+		})
+
+		t.Run("another function also fits", func(t *testing.T) {
+			const fail = f + 14
+			p := smallProgram(t, inOrder(bails(check, fail),
+				smallFunc{fnStart, "_start", append([]string{rel32("e8", fnStart, f)}, exit...)},
+				smallFunc{f, "f", []string{rel32("e8", f, check), "48 83 ec 10", rel32("e9", f+9, fail)}},
+				smallFunc{fail, "fail", exit})...)
+			p.put(argcAt-24, 0, f+5, leftover)
+			frames, reason := unwindFrames(p.frameReader, fail, argcAt-24, 0, nil)
+			assert.Empty(t, frames)
+			assert.Equal(t, reasonNoEffect, reason)
+		})
+
+		t.Run("shared tail with one explanation", func(t *testing.T) {
+			const tail = 0x100e
+			p := smallProgram(t, inOrder(bails(check, tail),
+				smallFunc{fnStart, "_start", append([]string{rel32("e8", fnStart, check)}, exit...)},
+				smallFunc{tail, "tail", []string{"5b", "c3"}})...)
+			p.put(argcAt-16, 9, leftover)
+			frames, reason := unwindFrames(p.frameReader, tail, argcAt-16, 0, nil)
+			assert.Empty(t, reason)
+			require.Equal(t, []string{"check", "_start"}, frameNames(frames))
+			assert.Equal(t, SlotSaved, frames[0].Slots[0].Kind)
+
+			// It goes before damage to a function that was at this depth earlier.
+			last := []CallFrame{{Func: "tail", Entry: tail, ReturnSlot: argcAt - 16, ReturnAddr: leftover}}
+			frames, _ = unwindFrames(p.frameReader, tail, argcAt-16, 0, last)
+			require.Equal(t, []string{"check", "_start"}, frameNames(frames))
+			assert.False(t, frames[0].Overwritten)
+		})
+	}
+
+	t.Run("no time to look for another", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1)
+		done, effect := false, p.effect
+		p.effect = func(a uint64) stackEffect { done = done || a == fnFactorial; return effect(a) }
+		p.expired = func() bool { return done }
+		frames, reason := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, reasonTime, reason)
+	})
+}
+
+// inOrder sorts funcs by address, as smallProgram needs them.
+func inOrder(funcs ...smallFunc) []smallFunc {
+	slices.SortFunc(funcs, func(a, b smallFunc) int { return cmp.Compare(a.addr, b.addr) })
+	return funcs
+}
+
+func TestMovesStack(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"run": true, "r 1 2": true, "start": true, "starti": true, "jump *0x1000": true, "j 5": true,
+		"record goto begin": true, "rec g 5": true, "restart 1": true,
+		"record": false, "record stop": false, "info registers": false, "step": false, "return": false,
+	} {
+		assert.Equal(t, want, movesStack(commandWord(cmd)), cmd)
 	}
 }

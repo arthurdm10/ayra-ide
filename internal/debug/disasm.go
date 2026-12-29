@@ -273,15 +273,19 @@ func (s *gdbSession) disasmQuery(ctx context.Context, kind string, start, end ui
 		args = "-s 0x" + strconv.FormatUint(start, 16) + " -e 0x" + strconv.FormatUint(end, 16)
 	}
 	for _, mode := range []string{"5", "2"} {
-		rec, err := s.conn.command(ctx, "-data-disassemble "+args+" -- "+mode)
-		if err != nil {
-			continue
-		}
-		if lines := parseDisasm(rec.Line); len(lines) > 0 {
+		if lines := s.disasmMode(ctx, args, mode); len(lines) > 0 {
 			return lines
 		}
 	}
 	return nil
+}
+
+func (s *gdbSession) disasmMode(ctx context.Context, args, mode string) []DisasmLine {
+	rec, err := s.conn.command(ctx, "-data-disassemble "+args+" -- "+mode)
+	if err != nil {
+		return nil
+	}
+	return parseDisasm(rec.Line)
 }
 
 // isInstructionStart verifies that addr is the exact start of a machine

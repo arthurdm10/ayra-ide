@@ -1904,8 +1904,7 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	// register, flag, and SIMD deltas from the previous step.
 	s.gatherMu.Lock()
 	clear(s.knownInsns)
-	clear(s.frames.insns)
-	clear(s.frames.effects)
+	s.frames.forgetCode()
 	s.gatherMu.Unlock()
 	s.republishEdit(true)
 	return nil

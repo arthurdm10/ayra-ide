@@ -25,9 +25,9 @@ var newRunCommands = [][2]string{{"run", "r"}, {"start", "star"}, {"starti", "st
 
 // movesStack reports whether the console command word, followed by rest, leaves
 // the stack unrelated to the last stop: it starts another run, or record goto
-// goes to another time.
+// or a checkpoint's restart goes to another time.
 func movesStack(word, rest string) bool {
-	return namesCommand(word, newRunCommands...) ||
+	return namesCommand(word, newRunCommands...) || namesCommand(word, [2]string{"restart", "res"}) ||
 		namesCommand(word, [2]string{"record", "rec"}) && strings.HasPrefix(strings.TrimSpace(rest), "g")
 }
 
@@ -40,6 +40,20 @@ type frameMemory struct {
 	last       []CallFrame // the frames of the last stop; nil once they cannot be compared
 	insns      map[uint64]DisasmLine
 	effects    map[uint64]stackEffect // by entry
+	calls      map[uint64]callSite    // by return address
+}
+
+// callSite is what callBefore says of a return address.
+type callSite struct {
+	target           uint64
+	direct, indirect bool
+}
+
+// forgetCode drops what was read of the program's code.
+func (f *frameMemory) forgetCode() {
+	clear(f.insns)
+	clear(f.effects)
+	clear(f.calls)
 }
 
 // unwind sets the call frames of snap and extends its stack to cover them. When
@@ -96,6 +110,7 @@ func (s *gdbSession) frameReader(ctx context.Context, snap *Snapshot) frameReade
 	f := &s.frames
 	if f.insns == nil {
 		f.insns, f.effects = map[uint64]DisasmLine{}, map[uint64]stackEffect{}
+		f.calls = map[uint64]callSite{}
 	}
 	deadline := time.Now().Add(f.budget)
 	expired := func() bool { return ctx.Err() != nil || time.Now().After(deadline) }
@@ -129,7 +144,10 @@ func (s *gdbSession) frameReader(ctx context.Context, snap *Snapshot) frameReade
 		if !ok || expired() {
 			return DisasmLine{}, false
 		}
-		for _, l := range s.disasmQuery(ctx, "-s", addr, min(addr+unwindCodeStep, seg.vaddr+seg.memsz)) {
+		// Mode 2 leaves out the source: between two instructions there can be more
+		// of it than one answer may hold (miMaxLine).
+		args := fmt.Sprintf("-s 0x%x -e 0x%x", addr, min(addr+unwindCodeStep, seg.vaddr+seg.memsz))
+		for _, l := range s.disasmMode(ctx, args, "2") {
 			f.insns[l.Address] = l
 		}
 		l, ok := f.insns[addr]
@@ -160,7 +178,15 @@ func (s *gdbSession) frameReader(ctx context.Context, snap *Snapshot) frameReade
 			if len(snap.VMMap) > 0 && ClassifyPointer(ret-1, snap.VMMap) != "code" {
 				return 0, false, false
 			}
-			return callBefore(read(ret-7, 7), ret)
+			c, seen := f.calls[ret]
+			if !seen {
+				code := read(ret-7, 7)
+				c.target, c.direct, c.indirect = callBefore(code, ret)
+				if code != nil {
+					f.calls[ret] = c
+				}
+			}
+			return c.target, c.direct, c.indirect
 		},
 		addressTaken: s.syms.addressTaken,
 		stepped: func(slot, ret uint64) bool {

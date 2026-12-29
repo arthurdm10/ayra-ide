@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/arthurdm10/ayra-ide/internal/pty"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 )
 
@@ -31,7 +32,8 @@ type frameSession struct {
 }
 
 // eachAssembler runs test with body, in the syntax that GAS and NASM share,
-// built by both and stopped at its entry point.
+// built by both and stopped at its entry point. A line "@io64" includes the
+// macros that Ayra bundles.
 func eachAssembler(t *testing.T, body string, test func(t *testing.T, s *frameSession)) {
 	t.Helper()
 	for _, tc := range []struct {
@@ -39,8 +41,8 @@ func eachAssembler(t *testing.T, body string, test func(t *testing.T, s *frameSe
 		backend toolchain.Backend
 		src     string
 	}{
-		{"GAS", toolchain.GASBackend{}, ".intel_syntax noprefix\n.text\n.global _start\n" + body},
-		{"NASM", toolchain.NASMBackend{}, "section .text\nglobal _start\n" + strings.ReplaceAll(body, "#", ";")},
+		{"GAS", toolchain.GASBackend{}, ".intel_syntax noprefix\n.text\n.global _start\n" + strings.ReplaceAll(body, "@io64", `.include "io64.s"`)},
+		{"NASM", toolchain.NASMBackend{}, "section .text\nglobal _start\n" + strings.NewReplacer("#", ";", "@io64", `%include "io64.inc"`).Replace(body)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !tc.backend.Available() {
@@ -52,7 +54,15 @@ func eachAssembler(t *testing.T, body string, test func(t *testing.T, s *frameSe
 				t.Cleanup(func() { _ = br.Cleanup() })
 			}
 			require.NoError(t, err)
-			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+			// What the program prints must not mix with GDB's answers.
+			master, slave, err := pty.Open()
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				eng.Stop()
+				_ = slave.Close()
+				_ = master.Close()
+			})
+			ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, TTY: slave.Name()})
 			ampleBudget(eng)
 			test(t, &frameSession{t: t, eng: eng, ch: ch, src: tc.src, path: br.SourcePath})
 		})
@@ -503,6 +513,74 @@ again:
 		assert.Empty(t, snap.Frames)
 		assert.Equal(t, reasonNoCall, snap.FramesReason)
 	})
+}
+
+// The routines of the bundled macros jump down to an end that they share.
+func TestGDBFramesInPrintDec(t *testing.T) {
+	eachAssembler(t, `@io64
+_start:
+    call show
+`+framesExit+`show:
+    push rbx
+    mov rbx, 42
+    PRINT_DEC rbx
+    pop rbx
+    ret
+`, func(t *testing.T, s *frameSession) {
+		restore, ok := s.eng.currentSession().syms.lookup("__ayra_restore")
+		require.True(t, ok)
+		snap := stepWait(t, s.ch, func() error { return s.eng.RunToAddress(restore) })
+		for steps := 0; !strings.HasPrefix(snap.CurrentInsn, "ret"); steps++ {
+			require.Less(t, steps, 40)
+			require.Equal(t, []string{"__ayra_print_dec", "show", "_start"}, frameNames(snap.Frames), "%s: %s", snap.CurrentInsn, snap.FramesReason)
+			noneOverwritten(t, snap.Frames)
+			snap = stepWait(t, s.ch, s.eng.StepInstruction)
+		}
+	})
+}
+
+// check may leave through the exit that _start uses too. Its return address is
+// still there when _start gets to the exit by itself.
+func TestGDBFramesLeftoverReturn(t *testing.T) {
+	const start = `_start:
+    mov rdi, [rsp]
+    call check
+    sub rsp, 16
+    cmp rsp, 0
+    jne fail
+fail:
+    mov rdi, 1      # fail
+    mov rax, 60
+    syscall
+`
+	const check = `check:
+    push rbx
+    mov rbx, rdi
+    cmp rbx, 100
+    ja fail
+    pop rbx
+    ret
+`
+	for name, body := range map[string]string{"check after _start": start + check, "check before _start": check + start} {
+		t.Run(name, func(t *testing.T) {
+			eachAssembler(t, body, func(t *testing.T, s *frameSession) {
+				snap := s.to("fail")
+				assert.Empty(t, snap.Frames)
+				assert.Equal(t, reasonNoEffect, snap.FramesReason)
+			})
+		})
+	}
+}
+
+// GDB can answer with every source line between two instructions, and an answer
+// over miMaxLine ends the session. Unwinding does not need the lines.
+func TestGDBFramesFarApartLines(t *testing.T) {
+	eng, br := gdbFixture(t, ".text\nf:\n    nop\n"+strings.Repeat("\n", 40000)+"    ret\n.global _start\n_start:\n    call f\n    nop\n")
+	ch, snap := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+	require.NotZero(t, snap.RIP)
+	ampleBudget(eng)
+	snap = stepWait(t, ch, func() error { return eng.EvalConsole("info registers rip") })
+	assert.Equal(t, []string{"_start"}, frameNames(snap.Frames), snap.FramesReason)
 }
 
 // TestFramesInLibcMain has no GDB in its name because it needs gcc, which the
