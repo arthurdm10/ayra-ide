@@ -11,25 +11,26 @@ import (
 
 const stackTestEntry = 0x1000
 
-// layout places the instructions, written as hex, one after another from addr
-// and returns the address of each.
-func layout(t *testing.T, mem map[uint64][]byte, addr uint64, insns ...string) []uint64 {
+// layout places the instructions, written as hex with an optional "; text", one
+// after another from addr and returns the address of each.
+func layout(t *testing.T, mem map[uint64]DisasmLine, addr uint64, insns ...string) []uint64 {
 	t.Helper()
 	var addrs []uint64
 	for _, s := range insns {
-		b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+		code, text, _ := strings.Cut(s, ";")
+		b, err := hex.DecodeString(strings.ReplaceAll(code, " ", ""))
 		require.NoError(t, err)
-		mem[addr] = b
+		mem[addr] = DisasmLine{Address: addr, Bytes: b, Text: strings.TrimSpace(text)}
 		addrs = append(addrs, addr)
 		addr += uint64(len(b))
 	}
 	return addrs
 }
 
-func analyzeMem(mem map[uint64][]byte) stackEffect {
+func analyzeMem(mem map[uint64]DisasmLine) stackEffect {
 	return analyzeStack(stackTestEntry, func(a uint64) (DisasmLine, bool) {
-		b, ok := mem[a]
-		return DisasmLine{Address: a, Bytes: b}, ok
+		l, ok := mem[a]
+		return l, ok
 	})
 }
 
@@ -60,6 +61,7 @@ func TestAnalyzeStack(t *testing.T) {
 	rbx := slotPush{Off: -8, Reg: "rbx", Saved: true}
 	rbp := slotPush{Off: -8, Reg: "rbp", Saved: true}
 	rbxDirty := slotPush{Off: -8, Reg: "rbx"}
+	rbp0 := slotPush{Off: -8, Reg: "rbp"} // never restored
 
 	for _, tc := range []struct {
 		name     string
@@ -140,6 +142,31 @@ func TestAnalyzeStack(t *testing.T) {
 			code: []string{pushRBX, "48 81 c4 00 ff ff ff", "48 81 e4 00 ff ff ff", nop}, // add rsp,-256; and rsp,-256
 			want: map[int]stackPoint{2: at(-264, rbxDirty), 3: lost(rbxDirty)},
 		},
+		{
+			name: "VEX before the push",
+			code: []string{"c5 f8 77 ; vzeroupper", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbx)},
+		},
+		{
+			name: "VEX writes rbx",
+			code: []string{"c4 e2 f1 f7 d8 ; shlx rbx,rax,rcx", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbxDirty)},
+		},
+		{
+			name: "VEX writes ebx in AT&T syntax",
+			code: []string{"c4 e2 71 f7 d8 ; shlx %ecx,%eax,%ebx", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbxDirty)},
+		},
+		{
+			name: "VEX writes r12d",
+			code: []string{"c4 62 71 f7 e0 ; shlx r12d,eax,ecx", "41 54", "41 5c", ret}, // push r12; pop r12
+			want: map[int]stackPoint{2: at(-8, slotPush{Off: -8, Reg: "r12"})},
+		},
+		{
+			name: "VEX names rbp",
+			code: []string{pushRBP, movRBPSP, "c5 fb 10 45 f8 ; vmovsd -0x8(%rbp),%xmm0", nop},
+			want: map[int]stackPoint{3: at(-8, rbp0)},
+		},
 		{name: "VEX", code: []string{pushRBX, "c5 f8 77", popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx), 3: at(0)}},
 		{name: "operand size", code: []string{"66 50", "9c", nop}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
 		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", nop}, want: map[int]stackPoint{2: lost()}}, // mov rsp,rax
@@ -150,7 +177,7 @@ func TestAnalyzeStack(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mem := map[uint64][]byte{}
+			mem := map[uint64]DisasmLine{}
 			addrs := layout(t, mem, stackTestEntry, tc.code...)
 			got := analyzeMem(mem)
 			assert.Equal(t, uint64(stackTestEntry), got.Entry)
@@ -169,7 +196,7 @@ func TestAnalyzeStack(t *testing.T) {
 
 func TestAnalyzeStackLimits(t *testing.T) {
 	t.Run("jump out is followed", func(t *testing.T) {
-		mem := map[uint64][]byte{}
+		mem := map[uint64]DisasmLine{}
 		layout(t, mem, stackTestEntry, "53", "e9 fa 0f 00 00") // push rbx; jmp 0x2000
 		layout(t, mem, 0x2000, "90")
 		got := analyzeMem(mem)
@@ -177,7 +204,7 @@ func TestAnalyzeStackLimits(t *testing.T) {
 		assert.True(t, got.Points[0x2000].RSPKnown)
 	})
 	t.Run("jump past the window ends the path", func(t *testing.T) {
-		mem := map[uint64][]byte{}
+		mem := map[uint64]DisasmLine{}
 		layout(t, mem, stackTestEntry, "e9 fb ff 00 00") // jmp 0x11000
 		layout(t, mem, 0x11000, "90")
 		got := analyzeMem(mem)
@@ -189,7 +216,7 @@ func TestAnalyzeStackLimits(t *testing.T) {
 		"byte limit":        "66 2e 0f 1f 84 00 00 00 00 00", // 10-byte nop
 	} {
 		t.Run(name, func(t *testing.T) {
-			mem := map[uint64][]byte{}
+			mem := map[uint64]DisasmLine{}
 			layout(t, mem, stackTestEntry, strings.Split(strings.Repeat(insn+",", 5000), ",")[:5000]...)
 			got := analyzeMem(mem)
 			assert.True(t, got.Indirect)

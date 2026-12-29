@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +14,10 @@ const (
 	stackWalkBytes = 16 << 10
 	stackWalkInsns = 4096
 )
+
+// calleeSavedName matches a callee-saved register, at any width, in the text of
+// an instruction of either syntax.
+var calleeSavedName = regexp.MustCompile(`(?i)\b([re]?bx|bl|bh|[re]?bp|bpl|r1[2-5][dwbl]?)\b`)
 
 // slotPush is a register push still on the stack. Off is relative to rsp at entry
 // (the return address is at 0, the first push at -8).
@@ -262,6 +267,25 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 	}
 }
 
+// refused accounts for an instruction that was not decoded. What it writes is
+// unknown, so every callee-saved register its text names counts as written. rsp
+// and the pushes are taken to stay as they are.
+func (s *stackState) refused(text string) {
+	for _, name := range calleeSavedName.FindAllString(text, -1) {
+		var r x86asm.Reg
+		switch name = strings.ToLower(name); {
+		case strings.Contains(name, "bp"):
+			r = x86asm.RBP
+			s.setRBP(0, false)
+		case name[0] == 'r' && name[1] == '1':
+			r = x86asm.R12 + x86asm.Reg(name[2]-'2')
+		default:
+			r = x86asm.RBX
+		}
+		s.written |= 1 << (r - x86asm.RAX)
+	}
+}
+
 // successors returns where control can go after inst, which ends at next. It
 // reports an indirect jump, whose targets cannot be told.
 func successors(inst x86asm.Inst, next uint64) (to []uint64, indirect bool) {
@@ -324,6 +348,7 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 		next := addr + uint64(len(line.Bytes))
 		inst, ok := decodeInsn(line.Bytes)
 		if !ok {
+			s.refused(line.Text)
 			reach(next, s, false)
 			continue
 		}
