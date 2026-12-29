@@ -96,10 +96,10 @@ type frameRegs struct {
 // frameFit is a frame with what the code of its function says about it.
 type frameFit struct {
 	CallFrame
-	point    stackPoint
-	partial  bool   // the code does not support labels beyond the return address
-	indirect bool   // the return address follows a call through a pointer
-	target   uint64 // what the direct call before the return address calls, or 0
+	kind    fitKind
+	point   stackPoint
+	partial bool   // the code does not support labels beyond the return address
+	target  uint64 // what the direct call before the return address calls, or 0
 }
 
 // fitKind says how well a function explains the registers.
@@ -142,12 +142,10 @@ func unwindFrames(r frameReader, rip, rsp, rbp uint64, last []CallFrame) (frames
 		}
 		// A function too far up the stack for fit to try may be the one that runs.
 		if len(frames) > 0 && f.Entry != 0 && f.Entry != frames[0].Entry {
-			_, kind := r.explain(frameSym{Name: f.Func, Addr: f.Entry}, innermost)
+			c := r.explain(frameSym{Name: f.Func, Addr: f.Entry}, innermost)
 			// The last stop proved a frame that is now Overwritten, so only as good a
-			// proof counts against it: the walk of _start can run past its exit into
-			// that function.
-			rival := kind == fitCalled || !frames[0].Overwritten &&
-				(kind == fitEntry || kind == fitNoDepth && r.rivals(f.Entry, frames[0].Entry, rip))
+			// proof counts against it. fit puts it before the others too.
+			rival := (c.kind == fitCalled || !frames[0].Overwritten) && r.rivals(c, frames[0].Entry)
 			switch {
 			case r.expired(): // the walks may have been cut short
 				return frames, reasonTime
@@ -160,7 +158,7 @@ func unwindFrames(r frameReader, rip, rsp, rbp uint64, last []CallFrame) (frames
 		frames = append(frames, f.CallFrame)
 		// C startup code calls main through a pointer, and its frames are not
 		// the learner's.
-		if f.Outermost || f.indirect && f.Func == "main" {
+		if f.Outermost || f.kind == fitPointer && f.Func == "main" {
 			return frames, ""
 		}
 		rbp, known := r.callerRBP(f, regs, old)
@@ -168,9 +166,9 @@ func unwindFrames(r frameReader, rip, rsp, rbp uint64, last []CallFrame) (frames
 	}
 }
 
-// explain says how the function sym explains regs. Only what the kind says is
-// known of f is set.
-func (r frameReader) explain(sym frameSym, regs frameRegs) (f frameFit, kind fitKind) {
+// explain says how the function sym explains regs. Only what f.kind says is
+// known is set.
+func (r frameReader) explain(sym frameSym, regs frameRegs) (f frameFit) {
 	eff := r.effect(sym.Addr)
 	p, ok := eff.Points[regs.rip]
 	f = frameFit{
@@ -180,41 +178,46 @@ func (r frameReader) explain(sym frameSym, regs frameRegs) (f frameFit, kind fit
 	var slot uint64
 	switch {
 	case !ok:
-		return f, fitNone
+		return f
 	case p.RSPKnown:
 		slot = regs.rsp - uint64(p.RSP)
 	case p.RBPKnown && regs.rbpKnown:
 		slot = regs.rbp - uint64(p.RBP)
 	default:
-		return f, fitNoDepth
+		f.kind = fitNoDepth
+		return f
 	}
 	value, ok := r.qword(slot)
 	outer := sym.Addr == r.entryPoint && r.initialRSP != 0 && slot == r.initialRSP
 	switch {
 	case !ok:
-		return f, fitUnreadable
+		f.kind = fitUnreadable
+		return f
 	// Below rsp only leftovers of earlier calls remain. The entry point has no
 	// return address to prove and may have popped argc.
 	case slot < regs.rsp && !outer:
-		return f, fitNone
+		return f
 	}
 	f.Low, f.ReturnSlot = regs.rsp+(slot-regs.rsp)%8, slot
 	f.ReturnAddr, f.Found = value, value
 	if outer {
 		f.Outermost, f.ReturnAddr = true, 0
-		return f, fitEntry
+		f.kind = fitEntry
+		return f
 	}
 	target, direct, indirect := r.callsBefore(value)
-	f.target, f.indirect = target, indirect
+	f.target = target
 	switch {
 	case direct && target == sym.Addr:
-		return f, fitCalled
+		f.kind = fitCalled
 	case indirect:
-		return f, fitPointer
+		f.kind = fitPointer
 	case direct:
-		return f, fitOther
+		f.kind = fitOther
+	default:
+		f.kind = fitNoCall
 	}
-	return f, fitNoCall
+	return f
 }
 
 // leadsTo reports whether the code of the function at entry reaches addr, as it
@@ -224,18 +227,19 @@ func (r frameReader) leadsTo(entry, addr uint64) bool {
 	return ok
 }
 
-// rivals reports whether the function at entry, which leads to rip at an unknown
-// depth, may be running instead of the one at proven. A label inside the proven
-// function is not a rival. Neither is code that leads to rip only through the
-// first instruction of the proven function, which then runs either way.
-func (r frameReader) rivals(entry, proven, rip uint64) bool {
-	if r.leadsTo(proven, entry) {
+// rivals reports whether the function of c may be running instead of the one at
+// proven. It is not when it leads to rip only through the first instruction of the
+// proven function, which then runs either way. Nor is a label inside the proven
+// function from which the depth is unknown.
+func (r frameReader) rivals(c frameFit, proven uint64) bool {
+	switch {
+	case c.kind != fitCalled && c.kind != fitEntry && c.kind != fitNoDepth,
+		c.kind == fitNoDepth && r.leadsTo(proven, c.Entry):
 		return false
-	}
-	if !r.leadsTo(entry, proven) {
+	case !r.leadsTo(c.Entry, proven):
 		return true
 	}
-	_, ok := r.effectAvoiding(entry, proven).Points[rip]
+	_, ok := r.effectAvoiding(c.Entry, proven).Points[c.RIP]
 	return ok
 }
 
@@ -248,10 +252,9 @@ func (r frameReader) rivals(entry, proven, rip uint64) bool {
 func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f frameFit, reason string) {
 	reason = reasonNoEffect
 	var called []frameFit // proven by a direct call
+	var rivals []frameFit // these and the others that may be running instead
 	var damaged, outermost *frameFit
-	entryFits := false
 	var viaPointer []frameFit // their slot follows a call through a pointer
-	var noDepth []uint64      // functions that lead to rip in a way that proves nothing
 	unsure := false           // code that was not followed may lead to rip
 	near := len(syms)
 	syms = r.withCalled(syms, regs.rsp)
@@ -263,14 +266,14 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		if r.expired() {
 			return frameFit{}, reasonTime
 		}
-		c, kind := r.explain(sym, regs)
-		switch kind {
+		c := r.explain(sym, regs)
+		switch c.kind {
 		case fitNone:
 			unsure = unsure || c.partial
 			continue
 		case fitNoDepth:
 			unsure = true
-			noDepth = append(noDepth, sym.Addr)
+			rivals = append(rivals, c)
 			continue
 		case fitUnreadable:
 			if reason == reasonNoEffect {
@@ -280,13 +283,13 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		case fitEntry:
 			// A nearer function with a damaged return address goes before the entry
 			// point: the walk of _start can run past its exit into that function.
-			entryFits = true
+			rivals = append(rivals, c)
 			if damaged == nil {
 				outermost = &c
 			}
 			continue
 		case fitCalled:
-			called = append(called, c)
+			called, rivals = append(called, c), append(rivals, c)
 			continue
 		case fitPointer:
 			viaPointer = append(viaPointer, c)
@@ -315,14 +318,14 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			damaged = &c
 		}
 	}
-	proven := len(called) == 1 && !entryFits && !slices.ContainsFunc(noDepth, func(addr uint64) bool {
-		return r.rivals(addr, called[0].Entry, regs.rip)
+	proven := slices.IndexFunc(called, func(f frameFit) bool {
+		return !slices.ContainsFunc(rivals, func(c frameFit) bool { return c.Entry != f.Entry && r.rivals(c, f.Entry) })
 	})
 	switch {
 	case r.expired(): // the last function may not have been looked at
 		return frameFit{}, reasonTime
-	case proven:
-		return called[0], ""
+	case proven >= 0: // at most one: of two, one leads to rip without the other
+		return called[proven], ""
 	case len(called) > 0:
 		return frameFit{}, reasonNoEffect
 	case outermost != nil:

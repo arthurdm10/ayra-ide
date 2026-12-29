@@ -1046,6 +1046,28 @@ func TestUnwindFramesNoRival(t *testing.T) {
 		})
 	}
 
+	// The code before work runs on into it and explains the stop through rbp.
+	quit := smallFunc{g, "quit", []string{"b8 3c 00 00 00", "0f 05"}}
+	work := []string{"53", "90", "5b", "c3"}
+	t.Run("entry point with rbp", func(t *testing.T) {
+		p := smallProgram(t,
+			smallFunc{fnStart, "_start", []string{"48 89 e5", "48 83 e4 f0", rel32("e8", 0x1007, 0x1011), rel32("e8", 0x100c, g)}},
+			smallFunc{0x1011, "work", work}, quit)
+		p.put(argcAt-16, 7, 0x100c)
+		frames, reason := unwindFrames(p.frameReader, 0x1012, argcAt-16, argcAt, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"work", "_start"}, frameNames(frames))
+	})
+	t.Run("function with rbp", func(t *testing.T) {
+		p := smallProgram(t, start,
+			smallFunc{f, "f", []string{"55", "48 89 e5", "48 83 e4 f0", rel32("e8", f+8, f+18), rel32("e8", f+13, g)}},
+			smallFunc{f + 18, "work", work}, quit)
+		p.put(argcAt-32, 7, f+13, 0, 0x1005)
+		frames, reason := unwindFrames(p.frameReader, f+19, argcAt-32, argcAt-16, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"work", "f", "_start"}, frameNames(frames))
+	})
+
 	t.Run("mutual recursion", func(t *testing.T) {
 		p := smallProgram(t, start,
 			smallFunc{f, "f", []string{"53", rel32("e8", f+1, g), "5b", "c3"}},

@@ -580,11 +580,10 @@ func TestGDBFramesLeftoverReturn(t *testing.T) {
 	}
 }
 
-// The code of _start seems to run on into work, because nothing says that quit
+// The code before work seems to run on into it, because nothing says that quit
 // does not return.
-func TestGDBFramesAlignedStart(t *testing.T) {
-	eachAssembler(t, `_start:
-    and rsp, -16
+func TestGDBFramesAfterExitHelper(t *testing.T) {
+	const rest = `    and rsp, -16
     call work
     call quit
 work:
@@ -596,9 +595,21 @@ quit:
     xor edi, edi
     mov eax, 60
     syscall
-`, func(t *testing.T, s *frameSession) {
-		assert.Equal(t, []string{"work"}, frameNames(s.to("work").Frames))
-	})
+`
+	for _, tc := range []struct {
+		name, body string
+		frames     []string
+	}{
+		{"_start aligns stack", "_start:\n" + rest, []string{"work"}},
+		{"_start keeps rsp in rbp", "_start:\n    mov rbp, rsp\n" + rest, []string{"work", "_start"}},
+		{"function keeps rsp in rbp", "_start:\n    call f\n    call quit\nf:\n    push rbp\n    mov rbp, rsp\n" + rest, []string{"work", "f", "_start"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachAssembler(t, tc.body, func(t *testing.T, s *frameSession) {
+				assert.Equal(t, tc.frames, frameNames(s.to("work").Frames))
+			})
+		})
+	}
 }
 
 // GDB can answer with every source line between two instructions, and an answer
