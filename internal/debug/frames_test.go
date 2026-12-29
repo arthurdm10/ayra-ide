@@ -1,0 +1,566 @@
+package debug
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCallBefore(t *testing.T) {
+	const ret = 0x2000
+	for _, tc := range []struct {
+		name, code       string
+		target           uint64
+		direct, indirect bool
+	}{
+		{name: "rel32", code: "90 90 e8 fb 0f 00 00", target: 0x2ffb, direct: true},
+		{name: "rel32 backward", code: "e8 00 f0 ff ff", target: 0x1000, direct: true},
+		{name: "register", code: "90 90 90 ff d0", indirect: true},
+		{name: "extended register", code: "90 90 41 ff d3", indirect: true},
+		{name: "rip-relative", code: "ff 15 10 00 00 00", indirect: true},
+		{name: "scaled index", code: "ff 94 c8 00 01 00 00", indirect: true},
+		{name: "could be either", code: "e8 00 00 ff d0", target: 0xffffffffd0ff2000, direct: true, indirect: true},
+		{name: "jump", code: "90 90 e9 fb 0f 00 00"},
+		{name: "nops", code: "90 90 90 90 90 90 90"},
+		{name: "too short", code: "00"},
+		{name: "nothing", code: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mem := map[uint64]DisasmLine{}
+			layout(t, mem, 0, tc.code)
+			target, direct, indirect := callBefore(mem[0].Bytes, ret)
+			assert.Equal(t, tc.direct, direct, "direct")
+			assert.Equal(t, tc.indirect, indirect, "indirect")
+			assert.Equal(t, tc.target, target)
+		})
+	}
+}
+
+// Addresses of the test program's functions.
+const (
+	fnStart     = 0x1000
+	fnFactorial = 0x1100
+	lblAgain    = 0x1104 // a loop label inside factorial
+	fnAligned   = 0x1200
+	fnOuter     = 0x1300
+	fnJumpy     = 0x1400
+	fnLeaf      = 0x1500
+	lblSpin     = 0x1501 // a loop label inside leaf
+	fnMain      = 0x1600
+	fnTail      = 0x1700 // jumps down to leaf
+	fnBig       = 0x1800
+	fnEnd       = 0x2000 // no symbol covers code from here on
+
+	libcRet = 0x9002 // follows a call through a register, outside the program
+	argcAt  = 0x7000 // rsp when the process started
+)
+
+// frameProgram is a program with the memory and the reader of one stop in it.
+type frameProgram struct {
+	frameReader
+	words map[uint64]uint64
+	ret   map[string]uint64 // return address of each call in _start
+	keep  uint64            // keep_text, which _start falls through into
+	syms  []frameSym
+}
+
+func newFrameProgram(t *testing.T) *frameProgram {
+	t.Helper()
+	mem := map[uint64]DisasmLine{}
+	call := func(from, to uint64) string {
+		return "e8" + hex.EncodeToString(binary.LittleEndian.AppendUint32(nil, uint32(to-from-5)))
+	}
+	p := &frameProgram{words: map[uint64]uint64{argcAt: 1}, ret: map[string]uint64{}}
+	pc := uint64(fnStart)
+	add := func(insn string) {
+		layout(t, mem, pc, insn)
+		pc += uint64(len(mem[pc].Bytes))
+	}
+	const calls, exit = 8*5 + 2, 5 + 2
+	p.keep = fnStart + calls + exit
+	for _, c := range []struct {
+		name string
+		to   uint64
+	}{
+		{"factorial", fnFactorial},
+		{"aligned", fnAligned},
+		{"aligned2", fnAligned},
+		{"outer", fnOuter},
+		{"jumpy", fnJumpy},
+		{"tail", fnTail},
+		{"big", fnBig},
+		{"keep", p.keep},
+	} {
+		add(call(pc, c.to))
+		p.ret[c.name] = pc
+	}
+	add("ff d0") // call rax
+	p.ret["pointer"] = pc
+	add("b8 3c 00 00 00") // mov eax,60
+	add("0f 05")
+	require.Equal(t, p.keep, pc)
+	layout(t, mem, p.keep, "48 83 ec 10", "90", "48 83 c4 10", "c3")
+	layout(t, mem, fnFactorial,
+		"53", "48 89 fb", "48 85 ff", "74 05", call(fnFactorial+9, fnFactorial), "5b", "c3")
+	layout(t, mem, fnAligned, "55", "48 89 e5", "48 83 e4 f0", "90", "c9", "c3")
+	layout(t, mem, fnOuter, "55", "48 89 e5", "48 83 e4 f0", call(fnOuter+8, fnAligned), "c9", "c3")
+	layout(t, mem, fnJumpy, "53", "ff e0")
+	layout(t, mem, fnLeaf, "90", "90", "c3")
+	layout(t, mem, fnMain, "90", "c3")
+	layout(t, mem, fnTail, "e9 fb fd ff ff") // jmp leaf
+	layout(t, mem, fnBig, "48 81 ec 20 03 00 00", "90", "48 81 c4 20 03 00 00", "c3")
+	layout(t, mem, libcRet-2, "ff d0", "90")
+
+	p.syms = []frameSym{
+		{"_start", fnStart},
+		{"keep_text", p.keep},
+		{"factorial", fnFactorial},
+		{"again", lblAgain},
+		{"aligned", fnAligned},
+		{"outer", fnOuter},
+		{"jumpy", fnJumpy},
+		{"leaf", fnLeaf},
+		{"spin", lblSpin},
+		{"main", fnMain},
+		{"tail", fnTail},
+		{"big", fnBig},
+	}
+	code := map[uint64]byte{}
+	for _, l := range mem {
+		for i, b := range l.Bytes {
+			code[l.Address+uint64(i)] = b
+		}
+	}
+	p.frameReader = frameReader{
+		qword: func(a uint64) (uint64, bool) { v, ok := p.words[a]; return v, ok },
+		effect: func(entry uint64) stackEffect {
+			return analyzeStack(entry, func(a uint64) (DisasmLine, bool) { l, ok := mem[a]; return l, ok })
+		},
+		symsBelow: func(a uint64, n int) []frameSym {
+			var out []frameSym
+			for _, s := range slices.Backward(p.syms) {
+				if s.Addr <= a && a < fnEnd && len(out) < n {
+					out = append(out, s)
+				}
+			}
+			return out
+		},
+		callsBefore: func(ret uint64) (uint64, bool, bool) {
+			var b []byte
+			for a := ret - 7; a != ret; a++ {
+				b = append(b, code[a])
+			}
+			return callBefore(b, ret)
+		},
+		addressTaken: func(uint64) bool { return false },
+		stepped:      func(uint64, uint64) bool { return false },
+		initialRSP:   argcAt,
+		entryPoint:   fnStart,
+		expired:      func() bool { return false },
+	}
+	return p
+}
+
+// put stores vals from addr up.
+func (p *frameProgram) put(addr uint64, vals ...uint64) {
+	for i, v := range vals {
+		p.words[addr+uint64(i)*8] = v
+	}
+}
+
+// recurse fills the stack with n calls of factorial and returns rsp in the last.
+func (p *frameProgram) recurse(n int) uint64 {
+	rsp := uint64(argcAt)
+	ret := p.ret["factorial"]
+	for i := range n {
+		rsp -= 16
+		p.put(rsp, uint64(100+i), ret)
+		ret = fnFactorial + 14
+	}
+	return rsp
+}
+
+func frameNames(frames []CallFrame) []string {
+	var out []string
+	for _, f := range frames {
+		out = append(out, f.Func)
+	}
+	return out
+}
+
+func TestCallerRBPUnsaved(t *testing.T) {
+	regs := frameRegs{rbp: 7, rbpKnown: true}
+	rbp, known := frameReader{}.callerRBP(frameFit{}, regs, nil)
+	assert.True(t, known, "a function that leaves rbp alone")
+	assert.Equal(t, uint64(7), rbp)
+	_, known = frameReader{}.callerRBP(frameFit{point: stackPoint{RBPKnown: true}}, regs, nil)
+	assert.False(t, known, "a function that set rbp without saving it")
+}
+
+func TestUnwindFrames(t *testing.T) {
+	const noCall = "the value where the return address should be does not follow a call"
+	const damaged = 0x4141414141414141
+
+	t.Run("recursion", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(3)
+		// again is nearer to rip than factorial.
+		frames, reason := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"factorial", "factorial", "factorial", "_start"}, frameNames(frames))
+		for i, f := range frames[:3] {
+			low := rsp + uint64(i)*16
+			assert.Equal(t, low, f.Low)
+			assert.Equal(t, low+8, f.ReturnSlot)
+			assert.Equal(t, uint64(fnFactorial), f.Entry)
+			assert.False(t, f.Outermost)
+			assert.Equal(t, []SlotLabel{
+				{Addr: low, Value: uint64(102 - i), Kind: SlotSaved, Reg: "rbx"},
+				{Addr: low + 8, Value: f.ReturnAddr, Kind: SlotReturn},
+			}, f.Slots)
+		}
+		assert.Equal(t, uint64(lblAgain), frames[0].RIP)
+		assert.Equal(t, frames[0].ReturnAddr, frames[1].RIP)
+		assert.Equal(t, CallFrame{
+			Func: "_start", Entry: fnStart, RIP: p.ret["factorial"], Low: argcAt, ReturnSlot: argcAt,
+			Outermost: true, Found: 1, Slots: []SlotLabel{{Addr: argcAt, Value: 1, Kind: SlotArgc}},
+		}, frames[3])
+	})
+
+	t.Run("first instruction and ret", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1) + 8
+		for _, rip := range []uint64{fnFactorial, fnFactorial + 15} {
+			frames, reason := unwindFrames(p.frameReader, rip, rsp, 0, nil)
+			assert.Empty(t, reason)
+			require.Equal(t, []string{"factorial", "_start"}, frameNames(frames))
+			assert.Equal(t, rsp, frames[0].ReturnSlot)
+			assert.Equal(t, rsp, frames[0].Low)
+		}
+	})
+
+	t.Run("realigned", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-32, 7, 8, 0x55, p.ret["aligned"])
+		frames, reason := unwindFrames(p.frameReader, fnAligned+8, argcAt-32, argcAt-16, nil)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"aligned", "_start"}, frameNames(frames))
+		assert.Equal(t, uint64(argcAt-8), frames[0].ReturnSlot)
+		assert.Equal(t, []SlotLabel{
+			{Addr: argcAt - 32, Value: 7, Kind: SlotLocal},
+			{Addr: argcAt - 24, Value: 8, Kind: SlotLocal},
+			{Addr: argcAt - 16, Value: 0x55, Kind: SlotSaved, Reg: "rbp"},
+			{Addr: argcAt - 8, Value: p.ret["aligned"], Kind: SlotReturn},
+		}, frames[0].Slots)
+	})
+
+	// aligned saved outer's rbp, and only that says where outer's frame is.
+	alignedInOuter := func(p *frameProgram) (rip, rsp, rbp uint64) {
+		p.put(argcAt-48, argcAt-16, fnOuter+13, 0, 0, 0x55, p.ret["outer"])
+		return fnAligned + 8, argcAt - 48, argcAt - 48
+	}
+	t.Run("caller found through the saved rbp", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rip, rsp, rbp := alignedInOuter(p)
+		frames, reason := unwindFrames(p.frameReader, rip, rsp, rbp, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"aligned", "outer", "_start"}, frameNames(frames))
+
+		p.words[argcAt-48] = damaged
+		short, reason := unwindFrames(p.frameReader, rip, rsp, rbp, nil)
+		assert.Equal(t, "cannot read the stack", reason)
+		assert.Equal(t, []string{"aligned"}, frameNames(short))
+
+		// The return address went too: the remembered frame still has the rbp.
+		p.words[argcAt-40] = damaged
+		frames, reason = unwindFrames(p.frameReader, rip, rsp, rbp, frames)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"aligned", "outer", "_start"}, frameNames(frames))
+		assert.True(t, frames[0].Overwritten)
+		assert.False(t, frames[1].Overwritten)
+	})
+
+	t.Run("a frame never lies below the one it called", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rip, rsp, rbp := alignedInOuter(p)
+		p.put(argcAt-80, 0, p.ret["outer"]) // left over from an earlier call
+		p.words[argcAt-48] = argcAt - 80
+		frames, reason := unwindFrames(p.frameReader, rip, rsp, rbp, nil)
+		assert.Equal(t, []string{"aligned"}, frameNames(frames))
+		assert.NotEmpty(t, reason)
+	})
+
+	t.Run("damaged before the first stop", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-24, 0, 0, damaged)
+		frames, reason := unwindFrames(p.frameReader, p.keep+4, argcAt-24, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, noCall, reason)
+	})
+
+	t.Run("damaged after a stop", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-24, 0, 0, p.ret["keep"])
+		last, _ := unwindFrames(p.frameReader, p.keep+4, argcAt-24, 0, nil)
+		require.Equal(t, []string{"keep_text", "_start"}, frameNames(last))
+		p.put(argcAt-8, damaged)
+		// The second round starts from frames that are already overwritten.
+		for range 2 {
+			before := slices.Clone(last)
+			frames, reason := unwindFrames(p.frameReader, p.keep+4, argcAt-24, 0, last)
+			assert.Empty(t, reason)
+			require.Equal(t, []string{"keep_text", "_start"}, frameNames(frames))
+			assert.True(t, frames[0].Overwritten)
+			assert.Equal(t, uint64(damaged), frames[0].Found)
+			assert.Equal(t, p.ret["keep"], frames[0].ReturnAddr)
+			assert.Equal(t, SlotLabel{Addr: argcAt - 8, Value: damaged, Kind: SlotReturn}, frames[0].Slots[2])
+			assert.True(t, frames[1].Outermost)
+			assert.Equal(t, before, last, "last is not modified")
+			last = frames
+		}
+	})
+
+	t.Run("damaged frame that also looks like the entry point", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-8, p.ret["keep"])
+		last, _ := unwindFrames(p.frameReader, p.keep, argcAt-8, 0, nil)
+		require.Equal(t, []string{"keep_text", "_start"}, frameNames(last))
+		p.put(argcAt-8, damaged)
+		effect := p.effect
+		p.effect = func(entry uint64) stackEffect {
+			eff := effect(entry)
+			if entry == fnStart { // as if _start left 8 bytes on the stack before its exit
+				eff.Points[p.keep] = stackPoint{RSP: -8, RSPKnown: true}
+			}
+			return eff
+		}
+		frames, _ := unwindFrames(p.frameReader, p.keep, argcAt-8, 0, last)
+		require.Equal(t, []string{"keep_text", "_start"}, frameNames(frames))
+		assert.True(t, frames[0].Overwritten)
+	})
+
+	t.Run("caller damaged by a helper", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(2)
+		last, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		p.put(argcAt-8, damaged)
+		frames, reason := unwindFrames(p.frameReader, lblAgain, rsp, 0, last)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"factorial", "factorial", "_start"}, frameNames(frames))
+		assert.False(t, frames[0].Overwritten)
+		assert.True(t, frames[1].Overwritten)
+	})
+
+	t.Run("new value follows a call to another function", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1)
+		last, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		p.put(argcAt-8, p.ret["aligned"])
+		frames, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, last)
+		require.NotEmpty(t, frames)
+		assert.True(t, frames[0].Overwritten)
+
+		frames, reason := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, "the value where the return address should be follows a call to another function", reason)
+	})
+
+	t.Run("same function called from two places", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-16, 0x55, p.ret["aligned"])
+		last, _ := unwindFrames(p.frameReader, fnAligned+8, argcAt-16, argcAt-16, nil)
+		require.Len(t, last, 2)
+		p.put(argcAt-16, 0x66, p.ret["aligned2"])
+		frames, _ := unwindFrames(p.frameReader, fnAligned+8, argcAt-16, argcAt-16, last)
+		require.Len(t, frames, 2)
+		assert.False(t, frames[0].Overwritten)
+		assert.Equal(t, p.ret["aligned2"], frames[0].ReturnAddr)
+		assert.False(t, frames[0].Slots[0].Changed, "another call saves another value")
+	})
+
+	t.Run("saved register changed", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1)
+		last, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		frames, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, last)
+		require.Len(t, frames, 2)
+		assert.False(t, frames[0].Slots[0].Changed)
+		p.put(rsp, 5)
+		frames, _ = unwindFrames(p.frameReader, lblAgain, rsp, 0, last)
+		require.Len(t, frames, 2)
+		assert.True(t, frames[0].Slots[0].Changed)
+		assert.False(t, frames[0].Overwritten)
+	})
+
+	taken := func(addrs ...uint64) func(uint64) bool {
+		return func(a uint64) bool { return slices.Contains(addrs, a) }
+	}
+	t.Run("called through a pointer", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			rip     uint64
+			taken   []uint64
+			stepped bool
+			want    string
+		}{
+			{name: "address taken", rip: fnFactorial + 4, taken: []uint64{fnFactorial}, want: "factorial"},
+			{name: "stepped", rip: fnFactorial + 4, stepped: true, want: "factorial"},
+			{name: "neither", rip: fnFactorial + 4},
+			{name: "label at the same depth", rip: lblSpin, taken: []uint64{fnLeaf}, want: "leaf"},
+			{name: "label at the same depth when stepped", rip: lblSpin, stepped: true},
+			{name: "label and function both taken", rip: lblSpin, taken: []uint64{fnLeaf, lblSpin}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newFrameProgram(t)
+				p.put(argcAt-16, 9, p.ret["pointer"])
+				rsp := uint64(argcAt - 16)
+				if tc.rip == lblSpin {
+					rsp += 8
+				}
+				p.addressTaken = taken(tc.taken...)
+				p.stepped = func(slot, ret uint64) bool {
+					return tc.stepped && slot == argcAt-8 && ret == p.ret["pointer"]
+				}
+				frames, reason := unwindFrames(p.frameReader, tc.rip, rsp, 0, nil)
+				assert.Empty(t, reason)
+				require.Equal(t, []string{tc.want, "_start"}, frameNames(frames))
+				f := frames[0]
+				assert.Equal(t, uint64(argcAt-8), f.ReturnSlot)
+				assert.Equal(t, SlotReturn, f.Slots[len(f.Slots)-1].Kind)
+				assert.Equal(t, tc.want == "", f.Entry == 0)
+				if tc.rip != lblSpin {
+					kind := map[bool]SlotKind{true: SlotUnknown, false: SlotSaved}[tc.want == ""]
+					assert.Equal(t, kind, f.Slots[0].Kind)
+				}
+			})
+		}
+	})
+
+	t.Run("name is kept while the return address is", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-16, 9, p.ret["pointer"])
+		p.stepped = func(uint64, uint64) bool { return true }
+		last, _ := unwindFrames(p.frameReader, fnFactorial+4, argcAt-16, 0, nil)
+		p.stepped = func(uint64, uint64) bool { return false }
+		frames, _ := unwindFrames(p.frameReader, fnFactorial+4, argcAt-16, 0, last)
+		assert.Equal(t, []string{"factorial", "_start"}, frameNames(frames))
+	})
+
+	t.Run("direct call, then one through a pointer", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1)
+		last, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		p.put(argcAt-8, p.ret["pointer"])
+		frames, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, last)
+		require.Equal(t, []string{"", "_start"}, frameNames(frames))
+		assert.False(t, frames[0].Overwritten)
+	})
+
+	t.Run("reached by a jump from a function further up", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-8, p.ret["tail"])
+		last := []CallFrame{{Func: "leaf", Entry: fnLeaf, ReturnSlot: argcAt - 8, ReturnAddr: p.ret["aligned"]}}
+		frames, reason := unwindFrames(p.frameReader, fnLeaf, argcAt-8, 0, last)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"tail", "_start"}, frameNames(frames))
+		assert.False(t, frames[0].Overwritten)
+	})
+
+	t.Run("indirect jump", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-16, 9, p.ret["jumpy"])
+		frames, reason := unwindFrames(p.frameReader, fnJumpy+1, argcAt-16, 0, nil)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"jumpy", "_start"}, frameNames(frames))
+		assert.Equal(t, []SlotLabel{
+			{Addr: argcAt - 16, Value: 9},
+			{Addr: argcAt - 8, Value: p.ret["jumpy"], Kind: SlotReturn},
+		}, frames[0].Slots)
+	})
+
+	t.Run("main called by libc", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(0x6000, libcRet)
+		p.addressTaken = taken(fnMain)
+		frames, reason := unwindFrames(p.frameReader, fnMain, 0x6000, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"main"}, frameNames(frames))
+
+		p.put(argcAt-8, p.ret["pointer"]) // a static program has symbols further out
+		frames, reason = unwindFrames(p.frameReader, fnMain, argcAt-8, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"main"}, frameNames(frames))
+	})
+
+	t.Run("frame larger than the slots kept", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := uint64(argcAt - 8 - 0x320)
+		p.put(rsp, make([]uint64, 100)...)
+		p.put(argcAt-8, p.ret["big"])
+		frames, _ := unwindFrames(p.frameReader, fnBig+7, rsp, 0, nil)
+		require.Equal(t, []string{"big", "_start"}, frameNames(frames))
+		assert.Len(t, frames[0].Slots, 64)
+		assert.Equal(t, uint64(argcAt-8), frames[0].ReturnSlot)
+		assert.Equal(t, p.ret["big"], frames[0].Found)
+	})
+
+	t.Run("deep recursion", func(t *testing.T) {
+		p := newFrameProgram(t)
+		frames, reason := unwindFrames(p.frameReader, lblAgain, p.recurse(40), 0, nil)
+		assert.Len(t, frames, 16)
+		assert.Equal(t, "more calls not shown", reason)
+	})
+
+	t.Run("candidate limit", func(t *testing.T) {
+		p := newFrameProgram(t)
+		rsp := p.recurse(1)
+		below := p.symsBelow
+		p.symsBelow = func(a uint64, n int) []frameSym {
+			assert.LessOrEqual(t, n, 32)
+			return below(a, n)
+		}
+		frames, _ := unwindFrames(p.frameReader, lblAgain, rsp, 0, nil)
+		assert.Len(t, frames, 2)
+	})
+
+	for _, tc := range []struct {
+		name   string
+		change func(p *frameProgram)
+		rip    uint64
+		want   int
+		reason string
+	}{
+		{name: "unreadable stack", change: func(p *frameProgram) { clear(p.words) }, reason: "cannot read the stack"},
+		{name: "no symbols", change: func(p *frameProgram) { p.syms = nil }, reason: "no symbols for this code"},
+		{name: "not in any function", rip: fnEnd - 1, change: func(*frameProgram) {}, reason: "cannot tell how the stack was used here"},
+		{name: "initial rsp unknown", change: func(p *frameProgram) { p.initialRSP = 0 }, want: 1, reason: noCall},
+		{name: "another entry point", change: func(p *frameProgram) { p.entryPoint = fnMain }, want: 1, reason: "cannot tell how the stack was used here"},
+		{name: "entry point of another name", change: func(p *frameProgram) { p.syms[0].Name = "begin" }, want: 2},
+		{
+			name: "out of time",
+			change: func(p *frameProgram) {
+				done, effect := false, p.effect
+				p.effect = func(a uint64) stackEffect { done = done || a == fnFactorial; return effect(a) }
+				p.expired = func() bool { return done }
+			},
+			want: 1, reason: "took too long",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFrameProgram(t)
+			rsp := p.recurse(1)
+			tc.change(p)
+			rip := tc.rip
+			if rip == 0 {
+				rip = lblAgain
+			}
+			frames, reason := unwindFrames(p.frameReader, rip, rsp, 0, nil)
+			assert.Len(t, frames, tc.want)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+}
