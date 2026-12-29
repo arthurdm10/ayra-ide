@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on **Ayra IDE** (a lightweight, accessible, customizable native x86-64 Assembly IDE written in Go + Gio).
 
-See [README.md](README.md), the V1 architecture spec at [docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md](docs/superpowers/specs/2026-12-20-ayra-ide-architecture-design.md), and the canonical milestone roadmap at [docs/superpowers/specs/2026-12-20-roadmap-milestones.md](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) before making structural changes.
+See [README.md](README.md) for what the IDE does and [CONTRIBUTING.md](CONTRIBUTING.md) for the package map and pull requests. Follow the boundary rules below when making structural changes. `docs/superpowers/` is ignored by git: design notes and plans there are local, so do not link to them from tracked files.
 
 ---
 

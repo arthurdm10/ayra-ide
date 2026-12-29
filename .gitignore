@@ -18,5 +18,11 @@ coverage.txt
 *~
 reports/
 research_notes/
+
+# Local agent state and design notes
+.claude/
+.ci-test.log
+docs/superpowers/
+
 # test-fast, bench and gdb-matrix output
 build/
