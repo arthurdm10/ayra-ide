@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"testing"
 
@@ -155,6 +156,9 @@ func (p *frameProgram) load(mem map[uint64]DisasmLine, syms ...frameSym) {
 		qword: func(a uint64) (uint64, bool) { v, ok := p.words[a]; return v, ok },
 		effect: func(entry uint64) stackEffect {
 			return analyzeStack(entry, func(a uint64) (DisasmLine, bool) { l, ok := mem[a]; return l, ok })
+		},
+		effectAvoiding: func(entry, avoid uint64) stackEffect {
+			return analyzeStackAvoiding(entry, avoid, func(a uint64) (DisasmLine, bool) { l, ok := mem[a]; return l, ok })
 		},
 		symsBelow: func(a uint64, n int) []frameSym {
 			var out []frameSym
@@ -947,4 +951,108 @@ func TestMovesStack(t *testing.T) {
 	} {
 		assert.Equal(t, want, movesStack(commandWord(cmd)), cmd)
 	}
+}
+
+// The function that is really running may be out of reach of the search, or not
+// say how deep the stack is.
+func TestUnwindFramesHiddenRival(t *testing.T) {
+	const fail = 0x1100
+	exit := []string{"b8 3c 00 00 00", "0f 05"}
+	check := func(at uint64) smallFunc {
+		return smallFunc{at, "check", []string{"53", "74 02", "5b", "c3", rel32("e9", at+5, fail)}}
+	}
+	start := func(at, check uint64) smallFunc {
+		return smallFunc{at, "_start", []string{rel32("e8", at, check), "48 83 ec 10", rel32("e9", at+9, fail)}}
+	}
+	labels := []smallFunc{start(fnStart, 0x1200)}
+	for a := uint64(0x1010); a < 0x1010+maxFrameSyms+8; a++ {
+		labels = append(labels, smallFunc{a, "label", []string{"90"}})
+	}
+	for _, tc := range []struct {
+		name  string
+		entry uint64
+		funcs []smallFunc
+		size  uint64 // of the stack in use
+		words map[uint64]uint64
+	}{
+		{
+			name: "entry point above", entry: 0x1200, size: 16,
+			funcs: []smallFunc{check(fnStart), {fail, "fail", exit}, start(0x1200, fnStart)},
+			words: map[uint64]uint64{argcAt - 8: 0x1205},
+		},
+		{
+			name: "entry point behind many labels", entry: fnStart, size: 16,
+			funcs: append(labels, smallFunc{fail, "fail", exit}, check(0x1200)),
+			words: map[uint64]uint64{argcAt - 8: 0x1005},
+		},
+		{
+			name: "entry point aligned rsp", entry: fnStart, size: 16,
+			funcs: []smallFunc{
+				{fnStart, "_start", []string{"48 83 e4 f0", rel32("e8", 0x1004, 0x1200), "48 83 ec 10", rel32("e9", 0x100d, fail)}},
+				{fail, "fail", exit}, check(0x1200),
+			},
+			words: map[uint64]uint64{argcAt - 8: 0x1009},
+		},
+		{
+			name: "function with a large frame", entry: fnStart, size: 8 + 1024 + 16,
+			funcs: []smallFunc{
+				{fnStart, "_start", append([]string{rel32("e8", fnStart, 0x1300)}, exit...)},
+				{fail, "fail", exit}, check(0x1200),
+				{0x1300, "f", []string{"48 81 ec 00 04 00 00", rel32("e8", 0x1307, 0x1200), "48 83 ec 10", rel32("e9", 0x1310, fail)}},
+			},
+			words: map[uint64]uint64{argcAt - 8: 0x1005, argcAt - 8 - 1024 - 8: 0x130c},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := smallProgram(t, tc.funcs...)
+			p.entryPoint = tc.entry
+			p.put(argcAt-tc.size, make([]uint64, tc.size/8)...)
+			maps.Copy(p.words, tc.words)
+			frames, reason := unwindFrames(p.frameReader, fail, argcAt-tc.size, 0, nil)
+			assert.Empty(t, frames)
+			assert.Equal(t, reasonNoEffect, reason)
+		})
+	}
+}
+
+func TestUnwindFramesNoRival(t *testing.T) {
+	const f, g = 0x1100, 0x1200
+	start := smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, f), "b8 3c 00 00 00", "0f 05"}}
+
+	// Seen from the label alone, leave puts rsp anywhere.
+	t.Run("label before leave", func(t *testing.T) {
+		p := smallProgram(t, start,
+			smallFunc{f, "f", []string{"55", "48 89 e5", "48 83 ec 10"}},
+			smallFunc{f + 8, "done", []string{"c9", "c3"}})
+		p.put(argcAt-8, 0x1005)
+		frames, reason := unwindFrames(p.frameReader, f+9, argcAt-8, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"f", "_start"}, frameNames(frames))
+	})
+
+	// As far as the code says, _start runs on into work, at an unknown depth.
+	for name, quit := range map[string]uint64{"exit helper": f + 0x20, "external exit": 0x9000} {
+		t.Run(name+" after an aligned rsp", func(t *testing.T) {
+			p := smallProgram(t,
+				smallFunc{fnStart, "_start", []string{"48 83 e4 f0", rel32("e8", 0x1004, 0x100e), rel32("e8", 0x1009, quit)}},
+				smallFunc{0x100e, "work", []string{"53", "90", "5b", "c3"}},
+				smallFunc{f + 0x20, "quit", []string{"b8 3c 00 00 00", "0f 05"}})
+			p.put(argcAt-8, 0x1009)
+			frames, _ := unwindFrames(p.frameReader, 0x100e, argcAt-8, 0, nil)
+			assert.Equal(t, []string{"work"}, frameNames(frames))
+			p.put(argcAt-16, 7)
+			frames, _ = unwindFrames(p.frameReader, 0x100f, argcAt-16, 0, nil)
+			assert.Equal(t, []string{"work"}, frameNames(frames))
+		})
+	}
+
+	t.Run("mutual recursion", func(t *testing.T) {
+		p := smallProgram(t, start,
+			smallFunc{f, "f", []string{"53", rel32("e8", f+1, g), "5b", "c3"}},
+			smallFunc{g, "g", []string{"55", rel32("e8", g+1, f), "5d", "c3"}})
+		p.put(argcAt-48, 1, g+6, 2, f+6, 3, 0x1005)
+		frames, reason := unwindFrames(p.frameReader, f+1, argcAt-48, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"f", "g", "f", "_start"}, frameNames(frames))
+	})
 }

@@ -542,13 +542,16 @@ _start:
 // check may leave through the exit that _start uses too. Its return address is
 // still there when _start gets to the exit by itself.
 func TestGDBFramesLeftoverReturn(t *testing.T) {
-	const start = `_start:
+	start := func(first string) string {
+		return `_start:
     mov rdi, [rsp]
+` + first + `
     call check
     sub rsp, 16
-    cmp rsp, 0
-    jne fail
-fail:
+    jmp fail
+`
+	}
+	const fail = `fail:
     mov rdi, 1      # fail
     mov rax, 60
     syscall
@@ -561,7 +564,12 @@ fail:
     pop rbx
     ret
 `
-	for name, body := range map[string]string{"check after _start": start + check, "check before _start": check + start} {
+	for name, body := range map[string]string{
+		"check last":          start("") + fail + check,
+		"check first":         check + start("") + fail,
+		"_start last":         check + fail + start(""),
+		"_start aligns stack": start("    and rsp, -16") + fail + check,
+	} {
 		t.Run(name, func(t *testing.T) {
 			eachAssembler(t, body, func(t *testing.T, s *frameSession) {
 				snap := s.to("fail")
@@ -570,6 +578,27 @@ fail:
 			})
 		})
 	}
+}
+
+// The code of _start seems to run on into work, because nothing says that quit
+// does not return.
+func TestGDBFramesAlignedStart(t *testing.T) {
+	eachAssembler(t, `_start:
+    and rsp, -16
+    call work
+    call quit
+work:
+    push rbx
+    mov rbx, 5      # work
+    pop rbx
+    ret
+quit:
+    xor edi, edi
+    mov eax, 60
+    syscall
+`, func(t *testing.T, s *frameSession) {
+		assert.Equal(t, []string{"work"}, frameNames(s.to("work").Frames))
+	})
 }
 
 // GDB can answer with every source line between two instructions, and an answer

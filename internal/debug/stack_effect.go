@@ -569,3 +569,13 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 	}
 	return eff
 }
+
+// analyzeStackAvoiding is analyzeStack without the paths through avoid.
+func analyzeStackAvoiding(entry, avoid uint64, insnAt func(uint64) (DisasmLine, bool)) stackEffect {
+	return analyzeStack(entry, func(addr uint64) (DisasmLine, bool) {
+		if addr == avoid {
+			return DisasmLine{}, false
+		}
+		return insnAt(addr)
+	})
+}

@@ -173,6 +173,9 @@ func (s *gdbSession) frameReader(ctx context.Context, snap *Snapshot) frameReade
 			f.effects[entry] = e
 			return e
 		},
+		effectAvoiding: func(entry, avoid uint64) stackEffect {
+			return analyzeStackAvoiding(entry, avoid, insnAt)
+		},
 		symsBelow: s.syms.below,
 		callsBefore: func(ret uint64) (target uint64, direct, indirect bool) {
 			if len(snap.VMMap) > 0 && ClassifyPointer(ret-1, snap.VMMap) != "code" {
