@@ -407,6 +407,30 @@ func TestRRReplayWatchpointBothDirections(t *testing.T) {
 	require.True(t, bytes.Equal(got, []byte{1, 0, 0, 0, 0, 0, 0, 0}), "counter = %v, %v, want 1", got, err)
 }
 
+func TestRRReplayGuardBackward(t *testing.T) {
+	src := ".intel_syntax noprefix\n.text\n.global _start\n" + guarded
+	eng, spec := rrFixture(t, src, "", false)
+	ch, snap := rrStart(t, eng, spec)
+	ampleBudget(eng)
+	bp := Breakpoint{File: snap.File, Line: lineOf(t, src, "after")}
+	snap = rrDo(t, ch, func() error { return eng.RunToLocation(Breakpoint{File: bp.File, Line: lineOf(t, src, "before")}) })
+	require.Len(t, snap.Frames, 2, snap.FramesReason)
+	ret := snap.Frames[0].ReturnAddr
+	snap = rrDo(t, ch, func() error { return eng.RunToLocation(bp) })
+	require.Len(t, snap.Frames, 2, snap.FramesReason)
+	want := GuardHit{
+		Guard: guardSlot(t, eng, snap.Frames[0], ""), File: bp.File, Line: lineOf(t, src, "return"),
+		Old: ret, OldText: "_start+0x5", New: framesDamage,
+	}
+	for _, run := range []func() error{eng.ReverseContinue, eng.Continue} {
+		snap = rrDo(t, ch, run)
+		require.NotNil(t, snap.GuardHit, "%s at line %d: %s", snap.StopReason, snap.Line, snap.FramesReason)
+		assert.Contains(t, snap.GuardHit.Insn, "mov")
+		want.Insn = snap.GuardHit.Insn
+		assert.Equal(t, want, *snap.GuardHit)
+	}
+}
+
 func TestRRReplayVMMapComesFromGDB(t *testing.T) {
 	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
 	_, snap := rrStart(t, eng, spec)

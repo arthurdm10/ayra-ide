@@ -1,0 +1,367 @@
+package debug
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// guardSlot guards the return address of f, or the register reg that it saved.
+func guardSlot(t *testing.T, eng *GDBEngine, f CallFrame, reg string) StackGuard {
+	t.Helper()
+	g := StackGuard{Slot: f.ReturnSlot, Entry: f.Entry, ReturnSlot: f.ReturnSlot, Func: f.Func, What: "return address"}
+	if reg != "" {
+		g.Slot, g.What = 0, "saved "+reg
+		for _, l := range f.Slots {
+			if l.Kind == SlotSaved && l.Reg == reg {
+				g.Slot = l.Addr
+			}
+		}
+		require.NotZero(t, g.Slot, "%s is not saved in %+v", reg, f.Slots)
+	}
+	wp, err := eng.AddWatchpoint(WatchpointSpec{Guard: g})
+	require.NoError(t, err)
+	require.Equal(t, g, wp.Spec.Guard)
+	return g
+}
+
+// guardAt runs to the line stop and guards a slot of the innermost frame.
+func (s *frameSession) guardAt(stop, reg string) (Snapshot, StackGuard) {
+	s.t.Helper()
+	snap := s.to(stop)
+	require.NotEmpty(s.t, snap.Frames, snap.FramesReason)
+	return snap, guardSlot(s.t, s.eng, snap.Frames[0], reg)
+}
+
+// hit continues to a stop that names the line writer.
+func (s *frameSession) hit(writer string) (Snapshot, GuardHit) {
+	s.t.Helper()
+	snap := stepWait(s.t, s.ch, s.eng.Continue)
+	require.NotNil(s.t, snap.GuardHit, "%s at line %d: %+v %s", snap.StopReason, snap.Line, snap.Frames, snap.FramesReason)
+	assert.Equal(s.t, "watchpoint-trigger", snap.StopReason)
+	assert.Empty(s.t, snap.GuardsReleased)
+	assert.Equal(s.t, s.line(writer).Line, snap.GuardHit.Line)
+	assert.Equal(s.t, s.path, snap.GuardHit.File)
+	return snap, *snap.GuardHit
+}
+
+// guarded writes over its saved rbx and then over its return address, each time
+// just before a label.
+const guarded = `_start:
+    call f
+` + framesExit + `f:
+    push rbx
+    sub rsp, 16
+    lea rdi, [rsp+16]
+    nop             # before
+    mov rax, 0x4141414141414141
+    mov [rdi], rax  # saved
+one:
+    mov [rdi+8], rax # return
+two:
+    nop             # after
+    nop
+    add rsp, 16
+    pop rbx
+    ret
+`
+
+func TestGDBGuardStopsAtWriter(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		before, saved := s.guardAt("before", "rbx")
+		ret := guardSlot(t, s.eng, before.Frames[0], "")
+
+		_, hit := s.hit("saved")
+		assert.Equal(t, saved, hit.Guard)
+		assert.Contains(t, hit.Insn, "mov")
+		assert.Contains(t, hit.Insn, "rdi")
+		assert.Zero(t, hit.Old)
+		assert.Empty(t, hit.OldText)
+		assert.Equal(t, uint64(framesDamage), hit.New)
+
+		snap, hit := s.hit("return")
+		assert.Equal(t, ret, hit.Guard)
+		assert.Contains(t, hit.Insn, "mov")
+		assert.Equal(t, before.Frames[0].ReturnAddr, hit.Old)
+		assert.Equal(t, "_start+0x5", hit.OldText)
+		assert.Equal(t, uint64(framesDamage), hit.New)
+
+		// The same stop, published again, still says so.
+		again := stepWait(t, s.ch, func() error { return s.eng.WriteRegister("rcx", 1) })
+		assert.Equal(t, snap.GuardHit, again.GuardHit)
+		assert.Nil(t, stepWait(t, s.ch, func() error { return s.eng.SetNextInstruction(snap.RIP + 1) }).GuardHit)
+		assert.Nil(t, stepWait(t, s.ch, s.eng.StepInstruction).GuardHit)
+	})
+}
+
+// The new value can look like the return address of another call, and the writer
+// can be in a function that the guarded one called.
+func TestGDBGuardOnCaller(t *testing.T) {
+	eachAssembler(t, `_start:
+    lea rbx, [helper]
+    call f
+`+framesExit+`f:
+    sub rsp, 8
+    nop             # before
+    call rbx
+other:
+    add rsp, 8
+    ret
+helper:
+    lea rax, [other]
+    mov [rsp+16], rax # writer
+    nop
+    ret
+`, func(t *testing.T, s *frameSession) {
+		before, g := s.guardAt("before", "")
+		_, hit := s.hit("writer")
+		assert.Equal(t, g, hit.Guard)
+		assert.Contains(t, hit.Insn, "mov")
+		assert.Equal(t, before.Frames[0].ReturnAddr, hit.Old)
+	})
+}
+
+func TestGDBGuardRepeatedStore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		count int // qwords, of which the third is the return address
+		prev  string
+		named bool
+	}{
+		"running":  {8, "mov eax, 5", true},
+		"finished": {3, "mov eax, 5", true},
+		// The instruction before a rep that is still running can write too.
+		"either": {8, "mov [rsp], rax", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachAssembler(t, fmt.Sprintf(`_start:
+    sub rsp, 256
+    call f
+    add rsp, 256
+`+framesExit+`f:
+    sub rsp, 16
+    nop             # before
+    mov rdi, rsp
+    mov ecx, %d
+    %s
+    rep stosq       # writer
+    nop
+    ret
+`, tc.count, tc.prev), func(t *testing.T, s *frameSession) {
+				before, g := s.guardAt("before", "")
+				if tc.named {
+					_, hit := s.hit("writer")
+					assert.Contains(t, hit.Insn, "stos")
+					assert.Equal(t, g, hit.Guard)
+					return
+				}
+				hit := stepWait(t, s.ch, s.eng.Continue).GuardHit
+				require.NotNil(t, hit)
+				assert.Equal(t, GuardHit{Guard: g, Old: before.Frames[0].ReturnAddr, OldText: "_start+0xc", New: hit.New}, *hit)
+			})
+		})
+	}
+}
+
+func TestGDBGuardIgnoresNextCall(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+    call g
+`+framesExit+`f:
+    nop             # f
+    ret
+g:
+    nop             # g
+    nop             # later
+    ret
+`, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("f", "")
+		snap := s.to("g")
+		assert.Nil(t, snap.GuardHit)
+		assert.Equal(t, []StackGuard{g}, snap.GuardsReleased)
+		assert.Empty(t, s.eng.Watchpoints())
+		assert.Empty(t, s.to("later").GuardsReleased)
+	})
+}
+
+func TestGDBGuardReleasedInDeeperFrame(t *testing.T) {
+	eachAssembler(t, `_start:
+    call outer
+    call big
+`+framesExit+`outer:
+    call f
+    ret
+f:
+    nop             # f
+    ret
+big:
+    sub rsp, 32
+    mov rax, 7
+    mov [rsp+24], rax # writer
+    nop             # later
+    add rsp, 32
+    ret
+`, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("f", "")
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		assert.Equal(t, "watchpoint-trigger", snap.StopReason)
+		assert.Equal(t, s.line("later").Line, snap.Line)
+		assert.Nil(t, snap.GuardHit)
+		assert.Equal(t, []StackGuard{g}, snap.GuardsReleased)
+		assert.Empty(t, s.eng.Watchpoints())
+	})
+}
+
+func TestGDBGuardMissesKernelWrite(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    sub rsp, 16
+    nop             # before
+    mov rax, 0x0068732f6e69622f
+    mov [rsp], rax  # "/bin/sh"
+    mov rdi, rsp
+    xor esi, esi
+    mov eax, 2
+    syscall
+    mov rdi, rax
+    lea rsi, [rsp+16]
+    mov edx, 8
+    xor eax, eax
+    syscall
+    nop             # after
+    ret
+`, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("before", "")
+		snap := s.to("after")
+		assert.Nil(t, snap.GuardHit)
+		assert.Empty(t, snap.GuardsReleased)
+		require.NotEmpty(t, snap.Frames, snap.FramesReason)
+		assert.True(t, snap.Frames[0].Overwritten)
+		assert.Equal(t, uint32(0x464c457f), uint32(snap.Frames[0].Found), "the start of an ELF file")
+		require.Len(t, s.eng.Watchpoints(), 1)
+		assert.Equal(t, g, s.eng.Watchpoints()[0].Spec.Guard)
+	})
+}
+
+func TestGDBGuardLimit(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		snap := s.to("before")
+		for i := range MaxHardwareWatchpoints {
+			_, err := s.eng.AddWatchpoint(WatchpointSpec{Expr: fmt.Sprintf("0x%x", snap.RSP+uint64(i)*8), Width: 8})
+			require.NoError(t, err)
+		}
+		f := snap.Frames[0]
+		_, err := s.eng.AddWatchpoint(WatchpointSpec{Guard: StackGuard{Slot: f.ReturnSlot, Entry: f.Entry, ReturnSlot: f.ReturnSlot}})
+		assert.ErrorIs(t, err, ErrWatchpointLimit)
+	})
+}
+
+func TestGDBGuardBackward(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		before := s.to("before")
+		stepWait(t, s.ch, func() error { return s.eng.SetRecording(true) })
+		_, g := s.guardAt("after", "")
+		stepWait(t, s.ch, s.eng.StepInstruction) // GDB reports the end of its log before a watchpoint there
+		want := GuardHit{
+			Guard: g, File: s.path, Line: s.line("return").Line,
+			Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage,
+		}
+		for _, run := range []func() error{s.eng.ReverseContinue, s.eng.Continue} {
+			snap := stepWait(t, s.ch, run)
+			require.NotNil(t, snap.GuardHit, "%s at line %d: %s", snap.StopReason, snap.Line, snap.FramesReason)
+			assert.Contains(t, snap.GuardHit.Insn, "mov")
+			want.Insn = snap.GuardHit.Insn
+			assert.Equal(t, want, *snap.GuardHit)
+		}
+		// Without a recording a software watchpoint would be slow.
+		stepWait(t, s.ch, func() error { return s.eng.SetRecording(false) })
+		stepWait(t, s.ch, s.eng.StepInstruction)
+		assert.True(t, isHardwareWatchpoint(s.eng.currentSession(), s.eng.Watchpoints()[0].GDBNum))
+	})
+}
+
+// A saved register can be popped while its function still runs. What is written
+// to its slot after that damages nothing.
+func TestGDBGuardAfterPop(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    push rbx
+    nop             # before
+    pop rbx
+    nop             # popped
+    call big
+    nop             # called
+    ret
+big:
+    sub rsp, 16
+    mov rax, 7
+    mov [rsp+16], rax
+    nop
+    add rsp, 16
+    ret
+`, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("before", "rbx")
+		snap := s.to("popped")
+		assert.Greater(t, snap.RSP, g.Slot)
+		assert.Empty(t, snap.GuardsReleased)
+		// The slot now holds the return address of big.
+		snap = stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "watchpoint-trigger", snap.StopReason)
+		assert.Nil(t, snap.GuardHit)
+		assert.Empty(t, snap.GuardsReleased)
+	})
+}
+
+// Missing frames say nothing about the guarded function.
+func TestGDBGuardKeptWithoutFrames(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("before", "")
+		setBudget(s.eng, 0)
+		snap := stepWait(t, s.ch, s.eng.StepInstruction)
+		require.Equal(t, reasonTime, snap.FramesReason)
+		assert.Empty(t, snap.GuardsReleased)
+		snap = stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "watchpoint-trigger", snap.StopReason)
+		assert.Nil(t, snap.GuardHit, "f is not known to run")
+		assert.Empty(t, snap.GuardsReleased)
+		require.Len(t, s.eng.Watchpoints(), 1)
+		assert.Equal(t, g, s.eng.Watchpoints()[0].Spec.Guard)
+	})
+}
+
+// GDB reports an ordinary watchpoint that fires at the same stop first.
+func TestGDBGuardBesideWatchpoint(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		snap := s.to("before")
+		f := snap.Frames[0]
+		_, err := s.eng.AddWatchpoint(WatchpointSpec{Expr: fmt.Sprintf("0x%x", f.ReturnSlot), Width: 4})
+		require.NoError(t, err)
+		g := guardSlot(t, s.eng, f, "")
+		_, hit := s.hit("return")
+		assert.Equal(t, g, hit.Guard)
+		assert.Equal(t, f.ReturnAddr, hit.Old)
+		assert.Equal(t, uint64(framesDamage), hit.New)
+	})
+}
+
+// The user can delete the watchpoint in the GDB console, or start again.
+func TestGDBGuardOutlivesItsRun(t *testing.T) {
+	eachAssembler(t, guarded, func(t *testing.T, s *frameSession) {
+		_, g := s.guardAt("before", "")
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("before")}))
+		snap := stepWait(t, s.ch, func() error { return s.eng.EvalConsole("run") })
+		require.Equal(t, s.line("before").Line, snap.Line)
+		assert.Empty(t, snap.GuardsReleased, "the same call of f, in a new run")
+		s.hit("return")
+
+		num := s.eng.Watchpoints()[0].GDBNum
+		stepWait(t, s.ch, func() error { return s.eng.EvalConsole("delete " + num) })
+		stepWait(t, s.ch, func() error { return s.eng.WriteRegister("rsp", g.Slot+8) })
+		snap = stepWait(t, s.ch, s.eng.StepInstruction)
+		assert.Equal(t, []StackGuard{g}, snap.GuardsReleased)
+		assert.Empty(t, s.eng.Watchpoints())
+	})
+}

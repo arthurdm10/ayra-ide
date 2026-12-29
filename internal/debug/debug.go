@@ -67,6 +67,9 @@ type WatchpointSpec struct {
 	Expr  string    // symbol, hex address, register, or pre-cast C expression
 	Width int       // 1, 2, 4, or 8 bytes
 	Kind  WatchKind // write, read, or read/write
+	// Guard makes this the guard of a stack slot, which stands in for the fields
+	// above. It is zero for an ordinary watchpoint.
+	Guard StackGuard
 }
 
 // Watchpoint represents one active hardware watchpoint installed in the target.
@@ -300,6 +303,13 @@ type Snapshot struct {
 	// BreakpointsHere are all enabled source breakpoints bound to RIP, in no
 	// particular order, whether or not their condition held.
 	BreakpointsHere []Breakpoint
+	// GuardHit is the write to a guarded stack slot that caused this stop, the
+	// first if there were several. It is nil when the guarded function is not known
+	// to be running, though StopReason is then "watchpoint-trigger" all the same.
+	GuardHit *GuardHit
+	// GuardsReleased are the guards removed at this stop because their function is
+	// not running any more or, going backward, not yet.
+	GuardsReleased []StackGuard
 }
 
 // ABIKind classifies a System V ABI violation found by the shadow call stack.
@@ -470,6 +480,8 @@ type Engine interface {
 	WriteSIMDLane(reg string, format string, lane int, value string) error
 	// AddWatchpoint installs a typed hardware watchpoint, returning
 	// ErrWatchpointLimit once all 4 x86-64 debug registers (DR0–DR3) are in use.
+	// One with a Guard is removed by the engine when its function has returned
+	// (Snapshot.GuardsReleased).
 	AddWatchpoint(spec WatchpointSpec) (Watchpoint, error)
 	// RemoveWatchpoint removes the active watchpoint with id.
 	RemoveWatchpoint(id int) error

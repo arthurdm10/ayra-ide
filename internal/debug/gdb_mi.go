@@ -110,6 +110,8 @@ type gdbSession struct {
 	shadow            shadowStack
 	frames            frameMemory
 	lastStepOut       StepOutState
+	lastGuardHit      *GuardHit // of the last stop, which was at guardHitRIP
+	guardHitRIP       uint64
 	syms              *elfSymbols
 	insnStart         func(fileAddr uint64) bool // LaunchSpec.InsnStart; may be nil
 	pendingAddrBPs    []uint64
@@ -126,6 +128,7 @@ type gdbSession struct {
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
+	softWatches     string // GDB numbers that fitWatchpoints made software watchpoints
 	syscallCatchNum string
 	tempCallBPs     []string
 
@@ -804,6 +807,9 @@ func (s *gdbSession) publishStopAs(stoppedLine string, preserveDelta, refresh bo
 	if refresh {
 		snap.StopReason = "refresh"
 	}
+	if err == nil {
+		s.checkGuards(&snap, stoppedLine, preserveDelta || refresh)
+	}
 
 	// Apply initial address breakpoints after the entry stop's disassembly so
 	// PIE addresses are relocated and validated against instruction starts.
@@ -1052,6 +1058,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 		if err := s.setTraces(true); err != nil { // the command may resume the program
 			return err
 		}
+		s.fitWatchpoints()
 	}
 	s.sawStop.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1114,6 +1121,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return err
 	}
+	s.fitWatchpoints()
 	s.gatherMu.Lock()
 	savedShadow := s.shadow.clone()
 	s.gatherMu.Unlock()

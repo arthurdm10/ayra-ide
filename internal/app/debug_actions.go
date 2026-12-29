@@ -1325,6 +1325,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 		cr := *in.Crash
 		out.Crash = &cr
 	}
+	if in.GuardHit != nil {
+		out.GuardHit = new(*in.GuardHit)
+	}
+	out.GuardsReleased = slices.Clone(in.GuardsReleased)
 	out.ABI.Violations = slices.Clone(in.ABI.Violations)
 	return out
 }

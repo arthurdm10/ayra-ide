@@ -142,3 +142,14 @@ func TestCloneDebugSnapshotFrames(t *testing.T) {
 	out.Frames[0].Func = "g"
 	require.Equal(t, debug.CallFrame{Func: "f", Slots: []debug.SlotLabel{{Value: 1}}}, in.Frames[0])
 }
+
+func TestCloneDebugSnapshotGuards(t *testing.T) {
+	in := debug.Snapshot{GuardHit: &debug.GuardHit{Insn: "mov"}, GuardsReleased: []debug.StackGuard{{Func: "f"}}}
+	out := cloneDebugSnapshot(in)
+	require.Equal(t, in.GuardHit, out.GuardHit)
+	require.Equal(t, in.GuardsReleased, out.GuardsReleased)
+	out.GuardHit.Insn = "pop"
+	out.GuardsReleased[0].Func = "g"
+	require.Equal(t, "mov", in.GuardHit.Insn)
+	require.Equal(t, "f", in.GuardsReleased[0].Func)
+}

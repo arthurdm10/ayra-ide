@@ -161,12 +161,22 @@ func (s *stackState) store(base x86asm.Reg, disp, n int64) {
 	})
 }
 
+// mayStore reports whether op can write a memory operand that it names first. The
+// return address that a call writes is no operand.
+func mayStore(op x86asm.Op) bool {
+	switch op {
+	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.PUSH, x86asm.CALL, x86asm.JMP, x86asm.NOP,
+		x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
+		x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ:
+		return false
+	}
+	return true
+}
+
 // stores applies the memory that a decoded instruction writes. An operand with
 // an index is not tracked, and one that is only maybe written counts.
 func (s *stackState) stores(inst x86asm.Inst) {
-	switch inst.Op {
-	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.PUSH, x86asm.CALL, x86asm.JMP, x86asm.NOP,
-		x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV:
+	if !mayStore(inst.Op) {
 		return
 	}
 	for i, arg := range inst.Args {
