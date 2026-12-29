@@ -48,10 +48,6 @@ Every milestone of the [roadmap](docs/superpowers/specs/2026-12-20-roadmap-miles
 
 Supported: low vision (`ui_scale`, zoom keys, per-section fonts, `high-contrast-*` themes), color-vision deficiency (`cvd-safe-dark` plus non-color cues such as gutter shapes), visual ergonomics (`reduce_motion`, `dim_unfocused`), and keyboard-only operation (Command Palette, panel focus, keymap presets). Screen readers, text-to-speech and audio cues are out of scope: Gio v0.10.3 forwards its semantic tree only on Android, so a desktop screen reader sees the window as one opaque surface. Details are in [docs/shortcuts.md](docs/shortcuts.md) and [docs/configuration.md](docs/configuration.md).
 
-### Planned Next
-
-Milestone 12 (Windows and macOS backends) remains. The [roadmap](docs/superpowers/specs/2026-12-20-roadmap-milestones.md) is the canonical milestone list.
-
 ---
 
 ## Project Structure
