@@ -2,6 +2,7 @@ package debug
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -312,7 +313,7 @@ next:
     inc rcx         # inc
     cmp rcx, 19
     jne next
-    nop
+    add rsp, 16
     ret
 `, func(t *testing.T, s *frameSession) {
 		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("inc")}))
@@ -367,21 +368,9 @@ func TestGDBGuardSecondCall(t *testing.T) {
 
 // In the second call the kernel puts the last byte of the first call's return
 // address into the slot, so only the byte that the program stores seems to differ.
+// The walk of f does not always get to those system calls.
 func TestGDBGuardStaleValueHidesKernelWrite(t *testing.T) {
-	eachAssembler(t, `_start:
-    xor ebx, ebx
-    call f
-    mov ebx, 1
-    call f
-`+framesExit+`f:
-    sub rsp, 24
-    nop             # first
-    test ebx, ebx
-    jnz second
-    mov r12, [rsp+24]
-    jmp done
-second:
-    mov [rsp+16], r12
+	const kernel = `    mov [rsp+16], r12
     mov rdi, rsp
     mov eax, 22     # pipe
     syscall
@@ -395,23 +384,98 @@ second:
     mov edx, 1
     xor eax, eax
     syscall
+`
+	const elsewhere = "part:\n" + kernel + "    jmp back\n"
+	for name, tc := range map[string]struct{ write, after string }{
+		"in f":         {kernel, ""},
+		"far jump":     {"    jmp part\n", strings.Repeat("    mov rax, 0x4141414141414141\n", 2000) + elsewhere},
+		"push and ret": {"    lea rax, [part]\n    push rax\n    ret\n", elsewhere},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachAssembler(t, `_start:
+    xor ebx, ebx
+    call f
+    mov ebx, 1
+    call f
+`+framesExit+`f:
+    sub rsp, 24
+    nop             # first
+    test ebx, ebx
+    jnz second
+    mov r12, [rsp+24]
+    jmp done
+second:
+    cmp ebx, 7
+    je back
+`+tc.write+`back:
     mov eax, 0x41
     mov [rsp+25], al
     nop             # stored
 done:
     add rsp, 24
     ret
+`+tc.after, func(t *testing.T, s *frameSession) {
+				require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("stored")}))
+				first, g := s.guardAt("first", "")
+				old := first.Frames[0].ReturnAddr
+				snap := stepWait(t, s.ch, s.eng.Continue)
+				require.Equal(t, s.line("stored").Line, snap.Line)
+				require.NotNil(t, snap.GuardHit)
+				assert.Equal(t, GuardHit{
+					Guard: g, Old: old, OldText: "_start+0x7", New: old&^0xff00 | 0x4100, FromLastStop: true,
+				}, *snap.GuardHit)
+			})
+		})
+	}
+}
+
+// Between the store at the breakpoint and the last stop the slot changed once more,
+// where the condition ignores it. So the store did not make New.
+func TestGDBGuardBackwardPastUnseenWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		load string // what the store writes
+		hit  bool
+	}{
+		"other value": {"mov rax, 0x4242424242424242", true},
+		"same value":  {"mov rax, [rsp]", false}, // it changed nothing
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    `+tc.load+`
+    mov rdi, rsp
+    sub rsp, 16
+    nop             # before
+    mov [rdi], rax  # store
+    add rsp, 16
+    mov rdx, 0x4141414141414141
+    mov [rsp], rdx
+    sub rsp, 16
+    nop             # after
+    add rsp, 16
+    ret
 `, func(t *testing.T, s *frameSession) {
-		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("stored")}))
-		first, g := s.guardAt("first", "")
-		old := first.Frames[0].ReturnAddr
-		snap := stepWait(t, s.ch, s.eng.Continue)
-		require.Equal(t, s.line("stored").Line, snap.Line)
-		require.NotNil(t, snap.GuardHit)
-		assert.Equal(t, GuardHit{
-			Guard: g, Old: old, OldText: "_start+0x7", New: old&^0xff00 | 0x4100, FromLastStop: true,
-		}, *snap.GuardHit)
-	})
+				before := s.to("before")
+				stepWait(t, s.ch, func() error { return s.eng.SetRecording(true) })
+				after := s.to("after")
+				require.NotEmpty(t, after.Frames, after.FramesReason)
+				require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("store")}))
+				g := guardSlot(t, s.eng, after.Frames[0], "")
+				snap := stepWait(t, s.ch, s.eng.ReverseContinue)
+				require.Equal(t, s.line("store").Line, snap.Line)
+				require.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+				if !tc.hit {
+					assert.Nil(t, snap.GuardHit)
+					return
+				}
+				require.NotNil(t, snap.GuardHit)
+				assert.Equal(t, GuardHit{
+					Guard: g, Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage, FromLastStop: true,
+				}, *snap.GuardHit)
+			})
+		})
+	}
 }
 
 // A new call of the same function changes the slot, which is no damage.

@@ -211,8 +211,13 @@ func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard,
 	}
 	to, made := s.writtenBy(insn, backward)
 	made = made && change.within(g.Slot, to)
-	if !made && !fired {
-		return nil
+	if !fired {
+		// The store at rip may have left the slot as it was, and a later write that
+		// nobody saw have changed it.
+		value, known := s.storedValue(insn)
+		if !made || known && holds(change.old, g.Slot, to, value) {
+			return nil
+		}
 	}
 	if !made || change.unseen && !s.madeStaleChange(insn, to, snap, g, f, change, backward) {
 		insn = DisasmLine{}
@@ -269,11 +274,14 @@ func (s *gdbSession) madeStaleChange(insn DisasmLine, to memAccess, snap *Snapsh
 	}
 	// The registers are those from before insn, so they tell what it stored.
 	value, ok := s.storedValue(insn)
-	if !ok {
-		return false
-	}
+	return ok && holds(change.new, g.Slot, to, value)
+}
+
+// holds reports whether content, the eight bytes at slot, has in it what a store
+// of value to the memory to leaves there.
+func holds(content, slot uint64, to memAccess, value uint64) bool {
 	for i := range uint64(8) {
-		if at := g.Slot + i - to.addr; at < uint64(to.size) && byte(value>>(8*at)) != byte(change.new>>(8*i)) {
+		if at := slot + i - to.addr; at < uint64(to.size) && byte(value>>(8*at)) != byte(content>>(8*i)) {
 			return false
 		}
 	}
@@ -304,8 +312,9 @@ func (s *gdbSession) storedValue(insn DisasmLine) (uint64, bool) {
 }
 
 // onlySeenWrites reports whether GDB sees every write that the guarded function
-// can make to its slot: it has no system call, calls nothing that could have one,
-// and does not store while rsp is where the condition ignores it.
+// can make to its slot: all its code was followed, it has no system call, calls
+// nothing that could have one, and does not store while rsp is where the condition
+// ignores it.
 func (s *gdbSession) onlySeenWrites(g StackGuard) bool {
 	eff := s.frames.effects[g.Entry]
 	if eff.Indirect || len(eff.Points) == 0 {
@@ -322,6 +331,15 @@ func (s *gdbSession) onlySeenWrites(g StackGuard) bool {
 			if !p.RSPKnown || p.RSP > 0 {
 				return false
 			}
+		case x86asm.RET:
+			if !p.RSPKnown || p.RSP != 0 { // a jump to what was pushed
+				return false
+			}
+		}
+		// The walk gives up on a jump that goes far, without a word.
+		to, _ := successors(inst, addr+uint64(len(code)))
+		if slices.ContainsFunc(to, func(a uint64) bool { _, seen := eff.Points[a]; return !seen }) {
+			return false
 		}
 		if (!ok || canStore(code)) && (!p.RSPKnown || p.RSP >= off) {
 			return false
