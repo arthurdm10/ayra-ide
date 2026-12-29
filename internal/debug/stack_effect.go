@@ -19,6 +19,9 @@ const (
 // an instruction of either syntax.
 var calleeSavedName = regexp.MustCompile(`(?i)\b([re]?bx|bl|bh|[re]?bp|bpl|r1[2-5][dwbl]?)\b`)
 
+// memOperand matches the address of a memory operand, in Intel or AT&T syntax.
+var memOperand = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
+
 // slotPush is a register push still on the stack. Off is relative to rsp at entry
 // (the return address is at 0, the first push at -8).
 type slotPush struct {
@@ -268,10 +271,11 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 }
 
 // refused accounts for an instruction that was not decoded. What it writes is
-// unknown, so every callee-saved register its text names counts as written. rsp
-// and the pushes are taken to stay as they are.
+// unknown, so every callee-saved register its text names counts as written. One
+// that is only part of a memory address is read, not written. rsp and the pushes
+// are taken to stay as they are.
 func (s *stackState) refused(text string) {
-	for _, name := range calleeSavedName.FindAllString(text, -1) {
+	for _, name := range calleeSavedName.FindAllString(memOperand.ReplaceAllString(text, " "), -1) {
 		var r x86asm.Reg
 		switch name = strings.ToLower(name); {
 		case strings.Contains(name, "bp"):

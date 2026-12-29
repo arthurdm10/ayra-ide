@@ -164,8 +164,28 @@ func TestAnalyzeStack(t *testing.T) {
 		},
 		{
 			name: "VEX names rbp",
-			code: []string{pushRBP, movRBPSP, "c5 fb 10 45 f8 ; vmovsd -0x8(%rbp),%xmm0", nop},
+			code: []string{pushRBP, movRBPSP, "c5 f9 6e ed ; vmovd xmm5,ebp", nop},
 			want: map[int]stackPoint{3: at(-8, rbp0)},
+		},
+		{
+			name: "VEX addresses through rbp in Intel syntax",
+			code: []string{pushRBP, movRBPSP, "c5 fb 10 45 f8 ; vmovsd xmm0,QWORD PTR [rbp-0x8]", nop, leave, ret},
+			want: map[int]stackPoint{3: framed(at(-8, rbp), -8), 5: at(0)},
+		},
+		{
+			name: "VEX addresses through rbp in AT&T syntax",
+			code: []string{pushRBP, movRBPSP, "c5 fb 10 45 f8 ; vmovsd -0x8(%rbp),%xmm0", nop, leave, ret},
+			want: map[int]stackPoint{3: framed(at(-8, rbp), -8), 5: at(0)},
+		},
+		{
+			name: "VEX addresses through rbx in Intel syntax",
+			code: []string{"c5 fb 10 03 ; vmovsd xmm0,QWORD PTR [rbx]", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbx)},
+		},
+		{
+			name: "VEX addresses through rbx in AT&T syntax",
+			code: []string{"c5 fb 10 03 ; vmovsd (%rbx),%xmm0", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbx)},
 		},
 		{name: "VEX", code: []string{pushRBX, "c5 f8 77", popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx), 3: at(0)}},
 		{name: "operand size", code: []string{"66 50", "9c", nop}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
