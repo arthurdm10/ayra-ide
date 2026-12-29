@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/filedialog"
@@ -373,7 +372,7 @@ func TestNewTabHasNoNameOrText(t *testing.T) {
 	assert.NotContains(t, labels(&ts.router), "New tab")
 
 	ts.ctrl.OpenFolder(t.TempDir())
-	waitForCondition(t, 2*time.Second, "folder opened", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
+	waitUntilTrue(t, "folder opened", func() bool { return ts.ctrl.Snapshot().WorkspaceRoot != "" })
 	ts.settle()
 	ts.press("N", key.ModCtrl)
 	ts.settle()

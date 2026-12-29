@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -119,13 +118,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if ctrl.Snapshot().FileTree != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilTrue(t, "folder", func() bool { return ctrl.Snapshot().FileTree != nil })
 	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)
@@ -139,13 +132,7 @@ func TestExplorerOutlineAndWorkspaceSearchUI(t *testing.T) {
 	// Workspace search tab renders results across files.
 	s.explorer.OpenSearch("helper")
 	ctrl.SearchWorkspace("helper", s.findBar.opts())
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if !ctrl.Snapshot().SearchBusy {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilTrue(t, "search", func() bool { return !ctrl.Snapshot().SearchBusy })
 	layoutShellFrame(s)
 	require.Len(t, ctrl.Snapshot().SearchResults, 2, "search results")
 }
@@ -162,13 +149,7 @@ func TestReferencesTabOpensOnShiftF12(t *testing.T) {
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if ctrl.Snapshot().FileTree != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilTrue(t, "folder", func() bool { return ctrl.Snapshot().FileTree != nil })
 	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)

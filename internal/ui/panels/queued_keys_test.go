@@ -107,7 +107,7 @@ func TestQueuedRunBuildsTheReloadedText(t *testing.T) {
 	select {
 	case req := <-backend.reqs:
 		assert.Equal(t, changed, cmp.Or(req.Source, readText(t, root, "main.s")), "built the replaced text")
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangLimit):
 		require.FailNow(t, "nothing was built", "log: %q", ts.ctrl.Snapshot().Logs)
 	}
 }

@@ -183,7 +183,7 @@ func TestShellEscapeCancelsDrag(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.s"), nil, 0o644))
 	ts := newTestShell(t, nil)
 	ts.ctrl.OpenFolder(dir)
-	waitForCondition(t, 3*time.Second, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
+	waitUntilTrue(t, "folder", func() bool { return ts.ctrl.Snapshot().FileTree != nil })
 	ts.frame()
 	ts.shell.explorer.drag = explorerDrag{pressed: true, active: true, rel: "a.s"}
 	ts.press(key.NameEscape, 0)

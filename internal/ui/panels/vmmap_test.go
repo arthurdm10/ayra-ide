@@ -2,7 +2,6 @@ package panels
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -29,7 +28,7 @@ func TestVMMapFormattingAndTab(t *testing.T) {
 func TestVMMapAndTelescopingStackRenderAcrossThemes(t *testing.T) {
 	ts := newTestShell(t, nil)
 	ts.ctrl.StartDebug("nop", ts.ctrl.Snapshot().ActiveTabID)
-	waitForCondition(t, 2*time.Second, "stopped", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugStopped })
+	waitUntilTrue(t, "stopped", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugStopped })
 
 	ts.dbg.mu.Lock()
 	events := ts.dbg.events
@@ -47,7 +46,7 @@ func TestVMMapAndTelescopingStackRenderAcrossThemes(t *testing.T) {
 			{Offset: 8, Address: 0x7ffffffe0008, Value: 7},
 		},
 	}}
-	waitForCondition(t, 2*time.Second, "vmmap snapshot", func() bool { return len(ts.ctrl.Snapshot().Debug.VMMap) == 3 })
+	waitUntilTrue(t, "vmmap snapshot", func() bool { return len(ts.ctrl.Snapshot().Debug.VMMap) == 3 })
 
 	for _, id := range config.ListThemes("") {
 		ts.ctrl.UpdateConfig(func(c *config.Config) { c.Theme = id })
