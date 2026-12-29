@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"maps"
 	"path/filepath"
@@ -449,6 +450,61 @@ func (c *Controller) sendBreakpoints(gen uint64) {
 	if len(lines) > 0 {
 		c.AppendLog(lines...)
 	}
+}
+
+// dropDeletedBreakpoints removes the breakpoints that a console command deleted
+// in session gen from the editor. One that was changed since is kept, as the
+// debugger is about to get it. The text of a comment annotation and the rows of
+// a trace stay: those are only off for the rest of the session.
+func (c *Controller) dropDeletedBreakpoints(gen uint64, bps []debug.Breakpoint, addrs []uint64) {
+	c.mu.Lock()
+	if c.closed || c.debugGen != gen {
+		c.mu.Unlock()
+		return
+	}
+	removed := 0
+	for id, set := range c.breakpoints {
+		file, ok := launchFile(id, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves)
+		if !ok {
+			continue
+		}
+		for line, opts := range set {
+			bp := opts.debugBreakpoint()
+			bp.File, bp.Line = file, c.builtLineLocked(id, line)
+			if slices.Contains(bps, bp) {
+				delete(set, line)
+				removed++
+			}
+		}
+		if len(set) == 0 {
+			delete(c.breakpoints, id)
+		}
+	}
+	for _, addr := range addrs {
+		if _, set := c.addrBPs[addr]; set {
+			delete(c.addrBPs, addr)
+			c.mirrorBinaryBreakpointLocked(addr)
+			removed++
+		}
+	}
+	c.debugAnn.breakpoints = slices.DeleteFunc(c.debugAnn.breakpoints, func(bp debug.Breakpoint) bool { return slices.Contains(bps, bp) })
+	for _, bp := range bps {
+		delete(c.debugAnn.asserts, bp)
+		if bp.TraceID != 0 && bp.TraceID == c.trace.ID && c.trace.Err == "" && !c.trace.Full {
+			c.trace.Err = "the trace is off: it was deleted in the GDB console"
+		}
+	}
+	// A set sent before this event arrived may have brought them back.
+	c.syncBreakpointsLocked()
+	c.addrWant++
+	c.wg.Go(func() { c.syncAddressBreakpoints(gen, 0, false) })
+	c.mu.Unlock()
+
+	if removed > 0 {
+		c.AppendLog(fmt.Sprintf("[debug] breakpoints removed from the editor: %d", removed))
+	}
+	c.evalLesson()
+	c.notify()
 }
 
 // refusedWhileRunning reports GDB refusing a command because the program is

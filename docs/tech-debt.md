@@ -85,13 +85,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** the walk may take 1 s. After that, the Disasm tab starts at the current instruction for this stop. It happens only for a stop that is very far into a function and near no earlier stop.
 - **Upgrade path:** start from the nearest line of the program's line table.
 
-## `delete` in the GDB console does not clear the breakpoints of the editor
-
-- **Where:** `lockBPs` in `internal/debug/gdb_mi.go`, `effectiveBreakpointAddrsLocked` and `sendBreakpoints` in `internal/app/breakpoints.go`.
-- **What was done:** the debug engine follows what GDB deletes, but the editor keeps its own list of breakpoints, which it saves and sends again only when it changes.
-- **Ceiling:** after `delete`, the gutter and the Disasm tab still show the breakpoints of the editor, which do not stop the program until any breakpoint is changed or the session restarts.
-- **Upgrade path:** report the deleted breakpoints to `internal/app`, once it is decided whether `delete` removes them from the editor or they are set again.
-
 ## Sizes of plain labels and data are estimated from address gaps
 
 - **Where:** `internal/toolchain/sizereport.go`.

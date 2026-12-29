@@ -172,7 +172,7 @@ func (c *miConn) readLoop(r io.Reader) {
 				c.wake()
 			}
 		case '=':
-			if rec.Class == "breakpoint-modified" {
+			if rec.Class == "breakpoint-modified" || rec.Class == "breakpoint-deleted" {
 				c.mu.Lock()
 				c.queue = append(c.queue, rec)
 				c.mu.Unlock()

@@ -378,3 +378,27 @@ func TestGDBStackFaultExplanation(t *testing.T) {
 	assert.Contains(t, snap.Crash.Hint, "rbp")
 	assert.NotContains(t, snap.Crash.Summary, "0x0")
 }
+
+func TestGDBConsoleDeleteIsReported(t *testing.T) {
+	t.Parallel()
+	eng, ch, entry := startAsm(t, "nop\nnop\nnop\nnop")
+	kept := Breakpoint{File: entry.File, Line: 6}
+	deleted := Breakpoint{File: entry.File, Line: 7, Condition: "1"}
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{kept, deleted, {File: entry.File, Line: 8}}))
+	require.NoError(t, eng.SetAddressBreakpoints([]uint64{entry.RIP + 1}))
+	require.NoError(t, eng.SetBreakpoints([]Breakpoint{kept, deleted})) // not a deletion by GDB
+	require.NoError(t, eng.EvalConsole("clear 7"))
+	ev := waitEvent(t, ch, EventBreakpointsDeleted, 5*time.Second)
+	assert.Equal(t, []Breakpoint{deleted}, ev.Breakpoints)
+	assert.Empty(t, ev.BreakpointAddrs)
+
+	require.NoError(t, eng.EvalConsole("delete"))
+	var bps []Breakpoint
+	var addrs []uint64
+	for len(bps)+len(addrs) < 2 {
+		ev = waitEvent(t, ch, EventBreakpointsDeleted, 5*time.Second)
+		bps, addrs = append(bps, ev.Breakpoints...), append(addrs, ev.BreakpointAddrs...)
+	}
+	assert.Equal(t, []Breakpoint{kept}, bps)
+	assert.Equal(t, []uint64{entry.RIP + 1}, addrs)
+}

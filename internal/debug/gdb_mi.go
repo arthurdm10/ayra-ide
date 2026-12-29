@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,6 +122,7 @@ type gdbSession struct {
 	bpNums          map[Breakpoint]string
 	bpAddrs         map[Breakpoint][]uint64
 	logpoints       map[string]Breakpoint // GDB number -> logpoint or trace, for failure recovery
+	unreported      Event                 // breakpoints lockBPs removed since the last EventBreakpointsDeleted
 	tracesOff       map[string]bool       // GDB numbers of the traces setTraces disabled
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
@@ -545,8 +545,11 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				}
 			}
 		case '=':
-			if rec.Class == "breakpoint-modified" {
+			switch rec.Class {
+			case "breakpoint-modified":
 				s.handleBreakpointModified(rec.Line)
+			case "breakpoint-deleted":
+				s.reportDeletedBPs()
 			}
 		case '*':
 			switch rec.Class {
@@ -1523,13 +1526,19 @@ func (s *gdbSession) lockBPs() {
 		is := func(n string) bool { return n == num }
 		for bp, n := range s.bpNums {
 			if n == num {
+				s.unreported.Breakpoints = append(s.unreported.Breakpoints, bp)
 				delete(s.bpNums, bp)
 				delete(s.bpAddrs, bp)
 			}
 		}
 		delete(s.logpoints, num)
 		delete(s.tracesOff, num)
-		maps.DeleteFunc(s.addrBPNums, func(_ uint64, n string) bool { return n == num })
+		for addr, n := range s.addrBPNums {
+			if n == num {
+				s.unreported.BreakpointAddrs = append(s.unreported.BreakpointAddrs, addr)
+				delete(s.addrBPNums, addr)
+			}
+		}
 		s.watchpoints = slices.DeleteFunc(s.watchpoints, func(w Watchpoint) bool { return w.GDBNum == num })
 		s.tempBPs = slices.DeleteFunc(s.tempBPs, is)
 		if s.syscallCatchNum == num {
@@ -1538,6 +1547,20 @@ func (s *gdbSession) lockBPs() {
 		if s.startGuard == num {
 			s.startGuard = ""
 		}
+	}
+}
+
+// reportDeletedBPs emits what lockBPs has taken out of the tables. Only the
+// worker calls it, once per deletion: other callers of lockBPs hold locks that
+// an event must not wait under.
+func (s *gdbSession) reportDeletedBPs() {
+	s.lockBPs()
+	ev := s.unreported
+	s.unreported = Event{}
+	s.bpMu.Unlock()
+	if len(ev.Breakpoints)+len(ev.BreakpointAddrs) > 0 {
+		ev.Kind = EventBreakpointsDeleted
+		s.emit(ev)
 	}
 }
 

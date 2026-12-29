@@ -203,7 +203,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Run to Cursor** and **Step Out** that stop early at another breakpoint no longer leave a breakpoint behind.
 - `Interrupt` works after `run` or `start` typed in the GDB console, and after a resume right behind an edit of a register, a flag or memory.
 - A log that GDB cannot print in a thread other than the first pauses the program there instead of leaving the session running forever.
-- After `delete` in the GDB console, deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
+- `delete` and `clear` typed in the GDB console also remove the breakpoints from the editor and the Disasm tab, which kept showing them. Deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
 - The Stack and Memory views no longer show the bytes of a later address where the memory is not mapped.
 - The current line is found in source files with characters such as `É` in their path, and console text with such characters or escape sequences is shown correctly.
 - Constants defined with `equ` or `.set` keep their value in a position-independent program and no longer label code addresses on the stack.

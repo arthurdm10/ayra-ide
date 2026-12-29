@@ -454,6 +454,10 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			c.addTraceHit(gen, ev.Trace)
 			continue
 		}
+		if ev.Kind == debug.EventBreakpointsDeleted {
+			c.dropDeletedBreakpoints(gen, ev.Breakpoints, ev.BreakpointAddrs)
+			continue
+		}
 		if ev.Kind == debug.EventExited {
 			c.endConsole(open)
 			open = nil
