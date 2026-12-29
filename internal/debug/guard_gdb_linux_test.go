@@ -43,6 +43,7 @@ func (s *frameSession) hit(writer string) (Snapshot, GuardHit) {
 	assert.Equal(s.t, "watchpoint-trigger", snap.StopReason)
 	assert.Empty(s.t, snap.GuardsReleased)
 	assert.False(s.t, snap.GuardHit.Unproven)
+	assert.False(s.t, snap.GuardHit.FromLastStop)
 	assert.Equal(s.t, s.line(writer).Line, snap.GuardHit.Line)
 	assert.Equal(s.t, s.path, snap.GuardHit.File)
 	return snap, *snap.GuardHit
@@ -292,7 +293,7 @@ func TestGDBGuardAtBreakpoint(t *testing.T) {
 		assert.Contains(t, snap.GuardHit.Insn, "mov")
 		assert.Equal(t, GuardHit{
 			Guard: g, Insn: snap.GuardHit.Insn, File: s.path, Line: s.line("return").Line,
-			Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage,
+			Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage, FromLastStop: true,
 		}, *snap.GuardHit)
 		assert.Nil(t, stepWait(t, s.ch, s.eng.StepInstruction).GuardHit)
 	})
@@ -330,7 +331,86 @@ next:
 			shift := 8 * (i - 2)
 			value = value&^(0xff<<shift) | 0x41<<shift
 			assert.Equal(t, value, snap.GuardHit.New)
+			assert.True(t, snap.GuardHit.FromLastStop)
 		}
+	})
+}
+
+// The last stop can have been in an earlier call.
+func TestGDBGuardSecondCall(t *testing.T) {
+	eachAssembler(t, `_start:
+    mov edx, 8
+    call f
+    mov edx, 16
+    call f
+`+framesExit+`f:
+    sub rsp, 16
+    mov rax, 0x4141414141414141
+    mov [rsp+rdx], rax # writer
+    nop             # stored
+    add rsp, 16
+    ret
+`, func(t *testing.T, s *frameSession) {
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("stored")}))
+		first := stepWait(t, s.ch, s.eng.Continue)
+		require.NotEmpty(t, first.Frames, first.FramesReason)
+		g := guardSlot(t, s.eng, first.Frames[0], "")
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.NotNil(t, snap.GuardHit)
+		assert.Contains(t, snap.GuardHit.Insn, "mov")
+		assert.Equal(t, GuardHit{
+			Guard: g, Insn: snap.GuardHit.Insn, File: s.path, Line: s.line("writer").Line,
+			Old: first.Frames[0].ReturnAddr, OldText: "_start+0xa", New: framesDamage, FromLastStop: true,
+		}, *snap.GuardHit)
+	})
+}
+
+// In the second call the kernel puts the last byte of the first call's return
+// address into the slot, so only the byte that the program stores seems to differ.
+func TestGDBGuardStaleValueHidesKernelWrite(t *testing.T) {
+	eachAssembler(t, `_start:
+    xor ebx, ebx
+    call f
+    mov ebx, 1
+    call f
+`+framesExit+`f:
+    sub rsp, 24
+    nop             # first
+    test ebx, ebx
+    jnz second
+    mov r12, [rsp+24]
+    jmp done
+second:
+    mov [rsp+16], r12
+    mov rdi, rsp
+    mov eax, 22     # pipe
+    syscall
+    mov edi, [rsp+4]
+    lea rsi, [rsp+16]
+    mov edx, 1
+    mov eax, 1
+    syscall
+    mov edi, [rsp]
+    lea rsi, [rsp+24]
+    mov edx, 1
+    xor eax, eax
+    syscall
+    mov eax, 0x41
+    mov [rsp+25], al
+    nop             # stored
+done:
+    add rsp, 24
+    ret
+`, func(t *testing.T, s *frameSession) {
+		require.NoError(t, s.eng.SetBreakpoints([]Breakpoint{s.line("stored")}))
+		first, g := s.guardAt("first", "")
+		old := first.Frames[0].ReturnAddr
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, s.line("stored").Line, snap.Line)
+		require.NotNil(t, snap.GuardHit)
+		assert.Equal(t, GuardHit{
+			Guard: g, Old: old, OldText: "_start+0x7", New: old&^0xff00 | 0x4100, FromLastStop: true,
+		}, *snap.GuardHit)
 	})
 }
 
@@ -367,6 +447,7 @@ func TestGDBGuardAtBreakpointBackward(t *testing.T) {
 		snap := stepWait(t, s.ch, s.eng.ReverseContinue)
 		require.Equal(t, s.line("return").Line, snap.Line)
 		require.NotNil(t, snap.GuardHit, snap.StopReason)
+		assert.True(t, snap.GuardHit.FromLastStop)
 		assert.Equal(t, before.Frames[0].ReturnAddr, snap.GuardHit.Old)
 		assert.Equal(t, uint64(framesDamage), snap.GuardHit.New)
 		assert.Equal(t, s.line("return").Line, snap.GuardHit.Line)

@@ -32,11 +32,15 @@ type GuardHit struct {
 	Insn string
 	File string // where Insn is; "" and 0 without it or without source
 	Line int
-	// Old is the slot as it was last seen, not always as it was just before Insn.
-	// What the kernel wrote in between, as in a read, was not seen. Nor was the
-	// return address of a newer call, if a breakpoint is at the same stop.
+	// Old is the slot as it was last seen, not always as it was just before Insn:
+	// what the kernel wrote in between, as in a read, was not seen.
 	Old uint64
 	New uint64
+	// FromLastStop is set when GDB did not report this change, as with a breakpoint
+	// at the same instruction. Old, or New when going backward, is then the slot at
+	// the last stop, and can belong to an earlier call of the function (a later one
+	// going backward), so word it as "at the last stop".
+	FromLastStop bool
 	// OldText is Old as "main+0x12", "" if not an address in the program.
 	OldText string
 }
@@ -66,8 +70,11 @@ func (g StackGuard) find(frames []CallFrame) (f *CallFrame, over bool) {
 	return nil, true
 }
 
-// watchChange is what GDB says a watchpoint saw.
-type watchChange struct{ old, new uint64 }
+// watchChange is a change that a watchpoint is there for.
+type watchChange struct {
+	old, new uint64
+	unseen   bool // GDB did not report it, so one value is from the last stop
+}
 
 // watchChanges returns the changes that a stop record reports, by GDB number.
 // One stop can report several watchpoints, each with fields of the same names.
@@ -78,7 +85,7 @@ func watchChanges(stoppedLine string) map[string]watchChange {
 		before, err := strconv.ParseUint(extractField(r, "old"), 0, 64)
 		after, err2 := strconv.ParseUint(extractField(r, "new"), 0, 64)
 		if err == nil && err2 == nil {
-			changes[extractField(r, "number")] = watchChange{before, after}
+			changes[extractField(r, "number")] = watchChange{old: before, new: after}
 		}
 	}
 	return changes
@@ -124,7 +131,7 @@ func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish b
 		// in a recording all that GDB looked at. Going backward the instruction at rip
 		// is then known to be the last one undone, so it can still prove the hit.
 		if !hit && seen != w.seen && (fired || backward) {
-			change, hit = watchChange{seen, w.seen}, true
+			change, hit = watchChange{old: seen, new: w.seen, unseen: true}, true
 		}
 		if hit {
 			if backward { // GDB's old value is the one it saw first
@@ -140,9 +147,7 @@ func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish b
 				over[w.ID] = true
 			}
 		case hit && snap.GuardHit == nil:
-			if h := s.guardHit(ctx, snap, g, f, change, backward); h != nil && (fired || h.Insn != "") {
-				snap.GuardHit = h
-			}
+			snap.GuardHit = s.guardHit(ctx, snap, g, f, change, fired, backward)
 		}
 	}
 	s.watchpoints = slices.DeleteFunc(s.watchpoints, func(w Watchpoint) bool { return over[w.ID] })
@@ -186,8 +191,9 @@ func (s *gdbSession) framesWith(ctx context.Context, snap *Snapshot, slot, value
 
 // guardHit describes a change of the slot that g guards. f is the frame of the
 // guarded call, nil if it was not found. It returns nil when the code of f shows
-// that the slot no longer holds the register saved there.
-func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard, f *CallFrame, change watchChange, backward bool) *GuardHit {
+// that the slot no longer holds the register saved there, or when GDB did not count
+// the change (fired) and the instruction at the stop does not explain it.
+func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard, f *CallFrame, change watchChange, fired, backward bool) *GuardHit {
 	insn := s.writerAt(ctx, snap, backward)
 	unproven := f == nil
 	if f != nil && g.Slot != g.ReturnSlot {
@@ -203,28 +209,32 @@ func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard,
 			unproven = true
 		}
 	}
-	if !s.madeChange(insn, g.Slot, change, backward) {
+	to, made := s.writtenBy(insn, backward)
+	made = made && change.within(g.Slot, to)
+	if !made && !fired {
+		return nil
+	}
+	if !made || change.unseen && !s.madeStaleChange(insn, to, snap, g, f, change, backward) {
 		insn = DisasmLine{}
 	}
 	return &GuardHit{
 		Guard: g, Unproven: unproven, Insn: insn.Text, File: insn.File, Line: insn.Line,
-		Old: change.old, New: change.new, OldText: s.syms.resolve(change.old),
+		Old: change.old, New: change.new, OldText: s.syms.resolve(change.old), FromLastStop: change.unseen,
 	}
 }
 
-// madeChange reports whether every byte of slot that change alters lies in the
-// memory that insn wrote. The registers are those of the stop, so going forward a
-// string instruction has moved on from what it wrote last.
-func (s *gdbSession) madeChange(insn DisasmLine, slot uint64, change watchChange, backward bool) bool {
+// writtenBy returns the memory that insn stored to last. The registers are those
+// of the stop, so going forward a string instruction has already moved on from it.
+func (s *gdbSession) writtenBy(insn DisasmLine, backward bool) (to memAccess, ok bool) {
 	inst, ok := decodeInsn(insn.Bytes)
 	if !ok {
-		return false
+		return memAccess{}, false
 	}
 	accesses, ok := memAccesses(inst, insn.Address, s.prevRegs)
 	if !ok || len(accesses) == 0 {
-		return false
+		return memAccess{}, false
 	}
-	to := accesses[len(accesses)-1] // what an instruction reads comes first
+	to = accesses[len(accesses)-1] // what an instruction reads comes first
 	switch inst.Op {
 	case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ, x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ:
 		const directionFlag = 1 << 10
@@ -236,8 +246,84 @@ func (s *gdbSession) madeChange(insn DisasmLine, slot uint64, change watchChange
 			to.addr -= uint64(to.size)
 		}
 	}
+	return to, true
+}
+
+// within reports whether every byte of slot that c alters lies in to.
+func (c watchChange) within(slot uint64, to memAccess) bool {
 	for i := range uint64(8) {
-		if byte(change.old>>(8*i)) != byte(change.new>>(8*i)) && slot+i-to.addr >= uint64(to.size) {
+		if byte(c.old>>(8*i)) != byte(c.new>>(8*i)) && slot+i-to.addr >= uint64(to.size) {
+			return false
+		}
+	}
+	return true
+}
+
+// madeStaleChange reports whether insn, which stored to the memory to, certainly
+// made all of a change of which one value is from the last stop. By chance the
+// bytes that something else wrote since can be the same as they were then.
+func (s *gdbSession) madeStaleChange(insn DisasmLine, to memAccess, snap *Snapshot, g StackGuard, f *CallFrame, change watchChange, backward bool) bool {
+	if !backward {
+		return to.addr <= g.Slot && g.Slot+8 <= to.addr+uint64(to.size) ||
+			f != nil && f.RIP == snap.RIP && s.onlySeenWrites(g)
+	}
+	// The registers are those from before insn, so they tell what it stored.
+	value, ok := s.storedValue(insn)
+	if !ok {
+		return false
+	}
+	for i := range uint64(8) {
+		if at := g.Slot + i - to.addr; at < uint64(to.size) && byte(value>>(8*at)) != byte(change.new>>(8*i)) {
+			return false
+		}
+	}
+	return true
+}
+
+// storedValue returns what a mov of a register or a constant, or a stos, is about
+// to store.
+func (s *gdbSession) storedValue(insn DisasmLine) (uint64, bool) {
+	inst, _ := decodeInsn(insn.Bytes)
+	switch inst.Op {
+	case x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ:
+		return s.prevRegs["rax"], true
+	case x86asm.MOV:
+		switch src := inst.Args[1].(type) {
+		case x86asm.Imm:
+			return uint64(src), true
+		case x86asm.Reg:
+			full, ok := reg64(src)
+			value := s.prevRegs[strings.ToLower(full.String())]
+			if src >= x86asm.AH && src <= x86asm.BH {
+				value >>= 8
+			}
+			return value, ok
+		}
+	}
+	return 0, false
+}
+
+// onlySeenWrites reports whether GDB sees every write that the guarded function
+// can make to its slot: it has no system call, calls nothing that could have one,
+// and does not store while rsp is where the condition ignores it.
+func (s *gdbSession) onlySeenWrites(g StackGuard) bool {
+	eff := s.frames.effects[g.Entry]
+	if eff.Indirect || len(eff.Points) == 0 {
+		return false
+	}
+	off := int64(g.Slot - g.ReturnSlot)
+	for addr, p := range eff.Points {
+		code := s.frames.insns[addr].Bytes
+		inst, ok := decodeInsn(code)
+		switch inst.Op {
+		case x86asm.SYSCALL, x86asm.SYSENTER, x86asm.INT, x86asm.CALL, x86asm.LCALL:
+			return false
+		case x86asm.PUSH: // the push that saves a register is what fills its slot
+			if !p.RSPKnown || p.RSP > 0 {
+				return false
+			}
+		}
+		if (!ok || canStore(code)) && (!p.RSPKnown || p.RSP >= off) {
 			return false
 		}
 	}
@@ -248,7 +334,7 @@ func (s *gdbSession) madeChange(insn DisasmLine, slot uint64, change watchChange
 // the stop, or the zero line when there is none or more than one. Going forward it
 // has already run, so it ends at rip, except for a rep instruction with more to
 // do, which rip is still at. Going backward it is the one at rip. Whether it wrote
-// to the slot is for madeChange to say.
+// to the slot is for guardHit to say.
 func (s *gdbSession) writerAt(ctx context.Context, snap *Snapshot, backward bool) DisasmLine {
 	var here, before DisasmLine
 	if i := slices.IndexFunc(snap.Disasm, func(l DisasmLine) bool { return l.Address == snap.RIP }); i >= 0 && canStore(snap.Disasm[i].Bytes) {
