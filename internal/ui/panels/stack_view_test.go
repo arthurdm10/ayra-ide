@@ -2,11 +2,14 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"testing"
 
+	"gioui.org/font"
 	"gioui.org/io/input"
+	"gioui.org/op"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/stretchr/testify/assert"
@@ -197,6 +200,63 @@ func TestStackTabNarrow(t *testing.T) {
 		value, line := top("0x0000000000000003"), ts.lineHeight()
 		assert.Equal(t, under, top("returns to main+0x12") > value+line/2, "scale %v", scale)
 		assert.Less(t, top("called through a pointer")-value, 7*line, "scale %v", scale)
+	}
+}
+
+// stackTextWidth returns the width of text on one line of the Stack tab.
+func (ts *testShell) stackTextWidth(text string) int {
+	var ops op.Ops
+	gtx := newTestLayoutContext(&ops, &ts.router, 1<<20, 1<<20)
+	gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = ts.scale(), ts.scale()
+	gtx.Constraints.Min.X = 0
+	return ts.shell.th.Label(config.SectionStack, font.Normal, text).Layout(gtx).Size.X
+}
+
+// A label must not take the room of what the value points at.
+func TestStackTabLabelLeavesRoomForSymbols(t *testing.T) {
+	const saved, over, chain = "  <message>", "  <print_secret>", ` [stack] → "a text of some length"`
+	snap := framedSnap()
+	snap.Line, snap.RIP = 1, 0x401000
+	snap.Stack[1].Symbol, snap.Stack[1].Class = "message", "data"
+	snap.Stack[2].Class, snap.Stack[2].Chain = "stack", []debug.TelescopeHop{{Address: 2, ASCII: "a text of some length"}}
+	snap.Stack[3].Symbol = "print_secret"
+	snap.Frames[0].Overwritten = true
+	bare := snap
+	bare.Frames = nil
+
+	for _, size := range []struct {
+		width int
+		scale float32
+	}{{1280, 1}, {1600, 1}, {1280, 1.5}, {4000, 1}} {
+		t.Run(fmt.Sprintf("%d at %v", size.width, size.scale), func(t *testing.T) {
+			var ts *testShell
+			bounds := func(snap debug.Snapshot) func(string) image.Rectangle {
+				ts = newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = size.scale })
+				startStoppedWithRichSnap(t, ts, snap)
+				ts.resize(size.width, 3000)
+				nodes := ts.router.AppendSemantics(nil)
+				return func(text string) image.Rectangle {
+					i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Label == text })
+					require.GreaterOrEqual(t, i, 0, "no %q on screen", text)
+					return nodes[i].Desc.Bounds
+				}
+			}
+			with, without := bounds(snap), bounds(bare)
+			for _, symbol := range []string{saved, over} {
+				// The bounds are the room for the text, which can be more than it needs.
+				need := min(ts.stackTextWidth(symbol), without(symbol).Dx())
+				assert.GreaterOrEqual(t, with(symbol).Dx(), need, symbol)
+			}
+			// With room for all of it, the label stays between the value and the rest.
+			label := with("pushed rdi")
+			if size.width == 4000 {
+				assert.Less(t, label.Min.X, with(chain).Min.X)
+				assert.Greater(t, with(chain).Min.X, without(chain).Min.X)
+			} else {
+				assert.Equal(t, without(chain).Min.X, with(chain).Min.X)
+				assert.Greater(t, label.Min.Y, with(chain).Min.Y)
+			}
+		})
 	}
 }
 

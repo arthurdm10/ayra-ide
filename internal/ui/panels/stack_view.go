@@ -40,9 +40,9 @@ type stackRow struct {
 	addr   uint64
 	value  uint64
 	danger bool // drawn with an icon and in the danger color
-	frame  int // index in Snapshot.Frames, -1 without one
-	slot   int // index in Snapshot.Stack, -1 when beyond it
-	nth    int // among the slot rows; picks the Clickable and the stripe
+	frame  int  // index in Snapshot.Frames, -1 without one
+	slot   int  // index in Snapshot.Stack, -1 when beyond it
+	nth    int  // among the slot rows; picks the Clickable and the stripe
 }
 
 // stackView keeps the rows of the Stack tab from one frame to the next. Every
@@ -269,6 +269,25 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 		})
 	}
 
+	symbol := func(gtx layout.Context) layout.Dimensions {
+		if row.symbol == "" {
+			return layout.Dimensions{}
+		}
+		l := s.th.Label(config.SectionStack, font.Normal, row.symbol)
+		l.Color = p.Label
+		l.MaxLines = 1
+		return l.Layout(gtx)
+	}
+	chain := func(gtx layout.Context) layout.Dimensions {
+		if row.chain == "" {
+			return layout.Dimensions{}
+		}
+		l := s.th.Label(config.SectionStack, font.Normal, row.chain)
+		l.Color = s.pointerClassColor(s.stack.of.Stack[row.slot].Class)
+		l.MaxLines = 1
+		return l.Layout(gtx)
+	}
+
 	m := op.Record(gtx.Ops)
 	part := gtx
 	part.Constraints.Min = image.Point{}
@@ -288,7 +307,15 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 	)
 	drawValue := m.Stop()
 	// A label needs room for its longest word, about a third of the value's width.
-	beside := gtx.Constraints.Max.X-value.Size.X >= value.Size.X/3
+	room := gtx.Constraints.Max.X - value.Size.X
+	beside := room >= value.Size.X/3
+	if beside && row.role != "" && (row.symbol != "" || row.chain != "") {
+		// It goes under the value rather than squeeze the symbol and the chain.
+		m := op.Record(gtx.Ops)
+		part.Constraints.Max.X = 1 << 20
+		beside = role(part).Size.X+symbol(part).Size.X+chain(part).Size.X <= room
+		m.Stop()
+	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -303,24 +330,8 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 					}
 					return role(gtx)
 				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if row.symbol == "" {
-						return layout.Dimensions{}
-					}
-					l := s.th.Label(config.SectionStack, font.Normal, row.symbol)
-					l.Color = p.Label
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					if row.chain == "" {
-						return layout.Dimensions{}
-					}
-					l := s.th.Label(config.SectionStack, font.Normal, row.chain)
-					l.Color = s.pointerClassColor(s.stack.of.Stack[row.slot].Class)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
+				layout.Rigid(symbol),
+				layout.Flexed(1, chain),
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
