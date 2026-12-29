@@ -94,7 +94,7 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 	if s == nil || s.ended.Load() {
 		return Watchpoint{}, ErrNotActive
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	if len(s.watchpoints) >= MaxHardwareWatchpoints {
 		return Watchpoint{}, watchpointLimitError(len(s.watchpoints))
@@ -135,7 +135,7 @@ func (e *GDBEngine) RemoveWatchpoint(id int) error {
 	if s == nil || s.ended.Load() {
 		return ErrNotActive
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	idx := slices.IndexFunc(s.watchpoints, func(w Watchpoint) bool { return w.ID == id })
 	if idx < 0 {
@@ -160,7 +160,7 @@ func (e *GDBEngine) Watchpoints() []Watchpoint {
 	if s == nil || s.ended.Load() {
 		return nil
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	return slices.Clone(s.watchpoints)
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,9 +83,10 @@ type gdbSession struct {
 	killMu  sync.Mutex
 	reaping bool // set before Wait so no later kill can hit a reused pid
 
-	// editMu serializes live target edits (register, flag, SIMD lane, memory, PC)
-	// so concurrent read-modify-write mutations like ToggleFlag cannot clobber
-	// each other.
+	// editMu is held by whatever uses the stopped program and publishes the same
+	// stop again: an edit (register, flag, SIMD lane, memory, PC), a console
+	// command, a new disassembly flavor. A resume takes it to claim running, and so
+	// waits for them. Interrupt does not need it.
 	editMu sync.Mutex
 
 	// gatherMu guards the register state and disassembly cache: both the worker
@@ -126,7 +128,10 @@ type gdbSession struct {
 	watchpoints     []Watchpoint
 	nextWatchID     int
 	syscallCatchNum string
-	tempCallBPs     []string
+	tempBPs         []string // set for one resume and deleted at the stop that ends it
+	exitCatchNums   []string // those of tempBPs that ContinueUntilExit set
+
+	exiting map[string]bool // threads let past their exit call, as "pid.thread"; only runEvents uses it
 
 	// stopAtEntry is set until the first stop of a LaunchSpec.StopAtEntry session,
 	// and entryBP is the breakpoint runToEntry then set. Only runEvents uses them.
@@ -138,6 +143,7 @@ type gdbSession struct {
 	// Every critical section is a short field access that takes no other lock.
 	recordMu      sync.Mutex
 	lastCreatedBP string
+	deletedBPs    []string // numbers that lockBPs has yet to take out of the tables
 	inferiorPID   atomic.Int64
 	sawWatchLimit atomic.Bool
 	sawStop       atomic.Bool // GDB reported a stop since runExec or EvalConsole last sent a command
@@ -168,6 +174,7 @@ type gdbSession struct {
 	gdbVersion       atomic.Int64 // see gdbMajor; 0 until read
 
 	lastInsnText string   // instruction at the previous stop; guarded by gatherMu
+	lastInsnCall bool     // it is a call; guarded by gatherMu
 	lastSnap     Snapshot // last gathered snapshot, replayed when GDB cannot be read; guarded by gatherMu
 
 	// wedged is set when GDB cannot resume after it refused to record an
@@ -575,7 +582,7 @@ func (e *GDBEngine) runEvents(s *gdbSession) {
 				if s.synthStop.Swap(false) {
 					continue // already published as a logpoint-error stop
 				}
-				if s.takeOwnStop(rec.Line) {
+				if s.passThreadExit(rec.Line) || s.takeOwnStop(rec.Line) {
 					continue
 				}
 				line := rec.Line
@@ -629,7 +636,7 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	if !s.running.Load() || s.ended.Load() || s.counted.Load() != nil && s.ownStop.Load() == nil {
 		return // between two batches of a counted step the thread is stopped anyway
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	n := len(s.logpoints)
 	s.bpMu.Unlock()
 	if n == 0 {
@@ -639,13 +646,19 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 	if err != nil || s.conn.hasPendingStop() {
 		return
 	}
-	line, ok := threadStopRecord(info, "logpoint-error")
+	line, ok := threadStopRecord(info, "logpoint-error", s.isLogpointAddr)
 	if !ok || !s.running.Load() {
 		return
 	}
 	addr, _ := parseHexUint64(extractField(line, "addr"))
-	if !s.isLogpointAddr(addr) {
-		return
+	// GDB does not select the thread, and cannot read the registers of one that runs.
+	if id := extractField(line, "thread-id"); id != extractField(info, "current-thread-id") {
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, err := s.conn.command(ctx, "-thread-select "+id)
+		cancel()
+		if err != nil {
+			return
+		}
 	}
 	s.synthStop.Store(true)
 	s.emit(Event{Kind: EventOutput, Text: "logpoint failed: " + strings.TrimSpace(text) + "; program paused at the logpoint\n"})
@@ -661,7 +674,7 @@ func (s *gdbSession) recoverFailedLogpoint(text string) {
 // not the one.
 func (s *gdbSession) reportFailedTraces(addr uint64) {
 	var traces []Breakpoint
-	s.bpMu.Lock()
+	s.lockBPs()
 	for _, bp := range s.logpoints {
 		if bp.TraceID != 0 && slices.Contains(s.bpAddrs[bp], addr) {
 			traces = append(traces, bp)
@@ -693,7 +706,7 @@ func (s *gdbSession) reportFailedTraces(addr uint64) {
 // isLogpointAddr reports whether addr matches a resolved enabled logpoint,
 // or true when any enabled logpoint's address is not yet known.
 func (s *gdbSession) isLogpointAddr(addr uint64) bool {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	if len(s.logpoints) == 0 {
 		return false
@@ -722,21 +735,27 @@ func (s *gdbSession) threadInfo() (string, error) {
 }
 
 // threadStopRecord builds a *stopped record with the given reason from a
-// -thread-info result in which the thread is stopped, or reports false while it
-// still runs.
-func threadStopRecord(threadInfo, reason string) (string, bool) {
-	if extractField(threadInfo, "state") != "stopped" {
-		return "", false
+// -thread-info result, for the stopped thread whose address at accepts (nil
+// accepts all), GDB's current thread first. It reports false when there is none.
+func threadStopRecord(threadInfo, reason string, at func(addr uint64) bool) (line string, ok bool) {
+	list, _ := extractMIList(threadInfo, "threads")
+	current := extractField(threadInfo, "current-thread-id")
+	for _, thread := range extractMITuples(list) {
+		_, frame, found := strings.Cut(thread, "frame=")
+		tuples := extractMITuples(frame)
+		if !found || len(tuples) == 0 || extractField(thread, "state") != "stopped" {
+			continue
+		}
+		addr, _ := parseHexUint64(extractField(tuples[0], "addr"))
+		if at != nil && !at(addr) {
+			continue
+		}
+		id := extractField(thread, "id")
+		if line == "" || id == current {
+			line = fmt.Sprintf(`*stopped,reason="%s",frame={%s},thread-id="%s"`, reason, tuples[0], id)
+		}
 	}
-	_, frame, found := strings.Cut(threadInfo, "frame=")
-	if !found {
-		return "", false
-	}
-	tuples := extractMITuples(frame)
-	if len(tuples) == 0 {
-		return "", false
-	}
-	return `*stopped,reason="` + reason + `",frame=` + tuples[0], true
+	return line, line != ""
 }
 
 // teardown kills and reaps GDB, then closes the event channel. Reaping first
@@ -777,6 +796,17 @@ func (s *gdbSession) publishStop(stoppedLine string, preserveDelta bool) {
 	s.publishStopAs(stoppedLine, preserveDelta, false)
 }
 
+// lockStopped locks editMu if the program is stopped, which it then stays until
+// the caller unlocks it.
+func (s *gdbSession) lockStopped() error {
+	s.editMu.Lock()
+	if s.running.Load() {
+		s.editMu.Unlock()
+		return ErrRunning
+	}
+	return nil
+}
+
 // republishEdit re-gathers the CPU state after a user edit (register, flag,
 // SIMD lane, memory) while the target stays stopped. It reuses the original
 // *stopped record so signal, syscall and crash context survive, and marks the
@@ -795,10 +825,9 @@ func (s *gdbSession) republishEdit(preserveDelta bool) {
 // "refresh" of the previous one rather than a new stop.
 func (s *gdbSession) publishStopAs(stoppedLine string, preserveDelta, refresh bool) {
 	s.abandonOwnStop()
-	if !preserveDelta {
-		s.clearTempCallBPs(context.Background())
-	}
 	snap, err := s.snapshot(stoppedLine, preserveDelta)
+	// By now GDB has said which of them the stop deleted.
+	s.clearTempBPs(context.Background())
 	if refresh {
 		snap.StopReason = "refresh"
 	}
@@ -884,6 +913,9 @@ func (e *GDBEngine) StepOut() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		s.gatherMu.Lock()
 		st, rsp := s.lastStepOut, s.lastRSP
+		if n := len(s.shadow.frames); n > 0 {
+			s.shadow.frames[n-1].over = true
+		}
 		s.gatherMu.Unlock()
 
 		switch st.Method {
@@ -896,7 +928,8 @@ func (e *GDBEngine) StepOut() error {
 			num, err := s.tempBreak(fmt.Sprintf("-c \"$rsp > 0x%x\" *0x%x", rsp, st.ReturnAddr))
 			return "-exec-continue", num, err
 		case StepOutShadow:
-			num, err := s.tempBreak(fmt.Sprintf("*0x%x", st.ReturnAddr))
+			// A deeper call of a recursive function returns there first.
+			num, err := s.tempBreak(fmt.Sprintf("-c \"$rsp > 0x%x\" *0x%x", st.entryRSP, st.ReturnAddr))
 			return "-exec-continue", num, err
 		default:
 			reason := st.Reason
@@ -1028,7 +1061,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	// -exec-interrupt until the program stops.
 	inner, applied := innerCommand(trimmed)
 	word, _ := commandWord(inner)
-	if namesCommand(word, forwardCommands...) || isReverseExec(inner) {
+	if namesCommand(word, forwardCommands...) || namesCommand(word, startCommands...) || isReverseExec(inner) {
 		if applied {
 			return errApplyRuns
 		}
@@ -1039,6 +1072,8 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if mode := s.currentRecordStatus().Mode; (mode == RecordFull || mode == RecordReplay) && isReverseExec(trimmed) {
 		return e.runReverseExec("-interpreter-exec console " + miQuote(trimmed))
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	if !s.running.Load() {
 		s.clearRecordStop()
 		s.dropStartGuard()
@@ -1091,7 +1126,10 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if s.wedged.Load() {
 		return fmt.Errorf("%w: GDB cannot resume after the unrecordable instruction; restart the debug session", ErrRecordUnsupported)
 	}
-	if !s.running.CompareAndSwap(false, true) {
+	s.editMu.Lock()
+	claimed := s.running.CompareAndSwap(false, true)
+	s.editMu.Unlock()
+	if !claimed {
 		return ErrRunning
 	}
 	if !backward && s.atReplayEnd() {
@@ -1121,6 +1159,11 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.gatherMu.Unlock()
 		s.running.Store(false)
 		return err
+	}
+	if tempBPNum != "" {
+		s.lockBPs()
+		s.tempBPs = append(s.tempBPs, tempBPNum)
+		s.bpMu.Unlock()
 	}
 	mi = s.nextMI(mi)
 
@@ -1170,7 +1213,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	}
 	s.recordMu.Unlock()
 	if s.sawWatchLimit.Load() {
-		s.bpMu.Lock()
+		s.lockBPs()
 		used := len(s.watchpoints)
 		s.bpMu.Unlock()
 		err = watchpointLimitError(used)
@@ -1180,12 +1223,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 	if refused {
 		err = fmt.Errorf("%w: %w", ErrRecordUnsupported, err)
 	}
-	if tempBPNum != "" {
-		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
-		_, _ = s.conn.command(dctx, "-break-delete "+tempBPNum)
-		dcancel()
-	}
-	s.clearTempCallBPs(context.Background())
+	s.clearTempBPs(context.Background())
 	s.gatherMu.Lock()
 	s.shadow = savedShadow
 	last := s.lastStop
@@ -1365,7 +1403,7 @@ func breakpointWarning(err error) string {
 // setBreakpoints applies bps as SetBreakpoints describes, each command
 // bounded by commandTimeout within ctx.
 func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 
 	run := func(mi string) (miRecord, error) {
@@ -1428,7 +1466,7 @@ func (s *gdbSession) setBreakpoints(ctx context.Context, bps []Breakpoint) error
 // setTraces enables the traces, or disables them to run backward, where a pass
 // is not a new one.
 func (s *gdbSession) setTraces(on bool) error {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	mi := "-break-disable "
 	if on {
@@ -1472,13 +1510,44 @@ func boundAddrs(line string) []uint64 {
 	return out
 }
 
+// lockBPs locks bpMu and takes the breakpoints that GDB has deleted by itself
+// out of the tables. The reader cannot do that when it hears of one, because
+// bpMu is held across commands.
+func (s *gdbSession) lockBPs() {
+	s.bpMu.Lock()
+	s.recordMu.Lock()
+	deleted := s.deletedBPs
+	s.deletedBPs = nil
+	s.recordMu.Unlock()
+	for _, num := range deleted {
+		is := func(n string) bool { return n == num }
+		for bp, n := range s.bpNums {
+			if n == num {
+				delete(s.bpNums, bp)
+				delete(s.bpAddrs, bp)
+			}
+		}
+		delete(s.logpoints, num)
+		delete(s.tracesOff, num)
+		maps.DeleteFunc(s.addrBPNums, func(_ uint64, n string) bool { return n == num })
+		s.watchpoints = slices.DeleteFunc(s.watchpoints, func(w Watchpoint) bool { return w.GDBNum == num })
+		s.tempBPs = slices.DeleteFunc(s.tempBPs, is)
+		if s.syscallCatchNum == num {
+			s.syscallCatchNum = ""
+		}
+		if s.startGuard == num {
+			s.startGuard = ""
+		}
+	}
+}
+
 func (s *gdbSession) handleBreakpointModified(line string) {
 	num := extractField(line, "number")
 	at := boundAddrs(line)
 	if num == "" || len(at) == 0 {
 		return
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	for bp, n := range s.bpNums {
 		if n == num {
 			s.bpAddrs[bp] = at
@@ -1493,7 +1562,7 @@ func (s *gdbSession) breakpointByNum(num string) *Breakpoint {
 	if num == "" {
 		return nil
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	for bp, n := range s.bpNums {
 		if n == num {
@@ -1506,7 +1575,7 @@ func (s *gdbSession) breakpointByNum(num string) *Breakpoint {
 // sourceBreakpointsAt returns the enabled source breakpoints bound to addr, in no
 // particular order.
 func (s *gdbSession) sourceBreakpointsAt(addr uint64) []Breakpoint {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	var out []Breakpoint
 	for bp, at := range s.bpAddrs {
@@ -1518,7 +1587,7 @@ func (s *gdbSession) sourceBreakpointsAt(addr uint64) []Breakpoint {
 }
 
 func (s *gdbSession) breakpointAddrs() []uint64 {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	if len(s.bpAddrs) == 0 && len(s.addrBPNums) == 0 {
 		return nil
@@ -1578,7 +1647,7 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 	// Collect new addresses to validate before holding bpMu so isInstructionStart
 	// can safely query s.gatherMu without nesting locks.
 	var toAdd []uint64
-	s.bpMu.Lock()
+	s.lockBPs()
 	for _, addr := range addrs {
 		if addr == 0 {
 			continue
@@ -1608,7 +1677,7 @@ func (s *gdbSession) setAddressBreakpoints(ctx context.Context, addrs []uint64) 
 		validAdd = append(validAdd, addr)
 	}
 
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 
 	for addr, num := range s.addrBPNums {
@@ -1690,6 +1759,10 @@ func (s *gdbSession) handleRecord(rec miRecord) bool {
 			s.lastCreatedBP = num
 			s.recordMu.Unlock()
 		}
+	case "breakpoint-deleted": // by the console, or a temporary one that was hit
+		s.recordMu.Lock()
+		s.deletedBPs = append(s.deletedBPs, extractField(rec.Line, "id"))
+		s.recordMu.Unlock()
 	case "thread-group-started":
 		if pidStr := extractField(rec.Line, "pid"); pidStr != "" {
 			if pid, err := strconv.ParseInt(pidStr, 10, 64); err == nil && pid > 0 {
@@ -1724,6 +1797,8 @@ func (e *GDBEngine) SetDisassemblyFlavor(syntax string) error {
 	if strings.EqualFold(syntax, "intel") {
 		flavor = "intel"
 	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err := s.conn.command(ctx, "-gdb-set disassembly-flavor "+flavor)
 	cancel()
@@ -1806,10 +1881,9 @@ func (e *GDBEngine) WriteRegister(name string, value uint64) error {
 	if s.replay {
 		return ErrReplayReadOnly
 	}
-	if s.running.Load() {
-		return ErrRunning
+	if err := s.lockStopped(); err != nil {
+		return err
 	}
-	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	expr := fmt.Sprintf("$%s=0x%x", reg, value)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1836,10 +1910,9 @@ func (e *GDBEngine) ToggleFlag(name string) error {
 	if s.replay {
 		return ErrReplayReadOnly
 	}
-	if s.running.Load() {
-		return ErrRunning
+	if err := s.lockStopped(); err != nil {
+		return err
 	}
-	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	s.gatherMu.Lock()
 	cur := s.prevFlag
@@ -1881,10 +1954,9 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	if s.replay {
 		return ErrReplayReadOnly
 	}
-	if s.running.Load() {
-		return ErrRunning
+	if err := s.lockStopped(); err != nil {
+		return err
 	}
-	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	_, err = s.conn.command(ctx, mi)
@@ -1913,10 +1985,9 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	if s.replay {
 		return ErrReplayReadOnly
 	}
-	if s.running.Load() {
-		return ErrRunning
+	if err := s.lockStopped(); err != nil {
+		return err
 	}
-	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	ok, err := s.isInstructionStart(context.Background(), addr)
 	if err != nil {
@@ -1950,10 +2021,9 @@ func (e *GDBEngine) WriteSIMDLane(reg, format string, lane int, value string) er
 	if s.replay {
 		return ErrReplayReadOnly
 	}
-	if s.running.Load() {
-		return ErrRunning
+	if err := s.lockStopped(); err != nil {
+		return err
 	}
-	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	norm := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(reg), "$"))
 	width := 0
@@ -2016,20 +2086,25 @@ func (s *gdbSession) ensureInferiorPID(ctx context.Context) int {
 	return 0
 }
 
+// readMemory reads up to length bytes at addrExpr, and fewer when only the start
+// can be read.
 func (s *gdbSession) readMemory(ctx context.Context, addrExpr string, length int) ([]byte, error) {
 	rec, err := s.conn.command(ctx, fmt.Sprintf("-data-read-memory-bytes %s %d", addrExpr, length))
 	if err != nil {
 		return nil, err
 	}
-	hexData := extractField(rec.Line, "contents")
-	if hexData == "" {
-		return nil, errors.New("empty response")
-	}
-	data, err := hex.DecodeString(hexData)
+	reg, err := parseMemoryRegion(rec.Line, 0, length)
 	if err != nil {
-		return nil, fmt.Errorf("decode memory hex: %w", err)
+		return nil, err
 	}
-	return data, nil
+	n := slices.Index(reg.Valid, false)
+	switch n {
+	case -1:
+		n = length
+	case 0: // GDB skips to the first address it can read
+		return nil, errors.New("cannot access memory at this address")
+	}
+	return reg.Data[:n], nil
 }
 
 // snapshot reads registers, flags, and the top of the stack for the stop
@@ -2216,9 +2291,10 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	snap.BreakpointsHere = s.sourceBreakpointsAt(snap.RIP)
 	snap.Breakpoint = s.breakpointByNum(extractField(stoppedLine, "bkptno"))
 	var currentInsn string
+	var currentCall bool
 	for _, dl := range snap.Disasm {
 		if dl.Address == snap.RIP {
-			currentInsn = dl.Text
+			currentInsn, currentCall = dl.Text, isCall(dl.Bytes)
 			if br, ok := ExplainBranch(dl.Text, snap.Flags, snap.Registers); ok {
 				snap.Branch = br
 			}
@@ -2234,14 +2310,14 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	s.recordMu.Unlock()
 	// Only a lone forward instruction owns the flag delta; after a reverse step,
 	// Continue, Step Out, or a `next` over a call the delta spans other code.
-	if !preserveDelta && single && !strings.HasPrefix(strings.ToLower(s.lastInsnText), "call") {
+	if !preserveDelta && single && !s.lastInsnCall {
 		snap.PreviousInsn = s.lastInsnText
 	}
 	if !preserveDelta && snap.StopReason != "entry" && snap.PreviousInsn != "" {
 		snap.FlagReasons = ExplainFlagChanges(snap.PreviousInsn, snap.Flags)
 	}
 	if !preserveDelta {
-		s.lastInsnText = currentInsn
+		s.lastInsnText, s.lastInsnCall = currentInsn, currentCall
 	}
 	s.noteReverseStop(&snap)
 	s.noteReplayStop(ctx, &snap, stoppedLine, preserveDelta)
@@ -2452,40 +2528,47 @@ func extractField(line, key string) string {
 			searchFrom = matchStart + len(needle)
 			continue
 		}
-		var b strings.Builder
-		for i := 0; i < len(after); i++ {
-			if after[i] == '\\' && i+1 < len(after) {
-				i++
-				switch after[i] {
-				case 'n':
-					b.WriteByte('\n')
-				case 't':
-					b.WriteByte('\t')
-				case 'r':
-					b.WriteByte('\r')
-				default:
-					b.WriteByte(after[i])
-				}
-				continue
-			}
-			if after[i] == '"' {
-				break
-			}
-			b.WriteByte(after[i])
-		}
-		return b.String()
+		return decodeMI(after)
 	}
 }
+
+// decodeMI decodes the C string whose opening quote came just before s, up to
+// its closing quote. GDB writes the bytes of a character outside ASCII one by
+// one, some raw and some in octal, and knows \e, so strconv.Unquote does not do.
+func decodeMI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s) && s[i] != '"'; i++ {
+		if s[i] != '\\' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if isOctal(s[i]) {
+			v := s[i] - '0'
+			for n := 1; n < 3 && i+1 < len(s) && isOctal(s[i+1]); n++ {
+				i++
+				v = v<<3 | (s[i] - '0')
+			}
+			b.WriteByte(v)
+			continue
+		}
+		if at := strings.IndexByte("abefnrtv", s[i]); at >= 0 {
+			b.WriteByte("\a\b\x1b\f\n\r\t\v"[at])
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isOctal(c byte) bool { return c >= '0' && c <= '7' }
 
 func isIdentChar(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
 func unquoteMI(s string) string {
-	if u, err := strconv.Unquote(s); err == nil {
-		return u
-	}
-	return strings.Trim(s, `"`)
+	return decodeMI(strings.TrimPrefix(s, `"`))
 }
 
 // miQuote formats s as a C-style double-quoted GDB/MI3 string argument.

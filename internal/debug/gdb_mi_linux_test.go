@@ -1474,9 +1474,9 @@ helper:
 	require.Equal(t, callAddr+2, stop.RIP, "stopped RIP (call helper)") // after two 1-byte NOPs
 	sess := eng.currentSession()
 	sess.bpMu.Lock()
-	remaining := len(sess.tempCallBPs)
+	remaining := len(sess.tempBPs)
 	sess.bpMu.Unlock()
-	require.Equal(t, 0, remaining, "remaining tempCallBPs")
+	require.Equal(t, 0, remaining, "remaining tempBPs")
 	require.NoError(t, eng.Continue(), "Continue")
 	require.Equal(t, 0, waitEvent(t, ch, EventExited, 5*time.Second).ExitCode)
 	waitClosed(t, ch, 5*time.Second)

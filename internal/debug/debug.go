@@ -245,6 +245,7 @@ type StepOutState struct {
 	Method     StepOutMethod
 	Reason     string // explanation when Disabled, or short label ("unwind" / "shadow stack")
 	ReturnAddr uint64 // expected caller return address when enabled
+	entryRSP   uint64 // for StepOutShadow, where the return address is on the stack
 }
 
 // Snapshot is an immutable view of the CPU state captured whenever the target

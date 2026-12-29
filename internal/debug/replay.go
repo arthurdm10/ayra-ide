@@ -40,6 +40,8 @@ var (
 		{"until", "u"}, {"advance", "adv"}, {"jump", "j"}, {"signal", "sig"},
 		{"c", "c"}, {"fg", "fg"}, {"si", "si"}, {"ni", "ni"},
 	}
+	// startCommands start the program again.
+	startCommands = [][2]string{{"run", "r"}, {"start", "start"}}
 	// expressionCommands evaluate an expression.
 	expressionCommands = [][2]string{
 		{"print", "p"}, {"printf", "printf"}, {"inspect", "ins"}, {"call", "cal"},
@@ -409,7 +411,7 @@ func (s *gdbSession) guardStart() error {
 	if err != nil {
 		return fmt.Errorf("guard the start of the recording: %w", err)
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	s.startGuard = extractField(rec.Line, "number")
 	s.bpMu.Unlock()
 	return nil
@@ -418,7 +420,7 @@ func (s *gdbSession) guardStart() error {
 // hideStartGuard replaces the guard's name in the text of a stop at it: the user
 // did not set that breakpoint.
 func (s *gdbSession) hideStartGuard(text string) string {
-	s.bpMu.Lock()
+	s.lockBPs()
 	num := s.startGuard
 	s.bpMu.Unlock()
 	if num == "" {
@@ -429,7 +431,7 @@ func (s *gdbSession) hideStartGuard(text string) string {
 
 // dropStartGuard removes the guard of the last backward run, if it is set.
 func (s *gdbSession) dropStartGuard() {
-	s.bpMu.Lock()
+	s.lockBPs()
 	num := s.startGuard
 	s.startGuard = ""
 	s.bpMu.Unlock()

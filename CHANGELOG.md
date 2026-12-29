@@ -195,6 +195,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Debugging a program with a very large function no longer ends the session at the first stop. An answer from GDB that is too long now fails only the command that asked for it.
+- **Step Out** returns to the caller from a recursive function that GDB cannot unwind, and from a function that has pushed a code address, instead of stopping in a deeper call or running on.
+- **Next** over a long `rep` instruction with `Rec` on stops after it, however long it takes. `Interrupt` ends the wait.
+- **Continue until Call** finds the calls ahead in a function with more than 32 of them, and calls with a prefix, such as the `addr32 call` a linker writes.
+- **Continue until Exit** and `--until-exit` no longer stop when one thread of several ends.
+- **Run to Cursor** and **Step Out** that stop early at another breakpoint no longer leave a breakpoint behind.
+- `Interrupt` works after `run` or `start` typed in the GDB console, and after a resume right behind an edit of a register, a flag or memory.
+- A log that GDB cannot print in a thread other than the first pauses the program there instead of leaving the session running forever.
+- After `delete` in the GDB console, deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
+- The Stack and Memory views no longer show the bytes of a later address where the memory is not mapped.
+- The current line is found in source files with characters such as `É` in their path, and console text with such characters or escape sequences is shown correctly.
+- Constants defined with `equ` or `.set` keep their value in a position-independent program and no longer label code addresses on the stack.
+- A crash through an invalid address in `rsp` or `rbp` is explained as such, not as a misaligned pointer.
+- A backslash in a log message is printed once.
 - **Ctrl-C** in the terminal the IDE was started from, closing that terminal, and `SIGTERM` now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
 - **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.

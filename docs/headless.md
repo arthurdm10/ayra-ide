@@ -147,6 +147,7 @@ The exit status is `1` when a line says `MISSING` or `BROKEN`, and `0` otherwise
 - Under the debugger (`--headless`, `--dump`) stdin is a file, while stdout and stderr are a terminal.
 - `--until-exit` and `--dump` make GDB check every system call, so a program that makes hundreds of thousands of them may need a larger `--timeout`.
 - An exit through `int 0x80` is caught too, but `console` names the call by its 64-bit number (`write` for 32-bit `exit`).
+- In a program with threads, `--until-exit` and `--dump` stop at `exit_group` or at the `exit` of the last thread. `console` also names the `exit` of each thread before it.
 - Stdout and stderr are each capped at 1 MiB; the console keeps the last 400 lines.
 - A memory dump is at most 4096 bytes.
 - Each build in `--grade`, `--size` and `--disasm` may take 10 s, and `objdump` 20 s. `--timeout` does not change these limits.

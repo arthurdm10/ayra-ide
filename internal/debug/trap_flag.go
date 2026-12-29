@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // runPastFlagInsn takes over from the resume command mi when the program is
@@ -119,7 +118,9 @@ func (s *gdbSession) addrAfterFlagInsn(insn DisasmLine) (uint64, bool) {
 
 // runToTemp runs the program to a temporary breakpoint at addr while the
 // breakpoints numbered off are disabled. It returns the stop record without
-// publishing it, or "" when the program ended or still runs. reached is false
+// publishing it, or "" when the program ended or the event worker publishes the
+// stop. It waits as long as the program runs: a recorded repeat can take
+// minutes, and Interrupt ends it. reached is false
 // when something else stopped the program, such as a breakpoint of the user's
 // at addr. After an error the program has not run.
 func (s *gdbSession) runToTemp(addr uint64, off []string) (stop string, reached bool, err error) {
@@ -155,10 +156,6 @@ func (s *gdbSession) runToTemp(addr uint64, off []string) (stop string, reached 
 	select {
 	case stop = <-stopped:
 	case <-s.dead:
-	case <-time.After(commandTimeout):
-		if !s.ownStop.CompareAndSwap(&stopped, nil) {
-			stop = <-stopped
-		}
 	}
 	return stop, extractField(stop, "bkptno") == num, nil
 }

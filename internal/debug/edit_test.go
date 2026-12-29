@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,4 +89,44 @@ func TestFormatWriteMemoryBytes(t *testing.T) {
 	assert.Error(t, err, "expected error for 65-byte slice")
 	_, err = formatWriteMemoryBytes(0x402000, slices.Repeat([]byte{0x55}, 64))
 	assert.NoError(t, err, "unexpected error for 64-byte slice")
+}
+
+// GDB runs the resume between two commands of the refresh that follows the edit.
+func TestContinueDuringEditKeepsRunning(t *testing.T) {
+	c, srv := newTestMIConn(t)
+	s := &gdbSession{
+		conn:           c,
+		events:         make(chan Event, eventBuffer),
+		dead:           make(chan struct{}),
+		prevRegs:       map[string]uint64{},
+		knownInsns:     map[uint64]DisasmLine{},
+		addrBPNums:     map[uint64]string{},
+		lastStop:       `*stopped,reason="end-stepping-range"`,
+		pendingAddrBPs: []uint64{0x401000},
+	}
+	c.setOnRecord(s.handleRecord)
+	eng := &GDBEngine{sess: s}
+	resumed := make(chan error, 1)
+	go func() {
+		for {
+			cmd := srv.readCmd(t)
+			if cmd == "" {
+				return
+			}
+			tok, _, _ := strings.Cut(cmd, "-")
+			switch {
+			case strings.Contains(cmd, "-exec-continue"):
+				srv.send(t, tok+"^running")
+			case strings.Contains(cmd, "-data-disassemble") && strings.Contains(cmd, "0x401000"):
+				go func() { resumed <- eng.Continue() }()
+				time.Sleep(50 * time.Millisecond)
+				srv.send(t, tok+`^error,msg="No function contains specified address."`)
+			default:
+				srv.send(t, tok+"^done")
+			}
+		}
+	}()
+	require.NoError(t, eng.WriteRegister("rax", 1))
+	require.NoError(t, <-resumed)
+	require.True(t, s.running.Load(), "the refresh ended after the program resumed")
 }
