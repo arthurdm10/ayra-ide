@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,13 @@ func (e *stubDebugEngine) EvalAddress(string) (uint64, error) {
 		return 0, errors.New(`No symbol "nosuch" in current context.`)
 	}
 	return e.evalAddr.Load(), nil
+}
+func (e *stubDebugEngine) CheckExpr(expr string) error {
+	if strings.Contains(expr, "f()") {
+		return debug.ErrMayCall
+	}
+	_, err := e.EvalAddress(expr)
+	return err
 }
 func (e *stubDebugEngine) SetBreakpoints([]debug.Breakpoint) error { return nil }
 func (e *stubDebugEngine) BreakpointsAt(uint64) []debug.Breakpoint { return nil }

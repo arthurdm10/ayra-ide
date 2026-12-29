@@ -388,7 +388,7 @@ func (c *Controller) OpenFile(relPath string) error {
 		return errControllerClosed
 	}
 	prevActive := c.ws.ActiveID()
-	doc, err := c.ws.OpenFile(relPath)
+	doc, err := c.openTabLocked(relPath)
 	if err != nil {
 		c.mu.Unlock()
 		return err
@@ -451,7 +451,7 @@ func (c *Controller) closeTab(id string, force bool) bool {
 		return false
 	}
 	prevActive := c.ws.ActiveID()
-	if !c.ws.CloseTab(id) {
+	if !c.closeTabLocked(id) {
 		c.mu.Unlock()
 		return false
 	}
@@ -588,12 +588,18 @@ func (c *Controller) CreateFile(relPath, templateID string) error {
 		c.mu.Unlock()
 		return errControllerClosed
 	}
+	before := c.ws.Tabs()
 	doc, err := c.ws.CreateFile(relPath, content)
 	if err != nil {
 		c.mu.Unlock()
 		return err
 	}
-	c.setDiskCacheOnCreateLocked(doc, content)
+	if i := slices.IndexFunc(before, func(d workspace.Document) bool { return d.ID == doc.ID }); i >= 0 {
+		c.linesReloadedLocked(doc.ID, before[i].Content, content)
+	} else {
+		c.linesReopenedLocked(doc)
+	}
+	c.setDiskCacheLocked(doc, content)
 	c.treeGen++
 	c.docVersion++
 	c.mu.Unlock()
@@ -618,9 +624,15 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 		delete(c.removedBPs, oldID)
 		c.removedBPs[newID] = removed
 	}
+	delete(c.builtLines, newID) // of the file that was replaced, if any
 	if lines, ok := c.builtLines[oldID]; ok {
 		delete(c.builtLines, oldID)
 		c.builtLines[newID] = lines
+	}
+	delete(c.closedTexts, newID)
+	if text, ok := c.closedTexts[oldID]; ok {
+		delete(c.closedTexts, oldID)
+		c.closedTexts[newID] = text
 	}
 	if c.debugBuiltID == oldID {
 		c.debugBuiltID = newID
@@ -929,11 +941,16 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	clear(c.removedBPs)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
 	c.builtLines = nil
+	clear(c.closedTexts)
 	c.trace = TraceState{}
+	c.listing = nil
 	c.diags = nil
 	c.diagCursor = -1
 	c.diagVersion++
 	c.tests = nil
+	if c.testCancel != nil {
+		c.testCancel() // the results would count for the new workspace
+	}
 	if scan.Project.Assembler != "" {
 		if idx := slices.Index(c.assemblerList, toolchain.Kind(scan.Project.Assembler)); idx >= 0 {
 			c.assemblerIdx = idx

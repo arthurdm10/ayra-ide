@@ -19,7 +19,8 @@ const maxListingBytes = 16 << 20
 // builtListing is the machine code of the last successful build. text is the
 // source the assembler read. Snapshot offers the bytes of the lines whose text
 // is unchanged since, at their new line numbers: they are the last build's, even
-// where an edit elsewhere would now assemble them differently.
+// where an edit elsewhere would now assemble them differently. text and those of
+// included have the line breaks of the editor.
 type builtListing struct {
 	docID         string
 	text          string
@@ -67,8 +68,8 @@ func (l *builtListing) linesOf(id, content string) map[int][]byte {
 		}
 	}
 	var edits lineEdits
-	if content != text {
-		edits = changedLines(text, content)
+	if shown := editorText(content); shown != text {
+		edits = changedLines(text, shown)
 	}
 	switch {
 	case len(edits) == 0:
@@ -105,7 +106,7 @@ func (l *builtListing) old(shown string, tabs []workspace.Document) bool {
 			if l.seen == nil {
 				l.seen = map[string]seenText{}
 			}
-			s = seenText{content: tab.Content, old: tab.Content != text}
+			s = seenText{content: tab.Content, old: editorText(tab.Content) != text}
 			l.seen[tab.ID] = s
 		}
 		old = old || s.old && (tab.ID == shown || tab.ID == l.docID || !tab.Dirty)
@@ -188,7 +189,10 @@ func loadListing(plan buildPlan, br *toolchain.BuildResult) *builtListing {
 	if len(lines) == 0 {
 		return nil
 	}
-	return &builtListing{docID: plan.DocID, text: text, lines: lines[plan.DocID], included: included, includedLines: lines}
+	for i := range included {
+		included[i].Text = editorText(included[i].Text)
+	}
+	return &builtListing{docID: plan.DocID, text: editorText(text), lines: lines[plan.DocID], included: included, includedLines: lines}
 }
 
 // readIncludes returns the files that src, the text plan was built from,

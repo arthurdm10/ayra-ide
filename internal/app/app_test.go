@@ -311,6 +311,11 @@ func (e *fakeDebugEngine) EvalAddress(expr string) (uint64, error) {
 	return 0, nil
 }
 
+func (e *fakeDebugEngine) CheckExpr(expr string) error {
+	_, err := e.EvalAddress(expr)
+	return err
+}
+
 func (e *fakeDebugEngine) SetBreakpoints(bps []debug.Breakpoint) error {
 	e.mu.Lock()
 	e.bpSets = append(e.bpSets, slices.Clone(bps))

@@ -399,3 +399,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done (Milestone 11):** the IDE reads `AYRA_AI_API_KEY` once and unsets it, so no program it starts inherits it.
 - **Ceilings:** on Linux, unsetting a variable does not change `/proc/<pid>/environ`, which a program of the same user can probably read. That includes the program being debugged.
 - **Upgrade path:** read the key from the desktop's secret service or a file only the user can read.
+
+## Expressions other than breakpoint drafts can call functions
+
+- **Where:** `forbiddenIn` in `internal/app/annotations.go`, `EvalAddress` in `internal/debug/gdb_mi.go`.
+- **What was done:** assignments, `++` and `--` are refused by reading the text, which cannot tell a call from a cast or a GDB function such as `$_streq`. Only the check of a breakpoint draft while it is typed (`CheckExpr`) has GDB refuse calls.
+- **Ceilings:** `ASSERT` and `LOG` comments, trace conditions and Memory view addresses can call a function of the program each time they are evaluated, and so change it. With a GDB that lacks `may-call-functions`, a draft with a parenthesis or a string is not checked while it is typed.
+- **Upgrade path:** evaluate the Memory view addresses with `may-call-functions` off as `CheckExpr` does. For what GDB evaluates at a breakpoint the setting has to be off for the session, which also stops `call` in the GDB console.

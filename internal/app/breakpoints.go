@@ -31,6 +31,9 @@ type BreakpointCheck struct {
 	Seq  uint64 // CheckBreakpointLive call this answers
 	Err  string // "" when the draft is valid
 	Live bool   // true when evaluated against the stopped target
+	// MayCall means that, with no error found, an expression was not evaluated
+	// because it may call a function of the program. The draft can be saved.
+	MayCall bool
 }
 
 // ToggleBreakpoint toggles a breakpoint on 0-based editor line line0 of open
@@ -99,14 +102,34 @@ func (c *Controller) BreakpointAt(id string, line0 int) (BreakpointOptions, bool
 	return opts, ok
 }
 
+// validate says why the options are not usable, or returns nil. The condition and
+// the log expressions run at every hit, and in CheckBreakpointLive while they are
+// typed, so they must not assign (see forbiddenIn). They may call functions, which
+// the live check leaves out.
+func (o BreakpointOptions) validate() error {
+	if err := debug.ValidateBreakpoint(o.debugBreakpoint()); err != nil {
+		return err
+	}
+	if why := forbiddenIn(o.Condition); why != "" {
+		return errors.New("the condition " + why)
+	}
+	_, args, _ := debug.CompileLogMessage(o.LogMessage) // checked above
+	for _, arg := range args {
+		if why := forbiddenIn(arg); why != "" {
+			return errors.New("the log message " + why)
+		}
+	}
+	return nil
+}
+
 // SetBreakpointOptions stores opts on 0-based line line0 of open tab id,
 // creating the breakpoint when the line has none. Invalid options (see
-// debug.ValidateBreakpoint) change nothing and return the reason.
+// validate) change nothing and return the reason.
 func (c *Controller) SetBreakpointOptions(id string, line0 int, opts BreakpointOptions) error {
 	if line0 < 0 {
 		return errors.New("no such line")
 	}
-	if err := debug.ValidateBreakpoint(opts.debugBreakpoint()); err != nil {
+	if err := opts.validate(); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -149,13 +172,14 @@ func (c *Controller) ToggleBreakpointEnabled(id string, line0 int) {
 // that the next BreakpointCheck in the snapshot carries. The static check runs
 // at once. While the program is stopped, the condition and every log
 // expression are also evaluated by the debugger in the background, so a typo
-// shows before the breakpoint is saved. A newer call supersedes an older one.
+// shows before the breakpoint is saved; functions of the program are not called
+// for that (see BreakpointCheck.MayCall). A newer call supersedes an older one.
 func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
 	c.mu.Lock()
 	c.breakCheckSeq++
 	seq := c.breakCheckSeq
 	c.breakCheck = BreakpointCheck{Seq: seq}
-	err := debug.ValidateBreakpoint(opts.debugBreakpoint())
+	err := opts.validate()
 	if err != nil {
 		c.breakCheck.Err = err.Error()
 	}
@@ -180,10 +204,13 @@ func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
 // finishLiveCheck evaluates exprs against the stopped target and publishes the
 // first failure, unless a newer check or session replaced this one.
 func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []string) {
-	var msg string
+	check := BreakpointCheck{Seq: seq, Live: true}
 	for _, e := range exprs {
-		if _, err := dbg.EvalAddress(e); err != nil {
-			msg = err.Error()
+		err := dbg.CheckExpr(e)
+		if errors.Is(err, debug.ErrMayCall) {
+			check.MayCall = true
+		} else if err != nil {
+			check.Err = err.Error()
 			break
 		}
 	}
@@ -192,7 +219,7 @@ func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []
 		c.mu.Unlock()
 		return
 	}
-	c.breakCheck = BreakpointCheck{Seq: seq, Err: msg, Live: true}
+	c.breakCheck = check
 	c.mu.Unlock()
 	c.notify()
 }

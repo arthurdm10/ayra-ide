@@ -206,6 +206,8 @@ func (d *BreakpointDialog) statusLine(verr error, chk app.BreakpointCheck) (stri
 		return "Checked when the debugger next stops", statusNote
 	case chk.Err != "":
 		return chk.Err, statusError
+	case chk.MayCall:
+		return "Not checked here: it may call a function of the program", statusNote
 	}
 	return "Evaluates at the current stop", statusOK
 }

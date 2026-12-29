@@ -243,7 +243,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 		doc, open := c.ws.DocumentByID(id)
 		if !open {
 			var err error
-			if doc, err = c.ws.OpenFile(id); err != nil {
+			if doc, err = c.openTabLocked(id); err != nil {
 				logs = append(logs, fmt.Sprintf("[include] the include lines of %s were not updated: %v", id, err))
 				continue
 			}
@@ -251,7 +251,7 @@ func (c *Controller) followIncludes(s includeSnapshot, oldRel, newRel string) {
 		text, n := lang.RewriteIncludes(id, doc.Content, s.assembler, edits[id])
 		if n == 0 {
 			if !open {
-				c.ws.CloseTab(id)
+				c.closeTabLocked(id)
 			}
 			continue
 		}
