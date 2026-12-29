@@ -42,6 +42,7 @@ func (s *frameSession) hit(writer string) (Snapshot, GuardHit) {
 	require.NotNil(s.t, snap.GuardHit, "%s at line %d: %+v %s", snap.StopReason, snap.Line, snap.Frames, snap.FramesReason)
 	assert.Equal(s.t, "watchpoint-trigger", snap.StopReason)
 	assert.Empty(s.t, snap.GuardsReleased)
+	assert.False(s.t, snap.GuardHit.Unproven)
 	assert.Equal(s.t, s.line(writer).Line, snap.GuardHit.Line)
 	assert.Equal(s.t, s.path, snap.GuardHit.File)
 	return snap, *snap.GuardHit
@@ -325,10 +326,50 @@ func TestGDBGuardKeptWithoutFrames(t *testing.T) {
 		assert.Empty(t, snap.GuardsReleased)
 		snap = stepWait(t, s.ch, s.eng.Continue)
 		require.Equal(t, "watchpoint-trigger", snap.StopReason)
-		assert.Nil(t, snap.GuardHit, "f is not known to run")
+		require.NotNil(t, snap.GuardHit)
+		assert.True(t, snap.GuardHit.Unproven)
+		assert.Equal(t, s.line("return").Line, snap.GuardHit.Line)
 		assert.Empty(t, snap.GuardsReleased)
 		require.Len(t, s.eng.Watchpoints(), 1)
 		assert.Equal(t, g, s.eng.Watchpoints()[0].Spec.Guard)
+	})
+}
+
+// Code ahead of every symbol has no frames, like that of a library.
+func TestGDBGuardUnproven(t *testing.T) {
+	eachAssembler(t, `
+    mov [rdi], rax
+    ret
+_start:
+    call f
+`+framesExit+`f:
+    sub rsp, 16
+    nop             # before
+    lea rdi, [rsp+16]
+    mov rax, 0x4141414141414141
+    call _start-4
+    nop             # after
+    add rsp, 16
+    ret
+`, func(t *testing.T, s *frameSession) {
+		before, g := s.guardAt("before", "")
+		ret := before.Frames[0].ReturnAddr
+		snap := stepWait(t, s.ch, s.eng.Continue)
+		require.Equal(t, "watchpoint-trigger", snap.StopReason)
+		require.Equal(t, reasonNoSyms, snap.FramesReason)
+		assert.Empty(t, snap.GuardsReleased)
+		require.NotNil(t, snap.GuardHit)
+		hit := *snap.GuardHit
+		assert.Equal(t, GuardHit{
+			Guard: g, Unproven: true, Insn: hit.Insn, File: hit.File, Line: hit.Line,
+			Old: ret, OldText: "_start+0x5", New: framesDamage,
+		}, hit)
+
+		snap = s.to("after")
+		require.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+		assert.True(t, snap.Frames[0].Overwritten)
+		assert.Equal(t, ret, snap.Frames[0].ReturnAddr)
+		assert.Equal(t, uint64(framesDamage), snap.Frames[0].Found)
 	})
 }
 

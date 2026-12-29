@@ -97,6 +97,10 @@ func (s *gdbSession) unwind(ctx context.Context, snap *Snapshot, preserveDelta b
 	if preserveDelta || snap.FramesReason == reasonTime { // the older frames still tell damage
 		return
 	}
+	if len(snap.Frames) == 0 { // as in a library; the calls below rsp have returned
+		f.last = slices.DeleteFunc(f.last, func(fr CallFrame) bool { return fr.ReturnSlot < snap.RSP })
+		return
+	}
 	last := slices.Clone(snap.Frames)
 	for i, fr := range last {
 		if fr.Overwritten { // its slots are likely damaged too

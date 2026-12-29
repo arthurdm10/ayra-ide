@@ -304,8 +304,9 @@ type Snapshot struct {
 	// particular order, whether or not their condition held.
 	BreakpointsHere []Breakpoint
 	// GuardHit is the write to a guarded stack slot that caused this stop, the
-	// first if there were several. It is nil when the guarded function is not known
-	// to be running, though StopReason is then "watchpoint-trigger" all the same.
+	// first if there were several; see its Unproven. It is nil when the slot is known
+	// to be in use for something else, though StopReason is then "watchpoint-trigger"
+	// all the same.
 	GuardHit *GuardHit
 	// GuardsReleased are the guards removed at this stop because their function is
 	// not running any more or, going backward, not yet.

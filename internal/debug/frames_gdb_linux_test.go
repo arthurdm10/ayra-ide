@@ -487,6 +487,41 @@ func TestGDBFramesKeptWhenOutOfTime(t *testing.T) {
 	})
 }
 
+// The frames kept over a stop without any must not turn a new call into damage.
+func TestGDBFramesNewCallAfterNoFrames(t *testing.T) {
+	eachAssembler(t, `
+    nop             # outside
+    ret
+_start:
+    call f
+    call f
+    jmp _start-2
+f:
+    push rbx
+    nop             # f
+    call _start-2
+    pop rbx
+    ret
+`, func(t *testing.T, s *frameSession) {
+		first := s.to("f")
+		require.Equal(t, []string{"f", "_start"}, frameNames(first.Frames), first.FramesReason)
+		require.Equal(t, reasonNoSyms, s.to("outside").FramesReason)
+		snap := s.to("f")
+		require.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+		noneOverwritten(t, snap.Frames)
+		assert.Equal(t, first.Frames[0].ReturnSlot, snap.Frames[0].ReturnSlot)
+		assert.NotEqual(t, first.Frames[0].ReturnAddr, snap.Frames[0].ReturnAddr)
+
+		sess := s.eng.currentSession()
+		for _, kept := range [][]string{{"f", "_start"}, {"_start"}} { // called by f, then after it returned
+			require.Empty(t, s.to("outside").Frames)
+			sess.gatherMu.Lock()
+			assert.Equal(t, kept, frameNames(sess.frames.last))
+			sess.gatherMu.Unlock()
+		}
+	})
+}
+
 // record goto can lead to an earlier pass of the same instruction.
 func TestGDBFramesForgottenOnRecordGoto(t *testing.T) {
 	eachAssembler(t, `_start:

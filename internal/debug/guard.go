@@ -17,16 +17,20 @@ type StackGuard struct {
 	Func, What              string // "copy", "return address" or "saved rbx"
 }
 
-// GuardHit is one write to a guarded slot, made while the guarded function was
-// certainly running. Old is the value before the write and New the one after it,
-// whichever way the program runs.
+// GuardHit is one write to a guarded slot. Old is the value before the write and
+// New the one after it, whichever way the program runs.
 type GuardHit struct {
 	Guard StackGuard
-	Insn  string // the instruction that wrote, "" if not certain
-	File  string // where Insn is; "" and 0 without it or without source
-	Line  int
-	Old   uint64
-	New   uint64
+	// Unproven is set when the call frames do not tell whether the guarded call is
+	// still running, as in code without symbols. The function may have returned and
+	// the slot may be in use for something else, so do not claim then that its
+	// return address or saved register was overwritten.
+	Unproven bool
+	Insn     string // the instruction that wrote, "" if not certain
+	File     string // where Insn is; "" and 0 without it or without source
+	Line     int
+	Old      uint64
+	New      uint64
 	// OldText is Old as "main+0x12", "" if not an address in the program.
 	OldText string
 }
@@ -117,8 +121,8 @@ func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish b
 			snap.GuardsReleased = append(snap.GuardsReleased, g)
 			return true
 		}
-		if hit && f != nil && snap.GuardHit == nil {
-			snap.GuardHit = s.guardHit(ctx, snap, g, *f, change, backward)
+		if hit && snap.GuardHit == nil {
+			snap.GuardHit = s.guardHit(ctx, snap, g, f, change, backward)
 		}
 		return false
 	})
@@ -139,22 +143,27 @@ func (s *gdbSession) framesWith(ctx context.Context, snap *Snapshot, slot, value
 	return frames
 }
 
-// guardHit describes a change of the slot that g guards in the running call f. It
-// returns nil when the slot is no longer known to hold the register saved there.
-func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard, f CallFrame, change watchChange, backward bool) *GuardHit {
+// guardHit describes a change of the slot that g guards. f is the frame of the
+// guarded call, nil if it was not found. It returns nil when the code of f shows
+// that the slot no longer holds the register saved there.
+func (s *gdbSession) guardHit(ctx context.Context, snap *Snapshot, g StackGuard, f *CallFrame, change watchChange, backward bool) *GuardHit {
 	insn := s.writerAt(ctx, snap, backward)
-	if g.Slot != g.ReturnSlot {
+	unproven := f == nil
+	if f != nil && g.Slot != g.ReturnSlot {
 		at := f.RIP
 		if at == snap.RIP && insn.Address != 0 {
 			at = insn.Address // the write itself can end what the code says of the slot
 		}
-		pushes := s.frames.effects[g.Entry].Points[at].Pushes
-		if !slices.ContainsFunc(pushes, func(p slotPush) bool { return p.Saved && g.ReturnSlot+uint64(p.Off) == g.Slot }) {
-			return nil
+		p := s.frames.effects[g.Entry].Points[at] // rsp is unknown in the zero point too
+		if !slices.ContainsFunc(p.Pushes, func(p slotPush) bool { return p.Saved && g.ReturnSlot+uint64(p.Off) == g.Slot }) {
+			if p.RSPKnown {
+				return nil
+			}
+			unproven = true
 		}
 	}
 	return &GuardHit{
-		Guard: g, Insn: insn.Text, File: insn.File, Line: insn.Line,
+		Guard: g, Unproven: unproven, Insn: insn.Text, File: insn.File, Line: insn.Line,
 		Old: change.old, New: change.new, OldText: s.syms.resolve(change.old),
 	}
 }
