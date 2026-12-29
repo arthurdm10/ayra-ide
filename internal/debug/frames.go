@@ -58,6 +58,7 @@ type CallFrame struct {
 	Low         uint64 // address of its first slot
 	ReturnSlot  uint64 // address of the return address, or of argc if Outermost
 	ReturnAddr  uint64 // the original one if Overwritten; 0 if Outermost
+	ReturnSym   string // nearest symbol of ReturnAddr, such as "main+0x12"; "" if none
 	Outermost   bool   // the program's entry point, which nothing called
 	Overwritten bool   // the return address was replaced since it was last proven
 	Found       uint64 // the value now in ReturnSlot

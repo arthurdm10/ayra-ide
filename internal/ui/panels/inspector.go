@@ -175,7 +175,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										case inspectorTabTrace:
 											return s.layoutTrace(gtx, snap)
 										default:
-											return s.layoutStack(gtx, dbg.Stack, snap.ZebraRows)
+											return s.layoutStack(gtx, &dbg, snap.ZebraRows)
 										}
 									}),
 								)
@@ -306,7 +306,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	if anyFocused(gtx, s.stackValRows) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+	if anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
 		return true
 	}
 	for _, lanes := range s.simdLaneBtns {
@@ -1360,79 +1360,6 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 						)
 					}
 					return row
-				})
-			},
-		)
-	})
-}
-
-func (s *Shell) layoutStack(gtx layout.Context, slots []debug.StackSlot, zebra bool) layout.Dimensions {
-	p := s.th.Palette
-	if len(slots) == 0 {
-		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := s.th.Label(config.SectionStack, font.Normal, "Start Debug to inspect live stack frames.")
-			l.Color = p.TextMuted
-			return l.Layout(gtx)
-		})
-	}
-	for len(s.stackValRows) < len(slots) {
-		s.stackValRows = append(s.stackValRows, widget.Clickable{})
-	}
-
-	return material.List(s.th.Material, &s.stackList).Layout(gtx, len(slots), func(gtx layout.Context, i int) layout.Dimensions {
-		slot := slots[i]
-		bg := p.PanelBg
-		if zebra && i%2 == 1 {
-			bg = p.HeaderBg
-		}
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				return fillMinRect(gtx, bg)
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx = fullWidth(gtx)
-				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := s.th.Label(config.SectionStack, font.Normal, fmt.Sprintf("[rsp+0x%02x]  ", slot.Offset))
-							if i == 0 {
-								l.Color = p.Accent
-							} else {
-								l.Color = p.LineNum
-							}
-							return l.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.stackValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := s.th.Label(config.SectionStack, font.Normal, fmt.Sprintf("0x%016X", slot.Value))
-								if i == 0 {
-									l.Color = p.Accent
-								} else {
-									l.Color = p.Text
-								}
-								return l.Layout(gtx)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if slot.Symbol == "" {
-								return layout.Dimensions{}
-							}
-							l := s.th.Label(config.SectionStack, font.Normal, "  <"+slot.Symbol+">")
-							l.Color = p.Label
-							l.MaxLines = 1
-							return l.Layout(gtx)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							txt := slot.TelescopeText()
-							if txt == "" {
-								return layout.Dimensions{}
-							}
-							l := s.th.Label(config.SectionStack, font.Normal, txt)
-							l.Color = s.pointerClassColor(slot.Class)
-							l.MaxLines = 1
-							return l.Layout(gtx)
-						}),
-					)
 				})
 			},
 		)

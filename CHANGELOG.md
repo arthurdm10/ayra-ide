@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
 - **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
 - **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
 - Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.

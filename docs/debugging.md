@@ -16,6 +16,42 @@ While your source is debugged, the **Disasm** tab shows the instructions around 
 
 The **Memory** tab marks what changed since the previous stop: a `*` after the address of the row, and the changed bytes in bold in the color of changed registers. With `2B`, `4B` or `8B` grouping, one changed byte marks its whole group. Bytes that a register points into keep their highlight, so there only the `*` shows the change. Bytes are compared by address, so the marks stay right while the view follows `rsp`. The 64 bytes below the view are remembered too, so what a `push` or `call` writes is marked. Bytes farther from the previous view are not. Where a row has no room for both, the name of the register that points into it takes the place of its ASCII text.
 
+## Stack frames
+
+At each stop, the **Stack** tab groups the values on the stack by function call and says what each one is. It reads this from the code and checks it against memory, so it works after Continue and Run to Cursor too, and in the stop history.
+
+Each call starts with the name of its function and `current` for the one that is running or `caller` for one that waits for it to return. `← rsp` and `← rbp` mark the slots those registers point at. Click a value to open that address in the **Memory** tab.
+
+| Label | Meaning |
+|---|---|
+| `local` | Space the function made for itself. |
+| `saved rbx` | The caller's `rbx`. The function pushed it and restores it before it returns. |
+| `pushed rdi` | A register pushed for another reason, such as a value to keep during a call. |
+| `returns to main+0x12` | The return address: where `ret` will go, 0x12 bytes after `main`. |
+| `argc` | The number of program arguments. The program starts with it at the top of the stack. |
+| `unknown` | The code does not say what the slot holds. |
+| `saved rbx, changed since the last stop` | The saved value is no longer the same. |
+| `✕ OVERWRITTEN, was main+0x12 at the last stop` | Something wrote over the return address, so `ret` will go to the wrong place. |
+
+Slots above the first call have no label. `called through a pointer` stands in place of a name when the program called an address in a register or in memory, and the function there cannot be named. `… 480 bytes not shown` stands for the middle of a large frame; its return address is always shown.
+
+### When labels are missing or wrong
+
+A line such as `Frames: no symbols for this code` says why there are no labels, or no more of them. The values below it are still right. This happens:
+
+- in code without symbols: libc, and programs that were stripped;
+- in a `switch` case that is reached through a jump table;
+- in `_start` after `and rsp, -16`, unless `rbp` holds the old `rsp`;
+- when two functions could explain the stop;
+- when there are more than 16 calls, or working them out takes too long.
+
+Some damage goes unnoticed, and some changes are not damage:
+
+- An overwritten return address is found only at the next stop, by comparing it with the stop before. Step to find the instruction that did it. If the damage was done before the first stop in the function, there is nothing to compare with.
+- It is not reported when the new value is also a possible return address: one that follows a call to the same function, or a call through a pointer. When it follows a call to another function, it is reported only if that function has a symbol and its code could be followed completely.
+- `changed since the last stop` can also mean that the function returned and was called again.
+- A function called through a pointer gets its name only if the program's file holds its address and no other function fits.
+
 ## Inspecting and editing a paused program
 
 Keys and command names are in [Keyboard Shortcuts](shortcuts.md).

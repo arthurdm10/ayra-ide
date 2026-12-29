@@ -1,0 +1,333 @@
+package panels
+
+import (
+	"fmt"
+	"image"
+	"slices"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+
+	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/ui/components"
+)
+
+type stackRowKind uint8
+
+const (
+	rowSlot   stackRowKind = iota
+	rowHeader              // starts a frame
+	rowGap                 // stands for the bytes left out
+	rowNote                // says why there are no more frames
+)
+
+// stackRow is a row of the Stack tab, with its text ready to draw.
+type stackRow struct {
+	kind   stackRowKind
+	text   string // header, gap or note text; "[rsp+0x18]  " for a slot
+	hex    string // value as the row shows it
+	label  string // what the slot holds; "current" or "caller" for a header
+	mark   string // the registers that point at the slot
+	role   string // label and mark
+	symbol string
+	chain  string // where the value points
+	addr   uint64
+	value  uint64
+	danger bool // drawn with an icon and in the danger color
+	frame  int // index in Snapshot.Frames, -1 without one
+	slot   int // index in Snapshot.Stack, -1 when beyond it
+	nth    int // among the slot rows; picks the Clickable and the stripe
+}
+
+// stackView keeps the rows of the Stack tab from one frame to the next. Every
+// snapshot copies the stack, so it is compared by value.
+type stackView struct {
+	of     debug.Snapshot // the parts that the rows were built from
+	rows   []stackRow
+	clicks []widget.Clickable // one for each slot row
+}
+
+func (v *stackView) update(d *debug.Snapshot) {
+	if sameStack(&v.of, d) {
+		return
+	}
+	v.of = debug.Snapshot{RSP: d.RSP, RBP: d.RBP, Stack: d.Stack, Frames: d.Frames, FramesReason: d.FramesReason}
+	v.rows = buildStackRows(d)
+	for len(v.clicks) < len(v.rows) {
+		v.clicks = append(v.clicks, widget.Clickable{})
+	}
+}
+
+func sameStack(a, b *debug.Snapshot) bool {
+	return a.RSP == b.RSP && a.RBP == b.RBP && a.FramesReason == b.FramesReason &&
+		slices.EqualFunc(a.Stack, b.Stack, func(x, y debug.StackSlot) bool {
+			return x.Address == y.Address && x.Value == y.Value && x.Symbol == y.Symbol &&
+				x.Class == y.Class && slices.Equal(x.Chain, y.Chain)
+		}) &&
+		slices.EqualFunc(a.Frames, b.Frames, func(x, y debug.CallFrame) bool {
+			return x.Func == y.Func && x.Low == y.Low && x.ReturnSlot == y.ReturnSlot &&
+				x.ReturnAddr == y.ReturnAddr && x.ReturnSym == y.ReturnSym && x.Found == y.Found &&
+				x.Outermost == y.Outermost && x.Overwritten == y.Overwritten && slices.Equal(x.Slots, y.Slots)
+		})
+}
+
+// buildStackRows lists the slots of each frame under a header, then the other
+// slots read. A return address has a row even when it is beyond those.
+func buildStackRows(d *debug.Snapshot) []stackRow {
+	if len(d.Stack) == 0 {
+		return nil
+	}
+	rows := make([]stackRow, 0, len(d.Stack)+3*len(d.Frames)+1)
+	base := d.Stack[0].Address
+	end := base + 8*uint64(len(d.Stack))
+	next := base // the first address without a row
+	nth := 0
+	addSlot := func(frame int, l debug.SlotLabel) {
+		if l.Addr > next {
+			rows = append(rows, stackRow{kind: rowGap, text: fmt.Sprintf("… %d bytes not shown", l.Addr-next), frame: frame, slot: -1})
+		}
+		next = l.Addr + 8
+		r := stackRow{
+			text: fmt.Sprintf("[rsp+0x%02x]  ", l.Addr-base), hex: fmt.Sprintf("0x%016X", l.Value),
+			addr: l.Addr, value: l.Value, frame: frame, slot: -1, nth: nth,
+		}
+		nth++
+		if frame >= 0 {
+			r.label, r.danger = slotText(&d.Frames[frame], l)
+		}
+		if len(d.Frames) > 0 {
+			r.mark = registerMark(d, l.Addr)
+		}
+		r.role = strings.TrimSpace(r.label + "  " + r.mark)
+		if off := l.Addr - base; off%8 == 0 && l.Addr < end {
+			r.slot = int(off / 8)
+			// The label of a return address says all that these would.
+			if s := d.Stack[r.slot]; l.Kind != debug.SlotReturn || r.danger {
+				r.chain = s.TelescopeText()
+				if s.Symbol != "" {
+					r.symbol = "  <" + s.Symbol + ">"
+				}
+			}
+		}
+		rows = append(rows, r)
+	}
+
+	for i := range d.Frames {
+		f := &d.Frames[i]
+		header := stackRow{kind: rowHeader, text: f.Func, label: "caller", frame: i, slot: -1}
+		if f.Func == "" {
+			header.text = "called through a pointer"
+		}
+		if i == 0 {
+			header.label = "current"
+		}
+		rows = append(rows, header)
+		for _, l := range f.Slots {
+			if l.Addr < end || l.Addr == f.ReturnSlot {
+				addSlot(i, l)
+			}
+		}
+		if !f.Outermost && f.ReturnSlot >= next {
+			addSlot(i, debug.SlotLabel{Addr: f.ReturnSlot, Value: f.Found, Kind: debug.SlotReturn})
+		}
+	}
+	if d.FramesReason != "" {
+		rows = append(rows, stackRow{kind: rowNote, text: "Frames: " + d.FramesReason, frame: -1, slot: -1})
+	}
+	for _, s := range d.Stack {
+		if s.Address >= next {
+			addSlot(-1, debug.SlotLabel{Addr: s.Address, Value: s.Value})
+		}
+	}
+	return rows
+}
+
+// slotText is the label of a slot of f, and whether it reports damage.
+func slotText(f *debug.CallFrame, l debug.SlotLabel) (label string, danger bool) {
+	switch l.Kind {
+	case debug.SlotLocal:
+		return "local", false
+	case debug.SlotSaved:
+		if l.Changed {
+			return "saved " + l.Reg + ", changed since the last stop", false
+		}
+		return "saved " + l.Reg, false
+	case debug.SlotPushed:
+		return "pushed " + l.Reg, false
+	case debug.SlotArgc:
+		return "argc", false
+	case debug.SlotReturn:
+		to := f.ReturnSym
+		if to == "" {
+			to = fmt.Sprintf("0x%x", f.ReturnAddr)
+		}
+		if f.Overwritten {
+			return "OVERWRITTEN, was " + to + " at the last stop", true
+		}
+		return "returns to " + to, false
+	default:
+		return "unknown", false
+	}
+}
+
+func registerMark(d *debug.Snapshot, addr uint64) string {
+	var regs []string
+	if addr == d.RSP {
+		regs = append(regs, "rsp")
+	}
+	if addr == d.RBP {
+		regs = append(regs, "rbp")
+	}
+	if len(regs) == 0 {
+		return ""
+	}
+	return "← " + strings.Join(regs, ", ")
+}
+
+func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, zebra bool) layout.Dimensions {
+	p := s.th.Palette
+	s.stack.update(d)
+	rows := s.stack.rows
+	if len(rows) == 0 {
+		return layout.Inset{Top: unit.Dp(8), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionStack, font.Normal, "Start Debug to inspect live stack frames.")
+			l.Color = p.TextMuted
+			return l.Layout(gtx)
+		})
+	}
+
+	return material.List(s.th.Material, &s.stackList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		row := &rows[i]
+		bg := p.PanelBg
+		if zebra && row.kind == rowSlot && row.nth%2 == 1 {
+			bg = p.HeaderBg
+		}
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				return fillMinRect(gtx, bg)
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx = fullWidth(gtx)
+				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					switch row.kind {
+					case rowSlot:
+						return s.layoutStackSlot(gtx, row)
+					case rowHeader:
+						return s.layoutStackHeader(gtx, row)
+					default:
+						l := s.th.Label(config.SectionStack, font.Normal, row.text)
+						l.Color = p.TextMuted
+						return l.Layout(gtx)
+					}
+				})
+			},
+		)
+	})
+}
+
+func (s *Shell) layoutStackHeader(gtx layout.Context, row *stackRow) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionStack, font.Bold, row.text)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionStack, font.Normal, row.label)
+			l.Color = s.th.Palette.TextMuted
+			return l.Layout(gtx)
+		}),
+	)
+}
+
+func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimensions {
+	p := s.th.Palette
+	offset, text := p.LineNum, p.Text
+	switch {
+	case row.danger:
+		text = p.Danger
+	case row.nth == 0:
+		offset, text = p.Accent, p.Accent
+	}
+	role := func(gtx layout.Context) layout.Dimensions {
+		if row.role == "" {
+			return layout.Dimensions{}
+		}
+		return layout.Inset{Left: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if row.danger {
+				return components.IconLabel(gtx, s.th, config.SectionStack, font.Normal, components.IconClose, row.role, text)
+			}
+			l := s.th.Label(config.SectionStack, font.Normal, row.role)
+			l.Color = text
+			return l.Layout(gtx)
+		})
+	}
+
+	m := op.Record(gtx.Ops)
+	part := gtx
+	part.Constraints.Min = image.Point{}
+	value := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(part,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := s.th.Label(config.SectionStack, font.Normal, row.text)
+			l.Color = offset
+			return l.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.stack.clicks[row.nth].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				l := s.th.Label(config.SectionStack, font.Normal, row.hex)
+				l.Color = text
+				return l.Layout(gtx)
+			})
+		}),
+	)
+	drawValue := m.Stop()
+	// A label needs room for its longest word, about a third of the value's width.
+	beside := gtx.Constraints.Max.X-value.Size.X >= value.Size.X/3
+
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(layout.Context) layout.Dimensions {
+					drawValue.Add(gtx.Ops)
+					return value
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !beside {
+						return layout.Dimensions{}
+					}
+					return role(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if row.symbol == "" {
+						return layout.Dimensions{}
+					}
+					l := s.th.Label(config.SectionStack, font.Normal, row.symbol)
+					l.Color = p.Label
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if row.chain == "" {
+						return layout.Dimensions{}
+					}
+					l := s.th.Label(config.SectionStack, font.Normal, row.chain)
+					l.Color = s.pointerClassColor(s.stack.of.Stack[row.slot].Class)
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if beside {
+				return layout.Dimensions{}
+			}
+			return role(gtx)
+		}),
+	)
+}

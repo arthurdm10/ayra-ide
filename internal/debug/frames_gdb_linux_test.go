@@ -220,6 +220,7 @@ func TestGDBFramesOverflow(t *testing.T) {
 			f := snap.Frames[0]
 			assert.True(t, f.Overwritten)
 			assert.Equal(t, before.Frames[0].ReturnAddr, f.ReturnAddr)
+			assert.Equal(t, "_start+0x5", f.ReturnSym)
 			assert.Equal(t, uint64(framesDamage), f.Found)
 			assert.False(t, snap.Frames[1].Overwritten)
 		}

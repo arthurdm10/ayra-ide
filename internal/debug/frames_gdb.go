@@ -76,7 +76,8 @@ func (s *gdbSession) unwind(ctx context.Context, snap *Snapshot, preserveDelta b
 	snap.Frames, snap.FramesReason = unwindFrames(r, snap.RIP, snap.RSP, snap.RBP, f.last)
 
 	slots := 0
-	for _, fr := range snap.Frames {
+	for i, fr := range snap.Frames {
+		snap.Frames[i].ReturnSym = s.syms.resolve(fr.ReturnAddr)
 		if fr.ReturnSlot >= snap.RSP { // else its argc was popped
 			slots = int(min((fr.ReturnSlot-snap.RSP)/8+1, maxFrameSlots))
 		}
