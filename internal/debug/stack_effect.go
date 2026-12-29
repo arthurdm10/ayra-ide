@@ -3,6 +3,7 @@ package debug
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -21,6 +22,14 @@ var calleeSavedName = regexp.MustCompile(`(?i)\b([re]?bx|bl|bh|[re]?bp|bpl|r1[2-
 
 // memOperand matches the address of a memory operand, in Intel or AT&T syntax.
 var memOperand = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
+
+// frameAddr matches an address that is rsp or rbp plus a constant, as written
+// between the brackets in Intel syntax or at the end of an AT&T operand.
+var (
+	intelFrameAddr = regexp.MustCompile(`\[(rsp|rbp)([+-](?:0x[0-9a-f]+|\d+))?\]`)
+	attFrameAddr   = regexp.MustCompile(`([+-]?(?:0x[0-9a-f]+|\d+))?\(%(rsp|rbp)\)$`)
+	evexSuffix     = regexp.MustCompile(`(\{[^}]*\}\s*)+$`)
+)
 
 // slotPush is a register push still on the stack. Off is relative to rsp at entry
 // (the return address is at 0, the first push at -8).
@@ -42,8 +51,9 @@ type stackPoint struct {
 type stackEffect struct {
 	Entry  uint64
 	Points map[uint64]stackPoint // by instruction address; unreached ones are absent
-	// Indirect is set when an indirect jump was met, or when the byte or
-	// instruction limit stopped the walk. A path that was not followed could
+	// Indirect is set when an indirect jump was met, when the byte or
+	// instruction limit stopped the walk, or when an instruction on a path was
+	// not there to read. A path that was not followed could
 	// still change any point, so callers must then trust only the return address.
 	Indirect bool
 }
@@ -109,6 +119,96 @@ func (s *stackState) setRBP(v int64, known bool) {
 	s.RBP, s.RBPKnown = v, known
 }
 
+// depth returns where rsp or rbp is.
+func (s *stackState) depth(r x86asm.Arg) (int64, bool) {
+	switch r {
+	case x86asm.RSP:
+		return s.RSP, s.RSPKnown
+	case x86asm.RBP:
+		return s.RBP, s.RBPKnown
+	}
+	return 0, false
+}
+
+// store drops the pushes that a write of n bytes at base+disp overlaps; n is 0
+// when the size is not known, and the write may then reach any distance up.
+// Only rsp and rbp are followed: a store through another pointer is not tracked.
+func (s *stackState) store(base x86asm.Reg, disp, n int64) {
+	v, known := s.depth(base)
+	if !known {
+		return
+	}
+	a := v + disp
+	s.Pushes = slices.DeleteFunc(slices.Clone(s.Pushes), func(p slotPush) bool {
+		return a < p.Off+8 && (n == 0 || p.Off < a+n)
+	})
+}
+
+// stores applies the memory that a decoded instruction writes. An operand with
+// an index is not tracked, and one that is only maybe written counts.
+func (s *stackState) stores(inst x86asm.Inst) {
+	switch inst.Op {
+	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.PUSH, x86asm.CALL, x86asm.JMP, x86asm.NOP,
+		x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV:
+		return
+	}
+	for i, arg := range inst.Args {
+		mem, ok := arg.(x86asm.Mem)
+		if !ok || i > 0 && inst.Op != x86asm.XCHG || mem.Index != 0 || mem.Segment == x86asm.FS || mem.Segment == x86asm.GS {
+			continue
+		}
+		n := int64(inst.MemBytes)
+		switch inst.Op {
+		case x86asm.BTS, x86asm.BTR, x86asm.BTC:
+			// A bit number in a register reaches beyond the operand, either way.
+			if _, isReg := inst.Args[1].(x86asm.Reg); isReg {
+				if _, known := s.depth(mem.Base); known {
+					s.Pushes = nil
+				}
+				continue
+			}
+		}
+		s.store(mem.Base, int64(int32(mem.Disp)), n)
+	}
+}
+
+// refusedStore applies the memory write of an instruction that was not decoded,
+// as far as its text shows one: the first operand in Intel syntax, the last in
+// AT&T syntax.
+func (s *stackState) refusedStore(text string) {
+	text, _, _ = strings.Cut(strings.ToLower(text), "#")
+	text = strings.TrimSpace(evexSuffix.ReplaceAllString(strings.TrimSpace(text), ""))
+	mnemonic, _, _ := strings.Cut(text, " ")
+	var reg, disp string
+	// A scalar store has a known size; of the others Intel syntax names it.
+	n := map[string]int64{"vmovss": 4, "vmovd": 4, "vmovsd": 8, "vmovq": 8}[mnemonic]
+	if strings.Contains(text, "%") {
+		m := attFrameAddr.FindStringSubmatch(text)
+		if m == nil {
+			return
+		}
+		disp, reg = m[1], m[2]
+	} else {
+		dst, _, _ := strings.Cut(text, ",")
+		m := intelFrameAddr.FindStringSubmatch(dst)
+		if m == nil {
+			return
+		}
+		reg, disp = m[1], m[2]
+		for i, size := range []string{" byte ", " word ", " dword ", " qword ", " xmmword ", " ymmword ", " zmmword "} {
+			if strings.Contains(dst, size) {
+				n = 1 << i
+			}
+		}
+	}
+	base := x86asm.RSP
+	if reg == "rbp" {
+		base = x86asm.RBP
+	}
+	d, _ := strconv.ParseInt(disp, 0, 64) // no displacement parses as 0
+	s.store(base, d, n)
+}
+
 // write records that r, or a part of it, takes a value the walk does not follow.
 func (s *stackState) write(r x86asm.Reg) {
 	full, ok := reg64(r)
@@ -146,27 +246,18 @@ func reg64(r x86asm.Reg) (x86asm.Reg, bool) {
 // frameValue returns what inst puts in rsp or rbp when it follows from one of
 // the two.
 func (s *stackState) frameValue(inst x86asm.Inst) (int64, bool) {
-	value := func(r x86asm.Arg) (int64, bool) {
-		switch r {
-		case x86asm.RSP:
-			return s.RSP, s.RSPKnown
-		case x86asm.RBP:
-			return s.RBP, s.RBPKnown
-		}
-		return 0, false
-	}
 	switch src := inst.Args[1].(type) {
 	case x86asm.Reg:
 		if inst.Op == x86asm.MOV {
-			return value(src)
+			return s.depth(src)
 		}
 	case x86asm.Mem:
 		if inst.Op == x86asm.LEA && src.Index == 0 {
-			v, ok := value(src.Base)
+			v, ok := s.depth(src.Base)
 			return v + int64(int32(src.Disp)), ok // x86asm leaves a 32-bit displacement unsigned
 		}
 	case x86asm.Imm:
-		v, ok := value(inst.Args[0])
+		v, ok := s.depth(inst.Args[0])
 		switch inst.Op {
 		case x86asm.ADD:
 			return v + int64(src), ok
@@ -198,7 +289,21 @@ func (s *stackState) pop(r x86asm.Reg, off int64, known bool, restored map[saved
 	s.write(r)
 }
 
-// step applies one instruction. A call is taken to return with rsp, rbp and the
+// push moves rsp down by size for a push of r, and records the slot when it
+// holds the whole register.
+func (s *stackState) push(r x86asm.Reg, size int64) {
+	s.move(-size)
+	if full, ok := reg64(r); !ok || full != r || !s.RSPKnown {
+		return
+	}
+	name := strings.ToLower(r.String())
+	s.Pushes = append(slices.Clip(s.Pushes), slotPush{
+		Off: s.RSP, Reg: name,
+		Saved: slices.Contains(calleeSaved[:], name) && s.written&(1<<(r-x86asm.RAX)) == 0,
+	})
+}
+
+// step applies one instruction. A call elsewhere is taken to return with rsp, rbp and the
 // callee-saved registers unchanged.
 func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 	size := int64(8)
@@ -206,16 +311,12 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 		size = 2
 	}
 	dst, isReg := inst.Args[0].(x86asm.Reg)
+	if inst.Op != x86asm.POP { // pop addresses memory with rsp already moved
+		s.stores(inst)
+	}
 	switch inst.Op {
 	case x86asm.PUSH, x86asm.PUSHF, x86asm.PUSHFQ:
-		s.move(-size)
-		if full, ok := reg64(dst); isReg && ok && full == dst && s.RSPKnown {
-			name := strings.ToLower(dst.String())
-			s.Pushes = append(slices.Clip(s.Pushes), slotPush{
-				Off: s.RSP, Reg: name,
-				Saved: slices.Contains(calleeSaved[:], name) && s.written&(1<<(dst-x86asm.RAX)) == 0,
-			})
-		}
+		s.push(dst, size) // dst is 0, no register, when the operand is not one
 	case x86asm.POP, x86asm.POPF, x86asm.POPFQ:
 		if full, ok := reg64(dst); isReg && ok && full == dst {
 			// The load comes first: moving rsp drops the push.
@@ -227,16 +328,33 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 			s.write(dst)
 		}
 		s.move(size)
+		if !isReg {
+			s.stores(inst)
+		}
 	case x86asm.LEAVE:
 		s.setRSP(s.RBP, s.RBPKnown)
 		s.pop(x86asm.RBP, s.RBP, s.RBPKnown, restored)
 		s.move(size)
 	case x86asm.ENTER:
-		s.write(x86asm.RSP)
-		s.write(x86asm.RBP)
+		frame, fok := inst.Args[0].(x86asm.Imm)
+		level, lok := inst.Args[1].(x86asm.Imm)
+		if !fok || !lok || level != 0 || size != 8 {
+			s.write(x86asm.RSP)
+			s.write(x86asm.RBP)
+			return
+		}
+		s.push(x86asm.RBP, size)
+		s.setRBP(s.RSP, s.RSPKnown)
+		s.written |= 1 << (x86asm.RBP - x86asm.RAX)
+		s.move(-int64(uint16(frame)))
 	case x86asm.CPUID:
 		s.write(x86asm.RBX)
-	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.CALL, x86asm.JMP: // read their operands
+	case x86asm.CALL:
+		// A call to the next instruction, to read rip, leaves its address there.
+		if rel, ok := inst.Args[0].(x86asm.Rel); ok && rel == 0 {
+			s.move(-8)
+		}
+	case x86asm.CMP, x86asm.TEST, x86asm.BT, x86asm.JMP: // read their operands
 	default:
 		if inst.Op == x86asm.XCHG || inst.Op == x86asm.XADD {
 			if src, ok := inst.Args[1].(x86asm.Reg); ok {
@@ -329,7 +447,8 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 				eff.Indirect = eff.Indirect || !jumped
 				return
 			}
-			if _, ok := insnAt(addr); !ok {
+			if line, ok := insnAt(addr); !ok || len(line.Bytes) == 0 {
+				eff.Indirect = true
 				return
 			}
 			if len(states) == stackWalkInsns {
@@ -346,13 +465,11 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 		work = work[:len(work)-1]
 		s := states[addr]
 		line, _ := insnAt(addr)
-		if len(line.Bytes) == 0 {
-			continue
-		}
 		next := addr + uint64(len(line.Bytes))
 		inst, ok := decodeInsn(line.Bytes)
 		if !ok {
 			s.refused(line.Text)
+			s.refusedStore(line.Text)
 			reach(next, s, false)
 			continue
 		}

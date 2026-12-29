@@ -134,12 +134,12 @@ func TestAnalyzeStack(t *testing.T) {
 		{name: "lea", code: []string{"48 8d 64 24 e8", nop, ret}, want: map[int]stackPoint{1: at(-24)}},
 		{
 			name: "wide immediates",
-			code: []string{"48 81 ec 00 01 00 00", "48 83 c4 f8", "48 8d a4 24 00 ff ff ff", nop}, // sub 256; add -8; lea -256
+			code: []string{"48 81 ec 00 01 00 00", "48 83 c4 f8", "48 8d a4 24 00 ff ff ff", ret}, // sub 256; add -8; lea -256
 			want: map[int]stackPoint{1: at(-256), 2: at(-264), 3: at(-520)},
 		},
 		{
 			name: "negative 32-bit immediates",
-			code: []string{pushRBX, "48 81 c4 00 ff ff ff", "48 81 e4 00 ff ff ff", nop}, // add rsp,-256; and rsp,-256
+			code: []string{pushRBX, "48 81 c4 00 ff ff ff", "48 81 e4 00 ff ff ff", ret}, // add rsp,-256; and rsp,-256
 			want: map[int]stackPoint{2: at(-264, rbxDirty), 3: lost(rbxDirty)},
 		},
 		{
@@ -164,7 +164,7 @@ func TestAnalyzeStack(t *testing.T) {
 		},
 		{
 			name: "VEX names rbp",
-			code: []string{pushRBP, movRBPSP, "c5 f9 6e ed ; vmovd xmm5,ebp", nop},
+			code: []string{pushRBP, movRBPSP, "c5 f9 6e ed ; vmovd xmm5,ebp", ret},
 			want: map[int]stackPoint{3: at(-8, rbp0)},
 		},
 		{
@@ -188,8 +188,114 @@ func TestAnalyzeStack(t *testing.T) {
 			want: map[int]stackPoint{2: at(-8, rbx)},
 		},
 		{name: "VEX", code: []string{pushRBX, "c5 f8 77", popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx), 3: at(0)}},
-		{name: "operand size", code: []string{"66 50", "9c", nop}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
-		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", nop}, want: map[int]stackPoint{2: lost()}}, // mov rsp,rax
+		{name: "operand size", code: []string{"66 50", "9c", ret}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
+		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", ret}, want: map[int]stackPoint{2: lost()}}, // mov rsp,rax
+		{
+			name: "unknown opcode writes rbx",
+			code: []string{"66 48 0f 38 f6 d8 ; adcx rbx,rax", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbxDirty)},
+		},
+		{
+			name: "store over a push",
+			code: []string{pushRBX, "48 89 3c 24", popRBX, pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8), 4: at(-8, rbxDirty)},
+		},
+		{
+			name: "store over the saved rbp",
+			code: []string{pushRBP, movRBPSP, "48 89 7d 00", popRBP, ret},
+			want: map[int]stackPoint{3: framed(at(-8), -8)},
+		},
+		{
+			name: "store over part of a push",
+			code: []string{"51", "89 44 24 04", "59", ret},
+			want: map[int]stackPoint{2: at(-8)},
+		},
+		{
+			name: "stores to locals",
+			code: []string{pushRBP, movRBPSP, sub32, "48 89 7d f8", "48 89 44 24 18", nop, leave, ret},
+			want: map[int]stackPoint{5: framed(at(-40, rbp), -8), 7: at(0)},
+		},
+		{
+			name: "compare reads a push",
+			code: []string{pushRBX, "48 39 1c 24", popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbx)},
+		},
+		{
+			name: "xchg with memory stores",
+			code: []string{pushRBX, "48 87 04 24", ret},
+			want: map[int]stackPoint{2: at(-8)},
+		},
+		{
+			name: "pop to memory stores",
+			code: []string{pushRBX, "50", "8f 04 24", ret},
+			want: map[int]stackPoint{3: at(-8)},
+		},
+		{
+			name: "bit store with a register offset",
+			code: []string{pushRBX, "48 83 ec 20", "48 0f ab 04 24", ret},
+			want: map[int]stackPoint{3: at(-40)},
+		},
+		{
+			name: "VEX load from a push",
+			code: []string{pushRBP, movRBPSP, "c5 fb 10 45 00 ; vmovsd xmm0,QWORD PTR [rbp+0x0]", ret},
+			want: map[int]stackPoint{3: framed(at(-8, rbp0), -8)},
+		},
+		{
+			name: "VEX store below the pushes",
+			code: []string{pushRBP, movRBPSP, "c5 fb 11 45 f8 ; vmovsd QWORD PTR [rbp-0x8],xmm0", "c5 fb 11 45 f8 ; vmovsd %xmm0,-0x8(%rbp)", "c5 fa 7f 45 f0 ; vmovdqu XMMWORD PTR [rbp-0x10],xmm0", ret},
+			want: map[int]stackPoint{5: framed(at(-8, rbp0), -8)},
+		},
+		{
+			name: "VEX store over a push in Intel syntax",
+			code: []string{pushRBP, movRBPSP, "c5 fb 11 45 00 ; vmovsd QWORD PTR [rbp+0x0],xmm0", ret},
+			want: map[int]stackPoint{3: framed(at(-8), -8)},
+		},
+		{
+			name: "VEX store over a push in AT&T syntax",
+			code: []string{pushRBP, movRBPSP, "c5 fb 11 45 00 ; vmovsd %xmm0,(%rbp)", ret},
+			want: map[int]stackPoint{3: framed(at(-8), -8)},
+		},
+		{
+			name: "VEX store of unknown size",
+			code: []string{pushRBP, movRBPSP, "c5 fa 7f 45 f8 ; vmovdqu %xmm0,-0x8(%rbp)", ret},
+			want: map[int]stackPoint{3: framed(at(-8), -8)},
+		},
+		{
+			name: "call to the next instruction",
+			code: []string{"e8 00 00 00 00", popRBX, pushRBX, popRBX, ret},
+			want: map[int]stackPoint{1: at(-8), 2: at(0), 3: at(-8, rbxDirty)},
+		},
+		{
+			name: "enter",
+			code: []string{"c8 20 00 00", nop, leave, ret},
+			want: map[int]stackPoint{1: framed(at(-40, rbp), -8), 3: at(0)},
+		},
+		{
+			name: "nested enter",
+			code: []string{"c8 20 00 01", ret},
+			want: map[int]stackPoint{1: lost()},
+		},
+		{
+			name: "xchg writes its source",
+			code: []string{"48 87 18", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbxDirty)},
+		},
+		{
+			name: "xadd writes its source",
+			code: []string{"48 0f c1 d8", pushRBX, popRBX, ret},
+			want: map[int]stackPoint{2: at(-8, rbxDirty)},
+		},
+		{
+			name: "pop rsp",
+			code: []string{pushRBX, "5c", ret},
+			want: map[int]stackPoint{2: lost()},
+		},
+		{
+			name:     "runs off the code",
+			code:     []string{nop},
+			want:     map[int]stackPoint{0: at(0)},
+			indirect: true,
+		},
 		{
 			name: "loop",
 			code: []string{pushRBX, "ff c9", "75 fb", nop, ret}, // push rbx; dec ecx; jnz push
@@ -230,6 +336,13 @@ func TestAnalyzeStackLimits(t *testing.T) {
 		got := analyzeMem(mem)
 		assert.Len(t, got.Points, 1)
 		assert.False(t, got.Indirect)
+	})
+	t.Run("instruction without bytes", func(t *testing.T) {
+		mem := map[uint64]DisasmLine{}
+		layout(t, mem, stackTestEntry, "90", "")
+		got := analyzeMem(mem)
+		assert.True(t, got.Indirect)
+		assert.Len(t, got.Points, 1)
 	})
 	for name, insn := range map[string]string{
 		"instruction limit": "90",
