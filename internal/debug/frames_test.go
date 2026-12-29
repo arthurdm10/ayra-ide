@@ -973,6 +973,7 @@ func TestUnwindFramesHiddenRival(t *testing.T) {
 		entry uint64
 		funcs []smallFunc
 		size  uint64 // of the stack in use
+		rbp   uint64
 		words map[uint64]uint64
 	}{
 		{
@@ -1002,13 +1003,26 @@ func TestUnwindFramesHiddenRival(t *testing.T) {
 			},
 			words: map[uint64]uint64{argcAt - 8: 0x1005, argcAt - 8 - 1024 - 8: 0x130c},
 		},
+		{
+			// _start reaches fail through the table, and the walk past quit reaches
+			// it through check.
+			name: "entry point with a jump table", entry: fnStart, size: 16, rbp: argcAt,
+			funcs: []smallFunc{
+				{fnStart, "_start", []string{
+					"48 89 e5", "48 83 e4 f0", rel32("e8", 0x1007, 0x1019), "48 83 ec 10",
+					"77 02", "ff 23", rel32("e8", 0x1014, 0x1200),
+				}},
+				check(0x1019), {fail, "fail", exit}, {0x1200, "quit", exit},
+			},
+			words: map[uint64]uint64{argcAt - 8: 0x100c},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := smallProgram(t, tc.funcs...)
 			p.entryPoint = tc.entry
 			p.put(argcAt-tc.size, make([]uint64, tc.size/8)...)
 			maps.Copy(p.words, tc.words)
-			frames, reason := unwindFrames(p.frameReader, fail, argcAt-tc.size, 0, nil)
+			frames, reason := unwindFrames(p.frameReader, fail, argcAt-tc.size, tc.rbp, nil)
 			assert.Empty(t, frames)
 			assert.Equal(t, reasonNoEffect, reason)
 		})

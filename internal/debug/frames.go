@@ -228,9 +228,9 @@ func (r frameReader) leadsTo(entry, addr uint64) bool {
 }
 
 // rivals reports whether the function of c may be running instead of the one at
-// proven. It is not when it leads to rip only through the first instruction of the
-// proven function, which then runs either way. Nor is a label inside the proven
-// function from which the depth is unknown.
+// proven. It is not when all its code was followed and leads to rip only through
+// the first instruction of the proven function, which then runs either way. Nor is
+// a label inside the proven function from which the depth is unknown.
 func (r frameReader) rivals(c frameFit, proven uint64) bool {
 	switch {
 	case c.kind != fitCalled && c.kind != fitEntry && c.kind != fitNoDepth,
@@ -240,7 +240,7 @@ func (r frameReader) rivals(c frameFit, proven uint64) bool {
 		return true
 	}
 	_, ok := r.effectAvoiding(c.Entry, proven).Points[c.RIP]
-	return ok
+	return ok || c.partial
 }
 
 // fit finds the function that regs are in, among syms, the entry point and the
