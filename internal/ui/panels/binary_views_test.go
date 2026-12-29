@@ -141,7 +141,11 @@ func TestImportJumpsToCaller(t *testing.T) {
 	require.NoError(t, ctrl.GotoImport("__cxa_finalize"))
 	a := ctrl.Snapshot().Analysis
 	in := a.Listing.Insns[a.Selected]
-	name, _ := a.Info.ImportAt(in.Ref)
+	// Distributions differ: the call goes through the GOT slot or the PLT stub.
+	name, ok := a.Info.ImportAt(in.Ref)
+	if !ok {
+		name = strings.TrimSuffix(in.Symbol, "@plt")
+	}
 	require.Equal(t, "__cxa_finalize", name, "selected %q <%s>", in.Text, in.Symbol)
 	require.True(t, strings.HasPrefix(in.Text, "call"), "selected %q <%s>", in.Text, in.Symbol)
 }

@@ -526,6 +526,16 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 	require.FailNow(t, fmt.Sprintf("timed out waiting for %s", desc))
 }
 
+// waitRemoved waits until dir is gone: a build is removed only after the exit
+// that ends its session was published.
+func waitRemoved(t *testing.T, dir string) {
+	t.Helper()
+	waitUntil(t, 2*time.Second, "removal of "+dir, func() bool {
+		_, err := os.Stat(dir)
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
 func TestControllerConfigUpdateAndPersistence(t *testing.T) {
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.json")
@@ -722,7 +732,6 @@ func TestDebugStateMachine(t *testing.T) {
 	// 6. Exit.
 	buildDir := backend.lastWorkDir()
 	dbg.send(debug.Event{Kind: debug.EventExited, ExitCode: 3})
-	// The exit is logged after the build is cleaned up.
 	waitUntil(t, 2*time.Second, "exit logged", func() bool {
 		s := ctrl.Snapshot()
 		return s.DebugState == DebugIdle && slices.Contains(s.Logs, "[debug] exited with code 3")
@@ -731,8 +740,7 @@ func TestDebugStateMachine(t *testing.T) {
 	require.Equal(t, "Process exited (3)", snap.StatusText, "after exit")
 	require.Equal(t, statusOk, snap.StatusKind, "after exit")
 	require.Equal(t, 0, snap.ActiveLine, "after exit")
-	_, err := os.Stat(buildDir)
-	require.ErrorIs(t, err, os.ErrNotExist, "build WorkDir %q not removed after exit", buildDir)
+	waitRemoved(t, buildDir)
 }
 
 func TestDebugChannelClosedWithoutExit(t *testing.T) {
@@ -984,8 +992,7 @@ func TestControllerAsyncDebugFlowAndStop(t *testing.T) {
 	snap = ctrl.Snapshot()
 	require.Equal(t, 0, snap.ActiveLine, "after exit")
 	require.Zero(t, snap.Debug.RIP, "after exit")
-	_, err = os.Stat(firstDir)
-	require.ErrorIs(t, err, os.ErrNotExist, "expected first build WorkDir %q to be cleaned up after exit, err", firstDir)
+	waitRemoved(t, firstDir)
 
 	// Start a second debug session and verify StopDebug cleans up WorkDir.
 	stopsBefore := dbg.stopCalls.Load()
