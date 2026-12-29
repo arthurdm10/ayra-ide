@@ -179,6 +179,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
 	c.builtLines = make(map[string][]int)
+	clear(c.closedTexts) // a file closed before is built as it is on disk now
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
 	annotate := c.cfg.Debug.Annotations
@@ -1212,6 +1213,9 @@ func (c *Controller) StopDebug() {
 	c.mu.Lock()
 	if c.runCancel != nil {
 		c.runCancel()
+	}
+	if c.buildCancel != nil {
+		c.buildCancel()
 	}
 	if c.testCancel != nil {
 		c.testCancel()

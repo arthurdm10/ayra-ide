@@ -189,7 +189,7 @@ An arrow in the gutter marks each line that can be folded: functions, labels ins
 
 ## Gutter markers
 
-- `●` Breakpoint (click the breakpoint gutter or press `F9`, `Ctrl+F8` under `jetbrains`, to toggle; `Ctrl`+click or `Alt+F9`, `Ctrl+Shift+F8` under `jetbrains`, edits its condition, skip count and log message).
+- `●` Breakpoint (click the breakpoint gutter or press `F9`, `Ctrl+F8` under `jetbrains`, to toggle; `Ctrl`+click or `Alt+F9`, `Ctrl+Shift+F8` under `jetbrains`, edits its condition, skip count and log message). Assignments, `++` and `--` are refused. Function calls are not run while you type, but they do run each time a saved breakpoint is reached.
 - `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).

@@ -1339,19 +1339,9 @@ func isUnreadableMemoryMsg(msg string) bool {
 // EvalAddress evaluates a symbol name or GDB address expression against the
 // stopped target.
 func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
-	s := e.currentSession()
-	if s == nil || s.ended.Load() {
-		return 0, ErrNotActive
-	}
-	if s.running.Load() {
-		return 0, ErrRunning
-	}
-	expr = strings.TrimSpace(expr)
-	if expr == "" {
-		return 0, errors.New("empty address expression")
-	}
-	if strings.ContainsAny(expr, "\x00\r\n") {
-		return 0, errors.New("address expression contains unsupported control character")
+	s, expr, err := e.stoppedExpr(expr)
+	if err != nil {
+		return 0, err
 	}
 	if addr, ok := s.syms.lookup(expr); ok {
 		return addr, nil
@@ -1368,6 +1358,56 @@ func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
 		return 0, fmt.Errorf("parse address %q: %w", valStr, err)
 	}
 	return v, nil
+}
+
+// stoppedExpr returns the session, which has to be stopped, and expr trimmed, or
+// why expr cannot be sent to GDB.
+func (e *GDBEngine) stoppedExpr(expr string) (*gdbSession, string, error) {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return nil, "", ErrNotActive
+	}
+	if s.running.Load() {
+		return nil, "", ErrRunning
+	}
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return nil, "", errors.New("empty address expression")
+	}
+	if strings.ContainsAny(expr, "\x00\r\n") {
+		return nil, "", errors.New("address expression contains unsupported control character")
+	}
+	return s, expr, nil
+}
+
+// CheckExpr evaluates expr as EvalAddress does, with may-call-functions off for
+// this one command. A GDB without that setting evaluates only what cannot be a
+// call: a call has parentheses, and a string can make GDB call malloc.
+func (e *GDBEngine) CheckExpr(expr string) error {
+	s, expr, err := e.stoppedExpr(expr)
+	if err != nil {
+		return err
+	}
+	if _, ok := s.syms.lookup(expr); ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	// A void call prints nothing, so the Console stays clean.
+	_, err = s.conn.command(ctx, "-interpreter-exec console "+
+		miQuote("with may-call-functions off -- call (void)(unsigned long)("+expr+")"))
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "may-call-functions is off"):
+		return ErrMayCall
+	case !strings.Contains(err.Error(), "Undefined set command"):
+		return err
+	case strings.ContainsAny(expr, `("`):
+		return ErrMayCall
+	}
+	_, err = e.EvalAddress(expr)
+	return err
 }
 
 // SetBreakpoints makes the session's breakpoints equal bps: it inserts the

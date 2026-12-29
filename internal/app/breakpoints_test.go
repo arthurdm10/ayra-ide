@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,6 +261,54 @@ func TestCheckBreakpointLive(t *testing.T) {
 		got = ctrl.Snapshot().BreakpointCheck
 		require.Empty(t, got.Err, "Err = %q for a valid condition", got.Err)
 	})
+}
+
+// A draft is evaluated while it is typed, so one that would change the program
+// must not reach the debugger, nor be saved.
+func TestBreakpointOptionsMustNotChangeProgram(t *testing.T) {
+	var evals atomic.Int32
+	dbg := &fakeDebugEngine{available: true, evalFn: func(string) (uint64, error) {
+		evals.Add(1)
+		return 1, nil
+	}}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	id := activeTab(ctrl)
+	evals.Store(0)
+	for _, opts := range []BreakpointOptions{
+		{Condition: "$rax = 77"},
+		{Condition: "$rax++"},
+		{LogMessage: "rax {$rax = 77}"},
+	} {
+		ctrl.CheckBreakpointLive(opts)
+		require.Contains(t, ctrl.Snapshot().BreakpointCheck.Err, "must not", "%+v", opts)
+		require.ErrorContains(t, ctrl.SetBreakpointOptions(id, 1, opts), "must not", "%+v", opts)
+	}
+	ctrl.Close() // waits for the checks
+	require.Zero(t, evals.Load(), "the debugger evaluated a refused draft")
+}
+
+// A condition may call a function; only the check while typing leaves it out.
+func TestBreakpointConditionMayCall(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, evalFn: func(expr string) (uint64, error) {
+		if strings.Contains(expr, "f()") {
+			return 0, debug.ErrMayCall
+		}
+		return 0, errors.New("no such symbol")
+	}}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	check := func(opts BreakpointOptions) BreakpointCheck {
+		seq := ctrl.CheckBreakpointLive(opts)
+		waitUntil(t, 2*time.Second, "live check", func() bool {
+			got := ctrl.Snapshot().BreakpointCheck
+			return got.Seq == seq && got.Live
+		})
+		return ctrl.Snapshot().BreakpointCheck
+	}
+	got := check(BreakpointOptions{Condition: "f() == 1"})
+	require.True(t, got.MayCall)
+	require.Empty(t, got.Err)
+	require.NoError(t, ctrl.SetBreakpointOptions(activeTab(ctrl), 1, BreakpointOptions{Condition: "f() == 1"}))
+	require.Equal(t, "no such symbol", check(BreakpointOptions{Condition: "f() == 1", LogMessage: "{x}"}).Err, "a later error is still found")
 }
 
 func sameLine(_ string, line int) int { return line }

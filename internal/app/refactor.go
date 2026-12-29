@@ -179,13 +179,13 @@ func (c *Controller) replaceFilesLocked(ids []string, from, to map[string]string
 	var tabs, changed []string
 	abort := func() {
 		for _, id := range tabs {
-			c.ws.CloseTab(id)
+			c.closeTabLocked(id)
 		}
 	}
 	for _, id := range ids {
 		doc, open := c.ws.DocumentByID(id)
 		if !open {
-			if doc, err = c.ws.OpenFile(id); err != nil {
+			if doc, err = c.openTabLocked(id); err != nil {
 				abort()
 				return 0, "", err
 			}

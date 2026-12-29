@@ -51,10 +51,17 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 	wasDebugging, dbg, prevBuild := c.stopDebugLocked()
 	c.statusKind = statusWarn
 	c.statusText = "Building..."
-	baseCtx := c.baseCtx
+	runCtx, cancelRun := context.WithCancel(c.baseCtx)
+	c.buildCancel = cancelRun
 
 	c.wg.Go(func() {
 		defer c.finishBusy()
+		defer func() {
+			cancelRun()
+			c.mu.Lock()
+			c.buildCancel = nil
+			c.mu.Unlock()
+		}()
 
 		if wasDebugging && dbg != nil {
 			dbg.Stop()
@@ -69,7 +76,7 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 			return
 		}
 
-		buildCtx, cancel := context.WithTimeout(baseCtx, defaultBuildTimeout)
+		buildCtx, cancel := context.WithTimeout(runCtx, defaultBuildTimeout)
 		defer cancel()
 
 		br, err := backend.Build(buildCtx, plan.Req)
@@ -80,6 +87,14 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 		}()
 
 		if c.isClosed() {
+			return
+		}
+		runStopped := func() {
+			c.setStatus(statusIdle, "Run stopped")
+			c.AppendLog("[run] stopped")
+		}
+		if runCtx.Err() != nil {
+			runStopped()
 			return
 		}
 
@@ -111,10 +126,9 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 			c.AppendLog("[run] cannot open console: " + err.Error())
 			return
 		}
-		runCtx, cancelRun := context.WithCancel(baseCtx)
 		c.mu.Lock()
 		c.console = cs
-		c.runCancel = cancelRun
+		c.runCancel, c.buildCancel = cancelRun, nil
 		c.mu.Unlock()
 		c.notify()
 
@@ -133,8 +147,7 @@ func (c *Controller) RunBuildAndExec(src, tabID string) {
 		}
 		if err != nil {
 			if stopped {
-				c.setStatus(statusIdle, "Run stopped")
-				c.AppendLog("[run] stopped")
+				runStopped()
 				return
 			}
 			c.setStatus(statusErr, "Run error")
@@ -168,6 +181,7 @@ type buildPlan struct {
 	Args      []string
 	WorkDir   string
 	DocID     string // ID of the document actually built (entry_file when building from an .inc tab)
+	wsSeq     uint64 // the workspace DocID is in
 }
 
 // prepareBuildLocked plans a build of src as document id, or of that document's
@@ -228,7 +242,7 @@ func (c *Controller) prepareBuildLocked(src, id string, orDisk bool) (plan build
 		req.LinkLibc = c.scratchLibc[doc.ID]
 	}
 
-	return buildPlan{Req: req, Assembler: c.currentAssemblerLocked(), Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID}, true
+	return buildPlan{Req: req, Assembler: c.currentAssemblerLocked(), Args: slices.Clone(proj.Args), WorkDir: root, DocID: docID, wsSeq: c.wsSeq}, true
 }
 
 // logNotOpenLocked says why a command given for tab id does nothing.

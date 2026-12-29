@@ -21,6 +21,10 @@ var ErrNotActive = errors.New("debug session not active")
 // Interrupt first.
 var ErrRunning = errors.New("target is running")
 
+// ErrMayCall is returned by CheckExpr for an expression that calls a function of
+// the program, or that may do so with a GDB that cannot be told not to.
+var ErrMayCall = errors.New("the expression may call a function of the program")
+
 // ErrMidInstruction is returned when an address breakpoint or RunToAddress
 // targets an address that does not begin a disassembled machine instruction.
 var ErrMidInstruction = errors.New("address is not an instruction start")
@@ -425,6 +429,10 @@ type Engine interface {
 	// EvalAddress evaluates a symbol or GDB address expression against the
 	// stopped target.
 	EvalAddress(expr string) (uint64, error)
+	// CheckExpr reports why expr cannot be evaluated at the current stop, or
+	// nil. Unlike EvalAddress, it never calls a function of the program: it
+	// returns ErrMayCall instead. It does not refuse assignments.
+	CheckExpr(expr string) error
 	// SetBreakpoints makes the session's breakpoints equal bps, so the editor
 	// can change them mid-session; it is allowed while the target runs. A
 	// breakpoint that cannot be set or removed does not stop the others: the

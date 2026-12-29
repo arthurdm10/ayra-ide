@@ -23,7 +23,7 @@ const (
 // directory, logging one verdict per case. While a lesson is active it builds
 // the lesson's own program instead, whatever src and tabID are. Each case is
 // limited by toolchain.run_timeout_sec, or 10 s when that is 0. StopDebug ends
-// the batch. It is ignored while another background operation runs.
+// the batch, and so does replacing the workspace. It is ignored while another background operation runs.
 func (c *Controller) RunTestcases(src, tabID string) {
 	c.mu.Lock()
 	if c.refuseBusyLocked() {
@@ -145,10 +145,15 @@ func (c *Controller) RunTestcases(src, tabID string) {
 		}
 		runSummary := &TestRun{Passed: passed, Total: len(cases), Results: results}
 		c.mu.Lock()
-		c.tests = runSummary
-		c.evalLessonLocked(nil)
-		c.rebuildTutorialStateLocked()
+		if ctx.Err() == nil { // replacing the workspace cancels under c.mu
+			c.tests = runSummary
+			c.evalLessonLocked(nil)
+			c.rebuildTutorialStateLocked()
+		}
 		c.mu.Unlock()
+		if stopped() {
+			return
+		}
 		verdict := statusErr
 		if passed == len(cases) {
 			verdict = statusOk

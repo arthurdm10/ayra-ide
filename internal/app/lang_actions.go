@@ -90,7 +90,8 @@ func (c *Controller) resetLangStateLocked() {
 	c.searchErr = ""
 }
 
-func (c *Controller) setDiskCacheOnCreateLocked(doc workspace.Document, content string) {
+// setDiskCacheLocked records that the file of doc now holds content.
+func (c *Controller) setDiskCacheLocked(doc workspace.Document, content string) {
 	if c.diskAsmFiles == nil {
 		return
 	}
@@ -227,7 +228,6 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 	}
 	c.searchGen++
 	gen := c.searchGen
-	wsGen := c.wsGen
 	c.searchQuery = query
 	c.searchErr = ""
 	c.searchTruncated = false
@@ -287,7 +287,7 @@ func (c *Controller) SearchWorkspace(query string, opts lang.SearchOptions) {
 		}
 
 		c.mu.Lock()
-		if !c.closed && c.searchGen == gen && c.wsGen == wsGen {
+		if !c.closed && c.searchGen == gen { // a replaced workspace raises searchGen too
 			moveMatches(results, c.searchMoves)
 			c.searchResults = results
 			c.searchTruncated = truncated

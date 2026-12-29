@@ -327,6 +327,37 @@ func TestGDBLogpointText(t *testing.T) {
 	assert.Contains(t, text, `a\b "q" 100% done`+"\n")
 }
 
+func TestGDBCheckExprCallsNoFunction(t *testing.T) {
+	t.Parallel()
+	eng, _, _ := startAsm(t, "nop\nnop\njmp 1f\nf: mov dword ptr [rip+hits], 99\nmov eax, 1\nret\n1: nop\n.data\nhits: .long 0\n.text")
+	hits := func() uint64 {
+		v, err := eng.EvalAddress("*(int*)&hits")
+		require.NoError(t, err)
+		return v
+	}
+	const call = "((long(*)())&f)() == 1"
+	require.ErrorIs(t, eng.CheckExpr(call), ErrMayCall)
+	require.Zero(t, hits(), "the check called f")
+
+	for _, ok := range []string{"$rip != 0", "hits", "$rax - -1"} {
+		assert.NoError(t, eng.CheckExpr(ok), ok)
+	}
+	// Refused at most by a GDB that cannot be told not to call functions.
+	if err := eng.CheckExpr("*(int*)&hits == 0"); err != nil {
+		assert.ErrorIs(t, err, ErrMayCall)
+	}
+	for _, bad := range []string{"$rax == nosuch", "", "a\nb"} {
+		err := eng.CheckExpr(bad)
+		require.Error(t, err, bad)
+		assert.NotErrorIs(t, err, ErrMayCall, bad)
+	}
+
+	v, err := eng.EvalAddress(call) // the setting is back, for the GDB console too
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), v)
+	assert.Equal(t, uint64(99), hits())
+}
+
 func TestGDBAbsoluteSymbolsInPIE(t *testing.T) {
 	t.Parallel()
 	bin := linkAsm(t, t.TempDir(), "a.s", ".set LEN, 13\n.set PAGE, 0x1004\n"+

@@ -183,6 +183,9 @@ func (c *Controller) retargetEntryLocked(oldRel, newRel string) {
 	for id := range c.builtLines {
 		ids[id] = struct{}{}
 	}
+	for id := range c.closedTexts {
+		ids[id] = struct{}{}
+	}
 	for _, d := range c.diags {
 		ids[d.DocID] = struct{}{}
 	}
@@ -313,6 +316,11 @@ func (c *Controller) forgetEntryLocked(rel string, clean []string) {
 	c.forgetResultsLocked(rel)
 	maps.DeleteFunc(c.removedBPs, func(id string, _ []removedBreakpoints) bool {
 		return workspace.IsAtOrUnder(id, rel)
+	})
+	maps.DeleteFunc(c.closedTexts, func(id string, _ string) bool { return workspace.IsAtOrUnder(id, rel) })
+	maps.DeleteFunc(c.builtLines, func(id string, _ []int) bool {
+		_, open := c.ws.DocumentByID(id)
+		return !open && workspace.IsAtOrUnder(id, rel)
 	})
 	before := len(c.breakpoints)
 	maps.DeleteFunc(c.breakpoints, func(id string, _ map[int]BreakpointOptions) bool {
