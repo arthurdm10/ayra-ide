@@ -93,7 +93,7 @@ func TestAnalyzeStack(t *testing.T) {
 		{
 			name: "pop while realigned forgets the pushes",
 			code: []string{pushRBX, align16, "50", "58", nop, ret}, // push rax; pop rax
-			want: map[int]stackPoint{3: lost(rbxDirty), 4: lost()},
+			want: map[int]stackPoint{3: lost(rbxDirty), 4: {Popped: true}},
 		},
 		{
 			name: "pop rbp epilogue",
@@ -194,7 +194,7 @@ func TestAnalyzeStack(t *testing.T) {
 		},
 		{name: "VEX", code: []string{pushRBX, "c5 f8 77", popRBX, ret}, want: map[int]stackPoint{2: at(-8, rbx), 3: at(0)}},
 		{name: "operand size", code: []string{"66 50", "9c", ret}, want: map[int]stackPoint{1: at(-2), 2: at(-10)}},
-		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", ret}, want: map[int]stackPoint{2: lost()}}, // mov rsp,rax
+		{name: "unknown write to rsp", code: []string{pushRBX, "48 89 c4", ret}, want: map[int]stackPoint{2: {Popped: true}}}, // mov rsp,rax
 		{
 			name: "unknown opcode writes rbx",
 			code: []string{"66 48 0f 38 f6 d8 ; adcx rbx,rax", pushRBX, popRBX, ret},
@@ -288,7 +288,7 @@ func TestAnalyzeStack(t *testing.T) {
 		{
 			name: "nested enter",
 			code: []string{"c8 20 00 01", ret},
-			want: map[int]stackPoint{1: lost()},
+			want: map[int]stackPoint{1: {Popped: true}},
 		},
 		{
 			name: "xchg writes its source",
@@ -303,7 +303,7 @@ func TestAnalyzeStack(t *testing.T) {
 		{
 			name: "pop rsp",
 			code: []string{pushRBX, "5c", ret},
-			want: map[int]stackPoint{2: lost()},
+			want: map[int]stackPoint{2: {Popped: true}},
 		},
 		{
 			name:     "runs off the code",

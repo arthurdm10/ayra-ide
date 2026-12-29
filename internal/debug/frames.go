@@ -150,6 +150,9 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			continue
 		}
 		if r.expired() {
+			if outermost != nil {
+				return *outermost, ""
+			}
 			return frameFit{}, reasonTime
 		}
 		eff := r.effect(sym.Addr)
@@ -276,7 +279,9 @@ func (r frameReader) labelSlots(f frameFit, old *CallFrame) []SlotLabel {
 		case a == f.ReturnSlot && !f.Outermost:
 			l.Kind = SlotReturn
 		case a == f.ReturnSlot && push < 0: // the program can pop argc and push over it
-			l.Kind = SlotArgc
+			if !f.point.Popped {
+				l.Kind = SlotArgc
+			}
 		case f.partial:
 		case push < 0:
 			// With rsp unknown, a push may have gone unrecorded.

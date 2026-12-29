@@ -690,6 +690,41 @@ func TestUnwindFramesEntryPoint(t *testing.T) {
 		assert.Equal(t, []SlotLabel{{Addr: argcAt, Value: 1, Kind: SlotPushed, Reg: "rdi"}}, frames[0].Slots)
 	})
 
+	t.Run("argc is not named once it was popped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			code []string
+			rip  uint64
+			want SlotKind
+		}{
+			{"push of a constant", append([]string{"5f", "6a 3c"}, exit...), 0x1003, SlotUnknown},
+			{"room made after a call", append([]string{"5f", rel32("e8", 0x1001, f), "48 83 ec 08"}, exit...), 0x100a, SlotUnknown},
+			{"popped on one path", append([]string{"74 03", "5f", "6a 3c", "90"}, exit...), 0x1005, SlotUnknown},
+			{"not popped", append([]string{"6a 3c", "58"}, exit...), 0x1003, SlotArgc},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := smallProgram(t, smallFunc{fnStart, "_start", tc.code}, leaf)
+				frames, reason := unwindFrames(p.frameReader, tc.rip, argcAt, 0, nil)
+				assert.Empty(t, reason)
+				require.Len(t, frames, 1)
+				assert.True(t, frames[0].Outermost)
+				assert.Equal(t, []SlotLabel{{Addr: argcAt, Value: 1, Kind: tc.want}}, frames[0].Slots)
+			})
+		}
+	})
+
+	t.Run("found before the time ran out", func(t *testing.T) {
+		p := smallProgram(t,
+			smallFunc{0xf00, "below", []string{"90", "c3"}},
+			smallFunc{fnStart, "_start", append([]string{"90"}, exit...)})
+		done, effect := false, p.effect
+		p.effect = func(a uint64) stackEffect { done = true; return effect(a) }
+		p.expired = func() bool { return done }
+		frames, reason := unwindFrames(p.frameReader, 0x1001, argcAt, 0, nil)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{"_start"}, frameNames(frames))
+	})
+
 	t.Run("a direct call goes before the entry point", func(t *testing.T) {
 		const below = 0xf00
 		p := smallProgram(t,

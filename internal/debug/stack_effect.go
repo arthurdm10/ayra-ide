@@ -50,6 +50,9 @@ type stackPoint struct {
 	RSP, RBP           int64 // distance from rsp at entry
 	RSPKnown, RBPKnown bool
 	Pushes             []slotPush // sorted by Off, highest first
+	// Popped is set when rsp may have been above its value at entry on some path
+	// to here. The slot at entry can then hold something else by now.
+	Popped bool
 }
 
 // stackEffect is how one function moves rsp and rbp.
@@ -93,6 +96,7 @@ func (s stackState) join(o stackState) stackState {
 	}
 	s.Pushes = pushes
 	s.written |= o.written
+	s.Popped = s.Popped || o.Popped
 	if !o.raxKnown || s.rax != o.rax {
 		s.rax, s.raxKnown = 0, false
 	}
@@ -101,17 +105,17 @@ func (s stackState) join(o stackState) stackState {
 
 func (s stackState) equal(o stackState) bool {
 	return s.RSP == o.RSP && s.RSPKnown == o.RSPKnown && s.RBP == o.RBP && s.RBPKnown == o.RBPKnown &&
-		s.written == o.written && s.rax == o.rax && s.raxKnown == o.raxKnown && slices.Equal(s.Pushes, o.Pushes)
+		s.written == o.written && s.Popped == o.Popped && s.rax == o.rax && s.raxKnown == o.raxKnown && slices.Equal(s.Pushes, o.Pushes)
 }
 
 // setRSP moves rsp to v and drops the pushes left below it. When v is unknown
 // nothing says which pushes are still there, so all are dropped.
 func (s *stackState) setRSP(v int64, known bool) {
 	if !known {
-		s.RSP, s.RSPKnown, s.Pushes = 0, false, nil
+		s.RSP, s.RSPKnown, s.Pushes, s.Popped = 0, false, nil, true
 		return
 	}
-	s.RSP, s.RSPKnown = v, true
+	s.RSP, s.RSPKnown, s.Popped = v, true, s.Popped || v > 0
 	s.Pushes = slices.DeleteFunc(slices.Clone(s.Pushes), func(p slotPush) bool { return p.Off < v })
 }
 
@@ -121,7 +125,7 @@ func (s *stackState) move(delta int64) {
 	case s.RSPKnown:
 		s.setRSP(s.RSP+delta, true)
 	case delta > 0:
-		s.Pushes = nil
+		s.Pushes, s.Popped = nil, true
 	}
 }
 
