@@ -27,6 +27,8 @@ func TestCallBefore(t *testing.T) {
 		{name: "jump", code: "90 90 e9 fb 0f 00 00"},
 		{name: "nops", code: "90 90 90 90 90 90 90"},
 		{name: "too short", code: "00"},
+		{name: "ends like a cut VEX prefix", code: "90 90 c4 e2 78"},
+		{name: "ends like a cut EVEX prefix", code: "90 62 f1 7c 48"},
 		{name: "nothing", code: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
