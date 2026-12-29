@@ -53,6 +53,7 @@ const (
 	fnMain      = 0x1600
 	fnTail      = 0x1700 // jumps down to leaf
 	fnBig       = 0x1800
+	fnPushy     = 0x1900 // pushes rbx after realigning rsp
 	fnEnd       = 0x2000 // no symbol covers code from here on
 
 	libcRet = 0x9002 // follows a call through a register, outside the program
@@ -80,7 +81,7 @@ func newFrameProgram(t *testing.T) *frameProgram {
 		layout(t, mem, pc, insn)
 		pc += uint64(len(mem[pc].Bytes))
 	}
-	const calls, exit = 8*5 + 2, 5 + 2
+	const calls, exit = 9*5 + 2, 5 + 2
 	p.keep = fnStart + calls + exit
 	for _, c := range []struct {
 		name string
@@ -93,6 +94,7 @@ func newFrameProgram(t *testing.T) *frameProgram {
 		{"jumpy", fnJumpy},
 		{"tail", fnTail},
 		{"big", fnBig},
+		{"pushy", fnPushy},
 		{"keep", p.keep},
 	} {
 		add(call(pc, c.to))
@@ -113,6 +115,7 @@ func newFrameProgram(t *testing.T) *frameProgram {
 	layout(t, mem, fnMain, "90", "c3")
 	layout(t, mem, fnTail, "e9 fb fd ff ff") // jmp leaf
 	layout(t, mem, fnBig, "48 81 ec 20 03 00 00", "90", "48 81 c4 20 03 00 00", "c3")
+	layout(t, mem, fnPushy, "55", "48 89 e5", "48 83 e4 f0", "53", "90", "c9", "c3")
 	layout(t, mem, libcRet-2, "ff d0", "90")
 
 	p.syms = []frameSym{
@@ -128,6 +131,7 @@ func newFrameProgram(t *testing.T) *frameProgram {
 		{"main", fnMain},
 		{"tail", fnTail},
 		{"big", fnBig},
+		{"pushy", fnPushy},
 	}
 	code := map[uint64]byte{}
 	for _, l := range mem {
@@ -251,10 +255,23 @@ func TestUnwindFrames(t *testing.T) {
 		require.Equal(t, []string{"aligned", "_start"}, frameNames(frames))
 		assert.Equal(t, uint64(argcAt-8), frames[0].ReturnSlot)
 		assert.Equal(t, []SlotLabel{
-			{Addr: argcAt - 32, Value: 7, Kind: SlotLocal},
-			{Addr: argcAt - 24, Value: 8, Kind: SlotLocal},
+			{Addr: argcAt - 32, Value: 7},
+			{Addr: argcAt - 24, Value: 8},
 			{Addr: argcAt - 16, Value: 0x55, Kind: SlotSaved, Reg: "rbp"},
 			{Addr: argcAt - 8, Value: p.ret["aligned"], Kind: SlotReturn},
+		}, frames[0].Slots)
+	})
+
+	t.Run("push after realigning", func(t *testing.T) {
+		p := newFrameProgram(t)
+		p.put(argcAt-24, 9, 0x55, p.ret["pushy"])
+		frames, reason := unwindFrames(p.frameReader, fnPushy+9, argcAt-24, argcAt-16, nil)
+		assert.Empty(t, reason)
+		require.Equal(t, []string{"pushy", "_start"}, frameNames(frames))
+		assert.Equal(t, []SlotLabel{
+			{Addr: argcAt - 24, Value: 9, Kind: SlotUnknown}, // rbx
+			{Addr: argcAt - 16, Value: 0x55, Kind: SlotSaved, Reg: "rbp"},
+			{Addr: argcAt - 8, Value: p.ret["pushy"], Kind: SlotReturn},
 		}, frames[0].Slots)
 	})
 
@@ -504,6 +521,7 @@ func TestUnwindFrames(t *testing.T) {
 		frames, _ := unwindFrames(p.frameReader, fnBig+7, rsp, 0, nil)
 		require.Equal(t, []string{"big", "_start"}, frameNames(frames))
 		assert.Len(t, frames[0].Slots, 64)
+		assert.Equal(t, SlotLocal, frames[0].Slots[0].Kind)
 		assert.Equal(t, uint64(argcAt-8), frames[0].ReturnSlot)
 		assert.Equal(t, p.ret["big"], frames[0].Found)
 	})

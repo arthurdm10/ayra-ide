@@ -264,7 +264,10 @@ func (r frameReader) labelSlots(f frameFit, old *CallFrame) []SlotLabel {
 			l.Kind = SlotReturn
 		case f.partial:
 		case push < 0:
-			l.Kind = SlotLocal
+			// With rsp unknown, a push may have gone unrecorded.
+			if f.point.RSPKnown {
+				l.Kind = SlotLocal
+			}
 		default:
 			l.Kind, l.Reg = SlotPushed, f.point.Pushes[push].Reg
 			if f.point.Pushes[push].Saved {
