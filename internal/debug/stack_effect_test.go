@@ -257,7 +257,17 @@ func TestAnalyzeStack(t *testing.T) {
 		},
 		{
 			name: "VEX store of unknown size",
-			code: []string{pushRBP, movRBPSP, "c5 fa 7f 45 f8 ; vmovdqu %xmm0,-0x8(%rbp)", ret},
+			code: []string{pushRBP, movRBPSP, "c4 e1 f8 91 4d f0 ; kmovq %k1,-0x10(%rbp)", ret},
+			want: map[int]stackPoint{3: framed(at(-8), -8)},
+		},
+		{
+			name: "AT&T vector stores below the pushes",
+			code: []string{pushRBP, movRBPSP, "c5 fa 7f 45 f0 ; vmovdqu %xmm0,-0x10(%rbp)", "c5 fe 7f 45 e0 ; vmovdqu %ymm0,-0x20(%rbp)", "62 f1 fe 48 7f 45 ff ; vmovdqu64 %zmm0,-0x40(%rbp)", ret},
+			want: map[int]stackPoint{5: framed(at(-8, rbp0), -8)},
+		},
+		{
+			name: "AT&T ymm store that reaches a push",
+			code: []string{pushRBP, movRBPSP, "c5 fe 7f 45 f0 ; vmovdqu %ymm0,-0x10(%rbp)", ret},
 			want: map[int]stackPoint{3: framed(at(-8), -8)},
 		},
 		{
@@ -296,6 +306,7 @@ func TestAnalyzeStack(t *testing.T) {
 			want:     map[int]stackPoint{0: at(0)},
 			indirect: true,
 		},
+		{name: "ends after a system call", code: []string{nop, "0f 05"}, want: map[int]stackPoint{1: at(0)}},
 		{
 			name: "loop",
 			code: []string{pushRBX, "ff c9", "75 fb", nop, ret}, // push rbx; dec ecx; jnz push

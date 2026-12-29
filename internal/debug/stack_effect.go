@@ -28,6 +28,8 @@ var memOperand = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
 var (
 	intelFrameAddr = regexp.MustCompile(`\[(rsp|rbp)([+-](?:0x[0-9a-f]+|\d+))?\]`)
 	attFrameAddr   = regexp.MustCompile(`([+-]?(?:0x[0-9a-f]+|\d+))?\(%(rsp|rbp)\)$`)
+	// attVectorStore finds the vector register that an AT&T store writes to memory.
+	attVectorStore = regexp.MustCompile(`%([xyz])mm\d+,[^,]*$`)
 	evexSuffix     = regexp.MustCompile(`(\{[^}]*\}\s*)+$`)
 )
 
@@ -53,7 +55,8 @@ type stackEffect struct {
 	Points map[uint64]stackPoint // by instruction address; unreached ones are absent
 	// Indirect is set when an indirect jump was met, when the byte or
 	// instruction limit stopped the walk, or when an instruction on a path was
-	// not there to read. A path that was not followed could
+	// not there to read, except right after a syscall, which may be the exit
+	// that ends the code. A path that was not followed could
 	// still change any point, so callers must then trust only the return address.
 	Indirect bool
 }
@@ -188,6 +191,10 @@ func (s *stackState) refusedStore(text string) {
 			return
 		}
 		disp, reg = m[1], m[2]
+		if v := attVectorStore.FindStringSubmatch(text); v != nil && n == 0 {
+			// The store may be narrower than the register, never wider.
+			n = map[string]int64{"x": 16, "y": 32, "z": 64}[v[1]]
+		}
 	} else {
 		dst, _, _ := strings.Cut(text, ",")
 		m := intelFrameAddr.FindStringSubmatch(dst)
@@ -474,6 +481,11 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 			continue
 		}
 		s.step(inst, restored)
+		if inst.Op == x86asm.SYSCALL {
+			if line, ok := insnAt(next); !ok || len(line.Bytes) == 0 {
+				continue
+			}
+		}
 		to, indirect := successors(inst, next)
 		eff.Indirect = eff.Indirect || indirect
 		for _, a := range to {
