@@ -634,6 +634,55 @@ func TestUnwindFramesEntryPoint(t *testing.T) {
 		assert.Empty(t, frames[1].Slots)
 	})
 
+	t.Run("damaged function right after the exit", func(t *testing.T) {
+		p := smallProgram(t,
+			smallFunc{fnStart, "_start", append([]string{rel32("e8", fnStart, 0x100d), "50"}, exit...)},
+			smallFunc{0x100d, "f", leaf.code})
+		p.put(argcAt-16, 9, 0x4141414141414141)
+		frames, reason := unwindFrames(p.frameReader, 0x100e, argcAt-16, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, "the value where the return address should be does not follow a call", reason)
+	})
+
+	for _, tc := range []struct {
+		name  string
+		funcs []smallFunc
+		rip   uint64
+	}{
+		{
+			name: "jump to a function that is also called",
+			funcs: []smallFunc{
+				{fnStart, "_start", []string{"74 05", rel32("e8", 0x1002, f), "90", rel32("e9", 0x1008, f)}},
+				{f, "exit", exit},
+			},
+			rip: f,
+		},
+		{
+			name: "continues after a function in its middle",
+			funcs: []smallFunc{
+				{fnStart, "_start", []string{rel32("e9", fnStart, 0x100c)}},
+				{0x1005, "die", exit},
+				{0x100c, "go", append([]string{"90", rel32("e8", 0x100d, 0x1005)}, exit...)},
+			},
+			rip: 0x100c,
+		},
+		{
+			name: "label after a write",
+			funcs: []smallFunc{
+				{fnStart, "_start", []string{"b8 01 00 00 00", "0f 05"}},
+				{0x1007, "done", exit},
+			},
+			rip: 0x1007,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := smallProgram(t, tc.funcs...)
+			frames, reason := unwindFrames(p.frameReader, tc.rip, argcAt, 0, nil)
+			assert.Empty(t, reason)
+			assert.Equal(t, []string{"_start"}, frameNames(frames))
+		})
+	}
+
 	t.Run("push over argc", func(t *testing.T) {
 		p := smallProgram(t, smallFunc{fnStart, "_start", append([]string{"5f", "57", "90"}, exit...)})
 		frames, _ := unwindFrames(p.frameReader, 0x1002, argcAt, 0, nil)

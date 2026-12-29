@@ -49,6 +49,10 @@ func TestAnalyzeStack(t *testing.T) {
 		leave    = "c9"
 		ret      = "c3"
 		nop      = "90"
+		syscall  = "0f 05"
+		int80    = "cd 80"
+		eax1     = "b8 01 00 00 00"
+		eax60    = "b8 3c 00 00 00"
 	)
 	at := func(rsp int64, pushes ...slotPush) stackPoint {
 		return stackPoint{RSP: rsp, RSPKnown: true, Pushes: pushes}
@@ -64,10 +68,11 @@ func TestAnalyzeStack(t *testing.T) {
 	rbp0 := slotPush{Off: -8, Reg: "rbp"} // never restored
 
 	for _, tc := range []struct {
-		name     string
-		code     []string
-		want     map[int]stackPoint // by instruction index
-		indirect bool
+		name      string
+		code      []string
+		want      map[int]stackPoint // by instruction index
+		unreached []int
+		indirect  bool
 	}{
 		{name: "entry", code: []string{ret}, want: map[int]stackPoint{0: at(0)}},
 		{
@@ -306,6 +311,33 @@ func TestAnalyzeStack(t *testing.T) {
 			want:     map[int]stackPoint{0: at(0)},
 			indirect: true,
 		},
+		{name: "exit", code: []string{eax60, syscall, nop}, unreached: []int{2}},
+		{name: "exit through rax", code: []string{"48 c7 c0 3c 00 00 00", syscall, nop}, unreached: []int{2}},
+		{name: "exit through a 64-bit immediate", code: []string{"48 b8 3c 00 00 00 00 00 00 00", syscall, nop}, unreached: []int{2}},
+		{name: "exit_group", code: []string{"b8 e7 00 00 00", syscall, nop}, unreached: []int{2}},
+		{name: "exit through al", code: []string{"31 c0", "b0 3c", syscall, nop}, unreached: []int{3}},
+		{name: "exit through al after a 64-bit xor", code: []string{"48 31 c0", "b0 3c", syscall, nop}, unreached: []int{3}},
+		{name: "32-bit exit", code: []string{eax1, int80, nop}, unreached: []int{2}},
+		{name: "32-bit exit_group", code: []string{"b8 fc 00 00 00", int80, nop}, unreached: []int{2}},
+		{name: "exit after instructions that leave rax alone", code: []string{eax60, "85 c0", "48 31 ff", "50", "c5 fb 10 00 ; vmovsd xmm0,QWORD PTR [rax]", syscall, nop}, unreached: []int{6}},
+		{name: "exit on both paths", code: []string{"74 07", eax60, "eb 05", eax60, syscall, nop}, unreached: []int{5}},
+		{name: "different numbers on two paths", code: []string{"74 07", eax60, "eb 05", eax1, syscall, ret}, want: map[int]stackPoint{5: at(0)}},
+		{name: "different numbers on two paths, the other way round", code: []string{"74 07", eax1, "eb 05", eax60, syscall, ret}, want: map[int]stackPoint{5: at(0)}},
+		{name: "write system call", code: []string{eax1, syscall, ret}, want: map[int]stackPoint{2: at(0)}},
+		{name: "exit number of the other interface", code: []string{eax60, int80, eax1, syscall, ret}, want: map[int]stackPoint{4: at(0)}},
+		{name: "another interrupt", code: []string{eax1, "cd 03", ret}, want: map[int]stackPoint{2: at(0)}},
+		{name: "al with the rest unknown", code: []string{"b0 3c", syscall, ret}, want: map[int]stackPoint{2: at(0)}},
+		{name: "ah written after the exit number", code: []string{eax60, "b4 01", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax added to after the exit number", code: []string{eax60, "48 83 c0 01", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax multiplied after the exit number", code: []string{eax60, "48 f7 e1", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax loaded after the exit number", code: []string{eax60, "48 ad", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax exchanged after the exit number", code: []string{eax60, "48 87 c8", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax compared and exchanged after the exit number", code: []string{eax60, "0f b1 0f", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "cpuid after the exit number", code: []string{eax60, "0f a2", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax written by a call after the exit number", code: []string{eax60, call, syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "rax written by a system call", code: []string{"31 c0", syscall, "b0 3c", syscall, ret}, want: map[int]stackPoint{4: at(0)}},
+		{name: "rax written by VEX after the exit number", code: []string{eax60, "c5 f9 7e c0 ; vmovd eax,xmm0", syscall, ret}, want: map[int]stackPoint{3: at(0)}},
+		{name: "ends after a 32-bit system call", code: []string{nop, int80}, want: map[int]stackPoint{1: at(0)}},
 		{name: "ends after a system call", code: []string{nop, "0f 05"}, want: map[int]stackPoint{1: at(0)}},
 		{
 			name: "loop",
@@ -319,6 +351,9 @@ func TestAnalyzeStack(t *testing.T) {
 			got := analyzeMem(mem)
 			assert.Equal(t, uint64(stackTestEntry), got.Entry)
 			assert.Equal(t, tc.indirect, got.Indirect, "Indirect")
+			for _, i := range tc.unreached {
+				assert.NotContains(t, got.Points, addrs[i], "instruction %d", i)
+			}
 			for i, want := range tc.want {
 				p, ok := got.Points[addrs[i]]
 				require.True(t, ok, "instruction %d is not reached", i)

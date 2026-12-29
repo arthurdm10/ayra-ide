@@ -20,6 +20,9 @@ const (
 // an instruction of either syntax.
 var calleeSavedName = regexp.MustCompile(`(?i)\b([re]?bx|bl|bh|[re]?bp|bpl|r1[2-5][dwbl]?)\b`)
 
+// raxName matches rax or a part of it in the text of an instruction.
+var raxName = regexp.MustCompile(`(?i)\b([re]?ax|a[hl])\b`)
+
 // memOperand matches the address of a memory operand, in Intel or AT&T syntax.
 var memOperand = regexp.MustCompile(`\[[^\]]*\]|\([^)]*\)`)
 
@@ -55,7 +58,7 @@ type stackEffect struct {
 	Points map[uint64]stackPoint // by instruction address; unreached ones are absent
 	// Indirect is set when an indirect jump was met, when the byte or
 	// instruction limit stopped the walk, or when an instruction on a path was
-	// not there to read, except right after a syscall, which may be the exit
+	// not there to read, except right after a system call, which may be the exit
 	// that ends the code. A path that was not followed could
 	// still change any point, so callers must then trust only the return address.
 	Indirect bool
@@ -66,6 +69,10 @@ type stackEffect struct {
 type stackState struct {
 	stackPoint
 	written uint16 // registers that may differ from their value at entry; bit 0 is rax
+
+	// rax is followed only as a constant, to recognise the exit system call.
+	rax      uint64
+	raxKnown bool
 }
 
 // join keeps what both paths agree on. It only ever forgets, which is what ends
@@ -86,12 +93,15 @@ func (s stackState) join(o stackState) stackState {
 	}
 	s.Pushes = pushes
 	s.written |= o.written
+	if !o.raxKnown || s.rax != o.rax {
+		s.rax, s.raxKnown = 0, false
+	}
 	return s
 }
 
 func (s stackState) equal(o stackState) bool {
 	return s.RSP == o.RSP && s.RSPKnown == o.RSPKnown && s.RBP == o.RBP && s.RBPKnown == o.RBPKnown &&
-		s.written == o.written && slices.Equal(s.Pushes, o.Pushes)
+		s.written == o.written && s.rax == o.rax && s.raxKnown == o.raxKnown && slices.Equal(s.Pushes, o.Pushes)
 }
 
 // setRSP moves rsp to v and drops the pushes left below it. When v is unknown
@@ -224,6 +234,8 @@ func (s *stackState) write(r x86asm.Reg) {
 	}
 	s.written |= 1 << (full - x86asm.RAX)
 	switch full {
+	case x86asm.RAX:
+		s.rax, s.raxKnown = 0, false
 	case x86asm.RSP:
 		s.setRSP(0, false)
 	case x86asm.RBP:
@@ -310,6 +322,38 @@ func (s *stackState) push(r x86asm.Reg, size int64) {
 	})
 }
 
+// constRAX returns what inst leaves in rax when that is a constant.
+func (s *stackState) constRAX(inst x86asm.Inst) (uint64, bool) {
+	dst := inst.Args[0]
+	switch src := inst.Args[1].(type) {
+	case x86asm.Imm:
+		switch {
+		case inst.Op != x86asm.MOV:
+		case dst == x86asm.RAX:
+			return uint64(src), true
+		case dst == x86asm.EAX:
+			return uint64(uint32(src)), true
+		case dst == x86asm.AL:
+			return s.rax&^0xff | uint64(uint8(src)), s.raxKnown
+		}
+	case x86asm.Reg:
+		return 0, inst.Op == x86asm.XOR && dst == src && (src == x86asm.EAX || src == x86asm.RAX)
+	}
+	return 0, false
+}
+
+// systemCall reports whether inst is a system call, and whether that is known to
+// be exit or exit_group. s is the state before it.
+func (s *stackState) systemCall(inst x86asm.Inst) (call, exit bool) {
+	switch {
+	case inst.Op == x86asm.SYSCALL:
+		return true, s.raxKnown && (s.rax == 60 || s.rax == 231)
+	case inst.Op == x86asm.INT && inst.Args[0] == x86asm.Imm(0x80): // numbers its calls differently
+		return true, s.raxKnown && (uint32(s.rax) == 1 || uint32(s.rax) == 252)
+	}
+	return false, false
+}
+
 // step applies one instruction. A call elsewhere is taken to return with rsp, rbp and the
 // callee-saved registers unchanged.
 func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
@@ -318,8 +362,16 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 		size = 2
 	}
 	dst, isReg := inst.Args[0].(x86asm.Reg)
+	rax, raxKnown := s.constRAX(inst)
 	if inst.Op != x86asm.POP { // pop addresses memory with rsp already moved
 		s.stores(inst)
+	}
+	switch inst.Op { // these write rax without naming it as their destination
+	case x86asm.CALL, x86asm.SYSCALL, x86asm.SYSENTER, x86asm.INT, x86asm.MUL, x86asm.IMUL, x86asm.DIV, x86asm.IDIV,
+		x86asm.CBW, x86asm.CWDE, x86asm.CDQE, x86asm.CMPXCHG, x86asm.CMPXCHG8B, x86asm.CMPXCHG16B,
+		x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ, x86asm.IN, x86asm.LAHF, x86asm.XLATB, x86asm.XBEGIN,
+		x86asm.CPUID, x86asm.RDTSC, x86asm.RDTSCP, x86asm.RDPMC, x86asm.RDMSR, x86asm.XGETBV:
+		s.write(x86asm.RAX)
 	}
 	switch inst.Op {
 	case x86asm.PUSH, x86asm.PUSHF, x86asm.PUSHFQ:
@@ -373,6 +425,9 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 		}
 		if dst != x86asm.RSP && dst != x86asm.RBP {
 			s.write(dst)
+			if raxKnown {
+				s.rax, s.raxKnown = rax, true
+			}
 			return
 		}
 		v, known := s.frameValue(inst)
@@ -396,11 +451,15 @@ func (s *stackState) step(inst x86asm.Inst, restored map[savedSlot]bool) {
 }
 
 // refused accounts for an instruction that was not decoded. What it writes is
-// unknown, so every callee-saved register its text names counts as written. One
-// that is only part of a memory address is read, not written. rsp and the pushes
-// are taken to stay as they are.
+// unknown, so rax and every callee-saved register its text names count as
+// written. One that is only part of a memory address is read, not written. rsp
+// and the pushes are taken to stay as they are.
 func (s *stackState) refused(text string) {
-	for _, name := range calleeSavedName.FindAllString(memOperand.ReplaceAllString(text, " "), -1) {
+	text = memOperand.ReplaceAllString(text, " ")
+	if raxName.MatchString(text) {
+		s.write(x86asm.RAX)
+	}
+	for _, name := range calleeSavedName.FindAllString(text, -1) {
 		var r x86asm.Reg
 		switch name = strings.ToLower(name); {
 		case strings.Contains(name, "bp"):
@@ -436,7 +495,8 @@ func successors(inst x86asm.Inst, next uint64) (to []uint64, indirect bool) {
 }
 
 // analyzeStack follows every path of the function at entry, taking its
-// instructions from insnAt, and says where the stack is before each one.
+// instructions from insnAt, and says where the stack is before each one. A path
+// ends at a return and at an exit whose number is a constant in the code.
 func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEffect {
 	eff := stackEffect{Entry: entry, Points: map[uint64]stackPoint{}}
 	states := map[uint64]stackState{}
@@ -480,8 +540,12 @@ func analyzeStack(entry uint64, insnAt func(uint64) (DisasmLine, bool)) stackEff
 			reach(next, s, false)
 			continue
 		}
+		call, exit := s.systemCall(inst)
+		if exit {
+			continue
+		}
 		s.step(inst, restored)
-		if inst.Op == x86asm.SYSCALL {
+		if call {
 			if line, ok := insnAt(next); !ok || len(line.Bytes) == 0 {
 				continue
 			}
