@@ -142,6 +142,7 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 	reason = reasonNoEffect
 	var damaged, outermost *frameFit
 	var viaPointer []frameFit // their slot follows a call through a pointer
+	unsure := false           // code that was not followed may lead to rip
 	near := len(syms)
 	syms = slices.Clip(syms) // appending must not write to the reader's slice
 	for i := 0; i < len(syms); i++ {
@@ -150,10 +151,7 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			continue
 		}
 		if r.expired() {
-			if outermost != nil {
-				return *outermost, ""
-			}
-			return frameFit{}, reasonTime
+			break
 		}
 		eff := r.effect(sym.Addr)
 		p, ok := eff.Points[regs.rip]
@@ -164,6 +162,7 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		case ok && p.RBPKnown && regs.rbpKnown:
 			slot = regs.rbp - uint64(p.RBP)
 		default:
+			unsure = unsure || ok || eff.Indirect
 			continue
 		}
 		value, ok := r.qword(slot)
@@ -228,6 +227,10 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 	if outermost != nil {
 		return *outermost, ""
 	}
+	// What was not looked at could fit better, or as well.
+	if r.expired() {
+		return frameFit{}, reasonTime
+	}
 	// A label inside the function can fit the same slot, so a name needs one
 	// check that only a single candidate passes.
 	for _, named := range []func(frameFit) bool{
@@ -238,9 +241,17 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 			return old != nil && old.ReturnAddr == c.ReturnAddr
 		},
 	} {
-		i := slices.IndexFunc(viaPointer, named)
-		if i >= 0 && !slices.ContainsFunc(viaPointer[i+1:], named) {
-			return viaPointer[i], ""
+		var found []frameFit
+		for _, c := range viaPointer {
+			if r.expired() { // a search for an address can take long
+				return frameFit{}, reasonTime
+			}
+			if named(c) {
+				found = append(found, c)
+			}
+		}
+		if len(found) == 1 {
+			return found[0], ""
 		}
 	}
 	switch {
@@ -250,6 +261,8 @@ func (r frameReader) fit(syms []frameSym, regs frameRegs, last []CallFrame) (f f
 		f = viaPointer[0]
 		f.Func, f.Entry, f.partial = "", 0, true
 		return f, ""
+	case unsure:
+		reason = reasonNoEffect
 	}
 	return frameFit{}, reason
 }

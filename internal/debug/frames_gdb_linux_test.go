@@ -61,10 +61,12 @@ func eachAssembler(t *testing.T, body string, test func(t *testing.T, s *frameSe
 
 // ampleBudget lets unwinding take its time on a slow machine. The session must
 // be stopped.
-func ampleBudget(eng *GDBEngine) {
+func ampleBudget(eng *GDBEngine) { setBudget(eng, commandTimeout) }
+
+func setBudget(eng *GDBEngine, d time.Duration) {
 	s := eng.currentSession()
 	s.gatherMu.Lock()
-	s.frames.budget = commandTimeout
+	s.frames.budget = d
 	s.gatherMu.Unlock()
 }
 
@@ -445,10 +447,7 @@ func TestGDBFramesForgottenOnReverse(t *testing.T) {
 // A stop is reported in full when there is no time to unwind.
 func TestGDBFramesOutOfTime(t *testing.T) {
 	eachAssembler(t, overflow, func(t *testing.T, s *frameSession) {
-		sess := s.eng.currentSession()
-		sess.gatherMu.Lock()
-		sess.frames.budget = 0
-		sess.gatherMu.Unlock()
+		setBudget(s.eng, 0)
 		snap := s.to("before")
 		assert.Empty(t, snap.Frames)
 		assert.Equal(t, reasonTime, snap.FramesReason)
@@ -458,6 +457,51 @@ func TestGDBFramesOutOfTime(t *testing.T) {
 		ampleBudget(s.eng)
 		snap = stepWait(t, s.ch, s.eng.StepInstruction)
 		assert.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+	})
+}
+
+// A stop without the time to unwind does not end a warning.
+func TestGDBFramesKeptWhenOutOfTime(t *testing.T) {
+	eachAssembler(t, overflow, func(t *testing.T, s *frameSession) {
+		s.to("before")
+		before := s.to("after")
+		require.True(t, before.Frames[0].Overwritten)
+		setBudget(s.eng, 0)
+		require.Equal(t, reasonTime, s.to("later").FramesReason)
+		ampleBudget(s.eng)
+		snap := stepWait(t, s.ch, s.eng.StepInstruction)
+		require.Equal(t, []string{"f", "_start"}, frameNames(snap.Frames), snap.FramesReason)
+		assert.True(t, snap.Frames[0].Overwritten)
+		assert.Equal(t, before.Frames[0].ReturnAddr, snap.Frames[0].ReturnAddr)
+	})
+}
+
+// record goto can lead to an earlier pass of the same instruction.
+func TestGDBFramesForgottenOnRecordGoto(t *testing.T) {
+	eachAssembler(t, `_start:
+    call f
+`+framesExit+`f:
+    mov rax, [rsp]
+    mov rdx, 0x4141414141414141
+    mov [rsp], rdx
+    mov rcx, 2
+again:
+    nop             # top
+    mov [rsp], rax
+    dec rcx
+    jnz again
+    ret
+`, func(t *testing.T, s *frameSession) {
+		first := s.to("top")
+		require.Empty(t, first.Frames)
+		stepWait(t, s.ch, func() error { return s.eng.SetRecording(true) })
+		second := s.to("top")
+		require.Equal(t, []string{"f", "_start"}, frameNames(second.Frames), second.FramesReason)
+		snap := stepWait(t, s.ch, func() error { return s.eng.EvalConsole("record goto begin") })
+		require.Equal(t, second.RIP, snap.RIP)
+		require.Equal(t, uint64(framesDamage), snap.Stack[0].Value)
+		assert.Empty(t, snap.Frames)
+		assert.Equal(t, reasonNoCall, snap.FramesReason)
 	})
 }
 

@@ -758,9 +758,10 @@ func TestUnwindFramesDispatcher(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		funcs []smallFunc
+		want  string
 	}{
-		{name: "jumps through a register", funcs: []smallFunc{{dispatch, "dispatch", []string{"ff e0"}}}},
-		{name: "has no symbol"},
+		{name: "jumps through a register", funcs: []smallFunc{{dispatch, "dispatch", []string{"ff e0"}}}, want: reasonNoEffect},
+		{name: "has no symbol", want: reasonOtherCall},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := smallProgram(t, append([]smallFunc{
@@ -773,7 +774,96 @@ func TestUnwindFramesDispatcher(t *testing.T) {
 			p.put(argcAt-8, 0x100a)
 			frames, reason := unwindFrames(p.frameReader, f+1, argcAt-16, 0, last)
 			assert.Empty(t, frames)
-			assert.Equal(t, "the value where the return address should be follows a call to another function", reason)
+			assert.Equal(t, tc.want, reason)
+		})
+	}
+}
+
+// What was not looked at because the time ran out could have fitted better.
+func TestUnwindFramesOutOfTime(t *testing.T) {
+	const f, g = 0xf00, 0x1100
+	program := func(t *testing.T, push string) *frameProgram {
+		t.Helper()
+		code := []string{rel32("e9", f, g)}
+		if push != "" {
+			code = []string{push, rel32("e9", f+1, g)}
+		}
+		return smallProgram(t,
+			smallFunc{f, "f", code},
+			smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, f), "ff d0", "b8 3c 00 00 00", "0f 05"}},
+			smallFunc{g, "g", []string{"90", "c3"}})
+	}
+	// expireIn makes the time run out during the analysis of f, the last
+	// candidate, which then says nothing.
+	expireIn := func(p *frameProgram) {
+		done, effect := false, p.effect
+		p.effect = func(a uint64) stackEffect {
+			if a == f {
+				done = true
+				return stackEffect{Entry: a, Indirect: true}
+			}
+			return effect(a)
+		}
+		p.expired = func() bool { return done }
+	}
+
+	t.Run("no damage", func(t *testing.T) {
+		p := program(t, "53")
+		p.put(argcAt-16, 7, 0x1005) // f pushed rbx and jumped into g
+		last := []CallFrame{{Func: "g", Entry: g, ReturnSlot: argcAt - 16, ReturnAddr: 0x1007}}
+		frames, _ := unwindFrames(p.frameReader, g, argcAt-16, 0, last)
+		require.Equal(t, []string{"f", "_start"}, frameNames(frames), "with time left")
+		expireIn(p)
+		frames, reason := unwindFrames(p.frameReader, g, argcAt-16, 0, last)
+		assert.Empty(t, frames)
+		assert.Equal(t, reasonTime, reason)
+	})
+
+	t.Run("no name", func(t *testing.T) {
+		p := program(t, "")
+		p.put(argcAt-8, 0x1007) // follows the call through rax
+		p.addressTaken = func(uint64) bool { return true }
+		frames, _ := unwindFrames(p.frameReader, g, argcAt-8, 0, nil)
+		require.Equal(t, []string{"", "_start"}, frameNames(frames), "with time left")
+		expireIn(p)
+		frames, reason := unwindFrames(p.frameReader, g, argcAt-8, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, reasonTime, reason)
+	})
+
+	t.Run("between two searches for an address", func(t *testing.T) {
+		p := program(t, "")
+		p.put(argcAt-8, 0x1007)
+		searches := 0
+		p.addressTaken = func(uint64) bool { searches++; return true }
+		p.expired = func() bool { return searches > 0 }
+		frames, reason := unwindFrames(p.frameReader, g, argcAt-8, 0, nil)
+		assert.Empty(t, frames)
+		assert.Equal(t, reasonTime, reason)
+		assert.Equal(t, 1, searches)
+	})
+}
+
+func TestUnwindFramesReasonNotDamage(t *testing.T) {
+	const f, block = 0x1100, 0x1180
+	for _, tc := range []struct {
+		name  string
+		f     []string
+		value uint64 // at rsp
+	}{
+		{"case block of a jump table", []string{"ff e0"}, 0x1005},
+		{"case block after a push", []string{"53", "ff e0"}, 7},
+		{"unknown depth", []string{"48 89 c4", rel32("e9", f+3, block)}, 7}, // mov rsp,rax
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := smallProgram(t,
+				smallFunc{fnStart, "_start", []string{rel32("e8", fnStart, f), "b8 3c 00 00 00", "0f 05"}},
+				smallFunc{f, "f", tc.f},
+				smallFunc{block, "block", []string{"90", "c3"}})
+			p.put(argcAt-16, tc.value, 0x1005)
+			frames, reason := unwindFrames(p.frameReader, block, argcAt-16, 0, nil)
+			assert.Empty(t, frames)
+			assert.Equal(t, reasonNoEffect, reason)
 		})
 	}
 }

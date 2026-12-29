@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,14 @@ const (
 // newRunCommands restart the program or move it elsewhere, so what the stack
 // held before says nothing about it.
 var newRunCommands = [][2]string{{"run", "r"}, {"start", "star"}, {"starti", "starti"}, {"jump", "j"}}
+
+// movesStack reports whether the console command word, followed by rest, leaves
+// the stack unrelated to the last stop: it starts another run, or record goto
+// goes to another time.
+func movesStack(word, rest string) bool {
+	return namesCommand(word, newRunCommands...) ||
+		namesCommand(word, [2]string{"record", "rec"}) && strings.HasPrefix(strings.TrimSpace(rest), "g")
+}
 
 // frameMemory is what unwinding keeps from one stop to the next. gatherMu guards
 // it.
@@ -70,7 +79,7 @@ func (s *gdbSession) unwind(ctx context.Context, snap *Snapshot, preserveDelta b
 		})
 	}
 
-	if preserveDelta {
+	if preserveDelta || snap.FramesReason == reasonTime { // the older frames still tell damage
 		return
 	}
 	last := slices.Clone(snap.Frames)

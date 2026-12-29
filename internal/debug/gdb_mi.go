@@ -1029,7 +1029,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	// A console command resumes in the foreground, where GDB reads no
 	// -exec-interrupt until the program stops.
 	inner, applied := innerCommand(trimmed)
-	word, _ := commandWord(inner)
+	word, rest := commandWord(inner)
 	if namesCommand(word, forwardCommands...) || isReverseExec(inner) {
 		if applied {
 			return errApplyRuns
@@ -1044,7 +1044,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if !s.running.Load() {
 		s.clearRecordStop()
 		s.dropStartGuard()
-		if namesCommand(word, newRunCommands...) {
+		if movesStack(word, rest) {
 			s.gatherMu.Lock()
 			s.frames.last = nil
 			s.gatherMu.Unlock()

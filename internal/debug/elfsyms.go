@@ -247,7 +247,8 @@ func (es *elfSymbols) below(addr uint64, n int) []frameSym {
 const (
 	maxTakenSection = 16 << 20 // the largest section that addressTaken searches
 
-	relocations = elf.SHT_RELA //nolint:misspell // the name of a section type
+	relocations       = elf.SHT_RELA //nolint:misspell // the name of a section type
+	packedRelocations = elf.SectionType(19)
 )
 
 // addressTaken reports whether the program stores the runtime address addr in
@@ -276,11 +277,13 @@ func (es *elfSymbols) addressTaken(addr uint64) (taken bool) {
 		return false
 	}
 	defer func() { _ = ef.Close() }()
-	return slices.ContainsFunc(ef.Sections, func(s *elf.Section) bool { return holdsAddress(s, vaddr, es.isPIE) })
+	packed := slices.ContainsFunc(ef.Sections, func(s *elf.Section) bool { return s.Type == packedRelocations })
+	return slices.ContainsFunc(ef.Sections, func(s *elf.Section) bool { return holdsAddress(s, vaddr, es.isPIE, packed) })
 }
 
 // holdsAddress reports whether section s has the file address vaddr as a value.
-func holdsAddress(s *elf.Section, vaddr uint64, pie bool) bool {
+// packed says that the file has packed relocations.
+func holdsAddress(s *elf.Section, vaddr uint64, pie, packed bool) bool {
 	if s.Flags&elf.SHF_ALLOC == 0 || s.Flags&elf.SHF_COMPRESSED != 0 || s.Size > maxTakenSection {
 		return false
 	}
@@ -311,6 +314,9 @@ func holdsAddress(s *elf.Section, vaddr uint64, pie bool) bool {
 	case pie:
 		// Addresses are low there and equal to ordinary numbers. The linker leaves
 		// one here only for a packed relocation, which is aligned.
+		if !packed {
+			return false
+		}
 		for e := range slices.Chunk(data, 8) {
 			if bytes.Equal(e, word) {
 				return true

@@ -1,7 +1,9 @@
 package debug
 
 import (
+	"debug/elf"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -64,11 +66,14 @@ loaded: nop
 stored: nop
 low: nop
 high: nop
+odd: nop
 unused: nop
 .data
-.byte 1
+.balign 8
 .quad stored
-.quad 4096
+.quad 0x1000 # the address of _start in the PIEs
+.byte 1
+.quad odd
 `
 	for _, tc := range []struct {
 		name  string
@@ -76,16 +81,30 @@ unused: nop
 		args  []string
 		taken []string
 	}{
-		{"fixed address", "mov eax, offset low\nmovabs rax, offset high", nil, []string{"loaded", "stored", "low", "high"}},
-		{"PIE", "mov edx, 0x1000", []string{"-pie", "--no-dynamic-linker"}, []string{"loaded", "stored"}},
+		{"fixed address", "mov eax, offset low\nmovabs rax, offset high", nil, []string{"loaded", "stored", "low", "high", "odd"}},
+		{"PIE", "mov edx, 0x1000", []string{"-pie", "--no-dynamic-linker", "-Ttext=0x1000"}, []string{"loaded", "stored", "odd"}},
+		{
+			// Nothing tells 0x1000 from an address there.
+			"packed relocations", "", []string{"-pie", "--no-dynamic-linker", "-Ttext=0x1000", "-z", "pack-relative-relocs"},
+			[]string{"_start", "loaded", "stored", "odd"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin, entry := ldFixture(t, fmt.Sprintf(src, tc.insns), tc.args...)
+			if slices.Contains(tc.args, "pack-relative-relocs") {
+				ef, err := elf.Open(bin)
+				require.NoError(t, err)
+				relr := ef.Section(".relr.dyn")
+				require.NoError(t, ef.Close())
+				if relr == nil {
+					t.Skip("this ld does not pack relocations")
+				}
+			}
 			es := loadELFSymbols(bin)
 			require.NotNil(t, es)
 			es.applyBias(entry + 0x555555554000) // ignored unless PIE
 			var taken []string
-			for _, name := range []string{"_start", "called", "jumped", "loaded", "stored", "low", "high", "unused"} {
+			for _, name := range []string{"_start", "called", "jumped", "loaded", "stored", "low", "high", "odd", "unused"} {
 				addr, ok := es.lookup(name)
 				require.True(t, ok, name)
 				if es.addressTaken(addr) {
