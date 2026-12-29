@@ -60,7 +60,7 @@ make perf           # allocation tests without -race; fails if TestShellFrameAll
 make bench          # frame timings per scenario into build/bench/<commit>.txt; BENCH_COUNT=10
 make bench-compare  # fails if a frame got slower than on the merge base with main; BASE=main BENCH_THRESHOLD=10 (percent)
 make bench-window   # drawing time per scenario in a real window (needs a desktop session); WINDOW_COUNT=6
-make ci             # build, vet, lint, perf, doctor, test-fast with -race (skips fail, so it needs clang), display-less --grade smoke check
+make ci             # build, vet, lint, perf, doctor, test-fast with -race (skips fail, so it needs clang and 32-bit gcc libraries), display-less --grade smoke check
 make gdb-matrix     # GDB 12–18 container suite via scripts/gdb-matrix.sh
 make rr-test        # rr replay suite in containers for four rr and GDB pairs via scripts/rr-test.sh
 make check-links    # fetches every lesson source and archive URL (needs network; not part of make ci)

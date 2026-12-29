@@ -8,7 +8,7 @@ For a bug, include your distribution, the output of `./ayra-ide --doctor`, and t
 
 ## Setting up
 
-[README.md](README.md#build-it) lists the packages you need. `make ci` also needs `nasm`, `clang` and [golangci-lint](https://golangci-lint.run) 2.x, because a skipped test counts as a failure.
+[README.md](README.md#build-it) lists the packages you need. `make ci` also needs `nasm`, `clang`, the 32-bit GCC libraries (`gcc-multilib` on Ubuntu) and [golangci-lint](https://golangci-lint.run) 2.x, because a skipped test counts as a failure. A few tests depend on how recent assemblers behave and fail on Ubuntu 24.04. The pull request check runs on Ubuntu 26.04.
 
 ```bash
 make build

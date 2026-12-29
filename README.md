@@ -50,7 +50,7 @@ An optional "Explain with AI" command sends the lines you select to a local mode
 
 ## Build it
 
-There are no binary releases yet, so you build it from source. You need Go 1.27.5 or newer, GCC, binutils, GDB 12 or newer, and the headers Gio uses. On Ubuntu 24.04:
+There are no binary releases yet, so you build it from source. You need Go 1.27.5 or newer, GCC, binutils, GDB 12 or newer, and the headers Gio uses. On Ubuntu 24.04 or newer:
 
 ```bash
 sudo apt install gcc binutils gdb nasm make pkg-config \
