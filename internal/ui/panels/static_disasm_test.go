@@ -55,13 +55,16 @@ func openTestBinary(t *testing.T, ctrl *app.Controller) {
 	waitAnalysis(t, ctrl)
 }
 
+// waitAnalysis waits longer than a disassembly may take, which is two minutes
+// under the race detector, so a slow machine does not fail the test.
 func waitAnalysis(t testing.TB, ctrl *app.Controller) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(3 * time.Minute)
 	for ctrl.Snapshot().Analysis.Busy && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	a := ctrl.Snapshot().Analysis
+	require.False(t, a.Busy, "the analysis did not end in time")
 	require.NotNil(t, a.Listing, "no listing: %q", a.Err)
 }
 
