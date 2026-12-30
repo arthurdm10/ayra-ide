@@ -4,6 +4,8 @@ Guidance for AI coding agents and contributors working on **Ayra IDE** (a lightw
 
 See [README.md](README.md) for what the IDE does and [CONTRIBUTING.md](CONTRIBUTING.md) for the package map and pull requests. Follow the boundary rules below when making structural changes. `docs/superpowers/` is ignored by git: design notes and plans there are local, so do not link to them from tracked files.
 
+To install the IDE for a user instead of working on its code, follow [docs/install.md](docs/install.md).
+
 ---
 
 ## Go Guidelines
@@ -83,6 +85,7 @@ Follow the `golang-documentation` skill (concision, intent over paraphrase, sing
 
 - **In-Code (GoDoc):** Every `internal/*` package must have a `// Package <name> ...` comment describing its ownership and boundaries. Every exported type, interface, and function must have a doc comment explaining *why*, constraints, and error cases (never restating the signature).
 - **User Docs (`docs/`):** Ship user-facing docs in the same milestone as the code:
+  - `docs/install.md` — installing from source, written for AI agents to follow; its command blocks must work when run one by one
   - `docs/configuration.md` — `config.json`, per-section fonts, accessibility, and `.ayra.json`
   - `docs/theming.md` — custom JSON themes and all color token keys
   - `docs/shortcuts.md` — keyboard shortcuts and navigation

@@ -66,13 +66,17 @@ An optional "Explain with AI" command sends the lines you select, and the regist
 
 ## Build it
 
+> **Using an AI agent?** Paste this into it: *Install Ayra IDE by following https://raw.githubusercontent.com/arthurdm10/ayra-ide/main/docs/install.md*
+
 There are no binary releases yet, so you build it from source. You need Go 1.27.5 or newer, GCC, binutils, GDB 12 or newer, NASM, and the headers Gio uses. On Ubuntu 24.04 or newer:
 
 ```bash
-sudo apt install gcc binutils gdb nasm make pkg-config \
+sudo apt install gcc libc6-dev binutils gdb nasm make pkg-config \
   libwayland-dev libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libegl-dev libgles-dev
 ```
+
+The [installation guide](docs/install.md) has the packages for Debian, Fedora and Arch Linux, and a way to get Go if your distribution's version is too old.
 
 Then:
 
@@ -103,6 +107,7 @@ The flags and output formats are in [Command line](docs/headless.md). `--grade` 
 
 ## Documentation
 
+- [Installation](docs/install.md)
 - [Debugging](docs/debugging.md)
 - [Tutorials](docs/tutorials.md)
 - [Binary analysis](docs/binary-analysis.md)

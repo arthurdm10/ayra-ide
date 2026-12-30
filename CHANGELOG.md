@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
 - **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
 - **Application icon & desktop integration:** reworked rounded-square PNG icons (`32`–`512` px) in `assets/icons/hicolor/`, a Linux desktop entry (`assets/ayra-ide.desktop`) with `make install` / `make uninstall` and pinned `gioui.org/app.ID=ayra-ide`, X11 `_NET_WM_ICON` fallback when running directly, and an embedded brand icon in the top toolbar (`internal/ui/appicon`).
