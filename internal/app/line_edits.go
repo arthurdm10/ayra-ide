@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
 
 // lineEdit says that old lines of a text, from 1-based line at on, became new
@@ -178,12 +180,55 @@ func (e lineEdit) shift(line int) (shifted int, kept bool) {
 // from old to new in the editor. Every change of a document's text has to pass
 // through here or through linesReloadedLocked.
 func (c *Controller) linesEditedLocked(id, old, new string) {
+	old, new = editorText(old), editorText(new)
 	c.moveLinesLocked(id, old, new, typedEdits(old, new))
 }
 
 // linesReloadedLocked is linesEditedLocked for a text read again from disk.
 func (c *Controller) linesReloadedLocked(id, old, new string) {
+	old, new = editorText(old), editorText(new)
 	c.moveLinesLocked(id, old, new, reloadEdits(old, new))
+}
+
+// closeTabLocked closes tab id and reports whether it was open. What is kept by
+// line, such as breakpoints, moves back to the saved text, which is remembered so
+// that openTabLocked can follow what another program changes in the closed file.
+func (c *Controller) closeTabLocked(id string) bool {
+	doc, _ := c.ws.DocumentByID(id)
+	if !c.ws.CloseTab(id) {
+		return false
+	}
+	if doc.Scratch {
+		return true
+	}
+	if doc.Dirty {
+		c.linesReloadedLocked(id, doc.Content, doc.SavedContent)
+	}
+	if c.closedTexts == nil {
+		c.closedTexts = make(map[string]string)
+	}
+	c.closedTexts[id] = doc.SavedContent
+	if !doc.Deleted {
+		c.setDiskCacheLocked(doc, doc.SavedContent) // the index read the tab until now
+	}
+	return true
+}
+
+// openTabLocked opens or focuses the workspace file relPath. Every file opened in
+// the current workspace has to pass through here; see closeTabLocked.
+func (c *Controller) openTabLocked(relPath string) (workspace.Document, error) {
+	doc, err := c.ws.OpenFile(relPath)
+	if err == nil {
+		c.linesReopenedLocked(doc)
+	}
+	return doc, err
+}
+
+func (c *Controller) linesReopenedLocked(doc workspace.Document) {
+	if old, ok := c.closedTexts[doc.ID]; ok {
+		delete(c.closedTexts, doc.ID)
+		c.linesReloadedLocked(doc.ID, old, doc.Content)
+	}
 }
 
 // moveLinesLocked applies edits, which turn the text old of document id into new,
@@ -264,11 +309,13 @@ func (c *Controller) moveLinesLocked(id, old, new string, edits lineEdits) {
 	}
 	if c.builtLines != nil {
 		lines, ok := c.builtLines[id]
-		if !ok {
-			lines = make([]int, strings.Count(old, "\n")+1)
+		if n := strings.Count(old, "\n") + 1; !ok {
+			lines = make([]int, n)
 			for i := range lines {
 				lines[i] = i + 1
 			}
+		} else if len(lines) != n {
+			lines = make([]int, n) // of another text: better no built line than a crash
 		}
 		var next []int
 		from := 0

@@ -98,6 +98,14 @@ var frameScenarios = []frameScenario{
 			for i := range 32 {
 				snap.Stack = append(snap.Stack, debug.StackSlot{Offset: i * 8, Address: 0x7ffc0000 + uint64(i)*8, Value: uint64(i)})
 			}
+			snap.RSP = snap.Stack[0].Address
+			for i, name := range []string{"factorial", "main"} {
+				f := debug.CallFrame{Func: name, Low: snap.Stack[4*i].Address, ReturnSlot: snap.Stack[4*i+3].Address, ReturnAddr: 0x401012, ReturnSym: "main+0x12"}
+				for j, kind := range []debug.SlotKind{debug.SlotLocal, debug.SlotLocal, debug.SlotLocal, debug.SlotReturn} {
+					f.Slots = append(f.Slots, debug.SlotLabel{Addr: f.Low + uint64(j)*8, Kind: kind})
+				}
+				snap.Frames = append(snap.Frames, f)
+			}
 			startStoppedWithRichSnap(tb, ts, snap)
 			ts.settle()
 			require.Equal(tb, app.DebugStopped, ts.ctrl.Snapshot().DebugState)

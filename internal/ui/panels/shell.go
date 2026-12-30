@@ -227,7 +227,8 @@ type Shell struct {
 	regEditName   string
 	regEditInput  widget.Editor
 	flagBtns      [7]widget.Clickable
-	stackValRows  []widget.Clickable
+	stack         stackView
+	guardText     guardBanner
 
 	// Memory/Hex inspector controls
 	memInput     widget.Editor
@@ -1731,9 +1732,13 @@ func (s *Shell) handleClicks(gtx layout.Context) bool {
 			changed = true
 		}
 	}
-	for i := range s.stackValRows {
-		if s.stackValRows[i].Clicked(gtx) && i < len(snap.Debug.Stack) {
-			expr := fmt.Sprintf("0x%x", snap.Debug.Stack[i].Value)
+	for _, row := range s.stack.rows {
+		if row.guard != (debug.StackGuard{}) && s.stack.guards[row.nth].Clicked(gtx) && canGuard(snap) {
+			s.ctrl.GuardSlot(row.guard)
+			changed = true
+		}
+		if row.kind == rowSlot && s.stack.clicks[row.nth].Clicked(gtx) && len(snap.Debug.Stack) > 0 {
+			expr := fmt.Sprintf("0x%x", row.value)
 			s.memInput.SetText(expr)
 			s.ctrl.JumpMemory(expr)
 			s.activeInspectorTab = inspectorTabMemory

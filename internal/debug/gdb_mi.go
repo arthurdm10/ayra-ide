@@ -24,7 +24,7 @@ import (
 const (
 	minReadMemoryLen = 1
 	maxReadMemoryLen = 4096
-	stackPreviewSize = 128 // top 16 qwords (16 * 8 bytes)
+	stackPreviewSize = StackPreviewSlots * 8
 
 	eventBuffer    = 64
 	commandTimeout = 5 * time.Second // every MI command issued after startup
@@ -109,7 +109,10 @@ type gdbSession struct {
 	lastRSP           uint64
 	lastCalleeSaved   [6]uint64 // callee-saved registers at the last stop, for the ABI checker
 	shadow            shadowStack
+	frames            frameMemory
 	lastStepOut       StepOutState
+	lastGuardHit      *GuardHit // of the last stop, which was at guardHitRIP
+	guardHitRIP       uint64
 	syms              *elfSymbols
 	insnStart         func(fileAddr uint64) bool // LaunchSpec.InsnStart; may be nil
 	pendingAddrBPs    []uint64
@@ -127,6 +130,7 @@ type gdbSession struct {
 	addrBPNums      map[uint64]string
 	watchpoints     []Watchpoint
 	nextWatchID     int
+	softWatches     string // GDB numbers that fitWatchpoints made software watchpoints
 	syscallCatchNum string
 	tempBPs         []string // set for one resume and deleted at the stop that ends it
 	exitCatchNums   []string // those of tempBPs that ContinueUntilExit set
@@ -386,6 +390,7 @@ func (e *GDBEngine) Start(ctx context.Context, spec LaunchSpec) (<-chan Event, e
 		flavor:         flavor,
 		knownInsns:     make(map[uint64]DisasmLine),
 		shadow:         shadowStack{valid: true},
+		frames:         frameMemory{budget: unwindBudget},
 		syms:           loadELFSymbols(spec.BinaryPath),
 		insnStart:      spec.InsnStart,
 		pendingAddrBPs: slices.Clone(spec.AddressBreakpoints),
@@ -834,6 +839,9 @@ func (s *gdbSession) publishStopAs(stoppedLine string, preserveDelta, refresh bo
 	if refresh {
 		snap.StopReason = "refresh"
 	}
+	if err == nil {
+		s.checkGuards(&snap, stoppedLine, preserveDelta || refresh)
+	}
 
 	// Apply initial address breakpoints after the entry stop's disassembly so
 	// PIE addresses are relocated and validated against instruction starts.
@@ -1063,7 +1071,7 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	// A console command resumes in the foreground, where GDB reads no
 	// -exec-interrupt until the program stops.
 	inner, applied := innerCommand(trimmed)
-	word, _ := commandWord(inner)
+	word, rest := commandWord(inner)
 	if namesCommand(word, forwardCommands...) || namesCommand(word, startCommands...) || isReverseExec(inner) {
 		if applied {
 			return errApplyRuns
@@ -1080,9 +1088,15 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	if !s.running.Load() {
 		s.clearRecordStop()
 		s.dropStartGuard()
+		if movesStack(word, rest) {
+			s.gatherMu.Lock()
+			s.frames.last = nil
+			s.gatherMu.Unlock()
+		}
 		if err := s.setTraces(true); err != nil { // the command may resume the program
 			return err
 		}
+		s.fitWatchpoints()
 	}
 	s.sawStop.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -1148,6 +1162,7 @@ func (e *GDBEngine) runExec(backward bool, prep func(s *gdbSession) (mi, tempBPN
 		s.running.Store(false)
 		return err
 	}
+	s.fitWatchpoints()
 	s.gatherMu.Lock()
 	savedShadow := s.shadow.clone()
 	s.gatherMu.Unlock()
@@ -1339,19 +1354,9 @@ func isUnreadableMemoryMsg(msg string) bool {
 // EvalAddress evaluates a symbol name or GDB address expression against the
 // stopped target.
 func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
-	s := e.currentSession()
-	if s == nil || s.ended.Load() {
-		return 0, ErrNotActive
-	}
-	if s.running.Load() {
-		return 0, ErrRunning
-	}
-	expr = strings.TrimSpace(expr)
-	if expr == "" {
-		return 0, errors.New("empty address expression")
-	}
-	if strings.ContainsAny(expr, "\x00\r\n") {
-		return 0, errors.New("address expression contains unsupported control character")
+	s, expr, err := e.stoppedExpr(expr)
+	if err != nil {
+		return 0, err
 	}
 	if addr, ok := s.syms.lookup(expr); ok {
 		return addr, nil
@@ -1368,6 +1373,56 @@ func (e *GDBEngine) EvalAddress(expr string) (uint64, error) {
 		return 0, fmt.Errorf("parse address %q: %w", valStr, err)
 	}
 	return v, nil
+}
+
+// stoppedExpr returns the session, which has to be stopped, and expr trimmed, or
+// why expr cannot be sent to GDB.
+func (e *GDBEngine) stoppedExpr(expr string) (*gdbSession, string, error) {
+	s := e.currentSession()
+	if s == nil || s.ended.Load() {
+		return nil, "", ErrNotActive
+	}
+	if s.running.Load() {
+		return nil, "", ErrRunning
+	}
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return nil, "", errors.New("empty address expression")
+	}
+	if strings.ContainsAny(expr, "\x00\r\n") {
+		return nil, "", errors.New("address expression contains unsupported control character")
+	}
+	return s, expr, nil
+}
+
+// CheckExpr evaluates expr as EvalAddress does, with may-call-functions off for
+// this one command. A GDB without that setting evaluates only what cannot be a
+// call: a call has parentheses, and a string can make GDB call malloc.
+func (e *GDBEngine) CheckExpr(expr string) error {
+	s, expr, err := e.stoppedExpr(expr)
+	if err != nil {
+		return err
+	}
+	if _, ok := s.syms.lookup(expr); ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	// A void call prints nothing, so the Console stays clean.
+	_, err = s.conn.command(ctx, "-interpreter-exec console "+
+		miQuote("with may-call-functions off -- call (void)(unsigned long)("+expr+")"))
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "may-call-functions is off"):
+		return ErrMayCall
+	case !strings.Contains(err.Error(), "Undefined set command"):
+		return err
+	case strings.ContainsAny(expr, `("`):
+		return ErrMayCall
+	}
+	_, err = e.EvalAddress(expr)
+	return err
 }
 
 // SetBreakpoints makes the session's breakpoints equal bps: it inserts the
@@ -1539,7 +1594,11 @@ func (s *gdbSession) lockBPs() {
 				delete(s.addrBPNums, addr)
 			}
 		}
+		watches := len(s.watchpoints)
 		s.watchpoints = slices.DeleteFunc(s.watchpoints, func(w Watchpoint) bool { return w.GDBNum == num })
+		if len(s.watchpoints) < watches {
+			s.unreported.WatchpointsDeleted = true
+		}
 		s.tempBPs = slices.DeleteFunc(s.tempBPs, is)
 		if s.syscallCatchNum == num {
 			s.syscallCatchNum = ""
@@ -1558,7 +1617,7 @@ func (s *gdbSession) reportDeletedBPs() {
 	ev := s.unreported
 	s.unreported = Event{}
 	s.bpMu.Unlock()
-	if len(ev.Breakpoints)+len(ev.BreakpointAddrs) > 0 {
+	if len(ev.Breakpoints)+len(ev.BreakpointAddrs) > 0 || ev.WatchpointsDeleted {
 		ev.Kind = EventBreakpointsDeleted
 		s.emit(ev)
 	}
@@ -1992,6 +2051,7 @@ func (e *GDBEngine) WriteMemory(addr uint64, data []byte) error {
 	// register, flag, and SIMD deltas from the previous step.
 	s.gatherMu.Lock()
 	clear(s.knownInsns)
+	s.frames.forgetCode()
 	s.gatherMu.Unlock()
 	s.republishEdit(true)
 	return nil
@@ -2027,6 +2087,7 @@ func (e *GDBEngine) SetNextInstruction(addr uint64) error {
 	}
 	s.gatherMu.Lock()
 	s.shadow.invalidate("shadow stack cleared by Set Next Instruction")
+	s.frames.last = nil
 	s.gatherMu.Unlock()
 	if !s.running.Load() && !s.ended.Load() {
 		s.publishStopAs(`*stopped,reason="pc-changed"`, false, true)
@@ -2384,6 +2445,7 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 		}
 	}
 	snap.StepOut = decideStepOut(frames, &s.shadow, readQword)
+	s.unwind(ctx, &snap, preserveDelta)
 
 	s.lastDisasm = snap.Disasm
 	if snap.File == "" && snap.Line == 0 {

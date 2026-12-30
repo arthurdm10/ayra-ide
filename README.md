@@ -18,6 +18,8 @@ Ayra runs GDB for you and works with versions 12 to 18. After each step, the edi
 
 Breakpoints can have conditions, skip counts and log messages. There are hardware watchpoints and syscall catchpoints, and you can type GDB commands yourself in the console. Vector registers can be read as floats or integers of different sizes. When a program crashes, Ayra explains the signal and the address in plain language. It also warns you when a function breaks the System V calling convention, for example by overwriting `rbx` without restoring it.
 
+The Stack tab groups the stack by function call and labels return addresses and saved registers. Guard one of them, and the program stops at the instruction that writes over it.
+
 You can step backward too, either with GDB's own recording or by recording a whole run with [rr](https://rr-project.org) and replaying it. To see what a loop does, pick a line and the trace table lists the registers and memory for each pass. The [debugging guide](docs/debugging.md) covers all of this.
 
 ## Lessons

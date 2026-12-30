@@ -338,15 +338,18 @@ type Controller struct {
 	sessionMoves   entryMoves // files moved since the session started
 	// builtLines maps the lines of documents edited since the last debug start
 	// to the lines that were built; see builtLineLocked.
-	builtLines  map[string][]int // document -> built line of each line, 0 for an added one
-	bpSyncMu    sync.Mutex       // orders breakpoint updates sent to the engine
-	watchSyncMu sync.Mutex       // makes reading the engine's watchpoint list and storing it one step; taken before mu
+	builtLines  map[string][]int  // document -> built line of each line, 0 for an added one
+	closedTexts map[string]string // see closeTabLocked; only files closed since the last debug start
+	bpSyncMu    sync.Mutex        // orders breakpoint updates sent to the engine
+	guardMu     sync.Mutex        // makes finding a guard and adding or removing it one step; taken before watchSyncMu and mu
+	watchSyncMu sync.Mutex        // makes reading the engine's watchpoint list and storing it one step; taken before mu
 
 	// console is the terminal of the live Run or Debug session, where
 	// console input goes. While runCancel is non-nil it belongs to the Run or
 	// the recording under way (which ends it); otherwise to the debug session.
 	console      *consoleSession
 	runCancel    context.CancelFunc // cancels the executing Run or recording; nil otherwise
+	buildCancel  context.CancelFunc // cancels a Run that is still building; nil otherwise
 	testCancel   context.CancelFunc // cancels the executing Run Testcases; nil otherwise
 	progLineOpen bool               // the last log line is an unfinished program line
 

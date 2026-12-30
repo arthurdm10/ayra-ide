@@ -125,3 +125,31 @@ func TestHeadlessSnapshotMemoryErrorHasNoBytes(t *testing.T) {
 	require.Zero(t, m.Address)
 	require.Empty(t, m.Bytes.Data)
 }
+
+// The engine reads more of the stack than these outputs have promised.
+func TestHeadlessStackStaysAtSixteenSlots(t *testing.T) {
+	s := stoppedState()
+	s.Debug.Stack = make([]debug.StackSlot, 40)
+	require.Len(t, NewHeadlessSnapshot(s).Stack, 16)
+	require.Equal(t, 16, strings.Count(FormatStackText(s.Debug), "\n"))
+}
+
+func TestCloneDebugSnapshotFrames(t *testing.T) {
+	in := debug.Snapshot{Frames: []debug.CallFrame{{Func: "f", Slots: []debug.SlotLabel{{Value: 1}}}}}
+	out := cloneDebugSnapshot(in)
+	require.Equal(t, in.Frames, out.Frames)
+	out.Frames[0].Slots[0].Value = 2
+	out.Frames[0].Func = "g"
+	require.Equal(t, debug.CallFrame{Func: "f", Slots: []debug.SlotLabel{{Value: 1}}}, in.Frames[0])
+}
+
+func TestCloneDebugSnapshotGuards(t *testing.T) {
+	in := debug.Snapshot{GuardHit: &debug.GuardHit{Insn: "mov"}, GuardsReleased: []debug.StackGuard{{Func: "f"}}}
+	out := cloneDebugSnapshot(in)
+	require.Equal(t, in.GuardHit, out.GuardHit)
+	require.Equal(t, in.GuardsReleased, out.GuardsReleased)
+	out.GuardHit.Insn = "pop"
+	out.GuardsReleased[0].Func = "g"
+	require.Equal(t, "mov", in.GuardHit.Insn)
+	require.Equal(t, "f", in.GuardsReleased[0].Func)
+}

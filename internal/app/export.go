@@ -217,10 +217,11 @@ func FormatWatchpointsText(wps []debug.Watchpoint) string {
 	return b.String()
 }
 
-// FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols.
+// FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols,
+// at most debug.StackPreviewSlots of them.
 func FormatStackText(snap debug.Snapshot) string {
 	var b strings.Builder
-	for _, slot := range snap.Stack {
+	for _, slot := range snap.Stack[:min(len(snap.Stack), debug.StackPreviewSlots)] {
 		fmt.Fprintf(&b, "[rsp+0x%02x] 0x%016X  0x%016X", slot.Offset, slot.Address, slot.Value)
 		if slot.Symbol != "" {
 			fmt.Fprintf(&b, "  <%s>", slot.Symbol)

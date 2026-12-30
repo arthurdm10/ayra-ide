@@ -106,6 +106,11 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 			return d.statusKind == statusError && strings.Contains(d.status, "nosuch")
 		})
 		ts.dbg.evalFail.Store(false)
+		d.logMsg.SetText("{f()}")
+		waitUntilTrue(t, "note on a call", func() bool {
+			ts.frame()
+			return d.statusKind == statusNote && strings.Contains(d.status, "may call a function")
+		})
 		d.logMsg.SetText("{$rax}")
 		waitUntilTrue(t, "live success", func() bool {
 			ts.frame()

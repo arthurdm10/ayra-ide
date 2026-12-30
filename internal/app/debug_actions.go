@@ -179,6 +179,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
 	c.builtLines = make(map[string][]int)
+	clear(c.closedTexts) // a file closed before is built as it is on disk now
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
 	annotate := c.cfg.Debug.Annotations
@@ -456,6 +457,13 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 		}
 		if ev.Kind == debug.EventBreakpointsDeleted {
 			c.dropDeletedBreakpoints(gen, ev.Breakpoints, ev.BreakpointAddrs)
+			if ev.WatchpointsDeleted {
+				c.mu.Lock()
+				if !c.closed && c.debugGen == gen && c.dbg != nil {
+					c.refreshWatchpointsLocked(gen)
+				}
+				c.mu.Unlock()
+			}
 			continue
 		}
 		if ev.Kind == debug.EventExited {
@@ -530,6 +538,15 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					}
 					stepDelta += strings.Join(lines, "\n")
 				}
+				if lines := guardLogLines(snap); len(lines) > 0 {
+					if stepDelta != "" {
+						stepDelta += "\n"
+					}
+					stepDelta += strings.Join(lines, "\n")
+				}
+			}
+			if len(snap.GuardsReleased) > 0 && c.dbg != nil { // the engine removed them
+				c.refreshWatchpointsLocked(gen)
 			}
 			doMemRefresh = true
 			c.debugAnn.watchesDue = true
@@ -1213,6 +1230,9 @@ func (c *Controller) StopDebug() {
 	if c.runCancel != nil {
 		c.runCancel()
 	}
+	if c.buildCancel != nil {
+		c.buildCancel()
+	}
 	if c.testCancel != nil {
 		c.testCancel()
 	}
@@ -1305,6 +1325,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 	for i := range out.Stack {
 		out.Stack[i].Chain = slices.Clone(out.Stack[i].Chain)
 	}
+	out.Frames = slices.Clone(in.Frames)
+	for i := range out.Frames {
+		out.Frames[i].Slots = slices.Clone(out.Frames[i].Slots)
+	}
 	out.FlagReasons = slices.Clone(in.FlagReasons)
 	out.VMMap = slices.Clone(in.VMMap)
 	out.Disasm = make([]debug.DisasmLine, len(in.Disasm))
@@ -1325,6 +1349,10 @@ func cloneDebugSnapshot(in debug.Snapshot) debug.Snapshot {
 		cr := *in.Crash
 		out.Crash = &cr
 	}
+	if in.GuardHit != nil {
+		out.GuardHit = new(*in.GuardHit)
+	}
+	out.GuardsReleased = slices.Clone(in.GuardsReleased)
 	out.ABI.Violations = slices.Clone(in.ABI.Violations)
 	return out
 }

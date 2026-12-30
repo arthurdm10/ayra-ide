@@ -23,6 +23,15 @@ const explainStackSlots = 8
 // offsets refer to. A tab keeps the file's own line breaks until its first edit.
 var editorLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
+// editorText is text with editorLineBreaks applied. It runs on every key, and
+// returns a text that has only \n as it is.
+func editorText(text string) string {
+	if strings.IndexByte(text, '\r') < 0 {
+		return text
+	}
+	return editorLineBreaks.Replace(text)
+}
+
 // ExplainPhase is a step of the Explain with AI dialog.
 type ExplainPhase uint8
 
