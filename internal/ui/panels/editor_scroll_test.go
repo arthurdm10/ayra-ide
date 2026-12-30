@@ -85,6 +85,25 @@ func TestEditorScrollbarTrackJumps(t *testing.T) {
 	require.InDelta(t, 0.75, (minY+maxY)/2, 0.02)
 }
 
+// In a long text the bar is drawn longer than the share of the text on screen.
+// Taking hold of it anywhere must not move the text.
+func TestEditorScrollbarHoldsStillWhenGrabbed(t *testing.T) {
+	t.Parallel()
+	ts, view := newScrollShell(t, strings.Repeat("    nop\n", 3000))
+	ed := ts.shell.editor
+	x := view.X + 5
+	ts.dragBar(image.Pt(x, 25), image.Pt(x, 26))
+	_, _, minY, _ := ed.ScrollRatio()
+	assert.InDelta(t, 0, minY, 0.005, "grabbed at the top of the text")
+
+	ts.dragBar(image.Pt(x, 25), image.Pt(x, 5000))
+	_, _, _, maxY := ed.ScrollRatio()
+	require.InDelta(t, 1, maxY, 0.001, "dragged past the end")
+	ts.dragBar(image.Pt(x, view.Y-22), image.Pt(x, view.Y-23))
+	_, _, _, maxY = ed.ScrollRatio()
+	assert.InDelta(t, 1, maxY, 0.005, "grabbed at the end of the text")
+}
+
 func TestEditorScrollbarsOnlyWhenNeeded(t *testing.T) {
 	t.Parallel()
 	for name, text := range map[string]string{"empty": "", "short": "    nop\n    nop\n    ret\n"} {

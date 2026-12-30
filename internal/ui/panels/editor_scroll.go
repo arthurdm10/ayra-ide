@@ -30,10 +30,24 @@ func (s *Shell) layoutEditorScrollbars(gtx layout.Context, textLeft int) {
 		defer clip.Rect{Max: area.Size()}.Push(gtx.Ops).Pop()
 		gtx := gtx
 		gtx.Constraints = layout.Exact(area.Size())
-		if (material.Scrollbar(s.th.Material, state).Layout(gtx, axis, start, end) == layout.Dimensions{}) {
+		style := material.Scrollbar(s.th.Material, state)
+		// Gio draws the indicator no shorter than MajorMinLen, but takes a press
+		// outside of start and end for one beside it and jumps there. In a long text
+		// most of the indicator is outside, so make the range as long as it is drawn.
+		scale := float32(1)
+		if shown := end - start; shown < 1 {
+			track := axis.Convert(area.Size()).X - 2*gtx.Dp(style.Track.MajorPadding)
+			drawn := float32(gtx.Dp(style.Indicator.MajorMinLen)) / float32(max(track, 1))
+			if drawn > shown && drawn < 1 {
+				scale = (1 - drawn) / (1 - shown)
+				start *= scale
+				end = start + drawn
+			}
+		}
+		if (style.Layout(gtx, axis, start, end) == layout.Dimensions{}) {
 			return 0 // not drawn, and what it reports is from an earlier frame
 		}
-		return state.ScrollDistance()
+		return state.ScrollDistance() / scale
 	}
 
 	minX, maxX, minY, maxY := s.editor.ScrollRatio()
