@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -33,22 +33,30 @@ type TestResult struct {
 	Duration  time.Duration
 }
 
-// LoadTestcases reads every NAME.out in dir (not recursive), sorted by name.
-// It fails when dir or a fixture cannot be read, or a NAME.exit is not an
-// integer in 0..255.
-func LoadTestcases(dir string) ([]Testcase, error) {
-	entries, err := os.ReadDir(dir)
+// maxTestcaseBytes bounds the fixtures of one directory together: they are all
+// held in memory while the cases run.
+const maxTestcaseBytes = 64 << 20
+
+// LoadTestcases reads every NAME.out in the directory dir of fsys (not
+// recursive), sorted by name. fsys decides where symlinks may lead: pass the FS
+// of an os.Root for a project, whose files are untrusted.
+// It fails when dir or a fixture cannot be read, a fixture is not a regular
+// file, they exceed 64 MiB together, or a NAME.exit is not an integer in 0..255.
+func LoadTestcases(fsys fs.FS, dir string) ([]Testcase, error) {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, fmt.Errorf("testcases: %w", err)
 	}
 	var cases []Testcase
+	left := int64(maxTestcaseBytes)
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".out")
 		if !ok || e.IsDir() {
 			continue
 		}
 		read := func(ext string) ([]byte, error) {
-			b, err := os.ReadFile(filepath.Join(dir, name+ext))
+			b, err := readFixture(fsys, path.Join(dir, name+ext), left)
+			left -= int64(len(b))
 			if errors.Is(err, fs.ErrNotExist) && ext != ".out" {
 				return nil, nil
 			}
@@ -68,13 +76,38 @@ func LoadTestcases(dir string) ([]Testcase, error) {
 		if exit != nil {
 			n, err := strconv.ParseUint(strings.TrimSpace(string(exit)), 10, 8)
 			if err != nil {
-				return nil, fmt.Errorf("%s: exit code must be 0-255", filepath.Join(dir, name+".exit"))
+				return nil, fmt.Errorf("%s: exit code must be 0-255", path.Join(dir, name+".exit"))
 			}
 			tc.WantExit = int(n)
 		}
 		cases = append(cases, tc)
 	}
 	return cases, nil
+}
+
+// readFixture reads the regular file name, or fails if it is larger than limit.
+func readFixture(fsys fs.FS, name string, limit int64) ([]byte, error) {
+	// Before opening it: opening a FIFO waits for a writer.
+	st, err := fs.Stat(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	f, err := fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s: the test files are larger than %d MiB together", name, maxTestcaseBytes>>20)
+	}
+	return b, nil
 }
 
 // RunTestcase runs binaryPath once with args and tc's stdin and compares the

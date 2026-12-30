@@ -66,7 +66,7 @@ func TestBuiltinLessonsGrade(t *testing.T) {
 					}
 					require.NoError(t, err, "solution build failed")
 
-					cases, err := toolchain.LoadTestcases(filepath.Join(solDir, "tests"))
+					cases, err := toolchain.LoadTestcases(os.DirFS(solDir), "tests")
 					require.NoError(t, err, "load solution tests")
 					require.NotEmpty(t, cases, "lesson %s has no testcases", name)
 					for _, tc := range cases {

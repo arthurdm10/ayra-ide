@@ -16,7 +16,7 @@ Ayra builds and runs code with your permissions and does not sandbox it. These a
 
 - Run, Debug, Run Testcases, Debug Binary, `--headless` and `--grade` execute the program.
 - Build flags in `.ayra.json` can run commands during any build in the IDE, including the one for Show Size Report, and with `--headless` and `--grade --dump`.
-- Building, debugging or testing a project can read any file you can read, through an include with an absolute path or a symlink in the tests folder.
+- Building, debugging or testing a project can read any file you can read, for example through an include with an absolute path.
 - Commands typed in the GDB console can do anything GDB can.
 - A program you run may find the AI API key in the environment Ayra was started with, and the Claude Code and Codex providers may send more than the preview shows. [AI Explain](docs/ai-explain.md) describes both.
 

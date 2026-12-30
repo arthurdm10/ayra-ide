@@ -92,9 +92,10 @@ func RunGrade(ctx context.Context, opts GradeOptions, deps Deps, stdout, stderr 
 	if opts.TestsDir == "" {
 		return usage(stderr, "no tests directory given")
 	}
-	cases, err := toolchain.LoadTestcases(filepath.Clean(opts.TestsDir))
+	// The user named this directory, so its symlinks may lead anywhere.
+	cases, err := toolchain.LoadTestcases(os.DirFS(filepath.Clean(opts.TestsDir)), ".")
 	if err != nil {
-		return usage(stderr, "%v", err)
+		return usage(stderr, "%s: %v", opts.TestsDir, err)
 	}
 	if len(cases) == 0 {
 		return usage(stderr, "no testcases (*.out) in %s", opts.TestsDir)

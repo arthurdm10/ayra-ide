@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -166,17 +167,21 @@ func (c *Controller) RunTestcases(src, tabID string) {
 	c.notify()
 }
 
-// loadProjectTests loads the fixtures in dir inside root. A missing directory
-// holds no testcases.
+// loadProjectTests loads the fixtures in dir inside root, which neither dir nor
+// a symlink in it may leave. A missing directory holds no testcases.
 func loadProjectTests(root, dir string) ([]toolchain.Testcase, error) {
-	abs := root
 	if dir != "." { // SafeJoin accepts only paths below root
 		var err error
-		if abs, _, err = workspace.SafeJoin(root, dir); err != nil {
+		if _, dir, err = workspace.SafeJoin(root, dir); err != nil {
 			return nil, err
 		}
 	}
-	cases, err := toolchain.LoadTestcases(abs)
+	project, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	cases, err := toolchain.LoadTestcases(project.FS(), dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

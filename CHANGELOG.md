@@ -196,6 +196,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- **Run Testcases** no longer follows a symlink in the tests folder out of the project, or uses up memory on a device or a huge file there. `--grade` has the same 64 MiB limit on test files.
 - Watchpoints for writes stop the program while recording with `Rec` on GDB 12 to 14.
 - Watchpoints deleted in the GDB console leave the Watch tab.
 - Ayra IDE no longer crashes when a file is edited after its tab was closed with Discard, or after the closed file was replaced or changed by another program, while or after a program is debugged.

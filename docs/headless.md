@@ -83,7 +83,7 @@ Builds every `.s`, `.asm` and `.nasm` file (in any letter case, symlinks include
 
 ### Testcases
 
-Each `NAME.out` file in the testcase directory is one testcase. `NAME.in` (optional) is the program's stdin and `NAME.exit` (optional, default `0`) the expected exit code. Stdout must match byte for byte. See [Testcase Layout](configuration.md#testcase-layout).
+Each `NAME.out` file in the testcase directory is one testcase. `NAME.in` (optional) is the program's stdin and `NAME.exit` (optional, default `0`) the expected exit code. Stdout must match byte for byte. The files may be symlinks to anywhere, but must be regular files of at most 64 MiB together. See [Testcase Layout](configuration.md#testcase-layout).
 
 A failed case's `diff` joins these with `; `:
 

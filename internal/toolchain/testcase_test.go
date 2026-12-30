@@ -43,7 +43,7 @@ func writeFiles(t *testing.T, files map[string]string) string {
 func TestLoadTestcases(t *testing.T) {
 	dir := writeFiles(t, map[string]string{"b.out": "B", "a.out": "A", "a.in": "in", "a.exit": "3\n", "notes.txt": "x"})
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub.out"), 0o755))
-	cases, err := toolchain.LoadTestcases(dir)
+	cases, err := toolchain.LoadTestcases(os.DirFS(dir), ".")
 	require.NoError(t, err)
 	require.Len(t, cases, 2)
 	a, b := cases[0], cases[1]
@@ -58,7 +58,7 @@ func TestLoadTestcases(t *testing.T) {
 
 func TestLoadTestcasesBadExit(t *testing.T) {
 	for _, bad := range []string{"x", "256", "-1"} {
-		_, err := toolchain.LoadTestcases(writeFiles(t, map[string]string{"a.out": "", "a.exit": bad}))
+		_, err := toolchain.LoadTestcases(os.DirFS(writeFiles(t, map[string]string{"a.out": "", "a.exit": bad})), ".")
 		if assert.Error(t, err, "%q", bad) {
 			assert.Contains(t, err.Error(), "a.exit: exit code must be 0-255", "%q", bad)
 		}
@@ -66,10 +66,10 @@ func TestLoadTestcasesBadExit(t *testing.T) {
 }
 
 func TestLoadTestcasesEmptyDir(t *testing.T) {
-	cases, err := toolchain.LoadTestcases(t.TempDir())
+	cases, err := toolchain.LoadTestcases(os.DirFS(t.TempDir()), ".")
 	require.NoError(t, err)
 	require.Empty(t, cases)
-	_, err = toolchain.LoadTestcases(filepath.Join(t.TempDir(), "nope"))
+	_, err = toolchain.LoadTestcases(os.DirFS(t.TempDir()), "nope")
 	require.Error(t, err, "missing directory: want error")
 }
 
@@ -85,4 +85,14 @@ func TestDiffOutputCutsLongLines(t *testing.T) {
 		assert.LessOrEqual(t, len(d), 2000, "%s", name)
 		assert.Contains(t, d, c.show, "%s", name)
 	}
+}
+
+func TestLoadTestcasesTooLarge(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"a.out": "", "b.out": ""})
+	// Sparse files: each fits, but not both.
+	for _, name := range []string{"a.out", "b.out"} {
+		require.NoError(t, os.Truncate(filepath.Join(dir, name), 40<<20))
+	}
+	_, err := toolchain.LoadTestcases(os.DirFS(dir), ".")
+	require.ErrorContains(t, err, "b.out: the test files are larger than 64 MiB together")
 }

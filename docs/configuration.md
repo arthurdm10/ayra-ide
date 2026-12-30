@@ -297,7 +297,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 
 ### Testcase Layout
 
-Each `NAME.out` file in the tests directory is one testcase: the expected stdout, compared byte for byte. `NAME.in` (optional) is fed to stdin and `NAME.exit` (optional, `0`–`255`, default `0`) is the expected exit code. Every case runs for at most `toolchain.run_timeout_sec` seconds, or 10 s when that is `0`. Output over 1 MiB fails the case. `Stop` ends a running batch.
+Each `NAME.out` file in the tests directory is one testcase: the expected stdout, compared byte for byte. `NAME.in` (optional) is fed to stdin and `NAME.exit` (optional, `0`–`255`, default `0`) is the expected exit code. Every case runs for at most `toolchain.run_timeout_sec` seconds, or 10 s when that is `0`. Output over 1 MiB fails the case. The files must be regular files of at most 64 MiB together, and a symlink among them may not leave the workspace folder. `Stop` ends a running batch.
 
 ### Path Containment
 
