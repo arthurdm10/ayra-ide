@@ -36,26 +36,32 @@ func TestBuiltinThemesMeetContrast(t *testing.T) {
 	}
 }
 
+// light is a color in linear light, as the GPU mixes it.
+type light [3]float64
+
+func linear(c color.NRGBA) light {
+	return light{linearChannel[c.R], linearChannel[c.G], linearChannel[c.B]}
+}
+
+func paint(under light, tints ...color.NRGBA) light {
+	for _, tint := range tints {
+		for i, c := range linear(tint) {
+			under[i] += (c - under[i]) * float64(tint.A) / 255
+		}
+	}
+	return under
+}
+
+func lightRatio(a, b light) float64 {
+	l := func(c light) float64 { return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2] + 0.05 }
+	return max(l(a), l(b)) / min(l(a), l(b))
+}
+
 // The editor paints the highlights of the caret's line and the paused line over
 // the breakpoint markers there, and under the text. A tint made
 // thinner must look as the contrast rules expect, and text and markers must stay readable on both at once.
 func TestThinTintKeepsHighlightedLinesReadable(t *testing.T) {
 	t.Parallel()
-
-	type light [3]float64
-	linear := func(c color.NRGBA) light { return light{linearChannel[c.R], linearChannel[c.G], linearChannel[c.B]} }
-	paint := func(under light, tints ...color.NRGBA) light { // as the GPU does, in linear light
-		for _, tint := range tints {
-			for i, c := range linear(tint) {
-				under[i] += (c - under[i]) * float64(tint.A) / 255
-			}
-		}
-		return under
-	}
-	ratio := func(a, b light) float64 {
-		l := func(c light) float64 { return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2] + 0.05 }
-		return max(l(a), l(b)) / min(l(a), l(b))
-	}
 
 	for _, id := range builtinThemeIDs {
 		p, ok := BuiltinPalette(id)
@@ -71,12 +77,12 @@ func TestThinTintKeepsHighlightedLinesReadable(t *testing.T) {
 		}
 		for _, tints := range [][]color.NRGBA{{caret}, {paused}, {caret, paused}, {paused, caret}} {
 			line := paint(bg, tints...)
-			assert.GreaterOrEqual(t, ratio(text, line), textContrast, "%s: text on %v", id, tints)
+			assert.GreaterOrEqual(t, lightRatio(text, line), textContrast, "%s: text on %v", id, tints)
 			want := markerContrast
 			if id == themeHighContrastLight && slices.Contains(tints, paused) {
 				want = 2.4 // short of the goal until gvcode paints highlights first: docs/tech-debt.md
 			}
-			assert.GreaterOrEqual(t, ratio(paint(marker, tints...), line), want, "%s: breakpoint marker under %v", id, tints)
+			assert.GreaterOrEqual(t, lightRatio(paint(marker, tints...), line), want, "%s: breakpoint marker under %v", id, tints)
 		}
 	}
 
@@ -84,4 +90,17 @@ func TestThinTintKeepsHighlightedLinesReadable(t *testing.T) {
 	assert.Equal(t, uint8(1), ThinTint(same, same).A, "a highlight that cannot be seen covers nothing")
 	black, white := color.NRGBA{A: 0xff}, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	assert.Equal(t, black, ThinTint(black, white), "only an opaque black turns white into black")
+}
+
+// Every stop selects the current instruction, so its row is the one people read.
+func TestCurrentRowMarksAreReadable(t *testing.T) {
+	t.Parallel()
+	for _, id := range builtinThemeIDs {
+		p, ok := BuiltinPalette(id)
+		require.True(t, ok, id)
+		row := paint(linear(p.PanelBg), ThinTint(p.ActiveRIPBg, p.PanelBg))
+		assert.GreaterOrEqual(t, lightRatio(linear(p.BreakpointDot), row), markerContrast, "%s: breakpoint", id)
+		assert.GreaterOrEqual(t, lightRatio(linear(p.Warning), row), markerContrast, "%s: arrow", id)
+		assert.GreaterOrEqual(t, lightRatio(linear(p.Text), row), textContrast, "%s: text", id)
+	}
 }

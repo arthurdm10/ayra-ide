@@ -13,6 +13,8 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -33,6 +35,48 @@ func (s *Shell) rowMark(gtx layout.Context, show bool, col color.NRGBA, name str
 	dims := components.Mark(gtx, components.IconPlay, s.th.Section(config.SectionEditor).LineHeight, col, name)
 	dims.Size.X = w
 	return dims
+}
+
+// rowButton lays out content as one of a row's own targets: named for screen
+// readers, with a hand cursor and a focus ring, and at least as wide as width so
+// that the columns stay aligned.
+func (s *Shell) rowButton(gtx layout.Context, btn *widget.Clickable, width unit.Dp, name string, content layout.Widget) layout.Dimensions {
+	dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.DescriptionOp(name).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		gtx.Constraints.Min.X = gtx.Dp(width)
+		return content(gtx)
+	})
+	if gtx.Focused(btn) {
+		strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), s.th.Palette.FocusRing)
+	}
+	return dims
+}
+
+// breakpointCell draws the breakpoint column of a row, with the marks of the
+// editor's gutter. With canSet an unmarked row shows the ring: a click on it, or
+// F9, sets a breakpoint there.
+func (s *Shell) breakpointCell(gtx layout.Context, btn *widget.Clickable, mark app.BreakpointMark, canSet bool) layout.Dimensions {
+	return s.rowButton(gtx, btn, markWidth, "Toggle breakpoint", func(gtx layout.Context) layout.Dimensions {
+		// Without a sign too, the cell is as high as the row's text, all of it to click.
+		dims := s.th.Label(config.SectionEditor, font.Bold, " ").Layout(gtx)
+		name := "No breakpoint yet"
+		switch mark {
+		case app.PlainBreakpoint:
+			name = "Breakpoint"
+		case app.BreakpointWithOptions:
+			name = "Breakpoint with options"
+		case app.DisabledBreakpoint:
+			name = "Disabled breakpoint"
+		case app.NoBreakpoint:
+			if !canSet {
+				return dims
+			}
+		}
+		semantic.LabelOp(name).Add(gtx.Ops)
+		paintBreakpoint(gtx, layout.FPt(dims.Size).Div(2), mark, false, s.th.Palette.BreakpointDot)
+		return dims
+	})
 }
 
 // liveStopKey identifies the stop on display: a live one by its number, a past
@@ -206,7 +250,6 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return material.List(s.th.Material, &s.disasmList).Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
 				dl := lines[i]
-				hasBP := slices.Contains(snap.Debug.BreakpointAddrs, dl.Address)
 				isRIP := dl.Address == snap.Debug.RIP
 
 				bg, addrColor, sideColor := p.PanelBg, p.LineNum, p.TextMuted
@@ -220,7 +263,7 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 					marker, weight = "›", font.Bold
 				}
 				if isRIP {
-					bg, addrColor, sideColor = p.ActiveRIPBg, p.Text, p.Text
+					bg, addrColor, sideColor = config.ThinTint(p.ActiveRIPBg, p.PanelBg), p.Text, p.Text
 					weight = font.Bold
 				}
 
@@ -235,18 +278,8 @@ func (s *Shell) layoutDisasm(gtx layout.Context, snap app.StateSnapshot) layout.
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									// BP gutter toggle
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										mark := " "
-										fg := p.TextMuted
-										if hasBP {
-											mark = "●"
-											fg = p.BreakpointDot
-										}
-										return s.disasmBPRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
-											l := s.th.Label(config.SectionEditor, font.Bold, mark)
-											l.Color = fg
-											return l.Layout(gtx)
-										})
+										btn := &s.disasmBPRows[i]
+										return s.breakpointCell(gtx, btn, snap.DisasmBreakpoints[dl.Address], selected && i == sel || btn.Hovered())
 									}),
 									// Selection marker
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {

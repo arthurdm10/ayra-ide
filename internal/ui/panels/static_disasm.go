@@ -14,7 +14,6 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/key"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -39,6 +38,7 @@ type staticMarks struct {
 	gutter  bool // an opened binary: the breakpoint column
 	session bool // its debug session: the column of the current instruction
 	bp      bool // a breakpoint is set here
+	aligned bool // the listing begins at a known instruction, so one can be set
 	rip     bool // this is the current instruction
 	actions bool // the session is paused inside the file: run to and set PC
 }
@@ -300,7 +300,7 @@ func (s *Shell) layoutStaticDisasm(gtx layout.Context, snap app.StateSnapshot) l
 						text = `; "` + strings.ToValidUTF8(str[:min(len(str), 32)], "") + `"`
 					}
 				}
-				m := staticMarks{gutter: a.Opened, session: snap.BinaryDebug}
+				m := staticMarks{gutter: a.Opened, session: snap.BinaryDebug, aligned: a.Listing.Anchored}
 				_, m.bp = slices.BinarySearch(snap.BinaryBreakpoints, insns[i].Addr)
 				if snap.BinaryDebug && snap.DebugState == app.DebugStopped && snap.BinaryPCInside {
 					m.actions, m.rip = true, insns[i].Addr == snap.BinaryPC
@@ -472,7 +472,7 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		marker, weight = "›", font.Bold
 	}
 	if m.rip {
-		bg, addrColor, sideColor = p.ActiveRIPBg, p.Text, p.Text
+		bg, addrColor, sideColor = config.ThinTint(p.ActiveRIPBg, p.PanelBg), p.Text, p.Text
 		weight = font.Bold
 	}
 	// The string first: it is what a narrow column should keep.
@@ -487,19 +487,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		}
 	}
 
-	// button is one of a row's own targets: named for screen readers, with a
-	// focus ring, and as wide on every row so that the columns stay aligned.
 	button := func(btn *widget.Clickable, width unit.Dp, name, txt string, fg color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				semantic.DescriptionOp(name).Add(gtx.Ops)
-				gtx.Constraints.Min.X = gtx.Dp(width)
-				return cell(font.Bold, txt, fg)(gtx)
-			})
-			if gtx.Focused(btn) {
-				strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
-			}
-			return dims
+			return s.rowButton(gtx, btn, width, name, cell(font.Bold, txt, fg))
 		})
 	}
 	column := func(show bool, child layout.FlexChild) layout.FlexChild {
@@ -508,9 +498,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 		}
 		return child
 	}
-	bpMark := " "
+	mark := app.NoBreakpoint
 	if m.bp {
-		bpMark = "●"
+		mark = app.PlainBreakpoint
 	}
 
 	dims := r.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -529,7 +519,9 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 						gtx = fullWidth(gtx)
 						return layout.Inset{Top: unit.Dp(1), Bottom: unit.Dp(1), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								column(m.gutter, button(&r.bp, 14, "Toggle breakpoint", bpMark, p.BreakpointDot)),
+								column(m.gutter, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.breakpointCell(gtx, &r.bp, mark, m.aligned && (selected || r.bp.Hovered()))
+								})),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Dp(unit.Dp(14))
 									return cell(font.Bold, marker, p.Text)(gtx)
@@ -546,19 +538,11 @@ func (s *Shell) layoutStaticRow(gtx layout.Context, zebra bool, i int, selected 
 								column(m.actions, button(&r.run, 18, "Run to here", " →|", p.Accent)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									// The width is reserved on every row to keep the columns aligned.
-									width := gtx.Dp(unit.Dp(18))
+									const width = unit.Dp(18)
 									if !in.HasTarget && !in.HasRef && in.Symbol == "" {
-										return layout.Dimensions{Size: image.Pt(width, 0)}
+										return layout.Dimensions{Size: image.Pt(gtx.Dp(width), 0)}
 									}
-									dims := r.follow.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										semantic.DescriptionOp("Follow").Add(gtx.Ops)
-										gtx.Constraints.Min.X = width
-										return cell(font.Bold, " →", sideColor)(gtx)
-									})
-									if gtx.Focused(&r.follow) {
-										strokeInsetRect(gtx.Ops, dims.Size, max(gtx.Dp(s.th.FocusRingWidth), 1), p.FocusRing)
-									}
-									return dims
+									return s.rowButton(gtx, &r.follow, width, "Follow", cell(font.Bold, " →", sideColor))
 								}),
 							)
 						})

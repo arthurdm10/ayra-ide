@@ -524,6 +524,42 @@ func TestLiveBreakpointAddrsUpdatedWhilePaused(t *testing.T) {
 	require.NotContains(t, ctrl.Snapshot().Debug.BreakpointAddrs, uint64(0x401001), "expected address BP remove to clear Debug.BreakpointAddrs")
 }
 
+func TestDisasmBreakpointMarks(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{&fakeBackend{kind: toolchain.KindGAS, available: true, baseDir: t.TempDir()}}, dbg)
+	id := ctrl.Snapshot().ActiveTabID
+	ctrl.StartDebug("nop\nnop\nnop\nnop\n", activeTab(ctrl))
+	waitUntil(t, 2*time.Second, "debug start", func() bool { return dbg.startCalls.Load() == 1 })
+	dbg.mu.Lock()
+	srcFile := dbg.srcFile
+	dbg.mu.Unlock()
+	snap := debug.Snapshot{StopReason: "entry", RIP: 0x401000}
+	for i := range 4 {
+		snap.Disasm = append(snap.Disasm, debug.DisasmLine{Address: 0x401000 + uint64(i), File: srcFile, Line: i + 1, Text: "nop"})
+	}
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
+	waitUntil(t, 2*time.Second, "stopped", func() bool { return ctrl.Snapshot().DebugState == DebugStopped })
+
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 0, BreakpointOptions{}))
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 1, BreakpointOptions{Condition: "$rax"}))
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 2, BreakpointOptions{Condition: "$rax", Disabled: true}))
+	ctrl.ToggleAddressBreakpoint(0x401003)
+	got := ctrl.Snapshot()
+	assert.Equal(t, map[uint64]BreakpointMark{
+		0x401000: PlainBreakpoint, 0x401001: BreakpointWithOptions, 0x401002: DisabledBreakpoint, 0x401003: PlainBreakpoint,
+	}, got.DisasmBreakpoints)
+	assert.Equal(t, []uint64{0x401000, 0x401001, 0x401003}, got.Debug.BreakpointAddrs, "a disabled breakpoint stops nothing")
+
+	// An address breakpoint on the line of a disabled one still stops the program.
+	ctrl.ToggleAddressBreakpoint(0x401002)
+	assert.Equal(t, PlainBreakpoint, ctrl.Snapshot().DisasmBreakpoints[0x401002])
+
+	ctrl.StopDebug()
+	waitUntil(t, 2*time.Second, "idle", func() bool { return ctrl.Snapshot().DebugState == DebugIdle })
+	assert.Nil(t, ctrl.Snapshot().DisasmBreakpoints)
+}
+
 func TestToggleDisasmBreakpointUnopenedFileFallsBackToAddress(t *testing.T) {
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.s")

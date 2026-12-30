@@ -31,9 +31,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Line highlights are painted over the gutter markers
 
-- **Where:** `ThinTint` in `internal/config/contrast.go`, used by `EditorColorScheme` in `internal/ui/theme/resolver.go` and `HighlightedLines` in `internal/ui/panels/gutter.go`.
+- **Where:** `ThinTint` in `internal/config/contrast.go`, used by `EditorColorScheme` in `internal/ui/theme/resolver.go` and `HighlightedLines` in `internal/ui/panels/gutter.go`. The Disasm rows use it for their contrast only.
 - **What was done:** gvcode paints line highlights after the gutter. The highlights of the caret's line and the paused line are turned into the most transparent colors that give the same line color on the editor background, so that the markers and the line number show through.
-- **Ceilings:** in light themes the markers on those lines are still paler, and the highlight of the paused line keeps its own opacity: breakpoint markers on it have a contrast of 2.4:1 to 2.9:1 in `high-contrast-light`, short of 3:1. `ThinTint` also makes up for the GPU mixing linear light, which the contrast rules do not model; other translucent colors, such as the current row of the Disasm tab, still come out brighter in dark themes than the rules expect.
+- **Ceilings:** in light themes the markers on those lines are still paler, and the highlight of the paused line keeps its own opacity: breakpoint markers on it have a contrast of 2.4:1 to 2.9:1 in `high-contrast-light`, short of 3:1. `ThinTint` also makes up for the GPU mixing linear light, which the contrast rules do not model; other translucent colors, such as the current instruction in the control-flow graph (`cfg_view.go`), still come out brighter in dark themes than the rules expect.
 - **Upgrade path:** have the gvcode fork paint the highlights before the gutter, and have the contrast rules mix linear light.
 
 ## A GAS character constant without a closing quote gets one

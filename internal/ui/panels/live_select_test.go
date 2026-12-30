@@ -8,7 +8,11 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 
+	"gioui.org/f32"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -146,4 +150,56 @@ func TestLiveRowMarks(t *testing.T) {
 	for _, want := range []string{"›", "Current instruction", fmt.Sprintf("0x%x  ", 0x401005)} {
 		assert.Contains(t, l, want, "no %q in %q", want, l)
 	}
+}
+
+// breakpointCells returns the nodes of the breakpoint cells on screen, top down.
+func (ts *testShell) breakpointCells() []input.SemanticNode {
+	return slices.DeleteFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool {
+		return n.Desc.Description != "Toggle breakpoint"
+	})
+}
+
+func (ts *testShell) countLabel(want string) (n int) {
+	for _, l := range labels(&ts.router) {
+		if l == want {
+			n++
+		}
+	}
+	return n
+}
+
+func (ts *testShell) pointAt(n input.SemanticNode) f32.Point {
+	return layout.FPt(n.Desc.Bounds.Min.Add(n.Desc.Bounds.Max).Div(2))
+}
+
+func TestLiveRowShowsWhereABreakpointGoes(t *testing.T) {
+	ts := liveShell(t)
+	require.Equal(t, 1, ts.countLabel("No breakpoint yet"), "rings, want one on the selected row")
+	cells := ts.breakpointCells()
+	require.Greater(t, len(cells), 8)
+	at := ts.pointAt(cells[7])
+	ts.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at})
+	ts.frame()
+	require.Equal(t, 2, ts.countLabel("No breakpoint yet"), "rings, want one more under the pointer")
+	require.Equal(t, pointer.CursorPointer, ts.router.Cursor())
+
+	ts.router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at},
+	)
+	ts.frame()
+	ts.frame()
+	require.Equal(t, 1, ts.countLabel("Breakpoint"))
+	require.Zero(t, ts.countLabel("No breakpoint yet"), "the click selected the row, which now has a breakpoint")
+	require.Equal(t, "Breakpoint", ts.breakpointCells()[7].Desc.Label)
+}
+
+func TestLiveBreakpointCellWorksFromTheKeyboard(t *testing.T) {
+	ts := liveShell(t)
+	ts.focus(&ts.shell.disasmBPRows[3])
+	ts.press(key.NameReturn, 0)
+	ts.router.Queue(key.Event{Name: key.NameReturn, State: key.Release})
+	ts.frame()
+	ts.frame()
+	require.Equal(t, []uint64{0x401003}, ts.ctrl.Snapshot().Debug.BreakpointAddrs)
 }

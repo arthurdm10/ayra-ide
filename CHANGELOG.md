@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The Disasm tab shows where a breakpoint goes:** a hollow ring on the selected row and under the pointer. Breakpoints there have the same markers as in the editor.
 - **Breakpoints with a condition, skip count or log message** have their own marker, a dot with a bar cut out of it. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Breakpoints are easier to place:** a hollow ring marks where one would go, on the caret's line and on the line under the pointer, and a click on a line number now toggles a breakpoint too. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).
@@ -200,6 +201,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
+- Breakpoints and text on the current instruction's row in the Disasm tab are easier to see in the dark themes.
 - Resting the pointer on the editor's gutter shows the full build message and the breakpoint's condition, skip count and log message, as the documentation said it did.
 - Breakpoints and other gutter markers on the caret's line and the paused line are no longer faded, which made them hard to see in the high-contrast themes.
 - The highlight of the paused line in the editor is darker in the dark themes, where it made the text on it hard to read.

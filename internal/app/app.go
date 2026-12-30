@@ -88,18 +88,21 @@ type StateSnapshot struct {
 	ZebraRows          bool
 	DisasmFlavor       string // "intel" or "att" (active override or session flavor)
 	AddressBreakpoints []uint64
-	Watchpoints        []debug.Watchpoint
-	WatchLimit         int
-	SyscallCatch       bool
-	LastSyscall        *SyscallInfo
-	MemoryExpr         string             // default "rsp" (follows RSP on every stop)
-	MemoryRegion       debug.MemoryRegion // latest bytes + per-byte Valid mask
-	MemoryChanged      []bool             // parallel to MemoryRegion.Data: bytes that differ from the previous stop; nil when none do
-	MemoryGroup        int                // 1, 2, 4, or 8 bytes per group
-	MemoryASCII        bool               // show ASCII column
-	MemoryError        string             // non-empty when MemoryExpr failed to resolve
-	MemoryPending      bool               // a read newer than MemoryRegion / MemoryError is in flight
-	StopSeq            uint64             // +1 on every stop that is not a "refresh"
+	// DisasmBreakpoints are the marks of the live listing by address, disabled
+	// breakpoints included, which Debug.BreakpointAddrs leaves out. Nil when idle.
+	DisasmBreakpoints map[uint64]BreakpointMark
+	Watchpoints       []debug.Watchpoint
+	WatchLimit        int
+	SyscallCatch      bool
+	LastSyscall       *SyscallInfo
+	MemoryExpr        string             // default "rsp" (follows RSP on every stop)
+	MemoryRegion      debug.MemoryRegion // latest bytes + per-byte Valid mask
+	MemoryChanged     []bool             // parallel to MemoryRegion.Data: bytes that differ from the previous stop; nil when none do
+	MemoryGroup       int                // 1, 2, 4, or 8 bytes per group
+	MemoryASCII       bool               // show ASCII column
+	MemoryError       string             // non-empty when MemoryExpr failed to resolve
+	MemoryPending     bool               // a read newer than MemoryRegion / MemoryError is in flight
+	StopSeq           uint64             // +1 on every stop that is not a "refresh"
 	// BinaryDebug reports that the debug session, starting or live, runs an
 	// opened binary, named BinaryName.
 	BinaryDebug bool
@@ -576,13 +579,14 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Valid:   slices.Clone(c.memRegion.Valid),
 	}
 	debugSnap := cloneDebugSnapshot(c.debugSnap)
-	debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
+	disasmBreakpoints := c.disasmBreakpointsLocked()
+	debugSnap.BreakpointAddrs = enabledAddrs(disasmBreakpoints)
 	historyCursor := -1
 	var lastSyscall *SyscallInfo
 	if c.historyCursor >= 0 && c.historyCursor < len(c.history.buf) {
 		e := c.history.buf[c.historyCursor]
 		debugSnap = cloneDebugSnapshot(e.Snapshot)
-		debugSnap.BreakpointAddrs = c.effectiveBreakpointAddrsLocked()
+		debugSnap.BreakpointAddrs = enabledAddrs(disasmBreakpoints)
 		historyCursor = c.historyCursor
 		activeLine = 0
 		if c.debugState == DebugStopped && activeID != "" && activeID == e.DocID {
@@ -625,6 +629,7 @@ func (c *Controller) Snapshot() StateSnapshot {
 		ZebraRows:          c.zebraRows,
 		DisasmFlavor:       disasmFlavor,
 		AddressBreakpoints: slices.Sorted(maps.Keys(c.addrBPs)),
+		DisasmBreakpoints:  disasmBreakpoints,
 		BinaryDebug:        binaryName != "",
 		BinaryName:         binaryName,
 		BinaryConfirm:      c.bin.confirm,

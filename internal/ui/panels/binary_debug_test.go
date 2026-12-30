@@ -9,9 +9,11 @@ import (
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
+	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/op"
 	"github.com/stretchr/testify/assert"
@@ -67,7 +69,7 @@ func TestStaticDisasmFollowsRIP(t *testing.T) {
 	ts.frame()
 	ts.frame()
 	require.Equal(t, []uint64{d.Insns[1].Addr}, ts.ctrl.Snapshot().BinaryBreakpoints, "breakpoints")
-	require.Contains(t, labels(&ts.router), "●", "no breakpoint mark")
+	require.Contains(t, labels(&ts.router), "Breakpoint", "no breakpoint mark")
 
 	startBinary(t, ts, first)
 	got, want := markedAddr(t, ts), fmt.Sprintf("0x%x", first)
@@ -330,5 +332,42 @@ func TestStaticActionsAddLoadBias(t *testing.T) {
 		waitStops(t, ts, stops+3)
 		ts.ctrl.SelectInsn(3)
 		ts.frame()
+	}
+}
+
+func TestStaticRowShowsWhereABreakpointGoes(t *testing.T) {
+	ts := openedBinary(t)
+	require.Zero(t, ts.countLabel("No breakpoint yet"), "nothing is selected yet")
+	ts.ctrl.SelectInsn(1)
+	ts.frame()
+	require.Equal(t, 1, ts.countLabel("No breakpoint yet"), "rings, want one on the selected row")
+	ts.shell.staticRowFor(1).bp.Click()
+	ts.frame()
+	ts.frame()
+	require.Equal(t, 1, ts.countLabel("Breakpoint"))
+	require.Zero(t, ts.countLabel("No breakpoint yet"))
+}
+
+// A listing that may start inside an instruction refuses breakpoints.
+func TestStaticRowWithoutAlignmentHasNoRing(t *testing.T) {
+	ts := openedBinary(t)
+	ts.ctrl.SelectInsn(0)
+	for _, anchored := range []bool{true, false} {
+		snap := ts.ctrl.Snapshot()
+		snap.Analysis.Listing = &toolchain.Disassembly{Insns: snap.Analysis.Listing.Insns, Anchored: anchored}
+		draw := func() {
+			ts.ops.Reset()
+			ts.shell.layoutStaticDisasm(ts.gtx(), snap)
+			ts.router.Frame(&ts.ops)
+		}
+		draw()
+		cell := ts.breakpointCells()[1]
+		ts.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: ts.pointAt(cell)})
+		draw()
+		want := 0
+		if anchored {
+			want = 2 // the selected row and the one under the pointer
+		}
+		require.Equal(t, want, ts.countLabel("No breakpoint yet"), "anchored %v", anchored)
 	}
 }

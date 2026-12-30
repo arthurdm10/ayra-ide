@@ -388,10 +388,11 @@ func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 	c.ToggleAddressBreakpoint(line.Address)
 }
 
-// effectiveBreakpointAddrsLocked reconciles the last stop snapshot's resolved
+// disasmBreakpointsLocked reconciles the last stop snapshot's resolved
 // breakpoint addresses with live source and address breakpoint toggles so the
-// Disasm panel updates immediately while paused.
-func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
+// Disasm panel updates immediately while paused. A disabled breakpoint, which
+// the debugger does not know, is at the first address of its line.
+func (c *Controller) disasmBreakpointsLocked() map[uint64]BreakpointMark {
 	if c.debugState == DebugIdle {
 		return nil
 	}
@@ -414,7 +415,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 		}
 	}
 
-	seen := make(map[uint64]struct{}, len(c.debugSnap.BreakpointAddrs)+len(c.addrBPs))
+	marks := make(map[uint64]BreakpointMark, len(c.debugSnap.BreakpointAddrs)+len(c.addrBPs))
 	seenLoc := make(map[srcLoc]struct{})
 	for _, addr := range c.debugSnap.BreakpointAddrs {
 		if addr == 0 {
@@ -422,7 +423,7 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 		}
 		if loc, ok := addrToLoc[addr]; ok {
 			if opts, set := c.breakpoints[loc.docID][loc.line]; set && !opts.Disabled {
-				seen[addr] = struct{}{}
+				marks[addr] = opts.Mark()
 				seenLoc[loc] = struct{}{}
 			}
 			continue
@@ -430,28 +431,41 @@ func (c *Controller) effectiveBreakpointAddrsLocked() []uint64 {
 		if _, wasAddrBP := c.stopAddrBPs[addr]; wasAddrBP {
 			continue
 		}
-		seen[addr] = struct{}{}
+		marks[addr] = PlainBreakpoint
 	}
 	for addr := range c.addrBPs {
 		if addr != 0 {
-			seen[addr] = struct{}{}
+			if marks[addr] == NoBreakpoint {
+				marks[addr] = PlainBreakpoint
+			}
 			if loc, ok := addrToLoc[addr]; ok {
 				seenLoc[loc] = struct{}{}
 			}
 		}
 	}
 	for loc, firstAddr := range firstAddrForLoc {
-		if _, already := seenLoc[loc]; already {
+		opts, set := c.breakpoints[loc.docID][loc.line]
+		if _, already := seenLoc[loc]; !set || already && !opts.Disabled || marks[firstAddr] != NoBreakpoint {
 			continue
 		}
-		if opts, set := c.breakpoints[loc.docID][loc.line]; set && !opts.Disabled {
-			seen[firstAddr] = struct{}{}
-		}
+		marks[firstAddr] = opts.Mark()
 	}
-	if len(seen) == 0 {
+	if len(marks) == 0 {
 		return nil
 	}
-	return slices.Sorted(maps.Keys(seen))
+	return marks
+}
+
+// enabledAddrs returns the sorted addresses where the program stops.
+func enabledAddrs(marks map[uint64]BreakpointMark) []uint64 {
+	var addrs []uint64
+	for addr, mark := range marks {
+		if mark != DisabledBreakpoint {
+			addrs = append(addrs, addr)
+		}
+	}
+	slices.Sort(addrs)
+	return addrs
 }
 
 // syncBreakpoints sends the current breakpoint set to the debug session gen.
