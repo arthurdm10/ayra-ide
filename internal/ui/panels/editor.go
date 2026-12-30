@@ -209,7 +209,9 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 					return layout.Dimensions{Size: gtx.Constraints.Max}
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(4), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					const left = unit.Dp(4)
+					inset := layout.Inset{Top: unit.Dp(6), Bottom: editorScrollbarWidth, Left: left, Right: editorScrollbarWidth}
+					dims := inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						// The status bar is laid out before this pane and gvcode's
 						// Layout can drain key events that arrived late, so redraw
 						// when the caret moves here, or the bar shows a stale Ln/Col and
@@ -236,6 +238,8 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						}
 						return dims
 					})
+					s.layoutEditorScrollbars(gtx, gtx.Dp(left)+s.editor.GutterWidth())
+					return dims
 				},
 			)
 		}),

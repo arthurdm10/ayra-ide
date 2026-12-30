@@ -108,6 +108,8 @@ type Shell struct {
 	hoverDoc           lang.HoverDoc
 	hoverPos           image.Point
 	gutterTip          gutterTip
+	editorVBar         widget.Scrollbar
+	editorHBar         widget.Scrollbar
 	sigHelpActive      bool
 	sigHelpDismissed   bool
 	sigHelp            lang.SigHelp // for the caret, if sigHelpFound
