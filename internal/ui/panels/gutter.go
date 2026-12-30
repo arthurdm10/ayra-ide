@@ -246,45 +246,25 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 		baselineY := float32(para.StartY - ctx.Viewport.Min.Y)
 		cy := baselineY - (ascent-descent)*0.45
 
-		var bpOpts app.BreakpointOptions
-		isBP := false
+		mark := app.NoBreakpoint
 		if g.ctrl != nil {
-			bpOpts, isBP = g.ctrl.BreakpointAt(g.tabID, para.Index)
+			if opts, ok := g.ctrl.BreakpointAt(g.tabID, para.Index); ok {
+				mark = opts.Mark()
+			}
 		}
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
-		canAdd := !isBP && g.tabID != "" && (para.Index == ctx.CurrentLine || para.Index == hoveredLine)
-		both := (isBP || canAdd) && isActive
-		bpX, ripX := markerCenters(float32(w), both)
-		diamondR, dotR, arrowR := unit.Dp(5), unit.Dp(4.5), unit.Dp(5)
-		if both {
-			diamondR, dotR, arrowR = 4, 4, 4
-		}
-
-		switch {
-		case isBP && bpOpts.Disabled:
-			// A diamond (◆) in the dot's color: the shape, not the color, says disabled.
-			r := float32(gtx.Dp(diamondR))
-			var path clip.Path
-			path.Begin(gtx.Ops)
-			path.MoveTo(f32.Pt(bpX, cy-r))
-			path.LineTo(f32.Pt(bpX+r, cy))
-			path.LineTo(f32.Pt(bpX, cy+r))
-			path.LineTo(f32.Pt(bpX-r, cy))
-			path.Close()
-			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Outline{Path: path.End()}.Op())
-		case isBP:
-			r := float32(gtx.Dp(dotR))
-			rect := image.Rect(int(bpX-r), int(cy-r), int(bpX+r), int(cy+r))
-			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Ellipse(rect).Op(gtx.Ops))
-		case canAdd:
-			// Hollow, so that the shape, not the color, says there is no breakpoint yet.
-			stroke := float32(max(gtx.Dp(1.5), 1))
-			r := float32(gtx.Dp(dotR)) - stroke/2
-			rect := image.Rect(int(bpX-r), int(cy-r), int(bpX+r), int(cy+r))
-			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Stroke{Path: clip.Ellipse(rect).Path(gtx.Ops), Width: stroke}.Op())
+		marked := mark != app.NoBreakpoint ||
+			g.tabID != "" && (para.Index == ctx.CurrentLine || para.Index == hoveredLine) // one can go here
+		bpX, ripX := markerCenters(float32(w), marked && isActive)
+		if marked {
+			paintBreakpoint(gtx, f32.Pt(bpX, cy), mark, isActive, p.BreakpointDot)
 		}
 
 		if isActive {
+			arrowR := unit.Dp(5)
+			if marked {
+				arrowR = 4
+			}
 			s := float32(gtx.Dp(arrowR))
 			var path clip.Path
 			path.Begin(gtx.Ops)

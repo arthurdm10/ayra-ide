@@ -21,6 +21,28 @@ type BreakpointOptions struct {
 	LogMessage  string // non-empty: print "{expr}" template and keep running
 }
 
+// BreakpointMark is how a breakpoint is drawn.
+type BreakpointMark uint8
+
+// NoBreakpoint is the zero value, so that a lookup of an unmarked line gives it.
+const (
+	NoBreakpoint BreakpointMark = iota
+	PlainBreakpoint
+	BreakpointWithOptions // a condition, a skip count or a log message
+	DisabledBreakpoint    // whatever its options
+)
+
+// Mark returns how a breakpoint with options o is drawn; never NoBreakpoint.
+func (o BreakpointOptions) Mark() BreakpointMark {
+	switch {
+	case o.Disabled:
+		return DisabledBreakpoint
+	case o != BreakpointOptions{}:
+		return BreakpointWithOptions
+	}
+	return PlainBreakpoint
+}
+
 // debugBreakpoint returns opts as an engine breakpoint without a location.
 func (o BreakpointOptions) debugBreakpoint() debug.Breakpoint {
 	return debug.Breakpoint{Disabled: o.Disabled, Condition: o.Condition, IgnoreCount: o.IgnoreCount, LogMessage: o.LogMessage}

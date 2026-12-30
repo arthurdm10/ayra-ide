@@ -295,6 +295,33 @@ func TestMarkerCenters(t *testing.T) {
 	assert.Equal(t, []float32{4.5, 13.5}, []float32{bp, rip}, "two markers share the width")
 }
 
+func TestBreakpointGutterDrawsEveryMark(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	ctrl := app.NewController(cfg, "", "", nil, nil, nil)
+	defer ctrl.Close()
+	id := ctrl.Snapshot().ActiveTabID
+	for line, opts := range []app.BreakpointOptions{{}, {Condition: "$rcx == 2"}, {Disabled: true}} {
+		require.NoError(t, ctrl.SetBreakpointOptions(id, line, opts))
+	}
+	g := NewBreakpointGutter(ctrl, uitheme.Resolve(cfg, "", nil))
+	g.SetTabID(id)
+	g.SetActiveLine(2)
+
+	paragraphs := make([]gutter.Paragraph, 4)
+	for i := range paragraphs {
+		paragraphs[i] = gutter.Paragraph{Index: i, StartY: 20 + 24*i, Ascent: fixed.I(12), Descent: fixed.I(4)}
+	}
+	var router input.Router
+	var ops op.Ops
+	size := image.Pt(18, 200)
+	dims := g.Layout(newTestLayoutContext(&ops, &router, size.X, size.Y), gutter.GutterContext{
+		Viewport: image.Rectangle{Max: size}, Paragraphs: paragraphs, CurrentLine: 3,
+	})
+	require.Equal(t, size, dims.Size)
+}
+
 func TestBreakpointGutterClickUsesLoadedTab(t *testing.T) {
 	t.Parallel()
 

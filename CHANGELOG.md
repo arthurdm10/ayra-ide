@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Breakpoints with a condition, skip count or log message** have their own marker, a dot with a bar cut out of it. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Breakpoints are easier to place:** a hollow ring marks where one would go, on the caret's line and on the line under the pointer, and a click on a line number now toggles a breakpoint too. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).

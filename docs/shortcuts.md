@@ -193,6 +193,7 @@ Rest the pointer on the gutter to read what the markers of a line say. `Escape` 
 
 - `○` A breakpoint can go here: on the caret's line, and on the line under the pointer while it is over the breakpoint column or the line numbers.
 - `●` Breakpoint (click the breakpoint column or the line number, or press `F9`, `Ctrl+F8` under `jetbrains`, to toggle; `Ctrl`+click or `Alt+F9`, `Ctrl+Shift+F8` under `jetbrains`, edits its condition, skip count and log message). Assignments, `++` and `--` are refused. Function calls are not run while you type, but they do run each time a saved breakpoint is reached.
+- `●` with a bar cut out of it: a breakpoint with a condition, a skip count or a log message.
 - `◆` Disabled breakpoint (`Ctrl+F9` enables or disables it; hover shows its condition, skip count and log message).
 - `▶` Active instruction pointer while paused in the debugger.
 - `✕` Build error; `▲` Build warning (hover for the full message).

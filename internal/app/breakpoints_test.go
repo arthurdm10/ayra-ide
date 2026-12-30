@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -377,4 +378,21 @@ func TestConsoleDeleteTurnsAnnotationsOff(t *testing.T) {
 		defer ctrl.mu.Unlock()
 		return len(ctrl.debugAnn.breakpoints) == 0 && len(ctrl.debugAnn.asserts) == 0
 	})
+}
+
+func TestBreakpointMark(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		opts BreakpointOptions
+		want BreakpointMark
+	}{
+		"plain":                {BreakpointOptions{}, PlainBreakpoint},
+		"condition":            {BreakpointOptions{Condition: "$rcx == 2"}, BreakpointWithOptions},
+		"skip count":           {BreakpointOptions{IgnoreCount: 1}, BreakpointWithOptions},
+		"log message":          {BreakpointOptions{LogMessage: "x"}, BreakpointWithOptions},
+		"disabled":             {BreakpointOptions{Disabled: true}, DisabledBreakpoint},
+		"disabled conditional": {BreakpointOptions{Disabled: true, Condition: "$rcx == 2"}, DisabledBreakpoint},
+	} {
+		assert.Equal(t, tc.want, tc.opts.Mark(), name)
+	}
 }
