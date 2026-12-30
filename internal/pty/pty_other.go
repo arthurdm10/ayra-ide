@@ -12,3 +12,6 @@ import (
 func Open() (master, slave *os.File, err error) {
 	return nil, nil, errors.ErrUnsupported
 }
+
+// FlushEcho does nothing on this OS, where Open never returns a terminal.
+func FlushEcho(*os.File) {}

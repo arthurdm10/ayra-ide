@@ -52,3 +52,20 @@ func Open() (master, slave *os.File, err error) {
 	}
 	return master, slave, nil
 }
+
+// FlushEcho waits until input already written to the master has been echoed.
+// Call it before closing the last slave: the kernel wakes a program that reads
+// a line before it echoes that line, so if the program exits at once, closing
+// the slave can discard the echo. If the program left a whole line unread, it
+// returns without waiting.
+func FlushEcho(slave *os.File) {
+	rc, err := slave.SyscallConn()
+	if err != nil {
+		return
+	}
+	// Polling a terminal that has nothing to read makes the kernel finish the
+	// input work it has queued, which includes the echo.
+	_ = rc.Control(func(fd uintptr) {
+		_, _ = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+	})
+}

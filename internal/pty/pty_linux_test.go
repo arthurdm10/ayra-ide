@@ -63,3 +63,28 @@ func TestCloseUnblocksRead(t *testing.T) {
 		require.FailNow(t, "master.Close did not unblock a pending Read within 1s")
 	}
 }
+
+// The text after the first line keeps the kernel busy echoing once the program
+// has its input, which makes the race that FlushEcho closes easy to hit.
+func TestFlushEchoBeforeClose(t *testing.T) {
+	typed := "x\n" + strings.Repeat("y", 2000)
+	for range 200 {
+		m, s, err := Open()
+		require.NoError(t, err, "Open")
+		echoed := make(chan string, 1)
+		go func() {
+			out, _ := io.ReadAll(m) // ends with EIO once the slave is closed
+			echoed <- string(out)
+		}()
+		go func() { _, _ = m.WriteString(typed) }()
+
+		_, err = s.Read(make([]byte, 16))
+		require.NoError(t, err, "slave read")
+		FlushEcho(s)
+		require.NoError(t, s.Close(), "slave close")
+
+		out := <-echoed
+		_ = m.Close()
+		require.Len(t, out, len("x\r\n")+2000, "echo read from the master")
+	}
+}

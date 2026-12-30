@@ -86,14 +86,16 @@ func completeRunePrefix(b []byte) int {
 	return len(b)
 }
 
-// endConsole closes the slave so the pump drains the remaining output and
-// hits EIO, waits up to consoleDrainTimeout for it (a stray process may
-// still hold the slave), then closes the master. Never call it with c.mu
-// held: the pump needs the lock to append output. A nil cs is a no-op.
+// endConsole waits for the echo of typed input and closes the slave, so the
+// pump drains the remaining output and hits EIO. It waits up to
+// consoleDrainTimeout for that (a stray process may still hold the slave), then
+// closes the master. Never call it with c.mu held: the pump needs the lock to
+// append output. A nil cs is a no-op.
 func (c *Controller) endConsole(cs *consoleSession) {
 	if cs == nil {
 		return
 	}
+	pty.FlushEcho(cs.slave)
 	_ = cs.slave.Close()
 	select {
 	case <-cs.done:
