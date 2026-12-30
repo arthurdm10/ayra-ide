@@ -191,6 +191,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Record and Replay is now also verified with rr 5.7.0 and GDB 15.1, and with rr 5.9.0 and GDB 17.1.
 
 ### Removed
+- The `x86-64` label next to the name in the top bar.
 - The `+` button at the end of the editor tabs. Use **New Scratch Tab** (`Ctrl+N`).
 - The **Zebra** button above the registers. **Toggle Zebra Striping** stays in the Command Palette.
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.

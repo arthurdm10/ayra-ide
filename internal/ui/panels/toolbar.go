@@ -83,7 +83,7 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 	}
 	left, leftSize := group(
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						px := max(gtx.Sp(s.th.Section(config.SectionMenu).LineHeight)+gtx.Dp(4), 1)
@@ -101,11 +101,6 @@ func (s *Shell) layoutTopRow(gtx layout.Context, snap app.StateSnapshot) layout.
 						return l.Layout(gtx)
 					}),
 				)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Pill(gtx, s.th, config.SectionMenu, "x86-64", p.PanelBg, p.Accent)
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
