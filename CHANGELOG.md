@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
+- **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
 - **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
 - **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
 - Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
@@ -195,6 +196,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Watchpoints for writes stop the program while recording with `Rec` on GDB 12 to 14.
 - **Ctrl-C** in the terminal the IDE was started from, closing that terminal, and `SIGTERM` now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
 - **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.

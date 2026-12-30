@@ -307,6 +307,9 @@ type Snapshot struct {
 	// BreakpointsHere are all enabled source breakpoints bound to RIP, in no
 	// particular order, whether or not their condition held.
 	BreakpointsHere []Breakpoint
+	// Backward is set when the program ran backward to this stop. GuardHit and
+	// GuardsReleased then mean something else; see there.
+	Backward bool
 	// GuardHit is the change of a guarded stack slot at this stop, the first if
 	// there were several; see its Unproven. StopReason need not say so: a breakpoint
 	// can be at the same instruction. It is nil when the slot is known to be in use

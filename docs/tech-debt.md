@@ -415,13 +415,31 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
   - A new value that follows an indirect call, or a call to the same function, is not reported. After a direct call to another function, damage is claimed only if that function has a symbol and could be fully analyzed.
   - `changed since the last stop` on a saved register can be a new call from the same place.
   - A function entered by `push` and `ret`, or by a jump further than 16 KiB, can be reported as overwritten if it was remembered.
-- **Upgrade path:** a hardware watchpoint on the slot stops at the instruction that writes it.
+  - A return address pushed by hand before a jump into shared code can keep a false `OVERWRITTEN` across stops without frames.
+  - After stops without frames, `at the last stop` can mean an earlier stop, the last one that had frames.
+- **Upgrade path:** Guard stops at the instruction that writes the slot, for the slots the user picks; see the next entry.
+
+## Guard misses some writes to a stack slot
+
+- **Where:** `internal/debug/guard.go`, `internal/debug/watchpoint.go`; the texts are in `GuardHitText` in `internal/app/watchpoints.go`.
+- **What was done:** a guard is a GDB write watchpoint that stops only while `rsp` is below the slot. The instruction is named only if it can have written every byte that changed.
+- **Ceilings, going forward:**
+  - A write by the kernel does not stop the program. A full-width store after one shows an old value from before it.
+  - A write while `rsp` equals the slot is missed, because it looks like the push of the next call.
+  - No instruction is named in code without symbols, for AVX stores, or, with a breakpoint right after the store, when other writes could have gone unseen: a call or system call in the function, a helper that copies, or a function that returns without restoring `rsp`.
+  - Switching to a stack at a higher address releases a guard whose function is still running.
+- **Ceilings while recording:**
+  - Running forward again through an existing `Rec` log, a breakpoint right after the write hides it.
+  - Going backward, a store whose value cannot be worked out can be reported although it changed nothing.
+  - With GDB 12 to 14, write watchpoints are software ones while `Rec` is on, because hardware ones never stop there. Recording is slower with one set.
+  - GDB 18.1 reports `SIGTRAP` instead of a watchpoint at the very end of a `record full` log.
+- **Upgrade path:** compare the guarded slots after each system call to catch kernel writes, and decode AVX stores.
 
 ## Stack labels use the code as it was first read
 
 - **Where:** the `insns`, `effects` and `calls` caches of `frameMemory` in `internal/debug/frames_gdb.go`.
 - **What was done:** the instructions, the stack effect of each function and the call before each return address are kept for the session, so that stepping inside a function decodes it once.
-- **Ceilings:** self-modifying code, and code changed from the GDB console, keeps labels that belong to the old code.
+- **Ceilings:** self-modifying code, and code changed from the GDB console, keep labels that belong to the old code.
 - **Upgrade path:** drop the caches when a write to executable memory is seen.
 
 ## Unwinding has fixed limits

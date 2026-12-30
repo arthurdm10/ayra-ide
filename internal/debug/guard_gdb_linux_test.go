@@ -541,9 +541,12 @@ func TestGDBGuardBackward(t *testing.T) {
 			Guard: g, File: s.path, Line: s.line("return").Line,
 			Old: before.Frames[0].ReturnAddr, OldText: "_start+0x5", New: framesDamage,
 		}
-		for _, run := range []func() error{s.eng.ReverseContinue, s.eng.Continue} {
+		for i, run := range []func() error{s.eng.ReverseContinue, s.eng.Continue} {
 			snap := stepWait(t, s.ch, run)
 			require.NotNil(t, snap.GuardHit, "%s at line %d: %s", snap.StopReason, snap.Line, snap.FramesReason)
+			assert.Equal(t, i == 0, snap.Backward)
+			again := stepWait(t, s.ch, func() error { return s.eng.SetDisassemblyFlavor("intel") })
+			assert.Equal(t, i == 0, again.Backward, "a refresh does not change the direction")
 			assert.Contains(t, snap.GuardHit.Insn, "mov")
 			want.Insn = snap.GuardHit.Insn
 			assert.Equal(t, want, *snap.GuardHit)

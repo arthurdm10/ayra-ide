@@ -175,7 +175,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										case inspectorTabTrace:
 											return s.layoutTrace(gtx, snap)
 										default:
-											return s.layoutStack(gtx, &dbg, snap.ZebraRows)
+											return s.layoutStack(gtx, &dbg, snap)
 										}
 									}),
 								)
@@ -306,7 +306,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	if anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+	if anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
 		return true
 	}
 	for _, lanes := range s.simdLaneBtns {
@@ -552,6 +552,20 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if dbg.Crash == nil {
+				return layout.Dimensions{}
+			}
+			return components.HDivider(gtx, p.Border)
+		}),
+
+		// Guard banner (a guarded stack slot was written)
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.GuardHit == nil {
+				return layout.Dimensions{}
+			}
+			return s.layoutGuardBanner(gtx, *dbg.GuardHit, dbg.Backward)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if dbg.GuardHit == nil {
 				return layout.Dimensions{}
 			}
 			return components.HDivider(gtx, p.Border)
@@ -840,6 +854,34 @@ func (s *Shell) layoutABIBanner(gtx layout.Context, vs []debug.ABIViolation) lay
 	if len(vs) == 0 {
 		return layout.Dimensions{}
 	}
+	lines := make([]string, len(vs))
+	for i, v := range vs {
+		lines[i] = v.Message
+	}
+	return s.layoutWarningBanner(gtx, abiBannerTitle(vs), lines)
+}
+
+// guardBanner keeps the text of the guard banner, so that it is not built for each
+// frame.
+type guardBanner struct {
+	of       debug.GuardHit
+	backward bool
+	title    string
+	lines    []string
+}
+
+func (s *Shell) layoutGuardBanner(gtx layout.Context, h debug.GuardHit, backward bool) layout.Dimensions {
+	b := &s.guardText
+	if b.title == "" || b.of != h || b.backward != backward {
+		title, detail := app.GuardHitText(h, backward)
+		*b = guardBanner{of: h, backward: backward, title: title, lines: []string{detail}}
+	}
+	return s.layoutWarningBanner(gtx, b.title, b.lines)
+}
+
+// layoutWarningBanner draws title in the danger color beside an icon, and lines
+// under it.
+func (s *Shell) layoutWarningBanner(gtx layout.Context, title string, lines []string) layout.Dimensions {
 	p := s.th.Palette
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -850,12 +892,12 @@ func (s *Shell) layoutABIBanner(gtx layout.Context, vs []debug.ABIViolation) lay
 			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.IconLabel(gtx, s.th, config.SectionRegisters, font.Bold, components.IconWarning, abiBannerTitle(vs), p.Danger)
+						return components.IconLabel(gtx, s.th, config.SectionRegisters, font.Bold, components.IconWarning, title, p.Danger)
 					}),
 				}
-				for _, v := range vs {
+				for _, line := range lines {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := s.th.Label(config.SectionRegisters, font.Normal, v.Message)
+						l := s.th.Label(config.SectionRegisters, font.Normal, line)
 						l.Color = p.Text
 						return l.Layout(gtx)
 					}))

@@ -9,7 +9,9 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/stretchr/testify/assert"
@@ -198,8 +200,8 @@ func TestStackTabNarrow(t *testing.T) {
 			return nodes[i].Desc.Bounds.Min.Y
 		}
 		value, line := top("0x0000000000000003"), ts.lineHeight()
-		assert.Equal(t, under, top("returns to main+0x12") > value+line/2, "scale %v", scale)
-		assert.Less(t, top("called through a pointer")-value, 7*line, "scale %v", scale)
+		assert.Equal(t, under, top("pushed rdi") > top("0x0000000000000002")+line/2, "scale %v", scale)
+		assert.Less(t, top("called through a pointer")-value, 9*line, "scale %v", scale)
 	}
 }
 
@@ -274,6 +276,7 @@ func TestStackRowsUpdate(t *testing.T) {
 		"value": func(d *debug.Snapshot) { d.Stack[7].Value++ },
 		"label": func(d *debug.Snapshot) { d.Frames[0].Slots[0].Kind = debug.SlotUnknown },
 		"frame": func(d *debug.Snapshot) { d.Frames[2].Overwritten = false },
+		"entry": func(d *debug.Snapshot) { d.Frames[0].Entry++ },
 		"rbp":   func(d *debug.Snapshot) { d.RBP += 8 },
 		"none":  func(d *debug.Snapshot) { *d = debug.Snapshot{} },
 	} {
@@ -282,4 +285,153 @@ func TestStackRowsUpdate(t *testing.T) {
 		v.update(&next)
 		require.Equal(t, buildStackRows(&next), v.rows, name)
 	}
+}
+
+func countLabel(ts *testShell, text string) int {
+	n := 0
+	for _, l := range labels(&ts.router) {
+		if l == text {
+			n++
+		}
+	}
+	return n
+}
+
+func TestStackGuardButton(t *testing.T) {
+	snap := framedSnap()
+	snap.Line, snap.RIP, snap.Frames[0].Entry = 1, 0x401000, 0x401000
+	for _, r := range buildStackRows(&snap) {
+		// Not on the pushed register, the unidentified frame or argc.
+		want := r.label == "saved rbx" || r.label == "returns to main+0x12" || r.frame == 2 && (r.danger || strings.HasPrefix(r.label, "saved"))
+		assert.Equal(t, want, r.guard != debug.StackGuard{}, "%s%s", r.text, r.label)
+	}
+
+	ts := newTestShell(t, nil)
+	startStoppedWithRichSnap(t, ts, snap)
+	ts.resize(1280, 2400)
+	require.Equal(t, 4, countLabel(ts, "Guard"))
+
+	guards := ts.shell.stack.guards
+	rbx, ret := &guards[1], &guards[3]
+	ts.focus(&ts.shell.stack.clicks[1])
+	ts.router.MoveFocus(key.FocusForward) // what the window does for Tab
+	ts.frame()
+	require.True(t, ts.focused(rbx), "Tab goes from the value to its button")
+	assert.True(t, ts.shell.lowerHasFocus(newTestLayoutContext(&ts.ops, &ts.router, ts.w, ts.h)))
+	pressSpace := func() {
+		ts.router.Queue(key.Event{Name: key.NameSpace, State: key.Press}, key.Event{Name: key.NameSpace, State: key.Release})
+		ts.frame()
+	}
+	pressSpace()
+	waitUntilTrue(t, "guarded", func() bool { ts.frame(); return countLabel(ts, "Guarded") == 1 })
+	assert.Equal(t, []debug.StackGuard{{Slot: slotAddr(1), Entry: 0x401000, ReturnSlot: slotAddr(3), Func: "factorial", What: "saved rbx"}},
+		[]debug.StackGuard{ts.dbg.Watchpoints()[0].Spec.Guard})
+	assert.Equal(t, 3, countLabel(ts, "Guard"))
+
+	ts.focus(ret)
+	pressSpace()
+	waitUntilTrue(t, "both guarded", func() bool { ts.frame(); return countLabel(ts, "Guarded") == 2 })
+	ts.ctrl.RemoveWatchpoint(1) // as the Watch tab does
+	waitUntilTrue(t, "one removed", func() bool { ts.frame(); return countLabel(ts, "Guarded") == 1 })
+	ts.focus(ret)
+	pressSpace()
+	waitUntilTrue(t, "none guarded", func() bool { ts.frame(); return countLabel(ts, "Guard") == 4 })
+
+	none := func(when string) {
+		ts.frame()
+		assert.Zero(t, countLabel(ts, "Guard")+countLabel(ts, "Guarded"), when)
+		assert.Contains(t, labels(&ts.router), "returns to main+0x12", when)
+	}
+	next := snap
+	next.RIP++
+	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: next})
+	waitUntilTrue(t, "next stop", func() bool { return ts.ctrl.Snapshot().Debug.RIP == next.RIP })
+	ts.ctrl.HistoryStepBack()
+	require.GreaterOrEqual(t, ts.ctrl.Snapshot().HistoryCursor, 0)
+	none("history")
+	ts.ctrl.HistoryReturnToLive()
+	ts.frame()
+	require.Equal(t, 4, countLabel(ts, "Guard"))
+	ts.dbg.sendEvent(debug.Event{Kind: debug.EventRunning})
+	waitUntilTrue(t, "running", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugRunning })
+	none("running")
+}
+
+// The button takes no room from the label, the value or what it points at, and
+// rows do not move when it comes and goes.
+func TestStackGuardButtonLeavesRoom(t *testing.T) {
+	const symbol = "  <message>"
+	snap := framedSnap()
+	snap.Line, snap.RIP = 1, 0x401000
+	snap.Stack[1] = debug.StackSlot{Address: slotAddr(1), Value: 1, Symbol: "message", Class: "stack",
+		Chain: []debug.TelescopeHop{{Address: 2, ASCII: "a text of some length"}}}
+	chain := snap.Stack[1].TelescopeText()
+	for _, size := range []struct {
+		width int
+		scale float32
+	}{{1280, 1}, {1280, 1.5}, {1280, 2.5}, {1600, 1}, {4000, 1}} {
+		t.Run(fmt.Sprintf("%d at %v", size.width, size.scale), func(t *testing.T) {
+			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = size.scale })
+			startStoppedWithRichSnap(t, ts, snap)
+			ts.resize(size.width, 6000)
+			all := func() (out []input.SemanticNode) {
+				for _, n := range ts.router.AppendSemantics(nil) {
+					if n.Desc.Label != "" {
+						out = append(out, n)
+					}
+				}
+				return out
+			}
+			bounds := func(text string) image.Rectangle {
+				nodes := all()
+				i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Label == text })
+				require.GreaterOrEqual(t, i, 0, "no %q on screen", text)
+				return nodes[i].Desc.Bounds
+			}
+			for _, text := range []string{"0x0000000000000001", "saved rbx  ← rbp", "returns to main+0x12", "Guard"} {
+				assert.GreaterOrEqual(t, bounds(text).Dx(), min(ts.stackTextWidth(text), bounds("0x0000000000000001").Dx()), text)
+			}
+			places := func() (out []image.Point) {
+				from := bounds("local  ← rsp").Min // the toolbar above can change its height
+				for _, text := range []string{symbol, chain, "returns to main+0x12", "called through a pointer"} {
+					out = append(out, bounds(text).Min.Sub(from))
+				}
+				return out
+			}
+			live := places()
+
+			ts.dbg.sendEvent(debug.Event{Kind: debug.EventRunning})
+			waitUntilTrue(t, "running", func() bool { return ts.ctrl.Snapshot().DebugState == app.DebugRunning })
+			ts.frame()
+			require.Zero(t, countLabel(ts, "Guard"))
+			assert.Equal(t, live, places())
+		})
+	}
+}
+
+func TestGuardBanner(t *testing.T) {
+	ts := newTestShell(t, nil)
+	snap := framedSnap()
+	snap.Line, snap.RIP = 1, 0x401000
+	hit := debug.GuardHit{Guard: debug.StackGuard{Slot: slotAddr(3), ReturnSlot: slotAddr(3), Func: "copy", What: "return address"},
+		Insn: "mov [rdi+rcx], al", File: "/tmp/x/copy.s", Line: 14, OldText: "main+0x12", New: 0x4141414141414141}
+	snap.GuardHit = &hit
+	startStoppedWithRichSnap(t, ts, snap)
+	ts.resize(1280, 2400)
+	drawn := labels(&ts.router)
+	assert.Contains(t, drawn, "Return address of copy overwritten by  mov [rdi+rcx], al  (copy.s:14)")
+	assert.Contains(t, drawn, "was main+0x12, now 0x4141414141414141")
+
+	// A second hit replaces the first, and the next stop has no banner.
+	hit.Insn, hit.File, hit.Line = "", "", 0
+	snap.RIP++
+	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
+	waitUntilTrue(t, "second hit", func() bool { ts.frame(); return countLabel(ts, "Return address of copy overwritten") == 1 })
+	snap.GuardHit = nil
+	snap.RIP++
+	ts.dbg.sendEvent(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
+	waitUntilTrue(t, "no banner", func() bool { ts.frame(); return countLabel(ts, "Return address of copy overwritten") == 0 })
+	ts.ctrl.HistoryStepBack()
+	ts.frame()
+	assert.Equal(t, 1, countLabel(ts, "Return address of copy overwritten"), "history")
 }

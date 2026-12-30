@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/debug"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
@@ -39,10 +40,11 @@ type stackRow struct {
 	chain  string // where the value points
 	addr   uint64
 	value  uint64
-	danger bool // drawn with an icon and in the danger color
-	frame  int  // index in Snapshot.Frames, -1 without one
-	slot   int  // index in Snapshot.Stack, -1 when beyond it
-	nth    int  // among the slot rows; picks the Clickable and the stripe
+	danger bool             // drawn with an icon and in the danger color
+	frame  int              // index in Snapshot.Frames, -1 without one
+	slot   int              // index in Snapshot.Stack, -1 when beyond it
+	nth    int              // among the slot rows; picks the Clickables and the stripe
+	guard  debug.StackGuard // what the row's Guard button guards; zero without one
 }
 
 // stackView keeps the rows of the Stack tab from one frame to the next. Every
@@ -51,6 +53,7 @@ type stackView struct {
 	of     debug.Snapshot // the parts that the rows were built from
 	rows   []stackRow
 	clicks []widget.Clickable // one for each slot row
+	guards []widget.Clickable // the Guard buttons, by the same index
 }
 
 func (v *stackView) update(d *debug.Snapshot) {
@@ -61,6 +64,7 @@ func (v *stackView) update(d *debug.Snapshot) {
 	v.rows = buildStackRows(d)
 	for len(v.clicks) < len(v.rows) {
 		v.clicks = append(v.clicks, widget.Clickable{})
+		v.guards = append(v.guards, widget.Clickable{})
 	}
 }
 
@@ -71,7 +75,7 @@ func sameStack(a, b *debug.Snapshot) bool {
 				x.Class == y.Class && slices.Equal(x.Chain, y.Chain)
 		}) &&
 		slices.EqualFunc(a.Frames, b.Frames, func(x, y debug.CallFrame) bool {
-			return x.Func == y.Func && x.Low == y.Low && x.ReturnSlot == y.ReturnSlot &&
+			return x.Func == y.Func && x.Entry == y.Entry && x.Low == y.Low && x.ReturnSlot == y.ReturnSlot &&
 				x.ReturnAddr == y.ReturnAddr && x.ReturnSym == y.ReturnSym && x.Found == y.Found &&
 				x.Outermost == y.Outermost && x.Overwritten == y.Overwritten && slices.Equal(x.Slots, y.Slots)
 		})
@@ -99,7 +103,9 @@ func buildStackRows(d *debug.Snapshot) []stackRow {
 		}
 		nth++
 		if frame >= 0 {
-			r.label, r.danger = slotText(&d.Frames[frame], l)
+			f := &d.Frames[frame]
+			r.label, r.danger = slotText(f, l)
+			r.guard = slotGuard(f, l)
 		}
 		if len(d.Frames) > 0 {
 			r.mark = registerMark(d, l.Addr)
@@ -176,6 +182,23 @@ func slotText(f *debug.CallFrame, l debug.SlotLabel) (label string, danger bool)
 	}
 }
 
+// slotGuard is the guard for a slot of f that a function relies on, the zero value
+// for any other. A guard needs a function that was identified.
+func slotGuard(f *debug.CallFrame, l debug.SlotLabel) debug.StackGuard {
+	g := debug.StackGuard{Slot: l.Addr, Entry: f.Entry, ReturnSlot: f.ReturnSlot, Func: f.Func}
+	switch {
+	case f.Func == "" || f.Outermost:
+		return debug.StackGuard{}
+	case l.Kind == debug.SlotReturn:
+		g.What = "return address"
+	case l.Kind == debug.SlotSaved:
+		g.What = "saved " + l.Reg
+	default:
+		return debug.StackGuard{}
+	}
+	return g
+}
+
 func registerMark(d *debug.Snapshot, addr uint64) string {
 	var regs []string
 	if addr == d.RSP {
@@ -190,7 +213,7 @@ func registerMark(d *debug.Snapshot, addr uint64) string {
 	return "← " + strings.Join(regs, ", ")
 }
 
-func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, zebra bool) layout.Dimensions {
+func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	s.stack.update(d)
 	rows := s.stack.rows
@@ -205,7 +228,7 @@ func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, zebra bool) l
 	return material.List(s.th.Material, &s.stackList).Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		row := &rows[i]
 		bg := p.PanelBg
-		if zebra && row.kind == rowSlot && row.nth%2 == 1 {
+		if snap.ZebraRows && row.kind == rowSlot && row.nth%2 == 1 {
 			bg = p.HeaderBg
 		}
 		return layout.Background{}.Layout(gtx,
@@ -217,7 +240,7 @@ func (s *Shell) layoutStack(gtx layout.Context, d *debug.Snapshot, zebra bool) l
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2), Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					switch row.kind {
 					case rowSlot:
-						return s.layoutStackSlot(gtx, row)
+						return s.layoutStackSlot(gtx, row, canGuard(snap), snap.Watchpoints)
 					case rowHeader:
 						return s.layoutStackHeader(gtx, row)
 					default:
@@ -246,7 +269,13 @@ func (s *Shell) layoutStackHeader(gtx layout.Context, row *stackRow) layout.Dime
 	)
 }
 
-func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimensions {
+// canGuard reports whether the stack shown is that of the paused program, not one
+// from the past.
+func canGuard(snap app.StateSnapshot) bool {
+	return snap.DebugState == app.DebugStopped && snap.HistoryCursor < 0
+}
+
+func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow, live bool, watches []debug.Watchpoint) layout.Dimensions {
 	p := s.th.Palette
 	offset, text := p.LineNum, p.Text
 	switch {
@@ -288,9 +317,28 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 		return l.Layout(gtx)
 	}
 
-	m := op.Record(gtx.Ops)
 	part := gtx
 	part.Constraints.Min = image.Point{}
+	var guard layout.Dimensions
+	m := op.Record(gtx.Ops)
+	if row.guard != (debug.StackGuard{}) {
+		guard = layout.Inset{Left: unit.Dp(14)}.Layout(part, func(gtx layout.Context) layout.Dimensions {
+			label, set := "Guard", slices.ContainsFunc(watches, func(w debug.Watchpoint) bool { return w.Spec.Guard == row.guard })
+			if set {
+				label = "Guarded"
+			}
+			return components.CompactButton(gtx, s.th, config.SectionStack, &s.stack.guards[row.nth], label, p.Accent, set)
+		})
+	}
+	drawGuard := m.Stop()
+	button := func(gtx layout.Context) layout.Dimensions {
+		if live { // without it the room stays, so that a step does not move the rows
+			drawGuard.Add(gtx.Ops)
+		}
+		return guard
+	}
+
+	m = op.Record(gtx.Ops)
 	value := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(part,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := s.th.Label(config.SectionStack, font.Normal, row.text)
@@ -309,11 +357,11 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 	// A label needs room for its longest word, about a third of the value's width.
 	room := gtx.Constraints.Max.X - value.Size.X
 	beside := room >= value.Size.X/3
-	if beside && row.role != "" && (row.symbol != "" || row.chain != "") {
-		// It goes under the value rather than squeeze the symbol and the chain.
+	if beside && row.role != "" && (row.symbol != "" || row.chain != "" || guard.Size.X > 0) {
+		// It goes under the value rather than squeeze the rest.
 		m := op.Record(gtx.Ops)
 		part.Constraints.Max.X = 1 << 20
-		beside = role(part).Size.X+symbol(part).Size.X+chain(part).Size.X <= room
+		beside = role(part).Size.X+symbol(part).Size.X+chain(part).Size.X+guard.Size.X <= room
 		m.Stop()
 	}
 
@@ -331,14 +379,20 @@ func (s *Shell) layoutStackSlot(gtx layout.Context, row *stackRow) layout.Dimens
 					return role(gtx)
 				}),
 				layout.Rigid(symbol),
-				layout.Flexed(1, chain),
+				layout.Rigid(chain),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !beside {
+						return layout.Dimensions{}
+					}
+					return button(gtx)
+				}),
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if beside {
 				return layout.Dimensions{}
 			}
-			return role(gtx)
+			return components.Flow(gtx, 0, role, button)
 		}),
 	)
 }

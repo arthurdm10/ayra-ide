@@ -526,6 +526,19 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 					}
 					stepDelta += strings.Join(lines, "\n")
 				}
+				if lines := guardLogLines(snap); len(lines) > 0 {
+					if stepDelta != "" {
+						stepDelta += "\n"
+					}
+					stepDelta += strings.Join(lines, "\n")
+				}
+			}
+			if len(snap.GuardsReleased) > 0 && c.dbg != nil { // the engine removed them
+				dbg := c.dbg
+				c.wg.Go(func() {
+					c.syncWatchpoints(dbg, gen)
+					c.notify()
+				})
 			}
 			doMemRefresh = true
 			c.debugAnn.watchesDue = true

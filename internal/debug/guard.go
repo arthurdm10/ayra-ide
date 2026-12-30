@@ -101,6 +101,10 @@ func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish b
 	defer s.bpMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
+	s.recordMu.Lock()
+	backward := s.lastExecReverse
+	s.recordMu.Unlock()
+	snap.Backward = backward
 	if republish {
 		if snap.RIP == s.guardHitRIP { // else the user moved it
 			snap.GuardHit = s.lastGuardHit
@@ -111,9 +115,6 @@ func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish b
 		return
 	}
 	defer func() { s.lastGuardHit, s.guardHitRIP = snap.GuardHit, snap.RIP }()
-	s.recordMu.Lock()
-	backward := s.lastExecReverse
-	s.recordMu.Unlock()
 	changes := watchChanges(stoppedLine)
 	over := map[int]bool{} // by ID
 	for i := range s.watchpoints {
