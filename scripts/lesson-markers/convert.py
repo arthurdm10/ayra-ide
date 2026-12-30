@@ -15,7 +15,7 @@ a code fence. Restore that lesson with git, split the swap in its nasm.json by
 hand, and run again.
 
 The 48 lessons were checked by comparing the TestDumpLessonText output before
-and after, with a loader that read both forms. a9e8847 is the last commit
+and after, with a loader that read both forms. a2fbd48 is the last commit
 that has one.
 """
 import glob
