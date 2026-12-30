@@ -1,6 +1,6 @@
 # Theming
 
-Ayra IDE resolves all chrome, debugger, accessibility, and x86-64 syntax colors from a 29-token palette. You can pick a built-in theme, override individual tokens in `config.json`, or install custom JSON theme files.
+Every color in Ayra IDE comes from a palette of 29 named colors, called tokens. They cover the window and its panels, the debugger, the focus ring, and syntax highlighting. You can pick a built-in theme, override individual tokens in `config.json`, or install custom JSON theme files.
 
 For configuration file paths, font settings, and accessibility bounds, see [configuration.md](configuration.md).
 
@@ -126,7 +126,7 @@ Save as `~/.config/ayra-ide/themes/nord-asm.json`:
 
 All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(supports alpha)* commonly use `#RRGGBBAA` translucency.
 
-### Chrome & Surfaces
+### Window and panels
 
 | Token Key | Name in Settings | Purpose |
 | --- | --- | --- |
@@ -143,7 +143,7 @@ All keys returned by `config.PaletteKeys()` are listed below. Tokens marked *(su
 | Token Key | Name in Settings | Purpose |
 | --- | --- | --- |
 | `text` | Text | Primary foreground text across editor and panels. |
-| `text_muted` | Muted Text | Secondary labels, inactive metadata, and subtle chrome text. |
+| `text_muted` | Muted Text | Secondary labels, inactive metadata, and other low-emphasis text. |
 | `line_num` | Line Numbers | Editor gutter line numbers. |
 
 ### Semantic & Accessibility

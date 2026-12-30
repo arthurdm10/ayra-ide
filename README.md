@@ -12,6 +12,20 @@ You press F5 and step through your program one instruction at a time, with the r
 
 > **Built with AI.** AI models (Anthropic's Claude, through Claude Code) write the code, tests, documentation and lessons of this project, under a person's direction. The logo is AI-generated too. The lessons are based on the sources in [Credits](docs/credits.md), but they can still be wrong. If something in a lesson looks off, check it against its sources and please open an issue.
 
+## Features
+
+- Builds with GAS, NASM or Clang, and shows errors on the lines that caused them
+- Step forward and backward, with conditional breakpoints, watchpoints and syscall catchpoints
+- Registers, flags, vector lanes, stack and memory, editable while the program is paused
+- Stack frames with labeled return addresses, and a guard that catches whatever overwrites one
+- A trace table with the values from each pass of a loop
+- Record a run with rr and replay it
+- Disassembly, cross-references and control-flow graphs for any x86-64 ELF file
+- Completion, instruction docs on hover, rename and a formatter
+- 59 interactive lessons, each for GAS and NASM
+- Six themes, VS Code theme import and VS Code, JetBrains or GDB shortcuts
+- Command-line modes for snapshots, disassembly and grading programs against tests
+
 ## Debugging
 
 Ayra runs GDB for you and works with versions 12 to 18. After each step, the editor shows what the line changed, and the flags panel says why: `ZF=0`, "sum is non-zero". You can edit registers, flags and memory while the program is paused.
