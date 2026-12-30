@@ -1,4 +1,4 @@
-# Runs `make ci` (build, vet, lint, allocation tests, race tests) on every pull
+# Runs `make ci` (go.mod check, build, vet, lint, allocation tests, race tests) on every pull
 # request and on main. A skipped test fails it, so every tool is installed here.
 name: CI
 

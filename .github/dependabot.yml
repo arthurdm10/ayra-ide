@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown: # a bad release is often withdrawn within days; security updates do not wait
+      default-days: 7
+    ignore:
+      # go.mod replaces it with a fork, which is rebased by hand (docs/tech-debt.md).
+      - dependency-name: github.com/oligo/gvcode
+    groups:
+      go-minor-patch:
+        update-types: [minor, patch]
+        # A new Gio can break the UI and the gvcode fork, so it gets its own pull request.
+        exclude-patterns: ["gioui.org*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
