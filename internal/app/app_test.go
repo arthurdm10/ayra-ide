@@ -1944,9 +1944,12 @@ func TestRunLimitEndsEndlessLoop(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctrl := runGAS(t, src, 1)
-			waitUntil(t, 15*time.Second, "the limit to end the program", func() bool {
-				return strings.HasPrefix(lastLog(ctrl), "[run] stopped the program after 1s of processor time")
+			// The limit is processor time, which takes far longer to use up on a
+			// busy machine.
+			waitUntil(t, time.Minute, "the program to end", func() bool {
+				return strings.HasPrefix(lastLog(ctrl), "[run] ")
 			})
+			assert.Contains(t, lastLog(ctrl), "[run] stopped the program after 1s of processor time")
 			snap := ctrl.Snapshot()
 			assert.Equal(t, "Timed out (1s)", snap.StatusText, "status = %q, running = %v; want timed out", snap.StatusText, snap.ProgramRunning)
 			assert.False(t, snap.ProgramRunning, "status = %q, running = %v; want timed out", snap.StatusText, snap.ProgramRunning)

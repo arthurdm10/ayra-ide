@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"errors"
 	"os"
 	"syscall"
 	"time"
@@ -18,13 +19,36 @@ func limitCPU(pid int, limit time.Duration) {
 	_ = unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: sec, Max: sec}, nil)
 }
 
-// hitCPULimit reports whether limitCPU's limit ended the process.
-func hitCPULimit(ps *os.ProcessState, limit time.Duration) bool {
+// waitCPUTime waits until process pid ends, leaving it for Wait to reap, and
+// returns its processor time on the clock that limitCPU's limit is checked
+// against. The times in os.ProcessState come from another clock, which can be
+// well below the limit on a busy machine. It returns 0 if the clock cannot be
+// read.
+func waitCPUTime(pid int) time.Duration {
+	for {
+		err := unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, unix.EINTR) {
+			return 0
+		}
+	}
+	// The kernel's MAKE_PROCESS_CPUCLOCK(pid, CPUCLOCK_PROF).
+	clock := int32(^pid << 3)
+	var ts unix.Timespec
+	if err := unix.ClockGettime(clock, &ts); err != nil {
+		return 0
+	}
+	return time.Duration(ts.Nano())
+}
+
+// hitCPULimit reports whether limitCPU's limit ended the process, which used
+// the processor time waitCPUTime returned.
+func hitCPULimit(ps *os.ProcessState, used, limit time.Duration) bool {
 	if ps == nil || limit <= 0 {
 		return false
 	}
 	ws, ok := ps.Sys().(syscall.WaitStatus)
-	// The kernel counts the limit in clock ticks, so the exact time can be a
-	// little lower.
-	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL && ps.UserTime()+ps.SystemTime() >= limit*9/10
+	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL && used >= limit
 }

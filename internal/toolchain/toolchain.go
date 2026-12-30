@@ -220,10 +220,12 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 		return nil, fmt.Errorf("exec binary: %w", err)
 	}
 
+	var cpuTime time.Duration
 	err := cmd.Start()
 	if err == nil {
 		if limit.CPU > 0 {
 			limitCPU(cmd.Process.Pid, limit.CPU)
+			cpuTime = waitCPUTime(cmd.Process.Pid)
 		}
 		err = cmd.Wait()
 	}
@@ -234,7 +236,7 @@ func run(parent context.Context, binaryPath string, args []string, workDir strin
 	}
 
 	if err != nil {
-		if errors.Is(context.Cause(ctx), errRunTimeout) || ctx.Err() == nil && hitCPULimit(cmd.ProcessState, limit.CPU) {
+		if errors.Is(context.Cause(ctx), errRunTimeout) || ctx.Err() == nil && hitCPULimit(cmd.ProcessState, cpuTime, limit.CPU) {
 			res.TimedOut = true
 			res.ExitCode = -1
 			return res, nil
