@@ -203,6 +203,8 @@ func (d *BreakpointDialog) statusLine(verr error, chk app.BreakpointCheck) (stri
 		return d.saveErr, statusError
 	case d.checkSeq == 0 || chk.Seq != d.checkSeq:
 		return "", statusNote
+	case chk.Hint != "" && chk.Err != "":
+		return chk.Hint + "\n" + chk.Err, statusWarning // the error can be about something else
 	case chk.Hint != "":
 		return chk.Hint, statusWarning
 	case !chk.Live:

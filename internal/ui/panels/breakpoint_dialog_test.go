@@ -143,6 +143,17 @@ func TestBreakpointDialogWarnsAboutAMissingDollar(t *testing.T) {
 	require.Equal(t, "rcx == 2", got.Condition)
 }
 
+// The warning can be about a symbol that exists, so GDB's own error stays visible.
+func TestBreakpointDialogShowsTheWarningAndTheError(t *testing.T) {
+	d := &BreakpointDialog{checkSeq: 1}
+	const hint, gdb = "GDB needs a $ before a register: write $cl", `No symbol "nosuch" in current context.`
+	text, kind := d.statusLine(nil, app.BreakpointCheck{Seq: 1, Live: true, Hint: hint, Err: gdb})
+	require.Equal(t, hint+"\n"+gdb, text)
+	require.Equal(t, statusWarning, kind)
+	text, _ = d.statusLine(nil, app.BreakpointCheck{Seq: 1, Hint: hint})
+	require.Equal(t, hint, text)
+}
+
 func TestBreakpointGutterDisabledHover(t *testing.T) {
 	ts := newTestShell(t, nil)
 	id := ts.ctrl.Snapshot().ActiveTabID
