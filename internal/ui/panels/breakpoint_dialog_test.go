@@ -119,6 +119,30 @@ func TestBreakpointDialogShowsLiveCheck(t *testing.T) {
 	})
 }
 
+func TestBreakpointDialogWarnsAboutAMissingDollar(t *testing.T) {
+	const warning = "GDB needs a $ before a register: write $rcx"
+	ts := newTestShell(t, nil)
+	d := ts.shell.bpDialog
+	id := openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+	d.cond.SetText("rcx == 2")
+	ts.settle()
+	require.Equal(t, statusWarning, d.statusKind)
+	require.Contains(t, labels(&ts.router), warning)
+
+	d.cond.SetText("$rcx == 2")
+	ts.settle()
+	require.NotContains(t, labels(&ts.router), warning)
+	require.Equal(t, "Checked when the debugger next stops", d.status)
+
+	d.cond.SetText("rcx == 2") // a symbol can have that name
+	ts.settle()
+	d.btnSave.Click()
+	ts.settle()
+	got, ok := ts.ctrl.BreakpointAt(id, 2)
+	require.True(t, ok, "the warning kept the breakpoint from being saved")
+	require.Equal(t, "rcx == 2", got.Condition)
+}
+
 func TestBreakpointGutterDisabledHover(t *testing.T) {
 	ts := newTestShell(t, nil)
 	id := ts.ctrl.Snapshot().ActiveTabID

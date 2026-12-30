@@ -29,6 +29,7 @@ const (
 	statusNote dialogStatus = iota
 	statusOK
 	statusError
+	statusWarning // the draft can be saved, but may not do what it says
 )
 
 // BreakpointDialog is the modal that edits one line's breakpoint: whether it
@@ -202,6 +203,8 @@ func (d *BreakpointDialog) statusLine(verr error, chk app.BreakpointCheck) (stri
 		return d.saveErr, statusError
 	case d.checkSeq == 0 || chk.Seq != d.checkSeq:
 		return "", statusNote
+	case chk.Hint != "":
+		return chk.Hint, statusWarning
 	case !chk.Live:
 		return "Checked when the debugger next stops", statusNote
 	case chk.Err != "":
@@ -282,6 +285,8 @@ func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedT
 							return components.IconLabel(gtx, th, config.SectionMenu, font.Normal, components.IconCheck, d.status, pal.TextMuted)
 						case statusError:
 							return components.IconLabel(gtx, th, config.SectionMenu, font.Normal, components.IconClose, d.status, pal.Danger)
+						case statusWarning:
+							return components.IconLabel(gtx, th, config.SectionMenu, font.Normal, components.IconWarning, d.status, pal.Warning)
 						default:
 							return text(gtx, d.status, font.Normal, true)
 						}

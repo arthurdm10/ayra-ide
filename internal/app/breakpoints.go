@@ -56,6 +56,9 @@ type BreakpointCheck struct {
 	// MayCall means that, with no error found, an expression was not evaluated
 	// because it may call a function of the program. The draft can be saved.
 	MayCall bool
+	// Hint warns about a register written in a way GDB does not read as one, ""
+	// when there is none or GDB evaluated every expression without an error.
+	Hint string
 }
 
 // ToggleBreakpoint toggles a breakpoint on 0-based editor line line0 of open
@@ -205,9 +208,9 @@ func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
 	if err != nil {
 		c.breakCheck.Err = err.Error()
 	}
-	var exprs []string
 	dbg, gen := c.dbg, c.debugGen
-	if err == nil && !c.closed && dbg != nil && c.debugState == DebugStopped {
+	if err == nil {
+		var exprs []string
 		if opts.Condition != "" {
 			exprs = append(exprs, opts.Condition)
 		}
@@ -215,7 +218,17 @@ func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
 			_, args, _ := debug.CompileLogMessage(opts.LogMessage)
 			exprs = append(exprs, args...)
 		}
-		c.wg.Go(func() { c.finishLiveCheck(dbg, gen, seq, exprs) })
+		hint := ""
+		for _, e := range exprs {
+			if hint = registerHint(e); hint != "" {
+				break
+			}
+		}
+		if !c.closed && dbg != nil && c.debugState == DebugStopped {
+			c.wg.Go(func() { c.finishLiveCheck(dbg, gen, seq, exprs, hint) })
+		} else {
+			c.breakCheck.Hint = hint
+		}
 	}
 	c.mu.Unlock()
 
@@ -224,8 +237,9 @@ func (c *Controller) CheckBreakpointLive(opts BreakpointOptions) uint64 {
 }
 
 // finishLiveCheck evaluates exprs against the stopped target and publishes the
-// first failure, unless a newer check or session replaced this one.
-func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []string) {
+// first failure, unless a newer check or session replaced this one. hint is kept
+// unless the target proves it wrong.
+func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []string, hint string) {
 	check := BreakpointCheck{Seq: seq, Live: true}
 	for _, e := range exprs {
 		err := dbg.CheckExpr(e)
@@ -235,6 +249,9 @@ func (c *Controller) finishLiveCheck(dbg debug.Engine, gen, seq uint64, exprs []
 			check.Err = err.Error()
 			break
 		}
+	}
+	if check.Err != "" || check.MayCall {
+		check.Hint = hint
 	}
 	c.mu.Lock()
 	if c.closed || c.debugGen != gen || c.breakCheckSeq != seq {
