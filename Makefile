@@ -10,12 +10,14 @@ PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 ICON_SIZES := 32 48 64 128 256 512
 
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
 PERF_RUN    ?= Allocs
 BENCH_COUNT ?= 10
 WINDOW_FRAMES ?= 200x
 WINDOW_COUNT  ?= 6
 
-.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links clean
+.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links tidy-check vuln clean
 
 build:
 	$(GO) build -tags $(TAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(PKG)
@@ -88,7 +90,7 @@ bench-window:
 
 # ci is the full gate: any skipped test fails it, so a missing tool cannot
 # silently pass.
-ci: build vet lint perf
+ci: tidy-check build vet lint perf
 	./$(BIN) --doctor
 	$(MAKE) test-fast RACE=1 NO_SKIP=1
 	@out=$$(env -u DISPLAY -u WAYLAND_DISPLAY ./$(BIN) --grade --format text \
@@ -96,6 +98,15 @@ ci: build vet lint perf
 	code=$$?; echo "$$out"; \
 	if [ $$code -ne 1 ] || ! echo "$$out" | grep -q '^1/3 programs passed$$'; then \
 		echo "make ci: headless grading without a display failed (exit $$code)"; exit 1; fi
+
+# tidy-check fails if go.mod or go.sum is not what `go mod tidy` writes.
+tidy-check:
+	$(GO) mod tidy -diff
+
+# vuln fails if the code calls a function with a known vulnerability. It is not
+# part of ci: a new advisory would fail changes that have nothing to do with it.
+vuln:
+	$(GO) run $(GOVULNCHECK) -tags $(TAGS) ./...
 
 # gdb-matrix runs the GDB integration and headless tests in containers for GDB 12-18.
 gdb-matrix:

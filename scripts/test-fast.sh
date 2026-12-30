@@ -5,6 +5,7 @@
 # into shards that run at the same time.
 #
 # RACE=1 turns on the race detector. NO_SKIP=1 fails if a test is skipped.
+# Tests run in random order; a log names its seed (`-test.shuffle N`) at the top.
 # SHARDS sets the shards per slow package; with RACE=1 ui/panels gets twice as
 # many. At most one process per core runs at a time.
 # Logs stay in build/test-fast, which one run at a time may use. Exits non-zero
@@ -82,7 +83,7 @@ check
 # tests with a time limit fail.
 [ "${RACE:-}" = 1 ] && export GOMAXPROCS=${GOMAXPROCS:-$((cores < 4 ? cores : 4))}
 
-start rest $GO test "${flags[@]}" -count=1 -v "${rest[@]}"
+start rest $GO test "${flags[@]}" -count=1 -shuffle=on -v "${rest[@]}"
 total=0
 logs=()
 for p in "${slow[@]}"; do
@@ -96,7 +97,7 @@ for p in "${slow[@]}"; do
 	for ((i = 0; i < n && i < ${#tests[@]}; i++)); do
 		shard=()
 		for ((j = i; j < ${#tests[@]}; j += n)); do shard+=("${tests[j]}"); done
-		start "$name-$i" env -C "internal/$p" "$bin" -test.v -test.timeout 10m \
+		start "$name-$i" env -C "internal/$p" "$bin" -test.v -test.shuffle on -test.timeout 10m \
 			-test.run "^($(IFS='|'; echo "${shard[*]}"))\$"
 		logs+=("$out/$name-$i.log")
 	done

@@ -198,6 +198,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The console no longer sometimes drops the text you typed when the program exits right after reading it.
 - A program that Run stops at `run_timeout_sec` is always reported as timed out. On a busy machine it could show `Exited -1` instead.
 - **Run Testcases** no longer follows a symlink in the tests folder out of the project, or uses up memory on a device or a huge file there. `--grade` has the same 64 MiB limit on test files.
 - Watchpoints for writes stop the program while recording with `Rec` on GDB 12 to 14.
