@@ -164,7 +164,7 @@ While the session is paused:
 * `|→` on a row sets the next instruction, and `→|` runs to the row;
 * outside the file (a shared library, the loader) the tab shows the live GDB window, headed `Outside <name>`. The listing returns with the program. When you close the listing, open another file, or the file is rebuilt during the session and listed again, the tab shows the live window too, headed `<name> is not in the static listing`: that listing does not describe the running program.
 
-The first column of each row of an opened binary sets and clears a breakpoint (`●`), also while idle. A hollow ring, on the selected row and under the pointer, shows where one can go. Setting one needs a listing that starts on a known instruction boundary (not one marked `unverified alignment`). Breakpoints are kept when you move around the file and dropped when it changes. Your own builds use breakpoints in the source editor instead.
+The first column of each row of an opened binary sets and clears a breakpoint (`●`), also while idle. A hollow ring shows where one can go, on the selected row and on the row whose first column is under the pointer. Setting one needs a listing that starts on a known instruction boundary (not one marked `unverified alignment`). Breakpoints are kept when you move around the file and dropped when it changes. Your own builds use breakpoints in the source editor instead.
 
 `F5` still starts your source. Restart restarts the binary while its session is active. Code that modifies itself is not followed: the listing shows the file as it is on disk.
 

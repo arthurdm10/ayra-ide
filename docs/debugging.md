@@ -12,7 +12,7 @@ Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click
 
 ## Live disassembly
 
-While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. The first column marks breakpoints as the [editor gutter](shortcuts.md#gutter-markers) does, disabled ones included; a hollow ring, on the selected row and under the pointer, shows where one can go. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
+While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. The first column marks breakpoints as the [editor gutter](shortcuts.md#gutter-markers) does, disabled ones included; a hollow ring shows where one can go, on the selected row and on the row whose first column is under the pointer. A row stays without either when its source line has the breakpoint at another of its instructions: a click there removes it. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
 
 ## Changed memory
 

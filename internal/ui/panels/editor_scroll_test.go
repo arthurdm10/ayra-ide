@@ -8,6 +8,9 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"github.com/oligo/gvcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -107,4 +110,38 @@ func TestEditorScrollbarFollowsTheWheel(t *testing.T) {
 	_, _, minY, _ := ts.shell.editor.ScrollRatio()
 	require.Positive(t, minY, "the wheel did not scroll")
 	ts.assertIdle()
+}
+
+func TestEditorScrollbarClosesTheHoverCard(t *testing.T) {
+	t.Parallel()
+	ts, view := newScrollShell(t, longAndWideText())
+	ts.shell.handleHoverEvent(gvcode.HoverEvent{Pos: gvcode.Position{Column: 5, Runes: 5}}, ts.ctrl.Snapshot())
+	require.True(t, ts.shell.hoverActive)
+	ts.startDrag(image.Pt(view.X+5, 10), image.Pt(view.X+5, 60))
+	require.False(t, ts.shell.hoverActive, "the card floats over the moving text")
+}
+
+// A pane lower than the bar's width has no room for the vertical bar, which must
+// not end up above the pane.
+func TestEditorScrollbarStaysInASmallPane(t *testing.T) {
+	t.Parallel()
+	ts, _ := newScrollShell(t, longAndWideText())
+	draw := func() {
+		ts.ops.Reset()
+		gtx := ts.gtx()
+		defer op.Offset(image.Pt(0, 100)).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(200, 5))
+		ts.shell.layoutEditorScrollbars(gtx, 40)
+	}
+	frame := func() { draw(); ts.router.Frame(&ts.ops) }
+	frame()
+	for _, e := range []pointer.Event{
+		{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: f32.Pt(195, 97)},
+		{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: f32.Pt(195, 98)},
+	} {
+		e.Source = pointer.Mouse
+		ts.router.Queue(e)
+		frame()
+	}
+	require.False(t, ts.shell.editorVBar.Dragging(), "a bar above the pane")
 }

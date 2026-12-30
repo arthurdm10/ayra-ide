@@ -37,10 +37,13 @@ func (s *Shell) layoutEditorScrollbars(gtx layout.Context, textLeft int) {
 	}
 
 	minX, maxX, minY, maxY := s.editor.ScrollRatio()
-	dy := bar(&s.editorVBar, layout.Vertical, image.Rect(size.X-width, 0, size.X, size.Y-width), minY, maxY)
-	dx := bar(&s.editorHBar, layout.Horizontal, image.Rect(textLeft, size.Y-width, size.X-width, size.Y), minX, maxX)
+	corner := size.Sub(image.Pt(width, width))
+	// Not image.Rect, which would turn the area of a pane too small for a bar around.
+	dy := bar(&s.editorVBar, layout.Vertical, image.Rectangle{Min: image.Pt(corner.X, 0), Max: image.Pt(size.X, corner.Y)}, minY, maxY)
+	dx := bar(&s.editorHBar, layout.Horizontal, image.Rectangle{Min: image.Pt(textLeft, corner.Y), Max: image.Pt(corner.X, size.Y)}, minX, maxX)
 	if dx != 0 || dy != 0 {
 		s.editor.Scroll(gtx, dx, dy)
+		s.clearHover() // its text moves away
 		gtx.Execute(op.InvalidateCmd{})
 	}
 }

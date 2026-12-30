@@ -15,7 +15,7 @@ import (
 
 // paintBreakpoint draws mark centered on at. All marks have one color: the shape
 // tells them apart, a dot, a dot with a bar cut out of it, a diamond, and a ring
-// for NoBreakpoint, where one can go. small leaves room for a mark beside it.
+// for NoBreakpoint, where one can go. BreakpointElsewhere has no sign. small leaves room for a mark beside it.
 func paintBreakpoint(gtx layout.Context, at f32.Point, mark app.BreakpointMark, small bool, col color.NRGBA) {
 	dotR, diamondR := unit.Dp(4.5), unit.Dp(5)
 	if small {

@@ -68,6 +68,8 @@ func (s *Shell) breakpointCell(gtx layout.Context, btn *widget.Clickable, mark a
 			name = "Breakpoint with options"
 		case app.DisabledBreakpoint:
 			name = "Disabled breakpoint"
+		case app.BreakpointElsewhere:
+			name = "Its line has a breakpoint" // no sign: a ring would promise a new one
 		case app.NoBreakpoint:
 			if !canSet {
 				return dims

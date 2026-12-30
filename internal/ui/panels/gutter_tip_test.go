@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 
 	"gioui.org/io/input"
@@ -157,6 +158,49 @@ func TestGutterTipReplacesTheTextCard(t *testing.T) {
 	require.True(t, ts.shell.hoverActive, "no card for the instruction")
 	ts.movePointer(ts.breakpointColumn(5))
 	require.False(t, ts.shell.hoverActive)
+}
+
+// The card must not reach past the text area: gvcode cuts it off there.
+func TestGutterTipFitsTheTextArea(t *testing.T) {
+	t.Parallel()
+	for _, scale := range []float32{1, 1.5} {
+		for _, scrolled := range []int{0, 300} {
+			ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
+			ts.now = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+			text := longAndWideText()
+			ts.shell.editor.SetText(text)
+			ts.ctrl.UpdateTabContent(ts.shell.loadedTabID, text)
+			ts.settle()
+			view := ts.shell.editor.TextView()
+			view.ScrollRel(scrolled, 0)
+			ts.frame()
+			message := strings.Repeat("too long ", 30)
+			ts.setError(3, message)
+			at := ts.breakpointColumn(3)
+			at.X = -ts.gtx().Dp(14)
+			ts.rest(at)
+			nodes := ts.router.AppendSemantics(nil)
+			i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Label == message })
+			require.GreaterOrEqual(t, i, 0, "no card")
+			got := nodes[i].Desc.Bounds
+			left := ts.textPoint(image.Point{}).Round().X
+			require.GreaterOrEqual(t, got.Min.X, left, "scale %v, scrolled %d", scale, scrolled)
+			require.LessOrEqual(t, got.Max.X, left+view.Viewport().Dx(), "scale %v, scrolled %d", scale, scrolled)
+		}
+	}
+}
+
+func TestGutterTipClosesUnderADialog(t *testing.T) {
+	t.Parallel()
+	ts := newTipShell(t)
+	ts.setBreakpoint(3, app.BreakpointOptions{Condition: "$rcx == 2"})
+	ts.rest(ts.breakpointColumn(3))
+	require.True(t, ts.shell.hoverActive)
+	ts.shell.SetSettingsOpen(true)
+	ts.settle()
+	ts.wait(time.Second)
+	require.False(t, ts.shell.hoverActive, "the card is still open")
+	require.Equal(t, -1, ts.ringLine(), "the ring is still there")
 }
 
 func TestGutterTipFitsTheWindow(t *testing.T) {

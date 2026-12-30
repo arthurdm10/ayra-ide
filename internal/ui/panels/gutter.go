@@ -178,6 +178,9 @@ func (g *BreakpointGutter) addClickArea(gtx layout.Context) {
 }
 
 func (g *BreakpointGutter) updateHover(gtx layout.Context) {
+	if !gtx.Enabled() { // under a dialog, where no event says that the pointer left
+		g.hovered = false
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: g, Kinds: pointer.Enter | pointer.Move | pointer.Leave | pointer.Cancel})
 		if !ok {

@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Scrollbars in the editor**, vertical and horizontal, each shown only when there is something to scroll.
 - The breakpoint dialog warns when a condition or log message names a register in a way GDB does not read, such as `rcx` without its `$`, also while no program is paused. Such a breakpoint used to be dropped with only a line in the Console.
-- **The Disasm tab shows where a breakpoint goes:** a hollow ring on the selected row and under the pointer. Breakpoints there have the same markers as in the editor.
+- **The Disasm tab shows where a breakpoint goes:** a hollow ring on the selected row, and on the row whose first column is under the pointer. Breakpoints there have the same markers as in the editor.
 - **Breakpoints with a condition, skip count or log message** have their own marker, a dot with a bar cut out of it. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Breakpoints are easier to place:** a hollow ring marks where one would go, on the caret's line and on the line under the pointer, and a click on a line number now toggles a breakpoint too. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).

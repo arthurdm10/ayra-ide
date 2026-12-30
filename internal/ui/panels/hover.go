@@ -283,7 +283,9 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 
 	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Point{}
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(460)))
+		// No wider than the text, where gvcode cuts it off.
+		textWidth := max(gtx.Constraints.Max.X-s.editor.GutterWidth()-gtx.Dp(unit.Dp(8)), 0)
+		gtx.Constraints.Max.X = min(textWidth, gtx.Dp(unit.Dp(460)))
 		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(320)))
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {

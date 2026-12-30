@@ -33,6 +33,9 @@ type gutterTip struct {
 
 // drain reads the pointer events and reports whether one was a press.
 func (t *gutterTip) drain(gtx layout.Context) (pressed bool) {
+	if !gtx.Enabled() { // under a dialog, where no event says that the pointer left
+		t.inside = false
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target: t,

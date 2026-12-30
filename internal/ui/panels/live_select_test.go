@@ -203,3 +203,16 @@ func TestLiveBreakpointCellWorksFromTheKeyboard(t *testing.T) {
 	ts.frame()
 	require.Equal(t, []uint64{0x401003}, ts.ctrl.Snapshot().Debug.BreakpointAddrs)
 }
+
+// The row's source line has a breakpoint at another of its instructions, which a
+// click here would remove.
+func TestLiveRowOfALineWithABreakpointHasNoRing(t *testing.T) {
+	ts := liveShell(t)
+	snap := ts.ctrl.Snapshot()
+	snap.DisasmBreakpoints = map[uint64]app.BreakpointMark{0x401004: app.PlainBreakpoint, 0x401005: app.BreakpointElsewhere}
+	ts.ops.Reset()
+	ts.shell.layoutDisasm(ts.gtx(), snap)
+	ts.router.Frame(&ts.ops)
+	require.Zero(t, ts.countLabel("No breakpoint yet"))
+	require.Equal(t, 1, ts.countLabel("Its line has a breakpoint"))
+}

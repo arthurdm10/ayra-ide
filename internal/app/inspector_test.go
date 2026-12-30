@@ -560,6 +560,50 @@ func TestDisasmBreakpointMarks(t *testing.T) {
 	assert.Nil(t, ctrl.Snapshot().DisasmBreakpoints)
 }
 
+// A click on any row toggles the breakpoint of its source line, so the rows of a
+// line that has one must not look free.
+func TestDisasmBreakpointMarksCoverTheWholeLine(t *testing.T) {
+	t.Parallel()
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	dbg.mu.Lock()
+	file := dbg.srcFile
+	dbg.mu.Unlock()
+	id := ctrl.Snapshot().ActiveTabID
+	window := func(first uint64, lines ...int) debug.Snapshot {
+		snap := debug.Snapshot{StopReason: "breakpoint-hit", File: file, Line: lines[0], RIP: first}
+		for i, line := range lines {
+			snap.Disasm = append(snap.Disasm, debug.DisasmLine{Address: first + uint64(i), File: file, Line: line, Text: "nop"})
+		}
+		return snap
+	}
+	stop := func(snap debug.Snapshot) {
+		seq := ctrl.Snapshot().StopSeq
+		dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: snap})
+		waitUntil(t, 2*time.Second, "stop", func() bool { return ctrl.Snapshot().StopSeq > seq })
+	}
+	stop(window(0x401000, 1, 1, 2, 2, 3))
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 0, BreakpointOptions{Condition: "$rax"}))
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 1, BreakpointOptions{Condition: "$rax", Disabled: true}))
+	want := map[uint64]BreakpointMark{
+		0x401000: BreakpointWithOptions, 0x401001: BreakpointElsewhere,
+		0x401002: DisabledBreakpoint, 0x401003: BreakpointElsewhere,
+	}
+	got := ctrl.Snapshot()
+	require.Equal(t, want, got.DisasmBreakpoints)
+	require.Equal(t, []uint64{0x401000}, got.Debug.BreakpointAddrs)
+
+	// The listing of an earlier stop, whose rows are not in the live one.
+	far := window(0x402000, 4)
+	far.BreakpointAddrs = []uint64{0x401000}
+	stop(far)
+	ctrl.HistoryStepBack()
+	got = ctrl.Snapshot()
+	require.Len(t, got.Debug.Disasm, 5, "not in the history")
+	require.Equal(t, want, got.DisasmBreakpoints)
+	require.Equal(t, []uint64{0x401000}, got.Debug.BreakpointAddrs)
+}
+
 func TestToggleDisasmBreakpointUnopenedFileFallsBackToAddress(t *testing.T) {
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.s")

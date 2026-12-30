@@ -88,8 +88,8 @@ type StateSnapshot struct {
 	ZebraRows          bool
 	DisasmFlavor       string // "intel" or "att" (active override or session flavor)
 	AddressBreakpoints []uint64
-	// DisasmBreakpoints are the marks of the live listing by address, disabled
-	// breakpoints included, which Debug.BreakpointAddrs leaves out. Nil when idle.
+	// DisasmBreakpoints are the marks of Debug.Disasm by address, with the disabled
+	// breakpoints that Debug.BreakpointAddrs leaves out. Nil when idle.
 	DisasmBreakpoints map[uint64]BreakpointMark
 	Watchpoints       []debug.Watchpoint
 	WatchLimit        int
@@ -579,13 +579,14 @@ func (c *Controller) Snapshot() StateSnapshot {
 		Valid:   slices.Clone(c.memRegion.Valid),
 	}
 	debugSnap := cloneDebugSnapshot(c.debugSnap)
-	disasmBreakpoints := c.disasmBreakpointsLocked()
+	disasmBreakpoints := c.disasmBreakpointsLocked(nil)
 	debugSnap.BreakpointAddrs = enabledAddrs(disasmBreakpoints)
 	historyCursor := -1
 	var lastSyscall *SyscallInfo
 	if c.historyCursor >= 0 && c.historyCursor < len(c.history.buf) {
 		e := c.history.buf[c.historyCursor]
 		debugSnap = cloneDebugSnapshot(e.Snapshot)
+		disasmBreakpoints = c.disasmBreakpointsLocked(e.Snapshot.Disasm)
 		debugSnap.BreakpointAddrs = enabledAddrs(disasmBreakpoints)
 		historyCursor = c.historyCursor
 		activeLine = 0

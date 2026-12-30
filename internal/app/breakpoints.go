@@ -30,6 +30,9 @@ const (
 	PlainBreakpoint
 	BreakpointWithOptions // a condition, a skip count or a log message
 	DisabledBreakpoint    // whatever its options
+	// BreakpointElsewhere is a row of a listing whose source line has a breakpoint
+	// at another of its instructions: toggling this row removes that one.
+	BreakpointElsewhere
 )
 
 // Mark returns how a breakpoint with options o is drawn; never NoBreakpoint.
@@ -408,8 +411,9 @@ func (c *Controller) ToggleDisasmBreakpoint(line debug.DisasmLine) {
 // disasmBreakpointsLocked reconciles the last stop snapshot's resolved
 // breakpoint addresses with live source and address breakpoint toggles so the
 // Disasm panel updates immediately while paused. A disabled breakpoint, which
-// the debugger does not know, is at the first address of its line.
-func (c *Controller) disasmBreakpointsLocked() map[uint64]BreakpointMark {
+// the debugger does not know, is at the first address of its line. shown is the
+// listing on display when it is not the live one, but that of an earlier stop.
+func (c *Controller) disasmBreakpointsLocked(shown []debug.DisasmLine) map[uint64]BreakpointMark {
 	if c.debugState == DebugIdle {
 		return nil
 	}
@@ -419,15 +423,17 @@ func (c *Controller) disasmBreakpointsLocked() map[uint64]BreakpointMark {
 	}
 	addrToLoc := make(map[uint64]srcLoc)
 	firstAddrForLoc := make(map[srcLoc]uint64)
-	for _, dl := range c.debugSnap.Disasm {
-		if dl.Address == 0 || dl.File == "" || dl.Line <= 0 {
-			continue
-		}
-		if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves); ok {
-			loc := srcLoc{docID: docID, line: c.editorLineLocked(docID, dl.Line)}
-			addrToLoc[dl.Address] = loc
-			if _, exists := firstAddrForLoc[loc]; !exists {
-				firstAddrForLoc[loc] = dl.Address
+	for _, lines := range [...][]debug.DisasmLine{shown, c.debugSnap.Disasm} {
+		for _, dl := range lines {
+			if dl.Address == 0 || dl.File == "" || dl.Line <= 0 {
+				continue
+			}
+			if docID, ok := docForFile(dl.File, c.debugBuiltID, c.debugBuiltPath, c.debugRoot, c.sessionMoves); ok {
+				loc := srcLoc{docID: docID, line: c.editorLineLocked(docID, dl.Line)}
+				addrToLoc[dl.Address] = loc
+				if _, exists := firstAddrForLoc[loc]; !exists {
+					firstAddrForLoc[loc] = dl.Address
+				}
 			}
 		}
 	}
@@ -467,6 +473,11 @@ func (c *Controller) disasmBreakpointsLocked() map[uint64]BreakpointMark {
 		}
 		marks[firstAddr] = opts.Mark()
 	}
+	for addr, loc := range addrToLoc {
+		if _, set := c.breakpoints[loc.docID][loc.line]; set && marks[addr] == NoBreakpoint {
+			marks[addr] = BreakpointElsewhere
+		}
+	}
 	if len(marks) == 0 {
 		return nil
 	}
@@ -477,7 +488,7 @@ func (c *Controller) disasmBreakpointsLocked() map[uint64]BreakpointMark {
 func enabledAddrs(marks map[uint64]BreakpointMark) []uint64 {
 	var addrs []uint64
 	for addr, mark := range marks {
-		if mark != DisabledBreakpoint {
+		if mark != DisabledBreakpoint && mark != BreakpointElsewhere {
 			addrs = append(addrs, addr)
 		}
 	}
