@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -85,13 +86,20 @@ func (ts *testShell) clickText(at image.Point) {
 // queueTextClick is clickText without the frames that handle the click.
 func (ts *testShell) queueTextClick(at image.Point) {
 	ts.t.Helper()
-	i := slices.IndexFunc(ts.router.AppendSemantics(nil), func(n input.SemanticNode) bool { return n.Desc.Class == semantic.Editor && n.Desc.Bounds.Dy() > 200 })
-	require.GreaterOrEqual(ts.t, i, 0, "no editor on screen")
-	p := layout.FPt(ts.router.AppendSemantics(nil)[i].Desc.Bounds.Min.Add(at))
+	p := ts.textPoint(at)
 	ts.router.Queue(
 		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: p},
 	)
+}
+
+// textPoint returns where in the window the place at in the text area is.
+func (ts *testShell) textPoint(at image.Point) f32.Point {
+	ts.t.Helper()
+	nodes := ts.router.AppendSemantics(nil)
+	i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return n.Desc.Class == semantic.Editor && n.Desc.Bounds.Dy() > 200 })
+	require.GreaterOrEqual(ts.t, i, 0, "no editor on screen")
+	return layout.FPt(nodes[i].Desc.Bounds.Min.Add(at))
 }
 
 func TestFoldKeysFoldOutwardAndUnfold(t *testing.T) {

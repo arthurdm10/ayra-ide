@@ -29,6 +29,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** an inlay is skipped when fewer than 24 dp remain between the end of the line and the editor's right edge, so a long line shows no inlay. With too little room for the whole text, it ends with `…` after the last entry that fits, which can leave only the arrow. The overlay reserves no layout space, so it never pushes text and cannot be selected or copied.
 - **Upgrade path:** a native `InlayText` decoration in the fork. Its painter only draws the glyphs of the line, so this needs shaping, scroll width and hit testing of its own.
 
+## Line highlights are painted over the gutter markers
+
+- **Where:** `ThinTint` in `internal/config/contrast.go`, used by `EditorColorScheme` in `internal/ui/theme/resolver.go` and `HighlightedLines` in `internal/ui/panels/gutter.go`.
+- **What was done:** gvcode paints line highlights after the gutter. The highlights of the caret's line and the paused line are turned into the most transparent colors that give the same line color on the editor background, so that the markers and the line number show through.
+- **Ceilings:** in light themes the markers on those lines are still paler, and the highlight of the paused line keeps its own opacity: breakpoint markers on it have a contrast of 2.4:1 to 2.9:1 in `high-contrast-light`, short of 3:1. `ThinTint` also makes up for the GPU mixing linear light, which the contrast rules do not model; other translucent colors, such as the current row of the Disasm tab, still come out brighter in dark themes than the rules expect.
+- **Upgrade path:** have the gvcode fork paint the highlights before the gutter, and have the contrast rules mix linear light.
+
 ## A GAS character constant without a closing quote gets one
 
 - **Where:** `onTextInput` in the gvcode fork; `refreshSyntaxFlavor` in `internal/ui/panels/editor.go`.

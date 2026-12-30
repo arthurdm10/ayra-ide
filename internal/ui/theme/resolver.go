@@ -174,7 +174,7 @@ func (r *ResolvedTheme) EditorColorScheme() gvsyntax.ColorScheme {
 		Foreground:      gvcolor.MakeColor(p.Text),
 		Background:      gvcolor.MakeColor(p.EditorBg),
 		SelectColor:     gvcolor.MakeColor(p.SelectionBg),
-		LineColor:       gvcolor.MakeColor(p.ActiveLineBg),
+		LineColor:       gvcolor.MakeColor(config.ThinTint(p.ActiveLineBg, p.EditorBg)), // gvcode paints it over the gutter markers
 		LineNumberColor: gvcolor.MakeColor(p.LineNum),
 	}
 

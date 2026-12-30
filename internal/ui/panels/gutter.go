@@ -13,9 +13,11 @@ import (
 	"image"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
+	"github.com/arthurdm10/ayra-ide/internal/config"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -29,7 +31,8 @@ import (
 
 // BreakpointGutter renders clickable breakpoint circles and the active RIP
 // execution indicator in the editor gutter, and highlights the active debug
-// line across the editor width. It implements gutter.InteractiveGutter and
+// line across the editor width. A hollow ring on the caret line and on the line
+// under the pointer shows where a breakpoint would go. It implements gutter.InteractiveGutter and
 // gutter.LineHighlighter.
 type BreakpointGutter struct {
 	ctrl       *app.Controller
@@ -37,6 +40,8 @@ type BreakpointGutter struct {
 	activeLine int                           // 1-based active debug line (0 = none)
 	tabID      string                        // tab the editor holds; breakpoints belong to it
 	onEdit     func(tabID string, line0 int) // opens the breakpoint dialog; nil disables Ctrl+click
+	hovered    bool                          // the pointer is where a click toggles a breakpoint
+	hoverY     float32                       // the pointer's place in the visible gutter; its line changes on scrolling
 }
 
 var (
@@ -153,9 +158,52 @@ func (g *BreakpointGutter) HighlightedLines() []gutter.LineHighlight {
 	return []gutter.LineHighlight{
 		{
 			Line:  g.activeLine - 1,
-			Color: gvcolor.MakeColor(g.th.Palette.ActiveRIPBg),
+			Color: gvcolor.MakeColor(config.ThinTint(g.th.Palette.ActiveRIPBg, g.th.Palette.EditorBg)),
 		},
 	}
+}
+
+// addClickArea marks the column that gtx is constrained to as one where a click
+// toggles a breakpoint: a hand cursor, and the ring on the line under the
+// pointer. Clicks still reach the gutter manager, whose area is around it.
+func (g *BreakpointGutter) addClickArea(gtx layout.Context) {
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	pointer.CursorPointer.Add(gtx.Ops)
+	event.Op(gtx.Ops, g)
+}
+
+func (g *BreakpointGutter) updateHover(gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: g, Kinds: pointer.Enter | pointer.Move | pointer.Leave | pointer.Cancel})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			g.hovered = e.Kind == pointer.Enter || e.Kind == pointer.Move
+			g.hoverY = e.Position.Y
+		}
+	}
+}
+
+// hoveredLine returns the 0-based line under the pointer, or -1. It splits the
+// space between lines as gvcode does for clicks, so that a click lands on the
+// line with the ring.
+func (g *BreakpointGutter) hoveredLine(ctx gutter.GutterContext) int {
+	if !g.hovered {
+		return -1
+	}
+	y := int(g.hoverY) + ctx.Viewport.Min.Y
+	for _, para := range ctx.Paragraphs {
+		ascent, descent := para.Ascent.Ceil(), para.Descent.Ceil()
+		leading := max(ctx.LineHeight.Ceil()-ascent-descent, 0)
+		if y <= para.EndY+descent+leading-leading/2 {
+			if y < para.StartY-ascent-leading/2 {
+				return -1
+			}
+			return para.Index
+		}
+	}
+	return -1
 }
 
 // markerCenters returns where the breakpoint marker and the RIP arrow go in a
@@ -168,8 +216,8 @@ func markerCenters(width float32, both bool) (bp, rip float32) {
 	return width * 0.5, width * 0.5
 }
 
-// Layout draws breakpoint circles and the active RIP arrow aligned vertically
-// to each visible paragraph baseline.
+// Layout draws breakpoint circles, the rings where one can be added and the
+// active RIP arrow aligned vertically to each visible paragraph baseline.
 func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) layout.Dimensions {
 	w := gtx.Constraints.Max.X
 	h := gtx.Constraints.Max.Y
@@ -178,6 +226,9 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 	}
 
 	p := g.th.Palette
+	g.updateHover(gtx)
+	g.addClickArea(gtx)
+	hoveredLine := g.hoveredLine(ctx)
 
 	for _, para := range ctx.Paragraphs {
 		ascent := float32(para.Ascent.Round())
@@ -191,7 +242,8 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 			bpOpts, isBP = g.ctrl.BreakpointAt(g.tabID, para.Index)
 		}
 		isActive := g.activeLine > 0 && para.Index == g.activeLine-1
-		both := isBP && isActive
+		canAdd := !isBP && g.tabID != "" && (para.Index == ctx.CurrentLine || para.Index == hoveredLine)
+		both := (isBP || canAdd) && isActive
 		bpX, ripX := markerCenters(float32(w), both)
 		diamondR, dotR, arrowR := unit.Dp(5), unit.Dp(4.5), unit.Dp(5)
 		if both {
@@ -214,6 +266,12 @@ func (g *BreakpointGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) 
 			r := float32(gtx.Dp(dotR))
 			rect := image.Rect(int(bpX-r), int(cy-r), int(bpX+r), int(cy+r))
 			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Ellipse(rect).Op(gtx.Ops))
+		case canAdd:
+			// Hollow, so that the shape, not the color, says there is no breakpoint yet.
+			stroke := float32(max(gtx.Dp(1.5), 1))
+			r := float32(gtx.Dp(dotR)) - stroke/2
+			rect := image.Rect(int(bpX-r), int(cy-r), int(bpX+r), int(cy+r))
+			paint.FillShape(gtx.Ops, p.BreakpointDot, clip.Stroke{Path: clip.Ellipse(rect).Path(gtx.Ops), Width: stroke}.Op())
 		}
 
 		if isActive {

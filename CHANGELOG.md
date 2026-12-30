@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Breakpoints are easier to place:** a hollow ring marks where one would go, on the caret's line and on the line under the pointer, and a click on a line number now toggles a breakpoint too. See [Gutter markers](docs/shortcuts.md#gutter-markers).
 - **Installation guide** for Ubuntu, Debian, Fedora and Arch Linux, written so that an AI agent can follow it for you. See [Installation](docs/install.md).
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
 - **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
@@ -198,6 +199,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Breakpoints and other gutter markers on the caret's line and the paused line are no longer faded, which made them hard to see in the high-contrast themes.
+- The highlight of the paused line in the editor is darker in the dark themes, where it made the text on it hard to read.
 - The console no longer sometimes drops the text you typed when the program exits right after reading it.
 - A program that Run stops at `run_timeout_sec` is always reported as timed out. On a busy machine it could show `Exited -1` instead.
 - **Run Testcases** no longer follows a symlink in the tests folder out of the project, or uses up memory on a device or a huge file there. `--grade` has the same 64 MiB limit on test files.

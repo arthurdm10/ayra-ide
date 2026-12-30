@@ -5,6 +5,8 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -69,16 +71,34 @@ var _ gutter.GutterProvider = (*ListingGutter)(nil)
 
 // lineNumberGutter is gvcode's line numbers, measured again when the font
 // changes. gvcode keeps the width until the count of digits grows, so after a
-// larger editor font the numbers run into the column beside them.
+// larger editor font the numbers run into the column beside them. A click on a
+// number does what one on the breakpoint column does.
 type lineNumberGutter struct {
 	*providers.LineNumberProvider
+	bp      *BreakpointGutter
 	font    font.Font
 	pxPerEm fixed.Int26_6
 	pxPerDp float32
 }
 
-func newLineNumberGutter() *lineNumberGutter {
-	return &lineNumberGutter{LineNumberProvider: providers.NewLineNumberProviderWithMinDigits(3)}
+var _ gutter.InteractiveGutter = (*lineNumberGutter)(nil)
+
+func newLineNumberGutter(bp *BreakpointGutter) *lineNumberGutter {
+	return &lineNumberGutter{LineNumberProvider: providers.NewLineNumberProviderWithMinDigits(3), bp: bp}
+}
+
+// HandleClick toggles or edits the breakpoint on the clicked 0-based line.
+func (g *lineNumberGutter) HandleClick(line int, source pointer.Source, clicks int, mods key.Modifiers) bool {
+	return g.bp.HandleClick(line, source, clicks, mods)
+}
+
+// HandleHover describes the marker on the hovered 0-based line.
+func (g *lineNumberGutter) HandleHover(line int) *gutter.HoverInfo { return g.bp.HandleHover(line) }
+
+// Layout renders the numbers of the visible lines.
+func (g *lineNumberGutter) Layout(gtx layout.Context, ctx gutter.GutterContext) layout.Dimensions {
+	g.bp.addClickArea(gtx)
+	return g.LineNumberProvider.Layout(gtx, ctx)
 }
 
 func (g *lineNumberGutter) Width(gtx layout.Context, shaper *text.Shaper, params text.Parameters, lineCount int) unit.Dp {

@@ -41,7 +41,7 @@ const (
 func (s *Shell) newTabEditor() tabEditor {
 	ed := gvwidget.NewEditor(s.th.Material)
 	ed.WithOptions(
-		gvcode.WithGutter(newLineNumberGutter()),
+		gvcode.WithGutter(newLineNumberGutter(s.bpGutter)),
 		gvcode.WithGutter(s.bpGutter),
 		gvcode.WithGutter(s.diagGutter),
 		gvcode.WithGutter(s.covGutter),

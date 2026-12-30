@@ -121,7 +121,7 @@ func TestListingGutterLeavesAGap(t *testing.T) {
 	// One provider per count of digits, which sees every font in turn as an
 	// editor's does: gvcode alone keeps the first width it measured.
 	for lines := 1; lines <= 100_000; lines *= 10 {
-		numbers := newLineNumberGutter()
+		numbers := newLineNumberGutter(nil)
 		for _, scale := range []float32{1, 1.25, 1.33, 1.5, 2, 2.5} {
 			for _, size := range []float32{11, 14, 24, 12} {
 				gtx := listingTestGtx(4000, scale)

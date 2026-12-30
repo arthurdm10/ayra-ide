@@ -86,7 +86,7 @@ func TestResolveThemePerSectionFontsAndScale(t *testing.T) {
 	assert.True(t, cs.SelectColor.IsSet(), "EditorColorScheme SelectColor set")
 	assert.Equal(t, res.Palette.SelectionBg, cs.SelectColor.NRGBA(), "EditorColorScheme SelectColor")
 	assert.True(t, cs.LineColor.IsSet(), "EditorColorScheme LineColor set")
-	assert.Equal(t, res.Palette.ActiveLineBg, cs.LineColor.NRGBA(), "EditorColorScheme LineColor")
+	assert.Equal(t, config.ThinTint(res.Palette.ActiveLineBg, res.Palette.EditorBg), cs.LineColor.NRGBA(), "EditorColorScheme LineColor")
 	assert.True(t, cs.LineNumberColor.IsSet(), "EditorColorScheme LineNumberColor set")
 	assert.Equal(t, res.Palette.LineNum, cs.LineNumberColor.NRGBA(), "EditorColorScheme LineNumberColor")
 

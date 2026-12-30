@@ -111,6 +111,38 @@ func over(fg, bg color.NRGBA) color.NRGBA {
 	return mix(bg, fg, float64(fg.A)/255.0)
 }
 
+// ThinTint returns the most transparent color that turns bg into what the contrast
+// rules expect of tint on bg. It is for a tint that is painted over things on bg
+// that must stay visible. The GPU mixes linear light, unlike the rules, and would
+// make a translucent tint brighter than they allow for. A tint that would have to
+// be more opaque for that, as on a light bg, is returned unchanged.
+func ThinTint(tint, bg color.NRGBA) color.NRGBA {
+	seen := over(tint, bg)
+	from := [3]float64{linearChannel[bg.R], linearChannel[bg.G], linearChannel[bg.B]}
+	to := [3]float64{linearChannel[seen.R], linearChannel[seen.G], linearChannel[seen.B]}
+	alpha := 0.0
+	for i := range to {
+		switch {
+		case to[i] > from[i]:
+			alpha = max(alpha, (to[i]-from[i])/(1-from[i]))
+		case to[i] < from[i]:
+			alpha = max(alpha, 1-to[i]/from[i])
+		}
+	}
+	a := max(math.Ceil(alpha*255), 1)
+	if a >= float64(tint.A) {
+		return tint
+	}
+	channel := func(i int) uint8 {
+		c := min(max(from[i]+(to[i]-from[i])*255/a, 0), 1)
+		if c <= 0.0031308 {
+			return uint8(math.Round(c * 12.92 * 255))
+		}
+		return uint8(math.Round((1.055*math.Pow(c, 1/2.4) - 0.055) * 255))
+	}
+	return color.NRGBA{R: channel(0), G: channel(1), B: channel(2), A: uint8(a)}
+}
+
 func flattenLayers(p *Palette, layers []string) color.NRGBA {
 	c := *p.tokenPtr(layers[0])
 	for _, key := range layers[1:] {
