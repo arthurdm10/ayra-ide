@@ -400,6 +400,62 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceilings:** on Linux, unsetting a variable does not change `/proc/<pid>/environ`, which a program of the same user can probably read. That includes the program being debugged.
 - **Upgrade path:** read the key from the desktop's secret service or a file only the user can read.
 
+## Stack frames are worked out from the code
+
+- **Where:** `internal/debug/stack_effect.go`, `internal/debug/frames.go` and `internal/debug/frames_gdb.go`; shown by `internal/ui/panels/stack_view.go`.
+- **What was done:** at each stop the engine follows the code of the functions near `rip` and checks the result against the stack, instead of using CFI, which NASM and most hand-written GAS programs do not have. When the stop has two explanations it shows no frames.
+- **Ceilings:**
+  - No frames, with a reason: code without symbols, libc, stripped programs, a case block of a jump table, `_start` after `and rsp, -16` when `rbp` does not hold the old `rsp`, and a stop that two explanations fit. One such stop is a label shared by two functions when an aligned `_start` ends with a call to an exit helper.
+  - A function reached through a pointer is named only if the file holds its address and no other candidate fits. A jump-table label whose address is taken can be named instead of it.
+  - An exit system call whose number is not a visible constant is walked past, into the next function.
+  - A return address left over from an earlier call can win when the function really running is reached only through an indirect jump that is not followed, or when unwinding ends before it gets to that function.
+  - After `and rsp, -n`, a store based on `rsp` is not tracked, so an overwritten push can keep its label. `mov [rsp], reg` over `argc` without a pop keeps the `argc` label.
+  - The initial `rsp` is recorded once, so after `run` or `starti` in the GDB console `_start` may not be recognized.
+- **Upgrade path:** use CFI where a program has it, and follow jump tables as the control-flow graph does.
+
+## Stack damage is found by comparing two stops
+
+- **Where:** `fit`, `rememberedFrame` and `labelSlots` in `internal/debug/frames.go`.
+- **What was done:** the frames of the last stop are remembered. A return address that changed, and no longer fits a call of that function, is reported as overwritten.
+- **Ceilings:**
+  - Damage by the program or by the kernel shows only at the next stop, and not at all if it came before the first stop in the function.
+  - A new value that follows an indirect call, or a call to the same function, is not reported. After a direct call to another function, damage is claimed only if that function has a symbol and could be fully analyzed.
+  - `changed since the last stop` on a saved register can be a new call from the same place.
+  - A function entered by `push` and `ret`, or by a jump further than 16 KiB, can be reported as overwritten if it was remembered.
+  - A return address pushed by hand before a jump into shared code can keep a false `OVERWRITTEN` across stops without frames.
+  - After stops without frames, `at the last stop` can mean an earlier stop, the last one that had frames.
+- **Upgrade path:** Guard stops at the instruction that writes the slot, for the slots the user picks; see the next entry.
+
+## Guard misses some writes to a stack slot
+
+- **Where:** `internal/debug/guard.go`, `internal/debug/watchpoint.go`; the texts are in `GuardHitText` in `internal/app/watchpoints.go`.
+- **What was done:** a guard is a GDB write watchpoint that stops only while `rsp` is below the slot. The instruction is named only if it can have written every byte that changed.
+- **Ceilings, going forward:**
+  - A write by the kernel does not stop the program. A full-width store after one shows an old value from before it.
+  - A write while `rsp` equals the slot is missed, because it looks like the push of the next call.
+  - No instruction is named in code without symbols, for AVX stores, or, with a breakpoint right after the store, when other writes could have gone unseen: a call or system call in the function, a helper that copies, or a function that returns without restoring `rsp`.
+  - Switching to a stack at a higher address releases a guard whose function is still running.
+- **Ceilings while recording:**
+  - Running forward again through an existing `Rec` log, a breakpoint right after the write hides it.
+  - Going backward, a store whose value cannot be worked out can be reported although it changed nothing.
+  - With GDB 12 to 14, write watchpoints are software ones while `Rec` is on, because hardware ones never stop there. Recording is slower with one set.
+  - GDB 18.1 reports `SIGTRAP` instead of a watchpoint at the very end of a `record full` log.
+- **Upgrade path:** compare the guarded slots after each system call to catch kernel writes, and decode AVX stores.
+
+## Stack labels use the code as it was first read
+
+- **Where:** the `insns`, `effects` and `calls` caches of `frameMemory` in `internal/debug/frames_gdb.go`.
+- **What was done:** the instructions, the stack effect of each function and the call before each return address are kept for the session, so that stepping inside a function decodes it once.
+- **Ceilings:** self-modifying code, and code changed from the GDB console, keep labels that belong to the old code.
+- **Upgrade path:** drop the caches when a write to executable memory is seen.
+
+## Unwinding has fixed limits
+
+- **Where:** the constants in `internal/debug/frames.go`, `internal/debug/stack_effect.go` and `internal/debug/frames_gdb.go`.
+- **What was done:** one stop looks at no more than 16 frames, 64 slots, 32 candidates of each kind, 16 KiB either side of a function's entry and 4,096 instructions, and takes no more than 250 ms.
+- **Ceilings:** deeper calls and larger functions are not labelled. In a large binary one stop can take about 150 ms longer (measured: 60 to 211 ms in a 31 MB Go program).
+- **Upgrade path:** unwind in the background and show the frames when they are ready.
+
 ## Expressions other than breakpoint drafts can call functions
 
 - **Where:** `forbiddenIn` in `internal/app/annotations.go`, `EvalAddress` in `internal/debug/gdb_mi.go`.

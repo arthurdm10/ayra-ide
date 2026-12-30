@@ -86,6 +86,10 @@ func watchpointLimitError(used int) error {
 // watchpoint on the active session. Refuses a 5th watchpoint proactively with
 // ErrWatchpointLimit.
 func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
+	guard := spec.Guard != StackGuard{}
+	if guard {
+		spec.Expr, spec.Width, spec.Kind = fmt.Sprintf("0x%x", spec.Guard.Slot), 8, WatchWrite
+	}
 	wrapped, err := wrapWatchExpr(spec)
 	if err != nil {
 		return Watchpoint{}, err
@@ -112,10 +116,17 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 	if num != "" && !isHardwareWatchpoint(s, num) {
 		// GDB degraded to a software watchpoint: it would single-step the
 		// inferior and bypass the DR0-DR3 accounting, so undo it.
-		dctx, dcancel := context.WithTimeout(context.Background(), commandTimeout)
-		_, _ = s.conn.command(dctx, "-break-delete "+num)
-		dcancel()
+		_ = s.deleteWatchpoint(num)
 		return Watchpoint{}, fmt.Errorf("add watchpoint %q: GDB cannot use a hardware watchpoint for this expression", spec.Expr)
+	}
+	if guard {
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		_, err := s.conn.command(ctx, "-break-condition "+num+" "+spec.Guard.condition())
+		cancel()
+		if err != nil {
+			_ = s.deleteWatchpoint(num)
+			return Watchpoint{}, fmt.Errorf("guard %s of %s: %w", spec.Guard.What, spec.Guard.Func, err)
+		}
 	}
 	s.nextWatchID++
 	wp := Watchpoint{
@@ -124,6 +135,9 @@ func (e *GDBEngine) AddWatchpoint(spec WatchpointSpec) (Watchpoint, error) {
 		Wrapped: wrapped,
 		GDBNum:  num,
 	}
+	ctx, cancel = context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	s.lookAtGuard(ctx, &wp)
 	s.watchpoints = append(s.watchpoints, wp)
 	return wp, nil
 }
@@ -141,17 +155,64 @@ func (e *GDBEngine) RemoveWatchpoint(id int) error {
 	if idx < 0 {
 		return fmt.Errorf("watchpoint %d not found", id)
 	}
-	wp := s.watchpoints[idx]
-	if wp.GDBNum != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-		_, err := s.conn.command(ctx, "-break-delete "+wp.GDBNum)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("remove watchpoint %d: %w", id, err)
-		}
+	if err := s.deleteWatchpoint(s.watchpoints[idx].GDBNum); err != nil {
+		return fmt.Errorf("remove watchpoint %d: %w", id, err)
 	}
 	s.watchpoints = slices.Delete(s.watchpoints, idx, idx+1)
 	return nil
+}
+
+// deleteWatchpoint deletes the watchpoint that GDB knows as num, if it gave one.
+func (s *gdbSession) deleteWatchpoint(num string) error {
+	if num == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err := s.conn.command(ctx, "-break-delete "+num)
+	return err
+}
+
+// fitWatchpoints makes the write watchpoints software ones while GDB before 15
+// records, and hardware ones again afterwards: in a recording those versions miss
+// the hardware ones, either way. Recording steps every instruction as it is, so
+// software ones cost little there. Call it before the program resumes; a failure
+// leaves the watchpoints as they were.
+func (s *gdbSession) fitWatchpoints() {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	recording := s.currentRecordStatus().Mode == RecordFull
+	if recording {
+		if major := s.gdbMajor(ctx); major == 0 || major >= 15 {
+			return
+		}
+	}
+	s.lockBPs()
+	defer s.bpMu.Unlock()
+	nums := ""
+	for _, w := range s.watchpoints {
+		if w.Spec.Kind == WatchWrite && w.GDBNum != "" { // GDB has no software kind of the others
+			nums += " " + w.GDBNum
+		}
+	}
+	soft := ""
+	if recording {
+		soft = nums
+	}
+	if soft == s.softWatches {
+		return
+	}
+	s.softWatches = soft
+	// GDB chooses the kind again when a watchpoint is enabled.
+	if recording {
+		_, _ = s.conn.command(ctx, "-gdb-set can-use-hw-watchpoints 0")
+	}
+	if nums != "" {
+		_, _ = s.conn.command(ctx, "-break-enable"+nums)
+	}
+	if recording {
+		_, _ = s.conn.command(ctx, "-gdb-set can-use-hw-watchpoints 1")
+	}
 }
 
 // Watchpoints returns a copy of the active session's watchpoints.

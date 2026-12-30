@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
+- **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
 - **Application icon & desktop integration:** reworked rounded-square PNG icons (`32`–`512` px) in `assets/icons/hicolor/`, a Linux desktop entry (`assets/ayra-ide.desktop`) with `make install` / `make uninstall` and pinned `gioui.org/app.ID=ayra-ide`, X11 `_NET_WM_ICON` fallback when running directly, and an embedded brand icon in the top toolbar (`internal/ui/appicon`).
 - **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
 - **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
@@ -195,6 +197,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Watchpoints for writes stop the program while recording with `Rec` on GDB 12 to 14.
+- Watchpoints deleted in the GDB console leave the Watch tab.
 - Ayra IDE no longer crashes when a file is edited after its tab was closed with Discard, or after the closed file was replaced or changed by another program, while or after a program is debugged.
 - Breakpoints return to their lines when a tab is closed with Discard, and follow what another program changes in a file while its tab is closed.
 - In files with Windows line endings, breakpoints, diagnostics and the machine-code column follow the first edit that adds or removes a line.

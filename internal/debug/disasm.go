@@ -283,15 +283,20 @@ func (s *gdbSession) disassembleAround(ctx context.Context, pc uint64) []DisasmL
 // disasmQuery disassembles from start, which must be an instruction start, to end.
 func (s *gdbSession) disasmQuery(ctx context.Context, start, end uint64) []DisasmLine {
 	for _, mode := range []string{"5", "2"} {
-		rec, err := s.conn.command(ctx, fmt.Sprintf("-data-disassemble -s 0x%x -e 0x%x -- %s", start, end, mode))
-		if err != nil {
-			continue
-		}
-		if lines := parseDisasm(rec.Line); len(lines) > 0 {
+		args := fmt.Sprintf("-s 0x%x -e 0x%x", start, end)
+		if lines := s.disasmMode(ctx, args, mode); len(lines) > 0 {
 			return lines
 		}
 	}
 	return nil
+}
+
+func (s *gdbSession) disasmMode(ctx context.Context, args, mode string) []DisasmLine {
+	rec, err := s.conn.command(ctx, "-data-disassemble "+args+" -- "+mode)
+	if err != nil {
+		return nil
+	}
+	return parseDisasm(rec.Line)
 }
 
 // insnsBefore returns the instructions that lead up to end in the function that

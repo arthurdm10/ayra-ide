@@ -341,6 +341,7 @@ type Controller struct {
 	builtLines  map[string][]int  // document -> built line of each line, 0 for an added one
 	closedTexts map[string]string // see closeTabLocked; only files closed since the last debug start
 	bpSyncMu    sync.Mutex        // orders breakpoint updates sent to the engine
+	guardMu     sync.Mutex        // makes finding a guard and adding or removing it one step; taken before watchSyncMu and mu
 	watchSyncMu sync.Mutex        // makes reading the engine's watchpoint list and storing it one step; taken before mu
 
 	// console is the terminal of the live Run or Debug session, where

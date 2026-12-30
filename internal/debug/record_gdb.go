@@ -93,6 +93,7 @@ func (e *GDBEngine) runReverseExec(mi string) error {
 		s.recordMu.Unlock()
 		s.gatherMu.Lock()
 		s.shadow.invalidate("shadow stack cleared by reverse execution")
+		s.frames.last = nil
 		s.gatherMu.Unlock()
 		return mi, "", nil
 	})
@@ -208,7 +209,7 @@ func (s *gdbSession) queryInfoRecord(ctx context.Context) (recordInfo, error) {
 
 // degradeRecording stops GDB's `record full` (best effort) and keeps the stop
 // history browsable read-only with msg as the user-facing reason. Callers must
-// not hold recordMu.
+// not hold recordMu or bpMu.
 func (s *gdbSession) degradeRecording(ctx context.Context, msg string) {
 	_, _ = s.conn.command(ctx, `-interpreter-exec console "record stop"`)
 	s.recordMu.Lock()
@@ -216,6 +217,7 @@ func (s *gdbSession) degradeRecording(ctx context.Context, msg string) {
 	s.recordMsg = msg
 	s.atHistoryStart = false
 	s.recordMu.Unlock()
+	s.fitWatchpoints() // the program may be about to resume unrecorded
 }
 
 // gdbMajor returns the major version of the running GDB, or 0 when it cannot be

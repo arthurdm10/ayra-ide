@@ -263,6 +263,11 @@ Depends only on Milestones 14, 15 and 23.
 * **A ninth lesson pack:** `mmap` and `malloc`, functions with more than six arguments, buffer overflows, string instructions, a small `wc` built in four steps, and a program in several files.
 * **Learn tab navigation:** collapsible packs, a button for each step, Next Lesson, and formatted code, bold text and lists in the pages.
 
+### Milestone 25: Stack Frame View `[complete 2026-12-29]`
+Depends only on Milestone 8. Plan: [2026-12-28-stack-frame-view.md](../plans/2026-12-28-stack-frame-view.md).
+* **Stack frames:** the Stack tab groups the stack by function call and labels return addresses, saved registers and locals, without needing CFI, and warns when a return address was overwritten.
+* **Guard:** stops the program at the instruction that writes over a return address or saved register.
+
 ---
 
 ## Parked

@@ -71,6 +71,9 @@ type WatchpointSpec struct {
 	Expr  string    // symbol, hex address, register, or pre-cast C expression
 	Width int       // 1, 2, 4, or 8 bytes
 	Kind  WatchKind // write, read, or read/write
+	// Guard makes this the guard of a stack slot, which stands in for the fields
+	// above. It is zero for an ordinary watchpoint.
+	Guard StackGuard
 }
 
 // Watchpoint represents one active hardware watchpoint installed in the target.
@@ -79,6 +82,10 @@ type Watchpoint struct {
 	Spec    WatchpointSpec
 	Wrapped string // sanitized C width-cast expression sent to GDB
 	GDBNum  string // GDB breakpoint/watchpoint number
+
+	// What lookAtGuard last found, for a guard.
+	seen uint64
+	hits int
 }
 
 // EventKind identifies what an Event reports.
@@ -93,7 +100,8 @@ const (
 	EventTrace                        // a trace breakpoint was reached; Event.Trace holds the values
 	// EventBreakpointsDeleted reports breakpoints of SetBreakpoints and
 	// SetAddressBreakpoints that a console command, such as delete or clear,
-	// removed: Event.Breakpoints and Event.BreakpointAddrs.
+	// removed: Event.Breakpoints and Event.BreakpointAddrs. It also says when
+	// watchpoints were removed: Event.WatchpointsDeleted.
 	EventBreakpointsDeleted
 )
 
@@ -109,6 +117,9 @@ type Event struct {
 
 	Breakpoints     []Breakpoint // EventBreakpointsDeleted, in no particular order
 	BreakpointAddrs []uint64     // EventBreakpointsDeleted
+	// WatchpointsDeleted says that Engine.Watchpoints has fewer than before
+	// (EventBreakpointsDeleted).
+	WatchpointsDeleted bool
 }
 
 // MaxTraceValues is the most expressions one trace breakpoint can evaluate.
@@ -259,19 +270,32 @@ type StepOutState struct {
 	entryRSP   uint64 // for StepOutShadow, where the return address is on the stack
 }
 
+// StackPreviewSlots is how many slots a Snapshot's Stack has when no call frame
+// reaches further up. Output with a fixed size, such as exports, stops there.
+const StackPreviewSlots = 16
+
 // Snapshot is an immutable view of the CPU state captured whenever the target
 // stops.
 type Snapshot struct {
-	Line            int    // 1-based source line (0 if unavailable)
-	File            string // frame fullname; "" when the stop has no source
-	RIP             uint64
-	RSP             uint64
-	RBP             uint64
-	Registers       []RegisterEntry
-	Flags           []FlagEntry
-	SIMD            []SIMDRegister
-	FPControl       []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
-	Stack           []StackSlot
+	Line      int    // 1-based source line (0 if unavailable)
+	File      string // frame fullname; "" when the stop has no source
+	RIP       uint64
+	RSP       uint64
+	RBP       uint64
+	Registers []RegisterEntry
+	Flags     []FlagEntry
+	SIMD      []SIMDRegister
+	FPControl []ControlRegister // MXCSR, FCW, FSW; empty when GDB reported none of them
+	// Stack runs from rsp up: StackPreviewSlots slots, or as many as it takes to
+	// cover Frames, up to 64. Only the first StackPreviewSlots have a Chain.
+	Stack []StackSlot
+	// Frames are the function calls on the stack, the current one first, as far
+	// as they could be proven. FramesReason says why there are no more; it is ""
+	// at the program's entry point, at main and where the callers are not the
+	// program's own code. Treat the frames as read-only: the engine compares the
+	// next stop with them.
+	Frames          []CallFrame
+	FramesReason    string
 	Disasm          []DisasmLine // instruction window around RIP
 	DisasmFlavor    string       // "intel" or "att"
 	BreakpointAddrs []uint64     // sorted active breakpoint addresses (source + address BPs)
@@ -299,6 +323,17 @@ type Snapshot struct {
 	// BreakpointsHere are all enabled source breakpoints bound to RIP, in no
 	// particular order, whether or not their condition held.
 	BreakpointsHere []Breakpoint
+	// Backward is set when the program ran backward to this stop. GuardHit and
+	// GuardsReleased then mean something else; see there.
+	Backward bool
+	// GuardHit is the change of a guarded stack slot at this stop, the first if
+	// there were several; see its Unproven. StopReason need not say so: a breakpoint
+	// can be at the same instruction. It is nil when the slot is known to be in use
+	// for something else, though StopReason can then be "watchpoint-trigger".
+	GuardHit *GuardHit
+	// GuardsReleased are the guards removed at this stop because their function is
+	// not running any more or, going backward, not yet.
+	GuardsReleased []StackGuard
 }
 
 // ABIKind classifies a System V ABI violation found by the shadow call stack.
@@ -473,6 +508,8 @@ type Engine interface {
 	WriteSIMDLane(reg string, format string, lane int, value string) error
 	// AddWatchpoint installs a typed hardware watchpoint, returning
 	// ErrWatchpointLimit once all 4 x86-64 debug registers (DR0–DR3) are in use.
+	// One with a Guard is removed by the engine when its function has returned
+	// (Snapshot.GuardsReleased).
 	AddWatchpoint(spec WatchpointSpec) (Watchpoint, error)
 	// RemoveWatchpoint removes the active watchpoint with id.
 	RemoveWatchpoint(id int) error

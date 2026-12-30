@@ -418,17 +418,22 @@ func TestGDBConsoleDeleteIsReported(t *testing.T) {
 	require.NoError(t, eng.SetBreakpoints([]Breakpoint{kept, deleted, {File: entry.File, Line: 8}}))
 	require.NoError(t, eng.SetAddressBreakpoints([]uint64{entry.RIP + 1}))
 	require.NoError(t, eng.SetBreakpoints([]Breakpoint{kept, deleted})) // not a deletion by GDB
+	_, err := eng.AddWatchpoint(WatchpointSpec{Expr: fmt.Sprintf("0x%x", entry.RSP), Width: 8, Kind: WatchWrite})
+	require.NoError(t, err)
 	require.NoError(t, eng.EvalConsole("clear 7"))
 	ev := waitEvent(t, ch, EventBreakpointsDeleted, 5*time.Second)
 	assert.Equal(t, []Breakpoint{deleted}, ev.Breakpoints)
 	assert.Empty(t, ev.BreakpointAddrs)
+	assert.False(t, ev.WatchpointsDeleted)
 
 	require.NoError(t, eng.EvalConsole("delete"))
+	watches := false
 	var bps []Breakpoint
 	var addrs []uint64
-	for len(bps)+len(addrs) < 2 {
+	for len(bps)+len(addrs) < 2 || !watches {
 		ev = waitEvent(t, ch, EventBreakpointsDeleted, 5*time.Second)
 		bps, addrs = append(bps, ev.Breakpoints...), append(addrs, ev.BreakpointAddrs...)
+		watches = watches || ev.WatchpointsDeleted
 	}
 	assert.Equal(t, []Breakpoint{kept}, bps)
 	assert.Equal(t, []uint64{entry.RIP + 1}, addrs)
