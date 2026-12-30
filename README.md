@@ -40,17 +40,17 @@ The editor has completion, signature help, hover documentation for instructions,
 
 There are six themes, including high-contrast ones and one for color-vision deficiency. You can write your own or import one from VS Code. Fonts can be set per panel, the whole interface scales, and every panel can be reached from the keyboard. Shortcuts follow VS Code by default, with JetBrains and GDB presets.
 
-An optional "Explain with AI" command sends the lines you select to a local model, a hosted one, Claude Code or Codex. It is off until you turn it on, and it shows you the exact text before sending it. See [AI Explain](docs/ai-explain.md).
+An optional "Explain with AI" command sends the lines you select, and the registers and top of the stack if the program is paused, to a local model, a hosted one, Claude Code or Codex. It is off until you turn it on, and it shows you the exact text before sending it. See [AI Explain](docs/ai-explain.md).
 
 ## What it can't do
 
 - It runs only on Linux x86-64. Windows and macOS are not supported yet.
 - Screen readers can't read it. Gio does not pass accessibility information to desktop screen readers, so they see one blank window.
-- It does not sandbox anything. Building, running or debugging a project runs its code with your permissions, and its [build flags](docs/configuration.md#fields) can run commands too. Use a virtual machine for code you don't trust.
+- It does not sandbox anything. Building, running or debugging a project runs its code with your permissions, and its [build flags](docs/configuration.md#project-configuration-ayrajson) can run commands too. Use a virtual machine for code you don't trust.
 
 ## Build it
 
-There are no binary releases yet, so you build it from source. You need Go 1.27.5 or newer, GCC, binutils, GDB 12 or newer, and the headers Gio uses. On Ubuntu 24.04 or newer:
+There are no binary releases yet, so you build it from source. You need Go 1.27.5 or newer, GCC, binutils, GDB 12 or newer, NASM, and the headers Gio uses. On Ubuntu 24.04 or newer:
 
 ```bash
 sudo apt install gcc binutils gdb nasm make pkg-config \

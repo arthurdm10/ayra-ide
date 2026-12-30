@@ -279,7 +279,7 @@ This matches `workspace.ProjectConfig` verbatim (all fields are optional):
 }
 ```
 
-> **Only build projects you trust.** `extra_asm_flags` and `extra_link_flags` go to the assembler and linker as written, and some of their options run other programs (`gcc -wrapper`, for example). Run, Debug, Run Testcases and **Show Size Report** all use them, so a project can run commands on your machine even through the size report, which does not start the program itself. Read the `.ayra.json` of a project from someone else before you build it.
+> **Only build projects you trust.** `extra_asm_flags` and `extra_link_flags` go to the assembler and linker as written, and some of their options run other programs (`gcc -wrapper`, for example). Run, Debug, Run Testcases, **Show Size Report**, `--headless` and `--grade --dump` all use them, so a project can run commands on your machine even through the size report, which does not start the program itself. Read the `.ayra.json` of a project from someone else before you build it.
 
 ### Fields
 
