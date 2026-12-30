@@ -16,9 +16,10 @@ func registerHint(expr string) string {
 	for i := 0; i < len(expr); i++ {
 		switch c := expr[i]; {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'':
