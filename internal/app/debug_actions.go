@@ -179,6 +179,7 @@ func (c *Controller) startDebug(src, docID string, opts startOptions) {
 	c.statusText = "Starting debugger..."
 	baseCtx := c.baseCtx
 	c.builtLines = make(map[string][]int)
+	clear(c.closedTexts) // a file closed before is built as it is on disk now
 	req := plan.Req
 	runTimeout := time.Duration(c.cfg.Toolchain.RunTimeoutSec) * time.Second
 	annotate := c.cfg.Debug.Annotations
@@ -454,6 +455,17 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			c.addTraceHit(gen, ev.Trace)
 			continue
 		}
+		if ev.Kind == debug.EventBreakpointsDeleted {
+			c.dropDeletedBreakpoints(gen, ev.Breakpoints, ev.BreakpointAddrs)
+			if ev.WatchpointsDeleted {
+				c.mu.Lock()
+				if !c.closed && c.debugGen == gen && c.dbg != nil {
+					c.refreshWatchpointsLocked(gen)
+				}
+				c.mu.Unlock()
+			}
+			continue
+		}
 		if ev.Kind == debug.EventExited {
 			c.endConsole(open)
 			open = nil
@@ -534,11 +546,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 				}
 			}
 			if len(snap.GuardsReleased) > 0 && c.dbg != nil { // the engine removed them
-				dbg := c.dbg
-				c.wg.Go(func() {
-					c.syncWatchpoints(dbg, gen)
-					c.notify()
-				})
+				c.refreshWatchpointsLocked(gen)
 			}
 			doMemRefresh = true
 			c.debugAnn.watchesDue = true
@@ -1221,6 +1229,9 @@ func (c *Controller) StopDebug() {
 	c.mu.Lock()
 	if c.runCancel != nil {
 		c.runCancel()
+	}
+	if c.buildCancel != nil {
+		c.buildCancel()
 	}
 	if c.testCancel != nil {
 		c.testCancel()

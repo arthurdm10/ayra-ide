@@ -90,11 +90,7 @@ func TestStaticDisasmShownWhenIdle(t *testing.T) {
 		return len(shell.staticShownRows) > 0
 	}
 	waitState := func(want app.DebugState) {
-		deadline := time.Now().Add(2 * time.Second)
-		for ctrl.Snapshot().DebugState != want && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		require.Equal(t, want, ctrl.Snapshot().DebugState, "debug state")
+		waitUntilTrue(t, fmt.Sprintf("debug state %v", want), func() bool { return ctrl.Snapshot().DebugState == want })
 	}
 
 	require.True(t, staticShown(), "idle: static listing not shown")

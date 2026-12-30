@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
 - **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
+- **Application icon & desktop integration:** reworked rounded-square PNG icons (`32`–`512` px) in `assets/icons/hicolor/`, a Linux desktop entry (`assets/ayra-ide.desktop`) with `make install` / `make uninstall` and pinned `gioui.org/app.ID=ayra-ide`, X11 `_NET_WM_ICON` fallback when running directly, and an embedded brand icon in the top toolbar (`internal/ui/appicon`).
 - **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
 - **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
 - Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
@@ -197,6 +198,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - Watchpoints for writes stop the program while recording with `Rec` on GDB 12 to 14.
+- Watchpoints deleted in the GDB console leave the Watch tab.
+- Ayra IDE no longer crashes when a file is edited after its tab was closed with Discard, or after the closed file was replaced or changed by another program, while or after a program is debugged.
+- Breakpoints return to their lines when a tab is closed with Discard, and follow what another program changes in a file while its tab is closed.
+- In files with Windows line endings, breakpoints, diagnostics and the machine-code column follow the first edit that adds or removes a line.
+- Typing a breakpoint condition or log message no longer changes the paused program. Assignments, `++` and `--` are refused. Function calls are not run while you type, but they do run each time a saved breakpoint is reached.
+- **Stop** during the build of a **Run** keeps the program from starting.
+- Opening another folder or lesson stops **Run Testcases**, and results of the previous folder no longer show in the new one or complete its lesson objectives.
+- The machine-code column no longer shows the bytes of the previous folder's file of the same name.
+- Go to Definition, Find References and completion use the saved text of a file whose tab was closed.
+- A workspace search no longer stays at "searching" after opening a file of the same folder or a folder that cannot be read.
+- Debugging a program with a very large function no longer ends the session at the first stop. An answer from GDB that is too long now fails only the command that asked for it.
+- **Step Out** returns to the caller from a recursive function that GDB cannot unwind, and from a function that has pushed a code address, instead of stopping in a deeper call or running on.
+- **Next** over a long `rep` instruction with `Rec` on stops after it, however long it takes. `Interrupt` ends the wait.
+- **Continue until Call** finds the calls ahead in a function with more than 32 of them, and calls with a prefix, such as the `addr32 call` a linker writes.
+- **Continue until Exit** and `--until-exit` no longer stop when one thread of several ends.
+- **Run to Cursor** and **Step Out** that stop early at another breakpoint no longer leave a breakpoint behind.
+- `Interrupt` works after `run` or `start` typed in the GDB console, and after a resume right behind an edit of a register, a flag or memory.
+- A log that GDB cannot print in a thread other than the first pauses the program there instead of leaving the session running forever.
+- `delete` and `clear` typed in the GDB console also remove the breakpoints from the editor and the Disasm tab, which kept showing them. Deleted watchpoints no longer count toward the limit of 4, and a breakpoint set again works.
+- The Stack and Memory views no longer show the bytes of a later address where the memory is not mapped.
+- The current line is found in source files with characters such as `É` in their path, and console text with such characters or escape sequences is shown correctly.
+- Constants defined with `equ` or `.set` keep their value in a position-independent program and no longer label code addresses on the stack.
+- A crash through an invalid address in `rsp` or `rbp` is explained as such, not as a misaligned pointer.
+- A backslash in a log message is printed once.
 - **Ctrl-C** in the terminal the IDE was started from, closing that terminal, and `SIGTERM` now stop the debugger, running programs and AI requests and remove temporary files before the IDE exits. A second signal exits at once. Unsaved edits are not saved and the IDE does not ask about them.
 - **Rename Symbol** refuses new names that GAS reads as an operator or size word, such as `offset` or `word`, and handles NASM macros named like an instruction.
 - `ASSERT`, `LOG` and `WATCH` comments in files included by absolute path take effect.

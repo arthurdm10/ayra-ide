@@ -4,16 +4,43 @@ CONTAINER ?= podman
 TAGS := novulkan
 BIN  := ayra-ide
 PKG  := ./cmd/ayra-ide
+APP_ID := ayra-ide
+LDFLAGS := -X 'gioui.org/app.ID=$(APP_ID)'
+PREFIX ?= $(HOME)/.local
+DESTDIR ?=
+ICON_SIZES := 32 48 64 128 256 512
 
 PERF_RUN    ?= Allocs
 BENCH_COUNT ?= 10
 WINDOW_FRAMES ?= 200x
 WINDOW_COUNT  ?= 6
 
-.PHONY: build run test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links clean
+.PHONY: build run install uninstall test test-fast test-race vet lint perf bench bench-compare bench-window ci gdb-matrix rr-test check-links clean
 
 build:
-	$(GO) build -tags $(TAGS) -o $(BIN) $(PKG)
+	$(GO) build -tags $(TAGS) -ldflags "$(LDFLAGS)" -o $(BIN) $(PKG)
+
+install: build
+	install -Dm755 $(BIN) "$(DESTDIR)$(PREFIX)/bin/$(BIN)"
+	for s in $(ICON_SIZES); do \
+		install -Dm644 "assets/icons/hicolor/$${s}x$${s}/apps/ayra-ide.png" "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${s}x$${s}/apps/ayra-ide.png"; \
+	done
+	install -Dm644 assets/ayra-ide.desktop "$(DESTDIR)$(PREFIX)/share/applications/ayra-ide.desktop"
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(PREFIX)/share/applications" || true; \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$(PREFIX)/share/icons/hicolor" || true; \
+	fi
+
+uninstall:
+	rm -f "$(DESTDIR)$(PREFIX)/bin/$(BIN)"
+	rm -f "$(DESTDIR)$(PREFIX)/share/applications/ayra-ide.desktop"
+	for s in $(ICON_SIZES); do \
+		rm -f "$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${s}x$${s}/apps/ayra-ide.png"; \
+	done
+	@if [ -z "$(DESTDIR)" ]; then \
+		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(PREFIX)/share/applications" || true; \
+		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$(PREFIX)/share/icons/hicolor" || true; \
+	fi
 
 run: build
 	./$(BIN)

@@ -675,9 +675,9 @@ func TestGDBGuardOutlivesItsRun(t *testing.T) {
 
 		num := s.eng.Watchpoints()[0].GDBNum
 		stepWait(t, s.ch, func() error { return s.eng.EvalConsole("delete " + num) })
+		assert.Empty(t, s.eng.Watchpoints())
 		stepWait(t, s.ch, func() error { return s.eng.WriteRegister("rsp", g.Slot+8) })
 		snap = stepWait(t, s.ch, s.eng.StepInstruction)
-		assert.Equal(t, []StackGuard{g}, snap.GuardsReleased)
-		assert.Empty(t, s.eng.Watchpoints())
+		assert.Empty(t, snap.GuardsReleased, "the user removed it")
 	})
 }

@@ -149,6 +149,27 @@ func TestDecideStepOut(t *testing.T) {
 		require.Equal(t, StepOutShadow, st.Method)
 		require.Equal(t, uint64(0x401017), st.ReturnAddr)
 	})
+	t.Run("unwind disagrees with the shadow stack", func(t *testing.T) {
+		stepped := shadowFrame{returnAddr: 0x401017, entryRSP: 0x7fff0ff8}
+		skipped := stepped
+		skipped.over = true
+		for _, tc := range []struct {
+			name   string
+			top    shadowFrame
+			caller string
+			mem    func(uint64) (uint64, bool)
+			want   StepOutMethod
+		}{
+			{"a wrong guess", stepped, "other", goodMem, StepOutShadow},
+			{"calls were not seen", skipped, "outer", goodMem, StepOutFinish},
+			{"in a signal handler", stepped, "<signal handler called>", goodMem, StepOutFinish},
+			{"return address modified", stepped, "other", clobberedMem, StepOutFinish},
+		} {
+			ss := &shadowStack{valid: true, frames: []shadowFrame{tc.top}}
+			st := decideStepOut([]stackFrame{{Addr: 0x401040, Func: "f"}, {Level: 1, Addr: 0x401020, Func: tc.caller}}, ss, tc.mem)
+			assert.Equal(t, tc.want, st.Method, tc.name)
+		}
+	})
 	t.Run("broken unwind invalidated by Continue", func(t *testing.T) {
 		ss := &shadowStack{valid: false, invalidationReason: "shadow stack cleared by Continue"}
 		frames := []stackFrame{

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -497,7 +496,7 @@ func TestShellModalIsolatesEditorKeyboardInput(t *testing.T) {
 	defer ctrl.Close()
 
 	ctrl.OpenFolder(dir)
-	waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+	waitUntilTrue(t, "workspace main.s opened", func() bool {
 		return ctrl.Snapshot().ActiveRelPath == "main.s"
 	})
 
@@ -718,7 +717,7 @@ func TestShellMultiTabSyncSaveAndClose(t *testing.T) {
 	defer ctrl.Close()
 
 	ctrl.OpenFolder(dir)
-	waitForCondition(t, 2*time.Second, "workspace a.s opened", func() bool {
+	waitUntilTrue(t, "workspace a.s opened", func() bool {
 		return ctrl.Snapshot().ActiveRelPath == "a.s"
 	})
 
@@ -887,7 +886,7 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 		defer ctrl.Close()
 
 		ctrl.OpenFolder(dir)
-		waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+		waitUntilTrue(t, "workspace main.s opened", func() bool {
 			return ctrl.Snapshot().ActiveRelPath == "main.s"
 		})
 
@@ -937,7 +936,7 @@ func TestShellSameFrameEditAndShortcuts(t *testing.T) {
 		defer ctrl.Close()
 
 		ctrl.OpenFolder(dir)
-		waitForCondition(t, 2*time.Second, "workspace main.s opened", func() bool {
+		waitUntilTrue(t, "workspace main.s opened", func() bool {
 			return ctrl.Snapshot().ActiveRelPath == "main.s"
 		})
 
@@ -1001,7 +1000,7 @@ func TestShellSyntaxFlavorIndicator(t *testing.T) {
 	defer ctrl.Close()
 
 	ctrl.OpenFolder(dir)
-	waitForCondition(t, 2*time.Second, "workspace opened", func() bool {
+	waitUntilTrue(t, "workspace opened", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot != ""
 	})
 	require.NoError(t, ctrl.OpenFile("intel.s"), "OpenFile(intel.s)")
@@ -1083,7 +1082,7 @@ func TestShellResizableSplitsLayout(t *testing.T) {
 			defer ctrl.Close()
 
 			ctrl.OpenFolder(dir)
-			waitForCondition(t, 2*time.Second, "workspace opened", func() bool {
+			waitUntilTrue(t, "workspace opened", func() bool {
 				return ctrl.Snapshot().ActiveRelPath == "main.s"
 			})
 
@@ -1135,7 +1134,7 @@ func TestShellUnsavedChangesPromptGuardsCloseAndQuit(t *testing.T) {
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	defer ctrl.Close()
 	ctrl.OpenFolder(dir)
-	waitForCondition(t, 2*time.Second, "workspace a.s opened", func() bool {
+	waitUntilTrue(t, "workspace a.s opened", func() bool {
 		return ctrl.Snapshot().ActiveRelPath == "a.s"
 	})
 	require.NoError(t, ctrl.OpenFile("b.s"), "OpenFile(b.s)")

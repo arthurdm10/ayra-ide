@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ayra IDE
+GenericName=x86-64 Assembly IDE
+Comment=Lightweight, accessible native IDE for x86-64 Assembly programming
+Exec=ayra-ide %F
+Icon=ayra-ide
+Terminal=false
+Categories=Development;IDE;
+Keywords=assembly;asm;x86-64;nasm;gas;gdb;debugger;ide;
+StartupNotify=true
+StartupWMClass=ayra-ide

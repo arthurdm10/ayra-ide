@@ -74,6 +74,15 @@ func TestGuardSlotTwiceAtOnce(t *testing.T) {
 	assert.Empty(t, ctrl.Snapshot().Watchpoints)
 }
 
+func TestConsoleDeleteRemovesWatchpoints(t *testing.T) {
+	ctrl, dbg := startGuardSession(t)
+	ctrl.GuardSlot(copyGuard)
+	waitWatchpoints(t, ctrl, 1)
+	require.NoError(t, dbg.RemoveWatchpoint(1)) // as delete in the GDB console does
+	dbg.send(debug.Event{Kind: debug.EventBreakpointsDeleted, WatchpointsDeleted: true})
+	waitWatchpoints(t, ctrl, 0)
+}
+
 func TestGuardLog(t *testing.T) {
 	ctrl, dbg := startGuardSession(t)
 	ctrl.GuardSlot(copyGuard)

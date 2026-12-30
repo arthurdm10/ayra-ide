@@ -21,6 +21,10 @@ var ErrNotActive = errors.New("debug session not active")
 // Interrupt first.
 var ErrRunning = errors.New("target is running")
 
+// ErrMayCall is returned by CheckExpr for an expression that calls a function of
+// the program, or that may do so with a GDB that cannot be told not to.
+var ErrMayCall = errors.New("the expression may call a function of the program")
+
 // ErrMidInstruction is returned when an address breakpoint or RunToAddress
 // targets an address that does not begin a disassembled machine instruction.
 var ErrMidInstruction = errors.New("address is not an instruction start")
@@ -94,6 +98,11 @@ const (
 	EventExited                       // the target process ended; the channel closes next
 	EventOutput                       // debugger console/log/target text to show verbatim
 	EventTrace                        // a trace breakpoint was reached; Event.Trace holds the values
+	// EventBreakpointsDeleted reports breakpoints of SetBreakpoints and
+	// SetAddressBreakpoints that a console command, such as delete or clear,
+	// removed: Event.Breakpoints and Event.BreakpointAddrs. It also says when
+	// watchpoints were removed: Event.WatchpointsDeleted.
+	EventBreakpointsDeleted
 )
 
 // Event is one asynchronous notification from a debug session. Execution
@@ -105,6 +114,12 @@ type Event struct {
 	ExitCode int      // EventExited; -1 when killed by a signal
 	Text     string   // EventOutput: debugger stream text; EventExited: signal name, if any
 	Trace    TraceHit // EventTrace
+
+	Breakpoints     []Breakpoint // EventBreakpointsDeleted, in no particular order
+	BreakpointAddrs []uint64     // EventBreakpointsDeleted
+	// WatchpointsDeleted says that Engine.Watchpoints has fewer than before
+	// (EventBreakpointsDeleted).
+	WatchpointsDeleted bool
 }
 
 // MaxTraceValues is the most expressions one trace breakpoint can evaluate.
@@ -252,6 +267,7 @@ type StepOutState struct {
 	Method     StepOutMethod
 	Reason     string // explanation when Disabled, or short label ("unwind" / "shadow stack")
 	ReturnAddr uint64 // expected caller return address when enabled
+	entryRSP   uint64 // for StepOutShadow, where the return address is on the stack
 }
 
 // StackPreviewSlots is how many slots a Snapshot's Stack has when no call frame
@@ -448,6 +464,10 @@ type Engine interface {
 	// EvalAddress evaluates a symbol or GDB address expression against the
 	// stopped target.
 	EvalAddress(expr string) (uint64, error)
+	// CheckExpr reports why expr cannot be evaluated at the current stop, or
+	// nil. Unlike EvalAddress, it never calls a function of the program: it
+	// returns ErrMayCall instead. It does not refuse assignments.
+	CheckExpr(expr string) error
 	// SetBreakpoints makes the session's breakpoints equal bps, so the editor
 	// can change them mid-session; it is allowed while the target runs. A
 	// breakpoint that cannot be set or removed does not stop the others: the

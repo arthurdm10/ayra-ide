@@ -225,16 +225,57 @@ func TestMIConnAsyncNeverBlocksReader(t *testing.T) {
 	}
 }
 
-func TestMIConnOversizedLineEndsReader(t *testing.T) {
+// A line over the limit costs the command that asked for it, not the session.
+func TestMIConnOversizedLineFailsItsCommand(t *testing.T) {
+	c, srv := newTestMIConn(t)
+	long := strings.Repeat("x", miMaxLine)
+	go func() {
+		srv.readCmd(t)
+		srv.send(t, `~"`+long+`"`, `1^done,asm_insns=["`+long+`"]`)
+		srv.readCmd(t)
+		srv.send(t, "2^done")
+	}()
+	_, err := c.command(t.Context(), "-first")
+	require.ErrorIs(t, err, errMILineTooLong)
+	_, isMI := errors.AsType[*MIError](err)
+	require.False(t, isMI, "GDB did not refuse the command")
+	_, err = c.command(t.Context(), "-second")
+	require.NoError(t, err)
+	rec, ok := c.next()
+	require.True(t, ok)
+	assert.Equal(t, byte('~'), rec.Kind)
+	assert.NotEmpty(t, rec.Text)
+}
+
+func TestMIConnLateErrorDropped(t *testing.T) {
 	c, srv := newTestMIConn(t)
 	go func() {
-		srv.send(t, `~"`+strings.Repeat("x", 2<<20)+`"`) // fails once the pipe closes; ignored
+		srv.readCmd(t)
+		srv.readCmd(t)
 	}()
-	select {
-	case <-c.done():
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "done() not closed after oversized line")
+	for _, mi := range []string{"-query", "-exec"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		_, err := c.command(ctx, mi)
+		cancel()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	}
-	_, err := c.command(t.Context(), "-x")
-	require.ErrorIs(t, err, ErrNotActive)
+	srv.send(t, `1^error,msg="late"`, "2^running", `2^error,msg="cannot resume"`)
+	rec, ok := c.next()
+	require.True(t, ok)
+	assert.Equal(t, `2^error,msg="cannot resume"`, rec.Line, "only a resume can fail after its answer")
+}
+
+func TestDecodeMI(t *testing.T) {
+	for in, want := range map[string]string{
+		`plain`:                    "plain",
+		`\303\211\346\227\245`:     "É日",
+		"\xc3\x89":                 "É",
+		`\a\b\e\f\n\r\t\v\0\33[1m`: "\a\b\x1b\f\n\r\t\v\x00\x1b[1m",
+		`a\\b \"q\"`:               `a\b "q"`,
+		`\\303`:                    `\303`,
+		`\1234`:                    "S4",
+	} {
+		assert.Equal(t, want, unquoteMI(`"`+in+`"`), in)
+	}
+	assert.Equal(t, "/tmp/É", extractField(`*stopped,fullname="/tmp/\303\211",line="3"`, "fullname"))
 }

@@ -84,6 +84,11 @@ func TestTopToolbarRowKeepsItsPlaceWhenWide(t *testing.T) {
 	assert.Equal(t, 1280-12, ts.topBounds("Settings").Max.X, "Settings ends at the right inset")
 }
 
+func TestToolbarBrandIcon(t *testing.T) {
+	ts := newTestShell(t, nil)
+	assert.Equal(t, image.Pt(128, 128), ts.shell.brandIcon.Size())
+}
+
 func TestTopToolbarRowTabOrder(t *testing.T) {
 	for _, w := range []int{1280, 500} {
 		ts := newTestShell(t, nil)

@@ -120,7 +120,11 @@ func TestRunDisasmText(t *testing.T) {
 // A listing past the output cap says so, and --symbol still reaches the rest.
 func TestRunDisasmCap(t *testing.T) {
 	// A long instruction fills the listing with fewer lines to parse than nop.
-	path := writeSource(t, "big.s", ".global _start\n_start:\n.rept 400000\n movq $0x12345678, %fs:0x12345678(%rax,%rbx,8)\n.endr\nf:\n ret\n")
+	src := writeSource(t, "big.s", ".global _start\n_start:\n.rept 400000\n movq $0x12345678, %fs:0x12345678(%rax,%rbx,8)\n.endr\nf:\n ret\n")
+	// Assembling takes a second or more, so do it once and outside buildTimeout.
+	path := src + ".o"
+	out, err := exec.Command("as", "-o", path, src).CombinedOutput()
+	require.NoError(t, err, "as: %v\n%s", err, out)
 	code, _, stderr := runDisasm(t, DisasmOptions{Path: path, Format: "text"})
 	require.Equal(t, 0, code)
 	require.Contains(t, stderr, "ayra-ide: listing stops at 0x")

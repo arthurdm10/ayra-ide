@@ -240,11 +240,10 @@ func TestGDBStepOutFromBreakpointOnPushfq(t *testing.T) {
 		require.NoError(t, eng.SetBreakpoints([]Breakpoint{{File: entry.File, Line: 8}}))
 		stepWait(t, ch, eng.Continue)
 		second := stepWait(t, ch, eng.Continue)
-		third := stepWait(t, ch, eng.StepOut)
-		require.Equal(t, uint64(1), regOf(t, third, "RBX"))
+		require.Equal(t, uint64(2), regOf(t, second, "RBX"))
 		// The third call returns to the same address as the second one, but first.
 		require.NoError(t, eng.SetBreakpoints(nil))
-		out := stepWait(t, ch, eng.Continue)
+		out := stepWait(t, ch, eng.StepOut)
 		assert.Equal(t, 12, out.Line)
 		assert.Equal(t, second.RSP+8, out.RSP)
 	})

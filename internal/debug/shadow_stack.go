@@ -13,7 +13,7 @@ type shadowFrame struct {
 	callText   string    // its disassembly text
 	saved      [6]uint64 // callee-saved registers at the call, in calleeSaved order
 	misaligned bool      // rsp % 16 != 0 immediately before the call
-	over       bool      // armed for a step over: the callee runs inside one command
+	over       bool      // the callee ran inside one command, so calls it made may be missing above
 }
 
 // shadowStack tracks call/ret transitions across single-steps so Step Out can
@@ -210,6 +210,23 @@ func isOutermostFrame(frames []stackFrame) bool {
 	return (f0.Func == "_start" || f0.Func == "main") && len(frames) == 1
 }
 
+// corrects reports whether the shadow stack knows that caller, the frame GDB
+// unwound to, is not the caller. Without unwind info GDB guesses, and takes a
+// code address that the function pushed for the return address. GDB is right
+// where calls may be missing from the shadow stack, and in a signal handler,
+// which no call entered.
+func (ss *shadowStack) corrects(caller stackFrame, readQword func(uint64) (uint64, bool)) bool {
+	if ss == nil || !ss.valid || len(ss.frames) == 0 || caller.Func == "<signal handler called>" {
+		return false
+	}
+	top := ss.frames[len(ss.frames)-1]
+	if top.over || top.returnAddr == caller.Addr {
+		return false
+	}
+	val, ok := readQword(top.entryRSP)
+	return ok && val == top.returnAddr
+}
+
 // decideStepOut selects -exec-finish when GDB can unwind cleanly, falls back to
 // the verified shadow call stack on frameless callees, and otherwise returns
 // StepOutDisabled with a plain-language reason.
@@ -221,7 +238,7 @@ func decideStepOut(frames []stackFrame, ss *shadowStack, readQword func(uint64) 
 		}
 	}
 
-	if len(frames) >= 2 && frames[1].Addr != 0 && frames[1].Func != "" && frames[1].Func != "??" {
+	if len(frames) >= 2 && frames[1].Addr != 0 && frames[1].Func != "" && frames[1].Func != "??" && !ss.corrects(frames[1], readQword) {
 		return StepOutState{
 			Method:     StepOutFinish,
 			Reason:     "unwind",
@@ -248,6 +265,7 @@ func decideStepOut(frames []stackFrame, ss *shadowStack, readQword func(uint64) 
 			Method:     StepOutShadow,
 			Reason:     "shadow stack",
 			ReturnAddr: top.returnAddr,
+			entryRSP:   top.entryRSP,
 		}
 	}
 

@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/lang"
@@ -51,7 +52,8 @@ func (c *Controller) displayNameForDocLocked(docID, fallback string) string {
 // and appends the formatted build output to the Console log in a single locked
 // update. When buildErr is non-nil, okLine is ignored and the BUILD ERROR
 // banner is logged; otherwise okLine (if non-empty) is logged before any
-// parsed warning rows.
+// parsed warning rows. A build of a workspace that was replaced since reports
+// nothing: its document IDs would name files of the new one.
 func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buildErr error, okLine string) {
 	var rawLog, srcPath string
 	if br != nil {
@@ -87,6 +89,13 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
+		return
+	}
+	if c.wsSeq != plan.wsSeq {
+		c.mu.Unlock()
+		if binary != nil && binary.path != "" {
+			_ = os.Remove(binary.path)
+		}
 		return
 	}
 

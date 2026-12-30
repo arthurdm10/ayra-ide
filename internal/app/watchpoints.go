@@ -25,6 +25,16 @@ func (c *Controller) syncWatchpoints(dbg debug.Engine, gen uint64) {
 	c.mu.Unlock()
 }
 
+// refreshWatchpointsLocked runs syncWatchpoints in the background, after the
+// engine removed watchpoints by itself. The controller must be open with a session.
+func (c *Controller) refreshWatchpointsLocked(gen uint64) {
+	dbg := c.dbg
+	c.wg.Go(func() {
+		c.syncWatchpoints(dbg, gen)
+		c.notify()
+	})
+}
+
 // AddWatchpoint asynchronously installs a typed hardware watchpoint on the
 // active debug session and refreshes the controller's watchpoint list.
 func (c *Controller) AddWatchpoint(expr string, width int, kind debug.WatchKind) {

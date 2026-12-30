@@ -1,7 +1,6 @@
 package debug
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,21 +43,23 @@ func TestParseSyscallEvent(t *testing.T) {
 }
 
 func TestCollectCallTargets(t *testing.T) {
+	call, mov := []byte{0xe8, 0, 0, 0, 0}, []byte{0xb8, 1, 0, 0, 0}
 	lines := []DisasmLine{
-		{Address: 0x401000, Text: "call 0x401050"},
-		{Address: 0x401005, Text: "mov eax, 1"},
-		{Address: 0x40100a, Text: "callq *%rax"},
-		{Address: 0x40100d, Text: "call 0x401050"}, // distinct address, valid target
-		{Address: 0x40100d, Text: "call 0x401050"}, // duplicate address -> deduped
+		{Address: 0x401000, Bytes: call},
+		{Address: 0x401005, Bytes: mov},
+		{Address: 0x40100a, Bytes: []byte{0xff, 0xd0}},
+		{Address: 0x40100c, Bytes: []byte{0x67, 0xe8, 0, 0, 0, 0}}, // addr32 call
+		{Address: 0x40100c, Bytes: []byte{0x67, 0xe8, 0, 0, 0, 0}},
 	}
-	got := collectCallTargets(lines, 0x401000, 32)
-	want := []uint64{0x40100a, 0x40100d}
-	require.True(t, slices.Equal(got, want), "collectCallTargets = %x, want %x", got, want)
+	assert.Equal(t, []uint64{0x40100a, 0x40100c}, collectCallTargets(lines, 0x401000, 32))
 
 	many := make([]DisasmLine, 40)
 	for i := range many {
-		many[i] = DisasmLine{Address: uint64(0x402000 + i*5), Text: "call helper"}
+		many[i] = DisasmLine{Address: uint64(0x402000 + i*5), Bytes: call}
 	}
-	capped := collectCallTargets(many, 0x401000, 32)
-	require.Len(t, capped, 32)
+	got := collectCallTargets(many, many[33].Address, 32)
+	require.Len(t, got, 32)
+	assert.Equal(t, many[34].Address, got[0], "the calls ahead come first")
+	assert.Contains(t, got, many[39].Address)
+	assert.Contains(t, got, many[0].Address, "a loop can come back to the earlier ones")
 }

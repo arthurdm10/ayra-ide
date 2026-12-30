@@ -3,7 +3,6 @@ package panels
 import (
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -25,18 +24,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	require.FailNow(t, fmt.Sprintf("timed out waiting for %s", desc))
-}
 
 func hasVisibleRelPath(rows []explorerRow, rel string) bool {
 	return slices.ContainsFunc(rows, func(r explorerRow) bool {
@@ -148,7 +135,7 @@ func TestExplorerDirectoryCollapseAndFileOpen(t *testing.T) {
 	defer ctrl.Close()
 
 	ctrl.OpenFolder(root)
-	waitForCondition(t, 3*time.Second, "workspace folder load", func() bool {
+	waitUntilTrue(t, "workspace folder load", func() bool {
 		return ctrl.Snapshot().FileTree != nil
 	})
 
@@ -236,7 +223,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	req := choose(exp.btnOpen.Click, root)
 	require.Equal(t, filedialog.OpenFolder, req.Mode)
 
-	waitForCondition(t, 3*time.Second, "WorkspaceRoot after Open Folder", func() bool {
+	waitUntilTrue(t, "WorkspaceRoot after Open Folder", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot != ""
 	})
 	require.Equal(t, evalRoot, ctrl.Snapshot().WorkspaceRoot, "WorkspaceRoot")
@@ -316,7 +303,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "external.asm"), []byte("section .text\n"), 0o644))
 	exp.btnRefresh.Click()
 	render()
-	waitForCondition(t, 3*time.Second, "workspace refresh to include external.asm", func() bool {
+	waitUntilTrue(t, "workspace refresh to include external.asm", func() bool {
 		render()
 		return hasVisibleRelPath(exp.visibleRows, "external.asm")
 	})
@@ -333,7 +320,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	render()
 	require.Equal(t, explorerModeRenameSymbol, exp.mode, "expected explorerModeRenameSymbol before workspace switch")
 	ctrl.OpenFolder(secondRoot)
-	waitForCondition(t, 3*time.Second, "switch to secondRoot", func() bool {
+	waitUntilTrue(t, "switch to secondRoot", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot == evalSecond
 	})
 	render()
@@ -343,7 +330,7 @@ func TestExplorerOpenFolderNewFileAndRename(t *testing.T) {
 	render()
 	require.Equal(t, explorerModeNewFile, exp.mode, "expected explorerModeNewFile before switching back")
 	ctrl.OpenFolder(root)
-	waitForCondition(t, 3*time.Second, "switch back to root", func() bool {
+	waitUntilTrue(t, "switch back to root", func() bool {
 		return ctrl.Snapshot().WorkspaceRoot == evalRoot
 	})
 	render()
@@ -406,7 +393,7 @@ func TestExplorerFileDialog(t *testing.T) {
 		require.Equal(t, int32(1), calls.Load(), "picker calls while busy")
 
 		close(release)
-		waitForCondition(t, 3*time.Second, "folder open", func() bool {
+		waitUntilTrue(t, "folder open", func() bool {
 			return ctrl.Snapshot().WorkspaceRoot == evalRoot && !exp.pickerBusy.Load()
 		})
 
@@ -443,7 +430,7 @@ func TestExplorerFileDialog(t *testing.T) {
 		exp.btnOpen.Click()
 		render()
 
-		waitForCondition(t, 3*time.Second, "picker error completion", func() bool {
+		waitUntilTrue(t, "picker error completion", func() bool {
 			return !exp.pickerBusy.Load()
 		})
 		render()
@@ -483,7 +470,7 @@ func TestExplorerFileDialog(t *testing.T) {
 		exp.btnOpen.Click()
 		render()
 
-		waitForCondition(t, 3*time.Second, "picker cancel completion", func() bool {
+		waitUntilTrue(t, "picker cancel completion", func() bool {
 			return !exp.pickerBusy.Load()
 		})
 		render()
@@ -527,7 +514,7 @@ func TestExplorerFileDialog(t *testing.T) {
 
 		select {
 		case <-canceled:
-		case <-time.After(2 * time.Second):
+		case <-time.After(hangLimit):
 			require.FailNow(t, "expected Close() to cancel in-flight picker context")
 		}
 	})

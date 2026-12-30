@@ -3,6 +3,7 @@ package debug
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -12,9 +13,13 @@ import (
 	"sync/atomic"
 )
 
-// miMaxLine bounds one MI line; GDB can emit very long register or memory
-// payloads, so the scanner's 64 KiB default is too small.
+// miMaxLine bounds what is kept of one MI line. The rest of a longer one is
+// read and thrown away, so that it does not end the session.
 const miMaxLine = 1 << 20
+
+// errMILineTooLong fails a command whose answer is longer than miMaxLine. It is
+// not an MIError: GDB accepted the command.
+var errMILineTooLong = errors.New("the answer from GDB is too long")
 
 // miRecord is one parsed GDB/MI output record.
 type miRecord struct {
@@ -23,6 +28,7 @@ type miRecord struct {
 	Class string // "done", "running", "error", "stopped", ...; "" for stream records
 	Line  string // the full raw line (without the line terminator), for extractField
 	Text  string // unquoted payload of stream records
+	Long  bool   // the line was longer than miMaxLine, and Line is its start
 }
 
 // MIError is a GDB `^error` result. It is exported so callers can show GDB's
@@ -76,11 +82,14 @@ type miConn struct {
 	nextTok atomic.Int64
 	cmdSem  chan struct{} // 1-slot semaphore: GDB sees one command at a time
 
-	mu       sync.Mutex
-	pending  map[int]chan miRecord // closed (not sent on) when the stream ends
-	queue    []miRecord
-	eof      bool
-	onRecord func(miRecord) bool // optional synchronous hook run before waking waiters; true consumes the record
+	mu      sync.Mutex
+	pending map[int]chan miRecord // closed (not sent on) when the stream ends
+	// abandoned holds the commands that nobody waits for any more and GDB has
+	// yet to answer.
+	abandoned map[int]struct{}
+	queue     []miRecord
+	eof       bool
+	onRecord  func(miRecord) bool // optional synchronous hook run before waking waiters; true consumes the record
 
 	sig    chan struct{} // 1-buffered wakeup for next()
 	doneCh chan struct{}
@@ -89,11 +98,12 @@ type miConn struct {
 // newMIConn starts the reader goroutine on r and sends commands to w.
 func newMIConn(r io.Reader, w io.Writer) *miConn {
 	c := &miConn{
-		w:       w,
-		cmdSem:  make(chan struct{}, 1),
-		pending: make(map[int]chan miRecord),
-		sig:     make(chan struct{}, 1),
-		doneCh:  make(chan struct{}),
+		w:         w,
+		cmdSem:    make(chan struct{}, 1),
+		pending:   make(map[int]chan miRecord),
+		abandoned: make(map[int]struct{}),
+		sig:       make(chan struct{}, 1),
+		doneCh:    make(chan struct{}),
 	}
 	go c.readLoop(r)
 	return c
@@ -109,14 +119,33 @@ func (c *miConn) setOnRecord(fn func(miRecord) bool) {
 	c.mu.Unlock()
 }
 
+// readMILine reads one line into buf and returns up to miMaxLine bytes of it.
+// long reports that there was more.
+func readMILine(r *bufio.Reader, buf []byte) (line []byte, long bool, err error) {
+	line = buf[:0]
+	for {
+		part, err := r.ReadSlice('\n')
+		if room := miMaxLine - len(line); len(part) > room {
+			part, long = part[:room], true
+		}
+		line = append(line, part...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, long, err
+		}
+	}
+}
+
 func (c *miConn) readLoop(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), miMaxLine)
-	for sc.Scan() {
-		rec, ok := parseMILine(sc.Text())
+	br := bufio.NewReaderSize(r, 64<<10)
+	var buf []byte
+	for ended := false; !ended; {
+		line, long, err := readMILine(br, buf)
+		buf, ended = line, err != nil
+		rec, ok := parseMILine(string(line))
 		if !ok {
 			continue
 		}
+		rec.Long = long
 		c.mu.Lock()
 		hook := c.onRecord
 		c.mu.Unlock()
@@ -128,10 +157,13 @@ func (c *miConn) readLoop(r io.Reader) {
 			c.mu.Lock()
 			ch := c.pending[rec.Token]
 			delete(c.pending, rec.Token)
+			_, late := c.abandoned[rec.Token]
+			delete(c.abandoned, rec.Token) // a resume can still fail after its ^running
 			c.mu.Unlock()
-			if ch != nil {
+			switch {
+			case ch != nil:
 				ch <- rec // 1-buffered and removed from pending: sent at most once
-			} else if rec.Class == "error" {
+			case !late && rec.Class == "error":
 				// Forward unmatched async exec errors (e.g. mi-async abort after ^running)
 				// so the worker can log the error and re-publish the stop instead of wedging.
 				c.mu.Lock()
@@ -140,7 +172,7 @@ func (c *miConn) readLoop(r io.Reader) {
 				c.wake()
 			}
 		case '=':
-			if rec.Class == "breakpoint-modified" {
+			if rec.Class == "breakpoint-modified" || rec.Class == "breakpoint-deleted" {
 				c.mu.Lock()
 				c.queue = append(c.queue, rec)
 				c.mu.Unlock()
@@ -153,7 +185,7 @@ func (c *miConn) readLoop(r io.Reader) {
 			c.wake()
 		}
 	}
-	// EOF or scanner error (including an over-long line): fail all waiters.
+	// EOF or read error: fail all waiters.
 	c.mu.Lock()
 	c.eof = true
 	for tok, ch := range c.pending {
@@ -244,6 +276,9 @@ func (c *miConn) send(ctx context.Context, mi string) (miRecord, error) {
 		if !ok {
 			return miRecord{}, ErrNotActive
 		}
+		if rec.Long {
+			return miRecord{}, errMILineTooLong
+		}
 		if rec.Class == "error" {
 			return rec, &MIError{Msg: extractField(rec.Line, "msg")}
 		}
@@ -256,7 +291,10 @@ func (c *miConn) send(ctx context.Context, mi string) (miRecord, error) {
 
 func (c *miConn) forget(tok int) {
 	c.mu.Lock()
-	delete(c.pending, tok)
+	if _, unanswered := c.pending[tok]; unanswered {
+		delete(c.pending, tok)
+		c.abandoned[tok] = struct{}{}
+	}
 	c.mu.Unlock()
 }
 

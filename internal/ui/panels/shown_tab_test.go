@@ -139,7 +139,7 @@ func TestBuildsUseTheShownTab(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, want, req.SourcePath)
 					assert.Equal(t, shown, req.Source)
-				case <-time.After(2 * time.Second):
+				case <-time.After(hangLimit):
 					require.FailNow(t, "nothing was built", "log: %q", ts.ctrl.Snapshot().Logs)
 				}
 				waitUntilTrue(t, "build over", func() bool { return !ts.ctrl.Snapshot().Busy })

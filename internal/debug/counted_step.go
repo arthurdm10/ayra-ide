@@ -176,7 +176,7 @@ func (s *gdbSession) stepCounted(c *countedStep) (string, bool) {
 		}
 		if err != nil {
 			if s.sawWatchLimit.Load() {
-				s.bpMu.Lock()
+				s.lockBPs()
 				used := len(s.watchpoints)
 				s.bpMu.Unlock()
 				err = watchpointLimitError(used)
@@ -240,7 +240,7 @@ func (s *gdbSession) hereRecord(fallback string) string {
 	if err != nil {
 		return fallback
 	}
-	if line, ok := threadStopRecord(info, "end-stepping-range"); ok {
+	if line, ok := threadStopRecord(info, "end-stepping-range", nil); ok {
 		return line
 	}
 	return fallback
@@ -381,7 +381,9 @@ func (s *gdbSession) insnBeforeStop() []byte {
 	// The stop is at a label, so the listing starts there.
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	listing = s.disasmQuery(ctx, "-a", rip-1, 0)
+	s.gatherMu.Lock()
+	listing = s.insnsBefore(ctx, rip-1, rip)
+	s.gatherMu.Unlock()
 	if i := slices.IndexFunc(listing, before); i >= 0 {
 		return listing[i].Bytes
 	}

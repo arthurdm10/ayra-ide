@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
@@ -201,13 +200,7 @@ func TestF12GotoDefinitionAcrossInclude(t *testing.T) {
 	ctrl := app.NewController(config.DefaultConfig(), "", "", nil, nil, nil)
 	t.Cleanup(ctrl.Close)
 	ctrl.OpenFolder(dir)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if ctrl.Snapshot().FileTree != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilTrue(t, "folder", func() bool { return ctrl.Snapshot().FileTree != nil })
 	require.NoError(t, ctrl.OpenFile("main.s"))
 
 	s := NewShell(ctrl, nil)

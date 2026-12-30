@@ -97,7 +97,7 @@ func watchChanges(stoppedLine string) map[string]watchChange {
 func (s *gdbSession) checkGuards(snap *Snapshot, stoppedLine string, republish bool) {
 	s.gatherMu.Lock()
 	defer s.gatherMu.Unlock()
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -363,7 +363,7 @@ func (s *gdbSession) writerAt(ctx context.Context, snap *Snapshot, backward bool
 		return here
 	}
 	// A label at rip hides the instruction before it from the window of the stop.
-	lines := s.disasmQuery(ctx, "-a", snap.RIP-1, 0)
+	lines := s.insnsBefore(ctx, snap.RIP-1, snap.RIP)
 	i := slices.IndexFunc(lines, func(l DisasmLine) bool { return l.Address+uint64(len(l.Bytes)) == snap.RIP })
 	if i < 0 {
 		return DisasmLine{}

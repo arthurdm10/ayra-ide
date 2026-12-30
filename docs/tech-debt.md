@@ -78,6 +78,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** `Continue`, Continue until Syscall, Exit or Call, Run to Cursor, reverse execution, Set Next Instruction and GDB console commands that resume the program clear the shadow stack. Calls made during them are not checked, nor are the returns of functions entered before or during them. The Console says so once, and checking resumes at the next stepped `call`.
 - **Upgrade path:** temporary breakpoints on `call` and `ret` while running. GDB alone needs about 43 µs for each hit, before any register is read, so a program with a million calls would take over a minute.
 
+## A large function without a nearby known instruction is walked at a stop
+
+- **Where:** `insnsBefore` in `internal/debug/disasm.go`.
+- **What was done:** x86 code cannot be read backward, so the listing before the program counter starts at an instruction seen before or at the start of the function, and GDB disassembles the code from there in pieces of 2 KiB.
+- **Ceiling:** the walk may take 1 s. After that, the Disasm tab starts at the current instruction for this stop. It happens only for a stop that is very far into a function and near no earlier stop.
+- **Upgrade path:** start from the nearest line of the program's line table.
+
 ## Sizes of plain labels and data are estimated from address gaps
 
 - **Where:** `internal/toolchain/sizereport.go`.
@@ -448,3 +455,10 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** one stop looks at no more than 16 frames, 64 slots, 32 candidates of each kind, 16 KiB either side of a function's entry and 4,096 instructions, and takes no more than 250 ms.
 - **Ceilings:** deeper calls and larger functions are not labelled. In a large binary one stop can take about 150 ms longer (measured: 60 to 211 ms in a 31 MB Go program).
 - **Upgrade path:** unwind in the background and show the frames when they are ready.
+
+## Expressions other than breakpoint drafts can call functions
+
+- **Where:** `forbiddenIn` in `internal/app/annotations.go`, `EvalAddress` in `internal/debug/gdb_mi.go`.
+- **What was done:** assignments, `++` and `--` are refused by reading the text, which cannot tell a call from a cast or a GDB function such as `$_streq`. Only the check of a breakpoint draft while it is typed (`CheckExpr`) has GDB refuse calls.
+- **Ceilings:** `ASSERT` and `LOG` comments, trace conditions and Memory view addresses can call a function of the program each time they are evaluated, and so change it. With a GDB that lacks `may-call-functions`, a draft with a parenthesis or a string is not checked while it is typed.
+- **Upgrade path:** evaluate the Memory view addresses with `may-call-functions` off as `CheckExpr` does. For what GDB evaluates at a breakpoint the setting has to be off for the session, which also stops `call` in the GDB console.

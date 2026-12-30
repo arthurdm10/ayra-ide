@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -37,10 +36,7 @@ func TestInspectorRendersAllModesAndSubTabsAcrossThemes(t *testing.T) {
 			defer shell.Close()
 
 			ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
-			deadline := time.Now().Add(2 * time.Second)
-			for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitUntilTrue(t, "stopped", func() bool { return ctrl.Snapshot().DebugState == app.DebugStopped })
 
 			var router input.Router
 			var ops op.Ops
@@ -78,10 +74,7 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 	}
 
 	ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
-	deadline := time.Now().Add(2 * time.Second)
-	for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitUntilTrue(t, "stopped", func() bool { return ctrl.Snapshot().DebugState == app.DebugStopped })
 	frame()
 
 	// Exercise Copy helper directly.
@@ -102,11 +95,9 @@ func TestInspectorCopyAndConsoleGDBToggle(t *testing.T) {
 	frame()
 
 	require.NoError(t, ctrl.SendGDBCommand("info registers"), "SendGDBCommand")
-	deadline = time.Now().Add(2 * time.Second)
-	for !slices.Contains(ctrl.Snapshot().Logs, "(gdb) info registers") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	require.Contains(t, ctrl.Snapshot().Logs, "(gdb) info registers", "expected '(gdb) info registers' echo in logs")
+	waitUntilTrue(t, "'(gdb) info registers' echo in logs", func() bool {
+		return slices.Contains(ctrl.Snapshot().Logs, "(gdb) info registers")
+	})
 
 	// Render Memory tab with gaps & grouping options.
 	shell.activeInspectorTab = inspectorTabMemory
@@ -132,10 +123,7 @@ func TestInspectorBranchBannerAndStackSymbolRender(t *testing.T) {
 	defer shell.Close()
 
 	ctrl.StartDebug("nop", ctrl.Snapshot().ActiveTabID)
-	deadline := time.Now().Add(2 * time.Second)
-	for ctrl.Snapshot().DebugState != app.DebugStopped && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitUntilTrue(t, "stopped", func() bool { return ctrl.Snapshot().DebugState == app.DebugStopped })
 
 	dbg.mu.Lock()
 	if dbg.events != nil {

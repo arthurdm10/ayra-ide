@@ -2,9 +2,11 @@ package app
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,4 +263,118 @@ func TestCheckBreakpointLive(t *testing.T) {
 	})
 }
 
+// A draft is evaluated while it is typed, so one that would change the program
+// must not reach the debugger, nor be saved.
+func TestBreakpointOptionsMustNotChangeProgram(t *testing.T) {
+	var evals atomic.Int32
+	dbg := &fakeDebugEngine{available: true, evalFn: func(string) (uint64, error) {
+		evals.Add(1)
+		return 1, nil
+	}}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	id := activeTab(ctrl)
+	evals.Store(0)
+	for _, opts := range []BreakpointOptions{
+		{Condition: "$rax = 77"},
+		{Condition: "$rax++"},
+		{LogMessage: "rax {$rax = 77}"},
+	} {
+		ctrl.CheckBreakpointLive(opts)
+		require.Contains(t, ctrl.Snapshot().BreakpointCheck.Err, "must not", "%+v", opts)
+		require.ErrorContains(t, ctrl.SetBreakpointOptions(id, 1, opts), "must not", "%+v", opts)
+	}
+	ctrl.Close() // waits for the checks
+	require.Zero(t, evals.Load(), "the debugger evaluated a refused draft")
+}
+
+// A condition may call a function; only the check while typing leaves it out.
+func TestBreakpointConditionMayCall(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true, evalFn: func(expr string) (uint64, error) {
+		if strings.Contains(expr, "f()") {
+			return 0, debug.ErrMayCall
+		}
+		return 0, errors.New("no such symbol")
+	}}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	check := func(opts BreakpointOptions) BreakpointCheck {
+		seq := ctrl.CheckBreakpointLive(opts)
+		waitUntil(t, 2*time.Second, "live check", func() bool {
+			got := ctrl.Snapshot().BreakpointCheck
+			return got.Seq == seq && got.Live
+		})
+		return ctrl.Snapshot().BreakpointCheck
+	}
+	got := check(BreakpointOptions{Condition: "f() == 1"})
+	require.True(t, got.MayCall)
+	require.Empty(t, got.Err)
+	require.NoError(t, ctrl.SetBreakpointOptions(activeTab(ctrl), 1, BreakpointOptions{Condition: "f() == 1"}))
+	require.Equal(t, "no such symbol", check(BreakpointOptions{Condition: "f() == 1", LogMessage: "{x}"}).Err, "a later error is still found")
+}
+
 func sameLine(_ string, line int) int { return line }
+
+// A delete typed in the GDB console removes the editor's breakpoints too, but
+// not one that was changed since: GDB is about to get that one.
+func TestConsoleDeleteRemovesBreakpoints(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, backend := startBreakpointSession(t, dbg)
+	id := ctrl.Snapshot().ActiveTabID
+	file := filepath.Join(backend.lastWorkDir(), "main.s")
+	opts := BreakpointOptions{Condition: "$rcx == 2"}
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 2, opts))
+	require.NoError(t, ctrl.SetBreakpointOptions(id, 3, opts))
+	require.NoError(t, ctrl.TraceLine("", id, TraceSpec{DocID: id, Line: 1, Columns: "rax"}))
+	ctrl.ToggleBreakpoint(id, 6)
+	ctrl.ToggleAddressBreakpoint(0x401000)
+	ctrl.ToggleAddressBreakpoint(0x401004)
+	var trace debug.Breakpoint
+	waitUntil(t, 2*time.Second, "engine receives the breakpoints", func() bool {
+		got, _ := dbg.lastBreakpoints()
+		i := slices.IndexFunc(got, func(bp debug.Breakpoint) bool { return bp.TraceID != 0 })
+		if i >= 0 {
+			trace = got[i]
+		}
+		return len(got) == 4
+	})
+
+	dbg.send(debug.Event{
+		Kind: debug.EventBreakpointsDeleted,
+		Breakpoints: []debug.Breakpoint{
+			{File: file, Line: 3, Condition: opts.Condition},
+			{File: file, Line: 4}, // as it was before its condition
+			trace,
+		},
+		BreakpointAddrs: []uint64{0x401000},
+	})
+	waitUntil(t, 2*time.Second, "the breakpoint is gone", func() bool { return !ctrl.HasBreakpoint(id, 2) })
+	require.True(t, ctrl.HasBreakpoint(id, 3), "changed since")
+	require.True(t, ctrl.HasBreakpoint(id, 6), "not deleted")
+	require.NotEmpty(t, ctrl.Snapshot().Trace.Err, "the trace is off")
+	ctrl.mu.Lock()
+	addrs := maps.Clone(ctrl.addrBPs)
+	ctrl.mu.Unlock()
+	require.Equal(t, map[uint64]struct{}{0x401004: {}}, addrs)
+	want := []debug.Breakpoint{{File: file, Line: 4, Condition: opts.Condition}, {File: file, Line: 7}}
+	waitUntil(t, 2*time.Second, "engine keeps the others", func() bool {
+		got, _ := dbg.lastBreakpoints()
+		return slices.Equal(got, want)
+	})
+}
+
+// A comment annotation cannot be removed from the text, so it is off for the
+// rest of the session.
+func TestConsoleDeleteTurnsAnnotationsOff(t *testing.T) {
+	dbg := &fakeDebugEngine{available: true}
+	ctrl, _ := startBreakpointSession(t, dbg)
+	assertBP := debug.Breakpoint{File: "main.s", Line: 1, Condition: "!($rax == 1)"}
+	ctrl.mu.Lock()
+	ctrl.debugAnn.breakpoints = []debug.Breakpoint{assertBP}
+	ctrl.debugAnn.asserts = map[debug.Breakpoint]string{assertBP: "rax == 1"}
+	ctrl.mu.Unlock()
+	dbg.send(debug.Event{Kind: debug.EventBreakpointsDeleted, Breakpoints: []debug.Breakpoint{assertBP}})
+	waitUntil(t, 2*time.Second, "the annotation is off", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return len(ctrl.debugAnn.breakpoints) == 0 && len(ctrl.debugAnn.asserts) == 0
+	})
+}

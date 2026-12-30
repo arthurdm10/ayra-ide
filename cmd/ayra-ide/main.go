@@ -174,8 +174,11 @@ func run(win *gioapp.Window, initialPath string, deps headless.Deps, policy ai.P
 	shell.OnQuit = func() { win.Perform(system.ActionClose) }
 
 	var ops op.Ops
+	var iconSetter windowIconSetter
 	for {
 		switch e := win.Event().(type) {
+		case gioapp.ViewEvent:
+			iconSetter.apply(e)
 		case *gioapp.ClosingEvent:
 			// Keep the window open while tabs have unsaved edits; the shell
 			// asks Save / Discard / Cancel and calls OnQuit once confirmed.

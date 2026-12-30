@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
-	"strings"
 )
 
 const maxTempCallBPs = 32
@@ -63,36 +64,49 @@ func parseSyscallEvent(stoppedLine string, regs map[string]uint64) *SyscallEvent
 	return ev
 }
 
-// collectCallTargets returns up to limit unique instruction start addresses
-// in lines whose lowercase mnemonic is "call" or "callq", excluding rip.
+// collectCallTargets returns the addresses of up to limit calls in lines other
+// than the one at rip: first those after it, then those before it, which a loop
+// can come back to.
 func collectCallTargets(lines []DisasmLine, rip uint64, limit int) []uint64 {
-	if limit <= 0 {
-		limit = maxTempCallBPs
-	}
-	var out []uint64
-	seen := make(map[uint64]struct{}, min(len(lines), limit))
+	var ahead, behind []uint64
 	for _, dl := range lines {
-		if dl.Address == 0 || dl.Address == rip {
-			continue
-		}
-		if _, dup := seen[dl.Address]; dup {
-			continue
-		}
-		fields := strings.Fields(dl.Text)
-		if len(fields) == 0 {
-			continue
-		}
-		mnem := strings.ToLower(fields[0])
-		if mnem != "call" && mnem != "callq" {
-			continue
-		}
-		seen[dl.Address] = struct{}{}
-		out = append(out, dl.Address)
-		if len(out) >= limit {
-			break
+		switch {
+		case !isCall(dl.Bytes) || dl.Address == rip || slices.Contains(ahead, dl.Address) || slices.Contains(behind, dl.Address):
+		case dl.Address > rip:
+			ahead = append(ahead, dl.Address)
+		default:
+			behind = append(behind, dl.Address)
 		}
 	}
-	return out
+	out := slices.Concat(ahead, behind)
+	return out[:min(limit, len(out))]
+}
+
+// callsNear returns calls of the function that holds rip, enough for
+// collectCallTargets to choose limit from. ok is false when GDB knows no
+// function there.
+func (s *gdbSession) callsNear(rip uint64, limit int) (calls []DisasmLine, ok bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	start, err := s.funcStart(ctx, rip)
+	if err != nil {
+		return nil, false
+	}
+	visit := func(dl DisasmLine) bool {
+		if dl.Address-dl.Offset != start {
+			return false // the next function
+		}
+		if dl.Address != rip && isCall(dl.Bytes) {
+			calls = append(calls, dl)
+		}
+		return len(calls) < limit
+	}
+	// An error ends the walk where the code does.
+	_ = s.walkInsns(ctx, rip, math.MaxUint64, visit)
+	if len(calls) < limit {
+		_ = s.walkInsns(ctx, start, rip, visit)
+	}
+	return calls, true
 }
 
 func (s *gdbSession) takeLastCreatedBP() string {
@@ -103,10 +117,10 @@ func (s *gdbSession) takeLastCreatedBP() string {
 	return num
 }
 
-func (s *gdbSession) clearTempCallBPs(ctx context.Context) {
-	s.bpMu.Lock()
-	nums := s.tempCallBPs
-	s.tempCallBPs = nil
+func (s *gdbSession) clearTempBPs(ctx context.Context) {
+	s.lockBPs()
+	nums := s.tempBPs
+	s.tempBPs, s.exitCatchNums = nil, nil
 	s.bpMu.Unlock()
 	for _, num := range nums {
 		if num == "" {
@@ -128,7 +142,7 @@ func (e *GDBEngine) SetSyscallCatch(enabled bool) error {
 	if s.replay {
 		return errReplaySyscalls
 	}
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	if enabled {
 		if s.syscallCatchNum != "" {
@@ -170,10 +184,10 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 		return errReplaySyscalls
 	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
-		s.bpMu.Lock()
+		s.lockBPs()
 		hasPersistent := s.syscallCatchNum != ""
 		if !hasPersistent {
-			if _, err := s.tempSyscallCatchLocked(""); err != nil {
+			if _, err := s.tempSyscallCatchLocked("tcatch syscall"); err != nil {
 				s.bpMu.Unlock()
 				return "", "", fmt.Errorf("continue until syscall: %w", err)
 			}
@@ -186,14 +200,14 @@ func (e *GDBEngine) ContinueUntilSyscall() error {
 	})
 }
 
-// tempSyscallCatchLocked adds a temporary catchpoint for the space-separated
-// syscall numbers (all syscalls when empty), removed at the next stop, and
-// returns its number, or "" when GDB did not report one. The caller holds bpMu.
-func (s *gdbSession) tempSyscallCatchLocked(syscalls string) (string, error) {
+// tempSyscallCatchLocked adds a catchpoint with the console command cmd, removed
+// at the next published stop, and returns its number, or "" when GDB did not
+// report one. The caller holds bpMu.
+func (s *gdbSession) tempSyscallCatchLocked(cmd string) (string, error) {
 	_ = s.takeLastCreatedBP()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(strings.TrimSpace("tcatch syscall "+syscalls)))
+	rec, err := s.conn.command(ctx, "-interpreter-exec console "+miQuote(cmd))
 	if err != nil {
 		return "", err
 	}
@@ -202,14 +216,15 @@ func (s *gdbSession) tempSyscallCatchLocked(syscalls string) (string, error) {
 		num = extractField(rec.Line, "number")
 	}
 	if num != "" {
-		s.tempCallBPs = append(s.tempCallBPs, num)
+		s.tempBPs = append(s.tempBPs, num)
 	}
 	return num, nil
 }
 
-// exitCatch is one way for a program to exit: the syscall numbers, and the
-// condition that tells them from the same numbers in another syscall ABI.
-type exitCatch struct{ syscalls, cond string }
+// exitCatch is one way for a program to exit: the number of the syscall that
+// ends the calling thread, that of the one that ends them all, and the condition
+// that tells them from the same numbers in another syscall ABI.
+type exitCatch struct{ thread, group, cond string }
 
 // ContinueUntilExit resumes execution until the entry of a syscall that ends
 // the program, letting GDB skip every other syscall by itself.
@@ -222,7 +237,7 @@ func (e *GDBEngine) ContinueUntilExit() error {
 	}
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
 		if err := s.catchExits(); err != nil {
-			s.clearTempCallBPs(context.Background())
+			s.clearTempBPs(context.Background())
 			return "", "", fmt.Errorf("continue until exit: %w", err)
 		}
 		s.gatherMu.Lock()
@@ -233,16 +248,18 @@ func (e *GDBEngine) ContinueUntilExit() error {
 }
 
 func (s *gdbSession) catchExits() error {
-	s.bpMu.Lock()
+	s.lockBPs()
 	defer s.bpMu.Unlock()
 	for _, c := range exitCatches {
-		num, err := s.tempSyscallCatchLocked(c.syscalls)
+		// Not a tcatch, which the exit of the first thread would use up.
+		num, err := s.tempSyscallCatchLocked("catch syscall " + c.thread + " " + c.group)
 		if err != nil {
 			return err
 		}
 		if num == "" {
 			return errors.New("GDB reported no catchpoint number")
 		}
+		s.exitCatchNums = append(s.exitCatchNums, num)
 		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 		_, err = s.conn.command(ctx, "-break-condition "+num+" "+c.cond)
 		cancel()
@@ -253,8 +270,42 @@ func (s *gdbSession) catchExits() error {
 	return nil
 }
 
-// ContinueUntilCall sets temporary breakpoints on call/callq instructions in
-// the current function (capped at 32) and continues. Remaining temp
+// passThreadExit resumes the program if stoppedLine is a stop of
+// ContinueUntilExit where only one of its threads ends, and reports whether it did.
+func (s *gdbSession) passThreadExit(stoppedLine string) bool {
+	number := extractField(stoppedLine, "syscall-number")
+	if !slices.ContainsFunc(exitCatches, func(c exitCatch) bool { return c.thread == number }) {
+		return false
+	}
+	s.lockBPs()
+	ours := slices.Contains(s.exitCatchNums, extractField(stoppedLine, "bkptno"))
+	s.bpMu.Unlock()
+	if !ours {
+		return false
+	}
+	info, err := s.threadInfo()
+	if err != nil {
+		return false
+	}
+	// A thread that was let past its exit call can still be listed, the first
+	// one until the program ends.
+	key := func(id string) string { return fmt.Sprintf("%d.%s", s.inferiorPID.Load(), id) }
+	if s.exiting == nil {
+		s.exiting = make(map[string]bool)
+	}
+	s.exiting[key(extractField(stoppedLine, "thread-id"))] = true
+	list, _ := extractMIList(info, "threads")
+	if !slices.ContainsFunc(extractMITuples(list), func(t string) bool { return !s.exiting[key(extractField(t, "id"))] }) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	_, err = s.conn.command(ctx, "-exec-continue")
+	return err == nil
+}
+
+// ContinueUntilCall sets temporary breakpoints on up to 32 call instructions in
+// the current function, those ahead first, and continues. Remaining temp
 // breakpoints are removed on the next stop or error.
 func (e *GDBEngine) ContinueUntilCall() error {
 	return e.runExecWithPrep(func(s *gdbSession) (string, string, error) {
@@ -263,16 +314,8 @@ func (e *GDBEngine) ContinueUntilCall() error {
 		fallback := s.lastDisasm
 		s.gatherMu.Unlock()
 
-		var lines []DisasmLine
-		if rip != 0 {
-			ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-			rec, err := s.conn.command(ctx, "-data-disassemble -a 0x"+strconv.FormatUint(rip, 16)+" -- 2")
-			cancel()
-			if err == nil {
-				lines = parseDisasm(rec.Line)
-			}
-		}
-		if len(lines) == 0 {
+		lines, ok := s.callsNear(rip, maxTempCallBPs)
+		if !ok {
 			lines = fallback
 		}
 		targets := collectCallTargets(lines, rip, maxTempCallBPs)
@@ -297,8 +340,8 @@ func (e *GDBEngine) ContinueUntilCall() error {
 				inserted = append(inserted, num)
 			}
 		}
-		s.bpMu.Lock()
-		s.tempCallBPs = inserted
+		s.lockBPs()
+		s.tempBPs = inserted
 		s.bpMu.Unlock()
 
 		s.gatherMu.Lock()
