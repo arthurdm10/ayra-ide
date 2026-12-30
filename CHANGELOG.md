@@ -199,6 +199,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Resting the pointer on the editor's gutter shows the full build message and the breakpoint's condition, skip count and log message, as the documentation said it did.
 - Breakpoints and other gutter markers on the caret's line and the paused line are no longer faded, which made them hard to see in the high-contrast themes.
 - The highlight of the paused line in the editor is darker in the dark themes, where it made the text on it hard to read.
 - The console no longer sometimes drops the text you typed when the program exits right after reading it.

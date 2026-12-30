@@ -318,9 +318,11 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 							}),
 						)
 					}
-					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, header...)
-					}))
+					if doc.Title != "" { // a card of the gutter has only a summary
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, header...)
+						}))
+					}
 					if doc.Subtitle != "" {
 						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							l := s.th.Label(config.SectionWorkspace, font.Normal, doc.Subtitle)

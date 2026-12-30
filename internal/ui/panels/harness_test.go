@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -51,6 +52,7 @@ type testShell struct {
 	ops        op.Ops
 	cfgPath    string
 	w, h       int
+	now        time.Time    // the frame clock; the zero time unless a test sets it
 	redraws    atomic.Int64 // redraws the controller asked the window for
 }
 
@@ -84,6 +86,7 @@ func (ts *testShell) frame() {
 	if ts.desktop > 0 {
 		gtx.Metric = uitheme.ScaleMetric(gtx.Metric, ts.desktop)
 	}
+	gtx.Now = ts.now
 	ts.shell.Layout(gtx)
 	ts.router.Frame(&ts.ops)
 }

@@ -11,6 +11,7 @@ package panels
 import (
 	"fmt"
 	"image"
+	"strings"
 
 	"github.com/arthurdm10/ayra-ide/internal/app"
 	"github.com/arthurdm10/ayra-ide/internal/config"
@@ -114,21 +115,25 @@ func (g *BreakpointGutter) HandleClick(line int, _ pointer.Source, _ int, mods k
 	return true
 }
 
-// HandleHover returns tooltip text describing the active RIP or breakpoint on
+// HandleHover returns tooltip text describing the active RIP and breakpoint on
 // the hovered 0-based editor line, or nil if no marker is present.
 func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 	if line < 0 {
 		return nil
 	}
+	var parts []string
 	if g.activeLine > 0 && line == g.activeLine-1 {
-		return &gutter.HoverInfo{Text: fmt.Sprintf("Active RIP (line %d)", line+1)}
+		parts = append(parts, fmt.Sprintf("Active RIP (line %d)", line+1))
 	}
 	if g.ctrl != nil {
 		if opts, ok := g.ctrl.BreakpointAt(g.tabID, line); ok {
-			return &gutter.HoverInfo{Text: breakpointHover(opts)}
+			parts = append(parts, breakpointHover(opts))
 		}
 	}
-	return nil
+	if len(parts) == 0 {
+		return nil
+	}
+	return &gutter.HoverInfo{Text: strings.Join(parts, "\n")}
 }
 
 // breakpointHover describes a breakpoint's options in one line.
@@ -185,14 +190,19 @@ func (g *BreakpointGutter) updateHover(gtx layout.Context) {
 	}
 }
 
-// hoveredLine returns the 0-based line under the pointer, or -1. It splits the
-// space between lines as gvcode does for clicks, so that a click lands on the
-// line with the ring.
+// hoveredLine returns the 0-based line under the pointer, or -1.
 func (g *BreakpointGutter) hoveredLine(ctx gutter.GutterContext) int {
 	if !g.hovered {
 		return -1
 	}
-	y := int(g.hoverY) + ctx.Viewport.Min.Y
+	return lineAt(ctx, g.hoverY)
+}
+
+// lineAt returns the 0-based line at pos in the visible gutter, or -1. It splits
+// the space between lines as gvcode does for clicks, so that a click lands on the
+// line with the ring.
+func lineAt(ctx gutter.GutterContext, pos float32) int {
+	y := int(pos) + ctx.Viewport.Min.Y
 	for _, para := range ctx.Paragraphs {
 		ascent, descent := para.Ascent.Ceil(), para.Descent.Ceil()
 		leading := max(ctx.LineHeight.Ceil()-ascent-descent, 0)

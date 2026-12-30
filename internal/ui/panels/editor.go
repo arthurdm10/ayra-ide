@@ -15,8 +15,10 @@ import (
 	gvsyntax "github.com/oligo/gvcode/textstyle/syntax"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 )
 
@@ -216,13 +218,17 @@ func (s *Shell) layoutEditorPane(gtx layout.Context, snap app.StateSnapshot) lay
 						s.updateCaretIntelligence() // marks what this frame paints
 						start, end := s.editor.Selection()
 						s.moveEditorFocus(gtx)
+						area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+						event.Op(gtx.Ops, &s.gutterTip)
 						dims := s.editor.Layout(gtx, s.th.Shaper)
+						area.Pop()
 						s.holdTab = true // until the input queued at this text is applied
 						s.paintOccurrences(gtx, dims.Size)
 						s.paintFoldLabels(gtx, snap, dims.Size)
 						s.paintHistoryInlays(gtx, snap, dims.Size)
 						s.followPausedLine(gtx, snap)
 						s.applyReveal(gtx, snap)
+						s.updateGutterTip(gtx)
 						s.layoutSigHelpOverlay(gtx)
 						s.layoutHoverOverlay(gtx)
 						if a, b := s.editor.Selection(); a != start || b != end {
