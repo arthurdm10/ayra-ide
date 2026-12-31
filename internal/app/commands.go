@@ -32,6 +32,7 @@ const (
 	CmdRenameSymbol            CommandID = "refactor.renameSymbol"
 	CmdUndoRename              CommandID = "refactor.undoRename"
 	CmdFormatDocument          CommandID = "edit.formatDocument"
+	CmdToggleComment           CommandID = "edit.toggleComment"
 	CmdToggleListing           CommandID = "view.toggleMachineCode"
 	CmdClearCoverage           CommandID = "debug.clearCoverage"
 	CmdToggleInlays            CommandID = "view.toggleHistoryInlays"
@@ -156,6 +157,7 @@ var commands = []Command{
 	{CmdRenameSymbol, "Rename Symbol…", "F2"},
 	{CmdUndoRename, "Undo Last Rename", ""},
 	{CmdFormatDocument, "Format Document", "Shift+Alt+F"},
+	{CmdToggleComment, "Toggle Comment", "Ctrl+/"},
 	{CmdToggleListing, "Toggle Machine-Code Bytes", ""},
 	{CmdClearCoverage, "Clear Executed-Line Coverage", ""},
 	{CmdToggleInlays, "Toggle History Inlays", ""},

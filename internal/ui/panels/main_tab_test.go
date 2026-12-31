@@ -405,7 +405,7 @@ func TestCloseLastTab(t *testing.T) {
 	}
 	typeText()
 	assert.Empty(t, ts.shell.editor.Text(), "text typed with no tab open")
-	for _, id := range []app.CommandID{app.CmdTabClose, app.CmdTabNext, app.CmdFileSave, app.CmdFileSaveAs, app.CmdEditBreakpoint, app.CmdFormatDocument} {
+	for _, id := range []app.CommandID{app.CmdTabClose, app.CmdTabNext, app.CmdFileSave, app.CmdFileSaveAs, app.CmdEditBreakpoint, app.CmdFormatDocument, app.CmdToggleComment} {
 		ts.command(id)
 	}
 	require.Empty(t, ts.ctrl.Snapshot().Tabs)
