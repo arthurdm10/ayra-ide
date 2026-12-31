@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Watched values:** the Watch tab lists registers, flags and memory of your choice and reads them again at every stop, as a signed, unsigned or hex number, a string, or an array. Values that changed since the stop before are marked with `*` and a color. An entry that cannot be read says why without affecting the others, and expressions that assign or call a function are refused. The list is saved for each folder. See [Watched values](docs/debugging.md#watched-values).
 - **Registers say what they point at:** the symbol, the kind of memory and the text stored there, in a card on hover or keyboard focus, and beside the value when the inspector is wide enough. The card of a register in the editor shows it too. See [Debugging](docs/debugging.md#inspecting-and-editing-a-paused-program).
-- **System calls are explained:** when the program is paused on `syscall`, with or without Catch Syscalls, a banner names the call and shows its arguments as descriptors, flag names, paths and text. On `call` it lists the six registers for integer arguments. Both also work in History and in replays. See [Debugging](docs/debugging.md#what-a-call-is-given).
+- **System calls are explained:** when the program is paused on `syscall`, with or without Catch Syscalls, a banner names the call and shows its arguments as descriptors, flag and signal names, `fcntl` and `futex` operations, paths and text. On `call` it lists the six registers for integer arguments. Both also work in History and in replays. See [Debugging](docs/debugging.md#what-a-call-is-given).
 - **Breakpoints are saved** for each folder, with their conditions, skip counts and log messages, and are there again when you reopen it. If a file has changed, each one is found by the text of its line, or dropped with a message in the Console. Breakpoints in lessons are not saved. See [Saved breakpoints](docs/debugging.md#saved-breakpoints).
 - **Two more build warnings for common mistakes:** `int 0x80` in 64-bit code, which uses the 32-bit system call interface, and a `mov`, `movzx` or `movsx` that reads more bytes than the single value at a label, such as `mov rax, [b]` with `b db 1`. See [Build warnings](docs/configuration.md#ide-owned-build-defaults--starter-templates).
 - **Toggle Comment** (`Ctrl+/`) comments out the selected lines, or the caret's line, and removes the comment markers when all of them are comments already. It uses `#` for GAS and Clang and `;` for NASM, and is one undo step. See [docs/shortcuts.md](docs/shortcuts.md#contextual-keys).
@@ -160,7 +160,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An instruction name used as a symbol in an operand, such as `call wait`, is no longer highlighted as an instruction, and **Rename Symbol** accepts instruction names in GAS sources.
 - Typing in large source files is about ten times as fast at 50,000 lines, and adding or removing a line there no longer takes over half a second. Nor does the first key after a jump past line 10,000 or after the editor's width changed. The editor no longer copies the whole text on every frame.
 - The machine-code bytes column takes at most a third of the editor, shows fewer bytes in a narrow one, and is hidden when not even 3 fit.
-- A `~` before machine-code bytes marks them as older than the text.
+- A `~` before machine-code bytes marks them as old: the text, another file of the build, the assembler, its flags or the include paths changed since the build.
 - While a counted `stepi` or `nexti` typed in the GDB console runs, the console accepts only `interrupt`.
 - Format Document also formats lines with a `/* */` comment before or inside code, comments that span lines with code around them, and NASM lines continued with `\`.
 - Moving the caret in a large file is about ten times faster. The outlines of the other uses are hidden while the completion list is open.
@@ -211,6 +211,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - A command typed in the GDB console that would make GDB wait for more lines (such as `define`, `commands`, `if` or a bare `python`) is refused, with a message that says to load it with `source`. It used to break the debug session.
+- Renaming a NASM macro that is named like an instruction also renames calls from one overload to another, and leaves alone what no overload takes, such as `push rax` beside a two-parameter `push` macro.
 - The signature hint no longer covers the line being typed, and it is hidden while the caret is in a comment.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
 - A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
