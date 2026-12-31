@@ -1,6 +1,10 @@
 package app
 
-import "github.com/arthurdm10/ayra-ide/internal/lang"
+import (
+	"strings"
+
+	"github.com/arthurdm10/ayra-ide/internal/lang"
+)
 
 // ToggleComment comments the lines first to last of open tab id, counted from 1,
 // out or in again, as lang.ToggleComment does, and reports whether the text
@@ -13,8 +17,12 @@ func (c *Controller) ToggleComment(id string, first, last int) bool {
 		c.mu.Unlock()
 		return false
 	}
-	toggled := lang.ToggleComment(doc.Content, first, last, string(c.currentAssemblerLocked()))
-	changed := toggled != doc.Content
+	text := doc.Content
+	if strings.Count(text, "\r") != strings.Count(text, "\r\n") {
+		text = editorText(text) // a lone \r ends a line in the editor, but not in lang
+	}
+	toggled := lang.ToggleComment(text, first, last, string(c.currentAssemblerLocked()))
+	changed := toggled != text
 	if changed {
 		c.replaceContentLocked(id, toggled)
 	}

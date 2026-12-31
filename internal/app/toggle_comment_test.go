@@ -32,6 +32,20 @@ func TestToggleComment(t *testing.T) {
 	assert.False(t, ctrl.ToggleComment("missing.s", 1, 1), "no such tab")
 }
 
+// The editor shows a lone \r as a line end, so its lines are not those of the file.
+func TestToggleCommentCountsLinesAsEditor(t *testing.T) {
+	ctrl, _, _ := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	for _, src := range []string{"a:\rnop\rret\r", "a:\rnop\r\nret\n"} {
+		ctrl.UpdateTabContent("main.s", src)
+		require.True(t, ctrl.ToggleComment("main.s", 2, 2), "%q", src)
+		assert.Equal(t, "a:\n# nop\nret\n", ctrl.Snapshot().ActiveContent, "%q", src)
+
+		ctrl.UpdateTabContent("main.s", src)
+		require.False(t, ctrl.ToggleComment("main.s", 9, 9), "%q", src)
+		assert.Equal(t, src, ctrl.Snapshot().ActiveContent)
+	}
+}
+
 func TestToggleCommentUsesAssembler(t *testing.T) {
 	ctrl := newTestController(t, config.DefaultConfig(), []toolchain.Backend{
 		&fakeBackend{kind: toolchain.KindNASM, available: true, baseDir: t.TempDir()},
