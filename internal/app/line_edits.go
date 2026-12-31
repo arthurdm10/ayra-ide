@@ -254,23 +254,10 @@ func (c *Controller) moveLinesLocked(id, old, new string, edits lineEdits) {
 		return
 	}
 	lost := false
-	var removed []removedBreakpoint
 	if set := c.breakpoints[id]; len(set) > 0 {
-		next := make(map[int]BreakpointOptions, len(set))
-		for _, line := range slices.Sorted(maps.Keys(set)) {
-			to, kept := edits.shift(line)
-			lost = lost || !kept
-			_, taken := next[to]
-			if to == 0 || taken {
-				to = 0
-			} else {
-				next[to] = set[line]
-			}
-			if !kept {
-				removed = append(removed, removedBreakpoint{line: line, to: to, opts: set[line]})
-			}
-		}
+		next, removed := shiftBreakpoints(set, edits)
 		if len(removed) > 0 {
+			lost = true
 			c.keepRemovedLocked(id, removedBreakpoints{from: textIDOf(old), to: textIDOf(new), lines: removed})
 		}
 		c.breakpoints[id] = next
@@ -335,6 +322,45 @@ func (c *Controller) moveLinesLocked(id, old, new string, edits lineEdits) {
 	}
 }
 
+// shiftBreakpoints returns where set is after edits, and the breakpoints whose
+// lines the edits removed.
+func shiftBreakpoints(set map[int]BreakpointOptions, edits lineEdits) (next map[int]BreakpointOptions, removed []removedBreakpoint) {
+	next = make(map[int]BreakpointOptions, len(set))
+	for _, line := range slices.Sorted(maps.Keys(set)) {
+		to, kept := edits.shift(line)
+		_, taken := next[to]
+		if to == 0 || taken {
+			to = 0
+		} else {
+			next[to] = set[line]
+		}
+		if !kept {
+			removed = append(removed, removedBreakpoint{line: line, to: to, opts: set[line]})
+		}
+	}
+	return next, removed
+}
+
+// discardedBreakpointsLocked returns where the breakpoints of doc are once its
+// unsaved edits are gone, without moving them: the tab can still stay open. One
+// on a line that only the edits have is left out, as any saved line would be
+// another one.
+func (c *Controller) discardedBreakpointsLocked(doc workspace.Document) map[int]BreakpointOptions {
+	old, new := editorText(doc.Content), editorText(doc.SavedContent)
+	set := maps.Clone(c.breakpoints[doc.ID])
+	back := restoreRemoved(c.removedBPs[doc.ID], set, old, new)
+	next, removed := shiftBreakpoints(set, reloadEdits(old, new))
+	for _, r := range removed {
+		delete(next, r.to)
+	}
+	for line, opts := range back {
+		if _, taken := next[line]; !taken {
+			next[line] = opts
+		}
+	}
+	return next
+}
+
 // removedBreakpoints are the breakpoints whose lines one edit removed.
 type removedBreakpoints struct {
 	from, to textID // the text before and after the edit
@@ -371,15 +397,23 @@ func (c *Controller) keepRemovedLocked(id string, r removedBreakpoints) {
 }
 
 // takeRemovedLocked returns the breakpoints, by line, to put back now that the
-// text of document id changes from old to new, and forgets them. A breakpoint
-// that another line took over is moved from there, so that it does not become
-// two: it stays where it is if the user removed it there, or if old is not
-// what the edit had left.
+// text of document id changes from old to new, and forgets them.
 func (c *Controller) takeRemovedLocked(id, old, new string) map[int]BreakpointOptions {
 	list := c.removedBPs[id]
 	if !slices.ContainsFunc(list, func(r removedBreakpoints) bool { return r.from.size == len(new) }) {
 		return nil // no need to hash the text on every key
 	}
+	back := restoreRemoved(list, c.breakpoints[id], old, new)
+	from := textIDOf(new)
+	c.removedBPs[id] = slices.DeleteFunc(list, func(r removedBreakpoints) bool { return r.from == from })
+	return back
+}
+
+// restoreRemoved returns the breakpoints of list to put back when a text changes
+// from old to new. A breakpoint that another line of set took over is moved from
+// there, so that it does not become two: it stays where it is if the user removed
+// it there, or if old is not what the edit had left.
+func restoreRemoved(list []removedBreakpoints, set map[int]BreakpointOptions, old, new string) map[int]BreakpointOptions {
 	from, to := textIDOf(new), textIDOf(old)
 	back := make(map[int]BreakpointOptions)
 	for _, r := range list {
@@ -389,13 +423,12 @@ func (c *Controller) takeRemovedLocked(id, old, new string) map[int]BreakpointOp
 		for _, b := range r.lines {
 			if b.to == 0 {
 				back[b.line] = b.opts
-			} else if opts, set := c.breakpoints[id][b.to]; set && r.to == to {
-				delete(c.breakpoints[id], b.to)
+			} else if opts, ok := set[b.to]; ok && r.to == to {
+				delete(set, b.to)
 				back[b.line] = opts
 			}
 		}
 	}
-	c.removedBPs[id] = slices.DeleteFunc(list, func(r removedBreakpoints) bool { return r.from == from })
 	return back
 }
 

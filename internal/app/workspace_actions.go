@@ -127,7 +127,7 @@ func (c *Controller) CloseFolder() {
 }
 
 func (c *Controller) closeFolder(force bool) {
-	c.lockForSwap(func() {})
+	c.lockForSwap(force, func() {})
 	name := c.ws.Name()
 	if c.closed || name == "" {
 		c.mu.Unlock()
@@ -278,7 +278,7 @@ func (c *Controller) RestoreSession() {
 		diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 		wsName := mgr.Name()
 		var saved savedBreakpoints
-		c.lockForSwap(func() { saved = c.readBreakpoints(scan.Root, mgr) })
+		c.lockForSwap(false, func() { saved = c.readBreakpoints(scan.Root, mgr) })
 		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 			c.mu.Unlock()
 			return
@@ -1010,12 +1010,21 @@ func (c *Controller) loadFolderAsync(gen uint64, p pendingAction, curAsm toolcha
 	diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 	wsName := mgr.Name()
 	var saved savedBreakpoints
-	c.lockForSwap(func() { saved = c.readBreakpoints(scan.Root, mgr) })
+	discard := force || p.savedID != ""
+	c.lockForSwap(discard, func() { saved = c.readBreakpoints(scan.Root, mgr) })
+	// keepTabs writes the editor's lines again when the tabs stay after all.
+	keepTabs := func() {
+		if discard && c.unsavedBreakpointsLocked() {
+			c.saveBreakpointsSoonLocked()
+		}
+	}
 	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
+		keepTabs()
 		c.mu.Unlock()
 		return
 	}
 	if !force && c.holdIfDirtyLocked(p) {
+		keepTabs()
 		c.mu.Unlock()
 		c.notify()
 		return

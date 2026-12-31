@@ -879,7 +879,6 @@ func (c *Controller) Close() {
 	if foldsUnsaved {
 		c.persistSession()
 	}
-	c.saveBreakpoints()
 
 	c.mu.Lock()
 	wasClosed := c.closed
@@ -893,6 +892,9 @@ func (c *Controller) Close() {
 	c.stopDocID = ""
 	c.debugSnap = debug.Snapshot{}
 	c.mu.Unlock()
+
+	// After closed is set, so that no later save puts the editor's lines back.
+	c.saveBreakpoints()
 
 	// Drain any in-flight UpdateConfig disk save before returning.
 	c.saveMu.Lock()

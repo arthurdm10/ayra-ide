@@ -12,7 +12,7 @@ Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click
 
 ## Saved breakpoints
 
-The breakpoints of a folder, with their conditions, skip counts, log messages and disabled state, are there again when you reopen it, also after closing the IDE. They are saved about a second after a change, and when you close or switch the folder.
+The breakpoints of a folder, with their conditions, skip counts, log messages and disabled state, are there again when you reopen it, also after closing the IDE. They are saved about a second after a change, and when you close or switch the folder. If you then discard unsaved edits (when you quit, or close or switch the folder), they are saved on the lines of the file as it is on disk. A breakpoint on a line that only those edits had is not saved.
 
 If a file has changed meanwhile, a breakpoint stays on its line when that line still has the same text, and otherwise moves to the only line that has it. When there is no such line, or several, the breakpoint is dropped and the Console says so. It stays in the saved file until you change a breakpoint of the folder, or the text of a file that has one. Until then it returns if you undo the change to the source and reopen the folder.
 

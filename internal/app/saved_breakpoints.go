@@ -158,7 +158,7 @@ func (c *Controller) saveBreakpointsSoonLocked() {
 	c.wg.Go(func() {
 		select {
 		case <-time.After(breakpointSaveDelay):
-		case <-c.baseCtx.Done(): // closing: save at once what came after Close did
+		case <-c.baseCtx.Done(): // closing: do not keep Close waiting
 		}
 		c.mu.Lock()
 		c.bpSaveQueued = false
@@ -171,13 +171,19 @@ func (c *Controller) saveBreakpointsSoonLocked() {
 // which share one file, if they have changed since they were last read or written,
 // and returns the bpVersion that is on disk now, or was tried. bpSaveMu makes a slow
 // write finish before the next one, or the reading of the same file, begins.
-func (c *Controller) saveBreakpoints() uint64 {
+func (c *Controller) saveBreakpoints() uint64 { return c.writeBreakpoints(false) }
+
+// writeBreakpoints is saveBreakpoints. With discard, or once closed, it is the last
+// save of the folder: unsaved edits are about to be lost, so lines are saved as they
+// are in the saved text, also when the editor's lines are on disk already.
+func (c *Controller) writeBreakpoints(discard bool) uint64 {
 	c.bpSaveMu.Lock()
 	defer c.bpSaveMu.Unlock()
 
 	c.mu.Lock()
 	version, path, root := c.bpVersion, c.bpPath, c.ws.Root()
-	if path == "" || version == c.bpSavedVersion {
+	discard = discard || c.closed
+	if path == "" || version == c.bpSavedVersion && (!discard || !c.unsavedBreakpointsLocked()) {
 		c.mu.Unlock()
 		return version
 	}
@@ -198,6 +204,18 @@ func (c *Controller) saveBreakpoints() uint64 {
 			src.text, src.known = c.closedTexts[id]
 		}
 		sources[id] = src
+	}
+	if discard {
+		for _, doc := range c.ws.Tabs() {
+			if !hasUnsavedLines(doc) {
+				continue
+			}
+			if set := c.discardedBreakpointsLocked(doc); len(set) > 0 {
+				sources[doc.ID] = source{lines: set, text: doc.SavedContent, known: true}
+			} else {
+				delete(sources, doc.ID)
+			}
+		}
 	}
 	values := c.savedValuesLocked()
 	c.mu.Unlock()
@@ -244,12 +262,25 @@ func (c *Controller) saveBreakpoints() uint64 {
 	return version
 }
 
+// hasUnsavedLines reports whether discarding doc can move its breakpoints.
+func hasUnsavedLines(doc workspace.Document) bool { return doc.Dirty && !doc.Scratch }
+
+// unsavedBreakpointsLocked reports whether a tab with unsaved edits has, or had,
+// breakpoints.
+func (c *Controller) unsavedBreakpointsLocked() bool {
+	return slices.ContainsFunc(c.ws.Tabs(), func(doc workspace.Document) bool {
+		return hasUnsavedLines(doc) && len(c.breakpoints[doc.ID])+len(c.removedBPs[doc.ID]) > 0
+	})
+}
+
 // lockForSwap locks c.mu with every breakpoint change on disk, so that the open
 // workspace can be replaced. prepare runs before that, after the last write: what
-// it reads is what a folder opened again, or still open, had last.
-func (c *Controller) lockForSwap(prepare func()) {
+// it reads is what a folder opened again, or still open, had last. discard says
+// that the swap goes ahead even though it loses unsaved edits; a caller that then
+// gives up has to save again.
+func (c *Controller) lockForSwap(discard bool, prepare func()) {
 	for {
-		version := c.saveBreakpoints()
+		version := c.writeBreakpoints(discard)
 		prepare()
 		c.mu.Lock()
 		if c.bpVersion == version {

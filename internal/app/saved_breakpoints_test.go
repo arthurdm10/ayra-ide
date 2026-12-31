@@ -196,7 +196,7 @@ func TestPlaceBreakpoints(t *testing.T) {
 	}
 }
 
-// The editor's text can differ from the file at the next start.
+// Closing loses the editor's text, so the lines are saved as the file has them.
 func TestSavedBreakpointsOfUnsavedText(t *testing.T) {
 	session := newSessionPath(t)
 	root := sourceFolder(t, map[string]string{"main.s": numberedLines(4, "\n") + "    ret\n    ret\n"})
@@ -212,8 +212,8 @@ func TestSavedBreakpointsOfUnsavedText(t *testing.T) {
 
 	next := sessionController(t, session)
 	openFolderAndWait(t, next, root)
-	assert.Equal(t, map[string]map[int]BreakpointOptions{"main.s": {3: {}}}, allBreakpoints(next))
-	assert.Contains(t, logText(next), "main.s: dropped breakpoints at line 1, 8:")
+	assert.Equal(t, map[string]map[int]BreakpointOptions{"main.s": {3: {}, 5: {}}}, allBreakpoints(next))
+	assert.NotContains(t, logText(next), "dropped")
 }
 
 // An edit that keeps the number of lines does not touch the breakpoints, but the
