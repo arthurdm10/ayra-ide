@@ -647,7 +647,8 @@ func (b *cfgBuilder) coldPart(fn, r ELFRange, section int32) bool {
 // cases reads the n entries of size bytes at table and returns the instructions
 // they name, each once, in listing order; nil when one is not a case of fn, the
 // function holding the jump. No case leads to an instruction of after, which
-// follow the check of the index.
+// follow the check of the index. In an object file a case in fn's .cold part is
+// not among them: it is noted in coldExits.
 func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n, size int) []int {
 	// A bound may be wider than the table when the compiler knew more about the
 	// index. The entries past its end are then those of the function's next table.
@@ -661,7 +662,16 @@ func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n
 		return nil
 	}
 	var out []int
+	var cold string
 	for _, addr := range addrs {
+		// The .cold part has a section of its own there, which the listing may
+		// not hold.
+		if b.info.Type == "REL" && addr >= 1<<objectOffsetBits {
+			if cold, ok = b.objectColdPart(b.d.Header(section), fn, addr); !ok {
+				return nil
+			}
+			continue
+		}
 		i, ok := b.at(addr, section)
 		if !ok || b.d.Insns[i].Section != section || b.inPLT(addr) || slices.ContainsFunc(after, func(s swStep) bool { return s.insn == i }) {
 			return nil
@@ -671,12 +681,16 @@ func (b *cfgBuilder) cases(jmp int, fn ELFRange, after []swStep, table uint64, n
 		}
 		out = append(out, i)
 	}
+	if cold != "" {
+		b.coldExits[jmp] = "continues in " + cold
+	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
 // tableEntries returns the addresses the n entries of size bytes at table stand
-// for, to be looked up in the code section.
+// for, to be looked up in the code section; see relocatedTable for an object
+// file.
 func (b *cfgBuilder) tableEntries(section int32, table uint64, n, size int) ([]uint64, bool) {
 	if b.info.Type == "REL" {
 		return b.relocatedTable(b.d.Header(section), table, n, size)

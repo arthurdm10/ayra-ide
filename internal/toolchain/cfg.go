@@ -191,7 +191,10 @@ type cfgBuilder struct {
 	main int // instruction index of the inferred main, or -1
 	// switches remembers what each indirect jump's table holds; file is the
 	// listed file, opened to read one.
-	switches    map[int][]int
+	switches map[int][]int
+	// coldExits says, for such a jump in an object file, where its cases in the
+	// function's .cold part lead: in another section, they get no edge.
+	coldExits   map[int]string
 	relocations map[int32]relocation // by section, of an object file
 	scanned     *swScan              // of the function a table was last read for
 	file        *elf.File
@@ -443,8 +446,10 @@ type cfgPass struct {
 	local bool
 	// split is set when a jump lands inside a walked block, or an edge changes
 	// what a walked block starts with: the pass is then repeated.
-	split   bool
-	unknown bool // some indirect jump goes nobody knows where
+	split bool
+	// unknown is set when some indirect jump goes nobody knows where, or to code
+	// that may come back unseen: a .cold part in another section.
+	unknown bool
 	tables  bool // some indirect jump was read from its switch table
 	partial bool
 }
@@ -768,6 +773,8 @@ func (p *cfgPass) walk(n int) error {
 				exit = p.jump(n, i, EdgeJump)
 			} else if cases := p.switchTargets(i); cases != nil {
 				p.tables = true
+				exit = p.coldExits[i]
+				p.unknown = p.unknown || exit != ""
 				for _, c := range cases {
 					why := p.leaves(c)
 					if why == "" {
@@ -897,8 +904,8 @@ func (b *cfgBuilder) build(entry int) (*CFG, map[int]int, error) {
 				return nil, nil, err
 			}
 		}
-		// An unresolved jump may reach any block, and a partial graph lacks
-		// edges.
+		// An unresolved jump, or unseen code, may reach any block, and a
+		// partial graph lacks edges.
 		if !local && (p.unknown || p.partial) {
 			local = true
 			clear(in)
@@ -1014,7 +1021,7 @@ func (b *cfgBuilder) graphFor(insn int) (*CFG, error) {
 // lists. It returns ErrCFGUnsupported for other machines than x86, an error for
 // an index out of range, and ctx's error when cancelled.
 func ControlFlow(ctx context.Context, d *Disassembly, info *ELFInfo, insn int) (*CFG, error) {
-	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}, relocations: map[int32]relocation{}}
+	b := &cfgBuilder{ctx: ctx, d: d, info: info, mode: 64, main: -1, switches: map[int][]int{}, coldExits: map[int]string{}, relocations: map[int32]relocation{}}
 	defer b.close()
 	switch info.Machine {
 	case "EM_X86_64":
