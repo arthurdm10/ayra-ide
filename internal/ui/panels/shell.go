@@ -200,8 +200,9 @@ type Shell struct {
 	traceLine     int // 1-based
 	traceErr      string
 
-	// Watchpoints inspector controls
+	// Watch tab: the watched values, then the watchpoints, in one list
 	watchList       widget.List
+	values          valuePanel
 	watchExprInput  widget.Editor
 	watchWidth      int
 	watchKind       debug.WatchKind
@@ -452,6 +453,7 @@ func NewShell(ctrl *app.Controller, fonts *uitheme.FontRegistry) *Shell {
 	s.traceSkip.SingleLine = true
 	s.traceSkip.Submit = true
 	s.traceSkip.Filter = "0123456789"
+	s.values.init()
 	s.watchExprInput.SingleLine = true
 	s.watchExprInput.Submit = true
 	s.memWriteAddr.SingleLine = true
@@ -1020,6 +1022,9 @@ func (s *Shell) handleShortcuts(gtx layout.Context, snap app.StateSnapshot) bool
 				s.simdEditReg = ""
 				s.simdEditLane = -1
 				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
+			case s.values.editing.Expr != "" && s.values.focused(gtx):
+				s.values.stopEditing()
+				gtx.Execute(key.FocusCmd{Tag: &s.subFocus})
 			case gtx.Focused(&s.consoleInput):
 				gtx.Execute(key.FocusCmd{Tag: s.panelTag(panelEditor)})
 			case s.disasmFront && s.lastPanel == panelEditor && s.cfg.active:
@@ -1375,6 +1380,7 @@ func (s *Shell) dispatch(gtx layout.Context, id app.CommandID, snap app.StateSna
 		return false
 	case app.CmdFocusWatchpoints:
 		s.activeInspectorTab = inspectorTabWatch
+		s.watchList.ScrollTo(watchpointFormRow(snap))
 		s.focusPanel(gtx, panelInspector)
 		return false
 	case app.CmdFocusHistory:

@@ -168,7 +168,7 @@ func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) 
 										case inspectorTabSIMD:
 											return s.layoutSIMD(gtx, snap)
 										case inspectorTabWatch:
-											return s.layoutWatchpoints(gtx, snap)
+											return s.layoutWatchTab(gtx, snap)
 										case inspectorTabVMMap:
 											return s.layoutVMMap(gtx, dbg.VMMap, snap.ZebraRows)
 										case inspectorTabHistory:
@@ -308,7 +308,7 @@ func (s *Shell) lowerHasFocus(gtx layout.Context) bool {
 			return true
 		}
 	}
-	if anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
+	if s.values.focused(gtx) || anyFocused(gtx, s.stack.clicks) || anyFocused(gtx, s.stack.guards) || anyFocused(gtx, s.watchRemoveBtns) || anyFocused(gtx, s.historyRows) {
 		return true
 	}
 	for _, lanes := range s.simdLaneBtns {

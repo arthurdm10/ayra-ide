@@ -102,6 +102,8 @@ type StateSnapshot struct {
 	MemoryASCII       bool               // show ASCII column
 	MemoryError       string             // non-empty when MemoryExpr failed to resolve
 	MemoryPending     bool               // a read newer than MemoryRegion / MemoryError is in flight
+	Values            []ValueEntry       // the watched values, always of the live stop and never of HistoryCursor. Immutable.
+	ValuesPending     bool               // a read newer than Values is in flight
 	StopSeq           uint64             // +1 on every stop that is not a "refresh"
 	// BinaryDebug reports that the debug session, starting or live, runs an
 	// opened binary, named BinaryName.
@@ -286,6 +288,11 @@ type Controller struct {
 	memSeq         uint64
 	memDone        uint64 // memSeq of the last committed read
 	memLen         int
+	values         []ValueEntry                    // replaced, never modified, so snapshots share it
+	valueSeen      map[workspace.SavedValue]string // texts last read while stopped
+	valuePrev      map[workspace.SavedValue]string // valueSeen as the current stop began
+	valueSeq       uint64
+	valueDone      uint64 // valueSeq of the last committed read
 	stopSeq        uint64
 	resumeErr      string
 	debugStdin     string // see SetDebugStdin
@@ -660,6 +667,8 @@ func (c *Controller) Snapshot() StateSnapshot {
 		MemoryASCII:        c.memASCII,
 		MemoryError:        c.memErr,
 		MemoryPending:      c.debugState == DebugStopped && c.memDone != c.memSeq,
+		Values:             c.values,
+		ValuesPending:      c.debugState == DebugStopped && len(c.values) > 0 && c.valueDone != c.valueSeq,
 		StopSeq:            c.stopSeq,
 		ResumeError:        c.resumeErr,
 		Busy:               c.busy,

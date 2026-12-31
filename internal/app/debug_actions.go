@@ -561,6 +561,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			if snap.StopReason != "refresh" {
 				c.stopSeq++
 				c.memPrev = c.memSeen
+				c.valuePrev = c.valueSeen
 				entry := makeHistoryEntry(docID, snap)
 				entry.Line = c.activeLine
 				c.history.push(entry)
@@ -656,6 +657,7 @@ func (c *Controller) consumeDebugEvents(gen uint64, events <-chan debug.Event, b
 			c.memSeq++
 			seq := c.memSeq
 			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 
@@ -719,6 +721,7 @@ func (c *Controller) endDebugLocked(br *toolchain.BuildResult, cs *consoleSessio
 	c.syscallCatch = false
 	c.lastSyscall = nil
 	c.clearMemoryLocked()
+	c.clearValuesLocked()
 	c.memErr = ""
 	c.memSeq++
 	if c.debugBuild != br {
@@ -807,6 +810,7 @@ func (c *Controller) StepOutDebug() {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -858,6 +862,7 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -888,6 +893,7 @@ func (c *Controller) RunToAddress(addr uint64) {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -1082,6 +1088,7 @@ func (c *Controller) runExecHelper(call func(debug.Engine) error) {
 			// raced in must win.
 			if c.debugState == DebugRunning {
 				c.debugState = DebugStopped
+				c.refreshValuesLocked()
 			}
 		}
 		c.appendLogLocked("[debug] " + err.Error())
@@ -1281,6 +1288,7 @@ func (c *Controller) stopDebugLocked() (wasDebugging bool, dbg debug.Engine, br 
 	c.syscallCatch = false
 	c.lastSyscall = nil
 	c.clearMemoryLocked()
+	c.clearValuesLocked()
 	c.memErr = ""
 	c.memSeq++
 	c.debugBuild = nil

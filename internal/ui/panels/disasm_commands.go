@@ -113,7 +113,7 @@ func (s *Shell) copyInspector(gtx layout.Context, snap app.StateSnapshot) {
 	case inspectorTabSIMD:
 		s.copyText(gtx, "SIMD registers", app.FormatSIMDText(snap.Debug.SIMD, snap.Debug.FPControl, snap.SIMDFormat))
 	case inspectorTabWatch:
-		s.copyText(gtx, "watchpoints", app.FormatWatchpointsText(snap.Watchpoints))
+		s.copyText(gtx, "watched values and watchpoints", app.FormatValuesText(snap.Values)+app.FormatWatchpointsText(snap.Watchpoints))
 	case inspectorTabVMMap:
 		s.copyText(gtx, "virtual memory map", app.FormatVMMapText(snap.Debug.VMMap))
 	case inspectorTabHistory:

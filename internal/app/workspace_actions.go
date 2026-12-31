@@ -948,6 +948,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	c.bpPath, c.bpSavedVersion = saved.path, c.bpVersion
 	c.builtLines = nil
 	c.closedTexts = saved.texts
+	c.values = saved.values
 	c.trace = TraceState{}
 	c.listing = nil
 	c.diags = nil

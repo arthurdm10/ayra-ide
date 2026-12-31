@@ -78,6 +78,8 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 		return StateSnapshot{}
 	}
 
+	require.NoError(t, ctrl.SetValue(workspace.SavedValue{}, workspace.SavedValue{Expr: "$r12", Type: ValueUnsigned}))
+	require.NoError(t, ctrl.SetValue(workspace.SavedValue{}, workspace.SavedValue{Expr: "counter", Type: ValueArray, Count: 1, Size: 8}))
 	ctrl.UpdateTabContent(activeTab(ctrl), rrProgram)
 	ctrl.RecordAndReplay(rrProgram, activeTab(ctrl))
 	wait("the recording", func(s StateSnapshot) bool { return s.ProgramRunning })
@@ -107,6 +109,10 @@ func TestRRRecordAndReplayEndToEnd(t *testing.T) {
 	i := slices.IndexFunc(snap.Debug.Registers, func(r debug.RegisterEntry) bool { return strings.EqualFold(r.Name, "r12") })
 	require.GreaterOrEqual(t, i, 0, "r12 is not the length of the line typed while recording: %+v", snap.Debug.Registers)
 	require.Equal(t, uint64(4), snap.Debug.Registers[i].Value, "r12 is not the length of the line typed while recording: %+v", snap.Debug.Registers)
+
+	values := wait("the watched values", func(s StateSnapshot) bool { return !s.ValuesPending }).Values
+	assert.Equal(t, "4", values[0].Text, "%+v", values)
+	assert.Regexp(t, `^\[\d+\]$`, values[1].Text, "%+v", values)
 
 	for range 2 {
 		snap = stop(ctrl.StepDebug, "continue")

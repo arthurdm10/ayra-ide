@@ -104,6 +104,7 @@ func (c *Controller) launchThroughStepLocked(gen uint64, call func(debug.Engine)
 			c.resumeErr = err.Error()
 			if c.debugState == DebugRunning {
 				c.debugState = DebugStopped
+				c.refreshValuesLocked()
 			}
 		}
 		c.appendLogLocked("[debug] " + err.Error())
