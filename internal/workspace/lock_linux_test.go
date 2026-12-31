@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,5 +24,20 @@ func TestLockFolderStates(t *testing.T) {
 	unlock()
 	unlock, ok = LockFolderStates(second)
 	assert.True(t, ok)
+	unlock()
+}
+
+// Waiting helps only against another window: NFS, for one, locks no directory.
+func TestLockFolderStatesDoesNotWaitWhereLockingFails(t *testing.T) {
+	calls := 0
+	flock = func(int, int) error {
+		calls++
+		return syscall.ENOLCK
+	}
+	t.Cleanup(func() { flock = syscall.Flock })
+
+	unlock, ok := LockFolderStates(FolderStatePath(filepath.Join(t.TempDir(), "session.json"), "/a"))
+	assert.False(t, ok)
+	assert.Equal(t, 1, calls)
 	unlock()
 }
