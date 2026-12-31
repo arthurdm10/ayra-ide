@@ -107,10 +107,12 @@ func (c *Controller) setBreakpointLocked(id string, line1 int, opts BreakpointOp
 	set[line1] = opts
 }
 
-// syncBreakpointsLocked sends the breakpoint set to a live debug session.
+// syncBreakpointsLocked sends the breakpoint set, which has changed, to a live
+// debug session and to the state file of the folder.
 // debugBuild is set exactly while a launched session lives, including the
 // DebugStarting stretch before its first event.
 func (c *Controller) syncBreakpointsLocked() {
+	c.saveBreakpointsSoonLocked()
 	if !c.closed && c.debugBuild != nil {
 		gen := c.debugGen
 		c.bpWant++ // before a resume can look, so it waits for this set

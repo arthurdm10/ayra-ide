@@ -236,6 +236,9 @@ func (c *Controller) linesReopenedLocked(doc workspace.Document) {
 // the table that finds the lines the session was built from. Breakpoints that an
 // earlier edit removed come back when new is the text they were removed from.
 func (c *Controller) moveLinesLocked(id, old, new string, edits lineEdits) {
+	if len(c.breakpoints[id]) > 0 && old != new {
+		c.saveBreakpointsSoonLocked() // also when only the text of a line changed
+	}
 	back := c.takeRemovedLocked(id, old, new)
 	if len(back) > 0 {
 		defer func() {

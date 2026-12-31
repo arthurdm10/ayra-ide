@@ -8,6 +8,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,7 +127,7 @@ func (c *Controller) CloseFolder() {
 }
 
 func (c *Controller) closeFolder(force bool) {
-	c.mu.Lock()
+	c.lockForSwap(func() {})
 	name := c.ws.Name()
 	if c.closed || name == "" {
 		c.mu.Unlock()
@@ -142,7 +143,7 @@ func (c *Controller) closeFolder(force bool) {
 	mgr := workspace.NewManager()
 	mgr.NewScratch(defaultScratchTitle(asm), toolchain.DefaultSource(asm))
 	wasDebugging, dbg, br := c.stopDebugLocked()
-	c.swapWorkspaceLocked(mgr, workspace.FolderScan{}, nil, nil)
+	c.swapWorkspaceLocked(mgr, workspace.FolderScan{}, nil, nil, savedBreakpoints{})
 	c.mu.Unlock()
 
 	if wasDebugging && dbg != nil {
@@ -276,7 +277,8 @@ func (c *Controller) RestoreSession() {
 
 		diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 		wsName := mgr.Name()
-		c.mu.Lock()
+		var saved savedBreakpoints
+		c.lockForSwap(func() { saved = c.readBreakpoints(scan.Root, mgr) })
 		if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 			c.mu.Unlock()
 			return
@@ -288,7 +290,7 @@ func (c *Controller) RestoreSession() {
 			return
 		}
 		wasDebugging, dbg, br := c.stopDebugLocked()
-		c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths)
+		c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths, saved)
 		c.mu.Unlock()
 
 		if wasDebugging && dbg != nil {
@@ -300,7 +302,7 @@ func (c *Controller) RestoreSession() {
 
 		logLines := make([]string, 0, 1+len(warnings))
 		logLines = append(logLines, fmt.Sprintf("[workspace] restored %s", wsName))
-		for _, w := range warnings {
+		for _, w := range slices.Concat(warnings, saved.warnings) {
 			logLines = append(logLines, "[workspace] "+w)
 		}
 		c.AppendLog(logLines...)
@@ -619,6 +621,7 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 	if set, ok := c.breakpoints[oldID]; ok {
 		delete(c.breakpoints, oldID)
 		c.breakpoints[newID] = set
+		c.saveBreakpointsSoonLocked()
 	}
 	if removed, ok := c.removedBPs[oldID]; ok {
 		delete(c.removedBPs, oldID)
@@ -928,8 +931,9 @@ func (c *Controller) Folds(id string) []workspace.Fold {
 }
 
 // swapWorkspaceLocked replaces the open workspace and clears state tied to
-// the previous folder's document IDs.
-func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string) {
+// the previous folder's document IDs. saved has the breakpoints of the new folder;
+// lock with lockForSwap, or changes to those of the old one are lost.
+func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.FolderScan, files map[string]string, paths []string, saved savedBreakpoints) {
 	oldRoot := c.ws.Root()
 	c.ws = mgr
 	c.wsSeq++
@@ -940,8 +944,10 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	clear(c.scratchLibc)
 	clear(c.removedBPs)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
+	maps.Copy(c.breakpoints, saved.lines)
+	c.bpPath, c.bpSavedVersion = saved.path, c.bpVersion
 	c.builtLines = nil
-	clear(c.closedTexts)
+	c.closedTexts = saved.texts
 	c.trace = TraceState{}
 	c.listing = nil
 	c.diags = nil
@@ -988,7 +994,8 @@ func (c *Controller) loadFolderAsync(gen uint64, p pendingAction, curAsm toolcha
 
 	diskFiles, diskPaths := collectDiskAsmFiles(scan.Root, scan.Tree)
 	wsName := mgr.Name()
-	c.mu.Lock()
+	var saved savedBreakpoints
+	c.lockForSwap(func() { saved = c.readBreakpoints(scan.Root, mgr) })
 	if c.closed || c.wsGen != gen || c.baseCtx.Err() != nil {
 		c.mu.Unlock()
 		return
@@ -999,7 +1006,7 @@ func (c *Controller) loadFolderAsync(gen uint64, p pendingAction, curAsm toolcha
 		return
 	}
 	wasDebugging, dbg, br := c.stopDebugLocked()
-	c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths)
+	c.swapWorkspaceLocked(mgr, scan, diskFiles, diskPaths, saved)
 	c.mu.Unlock()
 
 	if wasDebugging && dbg != nil {
@@ -1013,7 +1020,7 @@ func (c *Controller) loadFolderAsync(gen uint64, p pendingAction, curAsm toolcha
 
 	logLines := make([]string, 0, 1+len(warnings))
 	logLines = append(logLines, fmt.Sprintf("[workspace] opened %s", wsName))
-	for _, w := range warnings {
+	for _, w := range slices.Concat(warnings, saved.warnings) {
 		logLines = append(logLines, "[workspace] "+w)
 	}
 	c.AppendLog(logLines...)
