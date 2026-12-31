@@ -25,7 +25,8 @@ type Mistake struct {
 // BeginnerMistakes reports beginner mistakes in docID in line order: falling past
 // the last instruction of the text section without an exit or unconditional
 // transfer, reading rcx or r11 (any width) after syscall before overwriting it,
-// and int 0x80 in 64-bit code.
+// int 0x80 in 64-bit code, and loading more bytes from a label than the single
+// data item there has.
 //
 // The second is reported at the read, and follows jumps to labels of docID,
 // both ways of a conditional one, and the code past labels, for as long as the
@@ -66,6 +67,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		syscallLine        int // of the last syscall, and its node
 		syscallNode        int
 		flow               = newFlowGraph(rules, att, strings.Count(src, "\n")+1)
+		data               = newDataLabels(rules)
 	)
 	hints := make(map[int]SyscallHint)
 	for _, h := range AnalyzeSyscalls(src, flavor, assembler) {
@@ -100,6 +102,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		// Nothing is followed from one section to another.
 		if secName, _, ok := parseSectionDirective(st.code); ok {
 			activeSection = strings.ToLower(secName)
+			data.enter(secName)
 			flow.opaque()
 			continue
 		}
@@ -109,6 +112,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		rest := codeTrim
 		if after, hadLabel := stripLeadingLabels(rest); hadLabel {
 			flow.label(rest[:len(rest)-len(after)], inText && unsureDepth == 0)
+			data.label(rest[:len(rest)-len(after)], unsureDepth == 0)
 			rest = strings.TrimSpace(after)
 			if rest == "" {
 				continue
@@ -128,6 +132,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 			if inText {
 				lastTextWasNonInsn = true
 			}
+			data.other()
 			flow.opaque()
 			unclearLine = ln.num
 			continue
@@ -143,6 +148,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 
 		// Other directives (.global, .intel_syntax, .align, data pseudo-ops).
 		if strings.HasPrefix(word, ".") || strings.HasPrefix(word, "%") {
+			data.directive(word, rest, unsureDepth == 0)
 			switch name := word[1:]; {
 			case strings.HasPrefix(name, "if"), name == "rept", name == "rep", name == "irp", name == "irpc":
 				unsureDepth++
@@ -160,6 +166,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		tokens := tokenize(rules, rest)
 		if len(tokens) == 0 || tokens[0].Start != 0 || (tokens[0].Kind != TokenMnemonic && tokens[0].Kind != TokenUnusualMnemonic) {
 			// Unknown leading word (e.g. a macro invocation): treat conservatively.
+			data.directive(word, rest, unsureDepth == 0)
 			if inText && word != "" {
 				lastTextWasNonInsn = true
 			}
@@ -168,6 +175,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 			continue
 		}
 
+		data.other()
 		runes := []rune(rest)
 		mnem := strings.ToLower(string(runes[tokens[0].Start:tokens[0].End]))
 		// rest is the end of the statement, spaces aside.
@@ -182,7 +190,7 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 			continue
 		}
 
-		node := flowNode{line: int32(lineNum), col: int32(col)}
+		node := flowNode{line: int32(lineNum), col: int32(col), unsure: unsureDepth > 0}
 		// Handle repeat prefixes (implicitly read rcx).
 		insnRest := strings.TrimSpace(rest[len(mnem):])
 		if isRepPrefix(mnem) {
@@ -250,6 +258,8 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 	if sawTextInsn && !lastTextWasNonInsn && !isUnconditionalTerminator(lastTextMnem) {
 		out = append(out, Mistake{Line: lastTextLine, Col: lastTextCol, Message: pastEndMistakeMsg})
 	}
+
+	out = append(out, idx.wideLoads(data, flow.nodes, att)...)
 
 	slices.SortFunc(out, compareMistakes)
 	return slices.Clip(out)
