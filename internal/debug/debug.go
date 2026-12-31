@@ -229,6 +229,17 @@ type SyscallEvent struct {
 	Errno  string    // Linux errno name when Phase == "return" and RetVal < 0
 }
 
+// SyscallCall is the system call the program makes next, or, at a syscall-entry
+// stop, the one it just made. It holds what the call takes without saying what
+// that means: lang.DescribeSyscall does. Treat it as read-only.
+type SyscallCall struct {
+	Number int
+	Args   [6]uint64 // rdi, rsi, rdx, r10, r8, r9
+	// Mem holds the first bytes at each argument that is a mapped address, up to
+	// 64 and fewer where the readable memory ends. It is nil for the others.
+	Mem [6][]byte
+}
+
 // CrashInfo explains a fatal signal stop using $_siginfo, /proc/<pid>/maps,
 // and the faulting disassembled instruction. A replay session must not read
 // $_siginfo (that disables reverse execution), so it derives Code and FaultAddr
@@ -322,6 +333,11 @@ type Snapshot struct {
 	LoadBias      uint64
 	LoadBiasKnown bool
 	ABI           ABIReport // System V ABI findings observed at this stop
+	// SyscallCall is set when the current instruction is `syscall`, with or
+	// without a catchpoint, and on syscall-entry stops. It is nil on
+	// syscall-return stops, and for calls through int 0x80, whose arguments are
+	// in other registers.
+	SyscallCall *SyscallCall
 	// Breakpoint is the source breakpoint the debugger named for this stop, as
 	// it was set; nil when it named none. Where several share an address only
 	// one is named. Treat it as read-only.

@@ -2349,6 +2349,9 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
 		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
 	})
+	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	// Before the shorter reads of the pointers, which it then answers too.
+	snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
 	if stackBytes != nil {
 		snap.Stack = make([]StackSlot, 0, len(stackBytes)/8)
 		for off := 0; off+8 <= len(stackBytes); off += 8 {
@@ -2369,7 +2372,6 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 			r.Class, r.Chain = TelescopePointer(r.Value, maps, readMemo, s.syms.resolve)
 		}
 	}
-	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
 	snap.BreakpointAddrs = s.breakpointAddrs()
 	snap.BreakpointsHere = s.sourceBreakpointsAt(snap.RIP)
 	snap.Breakpoint = s.breakpointByNum(extractField(stoppedLine, "bkptno"))
@@ -2463,6 +2465,17 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	s.lastSnap = snap
 	return snap, nil
 }
+
+// insnBytes returns the bytes of the current instruction, or nil.
+func (snap *Snapshot) insnBytes() []byte {
+	if i := slices.IndexFunc(snap.Disasm, func(l DisasmLine) bool { return l.Address == snap.RIP }); i >= 0 {
+		return snap.Disasm[i].Bytes
+	}
+	return nil
+}
+
+// AtCall reports whether the current instruction is a call.
+func (snap *Snapshot) AtCall() bool { return isCall(snap.insnBytes()) }
 
 // startupCommands returns the MI commands that configure GDB before the
 // inferior runs. mi-async comes first so execution commands return at once

@@ -9,7 +9,11 @@ import (
 	"strconv"
 )
 
-const maxTempCallBPs = 32
+const (
+	maxTempCallBPs = 32
+	// syscallArgBytes is how much of the memory at a syscall argument a stop reads.
+	syscallArgBytes = 64
+)
 
 var linuxErrnos = map[int64]string{
 	1: "EPERM", 2: "ENOENT", 3: "ESRCH", 4: "EINTR", 5: "EIO",
@@ -115,6 +119,36 @@ func (s *gdbSession) takeLastCreatedBP() string {
 	s.lastCreatedBP = ""
 	s.recordMu.Unlock()
 	return num
+}
+
+// syscallCall returns the call for Snapshot.SyscallCall, or nil. ev is the
+// syscall event of the stop, if any, and insn the current instruction. read
+// reports false for memory that cannot be read.
+func syscallCall(ev *SyscallEvent, insn []byte, rip uint64, regs map[string]uint64, maps []ProcMap, read func(addr uint64, n int) ([]byte, bool)) *SyscallCall {
+	call := &SyscallCall{
+		Number: int(int32(regs["rax"])), // the kernel ignores the upper half
+		Args:   [6]uint64{regs["rdi"], regs["rsi"], regs["rdx"], regs["r10"], regs["r8"], regs["r9"]},
+	}
+	switch {
+	case ev == nil:
+		if !isSyscall(insn) {
+			return nil
+		}
+	case ev.Phase == "entry":
+		// rip is past the instruction, and rax no longer holds the number.
+		if made, ok := read(rip-2, 2); !ok || !isSyscall(made) {
+			return nil
+		}
+		call.Number = ev.Number
+	default:
+		return nil
+	}
+	for i, arg := range call.Args {
+		if ClassifyPointer(arg, maps) != "" {
+			call.Mem[i], _ = read(arg, syscallArgBytes)
+		}
+	}
+	return call
 }
 
 func (s *gdbSession) clearTempBPs(ctx context.Context) {

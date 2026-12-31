@@ -31,5 +31,6 @@ func TestExplainedValuesStayOutOfOutput(t *testing.T) {
 	r := &s.Debug.Registers[0]
 	r.Symbol, r.Class = "secret", "data"
 	r.Chain = []debug.TelescopeHop{{Address: 0x402000, Class: "rodata", Symbol: "secret", ASCII: "secret", Cut: true}}
+	s.Debug.SyscallCall = &debug.SyscallCall{Number: 1, Args: [6]uint64{1, 0x402000, 6}, Mem: [6][]byte{1: []byte("secret")}}
 	assert.Equal(t, want, outputs(s))
 }

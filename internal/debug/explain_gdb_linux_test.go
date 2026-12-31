@@ -66,3 +66,47 @@ nop
 	assert.Empty(t, snap.Stack, "rsp points at nothing")
 	check(snap)
 }
+
+func TestGDBSyscallArgumentsAreRead(t *testing.T) {
+	t.Parallel()
+	eng, br := gdbFixture(t, explainData+`mov eax, 1
+mov edi, 1
+lea rsi, msg[rip]
+mov edx, 11
+mov r10, 16
+syscall
+mov ebx, 0
+mov eax, 1
+int 0x80
+`)
+	ch, entry := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath, Syntax: "intel"})
+	assert.Nil(t, entry.SyscallCall)
+
+	check := func(snap Snapshot) {
+		t.Helper()
+		call := snap.SyscallCall
+		require.NotNil(t, call)
+		assert.Equal(t, 1, call.Number)
+		assert.Equal(t, uint64(11), call.Args[2])
+		require.Len(t, call.Mem[1], syscallArgBytes)
+		assert.Equal(t, "Hello, GDB\n\x00", string(call.Mem[1][:12]))
+		assert.Nil(t, call.Mem[0])
+		assert.Nil(t, call.Mem[3])
+	}
+	at := stepLines(t, eng, ch, 5)
+	assert.Nil(t, at.Syscall, "no catchpoint")
+	check(at)
+
+	require.NoError(t, eng.SetSyscallCatch(true))
+	made := stepWait(t, ch, eng.Continue)
+	require.NotNil(t, made.Syscall)
+	require.Equal(t, "entry", made.Syscall.Phase)
+	check(made)
+	back := stepWait(t, ch, eng.Continue)
+	require.Equal(t, "return", back.Syscall.Phase)
+	assert.Nil(t, back.SyscallCall)
+
+	old := stepWait(t, ch, eng.Continue)
+	require.NotNil(t, old.Syscall, "int 0x80")
+	assert.Nil(t, old.SyscallCall, "its arguments are in other registers")
+}

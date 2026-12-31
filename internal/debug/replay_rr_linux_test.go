@@ -1014,3 +1014,17 @@ func TestRRFrames(t *testing.T) {
 	noneOverwritten(t, snap.Frames)
 	require.True(t, rrDo(t, ch, func() error { return eng.RunToLocation(stop("after")) }).Frames[0].Overwritten)
 }
+
+// What a stop explains is read from the replay, not from the process that has
+// the recorded pid now.
+func TestRRReplayExplainsValues(t *testing.T) {
+	eng, spec := rrFixture(t, rrProgram, "abc\n", false)
+	ch, _ := rrStart(t, eng, spec)
+	snap := stepTo(t, ch, eng.NextInstruction, lineOf(t, rrProgram, "write"))
+	rsi, _ := regValue(snap, "RSI")
+	require.Equal(t, "msg", rsi.Symbol)
+	require.Equal(t, "data", rsi.Class)
+	require.NotNil(t, snap.SyscallCall)
+	require.Equal(t, 1, snap.SyscallCall.Number)
+	require.Equal(t, "hi\n", string(snap.SyscallCall.Mem[1][:3]))
+}
