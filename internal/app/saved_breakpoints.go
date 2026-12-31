@@ -15,12 +15,13 @@ import (
 // that several changes in a row are written once.
 const breakpointSaveDelay = time.Second
 
-// savedBreakpoints are the breakpoints to open a folder with. The zero value is
+// savedBreakpoints are the breakpoints and watched values to open a folder with. The zero value is
 // for no folder: nothing to restore, and nothing will be saved.
 type savedBreakpoints struct {
 	path     string // the folder's state file; "" when its breakpoints are not saved
 	lines    map[string]map[int]BreakpointOptions
 	texts    map[string]string // the Controller.closedTexts of the files without a tab
+	values   []ValueEntry
 	warnings []string
 }
 
@@ -47,8 +48,12 @@ func (c *Controller) readBreakpoints(root string, mgr *workspace.Manager) savedB
 	c.bpOnDisk = state
 	c.bpSaveMu.Unlock()
 	if err != nil {
-		out.warnings = []string{fmt.Sprintf("saved breakpoints were not restored: %v", err)}
+		out.warnings = []string{fmt.Sprintf("saved breakpoints and watched values were not restored: %v", err)}
 		return out
+	}
+	var dropped int
+	if out.values, dropped = loadValues(state.Values); dropped > 0 {
+		out.warnings = append(out.warnings, fmt.Sprintf("dropped %d watched values: not valid, repeated, or more than %d", dropped, MaxValues))
 	}
 	for _, rel := range slices.Sorted(maps.Keys(state.Breakpoints)) {
 		saved := state.Breakpoints[rel]
@@ -135,8 +140,9 @@ func joinLines(lines []int) string {
 	return strings.ReplaceAll(strings.Trim(fmt.Sprint(lines), "[]"), " ", ", ")
 }
 
-// saveBreakpointsSoonLocked has the breakpoints of the open folder saved a moment
-// from now. Call it after every change of them or of the text of their lines.
+// saveBreakpointsSoonLocked has the breakpoints and watched values of the open
+// folder saved a moment from now. Call it after every change of them or of the text
+// of the breakpoints' lines.
 func (c *Controller) saveBreakpointsSoonLocked() {
 	c.bpVersion++
 	if c.closed || c.bpPath == "" || c.bpSaveQueued {
@@ -155,10 +161,10 @@ func (c *Controller) saveBreakpointsSoonLocked() {
 	})
 }
 
-// saveBreakpoints writes the breakpoints of the open folder if they have changed
-// since they were last read or written, and returns the bpVersion that is on disk
-// now, or was tried. bpSaveMu makes a slow write finish before the next one, or
-// the reading of the same file, begins.
+// saveBreakpoints writes the breakpoints and watched values of the open folder,
+// which share one file, if they have changed since they were last read or written,
+// and returns the bpVersion that is on disk now, or was tried. bpSaveMu makes a slow
+// write finish before the next one, or the reading of the same file, begins.
 func (c *Controller) saveBreakpoints() uint64 {
 	c.bpSaveMu.Lock()
 	defer c.bpSaveMu.Unlock()
@@ -187,9 +193,10 @@ func (c *Controller) saveBreakpoints() uint64 {
 		}
 		sources[id] = src
 	}
+	values := c.savedValuesLocked()
 	c.mu.Unlock()
 
-	state := workspace.FolderState{Folder: root, Breakpoints: make(map[string][]workspace.SavedBreakpoint, len(sources))}
+	state := workspace.FolderState{Folder: root, Breakpoints: make(map[string][]workspace.SavedBreakpoint, len(sources)), Values: values}
 	for id, src := range sources {
 		if !src.known { // closed before the last debug start, which reads the disk too
 			var err error
@@ -211,7 +218,7 @@ func (c *Controller) saveBreakpoints() uint64 {
 	}
 	if !reflect.DeepEqual(state, c.bpOnDisk) { // most edits leave these lines alone
 		if err := workspace.SaveFolderState(path, state); err != nil {
-			c.AppendLog(fmt.Sprintf("[workspace] failed to save breakpoints: %v", err))
+			c.AppendLog(fmt.Sprintf("[workspace] failed to save breakpoints and watched values: %v", err))
 			return version
 		}
 		c.bpOnDisk = state

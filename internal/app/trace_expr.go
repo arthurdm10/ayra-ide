@@ -88,14 +88,14 @@ func parseTraceColumn(text string) (TraceColumn, error) {
 		return col, errors.New("empty column: remove the extra comma")
 	}
 	if err := debug.ValidateBreakpoint(debug.Breakpoint{Condition: text}); err != nil {
-		return col, fmt.Errorf("column %s: %s", text, strings.TrimPrefix(err.Error(), "condition: "))
+		return col, fmt.Errorf("%s: %s", text, strings.TrimPrefix(err.Error(), "condition: "))
 	}
 	if strings.Contains(text, "$") {
 		if strings.ContainsAny(text, "\"'{}") {
-			return col, fmt.Errorf("column %s: must not contain quotes or braces", text)
+			return col, fmt.Errorf("%s: must not contain quotes or braces", text)
 		}
 		if why := forbiddenIn(text); why != "" {
-			return col, fmt.Errorf("column %s: %s", text, why)
+			return col, fmt.Errorf("%s: %s", text, why)
 		}
 		col.Expr = text
 		return col, nil
@@ -134,7 +134,7 @@ func parseTraceColumn(text string) (TraceColumn, error) {
 }
 
 func unreadableColumn(text string) error {
-	return fmt.Errorf("cannot read column %s: use a register, a flag, or memory such as [rsi+rcx*8]", text)
+	return fmt.Errorf("cannot read %s: use a register, a flag, or memory such as [rsi+rcx*8]", text)
 }
 
 // traceRegister reads narrow registers out of their 64-bit parent: GDB
@@ -144,7 +144,7 @@ func traceRegister(reg lang.RegisterInfo) (string, error) {
 	case reg.Parent == "rflags":
 		return "$eflags&0xffffffff", nil // GDB cannot cast its flags type
 	case reg.Bits > 64 || strings.HasPrefix(reg.Name, "k") || reg.Name == "fs" || reg.Name == "gs":
-		return "", fmt.Errorf("%s cannot be traced: use general-purpose registers up to 64 bits", reg.Name)
+		return "", fmt.Errorf("%s cannot be read here: use general-purpose registers up to 64 bits", reg.Name)
 	case reg.High8:
 		// Unsigned: GDB 14 on Alpine shifts a negative value to 0.
 		return "(unsigned long)$" + reg.Parent + ">>8&0xff", nil

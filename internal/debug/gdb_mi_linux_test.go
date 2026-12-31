@@ -3312,6 +3312,38 @@ _start:
 	}
 }
 
+// The addresses of strings and arrays that internal/app compiles for the watched
+// values, and the expressions with $ that a user may write for them.
+func TestGDBWatchedValueExpressions(t *testing.T) {
+	t.Parallel()
+	eng, _, _ := startAsm(t, "nop\nnop\n.data\nmsg: .asciz \"Hello\"\n.balign 8\nptr: .quad msg\n.text")
+	base, err := eng.EvalAddress("(long)&msg")
+	require.NoError(t, err)
+	text, err := eng.ReadMemoryRange(base, 6)
+	require.NoError(t, err)
+	assert.Equal(t, "Hello\x00", string(text.Data))
+	for expr, want := range map[string]uint64{
+		"((long)&msg)":     base,
+		"((long)&msg+2)":   base + 2,
+		"(2+(long)&msg)":   base + 2,
+		"((long)$rsp&0xf)": 0,
+	} {
+		got, err := eng.EvalAddress(expr)
+		if assert.NoError(t, err, expr) {
+			assert.Equal(t, want, got, expr)
+		}
+	}
+	const raw = "*(char**)((long)$rsp*0+(long)&ptr)"
+	require.NoError(t, eng.CheckExpr(raw))
+	got, err := eng.EvalAddress(raw)
+	require.NoError(t, err)
+	assert.Equal(t, base, got)
+	assert.ErrorIs(t, eng.CheckExpr("((long(*)())&_start)($rax)"), ErrMayCall)
+
+	_, err = eng.EvalAddress("*(unsigned long*)((long)0x10)")
+	assert.ErrorContains(t, err, "annot access memory")
+}
+
 func TestGDBEngineTraceRemovedWhileRunning(t *testing.T) {
 	const src = `.intel_syntax noprefix
 .text

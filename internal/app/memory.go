@@ -356,6 +356,7 @@ func (c *Controller) WriteMemoryBytes(addr uint64, data []byte) {
 			c.memSeq++
 			seq := c.memSeq
 			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog(fmt.Sprintf("[debug] wrote %d byte(s) at 0x%x", len(payload), addr))
@@ -405,6 +406,7 @@ func (c *Controller) WriteMemoryExpr(addrExpr, hexStr string) {
 			c.memSeq++
 			seq := c.memSeq
 			c.wg.Go(func() { c.refreshMemory(gen, seq) })
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog(fmt.Sprintf("[debug] wrote %d byte(s) at 0x%x", len(data), addr))

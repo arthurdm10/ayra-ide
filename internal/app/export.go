@@ -217,6 +217,23 @@ func FormatWatchpointsText(wps []debug.Watchpoint) string {
 	return b.String()
 }
 
+// FormatValuesText renders the watched values as plain text.
+func FormatValuesText(values []ValueEntry) string {
+	var b strings.Builder
+	for _, e := range values {
+		mark := " "
+		if e.Changed {
+			mark = "*"
+		}
+		text := e.Text
+		if e.Err != "" {
+			text = "error: " + e.Err
+		}
+		fmt.Fprintf(&b, "%s %s [%s] %s\n", mark, e.Expr, e.Kind, text)
+	}
+	return b.String()
+}
+
 // FormatStackText renders the $rsp-anchored stack slots with optional ELF symbols,
 // at most debug.StackPreviewSlots of them.
 func FormatStackText(snap debug.Snapshot) string {
