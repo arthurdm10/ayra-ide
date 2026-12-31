@@ -19,7 +19,7 @@ func (s *Shell) dispatchDisasm(gtx layout.Context, id app.CommandID, snap app.St
 		}
 		s.needs(id, "a source tab")
 	case app.CmdEditBreakpoint, app.CmdToggleBreakpointEnabled, app.CmdRunThroughLine, app.CmdTraceLine, app.CmdReplace,
-		app.CmdRenameSymbol, app.CmdUndoRename, app.CmdFormatDocument, app.CmdGotoDefinition, app.CmdFindReferences, app.CmdExplain,
+		app.CmdRenameSymbol, app.CmdUndoRename, app.CmdFormatDocument, app.CmdToggleComment, app.CmdGotoDefinition, app.CmdFindReferences, app.CmdExplain,
 		app.CmdFold, app.CmdUnfold, app.CmdFoldFunctions, app.CmdFoldOthers, app.CmdUnfoldAll, app.CmdToggleFocusMode:
 		s.needs(id, "a source tab")
 	case app.CmdToggleBreakpoint, app.CmdRunToCursor, app.CmdSetNextInstruction:

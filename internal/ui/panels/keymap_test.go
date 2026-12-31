@@ -31,6 +31,7 @@ func TestParseKey(t *testing.T) {
 		{"F9", "F9", 0, false},
 		{"Ctrl+,", ",", key.ModCtrl, false},
 		{"Ctrl+`", "`", key.ModCtrl, false},
+		{"Ctrl+/", "/", key.ModCtrl, false},
 		{"Ctrl+Alt+S", "S", key.ModCtrl | key.ModAlt, false},
 		{"Ctrl+Enter", key.NameReturn, key.ModCtrl, false},
 		{"Ctrl+", "", 0, true},
@@ -64,7 +65,7 @@ func TestCommandKeymapAliasesEnterToReturn(t *testing.T) {
 
 func TestChordOfInvertsParseKey(t *testing.T) {
 	for _, chord := range []string{
-		"Ctrl+Shift+F5", "Shift+Alt+F", "Ctrl++", "Ctrl+Enter", "Ctrl+Tab", "Alt+Space", "Alt+Left", "Alt+Right",
+		"Ctrl+Shift+F5", "Shift+Alt+F", "Ctrl++", "Ctrl+/", "Ctrl+Enter", "Ctrl+Tab", "Alt+Space", "Alt+Left", "Alt+Right",
 		"Alt+Up", "Alt+Down", "Alt+Home", "Alt+End", "Ctrl+PageUp", "Ctrl+PageDown", "Alt+Backspace", "Ctrl+Alt+Delete",
 	} {
 		canon, err := app.ValidateChord(chord)

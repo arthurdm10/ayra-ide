@@ -19,6 +19,7 @@ func TestValidateChord(t *testing.T) {
 		"Ctrl++":          "Ctrl++",
 		"Ctrl+Shift++":    "Ctrl+Shift++",
 		"Ctrl+`":          "Ctrl+`",
+		"ctrl+/":          "Ctrl+/",
 		"ctrl+pageup":     "Ctrl+PageUp",
 		"Alt+Left":        "Alt+Left",
 		"Alt+Backspace":   "Alt+Backspace",
