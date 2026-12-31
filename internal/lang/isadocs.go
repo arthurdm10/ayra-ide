@@ -11,6 +11,7 @@ type LiveRegister struct {
 	Value     uint64
 	PrevValue uint64
 	Changed   bool
+	PointsAt  string // what the whole register points at, "" for a plain number
 }
 
 // HoverDoc is the structured, UI-agnostic tooltip content for a hovered editor position.
@@ -291,6 +292,9 @@ func hoverRegister(word string, liveRegs map[string]LiveRegister) (HoverDoc, boo
 				hexWidth := max(bits/4, 2)
 				signed := signExtend(val, bits)
 				doc.LiveValue = fmt.Sprintf("0x%0*x (%d, unsigned %d)", hexWidth, val, signed, val)
+				if lr.PointsAt != "" && info.Name == info.Parent {
+					doc.LiveValue += " " + lr.PointsAt
+				}
 			}
 		}
 	}

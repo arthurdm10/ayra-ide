@@ -44,6 +44,7 @@ func (s *Shell) handleHoverEvent(ev gvcode.HoverEvent, snap app.StateSnapshot) {
 				Value:     r.Value,
 				PrevValue: r.PrevValue,
 				Changed:   r.Changed,
+				PointsAt:  r.PointerText(),
 			}
 		}
 	}
