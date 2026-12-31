@@ -385,21 +385,30 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 	})
 }
 
-func (s *Shell) layoutSigHelpOverlay(gtx layout.Context) {
+// layoutSigHelpOverlay draws the signature hint clear of the caret's line, above
+// it or, without room there, below it. It runs right after Editor.Layout and
+// returns where it drew, in the editor's coordinates. That is empty without a
+// hint, and while the caret's line is scrolled out of view.
+func (s *Shell) layoutSigHelpOverlay(gtx layout.Context) image.Rectangle {
 	if !s.sigHelpActive || s.hoverActive {
-		return
+		return image.Rectangle{}
 	}
 	p := s.th.Palette
 	sh := s.sigHelp
-	cf := s.editor.CaretCoords()
-	pos := image.Pt(int(cf.X), int(cf.Y))
-	if pos.Y > gtx.Dp(unit.Dp(36)) {
-		pos.Y -= gtx.Dp(unit.Dp(32))
-	} else {
-		pos.Y += gtx.Dp(unit.Dp(22))
+	view := gtx.Constraints.Max
+	tv := s.editor.TextView()
+	caret, ascent, descent := tv.CaretInfo() // on the baseline
+	leading := max(tv.GetLineHeight().Ceil()-ascent-descent, 0)
+	lineTop := caret.Y - ascent - (leading+1)/2 // the line, as gvcode paints it
+	lineBottom := caret.Y + descent + leading/2
+	if lineBottom <= 0 || lineTop >= view.Y {
+		return image.Rectangle{}
 	}
 
-	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
+	// Recorded first, as its height decides where it goes. PaintOverlay is not
+	// used: it shifts what it is given and casts a shadow back over the line.
+	macro := op.Record(gtx.Ops)
+	dims := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Point{}
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(unit.Dp(520)))
 		return layout.Background{}.Layout(gtx,
@@ -419,7 +428,18 @@ func (s *Shell) layoutSigHelpOverlay(gtx layout.Context) {
 				})
 			},
 		)
-	})
+	}(gtx)
+	call := macro.Stop()
+
+	gap := gtx.Dp(unit.Dp(2)) // keeps the border off the line
+	pos := image.Pt(max(min(s.editor.GutterWidth()+caret.X, view.X-dims.Size.X), 0), lineTop-gap-dims.Size.Y)
+	if pos.Y < 0 {
+		pos.Y = lineBottom + gap
+	}
+	defer clip.Rect(image.Rectangle{Max: view}).Push(gtx.Ops).Pop()
+	defer op.Offset(pos).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	return image.Rectangle{Min: pos, Max: pos.Add(dims.Size)}
 }
 
 func lineColToRuneOff(src string, line1, col1 int) int {
