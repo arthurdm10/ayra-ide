@@ -376,6 +376,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceilings:** the dialog shows only "Waiting" until the command finishes, and a request that times out shows nothing of what was generated.
 - **Upgrade path:** read each command's streaming output format into `ExplainState`.
 
+## Explain reads endpoint replies by rules of thumb
+
+- **Where:** `httpChat`, `httpCutOff` and `httpText` in `internal/ai/client.go`.
+- **What was done:** a request refused with 400, 422 or 501 is sent once more without `"stream"`. The finish reasons `length` and `content_filter` mark an answer as cut off. Of a content list, the `text` parts are kept.
+- **Ceilings:** a server that refuses streaming with another status cannot be used, and every 400 is sent twice. A server with its own word for a cut answer shows it as whole. These shapes were not tested against real servers.
+- **Upgrade path:** add a setting that turns streaming off if such a server turns up, and give `httpCutOff` the reasons it sends.
+
 ## The mnemonic cross-check is a heuristic
 
 - **Where:** `internal/ai/check.go`.

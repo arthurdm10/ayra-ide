@@ -105,6 +105,55 @@ func TestCompleteErrors(t *testing.T) {
 	})
 }
 
+// A server that cannot stream may refuse the request instead of ignoring "stream".
+func TestCompleteRetriesWithoutStream(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status   int
+		always   bool // also refuses the request without "stream"
+		requests int32
+	}{
+		"400":            {400, false, 2},
+		"422":            {422, false, 2},
+		"501":            {501, false, 2},
+		"other status":   {500, false, 1},
+		"refuses anyway": {400, true, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var seen atomic.Int32
+			ep := httpEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+				seen.Add(1)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				if tc.always || strings.Contains(string(body), `"stream":true`) {
+					httpReply(tc.status, `{"error":"no streaming"}`)(w, r)
+					return
+				}
+				httpContent("hi")(w, r)
+			})
+			got, err := Complete(t.Context(), ep, "S", "U", nil)
+			assert.Equal(t, tc.requests, seen.Load())
+			if tc.requests == 2 && !tc.always {
+				require.NoError(t, err)
+				assert.Equal(t, "hi", got)
+				return
+			}
+			assert.ErrorContains(t, err, "no streaming")
+		})
+	}
+}
+
+func TestCompletePlainReplyShapes(t *testing.T) {
+	parts := `{"choices":[{"message":{"content":[{"type":"thinking","thinking":[]},{"type":"text","text":"hi"}]},"finish_reason":"stop"}]}`
+	got, err := Complete(t.Context(), httpEndpoint(t, httpReply(200, parts)), "S", "U", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "hi", got)
+
+	cut := `{"choices":[{"message":{"content":"half"},"finish_reason":"length"}]}`
+	got, err = Complete(t.Context(), httpEndpoint(t, httpReply(200, cut)), "S", "U", nil)
+	require.ErrorContains(t, err, "length limit")
+	assert.Equal(t, "half", got)
+}
+
 // A server may quote the credential back; it must not reach the dialog.
 func TestCompleteRedactsAPIKey(t *testing.T) {
 	const key = "sk-secret"

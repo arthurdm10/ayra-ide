@@ -52,34 +52,90 @@ type httpMessage struct {
 	Content string `json:"content"`
 }
 
+// httpText is the content of a reply: a string, or a list of parts of which only
+// the text counts. The thinking of a reasoning model is another kind of part.
+type httpText string
+
+// UnmarshalJSON takes either form, and null as no text.
+func (t *httpText) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = httpText(s)
+		return nil
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(b, &parts); err != nil {
+		return err
+	}
+	var text strings.Builder
+	for _, p := range parts {
+		if p.Type == "text" {
+			text.WriteString(p.Text)
+		}
+	}
+	*t = httpText(text.String())
+	return nil
+}
+
+// httpChoice is the answer in a reply: Message in a plain one, Delta in each
+// chunk of a stream.
+type httpChoice struct {
+	Message struct {
+		Content httpText `json:"content"`
+	} `json:"message"`
+	Delta struct {
+		Content httpText `json:"content"`
+	} `json:"delta"`
+	FinishReason string `json:"finish_reason"`
+}
+
+// httpCutOff is the error for an answer that the server ended before the model
+// was done, else nil. Every other reason ends a whole answer: servers have their
+// own words for "stop".
+func httpCutOff(finishReason string) error {
+	switch finishReason {
+	case "length":
+		return errors.New("the answer reached the length limit and was cut off")
+	case "content_filter":
+		return errors.New("a content filter cut the answer off")
+	}
+	return nil
+}
+
 // Complete sends one system and one user message and returns the reply text,
-// without a leading <think> block. It makes exactly one request.
+// without a leading <think> block.
 //
 // It asks for a stream of server-sent events and also takes a plain JSON reply.
-// For a stream, onText, when not nil, gets all the text so far each time it
-// grows, on this goroutine; nothing of a <think> block is passed on. A stream
-// that fails returns the text received so far together with the error.
+// A server that refuses the request with 400, 422 or 501 is asked once more
+// without the stream; no other failure makes a second request. For a stream,
+// onText, when not nil, gets all the text so far each time it grows, on this
+// goroutine; nothing of a <think> block is passed on.
 //
-// A reply with no text is ErrNoAnswer, and context errors stay matchable with
-// errors.Is. Redirects, non-2xx statuses and replies over 1 MiB fail; of a
-// stream, the text and each line are limited, not the framing around them.
-// ep.APIKey never appears in the error text.
+// A stream that fails, and an answer that the server cut off, return the text
+// received together with the error. A reply with no text is ErrNoAnswer, and
+// context errors stay matchable with errors.Is. Redirects, non-2xx statuses and
+// replies over 1 MiB fail; of a stream, the text and each line are limited, not
+// the framing around them. ep.APIKey never appears in the error text.
 func Complete(ctx context.Context, ep Endpoint, system, user string, onText func(string)) (string, error) {
-	text, err := httpChat(ctx, ep, system, user, onText)
+	text, err := httpChat(ctx, ep, system, user, true, onText)
 	if err != nil {
 		return text, httpRedactErr(err, ep.APIKey)
 	}
 	return text, nil
 }
 
-// httpChat is Complete before the key is removed from its errors.
-func httpChat(ctx context.Context, ep Endpoint, system, user string, onText func(string)) (string, error) {
+// httpChat is Complete before the key is removed from its errors. stream is
+// false for the second request.
+func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool, onText func(string)) (string, error) {
 	// temperature is left out: some hosted models reject it.
 	payload, err := json.Marshal(struct {
 		Model    string        `json:"model"`
 		Messages []httpMessage `json:"messages"`
 		Stream   bool          `json:"stream"`
-	}{Model: ep.Model, Messages: []httpMessage{{"system", system}, {"user", user}}, Stream: true})
+	}{Model: ep.Model, Messages: []httpMessage{{"system", system}, {"user", user}}, Stream: stream})
 	if err != nil {
 		return "", fmt.Errorf("encode the request: %w", err)
 	}
@@ -111,6 +167,15 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, onText func
 		return "", fmt.Errorf("read the reply: %w", err)
 	}
 	if failed {
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotImplemented:
+			// A server that cannot stream may refuse the request instead of
+			// ignoring "stream".
+			if stream {
+				_ = resp.Body.Close()
+				return httpChat(ctx, ep, system, user, false, onText)
+			}
+		}
 		return "", fmt.Errorf("%s: %s", resp.Status, httpErrorText(body, ep.APIKey))
 	}
 	if len(body) > httpReplyLimit {
@@ -118,9 +183,7 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, onText func
 	}
 
 	var reply struct {
-		Choices []struct {
-			Message httpMessage `json:"message"`
-		} `json:"choices"`
+		Choices []httpChoice `json:"choices"`
 	}
 	if err := json.Unmarshal(body, &reply); err != nil {
 		return "", fmt.Errorf("decode the reply: %w", err)
@@ -128,41 +191,60 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, onText func
 	if len(reply.Choices) == 0 {
 		return "", ErrNoAnswer
 	}
-	text := httpShown(reply.Choices[0].Message.Content)
+	text := httpShown(string(reply.Choices[0].Message.Content))
+	if err := httpCutOff(reply.Choices[0].FinishReason); err != nil {
+		return text, err
+	}
 	if text == "" {
 		return "", ErrNoAnswer
 	}
 	return text, nil
 }
 
+// httpLine ends a line at "\n" or "\r": an event stream may use either, or
+// both. Of "\r\n" it makes an empty line more, which is skipped as a blank one.
+func httpLine(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
 // httpStream reads a reply sent as server-sent events. It is complete at
-// "[DONE]" or once a chunk says why the model stopped; a stream that ends
-// without either broke off.
+// "[DONE]" or once a chunk says why the model stopped, whatever follows; a
+// stream that ends without either broke off.
 func httpStream(body io.Reader, key string, onText func(string)) (string, error) {
 	var text strings.Builder // its String does not copy
 	var shown string
-	finished := false
-	lines := bufio.NewScanner(body) // drops the "\r" of a CRLF
+	var cut error
+	finished, failing := false, false
+	lines := bufio.NewScanner(body)
 	lines.Buffer(nil, httpReplyLimit)
+	lines.Split(httpLine)
 	for lines.Scan() {
-		data, ok := strings.CutPrefix(lines.Text(), "data:")
-		if !ok {
+		// A stream may start with a byte order mark.
+		field, data, _ := strings.Cut(strings.TrimPrefix(lines.Text(), "\ufeff"), ":")
+		data = strings.TrimSpace(data)
+		if field == "event" {
+			failing = data == "error"
+		}
+		if field == "error" || field == "data" && failing {
+			// Not every server reports a failure as a chunk with an "error" key.
+			return shown, errors.New(httpErrorText([]byte(data), key))
+		}
+		if field != "data" || data == "" {
 			continue // a blank line, a comment or another field
 		}
-		data = strings.TrimSpace(data)
 		if data == "[DONE]" {
 			finished = true
 			break
 		}
-		if data == "" {
-			continue
-		}
 		var chunk struct {
-			Error   any `json:"error"`
-			Choices []struct {
-				Delta        httpMessage `json:"delta"`
-				FinishReason string      `json:"finish_reason"`
-			} `json:"choices"`
+			Error   any          `json:"error"`
+			Choices []httpChoice `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			if lines.Err() != nil {
@@ -176,8 +258,8 @@ func httpStream(body io.Reader, key string, onText func(string)) (string, error)
 		if len(chunk.Choices) == 0 {
 			continue
 		}
-		finished = finished || chunk.Choices[0].FinishReason != ""
-		text.WriteString(chunk.Choices[0].Delta.Content)
+		choice := chunk.Choices[0]
+		text.WriteString(string(choice.Delta.Content))
 		if text.Len() > httpReplyLimit {
 			return shown, errHTTPTooLarge
 		}
@@ -187,8 +269,14 @@ func httpStream(body io.Reader, key string, onText func(string)) (string, error)
 				onText(shown)
 			}
 		}
+		if choice.FinishReason != "" {
+			finished, cut = true, httpCutOff(choice.FinishReason)
+			break
+		}
 	}
 	switch err := lines.Err(); {
+	case cut != nil:
+		return shown, cut
 	case finished && shown == "":
 		return "", ErrNoAnswer
 	case finished:
