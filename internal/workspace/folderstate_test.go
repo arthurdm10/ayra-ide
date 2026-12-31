@@ -45,6 +45,26 @@ func TestFolderStateRoundTrip(t *testing.T) {
 	require.NoError(t, SaveFolderState(path, FolderState{Folder: root}), "again")
 }
 
+func TestFolderStateKeepsValuesAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	want := FolderState{Folder: "/p", Values: []SavedValue{
+		{Expr: "rsi", Type: "hex"}, {Expr: "[msg]", Type: "string"}, {Expr: "arr", Type: "array", Count: 4, Size: 8},
+	}}
+	require.NoError(t, SaveFolderState(path, want))
+	got, err := LoadFolderState(path, "/p")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	want.Breakpoints = map[string][]SavedBreakpoint{"a.s": {{Line: 2, Text: "nop"}}}
+	require.NoError(t, SaveFolderState(path, want))
+	got, err = LoadFolderState(path, "/p")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	require.NoError(t, SaveFolderState(path, FolderState{Folder: "/p"}))
+	assert.NoFileExists(t, path)
+}
+
 func TestFolderStateInvalidUTF8(t *testing.T) {
 	root := "/tmp/caf\xe9\xe9"
 	path := FolderStatePath(filepath.Join(t.TempDir(), "session.json"), root)

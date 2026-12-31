@@ -34,6 +34,17 @@ type FolderState struct {
 	Folder string `json:"folder"`
 	// Breakpoints are the source breakpoints by slash-separated relative path.
 	Breakpoints map[string][]SavedBreakpoint `json:"breakpoints,omitempty"`
+	// Values are the watched values, in the order of the list.
+	Values []SavedValue `json:"values,omitempty"`
+}
+
+// SavedValue is an expression whose value is shown at every stop. Type is one of
+// the value types of internal/app; Count and Size are those of an array.
+type SavedValue struct {
+	Expr  string `json:"expr"`
+	Type  string `json:"type"`
+	Count int    `json:"count,omitzero"`
+	Size  int    `json:"size,omitzero"` // bytes of one element
 }
 
 // SavedBreakpoint is a source breakpoint with the text of its line, by which it
@@ -57,8 +68,8 @@ func FolderStatePath(sessionPath, folder string) string {
 // LoadFolderState reads the state of folder from path. A missing file gives a
 // zero FolderState. A malformed or oversized file, or one of another folder, is
 // an error, which must not keep the folder from opening. Unknown fields are
-// ignored. The breakpoints are as the file has them: their paths, lines and
-// expressions are for the caller to check.
+// ignored. The breakpoints and values are as the file has them: their paths, lines
+// and expressions, and the number of values, are for the caller to check.
 func LoadFolderState(path, folder string) (FolderState, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -109,14 +120,14 @@ func LoadFolderState(path, folder string) (FolderState, error) {
 // ones and returns an error, and a state that is too large leaves the old file.
 // The states of the folders saved longest ago are removed.
 func SaveFolderState(path string, state FolderState) error {
-	if len(state.Breakpoints) == 0 {
+	if len(state.Breakpoints) == 0 && len(state.Values) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove folder state: %w", err)
 		}
 		return nil
 	}
 
-	out := FolderState{Folder: folderName(state.Folder), Breakpoints: map[string][]SavedBreakpoint{}}
+	out := FolderState{Folder: folderName(state.Folder), Breakpoints: map[string][]SavedBreakpoint{}, Values: state.Values}
 	left, total := maxSavedBreakpoints, 0
 	for _, rel := range slices.Sorted(maps.Keys(state.Breakpoints)) {
 		bps := state.Breakpoints[rel]
