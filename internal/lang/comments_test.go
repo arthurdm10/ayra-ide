@@ -243,7 +243,7 @@ func TestSignatureHelpReadsStatementAndLiterals(t *testing.T) {
 		{"nasm", "mov al, ','", "MOV", 1},
 		{"", "mov al, ','", "MOV", 1},
 		{"gas", "mov $1, %eax; add ", "ADD", 0},
-		{"nasm", "mov eax, 1; add ", "MOV", 1},
+		{"nasm", "mov eax, 1; add ", "", 0}, // a comment
 		{"gas", "/* mov a, b,\n c, */ add $1, ", "ADD", 1},
 		{"gas", "/* mov ", "", 0},
 		{"nasm", "mov eax, 7 // 2, ", "MOV", 2},
@@ -252,6 +252,38 @@ func TestSignatureHelpReadsStatementAndLiterals(t *testing.T) {
 		assert.Equal(t, tt.mnemonic != "", ok, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
 		assert.Equal(t, tt.mnemonic, got.Mnemonic, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
 		assert.Equal(t, tt.param, got.ActiveParam, "%s: SignatureHelp(%q)", tt.assembler, tt.before)
+	}
+}
+
+func TestSignatureHelpHiddenInComments(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, assembler, before string
+		shown                   bool
+	}{
+		{"before a comment", "gas", "add $1, %eax ", true},
+		{"gas hash", "gas", "add $1, %eax # sum", false},
+		{"gas slashes", "gas", "add $1, %eax // sum", false},
+		{"gas slash at statement start", "gas", "add $1, %eax; / sum, ", false},
+		{"gas division", "gas", "add $4/2, ", true},
+		{"gas open block", "gas", "add $1, /* sum", false},
+		{"gas block opened on an earlier line", "gas", "/* sum\nadd $1, ", false},
+		{"gas closed block", "gas", "add $1, /* sum */ ", true},
+		{"gas hash in a string", "gas", `add $'#, `, true},
+		{"gas block opener in a string", "gas", `push "/*", `, true},
+		{"clang hash", "clang", "add $1, %eax # sum", false},
+		{"clang open block", "clang", "add $1, /* sum", false},
+		{"clang slashes in a string", "clang", `push "//", `, true},
+		{"nasm semicolon", "nasm", "add eax, 1 ; sum", false},
+		{"nasm semicolon in a string", "nasm", "add eax, ';', ", true},
+		{"nasm hash is code", "nasm", "add eax, 1 # ", true},
+		{"nasm block opener is code", "nasm", "add eax, 1 /* ", true},
+		{"nasm continued comment", "nasm", "add eax, 1 ; sum \\\nadd eax, ", false},
+		{"neutral semicolon", "", "add eax, 1 ; sum", false},
+		{"neutral hash", "", "add eax, 1 # sum", false},
+	} {
+		_, ok := SignatureHelp(tt.before, len([]rune(tt.before)), SyntaxIntel, tt.assembler)
+		assert.Equal(t, tt.shown, ok, "%s: SignatureHelp(%q)", tt.name, tt.before)
 	}
 }
 

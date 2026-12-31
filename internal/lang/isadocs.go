@@ -315,8 +315,9 @@ func formatSymbolHover(name, kind, loc, comment, lineText string) HoverDoc {
 
 // SignatureHelp returns operand signature help for the instruction on the
 // caret's statement. It activates only after whitespace following a mnemonic and
-// counts top-level commas outside literals, brackets and parentheses. assembler
-// decides what is a literal, a comment and a statement.
+// counts top-level commas outside literals, brackets and parentheses. There is
+// none inside a comment. assembler decides what is a literal, a comment and a
+// statement.
 func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor, assembler string) (SigHelp, bool) {
 	if src == "" {
 		return SigHelp{}, false
@@ -327,8 +328,8 @@ func SignatureHelp(src string, runeOff int, flavor SyntaxFlavor, assembler strin
 	}
 
 	rules := dialectOf(assembler, "")
-	beforeCaret, _ := lastStatement(rules, string(runes[:runeOff]))
-	if strings.TrimSpace(beforeCaret) == "" {
+	beforeCaret, inComment := lastStatement(rules, string(runes[:runeOff]))
+	if inComment || strings.TrimSpace(beforeCaret) == "" {
 		return SigHelp{}, false
 	}
 	trimmed := strings.TrimLeft(beforeCaret, " \t")
