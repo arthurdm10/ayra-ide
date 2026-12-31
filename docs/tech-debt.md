@@ -501,13 +501,6 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** with one folder open in two windows, the breakpoints and watched values of the window that saves last replace the other's.
 - **Upgrade path:** lock the state file, or read it again before a write and merge the changes.
 
-## Breakpoints in a file whose name is not UTF-8 are not restored
-
-- **Where:** `SaveFolderState` in `internal/workspace/folderstate.go`.
-- **What was done:** the state file is JSON, which has to be valid UTF-8, so other bytes in the path of a source file are replaced.
-- **Ceiling:** no file has the replaced name, so when the folder is opened again those breakpoints are dropped with a message in the Console.
-- **Upgrade path:** save such a path in an encoding that keeps its bytes.
-
 ## A saved breakpoint can return on another copy of its line
 
 - **Where:** `saveBreakpoints` and `placeBreakpoints` in `internal/app/saved_breakpoints.go`.

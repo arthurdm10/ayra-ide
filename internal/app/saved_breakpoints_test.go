@@ -309,6 +309,24 @@ func TestSavedBreakpointOfClosedFileAfterDebugStart(t *testing.T) {
 	assert.Equal(t, []workspace.SavedBreakpoint{{Line: 2, Text: "ret"}}, savedState(t, session, root).Breakpoints["lib.s"])
 }
 
+func TestSavedBreakpointOfFileNameThatIsNotUTF8(t *testing.T) {
+	const name = "caf\xe9.s"
+	session := newSessionPath(t)
+	root := sourceFolder(t, map[string]string{"main.s": "nop\n", name: "f:\nret\n"})
+	c := sessionController(t, session)
+	openFolderAndWait(t, c, root)
+	require.NoError(t, c.OpenFile(name))
+	c.ToggleBreakpoint(name, 1)
+	want := allBreakpoints(c)
+	require.Len(t, want[name], 1)
+	c.Close()
+
+	c = sessionController(t, session)
+	openFolderAndWait(t, c, root)
+	assert.Equal(t, want, allBreakpoints(c))
+	assert.NotContains(t, logText(c), "dropped")
+}
+
 func TestBadBreakpointFileOpensTheFolder(t *testing.T) {
 	outside := sourceFolder(t, map[string]string{"secret.s": "nop\n"})
 	for name, tc := range map[string]struct {

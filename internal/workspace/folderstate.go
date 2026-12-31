@@ -11,11 +11,13 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -111,6 +113,12 @@ func LoadFolderState(path, folder string) (FolderState, error) {
 	if count > maxSavedBreakpoints {
 		return FolderState{}, fmt.Errorf("folder state %q has more than %d breakpoints", path, maxSavedBreakpoints)
 	}
+	for key, bps := range maps.Clone(state.Breakpoints) {
+		if rel := pathOfKey(key); rel != key {
+			delete(state.Breakpoints, key)
+			state.Breakpoints[rel] = bps
+		}
+	}
 	return state, nil
 }
 
@@ -133,11 +141,11 @@ func SaveFolderState(path string, state FolderState) error {
 		bps := state.Breakpoints[rel]
 		total += len(bps)
 		if n := min(len(bps), left); n > 0 {
-			out.Breakpoints[rel] = bps[:n]
+			out.Breakpoints[keyOfPath(rel)] = bps[:n]
 			left -= n
 		}
 	}
-	// Names of files need not be valid UTF-8, which JSON has to be.
+	// What was typed need not be valid UTF-8, which JSON has to be.
 	data, err := json.Marshal(&out, jsontext.WithIndent("  "), json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return fmt.Errorf("marshal folder state: %w", err)
@@ -164,6 +172,26 @@ func SaveFolderState(path string, state FolderState) error {
 // folderName is folder as a state file spells it.
 func folderName(folder string) string {
 	return strings.ToValidUTF8(filepath.Clean(folder), "\uFFFD")
+}
+
+// keyOfPath is the relative path rel as a state file spells it. JSON cannot hold a
+// name that is not valid UTF-8, so that is escaped, after a '/' that no relative
+// path begins with.
+func keyOfPath(rel string) string {
+	if utf8.ValidString(rel) {
+		return rel
+	}
+	return "/" + url.PathEscape(rel)
+}
+
+// pathOfKey undoes keyOfPath. Any other key is returned as it is.
+func pathOfKey(key string) string {
+	if escaped, ok := strings.CutPrefix(key, "/"); ok {
+		if rel, err := url.PathUnescape(escaped); err == nil && !utf8.ValidString(rel) {
+			return rel
+		}
+	}
+	return key
 }
 
 // removeOldFolderStates keeps the newest maxFolderStates state files of dir, and

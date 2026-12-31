@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +76,29 @@ func TestFolderStateInvalidUTF8(t *testing.T) {
 	got, err := LoadFolderState(path, root)
 	require.NoError(t, err)
 	assert.Len(t, got.Breakpoints["main.s"], 1)
+}
+
+func TestFolderStateKeepsPathsThatAreNotUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	want := FolderState{Folder: "/p", Breakpoints: map[string][]SavedBreakpoint{
+		"src/50%/caf\xe9.s":   {{Line: 1, Text: "nop"}},
+		"src/50%/caf\xe8.s":   {{Line: 2, Text: "nop"}},
+		"src/50%/caf\uFFFD.s": {{Line: 3, Text: "nop"}},
+		"caf%E9.s":            {{Line: 4, Text: "nop"}},
+	}}
+	require.NoError(t, SaveFolderState(path, want))
+	got, err := LoadFolderState(path, "/p")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
+
+func TestLoadFolderStateLeavesOtherAbsolutePaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	body := `{"folder": "/p", "breakpoints": {"/etc/a.s": [], "/%zz": [], "/a%2Fb.s": []}}`
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	got, err := LoadFolderState(path, "/p")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"/etc/a.s", "/%zz", "/a%2Fb.s"}, slices.Collect(maps.Keys(got.Breakpoints)))
 }
 
 func TestLoadFolderStateRefusesBadFiles(t *testing.T) {
