@@ -8,6 +8,7 @@ import (
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/ui/components"
 	uitheme "github.com/arthurdm10/ayra-ide/internal/ui/theme"
+	"hash/maphash"
 	"slices"
 	"strings"
 
@@ -69,11 +70,15 @@ func editorIndent(text string, cfg config.EditorConfig) (soft bool, width int) {
 	return cfg.SoftTabs, cfg.TabWidth
 }
 
-// rewrite is what the last rewriteText replaced.
+// rewrite is what one rewriteText replaced.
 type rewrite struct {
-	before string
+	before uint64 // rewriteHash of the text
 	caret  int
 }
+
+var rewriteSeed = maphash.MakeSeed()
+
+func rewriteHash(text string) uint64 { return maphash.String(rewriteSeed, text) }
 
 // rewriteText makes content the editor's text as one edit, so that one undo
 // brings the old text back; SetText would drop the undo history. It reports
@@ -85,7 +90,7 @@ func (s *Shell) rewriteText(content string) bool {
 	}
 	old, text := []rune(before), []rune(after)
 	caret, _ := s.editor.Selection()
-	s.lastRewrite = rewrite{before: before, caret: caret}
+	s.rewrites = append(s.rewrites, rewrite{before: rewriteHash(before), caret: caret})
 
 	// One replacement of all that lies between the first and last difference:
 	// the editor lays out the whole text again for each.
@@ -114,11 +119,18 @@ func (s *Shell) rewriteText(content string) bool {
 }
 
 // restoreCaret puts the caret back after a change that left the editor with
-// text, if that was an undo of the last rewrite. The editor then selects all that
-// the undo brought back, and the next key typed would replace it.
+// text, if that was an undo of a rewrite. The editor then selects all that the
+// undo brought back, and the next key typed would replace it.
 func (s *Shell) restoreCaret(text string) {
-	if s.editor.SelectionLen() > 0 && text == s.lastRewrite.before {
-		s.editor.SetCaret(s.lastRewrite.caret, s.lastRewrite.caret)
+	if s.editor.SelectionLen() == 0 || len(s.rewrites) == 0 {
+		return
+	}
+	hash := rewriteHash(text)
+	for _, r := range slices.Backward(s.rewrites) {
+		if r.before == hash {
+			s.editor.SetCaret(r.caret, r.caret)
+			return
+		}
 	}
 }
 

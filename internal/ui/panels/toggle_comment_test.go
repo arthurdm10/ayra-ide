@@ -120,6 +120,28 @@ func TestToggleCommentIsOneUndoStep(t *testing.T) {
 	}
 }
 
+// The editor selects what an undo brings back, and the next key would replace it.
+func TestUndoOfTogglesSelectsNothing(t *testing.T) {
+	t.Parallel()
+	const src = "a:\n    nop\n    ret\nb:\n    nop\n"
+	ts := newCommentShell(t, toolchain.KindGAS, src)
+	ts.caretAtLine(2)
+	ts.toggleCommentKey()
+	ts.selectLines(3, 0, 5, 7)
+	ts.toggleCommentKey()
+	ts.toggleCommentKey()
+	ts.caretAtLine(4)
+	ts.toggleCommentKey()
+	for i := range 4 {
+		ts.press("Z", key.ModShortcut)
+		assert.Zero(t, ts.shell.editor.SelectionLen(), "undo %d", i+1)
+	}
+	require.Equal(t, src, ts.shell.editor.Text())
+	ts.router.Queue(key.EditEvent{Text: "x"})
+	ts.frame()
+	assert.Len(t, ts.shell.editor.Text(), len(src)+1, "typing replaced text")
+}
+
 func TestToggleCommentKeepsCRLF(t *testing.T) {
 	t.Parallel()
 	const src = "a:\r\n    nop\r\n    ret"

@@ -16,10 +16,10 @@ import (
 // tabEditor is the source editor of one tab. It outlives the switch to another
 // tab, since only the editor knows the undo history of its text.
 type tabEditor struct {
-	editor      *gvcode.Editor
-	completion  *completion.DefaultCompletion
-	popup       *asmCompletionPopup
-	lastRewrite rewrite
+	editor     *gvcode.Editor
+	completion *completion.DefaultCompletion
+	popup      *asmCompletionPopup
+	rewrites   []rewrite // all since the text was loaded, the newest last
 }
 
 // hiddenEditor is the editor of a tab that is not shown.
@@ -68,7 +68,7 @@ func (s *Shell) showTab(snap app.StateSnapshot) {
 		s.workspaceSeq = snap.WorkspaceSeq
 		s.hidden = nil
 		s.editor.SetText(snap.ActiveContent)
-		s.lastRewrite = rewrite{}
+		s.rewrites = nil
 		return
 	}
 	if from == to {
@@ -100,7 +100,7 @@ func (s *Shell) showTab(snap app.StateSnapshot) {
 		s.editor.SetText(snap.ActiveContent)
 	default:
 		s.editor.SetText(snap.ActiveContent)
-		s.lastRewrite = rewrite{}
+		s.rewrites = nil
 	}
 	if s.editor != shown && s.focusFrom == nil {
 		s.focusFrom = shown
