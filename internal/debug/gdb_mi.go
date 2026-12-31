@@ -1018,6 +1018,65 @@ func (e *GDBEngine) Continue() error {
 
 var errApplyRuns = errors.New("thread apply and frame apply cannot run the program: type the command without them")
 
+var errReadsLines = errors.New("GDB would wait for more lines, which the console cannot send: put the command in a file and load it with source")
+
+// Console commands after which GDB reads lines from its input, which is the MI
+// connection, each as its full name and its shortest abbreviation. The scripts
+// replayResolver reads spell these out in full, so it has its own words.
+var (
+	// blockCommands read a block whatever follows them.
+	blockCommands = [][2]string{
+		{"define", "def"}, {"document", "doc"}, {"commands", "com"}, {"actions", "ac"}, {"if", "if"}, {"while", "whi"},
+	}
+	// promptCommands read lines when nothing follows them.
+	promptCommands = [][2]string{
+		{"python", "py"}, {"python-interactive", "python-"}, {"pi", "pi"},
+		{"guile", "gu"}, {"guile-repl", "guile-"}, {"gr", "gr"},
+	}
+	// reNoSource matches the arguments of compile when they hold no source.
+	reNoSource = regexp.MustCompile(`^(?:(?:-r(?:a|aw)?|--|/\w*)(?:\s+|$))*$`)
+)
+
+// readsLines reports whether GDB, given cmd, would take the commands the engine
+// sends next for lines of cmd, which leaves the session unusable. It reads only
+// the text of cmd, so it misses user-defined aliases and what eval formats from
+// its values.
+func readsLines(cmd string) bool {
+	inner, _ := innerCommand(strings.TrimSpace(cmd))
+	word, rest := commandWord(inner)
+	if after, ok := strings.CutPrefix(inner, "|"); ok {
+		word, rest = "pipe", after
+	}
+	rest = strings.TrimSpace(rest)
+	switch {
+	case namesCommand(word, blockCommands...):
+		return true
+	case namesCommand(word, promptCommands...):
+		return rest == ""
+	case namesCommand(word, [2]string{"compile", "comp"}, [2]string{"expression", "expr"}):
+		if sub, after := commandWord(rest); namesCommand(sub, [2]string{"code", "c"}, [2]string{"print", "p"}) {
+			rest = strings.TrimSpace(after)
+		}
+		if _, after, ok := strings.Cut(rest, "--"); ok && strings.HasPrefix(rest, "-") { // options end at "--"
+			rest = strings.TrimSpace(after)
+		}
+		return reNoSource.MatchString(rest)
+	case namesCommand(word, [2]string{"with", "w"}): // the forms innerCommand keeps
+		_, after, ok := strings.Cut(rest, "--")
+		return ok && readsLines(after)
+	case namesCommand(word, [2]string{"maintenance", "mai"}, [2]string{"mt", "mt"}): // "maintenance with"
+		return readsLines(rest)
+	case namesCommand(word, [2]string{"pipe", "pip"}):
+		return readsLines(pipedCommand(rest))
+	case namesCommand(word, [2]string{"eval", "ev"}):
+		format, _, ok := splitFormat(rest)
+		return ok && readsLines(format)
+	case namesCommand(word, [2]string{"interpreter-exec", "inte"}):
+		return slices.ContainsFunc(consoleArguments(rest), readsLines)
+	}
+	return false
+}
+
 // EvalConsole executes a raw GDB console command via -interpreter-exec console
 // and refreshes the current stop snapshot when paused. While there is a
 // recording, a command that runs backward gets the checks of ReverseContinue.
@@ -1025,7 +1084,8 @@ var errApplyRuns = errors.New("thread apply and frame apply cannot run the progr
 // run by the engine (see countSteps), during which only "interrupt" is accepted.
 // In an rr replay
 // it refuses what replayRefusal does. No session runs the program through
-// "thread apply" or "frame apply", which keep GDB's answer and the stop from it.
+// "thread apply" or "frame apply", which keep GDB's answer and the stop from it,
+// and none sends GDB a command that reads further lines (see readsLines).
 func (e *GDBEngine) EvalConsole(cmd string) error {
 	s := e.currentSession()
 	if s == nil || s.ended.Load() {
@@ -1037,6 +1097,9 @@ func (e *GDBEngine) EvalConsole(cmd string) error {
 	}
 	if strings.ContainsAny(trimmed, "\x00\r\n") {
 		return errors.New("gdb command contains unsupported control character")
+	}
+	if readsLines(trimmed) {
+		return errReadsLines
 	}
 	// GDB is stopped between the batches of a counted step, and a command that
 	// resumed it would take over.

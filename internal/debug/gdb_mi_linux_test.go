@@ -1024,6 +1024,50 @@ func TestGDBEngineEvalConsole(t *testing.T) {
 	require.Equal(t, uint64(0x1234), rax.Value, "RAX after set")
 }
 
+func TestReadsLines(t *testing.T) {
+	refused := []string{
+		"define foo", "def foo", "document foo", "doc foo", "commands", "commands 1", "comm 1", "actions", "act 2",
+		"if 1", "if(1)", "while 0", "whi 0", "  if $rax == 0",
+		"python", "py", "pi", "python-interactive", "python-", "guile", "gu", "guile-repl", "gr",
+		"compile", "compi code", "compile c", "compile code -r --", "compile -raw", "compile print /x",
+		"compile print/x", "compile p -pretty --", "expression --", "expr",
+		"with pagination off -- define z", "w pag off --if 1", "wit print pretty -- python",
+		"maint with profile off -- if 1", "mt wit profile off -- python",
+		"thread apply all if 1", "faas define q", "w pag off -- frame apply all wit pag off -- if 1",
+		"pipe if 1 | cat", "| python | cat", "pip -d X define q X cat",
+		`eval "if 1"`, `interpreter-exec console "define q"`, "inte console python",
+	}
+	for _, cmd := range refused {
+		assert.True(t, readsLines(cmd), "%q must be refused", cmd)
+	}
+	allowed := []string{
+		"python print(1)", "py print(1)", "pi print(1)", "python(1)", "python-interactive print(1)", "guile (display 1)",
+		"compile code int x = 1;", "compile code -r -- int y;", "compile print 1", "compile print/x $rax",
+		"compile file x.c", "define-prefix x", "help define", "help if", "echo if 1", "source f.gdb",
+		"while-stepping 1", "ws 1", "show commands", "info display", "shell ls", "make", "p $rax",
+		"with pagination off -- python print(1)", "pipe echo x | cat", `eval "echo %d\n", 1`,
+		`interpreter-exec console "p 1"`, "maint time 1", "set $if = 1", "",
+	}
+	for _, cmd := range allowed {
+		assert.False(t, readsLines(cmd), "%q must be allowed", cmd)
+	}
+}
+
+// GDB would read the engine's next commands as lines of a typed define, so it
+// is refused and the session goes on.
+func TestGDBConsoleRefusedDefineKeepsSession(t *testing.T) {
+	eng, br := gdbFixture(t, "")
+	ch, _ := startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
+
+	require.ErrorIs(t, eng.EvalConsole("define foo"), errReadsLines)
+	require.NoError(t, eng.EvalConsole("set $rax = 0x1234"))
+	snap := waitEvent(t, ch, EventStopped, 5*time.Second).Snapshot
+	rax, _ := regValue(snap, "RAX")
+	require.Equal(t, uint64(0x1234), rax.Value, "RAX after set")
+	require.NoError(t, eng.StepInstruction())
+	waitEvent(t, ch, EventStopped, 5*time.Second)
+}
+
 func TestGDBEngineReadMemoryRangeGaps(t *testing.T) {
 	eng, br := gdbFixture(t, "")
 	_, _ = startSession(t, eng, LaunchSpec{BinaryPath: br.BinaryPath})
