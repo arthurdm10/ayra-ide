@@ -83,6 +83,12 @@ func TestHoverAtRegisterLiveAndIdle(t *testing.T) {
 	assert.Contains(t, doc.LiveValue, "0xff", "ah LiveValue")
 	assert.Contains(t, doc.LiveValue, "-1", "ah LiveValue")
 	assert.Contains(t, doc.LiveValue, "255", "ah LiveValue")
+
+	live["rsi"] = lang.LiveRegister{Value: 0x402000, PointsAt: `<msg> [data] → "hi"`}
+	doc, _ = lang.HoverAt("mov rsi, 1", 5, lang.SyntaxIntel, "", live, nil)
+	assert.Equal(t, `0x0000000000402000 (4202496, unsigned 4202496) <msg> [data] → "hi"`, doc.LiveValue)
+	doc, _ = lang.HoverAt("mov esi, 1", 5, lang.SyntaxIntel, "", live, nil)
+	assert.NotContains(t, doc.LiveValue, "msg", "half of a pointer points at nothing")
 }
 
 func TestHoverAtSyscallSite(t *testing.T) {

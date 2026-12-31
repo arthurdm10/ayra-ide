@@ -1,6 +1,9 @@
 package lang
 
 import (
+	"bytes"
+	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,6 +92,235 @@ var linuxSyscalls = map[int]SyscallSpec{
 func LookupSyscall(num int) (SyscallSpec, bool) {
 	spec, ok := linuxSyscalls[num]
 	return spec, ok
+}
+
+// argKind says how the value of a syscall argument reads.
+type argKind struct {
+	form  argForm
+	len   int        // formBuffer: the index of the argument that holds its length
+	flags []flagName // formFlags
+}
+
+type argForm uint8
+
+const (
+	formHex    argForm = iota // an address, or a value with no better reading
+	formInt                   // a C int
+	formSize                  // an unsigned 64-bit count
+	formOffset                // a signed 64-bit offset
+	formMode                  // file permissions, in octal
+	formFD                    // a file descriptor, or AT_FDCWD
+	formString                // the address of a string that ends in a NUL
+	formBuffer                // the address of bytes the call reads
+	formFlags
+)
+
+// flagName names the bits of mask when they hold value: one flag, several that
+// have a name together, or a field with one of several values.
+type flagName struct {
+	mask, value uint64
+	name        string
+}
+
+const wholeValue = ^uint64(0) // the mask of an argument that is no set of bits
+
+// The values are those of the x86-64 kernel headers (uapi asm-generic/fcntl.h,
+// linux/fcntl.h, asm-generic/mman-common.h, linux/mman.h, linux/fs.h,
+// linux/time.h, linux/random.h) and of libc for sockets and access. Where names
+// share bits, the one with more bits comes first.
+var (
+	openFlags = []flagName{
+		{3, 0, "O_RDONLY"}, {3, 1, "O_WRONLY"}, {3, 2, "O_RDWR"},
+		{0x40, 0x40, "O_CREAT"}, {0x80, 0x80, "O_EXCL"}, {0x100, 0x100, "O_NOCTTY"}, {0x200, 0x200, "O_TRUNC"},
+		{0x400, 0x400, "O_APPEND"}, {0x800, 0x800, "O_NONBLOCK"},
+		{0x101000, 0x101000, "O_SYNC"}, {0x1000, 0x1000, "O_DSYNC"},
+		{0x4000, 0x4000, "O_DIRECT"}, {0x8000, 0x8000, "O_LARGEFILE"},
+		{0x410000, 0x410000, "O_TMPFILE"}, {0x10000, 0x10000, "O_DIRECTORY"},
+		{0x20000, 0x20000, "O_NOFOLLOW"}, {0x40000, 0x40000, "O_NOATIME"}, {0x80000, 0x80000, "O_CLOEXEC"},
+		{0x200000, 0x200000, "O_PATH"},
+	}
+	protFlags = []flagName{{wholeValue, 0, "PROT_NONE"}, {1, 1, "PROT_READ"}, {2, 2, "PROT_WRITE"}, {4, 4, "PROT_EXEC"}}
+	mapFlags  = []flagName{
+		{0xf, 1, "MAP_SHARED"}, {0xf, 2, "MAP_PRIVATE"}, {0xf, 3, "MAP_SHARED_VALIDATE"},
+		{0x10, 0x10, "MAP_FIXED"}, {0x20, 0x20, "MAP_ANONYMOUS"}, {0x40, 0x40, "MAP_32BIT"},
+		{0x100, 0x100, "MAP_GROWSDOWN"}, {0x2000, 0x2000, "MAP_LOCKED"}, {0x4000, 0x4000, "MAP_NORESERVE"},
+		{0x8000, 0x8000, "MAP_POPULATE"}, {0x10000, 0x10000, "MAP_NONBLOCK"}, {0x20000, 0x20000, "MAP_STACK"},
+		{0x40000, 0x40000, "MAP_HUGETLB"}, {0x100000, 0x100000, "MAP_FIXED_NOREPLACE"},
+	}
+	whenceValues = []flagName{
+		{wholeValue, 0, "SEEK_SET"}, {wholeValue, 1, "SEEK_CUR"}, {wholeValue, 2, "SEEK_END"},
+		{wholeValue, 3, "SEEK_DATA"}, {wholeValue, 4, "SEEK_HOLE"},
+	}
+	accessFlags = []flagName{{wholeValue, 0, "F_OK"}, {4, 4, "R_OK"}, {2, 2, "W_OK"}, {1, 1, "X_OK"}}
+	statFlags   = []flagName{{0x100, 0x100, "AT_SYMLINK_NOFOLLOW"}, {0x800, 0x800, "AT_NO_AUTOMOUNT"}, {0x1000, 0x1000, "AT_EMPTY_PATH"}}
+	domains     = []flagName{{wholeValue, 1, "AF_UNIX"}, {wholeValue, 2, "AF_INET"}, {wholeValue, 10, "AF_INET6"}}
+	socketTypes = []flagName{
+		{0xf, 1, "SOCK_STREAM"}, {0xf, 2, "SOCK_DGRAM"}, {0xf, 3, "SOCK_RAW"}, {0xf, 5, "SOCK_SEQPACKET"},
+		{0x800, 0x800, "SOCK_NONBLOCK"}, {0x80000, 0x80000, "SOCK_CLOEXEC"},
+	}
+	clocks = []flagName{
+		{wholeValue, 0, "CLOCK_REALTIME"}, {wholeValue, 1, "CLOCK_MONOTONIC"},
+		{wholeValue, 2, "CLOCK_PROCESS_CPUTIME_ID"}, {wholeValue, 3, "CLOCK_THREAD_CPUTIME_ID"},
+		{wholeValue, 4, "CLOCK_MONOTONIC_RAW"}, {wholeValue, 7, "CLOCK_BOOTTIME"},
+	}
+	randomFlags = []flagName{{1, 1, "GRND_NONBLOCK"}, {2, 2, "GRND_RANDOM"}, {4, 4, "GRND_INSECURE"}}
+)
+
+var (
+	argHex    = argKind{}
+	argInt    = argKind{form: formInt}
+	argSize   = argKind{form: formSize}
+	argOffset = argKind{form: formOffset}
+	argMode   = argKind{form: formMode}
+	argFD     = argKind{form: formFD}
+	argString = argKind{form: formString}
+)
+
+func argBuffer(length int) argKind      { return argKind{form: formBuffer, len: length} }
+func argFlags(names []flagName) argKind { return argKind{form: formFlags, flags: names} }
+
+// syscallArgKinds says how the arguments of the common calls of linuxSyscalls
+// read, in the order of SyscallSpec.Args. A buffer that the call fills is
+// argHex, since it holds nothing yet.
+var syscallArgKinds = map[int][]argKind{
+	0:   {argFD, argHex, argSize},
+	1:   {argFD, argBuffer(2), argSize},
+	2:   {argString, argFlags(openFlags), argMode},
+	3:   {argFD},
+	4:   {argString, argHex},
+	5:   {argFD, argHex},
+	6:   {argString, argHex},
+	8:   {argFD, argOffset, argFlags(whenceValues)},
+	9:   {argHex, argSize, argFlags(protFlags), argFlags(mapFlags), argFD, argOffset},
+	10:  {argHex, argSize, argFlags(protFlags)},
+	11:  {argHex, argSize},
+	16:  {argFD, argHex, argHex},
+	20:  {argFD, argHex, argSize},
+	21:  {argString, argFlags(accessFlags)},
+	32:  {argFD},
+	33:  {argFD, argFD},
+	41:  {argFlags(domains), argFlags(socketTypes), argInt},
+	42:  {argFD, argHex, argInt},
+	43:  {argFD, argHex, argHex},
+	44:  {argFD, argBuffer(2), argSize, argHex, argHex, argInt},
+	45:  {argFD, argHex, argSize, argHex, argHex, argHex},
+	49:  {argFD, argHex, argInt},
+	50:  {argFD, argInt},
+	59:  {argString, argHex, argHex},
+	60:  {argInt},
+	61:  {argInt, argHex, argHex, argHex},
+	62:  {argInt, argInt},
+	72:  {argFD, argInt, argHex},
+	79:  {argHex, argSize},
+	80:  {argString},
+	83:  {argString, argMode},
+	84:  {argString},
+	87:  {argString},
+	228: {argFlags(clocks), argHex},
+	231: {argInt},
+	257: {argFD, argString, argFlags(openFlags), argMode},
+	262: {argFD, argString, argHex, argFlags(statFlags)},
+	318: {argHex, argSize, argFlags(randomFlags)},
+}
+
+// DescribeSyscall returns one text for each argument of call num, such as
+// `rsi buf=0x402000 "Hello\n"`. args are the values of rdi, rsi, rdx, r10, r8
+// and r9, and mem the bytes read at those that are addresses. What the tables do
+// not know stays hexadecimal, and a call they do not have lists all six
+// registers. Text that goes on after the bytes given ends in "…".
+func DescribeSyscall(num int, args [6]uint64, mem [6][]byte) []string {
+	spec, ok := linuxSyscalls[num]
+	if !ok {
+		out := make([]string, len(args))
+		for i, reg := range [...]string{"rdi", "rsi", "rdx", "r10", "r8", "r9"} {
+			out[i] = fmt.Sprintf("%s=0x%x", reg, args[i])
+		}
+		return out
+	}
+	kinds := syscallArgKinds[num]
+	out := make([]string, len(spec.Args))
+	for i, arg := range spec.Args {
+		kind := argHex
+		if i < len(kinds) {
+			kind = kinds[i]
+		}
+		reg, name, _ := strings.Cut(arg, "=")
+		out[i] = reg + " " + name + "=" + kind.text(args[i], mem[i], args[kind.len])
+	}
+	return out
+}
+
+// text returns v as k reads it. mem is what was read at v, and length the value
+// of the argument with the length of a buffer.
+func (k argKind) text(v uint64, mem []byte, length uint64) string {
+	hex := "0x" + strconv.FormatUint(v, 16)
+	switch k.form {
+	case formInt, formFD:
+		n := int32(v)
+		text := strconv.Itoa(int(n))
+		if k.form == formFD {
+			switch n {
+			case 0:
+				text += " (stdin)"
+			case 1:
+				text += " (stdout)"
+			case 2:
+				text += " (stderr)"
+			case -100:
+				text += " (AT_FDCWD)"
+			}
+		}
+		if v != uint64(uint32(n)) && v != uint64(int64(n)) { // the kernel ignores the upper half
+			text += " (" + hex + ")"
+		}
+		return text
+	case formSize:
+		text := strconv.FormatUint(v, 10)
+		if v > math.MaxUint32 { // most likely a negative number
+			text += " (" + hex + ")"
+		}
+		return text
+	case formOffset:
+		return strconv.FormatInt(int64(v), 10)
+	case formMode:
+		if v <= 0o7777 {
+			return fmt.Sprintf("%#o", v)
+		}
+	case formString:
+		if end := bytes.IndexByte(mem, 0); end >= 0 {
+			return hex + " " + strconv.Quote(string(mem[:end]))
+		}
+		if mem != nil {
+			return hex + " " + strconv.Quote(string(mem)) + "…"
+		}
+	case formBuffer:
+		if mem != nil && length <= uint64(len(mem)) {
+			return hex + " " + strconv.Quote(string(mem[:length]))
+		}
+		if mem != nil {
+			return hex + " " + strconv.Quote(string(mem)) + "…"
+		}
+	case formFlags:
+		return flagText(v, k.flags)
+	}
+	return hex
+}
+
+// flagText joins the names of the flags in v with "|", and adds the bits
+// without a name as one number.
+func flagText(v uint64, names []flagName) string {
+	var parts []string
+	rest := v
+	for _, f := range names {
+		if rest&f.mask == f.value {
+			parts = append(parts, f.name)
+			rest &^= f.mask
+		}
+	}
+	if rest != 0 || len(parts) == 0 {
+		parts = append(parts, "0x"+strconv.FormatUint(rest, 16))
+	}
+	return strings.Join(parts, "|")
 }
 
 // AnalyzeSyscalls performs a lightweight basic-block constant propagation over

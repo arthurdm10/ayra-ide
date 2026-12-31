@@ -140,12 +140,17 @@ type TraceHit struct {
 }
 
 // RegisterEntry captures one x86-64 register's current value and whether it
-// changed relative to the previous stopped snapshot.
+// changed relative to the previous stopped snapshot. Symbol, Class and Chain say
+// what Value points at, as in StackSlot. They are empty for RIP, which always
+// points at the current instruction.
 type RegisterEntry struct {
 	Name      string
 	Value     uint64
 	PrevValue uint64 // previous stop's value when Changed is true
 	Changed   bool
+	Symbol    string
+	Class     string
+	Chain     []TelescopeHop // read-only: copies of a snapshot share it
 }
 
 // FlagEntry captures one decoded architectural status flag bit from RFLAGS
@@ -166,12 +171,13 @@ type FlagReason struct {
 	Reason  string
 }
 
-// TelescopeHop is one dereferenced step in a telescoping stack slot chain.
+// TelescopeHop is one dereferenced step in the chain of a stack slot or register.
 type TelescopeHop struct {
 	Address uint64
 	Class   string // "code", "stack", "heap", "rodata", "data", "vdso", "mapped", ""
 	Symbol  string
 	ASCII   string
+	Cut     bool // the text at Address goes on after ASCII
 }
 
 // StackSlot captures one 8-byte little-endian qword on the stack at a byte
@@ -221,6 +227,17 @@ type SyscallEvent struct {
 	Args   [6]uint64 // rdi, rsi, rdx, r10, r8, r9
 	RetVal int64     // signed rax
 	Errno  string    // Linux errno name when Phase == "return" and RetVal < 0
+}
+
+// SyscallCall is the system call the program makes next, or, at a syscall-entry
+// stop, the one it just made. It holds what the call takes without saying what
+// that means: lang.DescribeSyscall does. Treat it as read-only.
+type SyscallCall struct {
+	Number int
+	Args   [6]uint64 // rdi, rsi, rdx, r10, r8, r9
+	// Mem holds the first bytes at each argument that is a mapped address, up to
+	// 64 and fewer where the readable memory ends. It is nil for the others.
+	Mem [6][]byte
 }
 
 // CrashInfo explains a fatal signal stop using $_siginfo, /proc/<pid>/maps,
@@ -316,6 +333,11 @@ type Snapshot struct {
 	LoadBias      uint64
 	LoadBiasKnown bool
 	ABI           ABIReport // System V ABI findings observed at this stop
+	// SyscallCall is set when the current instruction is `syscall`, with or
+	// without a catchpoint, and on syscall-entry stops. It is nil on
+	// syscall-return stops, and for calls through int 0x80, whose arguments are
+	// in other registers.
+	SyscallCall *SyscallCall
 	// Breakpoint is the source breakpoint the debugger named for this stop, as
 	// it was set; nil when it named none. Where several share an address only
 	// one is named. Treat it as read-only.

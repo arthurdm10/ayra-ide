@@ -53,6 +53,7 @@ var (
 func (s *Shell) layoutInspectorPane(gtx layout.Context, snap app.StateSnapshot) layout.Dimensions {
 	p := s.th.Palette
 	dbg := snap.Debug
+	s.regSplit.values.update(&dbg)
 
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -217,6 +218,7 @@ type regSplit struct {
 	stop    liveStopKey // the last stop whose changes the registers have shown
 	tabsH   int         // height of the lower pane down to its tabs, from the last frame
 	rows    rowHeights
+	values  explainedValues
 }
 
 // rowHeights remembers measured register row heights, which cost too much to
@@ -529,15 +531,19 @@ func (s *Shell) layoutBanners(gtx layout.Context, snap app.StateSnapshot) layout
 			return components.HDivider(gtx, p.Border)
 		}),
 
-		// Syscall banner (shown on syscall-entry / syscall-return stops)
+		// Call and syscall banner (shown before a call or syscall, and on
+		// syscall-entry / syscall-return stops)
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if dbg.Syscall == nil {
-				return layout.Dimensions{}
+			switch {
+			case s.regSplit.values.pill != "":
+				return s.layoutCallBanner(gtx)
+			case dbg.Syscall != nil:
+				return s.layoutSyscallBanner(gtx, snap.LastSyscall, dbg.Syscall)
 			}
-			return s.layoutSyscallBanner(gtx, snap.LastSyscall, dbg.Syscall)
+			return layout.Dimensions{}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if dbg.Syscall == nil {
+			if s.regSplit.values.pill == "" && dbg.Syscall == nil {
 				return layout.Dimensions{}
 			}
 			return components.HDivider(gtx, p.Border)
@@ -1032,7 +1038,9 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 // that shows a previous value.
 func (s *Shell) tallestRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
 	c := &s.regSplit.rows
-	if !slices.Equal(c.regs, tbl.regs) {
+	if !slices.EqualFunc(c.regs, tbl.regs, func(a, b debug.RegisterEntry) bool {
+		return a.Name == b.Name && a.Value == b.Value && a.PrevValue == b.PrevValue && a.Changed == b.Changed
+	}) {
 		c.regs = append(c.regs[:0], tbl.regs...)
 		c.keys = [len(c.keys)]rowKey{}
 	}
@@ -1368,7 +1376,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 								return components.TextField(gtx, s.th, config.SectionRegisters, &s.regEditInput, "0x... or dec")
 							}
 							return s.regValRows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutRegValue(gtx, cols, r.Value, valWeight, valColor)
+								return s.layoutRegPreview(gtx, tbl, i, s.layoutRegValue(gtx, cols, r.Value, valWeight, valColor))
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1382,9 +1390,10 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 							})
 						}),
 					)
+					value := row
 					if r.Changed {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return row }),
+						row = layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(layout.Context) layout.Dimensions { return value }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1401,6 +1410,7 @@ func (s *Shell) layoutRegisterRows(gtx layout.Context, tbl registerTable) layout
 							}),
 						)
 					}
+					s.layoutRegCard(gtx, i, row.Size)
 					return row
 				})
 			},

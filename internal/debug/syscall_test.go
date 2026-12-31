@@ -63,3 +63,43 @@ func TestCollectCallTargets(t *testing.T) {
 	assert.Contains(t, got, many[39].Address)
 	assert.Contains(t, got, many[0].Address, "a loop can come back to the earlier ones")
 }
+
+func TestSyscallCall(t *testing.T) {
+	regs := map[string]uint64{"rax": 0xffff_ffff_0000_0001, "rdi": 1, "rsi": 0x402000, "rdx": 14, "r10": 0x403ffe, "r8": 0x7fff_ffff_f001, "r9": 0x401000}
+	insn := []byte{0x0f, 0x05}
+	before := insn
+	var sizes []int
+	read := func(addr uint64, n int) ([]byte, bool) {
+		switch addr {
+		case 0x401010 - 2:
+			return before, true
+		case 0x402000:
+			sizes = append(sizes, n)
+			return []byte("Hello"), true
+		case 0x403ffe:
+			return []byte{1, 2}, true // the mapping ends
+		}
+		return nil, false
+	}
+	call := func(ev *SyscallEvent, insn []byte) *SyscallCall {
+		return syscallCall(ev, insn, 0x401010, regs, testMaps, read)
+	}
+
+	got := call(nil, insn)
+	require.NotNil(t, got)
+	assert.Equal(t, 1, got.Number, "the kernel reads eax only")
+	assert.Equal(t, [6]uint64{1, 0x402000, 14, 0x403ffe, 0x7fff_ffff_f001, 0x401000}, got.Args)
+	assert.Equal(t, [6][]byte{1: []byte("Hello"), 3: {1, 2}}, got.Mem, "failed reads leave nil")
+	assert.Equal(t, []int{syscallArgBytes}, sizes)
+
+	assert.NotNil(t, call(nil, []byte{0x48, 0x0f, 0x05}), "with a prefix")
+	assert.Nil(t, call(nil, []byte{0x83, 0x0f, 0x05}), "or dword ptr [rdi], 5")
+	assert.Nil(t, call(nil, nil))
+
+	got = call(&SyscallEvent{Phase: "entry", Number: 0}, []byte{0x90})
+	require.NotNil(t, got)
+	assert.Equal(t, 0, got.Number, "rax no longer has the number")
+	assert.Nil(t, call(&SyscallEvent{Phase: "return", Number: 1}, insn), "the registers may be clobbered")
+	before = []byte{0xcd, 0x80}
+	assert.Nil(t, call(&SyscallEvent{Phase: "entry", Number: 1}, nil), "int 0x80 takes other registers")
+}

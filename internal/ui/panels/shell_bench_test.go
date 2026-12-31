@@ -115,6 +115,31 @@ var frameScenarios = []frameScenario{
 		budget: 886,
 	},
 	{
+		// The banner of a syscall, a preview in every row, and a card.
+		name: "debug-explained",
+		setup: func(tb testing.TB) *testShell {
+			ts := newTestShell(tb, nil)
+			ts.w = 1920
+			snap := pointerRegs(0x0f, 0x05)
+			for i := range snap.Registers {
+				r := &snap.Registers[i]
+				name := r.Name
+				*r = snap.Registers[4]
+				r.Name = name
+			}
+			snap.SyscallCall = writeCall()
+			startStoppedWithRichSnap(tb, ts, snap)
+			ts.focus(&ts.shell.regValRows[4])
+			ts.settle()
+			require.Contains(tb, labels(&ts.router), greetingCard)
+			require.Contains(tb, labels(&ts.router), greetingPreview)
+			require.Contains(tb, labels(&ts.router), "SYSCALL")
+			return ts
+		},
+		atRest: true,
+		budget: 901,
+	},
+	{
 		name:   "disasm",
 		setup:  mainDisasm,
 		atRest: true,

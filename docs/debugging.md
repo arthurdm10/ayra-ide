@@ -86,16 +86,36 @@ Some damage goes unnoticed, and some changes are not damage:
 Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 
 - **Registers and flags:** click the pencil beside a general-purpose register, type a hex or decimal value and press `Enter`. Click a flag to flip it. `rip` changes only through **Set Next Instruction**.
+- **What a register points at:** rest the pointer on a value, or move the focus to it with `Tab`, to see the symbol, the kind of memory and what is stored there, for example `<ptr> [data] → 0x402000 <msg> "Hello"`. `…` after the text says that it goes on. In a wide inspector the most telling part also stands beside the value; hide a column to make room for it. A plain number has none, and `RIP` is left out. The card of a register in the editor shows the same.
 - **Short windows and high zoom:** when a register row with its previous value does not fit, the registers show one value column. Click another column heading to show that one. If that is still not enough, the registers take more of the inspector, down to the tabs below. Focus or click the lower pane (`Ctrl+F6`) and it takes the room instead, until the registers get the focus again. Once you drag the divider, it stays where you put it. Where a row is taller than its pane, the arrow keys move through it in parts. In such a column, a stop that changes a register scrolls just enough to show the first one that changed, not counting `RIP`. It does not scroll when a changed row already shows whole, or while you edit a register, hold the list, or have the focus on a value or its edit button.
 - **SIMD tab:** click a lane, type a value in the format the `Lane:` button shows and press `Enter`.
 - **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex. When the pane is too short for all the controls, they take the height of one row: scroll over them, or press `Tab`, to reach the grouping and **Write** rows.
 - **Watch tab:** stops the program when memory is accessed. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
 - **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
-- **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function.
+- **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function. See [What a call is given](#what-a-call-is-given).
 
-Above the registers, banners say whether the conditional jump about to run will be taken, which system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag. When the window is too short for them, the banners scroll: use the mouse wheel, or `Tab` to them and use the arrows, `PgUp`, `PgDn`, `Home` and `End`.
+Above the registers, banners say whether the conditional jump about to run will be taken, which call or system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag. When the window is too short for them, the banners scroll: use the mouse wheel, or `Tab` to them and use the arrows, `PgUp`, `PgDn`, `Home` and `End`.
 
 Renaming or moving a source file in the Explorer does not end the session: its breakpoints and stops still match, although the debugger knows the path the program was built from. A new file created at that old path is not part of the running program until you start again.
+
+### What a call is given
+
+When the program is paused on `syscall`, with or without **Catch Syscalls**, a banner names the system call and its arguments:
+
+```text
+write (1)
+rdi fd=1 (stdout)  rsi buf=0x402000 "Hello, world!\n"  rdx count=14
+```
+
+- Common calls show the names of flags, such as `O_WRONLY|O_CREAT`, and the text of paths and of the buffers they read. Other values stay hexadecimal, and so do flag bits without a name.
+- At most 64 bytes of a text are read. `…` marks text that goes on, and bytes that cannot be printed are written like `\x00`.
+- A buffer that the call fills, as in `read`, shows only its address. After the call, the banner shows the result and no arguments.
+- `stdin`, `stdout` and `stderr` are the usual meaning of 0, 1 and 2; the program may have redirected them.
+- `int 0x80` takes its arguments in other registers, so they are not explained.
+
+When the program is paused on `call`, the banner lists the six registers for integer arguments: `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`. The debugger cannot know how many of them the function uses, so some may hold leftovers.
+
+What registers point at and what a call is given also show in **History** and while replaying a recording.
 
 ## Debugging an opened binary
 

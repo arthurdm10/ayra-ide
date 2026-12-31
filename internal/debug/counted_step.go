@@ -338,6 +338,10 @@ func isCall(insn []byte) bool {
 	return insn[i] == 0xe8
 }
 
+func isSyscall(insn []byte) bool {
+	return bytes.Equal(insn[opcodeAt(insn):], []byte{0x0f, 0x05})
+}
+
 // isRepString reports whether insn is a string instruction with a repeat prefix.
 // A single step runs one repetition of it, and so does GDB's nexti. Elsewhere the
 // same prefix bytes mean something else, as in "pause" and "endbr64".

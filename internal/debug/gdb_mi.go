@@ -2341,36 +2341,37 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
 	// Pointer-looking values are classified and dereferenced through a per-stop
-	// memo so slots sharing a target cost one read.
+	// memo so slots and registers sharing a target cost one read.
+	var stackBytes []byte
 	if snap.RSP != 0 {
-		if rawBytes, err := s.readMemory(ctx, "$rsp", stackPreviewSize); err == nil {
-			memo := make(map[uint64][]byte)
-			readMemo := func(addr uint64, n int) ([]byte, bool) {
-				if b, seen := memo[addr]; seen {
-					return b, b != nil
-				}
-				b, rErr := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
-				if rErr != nil {
-					b = nil
-				}
-				memo[addr] = b
-				return b, b != nil
+		stackBytes, _ = s.readMemory(ctx, "$rsp", stackPreviewSize)
+	}
+	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
+		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
+	})
+	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	// Before the shorter reads of the pointers, which it then answers too.
+	snap.SyscallCall = syscallCall(snap.Syscall, snap.insnBytes(), snap.RIP, raw, maps, readMemo)
+	if stackBytes != nil {
+		snap.Stack = make([]StackSlot, 0, len(stackBytes)/8)
+		for off := 0; off+8 <= len(stackBytes); off += 8 {
+			val := binary.LittleEndian.Uint64(stackBytes[off : off+8])
+			slot := StackSlot{
+				Offset:  off,
+				Address: snap.RSP + uint64(off),
+				Value:   val,
+				Symbol:  s.syms.resolve(val),
 			}
-			snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
-			for off := 0; off+8 <= len(rawBytes); off += 8 {
-				val := binary.LittleEndian.Uint64(rawBytes[off : off+8])
-				slot := StackSlot{
-					Offset:  off,
-					Address: snap.RSP + uint64(off),
-					Value:   val,
-					Symbol:  s.syms.resolve(val),
-				}
-				slot.Class, slot.Chain = TelescopePointer(val, maps, readMemo, s.syms.resolve)
-				snap.Stack = append(snap.Stack, slot)
-			}
+			slot.Class, slot.Chain = TelescopePointer(val, maps, readMemo, s.syms.resolve)
+			snap.Stack = append(snap.Stack, slot)
 		}
 	}
-	snap.Disasm = s.disassembleAround(ctx, snap.RIP)
+	for i := range snap.Registers {
+		if r := &snap.Registers[i]; r.Name != "RIP" {
+			r.Symbol = s.syms.resolve(r.Value)
+			r.Class, r.Chain = TelescopePointer(r.Value, maps, readMemo, s.syms.resolve)
+		}
+	}
 	snap.BreakpointAddrs = s.breakpointAddrs()
 	snap.BreakpointsHere = s.sourceBreakpointsAt(snap.RIP)
 	snap.Breakpoint = s.breakpointByNum(extractField(stoppedLine, "bkptno"))
@@ -2464,6 +2465,17 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 	s.lastSnap = snap
 	return snap, nil
 }
+
+// insnBytes returns the bytes of the current instruction, or nil.
+func (snap *Snapshot) insnBytes() []byte {
+	if i := slices.IndexFunc(snap.Disasm, func(l DisasmLine) bool { return l.Address == snap.RIP }); i >= 0 {
+		return snap.Disasm[i].Bytes
+	}
+	return nil
+}
+
+// AtCall reports whether the current instruction is a call.
+func (snap *Snapshot) AtCall() bool { return isCall(snap.insnBytes()) }
 
 // startupCommands returns the MI commands that configure GDB before the
 // inferior runs. mi-async comes first so execution commands return at once
