@@ -1032,7 +1032,9 @@ func (s *Shell) registerTable(gtx layout.Context, snap app.StateSnapshot) regist
 // that shows a previous value.
 func (s *Shell) tallestRowHeight(gtx layout.Context, tbl registerTable, changed bool) int {
 	c := &s.regSplit.rows
-	if !slices.Equal(c.regs, tbl.regs) {
+	if !slices.EqualFunc(c.regs, tbl.regs, func(a, b debug.RegisterEntry) bool {
+		return a.Name == b.Name && a.Value == b.Value && a.PrevValue == b.PrevValue && a.Changed == b.Changed
+	}) {
 		c.regs = append(c.regs[:0], tbl.regs...)
 		c.keys = [len(c.keys)]rowKey{}
 	}

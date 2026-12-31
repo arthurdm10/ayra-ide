@@ -2341,33 +2341,32 @@ func (s *gdbSession) snapshot(stoppedLine string, preserveDelta bool) (Snapshot,
 
 	// Read top 16 stack qwords (128 bytes) at $rsp; a failure leaves Stack empty.
 	// Pointer-looking values are classified and dereferenced through a per-stop
-	// memo so slots sharing a target cost one read.
+	// memo so slots and registers sharing a target cost one read.
+	var stackBytes []byte
 	if snap.RSP != 0 {
-		if rawBytes, err := s.readMemory(ctx, "$rsp", stackPreviewSize); err == nil {
-			memo := make(map[uint64][]byte)
-			readMemo := func(addr uint64, n int) ([]byte, bool) {
-				if b, seen := memo[addr]; seen {
-					return b, b != nil
-				}
-				b, rErr := s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
-				if rErr != nil {
-					b = nil
-				}
-				memo[addr] = b
-				return b, b != nil
+		stackBytes, _ = s.readMemory(ctx, "$rsp", stackPreviewSize)
+	}
+	readMemo := stopMemory(snap.RSP, stackBytes, func(addr uint64, n int) ([]byte, error) {
+		return s.readMemory(ctx, fmt.Sprintf("0x%x", addr), n)
+	})
+	if stackBytes != nil {
+		snap.Stack = make([]StackSlot, 0, len(stackBytes)/8)
+		for off := 0; off+8 <= len(stackBytes); off += 8 {
+			val := binary.LittleEndian.Uint64(stackBytes[off : off+8])
+			slot := StackSlot{
+				Offset:  off,
+				Address: snap.RSP + uint64(off),
+				Value:   val,
+				Symbol:  s.syms.resolve(val),
 			}
-			snap.Stack = make([]StackSlot, 0, len(rawBytes)/8)
-			for off := 0; off+8 <= len(rawBytes); off += 8 {
-				val := binary.LittleEndian.Uint64(rawBytes[off : off+8])
-				slot := StackSlot{
-					Offset:  off,
-					Address: snap.RSP + uint64(off),
-					Value:   val,
-					Symbol:  s.syms.resolve(val),
-				}
-				slot.Class, slot.Chain = TelescopePointer(val, maps, readMemo, s.syms.resolve)
-				snap.Stack = append(snap.Stack, slot)
-			}
+			slot.Class, slot.Chain = TelescopePointer(val, maps, readMemo, s.syms.resolve)
+			snap.Stack = append(snap.Stack, slot)
+		}
+	}
+	for i := range snap.Registers {
+		if r := &snap.Registers[i]; r.Name != "RIP" {
+			r.Symbol = s.syms.resolve(r.Value)
+			r.Class, r.Chain = TelescopePointer(r.Value, maps, readMemo, s.syms.resolve)
 		}
 	}
 	snap.Disasm = s.disassembleAround(ctx, snap.RIP)

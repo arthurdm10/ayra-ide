@@ -140,12 +140,17 @@ type TraceHit struct {
 }
 
 // RegisterEntry captures one x86-64 register's current value and whether it
-// changed relative to the previous stopped snapshot.
+// changed relative to the previous stopped snapshot. Symbol, Class and Chain say
+// what Value points at, as in StackSlot. They are empty for RIP, which always
+// points at the current instruction.
 type RegisterEntry struct {
 	Name      string
 	Value     uint64
 	PrevValue uint64 // previous stop's value when Changed is true
 	Changed   bool
+	Symbol    string
+	Class     string
+	Chain     []TelescopeHop // read-only: copies of a snapshot share it
 }
 
 // FlagEntry captures one decoded architectural status flag bit from RFLAGS
@@ -166,12 +171,13 @@ type FlagReason struct {
 	Reason  string
 }
 
-// TelescopeHop is one dereferenced step in a telescoping stack slot chain.
+// TelescopeHop is one dereferenced step in the chain of a stack slot or register.
 type TelescopeHop struct {
 	Address uint64
 	Class   string // "code", "stack", "heap", "rodata", "data", "vdso", "mapped", ""
 	Symbol  string
 	ASCII   string
+	Cut     bool // the text at Address goes on after ASCII
 }
 
 // StackSlot captures one 8-byte little-endian qword on the stack at a byte

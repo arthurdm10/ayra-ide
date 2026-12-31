@@ -2,6 +2,8 @@ package debug
 
 import (
 	"encoding/binary"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,4 +135,76 @@ func makeQword(v uint64) []byte {
 	b := make([]byte, 8)
 	binary.LittleEndian.PutUint64(b, v)
 	return b
+}
+
+func TestRegisterPointerText(t *testing.T) {
+	text := func(at uint64, s string, cut bool) TelescopeHop {
+		return TelescopeHop{Address: at, Class: "rodata", Symbol: "msg", ASCII: s, Cut: cut}
+	}
+	for name, tc := range map[string]struct {
+		reg           RegisterEntry
+		full, preview string
+	}{
+		"number":  {RegisterEntry{Value: 5}, "", ""},
+		"class":   {RegisterEntry{Value: 0x7ffe0000, Class: "stack"}, "[stack]", "[stack]"},
+		"code":    {RegisterEntry{Value: 0x401000, Class: "code", Symbol: "_start"}, "<_start> [code]", "<_start>"},
+		"no maps": {RegisterEntry{Value: 0x401000, Symbol: "_start"}, "<_start>", "<_start>"},
+		"text": {
+			RegisterEntry{Value: 0x402000, Class: "rodata", Symbol: "msg", Chain: []TelescopeHop{text(0x402000, `a "b"`, false)}},
+			`<msg> [rodata] → "a \"b\""`, `"a \"b\""`,
+		},
+		"pointer to cut text": {
+			RegisterEntry{Value: 0x403000, Class: "data", Symbol: "ptr", Chain: []TelescopeHop{text(0x402000, "abc", true)}},
+			`<ptr> [data] → 0x402000 <msg> "abc"…`, "<ptr>",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.full, tc.reg.PointerText())
+			assert.Equal(t, tc.preview, tc.reg.PointerPreview())
+		})
+	}
+}
+
+// Text longer than the preview, and text a preview ends early in, is marked.
+func TestTelescopePointerMarksCutText(t *testing.T) {
+	for data, cut := range map[string]bool{
+		"Hello, world!\x00next":              false,
+		"Hello, world!\nmore":                true,
+		strings.Repeat("a", 32) + "\x00":     false,
+		strings.Repeat("a", 33) + "\x00\x00": true,
+	} {
+		read := func(_ uint64, n int) ([]byte, bool) { return []byte(data)[:min(n, len(data))], true }
+		_, chain := TelescopePointer(0x402000, testMaps, read, nil)
+		require.Len(t, chain, 1, "%q", data)
+		assert.Equal(t, cut, chain[0].Cut, "%q", data)
+	}
+}
+
+func TestStopMemoryReadsEachTargetOnce(t *testing.T) {
+	var asked []uint64
+	read := stopMemory(0x7000, make([]byte, 128), func(addr uint64, n int) ([]byte, error) {
+		asked = append(asked, addr)
+		if addr == 0xbad {
+			return nil, errors.New("cannot access memory")
+		}
+		return make([]byte, min(n, 40)), nil
+	})
+	want := func(addr uint64, n, size int, ok bool) {
+		t.Helper()
+		data, gotOK := read(addr, n)
+		assert.Len(t, data, size)
+		assert.Equal(t, ok, gotOK)
+	}
+	want(0x402000, 32, 32, true)
+	want(0x402000, 32, 32, true)
+	want(0xbad, 32, 0, false)
+	want(0xbad, 64, 0, false)
+	want(0x7000+95, 33, 33, true) // the last bytes that the stack read covers
+	assert.Equal(t, []uint64{0x402000, 0xbad}, asked)
+
+	want(0x402000, 64, 40, true) // more than was asked before
+	want(0x402000, 64, 40, true)
+	want(0x7000+96, 33, 33, true)
+	want(0x6fff, 8, 8, true)
+	assert.Equal(t, []uint64{0x402000, 0xbad, 0x402000, 0x7000 + 96, 0x6fff}, asked)
 }
