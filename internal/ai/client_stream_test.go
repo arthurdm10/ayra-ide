@@ -67,11 +67,30 @@ func TestCompleteStream(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var seen []string
-			got, err := Complete(t.Context(), httpEndpoint(t, httpEvents(tc.body)), "S", "U", func(s string) { seen = append(seen, s) })
+			got, err := Complete(t.Context(), httpEndpoint(t, httpEvents(tc.body)), "S", "U", func(s string) { seen = append(seen, s) }, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.seen, seen)
 		})
+	}
+}
+
+// A proxy may drop or change the Content-Type of a stream.
+func TestCompleteStreamUnderAnotherContentType(t *testing.T) {
+	for _, kind := range []string{"application/json", ""} {
+		for _, start := range []string{"", "\ufeff", ": ping\n", "event: x\n"} {
+			ep := httpEndpoint(t, func(w http.ResponseWriter, _ *http.Request) {
+				if kind != "" {
+					w.Header().Set("Content-Type", kind)
+				}
+				_, _ = io.WriteString(w, start+httpDelta("Hel")+httpDelta("lo")+httpDone)
+			})
+			var seen []string
+			got, err := Complete(t.Context(), ep, "S", "U", func(s string) { seen = append(seen, s) }, nil)
+			require.NoError(t, err, "%q after %q", kind, start)
+			assert.Equal(t, "Hello", got)
+			assert.Equal(t, []string{"Hel", "Hello"}, seen)
+		}
 	}
 }
 
@@ -86,6 +105,7 @@ func TestCompleteStreamFailures(t *testing.T) {
 		"ended early":       {httpEvents(httpDelta("half")), "half", "ended early", io.ErrUnexpectedEOF},
 		"cut off":           {httpCut(httpDelta("half")), "half", "read the reply", io.ErrUnexpectedEOF},
 		"cut in a line":     {httpCut(httpDelta("half") + `data: {"choi`), "half", "read the reply", io.ErrUnexpectedEOF},
+		"ended in a line":   {httpEvents(httpDelta("half") + `data: {"choi`), "half", "ended early", io.ErrUnexpectedEOF},
 		"bad chunk":         {httpEvents(httpDelta("half") + "data: {\n" + httpDone), "half", "decode the reply", nil},
 		"error object":      {httpEvents(httpDelta("half") + `data: {"error":{"message":"overloaded, key sk-secret"}}` + "\n"), "half", "overloaded, key [API key]", nil},
 		"error string":      {httpEvents(`data: {"error":"bad sk-secret"}` + "\n"), "", "bad [API key]", nil},
@@ -102,7 +122,7 @@ func TestCompleteStreamFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ep := httpEndpoint(t, tc.handler)
 			ep.APIKey = "sk-secret"
-			got, err := Complete(t.Context(), ep, "S", "U", nil)
+			got, err := Complete(t.Context(), ep, "S", "U", nil, nil)
 			require.ErrorContains(t, err, tc.want)
 			assert.True(t, got == tc.partial, "got %d bytes, want %d", len(got), len(tc.partial))
 			assert.NotContains(t, err.Error(), "sk-secret")
@@ -122,7 +142,7 @@ func TestCompleteStreamTimeout(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	})
-	got, err := Complete(ctx, ep, "S", "U", func(string) { cancel() })
+	got, err := Complete(ctx, ep, "S", "U", func(string) { cancel() }, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, "half", got)
 }
@@ -137,7 +157,7 @@ func TestCompleteStreamEndsAtFinishReason(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	})
-	got, err := Complete(ctx, ep, "S", "U", nil)
+	got, err := Complete(ctx, ep, "S", "U", nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, ctx.Err(), "it waited for the server to close")
 	assert.Equal(t, "a", got)
@@ -145,6 +165,6 @@ func TestCompleteStreamEndsAtFinishReason(t *testing.T) {
 
 // A server that ignores "stream" gets the same treatment of its thinking.
 func TestCompleteHidesOpenThinkBlockOfPlainReply(t *testing.T) {
-	_, err := Complete(t.Context(), httpEndpoint(t, httpContent("<think>secret")), "S", "U", nil)
+	_, err := Complete(t.Context(), httpEndpoint(t, httpContent("<think>secret")), "S", "U", nil, nil)
 	assert.ErrorIs(t, err, ErrNoAnswer)
 }

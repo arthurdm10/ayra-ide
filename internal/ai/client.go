@@ -110,7 +110,9 @@ func httpCutOff(finishReason string) error {
 //
 // It asks for a stream of server-sent events and also takes a plain JSON reply.
 // A server that refuses the request with 400, 422 or 501 is asked once more
-// without the stream; no other failure makes a second request. For a stream,
+// without the stream; no other failure makes a second request. onResend, when
+// not nil, is called before that one: the prompt and the key go out again. For
+// a stream,
 // onText, when not nil, gets all the text so far each time it grows, on this
 // goroutine; nothing of a <think> block is passed on.
 //
@@ -119,8 +121,8 @@ func httpCutOff(finishReason string) error {
 // context errors stay matchable with errors.Is. Redirects, non-2xx statuses and
 // replies over 1 MiB fail; of a stream, the text and each line are limited, not
 // the framing around them. ep.APIKey never appears in the error text.
-func Complete(ctx context.Context, ep Endpoint, system, user string, onText func(string)) (string, error) {
-	text, err := httpChat(ctx, ep, system, user, true, onText)
+func Complete(ctx context.Context, ep Endpoint, system, user string, onText func(string), onResend func()) (string, error) {
+	text, err := httpChat(ctx, ep, system, user, true, onText, onResend)
 	if err != nil {
 		return text, httpRedactErr(err, ep.APIKey)
 	}
@@ -129,7 +131,7 @@ func Complete(ctx context.Context, ep Endpoint, system, user string, onText func
 
 // httpChat is Complete before the key is removed from its errors. stream is
 // false for the second request.
-func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool, onText func(string)) (string, error) {
+func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool, onText func(string), onResend func()) (string, error) {
 	// temperature is left out: some hosted models reject it.
 	payload, err := json.Marshal(struct {
 		Model    string        `json:"model"`
@@ -155,11 +157,13 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool
 	}
 	defer func() { _ = resp.Body.Close() }()
 	failed := resp.StatusCode < 200 || resp.StatusCode > 299
+	reply := bufio.NewReader(resp.Body)
 	// A server may ignore "stream" and answer with one JSON object.
-	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); !failed && kind == "text/event-stream" {
-		return httpStream(resp.Body, ep.APIKey, onText)
+	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if !failed && (kind == "text/event-stream" || httpStartsStream(reply)) {
+		return httpStream(reply, ep.APIKey, onText)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, httpReplyLimit+1))
+	body, err := io.ReadAll(io.LimitReader(reply, httpReplyLimit+1))
 	if err != nil {
 		if failed {
 			return "", fmt.Errorf("%s: read the reply: %w", resp.Status, err)
@@ -173,7 +177,10 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool
 			// ignoring "stream".
 			if stream {
 				_ = resp.Body.Close()
-				return httpChat(ctx, ep, system, user, false, onText)
+				if onResend != nil {
+					onResend()
+				}
+				return httpChat(ctx, ep, system, user, false, onText, onResend)
 			}
 		}
 		return "", fmt.Errorf("%s: %s", resp.Status, httpErrorText(body, ep.APIKey))
@@ -182,23 +189,37 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string, stream bool
 		return "", errHTTPTooLarge
 	}
 
-	var reply struct {
+	var answer struct {
 		Choices []httpChoice `json:"choices"`
 	}
-	if err := json.Unmarshal(body, &reply); err != nil {
+	if err := json.Unmarshal(body, &answer); err != nil {
 		return "", fmt.Errorf("decode the reply: %w", err)
 	}
-	if len(reply.Choices) == 0 {
+	if len(answer.Choices) == 0 {
 		return "", ErrNoAnswer
 	}
-	text := httpShown(string(reply.Choices[0].Message.Content))
-	if err := httpCutOff(reply.Choices[0].FinishReason); err != nil {
+	text := httpShown(string(answer.Choices[0].Message.Content))
+	if err := httpCutOff(answer.Choices[0].FinishReason); err != nil {
 		return text, err
 	}
 	if text == "" {
 		return "", ErrNoAnswer
 	}
 	return text, nil
+}
+
+// httpStartsStream reports whether a reply begins as server-sent events do and
+// no JSON does: a proxy may send a stream without its Content-Type. It reads no
+// more than the first field name.
+func httpStartsStream(reply *bufio.Reader) bool {
+	start, _ := reply.Peek(len("\ufeffevent:")) // an error comes again at the next read
+	start = bytes.TrimPrefix(start, []byte("\ufeff"))
+	for _, field := range []string{"data:", "event:", ":"} {
+		if bytes.HasPrefix(start, []byte(field)) {
+			return true
+		}
+	}
+	return false
 }
 
 // httpLine ends a line at "\n" or "\r": an event stream may use either, or
@@ -247,8 +268,8 @@ func httpStream(body io.Reader, key string, onText func(string)) (string, error)
 			Choices []httpChoice `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			if lines.Err() != nil {
-				break // the line was cut off with the connection
+			if !lines.Scan() {
+				break // the last line: the reply ended or broke off within it
 			}
 			return shown, fmt.Errorf("decode the reply: %w", err)
 		}

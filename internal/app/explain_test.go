@@ -313,6 +313,32 @@ func TestExplainSendAndCrossCheck(t *testing.T) {
 	}), "logs: %v", s.Logs)
 }
 
+// The Console is the record of what left the machine, the second request too.
+func TestExplainLogsRequestWithoutStream(t *testing.T) {
+	var refused atomic.Bool
+	ctrl, tab, got := explainFixture(t, "nop", func(w http.ResponseWriter, r *http.Request) {
+		if !refused.Swap(true) {
+			http.Error(w, "no streaming", http.StatusBadRequest)
+			return
+		}
+		explainReply("ok")(w, r)
+	})
+	ctrl.PrepareExplain(tab, 0, 0)
+	ctrl.SendExplain()
+	st := waitExplain(t, ctrl, ExplainDone)
+
+	assert.Equal(t, 2, got.count())
+	var sent []string
+	for _, l := range ctrl.Snapshot().Logs {
+		if strings.HasPrefix(l, "[ai] sent ") {
+			sent = append(sent, l)
+		}
+	}
+	require.Len(t, sent, 2)
+	assert.True(t, strings.HasPrefix(sent[1], sent[0]+" again"), sent[1])
+	assert.Contains(t, sent[1], st.Dest)
+}
+
 func TestExplainGroundedInStop(t *testing.T) {
 	srv, _ := explainServer(t, nil)
 	stack := make([]debug.StackSlot, 12)
