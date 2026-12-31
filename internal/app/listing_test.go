@@ -425,7 +425,9 @@ func TestListingOldAfterIncludeChangedOutside(t *testing.T) {
 
 	// A change the IDE did not see before the build is part of the build.
 	writeFile(t, path, lib+"    nop\n")
+	cached := ctrl.diskAsmFiles["lib.inc"]
 	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld, "old right after a build")
+	require.Equal(t, cached, ctrl.diskAsmFiles["lib.inc"], "a build changed the texts Rename and the index read")
 	writeFile(t, path, lib)
 	refresh()
 	require.True(t, listingOld(t, ctrl), "back to what the IDE had seen before the build")

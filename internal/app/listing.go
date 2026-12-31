@@ -37,7 +37,7 @@ type builtListing struct {
 	asmFlags     []string
 
 	cached map[string]bool   // by DocID, the files the disk cache held at the build
-	stale  map[string]string // by DocID, texts of closed files that were out of date at the build
+	stale  map[string]string // by DocID, known texts that were out of date at the build
 
 	moved movedListing         // the latest edited text asked for
 	seen  map[seenKey]seenText // the texts old has compared
@@ -151,9 +151,9 @@ func (l *builtListing) fileOld(id, text string, main bool, shown string, tabs []
 		if now, ok = closed[id]; !ok {
 			return false // nothing is known about the file
 		}
-		if stale, ok := l.stale[id]; ok && stale == now {
-			return false
-		}
+	}
+	if stale, ok := l.stale[id]; ok && stale == now {
+		return false
 	}
 	return l.differs(seenKey{id: id, saved: true}, now, text)
 }
@@ -202,25 +202,21 @@ func (l *builtListing) retarget(oldID, newID string) {
 
 // setListingLocked stores the listing of the build plan made. The assembler
 // read the files just now, while the disk cache and the texts of closed tabs
-// can predate a change another program made: the cache is brought up to date,
-// and an outdated closed text is remembered as such, so that neither marks the
-// new bytes old.
+// can predate a change another program made. Such a text is remembered as out
+// of date, so that it does not mark the new bytes old.
 func (c *Controller) setListingLocked(l *builtListing, plan buildPlan) {
 	c.listing = l
 	if l == nil {
 		return
 	}
-	var disk map[string]string // a copy of the cache, made only to change it
 	note := func(id, built string) {
-		if text, ok := c.diskAsmFiles[id]; ok {
+		text, ok := c.diskAsmFiles[id]
+		if ok {
 			l.cached[id] = true
-			if editorText(text) != built {
-				if disk == nil {
-					disk = maps.Clone(c.diskAsmFiles)
-				}
-				disk[id] = built
-			}
-		} else if text, ok := c.closedTexts[id]; ok && editorText(text) != built {
+		} else {
+			text, ok = c.closedTexts[id]
+		}
+		if ok && editorText(text) != built {
 			l.stale[id] = text
 		}
 	}
@@ -230,9 +226,18 @@ func (c *Controller) setListingLocked(l *builtListing, plan buildPlan) {
 	for _, inc := range l.included {
 		note(inc.DocID, inc.Text)
 	}
-	if disk != nil {
-		c.diskAsmFiles = disk
+}
+
+// diskRead records that disk was read from the files just now: none of its texts
+// is out of date any more.
+func (l *builtListing) diskRead(disk map[string]string) {
+	if l == nil {
+		return
 	}
+	maps.DeleteFunc(l.stale, func(id, _ string) bool {
+		_, ok := disk[id]
+		return ok
+	})
 }
 
 // changedLines is reloadEdits for two texts that differ, without splitting the
@@ -265,8 +270,8 @@ func changedLines(old, new string) lineEdits {
 	return lineEdits(nil).diff(a, b, strings.Count(old[:head], "\n")+1, maxDiffDepth)
 }
 
-// builtOf returns the text the document now called id was built with and the bytes of its
-// lines, and whether the build read it at all.
+// builtOf returns the text the document now called id was built with and the
+// bytes of its lines, and whether the build read it at all.
 func (l *builtListing) builtOf(id string) (string, map[int][]byte, bool) {
 	if id == l.docID {
 		return l.text, l.lines, true
