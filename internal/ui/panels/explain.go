@@ -88,8 +88,12 @@ func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ct
 	}
 	pos := d.list.Position
 	d.scrollByKeys(gtx)
-	if follow && d.list.Position == pos {
-		// The list clamps this to its last screenful, and short text stays put.
+	follow = follow && d.list.Position == pos // no key scrolled
+	// Only a list with ScrollToEnd applies a turn of the wheel after it has moved
+	// to the end. It also puts short text at the bottom, so until the text has
+	// overflowed once the position is set instead, which the list clamps.
+	d.list.ScrollToEnd = follow && (pos.First > 0 || pos.Offset > 0)
+	if follow && !d.list.ScrollToEnd {
 		d.list.Position.First, d.list.Position.Offset = len(d.rows), 0
 	}
 

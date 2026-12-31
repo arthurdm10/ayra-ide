@@ -598,12 +598,17 @@ func TestExplainTextUsesItsOwnFont(t *testing.T) {
 }
 
 func explainText(lines int) string {
+	if lines == 0 {
+		return ""
+	}
 	return strings.TrimSuffix(strings.Repeat("It copies a value.\n", lines), "\n")
 }
 
 func explainPartial(lines int) *app.ExplainState {
 	return &app.ExplainState{Phase: app.ExplainWaiting, Dest: "localhost:1", Local: true, Answer: explainText(lines)}
 }
+
+func explainWaiting() *app.ExplainState { return explainPartial(0) }
 
 func explainAtEnd(d *ExplainDialog) bool {
 	p := d.list.Position
@@ -648,8 +653,7 @@ func TestExplainDialogMarksIncompleteAnswer(t *testing.T) {
 
 func TestExplainDialogFollowsGrowingAnswer(t *testing.T) {
 	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
-	waiting := &app.ExplainState{Phase: app.ExplainWaiting, Dest: "localhost:1", Local: true}
-	f.frame(waiting)
+	f.frame(explainWaiting())
 	f.frame(explainPartial(2))
 	assert.Zero(t, f.dialog.list.Position.First)
 	viewH, cancel := f.dialog.viewH, explainButton(&f.router, "Cancel")
@@ -681,8 +685,10 @@ func TestExplainDialogFollowsGrowingAnswer(t *testing.T) {
 // A reader who did not scroll sees the outcome from the top.
 func TestExplainDialogShowsOutcomeFromTop(t *testing.T) {
 	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
 	f.frame(explainPartial(200))
 	f.frame(explainPartial(300))
+	require.True(t, explainAtEnd(f.dialog))
 	cut := explainPartial(300)
 	cut.Phase, cut.Err = app.ExplainFailed, "cut off"
 	f.frame(cut)
@@ -712,4 +718,21 @@ func TestExplainDialogCancelAcrossPartial(t *testing.T) {
 	f.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
 	f.frame(f.dialog.shown)
 	assert.Nil(t, ts.ctrl.Snapshot().Explain)
+}
+
+// A turn of the wheel that a new piece of the answer arrives in still counts.
+func TestExplainDialogWheelAcrossPartial(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	f.frame(explainPartial(100))
+	f.frame(explainPartial(200))
+	require.True(t, explainAtEnd(f.dialog))
+
+	f.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(430, 270), Scroll: f32.Pt(0, -60)})
+	f.frame(explainPartial(300))
+	require.False(t, explainAtEnd(f.dialog), "the wheel was lost")
+	at := f.dialog.list.Position
+	f.frame(explainPartial(400))
+	assert.Equal(t, at.First, f.dialog.list.Position.First)
+	assert.Equal(t, at.Offset, f.dialog.list.Position.Offset)
 }
