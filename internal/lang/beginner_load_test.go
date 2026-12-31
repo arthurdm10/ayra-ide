@@ -146,3 +146,13 @@ func TestWideLoadData(t *testing.T) {
 	}
 	require.Empty(t, wideLoadsFor("nasm", "b: db 1\n nop\n mov rax, [b]\n"), "code follows the item")
 }
+
+// Lower case can take more bytes than what was typed.
+func TestWideLoadWordsThatGrowInLowerCase(t *testing.T) {
+	for _, assembler := range []string{"gas", "nasm"} {
+		for _, stmt := range []string{"\u023a", ".\u023a", "%\u023a", "\xe9", "\u023a db 1", "x \u023a"} {
+			assert.NotPanics(t, func() { wideLoadsFor(assembler, stmt+"\n") }, "%s: %q", assembler, stmt)
+		}
+	}
+	assert.Len(t, wideLoadsFor("nasm", "section .data\n\u023a\u023a db 1\nn db 1\nsection .text\nmov rax, [n]\n"), 1)
+}

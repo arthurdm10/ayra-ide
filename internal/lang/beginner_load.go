@@ -77,13 +77,16 @@ func (d *dataLabels) other() {
 // directive reads a statement without its labels that begins with word, in lower
 // case, and is neither an instruction nor changes the section in the usual way.
 func (d *dataLabels) directive(word, stmt string, sure bool) {
-	args := strings.TrimSpace(stmt[len(word):])
+	// Lower case can have another length, so only the words as written are cut off.
+	first := firstWord(stmt)
+	args := strings.TrimSpace(stmt[len(first):])
 	if itemBytes[word] == 0 && d.rules != dialectGAS {
 		// NASM labels need no ':'.
-		next := strings.ToLower(firstWord(args))
+		second := firstWord(args)
+		next := strings.ToLower(second)
 		if itemBytes[next] != 0 || next == "times" {
-			d.label(stmt[:len(word)], sure)
-			word, args = next, strings.TrimSpace(args[len(next):])
+			d.label(first, sure)
+			word, args = next, strings.TrimSpace(args[len(second):])
 		}
 	}
 	switch word {
