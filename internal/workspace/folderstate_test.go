@@ -43,8 +43,13 @@ func TestFolderStateRoundTrip(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
 	require.NoError(t, SaveFolderState(path, FolderState{Folder: root}))
-	assert.NoFileExists(t, path, "a folder with nothing to keep has no file")
-	require.NoError(t, SaveFolderState(path, FolderState{Folder: root}), "again")
+	emptied, err := LoadFolderState(path, root)
+	require.NoError(t, err)
+	assert.Equal(t, FolderState{Folder: root}, emptied, "the file stays, with nothing in it")
+
+	never := FolderStatePath(session, filepath.Join(root, "never"))
+	require.NoError(t, SaveFolderState(never, FolderState{Folder: root}))
+	assert.NoFileExists(t, never, "a folder that had nothing to keep gets no file")
 }
 
 func TestFolderStateKeepsValuesAlone(t *testing.T) {
@@ -64,7 +69,9 @@ func TestFolderStateKeepsValuesAlone(t *testing.T) {
 	assert.Equal(t, want, got)
 
 	require.NoError(t, SaveFolderState(path, FolderState{Folder: "/p"}))
-	assert.NoFileExists(t, path)
+	got, err = LoadFolderState(path, "/p")
+	require.NoError(t, err)
+	assert.Empty(t, got.Values)
 }
 
 func TestFolderStateInvalidUTF8(t *testing.T) {

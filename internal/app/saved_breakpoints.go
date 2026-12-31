@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -26,6 +27,7 @@ type savedBreakpoints struct {
 	texts    map[string]string // the Controller.closedTexts of the files without a tab
 	values   []ValueEntry
 	warnings []string
+	state    workspace.FolderState // as read; see Controller.bpOnDisk
 }
 
 // readBreakpoints finds the saved breakpoints of root in the files as they are
@@ -48,11 +50,8 @@ func (c *Controller) readBreakpoints(root string, mgr *workspace.Manager) savedB
 	}
 	c.bpSaveMu.Lock()
 	state, err := workspace.LoadFolderState(out.path, root)
-	c.bpOnDisk, c.bpUnread = state, ""
-	if err != nil {
-		c.bpUnread = out.path
-	}
 	c.bpSaveMu.Unlock()
+	out.state = state
 	if err != nil {
 		out.warnings = []string{fmt.Sprintf("saved breakpoints and watched values were not restored: %v", err)}
 		return out
@@ -169,7 +168,7 @@ func (c *Controller) saveBreakpointsSoonLocked() {
 
 // saveBreakpoints writes the breakpoints and watched values of the open folder,
 // which share one file, if they have changed since they were last read or written,
-// and returns the bpVersion that is on disk now, or was tried. bpSaveMu makes a slow
+// keeping what another window has changed in that file, and returns the bpVersion that is on disk now, or was tried. bpSaveMu makes a slow
 // write finish before the next one, or the reading of the same file, begins.
 func (c *Controller) saveBreakpoints() uint64 { return c.writeBreakpoints(false) }
 
@@ -218,6 +217,7 @@ func (c *Controller) writeBreakpoints(discard bool) uint64 {
 		}
 	}
 	values := c.savedValuesLocked()
+	base, seq := c.bpOnDisk, c.wsSeq
 	c.mu.Unlock()
 
 	state := workspace.FolderState{Folder: root, Breakpoints: make(map[string][]workspace.SavedBreakpoint, len(sources)), Values: values}
@@ -240,26 +240,101 @@ func (c *Controller) writeBreakpoints(discard bool) uint64 {
 			})
 		}
 	}
-	if !reflect.DeepEqual(state, c.bpOnDisk) { // most edits leave these lines alone
-		if path == c.bpUnread { // what is in there was not restored, so do not write over it
-			kept := path + ".unread"
-			if err := os.Rename(path, kept); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				c.AppendLog(fmt.Sprintf("[workspace] breakpoints and watched values are not saved: %v", err))
-				return version
-			}
-			c.bpUnread = ""
-			c.AppendLog(fmt.Sprintf("[workspace] kept the breakpoints and watched values that could not be read in %s", kept))
-		}
-		if err := workspace.SaveFolderState(path, state); err != nil {
+	wrote := !reflect.DeepEqual(state, base) // most edits leave these lines alone
+	if wrote {
+		if err := c.mergeIntoFile(path, base, state); err != nil {
 			c.AppendLog(fmt.Sprintf("[workspace] failed to save breakpoints and watched values: %v", err))
 			return version
 		}
-		c.bpOnDisk = state
 	}
 	c.mu.Lock()
+	// The base is what this window has, not what the file has now: what only
+	// another window has would otherwise count as removed at the next save.
+	if wrote && c.wsSeq == seq {
+		c.bpOnDisk = state
+	}
 	c.bpSavedVersion = max(c.bpSavedVersion, version)
 	c.mu.Unlock()
 	return version
+}
+
+// mergeIntoFile makes the changes from base to mine in the state file at path,
+// which another window may have written since base. A file that cannot be read
+// is kept beside the new one.
+func (c *Controller) mergeIntoFile(path string, base, mine workspace.FolderState) error {
+	unlock, _ := workspace.LockFolderStates(path)
+	defer unlock()
+	theirs, err := workspace.LoadFolderState(path, mine.Folder)
+	if err != nil {
+		kept := path + ".unread"
+		if err := os.Rename(path, kept); err == nil {
+			c.AppendLog(fmt.Sprintf("[workspace] kept the breakpoints and watched values that could not be read in %s", kept))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	// A file that is missing or unreadable says nothing about what another window
+	// removed: one with nothing left to keep is still there.
+	if theirs.Folder == "" {
+		theirs = base
+	}
+	return workspace.SaveFolderState(path, mergeFolderState(base, mine, theirs))
+}
+
+// mergeFolderState is theirs with the changes made from base to mine. Where both
+// changed the breakpoint of a line, mine wins. A breakpoint that moved leaves its
+// old line, and keeps one of theirs on its new line.
+func mergeFolderState(base, mine, theirs workspace.FolderState) workspace.FolderState {
+	out := workspace.FolderState{Folder: mine.Folder, Breakpoints: map[string][]workspace.SavedBreakpoint{}}
+	// A line can have two entries with different texts, as when this window moved
+	// one there: opening the folder finds each line by its text again.
+	type place struct {
+		line int
+		text string
+	}
+	placeOf := func(bp workspace.SavedBreakpoint) place { return place{bp.Line, bp.Text} }
+	ids := slices.Concat(slices.Collect(maps.Keys(mine.Breakpoints)), slices.Collect(maps.Keys(theirs.Breakpoints)))
+	for _, id := range ids {
+		merged := map[place]workspace.SavedBreakpoint{}
+		for _, bp := range theirs.Breakpoints[id] {
+			merged[placeOf(bp)] = bp
+		}
+		was, now := base.Breakpoints[id], mine.Breakpoints[id]
+		for _, bp := range was { // removed, moved or changed here
+			if !slices.Contains(now, bp) {
+				delete(merged, placeOf(bp))
+			}
+		}
+		for _, bp := range now {
+			if slices.Contains(was, bp) {
+				continue
+			}
+			// Theirs on a line that had one is their change of it.
+			if slices.ContainsFunc(was, func(old workspace.SavedBreakpoint) bool { return old.Line == bp.Line }) {
+				maps.DeleteFunc(merged, func(p place, _ workspace.SavedBreakpoint) bool { return p.line == bp.Line })
+			}
+			merged[placeOf(bp)] = bp
+		}
+		if len(merged) == 0 {
+			continue
+		}
+		out.Breakpoints[id] = slices.SortedFunc(maps.Values(merged), func(a, b workspace.SavedBreakpoint) int {
+			return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Text, b.Text))
+		})
+	}
+	// This window's values first, so that the limit drops the other's.
+	for _, v := range mine.Values {
+		if slices.Contains(theirs.Values, v) || !slices.Contains(base.Values, v) {
+			out.Values = append(out.Values, v)
+		}
+	}
+	for _, v := range theirs.Values {
+		if !slices.Contains(base.Values, v) && !slices.Contains(out.Values, v) {
+			out.Values = append(out.Values, v)
+		}
+	}
+	out.Values = out.Values[:min(len(out.Values), MaxValues)]
+	return out
 }
 
 // hasUnsavedLines reports whether discarding doc can move its breakpoints.

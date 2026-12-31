@@ -959,7 +959,7 @@ func (c *Controller) swapWorkspaceLocked(mgr *workspace.Manager, scan workspace.
 	clear(c.removedBPs)
 	clear(c.breakpoints) // IDs name documents of the replaced workspace
 	maps.Copy(c.breakpoints, saved.lines)
-	c.bpPath, c.bpSavedVersion = saved.path, c.bpVersion
+	c.bpPath, c.bpSavedVersion, c.bpOnDisk = saved.path, c.bpVersion, saved.state
 	c.builtLines = nil
 	c.closedTexts = saved.texts
 	c.values = saved.values

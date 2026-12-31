@@ -376,7 +376,7 @@ func TestValuesAreSavedBesideBreakpoints(t *testing.T) {
 	c.RemoveValue(hexValue("rsi"))
 	c.ToggleBreakpoint("main.s", 0)
 	c.Close()
-	assert.NoFileExists(t, workspace.FolderStatePath(session, root))
+	assert.Equal(t, workspace.FolderState{Folder: root}, savedState(t, session, root), "nothing is left in the file")
 }
 
 func TestLoadingValuesFromAFile(t *testing.T) {

@@ -372,9 +372,10 @@ type Controller struct {
 	bpVersion      uint64 // +1 with every change of a breakpoint or its line
 	bpSavedVersion uint64
 	bpSaveQueued   bool
-	bpSaveMu       sync.Mutex            // orders reads and writes of the files; taken before mu
-	bpOnDisk       workspace.FolderState // last read or written; guarded by bpSaveMu
-	bpUnread       string                // the state file that could not be read, until it is moved aside; guarded by bpSaveMu
+	bpSaveMu       sync.Mutex // orders reads and writes of the files; taken before mu
+	// bpOnDisk is what this window last read or wrote of the file, the base that
+	// its changes are told from. Another window may have written more.
+	bpOnDisk workspace.FolderState
 
 	docVersion   uint64
 	textVersion  uint64

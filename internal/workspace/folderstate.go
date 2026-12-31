@@ -122,17 +122,18 @@ func LoadFolderState(path, folder string) (FolderState, error) {
 	return state, nil
 }
 
-// SaveFolderState writes state atomically to path, readable by the user only, or
-// removes the file when there is nothing to keep. It never writes a file that
+// SaveFolderState writes state atomically to path, readable by the user only. A
+// folder with nothing to keep gets no file, but one it has stays, empty: a window
+// that merges its changes into it can then tell that all entries were removed
+// from a file that went missing. It never writes a file that
 // LoadFolderState refuses: beyond the limit on breakpoints it writes the first
 // ones and returns an error, and a state that is too large leaves the old file.
 // The states of the folders saved longest ago are removed.
 func SaveFolderState(path string, state FolderState) error {
 	if len(state.Breakpoints) == 0 && len(state.Values) == 0 {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove folder state: %w", err)
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		return nil
 	}
 
 	out := FolderState{Folder: folderName(state.Folder), Breakpoints: map[string][]SavedBreakpoint{}, Values: state.Values}
