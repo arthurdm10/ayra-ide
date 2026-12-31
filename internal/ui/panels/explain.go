@@ -76,17 +76,7 @@ func NewExplainDialog() *ExplainDialog {
 // Layout draws st over the window and passes Send, Retry, Cancel and Close on
 // to ctrl. copyText is the answer on the frame Copy was pressed, else "".
 func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ctrl *app.Controller, st *app.ExplainState) (dims layout.Dimensions, copyText string) {
-	if d.shown != st {
-		// What was pressed so far was meant for the state on screen until now.
-		for _, btn := range []*widget.Clickable{&d.btnSend, &d.btnCancel, &d.btnCopy} {
-			for btn.Clicked(gtx) {
-			}
-			*btn = widget.Clickable{}
-		}
-		d.shown, d.rows = st, explainRows(st)
-		d.list.Position = layout.Position{}
-		gtx.Execute(key.FocusCmd{Tag: d.defaultFocus(st)})
-	}
+	follow := d.show(gtx, st)
 	if d.btnCancel.Clicked(gtx) {
 		ctrl.CloseExplain()
 	}
@@ -96,7 +86,16 @@ func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ct
 	if st.Phase == app.ExplainDone && d.btnCopy.Clicked(gtx) {
 		copyText = st.Answer
 	}
+	pos := d.list.Position
 	d.scrollByKeys(gtx)
+	follow = follow && d.list.Position == pos // no key scrolled
+	// Only a list with ScrollToEnd applies a turn of the wheel after it has moved
+	// to the end. It also puts short text at the bottom, so until the text has
+	// overflowed once the position is set instead, which the list clamps.
+	d.list.ScrollToEnd = follow && (pos.First > 0 || pos.Offset > 0)
+	if follow && !d.list.ScrollToEnd {
+		d.list.Position.First, d.list.Position.Offset = len(d.rows), 0
+	}
 
 	dims = layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -114,6 +113,45 @@ func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ct
 	)
 	return dims, copyText
 }
+
+// show takes over a new state and reports whether the view is to move to the end
+// of the text. An answer that grows leaves the buttons, the focus and a user who
+// has scrolled where they are.
+func (d *ExplainDialog) show(gtx layout.Context, st *app.ExplainState) (follow bool) {
+	prev := d.shown
+	if prev == st {
+		return false
+	}
+	old := len(d.rows)
+	d.shown, d.rows = st, explainRows(st)
+	waited := prev != nil && prev.Phase == app.ExplainWaiting
+	if !waited || st.Phase != app.ExplainWaiting {
+		// What was pressed so far was meant for the state on screen until now.
+		for _, btn := range []*widget.Clickable{&d.btnSend, &d.btnCancel, &d.btnCopy} {
+			for btn.Clicked(gtx) {
+			}
+			*btn = widget.Clickable{}
+		}
+		gtx.Execute(key.FocusCmd{Tag: d.defaultFocus(st)})
+	}
+	switch {
+	case waited && st.Phase == app.ExplainWaiting && (prev.Answer == "" || !d.list.Position.BeforeEnd):
+		return true
+	case waited && st.Phase == app.ExplainWaiting:
+	case waited && prev.Answer != "" && st.Answer != "" && d.list.Position.BeforeEnd:
+		// The reader keeps the line, past the rows added above the answer.
+		above := old - explainLineCount(prev.Answer)
+		if d.list.Position.First >= above {
+			d.list.Position.First += len(d.rows) - explainLineCount(st.Answer) - above
+		}
+	default:
+		d.list.Position = layout.Position{}
+	}
+	return false
+}
+
+// explainLineCount is the number of rows explainRows makes of an answer.
+func explainLineCount(answer string) int { return strings.Count(answer, "\n") + 1 }
 
 func explainCanSend(st *app.ExplainState) bool {
 	return st.Phase == app.ExplainPreview || st.Phase == app.ExplainFailed
@@ -193,6 +231,14 @@ func explainRows(st *app.ExplainState) []explainRow {
 		}
 	}
 
+	answer := func() {
+		rows = append(rows, menu("AI-generated. It can be wrong and still sound sure. Check it against the registers and the instruction hover.", explainPlain))
+		if len(st.Unverified) > 0 {
+			rows = append(rows, menu("Not in the instruction table: "+strings.Join(st.Unverified, ", ")+". The model may have invented them.", explainWarning))
+		}
+		lines(config.SectionExplain, st.Answer)
+	}
+
 	rows = append(rows, explainDestination(st))
 	switch st.Phase {
 	case app.ExplainPreview:
@@ -201,17 +247,34 @@ func explainRows(st *app.ExplainState) []explainRow {
 		rows = append(rows, heading("Instructions (the same every time):"))
 		lines(config.SectionExplain, ai.SystemPrompt)
 	case app.ExplainWaiting:
-		rows = append(rows, menu("Waiting for "+cmp.Or(st.Model, st.Dest)+"…", explainPlain))
-	case app.ExplainDone:
-		rows = append(rows, menu("AI-generated. It can be wrong and still sound sure. Check it against the registers and the instruction hover.", explainPlain))
-		if len(st.Unverified) > 0 {
-			rows = append(rows, menu("Not in the instruction table: "+strings.Join(st.Unverified, ", ")+". The model may have invented them.", explainWarning))
+		if st.Answer == "" {
+			rows = append(rows, menu("Waiting for "+cmp.Or(st.Model, st.Dest)+"…", explainPlain))
+			break
 		}
-		lines(config.SectionExplain, st.Answer)
+		answer()
+	case app.ExplainDone:
+		answer()
 	case app.ExplainFailed:
 		rows = append(rows, menu(st.Err, explainError))
+		if st.Answer != "" {
+			answer()
+		}
 	}
 	return rows
+}
+
+// explainIncomplete is the mark over an answer that is not whole, else "". It is
+// outside the list, so that no scrolling hides it.
+func explainIncomplete(st *app.ExplainState) string {
+	switch {
+	case st.Answer == "":
+		return ""
+	case st.Phase == app.ExplainWaiting:
+		return "Incomplete: the answer is still arriving."
+	case st.Phase == app.ExplainFailed:
+		return "Incomplete answer: it stopped early."
+	}
+	return ""
 }
 
 func (d *ExplainDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedTheme, st *app.ExplainState) layout.Dimensions {
@@ -237,13 +300,24 @@ func (d *ExplainDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedThem
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gap := layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout)
+				mark := explainIncomplete(st)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return th.Label(config.SectionMenu, font.Bold, "Explain with AI").Layout(gtx)
 					}),
 					gap,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if mark == "" {
+							return layout.Dimensions{}
+						}
+						return layoutExplainRow(gtx, th, explainRow{text: mark, section: config.SectionMenu, tone: explainWarning})
+					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = 0 // short text makes a short dialog
+						// Short text makes a short dialog, except while an answer is
+						// incomplete: a dialog that grew with it would move Cancel.
+						if mark == "" {
+							gtx.Constraints.Min.Y = 0
+						}
 						dims := material.List(th.Material, &d.list).Layout(gtx, len(d.rows), func(gtx layout.Context, i int) layout.Dimensions {
 							return layoutExplainRow(gtx, th, d.rows[i])
 						})

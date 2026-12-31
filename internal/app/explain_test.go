@@ -409,6 +409,88 @@ func TestExplainTimeout(t *testing.T) {
 	assert.Equal(t, "No answer from "+st.Dest+" after 1 s. The model may still be loading; try again.", st.Err)
 }
 
+// explainHanging streams the start of an answer and then hangs until the client
+// goes away, after sending one more chunk for each value on more.
+func explainHanging(more <-chan string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		rc := http.NewResponseController(w)
+		text := "`mov` copies; `fakeop`"
+		for {
+			// A client that went away is not this server's concern.
+			_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", text)
+			_ = rc.Flush()
+			select {
+			case text = <-more:
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
+}
+
+func waitExplainAnswer(t *testing.T, ctrl *Controller, answer string) *ExplainState {
+	t.Helper()
+	var st *ExplainState
+	waitUntil(t, 5*time.Second, "partial answer", func() bool {
+		st = ctrl.Snapshot().Explain
+		return st != nil && st.Answer == answer
+	})
+	return st
+}
+
+func TestExplainPartialAnswers(t *testing.T) {
+	more := make(chan string)
+	ctrl, tab, _ := explainFixture(t, "nop", explainHanging(more))
+	ctrl.PrepareExplain(tab, 0, 0)
+	ctrl.SendExplain()
+	first := waitExplainAnswer(t, ctrl, "`mov` copies; `fakeop`")
+	assert.Equal(t, ExplainWaiting, first.Phase)
+	assert.Empty(t, first.Unverified, "checked before the answer was finished")
+
+	more <- " does not exist"
+	second := waitExplainAnswer(t, ctrl, "`mov` copies; `fakeop` does not exist")
+	assert.Equal(t, ExplainWaiting, second.Phase)
+	assert.Equal(t, "`mov` copies; `fakeop`", first.Answer, "a published state must not change")
+}
+
+func TestExplainTimeoutKeepsPartialAnswer(t *testing.T) {
+	ctrl, tab, _ := explainFixture(t, "nop", explainHanging(nil))
+	ctrl.mu.Lock()
+	ctrl.cfg.AI.TimeoutSec = 1
+	ctrl.mu.Unlock()
+	ctrl.PrepareExplain(tab, 0, 0)
+	ctrl.SendExplain()
+	st := waitExplain(t, ctrl, ExplainFailed)
+	assert.Equal(t, "`mov` copies; `fakeop`", st.Answer)
+	assert.Empty(t, st.Unverified)
+	assert.Equal(t, st.Dest+" did not finish the answer in 1 s. Try again, or raise ai.timeout_sec.", st.Err)
+	ctrl.wg.Wait()
+	assert.Same(t, st, ctrl.Snapshot().Explain, "a partial answer replaced the outcome")
+
+	ctrl.SendExplain() // Retry starts over
+	again := ctrl.Snapshot().Explain
+	assert.Equal(t, ExplainWaiting, again.Phase)
+	assert.Empty(t, again.Answer)
+}
+
+func TestExplainNoPartialAfterClose(t *testing.T) {
+	ctrl, tab, _ := explainFixture(t, "nop", nil)
+	ctrl.PrepareExplain(tab, 0, 0)
+	shown := ctrl.Snapshot().Explain
+	publish := ctrl.explainPartials(t.Context(), shown)
+	publish("late")
+	ctrl.CloseExplain()
+	ctrl.wg.Wait()
+	assert.Nil(t, ctrl.Snapshot().Explain)
+
+	// Nor over the preview that replaced the request's own.
+	ctrl.PrepareExplain(tab, 0, 0)
+	publish("later")
+	ctrl.wg.Wait()
+	assert.Empty(t, requirePreview(t, ctrl).Answer)
+}
+
 func TestEveryProviderResolves(t *testing.T) {
 	for provider, want := range map[string]bool{
 		config.AIProviderClaude: true,

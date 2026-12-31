@@ -465,6 +465,7 @@ func TestExplainRowsShowWholePrompt(t *testing.T) {
 // explainButtons are the buttons of each of explainPhases, dismiss first.
 var explainButtons = map[string][]string{
 	"preview": {"Cancel", "Send"}, "waiting": {"Cancel"}, "done": {"Close", "Copy"}, "failed": {"Close", "Retry"},
+	"partial": {"Cancel"}, "cut off": {"Close", "Retry"},
 }
 
 func explainPhases() map[string]*app.ExplainState {
@@ -488,6 +489,12 @@ func explainPhases() map[string]*app.ExplainState {
 		"failed": with(func(st *app.ExplainState) {
 			st.Phase = app.ExplainFailed
 			st.Err = "api.example.com: " + strings.Repeat("x", 500)
+		}),
+		"partial": with(func(st *app.ExplainState) {
+			st.Phase, st.Answer = app.ExplainWaiting, explainText(400)
+		}),
+		"cut off": with(func(st *app.ExplainState) {
+			st.Phase, st.Answer, st.Err = app.ExplainFailed, explainText(400), "api.example.com: the reply ended early"
 		}),
 	}
 }
@@ -588,4 +595,144 @@ func TestExplainTextUsesItsOwnFont(t *testing.T) {
 		return layoutExplainRow(gtx, th, explainRow{text: "one line", section: config.SectionExplain}).Size.Y
 	}
 	assert.Greater(t, height(40), height(13))
+}
+
+func explainText(lines int) string {
+	if lines == 0 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Repeat("It copies a value.\n", lines), "\n")
+}
+
+func explainPartial(lines int) *app.ExplainState {
+	return &app.ExplainState{Phase: app.ExplainWaiting, Dest: "localhost:1", Local: true, Answer: explainText(lines)}
+}
+
+func explainWaiting() *app.ExplainState { return explainPartial(0) }
+
+func explainAtEnd(d *ExplainDialog) bool {
+	p := d.list.Position
+	return p.First+p.Count == len(d.rows) && p.OffsetLast >= 0
+}
+
+func TestExplainDialogMarksIncompleteAnswer(t *testing.T) {
+	partial := explainPartial(2)
+	cut := *partial
+	cut.Phase, cut.Err = app.ExplainFailed, "localhost:1: cut off"
+	done := *partial
+	done.Phase = app.ExplainDone
+
+	for st, mark := range map[*app.ExplainState]string{
+		partial: "Incomplete: the answer is still arriving.",
+		&cut:    "Incomplete answer: it stopped early.",
+		&done:   "",
+	} {
+		assert.Equal(t, mark, explainIncomplete(st))
+		var rows []string
+		for _, r := range explainRows(st) {
+			rows = append(rows, r.text)
+		}
+		assert.Contains(t, strings.Join(rows, "\n"), st.Answer)
+		if st.Err != "" {
+			assert.Contains(t, rows, st.Err)
+		}
+
+		f := newExplainFrames(t, "", 1, image.Pt(1280, 800))
+		f.frame(st)
+		f.frame(st)
+		drawn := map[string]bool{}
+		for _, n := range f.router.AppendSemantics(nil) {
+			drawn[n.Desc.Label] = true
+		}
+		assert.True(t, drawn["It copies a value."], "phase %d: the answer is not drawn", st.Phase)
+		if mark != "" {
+			assert.True(t, drawn[mark], "phase %d: the mark is not drawn", st.Phase)
+		}
+	}
+}
+
+func TestExplainDialogFollowsGrowingAnswer(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	f.frame(explainPartial(2))
+	assert.Zero(t, f.dialog.list.Position.First)
+	viewH, cancel := f.dialog.viewH, explainButton(&f.router, "Cancel")
+
+	for _, lines := range []int{100, 200} {
+		f.frame(explainPartial(lines))
+		f.frame(f.dialog.shown)
+		assert.True(t, explainAtEnd(f.dialog), "%d lines: not followed", lines)
+		assert.Equal(t, viewH, f.dialog.viewH)
+		assert.Equal(t, cancel, explainButton(&f.router, "Cancel"), "Cancel moved")
+	}
+
+	// Once the reader scrolls up, the text stays where it is.
+	f.router.Queue(key.Event{Name: key.NamePageUp, State: key.Press})
+	f.frame(f.dialog.shown)
+	at := f.dialog.list.Position
+	require.False(t, explainAtEnd(f.dialog))
+	f.frame(explainPartial(300))
+	assert.Equal(t, at.First, f.dialog.list.Position.First)
+	assert.Equal(t, at.Offset, f.dialog.list.Position.Offset)
+
+	// Also when it ends, with a row added above it.
+	done := explainPartial(300)
+	done.Phase, done.Unverified = app.ExplainDone, []string{"movzz"}
+	f.frame(done)
+	assert.Equal(t, at.First+1, f.dialog.list.Position.First)
+}
+
+// A reader who did not scroll sees the outcome from the top.
+func TestExplainDialogShowsOutcomeFromTop(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	f.frame(explainPartial(200))
+	f.frame(explainPartial(300))
+	require.True(t, explainAtEnd(f.dialog))
+	cut := explainPartial(300)
+	cut.Phase, cut.Err = app.ExplainFailed, "cut off"
+	f.frame(cut)
+	assert.Zero(t, f.dialog.list.Position.First)
+}
+
+// A click on Cancel that a new piece of the answer arrives in still counts.
+func TestExplainDialogCancelAcrossPartial(t *testing.T) {
+	ts, es := explainShell(t, true)
+	explainOpen(t, ts)
+	ts.clickLabel("Send", 0)
+	explainWait(t, ts, app.ExplainWaiting)
+	waitUntilTrue(t, "request", func() bool { return es.requests.Load() > 0 })
+	ts.frame()
+	ts.frame()
+
+	f := newExplainFrames(t, "", 1, image.Pt(1280, 800))
+	f.ctrl = ts.ctrl
+	f.frame(explainPartial(1))
+	f.frame(explainPartial(1))
+	cancel := explainButton(&f.router, "Cancel")
+	require.False(t, cancel.Empty())
+	at := f32.Pt(float32(cancel.Min.X+cancel.Max.X)/2, float32(cancel.Min.Y+cancel.Max.Y)/2)
+	f.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+	f.frame(f.dialog.shown)
+	f.frame(explainPartial(2))
+	f.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	f.frame(f.dialog.shown)
+	assert.Nil(t, ts.ctrl.Snapshot().Explain)
+}
+
+// A turn of the wheel that a new piece of the answer arrives in still counts.
+func TestExplainDialogWheelAcrossPartial(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	f.frame(explainPartial(100))
+	f.frame(explainPartial(200))
+	require.True(t, explainAtEnd(f.dialog))
+
+	f.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(430, 270), Scroll: f32.Pt(0, -60)})
+	f.frame(explainPartial(300))
+	require.False(t, explainAtEnd(f.dialog), "the wheel was lost")
+	at := f.dialog.list.Position
+	f.frame(explainPartial(400))
+	assert.Equal(t, at.First, f.dialog.list.Position.First)
+	assert.Equal(t, at.Offset, f.dialog.list.Position.Offset)
 }
