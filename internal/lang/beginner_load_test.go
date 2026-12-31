@@ -19,8 +19,10 @@ func wideLoadsFor(assembler, src string) (out []Mistake) {
 
 func TestWideLoadMessage(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []Mistake{{Line: 4, Col: 5, Message: "This reads 8 bytes, but `b` is 1 byte long, so the rest comes from whatever follows it; read it with `movzx`, or `movsx` if it is signed."}},
+	assert.Equal(t, []Mistake{{Line: 4, Col: 5, Message: "This reads 8 bytes, but `b` is 1 byte long, so the rest comes from whatever follows it; read it as `byte` with `movzx`, or `movsx` if it is signed."}},
 		wideLoadsFor("nasm", "section .data\nb db 1\nsection .text\n    mov rax, [b]\n ret\n"))
+	assert.Equal(t, []Mistake{{Line: 5, Col: 2, Message: "This reads 4 bytes, but `b` is 2 bytes long, so the rest comes from whatever follows it; read it as `word ptr` with `movzx`, or `movsx` if it is signed."}},
+		wideLoadsFor("gas", ".intel_syntax noprefix\n.data\nb: .word 1\n.text\n mov eax, b\n ret\n"))
 	assert.Equal(t, []Mistake{{Line: 4, Col: 2, Message: "This reads 4 bytes, but `b` is 2 bytes long, so the rest comes from whatever follows it; read it with `movzwl`, or `movswl` if it is signed."}},
 		wideLoadsFor("gas", ".data\nb: .word 1\n.text\n movl b, %eax\n ret\n"))
 	assert.Equal(t, []Mistake{{Line: 4, Col: 2, Message: "This reads 8 bytes, but `b` is 4 bytes long, so the rest comes from whatever follows it; read it into a 32-bit register, or with `movsxd` if it is signed."}},
@@ -128,7 +130,7 @@ func TestWideLoadData(t *testing.T) {
 			},
 			[]string{
 				".data\nb: .quad 1", ".data\nb: .double 1", ".data\nb: .byte 1, 2", ".data\nb: .byte 1\n .byte 2", ".data\nb: .ascii \"A\"", ".data\nb: .asciz \"A\"", ".data\nb: .string \"\"",
-				".bss\nb: .skip 8", ".bss\nb: .skip 3", ".bss\nb: .skip SIZE", ".bss\nb: .space 64", ".data\nb: .byte 1\n .balign 8", ".data\nb: .fill 8, 1, 0", ".data\nb: .fill 1", ".comm b, 1",
+				".bss\nb: .skip 8", ".bss\nb: .skip 3", ".bss\nb: .skip SIZE", ".bss\nb: .space 64", ".data\nb: .byte 1\n .balign 8", ".data\nb: .byte 1\n. = . + 7", ".data\nb: .byte 1\n.org 8", ".data\nb: .fill 8, 1, 0", ".data\nb: .fill 1", ".comm b, 1",
 				".data\n.rept 8\nb: .byte 1\n.endr", ".data\nb: .byte 1\n.rept 7\n .byte 0\n.endr", ".data\nb: .byte 1\n.text\n.pushsection .data\n .byte 2\n.popsection",
 				".section .data,\"aw\"\nb: .byte 1\n.text\n.data\n .byte 2", ".extern b", ".data\n1: .byte 1", ".data\nb: .byte",
 			},

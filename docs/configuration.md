@@ -317,6 +317,7 @@ Each `NAME.out` file in the tests directory is one testcase: the expected stdout
   * Code that runs past the last instruction of `.text`, because an exit system call or `ret` is missing.
   * A read of `rcx` or `r11` after `syscall`, which overwrites both.
   * `int 0x80` in 64-bit code. It uses the 32-bit interface, where the call numbers differ (`1` is `exit`, not `write`) and pointers are cut to 32 bits, so a buffer on the stack is not found. Use `syscall`. Code after `bits 32` or `.code32` gets no warning, but code that is 32-bit only because of `extra_asm_flags` does.
+  * A `mov`, `movzx` or `movsx` that reads more bytes than the single value at a label, such as `mov rax, [b]` with `b db 1`: the other seven bytes come from whatever follows `b`. Read it with `movzx eax, byte [b]`. There is no warning when more data, padding, a macro or an include follows the value, or for a label plus an offset or index.
 * **Starter templates:** 6 built-in Linux x86-64 templates are available from the Explorer sidebar's **New File** button (the page with a plus) or **New File…** in the Command Palette. Click **Template:** in the dialog to step from **Empty** through them:
   * `gas-start` (**GAS `_start`**) — standalone `as` + `ld` with direct syscalls (`_start`, `link_libc: false`, default file `main.s`).
   * `gas-main` (**GAS `main` (libc)**) — `as` + `gcc -no-pie -g` calling `puts` (`main`, `link_libc: true`, default file `main.s`).

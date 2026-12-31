@@ -107,7 +107,7 @@ func (d *dataLabels) directive(word, stmt string, sure bool) {
 	bytes := d.single(word, args)
 	switch {
 	case bytes < 0:
-		if _, _, constant := parseEquDirective(stmt); !constant {
+		if name, _, constant := parseEquDirective(stmt); !constant || name == "." { // `. = . + 7` is padding
 			d.other()
 		}
 	case d.at.item != nil || !sure:
@@ -219,20 +219,24 @@ func (idx *WorkspaceIndex) wideLoads(d *dataLabels, nodes []flowNode, att bool) 
 			idx.isMacro(label) || idx.isMacro(item.value) { // a macro may stand for anything
 			continue
 		}
-		out = append(out, Mistake{Line: int(n.line), Col: int(n.col), Message: wideLoadMessage(label, bytes, item.bytes, att)})
+		out = append(out, Mistake{Line: int(n.line), Col: int(n.col), Message: d.wideLoadMessage(label, bytes, item.bytes, att)})
 	}
 	return out
 }
 
-func wideLoadMessage(label string, read, size int, att bool) string {
-	length := "1 byte"
+// wideLoadMessage names the operand size too: `movzx eax, [b]` does not assemble.
+func (d *dataLabels) wideLoadMessage(label string, read, size int, att bool) string {
+	length, name := "1 byte", "byte"
 	if size > 1 {
-		length = fmt.Sprintf("%d bytes", size)
+		length, name = fmt.Sprintf("%d bytes", size), "word"
+	}
+	if d.rules == dialectGAS {
+		name += " ptr"
 	}
 	advice := "into a 32-bit register, or with `movsxd` if it is signed"
 	switch {
 	case size < 4 && !att:
-		advice = "with `movzx`, or `movsx` if it is signed"
+		advice = fmt.Sprintf("as `%s` with `movzx`, or `movsx` if it is signed", name)
 	case size == 1:
 		advice = "with `movzbl`, or `movsbl` if it is signed"
 	case size == 2:
