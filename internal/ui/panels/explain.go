@@ -88,7 +88,7 @@ func (d *ExplainDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme, ct
 	}
 	pos := d.list.Position
 	d.scrollByKeys(gtx)
-	follow = follow && d.list.Position == pos // no key scrolled
+	follow = follow && d.list.Position.Offset >= pos.Offset // no key scrolled up
 	// Only a list with ScrollToEnd applies a turn of the wheel after it has moved
 	// to the end. It also puts short text at the bottom, so until the text has
 	// overflowed once the position is set instead, which the list clamps.
@@ -313,9 +313,9 @@ func (d *ExplainDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedThem
 						return layoutExplainRow(gtx, th, explainRow{text: mark, section: config.SectionMenu, tone: explainWarning})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						// Short text makes a short dialog, except while an answer is
-						// incomplete: a dialog that grew with it would move Cancel.
-						if mark == "" {
+						// A short preview makes a short dialog. From Send on the height
+						// stays, so that neither the answer nor its end moves a button.
+						if st.Phase == app.ExplainPreview {
 							gtx.Constraints.Min.Y = 0
 						}
 						dims := material.List(th.Material, &d.list).Layout(gtx, len(d.rows), func(gtx layout.Context, i int) layout.Dimensions {
