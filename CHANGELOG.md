@@ -211,6 +211,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - A command typed in the GDB console that would make GDB wait for more lines (such as `define`, `commands`, `if` or a bare `python`) is refused, with a message that says to load it with `source`. It used to break the debug session.
+- With one folder open in two windows, saving the breakpoints and watched values of one no longer overwrites those of the other.
+- Breakpoints no longer return on another copy of their line after you discard unsaved edits.
 - Renaming a NASM macro that is named like an instruction also renames calls from one overload to another, and leaves alone what no overload takes, such as `push rax` beside a two-parameter `push` macro.
 - The signature hint no longer covers the line being typed, and it is hidden while the caret is in a comment.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.

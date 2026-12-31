@@ -488,19 +488,19 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** the two commands are not one step. If the program resumes and stops again just between them, an expression that calls a function only under some condition could call it. A GDB without `may-call-functions` refuses every entry with both `$` and a parenthesis. Past stops have no values, and array elements are always signed decimals.
 - **Upgrade path:** have `CheckExpr` return the value it evaluated, so that one command does both. Keep the texts in the history entries to show past values.
 
-## The last window to save a folder's breakpoints wins
+## Two windows on one folder merge their breakpoints only when they save
 
-- **Where:** `saveBreakpoints` in `internal/app/saved_breakpoints.go`.
-- **What was done:** each window writes the whole state of its folder, watched values included, without looking at what another window wrote since.
-- **Ceiling:** with one folder open in two windows, the breakpoints and watched values of the window that saves last replace the other's.
-- **Upgrade path:** lock the state file, or read it again before a write and merge the changes.
+- **Where:** `mergeFolderState` and `mergeIntoFile` in `internal/app/saved_breakpoints.go`, `internal/workspace/lock_linux.go`.
+- **What was done:** a save reads the state file again and applies only this window's changes since it last read or wrote it, under a lock on the config directory on Linux.
+- **Ceiling:** a window does not show the other's breakpoints or watched values until it opens the folder again. Its edits do not move them, so they are found by their text then and can land on another copy of it. There is no lock outside Linux, or after 100 ms of waiting, so two saves at the same moment can lose one window's changes. If both windows move one breakpoint differently, or change one watched value, both copies stay. A breakpoint removed in one window comes back if the other then moves or changes it, and a removal does not reach a line whose text the other has changed. Past the limit of 32 watched values, the other window's are dropped. An emptied state file stays and counts among the 200 remembered folders, so it can push out one that has breakpoints.
+- **Upgrade path:** watch the state file and merge its changes into the open window. Give breakpoints an identity that survives a move. Remove empty state files first when there are too many.
 
 ## A saved breakpoint can return on another copy of its line
 
-- **Where:** `saveBreakpoints` and `placeBreakpoints` in `internal/app/saved_breakpoints.go`.
-- **What was done:** lines are saved as they are in the editor, also when its edits are not in the file.
-- **Ceiling:** if those edits are discarded and the saved line number has the same text in the file, such as a second `ret`, the breakpoint is restored there instead of on the line it was set on.
-- **Upgrade path:** when edits are discarded, move the lines back to `SavedContent` before saving, as `closeTabLocked` does.
+- **Where:** `writeBreakpoints` in `internal/app/saved_breakpoints.go`, `discardedBreakpointsLocked` in `internal/app/line_edits.go`.
+- **What was done:** the save about a second after a change uses the editor's lines, also when its edits are not in the file. The last save before unsaved edits are discarded uses the lines of the saved text.
+- **Ceiling:** if the IDE crashes or is killed with unsaved edits, the editor's lines stay in the state file, and one can match another line with the same text, such as a second `ret`.
+- **Upgrade path:** while a tab has unsaved edits, also save each line as it is in the saved text.
 
 ## Toggle Comment opens the fold whose first line it comments out
 

@@ -168,8 +168,9 @@ func (c *Controller) saveBreakpointsSoonLocked() {
 
 // saveBreakpoints writes the breakpoints and watched values of the open folder,
 // which share one file, if they have changed since they were last read or written,
-// keeping what another window has changed in that file, and returns the bpVersion that is on disk now, or was tried. bpSaveMu makes a slow
-// write finish before the next one, or the reading of the same file, begins.
+// keeping what another window has changed in that file, and returns the bpVersion
+// that is on disk now, or was tried. bpSaveMu makes a slow write finish before the
+// next one, or the reading of the same file, begins.
 func (c *Controller) saveBreakpoints() uint64 { return c.writeBreakpoints(false) }
 
 // writeBreakpoints is saveBreakpoints. With discard, or once closed, it is the last
