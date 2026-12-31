@@ -469,9 +469,9 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 ## Expressions other than breakpoint drafts can call functions
 
 - **Where:** `forbiddenIn` in `internal/app/annotations.go`, `EvalAddress` in `internal/debug/gdb_mi.go`.
-- **What was done:** assignments, `++` and `--` are refused by reading the text, which cannot tell a call from a cast or a GDB function such as `$_streq`. Only the check of a breakpoint draft while it is typed (`CheckExpr`) has GDB refuse calls.
-- **Ceilings:** `ASSERT` and `LOG` comments, trace conditions and Memory view addresses can call a function of the program each time they are evaluated, and so change it. With a GDB that lacks `may-call-functions`, a draft with a parenthesis or a string is not checked while it is typed.
-- **Upgrade path:** evaluate the Memory view addresses with `may-call-functions` off as `CheckExpr` does. For what GDB evaluates at a breakpoint the setting has to be off for the session, which also stops `call` in the GDB console.
+- **What was done:** assignments, `++` and `--` are refused by reading the text, which cannot tell a call from a cast or a GDB function such as `$_streq`. GDB is told to refuse calls (`CheckExpr`) only for a breakpoint draft while it is typed and for watched values. Memory view addresses are plain names, which cannot call.
+- **Ceilings:** `ASSERT` and `LOG` comments, trace conditions and trace columns with `$` can call a function of the program each time they are evaluated, and so change it. With a GDB that lacks `may-call-functions`, a draft with a parenthesis or a string is not checked while it is typed.
+- **Upgrade path:** for what GDB evaluates at a breakpoint the setting has to be off for the session, which also stops `call` in the GDB console.
 
 ## System call arguments are explained for common calls only
 
@@ -487,11 +487,18 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** at 1280×800 with HEX and DEC shown there is no room for it. It starts after the heading of a hidden BIN column, which costs eight characters.
 - **Upgrade path:** make it a column of its own that can be hidden like the others.
 
+## Watched values are checked and read in two steps
+
+- **Where:** `readValues` and `compileValue` in `internal/app/values.go`.
+- **What was done:** a watched expression with `$` is first evaluated by `CheckExpr`, with calls off, and then by `EvalAddress`. The read is given up if the program has moved on in between.
+- **Ceiling:** the two commands are not one step. If the program resumes and stops again just between them, an expression that calls a function only under some condition could call it. A GDB without `may-call-functions` refuses every entry with both `$` and a parenthesis. Past stops have no values, and array elements are always signed decimals.
+- **Upgrade path:** have `CheckExpr` return the value it evaluated, so that one command does both. Keep the texts in the history entries to show past values.
+
 ## The last window to save a folder's breakpoints wins
 
 - **Where:** `saveBreakpoints` in `internal/app/saved_breakpoints.go`.
-- **What was done:** each window writes the whole state of its folder, without looking at what another window wrote since.
-- **Ceiling:** with one folder open in two windows, the breakpoints of the window that saves last replace the other's.
+- **What was done:** each window writes the whole state of its folder, watched values included, without looking at what another window wrote since.
+- **Ceiling:** with one folder open in two windows, the breakpoints and watched values of the window that saves last replace the other's.
 - **Upgrade path:** lock the state file, or read it again before a write and merge the changes.
 
 ## A saved breakpoint can return on another copy of its line
