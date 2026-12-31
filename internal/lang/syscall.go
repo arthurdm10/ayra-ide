@@ -81,6 +81,7 @@ var linuxSyscalls = map[int]SyscallSpec{
 	202: {202, "futex", []string{"rdi=uaddr", "rsi=op", "rdx=val", "r10=timeout", "r8=uaddr2", "r9=val3"}, "futex(rdi, rsi, rdx, r10, r8, r9)", "futex(uint32_t *uaddr=rdi, int op=rsi, uint32_t val=rdx, const struct timespec *to=r10, uint32_t *u2=r8, uint32_t v3=r9) -> long"},
 	228: {228, "clock_gettime", []string{"rdi=clockid", "rsi=tp"}, "clock_gettime(rdi, rsi)", "clock_gettime(clockid_t id=rdi, struct timespec *tp=rsi) -> int"},
 	231: {231, "exit_group", []string{"rdi=status"}, "exit_group(rdi)", "exit_group(int status=rdi) -> noreturn"},
+	234: {234, "tgkill", []string{"rdi=tgid", "rsi=tid", "rdx=sig"}, "tgkill(rdi, rsi, rdx)", "tgkill(pid_t tgid=rdi, pid_t tid=rsi, int sig=rdx) -> int"},
 	257: {257, "openat", []string{"rdi=dirfd", "rsi=pathname", "rdx=flags", "r10=mode"}, "openat(rdi, rsi, rdx, r10)", "openat(int dirfd=rdi, const char *path=rsi, int flags=rdx, mode_t mode=r10) -> int"},
 	262: {262, "newfstatat", []string{"rdi=dirfd", "rsi=pathname", "rdx=statbuf", "r10=flags"}, "newfstatat(rdi, rsi, rdx, r10)", "newfstatat(int dirfd=rdi, const char *path=rsi, struct stat *buf=rdx, int flags=r10) -> int"},
 	293: {293, "pipe2", []string{"rdi=pipefd", "rsi=flags"}, "pipe2(rdi, rsi)", "pipe2(int pipefd[2]=rdi, int flags=rsi) -> int"},
@@ -126,8 +127,9 @@ const wholeValue = ^uint64(0) // the mask of an argument that is no set of bits
 
 // The values are those of the x86-64 kernel headers (uapi asm-generic/fcntl.h,
 // linux/fcntl.h, asm-generic/mman-common.h, linux/mman.h, linux/fs.h,
-// linux/time.h, linux/random.h) and of libc for sockets and access. Where names
-// share bits, the one with more bits comes first.
+// linux/time.h, linux/random.h, asm/signal.h, linux/sched.h, linux/futex.h) and
+// of libc for sockets, messages and access. Where names share bits, the one with
+// more bits comes first.
 var (
 	openFlags = []flagName{
 		{3, 0, "O_RDONLY"}, {3, 1, "O_WRONLY"}, {3, 2, "O_RDWR"},
@@ -164,6 +166,62 @@ var (
 		{wholeValue, 4, "CLOCK_MONOTONIC_RAW"}, {wholeValue, 7, "CLOCK_BOOTTIME"},
 	}
 	randomFlags = []flagName{{1, 1, "GRND_NONBLOCK"}, {2, 2, "GRND_RANDOM"}, {4, 4, "GRND_INSECURE"}}
+	signals     = signalFlags(wholeValue)
+	// The low byte is the signal the child sends when it ends. The flags above
+	// bit 31 belong to clone3, so clone does not name them.
+	cloneFlags = append([]flagName{
+		{0x100, 0x100, "CLONE_VM"}, {0x200, 0x200, "CLONE_FS"}, {0x400, 0x400, "CLONE_FILES"},
+		{0x800, 0x800, "CLONE_SIGHAND"}, {0x1000, 0x1000, "CLONE_PIDFD"}, {0x2000, 0x2000, "CLONE_PTRACE"},
+		{0x4000, 0x4000, "CLONE_VFORK"}, {0x8000, 0x8000, "CLONE_PARENT"}, {0x10000, 0x10000, "CLONE_THREAD"},
+		{0x20000, 0x20000, "CLONE_NEWNS"}, {0x40000, 0x40000, "CLONE_SYSVSEM"}, {0x80000, 0x80000, "CLONE_SETTLS"},
+		{0x100000, 0x100000, "CLONE_PARENT_SETTID"}, {0x200000, 0x200000, "CLONE_CHILD_CLEARTID"},
+		{0x400000, 0x400000, "CLONE_DETACHED"}, {0x800000, 0x800000, "CLONE_UNTRACED"},
+		{0x1000000, 0x1000000, "CLONE_CHILD_SETTID"}, {0x2000000, 0x2000000, "CLONE_NEWCGROUP"},
+		{0x4000000, 0x4000000, "CLONE_NEWUTS"}, {0x8000000, 0x8000000, "CLONE_NEWIPC"},
+		{0x10000000, 0x10000000, "CLONE_NEWUSER"}, {0x20000000, 0x20000000, "CLONE_NEWPID"},
+		{0x40000000, 0x40000000, "CLONE_NEWNET"}, {0x80000000, 0x80000000, "CLONE_IO"},
+	}, signalFlags(0xff)...)
+	// FUTEX_WAIT is 0, so it must come first: a matched command clears its field,
+	// which would match 0 again.
+	futexOps = []flagName{
+		{0x7f, 0, "FUTEX_WAIT"}, {0x7f, 1, "FUTEX_WAKE"}, {0x7f, 2, "FUTEX_FD"}, {0x7f, 3, "FUTEX_REQUEUE"},
+		{0x7f, 4, "FUTEX_CMP_REQUEUE"}, {0x7f, 5, "FUTEX_WAKE_OP"}, {0x7f, 6, "FUTEX_LOCK_PI"},
+		{0x7f, 7, "FUTEX_UNLOCK_PI"}, {0x7f, 8, "FUTEX_TRYLOCK_PI"}, {0x7f, 9, "FUTEX_WAIT_BITSET"},
+		{0x7f, 10, "FUTEX_WAKE_BITSET"}, {0x7f, 11, "FUTEX_WAIT_REQUEUE_PI"},
+		{0x7f, 12, "FUTEX_CMP_REQUEUE_PI"}, {0x7f, 13, "FUTEX_LOCK_PI2"},
+		{0x80, 0x80, "FUTEX_PRIVATE_FLAG"}, {0x100, 0x100, "FUTEX_CLOCK_REALTIME"},
+	}
+	fcntlCommands = []flagName{
+		{wholeValue, 0, "F_DUPFD"}, {wholeValue, 1, "F_GETFD"}, {wholeValue, 2, "F_SETFD"},
+		{wholeValue, 3, "F_GETFL"}, {wholeValue, 4, "F_SETFL"}, {wholeValue, 5, "F_GETLK"},
+		{wholeValue, 6, "F_SETLK"}, {wholeValue, 7, "F_SETLKW"}, {wholeValue, 8, "F_SETOWN"},
+		{wholeValue, 9, "F_GETOWN"}, {wholeValue, 10, "F_SETSIG"}, {wholeValue, 11, "F_GETSIG"},
+		{wholeValue, 15, "F_SETOWN_EX"}, {wholeValue, 16, "F_GETOWN_EX"}, {wholeValue, 17, "F_GETOWNER_UIDS"},
+		{wholeValue, 36, "F_OFD_GETLK"}, {wholeValue, 37, "F_OFD_SETLK"}, {wholeValue, 38, "F_OFD_SETLKW"},
+		{wholeValue, 1024, "F_SETLEASE"}, {wholeValue, 1025, "F_GETLEASE"}, {wholeValue, 1026, "F_NOTIFY"},
+		{wholeValue, 1027, "F_DUPFD_QUERY"}, {wholeValue, 1028, "F_CREATED_QUERY"},
+		{wholeValue, 1029, "F_CANCELLK"}, {wholeValue, 1030, "F_DUPFD_CLOEXEC"},
+		{wholeValue, 1031, "F_SETPIPE_SZ"}, {wholeValue, 1032, "F_GETPIPE_SZ"},
+		{wholeValue, 1033, "F_ADD_SEALS"}, {wholeValue, 1034, "F_GET_SEALS"},
+		{wholeValue, 1035, "F_GET_RW_HINT"}, {wholeValue, 1036, "F_SET_RW_HINT"},
+		{wholeValue, 1037, "F_GET_FILE_RW_HINT"}, {wholeValue, 1038, "F_SET_FILE_RW_HINT"},
+		{wholeValue, 1039, "F_GETDELEG"}, {wholeValue, 1040, "F_SETDELEG"},
+	}
+	// Not openFlags: pipe2 has no access mode, and 0x80 means something else.
+	pipeFlags = []flagName{
+		{0x80, 0x80, "O_NOTIFICATION_PIPE"}, {0x800, 0x800, "O_NONBLOCK"},
+		{0x4000, 0x4000, "O_DIRECT"}, {0x80000, 0x80000, "O_CLOEXEC"},
+	}
+	msgFlags = []flagName{
+		{0x1, 0x1, "MSG_OOB"}, {0x2, 0x2, "MSG_PEEK"}, {0x4, 0x4, "MSG_DONTROUTE"}, {0x8, 0x8, "MSG_CTRUNC"},
+		{0x10, 0x10, "MSG_PROXY"}, {0x20, 0x20, "MSG_TRUNC"}, {0x40, 0x40, "MSG_DONTWAIT"}, {0x80, 0x80, "MSG_EOR"},
+		{0x100, 0x100, "MSG_WAITALL"}, {0x200, 0x200, "MSG_FIN"}, {0x400, 0x400, "MSG_SYN"},
+		{0x800, 0x800, "MSG_CONFIRM"}, {0x1000, 0x1000, "MSG_RST"}, {0x2000, 0x2000, "MSG_ERRQUEUE"},
+		{0x4000, 0x4000, "MSG_NOSIGNAL"}, {0x8000, 0x8000, "MSG_MORE"}, {0x10000, 0x10000, "MSG_WAITFORONE"},
+		{0x40000, 0x40000, "MSG_BATCH"}, {0x2000000, 0x2000000, "MSG_SOCK_DEVMEM"},
+		{0x4000000, 0x4000000, "MSG_ZEROCOPY"}, {0x20000000, 0x20000000, "MSG_FASTOPEN"},
+		{0x40000000, 0x40000000, "MSG_CMSG_CLOEXEC"},
+	}
 )
 
 var (
@@ -178,6 +236,23 @@ var (
 
 func argBuffer(length int) argKind      { return argKind{form: formBuffer, len: length} }
 func argFlags(names []flagName) argKind { return argKind{form: formFlags, flags: names} }
+
+// signalFlags names the signal number under mask. Signal 0 only checks that a
+// process exists, and the real-time signals from 32 up have no fixed name, so
+// neither is named.
+func signalFlags(mask uint64) []flagName {
+	names := [...]string{
+		"SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1",
+		"SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP",
+		"SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR",
+		"SIGSYS",
+	}
+	flags := make([]flagName, len(names))
+	for i, name := range names {
+		flags[i] = flagName{mask, uint64(i + 1), name}
+	}
+	return flags
+}
 
 // syscallArgKinds says how the arguments of the common calls of linuxSyscalls
 // read, in the order of SyscallSpec.Args. A buffer that the call fills is
@@ -194,6 +269,7 @@ var syscallArgKinds = map[int][]argKind{
 	9:   {argHex, argSize, argFlags(protFlags), argFlags(mapFlags), argFD, argOffset},
 	10:  {argHex, argSize, argFlags(protFlags)},
 	11:  {argHex, argSize},
+	13:  {argFlags(signals)},
 	16:  {argFD, argHex, argHex},
 	20:  {argFD, argHex, argSize},
 	21:  {argString, argFlags(accessFlags)},
@@ -202,24 +278,28 @@ var syscallArgKinds = map[int][]argKind{
 	41:  {argFlags(domains), argFlags(socketTypes), argInt},
 	42:  {argFD, argHex, argInt},
 	43:  {argFD, argHex, argHex},
-	44:  {argFD, argBuffer(2), argSize, argHex, argHex, argInt},
-	45:  {argFD, argHex, argSize, argHex, argHex, argHex},
+	44:  {argFD, argBuffer(2), argSize, argFlags(msgFlags), argHex, argInt},
+	45:  {argFD, argHex, argSize, argFlags(msgFlags), argHex, argHex},
 	49:  {argFD, argHex, argInt},
 	50:  {argFD, argInt},
+	56:  {argFlags(cloneFlags)},
 	59:  {argString, argHex, argHex},
 	60:  {argInt},
 	61:  {argInt, argHex, argHex, argHex},
-	62:  {argInt, argInt},
-	72:  {argFD, argInt, argHex},
+	62:  {argInt, argFlags(signals)},
+	72:  {argFD, argFlags(fcntlCommands), argHex},
 	79:  {argHex, argSize},
 	80:  {argString},
 	83:  {argString, argMode},
 	84:  {argString},
 	87:  {argString},
+	202: {argHex, argFlags(futexOps)},
 	228: {argFlags(clocks), argHex},
 	231: {argInt},
+	234: {argInt, argInt, argFlags(signals)},
 	257: {argFD, argString, argFlags(openFlags), argMode},
 	262: {argFD, argString, argHex, argFlags(statFlags)},
+	293: {argHex, argFlags(pipeFlags)},
 	318: {argHex, argSize, argFlags(randomFlags)},
 }
 

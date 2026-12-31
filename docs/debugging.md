@@ -130,7 +130,7 @@ write (1)
 rdi fd=1 (stdout)  rsi buf=0x402000 "Hello, world!\n"  rdx count=14
 ```
 
-- Common calls show the names of flags, such as `O_WRONLY|O_CREAT`, and the text of paths and of the buffers they read. Other values stay hexadecimal, and so do flag bits without a name.
+- Common calls show the names of flags, such as `O_WRONLY|O_CREAT`, of signals and of `fcntl` and `futex` operations, and the text of paths and of the buffers they read. Addresses stay hexadecimal, and so do flag bits, signals and commands without a name.
 - At most 64 bytes of a text are read. `…` marks text that goes on, and bytes that cannot be printed are written like `\x00`.
 - A buffer that the call fills, as in `read`, shows only its address. After the call, the banner shows the result and no arguments.
 - `stdin`, `stdout` and `stderr` are the usual meaning of 0, 1 and 2; the program may have redirected them.
