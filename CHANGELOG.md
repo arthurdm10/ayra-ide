@@ -210,6 +210,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- A command typed in the GDB console that would make GDB wait for more lines (such as `define`, `commands`, `if` or a bare `python`) is refused, with a message that says to load it with `source`. It used to break the debug session.
 - The signature hint no longer covers the line being typed, and it is hidden while the caret is in a comment.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
 - A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.

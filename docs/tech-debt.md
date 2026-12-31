@@ -120,12 +120,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** not seen: what Python or Guile runs; scripts GDB finds only on its search path; `interpreter-exec mi`; calls nested deeper than 8; aliases a script defines and then uses; an `eval` GDB cannot format (on GDB 12, string arguments without a program). Whether the replay is at its end is read once, so a user-defined command or script that starts earlier and steps past the end can end the session.
 - **Upgrade path:** none known for Python. For the rest, check again at each stop, and follow GDB's search path.
 
-## A `define` typed in the GDB console breaks the session
+## Some GDB console commands can still take the engine's input
 
-- **Where:** `EvalConsole` in `internal/debug/gdb_mi.go`.
-- **What was found:** GDB then reads the engine's next MI commands as lines of the definition (seen with GDB 18.1 alone in MI mode). `document`, `commands`, `if`, `while` and a bare `python` probably do the same; they were not tried.
-- **Ceiling:** the session has to be restarted. A `define` in a file loaded with `source` works.
-- **Upgrade path:** refuse commands that read further lines, with a message that names `source`.
+- **Where:** `readsLines` and `EvalConsole` in `internal/debug/gdb_mi.go`.
+- **What was done:** commands that make GDB read further lines are refused by their text.
+- **Ceiling:** the session has to be restarted after one that is not recognized: a user-defined alias of such a command, an `eval` that builds it from its `%` values, and `frame apply` with a flag that takes a separate value (`frame apply all -past-main off -- if 1`). `interpreter-exec mi` around a console command was not tried. Programs that read GDB's input break the session too: a bare `shell` or `!`, `shell cat`, and Python reading `sys.stdin`.
+- **Upgrade path:** resolve aliases through GDB as the replay resolver does, teach `reApplyPrefix` the flag values, and give GDB's child processes their own input.
 
 ## A restarted replay can miss a changed input
 
