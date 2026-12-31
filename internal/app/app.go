@@ -359,6 +359,15 @@ type Controller struct {
 	ws           *workspace.Manager
 	sessionPath  string
 	foldsUnsaved bool // folds changed since the session was last saved
+
+	// The state file of the open folder; see saveBreakpoints.
+	bpPath         string // "" when its breakpoints are not saved
+	bpVersion      uint64 // +1 with every change of a breakpoint or its line
+	bpSavedVersion uint64
+	bpSaveQueued   bool
+	bpSaveMu       sync.Mutex            // orders reads and writes of the files; taken before mu
+	bpOnDisk       workspace.FolderState // last read or written; guarded by bpSaveMu
+
 	docVersion   uint64
 	textVersion  uint64
 	wsGen        uint64
@@ -858,6 +867,7 @@ func (c *Controller) Close() {
 	if foldsUnsaved {
 		c.persistSession()
 	}
+	c.saveBreakpoints()
 
 	c.mu.Lock()
 	wasClosed := c.closed

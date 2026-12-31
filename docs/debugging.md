@@ -10,6 +10,16 @@ Click `stdin` to turn that row into the GDB console, labelled `(gdb)`, and click
 
 `delete` and `clear` typed there also remove the breakpoints from the editor and the Disasm tab, with their conditions and log messages. A trace, and annotations in comments, are only off until the next debug session.
 
+## Saved breakpoints
+
+The breakpoints of a folder, with their conditions, skip counts, log messages and disabled state, are there again when you reopen it, also after closing the IDE. They are saved about a second after a change, and when you close or switch the folder.
+
+If a file has changed meanwhile, a breakpoint stays on its line when that line still has the same text, and otherwise moves to the only line that has it. When there is no such line, or several, the breakpoint is dropped and the Console says so. It stays in the saved file until you change a breakpoint of the folder, or the text of a file that has one. Until then it returns if you undo the change to the source and reopen the folder.
+
+- They are kept in `folders/` beside [`session.json`](configuration.md#session-file-sessionjson), in one file per folder that only you can read, and never in the project folder or `.ayra.json`.
+- Up to 1000 breakpoints are saved per folder, and the 200 folders whose breakpoints changed last are remembered.
+- Not saved: breakpoints in [lessons](tutorials.md), where setting one can be the exercise, in tabs that are not a file yet, and in the Disasm tab or an [opened binary](binary-analysis.md).
+
 ## Live disassembly
 
 While your source is debugged, the **Disasm** tab shows the instructions around the current one. Click a row, or use `↑` / `↓`, to select an instruction (`›`). Each stop selects the current instruction again, and so does moving through the stop history. The buttons on a row set a breakpoint, open its address in Memory, set the next instruction or run to it. The first column marks breakpoints as the [editor gutter](shortcuts.md#gutter-markers) does, disabled ones included; a hollow ring shows where one can go, on the selected row and on the row whose first column is under the pointer. A row stays without either when its source line has the breakpoint at another of its instructions: a click there removes it. With the panel [in the main panel](binary-analysis.md#in-the-main-panel), `F9`, **Run to Cursor** and **Set Next Instruction** act on the selected instruction.
