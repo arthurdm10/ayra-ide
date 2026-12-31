@@ -297,6 +297,10 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 	}
 
 	macro := idx.isMacro(ident)
+	var overloads []paramRange
+	if macro && isMnemonic(strings.ToLower(ident)) {
+		overloads = idx.macroOverloads(ident)
+	}
 	for _, id := range docOrder {
 		fileSrc := idx.files[id]
 		rules := idx.rulesOf(id)
@@ -306,7 +310,7 @@ func (idx *WorkspaceIndex) FindReferences(docID string, runeOff int) (symName st
 				defSet[s.Start] = true
 			}
 		}
-		instructions := instructionsNamed(rules, fileSrc, ident, macro)
+		instructions := instructionsNamed(rules, fileSrc, ident, macro, overloads)
 		scanIdents(rules, fileSrc, func(o identOcc) {
 			// A %define value can name a label NASM does not reserve, such as "outs".
 			isInstruction := instructions[o.start] && !defSet[o.start] && !defineDirectives[strings.ToLower(firstWord(o.lineText))]
@@ -343,8 +347,10 @@ func (idx *WorkspaceIndex) isMacro(name string) bool {
 // instructionsNamed returns the rune offsets in src where name is the
 // instruction of that name and so does not refer to a symbol called so, such as
 // a GAS function "wait". A macro of the name takes the instruction's place,
-// except that NASM does not expand a macro inside its own body.
-func instructionsNamed(rules dialect, src, name string, macro bool) map[int]bool {
+// except that NASM does not expand a macro inside its own body, nor where no
+// overload takes the number of arguments. Without overloads to tell by, only
+// the bodies are left alone.
+func instructionsNamed(rules dialect, src, name string, macro bool, overloads []paramRange) map[int]bool {
 	if !isMnemonic(strings.ToLower(name)) || macro && rules != dialectNASM {
 		return nil
 	}
@@ -358,24 +364,49 @@ func instructionsNamed(rules dialect, src, name string, macro bool) map[int]bool
 		return out
 	}
 	own := make(map[int]bool)
-	inBody := false
+	// The open macro bodies, and the counts of those of this name among them.
+	type body struct {
+		named bool
+		rest  int // its greedy parameter, or 0
+	}
+	var bodies []body
+	var enclosing []paramRange
+	nameLen := utf8.RuneCountInString(name)
 	for ln, st := range statements(rules, src) {
-		word, rest := splitFirstWord(strings.TrimSpace(st.code))
-		switch strings.ToLower(word) {
-		case "%macro", "%imacro":
-			defined, _ := splitFirstWord(rest)
-			inBody = defined == name
+		if opens, named, spec := macroHeader(st.code, name); opens {
+			// An unread count gives the zero range. For this name it leaves
+			// overloads nil, so the range is not used.
+			r, _ := parseParamRange(spec)
+			bodies = append(bodies, body{named, r.rest})
+			if named {
+				enclosing = append(enclosing, r)
+			}
+			continue
+		}
+		switch word, _ := splitFirstWord(st.code); strings.ToLower(word) {
 		case "%endmacro", "%endm":
-			inBody = false
-		default:
-			if !inBody {
+			if last := len(bodies) - 1; last >= 0 {
+				if bodies[last].named {
+					enclosing = enclosing[:len(enclosing)-1]
+				}
+				bodies = bodies[:last]
+			}
+			continue
+		}
+		rest := 0
+		if last := len(bodies) - 1; last >= 0 {
+			rest = bodies[last].rest
+		}
+		from := ln.start + st.col
+		code := []rune(st.code)
+		for i := range code {
+			end := i + nameLen
+			if !out[from+i] || end > len(code) || string(code[i:end]) != name {
 				continue
 			}
-			from := ln.start + st.col
-			for i := range utf8.RuneCountInString(st.code) {
-				if out[from+i] {
-					own[from+i] = true
-				}
+			expands, known := expandsMacro(rules, string(code[:i]), string(code[end:]), rest, overloads, enclosing)
+			if known && !expands || !known && len(enclosing) > 0 {
+				own[from+i] = true
 			}
 		}
 	}
