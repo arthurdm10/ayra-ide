@@ -100,6 +100,7 @@ func TestBeginnerMistakes(t *testing.T) {
 			name:  "ends in int 0x80",
 			docID: "main.s",
 			src:   ".intel_syntax noprefix\n.section .text\n_start:\n    int 0x80\n",
+			want:  []Mistake{{Line: 4, Message: int80MistakeMsg}},
 		},
 		{
 			name:  "data after an exit",
@@ -481,4 +482,74 @@ func TestBeginnerMistakesCorners(t *testing.T) {
 		"a local call target is a join")
 	assert.Empty(t, lines("a.s", "_start:\n mov $1, %eax; syscall; mov %ebx, %eax; syscall\nf:\n mov %rcx, %rdi\n ret\n", clobberMistakeMsg),
 		"two system calls on a line")
+}
+
+// The spellings were checked with NASM 3, GAS and Clang.
+func TestBeginnerMistakesInt80(t *testing.T) {
+	t.Parallel()
+	lines := func(assembler, src string) (out []int) {
+		idx := BuildWorkspaceIndex(map[string]string{"a": src}, []string{"a"}, assembler)
+		for _, m := range idx.BeginnerMistakes("a") {
+			if m.Message == int80MistakeMsg {
+				out = append(out, m.Line)
+			}
+		}
+		return out
+	}
+	const intel = ".intel_syntax noprefix;"
+	for _, tt := range []struct {
+		assembler, before string
+		is, isNot         []string
+	}{
+		{
+			"nasm", "",
+			[]string{
+				"0x80", "0X80", "80h", "80H", "080h", "0h80", "$80", "$080", "128", "128d", "0d128", "128t", "0t128",
+				"200o", "200q", "0o200", "0q200", "10000000b", "10000000y", "0b1000_0000", "0x8_0", "80x", "+128",
+				"byte 0x80", "(0x80)", "0x80 ; exit",
+			},
+			[]string{"3", "80", "0200", "0x3", "0x800", "80b", "0b80h", "rax", "n", ""},
+		},
+		{"gas", intel, []string{"0x80", "128", "0200", "0b10000000", "byte ptr 0x80", "(0x80)"}, []string{"3", "80", "200", "n"}},
+		{"gas", "", []string{"$0x80", "$0X80", "$128", "$0200", "$0b10000000", "$(0x80)", "$ 0x80"}, []string{"$3", "$80", "$n"}},
+		{"clang", "", []string{"$0x80", "$128"}, []string{"$3"}},
+	} {
+		for _, n := range tt.is {
+			assert.Equal(t, []int{1}, lines(tt.assembler, tt.before+" int "+n+"\n"), "%s: %sint %s", tt.assembler, tt.before, n)
+		}
+		for _, n := range tt.isNot {
+			assert.Empty(t, lines(tt.assembler, tt.before+" int "+n+"\n"), "%s: %sint %s", tt.assembler, tt.before, n)
+		}
+	}
+
+	for _, tt := range []struct {
+		name, assembler, src string
+		want                 []int
+	}{
+		{"every one", "nasm", " int 0x80\n mov eax, 1\nf: INT 80h\n", []int{1, 3}},
+		{"constant", "nasm", "LINUX equ 80h\n int LINUX\n", []int{2}},
+		{"constant in AT&T", "gas", ".equ LINUX_SYSCALL, 0x80\n int $LINUX_SYSCALL\n", []int{2}},
+		{"other constant", "gas", ".equ TRAP, 3\n int $TRAP\n", nil},
+		{"comment", "nasm", " ret ; int 0x80\n", nil},
+		{"macro", "nasm", "%macro exit 0\n int 0x80\n%endmacro\n exit\n", nil},
+		{"macro in GAS", "gas", ".macro exit\n int $0x80\n.endm\n", nil},
+		{"macro named int", "nasm", "%macro int 1\n syscall\n%endmacro\n int 0x80\n", nil},
+		{"repeat", "gas", ".rept 2\n int $0x80\n.endr\n int $0x80\n", []int{4}},
+		{"repeat in NASM", "nasm", "%rep 2\n int 0x80\n%endrep\n", nil},
+		{"condition", "nasm", "%ifdef M32\n int 0x80\n%else\n syscall\n%endif\n", nil},
+		{"bits 32", "nasm", "bits 32\n int 0x80\n", nil},
+		{"BITS 32 in brackets", "nasm", "[BITS 32]\n int 0x80\n", nil},
+		{"spaces in brackets", "nasm", "[ bits 32 ]\n int 0x80\n", nil},
+		{"use32", "nasm", "use32\n int 0x80\n", nil},
+		{"bits 16", "nasm", "bits 16\n int 0x80\n", nil},
+		{"bits 64", "nasm", "bits 64\n int 0x80\n", []int{2}},
+		{"back to bits 64", "nasm", "bits 32\n int 0x80\nbits 64\n int 0x80\n", []int{4}},
+		{".code32", "gas", ".code32\n int $0x80\n", nil},
+		{".code32 after a label", "gas", "f: .code32\n int $0x80\n", nil},
+		{"back to .code64", "gas", ".code32\n int $0x80\n.code64\n int $0x80\n", []int{4}},
+		{"perhaps bits 32", "nasm", "%ifdef M32\nbits 32\n%endif\n int 0x80\n", nil},
+		{"perhaps back to bits 64", "nasm", "bits 32\n%ifdef M64\nbits 64\n%endif\n int 0x80\n", nil},
+	} {
+		assert.Equal(t, tt.want, lines(tt.assembler, tt.src), tt.name)
+	}
 }

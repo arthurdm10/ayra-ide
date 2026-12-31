@@ -3,6 +3,7 @@ package lang
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -10,6 +11,7 @@ import (
 const (
 	pastEndMistakeMsg = "Execution continues past the last instruction; is an exit syscall or `ret` missing?"
 	clobberMistakeMsg = "`syscall` overwrites rcx and r11; this reads the overwritten value."
+	int80MistakeMsg   = "`int 0x80` uses the 32-bit interface, whose call numbers differ and whose pointers are cut to 32 bits; use `syscall`."
 )
 
 // Mistake is one beginner-mistake warning found in source code.
@@ -22,8 +24,10 @@ type Mistake struct {
 
 // BeginnerMistakes reports beginner mistakes in docID in line order: falling past
 // the last instruction of the text section without an exit or unconditional
-// transfer, and reading rcx or r11 (any width) after syscall before overwriting
-// it. The second is reported at the read, and follows jumps to labels of docID,
+// transfer, reading rcx or r11 (any width) after syscall before overwriting it,
+// and int 0x80 in 64-bit code.
+//
+// The second is reported at the read, and follows jumps to labels of docID,
 // both ways of a conditional one, and the code past labels, for as long as the
 // path is certain to exist: past a label or a jump target only if the system
 // call is known to return, and past a place where paths join only up to the next
@@ -56,7 +60,8 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		lastTextCol        int
 		lastTextMnem       string
 		lastTextWasNonInsn bool
-		unclearLine        int // the last line that may do what is not written there
+		unclearLine        int  // the last line that may do what is not written there
+		code32             bool // the code may be for 32-bit or 16-bit mode
 		macros             = map[string]bool{}
 		syscallLine        int // of the last syscall, and its node
 		syscallNode        int
@@ -112,6 +117,11 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 
 		restLower := strings.ToLower(rest)
 		word := firstWord(restLower)
+
+		switch strings.TrimRight(firstWord(strings.TrimLeft(restLower, "[ \t")), "]") {
+		case "bits", "use16", "use32", "use64", ".code16", ".code16gcc", ".code32", ".code64":
+			code32 = !strings.Contains(restLower, "64") || code32 && unsureDepth > 0
+		}
 
 		// Include directives may supply an exit stub or clobber/restore regs.
 		if word == ".include" || word == "%include" || word == ".incbin" {
@@ -203,6 +213,10 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 			lastTextWasNonInsn = false
 		}
 
+		if mnem == "int" && unsureDepth == 0 && !code32 && idx.isInt80(docID, insnRest) {
+			out = append(out, Mistake{Line: lineNum, Col: col, Message: int80MistakeMsg})
+		}
+
 		node.mnem, node.operands, node.falls = mnem, insnRest, fallsThrough(mnem)
 		if mnem == "syscall" {
 			hint, known := hints[lineNum]
@@ -237,10 +251,55 @@ func (idx *WorkspaceIndex) BeginnerMistakes(docID string) []Mistake {
 		out = append(out, Mistake{Line: lastTextLine, Col: lastTextCol, Message: pastEndMistakeMsg})
 	}
 
-	slices.SortFunc(out, func(a, b Mistake) int {
-		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
-	})
+	slices.SortFunc(out, compareMistakes)
 	return slices.Clip(out)
+}
+
+// isInt80 reports whether operand, of an int instruction in docID, is 0x80 or a
+// constant with that value.
+func (idx *WorkspaceIndex) isInt80(docID, operand string) bool {
+	rules := idx.rulesOf(docID)
+	if rules != dialectNASM {
+		operand = strings.TrimPrefix(operand, "$") // in NASM it starts a hexadecimal number
+	}
+	for _, size := range []string{"byte ", "ptr "} {
+		if len(operand) > len(size) && strings.EqualFold(operand[:len(size)], size) {
+			operand = operand[len(size):]
+		}
+	}
+	operand = strings.Trim(operand, "()+ \t")
+	if n, ok := asmNumber(rules, operand); ok {
+		return n == 0x80
+	}
+	sym, _ := idx.LookupSymbol(docID, operand)
+	_, n, ok := numericConst(sym.LineText)
+	return ok && n == 0x80
+}
+
+// nasmRadix has the letters that give the radix of a NASM number, either after a
+// leading 0 or at its end.
+var nasmRadix = map[byte]int{'h': 16, 'x': 16, 'd': 10, 't': 10, 'o': 8, 'q': 8, 'b': 2, 'y': 2}
+
+// asmNumber returns the value of the unsigned number s as an assembler with the
+// given rules reads it. A leading 0 makes it octal in GAS only.
+func asmNumber(rules dialect, s string) (uint64, bool) {
+	if rules != dialectNASM {
+		n, err := strconv.ParseUint(s, 0, 64)
+		return n, err == nil
+	}
+	s = strings.ToLower(strings.ReplaceAll(s, "_", ""))
+	base, last := 10, len(s)-1
+	switch {
+	case last < 1:
+	case s[0] == '$':
+		base, s = 16, s[1:]
+	case s[0] == '0' && last > 1 && nasmRadix[s[1]] != 0 && (nasmRadix[s[1]] == 16 || nasmRadix[s[last]] != 16):
+		base, s = nasmRadix[s[1]], s[2:] // 0b1h is hexadecimal
+	case nasmRadix[s[last]] != 0:
+		base, s = nasmRadix[s[last]], s[:last]
+	}
+	n, err := strconv.ParseUint(s, base, 64)
+	return n, err == nil
 }
 
 // isConditionalDirective reports whether the directive name, without its '.' or
