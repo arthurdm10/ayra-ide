@@ -93,7 +93,7 @@ A jump through a `switch` table gets an edge to each case when the code has a sh
 
 Every entry must be an instruction of the same function or of its `.cold` part, in a table in read-only data, and nothing may jump in between the check and the jump. Otherwise the jump stays unknown.
 
-In an x86-64 object file, the table's address and its entries are relocations, and the same rules apply to what they name; every entry must be relocated and stay in the function's own section, so a table with a `.cold` case is not read there.
+In an x86-64 object file, the table's address and its entries are relocations, and the same rules apply to what they name; every entry must be relocated and stay in the function's own section, or lie in its `.cold` part, which is in another section there. Such a case gets no edge: the jump's block says `continues in <name>.cold`.
 
 The jump also stays unknown in a 32-bit object file, in 32-bit position-independent code, in a function whose extent is not known, for a `.cold` case of a stripped program, and when only a mask such as `and eax, 15` limits the index: the table can be shorter than the mask allows.
 

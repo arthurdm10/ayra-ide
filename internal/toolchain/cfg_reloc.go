@@ -103,9 +103,11 @@ func (b *cfgBuilder) ref(i int) (uint64, bool) {
 	return b.dataPlace(i, p[0])
 }
 
-// relocatedTable reads the n entries of size bytes at table in an object file as
-// offsets in the section with header index code. It is false unless every entry
-// is relocated, in the way compilers do it, to a place in that section.
+// relocatedTable reads the n entries of size bytes at table in an object file.
+// An entry in the section with header index code is returned as its offset
+// there, one in another section as a place (see objectOffsetBits). It is false
+// unless every entry is relocated, in the way compilers do it, to a place that
+// is in code or inside the other section.
 func (b *cfgBuilder) relocatedTable(code int, table uint64, n, size int) ([]uint64, bool) {
 	section, off := int(table>>objectOffsetBits), table&(1<<objectOffsetBits-1)
 	m := b.relocationsIn(section)
@@ -129,16 +131,47 @@ func (b *cfgBuilder) relocatedTable(code int, table uint64, n, size int) ([]uint
 			return nil, false
 		}
 		to, addr, ok := b.relocationTarget(r)
-		if !ok || to != code {
+		if !ok {
 			return nil, false
 		}
 		// An entry relative to its table is relocated against its own place.
 		if size == 4 {
 			addr -= at
 		}
+		if to != code {
+			if addr >= b.file.Sections[to].Size || addr >= 1<<objectOffsetBits {
+				return nil, false
+			}
+			addr |= uint64(to) << objectOffsetBits
+		}
 		out[k] = addr
 	}
 	return out, true
+}
+
+// objectColdPart returns the name of the .cold part of the function at fn, in the
+// section with header index code, when place is inside that part. It is false
+// for any other place, and when the object has several functions of that name,
+// as a partial link can leave it, so that the part cannot be told.
+func (b *cfgBuilder) objectColdPart(code int, fn ELFRange, place uint64) (string, bool) {
+	section, off := int(place>>objectOffsetBits), place&(1<<objectOffsetBits-1)
+	isFunc := func(s elf.Symbol) bool { return elf.ST_TYPE(s.Info) == elf.STT_FUNC }
+	for _, f := range b.obj.symbols {
+		if !isFunc(f) || int(f.Section) != code || f.Value != fn.Start || f.Name == "" {
+			continue
+		}
+		name, found, inside := f.Name+".cold", 0, false
+		for _, c := range b.obj.symbols {
+			if isFunc(c) && c.Name == name {
+				found++
+				inside = int(c.Section) == section && off >= c.Value && off-c.Value < c.Size
+			}
+		}
+		if found == 1 && inside {
+			return sanitize(name), true
+		}
+	}
+	return "", false
 }
 
 // dispRelocated reports a memory operand whose displacement is a placeholder.

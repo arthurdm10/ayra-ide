@@ -476,6 +476,104 @@ int main(int argc, char **argv) { pick(argc); each((const unsigned char *)argv[0
 	}
 }
 
+// gcc -O2 moves a case that ends in a cold call to <name>.cold, which in an
+// object file is in another section.
+func TestControlFlowSwitchObjectColdCase(t *testing.T) {
+	requireGCC(t)
+	const src = `#include <stdio.h>
+#include <stdlib.h>
+__attribute__((cold, noinline)) void die(int n) { fprintf(stderr, "%d", n); abort(); }
+void pick(int n) {
+	switch (n) {
+	case 0: puts("zero"); break;
+	case 1: printf("%d\n", n); break;
+	case 2: putchar('2'); break;
+	case 3: die(n); break;
+	case 4: printf("%x\n", n); break;
+	case 5: printf("%d %d\n", n, n); break;
+	case 6: fputc('6', stderr); break;
+	}
+	putchar('.');
+}
+int main(int argc, char **argv) { pick(argc); return 0; }
+`
+	for _, flags := range [][]string{{"-O2", "-fPIE"}, {"-O2", "-fno-pie"}, {"-O2", "-ffunction-sections"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			c, o, exe := filepath.Join(dir, "p.c"), filepath.Join(dir, "p.o"), filepath.Join(dir, "p")
+			require.NoError(t, os.WriteFile(c, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", append(slices.Clone(flags), "-c", c, "-o", o)...).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			out, err = exec.CommandContext(t.Context(), "gcc", "-no-pie", o, "-o", exe).CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			info := readELF(t, o)
+			require.True(t, slices.ContainsFunc(info.Symbols, func(s ELFSymbol) bool { return s.Name == "pick.cold" }), "gcc made no pick.cold")
+			want := switchEdges(t, exe, "pick")
+			require.Len(t, want, 6, "six of the seven cases stay in pick")
+			assert.Equal(t, want, switchEdges(t, o, "pick"))
+		})
+	}
+}
+
+// The .cold case gets no edge, whether or not its section is in the listing, and
+// any other place in another section leaves the table unread.
+func TestControlFlowSwitchObjectColdEntry(t *testing.T) {
+	requireGCC(t)
+	const (
+		read    = "0-1 2-3[continues in _start.cold] 4-5[returns] 6-7[returns] 8-8[returns] | 0>4T 0>1N 1>2J 1>3J"
+		symbols = ".type _start.cold, @function\n_start.cold: nop\n cold: ret\n.size _start.cold, .-_start.cold\n"
+	)
+	for _, tc := range []struct {
+		name, entry, cold string
+		read              bool
+	}{
+		{name: "start of the cold part", entry: "_start.cold", cold: symbols, read: true},
+		{name: "inside the cold part", entry: "cold", cold: symbols, read: true},
+		{name: "before the cold part", entry: "before", cold: "before: ret\n" + symbols},
+		{name: "past the cold part", entry: "past", cold: symbols + "past: ret\n"},
+		{name: "another function's cold part", entry: "f.cold", cold: ".type f.cold, @function\nf.cold: ret\n.size f.cold, .-f.cold\n"},
+		{name: "cold label that is no function", entry: "_start.cold", cold: "_start.cold: ret\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`.intel_syntax noprefix
+.text
+.globl _start
+.type _start, @function
+_start:
+ cmp edi, 2
+ ja out
+ mov edi, edi
+ jmp qword ptr [rdi*8+table]
+c0: mov eax, 1
+ ret
+c1: mov eax, 2
+ ret
+out: ret
+.size _start, .-_start
+.section .text.unlikely,"ax",@progbits
+%s
+.section .rodata
+table: .quad c0, c1, %s
+`, tc.cold, tc.entry)
+			dir := t.TempDir()
+			s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+			require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+			out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+			require.NoError(t, err, "gcc: %s", out)
+			info := readELF(t, o)
+			for _, opts := range []DisasmOptions{{}, {Section: ".text"}} {
+				g := controlFlow(t, disasm(t, o, opts), info, 0)
+				if tc.read {
+					checkDump(t, g, read)
+				} else {
+					assert.Contains(t, dump(g), exitUnknown, "%+v", opts)
+					assert.Len(t, g.Edges, 2, dump(g))
+				}
+			}
+		})
+	}
+}
+
 // switchEdges lists the edges of the blocks with more than two of them, as
 // offsets in the function called name.
 func switchEdges(t *testing.T, path, name string) []string {
