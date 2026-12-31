@@ -280,6 +280,9 @@ func (s *Shell) layoutHoverOverlay(gtx layout.Context) {
 	p := s.th.Palette
 	doc := s.hoverDoc
 	pos := s.hoverPos.Add(image.Point{X: gtx.Dp(unit.Dp(8)), Y: gtx.Dp(unit.Dp(20))})
+	if s.gutterTip.shown {
+		pos.Y = s.hoverPos.Y // already below its line
+	}
 
 	s.editor.PaintOverlay(gtx, pos, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Point{}

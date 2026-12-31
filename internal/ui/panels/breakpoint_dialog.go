@@ -32,6 +32,9 @@ const (
 	statusWarning // the draft can be saved, but may not do what it says
 )
 
+// conditionHelp says what to write in the condition field.
+const conditionHelp = "Stops only when this is true. Write $ before a register: $rcx == 2"
+
 // BreakpointDialog is the modal that edits one line's breakpoint: whether it
 // is enabled, its condition, how many hits to skip, and a log message that
 // turns it into a logpoint. It edits a draft and writes to the controller
@@ -177,7 +180,7 @@ func (d *BreakpointDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme,
 	}
 	d.status, d.statusKind = d.statusLine(verr, snap.BreakpointCheck)
 
-	return layout.Stack{Alignment: layout.N}.Layout(gtx,
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			drainPointerEvents(gtx, &d.scrimTag)
 			components.FillRect(gtx, scrimBackdropColor)
@@ -186,7 +189,7 @@ func (d *BreakpointDialog) Layout(gtx layout.Context, th *uitheme.ResolvedTheme,
 			return layout.Dimensions{Size: gtx.Constraints.Max}
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(64)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return d.layoutPanel(gtx, th, snap)
 			})
 		}),
@@ -231,13 +234,21 @@ func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedT
 		}
 		return l.Layout(gtx)
 	}
-	field := func(title string, ed *widget.Editor, hint string) layout.FlexChild {
+	field := func(title string, ed *widget.Editor, hint, help string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return text(gtx, title, font.SemiBold, false) }),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.TextField(gtx, th, config.SectionMenu, ed, hint)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if help == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return text(gtx, help, font.Normal, true)
+					})
 				}),
 				layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 			)
@@ -274,13 +285,10 @@ func (d *BreakpointDialog) layoutPanel(gtx layout.Context, th *uitheme.ResolvedT
 						return components.CompactButton(gtx, th, config.SectionMenu, &d.btnEnabled, mark, pal.Accent, d.enabled)
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
-					field("Condition", &d.cond, "$rcx == 2"),
-					field("Skip first N hits", &d.skip, "0"),
-					field("Log message", &d.logMsg, "sum={$rax} i={$rcx:d}"),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return text(gtx, "Leave empty to stop here. {expr} hex, {expr:d} decimal, {&label:s} string.", font.Normal, true)
-					}),
-					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					field("Condition", &d.cond, "$rcx == 2", conditionHelp),
+					field("Skip first N hits", &d.skip, "0", ""),
+					field("Log message", &d.logMsg, "sum={$rax} i={$rcx:d}",
+						"Leave empty to stop here. {expr} hex, {expr:d} decimal, {&label:s} string."),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						switch d.statusKind {
 						case statusOK:

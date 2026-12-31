@@ -13,6 +13,7 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"github.com/oligo/gvcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,7 @@ func (ts *testShell) breakpointColumn(line int) image.Point {
 
 func TestGutterTipExplainsTheLine(t *testing.T) {
 	t.Parallel()
-	const want = "no such instruction: movv\nBreakpoint · if $rcx == 2"
+	const want = "no such instruction: movv\nBreakpoint · if $rcx == 2\nCtrl+click to edit it"
 	bp := func(ts *testShell) image.Point { return ts.breakpointColumn(3) }
 	for name, at := range map[string]func(ts *testShell) image.Point{
 		"diagnostic": func(ts *testShell) image.Point { return ts.gutterAt(3, ts.shell.diagGutter) },
@@ -80,6 +81,54 @@ func TestGutterTipExplainsTheLine(t *testing.T) {
 			require.Contains(t, labels(&ts.router), want)
 		})
 	}
+}
+
+// The card opens beside the pointer, right below the line it explains, and not at
+// the start of the text, which is a whole gutter away from the marker.
+func TestGutterTipOpensBesideTheMarker(t *testing.T) {
+	t.Parallel()
+	for _, scale := range []float32{1, 1.3, 2} {
+		ts := newTestShell(t, func(c *config.Config) { c.Accessibility.UIScale = scale })
+		ts.now = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		ts.setBreakpoint(3, app.BreakpointOptions{})
+		dp := func(v float32) int { return int(v * scale) } // ts.gtx is not scaled
+		at := ts.breakpointColumn(3)
+		width := ts.shell.editor.GutterWidth()
+		at.X = dp(float32(at.X+width)) - width
+		ts.rest(at)
+		marker := ts.textPoint(at).Round()
+		card := ts.tipBounds("Breakpoint\n")
+		assert.Greater(t, card.Min.X, marker.X, "scale %v: under the pointer", scale)
+		assert.LessOrEqual(t, card.Min.X, marker.X+dp(24), "scale %v: too far to the right", scale)
+		assert.Greater(t, card.Min.Y, marker.Y, "scale %v: over the line", scale)
+		assert.LessOrEqual(t, card.Min.Y, marker.Y+ts.shell.editor.TextView().GetLineHeight().Ceil()+dp(8), "scale %v: too far down", scale)
+	}
+}
+
+// tipBounds is where the text of the card that starts with prefix is.
+func (ts *testShell) tipBounds(prefix string) image.Rectangle {
+	ts.t.Helper()
+	nodes := ts.router.AppendSemantics(nil)
+	i := slices.IndexFunc(nodes, func(n input.SemanticNode) bool { return strings.HasPrefix(n.Desc.Label, prefix) })
+	require.GreaterOrEqual(ts.t, i, 0, "no card")
+	return nodes[i].Desc.Bounds
+}
+
+func TestGutterTipSaysHowToSetACondition(t *testing.T) {
+	t.Parallel()
+	ts := newTipShell(t)
+	ts.setBreakpoint(3, app.BreakpointOptions{})
+	at := ts.breakpointColumn(3)
+	ts.rest(at)
+	require.Contains(t, labels(&ts.router), "Breakpoint\nCtrl+click to add a condition")
+
+	ts.router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: ts.textPoint(at), Modifiers: key.ModCtrl},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: ts.textPoint(at), Modifiers: key.ModCtrl},
+	)
+	ts.settle()
+	require.True(t, ts.shell.bpDialog.IsOpen(), "Ctrl+click did not do what the card says")
+	require.Contains(t, labels(&ts.router), conditionHelp)
 }
 
 func TestGutterTipOnlyWithSomethingToSay(t *testing.T) {
@@ -103,14 +152,14 @@ func TestGutterTipFollowsTheLineUnderThePointer(t *testing.T) {
 	ts.setBreakpoint(3, app.BreakpointOptions{LogMessage: "a"})
 	ts.setBreakpoint(6, app.BreakpointOptions{LogMessage: "b"})
 	ts.rest(ts.breakpointColumn(3))
-	require.Contains(t, labels(&ts.router), "Breakpoint · log: a")
+	require.Contains(t, labels(&ts.router), "Breakpoint · log: a\nCtrl+click to edit it")
 
 	view := ts.shell.editor.TextView()
 	view.ScrollRel(0, 3*view.GetLineHeight().Round())
 	ts.frame()
 	require.False(t, ts.shell.hoverActive, "the card of the line that scrolled away stayed")
 	ts.wait(gutterTipDelay)
-	require.Contains(t, labels(&ts.router), "Breakpoint · log: b")
+	require.Contains(t, labels(&ts.router), "Breakpoint · log: b\nCtrl+click to edit it")
 }
 
 func TestGutterTipStaysClosed(t *testing.T) {
@@ -146,7 +195,7 @@ func TestGutterTipStaysClosed(t *testing.T) {
 			require.False(t, ts.shell.hoverActive, "the card came back: %q", ts.shell.hoverDoc.Summary)
 
 			ts.rest(ts.breakpointColumn(6))
-			require.Contains(t, labels(&ts.router), "Breakpoint · log: b")
+			require.Contains(t, labels(&ts.router), "Breakpoint · log: b\nCtrl+click to edit it")
 		})
 	}
 }
@@ -161,7 +210,7 @@ func TestGutterTipReplacesTheTextCard(t *testing.T) {
 }
 
 // The card must not reach past the text area: gvcode cuts it off there.
-func TestGutterTipFitsTheTextArea(t *testing.T) {
+func TestGutterTipFitsTheEditor(t *testing.T) {
 	t.Parallel()
 	for _, scale := range []float32{1, 1.5} {
 		for _, scrolled := range []int{0, 300} {
@@ -184,7 +233,7 @@ func TestGutterTipFitsTheTextArea(t *testing.T) {
 			require.GreaterOrEqual(t, i, 0, "no card")
 			got := nodes[i].Desc.Bounds
 			left := ts.textPoint(image.Point{}).Round().X
-			require.GreaterOrEqual(t, got.Min.X, left, "scale %v, scrolled %d", scale, scrolled)
+			require.GreaterOrEqual(t, got.Min.X, left-ts.shell.editor.GutterWidth(), "scale %v, scrolled %d", scale, scrolled)
 			require.LessOrEqual(t, got.Max.X, left+view.Viewport().Dx(), "scale %v, scrolled %d", scale, scrolled)
 		}
 	}
@@ -227,5 +276,5 @@ func TestPausedLineTipKeepsTheBreakpoint(t *testing.T) {
 	g.SetActiveLine(3)
 	hi := g.HandleHover(2)
 	require.NotNil(t, hi)
-	require.Equal(t, "Active RIP (line 3)\nBreakpoint · if $rcx == 2", hi.Text)
+	require.Equal(t, "Active RIP (line 3)\nBreakpoint · if $rcx == 2\nCtrl+click to edit it", hi.Text)
 }

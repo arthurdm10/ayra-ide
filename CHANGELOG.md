@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The card of a breakpoint says how to give it a condition, and the breakpoint dialog, now in the middle of the window, says what to write there.
 - **Scrollbars in the editor**, vertical and horizontal, each shown only when there is something to scroll.
 - The breakpoint dialog warns when a condition or log message names a register in a way GDB does not read, such as `rcx` without its `$`, also while no program is paused. Such a breakpoint used to be dropped with only a line in the Console.
 - **The Disasm tab shows where a breakpoint goes:** a hollow ring on the selected row, and on the row whose first column is under the pointer. Breakpoints there have the same markers as in the editor.

@@ -99,6 +99,13 @@ func (s *Shell) updateGutterTip(gtx layout.Context) {
 		gtx.Execute(op.InvalidateCmd{At: due})
 		return
 	}
-	s.hoverActive, s.hoverDoc, s.hoverPos = true, lang.HoverDoc{Summary: text}, image.Pt(0, int(t.pos.Y))
+	// Beside the pointer and right below the line, where the marker stays visible.
+	pos := image.Pt(int(t.pos.X)-s.editor.GutterWidth(), int(t.pos.Y))
+	for _, para := range s.covGutter.visible {
+		if para.Index == line {
+			pos.Y = para.EndY + para.Descent.Ceil() - s.covGutter.viewport.Min.Y
+		}
+	}
+	s.hoverActive, s.hoverDoc, s.hoverPos = true, lang.HoverDoc{Summary: text}, pos
 	t.shown = true
 }

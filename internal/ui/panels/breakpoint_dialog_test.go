@@ -49,6 +49,15 @@ func TestBreakpointDialogBlocksInvalidLog(t *testing.T) {
 	require.False(t, ts.ctrl.HasBreakpoint(id, 2), "an invalid draft created a breakpoint")
 }
 
+func TestBreakpointDialogIsCentered(t *testing.T) {
+	ts := newTestShell(t, nil)
+	openBreakpointDialog(ts, 2, app.BreakpointOptions{})
+	top, bottom := ts.tipBounds("Breakpoint — "), ts.lastBounds("Save")
+	require.InDelta(t, ts.h, top.Min.Y+bottom.Max.Y, 4, "title at %v, buttons at %v, window height %d", top, bottom, ts.h)
+	wide := ts.lastBounds("[x] Enabled")
+	require.InDelta(t, ts.w, wide.Min.X+wide.Max.X, 4, "at %v, window width %d", wide, ts.w)
+}
+
 func TestBreakpointDialogEscCancels(t *testing.T) {
 	ts := newTestShell(t, nil)
 	d := ts.shell.bpDialog
@@ -161,12 +170,12 @@ func TestBreakpointGutterDisabledHover(t *testing.T) {
 	ts.frame()
 	hi := ts.shell.bpGutter.HandleHover(2)
 	require.NotNil(t, hi)
-	require.Equal(t, "Breakpoint (disabled) · if $rcx == 2", hi.Text)
+	require.Equal(t, "Breakpoint (disabled) · if $rcx == 2\nCtrl+click to edit it", hi.Text)
 
 	require.NoError(t, ts.ctrl.SetBreakpointOptions(id, 3, app.BreakpointOptions{IgnoreCount: 4, LogMessage: "n={$rax}"}))
 	hi = ts.shell.bpGutter.HandleHover(3)
 	require.NotNil(t, hi)
-	require.Equal(t, "Breakpoint · skip 4 · log: n={$rax}", hi.Text)
+	require.Equal(t, "Breakpoint · skip 4 · log: n={$rax}\nCtrl+click to edit it", hi.Text)
 }
 
 func TestBreakpointGutterCtrlClickOpensDialog(t *testing.T) {

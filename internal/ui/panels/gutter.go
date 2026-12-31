@@ -128,6 +128,13 @@ func (g *BreakpointGutter) HandleHover(line int) *gutter.HoverInfo {
 	if g.ctrl != nil {
 		if opts, ok := g.ctrl.BreakpointAt(g.tabID, line); ok {
 			parts = append(parts, breakpointHover(opts))
+			switch {
+			case g.onEdit == nil:
+			case opts == app.BreakpointOptions{}:
+				parts = append(parts, "Ctrl+click to add a condition")
+			default:
+				parts = append(parts, "Ctrl+click to edit it")
+			}
 		}
 	}
 	if len(parts) == 0 {
