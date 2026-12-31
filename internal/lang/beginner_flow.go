@@ -56,6 +56,7 @@ type flowNode struct {
 	rep            bool // a repeat prefix, which counts in rcx
 	merged         bool // a label that paths join at
 	used           bool // reads and writes are set
+	unsure         bool // assembled no or several times
 	reads, writes  regBits
 }
 
