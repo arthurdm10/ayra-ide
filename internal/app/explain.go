@@ -43,6 +43,9 @@ const (
 	ExplainFailed
 )
 
+// explainRefresh is how often a growing answer is published.
+const explainRefresh = 75 * time.Millisecond
+
 // ExplainState is one immutable step of an Explain request.
 type ExplainState struct {
 	Phase      ExplainPhase
@@ -51,7 +54,7 @@ type ExplainState struct {
 	Model      string   // "" for a CLI, which uses its own default
 	Note       string   // what else the user should know before Send; may be ""
 	Prompt     string   // the exact user message
-	Answer     string   // ExplainDone
+	Answer     string   // ExplainDone; incomplete in ExplainWaiting and ExplainFailed
 	Unverified []string // ExplainDone: instruction words the ISA table lacks
 	Err        string   // ExplainFailed
 }
@@ -253,8 +256,9 @@ func (c *Controller) SendExplain() {
 	}
 
 	st := *c.explain
-	st.Phase, st.Err = ExplainWaiting, ""
-	c.explain = &st
+	st.Phase, st.Answer, st.Err = ExplainWaiting, "", ""
+	shown := &st
+	c.explain = shown
 	sent := fmt.Sprintf("[ai] sent %d bytes to %s", len(ai.SystemPrompt)+len(st.Prompt), st.Dest)
 	if st.Model != "" {
 		sent += " (model " + st.Model + ")"
@@ -268,30 +272,69 @@ func (c *Controller) SendExplain() {
 	c.explainCancel = cancel
 	c.wg.Go(func() {
 		defer cancel()
-		c.commitExplain(gen, req.ask(ctx, st, timeout))
+		c.commitExplain(gen, req.ask(ctx, *shown, timeout, c.explainPartials(ctx, shown)))
 	})
 	c.mu.Unlock()
 	c.notify()
 }
 
-// ask makes the request and returns the state that follows st.
-func (r explainRequest) ask(ctx context.Context, st ExplainState, timeout time.Duration) *ExplainState {
+// explainPartials returns the func that takes the growing answer of the request
+// shown as waiting. It publishes the latest text once per explainRefresh, for as
+// long as the dialog still shows what this request published last: not after it
+// was closed, restarted or retried, and not over the outcome.
+func (c *Controller) explainPartials(ctx context.Context, shown *ExplainState) func(string) {
+	var latest string // latest, pending and shown are guarded by c.mu
+	pending := false
+	publish := func() {
+		select {
+		case <-time.After(explainRefresh):
+		case <-ctx.Done():
+		}
+		c.mu.Lock()
+		pending = false
+		if c.closed || c.explain != shown {
+			c.mu.Unlock()
+			return
+		}
+		st := *shown
+		st.Answer = latest
+		shown = &st
+		c.explain = shown
+		c.mu.Unlock()
+		c.notify()
+	}
+	return func(text string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		latest = text
+		if !pending {
+			pending = true
+			c.wg.Go(publish)
+		}
+	}
+}
+
+// ask makes the request and returns the state that follows st. onText gets the
+// growing answer of an HTTP endpoint.
+func (r explainRequest) ask(ctx context.Context, st ExplainState, timeout time.Duration, onText func(string)) *ExplainState {
 	var answer string
 	var err error
 	cli, isCLI := ai.LookupCLI(r.provider)
 	if isCLI {
 		answer, err = cli.Complete(ctx, ai.SystemPrompt, st.Prompt)
 	} else {
-		answer, err = ai.Complete(ctx, r.endpoint, ai.SystemPrompt, st.Prompt)
+		answer, err = ai.Complete(ctx, r.endpoint, ai.SystemPrompt, st.Prompt, onText)
 	}
 	if err == nil {
 		st.Phase, st.Answer = ExplainDone, answer
 		st.Unverified = ai.UnverifiedMnemonics(answer, r.source, r.assembler)
 		return &st
 	}
-	st.Phase = ExplainFailed
+	st.Phase, st.Answer = ExplainFailed, answer
 	switch {
 	// Not err: a failed dial also matches DeadlineExceeded, long before ours.
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) && answer != "":
+		st.Err = fmt.Sprintf("%s did not finish the answer in %d s. Try again, or raise ai.timeout_sec.", st.Dest, int(timeout.Seconds()))
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		st.Err = fmt.Sprintf("No answer from %s after %d s. The model may still be loading; try again.", st.Dest, int(timeout.Seconds()))
 	case isCLI:

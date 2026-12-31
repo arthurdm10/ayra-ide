@@ -1,12 +1,14 @@
 package ai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,6 +21,8 @@ var ErrNoAnswer = errors.New("the model returned no text")
 
 // httpReplyLimit bounds the memory a misbehaving server can make the IDE use.
 const httpReplyLimit = 1 << 20
+
+var errHTTPTooLarge = errors.New("the reply is larger than 1 MiB")
 
 // httpClient refuses redirects: a 307 would resend the prompt to a host the
 // preview never named. Deadlines come from the request context.
@@ -51,25 +55,31 @@ type httpMessage struct {
 // Complete sends one system and one user message and returns the reply text,
 // without a leading <think> block. It makes exactly one request.
 //
+// It asks for a stream of server-sent events and also takes a plain JSON reply.
+// For a stream, onText, when not nil, gets all the text so far each time it
+// grows, on this goroutine; nothing of a <think> block is passed on. A stream
+// that fails returns the text received so far together with the error.
+//
 // A reply with no text is ErrNoAnswer, and context errors stay matchable with
-// errors.Is. Redirects, non-2xx statuses and replies over 1 MiB fail. ep.APIKey
-// never appears in the error text.
-func Complete(ctx context.Context, ep Endpoint, system, user string) (string, error) {
-	text, err := httpChat(ctx, ep, system, user)
+// errors.Is. Redirects, non-2xx statuses and replies over 1 MiB fail; of a
+// stream, the text and each line are limited, not the framing around them.
+// ep.APIKey never appears in the error text.
+func Complete(ctx context.Context, ep Endpoint, system, user string, onText func(string)) (string, error) {
+	text, err := httpChat(ctx, ep, system, user, onText)
 	if err != nil {
-		return "", httpRedactErr(err, ep.APIKey)
+		return text, httpRedactErr(err, ep.APIKey)
 	}
 	return text, nil
 }
 
 // httpChat is Complete before the key is removed from its errors.
-func httpChat(ctx context.Context, ep Endpoint, system, user string) (string, error) {
+func httpChat(ctx context.Context, ep Endpoint, system, user string, onText func(string)) (string, error) {
 	// temperature is left out: some hosted models reject it.
 	payload, err := json.Marshal(struct {
 		Model    string        `json:"model"`
 		Messages []httpMessage `json:"messages"`
 		Stream   bool          `json:"stream"`
-	}{Model: ep.Model, Messages: []httpMessage{{"system", system}, {"user", user}}})
+	}{Model: ep.Model, Messages: []httpMessage{{"system", system}, {"user", user}}, Stream: true})
 	if err != nil {
 		return "", fmt.Errorf("encode the request: %w", err)
 	}
@@ -88,8 +98,12 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string) (string, er
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, httpReplyLimit+1))
 	failed := resp.StatusCode < 200 || resp.StatusCode > 299
+	// A server may ignore "stream" and answer with one JSON object.
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); !failed && kind == "text/event-stream" {
+		return httpStream(resp.Body, ep.APIKey, onText)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, httpReplyLimit+1))
 	if err != nil {
 		if failed {
 			return "", fmt.Errorf("%s: read the reply: %w", resp.Status, err)
@@ -100,7 +114,7 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string) (string, er
 		return "", fmt.Errorf("%s: %s", resp.Status, httpErrorText(body, ep.APIKey))
 	}
 	if len(body) > httpReplyLimit {
-		return "", errors.New("the reply is larger than 1 MiB")
+		return "", errHTTPTooLarge
 	}
 
 	var reply struct {
@@ -114,16 +128,93 @@ func httpChat(ctx context.Context, ep Endpoint, system, user string) (string, er
 	if len(reply.Choices) == 0 {
 		return "", ErrNoAnswer
 	}
-	text := strings.TrimSpace(reply.Choices[0].Message.Content)
-	if rest, ok := strings.CutPrefix(text, "<think>"); ok {
-		if _, after, closed := strings.Cut(rest, "</think>"); closed {
-			text = strings.TrimSpace(after)
-		}
-	}
+	text := httpShown(reply.Choices[0].Message.Content)
 	if text == "" {
 		return "", ErrNoAnswer
 	}
 	return text, nil
+}
+
+// httpStream reads a reply sent as server-sent events. It is complete at
+// "[DONE]" or once a chunk says why the model stopped; a stream that ends
+// without either broke off.
+func httpStream(body io.Reader, key string, onText func(string)) (string, error) {
+	var text strings.Builder // its String does not copy
+	var shown string
+	finished := false
+	lines := bufio.NewScanner(body) // drops the "\r" of a CRLF
+	lines.Buffer(nil, httpReplyLimit)
+	for lines.Scan() {
+		data, ok := strings.CutPrefix(lines.Text(), "data:")
+		if !ok {
+			continue // a blank line, a comment or another field
+		}
+		data = strings.TrimSpace(data)
+		if data == "[DONE]" {
+			finished = true
+			break
+		}
+		if data == "" {
+			continue
+		}
+		var chunk struct {
+			Error   any `json:"error"`
+			Choices []struct {
+				Delta        httpMessage `json:"delta"`
+				FinishReason string      `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if lines.Err() != nil {
+				break // the line was cut off with the connection
+			}
+			return shown, fmt.Errorf("decode the reply: %w", err)
+		}
+		if chunk.Error != nil {
+			return shown, errors.New(httpErrorText([]byte(data), key))
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		finished = finished || chunk.Choices[0].FinishReason != ""
+		text.WriteString(chunk.Choices[0].Delta.Content)
+		if text.Len() > httpReplyLimit {
+			return shown, errHTTPTooLarge
+		}
+		if now := httpShown(text.String()); now != shown {
+			shown = now
+			if onText != nil {
+				onText(shown)
+			}
+		}
+	}
+	switch err := lines.Err(); {
+	case finished && shown == "":
+		return "", ErrNoAnswer
+	case finished:
+		return shown, nil
+	case errors.Is(err, bufio.ErrTooLong):
+		return shown, errHTTPTooLarge
+	case err != nil:
+		return shown, fmt.Errorf("read the reply: %w", err)
+	}
+	return shown, fmt.Errorf("the reply ended early: %w", io.ErrUnexpectedEOF)
+}
+
+// httpShown is the part of a reply, whole or still arriving, that may be shown:
+// nothing of a leading <think> block, also while the block is open or its tag is
+// incomplete.
+func httpShown(text string) string {
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix("<think>", text) { //nolint:gocritic // text may be only the start of the tag
+		return ""
+	}
+	rest, ok := strings.CutPrefix(text, "<think>")
+	if !ok {
+		return text
+	}
+	_, after, _ := strings.Cut(rest, "</think>")
+	return strings.TrimSpace(after)
 }
 
 // httpErrorText picks the message out of an error reply, in either of the two

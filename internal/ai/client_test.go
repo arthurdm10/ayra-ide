@@ -47,14 +47,14 @@ func TestCompleteSendsChatRequest(t *testing.T) {
 			assert.Equal(t, tc.auth, r.Header.Get("Authorization"))
 			body, err := io.ReadAll(r.Body)
 			assert.NoError(t, err)
-			assert.JSONEq(t, `{"model":"m","stream":false,"messages":[
+			assert.JSONEq(t, `{"model":"m","stream":true,"messages":[
 				{"role":"system","content":"S"},{"role":"user","content":"U"}]}`, string(body))
 			httpContent("hi")(w, r)
 		})
 		ep.APIKey = tc.key
 		ep.BaseURL += tc.slash
 
-		got, err := Complete(t.Context(), ep, "S", "U")
+		got, err := Complete(t.Context(), ep, "S", "U", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "hi", got)
 	}
@@ -77,7 +77,7 @@ func TestCompleteErrors(t *testing.T) {
 		"too large":    {200, `{"choices":[{"message":{"content":"` + strings.Repeat("a", 2<<20) + `"}}]}`, []string{"1 MiB"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Complete(t.Context(), httpEndpoint(t, httpReply(tc.status, tc.body)), "S", "U")
+			_, err := Complete(t.Context(), httpEndpoint(t, httpReply(tc.status, tc.body)), "S", "U", nil)
 			require.Error(t, err)
 			msg := err.Error()
 			for _, want := range tc.want {
@@ -99,7 +99,7 @@ func TestCompleteErrors(t *testing.T) {
 			cancel()
 			<-r.Context().Done()
 		})
-		_, err := Complete(ctx, ep, "S", "U")
+		_, err := Complete(ctx, ep, "S", "U", nil)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.NotContains(t, err.Error(), "k")
 	})
@@ -117,7 +117,7 @@ func TestCompleteRedactsAPIKey(t *testing.T) {
 	} {
 		ep := httpEndpoint(t, h)
 		ep.APIKey = key
-		_, err := Complete(t.Context(), ep, "S", "U")
+		_, err := Complete(t.Context(), ep, "S", "U", nil)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "sk-se")
 	}
@@ -130,7 +130,7 @@ func TestCompleteRefusesRedirect(t *testing.T) {
 		http.Redirect(w, r, other.BaseURL, http.StatusTemporaryRedirect)
 	})
 
-	_, err := Complete(t.Context(), ep, "S", "U")
+	_, err := Complete(t.Context(), ep, "S", "U", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "redirect")
 	assert.Contains(t, err.Error(), other.Host())
@@ -142,7 +142,7 @@ func TestCompleteStripsThinkBlock(t *testing.T) {
 		"<think>plan\nmore</think>\n\nAnswer": "Answer",
 		"Answer with <think> inside":          "Answer with <think> inside",
 	} {
-		got, err := Complete(t.Context(), httpEndpoint(t, httpContent(content)), "S", "U")
+		got, err := Complete(t.Context(), httpEndpoint(t, httpContent(content)), "S", "U", nil)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
@@ -168,7 +168,7 @@ func TestCompleteRedactsDecodedAndStatusLineKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ep := httpEndpoint(t, h)
 			ep.APIKey = key
-			_, err := Complete(t.Context(), ep, "S", "U")
+			_, err := Complete(t.Context(), ep, "S", "U", nil)
 			require.Error(t, err)
 			msg := err.Error()
 			assert.NotContains(t, msg, key)
@@ -182,7 +182,7 @@ func TestCompleteRedactionKeepsContextErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	// The key is part of the URL, which the transport error quotes.
-	_, err := Complete(ctx, Endpoint{BaseURL: "http://127.0.0.1:1/sk-secret", APIKey: "sk-secret"}, "S", "U")
+	_, err := Complete(ctx, Endpoint{BaseURL: "http://127.0.0.1:1/sk-secret", APIKey: "sk-secret"}, "S", "U", nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotContains(t, err.Error(), "sk-secret")
 }
@@ -190,7 +190,7 @@ func TestCompleteRedactionKeepsContextErrors(t *testing.T) {
 func TestCompleteCleansServerMessage(t *testing.T) {
 	// 499 bytes, then a two-byte rune straddling the 500-byte cap.
 	long := strings.Repeat("a", 495) + "\\u001b\\n\\t.é" + "TAIL"
-	_, err := Complete(t.Context(), httpEndpoint(t, httpReply(500, `{"error":"`+long+`"}`)), "S", "U")
+	_, err := Complete(t.Context(), httpEndpoint(t, httpReply(500, `{"error":"`+long+`"}`)), "S", "U", nil)
 	require.Error(t, err)
 	assert.Equal(t, "500 Internal Server Error: "+strings.Repeat("a", 495)+"   .", err.Error())
 }
@@ -201,7 +201,7 @@ func TestCompleteKeepsStatusOnReadError(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, "cut")
 	})
-	_, err := Complete(t.Context(), ep, "S", "U")
+	_, err := Complete(t.Context(), ep, "S", "U", nil)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Contains(t, err.Error(), "502")
 }
