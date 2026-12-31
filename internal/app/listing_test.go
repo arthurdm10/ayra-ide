@@ -433,6 +433,27 @@ func TestListingOldAfterIncludeChangedOutside(t *testing.T) {
 	require.True(t, listingOld(t, ctrl), "back to what the IDE had seen before the build")
 }
 
+// A scan that began before a build read the files before the assembler did.
+func TestListingNotOldForIncludeChangedDuringScan(t *testing.T) {
+	ctrl, backend, root := builtWithInclude(t)
+	path := filepath.Join(root, "lib.inc")
+	ctrl.mu.Lock()
+	built, tree := ctrl.listing, ctrl.ws.Tree()
+	ctrl.mu.Unlock()
+	files, paths := collectDiskAsmFiles(root, tree)
+
+	writeFile(t, path, readFile(t, path)+"    nop\n")
+	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld, "old right after the build")
+	ctrl.mu.Lock()
+	ctrl.applyDiskScanLocked(built, tree, files, paths)
+	ctrl.mu.Unlock()
+	require.False(t, listingOld(t, ctrl), "old by the text the scan read before the build")
+
+	ctrl.RefreshWorkspace()
+	ctrl.wg.Wait()
+	require.False(t, listingOld(t, ctrl), "old after a scan of the built text")
+}
+
 func TestListingNotOldForIncludeChangedBeforeBuild(t *testing.T) {
 	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
 	ctrl.ToggleListing()

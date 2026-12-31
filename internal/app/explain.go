@@ -264,6 +264,7 @@ func (c *Controller) SendExplain() {
 		sent += " (model " + st.Model + ")"
 	}
 	c.appendLogLocked(sent)
+	resent := func() { c.AppendLog(sent + " again, as it refused a streamed answer") }
 
 	req, gen := c.explainReq, c.explainGen
 	req.endpoint.APIKey = c.aiPolicy.APIKey
@@ -272,7 +273,7 @@ func (c *Controller) SendExplain() {
 	c.explainCancel = cancel
 	c.wg.Go(func() {
 		defer cancel()
-		c.commitExplain(gen, req.ask(ctx, *shown, timeout, c.explainPartials(ctx, shown)))
+		c.commitExplain(gen, req.ask(ctx, *shown, timeout, c.explainPartials(ctx, shown), resent))
 	})
 	c.mu.Unlock()
 	c.notify()
@@ -315,15 +316,16 @@ func (c *Controller) explainPartials(ctx context.Context, shown *ExplainState) f
 }
 
 // ask makes the request and returns the state that follows st. onText gets the
-// growing answer of an HTTP endpoint.
-func (r explainRequest) ask(ctx context.Context, st ExplainState, timeout time.Duration, onText func(string)) *ExplainState {
+// growing answer of an HTTP endpoint, and onResend is called when the prompt
+// goes to it a second time.
+func (r explainRequest) ask(ctx context.Context, st ExplainState, timeout time.Duration, onText func(string), onResend func()) *ExplainState {
 	var answer string
 	var err error
 	cli, isCLI := ai.LookupCLI(r.provider)
 	if isCLI {
 		answer, err = cli.Complete(ctx, ai.SystemPrompt, st.Prompt)
 	} else {
-		answer, err = ai.Complete(ctx, r.endpoint, ai.SystemPrompt, st.Prompt, onText)
+		answer, err = ai.Complete(ctx, r.endpoint, ai.SystemPrompt, st.Prompt, onText, onResend)
 	}
 	if err == nil {
 		st.Phase, st.Answer = ExplainDone, answer

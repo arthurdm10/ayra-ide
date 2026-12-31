@@ -110,8 +110,10 @@ func expandsMacro(rules dialect, before, after string, rest int, overloads, encl
 			return false, true
 		}
 	}
-	// "%{1:3}" and a greedy parameter stand for several arguments.
-	if strings.Contains(after, "%{") && strings.Contains(after, ":") || rest > 0 && usesParam(after, rest) {
+	// "%{1:3}" and a greedy parameter stand for several arguments, but not in a
+	// string, where NASM replaces nothing.
+	code := unquoted(rules, after)
+	if strings.Contains(code, "%{") && strings.Contains(code, ":") || rest > 0 && usesParam(code, rest) {
 		return false, false
 	}
 	n := nasmArgCount(rules, after)
@@ -123,6 +125,17 @@ func expandsMacro(rules dialect, before, after string, rest int, overloads, encl
 	}
 	// NASM does expand another overload inside a macro of the same name.
 	return accepted(overloads) && !accepted(enclosing), true
+}
+
+// unquoted returns s with a space for each character of its literals.
+func unquoted(rules dialect, s string) string {
+	q := quoteScanner{rules: rules}
+	return strings.Map(func(r rune) rune {
+		if q.quoted(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // usesParam reports whether text has the macro parameter n, as "%1" or "%{1}".

@@ -310,6 +310,19 @@ func (c *Controller) RestoreSession() {
 	c.mu.Unlock()
 }
 
+// applyDiskScanLocked stores a scan of the open folder. built is the listing
+// there was when the scan began.
+func (c *Controller) applyDiskScanLocked(built *builtListing, tree *workspace.FileNode, files map[string]string, paths []string) {
+	c.ws.SetTree(tree)
+	c.diskAsmFiles = files
+	c.diskRelPaths = paths
+	// A build that ended during the scan may have read a newer text than the
+	// scan did, so the texts it noted as out of date can still be.
+	if c.listing == built {
+		c.listing.diskRead(files)
+	}
+}
+
 // RefreshWorkspace asynchronously rescans the currently open workspace tree
 // and reloads .ayra.json without replacing open tabs or bumping DocVersion.
 // Calls made when no folder is open or after Close are ignored.
@@ -323,6 +336,7 @@ func (c *Controller) RefreshWorkspace() {
 	gen := c.wsGen
 	c.treeGen++
 	treeGen := c.treeGen
+	built := c.listing
 
 	c.wg.Go(func() {
 		tree, treeErr := workspace.ScanTree(root)
@@ -341,10 +355,7 @@ func (c *Controller) RefreshWorkspace() {
 			return
 		}
 		if treeErr == nil {
-			c.ws.SetTree(tree)
-			c.diskAsmFiles = diskFiles
-			c.diskRelPaths = diskPaths
-			c.listing.diskRead(diskFiles)
+			c.applyDiskScanLocked(built, tree, diskFiles, diskPaths)
 		}
 		if projErr != nil { // keep the last settings, but not the permission to use AI
 			broken := proj

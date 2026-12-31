@@ -98,6 +98,11 @@ func TestRenameNASMOverloads(t *testing.T) {
 				" both 1, 2\n",
 		},
 		{
+			name: "parameters written in strings",
+			src: "%macro NAME 2\n db 2\n%endmacro\n%macro wrap 1+\n push \"%1\"\n NAME \"%{1:2}\", %1\n%endmacro\n" +
+				" wrap rax\n push \"%{:}\"\n",
+		},
+		{
 			name: "also a define",
 			src:  "%define NAME(a) db a\n%macro NAME 2\n db 2\n%endmacro\n NAME(5)\n NAME 1, 2\n",
 		},
