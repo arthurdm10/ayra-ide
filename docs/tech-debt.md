@@ -178,10 +178,13 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 ## Beginner lint does not follow everything
 
-- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`), `internal/lang/beginner_flow.go`.
-- **What was done:** flags text sections whose last instruction is not an unconditional transfer, and reads of `rcx`/`r11` after `syscall` before they are overwritten. The second follows a graph of the file: jumps to labels, both ways of conditional jumps, and code past labels when the system call is known to return.
-- **Ceiling:** it does not follow calls, indirect jumps, macros, includes, conditional or repeat blocks, or section changes. Where paths join it stops at the next conditional jump, so a loop that tests its exit at the top and then reads `rcx` is missed. Past a label it is silent when the system call number is not a constant set in the same block.
-- **Upgrade path:** expand macros and includes first; tell correlated branches apart to keep tracking after a join.
+- **Where:** `internal/lang/beginner.go` (`BeginnerMistakes`), `internal/lang/beginner_flow.go`, `internal/lang/beginner_load.go`.
+- **What was done:** flags text sections whose last instruction is not an unconditional transfer, reads of `rcx`/`r11` after `syscall` before they are overwritten, `int 0x80` in 64-bit code, and loads that read more than the single data item at a label. The second follows a graph of the file: jumps to labels, both ways of conditional jumps, and code past labels when the system call is known to return.
+- **Ceilings:**
+  - It does not follow calls, indirect jumps, macros, includes, conditional or repeat blocks, or section changes. Where paths join it stops at the next conditional jump, so a loop that tests its exit at the top and then reads `rcx` is missed. Past a label it is silent when the system call number is not a constant set in the same block.
+  - `int 0x80` is also reported in code that only `extra_asm_flags` makes 32-bit, and missed when the number is a constant defined with `=`.
+  - Wide loads are checked for the `mov` family into general registers only, and only for labels of the same file that are not NASM local labels. Two neighbouring items that are read together on purpose are reported.
+- **Upgrade path:** expand macros and includes first; tell correlated branches apart to keep tracking after a join. For wide loads, take the operand size of other instructions from the ISA table.
 
 ## The Clang constant warning is a heuristic
 
@@ -469,3 +472,38 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **What was done:** assignments, `++` and `--` are refused by reading the text, which cannot tell a call from a cast or a GDB function such as `$_streq`. Only the check of a breakpoint draft while it is typed (`CheckExpr`) has GDB refuse calls.
 - **Ceilings:** `ASSERT` and `LOG` comments, trace conditions and Memory view addresses can call a function of the program each time they are evaluated, and so change it. With a GDB that lacks `may-call-functions`, a draft with a parenthesis or a string is not checked while it is typed.
 - **Upgrade path:** evaluate the Memory view addresses with `may-call-functions` off as `CheckExpr` does. For what GDB evaluates at a breakpoint the setting has to be off for the session, which also stops `call` in the GDB console.
+
+## System call arguments are explained for common calls only
+
+- **Where:** `syscallArgKinds` and `DescribeSyscall` in `internal/lang/syscall.go`, `syscallCall` in `internal/debug/syscall.go`, `internal/ui/panels/explain_values.go`.
+- **What was done:** a stop on `syscall`, or at its entry, reads up to 64 bytes at each argument that is a mapped address. A table by call number says how each argument reads, and what it does not know stays hexadecimal.
+- **Ceiling:** structures (`sockaddr`, `iovec`, `timespec`, `argv`), signal numbers, and the flags of `clone`, `futex`, `fcntl`, `sendto` and `pipe2` are not decoded. A buffer that a call fills is not shown after it returns. Calls through `int 0x80` are not explained. Text longer than 64 bytes is cut. The Console line of a caught call still shows raw values.
+- **Upgrade path:** add kinds to the table. For structures, let a kind name the bytes it needs, and read those in a second step. For filled buffers, keep the entry's arguments until the return.
+
+## The register preview needs a wide inspector
+
+- **Where:** `layoutRegPreview` in `internal/ui/panels/explain_values.go`.
+- **What was done:** the preview takes only the room right of the value columns, so that no row changes its height and no value loses digits. The card on hover or focus shows everything.
+- **Ceiling:** at 1280×800 with HEX and DEC shown there is no room for it. It starts after the heading of a hidden BIN column, which costs eight characters.
+- **Upgrade path:** make it a column of its own that can be hidden like the others.
+
+## The last window to save a folder's breakpoints wins
+
+- **Where:** `saveBreakpoints` in `internal/app/saved_breakpoints.go`.
+- **What was done:** each window writes the whole state of its folder, without looking at what another window wrote since.
+- **Ceiling:** with one folder open in two windows, the breakpoints of the window that saves last replace the other's.
+- **Upgrade path:** lock the state file, or read it again before a write and merge the changes.
+
+## A saved breakpoint can return on another copy of its line
+
+- **Where:** `saveBreakpoints` and `placeBreakpoints` in `internal/app/saved_breakpoints.go`.
+- **What was done:** lines are saved as they are in the editor, also when its edits are not in the file.
+- **Ceiling:** if those edits are discarded and the saved line number has the same text in the file, such as a second `ret`, the breakpoint is restored there instead of on the line it was set on.
+- **Upgrade path:** when edits are discarded, move the lines back to `SavedContent` before saving, as `closeTabLocked` does.
+
+## Toggle Comment opens the fold whose first line it comments out
+
+- **Where:** `toggleComment` in `internal/ui/panels/toggle_comment.go`, `refreshFolds` in `internal/ui/panels/folds.go`.
+- **What was done:** a fold without a region is dropped, and a commented-out label or macro starts none.
+- **Ceiling:** uncommenting the line does not close the fold again.
+- **Upgrade path:** remember the dropped folds with the rewrite, and close them when their region is back.

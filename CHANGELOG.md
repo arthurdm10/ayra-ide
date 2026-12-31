@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Registers say what they point at:** the symbol, the kind of memory and the text stored there, in a card on hover or keyboard focus, and beside the value when the inspector is wide enough. The card of a register in the editor shows it too. See [Debugging](docs/debugging.md#inspecting-and-editing-a-paused-program).
+- **System calls are explained:** when the program is paused on `syscall`, with or without Catch Syscalls, a banner names the call and shows its arguments as descriptors, flag names, paths and text. On `call` it lists the six registers for integer arguments. Both also work in History and in replays. See [Debugging](docs/debugging.md#what-a-call-is-given).
+- **Breakpoints are saved** for each folder, with their conditions, skip counts and log messages, and are there again when you reopen it. If a file has changed, each one is found by the text of its line, or dropped with a message in the Console. Breakpoints in lessons are not saved. See [Saved breakpoints](docs/debugging.md#saved-breakpoints).
+- **Two more build warnings for common mistakes:** `int 0x80` in 64-bit code, which uses the 32-bit system call interface, and a `mov`, `movzx` or `movsx` that reads more bytes than the single value at a label, such as `mov rax, [b]` with `b db 1`. See [Build warnings](docs/configuration.md#ide-owned-build-defaults--starter-templates).
+- **Toggle Comment** (`Ctrl+/`) comments out the selected lines, or the caret's line, and removes the comment markers when all of them are comments already. It uses `#` for GAS and Clang and `;` for NASM, and is one undo step. See [docs/shortcuts.md](docs/shortcuts.md#contextual-keys).
 - The card of a breakpoint says how to give it a condition, and the breakpoint dialog, now in the middle of the window, says what to write there.
 - **Scrollbars in the editor**, vertical and horizontal, each shown only when there is something to scroll.
 - The breakpoint dialog warns when a condition or log message names a register in a way GDB does not read, such as `rcx` without its `$`, also while no program is paused. Such a breakpoint used to be dropped with only a line in the Console.
@@ -204,6 +209,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
 - A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
 - Breakpoints and text on the current instruction's row in the Disasm tab are easier to see in the dark themes.
 - Resting the pointer on the editor's gutter shows the full build message and the breakpoint's condition, skip count and log message, as the documentation said it did.
