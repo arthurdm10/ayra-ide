@@ -654,9 +654,11 @@ func TestExplainDialogMarksIncompleteAnswer(t *testing.T) {
 func TestExplainDialogFollowsGrowingAnswer(t *testing.T) {
 	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
 	f.frame(explainWaiting())
+	cancel := explainButton(&f.router, "Cancel")
 	f.frame(explainPartial(2))
 	assert.Zero(t, f.dialog.list.Position.First)
-	viewH, cancel := f.dialog.viewH, explainButton(&f.router, "Cancel")
+	assert.Equal(t, cancel, explainButton(&f.router, "Cancel"), "Cancel moved at the first text")
+	viewH := f.dialog.viewH
 
 	for _, lines := range []int{100, 200} {
 		f.frame(explainPartial(lines))
@@ -735,4 +737,37 @@ func TestExplainDialogWheelAcrossPartial(t *testing.T) {
 	f.frame(explainPartial(400))
 	assert.Equal(t, at.First, f.dialog.list.Position.First)
 	assert.Equal(t, at.Offset, f.dialog.list.Position.Offset)
+}
+
+// So does a Down key at the end, which must not end the following.
+func TestExplainDialogKeyDownAcrossPartial(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	f.frame(explainPartial(100))
+	f.frame(explainPartial(200))
+	require.True(t, explainAtEnd(f.dialog))
+
+	f.router.Queue(key.Event{Name: key.NameDownArrow, State: key.Press})
+	f.frame(explainPartial(300))
+	assert.True(t, explainAtEnd(f.dialog), "the key ended the following")
+	f.frame(explainPartial(400))
+	assert.True(t, explainAtEnd(f.dialog))
+}
+
+// From Send on, no phase and no length of text moves the button that dismisses.
+func TestExplainDialogKeepsDismissPlace(t *testing.T) {
+	f := newExplainFrames(t, "", 1, image.Pt(860, 540))
+	f.frame(explainWaiting())
+	cancel := explainButton(&f.router, "Cancel")
+	require.False(t, cancel.Empty())
+	for _, phase := range []app.ExplainPhase{app.ExplainWaiting, app.ExplainFailed, app.ExplainDone} {
+		st := explainPartial(1)
+		st.Phase = phase
+		f.frame(st)
+		label := "Close"
+		if phase == app.ExplainWaiting {
+			label = "Cancel"
+		}
+		assert.Equal(t, cancel.Max, explainButton(&f.router, label).Max, "phase %d", phase)
+	}
 }

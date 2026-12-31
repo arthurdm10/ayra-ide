@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,8 +36,13 @@ func httpCut(body string) http.HandlerFunc {
 
 const httpDone = "data: [DONE]\n\n"
 
+// httpFinish is the chunk that says why the model stopped.
+func httpFinish(reason string) string {
+	return `data: {"choices":[{"delta":{},"finish_reason":"` + reason + `"}]}` + "\n\n"
+}
+
 func TestCompleteStream(t *testing.T) {
-	const stop = `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	stop := httpFinish("stop")
 	for name, tc := range map[string]struct {
 		body string
 		want string
@@ -52,6 +58,11 @@ func TestCompleteStream(t *testing.T) {
 		"after DONE":          {httpDelta("a") + httpDone + httpDelta("b"), "a", []string{"a"}},
 		"think split": {httpDelta("\n<th") + httpDelta("ink>secret") + httpDelta("</thi") + httpDelta("nk>\n\n") +
 			httpDelta("Answer") + httpDone, "Answer", []string{"Answer"}},
+		"BOM":               {"\ufeff" + httpDelta("a") + httpDone, "a", []string{"a"}},
+		"CR only":           {strings.ReplaceAll(httpDelta("a")+httpDone, "\n", "\r"), "a", []string{"a"}},
+		"junk after finish": {httpDelta("a") + stop + "data: oops\n", "a", []string{"a"}},
+		"parts": {`data: {"choices":[{"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"secret"}]},` +
+			`{"type":"text","text":"a"},{"type":"text","text":"b"}]}}]}` + "\n\n" + httpDone, "ab", []string{"ab"}},
 		"framing over 1 MiB": {strings.Repeat(": "+strings.Repeat("x", 1000)+"\n", 1100) + httpDelta("a") + httpDone, "a", []string{"a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,6 +94,10 @@ func TestCompleteStreamFailures(t *testing.T) {
 		"nothing":           {httpEvents(httpDone), "", ErrNoAnswer.Error(), ErrNoAnswer},
 		"only thinking":     {httpEvents(httpDelta("<think>secret") + httpDone), "", ErrNoAnswer.Error(), ErrNoAnswer},
 		"cut in a thinking": {httpEvents(httpDelta("<think>secret")), "", "ended early", nil},
+		"length":            {httpEvents(httpDelta("half") + httpFinish("length") + httpDone), "half", "length limit", nil},
+		"content filter":    {httpEvents(httpDelta("half") + httpFinish("content_filter")), "half", "content filter", nil},
+		"error event":       {httpEvents(httpDelta("half") + "event: error\ndata: {\"message\":\"boom sk-secret\"}\n\n"), "half", "boom [API key]", nil},
+		"error line":        {httpEvents(httpDelta("half") + "error: {\"message\":\"boom sk-secret\"}\n\n"), "half", "boom [API key]", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ep := httpEndpoint(t, tc.handler)
@@ -110,6 +125,22 @@ func TestCompleteStreamTimeout(t *testing.T) {
 	got, err := Complete(ctx, ep, "S", "U", func(string) { cancel() })
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, "half", got)
+}
+
+// A server may keep the connection open after the model's last chunk.
+func TestCompleteStreamEndsAtFinishReason(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ep := httpEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		httpEvents(httpDelta("a")+httpFinish("stop"))(w, r)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+	got, err := Complete(ctx, ep, "S", "U", nil)
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err(), "it waited for the server to close")
+	assert.Equal(t, "a", got)
 }
 
 // A server that ignores "stream" gets the same treatment of its thinking.

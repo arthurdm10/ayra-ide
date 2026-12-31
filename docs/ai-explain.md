@@ -97,11 +97,11 @@ The preview opens every time. Its first line tells you where the text goes:
 
 For an endpoint, the same line also says **Your API key is sent with it.** when a key is set, and **The connection is not encrypted.** when the address is plain `http` and not on this machine. The key itself is never shown. For Claude Code and Codex it says what the command may do besides reading your text.
 
-While it waits, **Cancel** stops the request and closes the dialog. Closing the IDE, or ending it with `Ctrl+C` in its terminal, also stops it. An endpoint's answer appears as it arrives; Claude Code and Codex return it all at once, as does an endpoint that does not stream. **Copy** copies the finished answer, **Close** dismisses it. After an error, **Retry** sends the same text again; it has the focus only for an endpoint on this machine, otherwise **Close** has it. After **Send**, the first line reads **Sent to …**, even if the connection failed. A request is given up after 120 seconds (`ai.timeout_sec`), however much has arrived. The Console notes each send, with its size and destination.
+While it waits, **Cancel** stops the request and closes the dialog. Closing the IDE, or ending it with `Ctrl+C` in its terminal, also stops it. An endpoint's answer appears as it arrives; Claude Code and Codex return it all at once, as does an endpoint that does not stream. An endpoint that refuses a streamed answer with status 400, 422 or 501 is asked once more for the whole answer, so it gets your text twice. **Copy** copies the finished answer, **Close** dismisses it. After an error, **Retry** sends the same text again; it has the focus only for an endpoint on this machine, otherwise **Close** has it. After **Send**, the first line reads **Sent to …**, even if the connection failed. A request is given up after 120 seconds (`ai.timeout_sec`), however much has arrived. The Console notes each send, with its size and destination.
 
 While an answer is arriving, a warning above it says **Incomplete**. The view follows the new text until you scroll up, and follows again when you scroll back to the end. A leading `<think>` block, the reasoning some models write first, is never shown.
 
-If the request times out or breaks off, the text received so far stays on screen, marked **Incomplete answer**, below the error. **Retry** sends the same text again and starts a new answer.
+If the request times out or breaks off, the text received so far stays on screen, marked **Incomplete answer**, below the error. The same happens when the service cuts the answer off at its length limit or with a content filter. **Retry** sends the same text again and starts a new answer.
 
 ## What is sent
 
@@ -155,4 +155,6 @@ The lock stops this feature of the IDE. It does not stop a learner who changes t
 | `No answer from … after 120 s.` | A local model may still be loading. Try again, or raise `ai.timeout_sec`. |
 | `… did not finish the answer in 120 s.` | The model is slow or the answer long. Raise `ai.timeout_sec`, or select fewer lines. |
 | `…: the reply ended early` or `…: read the reply` | The connection closed before the answer was done. **Retry**. |
+| `…: the answer reached the length limit and was cut off` | The service stopped the model at its token limit. Select fewer lines, or raise the limit on the server. |
+| `…: a content filter cut the answer off` | The service withheld the rest. Try another model or endpoint. |
 | `… is not installed` | Install the command and check that it is on your `PATH`. |
