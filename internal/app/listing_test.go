@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/arthurdm10/ayra-ide/internal/config"
+	"github.com/arthurdm10/ayra-ide/internal/lang"
 	"github.com/arthurdm10/ayra-ide/internal/toolchain"
 	"github.com/arthurdm10/ayra-ide/internal/workspace"
 )
@@ -307,6 +308,253 @@ func TestListingOldAllocs(t *testing.T) {
 	built := "a\nb\n"
 	l := &builtListing{docID: "main.s", text: built}
 	docs := []workspace.Document{{ID: "main.s", Content: strings.Clone(built) + "c"}}
-	require.True(t, l.old("main.s", docs))
-	require.Zero(t, testing.AllocsPerRun(10, func() { l.old("main.s", docs) }))
+	require.True(t, l.old("main.s", docs, nil, nil))
+	require.Zero(t, testing.AllocsPerRun(10, func() { l.old("main.s", docs, nil, nil) }))
+
+	// An include with a tab, one in the disk cache and one of a closed tab,
+	// each with an equal text that is not the built string.
+	inc := func(id string) lang.IncludedSource { return lang.IncludedSource{DocID: id, Text: built} }
+	l = &builtListing{
+		docID: "main.s", text: built, assembler: toolchain.KindGAS, asmFlags: []string{"-g"},
+		included: []lang.IncludedSource{inc("open.inc"), inc("cached.inc"), inc("closed.h")},
+		names:    []string{"open.inc", "cached.inc", "closed.h"},
+	}
+	docs = []workspace.Document{{ID: "open.inc", Content: strings.Clone(built), SavedContent: strings.Clone(built)}}
+	disk := map[string]string{"cached.inc": strings.Clone(built)}
+	closed := map[string]string{"closed.h": strings.Clone(built)}
+	flags := []string{"-g"}
+	require.False(t, l.old("open.inc", docs, disk, closed))
+	require.False(t, l.builtWithOther(toolchain.KindGAS, nil, flags))
+	require.Zero(t, testing.AllocsPerRun(10, func() {
+		l.old("open.inc", docs, disk, closed)
+		l.builtWithOther(toolchain.KindGAS, nil, flags)
+	}))
+}
+
+// builtWithInclude builds main.s with the listing column on and lib.inc not
+// open, the state each staleness test starts from.
+func builtWithInclude(t *testing.T) (*Controller, *fakeBackend, string) {
+	t.Helper()
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
+	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld, "old right after the build")
+	return ctrl, backend, root
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func writeFile(t *testing.T, path, text string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+}
+
+func listingOld(t *testing.T, ctrl *Controller) bool {
+	t.Helper()
+	require.True(t, ctrl.SelectTab("main.s"))
+	return ctrl.Snapshot().ListingOld
+}
+
+// editInclude saves text as lib.inc in a tab and closes it.
+func editInclude(t *testing.T, ctrl *Controller, text string) {
+	t.Helper()
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	ctrl.UpdateTabContent("lib.inc", text)
+	require.NoError(t, ctrl.SaveTab("lib.inc"))
+	ctrl.CloseTab("lib.inc")
+}
+
+func TestListingOldAfterClosedIncludeSaved(t *testing.T) {
+	for _, name := range []string{"lib.inc", "lib.h"} { // in the disk cache or not
+		t.Run(name, func(t *testing.T) {
+			ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+			ctrl.ToggleListing()
+			lib := readFile(t, filepath.Join(root, "lib.inc"))
+			writeFile(t, filepath.Join(root, name), lib)
+			main := strings.Replace(readFile(t, filepath.Join(root, "main.s")), "lib.inc", name, 1)
+			writeFile(t, filepath.Join(root, "main.s"), main)
+			ctrl.CloseTab("main.s")
+			require.NoError(t, ctrl.OpenFile("main.s"))
+			listing := strings.Replace(mainListing, "lib.inc", name, 1)
+			require.False(t, buildWithListing(t, ctrl, backend, root, listing).ListingOld)
+
+			for _, step := range []struct {
+				text string
+				old  bool
+			}{{lib + "    nop\n", true}, {lib, false}} {
+				require.NoError(t, ctrl.OpenFile(name))
+				ctrl.UpdateTabContent(name, step.text)
+				require.NoError(t, ctrl.SaveTab(name))
+				ctrl.CloseTab(name)
+				require.Equal(t, step.old, listingOld(t, ctrl), "after saving %q and closing", step.text)
+			}
+		})
+	}
+}
+
+// Without a snapshot between them, closing a tab is the only sign of the edit.
+func TestListingOldAfterIncludeSavedDuringNoFrame(t *testing.T) {
+	ctrl, _, root := builtWithInclude(t)
+	editInclude(t, ctrl, readFile(t, filepath.Join(root, "lib.inc"))+"    nop\n")
+	require.True(t, listingOld(t, ctrl))
+}
+
+// An outside change of a closed file is seen when the folder is rescanned.
+func TestListingOldAfterIncludeChangedOutside(t *testing.T) {
+	ctrl, backend, root := builtWithInclude(t)
+	path := filepath.Join(root, "lib.inc")
+	lib := readFile(t, path)
+	refresh := func() {
+		ctrl.RefreshWorkspace()
+		ctrl.wg.Wait()
+	}
+
+	writeFile(t, path, lib+"    nop\n")
+	refresh()
+	require.True(t, listingOld(t, ctrl), "changed")
+	writeFile(t, path, lib)
+	refresh()
+	require.False(t, listingOld(t, ctrl), "changed back")
+	require.NoError(t, os.Remove(path))
+	refresh()
+	require.True(t, listingOld(t, ctrl), "deleted")
+
+	// A change the IDE did not see before the build is part of the build.
+	writeFile(t, path, lib+"    nop\n")
+	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld, "old right after a build")
+	writeFile(t, path, lib)
+	refresh()
+	require.True(t, listingOld(t, ctrl), "back to what the IDE had seen before the build")
+}
+
+func TestListingNotOldForIncludeChangedBeforeBuild(t *testing.T) {
+	ctrl, backend, root := newBreakpointWorkspace(t, &fakeDebugEngine{})
+	ctrl.ToggleListing()
+	path := filepath.Join(root, "lib.inc")
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	ctrl.CloseTab("lib.inc")
+	writeFile(t, path, readFile(t, path)+"    nop\n")
+	require.True(t, ctrl.SelectTab("main.s"))
+	require.False(t, buildWithListing(t, ctrl, backend, root, mainListing).ListingOld)
+}
+
+func TestListingOldAfterOpenIncludeDeleted(t *testing.T) {
+	ctrl, _, root := builtWithInclude(t)
+	path := filepath.Join(root, "lib.inc")
+	lib := readFile(t, path)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.NoError(t, os.Remove(path))
+	ctrl.CheckDisk()
+	require.True(t, listingOld(t, ctrl), "deleted, tab open")
+	require.True(t, ctrl.closeTab("lib.inc", true), "discard the deleted file's tab")
+	require.True(t, listingOld(t, ctrl), "deleted, tab closed")
+	writeFile(t, path, lib)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.False(t, listingOld(t, ctrl), "restored")
+}
+
+// A dirty tab does not hide that the saved file is not the built one.
+func TestListingOldForSavedThenEditedInclude(t *testing.T) {
+	ctrl, _, _ := builtWithInclude(t)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	text := ctrl.Snapshot().ActiveContent
+	ctrl.UpdateTabContent("lib.inc", text+"    nop\n")
+	require.NoError(t, ctrl.SaveTab("lib.inc"))
+	ctrl.UpdateTabContent("lib.inc", text)
+	require.True(t, ctrl.Snapshot().ListingOld, "in the include")
+	require.True(t, listingOld(t, ctrl), "in main.s")
+}
+
+func TestListingOldAfterBuildInputsChange(t *testing.T) {
+	ctrl, _, root := builtWithInclude(t)
+	project := filepath.Join(root, workspace.ProjectFileName)
+	set := func(json string) bool {
+		writeFile(t, project, json)
+		ctrl.RefreshWorkspace()
+		ctrl.wg.Wait()
+		return ctrl.Snapshot().ListingOld
+	}
+	require.True(t, set(`{"extra_asm_flags": ["--defsym", "A=1"]}`), "assembler flags")
+	require.True(t, set(`{"include_paths": ["inc"]}`), "include paths")
+	require.False(t, set(`{"extra_link_flags": ["-s"], "link_libc": true}`), "link options")
+
+	ctrl.assemblerList = append(ctrl.assemblerList, toolchain.KindNASM)
+	ctrl.CycleAssembler()
+	require.True(t, ctrl.Snapshot().ListingOld, "another assembler")
+	ctrl.CycleAssembler()
+	require.False(t, ctrl.Snapshot().ListingOld, "the built assembler again")
+}
+
+// The bytes of a renamed include are still those of its lines, so they stay,
+// marked old: the build may not find the file under its new name.
+func TestListingFollowsRenamedInclude(t *testing.T) {
+	for name, rename := range map[string]func(*Controller, string, string) error{
+		"RenameFile": (*Controller).RenameFile,
+		"RenameEntry": func(c *Controller, from, to string) error {
+			return c.RenameEntry(c.Snapshot().WorkspaceRoot, from, to)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl, _, _ := builtWithInclude(t)
+			bytes := map[int][]byte{2: {0x48, 0xFF, 0xC0}, 3: {0xC3}}
+			require.NoError(t, rename(ctrl, "lib.inc", "util.inc"))
+			ctrl.wg.Wait()
+			require.NoError(t, ctrl.OpenFile("util.inc"))
+			snap := ctrl.Snapshot()
+			require.Equal(t, bytes, snap.Listing)
+			require.True(t, snap.ListingOld)
+
+			require.NoError(t, rename(ctrl, "util.inc", "lib.inc"))
+			ctrl.wg.Wait()
+			// The include line the rename rewrote is an unsaved edit of main.s.
+			require.True(t, ctrl.SelectTab("main.s"))
+			ctrl.UpdateTabContent("main.s", strings.Replace(ctrl.Snapshot().ActiveContent, "util.inc", "lib.inc", 1))
+			require.True(t, ctrl.SelectTab("lib.inc"))
+			snap = ctrl.Snapshot()
+			require.Equal(t, bytes, snap.Listing)
+			require.False(t, snap.ListingOld, "old under the built name again")
+		})
+	}
+}
+
+// Save As leaves the included file where it was, so the build is as before.
+func TestListingNotOldAfterIncludeSavedAs(t *testing.T) {
+	ctrl, _, _ := builtWithInclude(t)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.NoError(t, ctrl.SaveAs("lib.inc", "copy.inc"))
+	require.False(t, listingOld(t, ctrl), "in main.s")
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	snap := ctrl.Snapshot()
+	require.False(t, snap.ListingOld, "in the include")
+	require.Equal(t, map[int][]byte{2: {0x48, 0xFF, 0xC0}, 3: {0xC3}}, snap.Listing)
+}
+
+// No frame runs between the deletion and the closing of the tab.
+func TestListingOldAfterDeletedIncludeClosedAndRestored(t *testing.T) {
+	ctrl, _, root := builtWithInclude(t)
+	path := filepath.Join(root, "lib.inc")
+	lib := readFile(t, path)
+	require.NoError(t, ctrl.OpenFile("lib.inc"))
+	require.NoError(t, os.Remove(path))
+	ctrl.CheckDisk()
+	require.True(t, ctrl.closeTab("lib.inc", true))
+	require.True(t, listingOld(t, ctrl), "deleted")
+
+	writeFile(t, path, lib)
+	ctrl.RefreshWorkspace()
+	ctrl.wg.Wait()
+	require.False(t, listingOld(t, ctrl), "restored")
+}
+
+// Another file moved onto an include counts by its text.
+func TestListingComparesFileMovedOntoInclude(t *testing.T) {
+	ctrl, _, root := builtWithInclude(t)
+	writeFile(t, filepath.Join(root, "same.inc"), readFile(t, filepath.Join(root, "lib.inc")))
+	require.NoError(t, ctrl.RenameFile("same.inc", "lib.inc"))
+	ctrl.wg.Wait()
+	require.False(t, listingOld(t, ctrl))
 }

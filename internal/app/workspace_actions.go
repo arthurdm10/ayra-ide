@@ -648,8 +648,8 @@ func (c *Controller) retargetDocLocked(oldID, newID string) {
 	}
 	c.history.retarget(oldID, newID)
 	c.coverage.retarget(oldID, newID)
-	if c.listing != nil && c.listing.docID == oldID {
-		c.listing.docID = newID
+	if c.listing != nil {
+		c.listing.retarget(oldID, newID)
 	}
 	if c.through != nil && c.through.docID == oldID {
 		c.through.docID = newID
@@ -735,11 +735,23 @@ func (c *Controller) SaveAs(id, relPath string) error {
 		c.mu.Unlock()
 		return err
 	}
+	// The saved file stays on disk, so the includes of the last build still
+	// name it.
+	var included []string
+	if c.listing != nil && !prev.Scratch {
+		included = slices.Clone(c.listing.names)
+	}
 	c.retargetDocLocked(id, doc.ID)
+	if included != nil {
+		c.listing.names = included
+	}
 	if prev.Scratch { // a file stays where it was, with what was found in it
 		c.retargetResultsLocked(id, doc.ID)
 	}
 	c.setDiskCacheOnSaveAsLocked(id, doc)
+	if !prev.Scratch && !prev.Deleted && id != doc.ID {
+		c.setDiskCacheLocked(prev, prev.SavedContent)
+	}
 	delete(c.scratchLibc, id)
 	c.treeGen++
 	c.docVersion++
@@ -833,6 +845,7 @@ func (c *Controller) CheckDisk() {
 		case workspace.DiskConflict:
 			lines = append(lines, fmt.Sprintf("[workspace] %s changed on disk; your unsaved edits are kept", ch.RelPath))
 		case workspace.DiskDeleted:
+			c.dropDiskCacheLocked(ch.ID)
 			lines = append(lines, fmt.Sprintf("[workspace] %s was deleted on disk; save to recreate it", ch.RelPath))
 		case workspace.DiskRestored:
 			lines = append(lines, fmt.Sprintf("[workspace] %s is back on disk", ch.RelPath))

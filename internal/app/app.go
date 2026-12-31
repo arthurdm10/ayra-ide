@@ -578,7 +578,9 @@ func (c *Controller) Snapshot() StateSnapshot {
 	var listingOld bool
 	if c.cfg.Editor.ShowMachineCode { // comparing the text costs time on every edit
 		if listing = c.listing.linesOf(activeID, activeContent); listing != nil {
-			listingBytes, listingOld = c.listing.moved.longest, c.listing.old(activeID, docs)
+			listingBytes = c.listing.moved.longest
+			listingOld = c.listing.old(activeID, docs, c.diskAsmFiles, c.closedTexts) ||
+				c.listing.builtWithOther(c.currentAssemblerLocked(), project.IncludePaths, project.ExtraAsmFlags)
 		}
 	}
 	activeLine := 0

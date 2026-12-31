@@ -105,6 +105,16 @@ func (c *Controller) setDiskCacheLocked(doc workspace.Document, content string) 
 	}
 }
 
+// dropDiskCacheLocked records that the file of document id is gone.
+func (c *Controller) dropDiskCacheLocked(id string) {
+	if _, ok := c.diskAsmFiles[id]; !ok {
+		return
+	}
+	next := maps.Clone(c.diskAsmFiles)
+	delete(next, id)
+	c.diskAsmFiles = next
+}
+
 func (c *Controller) setDiskCacheOnRenameLocked(oldID string, doc workspace.Document) {
 	if c.diskAsmFiles == nil {
 		return

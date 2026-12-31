@@ -163,7 +163,7 @@ func (c *Controller) reportBuild(plan buildPlan, br *toolchain.BuildResult, buil
 		logLines = append(logLines, row)
 	}
 
-	c.listing = listing
+	c.setListingLocked(listing, plan)
 	if binary != nil {
 		c.commitBuildAnalysisLocked(binary, builtDisplay)
 	}

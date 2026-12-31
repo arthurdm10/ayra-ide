@@ -197,6 +197,9 @@ func (c *Controller) retargetEntryLocked(oldRel, newRel string) {
 	}
 	if c.listing != nil {
 		ids[c.listing.docID] = struct{}{}
+		for _, id := range c.listing.names {
+			ids[id] = struct{}{}
+		}
 	}
 	if c.through != nil {
 		ids[c.through.docID] = struct{}{}
