@@ -23,9 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Stack frames:** the Stack tab groups the stack by function call, labels return addresses, saved registers and locals, and warns when a return address was overwritten. See [Debugging](docs/debugging.md#stack-frames).
 - **Guard:** a button in the Stack tab stops the program when something writes over a return address or saved register, and names the instruction that did it. See [Debugging](docs/debugging.md#guarding-a-slot).
 - **Application icon & desktop integration:** reworked rounded-square PNG icons (`32`–`512` px) in `assets/icons/hicolor/`, a Linux desktop entry (`assets/ayra-ide.desktop`) with `make install` / `make uninstall` and pinned `gioui.org/app.ID=ayra-ide`, X11 `_NET_WM_ICON` fallback when running directly, and an embedded brand icon in the top toolbar (`internal/ui/appicon`).
-- **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md).
+- **Explain with AI…** (`ai.explain`) in the Command Palette explains the selected lines with a language model. It is off by default, and a preview shows exactly what will be sent before you press Send. It works with local models through an OpenAI-compatible endpoint (such as Ollama or LM Studio), hosted endpoints, Claude Code and Codex. Instruction names the IDE does not know are listed under the answer. `AYRA_AI=off` or `"disable_ai": true` in `.ayra.json` locks it off. See [docs/ai-explain.md](docs/ai-explain.md). An endpoint's answer appears as it arrives. If the request times out or breaks off, the text received so far stays, marked as incomplete.
 - **AI Explain font:** Settings → Fonts has an **AI Explain** section for the text of the preview and the answer (`fonts.explain`).
-- Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables, except for a table with a case in the function's `.cold` part.
+- Control-flow graphs of x86-64 object files (`gcc -c`, `clang -c`) show the cases of `switch` tables. For a case in the function's `.cold` part, which is in another section there, the jump's block says `continues in <name>.cold`.
 - `WATCH`, `ASSERT` and `LOG` comments in included files are applied to debug sessions; the files are looked up as a build does it, including in `include_paths`.
 - Control-flow graphs draw edges from a `switch` jump to its cases, for gcc's x86-64 table shapes.
 - `PgUp`, `PgDn`, `Home`, `End`, `Left` and `Right` scroll the control-flow graph.
@@ -210,6 +210,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The separate stdout and stderr output lines of Run: both streams now share the one program terminal.
 
 ### Fixed
+- The signature hint no longer covers the line being typed, and it is hidden while the caret is in a comment.
 - Undoing two or more formats or renames in a row no longer leaves text selected, which the next key typed would have replaced.
 - A disabled breakpoint looked unset in the live Disasm tab, where a click then deleted it with its condition and log message. It now has its marker.
 - Breakpoints and text on the current instruction's row in the Disasm tab are easier to see in the dark themes.

@@ -246,8 +246,8 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 
 - **Where:** `internal/toolchain/cfg_switch.go`, `internal/toolchain/cfg_reloc.go`.
 - **What was done:** values are followed back along the only way to an indirect jump. A table is read when a compare and an unsigned jump bound its index, also through memory, copies and a table address set before a loop. In an x86-64 object file the table's address and entries are taken from the relocations.
-- **Ceiling:** not read: 32-bit object files, 32-bit position-independent code, a function without a known extent (hand-written code without `.size`), a table of an object file with a case in the function's `.cold` part (another section there; common with gcc `-O2`), a `.cold` case in a stripped file, a table address kept on the stack, and an index bounded only by a mask or its type. The last is on purpose: with an unreachable default, gcc and clang make the table shorter than the mask allows, and reading on gave wrong edges. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. A graph with hundreds of cases is very wide, and a block with more cases than columns has edges that share a column.
-- **Upgrade path:** follow a relocated case into the `.cold` section, and take the extent of hand-written functions from the next function start.
+- **Ceiling:** not read: 32-bit object files, 32-bit position-independent code, a function without a known extent (hand-written code without `.size`), a `.cold` case in a stripped file, a table address kept on the stack, and an index bounded only by a mask or its type. The last is on purpose: with an unreachable default, gcc and clang make the table shorter than the mask allows, and reading on gave wrong edges. A 32-bit check is trusted to mean the upper half of the index is clear, as compilers ensure. In an object file a `.cold` case gets no edge, as that part is in another section: the block's last line names it. There the table stays unread when a partial link left several functions with that `.cold` name, or when every case is in it. A graph with such a case does not carry `eax` between blocks, so it can miss a correct `exits the program`. A direct jump into a `.cold` part of an object file has no such guard: a listing of one section does not show that code jumping back, so `eax` can be carried past the place it returns to and give a wrong `exits the program`. A graph with hundreds of cases is very wide, and a block with more cases than columns has edges that share a column.
+- **Upgrade path:** take the extent of hand-written functions from the next function start. For object files, list the `.cold` section with its function, which would allow the edges and keep `eax`.
 
 ## The control-flow graph layout is basic
 
@@ -369,18 +369,12 @@ Known shortcuts with a ceiling. Each entry says what was done, where it stops wo
 - **Ceiling:** in a source of 50,000 lines a typed character takes 6–9 ms, and a new line 8 ms at the end and 14 ms near the start. What is left grows with the file: every token is handed to gvcode again (about 2.5 ms), the lines are combined again, and each read of the text compares all of it. Closing a block comment near the top makes all below it code again, which takes about 30 ms. The first letter typed in a file reads all of it for completion. Loading a file or switching tabs reads it line by line, about 3 ms slower than in one pass, and about 20 MB stays in use after leaving such a file until later edits elsewhere. A line of 20,000 characters takes about 9 ms per key, since a changed line is laid out whole. A caret move takes about 1 ms at 5,000 lines and 3–5 ms at 50,000. A bracket more than 5,000 characters from the caret is not highlighted.
 - **Upgrade path:** have gvcode take only the changed tokens and report a text version.
 
-## The signature hint covers part of the line being typed
+## Claude Code and Codex answers arrive all at once
 
-- **Where:** the signature hint drawn in `internal/ui/panels/hover.go`.
-- **What was found:** the hint sits just above the caret but reaches down over the upper half of the caret's line, so the text beside the caret is hard to read until the hint is dismissed with `Escape` (seen at 100%). It also stays while a comment is typed after the operands.
-- **Upgrade path:** place it clear of the caret's line, below it when there is no room above, and hide it when the caret is in a comment.
-
-## Explain waits for the whole answer
-
-- **Where:** `internal/ai/client.go` (`"stream": false`), `internal/app/explain.go`.
-- **What was done (Milestone 11):** one request returns one complete answer, which is published when it has all arrived.
-- **Ceilings:** a slow local model shows only "Waiting" for up to `ai.timeout_sec`, and a request that times out shows nothing of what was generated.
-- **Upgrade path:** server-sent-event streaming into `ExplainState`.
+- **Where:** `internal/ai/cli.go`, `internal/app/explain.go`.
+- **What was done (Milestone 11):** the command's whole answer is published when it exits. HTTP endpoints stream.
+- **Ceilings:** the dialog shows only "Waiting" until the command finishes, and a request that times out shows nothing of what was generated.
+- **Upgrade path:** read each command's streaming output format into `ExplainState`.
 
 ## The mnemonic cross-check is a heuristic
 
