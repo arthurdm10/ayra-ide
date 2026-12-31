@@ -574,6 +574,43 @@ table: .quad c0, c1, %s
 	}
 }
 
+// The .cold part jumps back with another system call number, which a listing of
+// .text does not show: the number set before the switch must not reach it.
+func TestControlFlowSwitchObjectColdReturns(t *testing.T) {
+	requireGCC(t)
+	const src = `.intel_syntax noprefix
+.text
+.globl _start
+.type _start, @function
+_start:
+ mov eax, 60
+ cmp edi, 1
+ ja out
+ mov edi, edi
+ jmp qword ptr [rdi*8+table]
+c0: jmp sys
+out: jmp sys
+sys: syscall
+ ret
+.size _start, .-_start
+.section .text.unlikely,"ax",@progbits
+.type _start.cold, @function
+_start.cold: mov eax, 1
+ jmp sys
+.size _start.cold, .-_start.cold
+.section .rodata
+table: .quad c0, _start.cold
+`
+	dir := t.TempDir()
+	s, o := filepath.Join(dir, "p.s"), filepath.Join(dir, "p.o")
+	require.NoError(t, os.WriteFile(s, []byte(src), 0o644))
+	out, err := exec.CommandContext(t.Context(), "gcc", "-c", s, "-o", o).CombinedOutput()
+	require.NoError(t, err, "gcc: %s", out)
+	g := controlFlow(t, disasm(t, o, DisasmOptions{Section: ".text"}), readELF(t, o), 0)
+	assert.Contains(t, dump(g), "continues in _start.cold")
+	assert.NotContains(t, dump(g), "exits the program")
+}
+
 // switchEdges lists the edges of the blocks with more than two of them, as
 // offsets in the function called name.
 func switchEdges(t *testing.T, path, name string) []string {
