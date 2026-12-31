@@ -199,7 +199,8 @@ func (c *Controller) clearValuesLocked() {
 }
 
 // refreshValuesLocked reads the watched values again in the background if the
-// program is stopped. An answer to an earlier call is dropped.
+// program is stopped. An answer to an earlier call is dropped. Call it after a
+// resume that failed too: no stop follows, and it cut short what was being read.
 func (c *Controller) refreshValuesLocked() {
 	c.valueSeq++
 	if c.closed || c.dbg == nil || c.debugState != DebugStopped || len(c.values) == 0 {

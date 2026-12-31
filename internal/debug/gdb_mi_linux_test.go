@@ -3334,7 +3334,10 @@ func TestGDBWatchedValueExpressions(t *testing.T) {
 		}
 	}
 	const raw = "*(char**)((long)$rsp*0+(long)&ptr)"
-	require.NoError(t, eng.CheckExpr(raw))
+	// Refused at most by a GDB that cannot be told not to call functions.
+	if err := eng.CheckExpr(raw); err != nil {
+		require.ErrorIs(t, err, ErrMayCall)
+	}
 	got, err := eng.EvalAddress(raw)
 	require.NoError(t, err)
 	assert.Equal(t, base, got)

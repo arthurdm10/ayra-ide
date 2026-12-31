@@ -17,7 +17,7 @@ The breakpoints of a folder, with their conditions, skip counts, log messages an
 If a file has changed meanwhile, a breakpoint stays on its line when that line still has the same text, and otherwise moves to the only line that has it. When there is no such line, or several, the breakpoint is dropped and the Console says so. It stays in the saved file until you change a breakpoint of the folder, or the text of a file that has one. Until then it returns if you undo the change to the source and reopen the folder.
 
 - They are kept in `folders/` beside [`session.json`](configuration.md#session-file-sessionjson), in one file per folder that only you can read, and never in the project folder or `.ayra.json`. The [watched values](#watched-values) of the folder are in the same file.
-- Up to 1000 breakpoints are saved per folder, and the 200 folders whose breakpoints changed last are remembered.
+- Up to 1000 breakpoints are saved per folder, and the 200 folders whose breakpoints or watched values changed last are remembered.
 - Not saved: breakpoints in [lessons](tutorials.md), where setting one can be the exercise, in tabs that are not a file yet, and in the Disasm tab or an [opened binary](binary-analysis.md).
 
 ## Live disassembly
@@ -116,7 +116,7 @@ An expression is written as a [trace column](#columns) is. What it means depends
 - `*` and a color mark a value that differs from the one at the stop before.
 - A string ends at its zero byte. After 256 bytes it is cut, and `… (first 256 bytes)` says so.
 - An array has 1 to 64 elements of 1, 2, 4 or 8 bytes, shown as signed decimals. An element that cannot be read shows as `??`.
-- An entry that cannot be read says why, and the others are still read. Assignments are refused, and so is an expression that calls a function of the program.
+- An entry that cannot be read says why, and the others are still read. Assignments are refused, and so is an expression that calls a function of the program. A GDB that cannot rule such a call out refuses every expression with both `$` and a parenthesis.
 - With a past stop selected in the **History** tab, the list still shows the current stop, and says so. While the program runs it shows the last one.
 - There can be 32 entries. They are saved for each folder as the [breakpoints](#saved-breakpoints) are, but not in lessons or without an open folder.
 

@@ -810,6 +810,7 @@ func (c *Controller) StepOutDebug() {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -861,6 +862,7 @@ func (c *Controller) RunToCursor(docID string, line0 int) {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -891,6 +893,7 @@ func (c *Controller) RunToAddress(addr uint64) {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[debug] " + err.Error())
@@ -1085,6 +1088,7 @@ func (c *Controller) runExecHelper(call func(debug.Engine) error) {
 			// raced in must win.
 			if c.debugState == DebugRunning {
 				c.debugState = DebugStopped
+				c.refreshValuesLocked()
 			}
 		}
 		c.appendLogLocked("[debug] " + err.Error())

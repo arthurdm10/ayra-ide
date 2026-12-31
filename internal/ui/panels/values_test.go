@@ -82,6 +82,7 @@ func TestValuesByKeyboard(t *testing.T) {
 	ts.enter()
 	ts.focus(&v.sizeBtns[2])
 	ts.enter()
+	assert.Contains(t, labels(&ts.router), "elements of 4 bytes:")
 	ts.focus(&v.count)
 	v.count.SetText("65")
 	ts.enter()

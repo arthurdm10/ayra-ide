@@ -185,7 +185,8 @@ func (s *Shell) layoutValueForm(gtx layout.Context, snap app.StateSnapshot) layo
 		}
 	}
 	editing := v.editing.Expr != ""
-	// The button names the type, which the filled button alone shows by color.
+	// The buttons of the type and the size show by color alone which one is chosen,
+	// so the text names it too.
 	verb := "Add "
 	if editing {
 		verb = "Save "
@@ -238,7 +239,7 @@ func (s *Shell) layoutValueForm(gtx layout.Context, snap app.StateSnapshot) layo
 					gtx.Constraints.Max.X = gtx.Constraints.Min.X
 					return components.TextField(gtx, s.th, sec, &v.count, "1–64")
 				}
-				parts[1] = func(gtx layout.Context) layout.Dimensions { return label(gtx, font.Normal, "elements of") }
+				parts[1] = func(gtx layout.Context) layout.Dimensions { return label(gtx, font.Normal, "elements of "+strconv.Itoa(v.size)+" bytes:") }
 				for i, sz := range valueSizes {
 					parts[i+2] = toggle(&v.sizeBtns[i], sz.label, v.size == sz.bytes)
 				}

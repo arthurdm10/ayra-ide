@@ -273,6 +273,36 @@ func TestValuesAreNotReadWhileRunning(t *testing.T) {
 	assert.Equal(t, []string{" rax=0x1", " rbx=0x1", " rcx=0x1"}, valueRows(c))
 }
 
+// A resume that fails brings no stop, so the read it cut short has to run again.
+func TestValuesAreReadAfterAFailedResume(t *testing.T) {
+	var hold atomic.Bool
+	entered, gate, refuse := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	c, dbg := valueSession(t, func(expr string) (uint64, error) {
+		if expr == "rsp" { // the Memory view's
+			return 0, nil
+		}
+		if hold.CompareAndSwap(true, false) {
+			entered <- struct{}{}
+			<-gate
+		}
+		return 2, nil
+	}, "rax", "rbx")
+	dbg.contFn = func() error { <-refuse; return debug.ErrNoHistory }
+	hold.Store(true)
+	dbg.send(debug.Event{Kind: debug.EventStopped, Snapshot: debug.Snapshot{StopReason: "end-stepping-range"}})
+	<-entered
+	c.StepDebug("continue")
+	require.Equal(t, DebugRunning, c.Snapshot().DebugState)
+	close(gate)
+	time.Sleep(20 * time.Millisecond) // the read sees the running program and gives up
+	close(refuse)
+	waitUntil(t, 2*time.Second, "values read", func() bool {
+		s := c.Snapshot()
+		return s.DebugState == DebugStopped && !s.ValuesPending
+	})
+	assert.Equal(t, []string{" rax=0x2", " rbx=0x2"}, valueRows(c))
+}
+
 func TestStringAndArrayText(t *testing.T) {
 	t.Parallel()
 	mem := func(data string, valid int) *fakeDebugEngine {

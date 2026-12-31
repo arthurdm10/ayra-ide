@@ -246,6 +246,7 @@ func (c *Controller) ReverseStepDebug(action string) {
 		c.mu.Lock()
 		if !c.closed && c.debugGen == gen && c.debugState == DebugRunning {
 			c.debugState = DebugStopped
+			c.refreshValuesLocked()
 		}
 		c.mu.Unlock()
 		c.AppendLog("[record] " + err.Error())
