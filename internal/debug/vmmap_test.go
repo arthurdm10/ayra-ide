@@ -148,6 +148,7 @@ func TestRegisterPointerText(t *testing.T) {
 		"number":  {RegisterEntry{Value: 5}, "", ""},
 		"class":   {RegisterEntry{Value: 0x7ffe0000, Class: "stack"}, "[stack]", "[stack]"},
 		"code":    {RegisterEntry{Value: 0x401000, Class: "code", Symbol: "_start"}, "<_start> [code]", "<_start>"},
+		"hostile": {RegisterEntry{Value: 0x401000, Symbol: "a\nb\xff\x00" + strings.Repeat("c", 100)}, "<a?b?" + strings.Repeat("c", 59) + "…>", "<a?b?" + strings.Repeat("c", 59) + "…>"},
 		"no maps": {RegisterEntry{Value: 0x401000, Symbol: "_start"}, "<_start>", "<_start>"},
 		"text": {
 			RegisterEntry{Value: 0x402000, Class: "rodata", Symbol: "msg", Chain: []TelescopeHop{text(0x402000, `a "b"`, false)}},

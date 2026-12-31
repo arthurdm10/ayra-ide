@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -146,8 +147,10 @@ func (s StackSlot) TelescopeText() string {
 	for _, hop := range s.Chain {
 		b.WriteString(" →")
 		if hop.Address != s.Value {
-			b.WriteByte(' ')
-			b.WriteString(hop.target())
+			fmt.Fprintf(&b, " 0x%x", hop.Address)
+			if hop.Symbol != "" {
+				fmt.Fprintf(&b, " <%s>", hop.Symbol)
+			}
 		}
 		if hop.ASCII != "" {
 			fmt.Fprintf(&b, " %q", hop.ASCII)
@@ -162,7 +165,7 @@ func (s StackSlot) TelescopeText() string {
 func (r RegisterEntry) PointerText() string {
 	var parts []string
 	if r.Symbol != "" {
-		parts = append(parts, "<"+r.Symbol+">")
+		parts = append(parts, symbolText(r.Symbol))
 	}
 	if r.Class != "" {
 		parts = append(parts, "["+r.Class+"]")
@@ -170,7 +173,10 @@ func (r RegisterEntry) PointerText() string {
 	for _, hop := range r.Chain {
 		parts = append(parts, "→")
 		if hop.Address != r.Value {
-			parts = append(parts, hop.target())
+			parts = append(parts, fmt.Sprintf("0x%x", hop.Address))
+			if hop.Symbol != "" {
+				parts = append(parts, symbolText(hop.Symbol))
+			}
 		}
 		if hop.ASCII != "" {
 			parts = append(parts, hop.text())
@@ -186,18 +192,27 @@ func (r RegisterEntry) PointerPreview() string {
 	case len(r.Chain) > 0 && r.Chain[0].ASCII != "" && r.Chain[0].Address == r.Value:
 		return r.Chain[0].text()
 	case r.Symbol != "":
-		return "<" + r.Symbol + ">"
+		return symbolText(r.Symbol)
 	case r.Class != "":
 		return "[" + r.Class + "]"
 	}
 	return ""
 }
 
-func (h TelescopeHop) target() string {
-	if h.Symbol == "" {
-		return fmt.Sprintf("0x%x", h.Address)
+// symbolText returns name in angle brackets. A name comes from the program's
+// file, which can put anything in it.
+func symbolText(name string) string {
+	const longest = 64
+	end := ""
+	if len(name) > longest {
+		name, end = name[:longest], "…"
 	}
-	return fmt.Sprintf("0x%x <%s>", h.Address, h.Symbol)
+	return "<" + strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, strings.ToValidUTF8(name, "")) + end + ">"
 }
 
 func (h TelescopeHop) text() string {
