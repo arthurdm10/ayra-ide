@@ -343,6 +343,13 @@ func TestBadBreakpointFileOpensTheFolder(t *testing.T) {
 			c.ToggleBreakpoint("main.s", 0)
 			c.Close()
 			assert.Len(t, savedState(t, session, root).Breakpoints, 1)
+			if name == "bad paths" { // it could be read
+				assert.NoFileExists(t, path+".unread")
+				return
+			}
+			kept, err := os.ReadFile(path + ".unread")
+			require.NoError(t, err)
+			assert.True(t, body == string(kept), "the file that could not be read is kept")
 		})
 	}
 }

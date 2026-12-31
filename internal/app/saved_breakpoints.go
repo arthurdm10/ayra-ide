@@ -1,8 +1,11 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -45,7 +48,10 @@ func (c *Controller) readBreakpoints(root string, mgr *workspace.Manager) savedB
 	}
 	c.bpSaveMu.Lock()
 	state, err := workspace.LoadFolderState(out.path, root)
-	c.bpOnDisk = state
+	c.bpOnDisk, c.bpUnread = state, ""
+	if err != nil {
+		c.bpUnread = out.path
+	}
 	c.bpSaveMu.Unlock()
 	if err != nil {
 		out.warnings = []string{fmt.Sprintf("saved breakpoints and watched values were not restored: %v", err)}
@@ -217,6 +223,15 @@ func (c *Controller) saveBreakpoints() uint64 {
 		}
 	}
 	if !reflect.DeepEqual(state, c.bpOnDisk) { // most edits leave these lines alone
+		if path == c.bpUnread { // what is in there was not restored, so do not write over it
+			kept := path + ".unread"
+			if err := os.Rename(path, kept); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				c.AppendLog(fmt.Sprintf("[workspace] breakpoints and watched values are not saved: %v", err))
+				return version
+			}
+			c.bpUnread = ""
+			c.AppendLog(fmt.Sprintf("[workspace] kept the breakpoints and watched values that could not be read in %s", kept))
+		}
 		if err := workspace.SaveFolderState(path, state); err != nil {
 			c.AppendLog(fmt.Sprintf("[workspace] failed to save breakpoints and watched values: %v", err))
 			return version

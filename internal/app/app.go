@@ -374,6 +374,7 @@ type Controller struct {
 	bpSaveQueued   bool
 	bpSaveMu       sync.Mutex            // orders reads and writes of the files; taken before mu
 	bpOnDisk       workspace.FolderState // last read or written; guarded by bpSaveMu
+	bpUnread       string                // the state file that could not be read, until it is moved aside; guarded by bpSaveMu
 
 	docVersion   uint64
 	textVersion  uint64
