@@ -140,6 +140,22 @@ var frameScenarios = []frameScenario{
 		budget: 901,
 	},
 	{
+		// A Watch tab with more values than fit.
+		name: "debug-values",
+		setup: func(tb testing.TB) *testShell {
+			exprs := make([]string, app.MaxValues)
+			for i := range exprs {
+				exprs[i] = fmt.Sprintf("[rsi+%d]", i)
+			}
+			ts := valueShell(tb, exprs...)
+			require.Contains(tb, labels(&ts.router), "VALUES")
+			require.Contains(tb, labels(&ts.router), "[rsi+3]")
+			return ts
+		},
+		atRest: true,
+		budget: 858,
+	},
+	{
 		name:   "disasm",
 		setup:  mainDisasm,
 		atRest: true,

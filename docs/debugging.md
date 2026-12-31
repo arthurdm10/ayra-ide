@@ -16,7 +16,7 @@ The breakpoints of a folder, with their conditions, skip counts, log messages an
 
 If a file has changed meanwhile, a breakpoint stays on its line when that line still has the same text, and otherwise moves to the only line that has it. When there is no such line, or several, the breakpoint is dropped and the Console says so. It stays in the saved file until you change a breakpoint of the folder, or the text of a file that has one. Until then it returns if you undo the change to the source and reopen the folder.
 
-- They are kept in `folders/` beside [`session.json`](configuration.md#session-file-sessionjson), in one file per folder that only you can read, and never in the project folder or `.ayra.json`.
+- They are kept in `folders/` beside [`session.json`](configuration.md#session-file-sessionjson), in one file per folder that only you can read, and never in the project folder or `.ayra.json`. The [watched values](#watched-values) of the folder are in the same file.
 - Up to 1000 breakpoints are saved per folder, and the 200 folders whose breakpoints changed last are remembered.
 - Not saved: breakpoints in [lessons](tutorials.md), where setting one can be the exercise, in tabs that are not a file yet, and in the Disasm tab or an [opened binary](binary-analysis.md).
 
@@ -90,13 +90,35 @@ Keys and command names are in [Keyboard Shortcuts](shortcuts.md).
 - **Short windows and high zoom:** when a register row with its previous value does not fit, the registers show one value column. Click another column heading to show that one. If that is still not enough, the registers take more of the inspector, down to the tabs below. Focus or click the lower pane (`Ctrl+F6`) and it takes the room instead, until the registers get the focus again. Once you drag the divider, it stays where you put it. Where a row is taller than its pane, the arrow keys move through it in parts. In such a column, a stop that changes a register scrolls just enough to show the first one that changed, not counting `RIP`. It does not scroll when a changed row already shows whole, or while you edit a register, hold the list, or have the focus on a value or its edit button.
 - **SIMD tab:** click a lane, type a value in the format the `Lane:` button shows and press `Enter`.
 - **Memory tab:** in the row with the **Write** button, type an address (a number, a symbol, or a register such as `rsp+8`) and up to 64 bytes in hex. When the pane is too short for all the controls, they take the height of one row: scroll over them, or press `Tab`, to reach the grouping and **Write** rows.
-- **Watch tab:** stops the program when memory is accessed. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
+- **Watch tab, values:** shows registers, flags and memory of your choice at every stop. See [Watched values](#watched-values).
+- **Watch tab, HARDWARE WATCH:** stops the program when memory is accessed. **Focus Watchpoints** in the Command Palette scrolls to it. Type a symbol or a `0x` address, choose the size (`1B` to `8B`) and the access (`W` write, `R` read, `RW` both), and click **Add**. Registers cannot be watched, and there can be four watchpoints at most.
 - **History tab:** keeps the last 256 stops. Click one, or use **Older** and **Newer**, to see its registers, flags, stack and disassembly. Nothing can be edited until you return with **Live**; Step and Continue always act on the live program.
 - **System calls and calls:** **Catch Syscalls** stops at the entry and return of every system call until you turn it off, and **To Syscall** runs to the next entry or return. **To Call** runs to a `call` in the current function. See [What a call is given](#what-a-call-is-given).
 
 Above the registers, banners say whether the conditional jump about to run will be taken, which call or system call the program stopped at and with which arguments, why it crashed, and why the last instruction changed a flag. When the window is too short for them, the banners scroll: use the mouse wheel, or `Tab` to them and use the arrows, `PgUp`, `PgDn`, `Home` and `End`.
 
 Renaming or moving a source file in the Explorer does not end the session: its breakpoints and stops still match, although the debugger knows the path the program was built from. A new file created at that old path is not part of the running program until you start again.
+
+### Watched values
+
+The **VALUES** list at the top of the **Watch** tab is read again at every stop, and after you change a register or memory. Type an expression, choose how to show it and press `Enter`. Click an entry, or move the focus to it with `Tab` and press `Enter`, to change it; `Esc` gives the change up. The `×` beside an entry removes it.
+
+An expression is written as a [trace column](#columns) is. What it means depends on the type:
+
+| Written | `signed`, `unsigned`, `hex` | `string`, `array` |
+|---|---|---|
+| `rsi` | the value of the register | the memory at the address in `rsi` |
+| `[rsi]`, `[msg]` | the value stored there: 8 bytes, or as many as `byte`, `word` or `dword` before it says | the memory at that address |
+| `&msg` | the address of the label | the memory at `msg` |
+| `msg` | refused: write `[msg]` or `&msg` | the memory at `msg` |
+| `$rax*2`, `*(char**)$rsp` | the value of the GDB expression | the memory at the address it gives |
+
+- `*` and a color mark a value that differs from the one at the stop before.
+- A string ends at its zero byte. After 256 bytes it is cut, and `… (first 256 bytes)` says so.
+- An array has 1 to 64 elements of 1, 2, 4 or 8 bytes, shown as signed decimals. An element that cannot be read shows as `??`.
+- An entry that cannot be read says why, and the others are still read. Assignments are refused, and so is an expression that calls a function of the program.
+- With a past stop selected in the **History** tab, the list still shows the current stop, and says so. While the program runs it shows the last one.
+- There can be 32 entries. They are saved for each folder as the [breakpoints](#saved-breakpoints) are, but not in lessons or without an open folder.
 
 ### What a call is given
 
