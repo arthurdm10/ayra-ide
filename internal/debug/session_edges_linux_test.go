@@ -353,6 +353,9 @@ func TestGDBCheckExprCallsNoFunction(t *testing.T) {
 	}
 
 	v, err := eng.EvalAddress(call) // the setting is back, for the GDB console too
+	if xstateUnwritable(t, eng, err) {
+		return
+	}
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), v)
 	assert.Equal(t, uint64(99), hits())

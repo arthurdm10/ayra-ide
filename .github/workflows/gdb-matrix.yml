@@ -40,6 +40,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make gdb-matrix CONTAINER=docker
-      - name: Show the log of each GDB
+      - name: Show the log of each GDB, without the tests that passed
         if: failure()
-        run: tail -n +1 build/gdb-matrix/*.log
+        run: tail -n +1 build/gdb-matrix/*.log | grep -vE '^\s*(=== |--- PASS)'
